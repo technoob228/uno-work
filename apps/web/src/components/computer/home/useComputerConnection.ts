@@ -14,6 +14,7 @@ import { accountTransport } from "../../../account/unoAccount";
 import { isElectron } from "../../../env";
 import { usePrimaryEnvironmentId } from "../../../environments/primary/context";
 import {
+  getSavedEnvironmentRecord,
   useSavedEnvironmentRegistryStore,
   useSavedEnvironmentRuntimeStore,
 } from "../../../environments/runtime";
@@ -232,6 +233,11 @@ export function useComputerConnection(
         return;
       }
       if (action === "wake") {
+        // A background computer's link waits for the account, not for a click.
+        if (environmentId !== null && getSavedEnvironmentRecord(environmentId)?.autoConnected) {
+          void reconnect(environmentId);
+          return;
+        }
         wakeEconomyComputer(isPrimary || environmentId === null ? undefined : environmentId);
         return;
       }

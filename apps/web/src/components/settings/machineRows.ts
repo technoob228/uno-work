@@ -47,6 +47,8 @@ export interface MachineRow {
   readonly box: UnoBox | null;
   readonly inRegistry: boolean;
   readonly isSavedConnection: boolean;
+  /** Connected by Uno Work itself, not opened by the person yet (accountComputers/). */
+  readonly isBackground?: boolean;
   /** The daemon serving this UI. Cannot be removed from its own list. */
   readonly isPrimary: boolean;
   /** The user's chosen default machine (`defaultEnvironmentId`). */
@@ -74,6 +76,8 @@ export interface MachineRowSources {
     readonly lastConnectedAt: string | null;
     /** Box id recorded when the connection was made from the Uno account. */
     readonly unoBoxId?: number | undefined;
+    /** Connected by Uno Work itself, not opened by the person yet. */
+    readonly autoConnected?: boolean | undefined;
   }>;
   readonly connectionStateById: Readonly<Partial<Record<string, EnvironmentConnectionState>>>;
   readonly boxes: ReadonlyArray<UnoBox>;
@@ -281,9 +285,17 @@ export function buildMachineRows(sources: MachineRowSources): ReadonlyArray<Mach
     const matchedBoxById = box !== null && record.unoBoxId === box.id;
     const label = labelFor({ label: record.label, box, descriptor });
 
+    // A background computer asleep has no link on purpose: asleep, not unreachable.
+    const asleepInBackground =
+      record.autoConnected === true &&
+      connection !== "connected" &&
+      box !== null &&
+      boxStatus(box) === "sleeping";
     const status: MachineStatus = isPrimary
       ? "online"
-      : (connectionStatus(connection) ?? (box ? boxStatus(box) : "unknown"));
+      : asleepInBackground
+        ? "sleeping"
+        : (connectionStatus(connection) ?? (box ? boxStatus(box) : "unknown"));
     const detail =
       connectionDetail(connection) ??
       (box
@@ -307,6 +319,7 @@ export function buildMachineRows(sources: MachineRowSources): ReadonlyArray<Mach
       box,
       inRegistry: false,
       isSavedConnection: true,
+      ...(record.autoConnected === true ? { isBackground: true } : {}),
       isPrimary,
       isDefault: isDefault(record.environmentId),
       identity: {

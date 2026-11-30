@@ -88,6 +88,7 @@ import {
   type ServerPairingLinkRecord,
 } from "~/environments/primary";
 import type { WsRpcClient } from "~/rpc/wsRpcClient";
+import { declineAccountComputer } from "../../accountComputers/decline";
 import {
   type SavedEnvironmentRecord,
   type SavedEnvironmentRuntimeState,
@@ -1911,6 +1912,7 @@ export function ConnectionsSettings() {
     setDisconnectingSavedEnvironmentId(environmentId);
     setSavedBackendError(null);
     try {
+      declineAccountComputer(environmentId);
       await disconnectSavedEnvironment(environmentId);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to disconnect backend.";
@@ -1931,6 +1933,7 @@ export function ConnectionsSettings() {
     setRemovingSavedEnvironmentId(environmentId);
     setSavedBackendError(null);
     try {
+      declineAccountComputer(environmentId);
       await removeSavedEnvironment(environmentId);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to remove backend.";

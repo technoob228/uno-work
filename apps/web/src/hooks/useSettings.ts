@@ -148,6 +148,11 @@ export function getClientSettings(): ClientSettings {
   return getClientSettingsSnapshot();
 }
 
+/** Non-hook writer for client settings, next to `getClientSettings`. */
+export function updateClientSettings(patch: ClientSettingsPatch): void {
+  persistClientSettings({ ...getClientSettingsSnapshot(), ...patch });
+}
+
 /**
  * Trigger and await hydration of client settings from persistent storage.
  * Safe to call multiple times — hydration is memoized via the internal

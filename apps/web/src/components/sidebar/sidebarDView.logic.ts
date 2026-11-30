@@ -329,7 +329,7 @@ export function chatRowShowsComputer(input: {
 export type SidebarDComputerStatus = "online" | "offline" | "sleeping" | "unknown";
 
 export interface SidebarDComputer {
-  /** Null for a computer on the account nothing has connected to yet (asleep). */
+  /** Null for a computer on the account nothing has connected to yet. */
   readonly environmentId: string | null;
   readonly key: string;
   readonly label: string;

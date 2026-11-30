@@ -261,8 +261,13 @@ function markRank(live: Live | null, asleep: boolean): MarkRank {
   }
 }
 
+/** A computer nothing has connected to: asleep, or on and one click away. */
+function unconnectedWords(computer: SidebarDComputer): string {
+  return computer.status === "sleeping" ? "Asleep" : "Not connected";
+}
+
 function markTitle(computer: SidebarDComputer, live: Live | null, lead = ""): string {
-  return `${lead}${computer.label} · ${live ? statusWords(live) : "Asleep"}`;
+  return `${lead}${computer.label} · ${live ? statusWords(live) : unconnectedWords(computer)}`;
 }
 
 function LiveMark(props: {
@@ -569,7 +574,7 @@ function MiniBar({ label, pct }: { label: string; pct: number | null }) {
   );
 }
 
-/** A cloud computer on the account nothing has connected to (asleep): Wake opens it. */
+/** A cloud computer on the account nothing has connected to: Wake (or Connect) opens it. */
 function AsleepRow(props: {
   computer: SidebarDComputer;
   switcher: ComputerSwitcher;
@@ -583,6 +588,7 @@ function AsleepRow(props: {
   const { computer, switcher } = props;
   const row = switcher.accountBoxes.find((box) => box.key === computer.key) ?? null;
   const waking = row !== null && switcher.connecting?.boxId === row.box?.id;
+  const asleep = computer.status === "sleeping";
   return (
     <li className="list-none" data-testid="computers-row">
       <div
@@ -609,7 +615,10 @@ function AsleepRow(props: {
         <span className="relative mt-0.5">
           <KindIcon cloud={computer.cloud ?? true} className="size-4 text-muted-foreground/70" />
           <span
-            className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-info ring-2 ring-popover"
+            className={cn(
+              "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-popover",
+              dotClass(null, asleep),
+            )}
             aria-hidden
           />
         </span>
@@ -623,7 +632,9 @@ function AsleepRow(props: {
           >
             {waking && switcher.connecting
               ? switcher.connecting.label
-              : "Asleep · its chats wait until it wakes"}
+              : asleep
+                ? "Asleep · its chats wait until it wakes"
+                : "On · not connected here yet"}
           </span>
         </span>
         {row ? (
@@ -637,7 +648,7 @@ function AsleepRow(props: {
             }}
           >
             {waking ? <Loader2Icon className="size-3 animate-spin" /> : null}
-            Wake
+            {asleep ? "Wake" : "Connect"}
           </Button>
         ) : null}
         {props.onToggle ? (
@@ -699,7 +710,7 @@ export function ComputersPill(props: {
       ),
     [focused, props.computers, thisId],
   );
-  const asleep = computers.filter((computer) => computer.environmentId === null).length;
+  const asleep = computers.filter((computer) => computer.status === "sleeping").length;
   // Computers lifecycle: the person's computers used as tools (no chats of their own) are listed too.
   const lifecycleExtras = useLifecycleMenuExtras(props.computers);
   const total = computers.length + lifecycleExtras.own.length;

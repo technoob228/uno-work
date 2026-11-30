@@ -84,7 +84,8 @@ import type { WsProtocolCloseContext } from "../../rpc/protocol";
 import { getServerConfig } from "../../rpc/serverState";
 import { recordWsConnectionOpened } from "../../rpc/wsConnectionState";
 import { WsTransport } from "../../rpc/wsTransport";
-import { PRIMARY_GATE_KEY, waitEconomyGate } from "../../rpc/economyGate";
+import { backgroundComputerMayDial, waitBackgroundComputerAwake } from "./backgroundComputers";
+import { PRIMARY_GATE_KEY, releaseEconomyGate, waitEconomyGate } from "../../rpc/economyGate";
 import { createWsRpcClient, type WsRpcClient } from "../../rpc/wsRpcClient";
 import { appendVersionMismatchHint, resolveServerConfigVersionMismatch } from "../../versionSkew";
 import {
@@ -1294,6 +1295,9 @@ function createSavedEnvironmentClient(
     new WsTransport(
       async () => {
         await waitEconomyGate(environmentId);
+        await waitBackgroundComputerAwake(environmentId, () =>
+          getSavedEnvironmentRecord(environmentId),
+        );
         const record = getSavedEnvironmentRecord(environmentId);
         if (!record) {
           throw new Error(`Saved environment ${environmentId} not found.`);
@@ -1519,6 +1523,16 @@ async function ensureSavedEnvironmentConnection(
   const pendingEntry: PendingSavedEnvironmentConnection = {
     cancelled: false,
     promise: Promise.resolve().then(async () => {
+      // A background computer is never woken by its own connection. A fresh
+      // pairing (a bearer token in hand) just heard from it.
+      if (
+        record.autoConnected === true &&
+        options?.bearerToken === undefined &&
+        !(await backgroundComputerMayDial(record))
+      ) {
+        setRuntimeDisconnected(record.environmentId);
+        throw new SavedEnvironmentConnectionCancelledError(record.environmentId);
+      }
       let activeRecord = record;
       let roleHint = options?.role ?? null;
       let bearerToken =
@@ -2011,6 +2025,7 @@ function renewUnoBoxAccess(record: SavedEnvironmentRecord, unoBoxId: number): Pr
       label: record.label,
       pairingUrl: link.url,
       unoBoxId,
+      background: record.autoConnected === true,
     });
     // A computer rebuilt from an image answers under a new id: the old record
     // can never connect again, so it goes the way a replaced ssh record does.
@@ -2094,6 +2109,7 @@ async function performSavedEnvironmentReconnect(
     throw new Error("Saved environment not found.");
   }
   const nonInteractive = !options.interactive;
+  if (record.autoConnected === true && !(await backgroundComputerMayDial(record))) return;
 
   const connection = environmentConnections.get(environmentId);
   if (!connection) {
@@ -2209,10 +2225,23 @@ async function reconnectAndDiagnose(
   }
 }
 
+/**
+ * The person opened (or reconnected) a computer Uno Work had connected by
+ * itself: from here on it is a computer like any other.
+ */
+export function adoptBackgroundComputer(environmentId: EnvironmentId): void {
+  const record = getSavedEnvironmentRecord(environmentId);
+  if (record?.autoConnected !== true) return;
+  const { autoConnected: _autoConnected, ...adopted } = record;
+  useSavedEnvironmentRegistryStore.getState().upsert(adopted);
+  releaseEconomyGate(environmentId);
+}
+
 export async function reconnectSavedEnvironment(environmentId: EnvironmentId): Promise<void> {
   // A manual reconnect re-arms self-healing: auth prompts are allowed again
   // and the backoff ladder starts over.
   resetSelfHeal(environmentId);
+  adoptBackgroundComputer(environmentId);
   await reconnectAndDiagnose(environmentId, { interactive: true });
 }
 
@@ -2281,6 +2310,11 @@ export async function addSavedEnvironment(input: {
   readonly desktopSsh?: DesktopSshEnvironmentTarget;
   /** The Uno box this connection reaches, when it came from the Uno account. */
   readonly unoBoxId?: number;
+  /**
+   * Uno Work connects it by itself, not the person (accountComputers/). A
+   * computer the person already has stays theirs, with its own name.
+   */
+  readonly background?: boolean;
 }): Promise<SavedEnvironmentRecord> {
   const resolvedTarget = resolveRemotePairingTarget({
     ...(input.pairingUrl !== undefined ? { pairingUrl: input.pairingUrl } : {}),
@@ -2308,9 +2342,15 @@ export async function addSavedEnvironment(input: {
       });
 
   const unoBoxId = input.unoBoxId ?? existingRecord?.unoBoxId;
+  const autoConnected =
+    input.background === true && (existingRecord === null || existingRecord.autoConnected === true);
   const record: SavedEnvironmentRecord = {
     environmentId,
-    label: input.label.trim() || existingRecord?.label || descriptor.label,
+    label:
+      (input.background === true ? existingRecord?.label : undefined) ||
+      input.label.trim() ||
+      existingRecord?.label ||
+      descriptor.label,
     wsBaseUrl: resolvedTarget.wsBaseUrl,
     httpBaseUrl: resolvedTarget.httpBaseUrl,
     createdAt: existingRecord?.createdAt ?? isoNow(),
@@ -2319,6 +2359,7 @@ export async function addSavedEnvironment(input: {
       ? { desktopSsh: input.desktopSsh ?? existingRecord?.desktopSsh }
       : {}),
     ...(unoBoxId !== undefined ? { unoBoxId } : {}),
+    ...(autoConnected ? { autoConnected } : {}),
   };
 
   await persistSavedEnvironmentRecord(record);
@@ -2333,6 +2374,8 @@ export async function addSavedEnvironment(input: {
   // The session just issued replaces whatever was refused before.
   rejectedSavedCredentials.delete(environmentId);
   useSavedEnvironmentRegistryStore.getState().upsert(record);
+  // It just answered: a gate held while it slept must not stop the connection.
+  releaseEconomyGate(environmentId);
   if (staleDesktopSshRecord) {
     await removeSavedEnvironment(staleDesktopSshRecord.environmentId);
   }

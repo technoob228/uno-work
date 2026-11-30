@@ -222,6 +222,40 @@ describe("buildMachineRows", () => {
     expect(others(rows)[0]?.identity.environmentId).toBe("uno-box-9");
   });
 
+  it("folds a computer connected in the background: one row, asleep while its box sleeps", () => {
+    const rowsFor = (status: string, autoConnected: boolean) =>
+      others(
+        buildMachineRows({
+          primaryEnvironmentId: primary,
+          registryMachines: [],
+          savedEnvironments: [
+            {
+              environmentId: "env-ninja" as EnvironmentId,
+              label: "ninjasurfer-work",
+              lastConnectedAt: null,
+              unoBoxId: 46356,
+              ...(autoConnected ? { autoConnected } : {}),
+            },
+          ],
+          connectionStateById: { "env-ninja": "disconnected" },
+          boxes: [box({ id: 46356, name: "ninjasurfer-work", status, workMachine: true })],
+          projectNamesByEnvironmentId: new Map(),
+          now: NOW,
+        }),
+      );
+    expect(rowsFor("sleeping", true)).toHaveLength(1);
+    expect(rowsFor("sleeping", true)[0]).toMatchObject({
+      environmentId: "env-ninja",
+      status: "sleeping",
+      isBackground: true,
+    });
+    // Running with no link is a connection problem, not sleep.
+    expect(rowsFor("running", true)[0]?.status).toBe("offline");
+    // The person's own connection reads as before.
+    expect(rowsFor("sleeping", false)[0]?.status).toBe("offline");
+    expect(rowsFor("sleeping", false)[0]?.isBackground).toBeUndefined();
+  });
+
   it("describes a connection in progress instead of calling it offline silently", () => {
     const rows = buildMachineRows({
       primaryEnvironmentId: primary,

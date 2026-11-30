@@ -6,6 +6,7 @@ import { readEnvironmentApi } from "../../environmentApi";
 import {
   listEnvironmentConnections,
   subscribeEnvironmentConnections,
+  useSavedEnvironmentRegistryStore,
 } from "../../environments/runtime";
 import { useSettings } from "../../hooks/useSettings";
 import { useStore } from "../../store";
@@ -51,6 +52,12 @@ export function BrowserLiveListener() {
   groupingSettingsRef.current = groupingSettings;
 
   const [connectionsVersion, setConnectionsVersion] = useState(0);
+  const backgroundKey = useSavedEnvironmentRegistryStore((state) =>
+    Object.values(state.byId)
+      .filter((record) => record.autoConnected === true)
+      .map((record) => record.environmentId)
+      .join(","),
+  );
   useEffect(
     () => subscribeEnvironmentConnections(() => setConnectionsVersion((value) => value + 1)),
     [],
@@ -58,6 +65,9 @@ export function BrowserLiveListener() {
 
   useEffect(() => {
     const unsubscribers = listEnvironmentConnections().map((connection) => {
+      // A background computer (connected by Uno Work, not opened by the person
+      // yet) doesn't drive this device: no browser, panels or windows here.
+      if (backgroundKey.split(",").includes(connection.environmentId)) return undefined;
       const environmentId = connection.environmentId;
       const api = readEnvironmentApi(environmentId);
       if (!api) return undefined;
@@ -170,7 +180,7 @@ export function BrowserLiveListener() {
     return () => {
       for (const unsubscribe of unsubscribers) unsubscribe?.();
     };
-  }, [connectionsVersion]);
+  }, [backgroundKey, connectionsVersion]);
 
   return null;
 }

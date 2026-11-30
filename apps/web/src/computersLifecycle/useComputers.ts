@@ -30,7 +30,11 @@ const STATE_POLL_MS = 60_000;
 export function useComputersHostId(): EnvironmentId | null {
   const rows = useMachineRows();
   return useMemo(() => {
-    const boxes = rows.filter((row) => row.kind === "uno_box" && row.environmentId !== null);
+    // A background computer (connected by Uno Work, not opened yet) never answers
+    // for the person's own computers.
+    const boxes = rows.filter(
+      (row) => row.kind === "uno_box" && row.environmentId !== null && row.isBackground !== true,
+    );
     const primary = boxes.find((row) => row.isPrimary);
     if (primary) return primary.environmentId;
     return boxes.find((row) => row.status === "online")?.environmentId ?? null;

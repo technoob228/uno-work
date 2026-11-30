@@ -260,19 +260,22 @@ function AsleepTile(props: {
 }) {
   const row = props.switcher.accountBoxes.find((box) => box.key === props.computer.key) ?? null;
   const waking = row !== null && props.switcher.connecting?.boxId === row.box?.id;
+  const asleep = props.computer.status === "sleeping";
   return (
     <Tile
       computer={{ ...props.computer, cloud: props.computer.cloud ?? true }}
       index={props.index}
       active={false}
-      dot="bg-info"
+      dot={asleep ? "bg-info" : "bg-muted-foreground/40"}
       badge={0}
       dim
       busy={waking}
       tip={
         waking && props.switcher.connecting
           ? props.switcher.connecting.label
-          : "Asleep · click to wake it (about 20 s)"
+          : asleep
+            ? "Asleep · click to wake it (about 20 s)"
+            : "Not connected · click to open it"
       }
       onPick={props.onPick}
     />

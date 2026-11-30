@@ -759,6 +759,8 @@ describe("wsApi", () => {
 
   it("reads and writes persistence through the desktop bridge when available", async () => {
     const clientSettings = {
+      accountComputersDeclined: [],
+      accountComputersSince: null,
       autoOpenPlanSidebar: false,
       planModeEnabled: false,
       planLimitSwitch: "ask" as const,
@@ -841,6 +843,8 @@ describe("wsApi", () => {
     const { createLocalApi } = await import("./localApi");
     const api = createLocalApi(rpcClientMock as never);
     const clientSettings = {
+      accountComputersDeclined: [],
+      accountComputersSince: null,
       autoOpenPlanSidebar: false,
       planModeEnabled: false,
       planLimitSwitch: "ask" as const,
