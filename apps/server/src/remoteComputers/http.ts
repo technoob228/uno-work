@@ -22,6 +22,7 @@ import { authenticateOwnerSession, respondToAuthError } from "../manager/http.ts
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { ProviderRegistry } from "../provider/Services/ProviderRegistry.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 import { REMOTE_CHATS_PATH } from "./RemoteComputers.ts";
 import {
   assistantDisplayName,
@@ -47,11 +48,16 @@ export const makeHost = Effect.gen(function* () {
   const engine = yield* OrchestrationEngineService;
   const projections = yield* ProjectionSnapshotQuery;
   const providers = yield* ProviderRegistry;
+  const settings = yield* ServerSettingsService;
   const { stateDir } = yield* ServerConfig;
   return makeRemoteChatHost({
     engine,
     projections,
     getProviders: providers.getProviders,
+    getHarnessUnoCredits: settings.getSettings.pipe(
+      Effect.map((value) => value.harnessUnoCredits),
+      Effect.orElseSucceed(() => ({})),
+    ),
     incoming: {
       record: (entry) =>
         Effect.promise(() => recordIncomingRemoteChat(stateDir, entry)).pipe(

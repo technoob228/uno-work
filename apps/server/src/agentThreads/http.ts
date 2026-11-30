@@ -109,6 +109,9 @@ const makeRequestContext = Effect.gen(function* () {
           remote: {
             resolveTarget: remoteComputers.resolveTarget,
             startChat: remoteComputers.startChat,
+            outgoing: remoteComputers.outgoing,
+            chatStatus: remoteComputers.chatStatus,
+            computerAwake: remoteComputers.computerAwake,
             assistantName: (projectId: string) =>
               Effect.gen(function* () {
                 const project = yield* projections

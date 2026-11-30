@@ -6,6 +6,7 @@ import {
   type OrchestrationThread,
   type OrchestrationThreadShell,
   type ProjectId,
+  type ServerProvider,
   type ThreadId,
 } from "@t3tools/contracts";
 import { Effect, Option } from "effect";
@@ -62,6 +63,7 @@ function host(options: {
   readonly ledger?: ReadonlyMap<string, string>;
   /** The chat's last answer; the short default otherwise. */
   readonly answer?: string;
+  readonly providers?: ReadonlyArray<ServerProvider>;
 }) {
   const projects = options.projects ?? [project(SITE), project(UNO)];
   const threads = new Map((options.threads ?? []).map((entry) => [entry.id as string, entry]));
@@ -119,7 +121,7 @@ function host(options: {
         ),
       getFirstActiveThreadIdByProjectId: () => Effect.succeed(Option.none()),
     },
-    getProviders: Effect.succeed([]),
+    getProviders: Effect.succeed(options.providers ?? []),
     incoming: {
       record: (entry) => Effect.sync(() => void incoming.push(entry)),
       list: Effect.sync(() => [...incoming]),
@@ -294,6 +296,65 @@ describe("remote chat host", () => {
     });
     expect(items.some((item) => item["threadId"] === "person")).toBe(false);
     expect(items.some((item) => item["threadId"] === "uno-main")).toBe(false);
+  });
+});
+
+describe("the AI a chat from another computer starts on", () => {
+  const provider = (driver: string, models: ReadonlyArray<string>, patch: object = {}) =>
+    ({
+      instanceId: driver,
+      driver,
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: T0,
+      models: models.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null })),
+      slashCommands: [],
+      skills: [],
+      ...patch,
+    }) as unknown as ServerProvider;
+  const claude = provider("claudeAgent", ["claude-opus-5-5"]);
+  const signedOutCodex = provider("codex", ["gpt-5-codex"], {
+    auth: { status: "unauthenticated" },
+  });
+  const onCodex = project(SITE, {
+    defaultModelSelection: { instanceId: "codex", model: "gpt-5-codex" } as never,
+  });
+  const startedOn = (dispatched: ReturnType<typeof host>["dispatched"]) =>
+    dispatched.flatMap(({ command }) =>
+      command.type === "thread.create" ? [command.modelSelection.instanceId as string] : [],
+    );
+
+  it("a harness asked for by name and signed out here: refused, nothing starts", async () => {
+    const { remoteHost, dispatched } = host({ providers: [claude, signedOutCodex] });
+    const reply = await Effect.runPromise(
+      remoteHost.create({ text: "Fix", provider: "codex", startedBy }),
+    );
+    expect(reply).toMatchObject({ status: 409, body: { error: "harness_not_ready" } });
+    expect(dispatched).toHaveLength(0);
+  });
+
+  it("nobody named one and the project's default is signed out: one that works takes it", async () => {
+    const { remoteHost, dispatched } = host({
+      projects: [onCodex],
+      providers: [claude, signedOutCodex],
+    });
+    const reply = await Effect.runPromise(
+      remoteHost.create({ text: "Fix", projectId: SITE, startedBy }),
+    );
+    expect(reply.status).toBe(200);
+    expect(startedOn(dispatched)).toEqual(["claudeAgent"]);
+  });
+
+  it("nothing works here: refused, not started to die", async () => {
+    const { remoteHost, dispatched } = host({ projects: [onCodex], providers: [signedOutCodex] });
+    const reply = await Effect.runPromise(
+      remoteHost.create({ text: "Fix", projectId: SITE, startedBy }),
+    );
+    expect(reply).toMatchObject({ status: 409, body: { error: "harness_not_ready" } });
+    expect(dispatched).toHaveLength(0);
   });
 });
 

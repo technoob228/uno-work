@@ -54,6 +54,7 @@ import { makeRegisterFolder } from "../agentThreads/registerFolder.ts";
 import { owningAssistant } from "../assistants/localAssistantStore.ts";
 import { selectAutoBootstrapModelSelection } from "../provider/autoBootstrapModelSelection.ts";
 import { clipMiddle, isAssistantConversationThread } from "../manager/assistantPush.ts";
+import { selectionNotReadyMessage } from "../manager/personRouting.ts";
 import { workStatusState } from "../manager/workStatus.ts";
 import { systemCommandOrigin } from "../orchestration/commandOrigin.ts";
 import { capRuntimeMode, inheritProjectThreadModes } from "../orchestration/projectThreadModes.ts";
@@ -89,6 +90,8 @@ export interface RemoteChatHostDeps {
     | "getFirstActiveThreadIdByProjectId"
   >;
   readonly getProviders: Effect.Effect<ReadonlyArray<ServerProvider>>;
+  /** Settings `harnessUnoCredits`: harnesses allowed to run on Uno credits here. */
+  readonly getHarnessUnoCredits?: Effect.Effect<Readonly<Record<string, boolean>>>;
   readonly incoming: {
     readonly record: (entry: IncomingRemoteChat) => Effect.Effect<void>;
     readonly list: Effect.Effect<ReadonlyArray<IncomingRemoteChat>>;
@@ -270,13 +273,21 @@ export function makeRemoteChatHost(deps: RemoteChatHostDeps) {
     Effect.gen(function* () {
       const provider = input.provider?.trim();
       const model = input.model?.trim();
+      const providers = yield* deps.getProviders;
+      const uno = deps.getHarnessUnoCredits === undefined ? {} : yield* deps.getHarnessUnoCredits;
+      const notReady = (selection: ModelSelection) =>
+        selectionNotReadyMessage(selection, providers, uno);
       if (provider !== undefined && provider.length > 0) {
         const resolved = resolveProviderModelSelection({
           provider,
           model: model !== undefined && model.length > 0 ? model : undefined,
-          providers: yield* deps.getProviders,
+          providers,
         });
-        return resolved.ok ? resolved.selection : fail(400, "invalid_provider", resolved.message);
+        if (!resolved.ok) return fail(400, "invalid_provider", resolved.message);
+        // Asked for by name and signed out here: said now, not by a chat that
+        // dies on its first turn (30.11, Codex with a revoked sign-in).
+        const reason = notReady(resolved.selection);
+        return reason === null ? resolved.selection : fail(409, "harness_not_ready", reason);
       }
       const base =
         project.defaultModelSelection ??
@@ -288,9 +299,26 @@ export function makeRemoteChatHost(deps: RemoteChatHostDeps) {
           'This computer has no default AI for that project — pass "provider" (e.g. "claudeAgent", "codex", "uno").',
         );
       }
-      return model !== undefined && model.length > 0
-        ? ({ instanceId: base.instanceId, model } satisfies ModelSelection)
-        : base;
+      const reason = notReady(base);
+      if (reason === null) {
+        return model !== undefined && model.length > 0
+          ? ({ instanceId: base.instanceId, model } satisfies ModelSelection)
+          : base;
+      }
+      // Nobody named the harness and the default one can't start here: the
+      // one that can takes the chat. A named model belongs to its harness.
+      const ready = selectAutoBootstrapModelSelection(
+        providers.filter(
+          (entry) => notReady({ instanceId: entry.instanceId, model: base.model }) === null,
+        ),
+      );
+      if (ready === null || (model !== undefined && model.length > 0)) {
+        return fail(409, "harness_not_ready", reason);
+      }
+      yield* Effect.logInfo("remote chat: default harness not ready, using another").pipe(
+        Effect.annotateLogs({ from: base.instanceId, to: ready.instanceId }),
+      );
+      return ready;
     });
 
   /**
