@@ -4,7 +4,7 @@
  * Wraps the pure rule in `defaultEnvironment.ts` with the live machine list
  * and the `defaultEnvironmentId` setting. Candidates are the machines this
  * client can actually reach: the daemon serving the page and every saved
- * connection — a box on the account that was never linked is not somewhere
+ * connection the person made or opened — a box on the account that was never linked is not somewhere
  * the app can land.
  */
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -42,7 +42,9 @@ export function useDefaultEnvironment(): DefaultEnvironmentModel {
   const candidates = useMemo<ReadonlyArray<DefaultEnvironmentCandidateOption>>(
     () =>
       rows.flatMap((row) =>
-        row.environmentId !== null && (row.isPrimary || row.isSavedConnection)
+        row.environmentId !== null &&
+        row.isBackground !== true &&
+        (row.isPrimary || row.isSavedConnection)
           ? [
               {
                 environmentId: row.environmentId,

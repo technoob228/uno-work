@@ -3127,7 +3127,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "chat_status",
     group: "chats",
     description:
-      "Status and last messages of a chat. waitMs holds the call while it is running — use it to wait for a result instead of polling. Each message says who wrote it (you, assistant, human). To read further back, set before to how many of the newest messages to skip (totalMessages says how many there are); a message marked truncated goes on with textOffset.",
+      "Status and last messages of a chat (one you started on another computer: its state and last answer). waitMs holds the call while it is running — use it to wait for a result instead of polling. Each message says who wrote it (you, assistant, human). To read further back, set before to how many of the newest messages to skip (totalMessages says how many there are); a message marked truncated goes on with textOffset.",
     inputSchema: {
       type: "object",
       properties: {

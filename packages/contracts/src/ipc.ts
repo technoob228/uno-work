@@ -577,6 +577,12 @@ export interface PersistedSavedEnvironmentRecord {
    * wake it, even when the daemon inside does not know which box it is.
    */
   unoBoxId?: number;
+  /**
+   * Uno Work connected this account computer by itself and the person has not
+   * opened it yet: it stays in the background (never woken, never driving this
+   * device). Absent once the person opens it or connects it themselves.
+   */
+  autoConnected?: boolean;
 }
 
 export type DesktopServerExposureMode = "local-only" | "network-accessible";

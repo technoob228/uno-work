@@ -28,6 +28,7 @@ const BrowserSavedEnvironmentRecordSchema = Schema.Struct({
     }),
   ),
   unoBoxId: Schema.optionalKey(Schema.Number),
+  autoConnected: Schema.optionalKey(Schema.Boolean),
   bearerToken: Schema.optionalKey(Schema.String),
 });
 type BrowserSavedEnvironmentRecord = typeof BrowserSavedEnvironmentRecordSchema.Type;
@@ -39,9 +40,16 @@ const BrowserSavedEnvironmentRegistryDocumentSchema = Schema.Struct({
 type BrowserSavedEnvironmentRegistryDocument =
   typeof BrowserSavedEnvironmentRegistryDocumentSchema.Type;
 
-/** Carries the optional box id over without a spread inside `map` callbacks. */
-function withUnoBoxId<T extends object>(record: T, unoBoxId: number | undefined): T {
-  return unoBoxId === undefined ? record : Object.assign(record, { unoBoxId });
+/** Carries the optional box fields over without a spread inside `map` callbacks. */
+function withBoxFields<T extends object>(
+  record: T,
+  source: Pick<PersistedSavedEnvironmentRecord, "unoBoxId" | "autoConnected">,
+): T {
+  if (source.unoBoxId !== undefined) Object.assign(record, { unoBoxId: source.unoBoxId });
+  if (source.autoConnected !== undefined) {
+    Object.assign(record, { autoConnected: source.autoConnected });
+  }
+  return record;
 }
 
 function hasWindow(): boolean {
@@ -59,6 +67,7 @@ function toPersistedSavedEnvironmentRecord(
     createdAt: record.createdAt,
     lastConnectedAt: record.lastConnectedAt,
     ...(record.unoBoxId !== undefined ? { unoBoxId: record.unoBoxId } : {}),
+    ...(record.autoConnected !== undefined ? { autoConnected: record.autoConnected } : {}),
   };
   return record.desktopSsh ? { ...nextRecord, desktopSsh: record.desktopSsh } : nextRecord;
 }
@@ -153,6 +162,7 @@ export function writeBrowserSavedEnvironmentRegistry(
             lastConnectedAt: record.lastConnectedAt,
             ...(record.desktopSsh ? { desktopSsh: record.desktopSsh } : {}),
             ...(record.unoBoxId !== undefined ? { unoBoxId: record.unoBoxId } : {}),
+            ...(record.autoConnected !== undefined ? { autoConnected: record.autoConnected } : {}),
             bearerToken,
           }
         : toPersistedSavedEnvironmentRecord(record);
@@ -193,7 +203,7 @@ export function writeBrowserSavedEnvironmentSecret(
         lastConnectedAt: record.lastConnectedAt,
         bearerToken: secret,
       };
-      withUnoBoxId(nextRecord, record.unoBoxId);
+      withBoxFields(nextRecord, record);
       return record.desktopSsh ? { ...nextRecord, desktopSsh: record.desktopSsh } : nextRecord;
     }),
   });

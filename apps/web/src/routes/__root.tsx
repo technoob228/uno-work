@@ -24,6 +24,7 @@ import { ConnectComputerDialog } from "../components/localComputer/ConnectComput
 import { AddComputerWindow } from "../components/computersLifecycle/AddComputerWindow";
 import { LifecycleConfirmDialogs } from "../components/computersLifecycle/ComputerActions";
 import { useComputersLifecycleOn } from "../computersLifecycle/flag";
+import { AccountComputersSync } from "../accountComputers/AccountComputersSync";
 import { ComputersLifecycleSync } from "../computersLifecycle/useComputers";
 import { ImportProgress } from "../components/localComputer/ImportScreens";
 import { NewProjectDialog } from "../components/newProject/NewProjectDialog";
@@ -249,6 +250,7 @@ function RootRouteView() {
         </AppSidebarLayout>
         <NewProjectDialog />
         <ConnectComputerDialog />
+        <AccountComputersSync />
         <ComputersLifecycleSync />
         {lifecycleOn ? (
           <>

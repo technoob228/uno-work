@@ -46,9 +46,16 @@ function writeJsonFile(filePath: string, value: unknown): void {
   FS.renameSync(tempPath, filePath);
 }
 
-/** Carries the optional box id over without a spread inside `map` callbacks. */
-function withUnoBoxId<T extends object>(record: T, unoBoxId: number | undefined): T {
-  return unoBoxId === undefined ? record : Object.assign(record, { unoBoxId });
+/** Carries the optional box fields over without a spread inside `map` callbacks. */
+function withBoxFields<T extends object>(
+  record: T,
+  source: Pick<PersistedSavedEnvironmentRecord, "unoBoxId" | "autoConnected">,
+): T {
+  if (source.unoBoxId !== undefined) Object.assign(record, { unoBoxId: source.unoBoxId });
+  if (source.autoConnected !== undefined) {
+    Object.assign(record, { autoConnected: source.autoConnected });
+  }
+  return record;
 }
 
 function isPersistedSavedEnvironmentStorageRecord(
@@ -69,6 +76,7 @@ function isPersistedSavedEnvironmentStorageRecord(
         (value.desktopSsh.username === null || typeof value.desktopSsh.username === "string") &&
         (value.desktopSsh.port === null || typeof value.desktopSsh.port === "number"))) &&
     (value.unoBoxId === undefined || typeof value.unoBoxId === "number") &&
+    (value.autoConnected === undefined || typeof value.autoConnected === "boolean") &&
     (value.encryptedBearerToken === undefined || typeof value.encryptedBearerToken === "string")
   );
 }
@@ -97,6 +105,7 @@ function toPersistedSavedEnvironmentRecord(
     createdAt: record.createdAt,
     lastConnectedAt: record.lastConnectedAt,
     ...(record.unoBoxId !== undefined ? { unoBoxId: record.unoBoxId } : {}),
+    ...(record.autoConnected !== undefined ? { autoConnected: record.autoConnected } : {}),
   };
   return record.desktopSsh ? { ...nextRecord, desktopSsh: record.desktopSsh } : nextRecord;
 }
@@ -150,6 +159,7 @@ export function writeSavedEnvironmentRegistry(
             lastConnectedAt: record.lastConnectedAt,
             ...(record.desktopSsh ? { desktopSsh: record.desktopSsh } : {}),
             ...(record.unoBoxId !== undefined ? { unoBoxId: record.unoBoxId } : {}),
+            ...(record.autoConnected !== undefined ? { autoConnected: record.autoConnected } : {}),
             encryptedBearerToken,
           }
         : record;
@@ -214,7 +224,7 @@ export function writeSavedEnvironmentSecret(input: {
         lastConnectedAt: record.lastConnectedAt,
         encryptedBearerToken,
       };
-      withUnoBoxId(nextRecord, record.unoBoxId);
+      withBoxFields(nextRecord, record);
       return record.desktopSsh ? { ...nextRecord, desktopSsh: record.desktopSsh } : nextRecord;
     }),
   } satisfies SavedEnvironmentRegistryDocument);

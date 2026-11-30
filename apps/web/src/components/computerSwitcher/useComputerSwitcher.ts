@@ -112,10 +112,12 @@ export function useSwitcherMachines(): SwitcherMachine[] {
     const kindById = new Map<string, MachineKind>();
     // Names from the same fold: a box shows its Uno name, never the guest hostname.
     const labelById = new Map<string, string>();
+    const asleepIds = new Set<string>();
     for (const row of machineRows) {
       if (row.environmentId) {
         kindById.set(row.environmentId, row.kind);
         labelById.set(row.environmentId, row.label);
+        if (row.status === "sleeping") asleepIds.add(row.environmentId);
       }
     }
 
@@ -163,11 +165,13 @@ export function useSwitcherMachines(): SwitcherMachine[] {
         return {
           id: record.environmentId,
           name: labelById.get(record.environmentId) ?? descriptor?.label ?? record.label,
-          meta: formatSavedEnvironmentStatusMeta({
-            connectionState,
-            lastSynchronizedAt: runtime?.lastSynchronizedAt ?? null,
-            details,
-          }),
+          meta: asleepIds.has(record.environmentId)
+            ? `Asleep, wakes when you open it · ${details}`
+            : formatSavedEnvironmentStatusMeta({
+                connectionState,
+                lastSynchronizedAt: runtime?.lastSynchronizedAt ?? null,
+                details,
+              }),
           kind: kindById.get(record.environmentId) ?? deriveMachineKind({ descriptor }),
           connectionState,
           isPrimary: false,

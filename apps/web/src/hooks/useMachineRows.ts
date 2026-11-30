@@ -83,6 +83,7 @@ export function useMachineRows(options?: UseMachineRowsOptions): ReadonlyArray<M
         label: record.label,
         lastConnectedAt: record.lastConnectedAt,
         unoBoxId: record.unoBoxId,
+        autoConnected: record.autoConnected,
       })),
       connectionStateById,
       boxes: cloud?.connected ? cloud.boxes : [],

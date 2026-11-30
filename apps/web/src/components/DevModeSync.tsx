@@ -4,7 +4,10 @@ import { useEffect, useRef } from "react";
 import { readDevModeState, useDevMode, writeDevModeState } from "../devMode";
 import { reconcileDevMode } from "../devMode.logic";
 import { usePrimaryEnvironmentId } from "../environments/primary";
-import { useSavedEnvironmentRuntimeStore } from "../environments/runtime";
+import {
+  useSavedEnvironmentRegistryStore,
+  useSavedEnvironmentRuntimeStore,
+} from "../environments/runtime";
 import { updateEnvironmentSettings } from "../environments/settings/serverSettings";
 import { useServerConfig } from "../rpc/serverState";
 
@@ -19,13 +22,21 @@ export function DevModeSync() {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const primaryConfig = useServerConfig();
   const savedEnvironments = useSavedEnvironmentRuntimeStore((state) => state.byId);
+  const savedRegistry = useSavedEnvironmentRegistryStore((state) => state.byId);
   const tried = useRef(new Set<string>());
 
   useEffect(() => {
+    const background = new Set(
+      Object.values(savedRegistry)
+        .filter((record) => record.autoConnected === true)
+        .map((record) => record.environmentId as string),
+    );
     const computers: Array<[EnvironmentId, ServerConfig]> = [];
     if (primaryEnvironmentId && primaryConfig)
       computers.push([primaryEnvironmentId, primaryConfig]);
     for (const [id, runtime] of Object.entries(savedEnvironments)) {
+      // A background computer (not opened by the person yet) changes nothing here.
+      if (background.has(id)) continue;
       if (id !== primaryEnvironmentId && runtime.serverConfig) {
         computers.push([id as EnvironmentId, runtime.serverConfig]);
       }
@@ -57,7 +68,7 @@ export function DevModeSync() {
         });
       }
     }
-  }, [devMode, primaryConfig, primaryEnvironmentId, savedEnvironments]);
+  }, [devMode, primaryConfig, primaryEnvironmentId, savedEnvironments, savedRegistry]);
 
   return null;
 }

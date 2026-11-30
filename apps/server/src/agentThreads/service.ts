@@ -23,6 +23,7 @@
  */
 import {
   CommandId,
+  type ManagerRemoteChatStatus,
   MessageId,
   type ModelSelection,
   type OrchestrationCommand,
@@ -61,6 +62,7 @@ import type {
   RemoteChatStartInput,
   RemoteTarget,
 } from "../remoteComputers/RemoteComputers.ts";
+import type { OutgoingRemoteChat } from "../remoteComputers/remoteChatStore.ts";
 import type { RemoteComputerError } from "../remoteComputers/remoteDaemonClient.ts";
 import {
   portableFolder,
@@ -123,6 +125,15 @@ export interface AgentThreadsRemoteDeps {
   }) => Effect.Effect<void>;
   /** This computer's home, to send a local project's folder portably. */
   readonly home: string;
+  /** Chats started from here on other computers, with the last status seen. */
+  readonly outgoing?: Effect.Effect<ReadonlyArray<OutgoingRemoteChat>>;
+  readonly chatStatus?: (input: {
+    readonly boxId: number;
+    readonly computerName: string;
+    readonly threadId: string;
+  }) => Effect.Effect<ManagerRemoteChatStatus, RemoteComputerError>;
+  /** Asked of the account's list: never wakes the computer. */
+  readonly computerAwake?: (boxId: number) => Effect.Effect<boolean>;
 }
 
 export interface AgentThreadsReply {
@@ -221,6 +232,9 @@ export interface AgentThreadsDeps {
   readonly sleep?: (ms: number) => Effect.Effect<void>;
   readonly nowMs?: () => number;
 }
+
+/** How often a chat on another computer is asked while the caller waits. */
+const REMOTE_POLL_MS = 5_000;
 
 /** Short-circuit reply: raised inside a handler, rendered as-is. */
 class Reply extends Data.TaggedError("AgentThreadsReply")<AgentThreadsReply> {}
@@ -979,6 +993,8 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
       Effect.gen(function* () {
         const elsewhere = yield* handedElsewhereStatus(caller, input.threadId);
         if (elsewhere !== null) return elsewhere;
+        const remoteStatus = yield* ownRemoteStatus(caller, input);
+        if (remoteStatus !== null) return remoteStatus;
         let shell = yield* loadReachable(caller, input.threadId);
         const limit = clampInteger(input.limit, {
           fallback: AGENT_THREAD_DEFAULT_MESSAGE_LIMIT,
@@ -1113,6 +1129,75 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
       return yield* deps.handedElsewhere.status({ callerThreadId: caller.id, chatThreadId });
     });
 
+  /** A chat the caller itself started on another computer (chat_create, computerId). */
+  const ownRemoteChat = (caller: OrchestrationThreadShell, rawThreadId: string | undefined) =>
+    Effect.gen(function* () {
+      const id = rawThreadId?.trim() ?? "";
+      if (id.length === 0 || deps.remote?.outgoing === undefined) return null;
+      const chats = yield* deps.remote.outgoing;
+      return (
+        chats.find((chat) => chat.threadId === id && chat.conversationThreadId === caller.id) ??
+        null
+      );
+    });
+
+  /** chat_status of such a chat; a sleeping computer isn't woken: the last status seen. */
+  const ownRemoteStatus = (
+    caller: OrchestrationThreadShell,
+    input: { readonly threadId: string | undefined; readonly waitMs: string | null },
+  ) =>
+    Effect.gen(function* () {
+      const chat = yield* ownRemoteChat(caller, input.threadId);
+      const remote = deps.remote;
+      if (chat === null || remote?.chatStatus === undefined) return null;
+      const readStatus = remote.chatStatus;
+      const target = {
+        boxId: chat.boxId,
+        computerName: chat.computerName,
+        threadId: chat.threadId,
+      };
+      const read = Effect.gen(function* () {
+        const awake = remote.computerAwake ? yield* remote.computerAwake(chat.boxId) : true;
+        if (!awake) {
+          return { title: chat.title, state: chat.state, lastMessage: chat.lastMessage, awake };
+        }
+        const status = yield* readStatus(target).pipe(
+          Effect.catch((error) =>
+            fail(error.code === "not_found" ? 404 : 409, `computer_${error.code}`, error.message),
+          ),
+        );
+        return { ...status, awake };
+      });
+      const waitMs = clampInteger(input.waitMs, {
+        fallback: 0,
+        min: 0,
+        max: AGENT_THREAD_MAX_WAIT_MS,
+      });
+      const deadline = nowMs() + waitMs;
+      let status = yield* read;
+      while (status.awake && status.state === "running" && nowMs() < deadline) {
+        yield* sleep(
+          Math.max(1, Math.min(Math.max(pollIntervalMs, REMOTE_POLL_MS), deadline - nowMs())),
+        );
+        status = yield* read;
+      }
+      return {
+        status: 200,
+        body: {
+          id: chat.threadId,
+          title: status.title,
+          relation: "child",
+          status: status.state,
+          computer: { id: chat.boxId, name: chat.computerName, awake: status.awake },
+          messages:
+            status.lastMessage === null
+              ? []
+              : [{ role: "assistant", author: "assistant", text: status.lastMessage }],
+          note: `Runs on ${chat.computerName}: its state and last answer are here, the whole chat is there.`,
+        },
+      } satisfies AgentThreadsReply;
+    });
+
   const sendMessage = (
     authorization: BridgeAuthorization | null,
     input: { readonly threadId: string | undefined; readonly body: unknown },
@@ -1244,7 +1329,11 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
   ) =>
     run("call-person", authorization, (caller) =>
       Effect.gen(function* () {
-        const target = yield* loadSelfOrReachable(caller, input.threadId);
+        // A chat on another computer has no bell here: the person is called
+        // into the chat that started it, which says what is needed there.
+        const remoteChat = yield* ownRemoteChat(caller, input.threadId);
+        const target =
+          remoteChat === null ? yield* loadSelfOrReachable(caller, input.threadId) : caller;
         const rawReason = asBody(input.body)?.reason;
         if (rawReason !== undefined && rawReason !== null && typeof rawReason !== "string") {
           return yield* fail(400, "invalid_payload", "reason должен быть строкой.");
@@ -1267,7 +1356,15 @@ export function makeAgentThreadsHandlers(deps: AgentThreadsDeps) {
           callerThreadId: caller.id,
           threadId: target.id,
         });
-        return ok({ threadId: target.id, owner: "person" });
+        return ok({
+          threadId: target.id,
+          owner: "person",
+          ...(remoteChat === null
+            ? {}
+            : {
+                note: `That chat runs on ${remoteChat.computerName}, so the person was called into this one. Say here what they should do in “${remoteChat.title}” on ${remoteChat.computerName}.`,
+              }),
+        });
       }),
     );
 

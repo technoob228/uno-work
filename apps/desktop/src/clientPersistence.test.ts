@@ -49,6 +49,8 @@ function makeSecretStorage(available: boolean): DesktopSecretStorage {
 }
 
 const clientSettings: ClientSettings = {
+  accountComputersDeclined: [],
+  accountComputersSince: null,
   autoOpenPlanSidebar: false,
   planModeEnabled: false,
   planLimitSwitch: "ask",
@@ -95,6 +97,8 @@ const savedRegistryRecord: PersistedSavedEnvironmentRecord = {
   wsBaseUrl: "wss://remote.example.com/",
   createdAt: "2026-04-09T00:00:00.000Z",
   lastConnectedAt: "2026-04-09T01:00:00.000Z",
+  unoBoxId: 46356,
+  autoConnected: true,
   desktopSsh: {
     alias: "devbox",
     hostname: "devbox.example.com",

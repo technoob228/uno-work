@@ -40,6 +40,7 @@ import { lifecycle } from "../../computersLifecycle/store";
 import { useDevMode } from "../../devMode";
 import { localComputer } from "../../localComputer/localComputerStore";
 import { useMyComputers } from "../../localComputer/useMyComputers";
+import { declineAccountComputer } from "../../accountComputers/decline";
 import {
   removeSavedEnvironment,
   useSavedEnvironmentRegistryStore,
@@ -379,6 +380,7 @@ export function WorkspaceSettings() {
           await removeMachine.mutateAsync({ environmentId: row.environmentId });
         }
         if (row.isSavedConnection) {
+          declineAccountComputer(row.environmentId, row.box?.id);
           await removeSavedEnvironment(row.environmentId);
         }
       } finally {

@@ -310,6 +310,56 @@ describe("addSavedEnvironment", () => {
     await resetEnvironmentServiceForTests();
   });
 
+  it("marks a computer connected in the background until the person opens it", async () => {
+    mockWriteSavedEnvironmentBearerToken.mockResolvedValue(true);
+    const { addSavedEnvironment, adoptBackgroundComputer, resetEnvironmentServiceForTests } =
+      await import("./service");
+    const pairing = { label: "ninjasurfer-work", host: "remote.example.com", pairingCode: "1" };
+
+    const record = await addSavedEnvironment({ ...pairing, unoBoxId: 46356, background: true });
+    expect(record).toMatchObject({ unoBoxId: 46356, autoConnected: true });
+
+    adoptBackgroundComputer(record.environmentId);
+    expect(mockSavedRecords).toHaveLength(1);
+    expect(mockSavedRecords[0]).not.toHaveProperty("autoConnected");
+
+    // Renewed later by Uno Work: still the person's, under their name for it.
+    const again = await addSavedEnvironment({
+      ...pairing,
+      label: "box-46356",
+      unoBoxId: 46356,
+      background: true,
+    });
+    expect(again).not.toHaveProperty("autoConnected");
+    expect(again.label).not.toBe("box-46356");
+
+    await resetEnvironmentServiceForTests();
+  });
+
+  it("never dials a background computer while the account can't say it is running", async () => {
+    mockReadSavedEnvironmentBearerToken.mockResolvedValue("bearer-token");
+    mockSavedRecords = [
+      {
+        environmentId: EnvironmentId.make("environment-1"),
+        label: "ninjasurfer-work",
+        httpBaseUrl: "https://remote.example.com/",
+        wsBaseUrl: "wss://remote.example.com/",
+        createdAt: "2026-11-30T00:00:00.000Z",
+        lastConnectedAt: null,
+        unoBoxId: 46356,
+        autoConnected: true,
+      },
+    ];
+    const { resetEnvironmentServiceForTests } = await import("./service");
+    const { healSavedEnvironment } = await import("./selfHeal");
+
+    await healSavedEnvironment(EnvironmentId.make("environment-1"), "test");
+    expect(mockCreateEnvironmentConnection).not.toHaveBeenCalled();
+    expect(mockFetchRemoteSessionState).not.toHaveBeenCalled();
+
+    await resetEnvironmentServiceForTests();
+  });
+
   it("removes an older ssh record when the same target returns a new environment id", async () => {
     mockWriteSavedEnvironmentBearerToken.mockResolvedValue(true);
     mockFetchSshEnvironmentDescriptor.mockResolvedValue({

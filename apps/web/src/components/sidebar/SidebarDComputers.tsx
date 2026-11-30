@@ -18,13 +18,19 @@ import { cn } from "~/lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { isComputerDimmed, type SidebarDComputer } from "./sidebarDView.logic";
 
-/** Every computer the sidebar can name: connected ones and the ones asleep on the account. */
+/** Every computer the sidebar can name: connected ones and the account's own not connected yet. */
 export function useSidebarDComputers(): ReadonlyArray<SidebarDComputer> {
   const rows = useMachineRows();
   return useMemo(
     () =>
       rows
-        .filter((row) => row.environmentId !== null || row.status === "sleeping")
+        .filter(
+          (row) =>
+            row.environmentId !== null ||
+            row.status === "sleeping" ||
+            // Running, just not connected here (yet): still the person's computer.
+            (row.status === "online" && row.box?.workMachine === true),
+        )
         .map((row) => ({
           environmentId: row.environmentId,
           key: row.key,
@@ -160,7 +166,9 @@ export function SidebarDComputerHeader(props: {
         ? "Not reachable"
         : props.isThis
           ? "This computer"
-          : null;
+          : computer.environmentId === null
+            ? "Not connected"
+            : null;
   return (
     <li className="group/computer list-none pt-1" data-testid="sidebar-d-computer">
       <button

@@ -114,6 +114,11 @@ function EconomyPresenceFor({
   readonly environmentId: EnvironmentId;
   readonly gateKey: string;
 }) {
+  // A background computer (connected by Uno Work, not opened yet): a click
+  // anywhere in this window is not a reason to keep it awake or to wake it.
+  const background = useSavedEnvironmentRegistryStore(
+    (state) => state.byId[environmentId]?.autoConnected === true,
+  );
   const presence = useRef<UnoEconomyPresence | null>(null);
   const lastSentInput = useRef(0);
 
@@ -122,6 +127,7 @@ function EconomyPresenceFor({
     let holdTimer: ReturnType<typeof setTimeout> | null = null;
 
     const primary = gateKey === PRIMARY_GATE_KEY;
+    const inputAt = () => (background ? null : lastInputAt);
     const call = async (input: boolean) => {
       const api = readEnvironmentApi(environmentId);
       if (!api) return;
@@ -132,7 +138,7 @@ function EconomyPresenceFor({
         if (disposed) return;
         presence.current = next;
         if (primary && pillState === "waking") setPill(null);
-        if (isEconomyGateHeld(gateKey) && !shouldHoldReconnect(next, lastInputAt, Date.now())) {
+        if (isEconomyGateHeld(gateKey) && !shouldHoldReconnect(next, inputAt(), Date.now())) {
           // The console changed its mind (an agent started, a message came).
           releaseEconomyGate(gateKey);
           if (primary) setPill(null);
@@ -148,7 +154,7 @@ function EconomyPresenceFor({
     const hidden = () => document.visibilityState === "hidden";
 
     const evaluate = () => {
-      if (shouldHoldReconnect(presence.current, lastInputAt, Date.now())) {
+      if (shouldHoldReconnect(presence.current, inputAt(), Date.now())) {
         holdEconomyGate(gateKey);
         heldWhileHidden = false;
         if (primary) setPill("sleeping");
@@ -157,7 +163,7 @@ function EconomyPresenceFor({
 
     const evaluateHidden = () => {
       if (isEconomyGateHeld(gateKey)) return;
-      if (shouldHoldWhileHidden(presence.current, hidden(), lastInputAt, Date.now())) {
+      if (shouldHoldWhileHidden(presence.current, hidden(), inputAt(), Date.now())) {
         holdEconomyGate(gateKey);
         heldWhileHidden = true;
       }
@@ -190,6 +196,7 @@ function EconomyPresenceFor({
     };
 
     const onInput = () => {
+      if (background) return;
       heldWhileHidden = false;
       if (isEconomyGateHeld(gateKey)) {
         // The person is back: let the reconnect wake the computer.
@@ -219,7 +226,7 @@ function EconomyPresenceFor({
       if (holdTimer) clearTimeout(holdTimer);
       releaseEconomyGate(gateKey);
     };
-  }, [environmentId, gateKey]);
+  }, [background, environmentId, gateKey]);
 
   return null;
 }

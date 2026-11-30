@@ -1507,7 +1507,10 @@ describe("agent threads bridge: computerId (assistants MVP)", () => {
 describe("agent threads bridge: chats on another computer (assistants D)", () => {
   const UNO = "assistant-uno" as ProjectId;
   const CONVERSATION = "thread-uno" as ThreadId;
-  const remoteFixture = (allowlist: AssistantAccessView["allowlist"] = "all") => {
+  const remoteFixture = (
+    allowlist: AssistantAccessView["allowlist"] = "all",
+    extra: Partial<AgentThreadsRemoteDeps> = {},
+  ) => {
     const started: RemoteChatStartInput[] = [];
     const watched: unknown[] = [];
     const remote: AgentThreadsRemoteDeps = {
@@ -1530,6 +1533,7 @@ describe("agent threads bridge: chats on another computer (assistants D)", () =>
       assistantName: () => Effect.succeed("Uno"),
       watch: (input) => Effect.sync(() => void watched.push(input)),
       home: "/home/uno",
+      ...extra,
     };
     const fixture = makeFixture({
       threads: [
@@ -1595,6 +1599,83 @@ describe("agent threads bridge: chats on another computer (assistants D)", () =>
       assert.strictEqual(body(reply).error, "remote_not_allowed");
       assert.match(String(body(reply).message), /selected projects/);
       assert.strictEqual(started.length, 0);
+    }),
+  );
+
+  const remoteChat = (awake: boolean, states: string[] = ["done"]) => {
+    const asked: string[] = [];
+    const fixture = remoteFixture("all", {
+      outgoing: Effect.succeed([
+        {
+          threadId: "remote-thread",
+          boxId: 2531,
+          computerName: "stage-work",
+          title: "Fix the build",
+          assistantProjectId: "",
+          conversationThreadId: CALLER,
+          startedAt: "2026-11-30T10:00:00.000Z",
+          state: "running",
+          lastMessage: "Halfway.",
+          checkedAt: null,
+        },
+      ]),
+      chatStatus: (input) =>
+        Effect.sync(() => {
+          asked.push(input.threadId);
+          return {
+            threadId: input.threadId as ThreadId,
+            title: "Fix the build",
+            state: states.length > 1 ? states.shift()! : states[0]!,
+            lastMessage: "Fixed.",
+            updatedAt: "2026-11-30T11:00:00.000Z",
+          };
+        }),
+      computerAwake: () => Effect.succeed(awake),
+    });
+    return { ...fixture, asked };
+  };
+  const statusInput = { threadId: "remote-thread", limit: null, waitMs: null };
+
+  it.effect("chat_status reads a chat the caller started there, and waits for it", () =>
+    Effect.gen(function* () {
+      const { handlers, asked } = remoteChat(true, ["running", "done"]);
+      const reply = yield* handlers.getThread(scoped(CALLER), { ...statusInput, waitMs: "60000" });
+      assert.strictEqual(reply.status, 200);
+      assert.strictEqual(body(reply).status, "done");
+      assert.deepStrictEqual(body(reply).computer, { id: 2531, name: "stage-work", awake: true });
+      assert.strictEqual(asked.length, 2);
+    }),
+  );
+
+  it.effect("a sleeping computer is not woken for a status: the last one seen", () =>
+    Effect.gen(function* () {
+      const { handlers, asked } = remoteChat(false);
+      const reply = yield* handlers.getThread(scoped(CALLER), statusInput);
+      assert.strictEqual(body(reply).status, "running");
+      assert.strictEqual(asked.length, 0);
+    }),
+  );
+
+  it.effect("another chat's remote chat stays a 404", () =>
+    Effect.gen(function* () {
+      const { handlers, asked } = remoteChat(true);
+      const reply = yield* handlers.getThread(scoped(CONVERSATION), statusInput);
+      assert.strictEqual(reply.status, 404);
+      assert.strictEqual(asked.length, 0);
+    }),
+  );
+
+  it.effect("calling the person to it calls them into the chat that started it", () =>
+    Effect.gen(function* () {
+      const { handlers, dispatched } = remoteChat(true);
+      const reply = yield* handlers.callPerson(scoped(CALLER), {
+        threadId: "remote-thread",
+        body: { reason: "Approve a command" },
+      });
+      assert.strictEqual(reply.status, 200);
+      assert.match(String(body(reply).note), /stage-work/);
+      assert.strictEqual(dispatched.length, 1);
+      assert.strictEqual(body(reply).threadId, CALLER);
     }),
   );
 

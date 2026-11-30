@@ -21,6 +21,8 @@ export interface SavedEnvironmentRecord {
   readonly desktopSsh?: PersistedSavedEnvironmentRecord["desktopSsh"];
   /** The Uno box behind this connection, when known (see the persisted record). */
   readonly unoBoxId?: number;
+  /** Connected by Uno Work itself and not opened by the person yet (backgroundComputers.ts). */
+  readonly autoConnected?: boolean;
 }
 
 interface SavedEnvironmentRegistryState {
@@ -50,6 +52,7 @@ export function toPersistedSavedEnvironmentRecord(
     lastConnectedAt: record.lastConnectedAt,
     ...(record.desktopSsh ? { desktopSsh: record.desktopSsh } : {}),
     ...(record.unoBoxId !== undefined ? { unoBoxId: record.unoBoxId } : {}),
+    ...(record.autoConnected !== undefined ? { autoConnected: record.autoConnected } : {}),
   };
 }
 

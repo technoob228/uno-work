@@ -164,6 +164,17 @@ export const PlanLimitSwitch = Schema.Literals(["ask", "auto"]);
 export type PlanLimitSwitch = typeof PlanLimitSwitch.Type;
 
 export const ClientSettingsSchema = Schema.Struct({
+  // Account computers that connect by themselves (30.11, accountComputers/):
+  // the Uno boxes the person removed or disconnected on this device never come
+  // back on their own.
+  accountComputersDeclined: Schema.Array(Schema.Number).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  // Computers created before this moment are not connected automatically
+  // (removals made before 30.11 were not recorded). Null: not decided yet.
+  accountComputersSince: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   autoOpenPlanSidebar: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   browserAutomationLevel: BrowserAutomationLevel.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_BROWSER_AUTOMATION_LEVEL)),
@@ -1361,6 +1372,8 @@ export const ServerSettingsPatch = Schema.Struct({
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
 export const ClientSettingsPatch = Schema.Struct({
+  accountComputersDeclined: Schema.optionalKey(Schema.Array(Schema.Number)),
+  accountComputersSince: Schema.optionalKey(Schema.NullOr(Schema.String)),
   autoOpenPlanSidebar: Schema.optionalKey(Schema.Boolean),
   browserAutomationLevel: Schema.optionalKey(BrowserAutomationLevel),
   browserOpenIn: Schema.optionalKey(BrowserOpenIn),
