@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -39,7 +40,9 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const core of cores) core.closeAll();
   await fake.close();
-  rmSync(stateDir, { recursive: true, force: true });
+  // The journal's finish line is written in the background: it may still land
+  // while the folder goes (ENOTEMPTY on a slow CI disk), so retry, off the loop.
+  await rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
 });
 
 const makeCore = (overrides: Partial<MyComputerCoreOptions> = {}) => {
