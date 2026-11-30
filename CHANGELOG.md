@@ -8,6 +8,12 @@
 
 ---
 
+## v0.0.200 — 2026-11-30
+
+- Mac and Windows app: the Uno Work computers of your account connect by themselves, with no click, about half a minute after they start running, including one an agent has just made. A sleeping computer is never woken for this: it is in the list as asleep and wakes when you open it. A computer you remove or disconnect on this device doesn't come back by itself. On a device that already has computers, only those made in the last 7 days connect this way; the rest are one click away.
+- Until you open such a computer, its chats and Inbox are there, but its agents don't drive this device's browser and panels.
+- An agent can now check on a chat it started on another of your computers, and call you about it. A chat there starts only on an AI that is signed in on that computer, instead of failing on its first turn. Both computers need this version.
+
 ## v0.0.199 — 2026-11-27
 
 - Mac app: no more background loops that kept the Mac busy and the logs growing. A saved computer that was archived or removed is no longer asked for its assistants every 15 seconds, and an assistant folder of an assistant you deleted is no longer re-created several times a minute.
