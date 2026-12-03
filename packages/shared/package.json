@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./releaseSignature": {
+      "types": "./src/releaseSignature/manifest.ts",
+      "import": "./src/releaseSignature/manifest.ts"
+    },
     "./threadGoal": {
       "types": "./src/threadGoal.ts",
       "import": "./src/threadGoal.ts"

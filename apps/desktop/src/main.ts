@@ -97,6 +97,8 @@ import {
 } from "./unoCodeInstaller.ts";
 import { getAutoUpdateDisabledReason, shouldBroadcastDownloadProgress } from "./updateState.ts";
 import { doesVersionMatchDesktopUpdateChannel } from "./updateChannels.ts";
+import { UpdateSignatureCheck, updateFeedFromConfig } from "./updateSignature.ts";
+import { resolveReleaseSignatureMode } from "@t3tools/shared/releaseSignature";
 import { ServerListeningDetector } from "./serverListeningDetector.ts";
 import {
   createInitialDesktopUpdateState,
@@ -880,6 +882,8 @@ let updateCheckInFlight = false;
 let updateDownloadInFlight = false;
 let updateInstallInFlight = false;
 let updaterConfigured = false;
+// Our own signature on updates (updateSignature.ts): report mode by default.
+let updateSignature: UpdateSignatureCheck | null = null;
 let updateState: DesktopUpdateState = initialUpdateState();
 
 type UnoCodeInstallState =
@@ -1640,6 +1644,12 @@ async function downloadAvailableUpdate(): Promise<{
   console.info("[desktop-updater] Downloading update...");
 
   try {
+    const signature = await updateSignature?.mayDownload(updateState.availableVersion ?? "");
+    if (signature && !signature.allowed) {
+      setUpdateState(reduceDesktopUpdateStateOnDownloadFailure(updateState, signature.detail));
+      console.error(`[desktop-updater] ${signature.detail}`);
+      return { accepted: true, completed: false };
+    }
     await autoUpdater.downloadUpdate();
     return { accepted: true, completed: true };
   } catch (error: unknown) {
@@ -1658,6 +1668,12 @@ async function installDownloadedUpdate(): Promise<{
 }> {
   if (isQuitting || !updaterConfigured || updateState.status !== "downloaded") {
     return { accepted: false, completed: false };
+  }
+  const signature = await updateSignature?.mayInstall(updateState.downloadedVersion ?? "");
+  if (signature && !signature.allowed) {
+    setUpdateState(reduceDesktopUpdateStateOnInstallFailure(updateState, signature.detail));
+    console.error(`[desktop-updater] ${signature.detail}`);
+    return { accepted: true, completed: false };
   }
 
   isQuitting = true;
@@ -1715,6 +1731,20 @@ function configureAutoUpdater(): void {
     return;
   }
   updaterConfigured = true;
+  const mockUpdatePort = process.env.T3CODE_DESKTOP_MOCK_UPDATES
+    ? (process.env.T3CODE_DESKTOP_MOCK_UPDATE_SERVER_PORT ?? "3000")
+    : null;
+  updateSignature = new UpdateSignatureCheck({
+    mode: resolveReleaseSignatureMode(process.env.UNO_WORK_UPDATE_SIGNATURE),
+    feed: updateFeedFromConfig(
+      readAppUpdateYml(),
+      mockUpdatePort ? `http://localhost:${mockUpdatePort}` : null,
+    ),
+    // Electron's network stack: the same proxy settings the updater itself uses.
+    fetch: (url, init) => net.fetch(url, init),
+    log: (level, message) => console[level](`[desktop-updater] ${message}`),
+  });
+  console.info(`[desktop-updater] Release signature check: ${updateSignature.mode} mode.`);
 
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;
@@ -1750,6 +1780,12 @@ function configureAutoUpdater(): void {
     );
     lastLoggedDownloadMilestone = -1;
     console.info(`[desktop-updater] Update available: ${info.version}`);
+    updateSignature?.onUpdateAvailable({
+      version: info.version,
+      // The GitHub provider adds the release tag to what it read from the feed.
+      tag: (info as { tag?: string }).tag,
+      files: info.files,
+    });
   });
   autoUpdater.on("update-not-available", () => {
     setUpdateState(reduceDesktopUpdateStateOnNoUpdate(updateState, new Date().toISOString()));
@@ -1794,6 +1830,10 @@ function configureAutoUpdater(): void {
   autoUpdater.on("update-downloaded", (info) => {
     setUpdateState(reduceDesktopUpdateStateOnDownloadComplete(updateState, info.version));
     console.info(`[desktop-updater] Update downloaded: ${info.version}`);
+    updateSignature?.onUpdateDownloaded({
+      version: info.version,
+      downloadedFile: info.downloadedFile,
+    });
   });
 
   clearUpdatePollTimer();
