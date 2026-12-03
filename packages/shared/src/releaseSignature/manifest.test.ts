@@ -5,8 +5,11 @@ import { describe, expect, it } from "vitest";
 import {
   RELEASE_PUBLIC_KEYS,
   checkDownloadedFile,
+  checkNotRollback,
   checkOfferedUpdate,
+  compareVersions,
   isUpdateAllowed,
+  raisedFloor,
   parseReleaseManifest,
   resolveReleaseSignatureMode,
   serializeReleaseManifest,
@@ -214,5 +217,140 @@ describe("modes", () => {
     expect(isUpdateAllowed("enforce", bad)).toBe(false);
     // Not checked yet is not "checked and fine".
     expect(isUpdateAllowed("enforce", null)).toBe(false);
+  });
+});
+
+// The same files, signed with `minVersion: 0.0.199` (another throwaway key).
+const withdrawing = JSON.parse(
+  readFileSync(new URL("./manifestWithdrawFixture.json", import.meta.url), "utf8"),
+) as { publicKey: string; manifest: string; signature: string };
+
+describe("compareVersions", () => {
+  it("orders versions the semver way", () => {
+    const ordered = [
+      "0.0.199",
+      "0.0.200-nightly.20261201.1",
+      "0.0.200-nightly.20261201.2",
+      "0.0.200-nightly.20261203.1",
+      "0.0.200-rc",
+      "0.0.200-rc.1",
+      "0.0.200",
+      "0.0.201",
+      "0.1.0",
+      "0.10.0",
+      "1.0.0",
+    ];
+    for (let i = 0; i < ordered.length; i += 1) {
+      for (let j = 0; j < ordered.length; j += 1) {
+        expect(compareVersions(ordered[i]!, ordered[j]!)).toBe(Math.sign(i - j));
+      }
+    }
+    // Numbers are numbers, not text; a leading v and build metadata don't count.
+    expect(compareVersions("0.0.9", "0.0.10")).toBe(-1);
+    expect(compareVersions("v0.0.200", "0.0.200+build.5")).toBe(0);
+    expect(compareVersions("1.0.0-1", "1.0.0-alpha")).toBe(-1);
+  });
+
+  it("does not guess at what is not a version", () => {
+    for (const bad of ["", "dev", "1.2", "1.2.3.4", "1.2.x", "1.2.3-", "1.2.3-a..b", "latest"]) {
+      expect(compareVersions(bad, "1.2.3")).toBeNull();
+      expect(compareVersions("1.2.3", bad)).toBeNull();
+    }
+  });
+});
+
+describe("minVersion in the manifest", () => {
+  it("is signed with the rest and read back", () => {
+    const result = verifyReleaseManifest({
+      manifest: Buffer.from(withdrawing.manifest, "utf8"),
+      signature: withdrawing.signature,
+      publicKeys: [withdrawing.publicKey],
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      value: { version: "0.0.201", minVersion: "0.0.199" },
+    });
+    const value = (result as { value: ReleaseManifest }).value;
+    expect(serializeReleaseManifest(value.version, value.files, value.minVersion)).toBe(
+      withdrawing.manifest,
+    );
+    // Without it the bytes are what they were before: old signatures stay good.
+    expect(serializeReleaseManifest(signed().version, signed().files)).toBe(fixture.manifest);
+    expect(signed().minVersion).toBeUndefined();
+  });
+
+  it("must be a version, and not above the release itself", () => {
+    const withMin = (minVersion: unknown) =>
+      parseReleaseManifest(
+        Buffer.from(JSON.stringify({ ...JSON.parse(fixture.manifest), minVersion }), "utf8"),
+      );
+    expect(withMin("0.0.201")).toMatchObject({ ok: true });
+    expect(withMin("0.0.100")).toMatchObject({ ok: true });
+    for (const bad of ["0.0.202", "1.0.0", "soon", "", 5, null, ["0.0.1"]]) {
+      expect(withMin(bad)).toMatchObject({ ok: false, reason: "bad-manifest" });
+    }
+  });
+});
+
+describe("checkNotRollback", () => {
+  const release = (version: string): ReleaseManifest => ({ ...signed(), version });
+
+  it("lets through the same or a newer release", () => {
+    expect(checkNotRollback(release("0.0.201"), { version: "0.0.200", floor: null }).ok).toBe(true);
+    expect(checkNotRollback(release("0.0.201"), { version: "0.0.201", floor: null }).ok).toBe(true);
+    expect(checkNotRollback(release("0.0.201"), { version: "0.0.200", floor: "0.0.201" }).ok).toBe(
+      true,
+    );
+  });
+
+  it("refuses a release older than the app", () => {
+    const result = checkNotRollback(release("0.0.201"), { version: "0.0.205", floor: null });
+    expect(result).toMatchObject({ ok: false, reason: "rollback" });
+    expect((result as { detail: string }).detail).toContain("older than the installed 0.0.205");
+    // A nightly of the next version is above this release too.
+    expect(
+      checkNotRollback(release("0.0.201"), { version: "0.0.202-nightly.1", floor: null }).ok,
+    ).toBe(false);
+  });
+
+  it("refuses a withdrawn release even to an app that is older still", () => {
+    const result = checkNotRollback(release("0.0.201"), { version: "0.0.150", floor: "0.0.210" });
+    expect(result).toMatchObject({ ok: false, reason: "rollback" });
+    expect((result as { detail: string }).detail).toContain("withdrawn");
+  });
+
+  it("where the app itself goes down a version, only withdrawn releases are refused", () => {
+    const down = { version: "0.0.202-nightly.3", downgradeAllowed: true };
+    expect(checkNotRollback(release("0.0.201"), { ...down, floor: null }).ok).toBe(true);
+    expect(checkNotRollback(release("0.0.201"), { ...down, floor: "0.0.201" }).ok).toBe(true);
+    expect(checkNotRollback(release("0.0.201"), { ...down, floor: "0.0.202" }).ok).toBe(false);
+  });
+
+  it("a development build has nothing to compare with; a floor it cannot read stops", () => {
+    expect(checkNotRollback(release("0.0.201"), { version: "dev", floor: null }).ok).toBe(true);
+    expect(checkNotRollback(release("0.0.201"), { version: "dev", floor: "0.0.300" }).ok).toBe(
+      false,
+    );
+    expect(checkNotRollback(release("0.0.201"), { version: "0.0.1", floor: "garbage" }).ok).toBe(
+      false,
+    );
+  });
+
+  it("the floor only goes up", () => {
+    const withMin = (minVersion?: string): ReleaseManifest => ({
+      ...signed(),
+      ...(minVersion === undefined ? {} : { minVersion }),
+    });
+    expect(raisedFloor(withMin(), null)).toBeNull();
+    expect(raisedFloor(withMin(), "0.0.150")).toBe("0.0.150");
+    expect(raisedFloor(withMin("0.0.199"), null)).toBe("0.0.199");
+    expect(raisedFloor(withMin("0.0.199"), "0.0.150")).toBe("0.0.199");
+    expect(raisedFloor(withMin("0.0.100"), "0.0.150")).toBe("0.0.150");
+  });
+
+  it("is a refusal like any other: it stops an update only in enforce mode", () => {
+    const result = checkNotRollback(release("0.0.201"), { version: "0.0.205", floor: null });
+    expect(isUpdateAllowed("report", result)).toBe(true);
+    expect(isUpdateAllowed("enforce", result)).toBe(false);
   });
 });

@@ -49,6 +49,12 @@ export interface ReleaseManifestFile {
 export interface ReleaseManifest {
   readonly format: typeof RELEASE_MANIFEST_FORMAT;
   readonly version: string;
+  /**
+   * Releases below this version are withdrawn: an app that has seen this
+   * manifest does not install them any more (`checkNotRollback`). Absent:
+   * nothing is withdrawn.
+   */
+  readonly minVersion?: string;
   readonly files: readonly ReleaseManifestFile[];
 }
 
@@ -65,7 +71,13 @@ export type ReleaseSignatureFailure =
   /** Signed, but the manifest is not what this app understands. */
   | "bad-manifest"
   /** Signed manifest, but the update is not what it lists. */
-  | "mismatch";
+  | "mismatch"
+  /**
+   * Signed and listed, but older than what is installed, or withdrawn: a
+   * signature does not age, so an old release with a known hole is signed as
+   * well as today's.
+   */
+  | "rollback";
 
 export type ReleaseSignatureResult<T> =
   | { readonly ok: true; readonly value: T }
@@ -78,15 +90,66 @@ function fail(reason: ReleaseSignatureFailure, detail: string) {
 const SHA512_BASE64 = /^[A-Za-z0-9+/]{86}==$/;
 const SAFE_FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._ +-]{0,199}$/;
 
+/**
+ * Versions as the app has them: `1.2.3`, `1.2.3-nightly.20261203.1`. Compared
+ * the semver way: the three numbers, then a version with a pre-release part
+ * is below the same version without one, and pre-release parts compare
+ * piece by piece (numbers as numbers and below words). Build metadata
+ * (`+…`) does not count. Null: one of the two is not such a version.
+ */
+const VERSION = /^v?(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+
+function parseVersion(text: string): { numbers: number[]; pre: string[] } | null {
+  const match = VERSION.exec(text.trim());
+  if (!match) return null;
+  const pre = match[4] === undefined ? [] : match[4].split(".");
+  if (pre.some((part) => part.length === 0)) return null;
+  return { numbers: [Number(match[1]), Number(match[2]), Number(match[3])], pre };
+}
+
+export function compareVersions(a: string, b: string): number | null {
+  const left = parseVersion(a);
+  const right = parseVersion(b);
+  if (left === null || right === null) return null;
+  for (let i = 0; i < 3; i += 1) {
+    if (left.numbers[i] !== right.numbers[i]) return left.numbers[i]! < right.numbers[i]! ? -1 : 1;
+  }
+  if (left.pre.length === 0 || right.pre.length === 0) {
+    return left.pre.length === right.pre.length ? 0 : left.pre.length === 0 ? 1 : -1;
+  }
+  for (let i = 0; i < Math.min(left.pre.length, right.pre.length); i += 1) {
+    const x = left.pre[i]!;
+    const y = right.pre[i]!;
+    if (x === y) continue;
+    const xNumber = /^\d+$/.test(x);
+    const yNumber = /^\d+$/.test(y);
+    if (xNumber && yNumber) return Number(x) < Number(y) ? -1 : 1;
+    if (xNumber !== yNumber) return xNumber ? -1 : 1;
+    return x < y ? -1 : 1;
+  }
+  if (left.pre.length === right.pre.length) return 0;
+  return left.pre.length < right.pre.length ? -1 : 1;
+}
+
 /** The manifest as text: files sorted by name, one trailing newline. Signed as is. */
 export function serializeReleaseManifest(
   version: string,
   files: readonly ReleaseManifestFile[],
+  minVersion?: string,
 ): string {
   const sorted = files
     .map((file) => ({ name: file.name, sha512: file.sha512, size: file.size }))
     .toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  return `${JSON.stringify({ format: RELEASE_MANIFEST_FORMAT, version, files: sorted }, null, 2)}\n`;
+  return `${JSON.stringify(
+    {
+      format: RELEASE_MANIFEST_FORMAT,
+      version,
+      ...(minVersion === undefined ? {} : { minVersion }),
+      files: sorted,
+    },
+    null,
+    2,
+  )}\n`;
 }
 
 /** Strict parse: anything unexpected is "bad-manifest", never a guess. */
@@ -103,12 +166,22 @@ export function parseReleaseManifest(bytes: Uint8Array): ReleaseSignatureResult<
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return fail("bad-manifest", "the manifest is not an object");
   }
-  const { format, version, files } = raw as Record<string, unknown>;
+  const { format, version, minVersion, files } = raw as Record<string, unknown>;
   if (format !== RELEASE_MANIFEST_FORMAT) {
     return fail("bad-manifest", `unknown manifest format ${JSON.stringify(format)}`);
   }
   if (typeof version !== "string" || version.length === 0 || version.length > 64) {
     return fail("bad-manifest", "the manifest has no version");
+  }
+  if (minVersion !== undefined) {
+    // A release cannot withdraw itself, and what it withdraws must be comparable.
+    const order =
+      typeof minVersion === "string" && minVersion.length <= 64
+        ? compareVersions(minVersion, version)
+        : null;
+    if (order === null || order > 0) {
+      return fail("bad-manifest", `bad minVersion ${JSON.stringify(minVersion)}`);
+    }
   }
   if (!Array.isArray(files) || files.length === 0 || files.length > 200) {
     return fail("bad-manifest", "the manifest lists no files");
@@ -132,7 +205,15 @@ export function parseReleaseManifest(bytes: Uint8Array): ReleaseSignatureResult<
     seen.add(name);
     parsed.push({ name, sha512, size });
   }
-  return { ok: true, value: { format: RELEASE_MANIFEST_FORMAT, version, files: parsed } };
+  return {
+    ok: true,
+    value: {
+      format: RELEASE_MANIFEST_FORMAT,
+      version,
+      ...(typeof minVersion === "string" ? { minVersion } : {}),
+      files: parsed,
+    },
+  };
 }
 
 function decodeBase64Exact(text: string, bytes: number): Buffer | null {
@@ -213,6 +294,56 @@ export function checkOfferedUpdate(
     }
   }
   return { ok: true, value: true };
+}
+
+/**
+ * No way back: the signed release must not be older than the app that is
+ * running, nor below the highest `minVersion` this app has seen in a signed
+ * manifest (`floor`).
+ *
+ * `downgradeAllowed`: the app itself asked for an older version (the person
+ * switched from the nightly channel back to stable). Then "older than
+ * installed" is fine, a withdrawn release still is not.
+ */
+export function checkNotRollback(
+  manifest: ReleaseManifest,
+  installed: {
+    readonly version: string;
+    readonly floor: string | null;
+    readonly downgradeAllowed?: boolean;
+  },
+): ReleaseSignatureResult<true> {
+  if (installed.floor !== null) {
+    const order = compareVersions(manifest.version, installed.floor);
+    if (order === null) {
+      return fail("rollback", `${manifest.version} cannot be compared with ${installed.floor}`);
+    }
+    if (order < 0) {
+      return fail(
+        "rollback",
+        `${manifest.version} was withdrawn: releases below ${installed.floor} are not installed any more`,
+      );
+    }
+  }
+  if (installed.downgradeAllowed !== true) {
+    // A development build has no version to compare with: only the floor counts.
+    const order = compareVersions(manifest.version, installed.version);
+    if (order !== null && order < 0) {
+      return fail(
+        "rollback",
+        `the update is ${manifest.version}, older than the installed ${installed.version}`,
+      );
+    }
+  }
+  return { ok: true, value: true };
+}
+
+/** The higher of the remembered floor and what this manifest withdraws. */
+export function raisedFloor(manifest: ReleaseManifest, floor: string | null): string | null {
+  if (manifest.minVersion === undefined) return floor;
+  if (floor === null) return manifest.minVersion;
+  const order = compareVersions(manifest.minVersion, floor);
+  return order !== null && order > 0 ? manifest.minVersion : floor;
 }
 
 /** The file that was actually downloaded, hashed by us. */

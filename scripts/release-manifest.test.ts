@@ -51,6 +51,31 @@ describe("release-manifest", () => {
     );
   });
 
+  it("--min-version: the manifest withdraws older releases, and only sensible ones", async () => {
+    const withdrawing = JSON.parse(
+      readFileSync(
+        new URL(
+          "../packages/shared/src/releaseSignature/manifestWithdrawFixture.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    ) as { publicKey: string; manifest: string; signature: string };
+    const dir = releaseFolder();
+    assert.strictEqual(await buildManifest(dir, "0.0.201", "0.0.199"), withdrawing.manifest);
+    writeFileSync(
+      Path.join(dir, "uno-work-release.json.slhdsa-sha2-128s.sig"),
+      withdrawing.signature,
+    );
+    assert.include(
+      await verifyFolder(dir, [withdrawing.publicKey]),
+      "ok: 0.0.201 (withdraws releases below 0.0.199), 4 of 4",
+    );
+    // A release cannot withdraw itself or name something that is not a version.
+    assert.include(await fails(() => buildManifest(dir, "0.0.201", "0.0.202")), "bad minVersion");
+    assert.include(await fails(() => buildManifest(dir, "0.0.201", "soon")), "bad minVersion");
+  });
+
   it("builds exactly the bytes the release tool signed, and the app's check passes", async () => {
     const dir = releaseFolder();
     assert.strictEqual(await buildManifest(dir, "0.0.201"), fixture.manifest);

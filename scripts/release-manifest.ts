@@ -2,7 +2,7 @@
 /**
  * The signed release manifest of Uno Work (packages/shared/src/releaseSignature).
  *
- *   bun scripts/release-manifest.ts build  <dir> <version>   write <dir>/uno-work-release.json
+ *   bun scripts/release-manifest.ts build  <dir> <version> [--min-version X]   write <dir>/uno-work-release.json
  *   bun scripts/release-manifest.ts verify <dir> [--pub KEY] check it the way the app does
  *
  * Run on the release machine over a folder with the release's files (the
@@ -12,6 +12,10 @@
  *
  *   uno-release-sign sign --context "uno-work release manifest v1" --pub <key built into the app> \
  *     <dir>/uno-work-release.json > <dir>/uno-work-release.json.slhdsa-sha2-128s.sig
+ *
+ * `--min-version X` withdraws every release below X: an app that has seen this
+ * manifest never installs them again (no way back to a release with a known
+ * hole). Leave it out when nothing is withdrawn.
  *
  * `build` refuses a folder whose latest*.yml names a file that is missing or
  * has another SHA-512: the app compares the updater's feed with this manifest,
@@ -29,6 +33,7 @@ import {
   RELEASE_MANIFEST_SIGNATURE_FILE,
   RELEASE_PUBLIC_KEYS,
   checkDownloadedFile,
+  parseReleaseManifest,
   serializeReleaseManifest,
   verifyReleaseManifest,
   type ReleaseManifestFile,
@@ -85,12 +90,19 @@ async function feedProblems(dir: string, files: readonly ReleaseManifestFile[]):
   return problems;
 }
 
-export async function buildManifest(dir: string, version: string): Promise<string> {
+export async function buildManifest(
+  dir: string,
+  version: string,
+  minVersion?: string,
+): Promise<string> {
   const files = await payloads(dir);
   if (files.length === 0) throw new Error(`no installers or update payloads in ${dir}`);
   const problems = await feedProblems(dir, files);
   if (problems.length > 0) throw new Error(problems.join("\n"));
-  const text = serializeReleaseManifest(version, files);
+  const text = serializeReleaseManifest(version, files, minVersion);
+  // What the app would refuse to read must not get signed.
+  const readable = parseReleaseManifest(Buffer.from(text, "utf8"));
+  if (!readable.ok) throw new Error(`the app would not read this manifest: ${readable.detail}`);
   await writeFile(Path.join(dir, RELEASE_MANIFEST_FILE), text);
   return text;
 }
@@ -117,14 +129,18 @@ export async function verifyFolder(dir: string, publicKeys?: readonly string[]):
   }
   const problems = await feedProblems(dir, verified.value.files);
   if (problems.length > 0) throw new Error(problems.join("\n"));
-  return `ok: ${verified.value.version}, ${present.length} of ${verified.value.files.length} listed files are here and match, the signature verifies`;
+  const withdraws = verified.value.minVersion
+    ? ` (withdraws releases below ${verified.value.minVersion})`
+    : "";
+  return `ok: ${verified.value.version}${withdraws}, ${present.length} of ${verified.value.files.length} listed files are here and match, the signature verifies`;
 }
 
 async function main(argv: readonly string[]): Promise<number> {
   const [command, dir, ...rest] = argv;
   try {
-    if (command === "build" && dir && rest.length === 1 && rest[0]) {
-      await buildManifest(dir, rest[0]);
+    const withMin = rest.length === 3 && rest[1] === "--min-version" && rest[2];
+    if (command === "build" && dir && rest[0] && (rest.length === 1 || withMin)) {
+      await buildManifest(dir, rest[0], withMin || undefined);
       console.log(`wrote ${Path.join(dir, RELEASE_MANIFEST_FILE)}. Sign it on this machine:`);
       console.log(
         `  uno-release-sign sign --context "${RELEASE_MANIFEST_CONTEXT}" --pub ${RELEASE_PUBLIC_KEYS[0] ?? "<key built into the app>"} ` +
@@ -144,7 +160,9 @@ async function main(argv: readonly string[]): Promise<number> {
     console.error(error instanceof Error ? error.message : String(error));
     return 1;
   }
-  console.error("usage: release-manifest.ts build <dir> <version> | verify <dir> [--pub KEY]");
+  console.error(
+    "usage: release-manifest.ts build <dir> <version> [--min-version X] | verify <dir> [--pub KEY]",
+  );
   return 2;
 }
 

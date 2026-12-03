@@ -13,7 +13,7 @@
  */
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import * as Path from "node:path";
 
 import {
@@ -23,8 +23,11 @@ import {
   RELEASE_PUBLIC_KEYS,
   RELEASE_SIGNATURE_MAX_BYTES,
   checkDownloadedFile,
+  checkNotRollback,
   checkOfferedUpdate,
+  compareVersions,
   isUpdateAllowed,
+  raisedFloor,
   verifyReleaseManifest,
   type ReleaseManifest,
   type ReleaseSignatureMode,
@@ -144,11 +147,53 @@ export async function sha512OfFile(path: string): Promise<{ sha512: string; size
   return { sha512: hash.digest("base64"), size: (await stat(path)).size };
 }
 
+/**
+ * Where the app remembers the highest `minVersion` it has seen in a signed
+ * manifest: releases below it are withdrawn and are not installed again.
+ */
+export interface ReleaseFloorStore {
+  readonly read: () => Promise<string | null>;
+  readonly write: (version: string) => Promise<void>;
+}
+
+/** The floor in a small file of the app's own data folder. */
+export function fileReleaseFloorStore(path: string): ReleaseFloorStore {
+  return {
+    read: async () => {
+      let text: string;
+      try {
+        text = await readFile(path, "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+        throw error;
+      }
+      const floor = (JSON.parse(text) as { minVersion?: unknown }).minVersion;
+      // A file that is there but unreadable is an error, not "no floor":
+      // forgetting it silently would let withdrawn releases back in.
+      if (typeof floor !== "string" || compareVersions(floor, floor) === null) {
+        throw new Error(`${path} does not hold a version`);
+      }
+      return floor;
+    },
+    write: async (version) => {
+      await mkdir(Path.dirname(path), { recursive: true });
+      const temp = `${path}.${process.pid}.tmp`;
+      await writeFile(temp, `${JSON.stringify({ minVersion: version })}\n`, { mode: 0o600 });
+      await rename(temp, path);
+    },
+  };
+}
+
 /** What the updater says it found (electron-updater's UpdateInfo, the part we read). */
 export interface OfferedUpdateInfo {
   readonly version: string;
   readonly tag?: string | undefined;
   readonly files: readonly { readonly url: string; readonly sha512: string }[];
+  /**
+   * The app itself asked for an older version (a switch from nightly back to
+   * stable): "older than installed" is then not a rollback.
+   */
+  readonly downgradeAllowed?: boolean | undefined;
 }
 
 interface CheckedUpdate {
@@ -166,6 +211,10 @@ interface UpdateSignatureOptions {
   readonly log: (level: "info" | "warn", message: string) => void;
   readonly publicKeys?: readonly string[];
   readonly hashFile?: typeof sha512OfFile;
+  /** The version of the running app: an update below it is a rollback. */
+  readonly installedVersion: string;
+  /** Absent: nothing is remembered between runs, only the installed version counts. */
+  readonly floor?: ReleaseFloorStore;
 }
 
 /**
@@ -209,7 +258,37 @@ export class UpdateSignatureCheck {
       version: info.version,
       files: info.files.map((file) => ({ name: updateFileName(file.url), sha512: file.sha512 })),
     });
-    return offered.ok ? verified : offered;
+    if (!offered.ok) return offered;
+    const fresh = await this.checkRollback(verified.value, info.downgradeAllowed === true);
+    return fresh.ok ? verified : fresh;
+  }
+
+  /**
+   * The signed release must not be older than this app or withdrawn. What the
+   * manifest withdraws is remembered first: it stays withdrawn even if this
+   * update is never installed.
+   */
+  private async checkRollback(
+    manifest: ReleaseManifest,
+    downgradeAllowed: boolean,
+  ): Promise<ReleaseSignatureResult<true>> {
+    let floor: string | null = null;
+    try {
+      floor = (await this.options.floor?.read()) ?? null;
+      const raised = raisedFloor(manifest, floor);
+      if (raised !== null && raised !== floor) await this.options.floor?.write(raised);
+    } catch (error) {
+      return {
+        ok: false,
+        reason: "rollback",
+        detail: `the record of withdrawn releases could not be used: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+    return checkNotRollback(manifest, {
+      version: this.options.installedVersion,
+      floor,
+      downgradeAllowed,
+    });
   }
 
   onUpdateDownloaded(downloaded: {

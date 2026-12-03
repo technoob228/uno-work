@@ -97,7 +97,11 @@ import {
 } from "./unoCodeInstaller.ts";
 import { getAutoUpdateDisabledReason, shouldBroadcastDownloadProgress } from "./updateState.ts";
 import { doesVersionMatchDesktopUpdateChannel } from "./updateChannels.ts";
-import { UpdateSignatureCheck, updateFeedFromConfig } from "./updateSignature.ts";
+import {
+  UpdateSignatureCheck,
+  fileReleaseFloorStore,
+  updateFeedFromConfig,
+} from "./updateSignature.ts";
 import { resolveReleaseSignatureMode } from "@t3tools/shared/releaseSignature";
 import { ServerListeningDetector } from "./serverListeningDetector.ts";
 import {
@@ -1743,6 +1747,9 @@ function configureAutoUpdater(): void {
     // Electron's network stack: the same proxy settings the updater itself uses.
     fetch: (url, init) => net.fetch(url, init),
     log: (level, message) => console[level](`[desktop-updater] ${message}`),
+    // No way back to an older or withdrawn release (report mode: it is logged).
+    installedVersion: app.getVersion(),
+    floor: fileReleaseFloorStore(Path.join(app.getPath("userData"), "update-release-floor.json")),
   });
   console.info(`[desktop-updater] Release signature check: ${updateSignature.mode} mode.`);
 
@@ -1785,6 +1792,9 @@ function configureAutoUpdater(): void {
       // The GitHub provider adds the release tag to what it read from the feed.
       tag: (info as { tag?: string }).tag,
       files: info.files,
+      // Where the updater itself may go down (the nightly channel, a switch
+      // back to stable) an older version is not a rollback; a withdrawn one is.
+      downgradeAllowed: autoUpdater.allowDowngrade,
     });
   });
   autoUpdater.on("update-not-available", () => {

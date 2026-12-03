@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   UpdateSignatureCheck,
+  fileReleaseFloorStore,
   releaseAssetBaseUrl,
   sha512OfFile,
   updateFeedFromConfig,
@@ -60,15 +61,25 @@ const signedRelease = {
   [BASE + RELEASE_MANIFEST_SIGNATURE_FILE]: `${fixture.signature}\n`,
 };
 
-function check(mode: ReleaseSignatureMode, files: Record<string, string | number>) {
+function check(
+  mode: ReleaseSignatureMode,
+  files: Record<string, string | number>,
+  installed: {
+    version?: string;
+    floor?: ReturnType<typeof fileReleaseFloorStore>;
+    publicKeys?: string[];
+  } = {},
+) {
   const logs: string[] = [];
   const { fetch, asked } = server(files);
   const instance = new UpdateSignatureCheck({
     mode,
+    installedVersion: installed.version ?? "0.0.200",
+    ...(installed.floor ? { floor: installed.floor } : {}),
     feed: { provider: "github", owner: "acme", repo: "uno-work" },
     fetch,
     log: (level, message) => logs.push(`${level}: ${message}`),
-    publicKeys: [fixture.publicKey],
+    publicKeys: installed.publicKeys ?? [fixture.publicKey],
     hashFile: async (path) => {
       const name = Path.basename(path);
       const listed = manifest.files.find((file) => file.name === name);
@@ -235,6 +246,7 @@ describe("UpdateSignatureCheck", () => {
       fetch,
       log: (level, message) => logs.push(`${level}: ${message}`),
       publicKeys: [],
+      installedVersion: "0.0.200",
     });
     instance.onUpdateAvailable(offered);
     expect((await instance.mayDownload("0.0.201")).allowed).toBe(true);
@@ -251,6 +263,115 @@ describe("UpdateSignatureCheck", () => {
     await settle();
     expect(asked).toEqual([]);
     expect(logs).toEqual([]);
+  });
+});
+
+// The same release signed with `minVersion: 0.0.199` (another throwaway key).
+const withdrawing = JSON.parse(
+  readFileSync(
+    new URL(
+      "../../../packages/shared/src/releaseSignature/manifestWithdrawFixture.json",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+) as { publicKey: string; manifest: string; signature: string };
+const withdrawingRelease = {
+  [BASE + RELEASE_MANIFEST_FILE]: withdrawing.manifest,
+  [BASE + RELEASE_MANIFEST_SIGNATURE_FILE]: `${withdrawing.signature}\n`,
+};
+
+describe("no way back to an older or withdrawn release", () => {
+  const floorFile = () =>
+    Path.join(mkdtempSync(Path.join(tmpdir(), "uno-update-floor-")), "update-release-floor.json");
+
+  it("a signed release older than the app: reported, and stopped only in enforce mode", async () => {
+    const report = check("report", signedRelease, { version: "0.0.205" });
+    report.instance.onUpdateAvailable(offered);
+    expect((await report.instance.mayDownload("0.0.201")).allowed).toBe(true);
+    await settle();
+    expect(report.logs[0]).toContain("is not confirmed (rollback:");
+    expect(report.logs[0]).toContain("older than the installed 0.0.205");
+    expect(report.logs[0]).toContain("report mode, not blocking");
+
+    const enforce = check("enforce", signedRelease, { version: "0.0.205" });
+    enforce.instance.onUpdateAvailable(offered);
+    const verdict = await enforce.instance.mayDownload("0.0.201");
+    expect(verdict.allowed).toBe(false);
+    expect(verdict.detail).toContain("older than the installed 0.0.205");
+    // Nothing was confirmed, so nothing may be installed either.
+    enforce.instance.onUpdateDownloaded({
+      version: "0.0.201",
+      downloadedFile: `/cache/pending/${zip.name}`,
+    });
+    expect((await enforce.instance.mayInstall("0.0.201")).allowed).toBe(false);
+  });
+
+  it("where the updater itself goes down a version, an older release passes", async () => {
+    const { instance, logs } = check("enforce", signedRelease, { version: "0.0.202-nightly.3" });
+    instance.onUpdateAvailable({ ...offered, downgradeAllowed: true });
+    expect((await instance.mayDownload("0.0.201")).allowed).toBe(true);
+    await settle();
+    expect(logs[0]).toContain("is signed by Uno");
+  });
+
+  it("remembers what a signed manifest withdraws and refuses it later", async () => {
+    const path = floorFile();
+    const floor = fileReleaseFloorStore(path);
+    expect(await floor.read()).toBeNull();
+
+    // 0.0.201 says: nothing below 0.0.199 any more.
+    const first = check("enforce", withdrawingRelease, {
+      version: "0.0.150",
+      floor,
+      publicKeys: [withdrawing.publicKey],
+    });
+    first.instance.onUpdateAvailable(offered);
+    expect((await first.instance.mayDownload("0.0.201")).allowed).toBe(true);
+    expect(await floor.read()).toBe("0.0.199");
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ minVersion: "0.0.199" });
+
+    // A manifest that withdraws nothing does not lower the floor.
+    const second = check("enforce", signedRelease, { version: "0.0.150", floor });
+    second.instance.onUpdateAvailable(offered);
+    expect((await second.instance.mayDownload("0.0.201")).allowed).toBe(true);
+    expect(await floor.read()).toBe("0.0.199");
+
+    // Later the app is offered a signed release from below the floor.
+    await floor.write("0.0.250");
+    const third = check("enforce", signedRelease, { version: "0.0.150", floor });
+    third.instance.onUpdateAvailable(offered);
+    const verdict = await third.instance.mayDownload("0.0.201");
+    expect(verdict.allowed).toBe(false);
+    expect(verdict.detail).toContain("withdrawn");
+    // Even where the updater may go down a version.
+    const fourth = check("enforce", signedRelease, { version: "0.0.300", floor });
+    fourth.instance.onUpdateAvailable({ ...offered, downgradeAllowed: true });
+    expect((await fourth.instance.mayDownload("0.0.201")).allowed).toBe(false);
+  });
+
+  it("an unsigned manifest withdraws nothing", async () => {
+    const floor = fileReleaseFloorStore(floorFile());
+    // Signed by a key this build does not have.
+    const { instance } = check("report", withdrawingRelease, { version: "0.0.150", floor });
+    instance.onUpdateAvailable(offered);
+    await instance.mayDownload("0.0.201");
+    await settle();
+    expect(await floor.read()).toBeNull();
+  });
+
+  it("a damaged record of withdrawn releases stops the update instead of being forgotten", async () => {
+    const path = floorFile();
+    writeFileSync(path, "{}");
+    const floor = fileReleaseFloorStore(path);
+    await expect(floor.read()).rejects.toThrow(/does not hold a version/);
+    const { instance, logs } = check("enforce", signedRelease, { version: "0.0.150", floor });
+    instance.onUpdateAvailable(offered);
+    const verdict = await instance.mayDownload("0.0.201");
+    expect(verdict.allowed).toBe(false);
+    expect(verdict.detail).toContain("record of withdrawn releases");
+    await settle();
+    expect(logs[0]).toContain("rollback");
   });
 });
 
