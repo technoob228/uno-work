@@ -39,6 +39,59 @@ const watcher = () => {
   return { frames, failures, handler };
 };
 
+describe("frames that wait for the second signature", () => {
+  const openSealed = (run: (signed: object) => Promise<object>, reserveBytes = 0) =>
+    openComputerChannel({
+      url: `${fake.baseUrl.replace(/^http/, "ws")}/api/v1/work/computers/c1/channel`,
+      token: fake.token,
+      sign: (id, frame) => ({ v: 2, id, p: JSON.stringify(frame) }),
+      seal: { run, reserveBytes },
+    });
+
+  it("leave in the order they were started, however long each seal takes", async () => {
+    const delays = [40, 5, 20];
+    let asked = 0;
+    const channel = openSealed(async (signed) => {
+      const wait = delays[asked++]!;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      return { ...signed, pq: { sig: "s", i: 0, path: [] } };
+    });
+    await channel.ready;
+    const first = channel.start({ op: "exec", cmd: "one" }, watcher().handler);
+    channel.start({ op: "exec", cmd: "two" }, watcher().handler);
+    first.send({ op: "kill" });
+    // All three seals were asked for at once: that is what lets them share a signature.
+    expect(asked).toBe(3);
+    await waitFor(() => fake.frames().length === 3);
+    expect(
+      fake.frames().map((frame) => (JSON.parse(String(frame.p)) as { op: string }).op),
+    ).toEqual(["exec", "exec", "kill"]);
+    expect(fake.frames().every((frame) => frame.pq !== undefined)).toBe(true);
+    channel.close();
+  });
+
+  it("keep room for the signature under the frame limit", async () => {
+    const channel = openSealed(async (signed) => signed, 24 * 1024);
+    await channel.ready;
+    const big = "x".repeat(MAX_FRAME_BYTES - 24 * 1024);
+    expect(() => channel.start({ op: "exec", cmd: big }, watcher().handler)).toThrow(RangeError);
+    channel.close();
+  });
+
+  it("a seal that fails closes the channel: every call hears it, nothing unsigned is sent", async () => {
+    const channel = openSealed(async () => {
+      throw new Error("no key");
+    });
+    await channel.ready;
+    const watched = watcher();
+    channel.start({ op: "exec", cmd: "ls" }, watched.handler);
+    await waitFor(() => watched.failures.length === 1);
+    expect(watched.failures[0]!.message).toMatch(/could not sign/);
+    expect(channel.isClosed()).toBe(true);
+    expect(fake.frames()).toHaveLength(0);
+  });
+});
+
 describe("the channel to a computer", () => {
   it("connects with the machine token in the Authorization header", async () => {
     const channel = open();

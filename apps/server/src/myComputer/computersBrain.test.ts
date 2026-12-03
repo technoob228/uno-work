@@ -118,12 +118,19 @@ describe("the console's extra fields", () => {
       mode: "full",
       signedFrames: true,
       trustsThisBox: false,
+      pqFrames: false,
     });
     expect(meta.computers.get("c2")).toEqual({
       mode: null,
       signedFrames: false,
       trustsThisBox: null,
+      pqFrames: false,
     });
+    expect(
+      parseComputersMeta({
+        computers: [computerRow({ id: "c3", signedFrames: true, pqFrames: true })],
+      }).computers.get("c3")!.pqFrames,
+    ).toBe(true);
     const status = parseComputers(body);
     expect(status.lifecycle).toBe(true);
     expect(status.computers[0]).toMatchObject({ mode: "full", trustsThisComputer: false });
@@ -178,6 +185,128 @@ describe("signed channels against a fake console", () => {
       ).toHaveLength(32);
     } finally {
       core.closeAll();
+    }
+  });
+
+  const makeCoreWithMode = (mode: "off" | "on" | "require") =>
+    createMyComputerCore({
+      token: async () => fake.token,
+      boxId: async () => 42,
+      baseUrl: () => fake.baseUrl,
+      stateDir: dir,
+      framePqMode: () => mode,
+    });
+  const pqHelper = () => {
+    fake.listing = {
+      status: 200,
+      body: {
+        enabled: true,
+        computers: [computerRow({ signedFrames: true, trustsThisBox: true, pqFrames: true })],
+      },
+    };
+    fake.helper = (frame, reply) => reply({ type: "result", entries: [] });
+  };
+
+  it("a helper that checks the second signature gets it, and the console gets the key", async () => {
+    pqHelper();
+    const core = makeCore();
+    try {
+      await core.status();
+      // Started together: one SLH-DSA signature for all three, sent in order.
+      await Promise.all([
+        core.list({ computerId: "c1", path: "~/a" }),
+        core.list({ computerId: "c1", path: "~/b" }),
+        core.list({ computerId: "c1", path: "~/c" }),
+      ]);
+      const frames = fake.frames();
+      expect(frames).toHaveLength(3);
+      const paths = frames.map((frame) => (JSON.parse(String(frame.p)) as { path: string }).path);
+      expect(paths).toEqual(["~/a", "~/b", "~/c"]);
+      const key = await loadOrCreateBoxKey(dir, "box:42");
+      for (const frame of frames) {
+        expect(frame.v).toBe(2);
+        expect(typeof frame.sig).toBe("string");
+        const inner = JSON.parse(String(frame.p)) as Record<string, unknown>;
+        expect(inner.pqk).toBe(key.pq!.publicKey);
+        expect(inner).not.toHaveProperty("pqRequire");
+        const pq = frame.pq as { sig: string; i: number; path: string[] };
+        expect(Buffer.from(pq.sig, "base64")).toHaveLength(17088);
+      }
+      const proofs = frames.map((frame) => frame.pq as { sig: string; i: number });
+      expect(new Set(proofs.map((proof) => proof.sig)).size).toBeLessThan(3);
+      await waitFor(() =>
+        fake.requests.some((request) => request.path === "/api/v1/work/computers/box-key"),
+      );
+      const put = fake.requests.find(
+        (request) => request.path === "/api/v1/work/computers/box-key",
+      )!;
+      expect(put.body).toEqual({ publicKey: key.publicKey, pqPublicKey: key.pq!.publicKey });
+    } finally {
+      core.closeAll();
+    }
+  });
+
+  it("require: every frame tells the helper to refuse frames without the second signature", async () => {
+    pqHelper();
+    const core = makeCoreWithMode("require");
+    try {
+      await core.status();
+      await core.list({ computerId: "c1", path: "~" });
+      const frame = fake.frames()[0]!;
+      expect(JSON.parse(String(frame.p))).toMatchObject({ pqRequire: true });
+      expect(frame.pq).toBeDefined();
+    } finally {
+      core.closeAll();
+    }
+  });
+
+  it("off, or a helper that doesn't check it: ed25519 alone, as before", async () => {
+    pqHelper();
+    const off = makeCoreWithMode("off");
+    try {
+      await off.status();
+      await off.list({ computerId: "c1", path: "~" });
+      const frame = fake.frames()[0]!;
+      expect(frame.v).toBe(2);
+      expect(frame.pq).toBeUndefined();
+      expect(JSON.parse(String(frame.p))).not.toHaveProperty("pqk");
+    } finally {
+      off.closeAll();
+    }
+    fake.listing = {
+      status: 200,
+      body: {
+        enabled: true,
+        computers: [computerRow({ signedFrames: true, trustsThisBox: true })],
+      },
+    };
+    const older = makeCore();
+    try {
+      await older.status();
+      await older.list({ computerId: "c1", path: "~" });
+      const frame = fake.frames().at(-1)!;
+      expect(frame.v).toBe(2);
+      expect(frame.pq).toBeUndefined();
+    } finally {
+      older.closeAll();
+    }
+  });
+
+  it("the helper's refusals of the second signature become sentences too", async () => {
+    pqHelper();
+    for (const [code, sentence] of [
+      ["pq_required", /Updating Uno Work/],
+      ["pq_untrusted_key", /connect it again/],
+      ["bad_pq_signature", /second \(hash-based\) signature/],
+    ] as const) {
+      fake.helper = (frame, reply) => reply({ type: "error", code, message: "x" });
+      const core = makeCore();
+      try {
+        await core.status();
+        await expect(core.list({ computerId: "c1", path: "~" })).rejects.toThrow(sentence);
+      } finally {
+        core.closeAll();
+      }
     }
   });
 

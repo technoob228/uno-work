@@ -86,6 +86,18 @@ export interface OpenChannelInput {
    */
   readonly sign?: (id: string, frame: HelperRequest) => object;
   /**
+   * The second signature (`framePq.ts`): takes what `sign` returned and
+   * resolves to the frame to send. It is slow (a batch of frames shares one
+   * SLH-DSA signature), so frames wait for it and still leave in the order
+   * they were started. Rejecting closes the channel: a frame that was never
+   * sent would leave its call waiting for ever.
+   */
+  readonly seal?: {
+    readonly run: (signed: object) => Promise<object>;
+    /** Bytes the seal adds to a frame at most; kept free below the limit. */
+    readonly reserveBytes: number;
+  };
+  /**
    * The channel was idle for `idleCloseMs` and is about to close. Answering
    * true keeps it open: the caller started a call on it (a helper update runs
    * when nothing else does), and the idle clock starts again when that ends.
@@ -206,14 +218,36 @@ export function openComputerChannel(input: OpenChannelInput): ComputerChannel {
     // `hello` and anything newer: nothing to do.
   });
 
+  // Frames waiting for the second signature, in the order they were started.
+  let outbox: Promise<void> = Promise.resolve();
+
   const transmit = (id: string, frame: HelperRequest) => {
-    const text = JSON.stringify(
-      input.sign ? input.sign(id, frame) : { ...frame, id, v: FRAME_VERSION },
-    );
-    if (Buffer.byteLength(text) > MAX_FRAME_BYTES) {
+    const body = input.sign ? input.sign(id, frame) : { ...frame, id, v: FRAME_VERSION };
+    const text = JSON.stringify(body);
+    const seal = input.sign ? input.seal : undefined;
+    if (Buffer.byteLength(text) + (seal?.reserveBytes ?? 0) > MAX_FRAME_BYTES) {
       throw new RangeError(`A frame of ${text.length} bytes is over the channel's limit.`);
     }
-    socket.send(text);
+    if (seal === undefined) {
+      socket.send(text);
+      return;
+    }
+    // Asked for now (frames started together share a signature), sent in turn.
+    const sealed = seal.run(body);
+    sealed.catch(() => undefined);
+    outbox = outbox
+      .then(() => sealed)
+      .then((ready) => {
+        if (!closed) socket.send(JSON.stringify(ready));
+      })
+      .catch(() => {
+        shutDown(
+          new ChannelFailure(
+            "closed",
+            "This Uno Work could not sign a request for this computer, so nothing was sent. Try again; if it repeats, tell the person.",
+          ),
+        );
+      });
   };
 
   return {

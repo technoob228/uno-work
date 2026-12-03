@@ -24,6 +24,7 @@ import { ServerConfig } from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { parseSettingsBoxId } from "../unoBoxIdentity.ts";
 import { controlPlaneBaseUrl } from "../workspaceRegistry/unoCloudParse.ts";
+import { resolveFramePqMode } from "./framePq.ts";
 import {
   createMyComputerCore,
   type ExecInput,
@@ -211,6 +212,7 @@ const make = Effect.gen(function* () {
         ),
       ),
     baseUrl: controlPlaneBaseUrl,
+    framePqMode: () => resolveFramePqMode(process.env.UNO_WORK_HELPER_PQ),
     stateDir: config.stateDir,
     warn: (message) => {
       Effect.runFork(Effect.logWarning(message));

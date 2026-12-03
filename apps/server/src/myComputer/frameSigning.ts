@@ -31,6 +31,14 @@ import {
 import { promises as fsp } from "node:fs";
 import path from "node:path";
 
+import {
+  createPqBoxKey,
+  FRAME_PQ_ALGORITHM,
+  pqBoxKeyFromStored,
+  type FrameProof,
+  type PqBoxKey,
+} from "./framePq.ts";
+
 export const SIGNED_FRAME_VERSION = 2;
 
 export interface BoxKey {
@@ -39,6 +47,11 @@ export interface BoxKey {
   /** base64 (standard) of the raw 32-byte public key. */
   readonly publicKey: string;
   readonly privateKey: KeyObject;
+  /**
+   * The SLH-DSA key of the second signature (`framePq.ts`). Null: it could
+   * not be made or saved; frames go out with ed25519 alone.
+   */
+  readonly pq: PqBoxKey | null;
 }
 
 export interface SignedEnvelope {
@@ -47,6 +60,8 @@ export interface SignedEnvelope {
   readonly kid: string;
   readonly sig: string;
   readonly p: string;
+  /** The second signature, added by `sealFrame`. */
+  readonly pq?: FrameProof;
 }
 
 interface StoredKey {
@@ -54,6 +69,11 @@ interface StoredKey {
   readonly owner: string;
   /** PKCS#8 DER, base64. */
   readonly privateKey: string;
+  /**
+   * The SLH-DSA key, added on 03.12.2026. The file's version stays 1: a Uno
+   * Work from before (after a rollback) reads the ed25519 key and ignores this.
+   */
+  readonly pq?: { readonly alg: string; readonly secretKey: string };
 }
 
 export function keyIdOf(rawPublicKey: Buffer): string {
@@ -66,10 +86,22 @@ function rawPublicKeyOf(privateKey: KeyObject): Buffer {
   return Buffer.from(jwk.x, "base64url");
 }
 
-function boxKeyOf(privateKey: KeyObject): BoxKey {
+function boxKeyOf(privateKey: KeyObject, pq: PqBoxKey | null): BoxKey {
   const raw = rawPublicKeyOf(privateKey);
-  return { kid: keyIdOf(raw), publicKey: raw.toString("base64"), privateKey };
+  return { kid: keyIdOf(raw), publicKey: raw.toString("base64"), privateKey, pq };
 }
+
+async function writeKeyFile(file: string, body: StoredKey): Promise<void> {
+  await fsp.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  const temp = `${file}.${process.pid}.tmp`;
+  await fsp.writeFile(temp, `${JSON.stringify(body)}\n`, { mode: 0o600 });
+  await fsp.rename(temp, file);
+}
+
+const storedPq = (pq: PqBoxKey): NonNullable<StoredKey["pq"]> => ({
+  alg: FRAME_PQ_ALGORITHM,
+  secretKey: pq.secretKey.toString("base64"),
+});
 
 /**
  * Who this key is for: `box:<id>` when the box id is known, else a short
@@ -100,19 +132,40 @@ export async function loadOrCreateBoxKey(stateDir: string, owner: string): Promi
         format: "der",
         type: "pkcs8",
       });
-      if (privateKey.asymmetricKeyType === "ed25519") return boxKeyOf(privateKey);
+      if (privateKey.asymmetricKeyType === "ed25519") {
+        const kept =
+          stored.pq?.alg === FRAME_PQ_ALGORITHM ? pqBoxKeyFromStored(stored.pq.secretKey) : null;
+        if (kept !== null) return boxKeyOf(privateKey, kept);
+        // A key from before 03.12: the same ed25519 key (laptops trust it)
+        // gets an SLH-DSA key next to it. Not saved — not used: a key that
+        // changes on every start could never be remembered by a helper.
+        const pq = createPqBoxKey();
+        try {
+          await writeKeyFile(file, {
+            version: 1,
+            owner,
+            privateKey: stored.privateKey,
+            pq: storedPq(pq),
+          });
+          return boxKeyOf(privateKey, pq);
+        } catch {
+          return boxKeyOf(privateKey, null);
+        }
+      }
     }
   } catch {
     // Missing or unreadable: a new one below.
   }
   const { privateKey } = generateKeyPairSync("ed25519");
   const der = privateKey.export({ format: "der", type: "pkcs8" });
-  const body: StoredKey = { version: 1, owner, privateKey: Buffer.from(der).toString("base64") };
-  await fsp.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-  const temp = `${file}.${process.pid}.tmp`;
-  await fsp.writeFile(temp, `${JSON.stringify(body)}\n`, { mode: 0o600 });
-  await fsp.rename(temp, file);
-  return boxKeyOf(privateKey);
+  const pq = createPqBoxKey();
+  await writeKeyFile(file, {
+    version: 1,
+    owner,
+    privateKey: Buffer.from(der).toString("base64"),
+    pq: storedPq(pq),
+  });
+  return boxKeyOf(privateKey, pq);
 }
 
 /**
@@ -126,6 +179,12 @@ export function signFrame(input: {
   readonly computerId: string;
   readonly frame: Readonly<Record<string, unknown>>;
   readonly now?: number;
+  /**
+   * The frame will also get the second signature (`sealFrame`): `p` names
+   * this computer's SLH-DSA key, and `require` tells the helper to refuse
+   * frames without that signature from now on.
+   */
+  readonly pq?: { readonly require: boolean };
 }): SignedEnvelope {
   const inner = JSON.stringify({
     ...input.frame,
@@ -133,9 +192,17 @@ export function signFrame(input: {
     computerId: input.computerId,
     ts: input.now ?? Date.now(),
     nonce: randomBytes(16).toString("base64url"),
+    ...(input.pq !== undefined && input.key.pq !== null
+      ? { pqk: input.key.pq.publicKey, ...(input.pq.require ? { pqRequire: true } : {}) }
+      : {}),
   });
   const sig = signBytes(null, Buffer.from(inner, "utf8"), input.key.privateKey).toString("base64");
   return { v: SIGNED_FRAME_VERSION, id: input.id, kid: input.key.kid, sig, p: inner };
+}
+
+/** The envelope with the second signature: `proof` is for exactly this `p`. */
+export function sealFrame(envelope: SignedEnvelope, proof: FrameProof): SignedEnvelope {
+  return { ...envelope, pq: proof };
 }
 
 /** Helper error codes of M7 refusals, with what the agent should hear. */
@@ -150,4 +217,10 @@ export const SIGNATURE_REFUSALS: Readonly<Record<string, string>> = {
     "refused a request as too old: its clock and this computer's differ by more than 5 minutes. Ask the person to check the date and time on it.",
   replayed_frame: "refused a repeated request. Try again.",
   wrong_computer: "refused a request meant for another computer.",
+  bad_pq_signature:
+    "refused a request whose second (hash-based) signature didn't match. Try again; if it repeats, tell the person.",
+  pq_required:
+    "only takes requests with the second (hash-based) signature, and this Uno Work sent one without it. Updating Uno Work fixes it.",
+  pq_untrusted_key:
+    "doesn't have this cloud computer's new key yet. The person can connect it again from here (Add computer, the same one command): it keeps its chats.",
 };

@@ -31,11 +31,20 @@ import {
 } from "./channel.ts";
 import { OutputCollector, type CollectedOutput } from "./outputCollector.ts";
 import {
+  createFrameBatchSigner,
+  FRAME_PQ_RESERVE_BYTES,
+  type FrameBatchSigner,
+  type FramePqMode,
+  type PqBoxKey,
+} from "./framePq.ts";
+import {
   keyOwner,
   loadOrCreateBoxKey,
+  sealFrame,
   signFrame,
   SIGNATURE_REFUSALS,
   type BoxKey,
+  type SignedEnvelope,
 } from "./frameSigning.ts";
 
 export const EXEC_DEFAULT_TIMEOUT_MS = 120_000;
@@ -186,6 +195,8 @@ export interface ComputerMeta {
   readonly signedFrames: boolean;
   /** The helper trusts this cloud computer's key; null: unknown, old helper. */
   readonly trustsThisBox: boolean | null;
+  /** The helper checks the second (SLH-DSA) signature on frames (`framePq.ts`). */
+  readonly pqFrames: boolean;
 }
 
 /** Account-wide parts of the console's list. */
@@ -202,6 +213,12 @@ export interface MyComputerCoreOptions {
   readonly boxId?: () => Promise<number | null>;
   /** Where the helper is downloaded from (its update script). Default: `<console>/cli/connect`. */
   readonly helperDownloadUrl?: () => string;
+  /**
+   * The second signature on frames (`framePq.ts`): `on` (the default) signs
+   * for helpers that check it, `require` also tells them to refuse anything
+   * without it from now on, `off` doesn't sign.
+   */
+  readonly framePqMode?: () => FramePqMode;
   readonly baseUrl: () => string;
   readonly stateDir: string;
   readonly fetchImpl?: typeof fetch;
@@ -315,6 +332,7 @@ export function parseComputersMeta(body: unknown): ComputersMeta {
         mode: entry.mode === "full" || entry.mode === "tool" ? entry.mode : null,
         signedFrames: entry.signedFrames === true,
         trustsThisBox: typeof entry.trustsThisBox === "boolean" ? entry.trustsThisBox : null,
+        pqFrames: entry.pqFrames === true,
       });
     }
   }
@@ -572,7 +590,11 @@ export function createMyComputerCore(options: MyComputerCoreOptions): MyComputer
         {
           method: "PUT",
           path: "/api/v1/work/computers/box-key",
-          body: { publicKey: key.publicKey },
+          body: {
+            publicKey: key.publicKey,
+            // The console hands it to helpers at pairing; one from before 03.12 ignores it.
+            ...(key.pq !== null ? { pqPublicKey: key.pq.publicKey } : {}),
+          },
         },
         "register this computer's key",
       );
@@ -587,6 +609,15 @@ export function createMyComputerCore(options: MyComputerCoreOptions): MyComputer
         return ok;
       });
     return registered;
+  };
+
+  // One batch signer per key: frames to different computers share signatures too.
+  let batchSigner: { readonly key: PqBoxKey; readonly signer: FrameBatchSigner } | null = null;
+  const batchSignerOf = (key: PqBoxKey): FrameBatchSigner => {
+    if (batchSigner === null || batchSigner.key !== key) {
+      batchSigner = { key, signer: createFrameBatchSigner({ key }) };
+    }
+    return batchSigner.signer;
   };
 
   // ── Helper updates: through the tunnel, when its channel is idle ──────
@@ -691,6 +722,11 @@ export function createMyComputerCore(options: MyComputerCoreOptions): MyComputer
       key = await keyOf();
     }
     const signer = key;
+    // The second signature, for a helper that checks it (`sig2`). An older
+    // helper would ignore it; not signing for it saves 0.1 s a batch.
+    const pqMode = options.framePqMode?.() ?? "on";
+    const pqKey = signer !== null && meta?.pqFrames === true && pqMode !== "off" ? signer.pq : null;
+    const batches = pqKey !== null ? batchSignerOf(pqKey) : null;
     const opened: ComputerChannel = openComputerChannel({
       url: `${options.baseUrl().replace(/^http/, "ws")}/api/v1/work/computers/${encodeURIComponent(computerId)}/channel`,
       token,
@@ -699,7 +735,24 @@ export function createMyComputerCore(options: MyComputerCoreOptions): MyComputer
       ...(signer
         ? {
             sign: (id: string, frame: HelperRequest) =>
-              signFrame({ key: signer, id, computerId, frame }),
+              signFrame({
+                key: signer,
+                id,
+                computerId,
+                frame,
+                ...(batches !== null ? { pq: { require: pqMode === "require" } } : {}),
+              }),
+          }
+        : {}),
+      ...(batches !== null
+        ? {
+            seal: {
+              run: async (signed: object) => {
+                const envelope = signed as SignedEnvelope;
+                return sealFrame(envelope, await batches.seal(envelope.p));
+              },
+              reserveBytes: FRAME_PQ_RESERVE_BYTES,
+            },
           }
         : {}),
       onIdle: () => updateHelperIfOld(computerId, opened),
