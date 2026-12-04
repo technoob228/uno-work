@@ -31,6 +31,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 
 import { isWindowsCommandNotFound } from "../processRunner.ts";
 import { withBunScratchDir } from "./bunScratchDir.ts";
+import { withHarnessLeftoverSweep } from "./harnessLeftovers.ts";
 import { collectStreamAsString } from "./providerSnapshot.ts";
 import { NetService } from "@t3tools/shared/Net";
 
@@ -384,6 +385,11 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
       // Registered before the child's kill finalizer, so it runs after the
       // server is gone: the extracted native library is removed with it.
       const baseEnv = yield* withBunScratchDir(input.environment ?? process.env).pipe(
+        Effect.provideService(Scope.Scope, runtimeScope),
+      );
+      // Also after the server is gone: half-written downloads that earlier
+      // servers left when they were killed (see harnessLeftovers.ts).
+      yield* withHarnessLeftoverSweep(baseEnv).pipe(
         Effect.provideService(Scope.Scope, runtimeScope),
       );
       const child = yield* spawner
