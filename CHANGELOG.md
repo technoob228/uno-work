@@ -8,6 +8,10 @@
 
 ---
 
+## v0.0.201 — 2026-12-04
+
+- A computer with OpenCode no longer loses disk space by itself. The check of OpenCode that runs every 30 minutes left unfinished downloads behind, up to 0.5 GB a day in `~/.npm/_cacache/tmp` and `~/.cache/opencode`. They are now removed within about an hour, including the ones already there.
+
 ## v0.0.200 — 2026-11-30
 
 - Mac and Windows app: the Uno Work computers of your account connect by themselves, with no click, about half a minute after they start running, including one an agent has just made. A sleeping computer is never woken for this: it is in the list as asleep and wakes when you open it. A computer you remove or disconnect on this device doesn't come back by itself. On a device that already has computers, only those made in the last 7 days connect this way; the rest are one click away.
