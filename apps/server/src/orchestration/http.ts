@@ -45,7 +45,14 @@ export const orchestrationSnapshotRouteLayer = HttpRouter.add(
   Effect.gen(function* () {
     yield* authenticateOwnerSession;
     const projectionSnapshotQuery = yield* ProjectionSnapshotQuery;
-    const snapshot = yield* projectionSnapshotQuery.getSnapshot().pipe(
+    // Projects and chat shells only — the command read model, without message,
+    // activity and checkpoint bodies. Every caller (the access pickers on the
+    // assistant pages, `uno-work project …`) reads just ids and titles; the full
+    // snapshot hydrated every chat's whole history into the heap at once. A
+    // computer with 180 chats holds ~1.1 GB of tool output in activities
+    // (A-1207: 91,688 rows), so opening an assistant page killed the daemon
+    // with "JavaScript heap out of memory" five times in one evening.
+    const snapshot = yield* projectionSnapshotQuery.getCommandReadModel().pipe(
       Effect.mapError(
         (cause) =>
           new OrchestrationGetSnapshotError({

@@ -1137,6 +1137,46 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  it.effect(
+    "serves /api/orchestration/snapshot from the command read model, never the full history",
+    () =>
+      Effect.gen(function* () {
+        // A-1207: the full snapshot pulled every chat's activities (1.1 GB of tool
+        // output on one computer) into the heap and the daemon died of OOM.
+        const shells = {
+          ...makeDefaultOrchestrationReadModel(),
+          projects: [],
+          threads: [],
+        };
+        let fullSnapshotReads = 0;
+        yield* buildAppUnderTest({
+          layers: {
+            projectionSnapshotQuery: {
+              getCommandReadModel: () => Effect.succeed(shells),
+              getSnapshot: () =>
+                Effect.sync(() => {
+                  fullSnapshotReads += 1;
+                  return makeDefaultOrchestrationReadModel();
+                }),
+            },
+          },
+        });
+        const token = yield* getAuthenticatedBearerSessionToken();
+        const url = yield* getHttpServerUrl("/api/orchestration/snapshot");
+        const response = yield* Effect.promise(() =>
+          fetch(url, { headers: { authorization: `Bearer ${token}` } }),
+        );
+        assert.equal(response.status, 200);
+        const body = (yield* Effect.promise(() => response.json())) as {
+          readonly projects: ReadonlyArray<unknown>;
+          readonly threads: ReadonlyArray<unknown>;
+        };
+        assert.deepEqual(body.projects, []);
+        assert.deepEqual(body.threads, []);
+        assert.equal(fullSnapshotReads, 0);
+      }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.effect("answers /api/health with 503 when the database probe fails", () =>
     Effect.gen(function* () {
       yield* buildAppUnderTest({
