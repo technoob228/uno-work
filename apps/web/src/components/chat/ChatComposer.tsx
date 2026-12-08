@@ -196,6 +196,7 @@ import { searchProviderSkills } from "../../providerSkillSearch";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { readLocalApi } from "../../localApi";
 import { isDictationSupported, useDictation } from "../../hooks/useDictation";
+import { DictationRetryChip, showDictationError } from "./DictationRetry";
 import { type DictationDraft, resolveDictationInsert } from "../../hooks/dictationDraft";
 import { RecordButton, screenRecordingAvailable } from "../../screenRecording/RecordButton";
 import { RecordingComposerCard } from "../../screenRecording/RecordingCards";
@@ -2106,17 +2107,16 @@ export const ChatComposer = memo(
       [applyPromptReplacement, captureDictationDraft],
     );
 
+    const dictationSupported = isDictationSupported();
     const dictation = useDictation({
       onTranscript: insertDictationTranscript,
       captureDraft: captureDictationDraft,
-      onError: (message) =>
-        toastManager.add({
-          type: "error",
-          title: "Dictation failed.",
-          description: message,
-        }),
+      onError: showDictationError,
     });
-    const dictationSupported = isDictationSupported();
+    const dictationRetryChip =
+      dictationSupported && dictation.canRetry && dictation.state === "idle" ? (
+        <DictationRetryChip onRetry={dictation.retry} onDiscard={dictation.discardRetry} />
+      ) : null;
     const toggleDictation = useCallback(() => {
       if (dictation.state === "recording") {
         dictation.stop();
@@ -3462,6 +3462,7 @@ export const ChatComposer = memo(
                 <TooltipPopup side="top">{dictationTooltip}</TooltipPopup>
               </Tooltip>
             ) : null}
+            {dictationRetryChip}
 
             {recordingSupported ? (
               <RecordButton
@@ -4283,6 +4284,7 @@ export const ChatComposer = memo(
                       <TooltipPopup side="top">{dictationTooltip}</TooltipPopup>
                     </Tooltip>
                   ) : null}
+                  {dictationRetryChip}
                   {recordingSupported ? (
                     <RecordButton threadKey={activeThreadId} environmentId={environmentId} />
                   ) : null}

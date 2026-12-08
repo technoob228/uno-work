@@ -138,7 +138,54 @@ describe("transcribeTelegramAudio", () => {
       fileName: "voice.ogg",
       mimeType: "audio/ogg",
       fetchImpl,
+      retryDelayMs: 1,
     });
+
+  it.effect("asks once more after a 502 or a dropped connection", () =>
+    Effect.gen(function* () {
+      const seen: Array<string | null> = [];
+      const answers: Array<() => Response> = [
+        () => new Response("bad gateway", { status: 502 }),
+        () => {
+          throw new TypeError("fetch failed");
+        },
+      ];
+      const fetchImpl: FetchLike = async (_url, init) => {
+        seen.push(init?.body instanceof FormData ? String(init.body.get("model")) : null);
+        expect(init?.signal).toBeInstanceOf(AbortSignal);
+        const next = answers.shift();
+        if (next) return next();
+        return new Response(JSON.stringify({ text: "ok" }), {
+          headers: { "content-type": "application/json" },
+        });
+      };
+      // 502 → retried → network error: one retry only, so it fails.
+      const exit = yield* Effect.exit(request(fetchImpl));
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(seen).toHaveLength(2);
+      // 503 → retried → the text, with the same form both times.
+      answers.push(() => new Response("busy", { status: 503 }));
+      expect(yield* request(fetchImpl)).toBe("ok");
+      expect(seen).toEqual([
+        TELEGRAM_STT_MODEL,
+        TELEGRAM_STT_MODEL,
+        TELEGRAM_STT_MODEL,
+        TELEGRAM_STT_MODEL,
+      ]);
+    }),
+  );
+
+  it.effect("does not retry a refusal", () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const fetchImpl: FetchLike = async () => {
+        calls += 1;
+        return new Response("nope", { status: 401 });
+      };
+      yield* Effect.exit(request(fetchImpl));
+      expect(calls).toBe(1);
+    }),
+  );
 
   it.effect("posts multipart to the gateway and returns the transcript", () =>
     Effect.gen(function* () {

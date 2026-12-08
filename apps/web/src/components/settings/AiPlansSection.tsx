@@ -106,7 +106,8 @@ export const AiPlansSection = memo(function AiPlansSection(props: {
   readonly isCloud?: boolean;
 }) {
   const active = useActiveMachine();
-  const environmentId = props.environmentId === undefined ? active.environmentId : props.environmentId;
+  const environmentId =
+    props.environmentId === undefined ? active.environmentId : props.environmentId;
   const isCloud = props.isCloud ?? active.isCloud;
   const features = useEnvironmentPlanFeatures(environmentId);
   const { computers, pending } = usePlanComputers();

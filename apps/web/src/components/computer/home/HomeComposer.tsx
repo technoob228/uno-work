@@ -100,6 +100,7 @@ import {
 import { useScreenRecordingStore } from "../../../screenRecording/recordingStore";
 import { type DictationDraft, resolveDictationInsert } from "../../../hooks/dictationDraft";
 import { isDictationSupported, useDictation } from "../../../hooks/useDictation";
+import { DictationRetryChip, showDictationError } from "../../chat/DictationRetry";
 import { withAppShortcutDefaults } from "../../appShortcuts.logic";
 import { ComposerStashMenu, toastSetAside } from "../../chat/ComposerStashMenu";
 import { type TeamMember, useStartableAssistants } from "../../assistants/useAssistantTeam";
@@ -381,8 +382,7 @@ export function HomeComposer({
         ref.current?.setSelectionRange(caret, caret);
       });
     },
-    onError: (message) =>
-      toastManager.add({ type: "error", title: "Dictation failed.", description: message }),
+    onError: showDictationError,
   });
   const dictationLabel =
     dictation.state === "recording"
@@ -827,6 +827,9 @@ export function HomeComposer({
                 <MicIcon className="size-4" />
               )}
             </button>
+          ) : null}
+          {dictationSupported && dictation.canRetry && dictation.state === "idle" ? (
+            <DictationRetryChip onRetry={dictation.retry} onDiscard={dictation.discardRetry} />
           ) : null}
           {recordingSupported && recordingKey ? (
             // The same recording as "Show the agent" below, in the box itself

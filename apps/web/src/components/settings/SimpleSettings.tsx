@@ -369,10 +369,10 @@ export function AiSettings() {
                   ? row.signOutWhere !== undefined
                     ? `Signed in through ${row.signOutWhere} on ${activeComputerLabel}. Pick it in any chat; to sign out, sign out in ${row.signOutWhere}.`
                     : ownAccount
-                    ? `Signed in${row.detail ? ` · ${row.detail}` : ""}. Pick it in any chat, or as the Default model above.`
-                    : agent.driver === "opencode"
-                      ? agent.description
-                      : `Ready${row.detail ? ` · ${row.detail}` : ""}. Pick it in any chat, or as the Default model above.`
+                      ? `Signed in${row.detail ? ` · ${row.detail}` : ""}. Pick it in any chat, or as the Default model above.`
+                      : agent.driver === "opencode"
+                        ? agent.description
+                        : `Ready${row.detail ? ` · ${row.detail}` : ""}. Pick it in any chat, or as the Default model above.`
                   : agent.description;
           const switchedOff = row.state === "none" && (!entry || !entry.enabled);
           const ownKey = agent.driver === "opencode" && row.state === "connected";

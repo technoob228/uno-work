@@ -122,9 +122,7 @@ export function useSettingsTargetMachine(): SettingsTargetMachine {
   const active = useActiveMachine();
   const environmentId =
     scope?.environment?.environmentId ?? scope?.target?.environmentId ?? active.environmentId;
-  const kind = scope?.allEnvironments.find(
-    (entry) => entry.environmentId === environmentId,
-  )?.kind;
+  const kind = scope?.allEnvironments.find((entry) => entry.environmentId === environmentId)?.kind;
   return useMemo(
     () => ({
       environmentId,

@@ -71,7 +71,9 @@ describe("UnoAccountService", () => {
 
   it("a second click opens the console page again instead of waiting on a closed tab", async () => {
     const consoleFetch = (async () =>
-      new Response(JSON.stringify({ token: "uno_usr_secret", user: { email: "m@x" } }))) as unknown as typeof fetch;
+      new Response(
+        JSON.stringify({ token: "uno_usr_secret", user: { email: "m@x" } }),
+      )) as unknown as typeof fetch;
     const opened: string[] = [];
     // First page: the person closes the tab, the redirect never comes.
     // Second page: they press Allow.

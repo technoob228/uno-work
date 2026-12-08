@@ -9,7 +9,7 @@
 import { useCallback, useRef, useState } from "react";
 
 import { readLocalApi } from "../localApi";
-import { type DictationDraft, dictationErrorMessage } from "./dictationDraft";
+import { type DictationDraft, dictationErrorMessage, isNothingHeard } from "./dictationDraft";
 
 export type DictationState = "idle" | "recording" | "transcribing";
 
@@ -36,10 +36,19 @@ export const isDictationSupported = (): boolean =>
   typeof navigator.mediaDevices?.getUserMedia === "function" &&
   typeof MediaRecorder !== "undefined";
 
+/** A recording that failed to turn into text, kept for Retry. */
+interface FailedClip {
+  readonly audioBase64: string;
+  readonly mimeType: string;
+  readonly fileName: string;
+  readonly captured: DictationDraft | null;
+}
+
 export function useDictation(callbacks: {
   /** `captured`: the box as it was when the recording stopped (see `resolveDictationInsert`). */
   readonly onTranscript: (text: string, captured: DictationDraft | null) => void;
-  readonly onError: (message: string) => void;
+  /** `retry`: the recording is kept and can be sent again (null: nothing to resend). */
+  readonly onError: (message: string, retry: (() => void) | null) => void;
   /** The box right now — read when the recording stops, before transcription. */
   readonly captureDraft?: () => DictationDraft | null;
 }): {
@@ -47,15 +56,67 @@ export function useDictation(callbacks: {
   readonly start: () => Promise<void>;
   readonly stop: () => void;
   readonly cancel: () => void;
+  /** The last recording failed and is kept: `retry` sends it again. */
+  readonly canRetry: boolean;
+  readonly retry: () => void;
+  /** Forget the kept recording. */
+  readonly discardRetry: () => void;
 } {
   const [state, setState] = useState<DictationState>("idle");
   const recorderRef = useRef<MediaRecorder | null>(null);
   const discardRef = useRef(false);
   const callbacksRef = useRef(callbacks);
   callbacksRef.current = callbacks;
+  // A failed clip is kept (08.12: a gateway 502 used to lose the dictation).
+  const failedRef = useRef<FailedClip | null>(null);
+  const [canRetry, setCanRetry] = useState(false);
+  const busyRef = useRef(false);
+  const retryRef = useRef<() => void>(() => undefined);
+
+  const keepFailed = useCallback((clip: FailedClip | null) => {
+    failedRef.current = clip;
+    setCanRetry(clip !== null);
+  }, []);
+
+  const transcribe = useCallback(
+    async (clip: FailedClip) => {
+      busyRef.current = true;
+      setState("transcribing");
+      try {
+        const api = readLocalApi();
+        if (!api) {
+          throw new Error("Local backend API is unavailable.");
+        }
+        const result = await api.server.transcribeAudio({
+          audioBase64: clip.audioBase64,
+          mimeType: clip.mimeType,
+          fileName: clip.fileName,
+        });
+        const text = result.text.trim();
+        if (text.length === 0) {
+          throw new Error("No speech was recognized.");
+        }
+        keepFailed(null);
+        callbacksRef.current.onTranscript(text, clip.captured);
+      } catch (error) {
+        const raw = error instanceof Error ? error.message : String(error);
+        // A silent clip is not worth sending again.
+        const kept = !isNothingHeard(raw);
+        keepFailed(kept ? clip : null);
+        callbacksRef.current.onError(
+          dictationErrorMessage(raw, { kept }),
+          kept ? () => retryRef.current() : null,
+        );
+      } finally {
+        busyRef.current = false;
+        setState("idle");
+      }
+    },
+    [keepFailed],
+  );
 
   const start = useCallback(async () => {
-    if (recorderRef.current) {
+    if (recorderRef.current || busyRef.current) {
       return;
     }
     if (!isDictationSupported()) {
@@ -63,6 +124,7 @@ export function useDictation(callbacks: {
         typeof window !== "undefined" && window.isSecureContext === false
           ? "Microphone access requires a secure (https) connection."
           : "Microphone recording is not supported in this browser.",
+        null,
       );
       return;
     }
@@ -70,7 +132,7 @@ export function useDictation(callbacks: {
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
-      callbacksRef.current.onError("Microphone access was denied.");
+      callbacksRef.current.onError("Microphone access was denied.", null);
       return;
     }
     const mimeType = pickRecorderMimeType();
@@ -92,8 +154,10 @@ export function useDictation(callbacks: {
         return;
       }
       setState("transcribing");
+      busyRef.current = true;
       const captured = callbacksRef.current.captureDraft?.() ?? null;
       void (async () => {
+        let clip: FailedClip;
         try {
           const type = recorder.mimeType || mimeType || "audio/webm";
           const baseType = type.split(";")[0] ?? type;
@@ -101,39 +165,33 @@ export function useDictation(callbacks: {
           if (blob.size === 0) {
             throw new Error("Nothing was recorded.");
           }
-          const api = readLocalApi();
-          if (!api) {
-            throw new Error("Local backend API is unavailable.");
-          }
-          const audioBase64 = await blobToBase64(blob);
           const extension = baseType.includes("mp4")
             ? "mp4"
             : baseType.includes("ogg")
               ? "ogg"
               : "webm";
-          const result = await api.server.transcribeAudio({
-            audioBase64,
+          clip = {
+            audioBase64: await blobToBase64(blob),
             mimeType: baseType,
             fileName: `dictation.${extension}`,
-          });
-          const text = result.text.trim();
-          if (text.length === 0) {
-            throw new Error("No speech was recognized.");
-          }
-          callbacksRef.current.onTranscript(text, captured);
+            captured,
+          };
         } catch (error) {
+          busyRef.current = false;
+          setState("idle");
           callbacksRef.current.onError(
             dictationErrorMessage(error instanceof Error ? error.message : String(error)),
+            null,
           );
-        } finally {
-          setState("idle");
+          return;
         }
+        await transcribe(clip);
       })();
     };
     recorderRef.current = recorder;
     recorder.start(1000);
     setState("recording");
-  }, []);
+  }, [transcribe]);
 
   const stop = useCallback(() => {
     recorderRef.current?.stop();
@@ -147,5 +205,15 @@ export function useDictation(callbacks: {
     recorderRef.current.stop();
   }, []);
 
-  return { state, start, stop, cancel };
+  const retry = useCallback(() => {
+    const clip = failedRef.current;
+    if (clip === null || recorderRef.current || busyRef.current) return;
+    void transcribe(clip);
+  }, [transcribe]);
+
+  retryRef.current = retry;
+
+  const discardRetry = useCallback(() => keepFailed(null), [keepFailed]);
+
+  return { state, start, stop, cancel, canRetry, retry, discardRetry };
 }

@@ -51,7 +51,28 @@ export function resolveDictationInsert(
 
 const NOTHING_HEARD = /contained no text|no speech|nothing was recorded/i;
 
-/** The dictation error a person can act on (the gateway's own words otherwise). */
-export function dictationErrorMessage(message: string): string {
-  return NOTHING_HEARD.test(message) ? "Didn't hear anything — check microphone access" : message;
+/** The voice service didn't answer (502/503/504, a dropped connection, a timeout). */
+const SERVICE_DOWN =
+  /\b50[234]\b|bad gateway|service unavailable|gateway time-?out|fetch failed|network|timed? ?out|timeout|ECONNRESET|socket hang up/i;
+
+/** Nothing worth sending again: the clip was silent or empty. */
+export function isNothingHeard(message: string): boolean {
+  return NOTHING_HEARD.test(message);
+}
+
+/**
+ * The dictation error a person can act on (the gateway's own words otherwise).
+ * `kept`: the recording is kept for Retry — the message says so (08.12: a 502
+ * used to lose a long dictation).
+ */
+export function dictationErrorMessage(
+  message: string,
+  options?: { readonly kept?: boolean },
+): string {
+  if (NOTHING_HEARD.test(message)) return "Didn't hear anything — check microphone access";
+  if (!options?.kept) return message;
+  if (SERVICE_DOWN.test(message)) {
+    return "Voice service didn't respond — recording kept, click Retry";
+  }
+  return `${message.replace(/[.\s]+$/, "")}. Recording kept — click Retry`;
 }

@@ -57,4 +57,21 @@ describe("dictationErrorMessage", () => {
       "You've used today's free dictation.",
     );
   });
+
+  it("says the recording is kept when it can be sent again", () => {
+    expect(
+      dictationErrorMessage("Transcription failed: transcription request failed with status 502", {
+        kept: true,
+      }),
+    ).toBe("Voice service didn't respond — recording kept, click Retry");
+    expect(dictationErrorMessage("fetch failed", { kept: true })).toBe(
+      "Voice service didn't respond — recording kept, click Retry",
+    );
+    expect(dictationErrorMessage("You've used today's free dictation.", { kept: true })).toBe(
+      "You've used today's free dictation. Recording kept — click Retry",
+    );
+    expect(dictationErrorMessage("No speech was recognized.", { kept: true })).toBe(
+      "Didn't hear anything — check microphone access",
+    );
+  });
 });

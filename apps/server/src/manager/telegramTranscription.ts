@@ -293,6 +293,41 @@ export const buildVideoMessageText = (input: {
     `[Telegram ${SAVED_KIND[input.descriptor.kind] ?? "video"} saved at ${input.savedPath}.]`,
   ].join("\n");
 
+/** One transcription waits this long at most (a long voice note included). */
+const TRANSCRIPTION_TIMEOUT_MS = 90_000;
+/** A gateway hiccup (502/503/504 or a dropped connection) is asked once more after this. */
+const TRANSCRIPTION_RETRY_DELAY_MS = 500;
+const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
+
+const isTimeout = (cause: unknown) =>
+  cause instanceof Error && (cause.name === "TimeoutError" || cause.name === "AbortError");
+
+/**
+ * POST with one retry: a 502 from the gateway used to lose a dictation
+ * outright (08.12). A timeout is not retried — the person has waited enough.
+ */
+const postTranscription = async (
+  fetchImpl: FetchLike,
+  url: string,
+  init: RequestInit,
+  retryDelayMs: number,
+): Promise<Response> => {
+  for (let attempt = 1; ; attempt += 1) {
+    const last = attempt >= 2;
+    try {
+      const response = await fetchImpl(url, {
+        ...init,
+        signal: AbortSignal.timeout(TRANSCRIPTION_TIMEOUT_MS),
+      });
+      if (last || !RETRYABLE_STATUSES.has(response.status)) return response;
+      await response.body?.cancel().catch(() => undefined);
+    } catch (cause) {
+      if (last || isTimeout(cause)) throw cause;
+    }
+    await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+  }
+};
+
 export const transcribeTelegramAudio = (input: {
   readonly baseUrl: string;
   readonly apiKey: string;
@@ -301,6 +336,8 @@ export const transcribeTelegramAudio = (input: {
   readonly mimeType: string | null;
   readonly model?: string;
   readonly fetchImpl?: FetchLike;
+  /** Tests: the pause before the one retry. */
+  readonly retryDelayMs?: number;
 }): Effect.Effect<string, TelegramTranscriptionError> =>
   Effect.gen(function* () {
     const fetchImpl = input.fetchImpl ?? fetch;
@@ -317,11 +354,16 @@ export const transcribeTelegramAudio = (input: {
 
     const body = yield* Effect.tryPromise({
       try: async () => {
-        const response = await fetchImpl(`${input.baseUrl}/audio/transcriptions`, {
-          method: "POST",
-          headers: { authorization: `Bearer ${input.apiKey}` },
-          body: form,
-        });
+        const response = await postTranscription(
+          fetchImpl,
+          `${input.baseUrl}/audio/transcriptions`,
+          {
+            method: "POST",
+            headers: { authorization: `Bearer ${input.apiKey}` },
+            body: form,
+          },
+          input.retryDelayMs ?? TRANSCRIPTION_RETRY_DELAY_MS,
+        );
         if (!response.ok) {
           const errorBody: unknown = await response.json().catch(() => null);
           throw new GatewayHttpError(response.status, errorBody);
