@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import {
   defaultInstanceIdForDriver,
+  type EnvironmentId,
   ProviderDriverKind,
   type ProviderInstanceConfig,
 } from "@t3tools/contracts";
@@ -41,7 +42,7 @@ import { ConnectChannelDialog, type ConnectChannel } from "../assistant/ConnectC
 import { useTeamShown } from "../assistants/useAssistantTeam";
 import { DefaultModelRoles } from "./DefaultModelRoles";
 import { NewChatAccessRow, NewChatModelRow } from "./NewChatDefaultsRows";
-import { useSettingsScope } from "./SettingsScopeContext";
+import { useSettingsScope, useSettingsTargetMachine } from "./SettingsScopeContext";
 import { ProviderSetupPane } from "../chat/ProviderSetupPane";
 import { resolveProviderPaneKind } from "../chat/modelPickerProviderPane";
 import { EconomyCard, useComputerEconomy } from "../computer/EconomyControl";
@@ -78,9 +79,12 @@ function openExternal(url: string) {
   else window.open(url, "_blank", "noopener,noreferrer");
 }
 
-function useActiveUnoKey(): string {
-  const { environmentId } = useActiveMachine();
+function useUnoKey(environmentId: EnvironmentId | null): string {
   return useEnvironmentSettings(environmentId)?.uno?.apiKey ?? "";
+}
+
+function useActiveUnoKey(): string {
+  return useUnoKey(useActiveMachine().environmentId);
 }
 
 function LinkRow({
@@ -217,12 +221,13 @@ const AGENTS = [
 const AGENTS_RECHECK_MS = 10_000;
 
 export function AiSettings() {
-  const { environmentId } = useActiveMachine();
   const { singleComputer, allEnvironments } = useSettingsScope();
+  // The computer picked in the menu above, not always this one.
+  const { environmentId, isCloud } = useSettingsTargetMachine();
   const activeComputerLabel =
     allEnvironments.find((entry) => entry.environmentId === environmentId)?.label ??
     "this computer";
-  const apiKey = useActiveUnoKey();
+  const apiKey = useUnoKey(environmentId);
   const picker = useHomeModelPicker(environmentId);
   const setup = useHarnessSetup(environmentId);
   const [open, setOpen] = useState<string | null>(null);
@@ -280,6 +285,7 @@ export function AiSettings() {
       onUnoAi: entry ? runsOnUnoAi(entry.snapshot) : false,
       accountLabel: entry?.snapshot.auth.label ?? null,
       email: entry?.snapshot.auth.email ?? null,
+      authType: entry?.snapshot.auth.type ?? null,
     });
     return { agent, entry, row };
   });
@@ -333,7 +339,7 @@ export function AiSettings() {
         </SettingsSection>
       ) : null}
 
-      <AiPlansSection />
+      <AiPlansSection environmentId={environmentId} isCloud={isCloud} />
 
       <SettingsSection title="Agents">
         {agents.map(({ agent, entry, row }) => {
@@ -354,13 +360,15 @@ export function AiSettings() {
           const busy = signingOut === agent.driver;
           const description =
             signOutError?.driver === agent.driver
-              ? `Couldn't sign out: ${signOutError.message}`
+              ? `Sign out didn't finish: ${signOutError.message}`
               : row.state === "unoAi"
                 ? unoCreditsAllowed(serverSettings, agent.driver)
                   ? `Runs on your Uno credits (premium credit, then balance). Have ${agent.plans ?? "your own plan"}? Sign in to use it instead.`
                   : `Not signed in. Have ${agent.plans ?? "your own plan"}? Sign in to use it. Chats ask before using your Uno credits.`
                 : row.state === "connected"
-                  ? ownAccount
+                  ? row.signOutWhere !== undefined
+                    ? `Signed in through ${row.signOutWhere} on ${activeComputerLabel}. Pick it in any chat; to sign out, sign out in ${row.signOutWhere}.`
+                    : ownAccount
                     ? `Signed in${row.detail ? ` · ${row.detail}` : ""}. Pick it in any chat, or as the Default model above.`
                     : agent.driver === "opencode"
                       ? agent.description
@@ -378,10 +386,18 @@ export function AiSettings() {
             setSignOutError(null);
             const result = await setup.signOut(authDriver);
             setSigningOut(null);
-            if (!result.signedOut) {
-              setSignOutError({
-                driver: agent.driver,
-                message: result.error ?? "the computer did not answer.",
+            // Any word from the computer is shown, also after a partial sign-out
+            // (an API key removed, the app's own sign-in still there).
+            const problem =
+              result.error?.trim() || (result.signedOut ? null : "the computer did not answer.");
+            if (problem) {
+              setSignOutError({ driver: agent.driver, message: problem });
+              toastManager.add({
+                type: result.signedOut ? "warning" : "error",
+                title: result.signedOut
+                  ? `${agent.label} is still signed in`
+                  : `Couldn't sign out of ${agent.label}`,
+                description: problem,
               });
             }
           };

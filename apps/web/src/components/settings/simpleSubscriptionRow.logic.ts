@@ -21,7 +21,21 @@ export interface SubscriptionRowState {
   readonly detail: string | null;
   /** True when the row offers Sign out (own account on this computer). */
   readonly canSignOut: boolean;
+  /**
+   * Set when the sign-in belongs to another app on the computer and Sign out
+   * here can't end it: where the person signs out instead.
+   */
+  readonly signOutWhere?: string;
 }
+
+/**
+ * Antigravity signed in through the OS keyring is the Antigravity app's own
+ * sign-in: the daemon won't run `agy logout` (it would sign the app and the
+ * terminal out too), so Sign out here did nothing visible (08.12).
+ */
+const SIGN_IN_OWNED_BY_APP: Readonly<Record<string, string>> = {
+  "google-keyring": "the Antigravity app",
+};
 
 /** Label of the row's setup button. */
 export function subscriptionActionLabel(
@@ -38,6 +52,8 @@ export function subscriptionRowState(input: {
   readonly onUnoAi: boolean;
   readonly accountLabel: string | null;
   readonly email: string | null;
+  /** The daemon's `auth.type` ("google-keyring", "unoAi", …). */
+  readonly authType?: string | null;
 }): SubscriptionRowState {
   if (input.kind === "models" && input.onUnoAi) {
     return { state: "unoAi", paneKind: "signin", detail: null, canSignOut: false };
@@ -46,11 +62,13 @@ export function subscriptionRowState(input: {
     const detail = [input.accountLabel, input.email]
       .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
       .join(" · ");
+    const signOutWhere = input.authType ? SIGN_IN_OWNED_BY_APP[input.authType] : undefined;
     return {
       state: "connected",
       paneKind: null,
       detail: detail.length > 0 ? detail : null,
-      canSignOut: true,
+      canSignOut: signOutWhere === undefined,
+      ...(signOutWhere === undefined ? {} : { signOutWhere }),
     };
   }
   if (input.kind === "install" || input.kind === "signin") {

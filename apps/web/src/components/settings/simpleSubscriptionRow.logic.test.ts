@@ -56,4 +56,26 @@ describe("subscriptionRowState", () => {
     });
     expect(subscriptionActionLabel(install, { label: "ChatGPT" })).toBe("Install");
   });
+
+  it("an Antigravity sign-in owned by the app offers no Sign out, and says where", () => {
+    const row = subscriptionRowState({
+      kind: "models",
+      onUnoAi: false,
+      accountLabel: "Google account (this computer's Antigravity)",
+      email: null,
+      authType: "google-keyring",
+    });
+    expect(row.state).toBe("connected");
+    expect(row.canSignOut).toBe(false);
+    expect(row.signOutWhere).toBe("the Antigravity app");
+    const own = subscriptionRowState({
+      kind: "models",
+      onUnoAi: false,
+      accountLabel: "Google account",
+      email: null,
+      authType: "google-file",
+    });
+    expect(own.canSignOut).toBe(true);
+    expect(own.signOutWhere).toBeUndefined();
+  });
 });

@@ -56,11 +56,16 @@ function planSummary(plan: PooledPlan, now: number): string {
 }
 
 /** "Resume automatically": on this computer, whose daemon does the resuming. */
-function ResumeAutomaticallyRow({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function ResumeAutomaticallyRow({
+  environmentId,
+  isCloud,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly isCloud: boolean;
+}) {
   const settings = useEnvironmentSettings(environmentId);
   const { updateSettings } = useUpdateEnvironmentSettings(environmentId);
   const [saving, setSaving] = useState(false);
-  const { isCloud } = useActiveMachine();
   const checked = settings?.resumeAfterPlanLimit ?? true;
   const save = (next: boolean) => {
     setSaving(true);
@@ -95,8 +100,14 @@ function ResumeAutomaticallyRow({ environmentId }: { readonly environmentId: Env
   );
 }
 
-export const AiPlansSection = memo(function AiPlansSection() {
-  const { environmentId } = useActiveMachine();
+/** On the computer picked in Settings (`environmentId`), this one when none is given. */
+export const AiPlansSection = memo(function AiPlansSection(props: {
+  readonly environmentId?: EnvironmentId | null;
+  readonly isCloud?: boolean;
+}) {
+  const active = useActiveMachine();
+  const environmentId = props.environmentId === undefined ? active.environmentId : props.environmentId;
+  const isCloud = props.isCloud ?? active.isCloud;
   const features = useEnvironmentPlanFeatures(environmentId);
   const { computers, pending } = usePlanComputers();
   const clock = useMinuteClock();
@@ -220,7 +231,7 @@ export const AiPlansSection = memo(function AiPlansSection() {
         }
       />
       {environmentId && features.planResume ? (
-        <ResumeAutomaticallyRow environmentId={environmentId} />
+        <ResumeAutomaticallyRow environmentId={environmentId} isCloud={isCloud} />
       ) : null}
       {environmentId && features.providerAccounts ? (
         <MultipleAccountsRows environmentId={environmentId} />

@@ -134,9 +134,9 @@ export function useHarnessSetup(
   const authIds = useRef(new Map<string, string>());
 
   const refreshProviders = useCallback(
-    (driver: string) => {
+    async (driver: string): Promise<void> => {
       if (!refreshTargetId) return;
-      void refreshEnvironmentProviders(
+      await refreshEnvironmentProviders(
         refreshTargetId,
         instanceId ?? defaultInstanceIdForDriver(driver as ProviderDriverKind),
       ).catch(() => {
@@ -325,7 +325,8 @@ export function useHarnessSetup(
         const result = await client.providerSetup.authSignOut({ driver, ...instanceInput });
         authIds.current.delete(driver);
         setAuthJobs((current) => ({ ...current, [driver]: undefined }));
-        refreshProviders(driver);
+        // The row reads the fresh state before the button lets go.
+        await refreshProviders(driver);
         return result.error
           ? { signedOut: result.signedOut, error: result.error }
           : { signedOut: result.signedOut };
@@ -349,7 +350,7 @@ export function useHarnessSetup(
   const recheckInstall = useCallback(
     (driver: ProviderDriverKind) => {
       clearInstall(driver);
-      refreshProviders(driver);
+      void refreshProviders(driver);
     },
     [clearInstall, refreshProviders],
   );
@@ -379,7 +380,7 @@ export function useHarnessSetup(
           setInstallJobs((current) => ({ ...current, [driver]: status }));
           if (!isJobActive(status)) {
             installIds.current.delete(driver);
-            if (status.state === "succeeded") refreshProviders(driver);
+            if (status.state === "succeeded") void refreshProviders(driver);
           }
         } catch {
           installIds.current.delete(driver);
@@ -396,7 +397,7 @@ export function useHarnessSetup(
           if (!isJobActive(status)) {
             authIds.current.delete(driver);
             if (status.state === "succeeded") {
-              refreshProviders(driver);
+              void refreshProviders(driver);
               onSignedInRef.current?.(driver as ProviderAuthDriver, status.method);
             }
           }

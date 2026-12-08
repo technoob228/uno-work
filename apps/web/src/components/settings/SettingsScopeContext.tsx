@@ -6,7 +6,10 @@
  */
 import { createContext, type ReactNode, useContext, useMemo } from "react";
 
+import type { EnvironmentId } from "@t3tools/contracts";
+
 import { usePrimaryEnvironmentId } from "../../environments/primary";
+import { useActiveMachine } from "../../hooks/useActiveMachine";
 import { useSavedEnvironmentRuntimeStore } from "../../environments/runtime";
 import { useServerConfig } from "../../rpc/serverState";
 import {
@@ -101,4 +104,32 @@ export function useSettingsScope() {
   const scope = useOptionalSettingsScope();
   if (scope === null) throw new Error("Settings scope must be read inside SettingsScopeProvider.");
   return scope;
+}
+
+export interface SettingsTargetMachine {
+  readonly environmentId: EnvironmentId | null;
+  readonly isCloud: boolean;
+}
+
+/**
+ * The computer Settings → AI acts on: the one picked in the computer menu,
+ * else the active one. Agents, their sign-in and sign-out, the default model
+ * and the Uno key are read from and written to it (08.12: the menu used to
+ * change nothing, every row still talked to this Mac).
+ */
+export function useSettingsTargetMachine(): SettingsTargetMachine {
+  const scope = useOptionalSettingsScope();
+  const active = useActiveMachine();
+  const environmentId =
+    scope?.environment?.environmentId ?? scope?.target?.environmentId ?? active.environmentId;
+  const kind = scope?.allEnvironments.find(
+    (entry) => entry.environmentId === environmentId,
+  )?.kind;
+  return useMemo(
+    () => ({
+      environmentId,
+      isCloud: kind !== undefined ? kind === "uno_box" : active.isCloud,
+    }),
+    [environmentId, kind, active.isCloud],
+  );
 }
