@@ -72,9 +72,60 @@ export const PlanLimitsInput = Schema.Struct({
 });
 export type PlanLimitsInput = typeof PlanLimitsInput.Type;
 
+/**
+ * Why a harness signed in here has no limits to show, for the line "Limits
+ * not available for X": the harness has no plan of its own (`unsupported` —
+ * OpenCode runs on the provider you pick), it is signed in with an API key
+ * (`apiKey` — pay-as-you-go, no plan windows), the installed CLI is too old
+ * to report them (`update`), or a custom harness has no limits hook (`noHook`).
+ */
+export const PlanLimitsUnavailableReason = Schema.Literals([
+  "unsupported",
+  "apiKey",
+  "update",
+  "noHook",
+]);
+export type PlanLimitsUnavailableReason = typeof PlanLimitsUnavailableReason.Type;
+
+/**
+ * One harness signed in on this computer other than Claude Code and Codex
+ * (they are `accounts`): Antigravity, Cursor, Gemini CLI, Grok, Hermes,
+ * OpenCode, a custom harness. Each harness's driver reports its own limits
+ * (`ProviderInstance.readLimits`, server `planLimits/harnessLimits.ts`); a
+ * custom harness through its limits hook (docs/custom-harness.md).
+ */
+export const PlanLimitsHarness = Schema.Struct({
+  /** The provider instance — one row per harness instance. */
+  instanceId: TrimmedNonEmptyString,
+  /** Driver kind (`antigravity`, `cursor`, `acp` for a custom harness, …) — for the icon. */
+  driver: TrimmedNonEmptyString,
+  /** "Antigravity", "Cursor", a custom harness's own name. */
+  name: TrimmedNonEmptyString,
+  /** A custom harness's emoji or letters. */
+  iconText: Schema.optional(TrimmedNonEmptyString),
+  /** "SuperGrok Heavy", "Pro", "Standard" — the harness's own words. */
+  plan: Schema.optional(TrimmedNonEmptyString),
+  /** The signed-in account (email or login), when the harness says. */
+  account: Schema.optional(TrimmedNonEmptyString),
+  windows: Schema.Array(PlanLimitsWindow),
+  /** When `windows` were read. Absent: not read yet. */
+  checkedAt: Schema.optional(IsoDateTime),
+  /** `windows` are the last known numbers, not from the latest read. */
+  stale: Schema.optional(Schema.Boolean),
+  problem: Schema.optional(PlanLimitsProblem),
+  /** Nothing to read for this sign-in, and why. */
+  unavailable: Schema.optional(PlanLimitsUnavailableReason),
+});
+export type PlanLimitsHarness = typeof PlanLimitsHarness.Type;
+
 /** No accounts — no Claude Code or Codex sign-in on this computer. */
 export const PlanLimits = Schema.Struct({
   accounts: Schema.Array(PlanLimitsAccount),
+  /**
+   * The other harnesses signed in here (0.0.202). Absent from older daemons;
+   * older clients ignore it.
+   */
+  harnesses: Schema.optional(Schema.Array(PlanLimitsHarness)),
 });
 export type PlanLimits = typeof PlanLimits.Type;
 

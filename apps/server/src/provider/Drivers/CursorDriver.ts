@@ -12,6 +12,7 @@
  *
  * @module provider/Drivers/CursorDriver
  */
+import { makeCursorLimitsReader } from "../../planLimits/harnessLimits.ts";
 import { CursorSettings, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { Duration, Effect, FileSystem, Path, Schema, Stream } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";
@@ -173,6 +174,7 @@ export const CursorDriver: ProviderDriver<CursorSettings, CursorDriverEnv> = {
         snapshot,
         adapter,
         textGeneration,
+        readLimits: makeCursorLimitsReader({ env: processEnv }),
       } satisfies ProviderInstance;
     }),
 };

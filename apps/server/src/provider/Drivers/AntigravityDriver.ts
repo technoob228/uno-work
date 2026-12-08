@@ -34,7 +34,16 @@ import {
   sessionMcpServers,
 } from "../../mcp/customMcpServers.ts";
 import type { TextGenerationShape } from "../../textGeneration/TextGeneration.ts";
-import { ANTIGRAVITY_DISPLAY_NAME, ANTIGRAVITY_DRIVER_KIND } from "../acp/AntigravityAcpSupport.ts";
+import { makeAntigravityLimitsReader } from "../../planLimits/harnessLimits.ts";
+import {
+  ANTIGRAVITY_API_KEY_ENV,
+  ANTIGRAVITY_DISPLAY_NAME,
+  ANTIGRAVITY_DRIVER_KIND,
+  antigravityCredentialStore,
+  antigravityProcessEnvironment,
+  findLinuxCaBundle,
+} from "../acp/AntigravityAcpSupport.ts";
+import { resolveAntigravityExecutable } from "../AntigravityInstallation.ts";
 import { harnessPath } from "../acp/CustomAcpSupport.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { makeAntigravityAdapter } from "../Layers/AntigravityAdapter.ts";
@@ -213,6 +222,24 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
         snapshot,
         adapter,
         textGeneration: makeUnsupportedTextGeneration(),
+        readLimits: makeAntigravityLimitsReader({
+          apiKey: Boolean(processEnv[ANTIGRAVITY_API_KEY_ENV]?.trim()),
+          launch: async () => {
+            const executable = await resolveAntigravityExecutable({
+              binaryPath: effectiveConfig.binaryPath,
+              env: processEnv,
+            });
+            if (!executable.ok) return null;
+            const caBundlePath = await findLinuxCaBundle(processEnv);
+            return {
+              path: executable.path,
+              env: antigravityProcessEnvironment(processEnv, {
+                store: await antigravityCredentialStore(processEnv),
+                ...(caBundlePath ? { caBundlePath } : {}),
+              }),
+            };
+          },
+        }),
       } satisfies ProviderInstance;
     }),
 };

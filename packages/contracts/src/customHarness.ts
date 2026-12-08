@@ -58,6 +58,18 @@ export const CustomHarnessSettings = Schema.Struct({
   installCommand: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   /** e.g. `["kimi", "--version"]` — exit 0 means installed; first line is shown as the version. */
   detectCommand: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /**
+   * Limits hook (AI plan limits): e.g. `["kimi", "usage", "--json"]`. Prints
+   * the JSON of docs/custom-harness.md → "Plan limits"; run with the
+   * harness's environment, at most every 5 minutes, cut after 10 s.
+   */
+  limitsCommand: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /**
+   * Or a URL answering the same JSON to a GET (https, or http on this
+   * computer). `UNO_LIMITS_TOKEN` from the harness's secrets, when set, goes
+   * as `Authorization: Bearer`; credentials never go in the URL.
+   */
+  limitsUrl: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** Models for the picker. Empty → discovered over ACP, or a single "Default". */
   models: Schema.Array(CustomHarnessModel).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   /** ACP `authenticate` method id to call after `initialize`; empty → skip. */

@@ -20,6 +20,7 @@
  *
  * @module provider/Drivers/CustomHarnessDriver
  */
+import { makeCustomHarnessLimitsReader } from "../../planLimits/harnessLimits.ts";
 import { mkdir, writeFile } from "node:fs/promises";
 import nodePath from "node:path";
 
@@ -46,7 +47,7 @@ import { ServerSettingsService } from "../../serverSettings.ts";
 import type { TextGenerationShape } from "../../textGeneration/TextGeneration.ts";
 import { UnoAgentAccess } from "../../unoAgentAccess.ts";
 import { UnoGatewayKey } from "../../unoGatewayKey.ts";
-import { harnessPath } from "../acp/CustomAcpSupport.ts";
+import { harnessPath, resolveHarnessExecutable } from "../acp/CustomAcpSupport.ts";
 import { resolveHarnessGuidePath } from "../customHarness/harnessGuide.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { makeCustomHarnessAdapter } from "../Layers/CustomHarnessAdapter.ts";
@@ -235,6 +236,17 @@ export const CustomHarnessDriver: ProviderDriver<CustomHarnessSettings, CustomHa
         snapshot,
         adapter,
         textGeneration: makeUnsupportedTextGeneration(),
+        // Its limits hook (docs/custom-harness.md → "Plan limits"), run with
+        // the same environment as the agent, secrets included.
+        readLimits: makeCustomHarnessLimitsReader({
+          command: effectiveConfig.limitsCommand,
+          url: effectiveConfig.limitsUrl,
+          env: processEnv,
+          resolveExecutable: async (command) => {
+            const resolved = await resolveHarnessExecutable(command, processEnv);
+            return resolved.ok ? resolved.path : null;
+          },
+        }),
       } satisfies ProviderInstance;
     }),
 };

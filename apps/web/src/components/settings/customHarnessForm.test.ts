@@ -92,6 +92,31 @@ describe("buildHarnessInstance", () => {
   });
 });
 
+describe("limits hook", () => {
+  it("saves a limits command or an https URL, and round-trips them", () => {
+    const built = buildHarnessInstance(
+      draft({ limitsLine: "kimi usage --json", limitsUrl: "https://limits.example.com/v1" }),
+    );
+    if (!built.ok) throw new Error("expected ok");
+    expect(built.config.limitsCommand).toEqual(["kimi", "usage", "--json"]);
+    expect(built.config.limitsUrl).toBe("https://limits.example.com/v1");
+    const back = draftFromInstance(built.instance, built.config);
+    expect(back.limitsLine).toBe("kimi usage --json");
+    expect(back.limitsUrl).toBe("https://limits.example.com/v1");
+  });
+
+  it("refuses plain http off this computer and passwords in the URL", () => {
+    for (const limitsUrl of ["http://limits.example.com", "https://me:pw@limits.example.com"]) {
+      const result = buildHarnessInstance(draft({ limitsUrl }));
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.errors.limitsUrl).toBeDefined();
+    }
+    expect(buildHarnessInstance(draft({ limitsUrl: "http://127.0.0.1:8080/limits" })).ok).toBe(
+      true,
+    );
+  });
+});
+
 describe("draftFromInstance round-trip", () => {
   it("edits what it saved", () => {
     const built = buildHarnessInstance(

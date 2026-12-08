@@ -21,6 +21,7 @@
  *
  * @module provider/ProviderDriver
  */
+import type { HarnessLimitsReader } from "../planLimits/harnessLimits.ts";
 import type {
   ProviderDriverKind,
   ProviderInstanceEnvironment,
@@ -69,6 +70,13 @@ export interface ProviderInstance {
   readonly snapshot: ServerProviderShape;
   readonly adapter: ProviderAdapterShape<ProviderAdapterError>;
   readonly textGeneration: TextGenerationShape;
+  /**
+   * Home's "AI plan limits" for this harness's sign-in (planLimits/
+   * harnessLimits.ts). Absent: the harness has no plan of its own to read
+   * (OpenCode) — or, for Claude Code and Codex, the daemon reads their plans
+   * itself (planLimitsReader.ts).
+   */
+  readonly readLimits?: HarnessLimitsReader;
 }
 
 export interface ProviderContinuationIdentity {

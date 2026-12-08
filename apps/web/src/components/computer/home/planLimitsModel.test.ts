@@ -1,7 +1,13 @@
-import type { PlanLimitsAccount, PlanLimitsWindow } from "@t3tools/contracts";
+import type { PlanLimitsAccount, PlanLimitsHarness, PlanLimitsWindow } from "@t3tools/contracts";
 import { describe, expect, it } from "vitest";
 
 import {
+  harnessProblemText,
+  harnessStaleText,
+  harnessSubtitle,
+  harnessUnavailableText,
+  harnessWindowTitle,
+  orderHarnessRows,
   planAccountTitle,
   planHasNoLimits,
   planProblemText,
@@ -126,5 +132,64 @@ describe("planStaleText and planProblemText", () => {
     expect(planHasNoLimits(account({ windows: [] }))).toBe(true);
     expect(planHasNoLimits(account({ windows: [], problem: "busy" }))).toBe(false);
     expect(planHasNoLimits(account())).toBe(false);
+  });
+});
+
+const harness = (over: Partial<PlanLimitsHarness> = {}): PlanLimitsHarness => ({
+  instanceId: "antigravity",
+  driver: "antigravity",
+  name: "Antigravity",
+  windows: [window({ id: "g5", label: "Gemini · 5-hour" })],
+  checkedAt: "2026-10-28T17:58:00Z",
+  ...over,
+});
+
+describe("harness rows", () => {
+  it("shows the plan and account under the name, and windows in the harness's words", () => {
+    expect(harnessSubtitle(harness({ plan: "SuperGrok", account: "me@x.ai" }))).toBe(
+      "SuperGrok · me@x.ai",
+    );
+    expect(harnessSubtitle(harness())).toBeNull();
+    expect(harnessWindowTitle(window({ label: "Gemini · 5-hour" }))).toBe("Gemini · 5-hour");
+    expect(harnessWindowTitle(window({ label: "Weekly", scope: "Work" }))).toBe("Work · Weekly");
+  });
+
+  it("says why a harness has no limits, by reason and harness", () => {
+    expect(harnessUnavailableText(harness())).toBeNull();
+    expect(harnessUnavailableText(harness({ unavailable: "apiKey" }))).toMatch(/API key/);
+    expect(harnessUnavailableText(harness({ unavailable: "update" }))).toBe(
+      "Update Antigravity in Settings → Agents to see its limits.",
+    );
+    expect(harnessUnavailableText(harness({ unavailable: "noHook" }))).toMatch(/limits command/);
+    expect(
+      harnessUnavailableText(
+        harness({ driver: "opencode", name: "OpenCode", unavailable: "unsupported" }),
+      ),
+    ).toMatch(/provider you pick/);
+    expect(
+      harnessUnavailableText(harness({ driver: "qwen", name: "Qwen", unavailable: "unsupported" })),
+    ).toBe("Qwen doesn't report limits for this sign-in.");
+  });
+
+  it("explains a failed read, and old numbers", () => {
+    expect(harnessProblemText(harness())).toBeNull();
+    expect(harnessProblemText(harness({ problem: "expired" }))).toBe(
+      "They update the next time you chat with Antigravity here.",
+    );
+    expect(harnessProblemText(harness({ problem: "unreachable", windows: [] }))).toBe(
+      "Couldn't read limits just now.",
+    );
+    expect(harnessStaleText(harness(), NOW)).toBeNull();
+    expect(
+      harnessStaleText(harness({ stale: true, checkedAt: "2026-10-28T15:00:00Z" }), NOW),
+    ).toMatch(/^Numbers from 3/);
+  });
+
+  it("puts harnesses with numbers before the 'not available' ones", () => {
+    const rows = orderHarnessRows([
+      harness({ instanceId: "a", name: "A", unavailable: "unsupported", windows: [] }),
+      harness({ instanceId: "b", name: "B" }),
+    ]);
+    expect(rows.map((row) => row.instanceId)).toEqual(["b", "a"]);
   });
 });

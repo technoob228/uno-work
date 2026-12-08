@@ -53,6 +53,8 @@ export interface NormalizedHarnessConfig {
   readonly customDirectory: string;
   readonly installCommand: ReadonlyArray<string>;
   readonly detectCommand: ReadonlyArray<string>;
+  readonly limitsCommand: ReadonlyArray<string>;
+  readonly limitsUrl: string;
   readonly models: ReadonlyArray<HarnessModelDefinition>;
   readonly authMethodId: string;
   readonly icon: string;
@@ -232,6 +234,36 @@ export function validateHarnessCommandLine(
   return ok([executable.value, ...argv.slice(1)]);
 }
 
+const MAX_LIMITS_URL_CHARS = 2048;
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * The limits hook's URL: https anywhere, http only on this computer (a local
+ * agent's own server). No user:password in it — a token goes in the
+ * harness's secret `UNO_LIMITS_TOKEN`, so it never shows in Settings.
+ */
+export function validateHarnessLimitsUrl(value: unknown): HarnessResult<string> {
+  if (value === undefined || value === null) return ok("");
+  if (typeof value !== "string") return fail('"limitsUrl" must be text.');
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return ok("");
+  if (trimmed.length > MAX_LIMITS_URL_CHARS) return fail('"limitsUrl" is too long.');
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return fail('"limitsUrl" is not a valid URL.');
+  }
+  if (url.username || url.password) {
+    return fail(
+      '"limitsUrl" must not carry a user or password. Put a token in the secret UNO_LIMITS_TOKEN instead.',
+    );
+  }
+  if (url.protocol === "https:") return ok(url.toString());
+  if (url.protocol === "http:" && LOCAL_HOSTS.has(url.hostname)) return ok(url.toString());
+  return fail('"limitsUrl" must be https, or http on this computer (localhost).');
+}
+
 export function validateHarnessEnvName(name: unknown): HarnessResult<string> {
   if (typeof name !== "string" || !HARNESS_ENV_NAME_PATTERN.test(name)) {
     return fail(`"${String(name)}" is not a valid environment variable name.`);
@@ -287,6 +319,8 @@ export function validateHarnessConfig(config: {
   readonly customDirectory: string;
   readonly installCommand: ReadonlyArray<string>;
   readonly detectCommand: ReadonlyArray<string>;
+  readonly limitsCommand?: ReadonlyArray<string>;
+  readonly limitsUrl?: string;
 }): HarnessResult<null> {
   const executable = validateHarnessExecutable(config.command);
   if (!executable.ok) return executable;
@@ -299,10 +333,13 @@ export function validateHarnessConfig(config: {
   for (const [label, argv] of [
     ["install", config.installCommand],
     ["detect", config.detectCommand],
+    ["limits", config.limitsCommand ?? []],
   ] as const) {
     const checked = validateHarnessCommandLine(argv, label);
     if (!checked.ok) return checked;
   }
+  const limitsUrl = validateHarnessLimitsUrl(config.limitsUrl);
+  if (!limitsUrl.ok) return limitsUrl;
   return ok(null);
 }
 
@@ -333,6 +370,10 @@ export function parseHarnessFile(fileId: string, raw: string): HarnessResult<Par
   if (!install.ok) return install;
   const detect = validateHarnessCommandLine(parsed["detect"], "detect");
   if (!detect.ok) return detect;
+  const limits = validateHarnessCommandLine(parsed["limits"], "limits");
+  if (!limits.ok) return limits;
+  const limitsUrl = validateHarnessLimitsUrl(parsed["limitsUrl"]);
+  if (!limitsUrl.ok) return limitsUrl;
   const models = validateModels(parsed["models"]);
   if (!models.ok) return models;
   const directory = validateWorkingDirectory(parsed["workingDirectory"]);
@@ -387,6 +428,8 @@ export function parseHarnessFile(fileId: string, raw: string): HarnessResult<Par
       customDirectory: directory.value.customDirectory,
       installCommand: install.value,
       detectCommand: detect.value,
+      limitsCommand: limits.value,
+      limitsUrl: limitsUrl.value,
       models: models.value,
       authMethodId: cleanHarnessText(authMethod, 120),
       icon: cleanHarnessIcon(parsed["icon"]),
