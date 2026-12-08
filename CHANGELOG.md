@@ -8,6 +8,12 @@
 
 ---
 
+## v0.0.202 — 2026-12-08
+
+- Desktop sign-in now opens `console.uno.place`, retries cleanly if a previous sign-in tab was closed or cancelled, refreshes Computer/Security settings right away, and pairs your Mac through your cloud computer instead of failing on the local daemon.
+- Settings → AI now follows the computer picked in the dropdown (instead of staying stuck on your Mac), surfaces provider sign-out errors clearly, and explains when Antigravity is signed in via macOS Keychain.
+- Dictation retries transient gateway failures once and keeps your recorded audio on error with a Retry action in both the toast and composer so spoken messages are not lost.
+
 ## v0.0.201 — 2026-12-04
 
 - A computer with OpenCode no longer loses disk space by itself. The check of OpenCode that runs every 30 minutes left unfinished downloads behind, up to 0.5 GB a day in `~/.npm/_cacache/tmp` and `~/.cache/opencode`. They are now removed within about an hour, including the ones already there.
