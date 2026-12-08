@@ -10,7 +10,7 @@ import type { EnvironmentId, MyComputerImportTool } from "@t3tools/contracts";
 import { CheckIcon, Loader2Icon, MessagesSquareIcon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { usePrimaryEnvironmentId } from "../../environments/primary";
+import { useMyComputersHostId } from "../../computersLifecycle/useComputers";
 import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
 import { importFlow, useImportFlow } from "../../localComputer/importStore";
 import { localComputer, useLocalComputer } from "../../localComputer/localComputerStore";
@@ -160,7 +160,7 @@ export function ImportSearching({
 
 /** Coming back from the computer's card: a fresh search, then the offer. */
 export function ImportDialog() {
-  const environmentId = usePrimaryEnvironmentId();
+  const environmentId = useMyComputersHostId();
   const computerId = useLocalComputer((state) => state.manageId);
   const status = useImportStatus(environmentId, computerId, { watch: true }).data;
   const { scan } = useImportActions(environmentId, computerId);
@@ -219,7 +219,7 @@ export function ImportDialog() {
 
 /** The corner card. The chats themselves show up in the list behind it. */
 export function ImportProgress() {
-  const environmentId = usePrimaryEnvironmentId();
+  const environmentId = useMyComputersHostId();
   const computerId = useImportFlow((state) => state.followingId);
   const status = useImportStatus(environmentId, computerId, { watch: true }).data;
   const levels = useSettings((settings) => settings.sidebarGroupLevels);

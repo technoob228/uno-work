@@ -36,6 +36,7 @@ import type { BroughtWork } from "../../computersLifecycle/store";
 import {
   errorText,
   useComputersHostId,
+  useMyComputersHostId,
   useSetComputerPurpose,
 } from "../../computersLifecycle/useComputers";
 import { useComputerWork } from "../../computersLifecycle/useComputerWork";
@@ -56,6 +57,7 @@ import { chatsLabel, offeredTools } from "../localComputer/chatImport.logic";
 import {
   LOCAL_OS,
   LOCAL_OS_ORDER,
+  NO_HOST_TEXT,
   pairProgress,
   type LocalOs,
 } from "../localComputer/connectComputer.logic";
@@ -177,7 +179,7 @@ function CommandBox({ command }: { command: string }) {
 
 /** "Your own computer": the system, Download or the command, and the wait for it. */
 export function ConnectOwnComputer({ flow }: { flow: PairFlow }) {
-  const environmentId = useComputersHostId();
+  const environmentId = useMyComputersHostId();
   const { os, showCommand, pairing, pairError } = flow;
   const { paired, pairFailed, repair, connected } = flow;
   const [downloaded, setDownloaded] = useState(false);
@@ -247,6 +249,14 @@ export function ConnectOwnComputer({ flow }: { flow: PairFlow }) {
   };
   const waiting =
     progress?.kind === "finishing" ? "Finishing setup…" : "Waiting for your computer…";
+  // No cloud computer to ask for a code: nothing would ever turn up.
+  if (environmentId === null) {
+    return (
+      <p role="alert" className="text-sm text-muted-foreground" data-testid="lc-no-host">
+        {NO_HOST_TEXT}
+      </p>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-4">

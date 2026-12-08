@@ -2,7 +2,7 @@ import * as FS from "node:fs";
 import * as OS from "node:os";
 import * as Path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { UnoAccountService, isAllowedAccountRequest } from "./unoAccount.ts";
 
@@ -17,7 +17,20 @@ const codec = {
   decryptString: (value: Buffer) => value.toString().replace(/^enc:/, ""),
 };
 
-function makeService(consoleFetch: typeof fetch) {
+// Plays the browser: follow the console page straight to the loopback callback.
+async function followConsolePage(url: string) {
+  const page = new URL(url);
+  expect(page.pathname).toBe("/work/desktop");
+  expect(page.searchParams.get("device")).toBe("test-mac");
+  const callback = `http://127.0.0.1:${page.searchParams.get("port")}/uno-callback?code=CODE123&state=${page.searchParams.get("state")}`;
+  const response = await fetch(callback);
+  expect(response.status).toBe(200);
+}
+
+function makeService(
+  consoleFetch: typeof fetch,
+  openExternal: (url: string) => Promise<void> = followConsolePage,
+) {
   const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "uno-account-"));
   dirs.push(dir);
   const filePath = Path.join(dir, "uno-account.bin");
@@ -26,15 +39,7 @@ function makeService(consoleFetch: typeof fetch) {
     codec,
     consoleUrl: "https://console.test",
     deviceName: "test-mac",
-    // Plays the browser: follow the console page straight to the loopback callback.
-    openExternal: async (url) => {
-      const page = new URL(url);
-      expect(page.pathname).toBe("/work/desktop");
-      expect(page.searchParams.get("device")).toBe("test-mac");
-      const callback = `http://127.0.0.1:${page.searchParams.get("port")}/uno-callback?code=CODE123&state=${page.searchParams.get("state")}`;
-      const response = await fetch(callback);
-      expect(response.status).toBe(200);
-    },
+    openExternal,
     fetch: consoleFetch,
   });
   return { service, filePath };
@@ -62,6 +67,27 @@ describe("UnoAccountService", () => {
     const listed = await service.request({ method: "GET", path: "/api/v1/boxes" });
     expect(listed).toEqual({ status: 200, body: { boxes: [] } });
     expect(seen.at(-1)).toBe("GET https://console.test/api/v1/boxes");
+  });
+
+  it("a second click opens the console page again instead of waiting on a closed tab", async () => {
+    const consoleFetch = (async () =>
+      new Response(JSON.stringify({ token: "uno_usr_secret", user: { email: "m@x" } }))) as unknown as typeof fetch;
+    const opened: string[] = [];
+    // First page: the person closes the tab, the redirect never comes.
+    // Second page: they press Allow.
+    const { service } = makeService(consoleFetch, async (url) => {
+      opened.push(url);
+      if (opened.length > 1) await followConsolePage(url);
+    });
+    const first = service.signIn();
+    await vi.waitFor(() => expect(opened).toHaveLength(1));
+    const second = service.signIn();
+    expect(await second).toEqual({ signedIn: true, email: "m@x" });
+    expect(await first).toEqual({ signedIn: true, email: "m@x" });
+    expect(opened).toHaveLength(2);
+    // The abandoned receiver is closed, not left listening for 5 minutes.
+    const stalePort = new URL(opened[0]!).searchParams.get("port");
+    await expect(fetch(`http://127.0.0.1:${stalePort}/uno-callback`)).rejects.toThrow();
   });
 
   it("signing out revokes the token at the console, and forgets it even offline", async () => {

@@ -7,7 +7,7 @@ import type { EnvironmentId, MyComputer } from "@t3tools/contracts";
 import { LaptopIcon, PlusIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { usePrimaryEnvironmentId } from "../../environments/primary";
+import { useMyComputersHostId } from "../../computersLifecycle/useComputers";
 import { cn } from "../../lib/utils";
 import { localComputer } from "../../localComputer/localComputerStore";
 import { useImportStatus } from "../../localComputer/useChatImport";
@@ -83,7 +83,7 @@ function ComputerRow({
 
 /** The rows of a Connectors list. `className` is for a list it shares with others. */
 export function LocalComputerConnector({ className }: { className?: string }) {
-  const environmentId = usePrimaryEnvironmentId();
+  const environmentId = useMyComputersHostId();
   const { enabled, computers, updatedAt } = useMyComputers(environmentId, {
     pollMs: STATUS_POLL_SCREEN_MS,
   });
@@ -132,7 +132,7 @@ export function LocalComputerConnector({ className }: { className?: string }) {
 
 /** The computer menu's lines. Fetched when the menu opens, never polled. */
 export function LocalComputerMenuItems({ onOpen }: { onOpen: () => void }) {
-  const environmentId = usePrimaryEnvironmentId();
+  const environmentId = useMyComputersHostId();
   const { enabled, computers } = useMyComputers(environmentId);
   if (!enabled) return null;
   if (computers.length === 0) {

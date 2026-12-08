@@ -21,7 +21,7 @@ import { useEffect, useState } from "react";
 
 import { useComputersLifecycleOn } from "../../computersLifecycle/flag";
 import { useDevMode } from "../../devMode";
-import { usePrimaryEnvironmentId } from "../../environments/primary";
+import { useMyComputersHostId } from "../../computersLifecycle/useComputers";
 import { cn } from "../../lib/utils";
 import { localComputer, useLocalComputer } from "../../localComputer/localComputerStore";
 import { useImportActions, useImportStatus } from "../../localComputer/useChatImport";
@@ -46,6 +46,7 @@ import {
   LOCAL_OS,
   LOCAL_OS_ORDER,
   type LocalOs,
+  NO_HOST_TEXT,
   pairProgress,
   stepLabel,
 } from "./connectComputer.logic";
@@ -366,7 +367,7 @@ function Expired({ environmentId }: { environmentId: EnvironmentId | null }) {
 }
 
 function Connected({ name, computerId }: { name: string | null; computerId: string | null }) {
-  const environmentId = usePrimaryEnvironmentId();
+  const environmentId = useMyComputersHostId();
   // The search starts on its own and goes on without this card. The offer comes
   // only once, and never after a no.
   const status = useImportStatus(environmentId, computerId, { watch: true }).data;
@@ -409,8 +410,27 @@ function ConnectedPlain({ searching }: { searching: boolean }) {
   );
 }
 
+/** No cloud computer to pair through: say so instead of waiting forever. */
+function NoHost() {
+  return (
+    <Shell testId="connect-no-host">
+      <Heading
+        icon={<ShieldAlertIcon className="size-4" />}
+        title="No Uno computer to connect through"
+        tone="warning"
+      />
+      <p className="text-sm text-muted-foreground">{NO_HOST_TEXT}</p>
+      <div className="flex justify-end">
+        <Button variant="ghost" onClick={localComputer.close}>
+          Close
+        </Button>
+      </div>
+    </Shell>
+  );
+}
+
 function ConnectFlow() {
-  const environmentId = usePrimaryEnvironmentId();
+  const environmentId = useMyComputersHostId();
   const step = useLocalComputer((state) => state.step);
   const os = useLocalComputer((state) => state.os);
   const pairing = useLocalComputer((state) => state.pairing);
@@ -442,8 +462,9 @@ function ConnectFlow() {
     void refresh();
   }, [justConnected, refresh]);
 
-  if (step === "warning") return <Warning environmentId={environmentId} />;
   const doneId = connectedId ?? justConnected;
+  if (environmentId === null && doneId === null) return <NoHost />;
+  if (step === "warning") return <Warning environmentId={environmentId} />;
   if (doneId !== null) {
     const computer = computers.find((one) => one.id === doneId);
     return <Connected name={computer?.name ?? null} computerId={doneId} />;
@@ -594,7 +615,7 @@ function ImportRow({
 }
 
 function Manage() {
-  const environmentId = usePrimaryEnvironmentId();
+  const environmentId = useMyComputersHostId();
   const manageId = useLocalComputer((state) => state.manageId);
   const { computers, settled, updatedAt } = useMyComputers(environmentId, {
     pollMs: STATUS_POLL_CARD_MS,

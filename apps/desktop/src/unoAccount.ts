@@ -27,7 +27,7 @@ import type {
 } from "@t3tools/contracts";
 
 export const UNO_CONSOLE_URL = (
-  process.env.UNO_WORK_DEV_CONSOLE_URL?.trim() || "https://console.uno4.dev"
+  process.env.UNO_WORK_DEV_CONSOLE_URL?.trim() || "https://console.uno.place"
 ).replace(/\/+$/, "");
 
 const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
@@ -165,6 +165,7 @@ function defaultDeviceName(): string {
 
 export class UnoAccountService {
   private signInInFlight: Promise<DesktopUnoAccountStatus> | null = null;
+  private cancelSignIn: (() => void) | null = null;
   private readonly deps: UnoAccountDeps;
 
   constructor(deps: UnoAccountDeps) {
@@ -240,23 +241,40 @@ export class UnoAccountService {
     return this.status();
   }
 
+  /**
+   * Each click on "Sign in" opens the console page again. The person may have
+   * closed the tab or pressed Cancel there: the previous attempt would wait
+   * for its redirect for 5 minutes and a new click did nothing (08.12). Now a
+   * new click drops the waiting receiver and starts a fresh attempt; whoever
+   * waited on the old one gets the result of the new one.
+   */
   signIn(): Promise<DesktopUnoAccountStatus> {
-    this.signInInFlight ??= this.runSignIn().finally(() => {
-      this.signInInFlight = null;
-    });
-    return this.signInInFlight;
+    this.cancelSignIn?.();
+    const controller = new AbortController();
+    const attempt: Promise<DesktopUnoAccountStatus> = this.runSignIn(controller.signal).finally(
+      () => {
+        if (this.signInInFlight !== attempt) return;
+        this.signInInFlight = null;
+        this.cancelSignIn = null;
+      },
+    );
+    this.signInInFlight = attempt;
+    this.cancelSignIn = () => controller.abort();
+    return attempt;
   }
 
-  private async runSignIn(): Promise<DesktopUnoAccountStatus> {
+  private async runSignIn(signal: AbortSignal): Promise<DesktopUnoAccountStatus> {
     const state = Crypto.randomBytes(24).toString("base64url");
     const { port, code, close } = await waitForCallback(state);
     try {
+      if (signal.aborted) return await this.newerSignIn();
       const url = new URL(`${this.consoleUrl}/work/desktop`);
       url.searchParams.set("port", String(port));
       url.searchParams.set("state", state);
       url.searchParams.set("device", this.deps.deviceName ?? defaultDeviceName());
       await this.deps.openExternal(url.toString());
-      const received = await code;
+      const received = await untilAborted(code, signal);
+      if (received === SUPERSEDED) return await this.newerSignIn();
       const response = await this.deps.fetch(`${this.consoleUrl}/api/v1/work/desktop-token`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -280,6 +298,11 @@ export class UnoAccountService {
     } finally {
       close();
     }
+  }
+
+  /** A superseded attempt follows the newer one (or reports where things stand). */
+  private newerSignIn(): Promise<DesktopUnoAccountStatus> {
+    return this.signInInFlight ?? Promise.resolve(this.status());
   }
 
   async request(input: DesktopUnoAccountRequest): Promise<DesktopUnoAccountResponse> {
@@ -307,6 +330,27 @@ export class UnoAccountService {
     if (response.status === 401) this.write(null);
     return { status: response.status, body };
   }
+}
+
+const SUPERSEDED = Symbol("superseded");
+
+/** Waits for the redirect, or gives up as soon as a newer sign-in starts. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T | typeof SUPERSEDED> {
+  if (signal.aborted) return Promise.resolve(SUPERSEDED);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => resolve(SUPERSEDED);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 const CALLBACK_PAGE = (title: string, text: string) =>

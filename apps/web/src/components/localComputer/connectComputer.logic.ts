@@ -20,6 +20,10 @@ import { formatElapsedAgoLabel } from "../../timestampFormat";
 
 export type LocalOs = keyof MyComputerPairCommands;
 
+/** Shown where a code would be asked but no cloud computer can answer for it. */
+export const NO_HOST_TEXT =
+  "Your computer connects to Uno through one of your cloud computers. Sign in with Uno and turn on a cloud computer, then try again.";
+
 export const LOCAL_OS_ORDER: ReadonlyArray<LocalOs> = ["mac", "windows", "linux"];
 
 export const LOCAL_OS: Readonly<

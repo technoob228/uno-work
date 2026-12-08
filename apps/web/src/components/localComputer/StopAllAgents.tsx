@@ -7,7 +7,7 @@
 import { OctagonXIcon } from "lucide-react";
 import { useCallback, useState } from "react";
 
-import { usePrimaryEnvironmentId } from "../../environments/primary";
+import { useMyComputersHostId } from "../../computersLifecycle/useComputers";
 import { myComputerErrorText, useMyComputerTrustActions } from "../../localComputer/useMyComputers";
 import { Button } from "../ui/button";
 import {
@@ -32,7 +32,7 @@ export const STOP_ALL_LINES: ReadonlyArray<string> = [
 
 /** Runs Stop all and shows its toast. `run` answers whether it went through. */
 export function useStopAllAgents() {
-  const environmentId = usePrimaryEnvironmentId();
+  const environmentId = useMyComputersHostId();
   const { stopAll } = useMyComputerTrustActions(environmentId);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);

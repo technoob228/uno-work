@@ -14,6 +14,7 @@
  *
  * A machine never holds the account key; it has its own narrow identity.
  */
+import type { QueryClient } from "@tanstack/react-query";
 import type {
   UnoBoxConnection,
   UnoBoxCreateJobStatus,
@@ -147,6 +148,29 @@ export async function accountRequest(
 /** Forget the shared /auth/me answer (sign-in changed, tests). */
 export function resetAccountAuthMeCache(): void {
   authMeShared = null;
+}
+
+/** Query roots that hold answers from the Uno account (menus, Settings, Security, computers). */
+const ACCOUNT_QUERY_ROOTS = [["workspace"], ["account"], ["computers"], ["myComputer"]] as const;
+
+/**
+ * The interface signed in or out: forget the shared /auth/me answer and every
+ * cached account answer, so Settings → Computer, Security and the menus stop
+ * showing "Sign in with Uno" (or stop showing the old account). Sign-out
+ * resets (drops the data at once), sign-in refetches.
+ */
+export async function refreshAccountQueries(
+  queryClient: QueryClient,
+  change: "signed-in" | "signed-out",
+): Promise<void> {
+  resetAccountAuthMeCache();
+  await Promise.all(
+    ACCOUNT_QUERY_ROOTS.map((queryKey) =>
+      change === "signed-in"
+        ? queryClient.invalidateQueries({ queryKey })
+        : queryClient.resetQueries({ queryKey }),
+    ),
+  );
 }
 
 async function sendAccountRequest(method: Method, path: string, body?: unknown): Promise<unknown> {

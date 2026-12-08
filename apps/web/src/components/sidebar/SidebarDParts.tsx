@@ -39,7 +39,7 @@ import {
 import { memo, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 
 import { CONSOLE_URL, consoleLinks } from "../../account/accountOverview";
-import { UNO_WORK_URL, accountTransport } from "../../account/unoAccount";
+import { UNO_WORK_URL, accountTransport, refreshAccountQueries } from "../../account/unoAccount";
 import { useCommandPaletteStore } from "../../commandPaletteStore";
 import { isLoopbackHostname } from "../../environments/primary";
 import { useInboxNeedsYouCount } from "../../inbox/inboxStore";
@@ -156,7 +156,7 @@ export const SidebarDAccountMenu = memo(function SidebarDAccountMenu(props: {
     try {
       await window.desktopBridge?.unoAccount?.signOut();
       // Drop the account's cached answers: the menus fall back to "Sign in with Uno".
-      await queryClient.resetQueries({ queryKey: ["workspace"] });
+      await refreshAccountQueries(queryClient, "signed-out");
     } catch (error) {
       toastManager.add({
         type: "error",

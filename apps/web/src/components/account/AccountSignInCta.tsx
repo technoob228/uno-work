@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ExternalLinkIcon, LogInIcon } from "lucide-react";
 import { useState } from "react";
 
-import { UNO_WORK_URL, accountTransport } from "../../account/unoAccount";
+import { UNO_WORK_URL, accountTransport, refreshAccountQueries } from "../../account/unoAccount";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 
@@ -33,7 +33,7 @@ export function AccountSignInCta({ className }: { readonly className?: string })
             try {
               const status = await window.desktopBridge!.unoAccount!.signIn();
               if (status.signedIn) {
-                await queryClient.invalidateQueries({ queryKey: ["workspace"] });
+                await refreshAccountQueries(queryClient, "signed-in");
               }
             } catch (error) {
               toastManager.add({

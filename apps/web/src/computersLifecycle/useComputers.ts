@@ -16,7 +16,9 @@ import type {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo } from "react";
 
+import { isElectron } from "../env";
 import { ensureEnvironmentApi } from "../environmentApi";
+import { usePrimaryEnvironmentId } from "../environments/primary";
 import { useMachineRows } from "../hooks/useMachineRows";
 import { useMyComputers } from "../localComputer/useMyComputers";
 import { setLifecycleServerFlag } from "./flag";
@@ -39,6 +41,19 @@ export function useComputersHostId(): EnvironmentId | null {
     if (primary) return primary.environmentId;
     return boxes.find((row) => row.status === "online")?.environmentId ?? null;
   }, [rows]);
+}
+
+/**
+ * Who pairs, lists and imports the person's own computers. In the desktop app
+ * never this Mac: its local server has no machine token, so a code asked of it
+ * fails at once (Reconnect did nothing, 08.12). In the browser the computer
+ * serving the page answers until a row says otherwise.
+ */
+export function useMyComputersHostId(): EnvironmentId | null {
+  const hostId = useComputersHostId();
+  const primaryId = usePrimaryEnvironmentId();
+  if (hostId !== null) return hostId;
+  return isElectron ? null : primaryId;
 }
 
 export function useComputersState(hostId: EnvironmentId | null): ComputersState {
