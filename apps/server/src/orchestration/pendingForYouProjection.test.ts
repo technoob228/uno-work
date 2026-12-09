@@ -81,4 +81,49 @@ describe("pendingForYouProjection", () => {
     });
     expect(view(rebuilt)).toMatchObject({ items: [], hidden: [{ id: "card:page-c1" }] });
   });
+
+  it("links read in the feed or answered in words stay gone after a revert; nothing goes to hidden", () => {
+    const linksMessage = (messageId: string, createdAt: string) => ({
+      messageId,
+      role: "assistant" as const,
+      text: `Up: https://${messageId}.uno4.me`,
+      isStreaming: false,
+      createdAt,
+    });
+    let json = initialPendingForYouJson("2026-11-23T10:00:00.000Z");
+    json = stepPendingForYouJson(
+      json,
+      pendingMessageEntry(linksMessage("a1", "2026-11-23T10:01:00.000Z")),
+    );
+    json = stepPendingForYouJson(
+      json,
+      pendingMessageEntry(linksMessage("a2", "2026-11-23T10:02:00.000Z")),
+    );
+    json = applyPendingActionJson(json, { seen: ["links:a1"] }, "2026-11-23T10:03:00.000Z");
+    expect(view(json)).toMatchObject({ items: [{ id: "links:a2" }], hidden: [] });
+    json = stepPendingForYouJson(
+      json,
+      pendingPageEntry(cardActivity("c1", "Ship?", "2026-11-23T10:04:00.000Z"))!,
+    );
+    json = stepPendingForYouJson(
+      json,
+      pendingMessageEntry({
+        messageId: "u1",
+        role: "user",
+        text: "Thursday",
+        createdAt: "2026-11-23T10:05:00.000Z",
+      }),
+    );
+    expect(view(json)).toMatchObject({ items: [], hidden: [] });
+    const rebuilt = rebuildPendingForYouJson(json, {
+      messages: [
+        linksMessage("a1", "2026-11-23T10:01:00.000Z"),
+        linksMessage("a2", "2026-11-23T10:02:00.000Z"),
+        linksMessage("a3", "2026-11-23T10:06:00.000Z"),
+      ],
+      activities: [],
+    });
+    // What the person read stays read, even with their reply reverted; a new one waits.
+    expect(view(rebuilt)).toMatchObject({ items: [{ id: "links:a3" }], hidden: [] });
+  });
 });

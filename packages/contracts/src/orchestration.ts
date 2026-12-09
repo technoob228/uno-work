@@ -1192,7 +1192,8 @@ const ThreadReadCommand = Schema.Struct({
 });
 
 // "Waiting for you" (T52): the person hid items ("Not needed"), showed them
-// again, or opened links (normalized hrefs) — the daemon keeps it.
+// again, opened links (normalized hrefs), or read links items in the feed
+// (ids; 0.0.204: they leave the list, not to "hidden") — the daemon keeps it.
 const ThreadPendingForYouUpdateCommand = Schema.Struct({
   type: Schema.Literal("thread.pending-for-you.update"),
   commandId: CommandId,
@@ -1200,6 +1201,7 @@ const ThreadPendingForYouUpdateCommand = Schema.Struct({
   dismiss: Schema.optional(Schema.Array(Schema.String)),
   restore: Schema.optional(Schema.Array(Schema.String)),
   opened: Schema.optional(Schema.Array(Schema.String)),
+  seen: Schema.optional(Schema.Array(Schema.String)),
   createdAt: IsoDateTime,
 });
 
@@ -1814,6 +1816,8 @@ export const ThreadPendingForYouUpdatedPayload = Schema.Struct({
   dismiss: Schema.Array(Schema.String),
   restore: Schema.Array(Schema.String),
   opened: Schema.Array(Schema.String),
+  // Absent in events from before 0.0.204.
+  seen: Schema.optional(Schema.Array(Schema.String)),
   updatedAt: IsoDateTime,
 });
 

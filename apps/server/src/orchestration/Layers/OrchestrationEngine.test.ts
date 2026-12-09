@@ -1185,6 +1185,40 @@ describe("OrchestrationEngine", () => {
     expect((await shellPending())?.items).toEqual([]);
     expect((await pending())?.hidden).toEqual([]);
 
+    // Links read in the feed (0.0.204): gone, and not under "hidden".
+    await system.run(
+      engine.dispatch({
+        type: "thread.message.assistant.delta",
+        commandId: CommandId.make("cmd-pending-links-delta"),
+        threadId,
+        messageId: asMessageId("msg-pending-links"),
+        delta: "Both up: https://a.uno4.me and https://b.uno4.me",
+        createdAt: now(),
+      }),
+    );
+    await system.run(
+      engine.dispatch({
+        type: "thread.message.assistant.complete",
+        commandId: CommandId.make("cmd-pending-links-complete"),
+        threadId,
+        messageId: asMessageId("msg-pending-links"),
+        createdAt: now(),
+      }),
+    );
+    const linksIds = (await shellPending())?.items.map((item) => item.id) ?? [];
+    expect(linksIds).toEqual(["links:msg-pending-links"]);
+    await system.run(
+      engine.dispatch({
+        type: "thread.pending-for-you.update",
+        commandId: CommandId.make("cmd-pending-seen"),
+        threadId,
+        seen: linksIds,
+        createdAt: now(),
+      }),
+    );
+    expect((await shellPending())?.items).toEqual([]);
+    expect((await shellPending())?.hidden).toEqual([]);
+
     await system.dispose();
   });
 });

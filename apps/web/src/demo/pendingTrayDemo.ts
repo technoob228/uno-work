@@ -180,8 +180,14 @@ export function pendingTrayChats(): ChatSpec[] {
           "h-t52-release",
         ],
         ["assistant", "Good. Next: the webhook re-runs."],
-        ["user", "Also check the mobile checkout before you call it green."],
-        ["assistant", "Will do — added it to Release checks."],
+        // A helper's note, not the person's: their own message reads the
+        // links above it (0.0.204), and the demo shows three things waiting.
+        [
+          "user",
+          "From Release checks: checking the mobile checkout too before calling it green.",
+          "h-t52-release",
+        ],
+        ["assistant", "Good — that's the last box to tick."],
         ["user", "From Release checks: webhook passed 3 of 3.", "h-t52-release"],
         ["assistant", "Good. Now the mobile checkout on iPhone and Android, please."],
         [
@@ -309,11 +315,13 @@ const tracked = (threadId: string) =>
 export interface DemoPendingActions {
   dismissed: string[];
   opened: string[];
+  /** Links items read in the feed (0.0.204). */
+  seen?: string[];
 }
 
 export function applyDemoPendingUpdate(
   thread: { id: string; pendingActions?: DemoPendingActions },
-  command: { dismiss?: unknown; restore?: unknown; opened?: unknown },
+  command: { dismiss?: unknown; restore?: unknown; opened?: unknown; seen?: unknown },
 ) {
   if (!tracked(thread.id)) return;
   const list = (value: unknown) =>
@@ -326,6 +334,7 @@ export function applyDemoPendingUpdate(
       ...list(command.dismiss).filter((id) => !restore.has(id)),
     ],
     opened: [...current.opened, ...list(command.opened)],
+    seen: [...(current.seen ?? []), ...list(command.seen)],
   };
 }
 
@@ -361,6 +370,7 @@ export function demoPendingForYou(thread: {
     derivePendingForYouState("1970-01-01T00:00:00.000Z", feed, {
       dismissed: actions.dismissed,
       opened: actions.opened.map(normalizePendingLink),
+      seen: actions.seen ?? [],
     }),
   );
 }

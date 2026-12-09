@@ -1985,6 +1985,7 @@ export default function ChatView(props: ChatViewProps) {
     const node = legendListRef.current?.getScrollableNode?.();
     return node instanceof HTMLElement ? node : null;
   }, []);
+  const readTimelineIsAtEnd = useCallback(() => isAtEndRef.current, []);
   const threadFind = useThreadFind({
     threadKey: routeThreadKey,
     environmentId: routeThreadRef.environmentId,
@@ -2014,6 +2015,8 @@ export default function ChatView(props: ChatViewProps) {
     chatKey: routeThreadKey,
     pending: pendingForYouList,
     enabled: showsTimeline(embeddedVisibility) && !isEmbedded,
+    readScroller: readTimelineScroller,
+    readIsAtEnd: readTimelineIsAtEnd,
   });
   // A new chat not sent yet: the composer in the middle under "What should we
   // do in [folder] on [computer]?" (upstream draft hero, #4055).

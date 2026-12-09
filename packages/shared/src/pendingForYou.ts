@@ -12,7 +12,15 @@
  *   htmlRender.ts); a later card with the same title, or one that names it
  *   in `replaces`, replaces it (the old one reads "Replaced" in the feed);
  * - links to the person's own sites and reports (uno4.me) in an agent's
- *   message wait until each is opened (from the feed or the strip);
+ *   message wait until each is opened (from the feed or the strip), or until
+ *   the person reads them: the message stayed in sight in the open chat, or
+ *   they wrote into the chat after it (Misha 09.12: "it stays even when I
+ *   scrolled and looked"). Read is not "Not needed": it leaves the list for
+ *   good and never shows under "hidden";
+ * - a card the person answers in their own words instead of a button: a
+ *   plain message right after the card (no other message started a turn in
+ *   between) answers it (Misha 09.12). Only that latest card: an older one
+ *   from another helper's turn still waits;
  * - the person hides an item ("Not needed") or shows it again.
  * Plain-text questions are not caught (Misha 23.11): agents end many answers
  * with "Want me to…?", and a choice is a card anyway.
@@ -55,6 +63,18 @@ export interface PendingForYouState {
   readonly dismissed: ReadonlyArray<string>;
   /** Normalized hrefs. */
   readonly opened: ReadonlyArray<string>;
+  /**
+   * Links items the person read (in sight, or they wrote after them): never
+   * listed again, not even when their message is folded once more. Absent
+   * in a state from before 0.0.204.
+   */
+  readonly seen?: ReadonlyArray<string>;
+  /**
+   * The card a plain message of the person would answer: the latest waiting
+   * card, until any message starts a new turn (the person's, or another
+   * chat's agent's). Absent: none.
+   */
+  readonly lastCardId?: string | null;
 }
 
 export type PendingFeedEntry =
@@ -78,6 +98,8 @@ export interface PendingPersonAction {
   readonly dismiss?: ReadonlyArray<string>;
   readonly restore?: ReadonlyArray<string>;
   readonly opened?: ReadonlyArray<string>;
+  /** Links items the person read in the feed (ids). */
+  readonly seen?: ReadonlyArray<string> | undefined;
 }
 
 export function initialPendingForYouState(since: string): PendingForYouState {
@@ -89,6 +111,8 @@ export function initialPendingForYouState(since: string): PendingForYouState {
     trigger: { answersYou: false, byThreadId: null },
     dismissed: [],
     opened: [],
+    seen: [],
+    lastCardId: null,
   };
 }
 
@@ -158,6 +182,9 @@ function firstSentence(text: string): string {
   return plainLine(end > 0 ? plain.slice(0, end) : plain);
 }
 
+/** A message sent from a card, a page or a widget (its marker line, htmlRender.ts). */
+const PAGE_MESSAGE_MARKER = /^\[from the (?:card|page|widget)[ \]]/;
+
 const titleKey = (title: string) => title.trim().toLowerCase().replace(/\s+/g, " ");
 
 const keepLast = <T>(list: ReadonlyArray<T>, max: number) =>
@@ -216,28 +243,48 @@ export function stepPendingForYou(
       ...state,
       open: keepLast([...open, record], PENDING_FOR_YOU_MAX_ITEMS),
       replaced,
+      lastCardId: id,
     };
   }
 
   if (entry.role === "user" && entry.sentByThreadId === null) {
-    // The person spoke: a card whose marker opens this message is answered,
-    // and what the chat does next answers them.
-    const open = state.open.filter(
-      (record) =>
-        record.kind !== "card" ||
-        !entry.text.startsWith(htmlRenderMessageMarker({ source: "card", title: record.title })),
+    // The person spoke: a card whose marker opens this message is answered;
+    // a plain message answers the card right before it (if any); the links
+    // they were shown are read. What the chat does next answers them.
+    const fromAPage = PAGE_MESSAGE_MARKER.test(entry.text);
+    const answered = (record: PendingRecord) =>
+      record.kind === "card" &&
+      (fromAPage
+        ? entry.text.startsWith(htmlRenderMessageMarker({ source: "card", title: record.title }))
+        : record.id === state.lastCardId);
+    const read = state.open.filter(
+      (record) => record.kind === "links" && record.createdAt <= entry.createdAt,
     );
-    return { ...state, open, trigger: { answersYou: true, byThreadId: null } };
+    const open = state.open.filter((record) => !answered(record) && !read.includes(record));
+    return {
+      ...state,
+      open,
+      seen: withAdded(
+        state.seen ?? [],
+        read.map((record) => record.id),
+      ),
+      trigger: { answersYou: true, byThreadId: null },
+      lastCardId: null,
+    };
   }
 
   const trigger =
     entry.role === "user" ? { answersYou: false, byThreadId: entry.sentByThreadId } : state.trigger;
   if (entry.role === "system") return state;
+  // Another chat's agent started a turn: the card before it is no longer
+  // the one the person's next words answer.
+  const lastCardId = entry.role === "user" ? null : (state.lastCardId ?? null);
 
   // An agent's message (this chat's, or a note another chat's agent sent):
   // links to the person's sites wait until opened. A link another waiting
   // item already has is not listed twice.
   const id = `links:${entry.id}`;
+  if ((state.seen ?? []).includes(id)) return { ...state, trigger, lastCardId };
   const others = state.open.filter((record) => record.id !== id);
   const known = new Set(
     others.flatMap((record) => record.links.map((link) => normalizePendingLink(link.href))),
@@ -248,7 +295,9 @@ export function stepPendingForYou(
   );
   const previous = state.open.find((record) => record.id === id);
   if (links.every((link) => opened.has(normalizePendingLink(link.href)))) {
-    return previous ? { ...state, open: others, trigger } : { ...state, trigger };
+    return previous
+      ? { ...state, open: others, trigger, lastCardId }
+      : { ...state, trigger, lastCardId };
   }
   const record: PendingRecord = {
     id,
@@ -265,35 +314,44 @@ export function stepPendingForYou(
   const open = previous
     ? state.open.map((item) => (item.id === id ? record : item))
     : keepLast([...state.open, record], PENDING_FOR_YOU_MAX_ITEMS);
-  return { ...state, open, trigger };
+  return { ...state, open, trigger, lastCardId };
 }
 
-/** What the person did: hid, showed again, opened links. */
+/** What the person did: hid, showed again, opened or read links. */
 export function applyPendingPersonAction(
   state: PendingForYouState,
   action: PendingPersonAction,
 ): PendingForYouState {
   const restore = new Set(action.restore ?? []);
+  // Only links are read by looking at them; a card waits for an answer.
+  const read = new Set(
+    (action.seen ?? []).filter((id) =>
+      state.open.some((record) => record.id === id && record.kind === "links"),
+    ),
+  );
   const dismissed = withAdded(
-    state.dismissed.filter((id) => !restore.has(id)),
-    (action.dismiss ?? []).filter((id) => !restore.has(id)),
+    state.dismissed.filter((id) => !restore.has(id) && !read.has(id)),
+    (action.dismiss ?? []).filter((id) => !restore.has(id) && !read.has(id)),
   );
   const opened = withAdded(state.opened, (action.opened ?? []).map(normalizePendingLink));
   const openedSet = new Set(opened);
   const open = state.open.filter(
-    (record) => record.kind !== "links" || !allOpened(record, openedSet),
+    (record) => !read.has(record.id) && (record.kind !== "links" || !allOpened(record, openedSet)),
   );
-  return { ...state, dismissed, opened, open };
+  const seen = read.size > 0 ? withAdded(state.seen ?? [], [...read]) : state.seen;
+  return { ...state, dismissed, opened, open, ...(seen ? { seen } : {}) };
 }
 
 /** The whole feed folded from scratch (a revert, or tests). */
 export function derivePendingForYouState(
   since: string,
   entries: ReadonlyArray<PendingFeedEntry>,
-  kept?: Pick<PendingForYouState, "dismissed" | "opened">,
+  kept?: Pick<PendingForYouState, "dismissed" | "opened" | "seen">,
 ): PendingForYouState {
   let state = initialPendingForYouState(since);
-  if (kept) state = { ...state, dismissed: kept.dismissed, opened: kept.opened };
+  if (kept) {
+    state = { ...state, dismissed: kept.dismissed, opened: kept.opened, seen: kept.seen ?? [] };
+  }
   for (const entry of entries) state = stepPendingForYou(state, entry);
   return state;
 }
@@ -386,6 +444,7 @@ export function parsePendingForYouState(raw: unknown): PendingForYouState | null
     !Array.isArray(record.replaced) ||
     !Array.isArray(record.dismissed) ||
     !Array.isArray(record.opened) ||
+    (record.seen !== undefined && !Array.isArray(record.seen)) ||
     typeof record.trigger !== "object" ||
     record.trigger === null
   ) {
