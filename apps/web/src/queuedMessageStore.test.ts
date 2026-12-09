@@ -1,10 +1,14 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import {
+  canResumeQueue,
   claimQueuedMessages,
   isQueueOwnedOnScreen,
   joinQueuedAhead,
   nextQueuedMessageToSend,
+  queueAskOfPerson,
+  queuedAnswerCommandId,
+  queuedTextAsAnswers,
   queuedTurnIds,
   queuePause,
   planQueuedSend,
@@ -316,7 +320,11 @@ describe("T48: Up next goes once the agent is done, however the turn ended", () 
     expect(queuePause({ phase: "disconnected", waitingForPerson: false, hasError: false })).toBe(
       null,
     );
-    expect(queuePause({ phase: "running", waitingForPerson: true, hasError: true })).toBe(null);
+    expect(queuePause({ phase: "running", waitingForPerson: false, hasError: true })).toBe(null);
+    // A live approval stops the turn: the line says so, not "still working" (09.12).
+    expect(queuePause({ phase: "running", waitingForPerson: true, hasError: false })).toBe(
+      "person",
+    );
   });
 
   it("the same message is the same command wherever it is tried", () => {
@@ -352,5 +360,96 @@ describe("T48: Up next goes once the agent is done, however the turn ended", () 
     expect(isQueueOwnedOnScreen(KEY)).toBe(true);
     releasePanel();
     expect(isQueueOwnedOnScreen(KEY)).toBe(false);
+  });
+});
+
+describe("09.12: Up next doesn't stick under a card, after Stop or an error", () => {
+  const base = { phase: "ready" as const, busy: false, waitingForPerson: false, hasError: false };
+
+  it("an approval holds the queue only while its turn is on", () => {
+    const ask = (phase: "running" | "ready" | "disconnected") =>
+      queueAskOfPerson({ phase, hasPendingApproval: true, hasPendingQuestion: false });
+    expect(ask("running")).toEqual({ waitingForPerson: true, questionOpen: false });
+    // Stop, an error or a restart ended the turn: nothing will ever answer it.
+    expect(ask("ready")).toEqual({ waitingForPerson: false, questionOpen: false });
+    expect(ask("disconnected")).toEqual({ waitingForPerson: false, questionOpen: false });
+  });
+
+  it("a question card is open while its turn is on, an assistant's ask card after it too", () => {
+    const ask = (phase: "running" | "ready", questionOutlivesTurn = false) =>
+      queueAskOfPerson({
+        phase,
+        hasPendingApproval: false,
+        hasPendingQuestion: true,
+        questionOutlivesTurn,
+      });
+    expect(ask("running")).toEqual({ waitingForPerson: false, questionOpen: true });
+    expect(ask("ready")).toEqual({ waitingForPerson: false, questionOpen: false });
+    expect(ask("ready", true)).toEqual({ waitingForPerson: false, questionOpen: true });
+    // An approval next to it wins: nothing goes until the person says yes or no.
+    expect(
+      queueAskOfPerson({ phase: "running", hasPendingApproval: true, hasPendingQuestion: true }),
+    ).toEqual({ waitingForPerson: true, questionOpen: false });
+  });
+
+  it("with a question open, the first waiting message goes (as the answer) though the turn is on", () => {
+    const first = store().enqueue(KEY, "the second one, please");
+    store().enqueue(KEY, "and then this");
+    const running = { ...base, phase: "running" as const };
+    expect(nextQueuedMessageToSend({ ...running, queue: queue() })).toBeNull();
+    expect(nextQueuedMessageToSend({ ...running, queue: queue(), questionOpen: true })?.id).toBe(
+      first.id,
+    );
+    // Not after a failed turn, a held queue, or a send on its way.
+    expect(
+      nextQueuedMessageToSend({ ...running, queue: queue(), questionOpen: true, busy: true }),
+    ).toBeNull();
+    expect(
+      nextQueuedMessageToSend({ ...running, queue: queue(), questionOpen: true, hasError: true }),
+    ).toBeNull();
+    store().holdAll(KEY);
+    expect(nextQueuedMessageToSend({ ...running, queue: queue(), questionOpen: true })).toBeNull();
+  });
+
+  it("a stale approval after Stop no longer holds a message typed afterwards", () => {
+    const first = store().enqueue(KEY, "one");
+    const { waitingForPerson, questionOpen } = queueAskOfPerson({
+      phase: "ready",
+      hasPendingApproval: true,
+      hasPendingQuestion: true,
+    });
+    expect(
+      nextQueuedMessageToSend({ ...base, queue: queue(), waitingForPerson, questionOpen })?.id,
+    ).toBe(first.id);
+  });
+
+  it("the answer keeps what was picked on the card and puts the text in every open question", () => {
+    expect(queuedTextAsAnswers(["q1"], null, "Plus, please")).toEqual({ q1: "Plus, please" });
+    expect(
+      queuedTextAsAnswers(["plan", "why", "tags"], { plan: "Small", why: " ", tags: [] }, "cheap"),
+    ).toEqual({ plan: "Small", why: "cheap", tags: "cheap" });
+    expect(queuedTextAsAnswers(["tags"], { tags: ["a", "b"] }, "x")).toEqual({ tags: ["a", "b"] });
+    const message = store().enqueue(KEY, "one");
+    expect(queuedAnswerCommandId(message)).toBe(queuedAnswerCommandId({ id: message.id }));
+    expect(queuedAnswerCommandId(message)).not.toBe(queuedTurnIds(message).commandId);
+  });
+
+  it("Resume: shown for a held or error-paused queue, and lets the held ones go in order", () => {
+    expect(canResumeQueue({ queue: [], pause: "error" })).toBe(false);
+    store().enqueue(KEY, "one");
+    store().enqueue(KEY, "two");
+    expect(canResumeQueue({ queue: queue(), pause: null })).toBe(false);
+    expect(canResumeQueue({ queue: queue(), pause: "person" })).toBe(false);
+    expect(canResumeQueue({ queue: queue(), pause: "error" })).toBe(true);
+    store().holdAll(KEY);
+    expect(canResumeQueue({ queue: queue(), pause: null })).toBe(true);
+    expect(nextQueuedMessageToSend({ ...base, queue: queue() })).toBeNull();
+    store().releaseAll(KEY);
+    expect(queue().map((message) => [message.text, message.hold])).toEqual([
+      ["one", undefined],
+      ["two", undefined],
+    ]);
+    expect(canResumeQueue({ queue: queue(), pause: null })).toBe(false);
+    expect(nextQueuedMessageToSend({ ...base, queue: queue() })?.text).toBe("one");
   });
 });

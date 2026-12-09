@@ -182,14 +182,22 @@ describe("Up next of a chat that isn't on screen (T48)", () => {
 
   it("waits for the person: a question or an approval, a failed turn, Stop", async () => {
     enqueue("one");
-    setChat({ ...DONE, waitingForPerson: true });
+    setChat({ waitingForPerson: true });
     await pass();
-    setChat({ waitingForPerson: false, error: "Claude Code returned an error result" });
+    setChat({ ...DONE, waitingForPerson: false, error: "Claude Code returned an error result" });
     await pass();
     setChat({ error: null });
     useQueuedMessageStore.getState().holdAll(KEY);
     await pass();
     expect(dispatched).toHaveLength(0);
+  });
+
+  it("an ask a finished turn left open (Stop, an error) doesn't hold it for good (09.12)", async () => {
+    enqueue("one");
+    setChat({ ...DONE, waitingForPerson: true });
+    await pass();
+    expect(dispatched).toHaveLength(1);
+    expect(queue()).toHaveLength(0);
   });
 
   it("a restart cut the turn off: waits for the daemon to continue it, then goes on", async () => {

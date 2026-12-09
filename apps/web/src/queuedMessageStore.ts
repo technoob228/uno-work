@@ -71,6 +71,8 @@ interface QueuedMessageStoreState {
   putBackFirst: (threadKey: string, message: QueuedChatMessage) => void;
   /** Every waiting message of the chat waits for "Send now" (the person pressed Stop). */
   holdAll: (threadKey: string) => void;
+  /** "Resume": the held messages go by themselves again, in order. */
+  releaseAll: (threadKey: string) => void;
   /** The chat is gone: nothing of it waits. */
   clearThread: (threadKey: string) => void;
 }
@@ -209,6 +211,17 @@ export const useQueuedMessageStore = create<QueuedMessageStoreState>()(
           ),
         }));
       },
+      releaseAll: (threadKey) => {
+        const queue = get().queuesByThreadKey[threadKey];
+        if (!queue || !queue.some((message) => message.hold)) return;
+        set((state) => ({
+          queuesByThreadKey: withQueue(
+            state.queuesByThreadKey,
+            threadKey,
+            queue.map(({ hold: _hold, ...message }) => message),
+          ),
+        }));
+      },
       clearThread: (threadKey) => {
         if (!get().queuesByThreadKey[threadKey]) return;
         set((state) => ({
@@ -314,6 +327,44 @@ export function joinQueuedAhead(ahead: ReadonlyArray<string>, text: string): str
 type QueuePhase = "disconnected" | "connecting" | "ready" | "running";
 
 /**
+ * What the agent asks of the person, as "Up next" sees it (09.12, Misha: his
+ * messages sat in "Up next" and didn't go).
+ *
+ * Only an ask the agent still waits on counts. A tool approval or a question
+ * left open by a turn that is over (Stop, an error, a restart: nothing
+ * resolved it) no longer holds the queue — before, it held it for good, under
+ * "Sends once you answer the agent above".
+ *
+ * - `waitingForPerson`: a tool approval in a turn that is still on. Nothing
+ *   goes: the agent can't go on until the person says yes or no.
+ * - `questionOpen`: a question card the agent waits on (Claude's
+ *   AskUserQuestion, a Codex/ACP question; an assistant's ask card, which
+ *   stays open after its turn — `questionOutlivesTurn`). People often answer
+ *   it by typing instead of clicking: the first waiting message goes as the
+ *   answer to it (ChatView), not after it.
+ */
+export interface QueueAskOfPerson {
+  readonly waitingForPerson: boolean;
+  readonly questionOpen: boolean;
+}
+
+export function queueAskOfPerson(input: {
+  readonly phase: QueuePhase;
+  readonly hasPendingApproval: boolean;
+  readonly hasPendingQuestion: boolean;
+  /** The open question is an assistant's ask card: answerable after its turn. */
+  readonly questionOutlivesTurn?: boolean;
+}): QueueAskOfPerson {
+  const turnOn = input.phase === "running";
+  const waitingForPerson = input.hasPendingApproval && turnOn;
+  const questionOpen =
+    !waitingForPerson &&
+    input.hasPendingQuestion &&
+    (turnOn || (input.questionOutlivesTurn ?? false));
+  return { waitingForPerson, questionOpen };
+}
+
+/**
  * The first waiting message goes by itself once the chat is free: the agent
  * finished, nothing is being sent, nothing asks the person, no error is on
  * screen (after a failed turn the person decides), and it isn't held.
@@ -328,20 +379,25 @@ type QueuePhase = "disconnected" | "connecting" | "ready" | "running";
  * one, as "Send now" does (T71). "running" is the agent really working: a
  * background agent or command left running after the turn no longer counts
  * (the Claude adapter, T71).
+ *
+ * A question card open (`questionOpen`, queueAskOfPerson): the agent isn't
+ * working, it waits for the person — the first message goes now, as the
+ * answer to it, even though the turn is formally still on.
  */
 export function nextQueuedMessageToSend(input: {
   readonly queue: ReadonlyArray<QueuedChatMessage>;
   readonly phase: QueuePhase;
   readonly busy: boolean;
   readonly waitingForPerson: boolean;
+  readonly questionOpen?: boolean;
   readonly hasError: boolean;
 }): QueuedChatMessage | null {
   if (input.busy || input.waitingForPerson || input.phase === "connecting") return null;
   const steer = input.queue.find((message) => message.steer && !message.hold);
   if (steer) return steer;
   const first = input.queue[0];
-  if (!first || first.hold) return null;
-  if (input.phase === "running" || input.hasError) return null;
+  if (!first || first.hold || input.hasError) return null;
+  if (input.phase === "running" && !input.questionOpen) return null;
   return first;
 }
 
@@ -357,10 +413,50 @@ export function queuePause(input: {
   readonly waitingForPerson: boolean;
   readonly hasError: boolean;
 }): QueuePause {
-  if (input.phase === "running" || input.phase === "connecting") return null;
+  if (input.phase === "connecting") return null;
+  // A live approval stops the turn itself: say so, not "still working".
   if (input.waitingForPerson) return "person";
+  if (input.phase === "running") return null;
   if (input.hasError) return "error";
   return null;
+}
+
+/**
+ * "Resume" over "Up next": shown while nothing in it goes by itself though
+ * the person could let it — messages held (Stop, a failed send, a reload of a
+ * day-old tab) or the queue paused after a failed turn. Not for a live
+ * approval: that is answered in the feed, not here.
+ */
+export function canResumeQueue(input: {
+  readonly queue: ReadonlyArray<QueuedChatMessage>;
+  readonly pause: QueuePause;
+}): boolean {
+  if (input.queue.length === 0) return false;
+  return input.pause === "error" || input.queue.some((message) => message.hold);
+}
+
+/**
+ * Answers for an open question card from a message typed in "Up next": what
+ * the person already picked on the card stays, every question still open
+ * gets the message's text (their own words, as the card's free answer).
+ */
+export function queuedTextAsAnswers(
+  questionIds: ReadonlyArray<string>,
+  picked: Readonly<Record<string, string | ReadonlyArray<string>>> | null,
+  text: string,
+): Record<string, string | ReadonlyArray<string>> {
+  const answers: Record<string, string | ReadonlyArray<string>> = {};
+  for (const id of questionIds) {
+    const already = picked?.[id];
+    const hasAlready = typeof already === "string" ? already.trim() !== "" : !!already?.length;
+    answers[id] = hasAlready && already !== undefined ? already : text;
+  }
+  return answers;
+}
+
+/** The answer a queued message gives a card: one command, however often it is tried. */
+export function queuedAnswerCommandId(message: Pick<QueuedChatMessage, "id">): CommandId {
+  return CommandId.make(`queued-answer:${message.id}`);
 }
 
 /**

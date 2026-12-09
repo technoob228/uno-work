@@ -8,16 +8,16 @@ describe("the line under a waiting message (T48)", () => {
       "The agent is still working: this goes by itself the moment it's done",
     );
     expect(queuedMessageStatus({ hold: false, index: 0, pause: "error" })).toBe(
-      "Paused: the last turn didn't finish. Send now to go on",
+      "Paused: the last turn didn't finish. Resume or Send now to go on",
     );
     expect(queuedMessageStatus({ hold: false, index: 0, pause: "person" })).toBe(
-      "Sends once you answer the agent above",
+      "Sends once you allow or deny the request above",
     );
     expect(queuedMessageStatus({ hold: false, index: 1, pause: "error" })).toBe(
       "Sends after the one above",
     );
     expect(queuedMessageStatus({ hold: true, index: 0, pause: null })).toBe(
-      "Waiting for you to send it",
+      "Paused: press Resume or Send now to let it go",
     );
   });
 });
@@ -35,9 +35,9 @@ describe("a card's answer in the list (T71)", () => {
         steer: true,
         waitingForPerson: true,
       }),
-    ).toBe("Sends once you answer the agent above");
+    ).toBe("Sends once you allow or deny the request above");
     expect(queuedMessageStatus({ hold: true, index: 0, pause: null, steer: true })).toBe(
-      "Waiting for you to send it",
+      "Paused: press Resume or Send now to let it go",
     );
   });
 });

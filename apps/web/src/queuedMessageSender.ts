@@ -148,11 +148,15 @@ export function dueQueuedMessages(
     const chat = deps.readChat(ref);
     if (!chat || chat.archived) continue;
     if (stillAwaitingAck(threadKey, chat, now)) continue;
+    const phase = derivePhase(chat.session);
     const message = nextQueuedMessageToSend({
       queue,
-      phase: derivePhase(chat.session),
+      phase,
       busy: false,
-      waitingForPerson: chat.waitingForPerson,
+      // An ask the agent still waits on holds the queue: a question is
+      // answered from the open chat, which knows the card. One a finished
+      // turn left open (Stop, an error) holds nothing (09.12).
+      waitingForPerson: chat.waitingForPerson && phase === "running",
       hasError: queueBlockedByError(chat, now),
     });
     if (message) due.push({ threadKey, ref, chat, message });

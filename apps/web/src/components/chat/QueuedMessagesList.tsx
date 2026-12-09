@@ -2,9 +2,10 @@
  * "Up next" at the end of the feed: what the person wrote while the agent was
  * working (queuedMessageStore.ts). Each message waits as a quiet bubble on the
  * person's side with Send now · Edit · Delete (row layout after upstream
- * QueuedRunsControl.tsx, bd3287b640).
+ * QueuedRunsControl.tsx, bd3287b640). A queue that doesn't go by itself
+ * (Stop, a failed turn) says so and has one Resume for all of it (09.12).
  */
-import { ArrowUpIcon, PencilIcon, Trash2Icon } from "lucide-react";
+import { ArrowUpIcon, PencilIcon, PlayIcon, Trash2Icon } from "lucide-react";
 import { memo } from "react";
 
 import { extractQuotes } from "../../lib/chatQuotes";
@@ -28,13 +29,15 @@ export function queuedMessageStatus(input: {
   /** The agent asks the person something (an approval, a question). */
   readonly waitingForPerson?: boolean;
 }): string {
-  if (input.hold) return "Waiting for you to send it";
+  if (input.hold) return "Paused: press Resume or Send now to let it go";
   if (input.steer) {
-    return input.waitingForPerson ? "Sends once you answer the agent above" : "Sending…";
+    return input.waitingForPerson ? "Sends once you allow or deny the request above" : "Sending…";
   }
   if (input.index > 0) return "Sends after the one above";
-  if (input.pause === "error") return "Paused: the last turn didn't finish. Send now to go on";
-  if (input.pause === "person") return "Sends once you answer the agent above";
+  if (input.pause === "error") {
+    return "Paused: the last turn didn't finish. Resume or Send now to go on";
+  }
+  if (input.pause === "person") return "Sends once you allow or deny the request above";
   return "The agent is still working: this goes by itself the moment it's done";
 }
 
@@ -42,6 +45,8 @@ export const QueuedMessagesList = memo(function QueuedMessagesList({
   messages,
   pause = null,
   waitingForPerson = false,
+  canResume = false,
+  onResume,
   onSendNow,
   onEdit,
   onDelete,
@@ -50,6 +55,9 @@ export const QueuedMessagesList = memo(function QueuedMessagesList({
   /** Why the first message isn't going though the agent is done (queuePause). */
   pause?: QueuePause;
   waitingForPerson?: boolean;
+  /** Nothing goes by itself, but the person can let it (canResumeQueue). */
+  canResume?: boolean;
+  onResume?: () => void;
   onSendNow: (id: string) => void;
   onEdit: (id: string) => void;
   onDelete: (id: string) => void;
@@ -57,7 +65,21 @@ export const QueuedMessagesList = memo(function QueuedMessagesList({
   if (messages.length === 0) return null;
   return (
     <div className="flex flex-col items-end gap-2 pb-3" data-testid="queued-messages">
-      <p className="pr-1 text-[11px] font-medium text-muted-foreground">Up next</p>
+      <div className="flex items-center gap-3 pr-1 text-[11px] text-muted-foreground">
+        <p className="font-medium">{canResume ? "Up next · paused" : "Up next"}</p>
+        {canResume && onResume ? (
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 font-medium text-foreground hover:bg-secondary"
+            title="Let the waiting messages go again, one per finished turn"
+            onClick={onResume}
+            data-testid="queued-messages-resume"
+          >
+            <PlayIcon className="size-3" />
+            Resume
+          </button>
+        ) : null}
+      </div>
       {messages.map((message, index) => (
         <div
           key={message.id}

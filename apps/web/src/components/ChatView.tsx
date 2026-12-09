@@ -21,6 +21,7 @@ import {
   ProviderDriverKind,
   RuntimeMode,
   TerminalOpenInput,
+  ASSISTANT_ASK_REQUEST_PREFIX,
 } from "@t3tools/contracts";
 import {
   parseScopedThreadKey,
@@ -82,6 +83,7 @@ import { createTimelineFollowController } from "./chat/timelineFollow";
 import {
   buildPendingUserInputAnswers,
   derivePendingUserInputProgress,
+  resolvePendingUserInputAnswer,
   withAttachedFiles,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
@@ -308,10 +310,14 @@ import { useNotificationSoftAsk } from "../inbox/systemNotifications";
 import { useDemoSwitch } from "~/demo/demoFlag";
 import { useFeatureFlag } from "~/hooks/useFeatureFlags";
 import {
+  canResumeQueue,
   claimQueuedMessages,
   joinQueuedAhead,
   nextQueuedMessageToSend,
   planQueuedSend,
+  queueAskOfPerson,
+  queuedAnswerCommandId,
+  queuedTextAsAnswers,
   queuedTurnIds,
   queuePause,
   type QueuedChatMessage,
@@ -4162,15 +4168,66 @@ export default function ChatView(props: ChatViewProps) {
     () => (showComposer ? claimQueuedMessages(routeThreadKey) : undefined),
     [routeThreadKey, showComposer],
   );
-  const queueWaitingForPerson = activePendingApproval !== null || pendingUserInputs.length > 0;
+  // A question card "Up next" already answered: until the computer closes it,
+  // the next waiting message doesn't answer it again.
+  const [queueAnsweredRequestId, setQueueAnsweredRequestId] = useState<string | null>(null);
+  const queueAsk = queueAskOfPerson({
+    phase,
+    hasPendingApproval: activePendingApproval !== null,
+    hasPendingQuestion:
+      activePendingUserInput !== null &&
+      activePendingUserInput.requestId !== queueAnsweredRequestId,
+    questionOutlivesTurn:
+      activePendingUserInput?.requestId.startsWith(ASSISTANT_ASK_REQUEST_PREFIX) ?? false,
+  });
+  const queueWaitingForPerson = queueAsk.waitingForPerson;
   const queueHasError = Boolean(activeThread?.error) && !restartWaitOver;
   const nextQueued = nextQueuedMessageToSend({
     queue: queuedMessages,
     phase,
-    busy: isSendBusy || isConnecting || activeEnvironmentUnavailable,
+    busy: isSendBusy || isConnecting || activeEnvironmentUnavailable || activePendingIsResponding,
     waitingForPerson: queueWaitingForPerson,
+    questionOpen: queueAsk.questionOpen,
     hasError: queueHasError,
   });
+  // The card the first waiting message answers (people type instead of
+  // clicking): what they already picked on it stays.
+  const queueAnswersQuestion = queueAsk.questionOpen ? activePendingUserInput : null;
+  const answerQuestionFromQueue = useCallback(
+    async (message: QueuedChatMessage, question: NonNullable<typeof activePendingUserInput>) => {
+      const api = readEnvironmentApi(environmentId);
+      if (!api || !activeThreadId) {
+        useQueuedMessageStore.getState().holdAtFront(routeThreadKey, message);
+        return;
+      }
+      setQueueAnsweredRequestId(question.requestId);
+      const picked = Object.fromEntries(
+        question.questions.map((entry) => [
+          entry.id,
+          resolvePendingUserInputAnswer(entry, activePendingDraftAnswers[entry.id]) ?? "",
+        ]),
+      );
+      try {
+        await api.orchestration.dispatchCommand({
+          type: "thread.user-input.respond",
+          commandId: queuedAnswerCommandId(message),
+          threadId: activeThreadId,
+          requestId: question.requestId,
+          answers: queuedTextAsAnswers(
+            question.questions.map((entry) => entry.id),
+            picked,
+            message.text,
+          ),
+          createdAt: new Date().toISOString(),
+        });
+      } catch {
+        // Not lost: first in "Up next" again, for Send now (a new command).
+        setQueueAnsweredRequestId(null);
+        useQueuedMessageStore.getState().holdAtFront(routeThreadKey, message, { retry: true });
+      }
+    },
+    [activeThreadId, activePendingDraftAnswers, environmentId, routeThreadKey],
+  );
   const queuedPause = queuePause({
     phase,
     waitingForPerson: queueWaitingForPerson,
@@ -4186,17 +4243,29 @@ export default function ChatView(props: ChatViewProps) {
       return () => window.clearTimeout(timer);
     }
     const taken = useQueuedMessageStore.getState().take(routeThreadKey, nextQueued.id);
-    if (taken) void onSendRef.current(undefined, taken);
-  }, [nextQueued, routeThreadKey, queueRetryTick]);
+    if (!taken) return;
+    if (queueAnswersQuestion) void answerQuestionFromQueue(taken, queueAnswersQuestion);
+    else void onSendRef.current(undefined, taken);
+  }, [nextQueued, routeThreadKey, queueRetryTick, queueAnswersQuestion, answerQuestionFromQueue]);
   const onSendQueuedNow = useCallback(
     (id: string) => {
-      // "Send now": into the running turn, as Enter used to do.
+      // "Send now": into the running turn, as Enter used to do — or, with a
+      // question card open, as the answer to it.
       if (sendInFlightRef.current) return;
       const taken = useQueuedMessageStore.getState().take(routeThreadKey, id);
-      if (taken) void onSendRef.current(undefined, taken);
+      if (!taken) return;
+      if (queueAnswersQuestion) void answerQuestionFromQueue(taken, queueAnswersQuestion);
+      else void onSendRef.current(undefined, taken);
     },
-    [routeThreadKey],
+    [answerQuestionFromQueue, queueAnswersQuestion, routeThreadKey],
   );
+  const onResumeQueued = useCallback(() => {
+    const store = useQueuedMessageStore.getState();
+    store.releaseAll(routeThreadKey);
+    // After a failed turn nothing goes by itself: Resume sends the first now.
+    const first = store.queuesByThreadKey[routeThreadKey]?.[0];
+    if (queuedPause === "error" && first) onSendQueuedNow(first.id);
+  }, [onSendQueuedNow, queuedPause, routeThreadKey]);
   const onEditQueued = useCallback(
     (id: string) => {
       const taken = useQueuedMessageStore.getState().take(routeThreadKey, id);
@@ -5331,6 +5400,8 @@ export default function ChatView(props: ChatViewProps) {
                         messages={queuedMessages}
                         pause={queuedPause}
                         waitingForPerson={queueWaitingForPerson}
+                        canResume={canResumeQueue({ queue: queuedMessages, pause: queuedPause })}
+                        onResume={onResumeQueued}
                         onSendNow={onSendQueuedNow}
                         onEdit={onEditQueued}
                         onDelete={onDeleteQueued}
