@@ -8,6 +8,11 @@
 
 ---
 
+## v0.0.203 — 2026-12-09
+
+- Queued "Up next" messages no longer get stuck under an open question card or after Stop/error: a queued reply answers the open question card cleanly, stale permissions from an ended turn no longer block the queue, and paused queues show an explicit Resume action.
+- Antigravity is now the primary Google provider in Settings → AI, chat model picker, and onboarding; Gemini CLI stays fully supported in the backend and is tucked under "More agents" unless already connected.
+
 ## v0.0.202 — 2026-12-08
 
 - Desktop sign-in now opens `console.uno.place`, retries cleanly if a previous sign-in tab was closed or cancelled, refreshes Computer/Security settings right away, and pairs your Mac through your cloud computer instead of failing on the local daemon.
