@@ -79,6 +79,7 @@ import { TooltipProvider } from "../ui/tooltip";
 import { Explain } from "../Explain";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { providerModelKey, sortProviderModelItems } from "../../modelOrdering";
+import { showHarnessUpFront } from "../../secondaryHarnesses";
 import {
   useModelPickerFilterStore,
   type UnoCapabilityFilter,
@@ -576,9 +577,28 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   );
   const showLockedInstanceSidebar = isLocked && lockedInstanceEntries.length > 1;
   const showSidebar = !isSearching && (!isLocked || showLockedInstanceSidebar);
-  const sidebarInstanceEntries = showLockedInstanceSidebar
-    ? lockedInstanceEntries
-    : instanceEntries;
+  // Gemini CLI and the like sit out of the rail until ready or picked
+  // (secondaryHarnesses.ts); the search still offers them to set up.
+  const sidebarInstanceEntries = useMemo(
+    () =>
+      showLockedInstanceSidebar
+        ? lockedInstanceEntries
+        : instanceEntries.filter((entry) =>
+            showHarnessUpFront({
+              driver: entry.driverKind,
+              inUse:
+                entry.instanceId === props.activeInstanceId ||
+                paneKindByInstanceId.get(entry.instanceId) === "models",
+            }),
+          ),
+    [
+      instanceEntries,
+      lockedInstanceEntries,
+      paneKindByInstanceId,
+      props.activeInstanceId,
+      showLockedInstanceSidebar,
+    ],
+  );
   const instanceOrder = useMemo(
     () => instanceEntries.map((entry) => entry.instanceId),
     [instanceEntries],

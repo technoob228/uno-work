@@ -81,12 +81,8 @@ export const PROVIDER_OPTIONS: Array<{
     available: true,
     pickerSidebarBadge: "new",
   },
-  {
-    value: ProviderDriverKind.make("gemini"),
-    label: "Gemini CLI",
-    available: true,
-    pickerSidebarBadge: "new",
-  },
+  // Behind Antigravity (secondaryHarnesses.ts): no "new" badge to call it out.
+  { value: ProviderDriverKind.make("gemini"), label: "Gemini CLI", available: true },
   {
     value: ProviderDriverKind.make("grok"),
     label: "Grok",

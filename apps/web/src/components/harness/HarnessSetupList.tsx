@@ -13,6 +13,7 @@ import type { ServerProvider } from "@t3tools/contracts";
 
 import { cn } from "~/lib/utils";
 import { plainExplanation } from "../../plainLanguage";
+import { showHarnessUpFront } from "../../secondaryHarnesses";
 import { getDriverOption } from "../settings/providerDriverMeta";
 import { HarnessSignInDialog } from "./HarnessSignInDialog";
 import { InstallFailureCard } from "./InstallFailureCard";
@@ -125,13 +126,15 @@ export function HarnessSetupList({
 
   // "No agents yet" only once the list has actually loaded: before that the
   // rows say "Checking…" and a banner would contradict them.
+  // Gemini CLI only once it is ready: Antigravity is the Google agent
+  // offered here (secondaryHarnesses.ts).
   const statusByDriver = HARNESS_ROW_DRIVERS.map((driver) => ({
     driver,
     status: resolveHarnessStatus({
       provider: providers.find((candidate) => candidate.driver === driver),
       providersLoaded,
     }),
-  }));
+  })).filter((row) => showHarnessUpFront({ driver: row.driver, inUse: row.status === "ready" }));
   const noAgentReady = providersLoaded && statusByDriver.every((row) => row.status !== "ready");
   const firstInstallable = statusByDriver.find(
     (row) =>
@@ -162,7 +165,7 @@ export function HarnessSetupList({
           ) : null}
         </div>
       ) : null}
-      {HARNESS_ROW_DRIVERS.map((driver) => {
+      {statusByDriver.map(({ driver }) => {
         const option = getDriverOption(driver);
         const provider = providers.find((candidate) => candidate.driver === driver);
         const installJob = setup.installJobs[driver];

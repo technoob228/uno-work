@@ -45,6 +45,7 @@ import {
 import { Button } from "../../ui/button";
 import { ConnectedBadge, SetupHeading, SetupNote, SetupShell } from "../SetupShell";
 import { useSetupNavigation } from "../useSetupNavigation";
+import { showHarnessUpFront } from "../../../secondaryHarnesses";
 
 type AiId = "uno" | "claudeAgent" | "codex" | "antigravity" | "gemini" | "grok" | "opencode";
 type AuthAiId = "claudeAgent" | "codex" | "antigravity" | "gemini" | "grok";
@@ -193,6 +194,14 @@ export function AiStep() {
   }, [open, statusOf]);
 
   const pickedRow = AI_ROWS.find((row) => row.id === picked) ?? AI_ROWS[0]!;
+  // Gemini CLI only once it is connected or picked: Antigravity is the Google
+  // agent offered here (secondaryHarnesses.ts).
+  const shownRows = AI_ROWS.filter((row) =>
+    showHarnessUpFront({
+      driver: row.id,
+      inUse: row.id === picked || statusOf(row.id).status === "ready",
+    }),
+  );
   const pickedReady = statusOf(picked).status === "ready";
 
   const choose = (id: AiId) => {
@@ -247,7 +256,7 @@ export function AiStep() {
         aria-label="Default AI"
         className="overflow-hidden rounded-2xl border border-border"
       >
-        {AI_ROWS.map((row, index) => {
+        {shownRows.map((row, index) => {
           const { provider, status } = statusOf(row.id);
           const isPicked = row.id === picked;
           const Logo = row.icon;

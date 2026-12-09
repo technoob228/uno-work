@@ -70,6 +70,7 @@ import { ChatRequestsSettingsSection } from "./ChatRequestsSettings";
 import { securityRowDescription } from "./security/protectionStatus";
 import { useProtectionStatus } from "./security/useProtection";
 import { buildSettingsNavGroups } from "./settingsNavGroups";
+import { showHarnessUpFront } from "../../secondaryHarnesses";
 
 /** Where Uno Work opens in a phone's browser. */
 const PHONE_WORK_URL = "https://app.uno4.work";
@@ -167,6 +168,8 @@ export function AccountPlanSettings() {
  * The agents a person can use, as rows of Settings → AI. Claude, ChatGPT and
  * Antigravity, Gemini and Grok sign in here (their own account); OpenCode and Cursor are installed
  * here and take a key or a terminal login. Anything else is a custom harness.
+ * Gemini CLI waits under "More agents" until it is signed in: for Gemini,
+ * Antigravity is the one to see (secondaryHarnesses.ts, 09.12).
  */
 const AGENTS = [
   {
@@ -231,6 +234,7 @@ export function AiSettings() {
   const picker = useHomeModelPicker(environmentId);
   const setup = useHarnessSetup(environmentId);
   const [open, setOpen] = useState<string | null>(null);
+  const [showMoreAgents, setShowMoreAgents] = useState(false);
   const [signingOut, setSigningOut] = useState<string | null>(null);
   const [signOutError, setSignOutError] = useState<{
     readonly driver: string;
@@ -290,6 +294,14 @@ export function AiSettings() {
     return { agent, entry, row };
   });
 
+  const moreAgents = agents.filter(
+    ({ agent, row }) =>
+      !showHarnessUpFront({ driver: agent.driver, inUse: row.state === "connected" }),
+  );
+  const shownAgents = agents.filter(
+    (item) => showMoreAgents || open === item.agent.driver || !moreAgents.includes(item),
+  );
+
   // Signed in from a terminal, or the sign-in page was closed: the computer
   // knows first. While a row still asks for a sign-in, ask it again every few
   // seconds and whenever the window comes back — not on the 5-minute schedule.
@@ -342,7 +354,7 @@ export function AiSettings() {
       <AiPlansSection environmentId={environmentId} isCloud={isCloud} />
 
       <SettingsSection title="Agents">
-        {agents.map(({ agent, entry, row }) => {
+        {shownAgents.map(({ agent, entry, row }) => {
           // Claude, ChatGPT, Antigravity, Gemini and Grok sign in (and out) with the person's own account here.
           const authDriver =
             agent.driver === "claudeAgent" ||
@@ -481,6 +493,24 @@ export function AiSettings() {
             </SettingsRow>
           );
         })}
+        {moreAgents.length > 0 ? (
+          <div className="px-4 py-2 sm:px-5">
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+              aria-expanded={showMoreAgents}
+              data-testid="agents-more-toggle"
+              onClick={() => setShowMoreAgents((shown) => !shown)}
+            >
+              <ChevronRightIcon
+                className={`size-3.5 transition-transform ${showMoreAgents ? "rotate-90" : ""}`}
+              />
+              {showMoreAgents
+                ? "Fewer agents"
+                : `More agents: ${moreAgents.map(({ agent }) => agent.label).join(", ")}`}
+            </button>
+          </div>
+        ) : null}
         {agents.map(({ agent, row }) => {
           // Claude Code without a sign-in: may chats run it on Uno credits
           // without asking? Set from the chat's "Use Uno credits"; off = ask.
