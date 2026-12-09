@@ -1174,8 +1174,8 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           .slice(0, 50);
       const dismiss = clean(command.dismiss);
       const restore = clean(command.restore);
-      const opened = clean(command.opened);
-      if (dismiss.length + restore.length + opened.length === 0) return [];
+      const [opened, seen] = [clean(command.opened), clean(command.seen)];
+      if (dismiss.length + restore.length + opened.length + seen.length === 0) return [];
       return {
         ...withEventBase({
           aggregateKind: "thread",
@@ -1189,6 +1189,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           dismiss,
           restore,
           opened,
+          ...(seen.length > 0 ? { seen } : {}),
           updatedAt: command.createdAt,
         },
       };

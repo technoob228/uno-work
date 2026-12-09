@@ -65,6 +65,17 @@ describe("usePendingForYou", () => {
     expect(withAnswer.items[0]?.id).toBe("c-new");
   });
 
+  it("links read in the feed leave at once, and not to hidden", () => {
+    const read = applyOptimistic(
+      { ...pending, hidden: [...pending.hidden, item("links:a2", { kind: "links" })] },
+      { ...none, seen: new Set(["links:a1", "links:a2", "c-old"]) },
+      new Set(),
+    );
+    // A card isn't read by looking at it.
+    expect(read.items.map((entry) => entry.id)).toEqual(["c-old"]);
+    expect(read.hidden.map((entry) => entry.id)).toEqual(["c-hidden"]);
+  });
+
   it("points a card at its page row and links at their message", () => {
     expect(pendingEntryId(pending.items[0]!)).toBe("html-render:act-c-old");
     expect(pendingEntryId(pending.items[1]!)).toBe("a1");

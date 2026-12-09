@@ -43,6 +43,8 @@ describe("pendingForYou", () => {
     const { items } = view([
       msg("g0", "user", "From pricing: started", "h-pricing"),
       card("c-price", "Pricing"),
+      // Another helper spoke since: the person's next words don't answer that card.
+      msg("g1", "user", "From release: 6 of 8 green", "h-release"),
       msg("u1", "user", "Can we ship Thursday?"),
       card("c-ship", "Ship on Thursday?"),
       msg("a2", "assistant", "Banners: [A](https://a.uno4.me) · [B](https://b.uno4.me/)."),
@@ -117,6 +119,113 @@ describe("pendingForYou", () => {
     const again = msg("g1", "user", "From banners: https://a.uno4.me", "h-banners");
     state = stepPendingForYou(state, again);
     expect(pendingForYouView(state).items).toHaveLength(1);
+  });
+
+  it("links read in the feed leave for good, never as hidden", () => {
+    let state = derivePendingForYouState(SINCE, [
+      msg("a1", "assistant", "Up: https://a.uno4.me and https://b.uno4.me"),
+      msg("a2", "assistant", "Report: https://r.uno4.me"),
+    ]);
+    state = applyPendingPersonAction(state, { dismiss: ["links:a2"] });
+    state = applyPendingPersonAction(state, { seen: ["links:a1", "links:a2"] });
+    const result = pendingForYouView(state);
+    expect(result.items).toEqual([]);
+    // Not "They marked as not needed" for the agent: read, not hidden.
+    expect(result.hidden).toEqual([]);
+    expect(state.dismissed).toEqual([]);
+    // Its message folded again (a revert, a late update) doesn't bring it back.
+    state = stepPendingForYou(state, {
+      ...msg("a1", "assistant", "Up: https://a.uno4.me and https://b.uno4.me"),
+    });
+    expect(pendingForYouView(state).items).toEqual([]);
+    const rebuilt = derivePendingForYouState(
+      SINCE,
+      [msg("a1", "assistant", "Up: https://a.uno4.me"), card("c1", "Pricing")],
+      state,
+    );
+    expect(pendingForYouView(rebuilt).items.map((item) => item.id)).toEqual(["card:c1"]);
+  });
+
+  it("only links are read by looking: a card still waits for its answer", () => {
+    let state = derivePendingForYouState(SINCE, [card("c1", "Pricing")]);
+    state = applyPendingPersonAction(state, { seen: ["card:c1", "links:nope"] });
+    expect(pendingForYouView(state).items.map((item) => item.id)).toEqual(["card:c1"]);
+    expect(state.seen ?? []).toEqual([]);
+  });
+
+  it("the person writing into the chat reads the links before it", () => {
+    let state = derivePendingForYouState(SINCE, [
+      msg("g1", "user", "From banners: https://a.uno4.me", "h-banners"),
+      msg("a1", "assistant", "Both up: https://b.uno4.me"),
+      msg("u1", "user", "Thanks, B it is"),
+      msg("a2", "assistant", "Final: https://c.uno4.me"),
+    ]);
+    const result = pendingForYouView(state);
+    expect(result.items.map((item) => item.id)).toEqual(["links:a2"]);
+    expect(result.hidden).toEqual([]);
+    // Another chat's agent's note is not the person: its links stay.
+    state = stepPendingForYou(state, msg("g2", "user", "From release: green", "h-release"));
+    expect(pendingForYouView(state).items.map((item) => item.id)).toEqual(["links:a2"]);
+  });
+
+  it("a plain answer right after a card answers that card", () => {
+    const { items, hidden } = view([
+      msg("u0", "user", "Can we ship Thursday?"),
+      card("c-ship", "Ship on Thursday?"),
+      msg("a1", "assistant", "Your call."),
+      msg("u1", "user", "Thursday, go"),
+    ]);
+    expect(items).toEqual([]);
+    expect(hidden).toEqual([]);
+  });
+
+  it("a plain answer closes only the latest card; a helper's older card still waits", () => {
+    const { items } = view([
+      msg("g1", "user", "From pricing: table ready", "h-pricing"),
+      card("c-price", "Pricing"),
+      msg("g2", "user", "From banners: two variants", "h-banners"),
+      card("c-banner", "Which banner?"),
+      msg("u1", "user", "B"),
+    ]);
+    expect(items.map((item) => item.id)).toEqual(["card:c-price"]);
+  });
+
+  it("a card stays when another chat's agent spoke after it, or the answer came from another card", () => {
+    const afterNote = view([
+      card("c-ship", "Ship on Thursday?"),
+      msg("g1", "user", "From release: 6 of 8 green", "h-release"),
+      msg("a1", "assistant", "Re-run the webhook test."),
+      msg("u1", "user", "Also check mobile"),
+    ]);
+    expect(afterNote.items.map((item) => item.id)).toEqual(["card:c-ship"]);
+    const fromOtherCard = view([
+      card("c-price", "Pricing"),
+      card("c-ship", "Ship on Thursday?"),
+      msg("u1", "user", "[from the card «Pricing»]\nGo with $12"),
+      msg("u2", "user", "and one more thing"),
+    ]);
+    // The card's answer used the turn: the next plain message answers nothing.
+    expect(fromOtherCard.items.map((item) => item.id)).toEqual(["card:c-ship"]);
+    const fromPage = view([
+      card("c-ship", "Ship on Thursday?"),
+      msg("u1", "user", "[from the page «Q3»]\nOpen"),
+    ]);
+    expect(fromPage.items.map((item) => item.id)).toEqual(["card:c-ship"]);
+  });
+
+  it("a state from before 0.0.204 (no seen, no lastCardId) still steps", () => {
+    const old = JSON.parse(JSON.stringify(derivePendingForYouState(SINCE, [card("c1", "P")])));
+    delete old.seen;
+    delete old.lastCardId;
+    const parsed = parsePendingForYouState(JSON.stringify(old));
+    expect(parsed).not.toBeNull();
+    let state = stepPendingForYou(parsed!, msg("a1", "assistant", "See https://a.uno4.me"));
+    // No card known as the latest: a plain message reads the links only.
+    state = stepPendingForYou(state, msg("u1", "user", "ok"));
+    expect(pendingForYouView(state).items.map((item) => item.id)).toEqual(["card:c1"]);
+    state = applyPendingPersonAction(parsed!, { seen: [] });
+    expect(pendingForYouView(state).items).toHaveLength(1);
+    expect(parsePendingForYouState({ ...old, seen: "x" })).toBeNull();
   });
 
   it("the stored state round-trips; a broken one reads as none", () => {
