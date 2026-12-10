@@ -292,11 +292,12 @@ export function AiProviderKeysSection({
   const byProvider = new Map(keys.data?.keys.map((key) => [key.provider, key]) ?? []);
 
   return (
-    <SettingsSection title="AI provider keys">
+    <SettingsSection title="Uno assistant keys">
       <div className="px-4 pt-4 text-xs leading-relaxed text-muted-foreground sm:px-5">
-        Uno runs on the Uno gateway by default. Add your own key to run it on your xAI, OpenRouter,
-        OpenAI or any OpenAI-compatible gateway instead — pick it above, under Default model →
-        Advanced. Keys stay on this computer. Requests on your key are billed by that provider;{" "}
+        Optional keys for Uno's own assistant chat (separate from the Claude/Codex connections
+        above). Add your own key to run Uno on xAI, OpenRouter, OpenAI or an OpenAI-compatible
+        endpoint — pick it under Models &amp; Chats → Default model → Advanced. Keys stay on this
+        computer;{" "}
         <span className="font-medium text-foreground">
           Uno's AI limits and credits don't apply to them.
         </span>
@@ -306,8 +307,13 @@ export function AiProviderKeysSection({
           <LoaderCircleIcon className="size-3.5 animate-spin" /> Loading…
         </div>
       ) : keys.error ? (
-        <div className="px-5 py-4 text-xs text-destructive">
-          {keys.error instanceof Error ? keys.error.message : "Couldn't load keys."}
+        <div className="px-5 py-4 text-xs text-muted-foreground">
+          {keys.error instanceof Error &&
+          keys.error.message.trim().length > 0 &&
+          !/^[\s{}[\]]+$/.test(keys.error.message) &&
+          !keys.error.message.includes("SchemaError")
+            ? keys.error.message
+            : "Couldn't load keys on this computer. Try refreshing."}
         </div>
       ) : (
         <div className="mt-2" data-testid="ai-provider-keys">

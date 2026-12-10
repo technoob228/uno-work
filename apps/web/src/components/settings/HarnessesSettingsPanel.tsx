@@ -442,8 +442,10 @@ export function HarnessesSettingsPanel({
           </Button>
         </div>
         {loadError ? (
-          <p className="border-t border-border/60 px-5 py-3 text-xs text-destructive">
-            Could not load harnesses: {loadError}
+          <p className="border-t border-border/60 px-5 py-3 text-xs text-muted-foreground">
+            {loadError.includes("SchemaError") || /^[\s{}[\]]+$/.test(loadError)
+              ? "Couldn't load custom harnesses on this computer. Try refreshing."
+              : `Couldn't load custom harnesses: ${loadError}`}
           </p>
         ) : null}
         {harnesses.map((harness) => (

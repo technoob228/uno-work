@@ -9,7 +9,7 @@ function PromptSuggestionsScopedRow() {
   return (
     <SettingsRow
       title="Suggest next prompt"
-      description="Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart."
+      description="Show a predicted next message in the empty input after Claude or Codex replies. Press Tab to insert. Uses one extra request per turn."
       control={
         <Switch
           checked={settings.promptSuggestionsEnabled}

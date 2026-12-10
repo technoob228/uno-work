@@ -216,7 +216,9 @@ export function AccountSettings() {
           ? `Ends ${renewalDate}`
           : renewalDate
             ? `Renews ${renewalDate}`
-            : sub.status,
+            : sub.status !== "active"
+              ? sub.status
+              : null,
       ]
         .filter(Boolean)
         .join(" · ")
@@ -251,7 +253,7 @@ export function AccountSettings() {
                   <p className="truncate text-xs text-muted-foreground">
                     {[
                       secondaryLine,
-                      transport === "desktop" ? "Desktop app keychain" : "app.uno4.work session",
+                      transport === "desktop" ? "Desktop app keychain" : "Web session",
                     ]
                       .filter(Boolean)
                       .join(" · ")}

@@ -21,7 +21,7 @@ import { AssistantAvatar, avatarImageOf } from "../assistants/AssistantAvatar";
 import { accessOf, connectorsLine } from "../assistants/assistantTeam.logic";
 import { useConnectorItems } from "../assistants/TeammateAccess";
 import { useAssistantTeam } from "../assistants/useAssistantTeam";
-import { computerConnectorItems, connectedSummary } from "../connectors/connectorsCatalog.logic";
+import { computerConnectorItems } from "../connectors/connectorsCatalog.logic";
 import { ConnectorsList } from "../setup/steps/ConnectorsStep";
 import { Badge } from "../ui/badge";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -100,10 +100,10 @@ export function ConnectorsSettings() {
       </div>
 
       <SettingsSection
-        title={loading ? "Account apps" : `Account apps · ${connectedSummary(appItems)}`}
+        title="Account apps"
         headerAction={
           <Badge variant="outline" size="sm">
-            All computers
+            {loading ? "All computers" : `${connectedAppNames.length} connected · All computers`}
           </Badge>
         }
       >

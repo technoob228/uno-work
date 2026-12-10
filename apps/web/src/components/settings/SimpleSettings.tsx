@@ -162,14 +162,14 @@ const AGENTS = [
     label: "OpenCode",
     plans: null,
     description:
-      "The open-source agent. On a computer signed in to Uno it runs on Uno AI as soon as it is installed; or give it your own key, or sign in to OpenCode's plan with `opencode auth login` in the Terminal.",
+      "The open-source agent. On a computer signed in to Uno it runs on Uno AI as soon as it is installed; or add your own key, or sign in via Terminal (opencode auth login).",
   },
   {
     driver: "cursor",
     label: "Cursor",
     plans: null,
     description:
-      "Cursor's agent on your Cursor subscription. Turn it on, install it, then sign in with `agent login` in the Terminal.",
+      "Cursor's agent on your Cursor subscription. Turn it on, install it, then sign in via Terminal (agent login).",
   },
 ] as const;
 
@@ -536,8 +536,8 @@ export function AiSettings() {
               <SettingsSection
                 title={
                   singleComputer
-                    ? "Extra connections (Work, Bedrock, API keys)"
-                    : `Extra connections · ${activeComputerLabel}`
+                    ? "Additional connections"
+                    : `Additional connections · ${activeComputerLabel}`
                 }
               >
                 <MultipleAccountsRows environmentId={environmentId} />
@@ -799,7 +799,7 @@ export function DeveloperSettings() {
       <SettingsSection title="Developer">
         <SettingsRow
           title="Dev mode"
-          description="Unlocks Developer tools in Settings (Source Control, Worktrees, Network & Pairing, Machine & API Keys, Apps SDK, Extensions, Diagnostics, Labs) plus git, diff, terminal and raw model pickers in chats."
+          description="Unlocks Developer tools in Settings (Source Control, Worktrees, Remote Machines, Machine & API Keys, Apps SDK & AI, Extensions, Diagnostics, Labs) plus git, diff, terminal and raw model pickers in chats."
           control={
             <Switch
               checked={devMode}

@@ -78,11 +78,11 @@ function isAuthCapableDriver(driver: ProviderDriverKind): boolean {
 }
 
 const PRESET_LABELS: Readonly<Record<ProviderConnectionAuthPreset, string>> = {
-  oauth: "Subscription (OAuth)",
+  oauth: "Subscription",
   apiKey: "API key",
   bedrock: "AWS Bedrock",
   vertex: "Google Vertex",
-  customEndpoint: "Custom endpoint",
+  customEndpoint: "Custom URL",
 };
 
 function presetsForDriver(driver: ProviderDriverKind): ReadonlyArray<ProviderConnectionAuthPreset> {
@@ -405,10 +405,9 @@ function AddConnectionDialog({
     >
       <DialogPopup className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>Add AI connection</DialogTitle>
+          <DialogTitle>Add connection</DialogTitle>
           <DialogDescription>
-            Add another account, API key, Bedrock/Vertex setup, or custom endpoint. Each connection
-            keeps its own credentials, color tag, and optional Network exit.
+            Each connection keeps its own credentials, color dot, and optional network exit.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -446,10 +445,11 @@ function AddConnectionDialog({
 
             <div className="grid gap-1.5">
               <label className="text-xs font-medium" htmlFor="add-connection-name">
-                Name
+                Name <span className="text-destructive">*</span>
               </label>
               <Input
                 id="add-connection-name"
+                size="sm"
                 value={name}
                 maxLength={48}
                 disabled={busy}
@@ -472,7 +472,7 @@ function AddConnectionDialog({
                     disabled={busy}
                     onClick={() => setPreset(option)}
                     className={cn(
-                      "rounded-md border px-2.5 py-1 text-xs font-medium transition",
+                      "rounded-md border px-2 py-1 text-[11.5px] font-medium transition",
                       active
                         ? "border-primary bg-primary/10 text-foreground"
                         : "border-border bg-background text-muted-foreground hover:text-foreground",
@@ -1024,8 +1024,8 @@ export function MultipleAccountsRows({ environmentId }: { readonly environmentId
 
   return (
     <SettingsRow
-      title="Connections & accounts"
-      description="Keep work, personal, AWS Bedrock, Google Vertex, or API-key setups side by side across any agent — each with its own label, color, and optional Network exit."
+      title="Work, personal, Bedrock & API keys"
+      description="Run multiple connections side by side across any provider — each with its own label, color dot, and optional network exit."
       control={
         <Button
           size="xs"
@@ -1059,10 +1059,7 @@ export function MultipleAccountsRows({ environmentId }: { readonly environmentId
             })}
           </ul>
         ) : (
-          <p className="text-xs text-muted-foreground">
-            No extra connections yet. Add a work account, personal account, AWS Bedrock, Google
-            Vertex, or custom endpoint — as many as you need.
-          </p>
+          <p className="text-xs text-muted-foreground">No extra connections yet.</p>
         )}
       </div>
 
