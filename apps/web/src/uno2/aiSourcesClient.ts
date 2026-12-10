@@ -3,8 +3,9 @@
  * (`/api/v1/ai/sources`, `/api/v1/ai/sources/policy`, CONTRACTS.md §1).
  *
  * Uses `accountRequest` when signed in to Uno (desktop keychain or `/_account`
- * proxy) or an explicit base URL, with seamless local stateful demo fallback so
- * Uno Work 2.0 UI works immediately before/alongside backend rollout.
+ * proxy) or an explicit base URL. Sample accounts appear only in a local
+ * preview with neither: once a live account is in play, an empty list stays
+ * empty and a failure is shown as a failure — never as made-up accounts.
  *
  * @module uno2/aiSourcesClient
  */
@@ -18,6 +19,7 @@ import type {
   AISourceStatus,
   CreateAISourceInput,
   ReportQuotaInput,
+  RoleRoutingRule,
   RoutingPolicy,
   UpdateAISourceInput,
 } from "./types";
@@ -460,6 +462,26 @@ export function createDemoAISourcesStore(): AISourcesClient {
   };
 }
 
+/**
+ * A first visit answers `{ sources: null|[], policy }` (Go nil slices encode as
+ * `null`); any role the policy leaves out gets its default rule.
+ */
+export function normalizeAISourcesSnapshot(
+  raw: Partial<AISourcesSnapshot> | null | undefined,
+): AISourcesSnapshot {
+  const policy: Record<AISourceRole, RoleRoutingRule> = { ...DEFAULT_ROUTING_POLICY };
+  for (const role of AI_SOURCES_ROLES) {
+    const rule = raw?.policy?.[role];
+    if (rule && Array.isArray(rule.prefer_providers)) {
+      policy[role] = { ...DEFAULT_ROUTING_POLICY[role], ...rule };
+    }
+  }
+  return {
+    sources: Array.isArray(raw?.sources) ? raw.sources : [],
+    policy,
+  };
+}
+
 export function createAISourcesClient(options: AISourcesClientOptions = {}): AISourcesClient {
   const envUrl = (
     import.meta.env as Record<string, string | undefined> | undefined
@@ -472,8 +494,8 @@ export function createAISourcesClient(options: AISourcesClientOptions = {}): AIS
   const fallbackToDemo = options.fallbackToDemo ?? true;
   const useAccount = options.useAccountRequest ?? true;
   const demo = createDemoAISourcesStore();
-  let mode: ClientTransportMode =
-    baseUrl || (useAccount && accountTransport() !== "none") ? "live" : "demo";
+  const liveAccount = () => useAccount && accountTransport() !== "none";
+  let mode: ClientTransportMode = baseUrl || liveAccount() ? "live" : "demo";
 
   const callApi = async <T>(
     method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
@@ -481,51 +503,43 @@ export function createAISourcesClient(options: AISourcesClientOptions = {}): AIS
     body: unknown,
     fallback: () => Promise<T>,
   ): Promise<T> => {
-    try {
-      if (baseUrl) {
-        const response = await fetchImpl(`${baseUrl}${path}`, {
-          method,
-          headers: body === undefined ? {} : { "Content-Type": "application/json" },
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        });
-        if (!response.ok) {
-          if (fallbackToDemo && (response.status === 404 || response.status >= 500)) {
-            mode = "demo";
-            return fallback();
-          }
-          throw new Error(`HTTP ${response.status}`);
-        }
-        mode = "live";
-        if (response.status === 204) return undefined as T;
-        return (await response.json()) as T;
+    if (baseUrl) {
+      const response = await fetchImpl(`${baseUrl}${path}`, {
+        method,
+        headers: body === undefined ? {} : { "Content-Type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
       }
-
-      if (useAccount && accountTransport() !== "none") {
-        const result = await accountRequest(method, path, body);
-        mode = "live";
-        return result as T;
-      }
-
-      if (fallbackToDemo) {
-        mode = "demo";
-        return fallback();
-      }
-      throw new Error("Sign in to your Uno account to manage AI accounts.");
-    } catch (error) {
-      if (fallbackToDemo) {
-        mode = "demo";
-        return fallback();
-      }
-      throw error;
+      mode = "live";
+      if (response.status === 204) return undefined as T;
+      return (await response.json()) as T;
     }
+
+    if (liveAccount()) {
+      const result = await accountRequest(method, path, body);
+      mode = "live";
+      return result as T;
+    }
+
+    if (fallbackToDemo) {
+      mode = "demo";
+      return fallback();
+    }
+    throw new Error("Sign in to your Uno account to manage AI accounts.");
   };
 
   return {
     getMode: () => mode,
-    getSnapshot() {
-      return callApi<AISourcesSnapshot>("GET", "/api/v1/ai/sources", undefined, () =>
-        demo.getSnapshot(),
+    async getSnapshot() {
+      const raw = await callApi<Partial<AISourcesSnapshot> | null>(
+        "GET",
+        "/api/v1/ai/sources",
+        undefined,
+        () => demo.getSnapshot(),
       );
+      return normalizeAISourcesSnapshot(raw);
     },
     createSource(input) {
       return callApi<AISource>("POST", "/api/v1/ai/sources", input, () => demo.createSource(input));

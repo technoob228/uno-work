@@ -7,6 +7,7 @@ import {
   effectiveSourceStatus,
   formatCooldownRemaining,
   groupSourcesByProvider,
+  normalizeAISourcesSnapshot,
   selectSourcesForRole,
   validateCreateAISourceInput,
 } from "./aiSourcesClient";
@@ -233,5 +234,43 @@ describe("aiSourcesClient (demo & live HTTP contract)", () => {
       { url: "https://console.uno.place/api/v1/ai/sources", method: "GET" },
       { url: "https://console.uno.place/api/v1/ai/sources/policy", method: "PUT" },
     ]);
+  });
+});
+
+describe("normalizeAISourcesSnapshot", () => {
+  it("keeps a live first-visit answer empty instead of inventing accounts", () => {
+    const fromGo = normalizeAISourcesSnapshot({
+      sources: null as unknown as [],
+      policy: { voice: DEFAULT_ROUTING_POLICY.voice } as unknown as typeof DEFAULT_ROUTING_POLICY,
+    });
+    expect(fromGo.sources).toEqual([]);
+    expect(fromGo.policy.voice).toEqual(DEFAULT_ROUTING_POLICY.voice);
+    expect(fromGo.policy.deep).toEqual(DEFAULT_ROUTING_POLICY.deep);
+    expect(normalizeAISourcesSnapshot(null).sources).toEqual([]);
+  });
+
+  it("does not fall back to sample accounts when a live base URL fails", async () => {
+    const client = createAISourcesClient({
+      baseUrl: "https://console.example",
+      useAccountRequest: false,
+      fetchImpl: (async () =>
+        new Response("not found", { status: 404 })) as unknown as typeof fetch,
+    });
+    await expect(client.getSnapshot()).rejects.toThrow("HTTP 404");
+  });
+
+  it("returns an empty live list as empty", async () => {
+    const client = createAISourcesClient({
+      baseUrl: "https://console.example",
+      useAccountRequest: false,
+      fetchImpl: (async () =>
+        new Response(JSON.stringify({ sources: [], policy: DEFAULT_ROUTING_POLICY }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })) as unknown as typeof fetch,
+    });
+    const snapshot = await client.getSnapshot();
+    expect(client.getMode()).toBe("live");
+    expect(snapshot.sources).toEqual([]);
   });
 });

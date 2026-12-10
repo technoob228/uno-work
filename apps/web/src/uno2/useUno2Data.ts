@@ -10,16 +10,22 @@
  * @module uno2/useUno2Data
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { create } from "zustand";
 
+import { accountTransport } from "../account/unoAccount";
 import { usePrimaryEnvironmentDescriptor } from "../environments/primary";
 import { useSavedEnvironmentRuntimeStore } from "../environments/runtime";
 import { useMachineRows } from "../hooks/useMachineRows";
 import { useMyComputers } from "../localComputer/useMyComputers";
 import { useMyComputersHostId } from "../computersLifecycle/useComputers";
 import { getSharedAISourcesClient } from "./aiSourcesClient";
-import { getSharedFluidBotsClient } from "./fluidBotsClient";
+import {
+  clearFluidBotsApiKey,
+  getSharedFluidBotsClient,
+  isFluidBotsAuthRequiredError,
+  saveFluidBotsApiKey,
+} from "./fluidBotsClient";
 import { HAND_PROTOCOL_V1, normalizeComputerHandStatus } from "./handProtocol";
 import type {
   BotProfile,
@@ -49,27 +55,61 @@ export const uno2QueryKeys = {
 
 // ── Fluid Bots hooks ──────────────────────────────────────────────────────────
 
+/** A refused key is not a hiccup: show the key card at once, no retries. */
+function retryUnlessAuth(failureCount: number, error: unknown): boolean {
+  return !isFluidBotsAuthRequiredError(error) && failureCount < 2;
+}
+
+// Every queryFn asks for the shared client at call time, so a freshly entered
+// access key is used by the very next fetch.
+
 export function useFluidBots() {
-  const client = getSharedFluidBotsClient();
   const query = useQuery({
     queryKey: uno2QueryKeys.bots,
-    queryFn: () => client.listBots(),
+    queryFn: () => getSharedFluidBotsClient().listBots(),
     staleTime: 15_000,
+    retry: retryUnlessAuth,
   });
+  const client = getSharedFluidBotsClient();
+  const authError = isFluidBotsAuthRequiredError(query.error) ? query.error : null;
   return {
     ...query,
     bots: query.data ?? [],
     mode: client.getMode(),
     baseUrl: client.getBaseUrl(),
+    hasApiKey: client.getApiKey() !== null,
+    authRequired: authError !== null,
+    keyRejected: authError?.keyRejected ?? false,
   };
 }
 
+/** Save or forget the bot access key, then reload every bot query. */
+export function useFluidBotsAccessKey() {
+  const queryClient = useQueryClient();
+  const reload = useCallback(
+    () => queryClient.resetQueries({ queryKey: uno2QueryKeys.bots }),
+    [queryClient],
+  );
+  const saveKey = useCallback(
+    async (key: string, remember: boolean) => {
+      saveFluidBotsApiKey(key, { remember });
+      await reload();
+    },
+    [reload],
+  );
+  const forgetKey = useCallback(async () => {
+    clearFluidBotsApiKey();
+    await reload();
+  }, [reload]);
+  return { saveKey, forgetKey, reload };
+}
+
 export function useAllBotTasksMap(bots: readonly BotProfile[]) {
-  const client = getSharedFluidBotsClient();
   const botIdsKey = bots.map((bot) => bot.id).join(",");
   return useQuery({
     queryKey: [...uno2QueryKeys.allBotTasks, botIdsKey],
     queryFn: async (): Promise<Record<string, readonly BotTask[]>> => {
+      const client = getSharedFluidBotsClient();
       const pairs = await Promise.all(
         bots.map(async (bot) => {
           const tasks = await client.listTasks(bot.id).catch(() => []);
@@ -84,38 +124,48 @@ export function useAllBotTasksMap(bots: readonly BotProfile[]) {
 }
 
 export function useBotStream(botId: string | null) {
-  const client = getSharedFluidBotsClient();
   return useQuery({
     queryKey: uno2QueryKeys.botStream(botId ?? ""),
-    queryFn: () => client.getStream(botId!, { limit: 50 }),
+    queryFn: () => getSharedFluidBotsClient().getStream(botId!, { limit: 50 }),
     enabled: Boolean(botId),
     staleTime: 3_000,
+    retry: retryUnlessAuth,
   });
 }
 
 export function useBotTasks(botId: string | null) {
-  const client = getSharedFluidBotsClient();
   return useQuery({
     queryKey: uno2QueryKeys.botTasks(botId ?? ""),
-    queryFn: () => client.listTasks(botId!),
+    queryFn: () => getSharedFluidBotsClient().listTasks(botId!),
     enabled: Boolean(botId),
     staleTime: 3_000,
+    retry: retryUnlessAuth,
   });
 }
 
 export function useBotMemory(botId: string | null) {
-  const client = getSharedFluidBotsClient();
   return useQuery({
     queryKey: uno2QueryKeys.botMemory(botId ?? ""),
-    queryFn: () => client.getMemory(botId!),
+    queryFn: () => getSharedFluidBotsClient().getMemory(botId!),
     enabled: Boolean(botId),
     staleTime: 10_000,
+    retry: retryUnlessAuth,
   });
 }
 
 export function useBotMutations() {
-  const client = getSharedFluidBotsClient();
   const queryClient = useQueryClient();
+  const client = {
+    createBot: (input: CreateBotInput) => getSharedFluidBotsClient().createBot(input),
+    updateBot: (botId: string, patch: UpdateBotInput) =>
+      getSharedFluidBotsClient().updateBot(botId, patch),
+    deleteBot: (botId: string) => getSharedFluidBotsClient().deleteBot(botId),
+    importHermes: (input: ImportHermesInput) => getSharedFluidBotsClient().importHermes(input),
+    sendMessage: (botId: string, input: SendBotMessageInput) =>
+      getSharedFluidBotsClient().sendMessage(botId, input),
+    steerTask: (botId: string, taskId: string, input: SteerTaskInput) =>
+      getSharedFluidBotsClient().steerTask(botId, taskId, input),
+  };
 
   const invalidateBot = async (botId: string) => {
     await Promise.all([
@@ -198,6 +248,7 @@ export function useAISources() {
     queryKey: uno2QueryKeys.aiSources,
     queryFn: () => client.getSnapshot(),
     staleTime: 10_000,
+    retry: 1,
   });
   return {
     ...query,
@@ -251,7 +302,7 @@ interface ThinHandsState {
   readonly removeHand: (id: string) => void;
 }
 
-const DEFAULT_THIN_HANDS: readonly ConnectedComputer[] = [
+const SAMPLE_COMPUTERS: readonly ConnectedComputer[] = [
   {
     id: "macbook-pro",
     name: "MacBook Pro",
@@ -292,8 +343,19 @@ const DEFAULT_THIN_HANDS: readonly ConnectedComputer[] = [
   },
 ];
 
+/**
+ * Sample computers appear only in a local preview with no Uno account and no
+ * real machines — never next to someone's real computers.
+ */
+export function shouldShowSampleComputers(input: {
+  readonly liveComputerCount: number;
+  readonly accountConnected: boolean;
+}): boolean {
+  return input.liveComputerCount === 0 && !input.accountConnected;
+}
+
 export const useThinHandsStore = create<ThinHandsState>((set) => ({
-  hands: DEFAULT_THIN_HANDS,
+  hands: [],
   addHand: (hand) =>
     set((state) => ({
       hands: [hand, ...state.hands.filter((item) => item.id !== hand.id)],
@@ -366,6 +428,15 @@ export function useConnectedComputers(): readonly ConnectedComputer[] {
       if (seenIds.has(hand.id)) continue;
       seenIds.add(hand.id);
       out.push(hand);
+    }
+
+    if (
+      shouldShowSampleComputers({
+        liveComputerCount: out.length,
+        accountConnected: accountTransport() !== "none",
+      })
+    ) {
+      return [...SAMPLE_COMPUTERS];
     }
 
     return out;

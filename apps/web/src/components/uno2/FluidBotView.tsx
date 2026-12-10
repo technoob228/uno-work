@@ -2,7 +2,9 @@
  * Bot screen (CONTRACTS.md §2.3) — the conversation is the screen.
  *
  * - 48px top bar: bot name, a quiet `Memory` toggle (closed by default) and a
- *   `···` menu (New bot, Import from Hermes). Nothing else.
+ *   `···` menu (New bot, Import from Hermes, Access key). Nothing else.
+ * - A live bot service that answers `401` shows one calm key card instead of
+ *   the conversation — never sample bots pretending to be yours.
  * - A calm centered reading column: the user's messages in a soft neutral
  *   bubble, the bot's replies as borderless prose on the canvas; the model and
  *   time appear only on hover.
@@ -23,6 +25,7 @@ import {
   ChevronUpIcon,
   ExternalLinkIcon,
   FolderIcon,
+  KeyRoundIcon,
   ListChecksIcon,
   PlusIcon,
   UploadIcon,
@@ -39,10 +42,12 @@ import {
   useBotStream,
   useBotTasks,
   useFluidBots,
+  useFluidBotsAccessKey,
 } from "../../uno2/useUno2Data";
 import { Menu, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
+import { BotAccessKeyCard, BotAccessKeyDialog, botServiceHost } from "./BotAccessKey";
 import { CreateBotDialog, ImportHermesDialog } from "./BotDialogs";
 import {
   BotMonogram,
@@ -429,7 +434,20 @@ function ProjectPicker(props: {
 
 export function FluidBotView(props: { readonly botId?: string | undefined }) {
   const navigate = useNavigate();
-  const { bots, isLoading } = useFluidBots();
+  const {
+    bots,
+    isLoading,
+    isError,
+    isFetching,
+    authRequired,
+    keyRejected,
+    baseUrl,
+    mode,
+    hasApiKey,
+  } = useFluidBots();
+  const { reload } = useFluidBotsAccessKey();
+  // A configured live service we couldn't reach: say so, don't pass samples off as real.
+  const showingSamples = Boolean(baseUrl) && mode === "demo" && !isLoading;
   const activeBot: BotProfile | null = useMemo(() => {
     if (bots.length === 0) return null;
     if (props.botId) return bots.find((bot) => bot.id === props.botId) ?? bots[0] ?? null;
@@ -448,6 +466,7 @@ export function FluidBotView(props: { readonly botId?: string | undefined }) {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [accessKeyOpen, setAccessKeyOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const messages = useMemo(() => streamQuery.data?.messages ?? [], [streamQuery.data?.messages]);
@@ -531,12 +550,21 @@ export function FluidBotView(props: { readonly botId?: string | undefined }) {
                     <UploadIcon />
                     Import from Hermes
                   </MenuItem>
+                  {baseUrl ? (
+                    <MenuItem
+                      onClick={() => setAccessKeyOpen(true)}
+                      data-testid="open-bot-access-key"
+                    >
+                      <KeyRoundIcon />
+                      Access key
+                    </MenuItem>
+                  ) : null}
                 </MenuPopup>
               </Menu>
             </>
           }
         >
-          {activeBot ? (
+          {activeBot && !authRequired ? (
             <>
               <BotMonogram name={activeBot.name} size="md" />
               <h1 className="truncate text-sm font-medium">{activeBot.name}</h1>
@@ -548,7 +576,27 @@ export function FluidBotView(props: { readonly botId?: string | undefined }) {
 
         <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto" data-testid="bot-stream">
           <div className="mx-auto flex w-full max-w-[720px] flex-col gap-8 px-6 pt-6 pb-10">
-            {isLoading ? null : !activeBot ? (
+            {showingSamples ? (
+              <p
+                className="text-center text-xs text-muted-foreground"
+                data-testid="bot-service-unreachable"
+              >
+                Can't reach {botServiceHost(baseUrl)} — showing sample bots.{" "}
+                <TextAction className="inline" disabled={isFetching} onClick={() => void reload()}>
+                  Try again
+                </TextAction>
+              </p>
+            ) : null}
+            {isLoading ? null : authRequired ? (
+              <BotAccessKeyCard baseUrl={baseUrl} rejected={keyRejected} />
+            ) : isError && !activeBot ? (
+              <div className="flex flex-col items-center gap-3 pt-[18vh] text-center">
+                <p className="text-[15px] text-muted-foreground">Couldn't load your bots.</p>
+                <TextAction disabled={isFetching} onClick={() => void reload()}>
+                  Try again
+                </TextAction>
+              </div>
+            ) : !activeBot ? (
               <div className="flex flex-col items-center gap-4 pt-[18vh] text-center">
                 <p className="text-[15px] text-muted-foreground">
                   A bot answers right away and works in the background.
@@ -575,7 +623,7 @@ export function FluidBotView(props: { readonly botId?: string | undefined }) {
           </div>
         </div>
 
-        {activeBot ? (
+        {activeBot && !authRequired ? (
           <div className="shrink-0 px-6 pb-5">
             <div className="mx-auto w-full max-w-[720px]">
               <ActiveTasksBar
@@ -649,7 +697,7 @@ export function FluidBotView(props: { readonly botId?: string | undefined }) {
         ) : null}
       </div>
 
-      {memoryOpen && activeBot ? (
+      {memoryOpen && activeBot && !authRequired ? (
         <BotMemoryPanel
           botId={activeBot.id}
           botName={activeBot.name}
@@ -661,6 +709,12 @@ export function FluidBotView(props: { readonly botId?: string | undefined }) {
         open={createOpen}
         onOpenChange={setCreateOpen}
         onCreated={(newBotId) => void navigate({ to: "/bots/$botId", params: { botId: newBotId } })}
+      />
+      <BotAccessKeyDialog
+        open={accessKeyOpen}
+        onOpenChange={setAccessKeyOpen}
+        baseUrl={baseUrl}
+        hasKey={hasApiKey}
       />
       <ImportHermesDialog
         open={importOpen}

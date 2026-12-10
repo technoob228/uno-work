@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDemoAISourcesStore } from "../../uno2/aiSourcesClient";
-import { uno2QueryKeys } from "../../uno2/useUno2Data";
+import { shouldShowSampleComputers, uno2QueryKeys } from "../../uno2/useUno2Data";
 
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => vi.fn(),
@@ -111,5 +111,15 @@ describe("Uno Work 2.0 screens", () => {
     expect(html).toContain("Uno Cut");
     expect(html).toContain("Mac files · Cloud render · Storage");
     expect(html).not.toMatch(/[А-Яа-яЁё]/);
+  });
+});
+
+describe("sample computers", () => {
+  it("never mix with real computers or a signed-in account", () => {
+    expect(shouldShowSampleComputers({ liveComputerCount: 0, accountConnected: false })).toBe(true);
+    expect(shouldShowSampleComputers({ liveComputerCount: 1, accountConnected: false })).toBe(
+      false,
+    );
+    expect(shouldShowSampleComputers({ liveComputerCount: 0, accountConnected: true })).toBe(false);
   });
 });

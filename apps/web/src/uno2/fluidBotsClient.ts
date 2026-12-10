@@ -3,6 +3,11 @@
  * stateful local demo fallback when the live Fluid Bots service URL is not
  * configured or unreachable.
  *
+ * A live service that answers `401` never falls back to demo data: the client
+ * throws {@link FluidBotsAuthRequiredError} so the screen can ask for the bot
+ * access key. The key lives only in this browser (sessionStorage, or
+ * localStorage when the person asks to be remembered) — never in the bundle.
+ *
  * @module uno2/fluidBotsClient
  */
 import type {
@@ -24,7 +29,24 @@ import type {
 export const FLUID_BOTS_URL_STORAGE_KEY = "uno2:fluid-bots-url";
 export const FLUID_BOTS_KEY_STORAGE_KEY = "uno2:fluid-bots-key";
 
-export type ClientTransportMode = "live" | "demo";
+export type ClientTransportMode = "live" | "demo" | "auth_required";
+
+/** The live bot service refused the request: no access key, or a wrong one. */
+export class FluidBotsAuthRequiredError extends Error {
+  readonly status: number;
+  /** A key was sent and the service still refused it. */
+  readonly keyRejected: boolean;
+  constructor(status: number, keyRejected: boolean) {
+    super(keyRejected ? "That access key didn't work." : "This bot service needs an access key.");
+    this.name = "FluidBotsAuthRequiredError";
+    this.status = status;
+    this.keyRejected = keyRejected;
+  }
+}
+
+export function isFluidBotsAuthRequiredError(error: unknown): error is FluidBotsAuthRequiredError {
+  return error instanceof FluidBotsAuthRequiredError;
+}
 
 export interface FluidBotsClientOptions {
   readonly baseUrl?: string | null | undefined;
@@ -74,8 +96,9 @@ export interface FluidBotsUrlParams {
 
 /**
  * Reads `?botsUrl=...&botsKey=...` from the current URL query string (or a
- * provided search string) and persists non-empty values into localStorage so
- * subsequent navigations stay connected to the live Fluid Bot service.
+ * provided search string). The URL is persisted to localStorage; the key only
+ * to sessionStorage, and it is removed from the address bar right away so it
+ * does not linger in history or screenshots.
  */
 export function syncFluidBotsParamsFromUrl(search?: string): FluidBotsUrlParams {
   const rawSearch =
@@ -100,16 +123,78 @@ export function syncFluidBotsParamsFromUrl(search?: string): FluidBotsUrlParams 
         window.localStorage.setItem(FLUID_BOTS_URL_STORAGE_KEY, botsUrl);
       }
       if (botsKey) {
-        window.localStorage.setItem(FLUID_BOTS_KEY_STORAGE_KEY, botsKey);
+        window.sessionStorage.setItem(FLUID_BOTS_KEY_STORAGE_KEY, botsKey);
       }
     } catch {
       // ignore storage errors
+    }
+    if (botsKey && search === undefined) {
+      stripBotsKeyFromAddressBar();
     }
   }
 
   return { botsUrl, botsKey };
 }
 
+function stripBotsKeyFromAddressBar(): void {
+  try {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("botsKey")) return;
+    url.searchParams.delete("botsKey");
+    window.history.replaceState(window.history.state, "", url.toString());
+  } catch {
+    // ignore: no history API (tests, embedded views)
+  }
+}
+
+function readStorage(kind: "localStorage" | "sessionStorage", key: string): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window[kind]?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Saves the bot access key for this browser tab (sessionStorage). With
+ * `remember`, it is also kept in localStorage across restarts.
+ */
+export function saveFluidBotsApiKey(key: string, options: { readonly remember: boolean }): void {
+  const normalized = normalizeApiKey(key);
+  if (typeof window === "undefined" || !normalized) return;
+  try {
+    window.sessionStorage.setItem(FLUID_BOTS_KEY_STORAGE_KEY, normalized);
+    if (options.remember) {
+      window.localStorage.setItem(FLUID_BOTS_KEY_STORAGE_KEY, normalized);
+    } else {
+      window.localStorage.removeItem(FLUID_BOTS_KEY_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/** Forgets the bot access key everywhere in this browser. */
+export function clearFluidBotsApiKey(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(FLUID_BOTS_KEY_STORAGE_KEY);
+    window.localStorage.removeItem(FLUID_BOTS_KEY_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/** True when the key is kept across browser restarts (localStorage). */
+export function isFluidBotsApiKeyRemembered(): boolean {
+  return normalizeApiKey(readStorage("localStorage", FLUID_BOTS_KEY_STORAGE_KEY)) !== null;
+}
+
+/**
+ * Bot service URL: `?botsUrl=` → localStorage override → build-time
+ * `VITE_FLUID_BOTS_URL` → none (demo).
+ */
 export function resolveFluidBotsBaseUrl(explicit?: string | null): string | null {
   if (explicit !== undefined) {
     return normalizeBaseUrl(explicit);
@@ -117,21 +202,19 @@ export function resolveFluidBotsBaseUrl(explicit?: string | null): string | null
   const fromUrl = syncFluidBotsParamsFromUrl().botsUrl;
   if (fromUrl) return fromUrl;
 
-  const envUrl = normalizeBaseUrl(
+  const stored = normalizeBaseUrl(readStorage("localStorage", FLUID_BOTS_URL_STORAGE_KEY));
+  if (stored) return stored;
+
+  return normalizeBaseUrl(
     (import.meta.env as Record<string, string | undefined> | undefined)?.VITE_FLUID_BOTS_URL,
   );
-  if (envUrl) return envUrl;
-  if (typeof window !== "undefined") {
-    try {
-      const stored = normalizeBaseUrl(window.localStorage.getItem(FLUID_BOTS_URL_STORAGE_KEY));
-      if (stored) return stored;
-    } catch {
-      // ignore storage errors
-    }
-  }
-  return null;
 }
 
+/**
+ * Bot access key: `?botsKey=` → sessionStorage → localStorage (remembered).
+ * Deliberately never read from build-time env — a key in the bundle would be
+ * public to anyone who loads the page.
+ */
 export function resolveFluidBotsApiKey(explicit?: string | null): string | null {
   if (explicit !== undefined) {
     return normalizeApiKey(explicit);
@@ -139,19 +222,10 @@ export function resolveFluidBotsApiKey(explicit?: string | null): string | null 
   const fromUrl = syncFluidBotsParamsFromUrl().botsKey;
   if (fromUrl) return fromUrl;
 
-  const envKey = normalizeApiKey(
-    (import.meta.env as Record<string, string | undefined> | undefined)?.VITE_FLUID_BOTS_KEY,
+  return (
+    normalizeApiKey(readStorage("sessionStorage", FLUID_BOTS_KEY_STORAGE_KEY)) ??
+    normalizeApiKey(readStorage("localStorage", FLUID_BOTS_KEY_STORAGE_KEY))
   );
-  if (envKey) return envKey;
-  if (typeof window !== "undefined") {
-    try {
-      const stored = normalizeApiKey(window.localStorage.getItem(FLUID_BOTS_KEY_STORAGE_KEY));
-      if (stored) return stored;
-    } catch {
-      // ignore storage errors
-    }
-  }
-  return null;
 }
 
 export function isActiveBotTask(task: Pick<BotTask, "status">): boolean {
@@ -808,36 +882,45 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
       mode = "demo";
       return fallback();
     }
+    const headers = new Headers(init.headers);
+    if (init.body !== undefined && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+    if (options.authToken) {
+      headers.set("Authorization", `Bearer ${options.authToken}`);
+    }
+    if (apiKey) {
+      headers.set("X-Bot-Api-Key", apiKey);
+    }
+
+    let response: Response;
     try {
-      const headers = new Headers(init.headers);
-      if (init.body !== undefined && !headers.has("Content-Type")) {
-        headers.set("Content-Type", "application/json");
-      }
-      if (options.authToken) {
-        headers.set("Authorization", `Bearer ${options.authToken}`);
-      }
-      if (apiKey) {
-        headers.set("X-Bot-Api-Key", apiKey);
-      }
-      const response = await fetchImpl(`${baseUrl}${path}`, { ...init, headers });
-      if (!response.ok) {
-        if (fallbackToDemo && (response.status === 404 || response.status >= 500)) {
-          mode = "demo";
-          return fallback();
-        }
-        const detail = await response.text().catch(() => "");
-        throw new Error(detail ? `HTTP ${response.status}: ${detail}` : `HTTP ${response.status}`);
-      }
-      mode = "live";
-      if (response.status === 204) return undefined as T;
-      return (await response.json()) as T;
+      response = await fetchImpl(`${baseUrl}${path}`, { ...init, headers });
     } catch (error) {
+      // Offline / unreachable (a CORS refusal looks the same to the page).
       if (fallbackToDemo) {
         mode = "demo";
         return fallback();
       }
       throw error;
     }
+
+    // The service is there and wants a key: ask for it, never fake bots.
+    if (response.status === 401) {
+      mode = "auth_required";
+      throw new FluidBotsAuthRequiredError(response.status, Boolean(apiKey));
+    }
+    if (!response.ok) {
+      if (fallbackToDemo && (response.status === 404 || response.status >= 500)) {
+        mode = "demo";
+        return fallback();
+      }
+      const detail = await response.text().catch(() => "");
+      throw new Error(detail ? `HTTP ${response.status}: ${detail}` : `HTTP ${response.status}`);
+    }
+    mode = "live";
+    if (response.status === 204) return undefined as T;
+    return (await response.json()) as T;
   };
 
   return {

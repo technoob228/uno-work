@@ -63,6 +63,7 @@ import {
   PrimaryButton,
   QuietButton,
   StatusDot,
+  TextAction,
   Uno2Page,
   Uno2PageHeader,
   Uno2Row,
@@ -519,7 +520,7 @@ function RoutingRow(props: {
 // ── Screen ───────────────────────────────────────────────────────────────────
 
 export function AISourcesView() {
-  const { sources, policy } = useAISources();
+  const { sources, policy, isLoading, isError, refetch, isRefetching } = useAISources();
   const { updateSource, deleteSource, updatePolicy, reportQuota } = useAISourcesMutations();
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [addOpen, setAddOpen] = useState(false);
@@ -561,8 +562,22 @@ export function AISourcesView() {
       />
 
       <Uno2Section label="Accounts" testId="ai-sources-list-section">
-        {ordered.length === 0 ? (
+        {isLoading ? (
+          <Uno2Row title="Loading your AI accounts" description="One moment." />
+        ) : isError ? (
           <Uno2Row
+            testId="ai-sources-load-error"
+            title="Couldn't load your AI accounts"
+            description="Uno didn't answer just now. Nothing was changed."
+            trailing={
+              <TextAction disabled={isRefetching} onClick={() => void refetch()}>
+                Try again
+              </TextAction>
+            }
+          />
+        ) : ordered.length === 0 ? (
+          <Uno2Row
+            testId="ai-sources-empty"
             title="No AI accounts yet"
             description="Add Claude, ChatGPT, Gemini or an API key."
           />
@@ -607,23 +622,25 @@ export function AISourcesView() {
         )}
       </Uno2Section>
 
-      <Uno2Section label="Routing" testId="ai-sources-policy-section">
-        {AI_SOURCES_ROLES.map((role) => {
-          const resolved = selectSourcesForRole(sources, activePolicy, role, nowMs);
-          const nowLabel = resolved.primary
-            ? `Now using ${resolved.primary.label}`
-            : "No account ready";
-          return (
-            <RoutingRow
-              key={role}
-              role={role}
-              rule={activePolicy[role]}
-              nowLabel={nowLabel}
-              onChange={(patch) => void updateRole(role, patch)}
-            />
-          );
-        })}
-      </Uno2Section>
+      {isError ? null : (
+        <Uno2Section label="Routing" testId="ai-sources-policy-section">
+          {AI_SOURCES_ROLES.map((role) => {
+            const resolved = selectSourcesForRole(sources, activePolicy, role, nowMs);
+            const nowLabel = resolved.primary
+              ? `Now using ${resolved.primary.label}`
+              : "No account ready";
+            return (
+              <RoutingRow
+                key={role}
+                role={role}
+                rule={activePolicy[role]}
+                nowLabel={nowLabel}
+                onChange={(patch) => void updateRole(role, patch)}
+              />
+            );
+          })}
+        </Uno2Section>
+      )}
     </Uno2Page>
   );
 }
