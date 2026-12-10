@@ -204,7 +204,7 @@ export function ComputersView() {
               <ComputerRow
                 key={computer.id}
                 computer={computer}
-                onOpenSettings={() => void navigate({ to: "/settings/workspace" })}
+                onOpenSettings={() => void navigate({ to: "/settings/computer" })}
                 {...(computer.source === "thin-connect"
                   ? {
                       onDisconnect: () => {
