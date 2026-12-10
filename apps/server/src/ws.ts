@@ -101,6 +101,7 @@ import {
 import { makePanelThreadResolver, makePanelThreadSender } from "./plugins/panelThread.ts";
 import { PluginRegistry } from "./plugins/PluginRegistry.ts";
 import { ProviderRegistry } from "./provider/Services/ProviderRegistry.ts";
+import { PromptSuggestionStore } from "./provider/promptSuggestion.ts";
 import { staleProviderInstanceIds } from "./provider/staleProviders.ts";
 import { ServerLifecycleEvents, withCurrentEnvironment } from "./serverLifecycleEvents.ts";
 import { BrowserBridge } from "./browserBridge.ts";
@@ -358,6 +359,9 @@ const makeWsRpcLayer = (
       // Optional: test layers and older compositions run without it (answers "off").
       const economyPresence = Option.getOrUndefined(yield* Effect.serviceOption(EconomyPresence));
       const worktreeCleanup = Option.getOrUndefined(yield* Effect.serviceOption(WorktreeCleanup));
+      const promptSuggestions = Option.getOrUndefined(
+        yield* Effect.serviceOption(PromptSuggestionStore),
+      );
       const worktreeCleanupUnavailable = Effect.fail(
         new UnoCloudRpcError({ message: "Chat copy cleanup isn't available on this computer." }),
       );
@@ -1553,6 +1557,12 @@ const makeWsRpcLayer = (
                 }),
               ),
             ),
+            { "rpc.aggregate": "orchestration" },
+          ),
+        [ORCHESTRATION_WS_METHODS.subscribePromptSuggestion]: (input) =>
+          observeRpcStream(
+            ORCHESTRATION_WS_METHODS.subscribePromptSuggestion,
+            promptSuggestions ? promptSuggestions.subscribe(input.threadId) : Stream.make(null),
             { "rpc.aggregate": "orchestration" },
           ),
         [WS_METHODS.serverGetConfig]: (_input) =>

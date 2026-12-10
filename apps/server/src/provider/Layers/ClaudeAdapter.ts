@@ -53,6 +53,7 @@ import {
   sessionMcpServers,
   type CustomMcpServersGetter,
 } from "../../mcp/customMcpServers.ts";
+import { repeatsAttachmentPrompt } from "../promptSuggestion.ts";
 import {
   applyClaudePromptEffortPrefix,
   getModelSelectionBooleanOptionValue,
@@ -134,6 +135,8 @@ interface ClaudeResumeState {
 interface ClaudeTurnState {
   readonly turnId: TurnId;
   readonly startedAt: string;
+  readonly promptText: string;
+  readonly hasAttachments: boolean;
   readonly items: Array<unknown>;
   readonly assistantTextBlocks: Map<number, AssistantTextBlockState>;
   readonly assistantTextBlockOrder: Array<AssistantTextBlockState>;
@@ -223,6 +226,13 @@ interface ClaudeSessionContext {
   readonly inFlightTools: Map<number, ToolInFlight>;
   turnState: ClaudeTurnState | undefined;
   lastCompletedTurnId: TurnId | undefined;
+  lastCompletedTurnPrompt:
+    | {
+        readonly turnId: TurnId;
+        readonly text: string;
+        readonly hasAttachments: boolean;
+      }
+    | undefined;
   lastKnownContextWindow: number | undefined;
   lastKnownTokenUsage: ThreadTokenUsageSnapshot | undefined;
   lastAssistantUuid: string | undefined;
@@ -260,6 +270,8 @@ export interface ClaudeAdapterLiveOptions {
   }) => Record<string, string>;
   /** Remote MCP servers the owner added (settings.mcpServers), read per query. */
   readonly customMcpServers?: CustomMcpServersGetter;
+  /** Labs flag: whether Claude should emit predicted next-prompt suggestions after turns. */
+  readonly promptSuggestions?: Effect.Effect<boolean>;
 }
 
 /** A frame of a subagent's own run (the Agent tool), not of the root conversation. */
@@ -1646,6 +1658,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
     const updatedAt = yield* nowIso;
     context.lastCompletedTurnId = turnState.turnId;
+    context.lastCompletedTurnPrompt =
+      status === "completed"
+        ? {
+            turnId: turnState.turnId,
+            text: turnState.promptText,
+            hasAttachments: turnState.hasAttachments,
+          }
+        : undefined;
     context.turnState = undefined;
     context.session = {
       ...context.session,
@@ -2048,6 +2068,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       context.turnState = {
         turnId,
         startedAt,
+        promptText: "",
+        hasAttachments: false,
         items: [],
         assistantTextBlocks: new Map(),
         assistantTextBlockOrder: [],
@@ -2486,9 +2508,38 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       case "rate_limit_event":
         yield* handleSdkTelemetryMessage(context, message);
         return;
+      case "prompt_suggestion": {
+        // Arrives after `result`; offer it only while the completed turn is still the latest.
+        const completed = context.lastCompletedTurnPrompt;
+        const text = message.suggestion.trim();
+        if (
+          completed !== undefined &&
+          context.turnState === undefined &&
+          text.length > 0 &&
+          !repeatsAttachmentPrompt(completed, text)
+        ) {
+          const stamp = yield* makeEventStamp();
+          yield* offerRuntimeEvent({
+            type: "prompt-suggestion.updated",
+            eventId: stamp.eventId,
+            provider: PROVIDER,
+            createdAt: stamp.createdAt,
+            threadId: context.session.threadId,
+            turnId: asCanonicalTurnId(completed.turnId),
+            payload: { text },
+            providerRefs: nativeProviderRefs(context),
+            raw: {
+              source: "claude.sdk.message",
+              method: "claude/prompt_suggestion",
+              payload: message,
+            },
+          });
+        }
+        return;
+      }
       default:
-        // A message type newer than this adapter (`prompt_suggestion`,
-        // `command_lifecycle`…): kept in the native log, not in the Work log.
+        // A message type newer than this adapter (`command_lifecycle`…):
+        // kept in the native log, not in the Work log.
         yield* Effect.logDebug("claude: SDK message not shown", {
           type: (message as { type?: unknown }).type,
         });
@@ -3117,6 +3168,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         ? claudeWorkspaceOptions(input.computerWorkspace)
         : null;
       const appendSystemPrompt = joinNotes(options?.appendSystemPrompt, workspace?.note);
+      // Delegated / guarded cloud requests have no human typing, so never ask for suggestions.
+      const promptSuggestions =
+        input.commandGuard === undefined
+          ? yield* options?.promptSuggestions ?? Effect.succeed(false)
+          : false;
       const queryOptions: ClaudeQueryOptions = {
         ...(input.cwd ? { cwd: input.cwd } : {}),
         ...(Object.keys(mcpServerEntries).length > 0 ? { mcpServers: mcpServerEntries } : {}),
@@ -3144,6 +3200,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         ...(existingResumeSessionId ? { resume: existingResumeSessionId } : {}),
         ...(newSessionId ? { sessionId: newSessionId } : {}),
         includePartialMessages: true,
+        promptSuggestions,
         ...(workspace
           ? { disallowedTools: workspace.disallowedTools, toolAliases: workspace.toolAliases }
           : {}),
@@ -3269,6 +3326,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         inFlightTools,
         turnState: undefined,
         lastCompletedTurnId: undefined,
+        lastCompletedTurnPrompt: undefined,
         lastKnownContextWindow: undefined,
         lastKnownTokenUsage: undefined,
         lastAssistantUuid: resumeState?.resumeSessionAt,
@@ -3396,6 +3454,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     const turnState: ClaudeTurnState = {
       turnId,
       startedAt: yield* nowIso,
+      promptText: input.input ?? "",
+      hasAttachments: (input.attachments?.length ?? 0) > 0,
       items: [],
       assistantTextBlocks: new Map(),
       assistantTextBlockOrder: [],
@@ -3404,6 +3464,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     };
 
     const updatedAt = yield* nowIso;
+    context.lastCompletedTurnPrompt = undefined;
     context.turnState = turnState;
     context.session = {
       ...context.session,

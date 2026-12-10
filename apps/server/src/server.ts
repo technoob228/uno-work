@@ -100,6 +100,7 @@ import { ProviderEventLoggersLive } from "./provider/Layers/ProviderEventLoggers
 import { CustomMcpServersLive } from "./mcp/customMcpServers.ts";
 import { AssistantProjectsLive } from "./assistants/assistantProjects.ts";
 import { makeProviderServiceLive } from "./provider/Layers/ProviderService.ts";
+import { PromptSuggestionStoreLive } from "./provider/promptSuggestion.ts";
 import { AssistantHarnessSandboxPolicyLive } from "./assistants/assistantSandboxPolicy.ts";
 import { currentHarnessBudget } from "./provider/harnessBudget.ts";
 import { ProviderSessionReaperLive } from "./provider/Layers/ProviderSessionReaper.ts";
@@ -504,10 +505,10 @@ const AuthLayerLive = ServerAuthLive.pipe(
   Layer.provide(ServerSecretStoreLive),
 );
 
-const ProviderRuntimeLayerLive = ProviderSessionReaperLive.pipe(
-  Layer.provideMerge(ProviderLayerLive),
-  Layer.provideMerge(OrchestrationLayerLive),
-);
+const ProviderRuntimeLayerLive = Layer.mergeAll(
+  ProviderSessionReaperLive,
+  PromptSuggestionStoreLive,
+).pipe(Layer.provideMerge(ProviderLayerLive), Layer.provideMerge(OrchestrationLayerLive));
 
 const RuntimeCoreDependenciesLive = ReactorLayerLive.pipe(
   // Assistant bootstrap (project/workspace/token) runs above the manager

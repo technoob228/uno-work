@@ -25,6 +25,7 @@ interface BrowserWsRpcHarnessOptions {
 const STREAM_METHODS = new Set<string>([
   ORCHESTRATION_WS_METHODS.subscribeShell,
   ORCHESTRATION_WS_METHODS.subscribeThread,
+  ORCHESTRATION_WS_METHODS.subscribePromptSuggestion,
   WS_METHODS.gitRunStackedAction,
   WS_METHODS.subscribeVcsStatus,
   WS_METHODS.subscribeTerminalEvents,

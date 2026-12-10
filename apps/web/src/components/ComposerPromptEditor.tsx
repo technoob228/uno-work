@@ -23,6 +23,7 @@ import {
   KEY_ARROW_RIGHT_COMMAND,
   KEY_ARROW_UP_COMMAND,
   KEY_ENTER_COMMAND,
+  KEY_ESCAPE_COMMAND,
   KEY_TAB_COMMAND,
   COMMAND_PRIORITY_HIGH,
   KEY_BACKSPACE_COMMAND,
@@ -48,6 +49,7 @@ import {
   useRef,
   type ClipboardEventHandler,
   type ReactElement,
+  type ReactNode,
   type Ref,
 } from "react";
 
@@ -881,6 +883,14 @@ export interface ComposerPromptEditorHandle {
   };
 }
 
+export type ComposerCommandKey =
+  | "ArrowDown"
+  | "ArrowRight"
+  | "ArrowUp"
+  | "Enter"
+  | "Escape"
+  | "Tab";
+
 interface ComposerPromptEditorProps {
   value: string;
   cursor: number;
@@ -888,6 +898,8 @@ interface ComposerPromptEditorProps {
   skills: ReadonlyArray<ServerProviderSkill>;
   disabled: boolean;
   placeholder: string;
+  /** Rendered after the placeholder text, such as a Tab key hint. */
+  placeholderSuffix?: ReactNode;
   className?: string;
   onRemoveTerminalContext: (contextId: string) => void;
   onChange: (
@@ -897,10 +909,7 @@ interface ComposerPromptEditorProps {
     cursorAdjacentToMention: boolean,
     terminalContextIds: string[],
   ) => void;
-  onCommandKeyDown?: (
-    key: "ArrowDown" | "ArrowUp" | "Enter" | "Tab",
-    event: KeyboardEvent,
-  ) => boolean;
+  onCommandKeyDown?: (key: ComposerCommandKey, event: KeyboardEvent) => boolean;
   onPaste: ClipboardEventHandler<HTMLElement>;
 }
 
@@ -909,18 +918,12 @@ interface ComposerPromptEditorInnerProps extends ComposerPromptEditorProps {
 }
 
 function ComposerCommandKeyPlugin(props: {
-  onCommandKeyDown?: (
-    key: "ArrowDown" | "ArrowUp" | "Enter" | "Tab",
-    event: KeyboardEvent,
-  ) => boolean;
+  onCommandKeyDown?: (key: ComposerCommandKey, event: KeyboardEvent) => boolean;
 }) {
   const [editor] = useLexicalComposerContext();
 
   useEffect(() => {
-    const handleCommand = (
-      key: "ArrowDown" | "ArrowUp" | "Enter" | "Tab",
-      event: KeyboardEvent | null,
-    ): boolean => {
+    const handleCommand = (key: ComposerCommandKey, event: KeyboardEvent | null): boolean => {
       if (!props.onCommandKeyDown || !event) {
         return false;
       }
@@ -942,9 +945,19 @@ function ComposerCommandKeyPlugin(props: {
       (event) => handleCommand("ArrowUp", event),
       COMMAND_PRIORITY_HIGH,
     );
+    const unregisterArrowRight = editor.registerCommand(
+      KEY_ARROW_RIGHT_COMMAND,
+      (event) => handleCommand("ArrowRight", event),
+      COMMAND_PRIORITY_HIGH,
+    );
     const unregisterEnter = editor.registerCommand(
       KEY_ENTER_COMMAND,
       (event) => handleCommand("Enter", event),
+      COMMAND_PRIORITY_HIGH,
+    );
+    const unregisterEscape = editor.registerCommand(
+      KEY_ESCAPE_COMMAND,
+      (event) => handleCommand("Escape", event),
       COMMAND_PRIORITY_HIGH,
     );
     const unregisterTab = editor.registerCommand(
@@ -956,7 +969,9 @@ function ComposerCommandKeyPlugin(props: {
     return () => {
       unregisterArrowDown();
       unregisterArrowUp();
+      unregisterArrowRight();
       unregisterEnter();
+      unregisterEscape();
       unregisterTab();
     };
   }, [editor, props]);
@@ -1401,6 +1416,7 @@ function ComposerPromptEditorInner({
   skills,
   disabled,
   placeholder,
+  placeholderSuffix,
   className,
   onRemoveTerminalContext,
   onChange,
@@ -1616,12 +1632,12 @@ function ComposerPromptEditorInner({
 
   return (
     <ComposerTerminalContextActionsContext.Provider value={terminalContextActions}>
-      <div className="relative">
+      <div className="relative grid grid-cols-[minmax(0,1fr)]">
         <PlainTextPlugin
           contentEditable={
             <ContentEditable
               className={cn(
-                "block max-h-[200px] min-h-17.5 w-full overflow-y-auto whitespace-pre-wrap wrap-break-word bg-transparent text-[16px] leading-relaxed text-foreground focus:outline-none sm:text-[14px]",
+                "col-start-1 row-start-1 block max-h-[200px] min-h-17.5 w-full overflow-y-auto whitespace-pre-wrap wrap-break-word bg-transparent text-[16px] leading-relaxed text-foreground focus:outline-none sm:text-[14px]",
                 className,
               )}
               data-testid="composer-editor"
@@ -1632,8 +1648,12 @@ function ComposerPromptEditorInner({
           }
           placeholder={
             terminalContexts.length > 0 ? null : (
-              <div className="pointer-events-none absolute inset-0 text-[16px] leading-relaxed text-muted-foreground/35 sm:text-[14px]">
+              <div
+                dir="auto"
+                className="pointer-events-none relative col-start-1 row-start-1 text-start text-[16px] leading-relaxed text-muted-foreground/35 sm:text-[14px]"
+              >
                 {placeholder}
+                {placeholderSuffix}
               </div>
             )
           }
@@ -1662,6 +1682,7 @@ export const ComposerPromptEditor = forwardRef<
     skills,
     disabled,
     placeholder,
+    placeholderSuffix,
     className,
     onRemoveTerminalContext,
     onChange,
@@ -1701,6 +1722,7 @@ export const ComposerPromptEditor = forwardRef<
         skills={skills}
         disabled={disabled}
         placeholder={placeholder}
+        placeholderSuffix={placeholderSuffix}
         onRemoveTerminalContext={onRemoveTerminalContext}
         onChange={onChange}
         onPaste={onPaste}

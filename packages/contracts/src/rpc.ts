@@ -1799,6 +1799,15 @@ export const WsOrchestrationSubscribeThreadRpc = Rpc.make(
   },
 );
 
+export const WsOrchestrationSubscribePromptSuggestionRpc = Rpc.make(
+  ORCHESTRATION_WS_METHODS.subscribePromptSuggestion,
+  {
+    payload: OrchestrationRpcSchemas.subscribePromptSuggestion.input,
+    success: OrchestrationRpcSchemas.subscribePromptSuggestion.output,
+    stream: true,
+  },
+);
+
 export const WsSubscribeTerminalEventsRpc = Rpc.make(WS_METHODS.subscribeTerminalEvents, {
   payload: Schema.Struct({}),
   success: TerminalEvent,
@@ -3061,6 +3070,7 @@ export const WsMainRpcGroup = RpcGroup.make(
   WsOrchestrationReplayEventsRpc,
   WsOrchestrationSubscribeShellRpc,
   WsOrchestrationSubscribeThreadRpc,
+  WsOrchestrationSubscribePromptSuggestionRpc,
 );
 
 export const WsRpcGroup = WsMainRpcGroup.merge(

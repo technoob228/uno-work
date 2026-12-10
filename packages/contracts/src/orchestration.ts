@@ -56,6 +56,7 @@ export const ORCHESTRATION_WS_METHODS = {
   replayEvents: "orchestration.replayEvents",
   subscribeShell: "orchestration.subscribeShell",
   subscribeThread: "orchestration.subscribeThread",
+  subscribePromptSuggestion: "orchestration.subscribePromptSuggestion",
 } as const;
 
 export const ProviderApprovalPolicy = Schema.Literals([
@@ -2420,6 +2421,21 @@ export const OrchestrationGetThreadTranscriptResult = Schema.Struct({
 export type OrchestrationGetThreadTranscriptResult =
   typeof OrchestrationGetThreadTranscriptResult.Type;
 
+export const OrchestrationSubscribePromptSuggestionInput = Schema.Struct({
+  threadId: ThreadId,
+});
+export type OrchestrationSubscribePromptSuggestionInput =
+  typeof OrchestrationSubscribePromptSuggestionInput.Type;
+
+/** Unpersisted predicted next prompt for the turn that produced it; null when there is none. */
+export const OrchestrationPromptSuggestion = Schema.NullOr(
+  Schema.Struct({
+    turnId: TurnId,
+    text: Schema.String,
+  }),
+);
+export type OrchestrationPromptSuggestion = typeof OrchestrationPromptSuggestion.Type;
+
 export const OrchestrationRpcSchemas = {
   dispatchCommand: {
     input: ClientOrchestrationCommand,
@@ -2468,6 +2484,10 @@ export const OrchestrationRpcSchemas = {
   subscribeShell: {
     input: OrchestrationSubscribeShellInput,
     output: OrchestrationShellStreamItem,
+  },
+  subscribePromptSuggestion: {
+    input: OrchestrationSubscribePromptSuggestionInput,
+    output: OrchestrationPromptSuggestion,
   },
 } as const;
 

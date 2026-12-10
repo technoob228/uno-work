@@ -211,6 +211,8 @@ import type {
   OrchestrationRegenerateThreadTitleInput,
   OrchestrationRegenerateThreadTitleResult,
   OrchestrationShellStreamItem,
+  OrchestrationPromptSuggestion,
+  OrchestrationSubscribePromptSuggestionInput,
   OrchestrationSubscribeThreadInput,
   OrchestrationThreadStreamItem,
 } from "./orchestration.ts";
@@ -1079,6 +1081,10 @@ export interface EnvironmentApi {
       options?: {
         onResubscribe?: () => void;
       },
+    ) => () => void;
+    subscribePromptSuggestion?: (
+      input: OrchestrationSubscribePromptSuggestionInput,
+      callback: (suggestion: OrchestrationPromptSuggestion) => void,
     ) => () => void;
   };
   browser: {

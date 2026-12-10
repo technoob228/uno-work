@@ -10,6 +10,7 @@ import {
 import { useFeatureFlagOverrides, useSetFeatureFlag } from "../../hooks/useFeatureFlags";
 import { useIsStageChannel } from "../../unoChannel";
 import { Switch } from "../ui/switch";
+import { PromptSuggestionsRow } from "./PromptSuggestionsRow";
 import {
   SettingResetButton,
   SettingsPageContainer,
@@ -31,6 +32,9 @@ export function LabsSettingsPanel() {
 
   return (
     <SettingsPageContainer>
+      <SettingsSection title="Beta">
+        <PromptSuggestionsRow />
+      </SettingsSection>
       <SettingsSection title={stage ? "Feature flags · stage" : "Feature flags"}>
         {FEATURE_FLAGS.filter(
           (flag) =>

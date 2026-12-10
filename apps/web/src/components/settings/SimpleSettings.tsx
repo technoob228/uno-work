@@ -40,6 +40,7 @@ import { ConnectChannelDialog, type ConnectChannel } from "../assistant/ConnectC
 import { useTeamShown } from "../assistants/useAssistantTeam";
 import { DefaultModelRoles } from "./DefaultModelRoles";
 import { NewChatAccessRow, NewChatModelRow } from "./NewChatDefaultsRows";
+import { PromptSuggestionsRow } from "./PromptSuggestionsRow";
 import { useSettingsScope, useSettingsTargetMachine } from "./SettingsScopeContext";
 import { ProviderSetupPane } from "../chat/ProviderSetupPane";
 import { resolveProviderPaneKind } from "../chat/modelPickerProviderPane";
@@ -292,9 +293,10 @@ export function AiSettings() {
             )}
           </SettingsSection>
 
-          {/* Slot for new-chat defaults (access, prompt suggestions, etc.). */}
+          {/* New-chat defaults: access mode & Suggest next prompt. */}
           <SettingsSection title="New chats">
             <NewChatAccessRow />
+            <PromptSuggestionsRow />
           </SettingsSection>
 
           {apiKey ? (

@@ -77,7 +77,12 @@ import {
   shouldUseCompactComposerPrimaryActions,
   shouldUseCompactComposerFooter,
 } from "../composerFooterLayout";
-import { type ComposerPromptEditorHandle, ComposerPromptEditor } from "../ComposerPromptEditor";
+import {
+  type ComposerCommandKey,
+  type ComposerPromptEditorHandle,
+  ComposerPromptEditor,
+} from "../ComposerPromptEditor";
+import { Kbd } from "../ui/kbd";
 import { modelEffortPickerProps } from "./ModelEffort";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { isUnoPremiumModelSelected, PremiumCreditNotice } from "./PremiumCreditNotice";
@@ -130,6 +135,7 @@ import {
 import { ComposerPlanLimits, useChatPlanLimits } from "./ComposerPlanLimits";
 import { ComposerStashMenu, toastSetAside } from "./ComposerStashMenu";
 import { ContextWindowMeter } from "./ContextWindowMeter";
+import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useDevMode } from "../../devMode";
 import { useSettings } from "../../hooks/useSettings";
 import {
@@ -772,7 +778,7 @@ export const ChatComposer = memo(
       draftId,
       onDropFolder,
       activeThreadId,
-      activeThreadEnvironmentId: _activeThreadEnvironmentId,
+      activeThreadEnvironmentId,
       activeThread,
       isServerThread: _isServerThread,
       isLocalDraftThread,
@@ -2433,10 +2439,22 @@ export const ChatComposer = memo(
     // ------------------------------------------------------------------
     // Callbacks: command key
     // ------------------------------------------------------------------
-    const onComposerCommandKey = (
-      key: "ArrowDown" | "ArrowUp" | "Enter" | "Tab",
-      event: KeyboardEvent,
-    ) => {
+    const { suggestion: promptSuggestion, dismiss: dismissPromptSuggestion } = usePromptSuggestion(
+      activeThreadEnvironmentId ?? environmentId,
+      activeThread,
+    );
+    const offeredPromptSuggestion =
+      !isComposerApprovalState &&
+      !activePendingProgress &&
+      !(showPlanFollowUpPrompt && activeProposedPlan) &&
+      !environmentUnavailable &&
+      !isLocalDraftThread &&
+      phase !== "running" &&
+      phase !== "disconnected"
+        ? promptSuggestion
+        : null;
+
+    const onComposerCommandKey = (key: ComposerCommandKey, event: KeyboardEvent) => {
       if (key === "Tab" && event.shiftKey) {
         if (!planModeUiEnabled) return false;
         toggleInteractionMode();
@@ -2444,6 +2462,14 @@ export const ChatComposer = memo(
       }
       const { trigger } = resolveActiveComposerTrigger();
       const menuIsActive = composerMenuOpenRef.current || trigger !== null;
+      if (key === "Escape") {
+        if (event.isComposing || event.keyCode === 229) return false;
+        if (!menuIsActive && offeredPromptSuggestion !== null && promptRef.current.length === 0) {
+          dismissPromptSuggestion();
+          return true;
+        }
+        return false;
+      }
       if (menuIsActive) {
         const currentItems = composerMenuItemsRef.current;
         const selectedItem = activeComposerMenuItemRef.current ?? currentItems[0];
@@ -2459,6 +2485,26 @@ export const ChatComposer = memo(
           onSelectComposerItem(selectedItem);
           return true;
         }
+      }
+      const acceptedSuggestion = promptSuggestionToAccept(
+        offeredPromptSuggestion,
+        promptRef.current,
+      );
+      if (
+        (key === "Tab" || key === "ArrowRight") &&
+        acceptedSuggestion !== null &&
+        !menuIsActive &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.isComposing &&
+        event.keyCode !== 229
+      ) {
+        return applyPromptReplacement(0, 0, acceptedSuggestion);
+      }
+      if (key === "ArrowRight") {
+        return false;
       }
       if (key === "ArrowUp" || key === "ArrowDown") {
         return navigatePromptHistory(key === "ArrowUp" ? "backward" : "forward", event);
@@ -3378,13 +3424,32 @@ export const ChatComposer = memo(
             onPromptChange(nextPrompt, nextPrompt.length, nextPrompt.length, false, []);
           }}
           onKeyDown={(event) => {
+            if (event.key === "Escape" && offeredPromptSuggestion !== null && prompt.length === 0) {
+              event.preventDefault();
+              dismissPromptSuggestion();
+              return;
+            }
+            const accepted = promptSuggestionToAccept(offeredPromptSuggestion, prompt);
+            if (
+              (event.key === "Tab" || event.key === "ArrowRight") &&
+              accepted !== null &&
+              !event.shiftKey &&
+              !event.altKey &&
+              !event.metaKey &&
+              !event.ctrlKey
+            ) {
+              event.preventDefault();
+              onPromptChange(accepted, accepted.length, accepted.length, false, []);
+              return;
+            }
             if (event.key === "Enter" && !event.shiftKey) {
               event.preventDefault();
               submitComposer();
             }
           }}
           placeholder={
-            inDock ? "Ask anything…" : "Ask anything, attach files, @tag files/folders, or use /"
+            offeredPromptSuggestion ??
+            (inDock ? "Ask anything…" : "Ask anything, attach files, @tag files/folders, or use /")
           }
           aria-label="Message"
           disabled={isConnecting || environmentUnavailable !== null}
@@ -4171,16 +4236,49 @@ export const ChatComposer = memo(
                                     ? "reconnecting"
                                     : "disconnected"
                               }`
-                            : persona
-                              ? `Message ${persona.profile.name}…`
-                              : isAssistantChat
-                                ? "Ask Uno anything — it can start chats for you…"
-                                : isLocalDraftThread
-                                  ? // A new chat: no "follow-up" yet (the centred draft screen).
-                                    "Describe the task, or attach files"
-                                  : phase === "disconnected"
-                                    ? "Ask for follow-up changes or attach files"
-                                    : "Ask anything, attach files, @tag files/folders, or use / to show available commands"
+                            : offeredPromptSuggestion !== null
+                              ? offeredPromptSuggestion
+                              : persona
+                                ? `Message ${persona.profile.name}…`
+                                : isAssistantChat
+                                  ? "Ask Uno anything — it can start chats for you…"
+                                  : isLocalDraftThread
+                                    ? // A new chat: no "follow-up" yet (the centred draft screen).
+                                      "Describe the task, or attach files"
+                                    : phase === "disconnected"
+                                      ? "Ask for follow-up changes or attach files"
+                                      : "Ask anything, attach files, @tag files/folders, or use / to show available commands"
+                  }
+                  placeholderSuffix={
+                    offeredPromptSuggestion !== null ? (
+                      // The placeholder ignores pointer events so clicks reach the editor; only this hint opts back in.
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        aria-label="Use suggested prompt"
+                        className="pointer-events-auto relative ms-2 inline-flex cursor-pointer rounded align-[1px] pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 [&:hover_kbd]:text-foreground"
+                        onPointerDown={(event) => event.preventDefault()}
+                        onClick={() => {
+                          const accepted = promptSuggestionToAccept(
+                            offeredPromptSuggestion,
+                            promptRef.current,
+                          );
+                          if (accepted !== null) applyPromptReplacement(0, 0, accepted);
+                        }}
+                      >
+                        <span className="pointer-coarse:hidden">
+                          <Kbd dir="ltr" variant="outline">
+                            ⇥ Tab
+                          </Kbd>
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className="hidden h-5 items-center rounded border border-foreground/15 bg-background/80 px-1.5 font-sans text-[11px] font-medium text-muted-foreground pointer-coarse:inline-flex"
+                        >
+                          Use
+                        </span>
+                      </button>
+                    ) : undefined
                   }
                   disabled={
                     isConnecting ||

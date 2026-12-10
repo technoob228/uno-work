@@ -273,9 +273,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv> = {
       });
 
       const customMcpServers = yield* customMcpServersGetter;
+      const promptSuggestions = serverSettings.getSettings.pipe(
+        Effect.map((settings) => settings.promptSuggestionsEnabled),
+        Effect.orElseSucceed(() => false),
+      );
       const adapterOptions = {
         instanceId,
         customMcpServers,
+        promptSuggestions,
         environment: processEnv,
         bridgeEnvironment: (context: { readonly threadId?: string; readonly cwd?: string }) => ({
           ...browserBridge.scopedEnvironment(context),

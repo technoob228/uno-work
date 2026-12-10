@@ -89,6 +89,8 @@ export interface CodexAdapterLiveOptions {
   }) => Record<string, string>;
   /** Remote MCP servers the owner added (settings.mcpServers), read per session. */
   readonly customMcpServers?: CustomMcpServersGetter;
+  /** Labs flag, read live per completed turn: ask Codex to predict the next user prompt. */
+  readonly promptSuggestions?: Effect.Effect<boolean>;
 }
 
 interface CodexAdapterSessionContext {
@@ -795,6 +797,26 @@ function mapToRuntimeEvents(
     ];
   }
 
+  if (event.method === "prompt_suggestion/updated") {
+    const text =
+      event.payload &&
+      typeof event.payload === "object" &&
+      "text" in event.payload &&
+      typeof event.payload.text === "string"
+        ? event.payload.text.trim()
+        : "";
+    if (text.length === 0) {
+      return [];
+    }
+    return [
+      {
+        ...runtimeEventBase(event, canonicalThreadId),
+        type: "prompt-suggestion.updated",
+        payload: { text },
+      },
+    ];
+  }
+
   if (event.method === "turn/plan/updated") {
     const payload = readPayload(EffectCodexSchema.V2TurnPlanUpdatedNotification, event.payload);
     if (!payload) {
@@ -1431,6 +1453,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               }
             : {}),
+          ...(options?.promptSuggestions ? { promptSuggestions: options.promptSuggestions } : {}),
           ...(mcpArgs.length > 0 ? { extraArgs: mcpArgs } : {}),
           ...(codexConfig.homePath ? { homePath: codexConfig.homePath } : {}),
           ...(input.harnessSandbox ? { sandbox: input.harnessSandbox } : {}),

@@ -257,6 +257,9 @@ export interface WsRpcClient {
       ) => void,
       options?: ResumableStreamSubscriptionOptions,
     ) => () => void;
+    readonly subscribePromptSuggestion: RpcInputStreamMethod<
+      typeof ORCHESTRATION_WS_METHODS.subscribePromptSuggestion
+    >;
   };
   readonly browser: {
     readonly subscribeBridge: (
@@ -771,6 +774,12 @@ export function createWsRpcClient(transport: WsTransport): WsRpcClient {
             ),
           listener,
           { ...options, tag: ORCHESTRATION_WS_METHODS.subscribeThread },
+        ),
+      subscribePromptSuggestion: (input, listener, options) =>
+        transport.subscribe(
+          (client) => client[ORCHESTRATION_WS_METHODS.subscribePromptSuggestion](input),
+          listener,
+          { ...options, tag: ORCHESTRATION_WS_METHODS.subscribePromptSuggestion },
         ),
     },
     browser: {

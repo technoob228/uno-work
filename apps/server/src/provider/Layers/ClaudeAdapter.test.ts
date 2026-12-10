@@ -151,6 +151,7 @@ function makeHarness(config?: {
   readonly baseDir?: string;
   readonly claudeConfig?: Partial<ClaudeSettings>;
   readonly instanceId?: ProviderInstanceId;
+  readonly promptSuggestions?: boolean;
 }) {
   const query = new FakeClaudeQuery();
   let createInput:
@@ -162,6 +163,9 @@ function makeHarness(config?: {
 
   const adapterOptions: ClaudeAdapterLiveOptions = {
     ...(config?.instanceId ? { instanceId: config.instanceId } : {}),
+    ...(config?.promptSuggestions !== undefined
+      ? { promptSuggestions: Effect.succeed(config.promptSuggestions) }
+      : {}),
     createQuery: (input) => {
       createInput = input;
       return query;
@@ -3766,6 +3770,92 @@ describe("ClaudeAdapterLive", () => {
         nativeThreadIds.every((threadId) => threadId === String(THREAD_ID)),
         true,
       );
+    }).pipe(
+      Effect.provideService(Random.Random, makeDeterministicRandomService()),
+      Effect.provide(harness.layer),
+    );
+  });
+
+  it.effect(
+    "passes promptSuggestions to query and emits prompt-suggestion.updated after result",
+    () => {
+      const harness = makeHarness({ promptSuggestions: true });
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+
+        const runtimeEventsFiber = yield* adapter.streamEvents.pipe(
+          Stream.takeUntil((event) => event.type === "prompt-suggestion.updated"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+
+        const session = yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+        });
+
+        assert.equal(harness.getLastCreateQueryInput()?.options.promptSuggestions, true);
+
+        const turn = yield* adapter.sendTurn({
+          threadId: session.threadId,
+          input: "implement the feature",
+          attachments: [],
+        });
+
+        harness.query.emit({
+          type: "assistant",
+          session_id: "sdk-session-suggest",
+          uuid: "assistant-suggest-1",
+          parent_tool_use_id: null,
+          message: {
+            id: "assistant-msg-suggest-1",
+            content: [{ type: "text", text: "Done." }],
+          },
+        } as unknown as SDKMessage);
+
+        harness.query.emit({
+          type: "result",
+          subtype: "success",
+          is_error: false,
+          errors: [],
+          session_id: "sdk-session-suggest",
+          uuid: "result-suggest-1",
+        } as unknown as SDKMessage);
+
+        harness.query.emit({
+          type: "prompt_suggestion",
+          suggestion: "  Run the test suite  ",
+          session_id: "sdk-session-suggest",
+          uuid: "suggest-1",
+        } as unknown as SDKMessage);
+
+        const runtimeEvents = Array.from(yield* Fiber.join(runtimeEventsFiber));
+        const suggestion = runtimeEvents.find(
+          (event) => event.type === "prompt-suggestion.updated",
+        );
+        assert.equal(suggestion?.type, "prompt-suggestion.updated");
+        if (suggestion?.type === "prompt-suggestion.updated") {
+          assert.equal(suggestion.turnId, turn.turnId);
+          assert.equal(suggestion.payload.text, "Run the test suite");
+        }
+      }).pipe(
+        Effect.provideService(Random.Random, makeDeterministicRandomService()),
+        Effect.provide(harness.layer),
+      );
+    },
+  );
+
+  it.effect("defaults promptSuggestions to false when not enabled", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      yield* adapter.startSession({
+        threadId: THREAD_ID,
+        provider: ProviderDriverKind.make("claudeAgent"),
+        runtimeMode: "full-access",
+      });
+      assert.equal(harness.getLastCreateQueryInput()?.options.promptSuggestions, false);
     }).pipe(
       Effect.provideService(Random.Random, makeDeterministicRandomService()),
       Effect.provide(harness.layer),

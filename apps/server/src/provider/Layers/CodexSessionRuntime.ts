@@ -40,6 +40,10 @@ import {
   CODEX_DEFAULT_MODE_DEVELOPER_INSTRUCTIONS,
   CODEX_PLAN_MODE_DEVELOPER_INSTRUCTIONS,
 } from "../CodexDeveloperInstructions.ts";
+import { CODEX_PROMPT_SUGGESTION_PROMPT, repeatsAttachmentPrompt } from "../promptSuggestion.ts";
+
+const CodexThreadSampleResponse = Schema.Struct({ text: Schema.NullOr(Schema.String) });
+const decodeCodexThreadSampleResponse = Schema.decodeUnknownEffect(CodexThreadSampleResponse);
 
 const PROVIDER = ProviderDriverKind.make("codex");
 
@@ -111,6 +115,8 @@ export interface CodexSessionRuntimeOptions {
    * command that asks to leave the sandbox goes through {@link CodexCommandGuard.check}.
    */
   readonly guard?: CodexCommandGuard;
+  /** Labs flag, read live per completed turn: ask Codex to predict the next user prompt. */
+  readonly promptSuggestions?: Effect.Effect<boolean>;
 }
 
 /** What the adapter decides for a held chat (chatRequests/commandGuard.ts). */
@@ -786,6 +792,11 @@ export const makeCodexSessionRuntime = (
     const approvalCorrelationsRef = yield* Ref.make(new Map<string, ApprovalCorrelation>());
     const pendingUserInputsRef = yield* Ref.make(new Map<ApprovalRequestId, PendingUserInput>());
     const collabReceiverTurnsRef = yield* Ref.make(new Map<string, TurnId>());
+    const lastTurnPromptRef = yield* Ref.make<{
+      readonly turnId: TurnId;
+      readonly text: string;
+      readonly hasAttachments: boolean;
+    } | null>(null);
     const closedRef = yield* Ref.make(false);
 
     // `~` is not shell-expanded when env vars are set via
@@ -992,6 +1003,47 @@ export const makeCodexSessionRuntime = (
       ),
     );
 
+    const promptSuggestionsEnabled = options.promptSuggestions ?? Effect.succeed(false);
+    // Best effort: older Codex (< 0.165) lacks thread/sample, and a sample fails once the user
+    // sends again. Guarded (delegated) sessions have no human typing, so they never sample.
+    const samplePromptSuggestion = Effect.fn("CodexSessionRuntime.samplePromptSuggestion")(
+      function* (nativeThreadId: string, nativeTurnId: string) {
+        if (options.guard !== undefined || !(yield* promptSuggestionsEnabled)) {
+          return;
+        }
+        const response = yield* client.raw.request("thread/sample", {
+          threadId: nativeThreadId,
+          expectedTurnId: nativeTurnId,
+          prompt: CODEX_PROMPT_SUGGESTION_PROMPT,
+          effort: "low",
+        });
+        const suggestion = (yield* decodeCodexThreadSampleResponse(response)).text?.trim() ?? "";
+        const lastTurnPrompt = yield* Ref.get(lastTurnPromptRef);
+        // Delegated completion wakes arrive as user input, so samples can imitate one.
+        if (
+          suggestion.length === 0 ||
+          suggestion.startsWith("Delegated task") ||
+          (lastTurnPrompt !== null &&
+            lastTurnPrompt.turnId === TurnId.make(nativeTurnId) &&
+            repeatsAttachmentPrompt(lastTurnPrompt, suggestion))
+        ) {
+          return;
+        }
+        const session = yield* Ref.get(sessionRef);
+        if (session.activeTurnId !== undefined) {
+          return;
+        }
+        yield* emitEvent({
+          kind: "notification",
+          threadId: options.threadId,
+          method: "prompt_suggestion/updated",
+          turnId: TurnId.make(nativeTurnId),
+          payload: { text: suggestion },
+        });
+      },
+      Effect.catchCause((cause) => Effect.logDebug("codex.prompt-suggestion-failed", { cause })),
+    );
+
     yield* client.handleServerNotification("turn/completed", (payload) =>
       currentSessionProviderThreadId.pipe(
         Effect.flatMap((providerThreadId) => {
@@ -1002,10 +1054,17 @@ export const makeCodexSessionRuntime = (
             payload.turn.status === "failed" && "error" in payload.turn && payload.turn.error
               ? payload.turn.error.message
               : undefined;
-          return updateSession(sessionRef, {
-            status: payload.turn.status === "failed" ? "error" : "ready",
-            activeTurnId: undefined,
-            ...(lastError ? { lastError } : {}),
+          return Effect.gen(function* () {
+            yield* updateSession(sessionRef, {
+              status: payload.turn.status === "failed" ? "error" : "ready",
+              activeTurnId: undefined,
+              ...(lastError ? { lastError } : {}),
+            });
+            if (payload.turn.status === "completed" && payload.turn.id.length > 0) {
+              yield* samplePromptSuggestion(payload.threadId, payload.turn.id).pipe(
+                Effect.forkIn(runtimeScope),
+              );
+            }
           });
         }),
       ),
@@ -1384,6 +1443,11 @@ export const makeCodexSessionRuntime = (
             ),
           );
           const turnId = TurnId.make(response.turn.id);
+          yield* Ref.set(lastTurnPromptRef, {
+            turnId,
+            text: input.input ?? "",
+            hasAttachments: (input.attachments?.length ?? 0) > 0,
+          });
           yield* updateSession(sessionRef, {
             status: "running",
             activeTurnId: turnId,

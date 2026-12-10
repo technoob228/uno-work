@@ -85,6 +85,8 @@ export function createEnvironmentApi(rpcClient: WsRpcClient): EnvironmentApi {
         rpcClient.orchestration.subscribeShell(callback, options),
       subscribeThread: (input, callback, options) =>
         rpcClient.orchestration.subscribeThread(input, callback, options),
+      subscribePromptSuggestion: (input, callback) =>
+        rpcClient.orchestration.subscribePromptSuggestion(input, callback),
     },
     browser: {
       subscribeBridge: (callback, options) => rpcClient.browser.subscribeBridge(callback, options),

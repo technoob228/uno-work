@@ -1110,6 +1110,8 @@ export const ServerSettings = Schema.Struct({
   // "Use more than one account"). Off by default: a provider may limit an
   // account for it. Switching between them is always by a button.
   multipleAccounts: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Beta: Claude and Codex predict the next prompt after completed turns. Codex follows a change at once; open Claude threads after they restart. */
+  promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   // Harnesses (by driver kind) the person allowed to run on the account's Uno
   // credits on this machine when they have no sign-in of their own — Claude
   // Code on Uno AI. Absent = not decided yet: chats ask first and nothing is
@@ -1310,6 +1312,7 @@ export const ServerSettingsPatch = Schema.Struct({
   addProjectBaseDirectory: Schema.optionalKey(Schema.String),
   resumeAfterPlanLimit: Schema.optionalKey(Schema.Boolean),
   multipleAccounts: Schema.optionalKey(Schema.Boolean),
+  promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   harnessUnoCredits: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
   harnessUnoCreditsMigrated: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
   // Replaced whole (see applyServerSettingsPatch).
