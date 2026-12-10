@@ -7,8 +7,6 @@ import { type DesktopUpdateChannel, type ScopedThreadRef } from "@t3tools/contra
 import { scopeThreadRef } from "@t3tools/client-runtime";
 import { DEFAULT_UNIFIED_SETTINGS, UNO_GATEWAY_BASE_URL } from "@t3tools/contracts/settings";
 import { APP_BASE_NAME, APP_VERSION } from "../../branding";
-import { isLoopbackHostname } from "../../environments/primary";
-import { isWebApp } from "../../webMode";
 import {
   canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
@@ -567,7 +565,7 @@ export function useSettingsRestore(onRestored?: () => void) {
 }
 
 /**
- * App → General. `simple` (Settings → Account & plan, without Dev mode)
+ * App → General. `simple` (Settings → General without Dev mode)
  * leaves out what only developers change: diff defaults, the task panel,
  * the layout options, the update track, Uno Code and the Office source link.
  */
@@ -576,7 +574,7 @@ export function GeneralSettingsPanel({
   before,
 }: {
   simple?: boolean;
-  /** Sections shown above General (Account & plan puts the account there). */
+  /** Sections shown above General. Signing out lives on Settings → Account (09.12). */
   before?: ReactNode;
 } = {}) {
   const { theme, setTheme } = useTheme();
@@ -587,29 +585,10 @@ export function GeneralSettingsPanel({
   const sidebarViewMenu = useFeatureFlag("sidebarViewMenu");
   const { updateSettings } = useUpdateSettings();
   const navigate = useNavigate();
-  const showWebLogout = isWebApp && !isLoopbackHostname(window.location.hostname);
 
   return (
     <SettingsPageContainer>
       {before}
-      {showWebLogout ? (
-        <SettingsSection title="Uno account">
-          <SettingsRow
-            title="Session"
-            description="Signed in through the Uno console. Logging out returns you to the console."
-            control={
-              <Button
-                variant="outline"
-                onClick={() => {
-                  window.location.href = "/logout";
-                }}
-              >
-                Log out
-              </Button>
-            }
-          />
-        </SettingsSection>
-      ) : null}
       <SettingsSection title="General">
         <SettingsRow
           title="Start screen"

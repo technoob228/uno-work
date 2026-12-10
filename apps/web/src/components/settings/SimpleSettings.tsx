@@ -1,19 +1,19 @@
 /**
- * Settings in five (simplification 01.10): Account & plan, AI, Assistants &
- * phone, Computer, Developer. They are made of the pieces the old pages
- * already had; the old pages are all still there and come back in the nav
- * with Dev mode (Settings → Developer).
+ * The everyday Settings pages (01.10, regrouped 09.12): Account, AI,
+ * Assistants & phone, Computer settings, Developer. They are made of the
+ * pieces the old pages already had; the raw per-machine pages are still
+ * there and show in the nav with Dev mode (Settings → Developer).
  */
 import { WhereAgentsRunSection } from "../computersLifecycle/WhereAgentsRun";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArchiveIcon,
-  ArrowUpRightIcon,
   BotIcon,
   CheckCircle2Icon,
   ChevronRightIcon,
   LayersIcon,
   LockIcon,
+  ShieldCheckIcon,
 } from "lucide-react";
 import {
   defaultInstanceIdForDriver,
@@ -23,8 +23,6 @@ import {
 } from "@t3tools/contracts";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { CONSOLE_URL } from "../../account/accountOverview";
-import { accountTransport } from "../../account/unoAccount";
 import { useAssistantChannels } from "../../assistant/useAssistantChannels";
 import { setDevMode, useDevMode } from "../../devMode";
 import { isElectron } from "../../env";
@@ -47,7 +45,6 @@ import { ProviderSetupPane } from "../chat/ProviderSetupPane";
 import { resolveProviderPaneKind } from "../chat/modelPickerProviderPane";
 import { EconomyCard, useComputerEconomy } from "../computer/EconomyControl";
 import { useHomeModelPicker } from "../computer/home/HomeComposer";
-import { openInstallDocs } from "../onboarding/harnessInstallLinks";
 import { OpenCodeKeyForm } from "../harness/OpenCodeKeyForm";
 import { useHarnessSetup } from "../harness/useHarnessSetup";
 import { runsOnUnoAi } from "../harness/harnessSetupState";
@@ -62,8 +59,9 @@ import { AiProviderKeysSection } from "./AiProviderKeysSection";
 import { AiPlansSection } from "./AiPlansSection";
 import { HarnessesSettingsPanel } from "./HarnessesSettingsPanel";
 import { ChatCopiesCleanupSection } from "./ChatCopiesCleanup";
-import { MachineAccessSections } from "./MachineAccessSettings";
-import { GeneralSettingsPanel, UnoGatewayBalance } from "./SettingsPanels";
+import { AccountSettings } from "./AccountSettings";
+import { UnoAgentAccessRow } from "./UnoAgentAccessRow";
+import { UnoGatewayBalance } from "./SettingsPanels";
 import { buildProviderInstanceUpdatePatch } from "./SettingsPanels.logic";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { ChatRequestsSettingsSection } from "./ChatRequestsSettings";
@@ -75,17 +73,8 @@ import { showHarnessUpFront } from "../../secondaryHarnesses";
 /** Where Uno Work opens in a phone's browser. */
 const PHONE_WORK_URL = "https://app.uno4.work";
 
-function openExternal(url: string) {
-  if (isElectron) openInstallDocs(url);
-  else window.open(url, "_blank", "noopener,noreferrer");
-}
-
 function useUnoKey(environmentId: EnvironmentId | null): string {
   return useEnvironmentSettings(environmentId)?.uno?.apiKey ?? "";
-}
-
-function useActiveUnoKey(): string {
-  return useUnoKey(useActiveMachine().environmentId);
 }
 
 function LinkRow({
@@ -117,49 +106,15 @@ function LinkRow({
   );
 }
 
-// ── Account & plan ───────────────────────────────────────────────────
+// ── Account ──────────────────────────────────────────────────────────
 
+/**
+ * Kept under its old name for the route: Settings → Account is the account
+ * itself now (AccountSettings, 09.12); this app's preferences moved to
+ * Settings → General.
+ */
 export function AccountPlanSettings() {
-  const navigate = useNavigate();
-  const apiKey = useActiveUnoKey();
-  const hasAccount = accountTransport() !== "none";
-  return (
-    <GeneralSettingsPanel
-      simple
-      before={
-        <SettingsSection title="Plan and AI">
-          {apiKey ? (
-            <SettingsRow
-              title="AI time and balance"
-              description="Smart and Fast come from your AI time; Premium models from premium credit, then your balance."
-              control={<UnoGatewayBalance apiKey={apiKey} />}
-            />
-          ) : null}
-          <SettingsRow
-            title="Your plan"
-            description="Plan, payments and invoices live in the Uno console."
-            control={
-              <div className="flex flex-wrap gap-2">
-                {hasAccount ? (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => void navigate({ to: "/my-uno", search: { tab: "billing" } })}
-                  >
-                    Plan &amp; billing
-                  </Button>
-                ) : null}
-                <Button size="xs" variant="outline" onClick={() => openExternal(CONSOLE_URL)}>
-                  Open console
-                  <ArrowUpRightIcon className="size-3.5" />
-                </Button>
-              </div>
-            }
-          />
-        </SettingsSection>
-      }
-    />
-  );
+  return <AccountSettings />;
 }
 
 // ── AI ───────────────────────────────────────────────────────────────
@@ -687,7 +642,8 @@ export function AssistantsPhoneSettings() {
 
 export function ComputerSettings() {
   const navigate = useNavigate();
-  const { environmentId, isCloud } = useActiveMachine();
+  // The computer picked in the sentence above (09.12), not only the active one.
+  const { environmentId, isCloud } = useSettingsTargetMachine();
   const rows = useMachineRows();
   const label = rows.find((row) => row.environmentId === environmentId)?.label ?? "This computer";
   const { economy } = useComputerEconomy(environmentId, null);
@@ -714,31 +670,29 @@ export function ComputerSettings() {
         )}
       </SettingsSection>
 
-      <MachineAccessSections />
+      <SettingsSection title={`Uno account on ${label}`}>
+        <UnoAgentAccessRow environmentId={environmentId} computerLabel={label} />
+        {isCloud ? (
+          <LinkRow
+            icon={<ShieldCheckIcon />}
+            title="What cloud computers may do in your account"
+            description="See, wake and add your other computers — per computer, or revoke it."
+            onClick={() => void navigate({ to: "/settings/computer-access" })}
+          />
+        ) : null}
+      </SettingsSection>
 
       {/* A cloud chat asks to start a chat on this computer (only on the person's own). */}
       <ChatRequestsSettingsSection environmentId={environmentId} isCloud={isCloud} />
 
       <ChatCopiesCleanupSection environmentId={environmentId} />
 
-      <SettingsSection title="Safety and more">
-        <LinkRow
-          icon={<LockIcon />}
-          title="Security"
-          description={securityRowDescription(protection)}
-          onClick={() => void navigate({ to: "/settings/security" })}
-        />
-        <LinkRow
-          icon={<LayersIcon />}
-          title="My computers"
-          description="Every computer this app knows, and which one opens first."
-          onClick={() => void navigate({ to: "/settings/workspace" })}
-        />
+      <SettingsSection title="More">
         {environmentId ? (
           <LinkRow
             icon={<ArchiveIcon />}
             title="Archived chats"
-            description="Chats you archived. Bring them back or delete them."
+            description={`Chats you archived on ${label}. Bring them back or delete them.`}
             onClick={() =>
               void navigate({
                 to: "/settings/environment/$environmentId/archived",
@@ -747,6 +701,18 @@ export function ComputerSettings() {
             }
           />
         ) : null}
+        <LinkRow
+          icon={<LockIcon />}
+          title="Security"
+          description={securityRowDescription(protection)}
+          onClick={() => void navigate({ to: "/settings/security" })}
+        />
+        <LinkRow
+          icon={<LayersIcon />}
+          title="All computers"
+          description="Every computer on your account, and which one opens first."
+          onClick={() => void navigate({ to: "/settings/workspace" })}
+        />
       </SettingsSection>
     </SettingsPageContainer>
   );
@@ -760,7 +726,6 @@ export function DeveloperSettings() {
   const { environmentId } = useActiveMachine();
   const rows = useMachineRows();
   const flagOverrides = useFeatureFlagOverrides();
-  const assistantsUpdate = useTeamShown();
   const groups = useMemo(() => {
     const label = rows.find((row) => row.environmentId === environmentId)?.label ?? "This computer";
     return buildSettingsNavGroups({
@@ -768,15 +733,14 @@ export function DeveloperSettings() {
       isFlagEnabled: (flag) => flag === undefined || resolveFeatureFlag(flagOverrides, flag),
       machine: environmentId ? { environmentId, label } : null,
       mode: "classic",
-      assistantsUpdate,
     });
-  }, [assistantsUpdate, environmentId, flagOverrides, rows]);
+  }, [environmentId, flagOverrides, rows]);
   return (
     <SettingsPageContainer>
       <SettingsSection title="Developer">
         <SettingsRow
           title="Dev mode"
-          description="Shows what developers use: agents and harnesses, connections, source control, extensions, credentials, Labs, git and diff tools in chats, every model and agent in the picker, and more chat actions."
+          description="Adds Developer tools to Settings (credentials, extensions, Labs, remote access, each machine's raw pages) and developer bits elsewhere: git and diff tools in chats, every model and agent in the picker, more chat actions. Everyday settings are the same with it on or off."
           control={
             <Switch
               checked={devMode}
