@@ -23,7 +23,6 @@ import { execFile } from "node:child_process";
 import { type AntigravitySettings, ProviderDriverKind } from "@t3tools/contracts";
 
 import {
-  ANTIGRAVITY_ACP_ARGS,
   ANTIGRAVITY_DRIVER_KIND,
   ANTIGRAVITY_SESSION_LOAD_TIMEOUT_MS,
   ANTIGRAVITY_SIGN_IN_HINT,
@@ -31,17 +30,15 @@ import {
   antigravityAuthMethodFor,
   antigravityAutoApprove,
   antigravityClientInfo,
-  antigravityCredentialStore,
   antigravityModeFor,
   antigravityPreflight,
-  antigravityProcessEnvironment,
   antigravityRefusePrompt,
   extractAntigravityUserInputQuestion,
-  findLinuxCaBundle,
   isAntigravityVersionSupported,
   makeAntigravitySessionUpdateTransform,
   makeAntigravityUserInputResponse,
   planAntigravityModelSelection,
+  prepareAntigravityLaunch,
 } from "../acp/AntigravityAcpSupport.ts";
 import { resolveAntigravityExecutable } from "../AntigravityInstallation.ts";
 import {
@@ -104,16 +101,12 @@ export function antigravityProfile(
           reason: `Antigravity ${version} is too old for chats (1.5 or newer is needed).`,
         };
       }
-      const store = await antigravityCredentialStore(env);
-      const caBundlePath = await findLinuxCaBundle(env);
+      const launch = await prepareAntigravityLaunch(env);
       return {
         ok: true,
         command: executable.path,
-        args: ANTIGRAVITY_ACP_ARGS,
-        environment: antigravityProcessEnvironment(env, {
-          store,
-          ...(caBundlePath ? { caBundlePath } : {}),
-        }),
+        args: launch.acpArgs,
+        environment: launch.environment,
         clientInfo: antigravityClientInfo(version, options.clientVersion ?? "0.0.0"),
       };
     },

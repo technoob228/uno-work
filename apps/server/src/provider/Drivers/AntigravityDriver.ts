@@ -10,8 +10,10 @@
  * or the Antigravity app / CLI already signed in) or a Gemini API key stored
  * in this instance's environment (`ANTIGRAVITY_GEMINI_API_KEY`).
  *
- * One instance: it uses the computer's own Antigravity profile, so a second
- * instance would be the same account (upstream gives each its own profile).
+ * Supports multiple connections: the default slot uses the computer's own
+ * Antigravity profile, while additional connections each get an isolated
+ * profile folder (`ANTIGRAVITY_PROFILE_DIR` → `--gemini-dir`) for separate
+ * Google accounts, Google Cloud Agent Platform (ADC), or Gemini API keys.
  *
  * @module provider/Drivers/AntigravityDriver
  */
@@ -87,7 +89,7 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
   driverKind: DRIVER_KIND,
   metadata: {
     displayName: ANTIGRAVITY_DISPLAY_NAME,
-    supportsMultipleInstances: false,
+    supportsMultipleInstances: true,
   },
   configSchema: AntigravitySettings,
   defaultConfig: (): AntigravitySettings => Schema.decodeSync(AntigravitySettings)({}),
@@ -167,6 +169,10 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
           environment: processEnv,
           observed,
         });
+        if (status.auth?.status !== "authenticated") {
+          observed = undefined;
+          probedExecutable = undefined;
+        }
         // Signed in and no chat yet: learn the models once from a short session.
         if (
           observed === undefined &&

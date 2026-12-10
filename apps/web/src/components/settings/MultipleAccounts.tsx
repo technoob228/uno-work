@@ -2,9 +2,9 @@
  * Settings → AI & Agents → Connections & accounts.
  *
  * Manages any number of AI provider connections (1, 2, 3, N) across every
- * multi-instance harness (Claude, ChatGPT/Codex, Gemini CLI, Grok, Cursor,
- * OpenCode, Uno Hermes, custom harnesses) — mixing subscriptions, API keys,
- * AWS Bedrock, Google Vertex, and custom endpoints side by side.
+ * multi-instance harness (Claude, ChatGPT/Codex, Antigravity, Gemini CLI, Grok,
+ * Cursor, OpenCode, Uno Hermes, custom harnesses) — mixing subscriptions, API
+ * keys, AWS Bedrock, Google Vertex / Cloud, and custom endpoints side by side.
  *
  * Each connection (including the default slot) can be named, tagged with a
  * color dot, and pinned to a specific Network exit (proxy or tunnel) with
@@ -63,17 +63,21 @@ export { isSecondAccountInstance };
 
 const ACCENT_SWATCHES = ["#2563eb", "#16a34a", "#ea580c", "#dc2626", "#7c3aed", "#0891b2"] as const;
 
-const MULTI_CONNECTION_DRIVERS = DRIVER_OPTIONS.filter(
-  (option) => option.value !== "uno" && option.value !== "antigravity",
-);
+export const MULTI_CONNECTION_DRIVERS = DRIVER_OPTIONS.filter((option) => option.value !== "uno");
 
-const AUTH_CAPABLE_DRIVERS = new Set<string>(["claudeAgent", "codex", "gemini", "grok"]);
+const AUTH_CAPABLE_DRIVERS = new Set<string>([
+  "claudeAgent",
+  "codex",
+  "antigravity",
+  "gemini",
+  "grok",
+]);
 
 function asAuthCapableDriver(driver: ProviderDriverKind): ProviderAuthDriver | null {
   return AUTH_CAPABLE_DRIVERS.has(driver) ? (driver as unknown as ProviderAuthDriver) : null;
 }
 
-function isAuthCapableDriver(driver: ProviderDriverKind): boolean {
+export function isAuthCapableDriver(driver: ProviderDriverKind): boolean {
   return asAuthCapableDriver(driver) !== null;
 }
 
@@ -85,9 +89,19 @@ const PRESET_LABELS: Readonly<Record<ProviderConnectionAuthPreset, string>> = {
   customEndpoint: "Custom URL",
 };
 
-function presetsForDriver(driver: ProviderDriverKind): ReadonlyArray<ProviderConnectionAuthPreset> {
+function presetLabel(driver: ProviderDriverKind, preset: ProviderConnectionAuthPreset): string {
+  if (driver === "antigravity" && preset === "vertex") return "Google Cloud";
+  return PRESET_LABELS[preset];
+}
+
+export function presetsForDriver(
+  driver: ProviderDriverKind,
+): ReadonlyArray<ProviderConnectionAuthPreset> {
   if (driver === "claudeAgent") {
     return ["oauth", "apiKey", "bedrock", "vertex", "customEndpoint"];
+  }
+  if (driver === "antigravity") {
+    return ["oauth", "apiKey", "vertex"];
   }
   if (isAuthCapableDriver(driver)) {
     return ["oauth", "apiKey", "customEndpoint"];
@@ -108,10 +122,12 @@ function defaultBaseUrlEnvName(driver: ProviderDriverKind): string {
   }
 }
 
-function defaultApiKeyEnvName(driver: ProviderDriverKind): string {
+export function defaultApiKeyEnvName(driver: ProviderDriverKind): string {
   switch (driver) {
     case "claudeAgent":
       return "ANTHROPIC_API_KEY";
+    case "antigravity":
+      return "ANTIGRAVITY_GEMINI_API_KEY";
     case "gemini":
       return "GEMINI_API_KEY";
     case "grok":
@@ -121,12 +137,15 @@ function defaultApiKeyEnvName(driver: ProviderDriverKind): string {
   }
 }
 
-function namePlaceholderForPreset(preset: ProviderConnectionAuthPreset): string {
+function namePlaceholderForPreset(
+  driver: ProviderDriverKind,
+  preset: ProviderConnectionAuthPreset,
+): string {
   switch (preset) {
     case "bedrock":
       return "e.g. AWS Bedrock Prod";
     case "vertex":
-      return "e.g. Google Vertex";
+      return driver === "antigravity" ? "e.g. Work Google Cloud" : "e.g. Google Vertex";
     case "customEndpoint":
       return "e.g. OpenRouter or Local";
     case "apiKey":
@@ -136,13 +155,20 @@ function namePlaceholderForPreset(preset: ProviderConnectionAuthPreset): string 
   }
 }
 
-function detectAuthTag(
+export function detectAuthTag(
   provider: ServerProvider,
   instance: ProviderInstanceConfig | undefined,
 ): string | null {
   const envNames = new Set((instance?.environment ?? []).map((entry) => entry.name));
   if (envNames.has("CLAUDE_CODE_USE_BEDROCK")) return "AWS Bedrock";
-  if (envNames.has("CLAUDE_CODE_USE_VERTEX")) return "Google Vertex";
+  if (
+    envNames.has("CLAUDE_CODE_USE_VERTEX") ||
+    envNames.has("ANTIGRAVITY_GCP_PROJECT") ||
+    envNames.has("ANTIGRAVITY_AUTH_METHOD") ||
+    provider.auth.type === "agent-platform"
+  ) {
+    return provider.driver === "antigravity" ? "Google Cloud" : "Google Vertex";
+  }
   if (
     envNames.has("ANTHROPIC_BASE_URL") ||
     envNames.has("OPENAI_BASE_URL") ||
@@ -151,7 +177,9 @@ function detectAuthTag(
   ) {
     return "Custom endpoint";
   }
-  if (provider.auth.type === "apiKey") return "API key";
+  if (provider.auth.type === "apiKey" || provider.auth.type === "gemini-api-key") {
+    return "API key";
+  }
   return null;
 }
 
@@ -291,7 +319,9 @@ function AddConnectionDialog({
   const [awsAccessKeyId, setAwsAccessKeyId] = useState("");
   const [awsSecretAccessKey, setAwsSecretAccessKey] = useState("");
   const [vertexRegion, setVertexRegion] = useState("us-east5");
+  const [antigravityLocation, setAntigravityLocation] = useState("global");
   const [vertexProjectId, setVertexProjectId] = useState("");
+  const [gcpCredentialsPath, setGcpCredentialsPath] = useState("");
   const [customBaseUrl, setCustomBaseUrl] = useState("");
   const [inlineApiKey, setInlineApiKey] = useState("");
   const [overrideModel, setOverrideModel] = useState("");
@@ -325,9 +355,15 @@ function AddConnectionDialog({
       push("AWS_SECRET_ACCESS_KEY", awsSecretAccessKey, true);
       push("ANTHROPIC_MODEL", overrideModel, false);
     } else if (preset === "vertex") {
-      push("CLOUD_ML_REGION", vertexRegion, false);
-      push("ANTHROPIC_VERTEX_PROJECT_ID", vertexProjectId, false);
-      push("ANTHROPIC_MODEL", overrideModel, false);
+      if (driver === "antigravity") {
+        push("ANTIGRAVITY_GCP_LOCATION", antigravityLocation, false);
+        push("ANTIGRAVITY_GCP_PROJECT", vertexProjectId, false);
+        push("ANTIGRAVITY_GOOGLE_APPLICATION_CREDENTIALS", gcpCredentialsPath, false);
+      } else {
+        push("CLOUD_ML_REGION", vertexRegion, false);
+        push("ANTHROPIC_VERTEX_PROJECT_ID", vertexProjectId, false);
+        push("ANTHROPIC_MODEL", overrideModel, false);
+      }
     } else if (preset === "customEndpoint") {
       push(defaultBaseUrlEnvName(driver), customBaseUrl, false);
       push(defaultApiKeyEnvName(driver), inlineApiKey, true);
@@ -454,7 +490,7 @@ function AddConnectionDialog({
                 maxLength={48}
                 disabled={busy}
                 onChange={(event) => setName(event.target.value)}
-                placeholder={namePlaceholderForPreset(preset)}
+                placeholder={namePlaceholderForPreset(driver, preset)}
                 data-testid="add-provider-account-name"
               />
             </div>
@@ -479,7 +515,7 @@ function AddConnectionDialog({
                     )}
                     data-testid={`connection-preset-${option}`}
                   >
-                    {PRESET_LABELS[option]}
+                    {presetLabel(driver, option)}
                   </button>
                 );
               })}
@@ -551,7 +587,52 @@ function AddConnectionDialog({
             </div>
           ) : null}
 
-          {preset === "vertex" ? (
+          {preset === "vertex" && driver === "antigravity" ? (
+            <div className="grid gap-2.5 rounded-lg border border-border/70 bg-muted/20 p-3">
+              <div className="grid gap-2 sm:grid-cols-2">
+                <label className="grid gap-1">
+                  <span className="text-[11px] font-medium text-muted-foreground">
+                    GCP Project ID
+                  </span>
+                  <Input
+                    value={vertexProjectId}
+                    disabled={busy}
+                    onChange={(event) => setVertexProjectId(event.target.value)}
+                    placeholder="my-gcp-project"
+                    spellCheck={false}
+                  />
+                </label>
+                <label className="grid gap-1">
+                  <span className="text-[11px] font-medium text-muted-foreground">Location</span>
+                  <Input
+                    value={antigravityLocation}
+                    disabled={busy}
+                    onChange={(event) => setAntigravityLocation(event.target.value)}
+                    placeholder="global"
+                    spellCheck={false}
+                  />
+                </label>
+              </div>
+              <label className="grid gap-1">
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  Credentials JSON path (optional)
+                </span>
+                <Input
+                  value={gcpCredentialsPath}
+                  disabled={busy}
+                  onChange={(event) => setGcpCredentialsPath(event.target.value)}
+                  placeholder="Leave blank to use gcloud ADC"
+                  spellCheck={false}
+                />
+                <span className="text-[10.5px] text-muted-foreground">
+                  Uses <code className="font-mono">gcloud auth application-default login</code> on
+                  this computer when left blank.
+                </span>
+              </label>
+            </div>
+          ) : null}
+
+          {preset === "vertex" && driver !== "antigravity" ? (
             <div className="grid gap-2.5 rounded-lg border border-border/70 bg-muted/20 p-3">
               <div className="grid gap-2 sm:grid-cols-2">
                 <label className="grid gap-1">
@@ -833,7 +914,7 @@ function ConnectionRow({
   const detail = signedIn
     ? (provider.auth.email ?? provider.auth.label ?? "Signed in")
     : authTag
-      ? "Configured"
+      ? (provider.message ?? "Configured")
       : "Not signed in";
 
   const remove = async () => {
@@ -904,7 +985,7 @@ function ConnectionRow({
           compact
           ariaLabel={`Network exit for ${displayName}`}
         />
-        {isAuthCapableDriver(driver) && !signedIn ? (
+        {isAuthCapableDriver(driver) && !signedIn && authTag !== "Google Cloud" ? (
           <Button size="xs" variant="outline" onClick={() => setSigningIn(true)}>
             Sign in
           </Button>
@@ -959,39 +1040,46 @@ function ConnectionRow({
   );
 }
 
+export function selectAdditionalConnections(
+  providers: ReadonlyArray<ServerProvider>,
+  configured: Readonly<Record<string, ProviderInstanceConfig | undefined>>,
+): ReadonlyArray<ServerProvider> {
+  return providers
+    .filter((provider) => {
+      if (provider.driver === "uno") return false;
+      const defaultId = defaultInstanceIdForDriver(provider.driver);
+      const isDefault = provider.instanceId === defaultId;
+      if (!isDefault) return true;
+      const cfg = configured[provider.instanceId];
+      if (
+        cfg?.displayName ||
+        cfg?.accentColor ||
+        cfg?.networkExitId ||
+        (cfg?.environment?.length ?? 0) > 0
+      ) {
+        return true;
+      }
+      return provider.auth.status === "authenticated" || provider.status === "ready";
+    })
+    .toSorted((a, b) => {
+      if (a.driver !== b.driver) return String(a.driver).localeCompare(String(b.driver));
+      const aDefault = a.instanceId === defaultInstanceIdForDriver(a.driver);
+      const bDefault = b.instanceId === defaultInstanceIdForDriver(b.driver);
+      if (aDefault !== bDefault) return aDefault ? -1 : 1;
+      return (a.displayName ?? a.instanceId).localeCompare(b.displayName ?? b.instanceId);
+    });
+}
+
 export function MultipleAccountsRows({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const settings = useEnvironmentSettings(environmentId);
   const providers = useEnvironmentProviders(environmentId);
   const { updateSettings, canMutate } = useUpdateEnvironmentSettings(environmentId);
   const [adding, setAdding] = useState(false);
 
-  const connections = useMemo(() => {
-    const configured = settings?.providerInstances ?? {};
-    return providers
-      .filter((provider) => {
-        if (provider.driver === "uno" || provider.driver === "antigravity") return false;
-        const defaultId = defaultInstanceIdForDriver(provider.driver);
-        const isDefault = provider.instanceId === defaultId;
-        if (!isDefault) return true;
-        const cfg = configured[provider.instanceId];
-        if (
-          cfg?.displayName ||
-          cfg?.accentColor ||
-          cfg?.networkExitId ||
-          (cfg?.environment?.length ?? 0) > 0
-        ) {
-          return true;
-        }
-        return provider.auth.status === "authenticated" || provider.status === "ready";
-      })
-      .toSorted((a, b) => {
-        if (a.driver !== b.driver) return String(a.driver).localeCompare(String(b.driver));
-        const aDefault = a.instanceId === defaultInstanceIdForDriver(a.driver);
-        const bDefault = b.instanceId === defaultInstanceIdForDriver(b.driver);
-        if (aDefault !== bDefault) return aDefault ? -1 : 1;
-        return (a.displayName ?? a.instanceId).localeCompare(b.displayName ?? b.instanceId);
-      });
-  }, [providers, settings?.providerInstances]);
+  const connections = useMemo(
+    () => selectAdditionalConnections(providers, settings?.providerInstances ?? {}),
+    [providers, settings?.providerInstances],
+  );
 
   const updateNetworkExit = (provider: ServerProvider, nextExitId: string | undefined) => {
     if (!settings) return;

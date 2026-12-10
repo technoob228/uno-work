@@ -12,6 +12,7 @@ import {
   accountFolderOf,
   accountInstanceConfig,
   accountsRoot,
+  ANTIGRAVITY_PROFILE_DIR_ENV,
   GEMINI_CLI_HOME_ENV,
   GROK_HOME_ENV,
   instanceClaudeConfigDir,
@@ -116,15 +117,45 @@ describe("provider instance of a second account", () => {
     ]);
     expect(accountFolderOf(grok)).toBe("/h/.uno-accounts/grk");
 
+    const antigravity = accountInstanceConfig({
+      driver: "antigravity",
+      name: "Work",
+      folder: "/h/.uno-accounts/agy",
+      networkExitId: "config:corp-eu",
+    });
+    expect(antigravity.displayName).toBe("Antigravity · Work");
+    expect(antigravity.networkExitId).toBe("config:corp-eu");
+    expect(antigravity.environment).toEqual([
+      { name: ANTIGRAVITY_PROFILE_DIR_ENV, value: "/h/.uno-accounts/agy", sensitive: false },
+    ]);
+    expect(accountFolderOf(antigravity)).toBe("/h/.uno-accounts/agy");
+
+    const antigravityCloud = accountInstanceConfig({
+      driver: "antigravity",
+      name: "Google Cloud",
+      folder: "/h/.uno-accounts/agy-cloud",
+      preset: "vertex",
+      environment: [
+        { name: "ANTIGRAVITY_GCP_PROJECT", value: "work-gcp", sensitive: false },
+        { name: "ANTIGRAVITY_GCP_LOCATION", value: "global", sensitive: false },
+      ],
+    });
+    expect(antigravityCloud.environment).toEqual([
+      { name: ANTIGRAVITY_PROFILE_DIR_ENV, value: "/h/.uno-accounts/agy-cloud", sensitive: false },
+      { name: "ANTIGRAVITY_AUTH_METHOD", value: "agent-platform", sensitive: false },
+      { name: "ANTIGRAVITY_GCP_PROJECT", value: "work-gcp", sensitive: false },
+      { name: "ANTIGRAVITY_GCP_LOCATION", value: "global", sensitive: false },
+    ]);
+
     expect(supportsMultipleConnections("claudeAgent")).toBe(true);
     expect(supportsMultipleConnections("codex")).toBe(true);
+    expect(supportsMultipleConnections("antigravity")).toBe(true);
     expect(supportsMultipleConnections("gemini")).toBe(true);
     expect(supportsMultipleConnections("grok")).toBe(true);
     expect(supportsMultipleConnections("cursor")).toBe(true);
     expect(supportsMultipleConnections("opencode")).toBe(true);
     expect(supportsMultipleConnections("hermes")).toBe(true);
     expect(supportsMultipleConnections("uno")).toBe(false);
-    expect(supportsMultipleConnections("antigravity")).toBe(false);
   });
 });
 
@@ -181,6 +212,42 @@ describe("the sign-in folder", () => {
     expect(await removeAccountFolder(home, accountsRoot(home))).toBe(false);
     expect(await removeAccountFolder(home, nodePath.join(accountsRoot(home), ".."))).toBe(false);
     expect(await exists(claudeDir())).toBe(true);
+  });
+
+  it("links Antigravity shared rules/skills/MCP config without touching antigravity-cli", async () => {
+    const geminiDir = nodePath.join(home, ".gemini");
+    await mkdir(nodePath.join(geminiDir, "antigravity", "skills"), { recursive: true });
+    await mkdir(nodePath.join(geminiDir, "config"), { recursive: true });
+    await mkdir(nodePath.join(geminiDir, "antigravity-cli"), { recursive: true });
+    await writeFile(nodePath.join(geminiDir, "AGENTS.md"), "# rules");
+    await writeFile(nodePath.join(geminiDir, "config", "mcp_config.json"), "{}");
+    await writeFile(nodePath.join(geminiDir, "antigravity-cli", "antigravity-oauth-token"), "tok");
+
+    const folder = accountFolder(home, newAccountInstanceId("antigravity"));
+    await prepareAccountFolder({
+      driver: "antigravity",
+      home,
+      folder,
+      claudeDir: claudeDir(),
+      geminiDir,
+    });
+
+    expect(await readlink(nodePath.join(folder, "AGENTS.md"))).toBe(
+      nodePath.join(geminiDir, "AGENTS.md"),
+    );
+    expect(await readlink(nodePath.join(folder, "antigravity", "skills"))).toBe(
+      nodePath.join(geminiDir, "antigravity", "skills"),
+    );
+    expect(await readlink(nodePath.join(folder, "config", "mcp_config.json"))).toBe(
+      nodePath.join(geminiDir, "config", "mcp_config.json"),
+    );
+    expect(await exists(nodePath.join(folder, "antigravity-cli"))).toBe(false);
+
+    expect(await removeAccountFolder(home, folder)).toBe(true);
+    expect(await exists(nodePath.join(geminiDir, "AGENTS.md"))).toBe(true);
+    expect(
+      await exists(nodePath.join(geminiDir, "antigravity-cli", "antigravity-oauth-token")),
+    ).toBe(true);
   });
 
   it("knows a folder of its own", () => {

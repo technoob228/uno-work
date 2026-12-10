@@ -19,15 +19,29 @@
  *     terminal `agy` on that computer), or — over SSH or without a keyring —
  *     the file `<gemini dir>/<app data dir>/antigravity-oauth-token`.
  *
- * Unlike upstream, which gives every instance a private profile and its own
- * sign-in, Uno Work runs the computer's own Antigravity: `~/.gemini`, app data
- * `antigravity-cli` (the terminal CLI's), so an Antigravity already signed in
- * on this computer works without a second sign-in (Misha, T58/T66).
+ * The default slot uses the computer's own Antigravity (`~/.gemini`, app data
+ * `antigravity-cli`, and the OS keyring on macOS/Windows) so an Antigravity
+ * already signed in on this computer works without a second sign-in (Misha,
+ * T58/T66). Additional connections (`ANTIGRAVITY_PROFILE_DIR`) each get an
+ * isolated profile folder passed via `--gemini-dir`, file-based token storage
+ * (with a macOS shadow `HOME` hiding `~/Library/Keychains` so `agy` 1.5 does
+ * not read the shared Keychain entry), or Google Cloud Agent Platform (ADC) /
+ * Gemini API key credentials.
  *
  * @module AntigravityAcpSupport
  */
 import { execFile } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  readlink,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import nodePath from "node:path";
 
@@ -50,10 +64,21 @@ export const ANTIGRAVITY_ACP_ARGS: ReadonlyArray<string> = ["acp"];
 export const ANTIGRAVITY_LOGIN_ARGS: ReadonlyArray<string> = ["acp", "--login"];
 export const ANTIGRAVITY_AGENT_NAME = "Antigravity ACP Server";
 
+/** Instance variable for an isolated Antigravity profile folder (`--gemini-dir`). */
+export const ANTIGRAVITY_PROFILE_DIR_ENV = "ANTIGRAVITY_PROFILE_DIR";
 /** Instance variable for a Gemini API key (never the ambient GEMINI_API_KEY). */
 export const ANTIGRAVITY_API_KEY_ENV = "ANTIGRAVITY_GEMINI_API_KEY";
+/** Explicit auth method override for an Antigravity instance (e.g. `"agent-platform"`). */
+export const ANTIGRAVITY_AUTH_METHOD_ENV = "ANTIGRAVITY_AUTH_METHOD";
+/** Instance variables for Google Cloud / Gemini Enterprise Agent Platform (Vertex AI / ADC). */
+export const ANTIGRAVITY_GCP_PROJECT_ENV = "ANTIGRAVITY_GCP_PROJECT";
+export const ANTIGRAVITY_GCP_LOCATION_ENV = "ANTIGRAVITY_GCP_LOCATION";
+export const ANTIGRAVITY_ADC_CREDENTIALS_ENV = "ANTIGRAVITY_GOOGLE_APPLICATION_CREDENTIALS";
+export const ANTIGRAVITY_DEFAULT_GCP_LOCATION = "global";
+
 export const ANTIGRAVITY_AUTH_METHOD_GOOGLE = "oauth-personal";
 export const ANTIGRAVITY_AUTH_METHOD_API_KEY = "gemini-api-key";
+export const ANTIGRAVITY_AUTH_METHOD_AGENT_PLATFORM = "agent-platform";
 
 /** initialize → session/new (MCP servers connect in it). */
 export const ANTIGRAVITY_START_TIMEOUT_MS = 120_000;
@@ -106,9 +131,27 @@ export function antigravityClientInfo(version: string | null | undefined, client
  * Where the sign-in lives, the process environment
  * ------------------------------------------------------------------ */
 
-/** The computer's Antigravity folder (`--gemini-dir`'s default `~/.gemini`). */
+/** Isolated profile folder for a non-default Antigravity connection, if configured. */
+export function antigravityProfileDir(env: NodeJS.ProcessEnv): string | undefined {
+  const value = env[ANTIGRAVITY_PROFILE_DIR_ENV]?.trim();
+  return value ? value : undefined;
+}
+
+/** The Antigravity folder (`--gemini-dir`): isolated profile dir, else `GEMINI_HOME`, else `~/.gemini`. */
 export function antigravityGeminiDir(env: NodeJS.ProcessEnv, home = os.homedir()): string {
-  return env.GEMINI_HOME?.trim() || nodePath.join(home, ".gemini");
+  return antigravityProfileDir(env) || env.GEMINI_HOME?.trim() || nodePath.join(home, ".gemini");
+}
+
+/** `agy` arguments for starting ACP; passes `--gemini-dir` for isolated connections. */
+export function antigravityAcpArgs(env: NodeJS.ProcessEnv): ReadonlyArray<string> {
+  const profileDir = antigravityProfileDir(env);
+  return profileDir ? ["acp", "--gemini-dir", profileDir] : ANTIGRAVITY_ACP_ARGS;
+}
+
+/** `agy` arguments for interactive Google sign-in (`agy acp --login`). */
+export function antigravityLoginArgs(env: NodeJS.ProcessEnv): ReadonlyArray<string> {
+  const profileDir = antigravityProfileDir(env);
+  return profileDir ? ["acp", "--gemini-dir", profileDir, "--login"] : ANTIGRAVITY_LOGIN_ARGS;
 }
 
 export function antigravityTokenFile(env: NodeJS.ProcessEnv, home = os.homedir()): string {
@@ -117,6 +160,37 @@ export function antigravityTokenFile(env: NodeJS.ProcessEnv, home = os.homedir()
     ANTIGRAVITY_APP_DATA_DIR,
     "antigravity-oauth-token",
   );
+}
+
+/** Whether this Antigravity instance is configured for Google Cloud Agent Platform (Vertex AI / ADC). */
+export function isAntigravityAgentPlatformConfigured(env: NodeJS.ProcessEnv): boolean {
+  return (
+    env[ANTIGRAVITY_AUTH_METHOD_ENV]?.trim() === ANTIGRAVITY_AUTH_METHOD_AGENT_PLATFORM ||
+    Boolean(env[ANTIGRAVITY_GCP_PROJECT_ENV]?.trim())
+  );
+}
+
+function expandLeadingTilde(value: string, home: string): string {
+  if (value === "~") return home;
+  if (value.startsWith("~/") || value.startsWith("~\\")) {
+    return nodePath.join(home, value.slice(2));
+  }
+  return value;
+}
+
+/** Path to the Google Cloud ADC JSON file this instance would use. */
+export function antigravityAdcFile(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+  home = os.homedir(),
+): string {
+  const explicit = env[ANTIGRAVITY_ADC_CREDENTIALS_ENV]?.trim();
+  if (explicit) return expandLeadingTilde(explicit, home);
+  if (platform === "win32") {
+    const appData = env.APPDATA?.trim() || nodePath.join(home, "AppData", "Roaming");
+    return nodePath.join(appData, "gcloud", "application_default_credentials.json");
+  }
+  return nodePath.join(home, ".config", "gcloud", "application_default_credentials.json");
 }
 
 /**
@@ -128,13 +202,23 @@ const REMOVED_ENVIRONMENT_KEYS = new Set([
   "GEMINI_API_KEY",
   "GOOGLE_API_KEY",
   "GOOGLE_APPLICATION_CREDENTIALS",
+  "GOOGLE_CLOUD_PROJECT",
+  "GOOGLE_CLOUD_LOCATION",
+  "GOOGLE_CLOUD_QUOTA_PROJECT",
   "GOOGLE_GENAI_USE_VERTEXAI",
+  "GCLOUD_PROJECT",
+  "CLOUDSDK_CORE_PROJECT",
+  "AGY_ACP_CCPA_PROJECT",
   "AGY_ACP_ENABLE_OAUTH",
   "AGY_ACP_FORCE_FILE_STORAGE",
   "AGY_CLI_DISABLE_AUTO_UPDATE",
   "ELECTRON_RUN_AS_NODE",
   "CHROME_CRASHPAD_PIPE_NAME",
   ANTIGRAVITY_API_KEY_ENV,
+  ANTIGRAVITY_AUTH_METHOD_ENV,
+  ANTIGRAVITY_GCP_PROJECT_ENV,
+  ANTIGRAVITY_GCP_LOCATION_ENV,
+  ANTIGRAVITY_ADC_CREDENTIALS_ENV,
 ]);
 
 export type AntigravityCredentialStore = "file" | "keyring";
@@ -143,26 +227,51 @@ export type AntigravityCredentialStore = "file" | "keyring";
  * Environment of an `agy` process. `store: "file"` makes the CLI read and
  * write the sign-in file instead of the OS keyring: it believes it runs over
  * SSH (the 1.5 CLI ignores AGY_ACP_FORCE_FILE_STORAGE otherwise — upstream).
- * Linux always uses the file (a cloud computer has no keyring); a Mac or
- * Windows uses its keyring unless the sign-in was made in Uno Work into the
- * file.
+ * On macOS, `agy` 1.5 still reads `$HOME/Library/Keychains` first when the
+ * login Keychain is unlocked, so isolated OAuth profiles also pass a
+ * `shadowHome` that mirrors `~` while omitting `~/Library/Keychains`.
  */
 export function antigravityProcessEnvironment(
   baseEnv: NodeJS.ProcessEnv,
-  options: { readonly store: AntigravityCredentialStore; readonly caBundlePath?: string },
+  options: {
+    readonly store: AntigravityCredentialStore;
+    readonly caBundlePath?: string;
+    readonly shadowHome?: string;
+    readonly homeDir?: string;
+  },
 ): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
     if (!REMOVED_ENVIRONMENT_KEYS.has(key.toUpperCase())) environment[key] = value;
   }
+  const profileDir = antigravityProfileDir(baseEnv);
   const apiKey = baseEnv[ANTIGRAVITY_API_KEY_ENV]?.trim();
+  const authMethod = antigravityAuthMethodFor(baseEnv);
+  const gcpProject = baseEnv[ANTIGRAVITY_GCP_PROJECT_ENV]?.trim();
+  const gcpLocation =
+    baseEnv[ANTIGRAVITY_GCP_LOCATION_ENV]?.trim() || ANTIGRAVITY_DEFAULT_GCP_LOCATION;
+  const adcCredentials = baseEnv[ANTIGRAVITY_ADC_CREDENTIALS_ENV]?.trim();
+  const realHome = options.homeDir ?? baseEnv.HOME?.trim() ?? os.homedir();
+  const agentPlatformEnv: NodeJS.ProcessEnv =
+    authMethod === ANTIGRAVITY_AUTH_METHOD_AGENT_PLATFORM
+      ? {
+          ...(gcpProject ? { GOOGLE_CLOUD_PROJECT: gcpProject } : {}),
+          GOOGLE_CLOUD_LOCATION: gcpLocation,
+          ...(adcCredentials
+            ? { GOOGLE_APPLICATION_CREDENTIALS: expandLeadingTilde(adcCredentials, realHome) }
+            : {}),
+        }
+      : {};
   return {
     ...environment,
+    ...(profileDir ? { GEMINI_HOME: profileDir } : {}),
+    ...(options.shadowHome ? { HOME: options.shadowHome } : {}),
     ...(apiKey ? { GEMINI_API_KEY: apiKey } : {}),
+    ...agentPlatformEnv,
     ...(options.caBundlePath && !baseEnv.SSL_CERT_FILE && !baseEnv.SSL_CERT_DIR
       ? { SSL_CERT_FILE: options.caBundlePath }
       : {}),
-    ...(options.store === "file"
+    ...(options.store === "file" && authMethod !== ANTIGRAVITY_AUTH_METHOD_AGENT_PLATFORM
       ? {
           SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
           AGY_ACP_FORCE_FILE_STORAGE: "1",
@@ -202,7 +311,11 @@ async function isFile(file: string): Promise<boolean> {
  * Sign-in state
  * ------------------------------------------------------------------ */
 
-export type AntigravityAuthType = "google-file" | "google-keyring" | "gemini-api-key";
+export type AntigravityAuthType =
+  | "google-file"
+  | "google-keyring"
+  | "gemini-api-key"
+  | "agent-platform";
 
 export interface AntigravityAuthState {
   readonly status: "authenticated" | "unauthenticated";
@@ -214,16 +327,38 @@ export interface AntigravityAuthState {
 export interface AntigravityAuthEvidence {
   /** A Gemini API key stored for this instance. */
   readonly apiKey: boolean;
+  /** Google Cloud Agent Platform (Vertex AI / ADC) configuration for this instance. */
+  readonly agentPlatform?: {
+    readonly configured: boolean;
+    readonly hasCredentials: boolean;
+    readonly project?: string;
+  };
   /** The sign-in file holds a token. */
   readonly tokenFile: boolean;
   /** The OS keyring holds Antigravity's sign-in (Mac, Windows). */
   readonly keyring: boolean;
 }
 
-/** Pure: the sign-in a chat will use. The API key wins (upstream), then the file, then the keyring. */
+/** Pure: the sign-in a chat will use. API key wins, then Agent Platform, then file, then keyring. */
 export function describeAntigravityAuth(evidence: AntigravityAuthEvidence): AntigravityAuthState {
   if (evidence.apiKey) {
     return { status: "authenticated", type: "gemini-api-key", label: "Gemini API key" };
+  }
+  if (evidence.agentPlatform?.configured) {
+    if (evidence.agentPlatform.hasCredentials) {
+      return {
+        status: "authenticated",
+        type: "agent-platform",
+        label: evidence.agentPlatform.project
+          ? `Google Cloud · ${evidence.agentPlatform.project}`
+          : "Google Cloud (ADC)",
+      };
+    }
+    return {
+      status: "unauthenticated",
+      message:
+        "Run `gcloud auth application-default login` on this computer or set a Google Cloud credentials JSON path.",
+    };
   }
   if (evidence.tokenFile) {
     return { status: "authenticated", type: "google-file", label: "Google account" };
@@ -271,8 +406,11 @@ async function readSmallText(file: string): Promise<string | undefined> {
   }
 }
 
-export async function hasAntigravityTokenFile(env: NodeJS.ProcessEnv): Promise<boolean> {
-  return hasAntigravityToken(await readSmallText(antigravityTokenFile(env)));
+export async function hasAntigravityTokenFile(
+  env: NodeJS.ProcessEnv,
+  home = os.homedir(),
+): Promise<boolean> {
+  return hasAntigravityToken(await readSmallText(antigravityTokenFile(env, home)));
 }
 
 /**
@@ -302,34 +440,221 @@ export function probeAntigravityKeyring(
 export async function probeAntigravityAuth(
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
+  home = os.homedir(),
 ): Promise<AntigravityAuthState> {
   const apiKey = Boolean(env[ANTIGRAVITY_API_KEY_ENV]?.trim());
-  const tokenFile = apiKey ? false : await hasAntigravityTokenFile(env);
-  const keyring = apiKey || tokenFile ? false : await probeAntigravityKeyring(platform);
+  if (!apiKey && isAntigravityAgentPlatformConfigured(env)) {
+    const project = env[ANTIGRAVITY_GCP_PROJECT_ENV]?.trim();
+    const hasCredentials = await isFile(antigravityAdcFile(env, platform, home));
+    return describeAntigravityAuth({
+      apiKey: false,
+      agentPlatform: {
+        configured: true,
+        hasCredentials,
+        ...(project ? { project } : {}),
+      },
+      tokenFile: false,
+      keyring: false,
+    });
+  }
+  const isolated = Boolean(antigravityProfileDir(env));
+  const tokenFile = apiKey ? false : await hasAntigravityTokenFile(env, home);
+  const keyring = apiKey || tokenFile || isolated ? false : await probeAntigravityKeyring(platform);
   return describeAntigravityAuth({ apiKey, tokenFile, keyring });
 }
 
-/** Linux keeps the sign-in in the file; a Mac or Windows in its keyring unless Uno Work wrote the file. */
+/**
+ * Isolated profiles (`ANTIGRAVITY_PROFILE_DIR`) and Linux always use file storage.
+ * On macOS/Windows the default slot uses the OS keyring unless Uno Work wrote its file.
+ */
 export async function antigravityCredentialStore(
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
+  home = os.homedir(),
 ): Promise<AntigravityCredentialStore> {
+  if (antigravityProfileDir(env)) return "file";
   if (platform !== "darwin" && platform !== "win32") return "file";
-  return (await hasAntigravityTokenFile(env)) ? "file" : "keyring";
+  return (await hasAntigravityTokenFile(env, home)) ? "file" : "keyring";
 }
 
 export function antigravityAuthMethodFor(env: NodeJS.ProcessEnv): string {
-  return env[ANTIGRAVITY_API_KEY_ENV]?.trim()
-    ? ANTIGRAVITY_AUTH_METHOD_API_KEY
-    : ANTIGRAVITY_AUTH_METHOD_GOOGLE;
+  if (env[ANTIGRAVITY_API_KEY_ENV]?.trim()) return ANTIGRAVITY_AUTH_METHOD_API_KEY;
+  if (isAntigravityAgentPlatformConfigured(env)) return ANTIGRAVITY_AUTH_METHOD_AGENT_PLATFORM;
+  return ANTIGRAVITY_AUTH_METHOD_GOOGLE;
+}
+
+const SHADOW_HOME_SKIP_ENTRIES = new Set(["Library", ".gemini", ".uno-accounts"]);
+
+async function ensureSymlinkEntry(target: string, link: string): Promise<void> {
+  const existing = await lstat(link).catch(() => null);
+  if (existing) {
+    if (existing.isSymbolicLink()) {
+      const currentTarget = await readlink(link).catch(() => undefined);
+      if (
+        currentTarget !== undefined &&
+        nodePath.resolve(nodePath.dirname(link), currentTarget) === nodePath.resolve(target)
+      ) {
+        return;
+      }
+    }
+    return;
+  }
+  try {
+    await symlink(target, link);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") throw error;
+  }
+}
+
+/**
+ * On macOS, `agy` 1.5 reads `$HOME/Library/Keychains` ahead of file storage
+ * even when `SSH_CONNECTION` and `AGY_ACP_FORCE_FILE_STORAGE=1` are set.
+ * Materialize a lightweight shadow `HOME` at `<profileDir>/.home` mirroring `~`
+ * and `~/Library` without `~/Library/Keychains`, with `.gemini` pointing at
+ * `profileDir` so isolated OAuth profiles never touch the shared Keychain.
+ */
+export async function materializeAntigravityShadowHome(input: {
+  readonly profileDir: string;
+  readonly realHome: string;
+}): Promise<string | undefined> {
+  const resolvedProfile = nodePath.resolve(input.profileDir);
+  const resolvedRealHome = nodePath.resolve(input.realHome);
+  if (
+    resolvedRealHome === resolvedProfile ||
+    resolvedRealHome.startsWith(`${resolvedProfile}${nodePath.sep}`)
+  ) {
+    return undefined;
+  }
+  const shadowHome = nodePath.join(resolvedProfile, ".home");
+  const shadowLibrary = nodePath.join(shadowHome, "Library");
+  await mkdir(shadowLibrary, { recursive: true, mode: 0o700 });
+  await chmod(shadowHome, 0o700).catch(() => undefined);
+  await ensureSymlinkEntry(resolvedProfile, nodePath.join(shadowHome, ".gemini"));
+
+  const homeEntries = await readdir(resolvedRealHome).catch(() => [] as string[]);
+  for (const entry of homeEntries) {
+    if (SHADOW_HOME_SKIP_ENTRIES.has(entry)) continue;
+    await ensureSymlinkEntry(
+      nodePath.join(resolvedRealHome, entry),
+      nodePath.join(shadowHome, entry),
+    );
+  }
+
+  const realLibrary = nodePath.join(resolvedRealHome, "Library");
+  const libraryEntries = await readdir(realLibrary).catch(() => [] as string[]);
+  for (const entry of libraryEntries) {
+    if (entry === "Keychains") continue;
+    await ensureSymlinkEntry(
+      nodePath.join(realLibrary, entry),
+      nodePath.join(shadowLibrary, entry),
+    );
+  }
+  return shadowHome;
+}
+
+async function writeAntigravityAgentPlatformSettings(
+  profileDir: string,
+  input: { readonly project?: string; readonly location: string },
+): Promise<void> {
+  const appDataDir = nodePath.join(profileDir, ANTIGRAVITY_APP_DATA_DIR);
+  await mkdir(appDataDir, { recursive: true, mode: 0o700 });
+  const settingsPath = nodePath.join(appDataDir, "settings.json");
+  let existing: Record<string, unknown> = {};
+  const raw = await readSmallText(settingsPath);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        existing = parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Rewrite malformed settings cleanly below.
+    }
+  }
+  const gcp: Record<string, string> = {
+    ...(input.project ? { project: input.project } : {}),
+    location: input.location,
+  };
+  const next = {
+    ...existing,
+    auth: { type: ANTIGRAVITY_AUTH_METHOD_AGENT_PLATFORM },
+    gcp,
+  };
+  await writeFile(settingsPath, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+}
+
+/**
+ * Prepare CLI arguments and process environment for launching `agy acp` or
+ * `agy acp --login`, isolating per-connection profiles cleanly across platforms.
+ */
+export async function prepareAntigravityLaunch(
+  baseEnv: NodeJS.ProcessEnv,
+  options: {
+    readonly forceFileStore?: boolean;
+    readonly platform?: NodeJS.Platform;
+    readonly homeDir?: string;
+  } = {},
+): Promise<{
+  readonly acpArgs: ReadonlyArray<string>;
+  readonly loginArgs: ReadonlyArray<string>;
+  readonly environment: NodeJS.ProcessEnv;
+}> {
+  const platform = options.platform ?? process.platform;
+  const homeDir = options.homeDir ?? baseEnv.HOME?.trim() ?? os.homedir();
+  const profileDir = antigravityProfileDir(baseEnv);
+  const authMethod = antigravityAuthMethodFor(baseEnv);
+  const store = options.forceFileStore
+    ? "file"
+    : await antigravityCredentialStore(baseEnv, platform, homeDir);
+
+  let shadowHome: string | undefined;
+  if (profileDir) {
+    await mkdir(nodePath.join(profileDir, ANTIGRAVITY_APP_DATA_DIR), {
+      recursive: true,
+      mode: 0o700,
+    });
+    if (authMethod === ANTIGRAVITY_AUTH_METHOD_AGENT_PLATFORM) {
+      const project = baseEnv[ANTIGRAVITY_GCP_PROJECT_ENV]?.trim();
+      const location =
+        baseEnv[ANTIGRAVITY_GCP_LOCATION_ENV]?.trim() || ANTIGRAVITY_DEFAULT_GCP_LOCATION;
+      await writeAntigravityAgentPlatformSettings(profileDir, {
+        ...(project ? { project } : {}),
+        location,
+      });
+    } else if (
+      platform === "darwin" &&
+      authMethod === ANTIGRAVITY_AUTH_METHOD_GOOGLE &&
+      store === "file"
+    ) {
+      shadowHome = await materializeAntigravityShadowHome({
+        profileDir,
+        realHome: homeDir,
+      });
+    }
+  }
+
+  const caBundlePath = await findLinuxCaBundle(baseEnv);
+  const environment = antigravityProcessEnvironment(baseEnv, {
+    store,
+    homeDir,
+    ...(caBundlePath ? { caBundlePath } : {}),
+    ...(shadowHome ? { shadowHome } : {}),
+  });
+  return {
+    acpArgs: antigravityAcpArgs(baseEnv),
+    loginArgs: antigravityLoginArgs(baseEnv),
+    environment,
+  };
 }
 
 /** Refuse a chat that would only fail with "Authentication required". */
 export async function antigravityPreflight(env: NodeJS.ProcessEnv): Promise<string | undefined> {
   const auth = await probeAntigravityAuth(env);
-  return auth.status === "unauthenticated"
-    ? `Antigravity is not signed in on this computer. ${ANTIGRAVITY_SIGN_IN_HINT}`
-    : undefined;
+  if (auth.status !== "unauthenticated") return undefined;
+  if (isAntigravityAgentPlatformConfigured(env)) {
+    return auth.message ?? "Google Cloud credentials (ADC) are not configured on this computer.";
+  }
+  return `Antigravity is not signed in on this computer. ${ANTIGRAVITY_SIGN_IN_HINT}`;
 }
 
 /** The agent's own "not signed in" answers (upstream isAntigravitySignInRequiredError). */

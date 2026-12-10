@@ -30,16 +30,23 @@ import {
   type ProviderInstanceEnvironmentVariable,
 } from "@t3tools/contracts";
 
+import {
+  ANTIGRAVITY_AUTH_METHOD_AGENT_PLATFORM,
+  ANTIGRAVITY_AUTH_METHOD_ENV,
+  ANTIGRAVITY_PROFILE_DIR_ENV,
+} from "./acp/AntigravityAcpSupport.ts";
+
 export const CLAUDE_CONFIG_DIR_ENV = "CLAUDE_CONFIG_DIR";
 export const GEMINI_CLI_HOME_ENV = "GEMINI_CLI_HOME";
 export const GROK_HOME_ENV = "GROK_HOME";
+export { ANTIGRAVITY_PROFILE_DIR_ENV };
 const ACCOUNTS_DIR_NAME = ".uno-accounts";
 const PROVIDER_NAME: Readonly<Record<string, string>> = {
   claudeAgent: "Claude",
   codex: "ChatGPT",
   gemini: "Gemini",
   grok: "Grok",
-  antigravity: "Google",
+  antigravity: "Antigravity",
   cursor: "Cursor",
   opencode: "OpenCode",
   hermes: "Hermes",
@@ -47,7 +54,7 @@ const PROVIDER_NAME: Readonly<Record<string, string>> = {
 };
 
 /** Drivers that only support a single connection per computer. */
-const SINGLE_INSTANCE_DRIVERS = new Set<string>(["uno", "antigravity"]);
+const SINGLE_INSTANCE_DRIVERS = new Set<string>(["uno"]);
 
 export function supportsMultipleConnections(driver: ProviderDriverKind | string): boolean {
   return !SINGLE_INSTANCE_DRIVERS.has(driver);
@@ -55,7 +62,13 @@ export function supportsMultipleConnections(driver: ProviderDriverKind | string)
 
 /** Drivers that isolate separate sign-in folders under `~/.uno-accounts/`. */
 export function usesAccountFolder(driver: ProviderDriverKind | string): boolean {
-  return driver === "claudeAgent" || driver === "codex" || driver === "gemini" || driver === "grok";
+  return (
+    driver === "claudeAgent" ||
+    driver === "codex" ||
+    driver === "antigravity" ||
+    driver === "gemini" ||
+    driver === "grok"
+  );
 }
 
 /**
@@ -72,6 +85,19 @@ const CLAUDE_SHARED_ENTRIES = [
   "settings.json",
   "CLAUDE.md",
 ] as const;
+
+/**
+ * What an additional Antigravity profile shares with `~/.gemini`: global rules,
+ * skills and MCP config. Never `antigravity-cli` (tokens, transcripts, cache).
+ */
+const ANTIGRAVITY_SHARED_ENTRIES: ReadonlyArray<ReadonlyArray<string>> = [
+  ["AGENTS.md"],
+  ["GEMINI.md"],
+  ["skills"],
+  ["antigravity", "skills"],
+  ["config", "skills.json"],
+  ["config", "mcp_config.json"],
+];
 
 export function accountsRoot(home: string): string {
   return nodePath.join(home, ACCOUNTS_DIR_NAME);
@@ -114,6 +140,9 @@ export function instanceClaudeConfigDir(
 /** The sign-in folder of a provider instance that has one of its own. */
 export function accountFolderOf(instance: ProviderInstanceConfig): string | null {
   if (instance.driver === "claudeAgent") return instanceClaudeConfigDir(instance.environment);
+  if (instance.driver === "antigravity") {
+    return instanceEnvValue(instance.environment, ANTIGRAVITY_PROFILE_DIR_ENV);
+  }
   if (instance.driver === "gemini")
     return instanceEnvValue(instance.environment, GEMINI_CLI_HOME_ENV);
   if (instance.driver === "grok") return instanceEnvValue(instance.environment, GROK_HOME_ENV);
@@ -145,6 +174,15 @@ function presetEnvironmentDefaults(
   if (driver === "claudeAgent" && preset === "vertex") {
     return [{ name: "CLAUDE_CODE_USE_VERTEX", value: "1", sensitive: false }];
   }
+  if (driver === "antigravity" && preset === "vertex") {
+    return [
+      {
+        name: ANTIGRAVITY_AUTH_METHOD_ENV,
+        value: ANTIGRAVITY_AUTH_METHOD_AGENT_PLATFORM,
+        sensitive: false,
+      },
+    ];
+  }
   return [];
 }
 
@@ -169,11 +207,13 @@ export function accountInstanceConfig(input: {
   const folderEnvVar =
     driver === "claudeAgent"
       ? CLAUDE_CONFIG_DIR_ENV
-      : driver === "gemini"
-        ? GEMINI_CLI_HOME_ENV
-        : driver === "grok"
-          ? GROK_HOME_ENV
-          : null;
+      : driver === "antigravity"
+        ? ANTIGRAVITY_PROFILE_DIR_ENV
+        : driver === "gemini"
+          ? GEMINI_CLI_HOME_ENV
+          : driver === "grok"
+            ? GROK_HOME_ENV
+            : null;
   if (folderEnvVar) {
     const folderEnv: ReadonlyArray<ProviderInstanceEnvironmentVariable> = input.folder
       ? [{ name: folderEnvVar, value: input.folder, sensitive: false }]
@@ -207,23 +247,37 @@ async function exists(path: string): Promise<boolean> {
   );
 }
 
-/** The folder, private to the daemon's user; Claude's shared entries linked in. */
+/** The folder, private to the daemon's user; shared skills/rules linked in. */
 export async function prepareAccountFolder(input: {
   readonly driver: ProviderDriverKind | string;
   readonly home: string;
   readonly folder: string;
   /** `~/.claude`: what a second Claude account shares with the first. */
   readonly claudeDir: string;
+  /** `~/.gemini`: what an additional Antigravity profile shares with the default one. */
+  readonly geminiDir?: string;
 }): Promise<void> {
   await mkdir(accountsRoot(input.home), { recursive: true, mode: 0o700 });
   await chmod(accountsRoot(input.home), 0o700);
   await mkdir(input.folder, { recursive: true, mode: 0o700 });
   await chmod(input.folder, 0o700);
-  if (input.driver !== "claudeAgent") return;
-  for (const entry of CLAUDE_SHARED_ENTRIES) {
-    const source = nodePath.join(input.claudeDir, entry);
-    const target = nodePath.join(input.folder, entry);
-    if ((await exists(source)) && !(await exists(target))) await symlink(source, target);
+  if (input.driver === "claudeAgent") {
+    for (const entry of CLAUDE_SHARED_ENTRIES) {
+      const source = nodePath.join(input.claudeDir, entry);
+      const target = nodePath.join(input.folder, entry);
+      if ((await exists(source)) && !(await exists(target))) await symlink(source, target);
+    }
+    return;
+  }
+  if (input.driver === "antigravity") {
+    const geminiDir = input.geminiDir ?? nodePath.join(input.home, ".gemini");
+    for (const segments of ANTIGRAVITY_SHARED_ENTRIES) {
+      const source = nodePath.join(geminiDir, ...segments);
+      const target = nodePath.join(input.folder, ...segments);
+      if (!(await exists(source)) || (await exists(target))) continue;
+      await mkdir(nodePath.dirname(target), { recursive: true, mode: 0o700 });
+      await symlink(source, target);
+    }
   }
 }
 

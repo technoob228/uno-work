@@ -131,12 +131,12 @@ import {
 import { GROK_API_KEY_ENV, GROK_PROCESS_ENV, probeGrokAuth } from "../acp/GrokAcpSupport.ts";
 import {
   ANTIGRAVITY_API_KEY_ENV,
-  ANTIGRAVITY_LOGIN_ARGS,
   type AntigravityAuthState,
+  antigravityLoginArgs,
   antigravityLoginResponse,
-  antigravityProcessEnvironment,
   antigravityTokenFile,
   findAntigravityAuthorizationUrl,
+  prepareAntigravityLaunch,
   probeAntigravityAuth,
 } from "../acp/AntigravityAcpSupport.ts";
 import {
@@ -312,14 +312,14 @@ export interface GrokSignInStore {
 export interface AntigravitySetupStore {
   /** Downloads, verifies and activates Google's current CLI; logs progress. */
   readonly install: (log: (line: string) => void) => Promise<{ readonly version: string }>;
-  /** The sign-in a chat would use (API key, file or this computer's keyring). */
-  readonly auth: () => Promise<AntigravityAuthState>;
-  /** ANTIGRAVITY_GEMINI_API_KEY into the Antigravity instance's environment. */
-  readonly storeApiKey: (apiKey: string) => Promise<void>;
+  /** The sign-in a chat would use (API key, Agent Platform, file or this computer's keyring). */
+  readonly auth: (instanceId?: ProviderInstanceId) => Promise<AntigravityAuthState>;
+  /** ANTIGRAVITY_GEMINI_API_KEY into the target (or default) Antigravity instance's environment. */
+  readonly storeApiKey: (apiKey: string, instanceId?: ProviderInstanceId) => Promise<void>;
   /** Drops it; true if one was there. */
-  readonly removeApiKey: () => Promise<boolean>;
+  readonly removeApiKey: (instanceId?: ProviderInstanceId) => Promise<boolean>;
   /** Deletes the sign-in file Uno Work's sign-in wrote; true if there was one. */
-  readonly clearFileSignIn: () => Promise<boolean>;
+  readonly clearFileSignIn: (instanceId?: ProviderInstanceId) => Promise<boolean>;
 }
 
 /** Device sign-in of Grok CLI 1.0.92 (prints the link and the code, polls xAI). */
@@ -682,7 +682,7 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
   const runCliLogin = async (
     job: SetupJobRecord<AuthExtra>,
     input: {
-      readonly args: ReadonlyArray<string>;
+      readonly args: ReadonlyArray<string> | ((cli: CliEnvironment) => ReadonlyArray<string>);
       readonly stdin?: { readonly data: string; readonly close: boolean };
       readonly parsePrompt: boolean;
     },
@@ -695,14 +695,15 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
       // Cancelled (or signed out) while it was still queued: start nothing, or
       // the login would wait on its stdin until the timeout with no one to answer.
       if (auths.get(job.jobId)?.state !== "queued") return;
+      const resolvedArgs = typeof input.args === "function" ? input.args(cli) : input.args;
       auths.markRunning(job.jobId);
-      auths.appendLog(job.jobId, `$ ${cli.binaryPath} ${input.args.join(" ")}\n`);
+      auths.appendLog(job.jobId, `$ ${cli.binaryPath} ${resolvedArgs.join(" ")}\n`);
       const stopWatching = input.parsePrompt ? await watchForSignInElsewhere(job) : () => {};
       const result = await runProcess({
         store: auths,
         jobId: job.jobId,
         command: cli.binaryPath,
-        args: input.args,
+        args: resolvedArgs,
         env: applyCliEnv(deps.baseEnv, cli, deps.homeDir),
         timeoutMs: authTimeoutMs,
         ...(input.stdin ? { stdin: input.stdin } : {}),
@@ -843,18 +844,19 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
     const store = deps.antigravity;
     if (!store) throw new Error("Antigravity sign-in is not available on this computer.");
     const driver = ProviderDriverKind.make("antigravity");
+    const { instanceId } = job.extra;
     if (job.extra.method === "apiKey") {
       auths.markRunning(job.jobId);
-      await store.storeApiKey(apiKey ?? "");
+      await store.storeApiKey(apiKey ?? "", instanceId);
       auths.appendLog(
         job.jobId,
         `Stored ${ANTIGRAVITY_API_KEY_ENV} in the Antigravity provider environment on this machine; Antigravity now signs in with it.\n`,
       );
       auths.finish(job.jobId, { state: "succeeded" });
-      await refreshAfterSuccess(driver);
+      await refreshAfterSuccess(driver, instanceId);
       return;
     }
-    const auth = await store.auth();
+    const auth = await store.auth(instanceId);
     if (auth.status === "authenticated" && auth.type !== "gemini-api-key") {
       auths.markRunning(job.jobId);
       auths.appendLog(
@@ -862,12 +864,15 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
         "Antigravity is already signed in to a Google account on this computer. To use another account, sign out first.\n",
       );
       auths.finish(job.jobId, { state: "succeeded" });
-      await refreshAfterSuccess(driver);
+      await refreshAfterSuccess(driver, instanceId);
       return;
     }
     // `agy acp --login` prints the Google link, reads the code (or the
     // page's URL) from stdin and exits 0 once the sign-in file is written.
-    await runCliLogin(job, { args: ANTIGRAVITY_LOGIN_ARGS, parsePrompt: true });
+    await runCliLogin(job, {
+      args: (cli) => antigravityLoginArgs(cli.env),
+      parsePrompt: true,
+    });
   };
 
   const runAuth = async (job: SetupJobRecord<AuthExtra>, apiKey: string | undefined) => {
@@ -917,9 +922,6 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
     const apiKey = input.method === "apiKey" ? input.apiKey?.trim() : undefined;
     if (input.method === "apiKey" && !apiKey) {
       throw fail("invalid", "Paste an API key first.");
-    }
-    if (input.driver === "antigravity" && input.instanceId) {
-      throw fail("invalid", "Antigravity has one account per computer.");
     }
     const jobKey = authJobKey(input);
     const waiting = auths.findActive("auth", jobKey);
@@ -1072,10 +1074,10 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
         return { driver, signedOut: false, error: "Antigravity sign-in is not available." };
       }
       try {
-        const removedKey = await store.removeApiKey();
-        const removedFile = await store.clearFileSignIn();
-        await refreshAfterSuccess(ProviderDriverKind.make(driver));
-        const after = await store.auth();
+        const removedKey = await store.removeApiKey(instanceId);
+        const removedFile = await store.clearFileSignIn(instanceId);
+        await refreshAfterSuccess(ProviderDriverKind.make(driver), instanceId);
+        const after = await store.auth(instanceId);
         if (after.status === "authenticated" && after.type === "google-keyring") {
           // The keyring sign-in is the Antigravity app's and the terminal's
           // too: signing it out from here would sign the whole computer out.
@@ -1324,11 +1326,14 @@ export const HarnessSetupLive = Layer.effect(
           baseEnv,
           networkEnvironment,
         );
-        const withNetworkMeta = (cli: CliEnvironment): CliEnvironment => ({
-          ...cli,
-          ...(unsetEnv ? { unsetEnv } : {}),
-          ...(cleanup ? { cleanup } : {}),
-        });
+        const withNetworkMeta = (cli: CliEnvironment): CliEnvironment => {
+          const combinedUnset = [...(unsetEnv ?? []), ...(cli.unsetEnv ?? [])];
+          return {
+            ...cli,
+            ...(combinedUnset.length > 0 ? { unsetEnv: combinedUnset } : {}),
+            ...(cleanup ? { cleanup } : {}),
+          };
+        };
         if (driver === "codex") {
           const config = decodeCodexSettings(instance?.config ?? {});
           // A shadow home holds that account's auth.json: `codex login` writes it there.
@@ -1362,10 +1367,17 @@ export const HarnessSetupLive = Layer.effect(
           }
           // The sign-in goes to the file (no keyring prompt, no browser on
           // this computer): the link is opened in the person's own browser.
-          const env = antigravityProcessEnvironment(instanceEnv, { store: "file" });
+          const launch = yield* Effect.promise(() =>
+            prepareAntigravityLaunch(instanceEnv, { forceFileStore: true, homeDir }),
+          );
+          const env = { ...launch.environment };
           delete env.DISPLAY;
           delete env.WAYLAND_DISPLAY;
-          return withNetworkMeta({ binaryPath: executable.path, env });
+          return withNetworkMeta({
+            binaryPath: executable.path,
+            env,
+            unsetEnv: ["DISPLAY", "WAYLAND_DISPLAY"],
+          });
         }
         if (driver === "grok") {
           const config = decodeGrokSettings(instance?.config ?? {});
@@ -1474,15 +1486,15 @@ export const HarnessSetupLive = Layer.effect(
       removeApiKey: (instanceId) => runPromise(removeApiKey("grok", GROK_API_KEY_ENV, instanceId)),
     };
 
-    // Antigravity's sign-in is the daemon's own Antigravity's (AntigravityAcpSupport).
-    const antigravityEnv = () =>
+    // Antigravity's sign-in is per instance: isolated profile folder (`ANTIGRAVITY_PROFILE_DIR`)
+    // for added connections, or the computer's default Antigravity for the built-in slot.
+    const antigravityEnv = (instanceId?: ProviderInstanceId) =>
       runPromise(
         serverSettings.getSettings.pipe(
           Effect.map((settings) => {
-            const instance =
-              deriveProviderInstanceConfigMap(settings)[
-                defaultInstanceIdForDriver(ProviderDriverKind.make("antigravity"))
-              ];
+            const targetId =
+              instanceId ?? defaultInstanceIdForDriver(ProviderDriverKind.make("antigravity"));
+            const instance = deriveProviderInstanceConfigMap(settings)[targetId];
             return mergeProviderInstanceEnvironment(instance?.environment, baseEnv);
           }),
         ),
@@ -1490,12 +1502,13 @@ export const HarnessSetupLive = Layer.effect(
     const antigravity: AntigravitySetupStore = {
       install: async (logLine) =>
         installAntigravityCli(await defaultAntigravityInstallDeps(logLine, baseEnv)),
-      auth: () => antigravityEnv().then((env) => probeAntigravityAuth(env)),
-      storeApiKey: (apiKey) =>
-        runPromise(storeApiKey("antigravity", ANTIGRAVITY_API_KEY_ENV, apiKey)),
-      removeApiKey: () => runPromise(removeApiKey("antigravity", ANTIGRAVITY_API_KEY_ENV)),
-      clearFileSignIn: () =>
-        antigravityEnv().then(async (env) => {
+      auth: (instanceId) => antigravityEnv(instanceId).then((env) => probeAntigravityAuth(env)),
+      storeApiKey: (apiKey, instanceId) =>
+        runPromise(storeApiKey("antigravity", ANTIGRAVITY_API_KEY_ENV, apiKey, instanceId)),
+      removeApiKey: (instanceId) =>
+        runPromise(removeApiKey("antigravity", ANTIGRAVITY_API_KEY_ENV, instanceId)),
+      clearFileSignIn: (instanceId) =>
+        antigravityEnv(instanceId).then(async (env) => {
           const file = antigravityTokenFile(env);
           const existed = await access(file).then(
             () => true,
@@ -1598,6 +1611,7 @@ export const HarnessSetupLive = Layer.effect(
                 home: homeDir,
                 folder,
                 claudeDir: nodePath.join(homeDir, ".claude"),
+                geminiDir: nodePath.join(homeDir, ".gemini"),
               }),
             catch: (error) => fail("failed", describeError(error)),
           });

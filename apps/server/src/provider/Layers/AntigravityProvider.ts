@@ -26,17 +26,14 @@ import { createModelCapabilities } from "@t3tools/shared/model";
 import type * as EffectAcpSchema from "effect-acp/schema";
 
 import {
-  ANTIGRAVITY_ACP_ARGS,
   ANTIGRAVITY_DISPLAY_NAME,
   type AntigravityAuthState,
   antigravityAuthMethodFor,
   antigravityClientInfo,
-  antigravityCredentialStore,
   antigravityModelOptions,
-  antigravityProcessEnvironment,
   antigravityThinkingConfig,
-  findLinuxCaBundle,
   isAntigravityVersionSupported,
+  prepareAntigravityLaunch,
   probeAntigravityAuth,
 } from "../acp/AntigravityAcpSupport.ts";
 import {
@@ -278,14 +275,10 @@ export async function probeAntigravityConfigOptions(input: {
   readonly timeoutMs?: number;
 }): Promise<ReadonlyArray<ConfigOption> | undefined> {
   const cwd = await mkdtemp(nodePath.join(os.tmpdir(), "uno-antigravity-probe-"));
-  const caBundlePath = await findLinuxCaBundle(input.environment);
-  const env = antigravityProcessEnvironment(input.environment, {
-    store: await antigravityCredentialStore(input.environment),
-    ...(caBundlePath ? { caBundlePath } : {}),
-  });
-  const child = spawn(input.executable, [...ANTIGRAVITY_ACP_ARGS], {
+  const launch = await prepareAntigravityLaunch(input.environment);
+  const child = spawn(input.executable, [...launch.acpArgs], {
     cwd,
-    env,
+    env: launch.environment,
     stdio: ["pipe", "pipe", "ignore"],
     windowsHide: true,
   });

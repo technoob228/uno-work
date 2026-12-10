@@ -1,7 +1,7 @@
 // Cases ported from upstream T3 Code (pingdotgg/t3code, MIT:
 // AntigravityProtocol.test.ts, antigravityAuthSupport.test.ts,
 // AntigravityAcpSupport.test.ts) and adapted to Uno Work's ACP layer.
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readlink, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import nodePath from "node:path";
 
@@ -9,11 +9,19 @@ import type * as EffectAcpSchema from "effect-acp/schema";
 import { describe, expect, it } from "vitest";
 
 import {
+  ANTIGRAVITY_ADC_CREDENTIALS_ENV,
   ANTIGRAVITY_API_KEY_ENV,
+  ANTIGRAVITY_AUTH_METHOD_AGENT_PLATFORM,
+  ANTIGRAVITY_AUTH_METHOD_ENV,
+  ANTIGRAVITY_GCP_LOCATION_ENV,
+  ANTIGRAVITY_GCP_PROJECT_ENV,
+  ANTIGRAVITY_PROFILE_DIR_ENV,
+  antigravityAcpArgs,
   antigravityAuthMethodFor,
   antigravityAutoApprove,
   antigravityClientInfo,
   antigravityCredentialStore,
+  antigravityLoginArgs,
   antigravityLoginResponse,
   antigravityModeFor,
   antigravityProcessEnvironment,
@@ -29,11 +37,14 @@ import {
   legacyAntigravityFamily,
   makeAntigravitySessionUpdateTransform,
   makeAntigravityUserInputResponse,
+  materializeAntigravityShadowHome,
   parseAntigravityAuthorizationUrl,
   planAntigravityModelSelection,
+  prepareAntigravityLaunch,
   probeAntigravityAuth,
   sanitizeAntigravityToolPayload,
 } from "./AntigravityAcpSupport.ts";
+import { accountFolder, newAccountInstanceId, removeAccountFolder } from "../providerAccounts.ts";
 
 const loopbackUrl =
   "https://accounts.google.com/o/oauth2/v2/auth?response_type=code" +
@@ -186,9 +197,151 @@ describe("Antigravity sign-in state", () => {
     expect(await antigravityCredentialStore(signedIn, "darwin")).toBe("file");
   });
 
-  it("authenticates with the key when one is stored", () => {
+  it("authenticates with the key or Agent Platform when configured", () => {
     expect(antigravityAuthMethodFor({ [ANTIGRAVITY_API_KEY_ENV]: "k" })).toBe("gemini-api-key");
+    expect(
+      antigravityAuthMethodFor({
+        [ANTIGRAVITY_AUTH_METHOD_ENV]: ANTIGRAVITY_AUTH_METHOD_AGENT_PLATFORM,
+      }),
+    ).toBe("agent-platform");
+    expect(antigravityAuthMethodFor({ [ANTIGRAVITY_GCP_PROJECT_ENV]: "work-proj" })).toBe(
+      "agent-platform",
+    );
     expect(antigravityAuthMethodFor({})).toBe("oauth-personal");
+  });
+
+  it("isolates profile-dir connections from the OS keyring and passes --gemini-dir", async () => {
+    const profileDir = await mkdtemp(nodePath.join(os.tmpdir(), "agy-iso-"));
+    try {
+      const isolatedEnv = { [ANTIGRAVITY_PROFILE_DIR_ENV]: profileDir };
+      expect(antigravityAcpArgs({})).toEqual(["acp"]);
+      expect(antigravityAcpArgs(isolatedEnv)).toEqual(["acp", "--gemini-dir", profileDir]);
+      expect(antigravityLoginArgs({})).toEqual(["acp", "--login"]);
+      expect(antigravityLoginArgs(isolatedEnv)).toEqual([
+        "acp",
+        "--gemini-dir",
+        profileDir,
+        "--login",
+      ]);
+
+      // Even on darwin, an isolated profile never falls back to the shared OS Keychain.
+      expect(await antigravityCredentialStore(isolatedEnv, "darwin")).toBe("file");
+      expect((await probeAntigravityAuth(isolatedEnv, "darwin")).status).toBe("unauthenticated");
+
+      const tokenFile = antigravityTokenFile(isolatedEnv);
+      await mkdir(nodePath.dirname(tokenFile), { recursive: true });
+      await writeFile(tokenFile, JSON.stringify({ token: { refresh_token: "r2" } }));
+      expect((await probeAntigravityAuth(isolatedEnv, "darwin")).type).toBe("google-file");
+    } finally {
+      await rm(profileDir, { recursive: true, force: true });
+    }
+  });
+
+  it("supports Google Cloud Agent Platform (ADC) with project/location and optional credentials file", async () => {
+    const dir = await mkdtemp(nodePath.join(os.tmpdir(), "agy-gcp-"));
+    try {
+      const missingEnv = {
+        [ANTIGRAVITY_PROFILE_DIR_ENV]: nodePath.join(dir, "profile"),
+        [ANTIGRAVITY_AUTH_METHOD_ENV]: ANTIGRAVITY_AUTH_METHOD_AGENT_PLATFORM,
+        [ANTIGRAVITY_GCP_PROJECT_ENV]: "work-gcp-123",
+        [ANTIGRAVITY_GCP_LOCATION_ENV]: "us-central1",
+        [ANTIGRAVITY_ADC_CREDENTIALS_ENV]: nodePath.join(dir, "missing-adc.json"),
+      };
+      const missing = await probeAntigravityAuth(missingEnv, "linux", dir);
+      expect(missing.status).toBe("unauthenticated");
+      expect(missing.message).toMatch(/gcloud auth application-default login/);
+
+      const adcPath = nodePath.join(dir, "adc.json");
+      await writeFile(adcPath, JSON.stringify({ type: "authorized_user" }));
+      const readyEnv = {
+        ...missingEnv,
+        [ANTIGRAVITY_ADC_CREDENTIALS_ENV]: adcPath,
+      };
+      const ready = await probeAntigravityAuth(readyEnv, "darwin", dir);
+      expect(ready).toEqual({
+        status: "authenticated",
+        type: "agent-platform",
+        label: "Google Cloud · work-gcp-123",
+      });
+
+      const launch = await prepareAntigravityLaunch(readyEnv, {
+        platform: "darwin",
+        homeDir: dir,
+      });
+      expect(launch.acpArgs).toEqual(["acp", "--gemini-dir", nodePath.join(dir, "profile")]);
+      expect(launch.environment.GOOGLE_CLOUD_PROJECT).toBe("work-gcp-123");
+      expect(launch.environment.GOOGLE_CLOUD_LOCATION).toBe("us-central1");
+      expect(launch.environment.GOOGLE_APPLICATION_CREDENTIALS).toBe(adcPath);
+      expect(launch.environment.SSH_CONNECTION).toBeUndefined();
+      expect(launch.environment.HOME).toBeUndefined();
+
+      const settings = JSON.parse(
+        await readFile(nodePath.join(dir, "profile", "antigravity-cli", "settings.json"), "utf8"),
+      ) as { auth?: { type?: string }; gcp?: { project?: string; location?: string } };
+      expect(settings.auth?.type).toBe("agent-platform");
+      expect(settings.gcp).toEqual({ project: "work-gcp-123", location: "us-central1" });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("materializes a macOS shadow HOME without Library/Keychains and cleans up safely", async () => {
+    const fakeHome = await mkdtemp(nodePath.join(os.tmpdir(), "agy-shome-"));
+    try {
+      await mkdir(nodePath.join(fakeHome, ".ssh"), { recursive: true });
+      await writeFile(nodePath.join(fakeHome, ".gitconfig"), "[user]\nname = Test\n");
+      await mkdir(nodePath.join(fakeHome, "Library", "Application Support"), { recursive: true });
+      await mkdir(nodePath.join(fakeHome, "Library", "Keychains"), { recursive: true });
+      await writeFile(
+        nodePath.join(fakeHome, "Library", "Keychains", "login.keychain-db"),
+        "real-keychain",
+      );
+
+      const profileDir = accountFolder(fakeHome, newAccountInstanceId("antigravity"));
+      const shadowHome = await materializeAntigravityShadowHome({
+        profileDir,
+        realHome: fakeHome,
+      });
+      expect(shadowHome).toBe(nodePath.join(profileDir, ".home"));
+      expect(await readlink(nodePath.join(shadowHome!, ".gemini"))).toBe(profileDir);
+      expect(await readlink(nodePath.join(shadowHome!, ".ssh"))).toBe(
+        nodePath.join(fakeHome, ".ssh"),
+      );
+      expect(await readlink(nodePath.join(shadowHome!, "Library", "Application Support"))).toBe(
+        nodePath.join(fakeHome, "Library", "Application Support"),
+      );
+      await expect(lstat(nodePath.join(shadowHome!, "Library", "Keychains"))).rejects.toThrow();
+      await expect(lstat(nodePath.join(shadowHome!, ".uno-accounts"))).rejects.toThrow();
+
+      // Darwin OAuth launch uses shadow HOME; Linux leaves HOME untouched.
+      const darwinLaunch = await prepareAntigravityLaunch(
+        { PATH: "/usr/bin", HOME: fakeHome, [ANTIGRAVITY_PROFILE_DIR_ENV]: profileDir },
+        { platform: "darwin", homeDir: fakeHome },
+      );
+      expect(darwinLaunch.environment.HOME).toBe(shadowHome);
+      expect(darwinLaunch.environment.GEMINI_HOME).toBe(profileDir);
+      expect(darwinLaunch.environment.SSH_CONNECTION).toBe("127.0.0.1 0 127.0.0.1 0");
+      expect(darwinLaunch.acpArgs).toEqual(["acp", "--gemini-dir", profileDir]);
+
+      const linuxLaunch = await prepareAntigravityLaunch(
+        { PATH: "/usr/bin", HOME: fakeHome, [ANTIGRAVITY_PROFILE_DIR_ENV]: profileDir },
+        { platform: "linux", homeDir: fakeHome },
+      );
+      expect(linuxLaunch.environment.HOME).toBe(fakeHome);
+      expect(linuxLaunch.environment.GEMINI_HOME).toBe(profileDir);
+
+      // Removing the account folder never deletes anything in realHome or Keychains.
+      expect(await removeAccountFolder(fakeHome, profileDir)).toBe(true);
+      expect(
+        await readFile(
+          nodePath.join(fakeHome, "Library", "Keychains", "login.keychain-db"),
+          "utf8",
+        ),
+      ).toBe("real-keychain");
+      expect(await readFile(nodePath.join(fakeHome, ".gitconfig"), "utf8")).toContain("Test");
+    } finally {
+      await rm(fakeHome, { recursive: true, force: true });
+    }
   });
 });
 

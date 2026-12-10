@@ -240,8 +240,8 @@ export type ProviderConnectionAuthPreset = typeof ProviderConnectionAuthPreset.T
 
 /**
  * Add a provider connection / account instance (unlimited count per driver for
- * every multi-instance harness: Claude, Codex, Gemini, Grok, Cursor, OpenCode,
- * Hermes, custom harnesses).
+ * every multi-instance harness: Claude, Codex, Antigravity, Gemini, Grok,
+ * Cursor, OpenCode, Hermes, custom harnesses).
  *
  * Supports separate subscriptions (OAuth in an isolated sign-in folder), API
  * keys, AWS Bedrock, Google Vertex, or custom endpoints — each with its own

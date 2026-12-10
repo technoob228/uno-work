@@ -1,7 +1,10 @@
 import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts";
 import { describe, expect, it } from "vitest";
 
-import type { AntigravityAuthState } from "../acp/AntigravityAcpSupport.ts";
+import {
+  ANTIGRAVITY_PROFILE_DIR_ENV,
+  type AntigravityAuthState,
+} from "../acp/AntigravityAcpSupport.ts";
 import { makeHarnessSetupRunner } from "./HarnessSetupService.ts";
 import type { HarnessProcessSpawnInput } from "./harnessProcess.ts";
 
@@ -16,13 +19,63 @@ interface FakeProcess {
   readonly stdin: string[];
 }
 
+interface AntigravitySlotState {
+  auth: AntigravityAuthState;
+  storedKey: string | undefined;
+  file: boolean;
+}
+
 function makeAntigravity(
-  initial: { auth?: AntigravityAuthState; storedKey?: string; file?: boolean } = {},
+  initial: {
+    auth?: AntigravityAuthState;
+    storedKey?: string;
+    file?: boolean;
+    slots?: Record<string, Partial<AntigravitySlotState>>;
+  } = {},
 ) {
-  const state = {
+  const slots = new Map<string, AntigravitySlotState>();
+  const defaultSlot: AntigravitySlotState = {
     auth: initial.auth ?? ({ status: "unauthenticated" } as AntigravityAuthState),
     storedKey: initial.storedKey,
     file: initial.file ?? false,
+  };
+  slots.set("antigravity", defaultSlot);
+  for (const [id, slot] of Object.entries(initial.slots ?? {})) {
+    slots.set(id, {
+      auth: slot.auth ?? ({ status: "unauthenticated" } as AntigravityAuthState),
+      storedKey: slot.storedKey,
+      file: slot.file ?? false,
+    });
+  }
+  const slotOf = (instanceId?: ProviderInstanceId): AntigravitySlotState => {
+    const key = instanceId ?? "antigravity";
+    let existing = slots.get(key);
+    if (!existing) {
+      existing = { auth: { status: "unauthenticated" }, storedKey: undefined, file: false };
+      slots.set(key, existing);
+    }
+    return existing;
+  };
+  const state = {
+    get auth() {
+      return defaultSlot.auth;
+    },
+    set auth(value: AntigravityAuthState) {
+      defaultSlot.auth = value;
+    },
+    get storedKey() {
+      return defaultSlot.storedKey;
+    },
+    set storedKey(value: string | undefined) {
+      defaultSlot.storedKey = value;
+    },
+    get file() {
+      return defaultSlot.file;
+    },
+    set file(value: boolean) {
+      defaultSlot.file = value;
+    },
+    slots,
     installs: 0,
   };
   const processes: FakeProcess[] = [];
@@ -48,14 +101,20 @@ function makeAntigravity(
       managed: false,
     }),
     probeUvAvailable: async () => true,
-    resolveCliEnvironment: async () => ({
+    resolveCliEnvironment: async (_driver, instanceId) => ({
       binaryPath: "/home/unowork/.local/share/uno-work/antigravity/versions/1.5.16/antigravity",
-      env: { SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0", AGY_ACP_FORCE_FILE_STORAGE: "1" },
+      env: {
+        SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0",
+        AGY_ACP_FORCE_FILE_STORAGE: "1",
+        ...(instanceId
+          ? { [ANTIGRAVITY_PROFILE_DIR_ENV]: `/home/unowork/.uno-accounts/${instanceId}` }
+          : {}),
+      },
     }),
     storeClaudeApiKey: async () => {},
     removeClaudeApiKey: async () => false,
-    refreshProvider: async (driver) => {
-      refreshed.push(driver);
+    refreshProvider: async (driver, instanceId) => {
+      refreshed.push(instanceId ?? driver);
     },
     makeJobId: () => `job-${(counter += 1)}`,
     antigravity: {
@@ -64,19 +123,21 @@ function makeAntigravity(
         log("Checksum verified.");
         return { version: "1.5.16" };
       },
-      auth: async () => state.auth,
-      storeApiKey: async (apiKey) => {
-        state.storedKey = apiKey;
+      auth: async (instanceId) => slotOf(instanceId).auth,
+      storeApiKey: async (apiKey, instanceId) => {
+        slotOf(instanceId).storedKey = apiKey;
       },
-      removeApiKey: async () => {
-        const had = state.storedKey !== undefined;
-        state.storedKey = undefined;
+      removeApiKey: async (instanceId) => {
+        const slot = slotOf(instanceId);
+        const had = slot.storedKey !== undefined;
+        slot.storedKey = undefined;
         return had;
       },
-      clearFileSignIn: async () => {
-        const had = state.file;
-        state.file = false;
-        if (state.auth.type === "google-file") state.auth = { status: "unauthenticated" };
+      clearFileSignIn: async (instanceId) => {
+        const slot = slotOf(instanceId);
+        const had = slot.file;
+        slot.file = false;
+        if (slot.auth.type === "google-file") slot.auth = { status: "unauthenticated" };
         return had;
       },
     },
@@ -168,15 +229,56 @@ describe("Antigravity setup", () => {
     expect(h.processes).toHaveLength(0);
   });
 
-  it("has no second account", () => {
-    const h = makeAntigravity();
-    expect(() =>
-      h.runner.authStart({
-        driver: "antigravity",
-        method: "oauth",
-        instanceId: "antigravity_account_1" as ProviderInstanceId,
-      }),
-    ).toThrow(/one account per computer/);
+  it("signs in, stores API keys, and signs out a second Antigravity account in its own --gemini-dir", async () => {
+    const workId = "antigravity_account_work1234" as ProviderInstanceId;
+    const h = makeAntigravity({
+      auth: { status: "authenticated", type: "google-keyring", label: "Google account" },
+      slots: {
+        [workId]: { auth: { status: "unauthenticated" }, file: false },
+      },
+    });
+    const { jobId } = h.runner.authStart({
+      driver: "antigravity",
+      method: "oauth",
+      instanceId: workId,
+    });
+    await tick();
+    const child = h.latest();
+    expect(child.input.args).toEqual([
+      "acp",
+      "--gemini-dir",
+      `/home/unowork/.uno-accounts/${workId}`,
+      "--login",
+    ]);
+    child.input.onOutput(LOGIN_OUTPUT);
+    h.runner.authSubmitCode({ jobId, code: "4/0Ab-work_2" });
+    expect(child.stdin).toEqual(["4/0Ab-work_2\n"]);
+    child.input.onExit({ code: 0, signal: null });
+    await h.runner.drain();
+    expect(h.runner.authStatus({ jobId }).state).toBe("succeeded");
+    expect(h.refreshed).toEqual([workId]);
+
+    // API key on the second account leaves the default slot untouched.
+    const keyJob = h.runner.authStart({
+      driver: "antigravity",
+      method: "apiKey",
+      apiKey: "AIza-WORK-KEY",
+      instanceId: workId,
+    });
+    await h.runner.drain();
+    expect(h.runner.authStatus({ jobId: keyJob.jobId }).state).toBe("succeeded");
+    expect(h.state.slots.get(workId)?.storedKey).toBe("AIza-WORK-KEY");
+    expect(h.state.storedKey).toBeUndefined();
+
+    // Signing out the second account clears only its own credentials and never trips the app keyring error.
+    h.state.slots.get(workId)!.auth = { status: "authenticated", type: "google-file" };
+    h.state.slots.get(workId)!.file = true;
+    await expect(
+      h.runner.authSignOut({ driver: "antigravity", instanceId: workId }),
+    ).resolves.toEqual({ driver: "antigravity", signedOut: true });
+    expect(h.state.slots.get(workId)?.file).toBe(false);
+    expect(h.state.slots.get(workId)?.storedKey).toBeUndefined();
+    expect(h.state.auth.type).toBe("google-keyring");
   });
 
   it("signs out of Uno Work's own sign-in and key", async () => {
