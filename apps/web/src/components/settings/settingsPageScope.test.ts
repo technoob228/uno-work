@@ -15,15 +15,18 @@ describe("settingsPageScope", () => {
     expect(settingsPageScope("/settings/environment/env-1/diagnostics")).toEqual({
       kind: "computer",
     });
+    // 09.12: Computer settings picks its computer on the page.
+    expect(settingsPageScope("/settings/computer")).toEqual({ kind: "computer" });
   });
 
   it("names the owner where nothing can be picked", () => {
-    expect(settingsPageScope("/settings/account")).toEqual({ kind: "owned", owner: "account" });
     expect(settingsPageScope("/settings/app/general")).toEqual({ kind: "owned", owner: "device" });
   });
 
-  it("stays out of pages it knows nothing about", () => {
+  it("stays out of pages that say it in their own heading", () => {
     expect(settingsPageScope("/settings/workspace")).toBeNull();
+    expect(settingsPageScope("/settings/account")).toBeNull();
+    expect(settingsPageScope("/settings/connectors")).toBeNull();
   });
 
   it("says plainly who owns a page", () => {

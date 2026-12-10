@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   APP_NAV_GROUP_HEADING,
+  activeSettingsNavPath,
   buildSettingsNavGroups,
   isSimpleSettingsPath,
   machineNavGroupHeading,
@@ -11,29 +12,86 @@ import {
 const BOX = { environmentId: "env-box" as EnvironmentId, label: "Office box" };
 const allFlagsOn = () => true;
 
-describe("buildSettingsNavGroups", () => {
-  it("splits entries into this app and the machine being configured", () => {
+const MAIN_LABELS = [
+  ["Uno account", ["Account", "Connectors", "Assistants & phone"]],
+  ["AI", ["Models & agents", "Skills"]],
+  [
+    "Computers",
+    ["All computers", "Computer settings", "Agents on my computer", "Projects", "Security"],
+  ],
+  ["This app", ["General", "Keyboard", "Browser", "Developer"]],
+] as const;
+
+describe("settings nav (overhaul 09.12)", () => {
+  it("groups the everyday pages by what they belong to, without Dev mode", () => {
     const groups = buildSettingsNavGroups({
       isWebApp: false,
       isFlagEnabled: allFlagsOn,
       machine: BOX,
+      mode: "simple",
     });
+    expect(
+      groups.map((group) => [group.heading, group.entries.map((entry) => entry.label)]),
+    ).toEqual(MAIN_LABELS);
+  });
 
+  it("always lists Connectors, with or without Dev mode", () => {
+    for (const mode of ["simple", "developer"] as const) {
+      const groups = buildSettingsNavGroups({
+        isWebApp: true,
+        isFlagEnabled: (flag) => flag === undefined,
+        machine: null,
+        mode,
+      });
+      expect(groups[0]!.entries.map((entry) => entry.to)).toContain("/settings/connectors");
+    }
+  });
+
+  it("keeps the same main groups in Dev mode and adds the developer tools after them", () => {
+    const groups = buildSettingsNavGroups({
+      isWebApp: false,
+      isFlagEnabled: allFlagsOn,
+      machine: BOX,
+      mode: "developer",
+    });
     expect(groups.map((group) => group.heading)).toEqual([
+      "Uno account",
+      "AI",
+      "Computers",
+      "This app",
       APP_NAV_GROUP_HEADING,
       "Machine: Office box",
     ]);
+  });
 
-    const [app, machine] = groups;
-    expect(app!.entries.map((entry) => entry.to)).toEqual([
-      "/settings/app/general",
+  it("lists nothing twice in Dev mode", () => {
+    const groups = buildSettingsNavGroups({
+      isWebApp: true,
+      isFlagEnabled: allFlagsOn,
+      machine: BOX,
+      mode: "developer",
+    });
+    const paths = groups.flatMap((group) => group.entries.map((entry) => entry.to));
+    expect(new Set(paths).size).toBe(paths.length);
+    const labels = groups
+      .filter((group) => group.kind !== "machine")
+      .flatMap((group) => group.entries.map((entry) => entry.label));
+    expect(new Set(labels).size).toBe(labels.length);
+  });
+
+  it("gives developer tools only what the main groups don't have", () => {
+    const groups = buildSettingsNavGroups({
+      isWebApp: false,
+      isFlagEnabled: allFlagsOn,
+      machine: BOX,
+      mode: "classic",
+    });
+    const [tools, machine] = groups;
+    expect(tools!.entries.map((entry) => entry.to)).toEqual([
       "/settings/app/connections",
       "/settings/app/phone",
-      "/settings/app/browser",
       "/settings/app/labs",
       "/settings/vault",
-      "/settings/workspace",
-      "/settings/computer-access",
       "/settings/extensions",
     ]);
     expect(machine!.entries.map((entry) => entry.to)).toEqual([
@@ -49,124 +107,52 @@ describe("buildSettingsNavGroups", () => {
     ]);
   });
 
-  it("shows only the app group before any machine is known", () => {
-    const groups = buildSettingsNavGroups({
-      isWebApp: false,
-      isFlagEnabled: allFlagsOn,
-      machine: null,
-    });
-
-    expect(groups).toHaveLength(1);
-    expect(groups[0]!.kind).toBe("app");
-  });
-
   it("hides flagged entries when their flag is off", () => {
     const groups = buildSettingsNavGroups({
       isWebApp: false,
       isFlagEnabled: (flag) => flag === undefined,
       machine: BOX,
+      mode: "developer",
     });
-
-    expect(groups[0]!.entries.map((entry) => entry.label)).toEqual([
-      "General",
-      "Connections",
-      "Phone",
-      "Labs",
-      "My machines",
-      "Computer access",
-    ]);
+    const labels = groups.flatMap((group) => group.entries.map((entry) => entry.label));
+    expect(labels).not.toContain("Browser");
+    expect(labels).not.toContain("Credentials");
+    expect(labels).not.toContain("Extensions");
   });
 
-  it("calls the machine's general page the account in the browser build", () => {
+  it("shows no machine group before any machine is known", () => {
     const groups = buildSettingsNavGroups({
-      isWebApp: true,
+      isWebApp: false,
       isFlagEnabled: allFlagsOn,
-      machine: BOX,
+      machine: null,
+      mode: "developer",
     });
-
-    const machine = groups[1]!;
-    expect(machine.entries[0]).toMatchObject({
-      label: "Account",
-      to: "/settings/environment/env-box/general",
-    });
+    expect(groups.some((group) => group.kind === "machine")).toBe(false);
   });
 
   it("names the machine in plain words", () => {
     expect(machineNavGroupHeading("Home Mac")).toBe("Machine: Home Mac");
   });
-});
-
-describe("simple settings (01.10)", () => {
-  it("shows the simple entries without Dev mode", () => {
-    const groups = buildSettingsNavGroups({
-      isWebApp: true,
-      isFlagEnabled: allFlagsOn,
-      machine: BOX,
-      mode: "simple",
-    });
-    expect(groups).toHaveLength(1);
-    expect(groups[0]!.entries.map((entry) => entry.label)).toEqual([
-      "Account & plan",
-      "AI",
-      "Connectors",
-      "Skills",
-      "Assistants & phone",
-      "Projects",
-      "Computer",
-      "My computer",
-      "Security",
-      "Keyboard",
-      "Developer",
-    ]);
-  });
-
-  it("puts everything after the five in Dev mode", () => {
-    const groups = buildSettingsNavGroups({
-      isWebApp: false,
-      isFlagEnabled: allFlagsOn,
-      machine: BOX,
-      mode: "developer",
-    });
-    expect(groups.map((group) => group.kind)).toEqual(["simple", "app", "machine"]);
-    expect(groups[1]!.entries.map((entry) => entry.label)).toContain("Labs");
-    expect(groups[2]!.entries.map((entry) => entry.label)).toContain("Harnesses");
-  });
 
   it("knows its pages", () => {
     expect(isSimpleSettingsPath("/settings/ai")).toBe(true);
     expect(isSimpleSettingsPath("/settings/connectors")).toBe(true);
-    expect(isSimpleSettingsPath("/settings/skills")).toBe(true);
-    expect(isSimpleSettingsPath("/settings/my-computer")).toBe(true);
-    expect(isSimpleSettingsPath("/settings/app/general")).toBe(false);
-  });
-});
-
-describe("gating 28.10: Connectors and Skills only with the assistants update", () => {
-  const labels = (assistantsUpdate: boolean) =>
-    buildSettingsNavGroups({
-      isWebApp: false,
-      isFlagEnabled: () => true,
-      machine: null,
-      mode: "simple",
-      assistantsUpdate,
-    })[0]!.entries.map((entry) => entry.label);
-
-  it("without it Connectors and Skills step aside", () => {
-    expect(labels(false)).toEqual([
-      "Account & plan",
-      "AI",
-      "Assistants & phone",
-      "Projects",
-      "Computer",
-      "My computer",
-      "Security",
-      "Keyboard",
-      "Developer",
-    ]);
+    expect(isSimpleSettingsPath("/settings/workspace")).toBe(true);
+    expect(isSimpleSettingsPath("/settings/app/general")).toBe(true);
+    expect(isSimpleSettingsPath("/settings/app/labs")).toBe(false);
   });
 
-  it("with it Connectors and Skills are there", () => {
-    expect(labels(true)).toContain("Connectors");
-    expect(labels(true)).toContain("Skills");
+  it("lights the main entry a raw page belongs to without Dev mode", () => {
+    expect(activeSettingsNavPath("/settings/environment/e/providers", false)).toBe("/settings/ai");
+    expect(activeSettingsNavPath("/settings/environment/e/assistants", false)).toBe(
+      "/settings/assistants-phone",
+    );
+    expect(activeSettingsNavPath("/settings/environment/e/archived", false)).toBe(
+      "/settings/computer",
+    );
+    expect(activeSettingsNavPath("/settings/computer-access", false)).toBe("/settings/computer");
+    expect(activeSettingsNavPath("/settings/environment/e/providers", true)).toBe(
+      "/settings/environment/e/providers",
+    );
   });
 });

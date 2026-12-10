@@ -302,7 +302,7 @@ await step("An imported chat on a tool computer → Continue in the cloud", asyn
   await shot("b05-imported-continued");
 });
 
-await step("Settings → My machines: one Add computer, no trash", async () => {
+await step("Settings → All computers: one Add computer, no trash", async () => {
   await go("#/settings/workspace");
   await id("settings-add-computer").waitFor({ timeout: 10_000 });
   expect("No trash", String(await page.getByRole("button", { name: /^Remove / }).count()), "0");

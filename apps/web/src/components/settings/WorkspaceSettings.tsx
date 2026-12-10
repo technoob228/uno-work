@@ -406,7 +406,7 @@ export function WorkspaceSettings() {
   if (!registryEnvironmentId) {
     return (
       <SettingsPageContainer>
-        <SettingsSection title="My machines" titleAddon={<Explain term="myMachines" technical />}>
+        <SettingsSection title="All computers" titleAddon={<Explain term="myMachines" technical />}>
           <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
             <p className="text-sm text-foreground">No machine connected yet.</p>
             <p className="max-w-sm text-xs text-muted-foreground">
@@ -444,7 +444,7 @@ export function WorkspaceSettings() {
   return (
     <SettingsPageContainer>
       <SettingsSection
-        title="My machines"
+        title="All computers"
         titleAddon={<Explain term="myMachines" technical />}
         headerAction={
           <Button
@@ -1023,7 +1023,7 @@ export function WorkspaceSettings() {
           <SettingsSection title="Uno boxes">
             <SettingsRow
               title="Boxes on this account"
-              description="Computers on your Uno account. To use one here, press Connect next to it in My machines above — it is woken up if needed."
+              description="Computers on your Uno account. To use one here, press Connect next to it in All computers above — it is woken up if needed."
             />
             <div className="flex flex-col gap-2 px-4 pb-3 sm:px-5">
               {!cloud?.connected ? (

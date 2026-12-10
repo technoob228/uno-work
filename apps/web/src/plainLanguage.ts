@@ -108,8 +108,8 @@ export const PLAIN_TERMS: Readonly<Record<PlainTerm, PlainTermEntry>> = {
     technical: "checkpoint",
   },
   myMachines: {
-    label: "My machines",
-    plural: "My machines",
+    label: "All computers",
+    plural: "All computers",
     explanation: "Every computer and box this app can send work to.",
     technical: "workspace registry",
   },
