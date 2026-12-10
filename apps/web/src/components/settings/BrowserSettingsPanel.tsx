@@ -12,6 +12,7 @@ import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { FeatureDisabledPanel } from "./FeatureDisabledPanel";
+import { BrowserSubNav } from "./BrowserSubNav";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 
 export function BrowserSettingsPanel() {
@@ -85,6 +86,7 @@ export function BrowserSettingsPanel() {
 
   return (
     <SettingsPageContainer>
+      <BrowserSubNav />
       <SettingsSection title="Browser profile" icon={<GlobeIcon className="size-3.5" />}>
         <SettingsRow
           title="Sessions and cookies"

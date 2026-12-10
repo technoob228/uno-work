@@ -6,6 +6,8 @@
  *
  * @module components/settings/ProjectsListSettings
  */
+import { useNavigate } from "@tanstack/react-router";
+import { ArrowLeftIcon } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -17,10 +19,22 @@ import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsL
 import { useSettingsScope } from "./SettingsScopeContext";
 
 export function ProjectsListSettings() {
+  const navigate = useNavigate();
   const { groups } = useSettingsScope();
   const [target, setTarget] = useState<ProjectSettingsTarget | null>(null);
   return (
     <SettingsPageContainer>
+      <div className="px-1">
+        <Button
+          size="xs"
+          variant="ghost"
+          className="gap-1.5 text-muted-foreground hover:text-foreground"
+          onClick={() => void navigate({ to: "/settings/computer", replace: true })}
+        >
+          <ArrowLeftIcon className="size-3.5" />
+          Back to Computers
+        </Button>
+      </div>
       <SettingsSection title="Projects">
         {groups.length === 0 ? (
           <SettingsRow title="No projects" description="Projects you add show up here." />

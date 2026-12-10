@@ -52,6 +52,7 @@ import {
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AppearanceLayoutSection } from "./AppearanceLayoutSection";
+import { AppSubNav } from "./AppSubNav";
 import { NotificationsSection } from "./NotificationsSection";
 import { changedDeviceSettingLabels, deviceRestorePatch } from "./settingsRestore.logic";
 import {
@@ -708,6 +709,7 @@ export function GeneralSettingsPanel({
 
   return (
     <SettingsPageContainer>
+      <AppSubNav />
       {before}
       <SettingsSection title="Appearance & sidebar">
         <SettingsRow

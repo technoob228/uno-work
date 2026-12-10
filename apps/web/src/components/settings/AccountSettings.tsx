@@ -397,9 +397,9 @@ export function AccountSettings() {
           />
           <OverviewLinkRow
             icon={<SparklesIcon />}
-            title="AI & provider accounts"
-            description="Your personal and work Claude, ChatGPT, Antigravity and other AI logins — configured per computer, separate from your Uno account."
-            onClick={() => void navigate({ to: "/settings/ai", hash: "provider-accounts" })}
+            title="AI Providers & connections"
+            description="Connect Claude, ChatGPT, Antigravity, Grok, AWS Bedrock or API keys — configured per computer, separate from your Uno account."
+            onClick={() => void navigate({ to: "/settings/ai" })}
             testId="account-link-ai-providers"
           />
           <OverviewLinkRow

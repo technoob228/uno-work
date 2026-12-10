@@ -20,6 +20,8 @@ export interface SettingsScopeSearch {
   project?: string | undefined;
   /** A computer's id, or "all". Absent: the path's computer, else all of them. */
   machine?: string | undefined;
+  /** Optional sub-tab within Settings → AI Providers (`?aiTab=models`). */
+  aiTab?: string | undefined;
 }
 
 export interface ScopeComputer {
@@ -51,9 +53,11 @@ export function validateSettingsScopeSearch(raw: Record<string, unknown>): Setti
     typeof value === "string" && value.trim().length > 0 ? value : undefined;
   const project = stringValue(raw.project);
   const machine = stringValue(raw.machine);
+  const aiTab = stringValue(raw.aiTab);
   return {
     ...(project === undefined ? {} : { project }),
     ...(machine === undefined ? {} : { machine }),
+    ...(aiTab === undefined ? {} : { aiTab }),
   };
 }
 

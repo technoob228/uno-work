@@ -26,6 +26,7 @@ import {
   type KeyRow,
 } from "./KeyboardSettings.logic";
 import { SettingResetButton, SettingsPageContainer, SettingsSection } from "./settingsLayout";
+import { AppSubNav } from "./AppSubNav";
 
 function KeyRowView({
   row,
@@ -124,6 +125,7 @@ export function KeyboardSettings() {
 
   return (
     <SettingsPageContainer>
+      <AppSubNav />
       <div className="relative">
         <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 z-10 size-3.5 -translate-y-1/2 text-muted-foreground" />
         <Input

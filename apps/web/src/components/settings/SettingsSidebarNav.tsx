@@ -1,14 +1,15 @@
 import { useCallback, useMemo } from "react";
-import { ArrowLeftIcon, ChevronDownIcon } from "lucide-react";
+import { ArrowLeftIcon, ChevronDownIcon, CodeIcon } from "lucide-react";
 import { useCanGoBack, useNavigate } from "@tanstack/react-router";
 
 import { isWebApp } from "../../webMode";
-import { useDevMode } from "../../devMode";
+import { setDevMode, useDevMode } from "../../devMode";
 import { type FeatureFlagKey, resolveFeatureFlag } from "../../featureFlags";
 import { useFeatureFlagOverrides } from "../../hooks/useFeatureFlags";
 import { cn } from "../../lib/utils";
 
 import { Menu, MenuGroup, MenuGroupLabel, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Switch } from "../ui/switch";
 import {
   SidebarContent,
   SidebarFooter,
@@ -122,7 +123,19 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       </SidebarContent>
 
       <SidebarSeparator />
-      <SidebarFooter className="p-2">
+      <SidebarFooter className="gap-1 p-2">
+        <div className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground">
+          <span className="inline-flex items-center gap-2 font-medium">
+            <CodeIcon className="size-3.5 shrink-0 text-muted-foreground/70" />
+            <span>Dev mode</span>
+          </span>
+          <Switch
+            checked={devMode}
+            onCheckedChange={(checked) => setDevMode(Boolean(checked))}
+            aria-label="Dev mode"
+            data-testid="settings-dev-mode"
+          />
+        </div>
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton

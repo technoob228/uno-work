@@ -5,12 +5,13 @@
  * with Dev mode (Settings → Developer).
  */
 import { WhereAgentsRunSection } from "../computersLifecycle/WhereAgentsRun";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   ArchiveIcon,
   BotIcon,
   CheckCircle2Icon,
   ChevronRightIcon,
+  FolderKanbanIcon,
   LayersIcon,
   LockIcon,
   PlugIcon,
@@ -55,6 +56,7 @@ import { QRCodeSvg } from "../ui/qr-code";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { AccountSettings } from "./AccountSettings";
+import { AiSubNav, type AiSettingsTab } from "./AiSubNav";
 import { AiProviderKeysSection } from "./AiProviderKeysSection";
 import { AiPlansSection } from "./AiPlansSection";
 import { ComputersSubNav } from "./ComputersSubNav";
@@ -272,274 +274,301 @@ export function AiSettings() {
     };
   }, [environmentId, waitsForSignIn]);
 
+  const rawSearch = useSearch({ strict: false }) as { aiTab?: string };
+  const activeTab: AiSettingsTab = rawSearch.aiTab === "models" ? "models" : "providers";
+
   return (
     <SettingsPageContainer>
-      {/* The one place a model is chosen (13.11 v2); a chat's own picker changes only that chat. */}
-      <SettingsSection title="Model">
-        {environmentId ? (
-          <DefaultModelRoles environmentId={environmentId} />
-        ) : (
-          <NewChatModelRow environmentId={environmentId} />
-        )}
-      </SettingsSection>
+      <AiSubNav activeTab={activeTab} />
 
-      {/* Slot for new-chat defaults (access, prompt suggestions, etc.). */}
-      <SettingsSection title="New chats">
-        <NewChatAccessRow />
-      </SettingsSection>
-
-      {singleComputer ? null : (
-        <p className="px-1 text-sm text-muted-foreground">
-          Everything below is on {activeComputerLabel}.
-        </p>
-      )}
-
-      {apiKey ? (
-        <SettingsSection title="AI">
-          <SettingsRow
-            title="Uno AI"
-            description="AI time this month, premium credit and your balance."
-            control={<UnoGatewayBalance apiKey={apiKey} />}
-          />
-        </SettingsSection>
-      ) : null}
-
-      <AiPlansSection environmentId={environmentId} isCloud={isCloud} />
-
-      <SettingsSection title="Agents">
-        {shownAgents.map(({ agent, entry, row }) => {
-          // Claude, ChatGPT, Antigravity, Gemini and Grok sign in (and out) with the person's own account here.
-          const authDriver =
-            agent.driver === "claudeAgent" ||
-            agent.driver === "codex" ||
-            agent.driver === "antigravity" ||
-            agent.driver === "gemini" ||
-            agent.driver === "grok"
-              ? agent.driver
-              : null;
-          const ownAccount = authDriver !== null;
-          const action =
-            row.paneKind === "signin" && !ownAccount
-              ? "Connect"
-              : subscriptionActionLabel(row, agent);
-          const busy = signingOut === agent.driver;
-          const description =
-            signOutError?.driver === agent.driver
-              ? `Sign out didn't finish: ${signOutError.message}`
-              : row.state === "unoAi"
-                ? unoCreditsAllowed(serverSettings, agent.driver)
-                  ? `Runs on your Uno credits (premium credit, then balance). Have ${agent.plans ?? "your own plan"}? Sign in to use it instead.`
-                  : `Not signed in. Have ${agent.plans ?? "your own plan"}? Sign in to use it. Chats ask before using your Uno credits.`
-                : row.state === "connected"
-                  ? row.signOutWhere !== undefined
-                    ? `Signed in through ${row.signOutWhere} on ${activeComputerLabel}. Pick it in any chat; to sign out, sign out in ${row.signOutWhere}.`
-                    : ownAccount
-                      ? `Signed in${row.detail ? ` · ${row.detail}` : ""}. Pick it in any chat, or as the Default model above.`
-                      : agent.driver === "opencode"
-                        ? agent.description
-                        : `Ready${row.detail ? ` · ${row.detail}` : ""}. Pick it in any chat, or as the Default model above.`
-                  : agent.description;
-          const switchedOff = row.state === "none" && (!entry || !entry.enabled);
-          const ownKey = agent.driver === "opencode" && row.state === "connected";
-          const signOut = async () => {
-            if (!authDriver) return;
-            const confirmed = window.confirm(
-              `Sign out of ${agent.label} on this computer? You can sign in again any time.`,
-            );
-            if (!confirmed) return;
-            setSigningOut(agent.driver);
-            setSignOutError(null);
-            const result = await setup.signOut(authDriver);
-            setSigningOut(null);
-            // Any word from the computer is shown, also after a partial sign-out
-            // (an API key removed, the app's own sign-in still there).
-            const problem =
-              result.error?.trim() || (result.signedOut ? null : "the computer did not answer.");
-            if (problem) {
-              setSignOutError({ driver: agent.driver, message: problem });
-              toastManager.add({
-                type: result.signedOut ? "warning" : "error",
-                title: result.signedOut
-                  ? `${agent.label} is still signed in`
-                  : `Couldn't sign out of ${agent.label}`,
-                description: problem,
-              });
-            }
-          };
-          return (
-            <SettingsRow
-              key={agent.driver}
-              title={agent.label}
-              description={description}
-              control={
-                row.state === "connected" ? (
-                  <span className="inline-flex items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-success">
-                      <CheckCircle2Icon className="size-3.5" />
-                      {ownAccount ? "Connected" : "Ready"}
-                    </span>
-                    {ownKey ? (
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        data-testid="agent-key-opencode"
-                        onClick={() => setOpen(open === agent.driver ? null : agent.driver)}
-                      >
-                        {open === agent.driver ? "Close" : "Use my own key"}
-                      </Button>
-                    ) : null}
-                    {row.canSignOut && ownAccount ? (
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() => void signOut()}
-                        data-testid={`subscription-sign-out-${agent.driver}`}
-                      >
-                        {busy ? "Signing out…" : "Sign out"}
-                      </Button>
-                    ) : null}
-                  </span>
-                ) : action ? (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    data-testid={`agent-setup-${agent.driver}`}
-                    onClick={() => setOpen(open === agent.driver ? null : agent.driver)}
-                  >
-                    {open === agent.driver ? "Close" : action}
-                  </Button>
-                ) : switchedOff ? (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={turningOn === agent.driver || !serverSettings}
-                    data-testid={`agent-turn-on-${agent.driver}`}
-                    onClick={() => void turnOn(agent.driver)}
-                  >
-                    {turningOn === agent.driver ? "Turning on…" : "Turn on"}
-                  </Button>
-                ) : (
-                  <span className="text-xs text-muted-foreground">Not on this computer</span>
-                )
-              }
-            >
-              {open === agent.driver && ownKey ? (
-                <div className="mt-3 flex flex-col gap-2">
-                  <OpenCodeKeyForm className="mt-0" onSaved={() => setOpen(null)} />
-                  <p className="text-[11px] leading-relaxed text-muted-foreground">
-                    An Anthropic, OpenRouter or OpenAI key works here. For OpenCode's own plan or
-                    any other provider, run <code className="font-mono">opencode auth login</code>{" "}
-                    in the Terminal — this page picks it up.
-                  </p>
-                </div>
-              ) : open === agent.driver && entry && row.paneKind ? (
-                <div className="-mx-4 mt-3 border-t border-border/60 sm:-mx-5">
-                  <ProviderSetupPane
-                    entry={entry}
-                    kind={row.paneKind}
-                    setup={setup}
-                    environmentId={environmentId}
-                  />
-                </div>
-              ) : null}
-            </SettingsRow>
-          );
-        })}
-        {moreAgents.length > 0 ? (
-          <div className="px-4 py-2 sm:px-5">
-            <button
-              type="button"
-              className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
-              aria-expanded={showMoreAgents}
-              data-testid="agents-more-toggle"
-              onClick={() => setShowMoreAgents((shown) => !shown)}
-            >
-              <ChevronRightIcon
-                className={`size-3.5 transition-transform ${showMoreAgents ? "rotate-90" : ""}`}
-              />
-              {showMoreAgents
-                ? "Fewer agents"
-                : `More agents: ${moreAgents.map(({ agent }) => agent.label).join(", ")}`}
-            </button>
-          </div>
-        ) : null}
-        {agents.map(({ agent, row }) => {
-          // Claude Code without a sign-in: may chats run it on Uno credits
-          // without asking? Set from the chat's "Use Uno credits"; off = ask.
-          const harness = unoCreditsHarnessLabel(agent.driver);
-          const allowed = unoCreditsAllowed(serverSettings, agent.driver);
-          if (harness === null || (row.state !== "unoAi" && !allowed)) return null;
-          return (
-            <SettingsRow
-              key={`uno-credits-${agent.driver}`}
-              title={`${harness} on Uno credits`}
-              description={
-                allowed
-                  ? `When ${harness} isn't signed in on this computer, chats run it on your Uno credits: premium credit first, then your balance.`
-                  : `Off: chats ask before running ${harness} on your Uno credits.`
-              }
-              control={
-                <Switch
-                  checked={allowed}
-                  disabled={!serverSettings}
-                  onCheckedChange={(checked) =>
-                    void updateEnvironmentSettings({
-                      harnessUnoCredits: { [agent.driver]: checked },
-                    }).catch((error: unknown) =>
-                      toastManager.add({
-                        type: "error",
-                        title: "Couldn't save",
-                        description: error instanceof Error ? error.message : String(error),
-                      }),
-                    )
-                  }
-                  aria-label={`Run ${harness} on Uno credits without asking`}
-                  data-testid={`uno-credits-switch-${agent.driver}`}
-                />
-              }
-            />
-          );
-        })}
-      </SettingsSection>
-
-      {environmentId ? (
-        <div id="provider-accounts">
-          {/* AI provider accounts & connections (unlimited OAuth/Bedrock/Vertex/API key, Network exit, project bindings) — separate from Uno account (/settings/account). */}
-          <SettingsSection
-            title={
-              singleComputer
-                ? "AI provider accounts"
-                : `AI provider accounts · ${activeComputerLabel}`
-            }
-          >
-            <MultipleAccountsRows environmentId={environmentId} />
-          </SettingsSection>
-        </div>
-      ) : null}
-
-      {environmentId ? (
+      {activeTab === "models" ? (
         <>
-          {/* Any other agent: the guide says what it must speak and where its file goes. */}
-          <HarnessesSettingsPanel environmentId={environmentId} embedded />
-          <AiProviderKeysSection environmentId={environmentId} />
-          {devMode ? (
-            <SettingsSection title="Advanced agent configuration">
-              <LinkRow
-                icon={<PlugIcon />}
-                title="Provider binaries & instances"
-                description={`Binary paths, custom CLI arguments, model visibility and multiple provider instances on ${activeComputerLabel}.`}
-                onClick={() =>
-                  void navigate({
-                    to: "/settings/environment/$environmentId/providers",
-                    params: { environmentId },
-                  })
-                }
+          {/* The one place a model is chosen; a chat's own picker changes only that chat. */}
+          <SettingsSection title="Default model & routing">
+            {environmentId ? (
+              <DefaultModelRoles environmentId={environmentId} />
+            ) : (
+              <NewChatModelRow environmentId={environmentId} />
+            )}
+          </SettingsSection>
+
+          {/* Slot for new-chat defaults (access, prompt suggestions, etc.). */}
+          <SettingsSection title="New chats">
+            <NewChatAccessRow />
+          </SettingsSection>
+
+          {apiKey ? (
+            <SettingsSection title="Uno AI">
+              <SettingsRow
+                title="Uno AI"
+                description="AI time this month, premium credit and your balance."
+                control={<UnoGatewayBalance apiKey={apiKey} />}
               />
             </SettingsSection>
           ) : null}
+
+          <SettingsSection title="Need to connect a provider?">
+            <LinkRow
+              icon={<PlugIcon />}
+              title="AI Providers & connections"
+              description="Connect Claude, ChatGPT, Antigravity, Grok, AWS Bedrock, Google Vertex or API keys."
+              onClick={() =>
+                void navigate({
+                  to: "/settings/ai",
+                  search: (previous) => {
+                    const { aiTab: _omit, ...rest } = previous;
+                    return rest;
+                  },
+                  replace: true,
+                })
+              }
+            />
+          </SettingsSection>
         </>
-      ) : null}
+      ) : (
+        <>
+          <SettingsSection
+            title={singleComputer ? "AI Providers" : `AI Providers · ${activeComputerLabel}`}
+          >
+            {shownAgents.map(({ agent, entry, row }) => {
+              // Claude, ChatGPT, Antigravity, Gemini and Grok sign in (and out) with the person's own account here.
+              const authDriver =
+                agent.driver === "claudeAgent" ||
+                agent.driver === "codex" ||
+                agent.driver === "antigravity" ||
+                agent.driver === "gemini" ||
+                agent.driver === "grok"
+                  ? agent.driver
+                  : null;
+              const ownAccount = authDriver !== null;
+              const action =
+                row.paneKind === "signin" && !ownAccount
+                  ? "Connect"
+                  : subscriptionActionLabel(row, agent);
+              const busy = signingOut === agent.driver;
+              const description =
+                signOutError?.driver === agent.driver
+                  ? `Sign out didn't finish: ${signOutError.message}`
+                  : row.state === "unoAi"
+                    ? unoCreditsAllowed(serverSettings, agent.driver)
+                      ? `Runs on your Uno credits (premium credit, then balance). Have ${agent.plans ?? "your own plan"}? Sign in to use it instead.`
+                      : `Not signed in. Have ${agent.plans ?? "your own plan"}? Sign in to use it. Chats ask before using your Uno credits.`
+                    : row.state === "connected"
+                      ? row.signOutWhere !== undefined
+                        ? `Signed in through ${row.signOutWhere} on ${activeComputerLabel}. Pick it in any chat; to sign out, sign out in ${row.signOutWhere}.`
+                        : ownAccount
+                          ? `Signed in${row.detail ? ` · ${row.detail}` : ""}. Pick it in any chat, or as the Default model above.`
+                          : agent.driver === "opencode"
+                            ? agent.description
+                            : `Ready${row.detail ? ` · ${row.detail}` : ""}. Pick it in any chat, or as the Default model above.`
+                      : agent.description;
+              const switchedOff = row.state === "none" && (!entry || !entry.enabled);
+              const ownKey = agent.driver === "opencode" && row.state === "connected";
+              const signOut = async () => {
+                if (!authDriver) return;
+                const confirmed = window.confirm(
+                  `Sign out of ${agent.label} on this computer? You can sign in again any time.`,
+                );
+                if (!confirmed) return;
+                setSigningOut(agent.driver);
+                setSignOutError(null);
+                const result = await setup.signOut(authDriver);
+                setSigningOut(null);
+                // Any word from the computer is shown, also after a partial sign-out
+                // (an API key removed, the app's own sign-in still there).
+                const problem =
+                  result.error?.trim() ||
+                  (result.signedOut ? null : "the computer did not answer.");
+                if (problem) {
+                  setSignOutError({ driver: agent.driver, message: problem });
+                  toastManager.add({
+                    type: result.signedOut ? "warning" : "error",
+                    title: result.signedOut
+                      ? `${agent.label} is still signed in`
+                      : `Couldn't sign out of ${agent.label}`,
+                    description: problem,
+                  });
+                }
+              };
+              return (
+                <SettingsRow
+                  key={agent.driver}
+                  title={agent.label}
+                  description={description}
+                  control={
+                    row.state === "connected" ? (
+                      <span className="inline-flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-success">
+                          <CheckCircle2Icon className="size-3.5" />
+                          {ownAccount ? "Connected" : "Ready"}
+                        </span>
+                        {ownKey ? (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            data-testid="agent-key-opencode"
+                            onClick={() => setOpen(open === agent.driver ? null : agent.driver)}
+                          >
+                            {open === agent.driver ? "Close" : "Use my own key"}
+                          </Button>
+                        ) : null}
+                        {row.canSignOut && ownAccount ? (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={busy}
+                            onClick={() => void signOut()}
+                            data-testid={`subscription-sign-out-${agent.driver}`}
+                          >
+                            {busy ? "Signing out…" : "Sign out"}
+                          </Button>
+                        ) : null}
+                      </span>
+                    ) : action ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        data-testid={`agent-setup-${agent.driver}`}
+                        onClick={() => setOpen(open === agent.driver ? null : agent.driver)}
+                      >
+                        {open === agent.driver ? "Close" : action}
+                      </Button>
+                    ) : switchedOff ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={turningOn === agent.driver || !serverSettings}
+                        data-testid={`agent-turn-on-${agent.driver}`}
+                        onClick={() => void turnOn(agent.driver)}
+                      >
+                        {turningOn === agent.driver ? "Turning on…" : "Turn on"}
+                      </Button>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">Not on this computer</span>
+                    )
+                  }
+                >
+                  {open === agent.driver && ownKey ? (
+                    <div className="mt-3 flex flex-col gap-2">
+                      <OpenCodeKeyForm className="mt-0" onSaved={() => setOpen(null)} />
+                      <p className="text-[11px] leading-relaxed text-muted-foreground">
+                        An Anthropic, OpenRouter or OpenAI key works here. For OpenCode's own plan
+                        or any other provider, run{" "}
+                        <code className="font-mono">opencode auth login</code> in the Terminal —
+                        this page picks it up.
+                      </p>
+                    </div>
+                  ) : open === agent.driver && entry && row.paneKind ? (
+                    <div className="-mx-4 mt-3 border-t border-border/60 sm:-mx-5">
+                      <ProviderSetupPane
+                        entry={entry}
+                        kind={row.paneKind}
+                        setup={setup}
+                        environmentId={environmentId}
+                      />
+                    </div>
+                  ) : null}
+                </SettingsRow>
+              );
+            })}
+            {moreAgents.length > 0 ? (
+              <div className="px-4 py-2 sm:px-5">
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+                  aria-expanded={showMoreAgents}
+                  data-testid="agents-more-toggle"
+                  onClick={() => setShowMoreAgents((shown) => !shown)}
+                >
+                  <ChevronRightIcon
+                    className={`size-3.5 transition-transform ${showMoreAgents ? "rotate-90" : ""}`}
+                  />
+                  {showMoreAgents
+                    ? "Fewer agents"
+                    : `More agents: ${moreAgents.map(({ agent }) => agent.label).join(", ")}`}
+                </button>
+              </div>
+            ) : null}
+            {agents.map(({ agent, row }) => {
+              // Claude Code without a sign-in: may chats run it on Uno credits
+              // without asking? Set from the chat's "Use Uno credits"; off = ask.
+              const harness = unoCreditsHarnessLabel(agent.driver);
+              const allowed = unoCreditsAllowed(serverSettings, agent.driver);
+              if (harness === null || (row.state !== "unoAi" && !allowed)) return null;
+              return (
+                <SettingsRow
+                  key={`uno-credits-${agent.driver}`}
+                  title={`${harness} on Uno credits`}
+                  description={
+                    allowed
+                      ? `When ${harness} isn't signed in on this computer, chats run it on your Uno credits: premium credit first, then your balance.`
+                      : `Off: chats ask before running ${harness} on your Uno credits.`
+                  }
+                  control={
+                    <Switch
+                      checked={allowed}
+                      disabled={!serverSettings}
+                      onCheckedChange={(checked) =>
+                        void updateEnvironmentSettings({
+                          harnessUnoCredits: { [agent.driver]: checked },
+                        }).catch((error: unknown) =>
+                          toastManager.add({
+                            type: "error",
+                            title: "Couldn't save",
+                            description: error instanceof Error ? error.message : String(error),
+                          }),
+                        )
+                      }
+                      aria-label={`Run ${harness} on Uno credits without asking`}
+                      data-testid={`uno-credits-switch-${agent.driver}`}
+                    />
+                  }
+                />
+              );
+            })}
+          </SettingsSection>
+
+          {environmentId ? (
+            <div id="provider-accounts">
+              {/* AI provider connections (unlimited OAuth/Bedrock/Vertex/API key, Network exit, project bindings) — kept distinct from Uno account (/settings/account). */}
+              <SettingsSection
+                title={
+                  singleComputer
+                    ? "Extra connections (Work, Bedrock, API keys)"
+                    : `Extra connections · ${activeComputerLabel}`
+                }
+              >
+                <MultipleAccountsRows environmentId={environmentId} />
+              </SettingsSection>
+            </div>
+          ) : null}
+
+          <AiPlansSection environmentId={environmentId} isCloud={isCloud} />
+
+          {environmentId ? (
+            <>
+              {/* Any other agent: the guide says what it must speak and where its file goes. */}
+              <HarnessesSettingsPanel environmentId={environmentId} embedded />
+              <AiProviderKeysSection environmentId={environmentId} />
+              {devMode ? (
+                <SettingsSection title="Advanced provider configuration">
+                  <LinkRow
+                    icon={<PlugIcon />}
+                    title="Provider binaries & instances"
+                    description={`Binary paths, custom CLI arguments, model visibility and multiple provider instances on ${activeComputerLabel}.`}
+                    onClick={() =>
+                      void navigate({
+                        to: "/settings/environment/$environmentId/providers",
+                        params: { environmentId },
+                      })
+                    }
+                  />
+                </SettingsSection>
+              ) : null}
+            </>
+          ) : null}
+        </>
+      )}
     </SettingsPageContainer>
   );
 }
@@ -724,6 +753,12 @@ export function ComputerSettings() {
 
       <SettingsSection title="More for this computer">
         <LinkRow
+          icon={<FolderKanbanIcon />}
+          title="Projects"
+          description="Open per-project settings, sync rules and model overrides across your computers."
+          onClick={() => void navigate({ to: "/settings/projects" })}
+        />
+        <LinkRow
           icon={<LockIcon />}
           title="Security"
           description={securityRowDescription(protection)}
@@ -768,7 +803,7 @@ export function DeveloperSettings() {
               checked={devMode}
               onCheckedChange={(checked) => setDevMode(Boolean(checked))}
               aria-label="Dev mode"
-              data-testid="settings-dev-mode"
+              data-testid="settings-dev-mode-page"
             />
           }
         />

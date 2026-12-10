@@ -1,12 +1,13 @@
 /**
- * The Settings sidebar, as data: organized clearly by scope so every setting
- * has ONE home and nothing is duplicated when Dev mode is turned on.
+ * The Settings sidebar, as data: organized cleanly by scope so every setting
+ * has ONE home, AI Providers is front-and-center, and nothing is duplicated
+ * when Dev mode is turned on.
  *
- * Groups:
- *  - Uno account   (Account, Connectors, Security) — follows you everywhere
- *  - AI & workspace (AI & Agents, Skills, Assistants & Messengers, Computers, Projects)
- *  - This app      (App & Appearance, Browser, Credentials, Keyboard, Developer)
- *  - Developer tools (only when Dev mode is ON — strictly developer-only pages,
+ * Base sidebar (8 items, 3 honest scope groups + inline Dev mode toggle in footer):
+ *  - Uno account    (Account, Connectors, Security) — follows you everywhere
+ *  - Workspace & AI (AI Providers, Assistants, Computers) — per computer / workspace
+ *  - This app       (App, Browser) — this device only
+ *  - Developer      (only when Dev mode is ON — strictly developer-only pages,
  *    never duplicating normal user sections)
  *
  * Kept free of React so the grouping can be tested with plain objects.
@@ -17,16 +18,12 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import {
   ActivityIcon,
   BlocksIcon,
-  BookOpenIcon,
   CircleUserIcon,
   CodeIcon,
   FlaskConicalIcon,
-  FolderKanbanIcon,
   FolderTreeIcon,
   GitBranchIcon,
   GlobeIcon,
-  KeyboardIcon,
-  KeyRoundIcon,
   Link2Icon,
   LockIcon,
   MonitorIcon,
@@ -72,7 +69,7 @@ export type SettingsNavGroup =
     };
 
 export const ACCOUNT_NAV_GROUP_HEADING = "Uno account";
-export const WORKSPACE_NAV_GROUP_HEADING = "AI & workspace";
+export const WORKSPACE_NAV_GROUP_HEADING = "Workspace & AI";
 export const APP_NAV_GROUP_HEADING = "This app";
 export const DEVELOPER_NAV_GROUP_HEADING = "Developer tools";
 
@@ -102,18 +99,32 @@ export const SIMPLE_SETTINGS_PATHS = {
   developer: "/settings/developer",
 } as const;
 
-/** All sub-routes belonging to the unified Computers section. */
+/** All sub-routes belonging to the unified AI Providers section (Providers, Models & Chats, Skills). */
+export const AI_SECTION_PATHS: ReadonlyArray<string> = [
+  SIMPLE_SETTINGS_PATHS.ai,
+  SIMPLE_SETTINGS_PATHS.skills,
+];
+
+/** All sub-routes belonging to the unified Computers section (plus Projects). */
 export const COMPUTERS_SECTION_PATHS: ReadonlyArray<string> = [
   SIMPLE_SETTINGS_PATHS.computer,
   SIMPLE_SETTINGS_PATHS.workspace,
   SIMPLE_SETTINGS_PATHS.myComputer,
   SIMPLE_SETTINGS_PATHS.computerAccess,
+  SIMPLE_SETTINGS_PATHS.projects,
 ];
 
-interface FlaggedNavEntry extends SettingsNavEntry {
-  /** When set, the entry is hidden unless this feature flag is enabled. */
-  readonly flag?: FeatureFlagKey;
-}
+/** All sub-routes belonging to the unified App section (Appearance + Keyboard). */
+export const APP_SECTION_PATHS: ReadonlyArray<string> = [
+  SIMPLE_SETTINGS_PATHS.appGeneral,
+  SIMPLE_SETTINGS_PATHS.keyboard,
+];
+
+/** All sub-routes belonging to the unified Browser section (Browser + Saved logins). */
+export const BROWSER_SECTION_PATHS: ReadonlyArray<string> = [
+  SIMPLE_SETTINGS_PATHS.browser,
+  SIMPLE_SETTINGS_PATHS.vault,
+];
 
 const ACCOUNT_NAV_ENTRIES: ReadonlyArray<SettingsNavEntry> = [
   { label: "Account", to: SIMPLE_SETTINGS_PATHS.account, icon: CircleUserIcon },
@@ -122,29 +133,34 @@ const ACCOUNT_NAV_ENTRIES: ReadonlyArray<SettingsNavEntry> = [
 ];
 
 const WORKSPACE_NAV_ENTRIES: ReadonlyArray<SettingsNavEntry> = [
-  { label: "AI & Agents", to: SIMPLE_SETTINGS_PATHS.ai, icon: SparklesIcon },
-  { label: "Skills", to: SIMPLE_SETTINGS_PATHS.skills, icon: BookOpenIcon },
-  { label: "Assistants & Messengers", to: SIMPLE_SETTINGS_PATHS.assistants, icon: SmartphoneIcon },
+  {
+    label: "AI Providers",
+    to: SIMPLE_SETTINGS_PATHS.ai,
+    icon: SparklesIcon,
+    matchPaths: AI_SECTION_PATHS,
+  },
+  { label: "Assistants", to: SIMPLE_SETTINGS_PATHS.assistants, icon: SmartphoneIcon },
   {
     label: "Computers",
     to: SIMPLE_SETTINGS_PATHS.computer,
     icon: MonitorIcon,
     matchPaths: COMPUTERS_SECTION_PATHS,
   },
-  { label: "Projects", to: SIMPLE_SETTINGS_PATHS.projects, icon: FolderKanbanIcon },
 ];
 
-const DEVICE_NAV_ENTRIES: ReadonlyArray<FlaggedNavEntry> = [
-  { label: "App & Appearance", to: SIMPLE_SETTINGS_PATHS.appGeneral, icon: Settings2Icon },
+const DEVICE_NAV_ENTRIES: ReadonlyArray<SettingsNavEntry> = [
+  {
+    label: "App",
+    to: SIMPLE_SETTINGS_PATHS.appGeneral,
+    icon: Settings2Icon,
+    matchPaths: APP_SECTION_PATHS,
+  },
   {
     label: "Browser",
     to: SIMPLE_SETTINGS_PATHS.browser,
     icon: GlobeIcon,
-    flag: "browserCompanion",
+    matchPaths: BROWSER_SECTION_PATHS,
   },
-  { label: "Credentials", to: SIMPLE_SETTINGS_PATHS.vault, icon: KeyRoundIcon, flag: "vault" },
-  { label: "Keyboard", to: SIMPLE_SETTINGS_PATHS.keyboard, icon: KeyboardIcon },
-  { label: "Developer", to: SIMPLE_SETTINGS_PATHS.developer, icon: CodeIcon },
 ];
 
 /**
@@ -178,9 +194,10 @@ interface DeveloperEnvNavItem {
 type DeveloperNavSpec = DeveloperAppNavItem | DeveloperFlatNavItem | DeveloperEnvNavItem;
 
 const DEVELOPER_TOOL_SPECS: ReadonlyArray<DeveloperNavSpec> = [
+  { kind: "flat", label: "Developer prefs", to: SIMPLE_SETTINGS_PATHS.developer, icon: CodeIcon },
   { kind: "environment", label: "Source Control", section: "source-control", icon: GitBranchIcon },
   { kind: "environment", label: "Worktrees", section: "worktrees", icon: FolderTreeIcon },
-  { kind: "app", label: "Network & Pairing", section: "connections", icon: Link2Icon },
+  { kind: "app", label: "Remote Machines", section: "connections", icon: Link2Icon },
   { kind: "environment", label: "Machine & API Keys", section: "general", icon: ServerIcon },
   { kind: "environment", label: "Apps SDK & AI", section: "apps", icon: SparklesIcon },
   {
@@ -232,9 +249,24 @@ export function buildSettingsNavGroups(input: {
   /** Kept optional for backwards-compatible call sites; Connectors and Skills are always visible. */
   readonly assistantsUpdate?: boolean;
 }): ReadonlyArray<SettingsNavGroup> {
-  const deviceEntries: SettingsNavEntry[] = DEVICE_NAV_ENTRIES.filter((item) =>
-    input.isFlagEnabled(item.flag),
-  ).map(({ flag: _flag, ...entry }) => entry);
+  const browserEnabled = input.isFlagEnabled("browserCompanion");
+  const vaultEnabled = input.isFlagEnabled("vault");
+  const deviceEntries: SettingsNavEntry[] = [
+    {
+      label: "App",
+      to: SIMPLE_SETTINGS_PATHS.appGeneral,
+      icon: Settings2Icon,
+      matchPaths: APP_SECTION_PATHS,
+    },
+  ];
+  if (browserEnabled || vaultEnabled) {
+    deviceEntries.push({
+      label: browserEnabled ? "Browser" : "Saved logins",
+      to: browserEnabled ? SIMPLE_SETTINGS_PATHS.browser : SIMPLE_SETTINGS_PATHS.vault,
+      icon: GlobeIcon,
+      matchPaths: BROWSER_SECTION_PATHS,
+    });
+  }
 
   const groups: SettingsNavGroup[] = [
     {

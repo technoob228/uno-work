@@ -13,6 +13,7 @@ import { ensureLocalApi } from "../../localApi";
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
 import { FeatureDisabledPanel } from "./FeatureDisabledPanel";
+import { BrowserSubNav } from "./BrowserSubNav";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -307,6 +308,7 @@ export function VaultSettings() {
 
   return (
     <SettingsPageContainer>
+      <BrowserSubNav />
       <SettingsSection
         title="One list for all your computers"
         icon={<RefreshCwIcon className="size-3.5" />}

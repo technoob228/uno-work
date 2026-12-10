@@ -15,7 +15,7 @@ const BOX = { environmentId: "env-box" as EnvironmentId, label: "Office box" };
 const allFlagsOn = () => true;
 
 describe("buildSettingsNavGroups", () => {
-  it("groups core settings by scope (Uno account, AI & workspace, This app) when Dev mode is off", () => {
+  it("builds a concise 8-item sidebar grouped by scope when Dev mode is off", () => {
     const groups = buildSettingsNavGroups({
       isWebApp: false,
       isFlagEnabled: allFlagsOn,
@@ -35,22 +35,14 @@ describe("buildSettingsNavGroups", () => {
       "Security",
     ]);
     expect(groups[1]!.entries.map((entry) => entry.label)).toEqual([
-      "AI & Agents",
-      "Skills",
-      "Assistants & Messengers",
+      "AI Providers",
+      "Assistants",
       "Computers",
-      "Projects",
     ]);
-    expect(groups[2]!.entries.map((entry) => entry.label)).toEqual([
-      "App & Appearance",
-      "Browser",
-      "Credentials",
-      "Keyboard",
-      "Developer",
-    ]);
+    expect(groups[2]!.entries.map((entry) => entry.label)).toEqual(["App", "Browser"]);
   });
 
-  it("keeps Connectors and Skills visible even when assistantsUpdate is false", () => {
+  it("keeps Connectors and AI Providers (including Skills tab) visible when assistantsUpdate is false", () => {
     const groups = buildSettingsNavGroups({
       isWebApp: true,
       isFlagEnabled: allFlagsOn,
@@ -61,7 +53,9 @@ describe("buildSettingsNavGroups", () => {
 
     const labels = groups.flatMap((group) => group.entries.map((entry) => entry.label));
     expect(labels).toContain("Connectors");
-    expect(labels).toContain("Skills");
+    expect(labels).toContain("AI Providers");
+    const aiEntry = groups[1]!.entries.find((entry) => entry.label === "AI Providers")!;
+    expect(isNavEntryActive(aiEntry, "/settings/skills")).toBe(true);
   });
 
   it("hides flagged entries when their feature flag is off", () => {
@@ -73,7 +67,7 @@ describe("buildSettingsNavGroups", () => {
     });
 
     const deviceLabels = groups[2]!.entries.map((entry) => entry.label);
-    expect(deviceLabels).toEqual(["App & Appearance", "Keyboard", "Developer"]);
+    expect(deviceLabels).toEqual(["App"]);
 
     const devLabels = groups[3]!.entries.map((entry) => entry.label);
     expect(devLabels).not.toContain("Extensions");
@@ -95,9 +89,10 @@ describe("buildSettingsNavGroups", () => {
     ]);
     expect(groups[3]!.heading).toBe("Developer · Office box");
     expect(groups[3]!.entries.map((entry) => entry.label)).toEqual([
+      "Developer prefs",
       "Source Control",
       "Worktrees",
-      "Network & Pairing",
+      "Remote Machines",
       "Machine & API Keys",
       "Apps SDK & AI",
       "Extensions",
@@ -119,25 +114,40 @@ describe("buildSettingsNavGroups", () => {
     });
 
     expect(groups[3]!.entries.map((entry) => entry.label)).toEqual([
-      "Network & Pairing",
+      "Developer prefs",
+      "Remote Machines",
       "Extensions",
       "Labs",
     ]);
   });
 
-  it("highlights Computers across all four Computers sub-tabs", () => {
+  it("highlights merged sidebar entries across all their sub-tabs", () => {
     const groups = buildSettingsNavGroups({
       isWebApp: false,
       isFlagEnabled: allFlagsOn,
       machine: BOX,
       mode: "simple",
     });
+
+    const aiEntry = groups[1]!.entries.find((entry) => entry.label === "AI Providers")!;
+    expect(isNavEntryActive(aiEntry, "/settings/ai")).toBe(true);
+    expect(isNavEntryActive(aiEntry, "/settings/skills")).toBe(true);
+
     const computersEntry = groups[1]!.entries.find((entry) => entry.label === "Computers")!;
     expect(isNavEntryActive(computersEntry, "/settings/computer")).toBe(true);
     expect(isNavEntryActive(computersEntry, "/settings/workspace")).toBe(true);
     expect(isNavEntryActive(computersEntry, "/settings/my-computer")).toBe(true);
     expect(isNavEntryActive(computersEntry, "/settings/computer-access")).toBe(true);
+    expect(isNavEntryActive(computersEntry, "/settings/projects")).toBe(true);
     expect(isNavEntryActive(computersEntry, "/settings/account")).toBe(false);
+
+    const appEntry = groups[2]!.entries.find((entry) => entry.label === "App")!;
+    expect(isNavEntryActive(appEntry, "/settings/app/general")).toBe(true);
+    expect(isNavEntryActive(appEntry, "/settings/keyboard")).toBe(true);
+
+    const browserEntry = groups[2]!.entries.find((entry) => entry.label === "Browser")!;
+    expect(isNavEntryActive(browserEntry, "/settings/app/browser")).toBe(true);
+    expect(isNavEntryActive(browserEntry, "/settings/vault")).toBe(true);
   });
 
   it("recognizes primary settings paths", () => {

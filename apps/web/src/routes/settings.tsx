@@ -59,7 +59,7 @@ function RestoreDefaultsButton({ onRestored }: { onRestored: () => void }) {
       onClick={() => void restoreDefaults()}
     >
       <RotateCcwIcon className="size-3.5" />
-      Restore defaults
+      Reset app preferences
     </Button>
   );
 }
