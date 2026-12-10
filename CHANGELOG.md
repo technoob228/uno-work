@@ -8,6 +8,11 @@
 
 ---
 
+## v0.0.207 — 2026-12-10
+
+- Enabled unlimited multi-connections for **Antigravity** in `Settings → AI Providers → Additional connections`: combine multiple Google accounts (each in an isolated `--gemini-dir` profile, with macOS Keychain isolation so separate accounts never collide), Gemini API keys (`ANTIGRAVITY_GEMINI_API_KEY`), and Google Cloud Agent Platform / ADC connections (`GCP Project ID`, `Location`, optional credentials JSON), each with its own label, color dot, and Network exit.
+- Redesigned the per-connection **Network exit** picker into clear sections (**Default**, **From your Uno account** with Clean/Datacenter badges and latency, **Imported WireGuard configs**, and **Your proxies**) and added inline **Add your proxy** (HTTP/HTTPS/SOCKS5 with live Check, stored in the daemon secret store) with support for multiple named custom proxies that pin fail-closed to a single connection without changing the computer's global Network switch.
+
 ## v0.0.206 — 2026-12-10
 
 - Overhauled Settings into a clean 8-item sidebar grouped by scope (Uno account, Workspace & AI, This app) with an inline Dev mode toggle in the footer and zero duplicate pages when Dev mode is enabled.
