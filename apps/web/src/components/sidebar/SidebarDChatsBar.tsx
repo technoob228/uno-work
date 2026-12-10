@@ -642,9 +642,11 @@ export function SidebarDChatsBar(props: {
   asleepComputers?: ReadonlyArray<SidebarDPickOption>;
   pickedComputers: ReadonlyArray<string> | null;
   onComputersChange: (picked: ReadonlyArray<string> | null) => void;
-  /** Only the chats that are the person's now; off — every chat (the default). */
+  /**
+   * The list holds only the person's chats: the agents' ones are all behind
+   * "Agents' chats" (0.0.204: the "Only mine" switch became that button).
+   */
   onlyMine: boolean;
-  onOnlyMineChange: (onlyMine: boolean) => void;
   /**
    * The chats agents handle, in the list too (Misha 14.11): their threads,
    * their subagents. Off — behind the "Agents' chats" button under the list.
@@ -660,7 +662,7 @@ export function SidebarDChatsBar(props: {
   const open = useSidebarDViewMenu((state) => state.open);
   const setOpen = useSidebarDViewMenu((state) => state.setOpen);
   const showComputers = props.multiComputer && props.computers.length > 1;
-  // Only mine isn't one: a stray × turned it off for good (T65, Misha 24.11).
+  // "My chats" isn't a filter: the × never touches the Agents' chats button.
   const filtered = props.pickedProjects !== null || props.pickedComputers !== null;
   const clearLabel = props.onlyMine ? "Show all my chats" : "Show all chats";
   const levels = props.multiComputer
@@ -754,14 +756,6 @@ export function SidebarDChatsBar(props: {
               </MenuItem>
             ) : null}
             <MenuSeparator />
-            {/* No hint under it (Misha 29.10: "don't litter"). */}
-            <MenuCheckboxItem
-              checked={props.onlyMine}
-              onCheckedChange={(checked) => props.onOnlyMineChange(checked)}
-              data-testid="sidebar-d-only-mine"
-            >
-              Only mine
-            </MenuCheckboxItem>
             {props.onInlineAgentThreadsChange ? (
               <MenuCheckboxItem
                 checked={props.inlineAgentThreads === true}

@@ -53,7 +53,6 @@ function Bar(props: {
           pickedComputers={null}
           onComputersChange={() => {}}
           onlyMine={false}
-          onOnlyMineChange={() => {}}
           onClearFilters={() => setPicked(null)}
           onAddProject={() => {}}
         />
@@ -104,7 +103,6 @@ function BarWithComputers() {
           pickedComputers={computers}
           onComputersChange={setComputers}
           onlyMine={false}
-          onOnlyMineChange={() => {}}
           onClearFilters={() => setComputers(null)}
           onAddProject={() => {}}
         />

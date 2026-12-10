@@ -33,7 +33,6 @@ const barProps = {
   pickedComputers: null,
   onComputersChange: () => {},
   onlyMine: false,
-  onOnlyMineChange: () => {},
   onOpenSettings: () => {},
   snoozedCount: 0,
   onShowSnoozed: () => {},

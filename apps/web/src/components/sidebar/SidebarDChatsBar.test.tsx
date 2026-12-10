@@ -21,7 +21,6 @@ const base = {
   pickedComputers: null,
   onComputersChange: () => {},
   onlyMine: false,
-  onOnlyMineChange: () => {},
   onOpenSettings: () => {},
   snoozedCount: 0,
   onShowSnoozed: () => {},
@@ -65,7 +64,7 @@ describe("SidebarDChatsBar (Sidebar view menu on)", () => {
     expect(html.split(">Chats · landing<").length - 1).toBe(1);
   });
 
-  it("Only mine alone has no × — it changes in the menu only (T65)", () => {
+  it("My chats alone has no × — it is not a filter", () => {
     const html = renderToStaticMarkup(
       <SidebarDChatsBar {...base} title="My chats" onlyMine={true} />,
     );
@@ -73,7 +72,7 @@ describe("SidebarDChatsBar (Sidebar view menu on)", () => {
     expect(html).toContain("My chats");
   });
 
-  it("with Only mine on, × clears the project filter and says it keeps mine", () => {
+  it("with My chats, × clears the project filter and says it keeps mine", () => {
     const html = renderToStaticMarkup(
       <SidebarDChatsBar
         {...base}

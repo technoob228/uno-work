@@ -206,8 +206,9 @@ export function chatProjectFilterAction(input: {
 /**
  * The title over the list says which chats it shows (critics 16.10: it is a
  * button, and "All projects" lied — it lists chats): "All chats", "Chats ·
- * landing", "Chats · 2 projects", "Chats · landing · MacBook"; with Only
- * mine (Misha 28.10) "My chats", "My chats · landing". The grouping is seen in the list itself; the
+ * landing", "Chats · 2 projects", "Chats · landing · MacBook"; while the
+ * agents' chats are all behind their button (0.0.204, once Only mine) "My
+ * chats", "My chats · landing". The grouping is seen in the list itself; the
  * filter is said here only (no second chip).
  */
 export function sidebarDTitle(input: {
@@ -215,7 +216,7 @@ export function sidebarDTitle(input: {
   readonly projectNames: ReadonlyArray<string> | null;
   /** Names of the picked computers; null = all. */
   readonly computerNames: ReadonlyArray<string> | null;
-  /** Only the chats that are the person's now (Sidebar.owner). */
+  /** The list holds only the person's chats: the agents' ones are behind "Agents' chats". */
   readonly onlyMine?: boolean;
 }): string {
   const parts: string[] = [];
@@ -232,11 +233,6 @@ export function sidebarDTitle(input: {
     return parts.length === 0 ? "My chats" : `My chats · ${parts.join(" · ")}`;
   }
   return parts.length === 0 ? "All chats" : `Chats · ${parts.join(" · ")}`;
-}
-
-/** "3 agent chats hidden": the line under the list while Only mine is on. */
-export function hiddenAgentChatsLabel(count: number): string {
-  return `${count} agent ${count === 1 ? "chat" : "chats"} hidden`;
 }
 
 /**

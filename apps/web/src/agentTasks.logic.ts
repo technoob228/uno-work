@@ -12,7 +12,11 @@
 //   "Agents' chats" button (threads, then subagents); the view menu puts
 //   threads and/or subagents back inline. A chat that needs the person (a
 //   question, an approval, a call) is in the list whoever handles it, and so
-//   is a pinned one.
+//   is a pinned one. "Agents' chats" are the ones an agent handles and the
+//   ones that answer to an agent now (Sidebar.owner: Uno, an assistant, an
+//   app or another chat's agent started it and the person hasn't taken part
+//   lately). Until 0.0.204 the latter were "Only mine"'s, under a second line
+//   "N agent chats hidden · Show" (Misha 09.12: two lines, two counts).
 // - The chat that started them lists them in its "Tasks" strip, threads and
 //   subagents apart; its feed folds a task's report into one line; archiving
 //   it archives them (and theirs).
@@ -22,7 +26,7 @@ import type { ThreadController, ThreadId } from "@t3tools/contracts";
 import { HANDLER_COPY } from "./agentThreads.logic";
 import { isRegularListChat } from "./assistant/assistantChat.logic";
 import { resolveSidebarThreadStatus } from "./components/Sidebar.logic";
-import { isPersonCallPending } from "./components/Sidebar.owner";
+import { isPersonCallPending, type ThreadOwner } from "./components/Sidebar.owner";
 import { threadNeedsUser } from "./components/Sidebar.snooze";
 import type { SidebarThreadSummary } from "./types";
 
@@ -132,24 +136,24 @@ export type SidebarAgentPlacement = "list" | "agents";
  * Where the sidebar shows a chat: in the list, or behind the "Agents' chats"
  * button (see the top of the file). `parent` is the chat named by
  * `spawnedByThreadId`, in the same environment; `inline` — the view menu's
- * switches. A chat whose parent is gone, archived or Uno's keeps its place
- * in the list, as before.
+ * switches; `owner` — who the chat answers to now (`threadOwnerWithStarter`;
+ * absent: only who handles it counts). A chat an agent handles whose parent
+ * is gone, archived or Uno's keeps its place in the list, unless it answers
+ * to an agent.
  */
 export function sidebarAgentPlacement(input: {
   readonly thread: TaskSummary;
   readonly parent: TaskSummary | undefined;
   readonly assistantChatId: string | null;
   readonly inline: { readonly threads: boolean; readonly subagents: boolean };
+  readonly owner?: ThreadOwner;
 }): SidebarAgentPlacement {
   const { thread } = input;
-  if (threadHandler(thread) === "you") return "list";
   if (thread.assistantRole === "chat") return "list";
-  if (
-    thread.spawnedByThreadId != null &&
-    !isAgentTask(thread, input.parent, input.assistantChatId)
-  ) {
-    return "list";
-  }
+  const handledByAgent =
+    threadHandler(thread) === "agent" &&
+    (thread.spawnedByThreadId == null || isAgentTask(thread, input.parent, input.assistantChatId));
+  if (!handledByAgent && input.owner !== "agent") return "list";
   if (thread.pinnedAt !== null || agentTaskNeedsPerson(thread)) return "list";
   const kind = agentChatKind(thread);
   if (kind === "thread" ? input.inline.threads : input.inline.subagents) return "list";

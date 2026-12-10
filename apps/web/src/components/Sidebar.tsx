@@ -201,7 +201,6 @@ import {
   AGENT_CHAT_KIND_LABEL,
   SIDEBAR_INLINE_AGENT_THREADS_KEY,
   SIDEBAR_INLINE_SUBAGENTS_KEY,
-  agentChatKind,
   agentChatsShelfLabel,
   agentTaskDescendants,
   archiveWithTasksPrompt,
@@ -316,7 +315,6 @@ import {
   projectRowComputers,
   resolveGroupLevels,
   sidebarDTitle,
-  hiddenAgentChatsLabel,
   type SidebarDGroupNode,
   type SidebarGroupLevel,
 } from "./sidebar/sidebarDView.logic";
@@ -635,9 +633,6 @@ const SIDEBAR_D_LIST_PREVIEW_LIMIT = 15;
 /** The title menu's filters, choices of this device (null — all). */
 const SIDEBAR_D_PROJECT_FILTER_KEY = "uno-work:sidebar:project-filter";
 const SIDEBAR_D_COMPUTER_FILTER_KEY = "uno-work:sidebar:computer-filter";
-/** "Assistants' chats" off in the title menu (28.10): only the person's own chats. */
-/** "Only mine" in the title menu (28.10): hide the chats agents, Uno or apps run on their own. */
-const SIDEBAR_D_ONLY_MINE_KEY = "uno-work:sidebar:only-mine";
 
 /** Sidebar D: "Projects", "Recents" — quiet labels between the groups. */
 function SidebarDSectionLabel(props: { label: string }) {
@@ -2310,36 +2305,50 @@ export default function Sidebar() {
       const agentHandled: SidebarThreadSummary[] = [];
       // The assistants' chats drawn in the Assistants section (Hand to…, T63).
       const assistantHosts = new Set<string>();
+      const nowMs = Date.parse(now);
+      const inScope = (thread: SidebarThreadSummary) =>
+        scopedProjectKeys === null ||
+        scopedProjectKeys.has(projectKeyOf(thread)) ||
+        threadKeyOf(thread) === routeThreadKey;
+      // Behind the "Agents' chats" button, in the scope the list is in: the
+      // chats an agent handles and those that answer to an agent now (once
+      // "Only mine"'s, 0.0.204). Uno's running chats stay under Uno's row.
+      const toAgentsShelf = (thread: SidebarThreadSummary) => {
+        if (dAgentsShelfOff) return false;
+        const underUnoRow =
+          !dStartedByInList &&
+          isFromAssistant(thread, assistantChatId) &&
+          isRunningStatus(resolveSidebarThreadStatus(thread));
+        const placement = sidebarAgentPlacement({
+          thread,
+          parent:
+            thread.spawnedByThreadId == null
+              ? undefined
+              : threadByKey.get(
+                  threadKeyOf({
+                    environmentId: thread.environmentId,
+                    id: thread.spawnedByThreadId,
+                  }),
+                ),
+          assistantChatId,
+          inline: dInlineAgentChats,
+          ...(underUnoRow
+            ? {}
+            : {
+                owner: threadOwnerWithStarter(
+                  thread,
+                  startedBy.byKey.has(startedByKey(thread.environmentId, thread.id)),
+                  nowMs,
+                ),
+              }),
+        });
+        if (placement !== "agents") return false;
+        if (!isHelperScope && inScope(thread)) agentHandled.push(thread);
+        return true;
+      };
       const visible = threads.filter((thread) => {
         if (thread.archivedAt !== null) return false;
-        if (
-          thread.controller === "agent" &&
-          sidebarAgentPlacement({
-            thread,
-            parent:
-              thread.spawnedByThreadId == null
-                ? undefined
-                : threadByKey.get(
-                    threadKeyOf({
-                      environmentId: thread.environmentId,
-                      id: thread.spawnedByThreadId,
-                    }),
-                  ),
-            assistantChatId,
-            inline: dInlineAgentChats,
-          }) === "agents"
-        ) {
-          // Behind the button, in the scope the list is in.
-          if (
-            !isHelperScope &&
-            (scopedProjectKeys === null ||
-              scopedProjectKeys.has(projectKeyOf(thread)) ||
-              threadKeyOf(thread) === routeThreadKey)
-          ) {
-            agentHandled.push(thread);
-          }
-          return false;
-        }
+        if (thread.controller === "agent" && toAgentsShelf(thread)) return false;
         // A chat Uno opened by itself that nobody wrote in yet is noise.
         if (isEmptyAutoChat(thread) && threadKeyOf(thread) !== routeThreadKey) return false;
         const byAssistant =
@@ -2361,15 +2370,11 @@ export default function Sidebar() {
             return false;
           }
           // A chat an assistant started in its own folder: in the list, "started by".
-          if (byAssistant) return true;
+          if (byAssistant) return !toAgentsShelf(thread);
           return threadKeyOf(thread) === routeThreadKey;
         }
         // The open chat stays listed even when the scope is another project.
-        return (
-          scopedProjectKeys === null ||
-          scopedProjectKeys.has(projectKeyOf(thread)) ||
-          threadKeyOf(thread) === routeThreadKey
-        );
+        return inScope(thread) && !toAgentsShelf(thread);
       });
       // Chats handed to a listed chat sit under it (Hand to…, T63).
       const handed = nestHandedChats({
@@ -2393,6 +2398,7 @@ export default function Sidebar() {
       };
     }, [
       assistantChatId,
+      dAgentsShelfOff,
       dInlineAgentChats,
       dStartedByInList,
       isHelperScope,
@@ -2710,20 +2716,11 @@ export default function Sidebar() {
     ReadonlyArray<string> | null,
     ReadonlyArray<string> | null
   >(SIDEBAR_D_COMPUTER_FILTER_KEY, null, Schema.NullOr(Schema.Array(Schema.String)));
-  // Only mine (Misha 28.10): hide the chats agents, Uno, assistants or apps run
-  // on their own — the one filter of its kind (29.10: 0.0.161's "Chats
-  // assistants started" switch went into it).
-  // On by default (Misha 13.11, again 24.11 in T65), for everyone who never
-  // switched it either way — the key is written only by the switch (and the
-  // "Show" under the list), so an untouched device has none and gets the
-  // default; the title's × leaves it alone since T65. Only
-  // the view menu shows the switch, so without it nothing is hidden.
-  const [dOnlyMineChoice, setDOnlyMine] = useLocalStorage<boolean, boolean>(
-    SIDEBAR_D_ONLY_MINE_KEY,
-    true,
-    Schema.Boolean,
-  );
-  const dOnlyMine = dOnlyMineChoice && sidebarViewMenu;
+  // The list holds the person's chats alone while the agents' ones are all
+  // behind "Agents' chats" (0.0.204: Only mine became that button): the
+  // title says "My chats" then.
+  const dListIsMine =
+    sidebarViewMenu && !dAgentsShelfOff && !dInlineAgentThreadsChoice && !dInlineSubagentsChoice;
   const dHasHomeChats = useMemo(
     () => dLiveChats.some((thread) => dGroupOf(thread).key === HOME_FOLDER_GROUP_KEY),
     [dGroupOf, dLiveChats],
@@ -2784,50 +2781,21 @@ export default function Sidebar() {
     [dComputerPicks, dComputers],
   );
   // The live chats the filters let through (the chip under the title says so).
-  // Only mine keeps the open chat and pinned ones in view, and counts the rest.
-  const { dShownChats, dHiddenAgentChats } = useMemo(() => {
-    const placed = dLiveChats.filter((thread) =>
-      chatPassesFilters({
-        projectPicks: dProjectPicks,
-        computerPicks: dComputerPicks,
-        projectKey: dGroupOf(thread).key,
-        computer: thread.environmentId,
-        isOpen: threadKeyOf(thread) === routeThreadKey,
-        inSpace: dSpace !== null,
-      }),
-    );
-    if (!dOnlyMine) return { dShownChats: placed, dHiddenAgentChats: 0 };
-    const mine = placed.filter(
-      (thread) =>
-        threadOwnerWithStarter(
-          thread,
-          startedBy.byKey.has(startedByKey(thread.environmentId, thread.id)),
-          Date.parse(now),
-        ) === "you" ||
-        thread.pinnedAt !== null ||
-        threadKeyOf(thread) === routeThreadKey ||
-        // Agents' chats the person asked to see in the list (view menu) stay there.
-        (!dAgentsShelfOff &&
-          thread.controller === "agent" &&
-          (agentChatKind(thread) === "subagent"
-            ? dInlineSubagentsChoice
-            : dInlineAgentThreadsChoice)),
-    );
-    return { dShownChats: mine, dHiddenAgentChats: placed.length - mine.length };
-  }, [
-    dAgentsShelfOff,
-    dInlineAgentThreadsChoice,
-    dInlineSubagentsChoice,
-    dComputerPicks,
-    dGroupOf,
-    dLiveChats,
-    dOnlyMine,
-    dProjectPicks,
-    dSpace,
-    now,
-    routeThreadKey,
-    startedBy.byKey,
-  ]);
+  // The agents' chats are behind their button already (toAgentsShelf above).
+  const dShownChats = useMemo(
+    () =>
+      dLiveChats.filter((thread) =>
+        chatPassesFilters({
+          projectPicks: dProjectPicks,
+          computerPicks: dComputerPicks,
+          projectKey: dGroupOf(thread).key,
+          computer: thread.environmentId,
+          isOpen: threadKeyOf(thread) === routeThreadKey,
+          inSpace: dSpace !== null,
+        }),
+      ),
+    [dComputerPicks, dGroupOf, dLiveChats, dProjectPicks, dSpace, routeThreadKey],
+  );
   // A filter change must not leave hidden rows in the selection (as with the scope).
   const dProjectPicksKey = dProjectPicks?.join("\n") ?? null;
   useEffect(() => {
@@ -5055,7 +5023,7 @@ export default function Sidebar() {
                 title={sidebarDTitle({
                   projectNames: dPickedProjectNames,
                   computerNames: dPickedComputerNames,
-                  onlyMine: dOnlyMine,
+                  onlyMine: dListIsMine,
                 })}
                 groupInHeader={dGroupInHeader}
                 levels={dLevelsChosen}
@@ -5077,8 +5045,7 @@ export default function Sidebar() {
                 asleepComputers={dAsleepComputerOptions}
                 pickedComputers={dComputerPicks}
                 onComputersChange={setDComputerPicks}
-                onlyMine={dOnlyMine}
-                onOnlyMineChange={setDOnlyMine}
+                onlyMine={dListIsMine}
                 inlineAgentThreads={dInlineAgentThreadsChoice}
                 onInlineAgentThreadsChange={setDInlineAgentThreads}
                 inlineSubagents={dInlineSubagentsChoice}
@@ -5099,7 +5066,6 @@ export default function Sidebar() {
                 }}
                 onOpenArchive={() => void router.navigate({ to: "/settings/archived" })}
                 onClearFilters={() => {
-                  // Only mine stays: it changes in the ▾ menu only (T65, 24.11).
                   setDProjectPicks(null);
                   setDComputerPicks(null);
                 }}
@@ -5117,22 +5083,6 @@ export default function Sidebar() {
               renderRow(thread, "pinned", { d: true, place: dRowPlace(thread) }),
             )}
             {sidebarViewMenu ? dProjectList : dLegacyInbox ? dLegacyStatusList : dLegacyProjectList}
-            {sidebarViewMenu && dHiddenAgentChats > 0 ? (
-              <li
-                className="flex h-7 list-none items-center gap-1 pr-1 pl-2.5 text-xs text-muted-foreground/80"
-                data-testid="sidebar-d-hidden-agent-chats"
-              >
-                <span className="truncate">{hiddenAgentChatsLabel(dHiddenAgentChats)}</span>
-                <span aria-hidden>·</span>
-                <button
-                  type="button"
-                  onClick={() => setDOnlyMine(false)}
-                  className="cursor-pointer rounded-sm text-muted-foreground hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
-                >
-                  Show
-                </button>
-              </li>
-            ) : null}
             {agentChatCount > 0 ? (
               // The chats agents handle (Misha 14.11): one button, threads
               // and subagents apart; Join in a chat brings it into the list.

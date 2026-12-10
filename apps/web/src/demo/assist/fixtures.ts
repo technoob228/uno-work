@@ -143,7 +143,7 @@ const UNO_MAIN: ChatSpec = {
 /**
  * Ready / Needs you only when the person is really needed (Misha 13.11):
  * - a chat of theirs where agents talk among themselves — no Ready, the bot
- *   icon, hidden by Only mine;
+ *   icon;
  * - a chat an agent called them into, with the reason ("Needs you", Inbox);
  * - a chat whose helper is done but whose agent forgot to call them — Ready
  *   all the same (the safety net).
@@ -265,8 +265,8 @@ const PERSON_NEEDED_CHATS: ChatSpec[] = [
       ["assistant", "This week: “pricing for small teams” up from 14 to 9; nothing dropped."],
     ],
   },
-  // An agent's thread the person wrote in an hour ago (Misha 20.11): theirs
-  // in Only mine although the coordinator's agent wrote after them.
+  // An agent's thread the person wrote in an hour ago (Misha 20.11): theirs,
+  // in the list, although the coordinator's agent wrote after them.
   {
     id: "h-faq",
     machine: "work",
