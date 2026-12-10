@@ -104,6 +104,7 @@ import {
   SettingsSection,
   useRelativeTimeTick,
 } from "./settingsLayout";
+import { ComputersSubNav } from "./ComputersSubNav";
 import { formatRelativeTime, type MachineRow } from "./machineRows";
 import { WorkspaceInstructionsSection } from "./WorkspaceInstructions";
 
@@ -406,7 +407,8 @@ export function WorkspaceSettings() {
   if (!registryEnvironmentId) {
     return (
       <SettingsPageContainer>
-        <SettingsSection title="My machines" titleAddon={<Explain term="myMachines" technical />}>
+        <ComputersSubNav />
+        <SettingsSection title="All computers" titleAddon={<Explain term="myMachines" technical />}>
           <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
             <p className="text-sm text-foreground">No machine connected yet.</p>
             <p className="max-w-sm text-xs text-muted-foreground">
@@ -443,8 +445,9 @@ export function WorkspaceSettings() {
 
   return (
     <SettingsPageContainer>
+      <ComputersSubNav />
       <SettingsSection
-        title="My machines"
+        title="All computers"
         titleAddon={<Explain term="myMachines" technical />}
         headerAction={
           <Button

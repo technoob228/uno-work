@@ -1087,11 +1087,19 @@ export function ConnectorsList(
     readonly ownServers?: boolean;
     /** The person's own computer as the first row. */
     readonly computer?: boolean;
+    /**
+     * Which slice to render:
+     * - "all" (default): everything together (used in the setup wizard)
+     * - "account": only account-wide OAuth apps (Google Drive, Gmail, Notion, GitHub…)
+     * - "computer": only per-computer tools (Agent email + custom MCP servers)
+     */
+    readonly section?: "all" | "account" | "computer";
   } = {},
 ) {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const scoped = props.environmentId != null && props.environmentId !== primaryEnvironmentId;
   const environmentId = props.environmentId ?? primaryEnvironmentId;
+  const section = props.section ?? "all";
   const navigate = useNavigate();
   const { connectors, byProvider, pending, connect, disconnect } =
     useConnectorActions(environmentId);
@@ -1099,49 +1107,49 @@ export function ConnectorsList(
   const githubViaMachine = connectors.isFetched && githubConnector?.available !== true;
   const agentMail = useAgentMail(environmentId);
   const mailbox = agentMailRowVisible(agentMail.data) ? agentMail.data.mailbox : null;
-  const mailShown = environmentId !== null && mailbox !== null;
+  const includeAccount = section === "all" || section === "account";
+  const includeComputer = section === "all" || section === "computer";
+  const mailShown = includeComputer && environmentId !== null && mailbox !== null;
   const gate = connectorsGate(connectors.data);
-  const signIn =
-    gate === "sign-in" && environmentId !== null
-      ? () =>
-          void navigate({
-            to: "/settings/environment/$environmentId/general",
-            params: { environmentId },
-          })
-      : null;
+  const signIn = gate === "sign-in" ? () => void navigate({ to: "/settings/account" }) : null;
   const showOwnServers =
-    props.ownServers !== false && environmentId !== null && environmentId === primaryEnvironmentId;
+    includeComputer &&
+    props.ownServers !== false &&
+    environmentId !== null &&
+    (section === "computer" || environmentId === primaryEnvironmentId);
 
   return (
     <div
       className={cn("overflow-hidden rounded-2xl border border-border", props.className)}
-      data-testid="setup-connectors"
+      data-testid={section === "computer" ? "setup-computer-tools" : "setup-connectors"}
     >
-      {props.computer ? <LocalComputerConnector className="border-b border-border" /> : null}
-      {environmentId !== null && mailbox !== null ? (
-        <AgentMailRow environmentId={environmentId} mailbox={mailbox} />
+      {props.computer && includeComputer ? (
+        <LocalComputerConnector className="border-b border-border" />
       ) : null}
-      {shownProviders(connectors.data?.connectors).map((meta, index) =>
-        meta.provider === "github" && githubViaMachine ? (
-          <GitHubAccountRow
-            key={meta.provider}
-            first={index === 0 && !mailShown}
-            environmentId={environmentId}
-          />
-        ) : (
-          <ProviderRow
-            key={meta.provider}
-            meta={meta}
-            connector={byProvider.get(meta.provider)}
-            first={index === 0 && !mailShown}
-            pending={pending?.provider === meta.provider ? pending.action : null}
-            onConnect={() => void connect(meta.provider)}
-            onDisconnect={() => void disconnect(meta.provider)}
-            onSignIn={signIn}
-            outdated={gate === "outdated"}
-          />
-        ),
-      )}
+      {mailShown ? <AgentMailRow environmentId={environmentId} mailbox={mailbox} /> : null}
+      {includeAccount
+        ? shownProviders(connectors.data?.connectors).map((meta, index) =>
+            meta.provider === "github" && githubViaMachine ? (
+              <GitHubAccountRow
+                key={meta.provider}
+                first={index === 0 && !mailShown}
+                environmentId={environmentId}
+              />
+            ) : (
+              <ProviderRow
+                key={meta.provider}
+                meta={meta}
+                connector={byProvider.get(meta.provider)}
+                first={index === 0 && !mailShown}
+                pending={pending?.provider === meta.provider ? pending.action : null}
+                onConnect={() => void connect(meta.provider)}
+                onDisconnect={() => void disconnect(meta.provider)}
+                onSignIn={signIn}
+                outdated={gate === "outdated"}
+              />
+            ),
+          )
+        : null}
       {showOwnServers ? <McpServers environmentId={environmentId} scoped={scoped} /> : null}
     </div>
   );

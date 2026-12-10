@@ -13,6 +13,7 @@ import { AccountSignInCta } from "../account/AccountSignInCta";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
+import { ComputersSubNav } from "./ComputersSubNav";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 
 interface MachineAccess {
@@ -154,6 +155,7 @@ function MachineAccessCard({ box }: { readonly box: UnoBox }) {
 export function MachineAccessSettings() {
   return (
     <SettingsPageContainer>
+      <ComputersSubNav />
       <MachineAccessSections />
     </SettingsPageContainer>
   );

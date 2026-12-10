@@ -14,12 +14,12 @@ import { useSettingsRestore } from "../components/settings/SettingsPanels";
 import {
   SettingsScopeProvider,
   useSettingsScope,
+  useSettingsTargetMachine,
 } from "../components/settings/SettingsScopeContext";
 import {
   SettingsOwnerLine,
   SettingsScopeSentence,
 } from "../components/settings/SettingsScopeSentence";
-import { SettingsScopeSwitcher } from "../components/settings/SettingsScopeSwitcher";
 import { settingsPageScope } from "../components/settings/settingsPageScope";
 import {
   ALL_COMPUTERS_VALUE,
@@ -29,25 +29,20 @@ import {
 } from "../components/settings/settingsScope";
 import {
   environmentSettingsPath,
-  settingsLandingPath,
   type EnvironmentSettingsSection,
 } from "../components/settings/settingsScopeRoutes";
 import {
   SIMPLE_SETTINGS_LANDING,
-  isSimpleSettingsPath,
+  SIMPLE_SETTINGS_PATHS,
 } from "../components/settings/settingsNavGroups";
-import { readDevMode, useDevMode } from "../devMode";
 import {
   SettingsScopeBadgeContext,
-  settingsScopeBadgeInfo,
   useSettingsScopeModel,
 } from "../components/settings/useSettingsScope";
 import { Button } from "../components/ui/button";
 import { SidebarInset } from "../components/ui/sidebar";
 import { isElectron } from "../env";
-import { readPrimaryEnvironmentDescriptor, usePrimaryEnvironmentId } from "../environments/primary";
-import { useActiveMachine } from "../hooks/useActiveMachine";
-import { useSavedEnvironmentRegistryStore } from "../environments/runtime";
+import { usePrimaryEnvironmentId } from "../environments/primary";
 import { useUiStateStore } from "../uiStateStore";
 import { LITE_HOME_PATH } from "../lite/webLite";
 import { SidebarShowButton } from "../components/sidebar/SidebarShowButton";
@@ -93,20 +88,21 @@ function ScopeSwitchNotice({ pathname }: { readonly pathname: string }) {
 }
 
 /**
- * The line under the title bar: the sentence where a page can be scoped, a
- * plain statement of who owns it where it can't.
+ * The single scope indicator under the title bar: either a picker sentence
+ * ("Applying settings for ... on ...") where a page can be scoped, or a plain
+ * statement of who owns it (Uno account, all computers, or this device).
  */
 function SettingsScopeLine({ pathname }: { readonly pathname: string }) {
-  const { environmentId: activeEnvironmentId } = useActiveMachine();
+  const { environmentId: targetEnvironmentId } = useSettingsTargetMachine();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { allEnvironments } = useSettingsScope();
   const pageScope = settingsPageScope(pathname);
   if (pageScope === null) return null;
-  // Skills go to the computer serving this window; the other pages follow the active one.
+  // Skills and Extensions read from the primary daemon; other pages follow the target computer.
   const ownerComputerId =
-    pageScope.kind === "owned" && pageScope.owner === "skills"
+    pageScope.kind === "owned" && (pageScope.owner === "skills" || pageScope.owner === "extensions")
       ? primaryEnvironmentId
-      : activeEnvironmentId;
+      : targetEnvironmentId;
   const ownerComputerLabel =
     allEnvironments.find((entry) => entry.environmentId === ownerComputerId)?.label ??
     "this computer";
@@ -129,21 +125,14 @@ function SettingsContentLayout() {
   const canGoBack = useCanGoBack();
   const [restoreSignal, setRestoreSignal] = useState(0);
   const scopeModel = useSettingsScopeModel(location.pathname);
-  // 01.10: the five simple pages mix this app and the computer on purpose, so
-  // they carry no "applies to" badge or switcher; nor does anything without
-  // Dev mode.
-  const devMode = useDevMode();
-  const simplePage = isSimpleSettingsPath(location.pathname);
   const pageScope = settingsPageScope(location.pathname);
-  // Pages with the sentence or an owner line say it once, at the top.
-  const showScope =
-    devMode && !simplePage && pageScope?.kind !== "scoped" && pageScope?.kind !== "computer";
-  const badgeInfo = showScope && pageScope === null ? settingsScopeBadgeInfo(scopeModel) : null;
   const rawSearch = Route.useSearch();
   const pathEnvironmentId =
     scopeModel.location.kind === "environment" ? scopeModel.location.environmentId : null;
   const scopeSearch = useMemo<SettingsScopeSearch>(() => {
-    if (pageScope?.kind === "scoped") return effectiveScopeSearch(rawSearch, pathEnvironmentId);
+    if (pageScope?.kind === "scoped" || pageScope?.kind === "computer") {
+      return effectiveScopeSearch(rawSearch, pathEnvironmentId);
+    }
     return pathEnvironmentId === null ? {} : { machine: pathEnvironmentId };
   }, [pageScope?.kind, pathEnvironmentId, rawSearch]);
   const section = scopeModel.location.section;
@@ -171,12 +160,10 @@ function SettingsContentLayout() {
     },
     [location.pathname, navigate, pathEnvironmentId, section],
   );
-  // Restoring defaults only ever resets this device's own preferences, so it
-  // is offered on the app scope's general page and nowhere else — a button
-  // that could mean "reset a daemon" depending on the page would be worse
-  // than no button.
-  const showRestoreDefaults =
-    location.pathname === "/settings/app/general" || location.pathname === SIMPLE_SETTINGS_LANDING;
+
+  // Restoring defaults resets only this device's app preferences, so it lives
+  // exclusively on App & Appearance (never on Account).
+  const showRestoreDefaults = location.pathname === SIMPLE_SETTINGS_PATHS.appGeneral;
   const handleRestored = () => setRestoreSignal((value) => value + 1);
   const navigateBackWithinApp = useCallback(() => {
     if (canGoBack) {
@@ -209,14 +196,6 @@ function SettingsContentLayout() {
             <div className="flex min-h-7 flex-wrap items-center gap-2 sm:min-h-6">
               <SidebarShowButton />
               <span className="text-sm font-medium text-foreground">Settings</span>
-              {/* The browser build serves one machine, so the control mostly
-                  reads "This app | <that box>" — still the one place that
-                  says which of the two a page belongs to. */}
-              {showScope ? (
-                <div className="ms-1 min-w-0">
-                  <SettingsScopeSwitcher model={scopeModel} />
-                </div>
-              ) : null}
               {showRestoreDefaults ? (
                 <div className="ms-auto flex items-center gap-2">
                   <RestoreDefaultsButton onRestored={handleRestored} />
@@ -234,11 +213,6 @@ function SettingsContentLayout() {
             <span className="text-xs font-medium tracking-wide text-muted-foreground/70">
               Settings
             </span>
-            {showScope ? (
-              <div className="no-drag ms-3 min-w-0">
-                <SettingsScopeSwitcher model={scopeModel} />
-              </div>
-            ) : null}
             {showRestoreDefaults ? (
               <div className="no-drag ms-auto flex items-center gap-2">
                 <RestoreDefaultsButton onRestored={handleRestored} />
@@ -251,7 +225,7 @@ function SettingsContentLayout() {
 
         <SettingsScopeProvider search={scopeSearch} onChange={selectScope}>
           <SettingsScopeLine pathname={location.pathname} />
-          <SettingsScopeBadgeContext.Provider value={badgeInfo}>
+          <SettingsScopeBadgeContext.Provider value={null}>
             <div key={restoreSignal} className="min-h-0 flex flex-1 flex-col">
               <Outlet />
             </div>
@@ -280,23 +254,8 @@ export const Route = createFileRoute("/settings")({
       throw redirect({ to: "/pair", replace: true });
     }
 
-    if (location.pathname === "/settings" && !readDevMode()) {
-      throw redirect({ to: SIMPLE_SETTINGS_LANDING, replace: true });
-    }
     if (location.pathname === "/settings") {
-      // Come back to the machine the user was configuring last, as long as
-      // the app still knows it; otherwise the app's own general page.
-      const primaryId = readPrimaryEnvironmentDescriptor()?.environmentId ?? null;
-      const savedIds = Object.values(useSavedEnvironmentRegistryStore.getState().byId).map(
-        (record) => record.environmentId,
-      );
-      throw redirect({
-        to: settingsLandingPath({
-          memory: useUiStateStore.getState().settingsScopeMemory,
-          knownEnvironmentIds: primaryId ? [primaryId, ...savedIds] : savedIds,
-        }),
-        replace: true,
-      });
+      throw redirect({ to: SIMPLE_SETTINGS_LANDING, replace: true });
     }
   },
   component: SettingsRouteLayout,

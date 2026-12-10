@@ -1,15 +1,20 @@
 /**
- * Settings → Connectors (Misha 16.10): the one place for the apps your AI
- * works in. The four apps in one click (OAuth through your Uno account) and
- * servers of your own by address — the same list as the setup's Connectors
- * step (`ConnectorsList`), plus who can use them: Uno and each teammate pick
- * from what is connected here.
+ * Settings → Connectors: the one place for apps & tools your AI can work in.
+ *
+ * Clearly split by scope so it is always obvious where each connector lives
+ * and where it works:
+ *  1. Account apps (Google Drive, Gmail & Calendar, Notion, GitHub, Outlook):
+ *     connected once to your Uno account, available to agents on every
+ *     connected computer (within each assistant's permissions).
+ *  2. Who can use them: live summary of which assistants can access each app.
+ *  3. Tools on <selected computer>: agent email & custom MCP servers, scoped
+ *     to one computer (with a picker when you have 2+ computers).
  */
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronRightIcon, CloudIcon, MonitorIcon } from "lucide-react";
 import { useState } from "react";
 
-import { DEMO_PROTOTYPE } from "../../demo/demoFlag";
 import { usePrimaryEnvironmentId } from "../../environments/primary";
 import { useMyComputers } from "../../localComputer/useMyComputers";
 import { AssistantAvatar, avatarImageOf } from "../assistants/AssistantAvatar";
@@ -17,46 +22,94 @@ import { accessOf, connectorsLine } from "../assistants/assistantTeam.logic";
 import { useConnectorItems } from "../assistants/TeammateAccess";
 import { useAssistantTeam } from "../assistants/useAssistantTeam";
 import { computerConnectorItems, connectedSummary } from "../connectors/connectorsCatalog.logic";
-import { LocalComputerConnector } from "../localComputer/LocalComputerConnector";
 import { ConnectorsList } from "../setup/steps/ConnectorsStep";
+import { Badge } from "../ui/badge";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { useSettingsScope, useSettingsTargetMachine } from "./SettingsScopeContext";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 
 export function ConnectorsSettings() {
   const navigate = useNavigate();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const { allEnvironments, singleComputer } = useSettingsScope();
+  const { environmentId: defaultTargetId } = useSettingsTargetMachine();
+  const [pickedEnvId, setPickedEnvId] = useState<EnvironmentId | null>(null);
+  const computerEnvId =
+    pickedEnvId && allEnvironments.some((env) => env.environmentId === pickedEnvId)
+      ? pickedEnvId
+      : (defaultTargetId ?? primaryEnvironmentId);
+  const computerLabel =
+    allEnvironments.find((entry) => entry.environmentId === computerEnvId)?.label ??
+    "this computer";
+
   const { items, loading } = useConnectorItems();
-  const myComputers = useMyComputers(usePrimaryEnvironmentId());
+  const myComputers = useMyComputers(primaryEnvironmentId);
   const team = useAssistantTeam().filter((member) => !member.revoked);
   const [details, setDetails] = useState(false);
-  const connected = items.filter((item) => item.connected);
-  const names = connected
-    .filter((item) => item.kind === "app")
+
+  const appItems = items.filter((item) => item.kind === "app");
+  const connectedAppNames = appItems
+    .filter((item) => item.connected)
     .map((item) => ({ id: item.id, name: item.name }));
 
   return (
     <SettingsPageContainer>
-      <div className="flex flex-col gap-1 px-1" data-testid="settings-connectors">
-        <h1 className="text-lg font-semibold">Connectors</h1>
-        <p className="text-sm text-muted-foreground">
-          Apps your AI can work in. Connect once for your Uno account: Uno and your assistants use
-          Google Drive, Gmail and Notion as tools in their chats, within the apps you let each
-          assistant use. GitHub here is for git — clone and push your repos. You approve each one on
-          the app’s own page and can disconnect any time.
-        </p>
+      <div
+        className="grid gap-3 rounded-2xl border border-border bg-muted/30 p-4 sm:grid-cols-2"
+        data-testid="settings-connectors"
+      >
+        <div className="flex items-start gap-2.5">
+          <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg bg-background text-muted-foreground ring-1 ring-border/70">
+            <CloudIcon className="size-3.5" />
+          </span>
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-foreground">
+              Account apps · every computer
+            </div>
+            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+              Connect Gmail, Google Drive, Notion or GitHub once on your Uno account. Agents on all
+              your connected computers can use them.
+            </p>
+          </div>
+        </div>
+        <div className="flex items-start gap-2.5">
+          <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg bg-background text-muted-foreground ring-1 ring-border/70">
+            <MonitorIcon className="size-3.5" />
+          </span>
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-foreground">
+              Custom MCP &amp; agent email · per computer
+            </div>
+            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+              MCP servers you paste by URL and the AI mailbox live on one computer and reach chats
+              running there.
+            </p>
+          </div>
+        </div>
       </div>
 
-      {myComputers.enabled ? (
-        <SettingsSection title="Your computer">
-          <LocalComputerConnector />
-        </SettingsSection>
-      ) : null}
-
-      <SettingsSection title={loading ? "Apps" : `Apps · ${connectedSummary(items)}`}>
-        <ConnectorsList className="rounded-none border-0" />
+      <SettingsSection
+        title={loading ? "Account apps" : `Account apps · ${connectedSummary(appItems)}`}
+        headerAction={
+          <Badge variant="outline" size="sm">
+            All computers
+          </Badge>
+        }
+      >
+        <ConnectorsList
+          section="account"
+          environmentId={computerEnvId}
+          className="rounded-none border-0"
+        />
       </SettingsSection>
 
-      {/* Per-teammate access ships with the team (Misha 16.10); the mock shows it already. */}
-      {DEMO_PROTOTYPE && team.length > 0 ? (
-        <SettingsSection title="Who can use them">
+      {team.length > 0 ? (
+        <SettingsSection
+          title="Who can use these apps"
+          headerAction={
+            <span className="text-[11px] text-muted-foreground">Click an assistant to edit</span>
+          }
+        >
           {team.map((member) => {
             const access = accessOf(member.profile);
             return (
@@ -70,7 +123,6 @@ export function ConnectorsSettings() {
                       view: "profile",
                       env: member.environmentId,
                       project: member.projectId,
-                      // Its apps are on that tab (29.10).
                       tab: "apps",
                     },
                   })
@@ -84,11 +136,13 @@ export function ConnectorsSettings() {
                   className="size-6"
                   emojiClassName="text-xs"
                 />
-                <span className="w-24 shrink-0 truncate text-sm font-medium">
+                <span className="w-28 shrink-0 truncate text-sm font-medium">
                   {member.profile.name}
                 </span>
                 <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-                  {names.length === 0 ? "—" : connectorsLine(access.connectors, names)}
+                  {connectedAppNames.length === 0
+                    ? "Connect an app above first"
+                    : connectorsLine(access.connectors, connectedAppNames)}
                 </span>
                 <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
               </button>
@@ -96,6 +150,45 @@ export function ConnectorsSettings() {
           })}
         </SettingsSection>
       ) : null}
+
+      <SettingsSection
+        title={`Tools on ${computerLabel}`}
+        headerAction={
+          !singleComputer && computerEnvId ? (
+            <Select
+              value={computerEnvId}
+              onValueChange={(value) => {
+                if (typeof value === "string") setPickedEnvId(value as EnvironmentId);
+              }}
+            >
+              <SelectTrigger
+                size="xs"
+                className="h-6 min-w-32 text-xs"
+                aria-label="Select computer"
+              >
+                <SelectValue>{computerLabel}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {allEnvironments.map((env) => (
+                  <SelectItem key={env.environmentId} value={env.environmentId}>
+                    {env.label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          ) : (
+            <Badge variant="outline" size="sm">
+              {computerLabel}
+            </Badge>
+          )
+        }
+      >
+        <ConnectorsList
+          section="computer"
+          environmentId={computerEnvId}
+          className="rounded-none border-0"
+        />
+      </SettingsSection>
 
       <div className="px-1">
         <button
@@ -105,30 +198,26 @@ export function ConnectorsSettings() {
           className="inline-flex cursor-pointer items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground"
         >
           <ChevronRightIcon className={details ? "size-3 rotate-90" : "size-3"} />
-          Details for developers
+          How connectors &amp; permissions work
         </button>
         {details ? (
           <div className="mt-2 flex flex-col gap-1.5 rounded-xl border border-border px-4 py-3 text-xs">
             <p className="text-muted-foreground">
-              Apps belong to your Uno account: the OAuth token stays in the console and never lands
-              on a computer. Agents on every computer of the account get the tools through the
-              built-in MCP server <code className="font-mono">uno-work</code>; for an assistant the
-              computer’s Uno Work checks its level (none / read / read+write) on every call.
+              Account apps stay in your Uno account: OAuth tokens remain in the console and never
+              land on a computer. Agents on every computer get the tools through the built-in MCP
+              server <code className="font-mono">uno-work</code>; for each assistant, Uno Work
+              enforces its level (none / read / read+write) on every call.
             </p>
             <p className="text-muted-foreground">
-              Servers you add here (<code className="font-mono">settings.mcpServers</code>) live on
-              this computer only and reach every chat on it, except an assistant held to its
-              projects. A server for one assistant only is added on that assistant’s page: its chats
-              get it, in its sandbox too. Addresses show the host only: one may carry a token.
+              Custom MCP servers (<code className="font-mono">settings.mcpServers</code>) live on
+              the selected computer only and reach chats on it (except sandboxed assistants held to
+              their own projects — add an assistant-only server on that assistant&apos;s page).
+              Addresses show the host only so embedded tokens stay hidden.
             </p>
             <p className="text-muted-foreground">
-              GitHub connected through the Uno GitHub App gives git on your computers (clone, pull,
-              push). It isn’t a tool in chats unless the console offers GitHub’s tools — then it
-              shows in the apps above like the others.
-            </p>
-            <p className="text-muted-foreground">
-              Not covered: a chat can still use the <code className="font-mono">gh</code> CLI or a
-              key from the terminal — that goes by Keys & tokens, not by these levels.
+              GitHub connected through the Uno GitHub App provides git access (clone, pull, push) on
+              your computers. Terminal CLIs like <code className="font-mono">gh</code> or custom API
+              keys are governed separately in Credentials &amp; AI keys.
             </p>
             {[...items, ...computerConnectorItems(myComputers.computers)].map((item) => (
               <div key={item.id} className="flex gap-2">

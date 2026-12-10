@@ -21,20 +21,19 @@ import {
   useSidebar,
 } from "../ui/sidebar";
 import { MachineMenuItems, MachineStatusDot } from "./SettingsScopeSwitcher";
-import { useTeamShown } from "../assistants/useAssistantTeam";
 import {
   buildSettingsNavGroups,
-  SIMPLE_SETTINGS_PATHS,
+  isNavEntryActive,
   type SettingsNavGroup,
 } from "./settingsNavGroups";
-import { useThisComputerSettingShown } from "../computersLifecycle/WhereAgentsRun";
 import { useSettingsScopeModel, type SettingsScopeModel } from "./useSettingsScope";
 
 /**
- * The nav shows two groups at once: the entries that belong to this app
- * wherever it runs, and the entries that belong to one machine — headed by
- * that machine's name, so it is obvious which pages change when the machine
- * at the top of Settings changes. Routes and section ids are unchanged.
+ * The Settings sidebar, grouped cleanly by scope:
+ *  - Uno account (Account, Connectors, Security)
+ *  - AI & workspace (AI & Agents, Skills, Assistants & Messengers, Computers, Projects)
+ *  - This app (App & Appearance, Browser, Credentials, Keyboard, Developer)
+ *  - Developer tools (shown only when Dev mode is ON, with zero duplicates)
  */
 export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const navigate = useNavigate();
@@ -43,17 +42,11 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const flagOverrides = useFeatureFlagOverrides();
   const model = useSettingsScopeModel(pathname);
   const { location, selectedMachine, unknownMachine } = model;
-  // 01.10: five entries without Dev mode; with it, everything after them.
   const devMode = useDevMode();
 
-  const assistantsUpdate = useTeamShown();
-  // Computers lifecycle, variants b/c: in the desktop app "Computer" is this computer.
-  const thisComputer = useThisComputerSettingShown();
-  const builtGroups = useMemo(() => {
+  const groups = useMemo(() => {
     const isFlagEnabled = (flag: FeatureFlagKey | undefined) =>
       flag === undefined || resolveFeatureFlag(flagOverrides, flag);
-    // A URL naming a machine this device no longer has still gets its group,
-    // so the nav matches the page rather than pretending the page is not open.
     const machine =
       unknownMachine && location.environmentId
         ? { environmentId: location.environmentId, label: "Unknown machine" }
@@ -65,41 +58,19 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       isFlagEnabled,
       machine,
       mode: devMode ? "developer" : "simple",
-      assistantsUpdate,
     });
-  }, [
-    assistantsUpdate,
-    devMode,
-    flagOverrides,
-    location.environmentId,
-    selectedMachine,
-    unknownMachine,
-  ]);
-  const groups = useMemo(
-    () =>
-      thisComputer
-        ? builtGroups.map((group) => ({
-            ...group,
-            entries: group.entries.map((entry) =>
-              entry.to === SIMPLE_SETTINGS_PATHS.computer
-                ? { ...entry, label: "This computer" }
-                : entry,
-            ),
-          }))
-        : builtGroups,
-    [builtGroups, thisComputer],
-  );
+  }, [devMode, flagOverrides, location.environmentId, selectedMachine, unknownMachine]);
 
   const handleSectionClick = useCallback(
     (to: string) => {
       if (isMobile) {
         setOpenMobile(false);
       }
-      // The scope picked in the sentence follows the person between pages.
       void navigate({ to, search: (previous) => previous, replace: true });
     },
     [isMobile, navigate, setOpenMobile],
   );
+
   const handleBackClick = useCallback(() => {
     if (isMobile) {
       setOpenMobile(false);
@@ -115,12 +86,12 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     <>
       <SidebarContent className="overflow-x-hidden">
         {groups.map((group) => (
-          <SidebarGroup key={group.kind} className="px-2 py-2 first:pt-3">
+          <SidebarGroup key={group.kind} className="px-2 py-1.5 first:pt-3">
             <NavGroupHeading group={group} model={model} />
             <SidebarMenu>
               {group.entries.map((item) => {
                 const Icon = item.icon;
-                const isActive = pathname === item.to;
+                const isActive = isNavEntryActive(item, pathname);
                 return (
                   <SidebarMenuItem key={item.to}>
                     <SidebarMenuButton
@@ -129,7 +100,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                       className={
                         isActive
                           ? "gap-2.5 px-2.5 py-2 text-left text-[13px] font-medium text-foreground"
-                          : "gap-2.5 px-2.5 py-2 text-left text-[13px] text-muted-foreground/70 hover:text-foreground/80"
+                          : "gap-2.5 px-2.5 py-2 text-left text-[13px] text-muted-foreground/75 hover:text-foreground/90"
                       }
                       onClick={() => handleSectionClick(item.to)}
                     >
@@ -173,9 +144,8 @@ const GROUP_HEADING_CLASS =
   "h-6 px-2.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted-foreground/60";
 
 /**
- * The machine group's heading doubles as a picker when there is more than one
- * machine, so the selector at the top of Settings is reflected right where
- * the per-machine entries live.
+ * The Developer tools heading doubles as a computer picker when more than one
+ * computer is connected, so per-machine developer links target the chosen one.
  */
 function NavGroupHeading({
   group,
@@ -184,7 +154,7 @@ function NavGroupHeading({
   readonly group: SettingsNavGroup;
   readonly model: SettingsScopeModel;
 }) {
-  if (group.kind === "app" || group.kind === "simple") {
+  if (group.kind !== "developer" || group.environmentId === null) {
     return <SidebarGroupLabel className={GROUP_HEADING_CLASS}>{group.heading}</SidebarGroupLabel>;
   }
 
@@ -221,7 +191,7 @@ function NavGroupHeading({
       </MenuTrigger>
       <MenuPopup align="start" className="min-w-64">
         <MenuGroup>
-          <MenuGroupLabel>Configure which machine?</MenuGroupLabel>
+          <MenuGroupLabel>Developer tools for computer</MenuGroupLabel>
           <MachineMenuItems
             machines={model.machines}
             activeEnvironmentId={group.environmentId}

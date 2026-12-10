@@ -1,7 +1,8 @@
 /**
- * What the scope sentence does on each settings page. A page either lets the
- * person pick what it applies to, or says in one line who owns it. Pure, so
- * the table can be tested.
+ * What the scope bar at the top of each settings page shows. A page either lets
+ * the person pick which computer/project it applies to, or states plainly who
+ * owns the settings on that page (Uno account, all computers, or this app).
+ * Pure, so the table can be tested.
  *
  * @module components/settings/settingsPageScope
  */
@@ -19,12 +20,18 @@ export type SettingsPageScope =
 export type SettingsPageOwner =
   | "account"
   | "connectors"
-  | "this-computer"
+  | "security"
+  | "all-computers"
+  | "my-computer"
+  | "computer-access"
+  | "projects"
   | "skills"
   | "assistants"
+  | "this-computer"
   | "dev-mode"
   | "device"
-  | "credentials";
+  | "credentials"
+  | "extensions";
 
 const SCOPED_MACHINE_SECTIONS: ReadonlySet<string> = new Set([
   "general",
@@ -32,18 +39,29 @@ const SCOPED_MACHINE_SECTIONS: ReadonlySet<string> = new Set([
   "worktrees",
 ]);
 
+const COMPUTER_PICKER_PATHS: ReadonlySet<string> = new Set([
+  SIMPLE_SETTINGS_PATHS.computer,
+  SIMPLE_SETTINGS_PATHS.assistants,
+]);
+
 const OWNED_PATHS: Readonly<Record<string, SettingsPageOwner>> = {
   [SIMPLE_SETTINGS_PATHS.account]: "account",
   [SIMPLE_SETTINGS_PATHS.connectors]: "connectors",
+  [SIMPLE_SETTINGS_PATHS.security]: "security",
+  [SIMPLE_SETTINGS_PATHS.workspace]: "all-computers",
+  [SIMPLE_SETTINGS_PATHS.myComputer]: "my-computer",
+  [SIMPLE_SETTINGS_PATHS.computerAccess]: "computer-access",
+  [SIMPLE_SETTINGS_PATHS.projects]: "projects",
   [SIMPLE_SETTINGS_PATHS.skills]: "skills",
-  [SIMPLE_SETTINGS_PATHS.assistants]: "assistants",
-  [SIMPLE_SETTINGS_PATHS.computer]: "this-computer",
+  [SIMPLE_SETTINGS_PATHS.keyboard]: "device",
   [SIMPLE_SETTINGS_PATHS.developer]: "dev-mode",
-  "/settings/vault": "credentials",
+  [SIMPLE_SETTINGS_PATHS.vault]: "credentials",
+  "/settings/extensions": "extensions",
 };
 
 export function settingsPageScope(pathname: string): SettingsPageScope | null {
   if (pathname === SIMPLE_SETTINGS_PATHS.ai) return { kind: "scoped" };
+  if (COMPUTER_PICKER_PATHS.has(pathname)) return { kind: "computer" };
   const owner = OWNED_PATHS[pathname];
   if (owner) return { kind: "owned", owner };
   const location = parseSettingsScopeLocation(pathname);
@@ -56,24 +74,36 @@ export function settingsPageScope(pathname: string): SettingsPageScope | null {
   return null;
 }
 
-/** The one line for pages nothing can be picked on. */
+/** The one-line scope summary shown on pages where nothing needs to be picked. */
 export function settingsOwnerLine(owner: SettingsPageOwner, computerLabel: string): string {
   switch (owner) {
     case "account":
-      return "Your plan is the same on every computer. General settings here belong to this device.";
+      return "Your Uno account, plan and balance — shared across every computer you sign in on.";
     case "connectors":
-      return `Apps connect through your Uno account, so every computer gets them. Servers of your own stay on ${computerLabel}.`;
+      return `Account apps connect once to your Uno account and work on every computer. Custom MCP servers and agent email belong to ${computerLabel}.`;
+    case "security":
+      return "Account-wide protection, network rules and access journal across your cloud computers.";
+    case "all-computers":
+      return "Every cloud computer and local machine connected to this app.";
+    case "my-computer":
+      return "Permissions and activity journal for cloud agents accessing your own connected computer.";
+    case "computer-access":
+      return "What each cloud computer — and the agents running on it — may do in your Uno account.";
+    case "projects":
+      return "Projects across your connected computers. Pick one to open its settings.";
     case "this-computer":
-      return `These belong to ${computerLabel}.`;
+      return `These settings apply to ${computerLabel}.`;
     case "skills":
-      return `Skills are added to ${computerLabel}.`;
+      return `Skills are installed on ${computerLabel} and apply to new chats there.`;
     case "assistants":
-      return `Assistants live on ${computerLabel}.`;
+      return `Assistants and messenger channels on ${computerLabel}.`;
     case "dev-mode":
-      return "Dev mode follows you to every computer.";
+      return "Dev mode follows you across chats and unlocks developer tools in Settings.";
     case "device":
-      return "These belong to this app on this device.";
+      return "Applies to Uno Work on this device only.";
     case "credentials":
-      return "One store for all your computers.";
+      return "Saved website logins — stored on this computer, or synced across computers through your Uno account.";
+    case "extensions":
+      return `Plugins installed on ${computerLabel}.`;
   }
 }

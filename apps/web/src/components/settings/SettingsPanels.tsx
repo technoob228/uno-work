@@ -3,12 +3,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { UpdateEverythingDialog } from "../../updateEverything/UpdateEverythingDialog";
-import { type DesktopUpdateChannel, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  type DesktopUpdateChannel,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime";
 import { DEFAULT_UNIFIED_SETTINGS, UNO_GATEWAY_BASE_URL } from "@t3tools/contracts/settings";
 import { APP_BASE_NAME, APP_VERSION } from "../../branding";
-import { isLoopbackHostname } from "../../environments/primary";
-import { isWebApp } from "../../webMode";
 import {
   canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
@@ -566,81 +568,148 @@ export function useSettingsRestore(onRestored?: () => void) {
   };
 }
 
+export function DeveloperAppPreferencesSections() {
+  const settings = useSettings();
+  const { updateSettings } = useUpdateSettings();
+
+  return (
+    <>
+      <SettingsSection title="Code & diffs">
+        <SettingsRow
+          title="Diff line wrapping"
+          description="Set the default wrap state when the diff panel opens."
+          resetAction={
+            settings.diffWordWrap !== DEFAULT_UNIFIED_SETTINGS.diffWordWrap ? (
+              <SettingResetButton
+                label="diff line wrapping"
+                onClick={() =>
+                  updateSettings({
+                    diffWordWrap: DEFAULT_UNIFIED_SETTINGS.diffWordWrap,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.diffWordWrap}
+              onCheckedChange={(checked) => updateSettings({ diffWordWrap: Boolean(checked) })}
+              aria-label="Wrap diff lines by default"
+            />
+          }
+        />
+
+        <SettingsRow
+          title="Hide whitespace changes"
+          description="Set whether the diff panel ignores whitespace-only edits by default."
+          resetAction={
+            settings.diffIgnoreWhitespace !== DEFAULT_UNIFIED_SETTINGS.diffIgnoreWhitespace ? (
+              <SettingResetButton
+                label="diff whitespace changes"
+                onClick={() =>
+                  updateSettings({
+                    diffIgnoreWhitespace: DEFAULT_UNIFIED_SETTINGS.diffIgnoreWhitespace,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.diffIgnoreWhitespace}
+              onCheckedChange={(checked) =>
+                updateSettings({ diffIgnoreWhitespace: Boolean(checked) })
+              }
+              aria-label="Hide whitespace changes by default"
+            />
+          }
+        />
+
+        <SettingsRow
+          title="Auto-open task panel"
+          description="Open the plan and task tab in the right panel automatically when steps appear."
+          resetAction={
+            settings.autoOpenPlanSidebar !== DEFAULT_UNIFIED_SETTINGS.autoOpenPlanSidebar ? (
+              <SettingResetButton
+                label="auto-open task panel"
+                onClick={() =>
+                  updateSettings({
+                    autoOpenPlanSidebar: DEFAULT_UNIFIED_SETTINGS.autoOpenPlanSidebar,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.autoOpenPlanSidebar}
+              onCheckedChange={(checked) =>
+                updateSettings({ autoOpenPlanSidebar: Boolean(checked) })
+              }
+              aria-label="Open the task panel automatically"
+            />
+          }
+        />
+      </SettingsSection>
+
+      <AppearanceLayoutSection />
+
+      {isElectron ? (
+        <SettingsSection title="Desktop builds & runtime">
+          <AboutVersionSection simple={false} />
+          <UnoCodeInstallSection />
+        </SettingsSection>
+      ) : null}
+
+      <SettingsSection title="Legacy">
+        <SettingsRow
+          title="Plan mode (legacy)"
+          description="Brings back the Build/Plan switch in the message box, the /plan and /default commands and Shift+Tab. Off — every chat just does the work."
+          resetAction={
+            settings.planModeEnabled !== DEFAULT_UNIFIED_SETTINGS.planModeEnabled ? (
+              <SettingResetButton
+                label="plan mode"
+                onClick={() =>
+                  updateSettings({ planModeEnabled: DEFAULT_UNIFIED_SETTINGS.planModeEnabled })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.planModeEnabled}
+              onCheckedChange={(checked) => updateSettings({ planModeEnabled: Boolean(checked) })}
+              aria-label="Plan mode (legacy)"
+            />
+          }
+        />
+      </SettingsSection>
+    </>
+  );
+}
+
 /**
- * App → General. `simple` (Settings → Account & plan, without Dev mode)
- * leaves out what only developers change: diff defaults, the task panel,
- * the layout options, the update track, Uno Code and the Office source link.
+ * App & Appearance: device-local preferences for Uno Work on this device
+ * (Theme, Sidebar layout, Time format, Confirmations, Notifications, Setup,
+ * About). Developer-only preferences live on Settings → Developer.
  */
 export function GeneralSettingsPanel({
-  simple = false,
   before,
 }: {
   simple?: boolean;
-  /** Sections shown above General (Account & plan puts the account there). */
   before?: ReactNode;
 } = {}) {
   const { theme, setTheme } = useTheme();
   const settings = useSettings();
   const sidebarLevels = resolveGroupLevels(settings.sidebarGroupLevels);
-  // Labs "Sidebar view menu": Sidebar view / Chats from all computers / Group
-  // by computer; off — the 0.0.137 "Inbox sidebar" switch.
   const sidebarViewMenu = useFeatureFlag("sidebarViewMenu");
   const { updateSettings } = useUpdateSettings();
   const navigate = useNavigate();
-  const showWebLogout = isWebApp && !isLoopbackHostname(window.location.hostname);
 
   return (
     <SettingsPageContainer>
       {before}
-      {showWebLogout ? (
-        <SettingsSection title="Uno account">
-          <SettingsRow
-            title="Session"
-            description="Signed in through the Uno console. Logging out returns you to the console."
-            control={
-              <Button
-                variant="outline"
-                onClick={() => {
-                  window.location.href = "/logout";
-                }}
-              >
-                Log out
-              </Button>
-            }
-          />
-        </SettingsSection>
-      ) : null}
-      <SettingsSection title="General">
-        <SettingsRow
-          title="Start screen"
-          description="Pick what you want to do again: assistant, website, bot, your agent, server."
-          control={
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => {
-                updateSettings({ onboardingCompleted: false });
-                void navigate({ to: "/onboarding" });
-              }}
-            >
-              Show again
-            </Button>
-          }
-        />
-        <SettingsRow
-          title="Full setup"
-          description="Default AI, instructions, skills, connectors, Telegram and Slack, your files."
-          control={
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => void navigate({ to: "/setup", search: { step: "ai" } })}
-            >
-              Open
-            </Button>
-          }
-        />
-
+      <SettingsSection title="Appearance & sidebar">
         <SettingsRow
           title="Theme"
           description={`Choose how ${APP_BASE_NAME} looks across the app.`}
@@ -721,7 +790,6 @@ export function GeneralSettingsPanel({
               }
             />
 
-            {/* A space per computer shows one computer's chats only — these two don't apply. */}
             {settings.computerSpaces ? null : (
               <SettingsRow
                 title="Chats from all computers"
@@ -774,7 +842,6 @@ export function GeneralSettingsPanel({
             ) : null}
           </>
         ) : (
-          // Labs "Sidebar view menu" off — the 0.0.137 switch.
           <SettingsRow
             title="Inbox sidebar"
             description="On: chats in the sidebar are grouped by status — Needs you, Ready, Working, Snoozed. Off (classic): your projects are always in the sidebar, with their chats."
@@ -801,7 +868,6 @@ export function GeneralSettingsPanel({
           />
         )}
 
-        {/* Several computers (Misha 28.10): a space per computer, off by default. */}
         <SettingsRow
           title="A separate space for each computer"
           description="On: each computer is its own space — its chats, apps, Home and Inbox, nothing from the others. Switch spaces in the strip on the left or the computers chip at the top right. Off: everything together, every computer at a glance at the top right."
@@ -852,7 +918,9 @@ export function GeneralSettingsPanel({
             />
           }
         />
+      </SettingsSection>
 
+      <SettingsSection title="Preferences">
         <SettingsRow
           title="Time format"
           description="System default follows your browser or OS clock preference."
@@ -894,86 +962,6 @@ export function GeneralSettingsPanel({
             </Select>
           }
         />
-
-        {simple ? null : (
-          <>
-            <SettingsRow
-              title="Diff line wrapping"
-              description="Set the default wrap state when the diff panel opens."
-              resetAction={
-                settings.diffWordWrap !== DEFAULT_UNIFIED_SETTINGS.diffWordWrap ? (
-                  <SettingResetButton
-                    label="diff line wrapping"
-                    onClick={() =>
-                      updateSettings({
-                        diffWordWrap: DEFAULT_UNIFIED_SETTINGS.diffWordWrap,
-                      })
-                    }
-                  />
-                ) : null
-              }
-              control={
-                <Switch
-                  checked={settings.diffWordWrap}
-                  onCheckedChange={(checked) => updateSettings({ diffWordWrap: Boolean(checked) })}
-                  aria-label="Wrap diff lines by default"
-                />
-              }
-            />
-
-            <SettingsRow
-              title="Hide whitespace changes"
-              description="Set whether the diff panel ignores whitespace-only edits by default."
-              resetAction={
-                settings.diffIgnoreWhitespace !== DEFAULT_UNIFIED_SETTINGS.diffIgnoreWhitespace ? (
-                  <SettingResetButton
-                    label="diff whitespace changes"
-                    onClick={() =>
-                      updateSettings({
-                        diffIgnoreWhitespace: DEFAULT_UNIFIED_SETTINGS.diffIgnoreWhitespace,
-                      })
-                    }
-                  />
-                ) : null
-              }
-              control={
-                <Switch
-                  checked={settings.diffIgnoreWhitespace}
-                  onCheckedChange={(checked) =>
-                    updateSettings({ diffIgnoreWhitespace: Boolean(checked) })
-                  }
-                  aria-label="Hide whitespace changes by default"
-                />
-              }
-            />
-
-            <SettingsRow
-              title="Auto-open task panel"
-              description="Open the plan and task tab in the right panel automatically when steps appear."
-              resetAction={
-                settings.autoOpenPlanSidebar !== DEFAULT_UNIFIED_SETTINGS.autoOpenPlanSidebar ? (
-                  <SettingResetButton
-                    label="auto-open task panel"
-                    onClick={() =>
-                      updateSettings({
-                        autoOpenPlanSidebar: DEFAULT_UNIFIED_SETTINGS.autoOpenPlanSidebar,
-                      })
-                    }
-                  />
-                ) : null
-              }
-              control={
-                <Switch
-                  checked={settings.autoOpenPlanSidebar}
-                  onCheckedChange={(checked) =>
-                    updateSettings({ autoOpenPlanSidebar: Boolean(checked) })
-                  }
-                  aria-label="Open the task panel automatically"
-                />
-              }
-            />
-          </>
-        )}
 
         <SettingsRow
           title="Archive confirmation"
@@ -1028,39 +1016,43 @@ export function GeneralSettingsPanel({
         />
       </SettingsSection>
 
-      {simple ? null : <AppearanceLayoutSection />}
-
       <NotificationsSection />
 
-      {simple ? null : (
-        <SettingsSection title="Legacy">
-          <SettingsRow
-            title="Plan mode (legacy)"
-            description="Brings back the Build/Plan switch in the message box, the /plan and /default commands and Shift+Tab. Off — every chat just does the work."
-            resetAction={
-              settings.planModeEnabled !== DEFAULT_UNIFIED_SETTINGS.planModeEnabled ? (
-                <SettingResetButton
-                  label="plan mode"
-                  onClick={() =>
-                    updateSettings({ planModeEnabled: DEFAULT_UNIFIED_SETTINGS.planModeEnabled })
-                  }
-                />
-              ) : null
-            }
-            control={
-              <Switch
-                checked={settings.planModeEnabled}
-                onCheckedChange={(checked) => updateSettings({ planModeEnabled: Boolean(checked) })}
-                aria-label="Plan mode (legacy)"
-              />
-            }
-          />
-        </SettingsSection>
-      )}
+      <SettingsSection title="Setup & onboarding">
+        <SettingsRow
+          title="Start screen"
+          description="Pick what you want to do again: assistant, website, bot, your agent, server."
+          control={
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => {
+                updateSettings({ onboardingCompleted: false });
+                void navigate({ to: "/onboarding" });
+              }}
+            >
+              Show again
+            </Button>
+          }
+        />
+        <SettingsRow
+          title="Full setup"
+          description="Default AI, instructions, skills, connectors, Telegram and Slack, your files."
+          control={
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => void navigate({ to: "/setup", search: { step: "ai" } })}
+            >
+              Open
+            </Button>
+          }
+        />
+      </SettingsSection>
 
-      <SettingsSection title="About">
+      <SettingsSection title="About & updates">
         {isElectron ? (
-          <AboutVersionSection simple={simple} />
+          <AboutVersionSection simple />
         ) : (
           <SettingsRow
             title={<AboutVersionTitle />}
@@ -1068,41 +1060,46 @@ export function GeneralSettingsPanel({
           />
         )}
         <UpdateEverythingRow />
-        {isElectron && !simple ? <UnoCodeInstallSection /> : null}
-        {simple ? null : (
-          <>
-            <SettingsRow
-              title="Office editor"
-              description="Word, Excel and PowerPoint files open in ONLYOFFICE, which is AGPL-3.0. Our changes to it are published."
-              control={
-                <a
-                  href={OFFICE_SOURCE_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-sm text-primary underline-offset-4 hover:underline"
-                  data-testid="about-office-source"
-                >
-                  {OFFICE_SOURCE_LABEL}
-                </a>
-              }
-            />
-          </>
-        )}
+        <SettingsRow
+          title="Office editor"
+          description="Word, Excel and PowerPoint files open in ONLYOFFICE, which is AGPL-3.0. Our changes to it are published."
+          control={
+            <a
+              href={OFFICE_SOURCE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-sm text-primary underline-offset-4 hover:underline"
+              data-testid="about-office-source"
+            >
+              {OFFICE_SOURCE_LABEL}
+            </a>
+          }
+        />
       </SettingsSection>
     </SettingsPageContainer>
   );
 }
 
-export function ArchivedThreadsPanel() {
+export function ArchivedThreadsPanel({
+  environmentId,
+}: {
+  readonly environmentId?: EnvironmentId;
+} = {}) {
   const projects = useStore(useShallow(selectProjectsAcrossEnvironments));
   const threads = useStore(useShallow(selectThreadShellsAcrossEnvironments));
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
   const archivedGroups = useMemo(() => {
     return projects
+      .filter((project) => environmentId === undefined || project.environmentId === environmentId)
       .map((project) => ({
         project,
         threads: threads
-          .filter((thread) => thread.projectId === project.id && thread.archivedAt !== null)
+          .filter(
+            (thread) =>
+              thread.projectId === project.id &&
+              thread.environmentId === project.environmentId &&
+              thread.archivedAt !== null,
+          )
           .toSorted((left, right) => {
             const leftKey = left.archivedAt ?? left.createdAt;
             const rightKey = right.archivedAt ?? right.createdAt;
@@ -1110,7 +1107,7 @@ export function ArchivedThreadsPanel() {
           }),
       }))
       .filter((group) => group.threads.length > 0);
-  }, [projects, threads]);
+  }, [environmentId, projects, threads]);
 
   const handleArchivedThreadContextMenu = useCallback(
     async (threadRef: ScopedThreadRef, position: { x: number; y: number }) => {

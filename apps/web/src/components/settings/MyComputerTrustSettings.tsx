@@ -44,6 +44,7 @@ import { StopAllAgentsDialog } from "../localComputer/StopAllAgents";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { toastManager } from "../ui/toast";
+import { ComputersSubNav } from "./ComputersSubNav";
 import {
   SettingResetButton,
   SettingsPageContainer,
@@ -527,6 +528,7 @@ export function MyComputerTrustSettings() {
 
   return (
     <SettingsPageContainer>
+      <ComputersSubNav />
       {settled ? (
         <StatusSection
           environmentId={environmentId}

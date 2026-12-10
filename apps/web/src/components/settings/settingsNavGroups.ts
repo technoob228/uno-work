@@ -1,11 +1,13 @@
 /**
- * The Settings sidebar, as data: which entries belong to this app and which
- * belong to the machine currently being configured.
+ * The Settings sidebar, as data: organized clearly by scope so every setting
+ * has ONE home and nothing is duplicated when Dev mode is turned on.
  *
- * Grouping is the whole point. A person reading "Agents" under a heading that
- * names a machine knows the page changes when they pick another machine; a
- * person reading "General" under "This app" knows it does not. The routes and
- * section ids are unchanged — only the presentation groups them.
+ * Groups:
+ *  - Uno account   (Account, Connectors, Security) — follows you everywhere
+ *  - AI & workspace (AI & Agents, Skills, Assistants & Messengers, Computers, Projects)
+ *  - This app      (App & Appearance, Browser, Credentials, Keyboard, Developer)
+ *  - Developer tools (only when Dev mode is ON — strictly developer-only pages,
+ *    never duplicating normal user sections)
  *
  * Kept free of React so the grouping can be tested with plain objects.
  *
@@ -14,31 +16,25 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   ActivityIcon,
-  ShieldCheckIcon,
-  ArchiveIcon,
   BlocksIcon,
   BookOpenIcon,
-  BotIcon,
   CircleUserIcon,
   CodeIcon,
+  FlaskConicalIcon,
   FolderKanbanIcon,
   FolderTreeIcon,
-  MonitorIcon,
-  FlaskConicalIcon,
   GitBranchIcon,
   GlobeIcon,
   KeyboardIcon,
   KeyRoundIcon,
-  LaptopIcon,
-  LayersIcon,
-  LockIcon,
   Link2Icon,
-  PlugIcon,
+  LockIcon,
+  MonitorIcon,
   PuzzleIcon,
+  ServerIcon,
   Settings2Icon,
   SmartphoneIcon,
   SparklesIcon,
-  TerminalSquareIcon,
 } from "lucide-react";
 import type { ComponentType } from "react";
 
@@ -52,108 +48,37 @@ import {
 
 type NavIcon = ComponentType<{ className?: string }>;
 
-interface AppNavItem {
-  readonly label: string;
-  readonly section: AppSettingsSection;
-  readonly icon: NavIcon;
-  /** When set, the entry is hidden unless this feature flag is enabled. */
-  readonly flag?: FeatureFlagKey;
-}
-
-interface EnvironmentNavItem {
-  readonly label: string;
-  readonly section: EnvironmentSettingsSection;
-  readonly icon: NavIcon;
-}
-
-const APP_NAV_ITEMS: ReadonlyArray<AppNavItem> = [
-  { label: "General", section: "general", icon: Settings2Icon },
-  { label: "Connections", section: "connections", icon: Link2Icon },
-  { label: "Phone", section: "phone", icon: SmartphoneIcon },
-  { label: "Browser", section: "browser", icon: GlobeIcon, flag: "browserCompanion" },
-  { label: "Labs", section: "labs", icon: FlaskConicalIcon },
-];
-
-const ENVIRONMENT_NAV_ITEMS: ReadonlyArray<EnvironmentNavItem> = [
-  { label: "General", section: "general", icon: Settings2Icon },
-  { label: "Agents", section: "providers", icon: PlugIcon },
-  { label: "Harnesses", section: "harnesses", icon: TerminalSquareIcon },
-  { label: "Assistant", section: "assistants", icon: BotIcon },
-  { label: "Apps", section: "apps", icon: SparklesIcon },
-  { label: "Source Control", section: "source-control", icon: GitBranchIcon },
-  { label: "Worktrees", section: "worktrees", icon: FolderTreeIcon },
-  { label: "Diagnostics", section: "diagnostics", icon: ActivityIcon },
-  { label: "Archive", section: "archived", icon: ArchiveIcon },
-];
-
-/**
- * The browser build talks to exactly one machine — the box daemon that
- * serves the page — so its machine entries always point at that one, and the
- * machine's general page is called what it mostly is there: the account.
- */
-const WEB_ENVIRONMENT_NAV_ITEMS: ReadonlyArray<EnvironmentNavItem> = [
-  { label: "Account", section: "general", icon: CircleUserIcon },
-  { label: "Agents", section: "providers", icon: PlugIcon },
-  { label: "Harnesses", section: "harnesses", icon: TerminalSquareIcon },
-  { label: "Assistant", section: "assistants", icon: BotIcon },
-  { label: "Apps", section: "apps", icon: SparklesIcon },
-  { label: "Source Control", section: "source-control", icon: GitBranchIcon },
-  { label: "Worktrees", section: "worktrees", icon: FolderTreeIcon },
-  { label: "Diagnostics", section: "diagnostics", icon: ActivityIcon },
-  { label: "Archive", section: "archived", icon: ArchiveIcon },
-];
-
-/**
- * Credentials (one store for every machine), the machines list and Extensions
- * are reached through the primary daemon and do not change with the machine
- * selector, so they sit with the app's own entries.
- */
-interface FlatNavItem {
-  readonly label: string;
-  readonly to: string;
-  readonly icon: NavIcon;
-  readonly flag?: FeatureFlagKey;
-}
-
-const FLAT_APP_NAV_ITEMS: ReadonlyArray<FlatNavItem> = [
-  { label: "Credentials", to: "/settings/vault", icon: KeyRoundIcon, flag: "vault" },
-  // The machines list is always on; the `workspace` flag now only gates the
-  // "Advanced sharing" fold inside the page.
-  { label: "My machines", to: "/settings/workspace", icon: LayersIcon },
-  { label: "Computer access", to: "/settings/computer-access", icon: ShieldCheckIcon },
-  { label: "Extensions", to: "/settings/extensions", icon: PuzzleIcon, flag: "plugins" },
-];
-
 export interface SettingsNavEntry {
   readonly label: string;
   readonly to: string;
   readonly icon: NavIcon;
+  /** Additional paths that keep this entry highlighted (e.g. Computers sub-tabs). */
+  readonly matchPaths?: ReadonlyArray<string>;
 }
+
+export type SettingsNavGroupKind = "account" | "workspace" | "device" | "developer";
 
 export type SettingsNavGroup =
   | {
-      readonly kind: "simple";
+      readonly kind: "account" | "workspace" | "device";
       readonly heading: string;
       readonly entries: ReadonlyArray<SettingsNavEntry>;
     }
   | {
-      readonly kind: "app";
+      readonly kind: "developer";
       readonly heading: string;
-      readonly entries: ReadonlyArray<SettingsNavEntry>;
-    }
-  | {
-      readonly kind: "machine";
-      readonly heading: string;
-      readonly environmentId: EnvironmentId;
+      readonly environmentId: EnvironmentId | null;
       readonly entries: ReadonlyArray<SettingsNavEntry>;
     };
 
+export const ACCOUNT_NAV_GROUP_HEADING = "Uno account";
+export const WORKSPACE_NAV_GROUP_HEADING = "AI & workspace";
 export const APP_NAV_GROUP_HEADING = "This app";
+export const DEVELOPER_NAV_GROUP_HEADING = "Developer tools";
 
 /**
- * Settings in five (simplification 01.10). Without Dev mode these are the
- * whole of Settings; with it, the full list (this app, the machine) follows.
- * Nothing behind them was removed — the pages stay at their addresses.
+ * Primary settings paths. Every core user setting lives here — never hidden
+ * behind Dev mode or an account feature flag.
  */
 export const SIMPLE_SETTINGS_PATHS = {
   account: "/settings/account",
@@ -163,105 +88,204 @@ export const SIMPLE_SETTINGS_PATHS = {
   assistants: "/settings/assistants-phone",
   projects: "/settings/projects",
   computer: "/settings/computer",
-  /** The person's own computer: what agents may do there, the journal, Stop all (13.11). */
+  /** Local computer trust & journal (tab inside Computers). */
   myComputer: "/settings/my-computer",
+  /** All connected computers (tab inside Computers). */
+  workspace: "/settings/workspace",
+  /** Cloud computer account permissions (tab inside Computers). */
+  computerAccess: "/settings/computer-access",
   security: "/settings/security",
+  appGeneral: "/settings/app/general",
+  browser: "/settings/app/browser",
+  vault: "/settings/vault",
   keyboard: "/settings/keyboard",
   developer: "/settings/developer",
 } as const;
 
-/** The simple entries. Connectors and Skills are here, not only in setup (Misha 20.10). */
-export const SIMPLE_NAV_ENTRIES: ReadonlyArray<SettingsNavEntry> = [
-  { label: "Account & plan", to: SIMPLE_SETTINGS_PATHS.account, icon: CircleUserIcon },
-  { label: "AI", to: SIMPLE_SETTINGS_PATHS.ai, icon: SparklesIcon },
+/** All sub-routes belonging to the unified Computers section. */
+export const COMPUTERS_SECTION_PATHS: ReadonlyArray<string> = [
+  SIMPLE_SETTINGS_PATHS.computer,
+  SIMPLE_SETTINGS_PATHS.workspace,
+  SIMPLE_SETTINGS_PATHS.myComputer,
+  SIMPLE_SETTINGS_PATHS.computerAccess,
+];
+
+interface FlaggedNavEntry extends SettingsNavEntry {
+  /** When set, the entry is hidden unless this feature flag is enabled. */
+  readonly flag?: FeatureFlagKey;
+}
+
+const ACCOUNT_NAV_ENTRIES: ReadonlyArray<SettingsNavEntry> = [
+  { label: "Account", to: SIMPLE_SETTINGS_PATHS.account, icon: CircleUserIcon },
   { label: "Connectors", to: SIMPLE_SETTINGS_PATHS.connectors, icon: BlocksIcon },
-  { label: "Skills", to: SIMPLE_SETTINGS_PATHS.skills, icon: BookOpenIcon },
-  { label: "Assistants & phone", to: SIMPLE_SETTINGS_PATHS.assistants, icon: SmartphoneIcon },
-  { label: "Projects", to: SIMPLE_SETTINGS_PATHS.projects, icon: FolderKanbanIcon },
-  { label: "Computer", to: SIMPLE_SETTINGS_PATHS.computer, icon: MonitorIcon },
-  { label: "My computer", to: SIMPLE_SETTINGS_PATHS.myComputer, icon: LaptopIcon },
-  // 16.10 Misha: Security out of Developer — internet access and the red button are for everyone.
   { label: "Security", to: SIMPLE_SETTINGS_PATHS.security, icon: LockIcon },
+];
+
+const WORKSPACE_NAV_ENTRIES: ReadonlyArray<SettingsNavEntry> = [
+  { label: "AI & Agents", to: SIMPLE_SETTINGS_PATHS.ai, icon: SparklesIcon },
+  { label: "Skills", to: SIMPLE_SETTINGS_PATHS.skills, icon: BookOpenIcon },
+  { label: "Assistants & Messengers", to: SIMPLE_SETTINGS_PATHS.assistants, icon: SmartphoneIcon },
+  {
+    label: "Computers",
+    to: SIMPLE_SETTINGS_PATHS.computer,
+    icon: MonitorIcon,
+    matchPaths: COMPUTERS_SECTION_PATHS,
+  },
+  { label: "Projects", to: SIMPLE_SETTINGS_PATHS.projects, icon: FolderKanbanIcon },
+];
+
+const DEVICE_NAV_ENTRIES: ReadonlyArray<FlaggedNavEntry> = [
+  { label: "App & Appearance", to: SIMPLE_SETTINGS_PATHS.appGeneral, icon: Settings2Icon },
+  {
+    label: "Browser",
+    to: SIMPLE_SETTINGS_PATHS.browser,
+    icon: GlobeIcon,
+    flag: "browserCompanion",
+  },
+  { label: "Credentials", to: SIMPLE_SETTINGS_PATHS.vault, icon: KeyRoundIcon, flag: "vault" },
   { label: "Keyboard", to: SIMPLE_SETTINGS_PATHS.keyboard, icon: KeyboardIcon },
   { label: "Developer", to: SIMPLE_SETTINGS_PATHS.developer, icon: CodeIcon },
 ];
 
-export const SIMPLE_NAV_GROUP_HEADING = "Settings";
+/**
+ * Entries shown in the Developer tools group when Dev mode is ON.
+ * Strictly developer-only surfaces — zero duplication of Account, AI,
+ * Connectors, Computers, App General, Browser, or Credentials.
+ */
+interface DeveloperAppNavItem {
+  readonly kind: "app";
+  readonly label: string;
+  readonly section: AppSettingsSection;
+  readonly icon: NavIcon;
+  readonly flag?: FeatureFlagKey;
+}
+
+interface DeveloperFlatNavItem {
+  readonly kind: "flat";
+  readonly label: string;
+  readonly to: string;
+  readonly icon: NavIcon;
+  readonly flag?: FeatureFlagKey;
+}
+
+interface DeveloperEnvNavItem {
+  readonly kind: "environment";
+  readonly label: string;
+  readonly section: EnvironmentSettingsSection;
+  readonly icon: NavIcon;
+}
+
+type DeveloperNavSpec = DeveloperAppNavItem | DeveloperFlatNavItem | DeveloperEnvNavItem;
+
+const DEVELOPER_TOOL_SPECS: ReadonlyArray<DeveloperNavSpec> = [
+  { kind: "environment", label: "Source Control", section: "source-control", icon: GitBranchIcon },
+  { kind: "environment", label: "Worktrees", section: "worktrees", icon: FolderTreeIcon },
+  { kind: "app", label: "Network & Pairing", section: "connections", icon: Link2Icon },
+  { kind: "environment", label: "Machine & API Keys", section: "general", icon: ServerIcon },
+  { kind: "environment", label: "Apps SDK & AI", section: "apps", icon: SparklesIcon },
+  {
+    kind: "flat",
+    label: "Extensions",
+    to: "/settings/extensions",
+    icon: PuzzleIcon,
+    flag: "plugins",
+  },
+  { kind: "environment", label: "Diagnostics", section: "diagnostics", icon: ActivityIcon },
+  { kind: "app", label: "Labs", section: "labs", icon: FlaskConicalIcon },
+];
+
+/** All primary nav entries combined (useful for tests and route classification). */
+export const SIMPLE_NAV_ENTRIES: ReadonlyArray<SettingsNavEntry> = [
+  ...ACCOUNT_NAV_ENTRIES,
+  ...WORKSPACE_NAV_ENTRIES,
+  ...DEVICE_NAV_ENTRIES,
+];
 
 export function isSimpleSettingsPath(pathname: string): boolean {
   return (Object.values(SIMPLE_SETTINGS_PATHS) as ReadonlyArray<string>).includes(pathname);
 }
 
-/** Where Settings opens without Dev mode. */
+export function isNavEntryActive(entry: SettingsNavEntry, pathname: string): boolean {
+  if (pathname === entry.to) return true;
+  return entry.matchPaths !== undefined && entry.matchPaths.includes(pathname);
+}
+
+/** Where Settings opens (consistent whether Dev mode is on or off). */
 export const SIMPLE_SETTINGS_LANDING = SIMPLE_SETTINGS_PATHS.account;
 
 export function machineNavGroupHeading(machineLabel: string): string {
-  return `Machine: ${machineLabel}`;
+  return `Developer · ${machineLabel}`;
 }
 
 /**
- * Build the grouped nav. `machine` is the machine being configured (null
- * before the app knows any, in which case only the app group is shown rather
- * than a group of broken links).
+ * Build the grouped Settings sidebar nav.
+ *
+ * - Default ("simple"): Uno account, AI & workspace, This app.
+ * - With Dev mode ("developer"): the same three clean groups + Developer tools
+ *   (only truly developer-only surfaces; no duplicates).
  */
 export function buildSettingsNavGroups(input: {
   readonly isWebApp: boolean;
   readonly isFlagEnabled: (flag: FeatureFlagKey | undefined) => boolean;
   readonly machine: { readonly environmentId: EnvironmentId; readonly label: string } | null;
-  /**
-   * "simple": the five entries only (no Dev mode). "developer": the five,
-   * then everything. "classic" (default): everything, as before 01.10.
-   */
-  readonly mode?: "classic" | "simple" | "developer";
-  /**
-   * The account has the assistants update (gating 28.10). Off: Connectors
-   * and Skills aren't in the simple entries, as in 0.0.156.
-   */
+  readonly mode?: "simple" | "developer";
+  /** Kept optional for backwards-compatible call sites; Connectors and Skills are always visible. */
   readonly assistantsUpdate?: boolean;
 }): ReadonlyArray<SettingsNavGroup> {
-  const simpleGroup: SettingsNavGroup = {
-    kind: "simple",
-    heading: SIMPLE_NAV_GROUP_HEADING,
-    entries:
-      input.assistantsUpdate === false
-        ? SIMPLE_NAV_ENTRIES.filter(
-            (entry) =>
-              entry.to !== SIMPLE_SETTINGS_PATHS.connectors &&
-              entry.to !== SIMPLE_SETTINGS_PATHS.skills,
-          )
-        : SIMPLE_NAV_ENTRIES,
-  };
-  if (input.mode === "simple") return [simpleGroup];
-  const appEntries: SettingsNavEntry[] = [
-    ...APP_NAV_ITEMS.filter((item) => input.isFlagEnabled(item.flag)).map((item) => ({
-      label: item.label,
-      icon: item.icon,
-      to: appSettingsPath(item.section),
-    })),
-    ...FLAT_APP_NAV_ITEMS.filter((item) => input.isFlagEnabled(item.flag)).map((item) => ({
-      label: item.label,
-      icon: item.icon,
-      to: item.to,
-    })),
-  ];
+  const deviceEntries: SettingsNavEntry[] = DEVICE_NAV_ENTRIES.filter((item) =>
+    input.isFlagEnabled(item.flag),
+  ).map(({ flag: _flag, ...entry }) => entry);
 
   const groups: SettingsNavGroup[] = [
-    ...(input.mode === "developer" ? [simpleGroup] : []),
-    { kind: "app", heading: APP_NAV_GROUP_HEADING, entries: appEntries },
+    {
+      kind: "account",
+      heading: ACCOUNT_NAV_GROUP_HEADING,
+      entries: ACCOUNT_NAV_ENTRIES,
+    },
+    {
+      kind: "workspace",
+      heading: WORKSPACE_NAV_GROUP_HEADING,
+      entries: WORKSPACE_NAV_ENTRIES,
+    },
+    {
+      kind: "device",
+      heading: APP_NAV_GROUP_HEADING,
+      entries: deviceEntries,
+    },
   ];
 
-  const machine = input.machine;
-  if (machine) {
-    const items = input.isWebApp ? WEB_ENVIRONMENT_NAV_ITEMS : ENVIRONMENT_NAV_ITEMS;
+  if (input.mode === "developer") {
+    const machine = input.machine;
+    const devEntries: SettingsNavEntry[] = [];
+    for (const spec of DEVELOPER_TOOL_SPECS) {
+      if (spec.kind === "app") {
+        if (!input.isFlagEnabled(spec.flag)) continue;
+        devEntries.push({
+          label: spec.label,
+          icon: spec.icon,
+          to: appSettingsPath(spec.section),
+        });
+      } else if (spec.kind === "flat") {
+        if (!input.isFlagEnabled(spec.flag)) continue;
+        devEntries.push({
+          label: spec.label,
+          icon: spec.icon,
+          to: spec.to,
+        });
+      } else if (machine) {
+        devEntries.push({
+          label: spec.label,
+          icon: spec.icon,
+          to: environmentSettingsPath(machine.environmentId, spec.section),
+        });
+      }
+    }
+
     groups.push({
-      kind: "machine",
-      heading: machineNavGroupHeading(machine.label),
-      environmentId: machine.environmentId,
-      entries: items.map((item) => ({
-        label: item.label,
-        icon: item.icon,
-        to: environmentSettingsPath(machine.environmentId, item.section),
-      })),
+      kind: "developer",
+      heading: machine ? machineNavGroupHeading(machine.label) : DEVELOPER_NAV_GROUP_HEADING,
+      environmentId: machine?.environmentId ?? null,
+      entries: devEntries,
     });
   }
 

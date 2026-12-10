@@ -8,12 +8,14 @@ import { WhereAgentsRunSection } from "../computersLifecycle/WhereAgentsRun";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArchiveIcon,
-  ArrowUpRightIcon,
   BotIcon,
   CheckCircle2Icon,
   ChevronRightIcon,
   LayersIcon,
   LockIcon,
+  PlugIcon,
+  SmartphoneIcon,
+  TerminalSquareIcon,
 } from "lucide-react";
 import {
   defaultInstanceIdForDriver,
@@ -21,10 +23,8 @@ import {
   ProviderDriverKind,
   type ProviderInstanceConfig,
 } from "@t3tools/contracts";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
-import { CONSOLE_URL } from "../../account/accountOverview";
-import { accountTransport } from "../../account/unoAccount";
 import { useAssistantChannels } from "../../assistant/useAssistantChannels";
 import { setDevMode, useDevMode } from "../../devMode";
 import { isElectron } from "../../env";
@@ -33,9 +33,6 @@ import {
   useEnvironmentSettings,
   useUpdateEnvironmentSettings,
 } from "../../environments/settings/serverSettings";
-import { resolveFeatureFlag } from "../../featureFlags";
-import { useActiveMachine } from "../../hooks/useActiveMachine";
-import { useFeatureFlagOverrides } from "../../hooks/useFeatureFlags";
 import { useMachineRows } from "../../hooks/useMachineRows";
 import { isWebApp } from "../../webMode";
 import { ConnectChannelDialog, type ConnectChannel } from "../assistant/ConnectChannelDialog";
@@ -47,7 +44,6 @@ import { ProviderSetupPane } from "../chat/ProviderSetupPane";
 import { resolveProviderPaneKind } from "../chat/modelPickerProviderPane";
 import { EconomyCard, useComputerEconomy } from "../computer/EconomyControl";
 import { useHomeModelPicker } from "../computer/home/HomeComposer";
-import { openInstallDocs } from "../onboarding/harnessInstallLinks";
 import { OpenCodeKeyForm } from "../harness/OpenCodeKeyForm";
 import { useHarnessSetup } from "../harness/useHarnessSetup";
 import { runsOnUnoAi } from "../harness/harnessSetupState";
@@ -58,34 +54,25 @@ import { Button } from "../ui/button";
 import { QRCodeSvg } from "../ui/qr-code";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
+import { AccountSettings } from "./AccountSettings";
 import { AiProviderKeysSection } from "./AiProviderKeysSection";
 import { AiPlansSection } from "./AiPlansSection";
+import { ComputersSubNav } from "./ComputersSubNav";
 import { HarnessesSettingsPanel } from "./HarnessesSettingsPanel";
 import { ChatCopiesCleanupSection } from "./ChatCopiesCleanup";
-import { MachineAccessSections } from "./MachineAccessSettings";
-import { GeneralSettingsPanel, UnoGatewayBalance } from "./SettingsPanels";
+import { DeveloperAppPreferencesSections, UnoGatewayBalance } from "./SettingsPanels";
 import { buildProviderInstanceUpdatePatch } from "./SettingsPanels.logic";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { ChatRequestsSettingsSection } from "./ChatRequestsSettings";
 import { securityRowDescription } from "./security/protectionStatus";
 import { useProtectionStatus } from "./security/useProtection";
-import { buildSettingsNavGroups } from "./settingsNavGroups";
 import { showHarnessUpFront } from "../../secondaryHarnesses";
 
 /** Where Uno Work opens in a phone's browser. */
 const PHONE_WORK_URL = "https://app.uno4.work";
 
-function openExternal(url: string) {
-  if (isElectron) openInstallDocs(url);
-  else window.open(url, "_blank", "noopener,noreferrer");
-}
-
 function useUnoKey(environmentId: EnvironmentId | null): string {
   return useEnvironmentSettings(environmentId)?.uno?.apiKey ?? "";
-}
-
-function useActiveUnoKey(): string {
-  return useUnoKey(useActiveMachine().environmentId);
 }
 
 function LinkRow({
@@ -117,49 +104,10 @@ function LinkRow({
   );
 }
 
-// ── Account & plan ───────────────────────────────────────────────────
+// ── Account ──────────────────────────────────────────────────────────
 
 export function AccountPlanSettings() {
-  const navigate = useNavigate();
-  const apiKey = useActiveUnoKey();
-  const hasAccount = accountTransport() !== "none";
-  return (
-    <GeneralSettingsPanel
-      simple
-      before={
-        <SettingsSection title="Plan and AI">
-          {apiKey ? (
-            <SettingsRow
-              title="AI time and balance"
-              description="Smart and Fast come from your AI time; Premium models from premium credit, then your balance."
-              control={<UnoGatewayBalance apiKey={apiKey} />}
-            />
-          ) : null}
-          <SettingsRow
-            title="Your plan"
-            description="Plan, payments and invoices live in the Uno console."
-            control={
-              <div className="flex flex-wrap gap-2">
-                {hasAccount ? (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => void navigate({ to: "/my-uno", search: { tab: "billing" } })}
-                  >
-                    Plan &amp; billing
-                  </Button>
-                ) : null}
-                <Button size="xs" variant="outline" onClick={() => openExternal(CONSOLE_URL)}>
-                  Open console
-                  <ArrowUpRightIcon className="size-3.5" />
-                </Button>
-              </div>
-            }
-          />
-        </SettingsSection>
-      }
-    />
-  );
+  return <AccountSettings />;
 }
 
 // ── AI ───────────────────────────────────────────────────────────────
@@ -224,6 +172,8 @@ const AGENTS = [
 const AGENTS_RECHECK_MS = 10_000;
 
 export function AiSettings() {
+  const navigate = useNavigate();
+  const devMode = useDevMode();
   const { singleComputer, allEnvironments } = useSettingsScope();
   // The computer picked in the menu above, not always this one.
   const { environmentId, isCloud } = useSettingsTargetMachine();
@@ -555,18 +505,33 @@ export function AiSettings() {
           {/* Any other agent: the guide says what it must speak and where its file goes. */}
           <HarnessesSettingsPanel environmentId={environmentId} embedded />
           <AiProviderKeysSection environmentId={environmentId} />
+          {devMode ? (
+            <SettingsSection title="Advanced agent configuration">
+              <LinkRow
+                icon={<PlugIcon />}
+                title="Provider binaries & instances"
+                description={`Binary paths, custom CLI arguments, model visibility and multiple provider instances on ${activeComputerLabel}.`}
+                onClick={() =>
+                  void navigate({
+                    to: "/settings/environment/$environmentId/providers",
+                    params: { environmentId },
+                  })
+                }
+              />
+            </SettingsSection>
+          ) : null}
         </>
       ) : null}
     </SettingsPageContainer>
   );
 }
 
-// ── Assistants & phone ───────────────────────────────────────────────
+// ── Assistants & Messengers ──────────────────────────────────────────
 
 export function AssistantsPhoneSettings() {
   const navigate = useNavigate();
   const devMode = useDevMode();
-  const { environmentId } = useActiveMachine();
+  const { environmentId } = useSettingsTargetMachine();
   const channels = useAssistantChannels(environmentId);
   const teamShown = useTeamShown();
   const helpers = teamShown ? " Your helpers' own bots are on their pages." : "";
@@ -585,6 +550,19 @@ export function AssistantsPhoneSettings() {
           }
           onClick={() => void navigate({ to: "/assistants" })}
         />
+        {devMode && environmentId ? (
+          <LinkRow
+            icon={<TerminalSquareIcon />}
+            title="Full Telegram & bot configuration"
+            description="Bot token, allowed chats, chat routing and external MCP brains on this computer."
+            onClick={() =>
+              void navigate({
+                to: "/settings/environment/$environmentId/assistants",
+                params: { environmentId },
+              })
+            }
+          />
+        ) : null}
       </SettingsSection>
 
       <SettingsSection title="Telegram">
@@ -666,7 +644,7 @@ export function AssistantsPhoneSettings() {
           <LinkRow
             icon={<LayersIcon />}
             title="Pair a mobile app (T3 Code)"
-            description="The old phone pairing, for developers."
+            description="Direct mobile app QR pairing per daemon, for developers."
             onClick={() => void navigate({ to: "/settings/app/phone" })}
           />
         ) : null}
@@ -683,18 +661,21 @@ export function AssistantsPhoneSettings() {
   );
 }
 
-// ── Computer ─────────────────────────────────────────────────────────
+// ── Computers ────────────────────────────────────────────────────────
 
 export function ComputerSettings() {
   const navigate = useNavigate();
-  const { environmentId, isCloud } = useActiveMachine();
+  const { environmentId, isCloud } = useSettingsTargetMachine();
   const rows = useMachineRows();
   const label = rows.find((row) => row.environmentId === environmentId)?.label ?? "This computer";
   const { economy } = useComputerEconomy(environmentId, null);
   const protection = useProtectionStatus();
   return (
     <SettingsPageContainer>
+      <ComputersSubNav />
+
       <WhereAgentsRunSection />
+
       <SettingsSection title={`Sleep and economy · ${label}`}>
         {economy ? (
           <EconomyCard
@@ -714,31 +695,23 @@ export function ComputerSettings() {
         )}
       </SettingsSection>
 
-      <MachineAccessSections />
-
       {/* A cloud chat asks to start a chat on this computer (only on the person's own). */}
       <ChatRequestsSettingsSection environmentId={environmentId} isCloud={isCloud} />
 
       <ChatCopiesCleanupSection environmentId={environmentId} />
 
-      <SettingsSection title="Safety and more">
+      <SettingsSection title="More for this computer">
         <LinkRow
           icon={<LockIcon />}
           title="Security"
           description={securityRowDescription(protection)}
           onClick={() => void navigate({ to: "/settings/security" })}
         />
-        <LinkRow
-          icon={<LayersIcon />}
-          title="My computers"
-          description="Every computer this app knows, and which one opens first."
-          onClick={() => void navigate({ to: "/settings/workspace" })}
-        />
         {environmentId ? (
           <LinkRow
             icon={<ArchiveIcon />}
             title="Archived chats"
-            description="Chats you archived. Bring them back or delete them."
+            description={`Chats archived on ${label}. Bring them back or delete them.`}
             onClick={() =>
               void navigate({
                 to: "/settings/environment/$environmentId/archived",
@@ -757,26 +730,17 @@ export function ComputerSettings() {
 export function DeveloperSettings() {
   const navigate = useNavigate();
   const devMode = useDevMode();
-  const { environmentId } = useActiveMachine();
+  const { environmentId } = useSettingsTargetMachine();
   const rows = useMachineRows();
-  const flagOverrides = useFeatureFlagOverrides();
-  const assistantsUpdate = useTeamShown();
-  const groups = useMemo(() => {
-    const label = rows.find((row) => row.environmentId === environmentId)?.label ?? "This computer";
-    return buildSettingsNavGroups({
-      isWebApp,
-      isFlagEnabled: (flag) => flag === undefined || resolveFeatureFlag(flagOverrides, flag),
-      machine: environmentId ? { environmentId, label } : null,
-      mode: "classic",
-      assistantsUpdate,
-    });
-  }, [assistantsUpdate, environmentId, flagOverrides, rows]);
+  const computerLabel =
+    rows.find((row) => row.environmentId === environmentId)?.label ?? "this computer";
+
   return (
     <SettingsPageContainer>
       <SettingsSection title="Developer">
         <SettingsRow
           title="Dev mode"
-          description="Shows what developers use: agents and harnesses, connections, source control, extensions, credentials, Labs, git and diff tools in chats, every model and agent in the picker, and more chat actions."
+          description="Unlocks Developer tools in Settings (Source Control, Worktrees, Network & Pairing, Machine & API Keys, Apps SDK, Extensions, Diagnostics, Labs) plus git, diff, terminal and raw model pickers in chats."
           control={
             <Switch
               checked={devMode}
@@ -787,24 +751,58 @@ export function DeveloperSettings() {
           }
         />
       </SettingsSection>
-      {devMode
-        ? groups.map((group) => (
-            <SettingsSection key={group.kind} title={group.heading}>
-              {group.entries.map((entry) => {
-                const Icon = entry.icon;
-                return (
-                  <LinkRow
-                    key={entry.to}
-                    icon={<Icon />}
-                    title={entry.label}
-                    description={entry.to}
-                    onClick={() => void navigate({ to: entry.to })}
-                  />
-                );
-              })}
-            </SettingsSection>
-          ))
-        : null}
+
+      {devMode ? (
+        <>
+          <DeveloperAppPreferencesSections />
+
+          <SettingsSection title="More developer pages">
+            {environmentId ? (
+              <>
+                <LinkRow
+                  icon={<PlugIcon />}
+                  title="Provider binaries & instances"
+                  description={`Binary paths, custom arguments and multiple instances on ${computerLabel}.`}
+                  onClick={() =>
+                    void navigate({
+                      to: "/settings/environment/$environmentId/providers",
+                      params: { environmentId },
+                    })
+                  }
+                />
+                <LinkRow
+                  icon={<TerminalSquareIcon />}
+                  title="Custom harnesses"
+                  description={`Manage custom ACP agent manifests and install status on ${computerLabel}.`}
+                  onClick={() =>
+                    void navigate({
+                      to: "/settings/environment/$environmentId/harnesses",
+                      params: { environmentId },
+                    })
+                  }
+                />
+                <LinkRow
+                  icon={<BotIcon />}
+                  title="Full Telegram & bot configuration"
+                  description={`Bot token, chat allow-lists and external MCP brains on ${computerLabel}.`}
+                  onClick={() =>
+                    void navigate({
+                      to: "/settings/environment/$environmentId/assistants",
+                      params: { environmentId },
+                    })
+                  }
+                />
+              </>
+            ) : null}
+            <LinkRow
+              icon={<SmartphoneIcon />}
+              title="Pair a mobile app (T3 Code)"
+              description="Direct QR pairing codes for the standalone mobile app."
+              onClick={() => void navigate({ to: "/settings/app/phone" })}
+            />
+          </SettingsSection>
+        </>
+      ) : null}
     </SettingsPageContainer>
   );
 }

@@ -2826,8 +2826,7 @@ export function ConnectionsSettings() {
         {savedEnvironmentIds.length === 0 ? (
           <div className={ITEM_ROW_CLASSNAME}>
             <p className="text-xs text-muted-foreground">
-              No remote environments yet. Click &ldquo;Add environment&rdquo; to pair another
-              environment.
+              No remote machines yet. Click &ldquo;Add machine&rdquo; to pair another machine.
             </p>
           </div>
         ) : null}

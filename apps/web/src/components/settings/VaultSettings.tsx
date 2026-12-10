@@ -324,7 +324,8 @@ export function VaultSettings() {
               </p>
               {!unoApiKey ? (
                 <p className="text-xs text-amber-500">
-                  Needs your Uno account key: Settings → Uno account.
+                  Needs an Uno API key on this computer (Settings → Developer → Machine &amp; API
+                  Keys).
                 </p>
               ) : null}
             </div>
