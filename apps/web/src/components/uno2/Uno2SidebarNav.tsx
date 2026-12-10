@@ -57,7 +57,7 @@ const ROW_CLASS =
 function rowStateClass(active: boolean) {
   return active
     ? "bg-sidebar-row-active font-medium text-foreground"
-    : "text-sidebar-foreground/80 hover:bg-sidebar-row-hover hover:text-foreground";
+    : "bg-transparent text-sidebar-foreground/80 hover:bg-sidebar-row-hover hover:text-foreground";
 }
 
 const NAV_ITEMS: readonly {
@@ -270,7 +270,8 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
           </button>
 
           {workbenchExpanded ? (
-            <div className="mt-1 max-h-[42vh] overflow-y-auto" data-testid="uno2-workbench-body">
+            // No height cap: Threads scrolls with the sidebar, one column, one scrollbar.
+            <div className="mt-1" data-testid="uno2-workbench-body">
               {props.workbenchSlot}
             </div>
           ) : null}

@@ -45,8 +45,10 @@ export {
   BUILTIN_HANDS,
   handIdForComputer,
   handLabel,
+  partitionAccountComputers,
   shouldShowSampleComputers,
   useConnectedComputers,
+  useConnectedComputersSummary,
   useThinHandsStore,
 } from "./useUno2Computers";
 

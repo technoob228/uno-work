@@ -7,6 +7,8 @@
  *
  * @module uno2/sidebar2.logic
  */
+import { isAssistantProjectId } from "@t3tools/contracts";
+
 import { effectiveSourceStatus } from "./aiSourcesClient";
 import { evaluateHandProtocolCompatibility } from "./handProtocol";
 import { isActiveBotTask } from "./fluidBotsApi";
@@ -310,4 +312,33 @@ export function resolveWorkbenchExpanded(input: {
 }): boolean {
   if (input.userChoice !== null) return input.userChoice;
   return isManualWorkbenchThreadPath(input.pathname);
+}
+
+/**
+ * What the chats list carries around the threads themselves. The v1 list
+ * opens with the assistants (or the old Uno row), then pinned links and
+ * files, and ends with Uno AI chats. In Uno Work 2.0 the assistants are the
+ * bots above, so the Threads drawer keeps none of it: manual threads only.
+ */
+export interface ChatListExtras {
+  readonly assistants: "team" | "uno-row" | null;
+  readonly pinnedItems: boolean;
+  readonly unoAiChats: boolean;
+}
+
+export function resolveChatListExtras(input: {
+  readonly unoWorkV2: boolean;
+  readonly assistantChatsInSidebar: boolean;
+}): ChatListExtras {
+  if (input.unoWorkV2) return { assistants: null, pinnedItems: false, unoAiChats: false };
+  return {
+    assistants: input.assistantChatsInSidebar ? "team" : "uno-row",
+    pinnedItems: true,
+    unoAiChats: true,
+  };
+}
+
+/** Threads (2.0) lists the person's own threads: never a chat in an assistant's folder. */
+export function isUno2ThreadsChat(thread: { readonly projectId: string }): boolean {
+  return !isAssistantProjectId(thread.projectId);
 }

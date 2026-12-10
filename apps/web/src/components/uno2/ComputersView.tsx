@@ -14,6 +14,7 @@ import {
   CloudIcon,
   CopyIcon,
   CpuIcon,
+  ExternalLinkIcon,
   LaptopIcon,
   PlusIcon,
   ServerIcon,
@@ -26,7 +27,7 @@ import { APP_VERSION } from "../../branding";
 import { evaluateHandProtocolCompatibility } from "../../uno2/handProtocol";
 import { summarizeComputersForSidebar } from "../../uno2/sidebar2.logic";
 import type { ComputerHandKind, ConnectedComputer } from "../../uno2/types";
-import { useConnectedComputers, useThinHandsStore } from "../../uno2/useUno2Data";
+import { useConnectedComputersSummary, useThinHandsStore } from "../../uno2/useUno2Data";
 import { Menu, MenuItem, MenuPopup, MenuSeparator } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { ConnectComputerDialog } from "./ConnectComputerDialog";
@@ -71,6 +72,23 @@ export function describeComputer(computer: ConnectedComputer, needsUpdate: boole
           : "Connected";
   return `${place} · ${state}`;
 }
+
+/** `5 sandboxes running · 15 archived`, or null when there is nothing in the background. */
+export function describeBackgroundBoxes(input: {
+  readonly ephemeralRunningCount: number;
+  readonly archivedCount: number;
+}): string | null {
+  const parts: string[] = [];
+  if (input.ephemeralRunningCount > 0) {
+    parts.push(
+      `${input.ephemeralRunningCount} temporary ${input.ephemeralRunningCount === 1 ? "sandbox" : "sandboxes"} running`,
+    );
+  }
+  if (input.archivedCount > 0) parts.push(`${input.archivedCount} archived`);
+  return parts.length === 0 ? null : parts.join(" · ");
+}
+
+const UNO_CONSOLE_URL = "https://console.uno.place/";
 
 function ComputerRow(props: {
   readonly computer: ConnectedComputer;
@@ -146,7 +164,8 @@ function ComputerRow(props: {
 
 export function ComputersView() {
   const navigate = useNavigate();
-  const computers = useConnectedComputers();
+  const { computers, ephemeralRunningCount, archivedCount } = useConnectedComputersSummary();
+  const background = describeBackgroundBoxes({ ephemeralRunningCount, archivedCount });
   const removeHand = useThinHandsStore((state) => state.removeHand);
   const [connectOpen, setConnectOpen] = useState(false);
   const summary = useMemo(() => summarizeComputersForSidebar(computers), [computers]);
@@ -170,33 +189,53 @@ export function ComputersView() {
         }
       />
 
-      <Uno2Section
-        label="Connected"
-        aside={summary.total > 0 ? `${summary.online} of ${summary.total} online` : undefined}
-      >
-        {summary.ordered.length === 0 ? (
-          <Uno2Row
-            title="No computers yet"
-            description="Connect a Mac or any server with one command."
-          />
-        ) : (
-          summary.ordered.map((computer) => (
-            <ComputerRow
-              key={computer.id}
-              computer={computer}
-              onOpenSettings={() => void navigate({ to: "/settings/workspace" })}
-              {...(computer.source === "thin-connect"
-                ? {
-                    onDisconnect: () => {
-                      removeHand(computer.id);
-                      toastManager.add({ type: "info", title: `${computer.name} disconnected` });
-                    },
-                  }
-                : {})}
+      <div className="flex flex-col gap-2.5">
+        <Uno2Section
+          label="Connected"
+          aside={summary.total > 0 ? `${summary.online} of ${summary.total} online` : undefined}
+        >
+          {summary.ordered.length === 0 ? (
+            <Uno2Row
+              title="No computers yet"
+              description="Connect a Mac or any server with one command."
             />
-          ))
-        )}
-      </Uno2Section>
+          ) : (
+            summary.ordered.map((computer) => (
+              <ComputerRow
+                key={computer.id}
+                computer={computer}
+                onOpenSettings={() => void navigate({ to: "/settings/workspace" })}
+                {...(computer.source === "thin-connect"
+                  ? {
+                      onDisconnect: () => {
+                        removeHand(computer.id);
+                        toastManager.add({ type: "info", title: `${computer.name} disconnected` });
+                      },
+                    }
+                  : {})}
+              />
+            ))
+          )}
+        </Uno2Section>
+
+        {background ? (
+          <p
+            className="px-1 text-xs text-muted-foreground"
+            data-testid="computers-background-boxes"
+          >
+            {background} ·{" "}
+            <a
+              href={UNO_CONSOLE_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 underline-offset-2 transition-colors hover:text-foreground hover:underline"
+            >
+              Manage in Uno Console
+              <ExternalLinkIcon className="size-3" aria-hidden />
+            </a>
+          </p>
+        ) : null}
+      </div>
     </Uno2Page>
   );
 }

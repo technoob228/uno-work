@@ -85,6 +85,12 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       if (isMobile) {
         setOpenMobile(false);
       }
+      // Uno Work 2.0 entries (AI accounts, All computers) leave Settings:
+      // a normal step in history, without Settings' scope.
+      if (!to.startsWith("/settings")) {
+        void navigate({ to });
+        return;
+      }
       // The scope picked in the sentence follows the person between pages.
       void navigate({ to, search: (previous) => previous, replace: true });
     },

@@ -284,6 +284,7 @@ import {
   UnoFace,
 } from "./sidebar/SidebarDParts";
 import { Uno2SidebarNav } from "./uno2/Uno2SidebarNav";
+import { isUno2ThreadsChat, resolveChatListExtras } from "../uno2/sidebar2.logic";
 import {
   LegacySidebarDChatsBar,
   SidebarDChatsBar,
@@ -2360,6 +2361,9 @@ export default function Sidebar() {
           if (showAssistantRow) assistantHosts.add(threadKeyOf(thread));
           return false;
         }
+        // Uno Work 2.0: the assistants are the bots; Threads keeps the
+        // person's own threads only, the open one included.
+        if (unoWorkV2 && !isUno2ThreadsChat(thread)) return false;
         const isOlderUnoChat = isOlderAssistantChat(thread, assistantChatId);
         if (isHelperScope) return isOlderUnoChat;
         // The assistant's other chats (older ones, Telegram / Slack chats) live
@@ -2413,6 +2417,7 @@ export default function Sidebar() {
       threadByKey,
       threads,
       environmentIdByBoxId,
+      unoWorkV2,
     ]);
 
   const [settledVisibleCount, setSettledVisibleCount] = useState(SETTLED_TAIL_INITIAL_COUNT);
@@ -2611,6 +2616,7 @@ export default function Sidebar() {
     // With the assistants (28.10) they are in the list instead, "started by".
     const unoRunningElsewhere = threads.filter(
       (thread) =>
+        !unoWorkV2 &&
         !dStartedByInList &&
         thread.archivedAt === null &&
         thread.id !== assistantChatId &&
@@ -2621,7 +2627,10 @@ export default function Sidebar() {
     );
     return groupChatsForSidebarD({
       chats: [...activeThreads, ...unoRunningElsewhere],
-      isFromUno: (thread) => !dStartedByInList && isFromAssistant(thread, assistantChatId),
+      // 2.0: no Uno row to fold them under — a chat Uno started in a
+      // project is one more thread there.
+      isFromUno: (thread) =>
+        !unoWorkV2 && !dStartedByInList && isFromAssistant(thread, assistantChatId),
       isRunning: (thread) => isRunningStatus(resolveSidebarThreadStatus(thread)),
       projectOf: sidebarViewMenu
         ? dGroupOf
@@ -2662,6 +2671,7 @@ export default function Sidebar() {
     projects,
     sidebarViewMenu,
     threads,
+    unoWorkV2,
   ]);
   // Flag off (0.0.137): Classic (projects always in the sidebar) or inbox
   // (chats by status), as the "Inbox sidebar" setting says.
@@ -4957,8 +4967,11 @@ export default function Sidebar() {
       ) : null}
     </>
   );
-  const dChatList = (inPanel: boolean) => (
-    <SidebarContent className="min-h-full gap-0">
+  // 2.0's Threads drawer carries threads only: no assistants, Uno row,
+  // pinned links/files or Uno AI chats — those are the bots and places above.
+  const dChatListExtras = resolveChatListExtras({ unoWorkV2, assistantChatsInSidebar });
+  const dChatList = (inPanel: boolean) => {
+    const body = (
       <SidebarGroup className="min-h-full flex-1 px-[var(--sidebar-content-inset)] pt-1 pb-1">
         {/* A cloud chat asks to start a chat here (chatRequests/): above everything else. */}
         <SidebarChatRequests />
@@ -4970,7 +4983,7 @@ export default function Sidebar() {
             className="relative flex flex-1 flex-col gap-px"
             data-testid={inPanel ? "sidebar-panel-chats" : "sidebar-d-chats"}
           >
-            {assistantChatsInSidebar ? (
+            {dChatListExtras.assistants === "team" ? (
               <SidebarAssistants
                 routeThreadKey={routeThreadKey}
                 unoRunning={dGroups.unoRunning}
@@ -4990,7 +5003,7 @@ export default function Sidebar() {
                   );
                 }}
               />
-            ) : (
+            ) : dChatListExtras.assistants === "uno-row" ? (
               <>
                 <SidebarDUnoRow
                   runningCount={dGroups.unoRunning.length}
@@ -5006,14 +5019,15 @@ export default function Sidebar() {
                       renderRow(thread, "active", { d: true, nested: true, underUno: true }),
                     )}
               </>
-            )}
+            ) : null}
             {/* Pinned sits under the assistants (Misha 30.10) and scrolls with
                 the chats: a block of its own held 40% of the sidebar. Links,
                 folders and files only: pinned chats lead the chats (T65,
                 24.11). With only chats pinned it is the bare header, for + Link. */}
             {/* Apps and widgets may live in the icon row: nothing to list then. */}
-            {pins.some((item) => !appPinsInRow || item.kind !== "app") ||
-            pinnedThreads.length > 0 ? (
+            {dChatListExtras.pinnedItems &&
+            (pins.some((item) => !appPinsInRow || item.kind !== "app") ||
+              pinnedThreads.length > 0) ? (
               <li className="mt-2 list-none" data-testid="sidebar-d-pinned">
                 <SidebarPinned hasPinnedChats={false} pinnedChats={null} emptyHint={false} />
               </li>
@@ -5158,7 +5172,7 @@ export default function Sidebar() {
             ) : null}
           </ul>
         </TooltipProvider>
-        <SidebarUnoAiChats />
+        {dChatListExtras.unoAiChats ? <SidebarUnoAiChats /> : null}
         {totalThreadCount === 0 && pinnedThreads.length === 0 ? (
           chatsLoading ? (
             <SidebarChatsLoading />
@@ -5191,8 +5205,11 @@ export default function Sidebar() {
           )
         ) : null}
       </SidebarGroup>
-    </SidebarContent>
-  );
+    );
+    // 2.0 embeds the list in its own sidebar column (and the rail panel
+    // scrolls itself): one scroller, never a box scrolling inside the sidebar.
+    return unoWorkV2 ? body : <SidebarContent className="min-h-full gap-0">{body}</SidebarContent>;
+  };
 
   if (sidebarD) {
     const showPanel = dRailShown && dPanelOpen && typeof document !== "undefined";

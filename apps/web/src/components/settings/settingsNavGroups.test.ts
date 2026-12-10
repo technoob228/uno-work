@@ -11,6 +11,8 @@ import {
 
 const BOX = { environmentId: "env-box" as EnvironmentId, label: "Office box" };
 const allFlagsOn = () => true;
+/** Uno Work 1.x: every flag on but Uno Work 2.0. */
+const v1FlagsOn = (flag: string | undefined) => flag !== "unoWorkV2";
 
 const MAIN_LABELS = [
   ["Uno account", ["Account", "Connectors", "Assistants & phone"]],
@@ -26,7 +28,7 @@ describe("settings nav (overhaul 09.12)", () => {
   it("groups the everyday pages by what they belong to, without Dev mode", () => {
     const groups = buildSettingsNavGroups({
       isWebApp: false,
-      isFlagEnabled: allFlagsOn,
+      isFlagEnabled: v1FlagsOn,
       machine: BOX,
       mode: "simple",
     });
@@ -82,7 +84,7 @@ describe("settings nav (overhaul 09.12)", () => {
   it("gives developer tools only what the main groups don't have", () => {
     const groups = buildSettingsNavGroups({
       isWebApp: false,
-      isFlagEnabled: allFlagsOn,
+      isFlagEnabled: v1FlagsOn,
       machine: BOX,
       mode: "classic",
     });
@@ -154,5 +156,53 @@ describe("settings nav (overhaul 09.12)", () => {
     expect(activeSettingsNavPath("/settings/environment/e/providers", true)).toBe(
       "/settings/environment/e/providers",
     );
+  });
+});
+
+describe("settings nav with Uno Work 2.0", () => {
+  const paths = (mode: "simple" | "developer" | "classic") =>
+    buildSettingsNavGroups({
+      isWebApp: false,
+      isFlagEnabled: allFlagsOn,
+      machine: BOX,
+      mode,
+    }).flatMap((group) => group.entries.map((entry) => entry.to));
+
+  it("opens no second copy of Bots, AI or Computers", () => {
+    const groups = buildSettingsNavGroups({
+      isWebApp: false,
+      isFlagEnabled: allFlagsOn,
+      machine: BOX,
+      mode: "simple",
+    });
+    expect(
+      groups.map((group) => [group.heading, group.entries.map((entry) => entry.label)]),
+    ).toEqual([
+      ["Uno account", ["Account", "Connectors"]],
+      ["AI", ["AI accounts", "Skills"]],
+      [
+        "Computers",
+        ["All computers", "Computer settings", "Agents on my computer", "Projects", "Security"],
+      ],
+      ["This app", ["General", "Keyboard", "Browser", "Developer"]],
+    ]);
+    const entries = groups.flatMap((group) => group.entries);
+    expect(entries.find((entry) => entry.label === "AI accounts")?.to).toBe("/ai-sources");
+    expect(entries.find((entry) => entry.label === "All computers")?.to).toBe("/computers");
+  });
+
+  it("lists no assistant page in any mode", () => {
+    for (const mode of ["simple", "developer", "classic"] as const) {
+      const listed = paths(mode);
+      expect(listed).not.toContain("/settings/assistants-phone");
+      expect(listed.some((path) => path.endsWith("/assistants"))).toBe(false);
+      expect(listed).not.toContain("/settings/ai");
+      expect(listed).not.toContain("/settings/workspace");
+    }
+  });
+
+  it("still lists nothing twice in Dev mode", () => {
+    const listed = paths("developer");
+    expect(new Set(listed).size).toBe(listed.length);
   });
 });

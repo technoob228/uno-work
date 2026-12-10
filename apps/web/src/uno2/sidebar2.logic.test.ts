@@ -4,6 +4,8 @@ import {
   activeUno2EntityForPath,
   buildSidebarBotsSummary,
   isManualWorkbenchThreadPath,
+  isUno2ThreadsChat,
+  resolveChatListExtras,
   resolveDefaultBotId,
   resolveWorkbenchExpanded,
   summarizeAISourcesForSidebar,
@@ -225,5 +227,34 @@ describe("sidebar2.logic", () => {
     expect(resolveWorkbenchExpanded({ userChoice: false, pathname: "/env-1/thread-99" })).toBe(
       false,
     );
+  });
+});
+
+describe("Threads drawer (2.0) carries threads only", () => {
+  it("drops the assistants, the Uno row, pinned items and Uno AI chats in 2.0", () => {
+    for (const assistantChatsInSidebar of [true, false]) {
+      expect(resolveChatListExtras({ unoWorkV2: true, assistantChatsInSidebar })).toEqual({
+        assistants: null,
+        pinnedItems: false,
+        unoAiChats: false,
+      });
+    }
+  });
+
+  it("keeps the v1 list as it was", () => {
+    expect(
+      resolveChatListExtras({ unoWorkV2: false, assistantChatsInSidebar: true }).assistants,
+    ).toBe("team");
+    expect(resolveChatListExtras({ unoWorkV2: false, assistantChatsInSidebar: false })).toEqual({
+      assistants: "uno-row",
+      pinnedItems: true,
+      unoAiChats: true,
+    });
+  });
+
+  it("never lists a chat from an assistant's folder", () => {
+    expect(isUno2ThreadsChat({ projectId: "assistant-uno" })).toBe(false);
+    expect(isUno2ThreadsChat({ projectId: "assistant-cooper-1" })).toBe(false);
+    expect(isUno2ThreadsChat({ projectId: "proj-website" })).toBe(true);
   });
 });

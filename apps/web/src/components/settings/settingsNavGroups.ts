@@ -163,6 +163,20 @@ interface MainNavItem extends SettingsNavEntry {
   readonly flag?: FeatureFlagKey;
 }
 
+/**
+ * Uno Work 2.0 has its own places for what these pages did: bots keep their
+ * settings on the bot, AI accounts live under AI, computers under Computers.
+ * Settings must not open a second copy of any of them.
+ */
+const V2_HIDDEN_PATHS: ReadonlySet<string> = new Set([SIMPLE_SETTINGS_PATHS.assistants]);
+const V2_REDIRECTED_ENTRIES: Readonly<Record<string, SettingsNavEntry>> = {
+  [SIMPLE_SETTINGS_PATHS.ai]: { label: "AI accounts", to: "/ai-sources", icon: SparklesIcon },
+  [SIMPLE_SETTINGS_PATHS.computers]: { label: "All computers", to: "/computers", icon: LayersIcon },
+};
+const V2_HIDDEN_ENVIRONMENT_SECTIONS: ReadonlySet<EnvironmentSettingsSection> = new Set([
+  "assistants",
+]);
+
 const MAIN_NAV: ReadonlyArray<{
   readonly kind: MainNavGroupKind;
   readonly heading: string;
@@ -272,12 +286,16 @@ export function buildSettingsNavGroups(input: {
    */
   readonly mode?: "classic" | "simple" | "developer";
 }): ReadonlyArray<SettingsNavGroup> {
+  const unoWorkV2 = input.isFlagEnabled("unoWorkV2");
   const mainGroups: SettingsNavGroup[] = MAIN_NAV.map((group) => ({
     kind: group.kind,
     heading: group.heading,
     entries: group.entries
       .filter((entry) => input.isFlagEnabled(entry.flag))
-      .map(({ label, to, icon }) => ({ label, to, icon })),
+      .filter((entry) => !(unoWorkV2 && V2_HIDDEN_PATHS.has(entry.to)))
+      .map(({ label, to, icon }) =>
+        unoWorkV2 && V2_REDIRECTED_ENTRIES[to] ? V2_REDIRECTED_ENTRIES[to] : { label, to, icon },
+      ),
   }));
   if (input.mode === "simple") return mainGroups;
   const appEntries: SettingsNavEntry[] = [
@@ -301,7 +319,9 @@ export function buildSettingsNavGroups(input: {
   const machine = input.machine;
   if (machine) {
     // The browser build serves one machine; its entries are the same (09.12).
-    const items = ENVIRONMENT_NAV_ITEMS;
+    const items = unoWorkV2
+      ? ENVIRONMENT_NAV_ITEMS.filter((item) => !V2_HIDDEN_ENVIRONMENT_SECTIONS.has(item.section))
+      : ENVIRONMENT_NAV_ITEMS;
     groups.push({
       kind: "machine",
       heading: machineNavGroupHeading(machine.label),

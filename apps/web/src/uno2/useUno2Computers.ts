@@ -12,6 +12,7 @@ import { accountTransport } from "../account/unoAccount";
 import { usePrimaryEnvironmentDescriptor } from "../environments/primary";
 import { useSavedEnvironmentRuntimeStore } from "../environments/runtime";
 import { useMachineRows } from "../hooks/useMachineRows";
+import type { MachineRow } from "../components/settings/machineRows";
 import { useMyComputers } from "../localComputer/useMyComputers";
 import { useMyComputersHostId } from "../computersLifecycle/useComputers";
 import { HAND_PROTOCOL_V1, normalizeComputerHandStatus } from "./handProtocol";
@@ -89,13 +90,81 @@ export const useThinHandsStore = create<ThinHandsState>((set) => ({
     })),
 }));
 
+// ── Persistent computers vs. background boxes ──────────────────────────────
+
+type PartitionRow = Pick<MachineRow, "kind" | "status" | "isSavedConnection" | "isPrimary"> & {
+  readonly box: { readonly status: string; readonly workMachine?: boolean | undefined } | null;
+};
+
+export interface AccountComputersPartition<Row> {
+  /** The person's real computers: what the sidebar counts and Computers lists. */
+  readonly computers: readonly Row[];
+  /** Temporary sandboxes (non-Work boxes) running right now. */
+  readonly ephemeralRunningCount: number;
+  /** Archived boxes still on the account (they live in Uno Console). */
+  readonly archivedCount: number;
+}
+
+function boxLifecycle(row: PartitionRow): string {
+  return row.box ? row.box.status.trim().toLowerCase() : "";
+}
+
+/**
+ * The account carries every box it ever had: archived ones and the temporary
+ * sandboxes bots and builds spin up. Only real computers belong on the
+ * Computers screen and in the sidebar count; the rest is two quiet numbers.
+ *
+ * - archived / deleted box → not a computer (archived ones are counted);
+ * - non-Work box (`workMachine === false`) not saved here and not serving
+ *   this UI → an ephemeral sandbox (counted while running).
+ */
+export function partitionAccountComputers<Row extends PartitionRow>(
+  rows: readonly Row[],
+): AccountComputersPartition<Row> {
+  const computers: Row[] = [];
+  let ephemeralRunningCount = 0;
+  let archivedCount = 0;
+  for (const row of rows) {
+    const lifecycle = boxLifecycle(row);
+    if (lifecycle === "archived") {
+      archivedCount += 1;
+      continue;
+    }
+    if (lifecycle === "deleted") continue;
+    const ephemeral =
+      row.kind === "uno_box" &&
+      row.box !== null &&
+      row.box.workMachine === false &&
+      !row.isSavedConnection &&
+      !row.isPrimary;
+    if (ephemeral) {
+      if (row.status === "online") ephemeralRunningCount += 1;
+      continue;
+    }
+    computers.push(row);
+  }
+  return { computers, ephemeralRunningCount, archivedCount };
+}
+
+export interface ConnectedComputersSummary {
+  readonly computers: readonly ConnectedComputer[];
+  readonly ephemeralRunningCount: number;
+  readonly archivedCount: number;
+}
+
+/** The person's computers only: archived boxes and sandboxes left out. */
+export function useConnectedComputers(): readonly ConnectedComputer[] {
+  return useConnectedComputersSummary().computers;
+}
+
 /**
  * Unified list of connected hands for the Computers entity: merges live Uno
- * Work machines (`useMachineRows`), local computer connectors
- * (`useMyComputers`), and thin `uno-connect` hands (`hand_protocol_v1`).
+ * Work machines (`useMachineRows`, sandboxes and archived boxes partitioned
+ * out), local computer connectors (`useMyComputers`), and thin `uno-connect`
+ * hands (`hand_protocol_v1`).
  */
-export function useConnectedComputers(): readonly ConnectedComputer[] {
-  const machineRows = useMachineRows();
+export function useConnectedComputersSummary(): ConnectedComputersSummary {
+  const allMachineRows = useMachineRows();
   const primaryDescriptor = usePrimaryEnvironmentDescriptor();
   const runtimeById = useSavedEnvironmentRuntimeStore((state) => state.byId);
   const myComputersHostId = useMyComputersHostId();
@@ -103,6 +172,11 @@ export function useConnectedComputers(): readonly ConnectedComputer[] {
   const thinHands = useThinHandsStore((state) => state.hands);
 
   return useMemo(() => {
+    const {
+      computers: machineRows,
+      ephemeralRunningCount,
+      archivedCount,
+    } = partitionAccountComputers(allMachineRows);
     const out: ConnectedComputer[] = [];
     const seenIds = new Set<string>();
 
@@ -159,11 +233,11 @@ export function useConnectedComputers(): readonly ConnectedComputer[] {
         accountConnected: accountTransport() !== "none",
       })
     ) {
-      return [...SAMPLE_COMPUTERS];
+      return { computers: [...SAMPLE_COMPUTERS], ephemeralRunningCount, archivedCount };
     }
 
-    return out;
-  }, [machineRows, myComputers.computers, primaryDescriptor, runtimeById, thinHands]);
+    return { computers: out, ephemeralRunningCount, archivedCount };
+  }, [allMachineRows, myComputers.computers, primaryDescriptor, runtimeById, thinHands]);
 }
 
 /** Built-in places a task can run that aren't one of the person's computers. */

@@ -50,6 +50,7 @@ import { useStore } from "../../store";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { useGoHome } from "../../navigation/useGoHome";
 import { toggleDevMode, useDevMode } from "../../devMode";
+import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { FixWorkDialog } from "../../fixWork/FixWorkDialog";
 import { GetHelpDialog } from "./GetHelpDialog";
 import { FIX_WORK_COPY } from "../../fixWork/fixWork";
@@ -180,6 +181,7 @@ export const SidebarDAccountMenu = memo(function SidebarDAccountMenu(props: {
   );
   const [fixWorkOpen, setFixWorkOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const unoWorkV2 = useFeatureFlag("unoWorkV2");
   return (
     <>
       {fixWorkOpen ? <FixWorkDialog open onOpenChange={setFixWorkOpen} /> : null}
@@ -228,7 +230,8 @@ export const SidebarDAccountMenu = memo(function SidebarDAccountMenu(props: {
                 }}
               >
                 <SparklesIcon />
-                Plan &amp; AI
+                {/* 2.0 has AI in the sidebar: this page is the plan, not a second AI. */}
+                {unoWorkV2 ? "Plan" : "Plan & AI"}
               </MenuItem>
               <MenuItem onClick={() => openExternal(consoleLinks.plans)}>
                 <CreditCardIcon />

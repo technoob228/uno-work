@@ -24,9 +24,12 @@ import {
   FolderIcon,
   FolderPlusIcon,
   FolderUpIcon,
+  InboxIcon,
   LinkIcon,
   MessageSquareIcon,
+  MonitorIcon,
   SettingsIcon,
+  SparklesIcon,
   SquarePenIcon,
   TextSearchIcon,
 } from "lucide-react";
@@ -145,6 +148,8 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { ComposerHandleContext, useComposerHandleContext } from "../composerHandleContext";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { openNewProject } from "../navigation/newProjectStore";
+import { useFeatureFlag } from "../hooks/useFeatureFlags";
+import { isUno2ThreadsChat } from "../uno2/sidebar2.logic";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const BROWSE_STALE_TIME_MS = 30_000;
@@ -452,6 +457,7 @@ function OpenCommandPaletteDialog() {
   const settings = useSettings();
   const assistantChat = useAssistantChat();
   const assistantConversations = useAssistantConversations();
+  const unoWorkV2 = useFeatureFlag("unoWorkV2");
   const {
     activeDraftThread,
     activeThread,
@@ -754,7 +760,8 @@ function OpenCommandPaletteDialog() {
   const allThreadItems = useMemo(
     () =>
       buildThreadActionItems({
-        threads,
+        // 2.0: the assistants are bots — recent chats are the person's own threads.
+        threads: unoWorkV2 ? threads.filter(isUno2ThreadsChat) : threads,
         ...(activeThreadId ? { activeThreadId } : {}),
         projectTitleById,
         sortOrder: settings.sidebarThreadSortOrder,
@@ -768,7 +775,14 @@ function OpenCommandPaletteDialog() {
           });
         },
       }),
-    [activeThreadId, navigate, projectTitleById, settings.sidebarThreadSortOrder, threads],
+    [
+      activeThreadId,
+      navigate,
+      projectTitleById,
+      settings.sidebarThreadSortOrder,
+      threads,
+      unoWorkV2,
+    ],
   );
   const recentThreadItems = allThreadItems.slice(0, RECENT_THREAD_LIMIT);
   // Typing finds archived chats too: "archive" must not read as "gone".
@@ -1159,9 +1173,56 @@ function OpenCommandPaletteDialog() {
 
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
 
+  // Uno Work 2.0: the places of the sidebar, never the v1 assistant chat.
+  if (unoWorkV2) {
+    const places = [
+      {
+        id: "inbox",
+        to: "/inbox",
+        title: "Inbox",
+        terms: ["inbox", "waiting", "decisions"],
+        icon: InboxIcon,
+      },
+      {
+        id: "bots",
+        to: "/bots",
+        title: "Bots",
+        terms: ["bots", "uno", "assistant", "cooper", "ask"],
+        icon: BotIcon,
+      },
+      {
+        id: "ai",
+        to: "/ai-sources",
+        title: "AI accounts",
+        terms: ["ai", "models", "accounts", "keys", "subscriptions"],
+        icon: SparklesIcon,
+      },
+      {
+        id: "computers",
+        to: "/computers",
+        title: "Computers",
+        terms: ["computers", "machines", "servers", "mac", "connect"],
+        icon: MonitorIcon,
+      },
+    ] as const;
+    for (const place of places) {
+      const Icon = place.icon;
+      actionItems.push({
+        kind: "action",
+        value: `action:go-${place.id}`,
+        searchTerms: [...place.terms],
+        title: place.title,
+        icon: <Icon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          await navigate({ to: place.to });
+        },
+      });
+    }
+  }
+
   // Uno, the assistant: always reachable here, also when hidden from the
-  // sidebar (Settings → Assistant → Show in sidebar).
-  if (assistantChat.environmentId !== null) {
+  // sidebar (Settings → Assistant → Show in sidebar). Not in 2.0 (Bots above).
+  if (!unoWorkV2 && assistantChat.environmentId !== null) {
     actionItems.push({
       kind: "action",
       value: "action:uno-open",
