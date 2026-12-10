@@ -91,7 +91,15 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
   },
   configSchema: AntigravitySettings,
   defaultConfig: (): AntigravitySettings => Schema.decodeSync(AntigravitySettings)({}),
-  create: ({ instanceId, displayName, accentColor, environment, enabled, config }) =>
+  create: ({
+    instanceId,
+    displayName,
+    accentColor,
+    environment,
+    networkEnvironment,
+    enabled,
+    config,
+  }) =>
     Effect.gen(function* () {
       const eventLoggers = yield* ProviderEventLoggers;
       const browserBridge = yield* BrowserBridge;
@@ -100,7 +108,7 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
       const name = displayName?.trim() || ANTIGRAVITY_DISPLAY_NAME;
       const harnessInstructions = buildUnoWorkBrief();
       const baseEnvironment = browserBridge.applyEnvironment(
-        mergeProviderInstanceEnvironment(environment),
+        mergeProviderInstanceEnvironment(environment, undefined, networkEnvironment),
       );
       const processEnv: NodeJS.ProcessEnv = {
         ...baseEnvironment,

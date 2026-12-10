@@ -34,6 +34,8 @@ import { join } from "node:path";
 
 import {
   NETWORK_PROXY_EXIT_ID,
+  PROVIDER_NETWORK_EXIT_DIRECT,
+  PROVIDER_NETWORK_EXIT_INHERIT,
   type NetworkChangeInput,
   type NetworkComputer,
   type NetworkExit,
@@ -45,7 +47,7 @@ import {
   type NetworkStatus,
   type NetworkTransport,
 } from "@t3tools/contracts";
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Scope } from "effect";
 import * as Semaphore from "effect/Semaphore";
 
 import { ServerSecretStore } from "../auth/Services/ServerSecretStore.ts";
@@ -73,6 +75,7 @@ import {
   inheritedProxyEnvironment,
   browserProxyOf,
   normalizeSkipList,
+  PROXY_ENV_NAMES,
   proxyEnvironment,
 } from "./proxyEnv.ts";
 import { TRANSPORT_LABEL, type TunnelRuntime, makeTunnelRuntime } from "./tunnelRuntime.ts";
@@ -182,6 +185,20 @@ export interface NetworkComputerInfo {
   readonly kind: NetworkComputer["kind"];
 }
 
+/**
+ * Per-connection proxy environment overlay returned by
+ * {@link NetworkServiceShape.acquireExitEnvironment}.
+ */
+export interface NetworkExitEnvironment {
+  /** Env vars to set on the child process (`HTTP_PROXY`, `HTTPS_PROXY`, …). */
+  readonly set: Readonly<Record<string, string>>;
+  /** Env var names to remove from the child process (e.g. `PROXY_ENV_NAMES` for `"direct"`). */
+  readonly unset: ReadonlyArray<string>;
+}
+
+const EMPTY_EXIT_ENVIRONMENT: NetworkExitEnvironment = { set: {}, unset: [] };
+const DIRECT_EXIT_ENVIRONMENT: NetworkExitEnvironment = { set: {}, unset: [...PROXY_ENV_NAMES] };
+
 export interface NetworkServiceShape {
   readonly state: (computer: NetworkComputerInfo) => Effect.Effect<NetworkState>;
   readonly change: (
@@ -192,6 +209,17 @@ export interface NetworkServiceShape {
   readonly check: (input: {
     readonly proxy?: NetworkProxyInput | undefined;
   }) => Effect.Effect<NetworkProxyCheck, NetworkInputError>;
+  /**
+   * Acquire a scoped environment overlay for a provider connection's
+   * `networkExitId` (`"inherit"` | `"direct"` | concrete Network exit id).
+   *
+   * Concrete exit ids pin traffic to a ref-counted local proxy bridge (and
+   * tunnel runtime when needed), fail-closed (`502`) if the exit is unavailable.
+   * Released automatically when the caller's `Scope` closes.
+   */
+  readonly acquireExitEnvironment: (
+    exitId: string | undefined,
+  ) => Effect.Effect<NetworkExitEnvironment, never, Scope.Scope>;
 }
 
 export class NetworkService extends Context.Service<NetworkService, NetworkServiceShape>()(
@@ -274,6 +302,27 @@ export function effectiveExit(stored: StoredNetwork): EffectiveExit | null {
     const exit = account.exits.find((e) => e.id === account.exitId) ?? null;
     // A computer is never its own exit: it keeps its own connection.
     if (!exit?.self) return { kind: "account", id: account.exitId, exit };
+  }
+  return null;
+}
+
+/** Resolve any exit id (proxy, imported config, or account exit) regardless of global toggle. */
+export function exitForId(stored: StoredNetwork, exitId: string): EffectiveExit | null {
+  if (exitId === NETWORK_PROXY_EXIT_ID) {
+    return stored.proxy ? { kind: "proxy", id: NETWORK_PROXY_EXIT_ID } : null;
+  }
+  if (exitId.startsWith(CONFIG_EXIT_PREFIX)) {
+    const config = stored.configs.find((c) => c.id === exitId);
+    return config ? { kind: "config", id: config.id, config } : null;
+  }
+  const account = stored.account;
+  const exit = account?.exits.find((e) => e.id === exitId) ?? null;
+  if (exit) {
+    // A computer is never its own exit.
+    return exit.self ? null : { kind: "account", id: exit.id, exit };
+  }
+  if (stored.peers.some((p) => p.exitId === exitId)) {
+    return { kind: "account", id: exitId, exit: null };
   }
   return null;
 }
@@ -586,6 +635,8 @@ export const makeNetworkService = (options?: {
   /** The console as this computer may speak to it; null — not linked. */
   readonly consoleClient?: (deviceId: string) => Effect.Effect<ConsoleNetworkClient | null>;
   readonly runtime?: TunnelRuntime;
+  /** Factory for per-exit tunnel runtimes when an instance pins a tunnel different from the global one. */
+  readonly makeSlotRuntime?: () => TunnelRuntime;
   /** uno-net's path; null — not installed (tests). */
   readonly engineBinary?: string | null;
   readonly accountRefreshMs?: number;
@@ -601,6 +652,7 @@ export const makeNetworkService = (options?: {
     const engineBinary =
       options?.engineBinary !== undefined ? options.engineBinary : findNativeBinary("uno-net");
     const runtime = options?.runtime ?? makeLoggedRuntime(engineBinary);
+    const createSlotRuntime = options?.makeSlotRuntime ?? (() => makeLoggedRuntime(engineBinary));
     const consoleClient = options?.consoleClient ?? (() => Effect.succeed(null));
     const hostname = options?.hostname ?? OS.hostname();
     // The person's own proxy variables (a corporate proxy in their shell), restored when off.
@@ -640,6 +692,13 @@ export const makeNetworkService = (options?: {
       parseStored(yield* secrets.get(NETWORK_SECRET_NAME).pipe(Effect.orElseSucceed(() => null))) ??
       fresh();
     let bridge: ProxyBridge | null = null;
+    interface ExitSlot {
+      readonly exitId: string;
+      readonly bridge: ProxyBridge;
+      runtime: TunnelRuntime | null;
+      refCount: number;
+    }
+    const exitSlots = new Map<string, ExitSlot>();
     let checking = false;
     let pending: string | null = null;
     let lastComputerName: string | null = null;
@@ -667,8 +726,8 @@ export const makeNetworkService = (options?: {
           ),
         );
 
-    const tunnelUpstream = (): UpstreamProxy | "blocked" => {
-      const socks = runtime.socks();
+    const socksUpstreamOf = (targetRuntime: TunnelRuntime): UpstreamProxy | "blocked" => {
+      const socks = targetRuntime.socks();
       return socks
         ? {
             scheme: "socks5",
@@ -679,6 +738,51 @@ export const makeNetworkService = (options?: {
           }
         : "blocked";
     };
+
+    const tunnelUpstream = (): UpstreamProxy | "blocked" => socksUpstreamOf(runtime);
+
+    /** Keep one per-exit bridge/tunnel in sync with `stored` (always fail-closed if unavailable). */
+    const syncExitSlot = (slot: ExitSlot) =>
+      Effect.gen(function* () {
+        const target = exitForId(stored, slot.exitId);
+        if (!target) {
+          if (slot.runtime) {
+            yield* Effect.promise(() => slot.runtime!.setDesired(null, null));
+          }
+          slot.bridge.setUpstream("blocked");
+          return;
+        }
+        if (target.kind === "proxy" && stored.proxy) {
+          if (slot.runtime) {
+            yield* Effect.promise(() => slot.runtime!.setDesired(null, null));
+          }
+          slot.bridge.setUpstream(upstreamOf(stored.proxy));
+          return;
+        }
+        // Reuse the global uno-net tunnel when it already carries this exact exit.
+        const globalEffective = effectiveExit(stored);
+        if (globalEffective && globalEffective.id === slot.exitId) {
+          if (slot.runtime) {
+            yield* Effect.promise(() => slot.runtime!.setDesired(null, null));
+          }
+          const globalTunnel = tunnelConfigFor(stored, globalEffective);
+          slot.bridge.setUpstream(
+            globalTunnel && "config" in globalTunnel ? tunnelUpstream : "blocked",
+          );
+          return;
+        }
+        const tunnel = tunnelConfigFor(stored, target);
+        if (tunnel && "config" in tunnel) {
+          const slotRuntime = (slot.runtime ??= createSlotRuntime());
+          yield* Effect.promise(() => slotRuntime.setDesired(tunnel.config, tunnel.key));
+          slot.bridge.setUpstream(() => socksUpstreamOf(slotRuntime));
+          return;
+        }
+        if (slot.runtime) {
+          yield* Effect.promise(() => slot.runtime!.setDesired(null, null));
+        }
+        slot.bridge.setUpstream("blocked");
+      });
 
     /** Bridge, tunnel and the children's env as `stored` says. */
     const sync = Effect.gen(function* () {
@@ -738,6 +842,9 @@ export const makeNetworkService = (options?: {
         inherited,
       );
       yield* writeBrowserProxy(on && bridge ? browserProxyOf(bridge.url, bypass) : null);
+      for (const slot of exitSlots.values()) {
+        yield* syncExitSlot(slot);
+      }
     });
 
     const recheck = Effect.gen(function* () {
@@ -803,50 +910,63 @@ export const makeNetworkService = (options?: {
             }
           }
         }
+        const neededAccountExitIds = new Set<string>();
         const effective = effectiveExit(stored);
-        if (effective?.kind !== "account") return;
-        const have = stored.peers.some(
-          (p) => p.exitId === effective.id && p.publicKey === device.publicKey,
+        if (effective?.kind === "account") neededAccountExitIds.add(effective.id);
+        for (const slotExitId of exitSlots.keys()) {
+          const target = exitForId(stored, slotExitId);
+          if (target?.kind === "account") neededAccountExitIds.add(target.id);
+        }
+        if (neededAccountExitIds.size === 0) return;
+        const missingExitIds = [...neededAccountExitIds].filter(
+          (id) => !stored.peers.some((p) => p.exitId === id && p.publicKey === device.publicKey),
         );
-        if (have || (!force && Date.now() < nextPeerTry)) return;
+        if (missingExitIds.length === 0 || (!force && Date.now() < nextPeerTry)) return;
         nextPeerTry = Date.now() + (options?.peerRetryMs ?? NETWORK_PEER_RETRY_MS);
         const label = lastComputerName ?? hostname;
-        const result = yield* Effect.tryPromise({
-          try: () =>
-            client.registerPeer({ publicKey: device.publicKey, exitId: effective.id, label }),
-          catch: (error) =>
-            error instanceof ConsoleNetworkError
-              ? error
-              : new ConsoleNetworkError(
-                  502,
-                  "CONSOLE_UNREACHABLE",
-                  "The Uno console didn't answer.",
-                ),
-        }).pipe(Effect.result);
-        if (result._tag === "Success") {
-          const peer: StoredPeer = {
-            exitId: result.success.exitId,
-            publicKey: device.publicKey,
-            transports: result.success.transports,
-            at: new Date().toISOString(),
-          };
-          stored = {
-            ...stored,
-            peers: [...stored.peers.filter((p) => p.exitId !== peer.exitId), peer],
-          };
-          pending = null;
-          yield* persist(stored);
-          return;
-        }
-        const error = result.failure;
-        if (error instanceof ConsoleNetworkError && error.code === "NETWORK_EXIT_NOT_READY") {
-          // The console woke the exit on this request; ask again soon.
-          pending = error.state === "asleep" ? PENDING_WAKING : PENDING_SETTING_UP;
-        } else {
-          pending =
-            error instanceof ConsoleNetworkError
-              ? error.message
-              : "Uno couldn't connect this computer to the exit.";
+        for (const targetExitId of missingExitIds) {
+          const result = yield* Effect.tryPromise({
+            try: () =>
+              client.registerPeer({
+                publicKey: device.publicKey,
+                exitId: targetExitId,
+                label,
+              }),
+            catch: (error) =>
+              error instanceof ConsoleNetworkError
+                ? error
+                : new ConsoleNetworkError(
+                    502,
+                    "CONSOLE_UNREACHABLE",
+                    "The Uno console didn't answer.",
+                  ),
+          }).pipe(Effect.result);
+          if (result._tag === "Success") {
+            const peer: StoredPeer = {
+              exitId: result.success.exitId,
+              publicKey: device.publicKey,
+              transports: result.success.transports,
+              at: new Date().toISOString(),
+            };
+            stored = {
+              ...stored,
+              peers: [...stored.peers.filter((p) => p.exitId !== peer.exitId), peer],
+            };
+            if (effective?.id === targetExitId) pending = null;
+            yield* persist(stored);
+            continue;
+          }
+          if (effective?.id !== targetExitId) continue;
+          const error = result.failure;
+          if (error instanceof ConsoleNetworkError && error.code === "NETWORK_EXIT_NOT_READY") {
+            // The console woke the exit on this request; ask again soon.
+            pending = error.state === "asleep" ? PENDING_WAKING : PENDING_SETTING_UP;
+          } else {
+            pending =
+              error instanceof ConsoleNetworkError
+                ? error.message
+                : "Uno couldn't connect this computer to the exit.";
+          }
         }
       });
 
@@ -918,6 +1038,12 @@ export const makeNetworkService = (options?: {
     yield* Effect.addFinalizer(() =>
       Effect.promise(async () => {
         applyProxyEnvironment(env, null, inherited);
+        const slots = [...exitSlots.values()];
+        exitSlots.clear();
+        for (const slot of slots) {
+          await slot.runtime?.close();
+          await slot.bridge.close();
+        }
         await runtime.close();
         await bridge?.close();
       }),
@@ -1161,6 +1287,91 @@ export const makeNetworkService = (options?: {
         return yield* Effect.promise(() => runCheck(upstreamOf(proxy)));
       });
 
+    const acquireExitEnvironment: NetworkServiceShape["acquireExitEnvironment"] = (rawExitId) =>
+      Effect.gen(function* () {
+        const exitId = rawExitId?.trim();
+        if (!exitId || exitId === PROVIDER_NETWORK_EXIT_INHERIT) {
+          return EMPTY_EXIT_ENVIRONMENT;
+        }
+        if (exitId === PROVIDER_NETWORK_EXIT_DIRECT) {
+          return DIRECT_EXIT_ENVIRONMENT;
+        }
+        const callerScope = yield* Scope.Scope;
+        const acquired = yield* lock.withPermits(1)(
+          Effect.gen(function* () {
+            let slot = exitSlots.get(exitId);
+            if (!slot) {
+              const token = randomBytes(24).toString("hex");
+              registerKnownSecret(token);
+              const started = yield* Effect.tryPromise(() =>
+                startProxyBridge({
+                  token,
+                  port: 0,
+                  upstream: "blocked",
+                }),
+              ).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("network: per-account local proxy didn't start").pipe(
+                    Effect.annotateLogs({ exitId, cause: String(cause) }),
+                    Effect.as(null),
+                  ),
+                ),
+              );
+              if (!started) return null;
+              slot = { exitId, bridge: started, runtime: null, refCount: 0 };
+              exitSlots.set(exitId, slot);
+            }
+            slot.refCount += 1;
+            yield* syncExitSlot(slot);
+            const target = exitForId(stored, exitId);
+            if (
+              target?.kind === "account" &&
+              (!stored.device ||
+                !stored.peers.some(
+                  (p) => p.exitId === exitId && p.publicKey === stored.device?.publicKey,
+                ))
+            ) {
+              yield* Effect.forkDetach(reconcile(true).pipe(Effect.ignore));
+            }
+            return slot;
+          }),
+        );
+        if (!acquired) {
+          // Bridge could not bind; fail-closed by pointing at an unroutable loopback proxy
+          // so traffic never leaks direct.
+          return {
+            set: proxyEnvironment({
+              bridgeUrl: "http://127.0.0.1:1",
+              direct: [...direct, ...(stored.proxy?.skip ?? [])],
+            }),
+            unset: [],
+          };
+        }
+        yield* Scope.addFinalizer(
+          callerScope,
+          lock
+            .withPermits(1)(
+              Effect.gen(function* () {
+                const current = exitSlots.get(exitId);
+                if (!current || current !== acquired) return;
+                current.refCount -= 1;
+                if (current.refCount > 0) return;
+                exitSlots.delete(exitId);
+                yield* Effect.promise(async () => {
+                  await current.runtime?.close();
+                  await current.bridge.close();
+                });
+              }),
+            )
+            .pipe(Effect.ignore),
+        );
+        const bypass = [...direct, ...(stored.proxy?.skip ?? [])];
+        return {
+          set: proxyEnvironment({ bridgeUrl: acquired.bridge.url, direct: bypass }),
+          unset: [],
+        };
+      });
+
     return {
       state: (computer) =>
         Effect.gen(function* () {
@@ -1173,6 +1384,7 @@ export const makeNetworkService = (options?: {
         }),
       change,
       check,
+      acquireExitEnvironment,
     } satisfies NetworkServiceShape;
   });
 

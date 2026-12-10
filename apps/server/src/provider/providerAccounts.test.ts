@@ -12,11 +12,14 @@ import {
   accountFolderOf,
   accountInstanceConfig,
   accountsRoot,
+  GEMINI_CLI_HOME_ENV,
+  GROK_HOME_ENV,
   instanceClaudeConfigDir,
   isAccountFolder,
   newAccountInstanceId,
   prepareAccountFolder,
   removeAccountFolder,
+  supportsMultipleConnections,
 } from "./providerAccounts.ts";
 
 let home: string;
@@ -65,6 +68,63 @@ describe("provider instance of a second account", () => {
     expect(() => ProviderInstanceId.make(newAccountInstanceId("codex"))).not.toThrow();
     expect(newAccountInstanceId("codex")).toMatch(/^codex_account_[0-9a-f]{8}$/);
     expect(accountDisplayName("codex", "  Work ")).toBe("ChatGPT · Work");
+  });
+
+  it("supports Bedrock/Vertex presets, accentColor, networkExitId, and all multi-instance harnesses", () => {
+    const bedrock = accountInstanceConfig({
+      driver: "claudeAgent",
+      name: "AWS Bedrock",
+      folder: "/h/.uno-accounts/bedrock",
+      accentColor: "#f59e0b",
+      networkExitId: "config:corp-us",
+      preset: "bedrock",
+      environment: [
+        { name: "AWS_REGION", value: "us-east-1", sensitive: false },
+        { name: "AWS_PROFILE", value: "work-prod", sensitive: false },
+      ],
+    });
+    expect(bedrock.displayName).toBe("Claude · AWS Bedrock");
+    expect(bedrock.accentColor).toBe("#f59e0b");
+    expect(bedrock.networkExitId).toBe("config:corp-us");
+    expect(bedrock.environment).toEqual([
+      { name: "CLAUDE_CONFIG_DIR", value: "/h/.uno-accounts/bedrock", sensitive: false },
+      { name: "CLAUDE_CODE_USE_BEDROCK", value: "1", sensitive: false },
+      { name: "AWS_REGION", value: "us-east-1", sensitive: false },
+      { name: "AWS_PROFILE", value: "work-prod", sensitive: false },
+    ]);
+
+    const gemini = accountInstanceConfig({
+      driver: "gemini",
+      name: "Work",
+      folder: "/h/.uno-accounts/gem",
+      networkExitId: "direct",
+    });
+    expect(gemini.displayName).toBe("Gemini · Work");
+    expect(gemini.networkExitId).toBe("direct");
+    expect(gemini.environment).toEqual([
+      { name: GEMINI_CLI_HOME_ENV, value: "/h/.uno-accounts/gem", sensitive: false },
+    ]);
+    expect(accountFolderOf(gemini)).toBe("/h/.uno-accounts/gem");
+
+    const grok = accountInstanceConfig({
+      driver: "grok",
+      name: "Team",
+      folder: "/h/.uno-accounts/grk",
+    });
+    expect(grok.environment).toEqual([
+      { name: GROK_HOME_ENV, value: "/h/.uno-accounts/grk", sensitive: false },
+    ]);
+    expect(accountFolderOf(grok)).toBe("/h/.uno-accounts/grk");
+
+    expect(supportsMultipleConnections("claudeAgent")).toBe(true);
+    expect(supportsMultipleConnections("codex")).toBe(true);
+    expect(supportsMultipleConnections("gemini")).toBe(true);
+    expect(supportsMultipleConnections("grok")).toBe(true);
+    expect(supportsMultipleConnections("cursor")).toBe(true);
+    expect(supportsMultipleConnections("opencode")).toBe(true);
+    expect(supportsMultipleConnections("hermes")).toBe(true);
+    expect(supportsMultipleConnections("uno")).toBe(false);
+    expect(supportsMultipleConnections("antigravity")).toBe(false);
   });
 });
 

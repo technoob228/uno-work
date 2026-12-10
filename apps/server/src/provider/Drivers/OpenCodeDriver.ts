@@ -95,7 +95,15 @@ export const OpenCodeDriver: ProviderDriver<OpenCodeSettings, OpenCodeDriverEnv>
   },
   configSchema: OpenCodeSettings,
   defaultConfig: (): OpenCodeSettings => Schema.decodeSync(OpenCodeSettings)({}),
-  create: ({ instanceId, displayName, accentColor, environment, enabled, config }) =>
+  create: ({
+    instanceId,
+    displayName,
+    accentColor,
+    environment,
+    networkEnvironment,
+    enabled,
+    config,
+  }) =>
     Effect.gen(function* () {
       const openCodeRuntime = yield* OpenCodeRuntime;
       const serverConfig = yield* ServerConfig;
@@ -107,7 +115,9 @@ export const OpenCodeDriver: ProviderDriver<OpenCodeSettings, OpenCodeDriverEnv>
       const unoAgentEnv = yield* (yield* UnoAgentAccess).environment();
       const processEnv: NodeJS.ProcessEnv = {
         ...unoAgentEnv,
-        ...browserBridge.applyEnvironment(mergeProviderInstanceEnvironment(environment)),
+        ...browserBridge.applyEnvironment(
+          mergeProviderInstanceEnvironment(environment, undefined, networkEnvironment),
+        ),
       };
       // Инструкции про браузер задаём через OPENCODE_CONFIG_CONTENT.instructions
       // (путь к файлу). opencode мержит этот источник с пользовательским

@@ -31,6 +31,7 @@ import { Input } from "../ui/input";
 import { RadioGroup } from "../ui/radio-group";
 import { toastManager } from "../ui/toast";
 import { DRIVER_OPTION_BY_VALUE, DRIVER_OPTIONS } from "./providerDriverMeta";
+import { ConnectionNetworkExitSelect } from "./ConnectionNetworkExitSelect";
 import { ProviderSettingsForm, deriveProviderSettingsFields } from "./ProviderSettingsForm";
 import { AnimatedHeight } from "../AnimatedHeight";
 
@@ -107,6 +108,7 @@ export function AddProviderInstanceDialog({
   const [driver, setDriver] = useState<ProviderDriverKind>(DEFAULT_DRIVER_KIND);
   const [label, setLabel] = useState("");
   const [accentColor, setAccentColor] = useState<string>("");
+  const [networkExitId, setNetworkExitId] = useState<string | undefined>(undefined);
   const [instanceId, setInstanceId] = useState("");
   const [instanceIdDirty, setInstanceIdDirty] = useState(false);
   // Driver-specific config drafts keyed by driver so toggling between drivers
@@ -128,6 +130,7 @@ export function AddProviderInstanceDialog({
     setDriver(DEFAULT_DRIVER_KIND);
     setLabel("");
     setAccentColor("");
+    setNetworkExitId(undefined);
     setInstanceId("");
     setWizardStep(0);
     setInstanceIdDirty(false);
@@ -182,6 +185,7 @@ export function AddProviderInstanceDialog({
       enabled: true,
       ...(label.trim().length > 0 ? { displayName: label.trim() } : {}),
       ...(normalizedAccentColor ? { accentColor: normalizedAccentColor } : {}),
+      ...(networkExitId ? { networkExitId } : {}),
       ...(hasConfig ? { config } : {}),
     };
     // `ProviderInstanceId.make` revalidates the slug; we've already checked
@@ -216,6 +220,7 @@ export function AddProviderInstanceDialog({
     instanceIdError,
     label,
     accentColor,
+    networkExitId,
     onOpenChange,
     settings.providerInstances,
     updateSettings,
@@ -400,6 +405,14 @@ export function AddProviderInstanceDialog({
                 <span className="text-[11px] text-muted-foreground">
                   Optional marker shown in the picker.
                 </span>
+              </div>
+
+              <div className={cn("grid gap-2", wizardStep !== 1 && "hidden")}>
+                <ConnectionNetworkExitSelect
+                  environmentId={environmentId}
+                  value={networkExitId}
+                  onChange={setNetworkExitId}
+                />
               </div>
 
               {driverSettingsFields.length > 0 ? (

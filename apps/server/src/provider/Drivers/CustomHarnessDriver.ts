@@ -114,7 +114,15 @@ export const CustomHarnessDriver: ProviderDriver<CustomHarnessSettings, CustomHa
   },
   configSchema: CustomHarnessSettings,
   defaultConfig: (): CustomHarnessSettings => Schema.decodeSync(CustomHarnessSettings)({}),
-  create: ({ instanceId, displayName, accentColor, environment, enabled, config }) =>
+  create: ({
+    instanceId,
+    displayName,
+    accentColor,
+    environment,
+    networkEnvironment,
+    enabled,
+    config,
+  }) =>
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const serverConfig = yield* ServerConfig;
@@ -136,7 +144,7 @@ export const CustomHarnessDriver: ProviderDriver<CustomHarnessSettings, CustomHa
         : {};
       const gatewayApiKey = effectiveConfig.shareUnoGateway ? yield* gatewayKey.harnessKey() : "";
       const baseEnvironment = browserBridge.applyEnvironment(
-        mergeProviderInstanceEnvironment(environment),
+        mergeProviderInstanceEnvironment(environment, undefined, networkEnvironment),
       );
       const processEnv: NodeJS.ProcessEnv = {
         ...baseEnvironment,

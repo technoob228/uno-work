@@ -28,6 +28,7 @@ import type {
 } from "@t3tools/contracts";
 import type { Effect, Schema, Scope } from "effect";
 
+import type { NetworkExitEnvironment } from "../network/NetworkService.ts";
 import type { TextGenerationShape } from "../textGeneration/TextGeneration.ts";
 import type { ProviderAdapterError, ProviderDriverError } from "./Errors.ts";
 import type { ProviderAdapterShape } from "./Services/ProviderAdapter.ts";
@@ -97,6 +98,8 @@ export interface ProviderDriverCreateInput<Config> {
   readonly displayName: string | undefined;
   readonly accentColor?: string | undefined;
   readonly environment: ProviderInstanceEnvironment;
+  /** Per-connection Network exit overlay (inherit / direct / pinned exit). */
+  readonly networkEnvironment?: NetworkExitEnvironment | undefined;
   readonly enabled: boolean;
   readonly config: Config;
 }

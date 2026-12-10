@@ -93,7 +93,15 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
   },
   configSchema: CodexSettings,
   defaultConfig: (): CodexSettings => Schema.decodeSync(CodexSettings)({}),
-  create: ({ instanceId, displayName, accentColor, environment, enabled, config }) =>
+  create: ({
+    instanceId,
+    displayName,
+    accentColor,
+    environment,
+    networkEnvironment,
+    enabled,
+    config,
+  }) =>
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const eventLoggers = yield* ProviderEventLoggers;
@@ -101,7 +109,9 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
       const unoAgentEnv = yield* (yield* UnoAgentAccess).environment();
       const processEnv = {
         ...unoAgentEnv,
-        ...browserBridge.applyEnvironment(mergeProviderInstanceEnvironment(environment)),
+        ...browserBridge.applyEnvironment(
+          mergeProviderInstanceEnvironment(environment, undefined, networkEnvironment),
+        ),
       };
       // One brief for every harness (agentContext/unoWorkBrief.md); the long
       // contracts are served on demand by the uno-work MCP server.

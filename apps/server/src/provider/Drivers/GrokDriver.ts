@@ -86,7 +86,15 @@ export const GrokDriver: ProviderDriver<GrokSettings, GrokDriverEnv> = {
   },
   configSchema: GrokSettings,
   defaultConfig: (): GrokSettings => Schema.decodeSync(GrokSettings)({}),
-  create: ({ instanceId, displayName, accentColor, environment, enabled, config }) =>
+  create: ({
+    instanceId,
+    displayName,
+    accentColor,
+    environment,
+    networkEnvironment,
+    enabled,
+    config,
+  }) =>
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const eventLoggers = yield* ProviderEventLoggers;
@@ -96,7 +104,7 @@ export const GrokDriver: ProviderDriver<GrokSettings, GrokDriverEnv> = {
       const name = displayName?.trim() || GROK_DISPLAY_NAME;
       const harnessInstructions = buildUnoWorkBrief();
       const baseEnvironment = browserBridge.applyEnvironment(
-        mergeProviderInstanceEnvironment(environment),
+        mergeProviderInstanceEnvironment(environment, undefined, networkEnvironment),
       );
       const processEnv: NodeJS.ProcessEnv = {
         ...baseEnvironment,

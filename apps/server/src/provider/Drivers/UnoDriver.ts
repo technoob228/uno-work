@@ -1150,7 +1150,15 @@ export const UnoDriver: ProviderDriver<OpenCodeSettings, UnoDriverEnv> = {
   },
   configSchema: OpenCodeSettings,
   defaultConfig: (): OpenCodeSettings => Schema.decodeSync(OpenCodeSettings)({}),
-  create: ({ instanceId, displayName, accentColor, environment, enabled, config }) =>
+  create: ({
+    instanceId,
+    displayName,
+    accentColor,
+    environment,
+    networkEnvironment,
+    enabled,
+    config,
+  }) =>
     Effect.gen(function* () {
       const openCodeRuntime = yield* OpenCodeRuntime;
       const serverConfig = yield* ServerConfig;
@@ -1192,7 +1200,7 @@ export const UnoDriver: ProviderDriver<OpenCodeSettings, UnoDriverEnv> = {
       const instructionsFilePath = writeUnoWorkBriefFile(serverConfig.stateDir);
       const unoAgentEnv = yield* (yield* UnoAgentAccess).environment();
       const baseProcessEnv = browserBridge.applyEnvironment(
-        mergeProviderInstanceEnvironment(environment),
+        mergeProviderInstanceEnvironment(environment, undefined, networkEnvironment),
       );
       const harness = resolveUnoHarnessBinary({
         configured: config.binaryPath,

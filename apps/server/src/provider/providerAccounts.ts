@@ -22,24 +22,41 @@ import { chmod, lstat, mkdir, rm, symlink } from "node:fs/promises";
 import nodePath from "node:path";
 
 import {
-  type ProviderAuthDriver,
+  type ProviderConnectionAuthPreset,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderInstanceConfig,
+  type ProviderInstanceEnvironment,
+  type ProviderInstanceEnvironmentVariable,
 } from "@t3tools/contracts";
 
 export const CLAUDE_CONFIG_DIR_ENV = "CLAUDE_CONFIG_DIR";
+export const GEMINI_CLI_HOME_ENV = "GEMINI_CLI_HOME";
+export const GROK_HOME_ENV = "GROK_HOME";
 const ACCOUNTS_DIR_NAME = ".uno-accounts";
-const PROVIDER_NAME: Readonly<Record<ProviderAuthDriver, string>> = {
+const PROVIDER_NAME: Readonly<Record<string, string>> = {
   claudeAgent: "Claude",
   codex: "ChatGPT",
-  // Not offered (HarnessSetupService refuses a second Gemini account); here
-  // for the exhaustive table only.
   gemini: "Gemini",
   grok: "Grok",
-  // One Antigravity per computer (its own sign-in); here for the exhaustive table only.
   antigravity: "Google",
+  cursor: "Cursor",
+  opencode: "OpenCode",
+  hermes: "Hermes",
+  uno: "Uno AI",
 };
+
+/** Drivers that only support a single connection per computer. */
+const SINGLE_INSTANCE_DRIVERS = new Set<string>(["uno", "antigravity"]);
+
+export function supportsMultipleConnections(driver: ProviderDriverKind | string): boolean {
+  return !SINGLE_INSTANCE_DRIVERS.has(driver);
+}
+
+/** Drivers that isolate separate sign-in folders under `~/.uno-accounts/`. */
+export function usesAccountFolder(driver: ProviderDriverKind | string): boolean {
+  return driver === "claudeAgent" || driver === "codex" || driver === "gemini" || driver === "grok";
+}
 
 /**
  * What a second Claude account shares with the first: the person's skills,
@@ -70,25 +87,36 @@ export function isAccountFolder(home: string, folder: string): boolean {
   return relative.length > 0 && !relative.includes(nodePath.sep) && !relative.startsWith("..");
 }
 
-export function newAccountInstanceId(driver: ProviderAuthDriver): ProviderInstanceId {
+export function newAccountInstanceId(driver: ProviderDriverKind | string): ProviderInstanceId {
   return ProviderInstanceId.make(`${driver}_account_${randomBytes(4).toString("hex")}`);
 }
 
-export function accountDisplayName(driver: ProviderAuthDriver, name: string): string {
-  return `${PROVIDER_NAME[driver]} · ${name.trim()}`;
+export function accountDisplayName(driver: ProviderDriverKind | string, name: string): string {
+  const providerLabel = PROVIDER_NAME[driver] ?? driver;
+  return `${providerLabel} · ${name.trim()}`;
 }
+
+const instanceEnvValue = (
+  environment: ProviderInstanceConfig["environment"],
+  name: string,
+): string | null => {
+  const value = environment?.find((entry) => entry.name === name)?.value.trim();
+  return value ? value : null;
+};
 
 /** The instance's own `CLAUDE_CONFIG_DIR`: the one set on it, not the daemon's. */
 export function instanceClaudeConfigDir(
   environment: ProviderInstanceConfig["environment"],
 ): string | null {
-  const value = environment?.find((entry) => entry.name === CLAUDE_CONFIG_DIR_ENV)?.value.trim();
-  return value ? value : null;
+  return instanceEnvValue(environment, CLAUDE_CONFIG_DIR_ENV);
 }
 
 /** The sign-in folder of a provider instance that has one of its own. */
 export function accountFolderOf(instance: ProviderInstanceConfig): string | null {
   if (instance.driver === "claudeAgent") return instanceClaudeConfigDir(instance.environment);
+  if (instance.driver === "gemini")
+    return instanceEnvValue(instance.environment, GEMINI_CLI_HOME_ENV);
+  if (instance.driver === "grok") return instanceEnvValue(instance.environment, GROK_HOME_ENV);
   if (instance.driver === "codex") {
     const shadow = (instance.config as { readonly shadowHomePath?: unknown } | undefined)
       ?.shadowHomePath;
@@ -97,23 +125,79 @@ export function accountFolderOf(instance: ProviderInstanceConfig): string | null
   return null;
 }
 
+function mergeEnvEntries(
+  base: ReadonlyArray<ProviderInstanceEnvironmentVariable>,
+  overrides: ReadonlyArray<ProviderInstanceEnvironmentVariable> | undefined,
+): Array<ProviderInstanceEnvironmentVariable> {
+  const byName = new Map<string, ProviderInstanceEnvironmentVariable>();
+  for (const entry of base) byName.set(entry.name, entry);
+  for (const entry of overrides ?? []) byName.set(entry.name, entry);
+  return [...byName.values()];
+}
+
+function presetEnvironmentDefaults(
+  driver: ProviderDriverKind | string,
+  preset: ProviderConnectionAuthPreset | undefined,
+): ReadonlyArray<ProviderInstanceEnvironmentVariable> {
+  if (driver === "claudeAgent" && preset === "bedrock") {
+    return [{ name: "CLAUDE_CODE_USE_BEDROCK", value: "1", sensitive: false }];
+  }
+  if (driver === "claudeAgent" && preset === "vertex") {
+    return [{ name: "CLAUDE_CODE_USE_VERTEX", value: "1", sensitive: false }];
+  }
+  return [];
+}
+
 export function accountInstanceConfig(input: {
-  readonly driver: ProviderAuthDriver;
+  readonly driver: ProviderDriverKind | string;
   readonly name: string;
-  readonly folder: string;
+  readonly folder?: string | undefined;
+  readonly accentColor?: string | undefined;
+  readonly networkExitId?: string | undefined;
+  readonly environment?: ProviderInstanceEnvironment | undefined;
+  readonly preset?: ProviderConnectionAuthPreset | undefined;
 }): ProviderInstanceConfig {
+  const driver = ProviderDriverKind.make(input.driver);
   const base = {
-    driver: ProviderDriverKind.make(input.driver),
-    displayName: accountDisplayName(input.driver, input.name),
+    driver,
+    displayName: accountDisplayName(driver, input.name),
+    ...(input.accentColor ? { accentColor: input.accentColor } : {}),
+    ...(input.networkExitId ? { networkExitId: input.networkExitId } : {}),
     enabled: true,
   };
-  return input.driver === "claudeAgent"
-    ? {
-        ...base,
-        environment: [{ name: CLAUDE_CONFIG_DIR_ENV, value: input.folder, sensitive: false }],
-        config: {},
-      }
-    : { ...base, config: { shadowHomePath: input.folder } };
+  const presetEnv = presetEnvironmentDefaults(driver, input.preset);
+  const folderEnvVar =
+    driver === "claudeAgent"
+      ? CLAUDE_CONFIG_DIR_ENV
+      : driver === "gemini"
+        ? GEMINI_CLI_HOME_ENV
+        : driver === "grok"
+          ? GROK_HOME_ENV
+          : null;
+  if (folderEnvVar) {
+    const folderEnv: ReadonlyArray<ProviderInstanceEnvironmentVariable> = input.folder
+      ? [{ name: folderEnvVar, value: input.folder, sensitive: false }]
+      : [];
+    const environment = mergeEnvEntries([...folderEnv, ...presetEnv], input.environment);
+    return {
+      ...base,
+      ...(environment.length > 0 ? { environment } : {}),
+      config: {},
+    };
+  }
+  const environment = mergeEnvEntries(presetEnv, input.environment);
+  if (driver === "codex" && input.folder) {
+    return {
+      ...base,
+      ...(environment.length > 0 ? { environment } : {}),
+      config: { shadowHomePath: input.folder },
+    };
+  }
+  return {
+    ...base,
+    ...(environment.length > 0 ? { environment } : {}),
+    config: {},
+  };
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -125,7 +209,7 @@ async function exists(path: string): Promise<boolean> {
 
 /** The folder, private to the daemon's user; Claude's shared entries linked in. */
 export async function prepareAccountFolder(input: {
-  readonly driver: ProviderAuthDriver;
+  readonly driver: ProviderDriverKind | string;
   readonly home: string;
   readonly folder: string;
   /** `~/.claude`: what a second Claude account shares with the first. */

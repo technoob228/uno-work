@@ -1,6 +1,12 @@
-import type { NetworkProxyCheck } from "@t3tools/contracts";
+import {
+  NETWORK_PROXY_EXIT_ID,
+  PROVIDER_NETWORK_EXIT_DIRECT,
+  PROVIDER_NETWORK_EXIT_INHERIT,
+  type NetworkProxyCheck,
+} from "@t3tools/contracts";
 import { Effect, Exit, Scope } from "effect";
 import { mkdtempSync, readFileSync, statSync, existsSync } from "node:fs";
+import * as Net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -221,6 +227,68 @@ describe("NetworkService", () => {
         yield* service.change({ proxy: null }, COMPUTER);
         expect(env.HTTPS_PROXY).toBe("http://corp:3128");
       }),
+    );
+  });
+
+  it("acquires per-connection exit environments: inherit, direct, pinned proxy (shared ref-count), and fail-closed 502", async () => {
+    const sendConnect = (proxyUrl: string): Promise<string> =>
+      new Promise((resolve, reject) => {
+        const parsed = new URL(proxyUrl);
+        const auth = Buffer.from(`${parsed.username}:${parsed.password}`).toString("base64");
+        const socket = Net.connect({ host: parsed.hostname, port: Number(parsed.port) }, () => {
+          socket.write(
+            `CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nProxy-Authorization: Basic ${auth}\r\n\r\n`,
+          );
+        });
+        let chunks = "";
+        socket.on("data", (chunk) => {
+          chunks += chunk.toString("utf8");
+          if (chunks.includes("\r\n\r\n")) {
+            socket.destroy();
+            resolve(chunks.split("\r\n")[0] ?? "");
+          }
+        });
+        socket.on("error", reject);
+      });
+
+    await withService({}, (service) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const inheritEnv = yield* service.acquireExitEnvironment(PROVIDER_NETWORK_EXIT_INHERIT);
+          expect(inheritEnv).toEqual({ set: {}, unset: [] });
+
+          const directEnv = yield* service.acquireExitEnvironment(PROVIDER_NETWORK_EXIT_DIRECT);
+          expect(directEnv.set).toEqual({});
+          expect(directEnv.unset).toContain("HTTPS_PROXY");
+          expect(directEnv.unset).toContain("HTTP_PROXY");
+
+          // Save a proxy without enabling global Network: a pinned connection still gets its own bridge.
+          yield* service.change({ proxy: proxyInput }, COMPUTER);
+          const scopeA = yield* Scope.make();
+          const scopeB = yield* Scope.make();
+          const envA = yield* service
+            .acquireExitEnvironment(NETWORK_PROXY_EXIT_ID)
+            .pipe(Effect.provideService(Scope.Scope, scopeA));
+          const envB = yield* service
+            .acquireExitEnvironment(NETWORK_PROXY_EXIT_ID)
+            .pipe(Effect.provideService(Scope.Scope, scopeB));
+
+          expect(envA.set.HTTPS_PROXY).toMatch(/^http:\/\/uno:[0-9a-f]+@127\.0\.0\.1:\d+$/);
+          // Two connections pinned to the same exit share one local bridge.
+          expect(envB.set.HTTPS_PROXY).toBe(envA.set.HTTPS_PROXY);
+
+          // Removing the proxy switches the live bridge to fail-closed (502), never direct.
+          yield* service.change({ proxy: null }, COMPUTER);
+          const statusLine = yield* Effect.promise(() => sendConnect(envA.set.HTTPS_PROXY!));
+          expect(statusLine).toContain("502");
+
+          // Closing one scope keeps the shared bridge up; closing both tears it down.
+          yield* Scope.close(scopeA, Exit.void);
+          const stillBlocked = yield* Effect.promise(() => sendConnect(envB.set.HTTPS_PROXY!));
+          expect(stillBlocked).toContain("502");
+          yield* Scope.close(scopeB, Exit.void);
+        }),
+      ),
     );
   });
 });

@@ -132,7 +132,15 @@ export const HermesDriver: ProviderDriver<HermesSettings, HermesDriverEnv> = {
   },
   configSchema: HermesSettings,
   defaultConfig: (): HermesSettings => Schema.decodeSync(HermesSettings)({}),
-  create: ({ instanceId, displayName, accentColor, environment, enabled, config }) =>
+  create: ({
+    instanceId,
+    displayName,
+    accentColor,
+    environment,
+    networkEnvironment,
+    enabled,
+    config,
+  }) =>
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const serverConfig = yield* ServerConfig;
@@ -219,7 +227,10 @@ export const HermesDriver: ProviderDriver<HermesSettings, HermesDriverEnv> = {
         // app's PATH often lacks — the daemon's own first-use install would
         // otherwise leave a hermes it cannot find.
         ...browserBridge.applyEnvironment(
-          withUserLocalBinOnPath(mergeProviderInstanceEnvironment(environment), os.homedir()),
+          withUserLocalBinOnPath(
+            mergeProviderInstanceEnvironment(environment, undefined, networkEnvironment),
+            os.homedir(),
+          ),
         ),
         ...hermesEnvironment,
         // Hermes' embedder slot: appended to the stable system prompt (env wins

@@ -90,7 +90,15 @@ export const GeminiDriver: ProviderDriver<GeminiSettings, GeminiDriverEnv> = {
   },
   configSchema: GeminiSettings,
   defaultConfig: (): GeminiSettings => Schema.decodeSync(GeminiSettings)({}),
-  create: ({ instanceId, displayName, accentColor, environment, enabled, config }) =>
+  create: ({
+    instanceId,
+    displayName,
+    accentColor,
+    environment,
+    networkEnvironment,
+    enabled,
+    config,
+  }) =>
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const eventLoggers = yield* ProviderEventLoggers;
@@ -100,7 +108,7 @@ export const GeminiDriver: ProviderDriver<GeminiSettings, GeminiDriverEnv> = {
       const name = displayName?.trim() || GEMINI_DISPLAY_NAME;
       const harnessInstructions = buildUnoWorkBrief();
       const baseEnvironment = browserBridge.applyEnvironment(
-        mergeProviderInstanceEnvironment(environment),
+        mergeProviderInstanceEnvironment(environment, undefined, networkEnvironment),
       );
       const processEnv: NodeJS.ProcessEnv = {
         ...baseEnvironment,

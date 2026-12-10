@@ -4,6 +4,8 @@ import { ChevronDownIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   isProviderDriverKind,
+  PROVIDER_NETWORK_EXIT_INHERIT,
+  type EnvironmentId,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
   type ProviderInstanceId,
@@ -23,6 +25,11 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { DriverOption } from "./providerDriverMeta";
 import { ProviderSettingsForm } from "./ProviderSettingsForm";
 import { ProviderModelsSection } from "./ProviderModelsSection";
+import {
+  ConnectionNetworkExitSelect,
+  describeNetworkExit,
+  useEnvironmentNetwork,
+} from "./ConnectionNetworkExitSelect";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import {
@@ -377,6 +384,7 @@ function ProviderEnvironmentSection(props: {
 }
 
 interface ProviderInstanceCardProps {
+  readonly environmentId?: EnvironmentId | undefined;
   readonly instanceId: ProviderInstanceId;
   readonly instance: ProviderInstanceConfig;
   readonly driverOption: DriverOption | undefined;
@@ -438,6 +446,7 @@ interface ProviderInstanceCardProps {
  *     flows through the envelope.
  */
 export function ProviderInstanceCard({
+  environmentId,
   instanceId,
   instance,
   driverOption,
@@ -475,6 +484,11 @@ export function ProviderInstanceCard({
   const displayName =
     instance.displayName?.trim() || driverOption?.label || String(instance.driver);
   const accentColor = normalizeProviderAccentColor(instance.accentColor);
+  const { data: networkState } = useEnvironmentNetwork(environmentId);
+  const networkExitSummary =
+    instance.networkExitId && instance.networkExitId !== PROVIDER_NETWORK_EXIT_INHERIT
+      ? describeNetworkExit(instance.networkExitId, networkState)
+      : null;
 
   // Narrow `instance.driver` for callers that key on the closed
   // `ProviderDriverKind` union (e.g. `normalizeModelSlug`'s alias table). Custom
@@ -513,6 +527,15 @@ export function ProviderInstanceCard({
     onUpdate(
       normalized
         ? ({ ...rest, accentColor: normalized } as ProviderInstanceConfig)
+        : (rest as ProviderInstanceConfig),
+    );
+  };
+
+  const updateNetworkExitId = (networkExitId: string | undefined) => {
+    const { networkExitId: _omit, ...rest } = instance;
+    onUpdate(
+      networkExitId
+        ? ({ ...rest, networkExitId } as ProviderInstanceConfig)
         : (rest as ProviderInstanceConfig),
     );
   };
@@ -587,6 +610,15 @@ export function ProviderInstanceCard({
               {driverOption?.badgeLabel ? (
                 <Badge variant="warning" size="sm" className="shrink-0">
                   {driverOption.badgeLabel}
+                </Badge>
+              ) : null}
+              {networkExitSummary ? (
+                <Badge
+                  variant={networkExitSummary.status === "missing" ? "warning" : "outline"}
+                  size="sm"
+                  className="shrink-0"
+                >
+                  {networkExitSummary.label}
                 </Badge>
               ) : null}
               {versionLabel ? (
@@ -683,6 +715,18 @@ export function ProviderInstanceCard({
                 onCommit={updateAccentColor}
               />
             </div>
+
+            {environmentId ? (
+              <div className="border-t border-border/60 px-4 py-3 sm:px-5">
+                <ConnectionNetworkExitSelect
+                  environmentId={environmentId}
+                  value={instance.networkExitId}
+                  onChange={updateNetworkExitId}
+                  id={`provider-instance-${instanceId}-network-exit`}
+                  ariaLabel={`Network exit for ${displayName}`}
+                />
+              </div>
+            ) : null}
 
             <div className="border-t border-border/60 px-4 py-3 sm:px-5">
               <ProviderEnvironmentSection

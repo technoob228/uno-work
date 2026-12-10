@@ -328,28 +328,42 @@ describe("a second account's sign-in", () => {
     expect(again).toEqual({ jobId: first.jobId, resumed: true });
   });
 
-  it("is a plan's sign-in, not an API key", () => {
-    const { harness } = harnessForAccount();
-    expect(() =>
-      harness.runner.authStart({
-        driver: "claudeAgent",
-        method: "apiKey",
-        apiKey: "sk-x",
-        instanceId,
-      }),
-    ).toThrow(/plan, not an API key/);
+  it("stores an API key on the target connection instance without touching the main one", async () => {
+    const stored: Array<{
+      readonly key: string;
+      readonly instanceId: ProviderInstanceId | undefined;
+    }> = [];
+    const refreshedInstances: Array<ProviderInstanceId | undefined> = [];
+    const harness = makeHarness({
+      storeClaudeApiKey: async (key, target) => {
+        stored.push({ key, instanceId: target });
+      },
+      refreshProvider: async (_driver, target) => {
+        refreshedInstances.push(target);
+      },
+    });
+    const { jobId } = harness.runner.authStart({
+      driver: "claudeAgent",
+      method: "apiKey",
+      apiKey: "sk-ant-secondary",
+      instanceId,
+    });
+    await harness.runner.drain();
+    expect(harness.runner.authStatus({ jobId }).state).toBe("succeeded");
+    expect(stored).toEqual([{ key: "sk-ant-secondary", instanceId }]);
+    expect(refreshedInstances).toEqual([instanceId]);
   });
 
-  it("signs out of that folder and leaves the main stored key alone", async () => {
-    let keyRemoved = false;
+  it("signs out of that folder and passes instanceId so the main stored key stays untouched", async () => {
+    const removedFor: Array<ProviderInstanceId | undefined> = [];
     const harness = makeHarness({
       resolveCliEnvironment: async (_driver, instance) => ({
         binaryPath: "claude",
         env: instance ? folderEnv : {},
       }),
-      removeClaudeApiKey: async () => {
-        keyRemoved = true;
-        return true;
+      removeClaudeApiKey: async (target) => {
+        removedFor.push(target);
+        return false;
       },
     });
     const signOut = harness.runner.authSignOut({ driver: "claudeAgent", instanceId });
@@ -358,7 +372,7 @@ describe("a second account's sign-in", () => {
     expect(harness.latest().input.env.CLAUDE_CONFIG_DIR).toBe(folderEnv.CLAUDE_CONFIG_DIR);
     harness.latest().input.onExit({ code: 0, signal: null });
     await expect(signOut).resolves.toEqual({ driver: "claudeAgent", signedOut: true });
-    expect(keyRemoved).toBe(false);
+    expect(removedFor).toEqual([instanceId]);
   });
 });
 
@@ -845,15 +859,19 @@ describe("Gemini CLI sign-in", () => {
     expect(state.selected).toBe("oauth-personal");
   });
 
-  it("has no second account", () => {
-    const { harness } = makeGemini();
-    expect(() =>
-      harness.runner.authStart({
-        driver: "gemini",
-        method: "oauth",
-        instanceId: "gemini_account_1" as ProviderInstanceId,
-      }),
-    ).toThrow(/one account per computer/);
+  it("supports additional connection instances", async () => {
+    const { harness, state } = makeGemini();
+    const secondary = "gemini_account_1" as ProviderInstanceId;
+    const { jobId } = harness.runner.authStart({
+      driver: "gemini",
+      method: "apiKey",
+      apiKey: "AIza-secondary",
+      instanceId: secondary,
+    });
+    await harness.runner.drain();
+    expect(harness.runner.authStatus({ jobId }).state).toBe("succeeded");
+    expect(state.storedKey).toBe("AIza-secondary");
+    expect(harness.refreshed).toEqual(["gemini"]);
   });
 
   it("signs out: the stored key, the Google tokens and the choice go", async () => {
@@ -958,15 +976,19 @@ describe("Grok sign-in", () => {
     expect(harness.processes).toHaveLength(0);
   });
 
-  it("has no second account", () => {
-    const { harness } = makeGrok();
-    expect(() =>
-      harness.runner.authStart({
-        driver: "grok",
-        method: "oauth",
-        instanceId: "grok_account_1" as ProviderInstanceId,
-      }),
-    ).toThrow(/one account per computer/);
+  it("supports additional connection instances", async () => {
+    const { harness, state } = makeGrok();
+    const secondary = "grok_account_1" as ProviderInstanceId;
+    const { jobId } = harness.runner.authStart({
+      driver: "grok",
+      method: "apiKey",
+      apiKey: "xai-secondary",
+      instanceId: secondary,
+    });
+    await harness.runner.drain();
+    expect(harness.runner.authStatus({ jobId }).state).toBe("succeeded");
+    expect(state.storedKey).toBe("xai-secondary");
+    expect(harness.refreshed).toEqual(["grok"]);
   });
 
   it("signs out: the stored key goes and `grok logout` clears the xAI sign-in", async () => {

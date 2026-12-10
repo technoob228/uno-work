@@ -1,39 +1,43 @@
 /**
- * Settings → AI & Agents → "AI provider accounts": unified list of ALL
- * connections & authorizations across multi-instance harnesses on the selected
- * computer (Claude, Codex, Gemini, Grok, Cursor, OpenCode, Hermes, Custom).
+ * Settings → AI & Agents → Connections & accounts.
  *
- * Supports unlimited connections side by side (e.g. Work subscription,
- * Personal subscription, AWS Bedrock, Google Vertex, API keys) — no 2-account
- * cap and no anti-abuse gate. Every connection (including the primary one) can
- * be named and color-tagged with a dot badge.
+ * Manages any number of AI provider connections (1, 2, 3, N) across every
+ * multi-instance harness (Claude, ChatGPT/Codex, Gemini CLI, Grok, Cursor,
+ * OpenCode, Uno Hermes, custom harnesses) — mixing subscriptions, API keys,
+ * AWS Bedrock, Google Vertex, and custom endpoints side by side.
  *
- * Extension slots for sibling work (`networkExitId` per connection & quick
- * project binding picker) sit cleanly in `ConnectionRow`.
+ * Each connection (including the default slot) can be named, tagged with a
+ * color dot, and pinned to a specific Network exit (proxy or tunnel) with
+ * fail-closed enforcement on the daemon.
  */
 import {
   defaultInstanceIdForDriver,
+  isProviderDriverKind,
+  ProviderDriverKind,
   type EnvironmentId,
   type ProviderAuthDriver,
-  ProviderDriverKind,
+  type ProviderConnectionAuthPreset,
   type ProviderInstanceConfig,
+  type ProviderInstanceEnvironmentVariable,
   type ProviderInstanceId,
   type ServerProvider,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import { isSecondAccountInstance } from "@t3tools/shared/planLimitRules";
 import { useQueryClient } from "@tanstack/react-query";
-import { PencilIcon, PlusIcon } from "lucide-react";
+import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { ensureEnvironmentApi } from "../../environmentApi";
-import { useEnvironmentPlanFeatures } from "../../environments/planLimitsSupport";
 import {
   refreshEnvironmentProviders,
   useEnvironmentProviders,
   useEnvironmentSettings,
   useUpdateEnvironmentSettings,
 } from "../../environments/settings/serverSettings";
+import { cn } from "../../lib/utils";
 import { normalizeProviderAccentColor } from "../../providerInstances";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { HarnessSignInDialog } from "../harness/HarnessSignInDialog";
 import { useHarnessSetup } from "../harness/useHarnessSetup";
 import { Badge } from "../ui/badge";
@@ -47,48 +51,182 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
-import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
-import { getDriverOption } from "./providerDriverMeta";
+import { ConnectionNetworkExitSelect } from "./ConnectionNetworkExitSelect";
+import { DRIVER_OPTION_BY_VALUE, DRIVER_OPTIONS } from "./providerDriverMeta";
+import { PROVIDER_STATUS_STYLES, type ProviderStatusKey } from "./providerStatus";
 import { buildProviderInstanceUpdatePatch } from "./SettingsPanels.logic";
 import { SettingsRow } from "./settingsLayout";
 
 export { isSecondAccountInstance };
 
-/** Drivers that cannot have multiple independent instances (account-level / single-daemon). */
-const SINGLE_INSTANCE_DRIVERS: ReadonlySet<string> = new Set(["uno", "antigravity"]);
+const ACCENT_SWATCHES = ["#2563eb", "#16a34a", "#ea580c", "#dc2626", "#7c3aed", "#0891b2"] as const;
 
-const CONNECTION_ACCENT_SWATCHES = [
-  "#2563eb",
-  "#16a34a",
-  "#ea580c",
-  "#7c3aed",
-  "#0891b2",
-  "#dc2626",
-] as const;
+const MULTI_CONNECTION_DRIVERS = DRIVER_OPTIONS.filter(
+  (option) => option.value !== "uno" && option.value !== "antigravity",
+);
 
-const PROVIDER_LABEL: Readonly<Record<ProviderAuthDriver, string>> = {
-  claudeAgent: "Claude",
-  codex: "ChatGPT",
-  gemini: "Gemini",
-  grok: "Grok",
-  antigravity: "Google",
+const AUTH_CAPABLE_DRIVERS = new Set<string>(["claudeAgent", "codex", "gemini", "grok"]);
+
+function asAuthCapableDriver(driver: ProviderDriverKind): ProviderAuthDriver | null {
+  return AUTH_CAPABLE_DRIVERS.has(driver) ? (driver as unknown as ProviderAuthDriver) : null;
+}
+
+function isAuthCapableDriver(driver: ProviderDriverKind): boolean {
+  return asAuthCapableDriver(driver) !== null;
+}
+
+const PRESET_LABELS: Readonly<Record<ProviderConnectionAuthPreset, string>> = {
+  oauth: "Subscription (OAuth)",
+  apiKey: "API key",
+  bedrock: "AWS Bedrock",
+  vertex: "Google Vertex",
+  customEndpoint: "Custom endpoint",
 };
+
+function presetsForDriver(driver: ProviderDriverKind): ReadonlyArray<ProviderConnectionAuthPreset> {
+  if (driver === "claudeAgent") {
+    return ["oauth", "apiKey", "bedrock", "vertex", "customEndpoint"];
+  }
+  if (isAuthCapableDriver(driver)) {
+    return ["oauth", "apiKey", "customEndpoint"];
+  }
+  return ["apiKey", "customEndpoint"];
+}
+
+function defaultBaseUrlEnvName(driver: ProviderDriverKind): string {
+  switch (driver) {
+    case "claudeAgent":
+      return "ANTHROPIC_BASE_URL";
+    case "gemini":
+      return "GEMINI_BASE_URL";
+    case "grok":
+      return "XAI_BASE_URL";
+    default:
+      return "OPENAI_BASE_URL";
+  }
+}
+
+function defaultApiKeyEnvName(driver: ProviderDriverKind): string {
+  switch (driver) {
+    case "claudeAgent":
+      return "ANTHROPIC_API_KEY";
+    case "gemini":
+      return "GEMINI_API_KEY";
+    case "grok":
+      return "XAI_API_KEY";
+    default:
+      return "OPENAI_API_KEY";
+  }
+}
+
+function namePlaceholderForPreset(preset: ProviderConnectionAuthPreset): string {
+  switch (preset) {
+    case "bedrock":
+      return "e.g. AWS Bedrock Prod";
+    case "vertex":
+      return "e.g. Google Vertex";
+    case "customEndpoint":
+      return "e.g. OpenRouter or Local";
+    case "apiKey":
+      return "e.g. Work API Key";
+    default:
+      return "e.g. Work or Personal";
+  }
+}
+
+function detectAuthTag(
+  provider: ServerProvider,
+  instance: ProviderInstanceConfig | undefined,
+): string | null {
+  const envNames = new Set((instance?.environment ?? []).map((entry) => entry.name));
+  if (envNames.has("CLAUDE_CODE_USE_BEDROCK")) return "AWS Bedrock";
+  if (envNames.has("CLAUDE_CODE_USE_VERTEX")) return "Google Vertex";
+  if (
+    envNames.has("ANTHROPIC_BASE_URL") ||
+    envNames.has("OPENAI_BASE_URL") ||
+    envNames.has("GEMINI_BASE_URL") ||
+    envNames.has("XAI_BASE_URL")
+  ) {
+    return "Custom endpoint";
+  }
+  if (provider.auth.type === "apiKey") return "API key";
+  return null;
+}
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-function authModeBadge(
-  provider: ServerProvider,
-  config: ProviderInstanceConfig | undefined,
-): string | null {
-  const envNames = new Set((config?.environment ?? []).map((entry) => entry.name));
-  if (envNames.has("CLAUDE_CODE_USE_BEDROCK")) return "AWS Bedrock";
-  if (envNames.has("CLAUDE_CODE_USE_VERTEX")) return "Google Vertex";
-  if (provider.auth.type === "apiKey") return "API key";
-  if (provider.auth.type === "subscription") return "Subscription";
-  if (provider.auth.status === "authenticated") return "Signed in";
-  return null;
+function baseConfigForInstance(
+  settings: ServerSettings,
+  instanceId: ProviderInstanceId,
+  driver: ProviderDriverKind,
+): { readonly instance: ProviderInstanceConfig; readonly isDefault: boolean } {
+  const defaultId = defaultInstanceIdForDriver(driver);
+  const isDefault = instanceId === defaultId;
+  const explicit = settings.providerInstances?.[instanceId];
+  if (explicit) {
+    return { instance: explicit, isDefault };
+  }
+  const legacyProviders = settings.providers as Record<
+    string,
+    ServerSettings["providers"][keyof ServerSettings["providers"]] | undefined
+  >;
+  const legacy = legacyProviders[driver];
+  return {
+    isDefault,
+    instance: {
+      driver,
+      enabled: legacy?.enabled ?? true,
+      ...(legacy ? { config: legacy } : {}),
+    },
+  };
+}
+
+function ColorSwatchPicker({
+  value,
+  onChange,
+  disabled,
+}: {
+  readonly value: string;
+  readonly onChange: (color: string) => void;
+  readonly disabled?: boolean;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {ACCENT_SWATCHES.map((swatch) => {
+        const selected = value.toLowerCase() === swatch;
+        return (
+          <button
+            key={swatch}
+            type="button"
+            disabled={disabled}
+            className={cn(
+              "size-5 cursor-pointer rounded-full border transition disabled:opacity-50",
+              selected
+                ? "scale-110 border-foreground ring-2 ring-ring ring-offset-1 ring-offset-background"
+                : "border-black/10 hover:scale-105 dark:border-white/20",
+            )}
+            style={{ backgroundColor: swatch }}
+            onClick={() => onChange(swatch)}
+            aria-label={`Color ${swatch}`}
+          />
+        );
+      })}
+      {value ? (
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          disabled={disabled}
+          className="h-6 px-1.5 text-[11px] text-muted-foreground"
+          onClick={() => onChange("")}
+        >
+          Clear
+        </Button>
+      ) : null}
+    </div>
+  );
 }
 
 function AccountSignIn({
@@ -119,7 +257,6 @@ function AccountSignIn({
       driver={driver}
       label={name}
       job={setup.authJobs[driver]}
-      accountOnly
       onStart={(input) => void setup.startAuth({ driver, ...input })}
       onCancel={() => void setup.cancelAuth(driver)}
       onSubmitCode={(code) => void setup.submitAuthCode({ driver, code })}
@@ -128,37 +265,118 @@ function AccountSignIn({
   );
 }
 
-function AddOAuthAccountDialog({
+function AddConnectionDialog({
   environmentId,
-  driver,
+  initialDriver,
   onClose,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly driver: ProviderAuthDriver;
+  readonly initialDriver?: ProviderDriverKind;
   readonly onClose: () => void;
 }) {
-  const [name, setName] = useState("Work");
+  const [driver, setDriver] = useState<ProviderDriverKind>(
+    initialDriver ?? ProviderDriverKind.make("claudeAgent"),
+  );
+  const availablePresets = useMemo(() => presetsForDriver(driver), [driver]);
+  const [preset, setPreset] = useState<ProviderConnectionAuthPreset>(
+    availablePresets[0] ?? "oauth",
+  );
+  const [name, setName] = useState("");
+  const [accentColor, setAccentColor] = useState<string>(ACCENT_SWATCHES[0]);
+  const [networkExitId, setNetworkExitId] = useState<string | undefined>(undefined);
+
+  // Preset-specific optional env fields.
+  const [awsRegion, setAwsRegion] = useState("us-east-1");
+  const [awsProfile, setAwsProfile] = useState("");
+  const [awsAccessKeyId, setAwsAccessKeyId] = useState("");
+  const [awsSecretAccessKey, setAwsSecretAccessKey] = useState("");
+  const [vertexRegion, setVertexRegion] = useState("us-east5");
+  const [vertexProjectId, setVertexProjectId] = useState("");
+  const [customBaseUrl, setCustomBaseUrl] = useState("");
+  const [inlineApiKey, setInlineApiKey] = useState("");
+  const [overrideModel, setOverrideModel] = useState("");
+
   const [busy, setBusy] = useState(false);
   const [added, setAdded] = useState<{
     readonly instanceId: ProviderInstanceId;
     readonly displayName: string;
+    readonly driver: ProviderAuthDriver;
   } | null>(null);
-  const label = PROVIDER_LABEL[driver];
+
+  useEffect(() => {
+    if (!availablePresets.includes(preset)) {
+      setPreset(availablePresets[0] ?? "apiKey");
+    }
+  }, [availablePresets, preset]);
+
+  const driverLabel = DRIVER_OPTION_BY_VALUE[driver]?.label ?? String(driver);
+
+  const buildEnvironment = (): ProviderInstanceEnvironmentVariable[] => {
+    const vars: ProviderInstanceEnvironmentVariable[] = [];
+    const push = (envName: string, rawValue: string, sensitive: boolean) => {
+      const trimmed = rawValue.trim();
+      if (!trimmed) return;
+      vars.push({ name: envName, value: trimmed, sensitive });
+    };
+    if (preset === "bedrock") {
+      push("AWS_REGION", awsRegion, false);
+      push("AWS_PROFILE", awsProfile, false);
+      push("AWS_ACCESS_KEY_ID", awsAccessKeyId, true);
+      push("AWS_SECRET_ACCESS_KEY", awsSecretAccessKey, true);
+      push("ANTHROPIC_MODEL", overrideModel, false);
+    } else if (preset === "vertex") {
+      push("CLOUD_ML_REGION", vertexRegion, false);
+      push("ANTHROPIC_VERTEX_PROJECT_ID", vertexProjectId, false);
+      push("ANTHROPIC_MODEL", overrideModel, false);
+    } else if (preset === "customEndpoint") {
+      push(defaultBaseUrlEnvName(driver), customBaseUrl, false);
+      push(defaultApiKeyEnvName(driver), inlineApiKey, true);
+    } else if (preset === "apiKey") {
+      push(defaultApiKeyEnvName(driver), inlineApiKey, true);
+    }
+    return vars;
+  };
 
   const add = async () => {
-    if (busy || name.trim().length === 0) return;
+    const trimmedName = name.trim();
+    if (busy || trimmedName.length === 0) return;
     setBusy(true);
     try {
+      const environment = buildEnvironment();
+      const normalizedAccent = normalizeProviderAccentColor(accentColor);
       const result = await ensureEnvironmentApi(environmentId).unoComputer.providerAccountAdd({
         driver,
-        name: name.trim(),
+        name: trimmedName,
+        preset,
+        ...(normalizedAccent ? { accentColor: normalizedAccent } : {}),
+        ...(networkExitId ? { networkExitId } : {}),
+        ...(environment.length > 0 ? { environment } : {}),
       });
       await refreshEnvironmentProviders(environmentId, result.instanceId).catch(() => undefined);
-      setAdded(result);
+
+      const authDriver = asAuthCapableDriver(driver);
+      const shouldOpenSignIn =
+        authDriver !== null &&
+        (preset === "oauth" || (preset === "apiKey" && inlineApiKey.trim().length === 0));
+      if (shouldOpenSignIn && authDriver) {
+        setAdded({
+          instanceId: result.instanceId,
+          displayName: result.displayName,
+          driver: authDriver,
+        });
+        return;
+      }
+
+      toastManager.add({
+        type: "success",
+        title: `${result.displayName} added`,
+        description: "Available in the model picker and project defaults.",
+      });
+      onClose();
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: `Couldn't add a ${label} connection`,
+        title: `Couldn't add ${driverLabel} connection`,
         description: errorText(error),
       });
     } finally {
@@ -170,13 +388,14 @@ function AddOAuthAccountDialog({
     return (
       <AccountSignIn
         environmentId={environmentId}
-        driver={driver}
+        driver={added.driver}
         instanceId={added.instanceId}
         name={added.displayName}
         onClose={onClose}
       />
     );
   }
+
   return (
     <Dialog
       open
@@ -184,33 +403,254 @@ function AddOAuthAccountDialog({
         if (!open) onClose();
       }}
     >
-      <DialogPopup className="max-w-md">
+      <DialogPopup className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>Add {label} subscription</DialogTitle>
+          <DialogTitle>Add AI connection</DialogTitle>
           <DialogDescription>
-            Creates a separate sign-in folder on this computer with its own limits and entry in the
-            model picker.
+            Add another account, API key, Bedrock/Vertex setup, or custom endpoint. Each connection
+            keeps its own credentials, color tag, and optional Network exit.
           </DialogDescription>
         </DialogHeader>
         <form
-          id="add-provider-account"
-          className="flex flex-col gap-1.5 px-4 pb-2 sm:px-6"
+          id="add-provider-connection"
+          className="flex flex-col gap-3.5 px-4 pb-2 sm:px-6"
           onSubmit={(event) => {
             event.preventDefault();
             void add();
           }}
         >
-          <label className="text-xs font-medium" htmlFor="add-provider-account-name">
-            Name
-          </label>
-          <Input
-            id="add-provider-account-name"
-            value={name}
-            maxLength={32}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-1.5">
+              <label className="text-xs font-medium" htmlFor="add-connection-driver">
+                Agent / Harness
+              </label>
+              <Select
+                value={driver}
+                onValueChange={(value) => {
+                  if (value && isProviderDriverKind(value)) setDriver(value);
+                }}
+                disabled={busy}
+              >
+                <SelectTrigger id="add-connection-driver" size="sm" className="w-full">
+                  <SelectValue>{driverLabel}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="start" alignItemWithTrigger={false}>
+                  {MULTI_CONNECTION_DRIVERS.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+
+            <div className="grid gap-1.5">
+              <label className="text-xs font-medium" htmlFor="add-connection-name">
+                Name
+              </label>
+              <Input
+                id="add-connection-name"
+                value={name}
+                maxLength={48}
+                disabled={busy}
+                onChange={(event) => setName(event.target.value)}
+                placeholder={namePlaceholderForPreset(preset)}
+                data-testid="add-provider-account-name"
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-1.5">
+            <span className="text-xs font-medium text-foreground">Connection type</span>
+            <div className="flex flex-wrap gap-1.5">
+              {availablePresets.map((option) => {
+                const active = preset === option;
+                return (
+                  <button
+                    key={option}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setPreset(option)}
+                    className={cn(
+                      "rounded-md border px-2.5 py-1 text-xs font-medium transition",
+                      active
+                        ? "border-primary bg-primary/10 text-foreground"
+                        : "border-border bg-background text-muted-foreground hover:text-foreground",
+                    )}
+                    data-testid={`connection-preset-${option}`}
+                  >
+                    {PRESET_LABELS[option]}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {preset === "bedrock" ? (
+            <div className="grid gap-2.5 rounded-lg border border-border/70 bg-muted/20 p-3">
+              <div className="grid gap-2 sm:grid-cols-2">
+                <label className="grid gap-1">
+                  <span className="text-[11px] font-medium text-muted-foreground">AWS Region</span>
+                  <Input
+                    value={awsRegion}
+                    disabled={busy}
+                    onChange={(event) => setAwsRegion(event.target.value)}
+                    placeholder="us-east-1"
+                  />
+                </label>
+                <label className="grid gap-1">
+                  <span className="text-[11px] font-medium text-muted-foreground">
+                    AWS Profile (optional)
+                  </span>
+                  <Input
+                    value={awsProfile}
+                    disabled={busy}
+                    onChange={(event) => setAwsProfile(event.target.value)}
+                    placeholder="default"
+                  />
+                </label>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <label className="grid gap-1">
+                  <span className="text-[11px] font-medium text-muted-foreground">
+                    Access Key ID (optional)
+                  </span>
+                  <Input
+                    value={awsAccessKeyId}
+                    disabled={busy}
+                    onChange={(event) => setAwsAccessKeyId(event.target.value)}
+                    placeholder="AKIA…"
+                    autoComplete="off"
+                  />
+                </label>
+                <label className="grid gap-1">
+                  <span className="text-[11px] font-medium text-muted-foreground">
+                    Secret Access Key (optional)
+                  </span>
+                  <Input
+                    type="password"
+                    value={awsSecretAccessKey}
+                    disabled={busy}
+                    onChange={(event) => setAwsSecretAccessKey(event.target.value)}
+                    placeholder="Stored securely on this machine"
+                    autoComplete="off"
+                  />
+                </label>
+              </div>
+              <label className="grid gap-1">
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  Model ID override (optional)
+                </span>
+                <Input
+                  value={overrideModel}
+                  disabled={busy}
+                  onChange={(event) => setOverrideModel(event.target.value)}
+                  placeholder="us.anthropic.claude-sonnet-4-6"
+                />
+              </label>
+            </div>
+          ) : null}
+
+          {preset === "vertex" ? (
+            <div className="grid gap-2.5 rounded-lg border border-border/70 bg-muted/20 p-3">
+              <div className="grid gap-2 sm:grid-cols-2">
+                <label className="grid gap-1">
+                  <span className="text-[11px] font-medium text-muted-foreground">
+                    Cloud ML Region
+                  </span>
+                  <Input
+                    value={vertexRegion}
+                    disabled={busy}
+                    onChange={(event) => setVertexRegion(event.target.value)}
+                    placeholder="us-east5"
+                  />
+                </label>
+                <label className="grid gap-1">
+                  <span className="text-[11px] font-medium text-muted-foreground">
+                    GCP Project ID
+                  </span>
+                  <Input
+                    value={vertexProjectId}
+                    disabled={busy}
+                    onChange={(event) => setVertexProjectId(event.target.value)}
+                    placeholder="my-gcp-project"
+                  />
+                </label>
+              </div>
+              <label className="grid gap-1">
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  Model ID override (optional)
+                </span>
+                <Input
+                  value={overrideModel}
+                  disabled={busy}
+                  onChange={(event) => setOverrideModel(event.target.value)}
+                  placeholder="claude-sonnet-4-6@default"
+                />
+              </label>
+            </div>
+          ) : null}
+
+          {preset === "customEndpoint" ? (
+            <div className="grid gap-2.5 rounded-lg border border-border/70 bg-muted/20 p-3">
+              <label className="grid gap-1">
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  Base URL ({defaultBaseUrlEnvName(driver)})
+                </span>
+                <Input
+                  value={customBaseUrl}
+                  disabled={busy}
+                  onChange={(event) => setCustomBaseUrl(event.target.value)}
+                  placeholder="https://api.example.com/v1"
+                  spellCheck={false}
+                />
+              </label>
+              <label className="grid gap-1">
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  API Key ({defaultApiKeyEnvName(driver)}, optional)
+                </span>
+                <Input
+                  type="password"
+                  value={inlineApiKey}
+                  disabled={busy}
+                  onChange={(event) => setInlineApiKey(event.target.value)}
+                  placeholder="sk-…"
+                  autoComplete="off"
+                />
+              </label>
+            </div>
+          ) : null}
+
+          {preset === "apiKey" ? (
+            <label className="grid gap-1.5">
+              <span className="text-xs font-medium text-foreground">
+                API Key ({defaultApiKeyEnvName(driver)})
+              </span>
+              <Input
+                type="password"
+                value={inlineApiKey}
+                disabled={busy}
+                onChange={(event) => setInlineApiKey(event.target.value)}
+                placeholder={
+                  isAuthCapableDriver(driver)
+                    ? "Paste key now, or leave blank to enter in next step"
+                    : "sk-…"
+                }
+                autoComplete="off"
+              />
+            </label>
+          ) : null}
+
+          <div className="grid gap-1.5">
+            <span className="text-xs font-medium text-foreground">Color tag</span>
+            <ColorSwatchPicker value={accentColor} onChange={setAccentColor} disabled={busy} />
+          </div>
+
+          <ConnectionNetworkExitSelect
+            environmentId={environmentId}
+            value={networkExitId}
+            onChange={setNetworkExitId}
             disabled={busy}
-            onChange={(event) => setName(event.target.value)}
-            placeholder="Work, Personal, Client…"
-            data-testid="add-provider-account-name"
           />
         </form>
         <DialogFooter>
@@ -220,11 +660,15 @@ function AddOAuthAccountDialog({
           <Button
             size="sm"
             type="submit"
-            form="add-provider-account"
+            form="add-provider-connection"
             disabled={busy || name.trim().length === 0}
             data-testid="add-provider-account-continue"
           >
-            {busy ? "Adding…" : "Continue"}
+            {busy
+              ? "Adding…"
+              : preset === "oauth" && isAuthCapableDriver(driver)
+                ? "Add & sign in"
+                : "Add connection"}
           </Button>
         </DialogFooter>
       </DialogPopup>
@@ -232,54 +676,61 @@ function AddOAuthAccountDialog({
   );
 }
 
-function EditConnectionIdentityDialog({
+function EditConnectionDialog({
   environmentId,
-  provider,
-  existingConfig,
+  settings,
+  instanceId,
+  driver,
+  currentName,
+  currentAccentColor,
+  currentNetworkExitId,
   onClose,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly provider: ServerProvider;
-  readonly existingConfig: ProviderInstanceConfig | undefined;
+  readonly settings: ServerSettings;
+  readonly instanceId: ProviderInstanceId;
+  readonly driver: ProviderDriverKind;
+  readonly currentName: string;
+  readonly currentAccentColor: string | undefined;
+  readonly currentNetworkExitId: string | undefined;
   readonly onClose: () => void;
 }) {
-  const settings = useEnvironmentSettings(environmentId);
   const { updateSettings } = useUpdateEnvironmentSettings(environmentId);
-  const driverLabel = getDriverOption(provider.driver)?.label ?? provider.driver;
-  const [displayName, setDisplayName] = useState(
-    existingConfig?.displayName ?? provider.displayName ?? driverLabel,
-  );
-  const [accentColor, setAccentColor] = useState(
-    normalizeProviderAccentColor(existingConfig?.accentColor ?? provider.accentColor) ?? "",
-  );
+  const [name, setName] = useState(currentName);
+  const [accentColor, setAccentColor] = useState(currentAccentColor ?? "");
+  const [networkExitId, setNetworkExitId] = useState<string | undefined>(currentNetworkExitId);
   const [saving, setSaving] = useState(false);
 
+  const driverLabel = DRIVER_OPTION_BY_VALUE[driver]?.label ?? String(driver);
+
   const save = async () => {
-    if (!settings || saving) return;
+    if (saving) return;
     setSaving(true);
     try {
-      const driver = ProviderDriverKind.make(provider.driver);
-      const isDefault = provider.instanceId === defaultInstanceIdForDriver(driver);
-      const trimmedName = displayName.trim();
-      const base: ProviderInstanceConfig = existingConfig ?? {
-        driver,
-        enabled: true,
-      };
+      const { instance, isDefault } = baseConfigForInstance(settings, instanceId, driver);
+      const trimmedName = name.trim();
+      const normalizedAccent = normalizeProviderAccentColor(accentColor);
+      const {
+        displayName: _oldName,
+        accentColor: _oldColor,
+        networkExitId: _oldExit,
+        ...rest
+      } = instance;
       const nextInstance: ProviderInstanceConfig = {
-        ...base,
-        ...(trimmedName ? { displayName: trimmedName } : {}),
-        ...(accentColor ? { accentColor } : {}),
+        ...rest,
+        ...(trimmedName.length > 0 ? { displayName: trimmedName } : {}),
+        ...(normalizedAccent ? { accentColor: normalizedAccent } : {}),
+        ...(networkExitId ? { networkExitId } : {}),
       };
       await updateSettings(
         buildProviderInstanceUpdatePatch({
           settings,
-          instanceId: provider.instanceId,
+          instanceId,
           instance: nextInstance,
           driver,
           isDefault,
         }),
       );
-      await refreshEnvironmentProviders(environmentId, provider.instanceId).catch(() => undefined);
       onClose();
     } catch (error) {
       toastManager.add({
@@ -301,63 +752,39 @@ function EditConnectionIdentityDialog({
     >
       <DialogPopup className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Edit connection</DialogTitle>
+          <DialogTitle>Edit {driverLabel} connection</DialogTitle>
           <DialogDescription>
-            Name and color dot shown in the model picker so you can tell Work, Personal and cloud
-            backends apart at a glance.
+            Customize how this connection appears in the model picker and choose its Network exit.
           </DialogDescription>
         </DialogHeader>
         <form
           id="edit-provider-connection"
-          className="flex flex-col gap-4 px-4 pb-2 sm:px-6"
+          className="flex flex-col gap-3.5 px-4 pb-2 sm:px-6"
           onSubmit={(event) => {
             event.preventDefault();
             void save();
           }}
         >
-          <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium" htmlFor="edit-connection-name">
-              Display name
-            </label>
+          <label className="grid gap-1.5">
+            <span className="text-xs font-medium text-foreground">Display name</span>
             <Input
-              id="edit-connection-name"
-              value={displayName}
-              maxLength={40}
+              value={name}
+              maxLength={48}
               disabled={saving}
-              onChange={(event) => setDisplayName(event.target.value)}
-              placeholder={`${driverLabel} · Work`}
+              onChange={(event) => setName(event.target.value)}
+              placeholder={driverLabel}
             />
+          </label>
+          <div className="grid gap-1.5">
+            <span className="text-xs font-medium text-foreground">Color tag</span>
+            <ColorSwatchPicker value={accentColor} onChange={setAccentColor} disabled={saving} />
           </div>
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium">Color marker</span>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setAccentColor("")}
-                className={`inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-xs ${
-                  accentColor === ""
-                    ? "border-foreground bg-accent font-medium text-foreground"
-                    : "border-border text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                None
-              </button>
-              {CONNECTION_ACCENT_SWATCHES.map((hex) => (
-                <button
-                  key={hex}
-                  type="button"
-                  aria-label={`Pick color ${hex}`}
-                  aria-pressed={accentColor === hex}
-                  onClick={() => setAccentColor(hex)}
-                  className={`grid size-7 cursor-pointer place-items-center rounded-full border transition-transform ${
-                    accentColor === hex ? "scale-110 border-foreground" : "border-border"
-                  }`}
-                >
-                  <span className="size-4 rounded-full" style={{ backgroundColor: hex }} />
-                </button>
-              ))}
-            </div>
-          </div>
+          <ConnectionNetworkExitSelect
+            environmentId={environmentId}
+            value={networkExitId}
+            onChange={setNetworkExitId}
+            disabled={saving}
+          />
         </form>
         <DialogFooter>
           <Button size="sm" variant="ghost" disabled={saving} onClick={onClose}>
@@ -374,42 +801,44 @@ function EditConnectionIdentityDialog({
 
 function ConnectionRow({
   environmentId,
+  settings,
   provider,
-  config,
-  isPrimary,
-  pinnedProjectCount,
+  instance,
+  isDefault,
+  onNetworkExitChange,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly settings: ServerSettings;
   readonly provider: ServerProvider;
-  readonly config: ProviderInstanceConfig | undefined;
-  readonly isPrimary: boolean;
-  readonly pinnedProjectCount: number;
+  readonly instance: ProviderInstanceConfig | undefined;
+  readonly isDefault: boolean;
+  readonly onNetworkExitChange: (nextExitId: string | undefined) => void;
 }) {
   const [signingIn, setSigningIn] = useState(false);
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
 
-  const driverOption = getDriverOption(provider.driver);
-  const DriverIcon = driverOption?.icon;
-  const driverLabel = driverOption?.label ?? provider.driver;
-  const displayName = config?.displayName ?? provider.displayName ?? driverLabel;
-  const accentColor = normalizeProviderAccentColor(config?.accentColor ?? provider.accentColor);
+  const driver = provider.driver;
+  const driverOption = DRIVER_OPTION_BY_VALUE[driver];
+  const displayName =
+    instance?.displayName?.trim() ||
+    provider.displayName?.trim() ||
+    driverOption?.label ||
+    String(driver);
+  const accentColor = normalizeProviderAccentColor(instance?.accentColor ?? provider.accentColor);
+  const statusKey: ProviderStatusKey = (provider.status as ProviderStatusKey) ?? "warning";
+  const statusStyle = PROVIDER_STATUS_STYLES[statusKey];
   const signedIn = provider.auth.status === "authenticated";
-  const authBadge = authModeBadge(provider, config);
-  const canOAuthSignIn =
-    !isPrimary && (provider.driver === "claudeAgent" || provider.driver === "codex");
-
-  const statusParts = [
-    driverLabel !== displayName ? driverLabel : null,
-    signedIn ? (provider.auth.email ?? provider.auth.label ?? "Connected") : "Not signed in",
-    pinnedProjectCount > 0
-      ? `${pinnedProjectCount} ${pinnedProjectCount === 1 ? "project" : "projects"}`
-      : null,
-  ].filter(Boolean);
+  const authTag = detectAuthTag(provider, instance);
+  const detail = signedIn
+    ? (provider.auth.email ?? provider.auth.label ?? "Signed in")
+    : authTag
+      ? "Configured"
+      : "Not signed in";
 
   const remove = async () => {
     const confirmed = window.confirm(
-      `Remove ${displayName} from this computer? Chats using it will ask for another model.`,
+      `Remove ${displayName} from this computer? It signs out here. Existing chats on it stay readable until you switch model.`,
     );
     if (!confirmed) return;
     setRemoving(true);
@@ -420,7 +849,7 @@ function ConnectionRow({
       if (result.error) {
         toastManager.add({
           type: "warning",
-          title: "Removed, but sign-out didn't finish",
+          title: "Removed, but it didn't sign out cleanly",
           description: result.error,
         });
       }
@@ -438,83 +867,91 @@ function ConnectionRow({
 
   return (
     <li
-      className="flex flex-col gap-2 border-t border-border/60 px-4 py-3 first:border-t-0 sm:flex-row sm:items-center sm:justify-between sm:px-5"
-      data-testid={isPrimary ? "primary-account" : "second-account"}
+      className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-border/70 bg-background/60 px-3 py-2.5 text-xs"
+      data-testid={isDefault ? "default-connection" : "second-account"}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-3">
-        <span className="relative grid size-8 shrink-0 place-items-center rounded-lg border border-border/70 bg-background text-muted-foreground">
-          {DriverIcon ? <DriverIcon className="size-4" /> : null}
-          {accentColor ? (
-            <span
-              aria-hidden
-              className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-card"
-              style={{ backgroundColor: accentColor }}
-            />
-          ) : null}
-        </span>
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        <ProviderInstanceIcon
+          driverKind={driver}
+          displayName={displayName}
+          accentColor={accentColor}
+          showBadge={Boolean(accentColor)}
+          statusDotClassName={statusStyle.dot}
+          className="size-5 shrink-0"
+          iconClassName="size-4 text-foreground/80"
+          badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-2.5 min-w-2.5 text-[6px]"
+        />
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="truncate text-[13px] font-semibold text-foreground">
-              {displayName}
-            </span>
-            {isPrimary ? (
-              <Badge variant="outline" size="sm">
-                Default
-              </Badge>
-            ) : null}
-            {authBadge ? (
-              <Badge variant={signedIn ? "success" : "outline"} size="sm">
-                {authBadge}
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate font-medium text-foreground">{displayName}</span>
+            {authTag ? (
+              <Badge variant="outline" size="sm" className="shrink-0 text-[10px]">
+                {authTag}
               </Badge>
             ) : null}
           </div>
-          <div className="truncate text-xs text-muted-foreground">{statusParts.join(" · ")}</div>
+          <div className="truncate text-[11px] text-muted-foreground">
+            {driverOption?.label ?? String(driver)} · {detail}
+          </div>
         </div>
       </div>
 
-      {/* Controls + extension slot for per-connection Network exit & project bindings */}
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-        <Button
-          size="xs"
-          variant="ghost"
-          onClick={() => setEditing(true)}
-          aria-label={`Edit ${displayName}`}
-        >
-          <PencilIcon className="size-3" />
-          Edit
-        </Button>
-        {canOAuthSignIn && !signedIn ? (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <ConnectionNetworkExitSelect
+          environmentId={environmentId}
+          value={instance?.networkExitId}
+          onChange={onNetworkExitChange}
+          compact
+          ariaLabel={`Network exit for ${displayName}`}
+        />
+        {isAuthCapableDriver(driver) && !signedIn ? (
           <Button size="xs" variant="outline" onClick={() => setSigningIn(true)}>
             Sign in
           </Button>
         ) : null}
-        {!isPrimary ? (
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          className="size-6 text-muted-foreground hover:text-foreground"
+          onClick={() => setEditing(true)}
+          aria-label={`Edit ${displayName}`}
+        >
+          <PencilIcon className="size-3" />
+        </Button>
+        {isDefault ? null : (
           <Button
-            size="xs"
+            size="icon-xs"
             variant="ghost"
+            className="size-6 text-muted-foreground hover:text-destructive"
             disabled={removing}
             onClick={() => void remove()}
+            aria-label={`Remove ${displayName}`}
             data-testid="second-account-remove"
           >
-            {removing ? "Removing…" : "Remove"}
+            <Trash2Icon className="size-3" />
           </Button>
-        ) : null}
+        )}
       </div>
 
-      {signingIn && canOAuthSignIn ? (
+      {signingIn && asAuthCapableDriver(driver) ? (
         <AccountSignIn
           environmentId={environmentId}
-          driver={provider.driver as ProviderAuthDriver}
+          driver={asAuthCapableDriver(driver)!}
           instanceId={provider.instanceId}
           name={displayName}
           onClose={() => setSigningIn(false)}
         />
       ) : null}
+
       {editing ? (
-        <EditConnectionIdentityDialog
+        <EditConnectionDialog
           environmentId={environmentId}
-          provider={provider}
-          existingConfig={config}
+          settings={settings}
+          instanceId={provider.instanceId}
+          driver={driver}
+          currentName={instance?.displayName ?? ""}
+          currentAccentColor={accentColor}
+          currentNetworkExitId={instance?.networkExitId}
           onClose={() => setEditing(false)}
         />
       ) : null}
@@ -525,120 +962,113 @@ function ConnectionRow({
 export function MultipleAccountsRows({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const settings = useEnvironmentSettings(environmentId);
   const providers = useEnvironmentProviders(environmentId);
-  const planFeatures = useEnvironmentPlanFeatures(environmentId);
-  const [addingOAuth, setAddingOAuth] = useState<ProviderAuthDriver | null>(null);
-  const [addingCustom, setAddingCustom] = useState(false);
-
-  const pinnedCountByInstance = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const override of Object.values(settings?.projectSettingsOverrides ?? {})) {
-      const id = override.defaultModelSelection?.instanceId;
-      if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
-    }
-    return counts;
-  }, [settings?.projectSettingsOverrides]);
+  const { updateSettings, canMutate } = useUpdateEnvironmentSettings(environmentId);
+  const [adding, setAdding] = useState(false);
 
   const connections = useMemo(() => {
+    const configured = settings?.providerInstances ?? {};
     return providers
       .filter((provider) => {
-        if (SINGLE_INSTANCE_DRIVERS.has(provider.driver)) return false;
-        const isDefault =
-          provider.instanceId ===
-          defaultInstanceIdForDriver(ProviderDriverKind.make(provider.driver));
-        const configured = settings?.providerInstances?.[provider.instanceId] !== undefined;
-        const active = provider.auth.status === "authenticated" || provider.status === "ready";
-        return configured || active || (!isDefault && provider.enabled);
+        if (provider.driver === "uno" || provider.driver === "antigravity") return false;
+        const defaultId = defaultInstanceIdForDriver(provider.driver);
+        const isDefault = provider.instanceId === defaultId;
+        if (!isDefault) return true;
+        const cfg = configured[provider.instanceId];
+        if (
+          cfg?.displayName ||
+          cfg?.accentColor ||
+          cfg?.networkExitId ||
+          (cfg?.environment?.length ?? 0) > 0
+        ) {
+          return true;
+        }
+        return provider.auth.status === "authenticated" || provider.status === "ready";
       })
       .toSorted((a, b) => {
-        const aIsDefault =
-          a.instanceId === defaultInstanceIdForDriver(ProviderDriverKind.make(a.driver));
-        const bIsDefault =
-          b.instanceId === defaultInstanceIdForDriver(ProviderDriverKind.make(b.driver));
-        return (
-          a.driver.localeCompare(b.driver) ||
-          Number(bIsDefault) - Number(aIsDefault) ||
-          (a.displayName ?? a.instanceId).localeCompare(b.displayName ?? b.instanceId)
-        );
+        if (a.driver !== b.driver) return String(a.driver).localeCompare(String(b.driver));
+        const aDefault = a.instanceId === defaultInstanceIdForDriver(a.driver);
+        const bDefault = b.instanceId === defaultInstanceIdForDriver(b.driver);
+        if (aDefault !== bDefault) return aDefault ? -1 : 1;
+        return (a.displayName ?? a.instanceId).localeCompare(b.displayName ?? b.instanceId);
       });
   }, [providers, settings?.providerInstances]);
 
+  const updateNetworkExit = (provider: ServerProvider, nextExitId: string | undefined) => {
+    if (!settings) return;
+    const { instance, isDefault } = baseConfigForInstance(
+      settings,
+      provider.instanceId,
+      provider.driver,
+    );
+    const { networkExitId: _omit, ...rest } = instance;
+    const nextInstance: ProviderInstanceConfig = {
+      ...rest,
+      ...(nextExitId ? { networkExitId: nextExitId } : {}),
+    };
+    void updateSettings(
+      buildProviderInstanceUpdatePatch({
+        settings,
+        instanceId: provider.instanceId,
+        instance: nextInstance,
+        driver: provider.driver,
+        isDefault,
+      }),
+    ).catch((error: unknown) => {
+      toastManager.add({
+        type: "error",
+        title: "Couldn't update Network exit",
+        description: errorText(error),
+      });
+    });
+  };
+
   return (
-    <>
-      <SettingsRow
-        title="Connections & authorizations"
-        description="Keep as many logins or backends side by side as you need — Work & Personal subscriptions, AWS Bedrock, Google Vertex, or API keys across any harness. Uno Work never rotates accounts automatically."
-        control={
-          <Menu>
-            <MenuTrigger
-              render={
-                <Button size="xs" variant="outline" data-testid="add-provider-connection">
-                  <PlusIcon className="size-3.5" />
-                  Add connection
-                </Button>
-              }
-            />
-            <MenuPopup align="end" className="min-w-60">
-              {planFeatures.providerAccounts ? (
-                <>
-                  <MenuItem
-                    onClick={() => setAddingOAuth("claudeAgent")}
-                    data-testid="add-claude-account"
-                  >
-                    Claude subscription (Work / Personal)
-                  </MenuItem>
-                  <MenuItem
-                    onClick={() => setAddingOAuth("codex")}
-                    data-testid="add-chatgpt-account"
-                  >
-                    ChatGPT / Codex subscription
-                  </MenuItem>
-                  <MenuSeparator />
-                </>
-              ) : null}
-              <MenuItem
-                onClick={() => setAddingCustom(true)}
-                data-testid="add-custom-provider-connection"
-              >
-                Bedrock, Vertex, API key or any harness…
-              </MenuItem>
-            </MenuPopup>
-          </Menu>
-        }
-      />
+    <SettingsRow
+      title="Connections & accounts"
+      description="Keep work, personal, AWS Bedrock, Google Vertex, or API-key setups side by side across any agent — each with its own label, color, and optional Network exit."
+      control={
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={!canMutate || settings === null}
+          onClick={() => setAdding(true)}
+          data-testid="add-provider-connection"
+        >
+          <PlusIcon className="mr-1 size-3.5" aria-hidden />
+          Add connection
+        </Button>
+      }
+    >
+      <div className="mt-3 flex flex-col gap-2.5 pb-4" data-testid="multiple-accounts">
+        {connections.length > 0 && settings ? (
+          <ul className="flex flex-col gap-2">
+            {connections.map((provider) => {
+              const isDefault = provider.instanceId === defaultInstanceIdForDriver(provider.driver);
+              const instance = settings.providerInstances?.[provider.instanceId];
+              return (
+                <ConnectionRow
+                  key={provider.instanceId}
+                  environmentId={environmentId}
+                  settings={settings}
+                  provider={provider}
+                  instance={instance}
+                  isDefault={isDefault}
+                  onNetworkExitChange={(nextExitId) => updateNetworkExit(provider, nextExitId)}
+                />
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            No extra connections yet. Add a work account, personal account, AWS Bedrock, Google
+            Vertex, or custom endpoint — as many as you need.
+          </p>
+        )}
+      </div>
 
-      {connections.length > 0 ? (
-        <ul className="border-t border-border/60" data-testid="multiple-accounts">
-          {connections.map((provider) => {
-            const isPrimary =
-              provider.instanceId ===
-              defaultInstanceIdForDriver(ProviderDriverKind.make(provider.driver));
-            return (
-              <ConnectionRow
-                key={provider.instanceId}
-                environmentId={environmentId}
-                provider={provider}
-                config={settings?.providerInstances?.[provider.instanceId]}
-                isPrimary={isPrimary}
-                pinnedProjectCount={pinnedCountByInstance.get(provider.instanceId) ?? 0}
-              />
-            );
-          })}
-        </ul>
+      {adding ? (
+        <AddConnectionDialog environmentId={environmentId} onClose={() => setAdding(false)} />
       ) : null}
-
-      {addingOAuth ? (
-        <AddOAuthAccountDialog
-          environmentId={environmentId}
-          driver={addingOAuth}
-          onClose={() => setAddingOAuth(null)}
-        />
-      ) : null}
-
-      <AddProviderInstanceDialog
-        open={addingCustom}
-        onOpenChange={setAddingCustom}
-        environmentId={environmentId}
-      />
-    </>
+    </SettingsRow>
   );
 }

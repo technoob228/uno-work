@@ -14,7 +14,12 @@
 import { Schema } from "effect";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceEnvironment,
+  ProviderInstanceId,
+  ProviderInstanceNetworkExitId,
+} from "./providerInstance.ts";
 
 export const ProviderSetupJobId = Schema.String.pipe(Schema.brand("ProviderSetupJobId"));
 export type ProviderSetupJobId = typeof ProviderSetupJobId.Type;
@@ -221,20 +226,43 @@ export const ProviderAuthSignOutResult = Schema.Struct({
 export type ProviderAuthSignOutResult = typeof ProviderAuthSignOutResult.Type;
 
 /* ------------------------------------------------------------------ *
- * A second account of the same provider on one computer
+ * Additional provider connections / accounts on one computer
  * ------------------------------------------------------------------ */
 
+export const ProviderConnectionAuthPreset = Schema.Literals([
+  "oauth",
+  "apiKey",
+  "bedrock",
+  "vertex",
+  "customEndpoint",
+]);
+export type ProviderConnectionAuthPreset = typeof ProviderConnectionAuthPreset.Type;
+
 /**
- * Add a provider instance with its own sign-in folder (Claude:
- * `CLAUDE_CONFIG_DIR`, Codex: a shadow `CODEX_HOME`). Refused unless
- * `multipleAccounts` is on. Signing in is the usual `authStart` with
- * `instanceId`. The tokens stay in that folder (on a Mac, Claude Code's own
- * Keychain item for it); nothing about them goes to settings or the database.
+ * Add a provider connection / account instance (unlimited count per driver for
+ * every multi-instance harness: Claude, Codex, Gemini, Grok, Cursor, OpenCode,
+ * Hermes, custom harnesses).
+ *
+ * Supports separate subscriptions (OAuth in an isolated sign-in folder), API
+ * keys, AWS Bedrock, Google Vertex, or custom endpoints — each with its own
+ * display name, accent color, optional per-connection Network exit, and
+ * isolated environment variables (sensitive values go to the secret store).
  */
 export const ProviderAccountAddInput = Schema.Struct({
-  driver: ProviderAuthDriver,
-  /** "Personal", "Work" — the name in the model picker. */
-  name: TrimmedNonEmptyString.check(Schema.isMaxLength(32)),
+  driver: ProviderDriverKind,
+  /** "Personal", "Work", "AWS Bedrock" — the name in the model picker. */
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(48)),
+  /** Optional accent color for the connection dot/badge (e.g. "#3b82f6"). */
+  accentColor: Schema.optional(TrimmedNonEmptyString),
+  /** Optional per-connection Network exit ("inherit" | "direct" | <exitId>). */
+  networkExitId: Schema.optional(ProviderInstanceNetworkExitId),
+  /**
+   * Optional initial environment variables (API keys, Bedrock/Vertex/base URL
+   * settings). Sensitive entries are stored in the daemon's secret store.
+   */
+  environment: Schema.optional(ProviderInstanceEnvironment),
+  /** Auth preset hint ("oauth" | "apiKey" | "bedrock" | "vertex" | "customEndpoint"). */
+  preset: Schema.optional(ProviderConnectionAuthPreset),
 });
 export type ProviderAccountAddInput = typeof ProviderAccountAddInput.Type;
 

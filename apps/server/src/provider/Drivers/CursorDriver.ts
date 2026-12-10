@@ -79,7 +79,15 @@ export const CursorDriver: ProviderDriver<CursorSettings, CursorDriverEnv> = {
   },
   configSchema: CursorSettings,
   defaultConfig: (): CursorSettings => Schema.decodeSync(CursorSettings)({}),
-  create: ({ instanceId, displayName, accentColor, environment, enabled, config }) =>
+  create: ({
+    instanceId,
+    displayName,
+    accentColor,
+    environment,
+    networkEnvironment,
+    enabled,
+    config,
+  }) =>
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const fileSystem = yield* FileSystem.FileSystem;
@@ -93,7 +101,9 @@ export const CursorDriver: ProviderDriver<CursorSettings, CursorDriverEnv> = {
       const customMcpServers = yield* customMcpServersGetter;
       const processEnv = {
         ...unoAgentEnv,
-        ...browserBridge.applyEnvironment(mergeProviderInstanceEnvironment(environment)),
+        ...browserBridge.applyEnvironment(
+          mergeProviderInstanceEnvironment(environment, undefined, networkEnvironment),
+        ),
       };
       const continuationIdentity = defaultProviderContinuationIdentity({
         driverKind: DRIVER_KIND,

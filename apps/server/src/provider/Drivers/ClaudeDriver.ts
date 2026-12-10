@@ -174,7 +174,15 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv> = {
   },
   configSchema: ClaudeSettings,
   defaultConfig: (): ClaudeSettings => Schema.decodeSync(ClaudeSettings)({}),
-  create: ({ instanceId, displayName, accentColor, environment, enabled, config }) =>
+  create: ({
+    instanceId,
+    displayName,
+    accentColor,
+    environment,
+    networkEnvironment,
+    enabled,
+    config,
+  }) =>
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const path = yield* Path.Path;
@@ -214,7 +222,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv> = {
         claudeAuthOverlay({ mode: authMode, unoOverlay, unoCreditsAllowed });
       const processEnv = {
         ...unoAgentEnv,
-        ...browserBridge.applyEnvironment(mergeProviderInstanceEnvironment(environment)),
+        ...browserBridge.applyEnvironment(
+          mergeProviderInstanceEnvironment(environment, undefined, networkEnvironment),
+        ),
       };
       // One brief for every harness (agentContext/unoWorkBrief.md); the long
       // contracts are served on demand by the uno-work MCP server.

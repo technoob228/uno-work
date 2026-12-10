@@ -40,8 +40,21 @@ import {
   type ProviderDriverKind,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { Context, Effect, Equal, Exit, Layer, PubSub, Ref, Schema, Scope, Stream } from "effect";
+import {
+  Context,
+  Effect,
+  Equal,
+  Exit,
+  Layer,
+  Option,
+  PubSub,
+  Ref,
+  Schema,
+  Scope,
+  Stream,
+} from "effect";
 
+import { NetworkService } from "../../network/NetworkService.ts";
 import { buildUnavailableProviderSnapshot } from "../unavailableProviderSnapshot.ts";
 import {
   ProviderInstanceRegistry,
@@ -156,12 +169,21 @@ const buildEntry = <R>(input: {
     // finalizer is a no-op because `Scope.close` is idempotent.
     yield* Scope.addFinalizer(parentScope, Scope.close(childScope, Exit.void).pipe(Effect.ignore));
 
+    const networkService = Option.getOrUndefined(yield* Effect.serviceOption(NetworkService));
+    const networkEnvironment =
+      networkService && entry.networkExitId
+        ? yield* networkService
+            .acquireExitEnvironment(entry.networkExitId)
+            .pipe(Effect.provideService(Scope.Scope, childScope))
+        : undefined;
+
     const createResult = yield* driver
       .create({
         instanceId,
         displayName: entry.displayName,
         accentColor: entry.accentColor,
         environment: entry.environment ?? [],
+        ...(networkEnvironment ? { networkEnvironment } : {}),
         enabled: entry.enabled ?? decodedConfigEnabled(typedConfig) ?? true,
         config: typedConfig,
       })

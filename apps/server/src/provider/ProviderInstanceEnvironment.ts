@@ -1,5 +1,6 @@
 import type { ProviderInstanceEnvironment } from "@t3tools/contracts";
 
+import type { NetworkExitEnvironment } from "../network/NetworkService.ts";
 import { isInheritableHarnessEnv } from "../secretRedaction.ts";
 
 /**
@@ -22,16 +23,30 @@ export function sanitizeInheritedHarnessEnvironment(
 export function mergeProviderInstanceEnvironment(
   environment: ProviderInstanceEnvironment | undefined,
   baseEnv: NodeJS.ProcessEnv = process.env,
+  networkEnvironment?: NetworkExitEnvironment,
 ): NodeJS.ProcessEnv {
   const inherited = sanitizeInheritedHarnessEnvironment(baseEnv);
-  if (!environment || environment.length === 0) {
+  const hasNetworkChanges =
+    networkEnvironment !== undefined &&
+    (networkEnvironment.unset.length > 0 || Object.keys(networkEnvironment.set).length > 0);
+  if ((!environment || environment.length === 0) && !hasNetworkChanges) {
     return inherited;
   }
 
-  // Переменные экземпляра задал сам владелец для этого харнесса — их не чистим.
   const next: NodeJS.ProcessEnv = { ...inherited };
-  for (const variable of environment) {
-    next[variable.name] = variable.value;
+  if (networkEnvironment) {
+    for (const name of networkEnvironment.unset) {
+      delete next[name];
+    }
+    for (const [name, value] of Object.entries(networkEnvironment.set)) {
+      next[name] = value;
+    }
+  }
+  // Переменные экземпляра задал сам владелец для этого харнесса — их не чистим.
+  if (environment) {
+    for (const variable of environment) {
+      next[variable.name] = variable.value;
+    }
   }
   return next;
 }

@@ -73,8 +73,9 @@ import {
   type ProviderInstanceId,
   ProviderSetupRpcError,
 } from "@t3tools/contracts";
-import { Context, Effect, Layer, Path, Schema } from "effect";
+import { Context, Effect, Exit, Layer, Option, Path, Schema, Scope } from "effect";
 
+import { NetworkService } from "../../network/NetworkService.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { makeClaudeEnvironment } from "../Drivers/ClaudeHome.ts";
 import { resolveCodexHomeLayout } from "../Drivers/CodexHomeLayout.ts";
@@ -88,6 +89,8 @@ import {
   newAccountInstanceId,
   prepareAccountFolder,
   removeAccountFolder,
+  supportsMultipleConnections,
+  usesAccountFolder,
 } from "../providerAccounts.ts";
 import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
 import { ProviderRegistry } from "../Services/ProviderRegistry.ts";
@@ -192,6 +195,22 @@ export class HarnessSetup extends Context.Service<HarnessSetup, HarnessSetupShap
 export interface CliEnvironment {
   readonly binaryPath: string;
   readonly env: NodeJS.ProcessEnv;
+  /** Env var names explicitly removed (e.g. proxy vars when networkExitId === "direct"). */
+  readonly unsetEnv?: ReadonlyArray<string>;
+  /** Release any scoped per-exit network resources acquired for this CLI invocation. */
+  readonly cleanup?: () => Promise<void>;
+}
+
+function applyCliEnv(
+  baseEnv: NodeJS.ProcessEnv,
+  cli: CliEnvironment,
+  homeDir: string,
+): NodeJS.ProcessEnv {
+  const merged: NodeJS.ProcessEnv = { ...baseEnv, ...cli.env };
+  for (const name of cli.unsetEnv ?? []) {
+    delete merged[name];
+  }
+  return withUserLocalBinOnPath(merged, homeDir);
 }
 
 /** Who the harness is signed in as, as far as the daemon's probe can tell. */
@@ -221,15 +240,15 @@ export interface HarnessSetupRunnerDeps {
     driver: ProviderAuthDriver,
     instanceId?: ProviderInstanceId,
   ) => Promise<CliEnvironment>;
-  readonly storeClaudeApiKey: (apiKey: string) => Promise<void>;
+  readonly storeClaudeApiKey: (apiKey: string, instanceId?: ProviderInstanceId) => Promise<void>;
   /** Gemini CLI's sign-in files and stored key; absent: Gemini sign-in is refused. */
   readonly gemini?: GeminiSignInStore;
   /** Grok CLI's sign-in and stored key; absent: Grok sign-in is refused. */
   readonly grok?: GrokSignInStore;
   /** Antigravity's managed install and sign-in; absent: both are refused. */
   readonly antigravity?: AntigravitySetupStore;
-  /** Drops ANTHROPIC_API_KEY from the default Claude instance; true if one was there. */
-  readonly removeClaudeApiKey: () => Promise<boolean>;
+  /** Drops ANTHROPIC_API_KEY from the Claude instance; true if one was there. */
+  readonly removeClaudeApiKey: (instanceId?: ProviderInstanceId) => Promise<boolean>;
   readonly refreshProvider: (
     driver: ProviderDriverKind,
     instanceId?: ProviderInstanceId,
@@ -258,15 +277,18 @@ export interface HarnessSetupRunnerDeps {
  */
 export interface GeminiSignInStore {
   /** The Google account the CLI is signed in to here, if any. */
-  readonly googleAccount: () => Promise<string | undefined>;
-  readonly selectedAuthType: () => Promise<string | undefined>;
-  readonly selectAuthType: (type: string | undefined) => Promise<void>;
-  /** GEMINI_API_KEY into the default Gemini instance's environment. */
-  readonly storeApiKey: (apiKey: string) => Promise<void>;
+  readonly googleAccount: (instanceId?: ProviderInstanceId) => Promise<string | undefined>;
+  readonly selectedAuthType: (instanceId?: ProviderInstanceId) => Promise<string | undefined>;
+  readonly selectAuthType: (
+    type: string | undefined,
+    instanceId?: ProviderInstanceId,
+  ) => Promise<void>;
+  /** GEMINI_API_KEY into the target (or default) Gemini instance's environment. */
+  readonly storeApiKey: (apiKey: string, instanceId?: ProviderInstanceId) => Promise<void>;
   /** Drops it; true if one was there. */
-  readonly removeApiKey: () => Promise<boolean>;
+  readonly removeApiKey: (instanceId?: ProviderInstanceId) => Promise<boolean>;
   /** Token files gone, the account marked signed out; true if there was one. */
-  readonly clearGoogleSignIn: () => Promise<boolean>;
+  readonly clearGoogleSignIn: (instanceId?: ProviderInstanceId) => Promise<boolean>;
 }
 
 /**
@@ -275,11 +297,11 @@ export interface GeminiSignInStore {
  */
 export interface GrokSignInStore {
   /** A stored xAI sign-in (not the key) is there. */
-  readonly signedIn: () => Promise<boolean>;
-  /** XAI_API_KEY into the default Grok instance's environment. */
-  readonly storeApiKey: (apiKey: string) => Promise<void>;
+  readonly signedIn: (instanceId?: ProviderInstanceId) => Promise<boolean>;
+  /** XAI_API_KEY into the target (or default) Grok instance's environment. */
+  readonly storeApiKey: (apiKey: string, instanceId?: ProviderInstanceId) => Promise<void>;
   /** Drops it; true if one was there. */
-  readonly removeApiKey: () => Promise<boolean>;
+  readonly removeApiKey: (instanceId?: ProviderInstanceId) => Promise<boolean>;
 }
 
 /**
@@ -669,101 +691,106 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
     const cli = await (instanceId
       ? deps.resolveCliEnvironment(driver, instanceId)
       : deps.resolveCliEnvironment(driver));
-    // Cancelled (or signed out) while it was still queued: start nothing, or
-    // the login would wait on its stdin until the timeout with no one to answer.
-    if (auths.get(job.jobId)?.state !== "queued") return;
-    auths.markRunning(job.jobId);
-    auths.appendLog(job.jobId, `$ ${cli.binaryPath} ${input.args.join(" ")}\n`);
-    const stopWatching = input.parsePrompt ? await watchForSignInElsewhere(job) : () => {};
-    const result = await runProcess({
-      store: auths,
-      jobId: job.jobId,
-      command: cli.binaryPath,
-      args: input.args,
-      env: withUserLocalBinOnPath({ ...deps.baseEnv, ...cli.env }, deps.homeDir),
-      timeoutMs: authTimeoutMs,
-      ...(input.stdin ? { stdin: input.stdin } : {}),
-      ...(input.parsePrompt
-        ? {
-            onOutput: (accumulated: string) => {
-              const parsed = parseOAuthPrompt(accumulated);
-              const current = auths.get(job.jobId);
-              if (!current) return;
-              const patch: {
-                verificationUrl?: string;
-                userCode?: string;
-                needsCodeInput?: boolean;
-                codeCheck?: "checking" | "rejected";
-              } = {};
-              if (parsed.verificationUrl && !current.extra.verificationUrl) {
-                patch.verificationUrl = parsed.verificationUrl;
-              }
-              if (parsed.userCode && !current.extra.userCode) patch.userCode = parsed.userCode;
-              // After a code went in, only a prompt printed since then asks
-              // again — and means that code didn't work.
-              const since = outputSinceCodeSubmitted(accumulated);
-              // A retry comes with a link of its own (Gemini CLI: a new
-              // sign-in each time); the old one would not take the new code.
-              const retryUrl = since.submitted
-                ? parseOAuthPrompt(since.text).verificationUrl
-                : undefined;
-              if (retryUrl && retryUrl !== current.extra.verificationUrl) {
-                patch.verificationUrl = retryUrl;
-              }
-              const asks = since.submitted
-                ? parseOAuthPrompt(since.text).needsCodeInput
-                : parsed.needsCodeInput;
-              if (asks && !current.extra.needsCodeInput) {
-                patch.needsCodeInput = true;
-                if (since.submitted) patch.codeCheck = "rejected";
-              }
-              if (Object.keys(patch).length > 0) auths.updateExtra(job.jobId, patch);
-            },
-          }
-        : {}),
-    });
+    try {
+      // Cancelled (or signed out) while it was still queued: start nothing, or
+      // the login would wait on its stdin until the timeout with no one to answer.
+      if (auths.get(job.jobId)?.state !== "queued") return;
+      auths.markRunning(job.jobId);
+      auths.appendLog(job.jobId, `$ ${cli.binaryPath} ${input.args.join(" ")}\n`);
+      const stopWatching = input.parsePrompt ? await watchForSignInElsewhere(job) : () => {};
+      const result = await runProcess({
+        store: auths,
+        jobId: job.jobId,
+        command: cli.binaryPath,
+        args: input.args,
+        env: applyCliEnv(deps.baseEnv, cli, deps.homeDir),
+        timeoutMs: authTimeoutMs,
+        ...(input.stdin ? { stdin: input.stdin } : {}),
+        ...(input.parsePrompt
+          ? {
+              onOutput: (accumulated: string) => {
+                const parsed = parseOAuthPrompt(accumulated);
+                const current = auths.get(job.jobId);
+                if (!current) return;
+                const patch: {
+                  verificationUrl?: string;
+                  userCode?: string;
+                  needsCodeInput?: boolean;
+                  codeCheck?: "checking" | "rejected";
+                } = {};
+                if (parsed.verificationUrl && !current.extra.verificationUrl) {
+                  patch.verificationUrl = parsed.verificationUrl;
+                }
+                if (parsed.userCode && !current.extra.userCode) patch.userCode = parsed.userCode;
+                // After a code went in, only a prompt printed since then asks
+                // again — and means that code didn't work.
+                const since = outputSinceCodeSubmitted(accumulated);
+                // A retry comes with a link of its own (Gemini CLI: a new
+                // sign-in each time); the old one would not take the new code.
+                const retryUrl = since.submitted
+                  ? parseOAuthPrompt(since.text).verificationUrl
+                  : undefined;
+                if (retryUrl && retryUrl !== current.extra.verificationUrl) {
+                  patch.verificationUrl = retryUrl;
+                }
+                const asks = since.submitted
+                  ? parseOAuthPrompt(since.text).needsCodeInput
+                  : parsed.needsCodeInput;
+                if (asks && !current.extra.needsCodeInput) {
+                  patch.needsCodeInput = true;
+                  if (since.submitted) patch.codeCheck = "rejected";
+                }
+                if (Object.keys(patch).length > 0) auths.updateExtra(job.jobId, patch);
+              },
+            }
+          : {}),
+      });
 
-    stopWatching();
-    if (result.code === 0) {
+      stopWatching();
+      if (result.code === 0) {
+        auths.updateExtra(job.jobId, { needsCodeInput: false });
+        auths.finish(job.jobId, { state: "succeeded" });
+        await refreshAfterSuccess(ProviderDriverKind.make(driver), instanceId);
+        return;
+      }
+      const current = auths.get(job.jobId);
       auths.updateExtra(job.jobId, { needsCodeInput: false });
-      auths.finish(job.jobId, { state: "succeeded" });
-      await refreshAfterSuccess(ProviderDriverKind.make(driver), instanceId);
-      return;
+      auths.finish(job.jobId, {
+        state: "failed",
+        error:
+          result.reason ?? `Sign-in exited with code ${result.code}.${summarizeTail(current?.log)}`,
+      });
+    } finally {
+      await cli.cleanup?.();
     }
-    const current = auths.get(job.jobId);
-    auths.updateExtra(job.jobId, { needsCodeInput: false });
-    auths.finish(job.jobId, {
-      state: "failed",
-      error:
-        result.reason ?? `Sign-in exited with code ${result.code}.${summarizeTail(current?.log)}`,
-    });
   };
 
   const runGeminiAuth = async (job: SetupJobRecord<AuthExtra>, apiKey: string | undefined) => {
     const store = deps.gemini;
     if (!store) throw new Error("Gemini CLI sign-in is not available on this computer.");
+    const { instanceId } = job.extra;
     if (job.extra.method === "apiKey") {
       auths.markRunning(job.jobId);
-      await store.storeApiKey(apiKey ?? "");
-      await store.selectAuthType(GEMINI_API_KEY_AUTH_TYPE);
+      await store.storeApiKey(apiKey ?? "", instanceId);
+      await store.selectAuthType(GEMINI_API_KEY_AUTH_TYPE, instanceId);
       auths.appendLog(
         job.jobId,
         `Stored ${GEMINI_API_KEY_ENV} in the Gemini CLI provider environment on this machine; Gemini CLI now signs in with it.\n`,
       );
       auths.finish(job.jobId, { state: "succeeded" });
-      await refreshAfterSuccess(ProviderDriverKind.make("gemini"));
+      await refreshAfterSuccess(ProviderDriverKind.make("gemini"), instanceId);
       return;
     }
-    const account = await store.googleAccount();
+    const account = await store.googleAccount(instanceId);
     if (account) {
       auths.markRunning(job.jobId);
-      await store.selectAuthType(GEMINI_GOOGLE_AUTH_TYPE);
+      await store.selectAuthType(GEMINI_GOOGLE_AUTH_TYPE, instanceId);
       auths.appendLog(
         job.jobId,
         `Gemini CLI is already signed in to ${account}. To use another account, sign out first.\n`,
       );
       auths.finish(job.jobId, { state: "succeeded" });
-      await refreshAfterSuccess(ProviderDriverKind.make("gemini"));
+      await refreshAfterSuccess(ProviderDriverKind.make("gemini"), instanceId);
       return;
     }
     // The CLI asks for the Google sign-in when it starts with it selected and
@@ -771,13 +798,13 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
     // may be written there first — it would be taken for the code), and once
     // the tokens are saved it waits for ACP. The sign-in watch sees the
     // account appear and stops it.
-    const previous = await store.selectedAuthType();
-    await store.selectAuthType(GEMINI_GOOGLE_AUTH_TYPE);
+    const previous = await store.selectedAuthType(instanceId);
+    await store.selectAuthType(GEMINI_GOOGLE_AUTH_TYPE, instanceId);
     try {
       await runCliLogin(job, { args: GEMINI_ACP_ARGS, parsePrompt: true });
     } finally {
       if (auths.get(job.jobId)?.state !== "succeeded" && previous !== GEMINI_GOOGLE_AUTH_TYPE) {
-        await store.selectAuthType(previous).catch((error: unknown) => {
+        await store.selectAuthType(previous, instanceId).catch((error: unknown) => {
           log("restoring the Gemini CLI sign-in choice failed", { error: String(error) });
         });
       }
@@ -787,25 +814,26 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
   const runGrokAuth = async (job: SetupJobRecord<AuthExtra>, apiKey: string | undefined) => {
     const store = deps.grok;
     if (!store) throw new Error("Grok sign-in is not available on this computer.");
+    const { instanceId } = job.extra;
     if (job.extra.method === "apiKey") {
       auths.markRunning(job.jobId);
-      await store.storeApiKey(apiKey ?? "");
+      await store.storeApiKey(apiKey ?? "", instanceId);
       auths.appendLog(
         job.jobId,
         `Stored ${GROK_API_KEY_ENV} in the Grok provider environment on this machine; Grok now signs in with it.\n`,
       );
       auths.finish(job.jobId, { state: "succeeded" });
-      await refreshAfterSuccess(ProviderDriverKind.make("grok"));
+      await refreshAfterSuccess(ProviderDriverKind.make("grok"), instanceId);
       return;
     }
-    if (await store.signedIn()) {
+    if (await store.signedIn(instanceId)) {
       auths.markRunning(job.jobId);
       auths.appendLog(
         job.jobId,
         "Grok is already signed in to an xAI account here. To use another account, sign out first.\n",
       );
       auths.finish(job.jobId, { state: "succeeded" });
-      await refreshAfterSuccess(ProviderDriverKind.make("grok"));
+      await refreshAfterSuccess(ProviderDriverKind.make("grok"), instanceId);
       return;
     }
     await runCliLogin(job, { args: GROK_LOGIN_ARGS, parsePrompt: true });
@@ -861,13 +889,13 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
 
     if (driver === "claudeAgent" && method === "apiKey") {
       auths.markRunning(job.jobId);
-      await deps.storeClaudeApiKey(apiKey ?? "");
+      await deps.storeClaudeApiKey(apiKey ?? "", job.extra.instanceId);
       auths.appendLog(
         job.jobId,
         `Stored ${ANTHROPIC_API_KEY_ENV} in the Claude provider environment on this machine.\n`,
       );
       auths.finish(job.jobId, { state: "succeeded" });
-      await refreshAfterSuccess(ProviderDriverKind.make(driver));
+      await refreshAfterSuccess(ProviderDriverKind.make(driver), job.extra.instanceId);
       return;
     }
     if (driver === "codex" && method === "apiKey") {
@@ -889,17 +917,6 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
     const apiKey = input.method === "apiKey" ? input.apiKey?.trim() : undefined;
     if (input.method === "apiKey" && !apiKey) {
       throw fail("invalid", "Paste an API key first.");
-    }
-    // A second account is a plan's sign-in, not an API key: the key is the
-    // default instance's, and an extra one would read as a provider's account.
-    if (input.method === "apiKey" && input.instanceId) {
-      throw fail("invalid", "A second account signs in with its plan, not an API key.");
-    }
-    if (input.driver === "gemini" && input.instanceId) {
-      throw fail("invalid", "Gemini CLI has one account per computer.");
-    }
-    if (input.driver === "grok" && input.instanceId) {
-      throw fail("invalid", "Grok has one account per computer.");
     }
     if (input.driver === "antigravity" && input.instanceId) {
       throw fail("invalid", "Antigravity has one account per computer.");
@@ -1039,14 +1056,14 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
       if (!store)
         return { driver, signedOut: false, error: "Gemini CLI sign-in is not available." };
       try {
-        await store.removeApiKey();
-        await store.clearGoogleSignIn();
-        await store.selectAuthType(undefined);
+        await store.removeApiKey(instanceId);
+        await store.clearGoogleSignIn(instanceId);
+        await store.selectAuthType(undefined, instanceId);
       } catch (error) {
         log("provider sign-out failed", { driver, error: describeError(error) });
         return { driver, signedOut: false, error: describeError(error) };
       }
-      await refreshAfterSuccess(ProviderDriverKind.make(driver));
+      await refreshAfterSuccess(ProviderDriverKind.make(driver), instanceId);
       return { driver, signedOut: true };
     }
     if (driver === "antigravity") {
@@ -1078,20 +1095,28 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
     if (driver === "grok") {
       const store = deps.grok;
       if (!store) return { driver, signedOut: false, error: "Grok sign-in is not available." };
-      const removedKey = await store.removeApiKey().catch((error: unknown) => {
+      const removedKey = await store.removeApiKey(instanceId).catch((error: unknown) => {
         log("provider sign-out failed", { driver, error: describeError(error) });
         return false;
       });
-      const hadSignIn = await store.signedIn().catch(() => false);
-      const cli = await deps.resolveCliEnvironment(driver);
-      const result = hadSignIn
-        ? await runQuick(
-            cli.binaryPath,
-            ["logout"],
-            withUserLocalBinOnPath({ ...deps.baseEnv, ...cli.env }, deps.homeDir),
-          )
-        : { code: 0, output: "" };
-      await refreshAfterSuccess(ProviderDriverKind.make(driver));
+      const hadSignIn = await store.signedIn(instanceId).catch(() => false);
+      const cli = await (instanceId
+        ? deps.resolveCliEnvironment(driver, instanceId)
+        : deps.resolveCliEnvironment(driver));
+      const result = await (async () => {
+        try {
+          return hadSignIn
+            ? await runQuick(
+                cli.binaryPath,
+                ["logout"],
+                applyCliEnv(deps.baseEnv, cli, deps.homeDir),
+              )
+            : { code: 0, output: "" };
+        } finally {
+          await cli.cleanup?.();
+        }
+      })();
+      await refreshAfterSuccess(ProviderDriverKind.make(driver), instanceId);
       if (result.code === 0 || (removedKey && !hadSignIn)) return { driver, signedOut: true };
       log("provider sign-out failed", { driver, code: result.code, reason: result.reason });
       return {
@@ -1106,14 +1131,14 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
       ? deps.resolveCliEnvironment(driver, instanceId)
       : deps.resolveCliEnvironment(driver));
     const args = driver === "codex" ? ["logout"] : ["auth", "logout"];
-    const result = await runQuick(
-      cli.binaryPath,
-      args,
-      withUserLocalBinOnPath({ ...deps.baseEnv, ...cli.env }, deps.homeDir),
-    );
-    // The stored key is the default instance's: a second account has none.
-    const removedKey =
-      driver === "claudeAgent" && !instanceId ? await deps.removeClaudeApiKey() : false;
+    const result = await (async () => {
+      try {
+        return await runQuick(cli.binaryPath, args, applyCliEnv(deps.baseEnv, cli, deps.homeDir));
+      } finally {
+        await cli.cleanup?.();
+      }
+    })();
+    const removedKey = driver === "claudeAgent" ? await deps.removeClaudeApiKey(instanceId) : false;
     await refreshAfterSuccess(ProviderDriverKind.make(driver), instanceId);
     // `claude auth logout` without a login, or after only an API key, may
     // complain; the stored key going away is a sign-out too.
@@ -1259,7 +1284,12 @@ export const HarnessSetupLive = Layer.effect(
     let managedNodeInstall: Promise<void> | null = null;
     const managedNodeAvailable = managedNodeDownload(process.platform, process.arch) !== null;
 
-    const resolveCliEnvironment = (driver: ProviderAuthDriver, instanceId?: ProviderInstanceId) =>
+    const networkService = Option.getOrUndefined(yield* Effect.serviceOption(NetworkService));
+    const resolveCliEnvironment = (
+      driver: ProviderAuthDriver,
+      instanceId?: ProviderInstanceId,
+      options?: { readonly includeNetwork?: boolean },
+    ) =>
       Effect.gen(function* () {
         const settings = yield* serverSettings.getSettings;
         const instance =
@@ -1269,25 +1299,54 @@ export const HarnessSetupLive = Layer.effect(
         if (instanceId && instance?.driver !== driver) {
           return yield* fail("notFound", "This account is not on this computer any more.");
         }
-        const instanceEnv = mergeProviderInstanceEnvironment(instance?.environment, baseEnv);
+        let networkScope: Scope.Closeable | undefined;
+        let networkEnvironment:
+          | {
+              readonly set: Readonly<Record<string, string>>;
+              readonly unset: ReadonlyArray<string>;
+            }
+          | undefined;
+        if (options?.includeNetwork !== false && networkService && instance?.networkExitId) {
+          networkScope = yield* Scope.make();
+          networkEnvironment = yield* networkService
+            .acquireExitEnvironment(instance.networkExitId)
+            .pipe(Effect.provideService(Scope.Scope, networkScope));
+        }
+        const cleanup = networkScope
+          ? () => runPromise(Scope.close(networkScope, Exit.void).pipe(Effect.ignore))
+          : undefined;
+        const unsetEnv =
+          networkEnvironment && networkEnvironment.unset.length > 0
+            ? networkEnvironment.unset
+            : undefined;
+        const instanceEnv = mergeProviderInstanceEnvironment(
+          instance?.environment,
+          baseEnv,
+          networkEnvironment,
+        );
+        const withNetworkMeta = (cli: CliEnvironment): CliEnvironment => ({
+          ...cli,
+          ...(unsetEnv ? { unsetEnv } : {}),
+          ...(cleanup ? { cleanup } : {}),
+        });
         if (driver === "codex") {
           const config = decodeCodexSettings(instance?.config ?? {});
           // A shadow home holds that account's auth.json: `codex login` writes it there.
           const { effectiveHomePath } = yield* resolveCodexHomeLayout(config);
-          return {
+          return withNetworkMeta({
             binaryPath: config.binaryPath,
             env: {
               ...instanceEnv,
               ...(effectiveHomePath ? { CODEX_HOME: effectiveHomePath } : {}),
             },
-          } satisfies CliEnvironment;
+          });
         }
         if (driver === "gemini") {
           const config = decodeGeminiSettings(instance?.config ?? {});
-          return {
+          return withNetworkMeta({
             binaryPath: config.binaryPath.trim() || "gemini",
             env: { ...instanceEnv, ...GEMINI_PROCESS_ENV },
-          } satisfies CliEnvironment;
+          });
         }
         if (driver === "antigravity") {
           const config = decodeAntigravitySettings(instance?.config ?? {});
@@ -1295,6 +1354,7 @@ export const HarnessSetupLive = Layer.effect(
             resolveAntigravityExecutable({ binaryPath: config.binaryPath, env: instanceEnv }),
           );
           if (!executable.ok) {
+            if (cleanup) yield* Effect.promise(cleanup);
             return yield* fail(
               "invalid",
               "Install Antigravity first (Settings → AI → Antigravity).",
@@ -1305,29 +1365,31 @@ export const HarnessSetupLive = Layer.effect(
           const env = antigravityProcessEnvironment(instanceEnv, { store: "file" });
           delete env.DISPLAY;
           delete env.WAYLAND_DISPLAY;
-          return { binaryPath: executable.path, env } satisfies CliEnvironment;
+          return withNetworkMeta({ binaryPath: executable.path, env });
         }
         if (driver === "grok") {
           const config = decodeGrokSettings(instance?.config ?? {});
-          return {
+          return withNetworkMeta({
             binaryPath: config.binaryPath.trim() || "grok",
             env: { ...instanceEnv, ...GROK_PROCESS_ENV },
-          } satisfies CliEnvironment;
+          });
         }
         const config = decodeClaudeSettings(instance?.config ?? {});
         const env = yield* makeClaudeEnvironment(config, instanceEnv);
-        return { binaryPath: config.binaryPath, env } satisfies CliEnvironment;
+        return withNetworkMeta({ binaryPath: config.binaryPath, env });
       }).pipe(Effect.provideService(Path.Path, path));
 
-    /** A key into the default instance's environment, stored as sensitive. */
+    /** A key into the target (or default) instance's environment, stored as sensitive. */
     const storeApiKey = (
       driver: "claudeAgent" | "gemini" | "grok" | "antigravity",
       name: string,
       apiKey: string,
+      targetInstanceId?: ProviderInstanceId,
     ) =>
       Effect.gen(function* () {
         const settings = yield* serverSettings.getSettings;
-        const instanceId = defaultInstanceIdForDriver(ProviderDriverKind.make(driver));
+        const instanceId =
+          targetInstanceId ?? defaultInstanceIdForDriver(ProviderDriverKind.make(driver));
         const existing: ProviderInstanceConfig = settings.providerInstances[instanceId] ?? {
           driver: ProviderDriverKind.make(driver),
           config: settings.providers[driver],
@@ -1352,10 +1414,12 @@ export const HarnessSetupLive = Layer.effect(
     const removeApiKey = (
       driver: "claudeAgent" | "gemini" | "grok" | "antigravity",
       name: string,
+      targetInstanceId?: ProviderInstanceId,
     ) =>
       Effect.gen(function* () {
         const settings = yield* serverSettings.getSettings;
-        const instanceId = defaultInstanceIdForDriver(ProviderDriverKind.make(driver));
+        const instanceId =
+          targetInstanceId ?? defaultInstanceIdForDriver(ProviderDriverKind.make(driver));
         const existing = settings.providerInstances[instanceId];
         const environment = existing?.environment ?? [];
         if (!existing || !environment.some((entry) => entry.name === name)) {
@@ -1374,32 +1438,40 @@ export const HarnessSetupLive = Layer.effect(
       });
 
     // Gemini CLI's files are where the daemon's own Gemini runs look
-    // (`GEMINI_CLI_HOME` of the default instance, else the home folder).
-    const geminiEnv = () =>
-      runPromise(resolveCliEnvironment("gemini")).then((cli) => ({ ...process.env, ...cli.env }));
+    // (`GEMINI_CLI_HOME` of the target instance, else the home folder).
+    const geminiEnv = (instanceId?: ProviderInstanceId) =>
+      runPromise(resolveCliEnvironment("gemini", instanceId, { includeNetwork: false })).then(
+        (cli) => ({ ...process.env, ...cli.env }),
+      );
     const gemini: GeminiSignInStore = {
-      googleAccount: () => geminiEnv().then(geminiGoogleAccount),
-      selectedAuthType: () => geminiEnv().then(readGeminiSelectedAuthType),
-      selectAuthType: (type) => geminiEnv().then((env) => writeGeminiSelectedAuthType(env, type)),
-      storeApiKey: (apiKey) => runPromise(storeApiKey("gemini", GEMINI_API_KEY_ENV, apiKey)),
-      removeApiKey: () => runPromise(removeApiKey("gemini", GEMINI_API_KEY_ENV)),
-      clearGoogleSignIn: () => geminiEnv().then(clearGeminiGoogleSignIn),
+      googleAccount: (instanceId) => geminiEnv(instanceId).then(geminiGoogleAccount),
+      selectedAuthType: (instanceId) => geminiEnv(instanceId).then(readGeminiSelectedAuthType),
+      selectAuthType: (type, instanceId) =>
+        geminiEnv(instanceId).then((env) => writeGeminiSelectedAuthType(env, type)),
+      storeApiKey: (apiKey, instanceId) =>
+        runPromise(storeApiKey("gemini", GEMINI_API_KEY_ENV, apiKey, instanceId)),
+      removeApiKey: (instanceId) =>
+        runPromise(removeApiKey("gemini", GEMINI_API_KEY_ENV, instanceId)),
+      clearGoogleSignIn: (instanceId) => geminiEnv(instanceId).then(clearGeminiGoogleSignIn),
     };
 
     // Grok's sign-in is where the daemon's own Grok runs look (`GROK_HOME`
-    // of the default instance, else ~/.grok). Only the stored sign-in counts
+    // of the target instance, else ~/.grok). Only the stored sign-in counts
     // here: the key is checked apart (removeApiKey).
-    const grokEnv = () =>
-      runPromise(resolveCliEnvironment("grok")).then((cli) => ({ ...process.env, ...cli.env }));
+    const grokEnv = (instanceId?: ProviderInstanceId) =>
+      runPromise(resolveCliEnvironment("grok", instanceId, { includeNetwork: false })).then(
+        (cli) => ({ ...process.env, ...cli.env }),
+      );
     const grok: GrokSignInStore = {
-      signedIn: () =>
-        grokEnv().then(async (env) => {
+      signedIn: (instanceId) =>
+        grokEnv(instanceId).then(async (env) => {
           const withoutKey: NodeJS.ProcessEnv = { ...env };
           delete withoutKey[GROK_API_KEY_ENV];
           return (await probeGrokAuth(withoutKey)).status === "authenticated";
         }),
-      storeApiKey: (apiKey) => runPromise(storeApiKey("grok", GROK_API_KEY_ENV, apiKey)),
-      removeApiKey: () => runPromise(removeApiKey("grok", GROK_API_KEY_ENV)),
+      storeApiKey: (apiKey, instanceId) =>
+        runPromise(storeApiKey("grok", GROK_API_KEY_ENV, apiKey, instanceId)),
+      removeApiKey: (instanceId) => runPromise(removeApiKey("grok", GROK_API_KEY_ENV, instanceId)),
     };
 
     // Antigravity's sign-in is the daemon's own Antigravity's (AntigravityAcpSupport).
@@ -1468,9 +1540,10 @@ export const HarnessSetupLive = Layer.effect(
       probeUvAvailable: () => probeCommandAvailable("uv", baseEnv),
       resolveCliEnvironment: (driver, instanceId) =>
         runPromise(resolveCliEnvironment(driver, instanceId)),
-      storeClaudeApiKey: (apiKey) =>
-        runPromise(storeApiKey("claudeAgent", ANTHROPIC_API_KEY_ENV, apiKey)),
-      removeClaudeApiKey: () => runPromise(removeApiKey("claudeAgent", ANTHROPIC_API_KEY_ENV)),
+      storeClaudeApiKey: (apiKey, instanceId) =>
+        runPromise(storeApiKey("claudeAgent", ANTHROPIC_API_KEY_ENV, apiKey, instanceId)),
+      removeClaudeApiKey: (instanceId) =>
+        runPromise(removeApiKey("claudeAgent", ANTHROPIC_API_KEY_ENV, instanceId)),
       gemini,
       grok,
       antigravity,
@@ -1508,31 +1581,36 @@ export const HarnessSetupLive = Layer.effect(
     const accountAdd: HarnessSetupShape["accountAdd"] = (input) =>
       Effect.gen(function* () {
         const settings = yield* serverSettings.getSettings;
-        if (!settings.multipleAccounts) {
-          return yield* fail("invalid", 'Turn on "Use more than one account" first.');
-        }
-        if (input.driver === "gemini") {
-          return yield* fail("invalid", "Gemini CLI has one account per computer.");
-        }
-        if (input.driver === "grok") {
-          return yield* fail("invalid", "Grok has one account per computer.");
-        }
-        if (input.driver === "antigravity") {
-          return yield* fail("invalid", "Antigravity has one account per computer.");
+        if (!supportsMultipleConnections(input.driver)) {
+          return yield* fail(
+            "invalid",
+            `${input.driver} supports only one connection per computer.`,
+          );
         }
         const instanceId = newAccountInstanceId(input.driver);
-        const folder = accountFolder(homeDir, instanceId);
-        yield* Effect.tryPromise({
-          try: () =>
-            prepareAccountFolder({
-              driver: input.driver,
-              home: homeDir,
-              folder,
-              claudeDir: path.join(homeDir, ".claude"),
-            }),
-          catch: (error) => fail("failed", describeError(error)),
+        const needsFolder = usesAccountFolder(input.driver);
+        const folder = needsFolder ? accountFolder(homeDir, instanceId) : undefined;
+        if (folder) {
+          yield* Effect.tryPromise({
+            try: () =>
+              prepareAccountFolder({
+                driver: input.driver,
+                home: homeDir,
+                folder,
+                claudeDir: nodePath.join(homeDir, ".claude"),
+              }),
+            catch: (error) => fail("failed", describeError(error)),
+          });
+        }
+        const instance = accountInstanceConfig({
+          driver: input.driver,
+          name: input.name,
+          folder,
+          accentColor: input.accentColor,
+          networkExitId: input.networkExitId,
+          environment: input.environment,
+          preset: input.preset,
         });
-        const instance = accountInstanceConfig({ driver: input.driver, name: input.name, folder });
         yield* serverSettings.updateSettings({
           providerInstances: { ...settings.providerInstances, [instanceId]: instance },
         });
@@ -1543,31 +1621,42 @@ export const HarnessSetupLive = Layer.effect(
         ),
       );
 
+    const AUTH_DRIVERS = new Set<string>(["codex", "claudeAgent", "gemini", "grok", "antigravity"]);
+
     const accountRemove: HarnessSetupShape["accountRemove"] = ({ instanceId }) =>
       Effect.gen(function* () {
         const settings = yield* serverSettings.getSettings;
         const instance = settings.providerInstances[instanceId];
-        const folder = instance ? accountFolderOf(instance) : null;
-        if (!instance || folder === null || !isAccountFolder(homeDir, folder)) {
-          return yield* fail("notFound", "This is not a second account of this computer.");
+        if (!instance || instanceId === defaultInstanceIdForDriver(instance.driver)) {
+          return yield* fail("notFound", "This connection cannot be removed.");
         }
-        const driver = instance.driver as ProviderAuthDriver;
-        // Sign out first: on a Mac the sign-in is a Keychain item, not in the folder.
-        const signedOut = yield* Effect.tryPromise({
-          try: () => runner.authSignOut({ driver, instanceId }),
-          catch: (error) => fail("failed", describeError(error)),
-        });
-        yield* Effect.tryPromise({
-          try: () => removeAccountFolder(homeDir, folder),
-          catch: (error) => fail("failed", describeError(error)),
-        });
+        const folder = accountFolderOf(instance);
+        const hasManagedFolder = folder !== null && isAccountFolder(homeDir, folder);
+        let signOutError: string | undefined;
+        if (hasManagedFolder && AUTH_DRIVERS.has(instance.driver)) {
+          // Sign out first: on a Mac the sign-in is a Keychain item, not in the folder.
+          const signedOut = yield* Effect.tryPromise({
+            try: () =>
+              runner.authSignOut({ driver: instance.driver as ProviderAuthDriver, instanceId }),
+            catch: (error) => fail("failed", describeError(error)),
+          });
+          if (!signedOut.signedOut) {
+            signOutError = signedOut.error ?? "Sign-out failed.";
+          }
+        }
+        if (hasManagedFolder && folder) {
+          yield* Effect.tryPromise({
+            try: () => removeAccountFolder(homeDir, folder),
+            catch: (error) => fail("failed", describeError(error)),
+          });
+        }
         const { [instanceId]: _gone, ...rest } = settings.providerInstances;
         yield* serverSettings.updateSettings({ providerInstances: rest });
         return {
           instanceId,
           removed: true,
-          // The folder is gone either way; a refused sign-out only matters on a Mac.
-          ...(signedOut.signedOut ? {} : { error: signedOut.error ?? "Sign-out failed." }),
+          // The folder and instance are gone either way; a refused sign-out only matters on a Mac.
+          ...(signOutError ? { error: signOutError } : {}),
         };
       }).pipe(
         Effect.mapError((error) =>
