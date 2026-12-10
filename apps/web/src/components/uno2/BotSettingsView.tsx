@@ -354,7 +354,7 @@ export function BotSettingsView(props: { readonly botId: string; readonly tab: B
         <div
           role="tablist"
           aria-label="Bot settings"
-          className="flex gap-1 overflow-x-auto border-b border-border"
+          className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-border [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {BOT_SETTINGS_TABS.map((tab) => (
             <button
@@ -365,7 +365,7 @@ export function BotSettingsView(props: { readonly botId: string; readonly tab: B
               onClick={() => selectTab(tab.id)}
               data-testid={`bot-settings-tab-${tab.id}`}
               className={cn(
-                "-mb-px shrink-0 cursor-pointer border-b px-2.5 pb-2 text-[13px] transition-colors",
+                "shrink-0 cursor-pointer border-b-2 px-2.5 pb-2 text-[13px] transition-colors",
                 props.tab === tab.id
                   ? "border-foreground font-medium text-foreground"
                   : "border-transparent text-muted-foreground hover:text-foreground",
