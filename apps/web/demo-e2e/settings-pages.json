@@ -1,0 +1,144 @@
+[
+  {
+    "name": "s-account",
+    "path": "/settings/account",
+    "nav": true,
+    "full": true
+  },
+  {
+    "name": "s-ai",
+    "path": "/settings/ai",
+    "full": true
+  },
+  {
+    "name": "s-connectors",
+    "path": "/settings/connectors",
+    "full": true
+  },
+  {
+    "name": "s-skills",
+    "path": "/settings/skills"
+  },
+  {
+    "name": "s-assistants-phone",
+    "path": "/settings/assistants-phone",
+    "full": true
+  },
+  {
+    "name": "s-projects",
+    "path": "/settings/projects"
+  },
+  {
+    "name": "s-computer",
+    "path": "/settings/computer",
+    "full": true
+  },
+  {
+    "name": "s-my-computer",
+    "path": "/settings/my-computer",
+    "full": true
+  },
+  {
+    "name": "s-security",
+    "path": "/settings/security",
+    "full": true
+  },
+  {
+    "name": "s-keyboard",
+    "path": "/settings/keyboard"
+  },
+  {
+    "name": "s-developer",
+    "path": "/settings/developer"
+  },
+  {
+    "name": "s-app-connections",
+    "path": "/settings/app/connections",
+    "full": true
+  },
+  {
+    "name": "s-workspace",
+    "path": "/settings/workspace",
+    "full": true
+  },
+  {
+    "name": "d-account",
+    "path": "/settings/account",
+    "dev": true,
+    "nav": true
+  },
+  {
+    "name": "d-app-general",
+    "path": "/settings/app/general",
+    "dev": true,
+    "full": true
+  },
+  {
+    "name": "d-app-connections",
+    "path": "/settings/app/connections",
+    "dev": true,
+    "full": true
+  },
+  {
+    "name": "d-developer",
+    "path": "/settings/developer",
+    "dev": true,
+    "full": true
+  },
+  {
+    "name": "d-vault",
+    "path": "/settings/vault",
+    "dev": true
+  },
+  {
+    "name": "d-computer-access",
+    "path": "/settings/computer-access",
+    "dev": true
+  },
+  {
+    "name": "d-env-general",
+    "path": "/settings",
+    "dev": true,
+    "nav": true,
+    "full": true
+  },
+  {
+    "name": "k-account",
+    "path": "/settings/account",
+    "platform": "desktop",
+    "nav": true,
+    "full": true
+  },
+  {
+    "name": "k-computer",
+    "path": "/settings/computer",
+    "platform": "desktop",
+    "full": true
+  },
+  {
+    "name": "k-connectors",
+    "path": "/settings/connectors",
+    "platform": "desktop",
+    "full": true
+  },
+  {
+    "name": "m-account",
+    "path": "/settings/account",
+    "width": 420
+  },
+  {
+    "name": "s-app-general",
+    "path": "/settings/app/general",
+    "full": true
+  },
+  {
+    "name": "s-env-providers-redirect",
+    "path": "/settings/environment/uno-work/providers"
+  },
+  {
+    "name": "d-connectors",
+    "path": "/settings/connectors",
+    "dev": true,
+    "full": true
+  }
+]
