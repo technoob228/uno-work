@@ -212,6 +212,32 @@ describe("sidebarAgentPlacement", () => {
     ).toBe("list");
   });
 
+  it("a chat that answers to an agent goes behind the same button (once Only mine's, 0.0.204)", () => {
+    // Uno, an app or an orphaned agent's chat the person hasn't taken part in lately.
+    const byUno = summary("by-uno", { startedBy: "assistant" });
+    expect(place(byUno)).toBe("list");
+    expect(place(byUno, { owner: "agent" })).toBe("agents");
+    expect(place(task("orphan"), { parent: undefined, owner: "agent" })).toBe("agents");
+    // Theirs again (they wrote there): back in the list.
+    expect(place(byUno, { owner: "you" })).toBe("list");
+    // Still in the list while it needs them, pinned, or put inline from the view menu.
+    expect(
+      place(summary("ask", { startedBy: "assistant", hasPendingApprovals: true }), {
+        owner: "agent",
+      }),
+    ).toBe("list");
+    expect(
+      place(summary("pin", { startedBy: "assistant", pinnedAt: "2026-11-13T10:00:00.000Z" }), {
+        owner: "agent",
+      }),
+    ).toBe("list");
+    expect(place(byUno, { owner: "agent", inline: { threads: true, subagents: false } })).toBe(
+      "list",
+    );
+    // Uno's own chat never.
+    expect(place(summary("uno", { assistantRole: "chat" }), { owner: "agent" })).toBe("list");
+  });
+
   it("groups the button's chats: threads, then subagents, newest first", () => {
     const groups = groupAgentChats([
       task("old-thread", { updatedAt: "2026-11-13T09:00:00.000Z" }),

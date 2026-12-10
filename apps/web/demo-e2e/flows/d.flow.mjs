@@ -685,21 +685,20 @@ export const flows = [
     await page.mouse.move(900, 650);
     await page.waitForTimeout(500);
     await shot("list-with-computer");
-    // One filter (Misha 29.10): Only mine hides them too, while they don't wait for the person.
-    await step("Only mine in the chats' menu hides them", async () => {
-      await page.getByTestId("sidebar-d-view-trigger").click();
-      await page.getByTestId("sidebar-d-only-mine").click();
-      await page.keyboard.press("Escape");
+    // One place for them (0.0.204, once Only mine): while they don't wait for
+    // the person they sit behind "Agents' chats" with the agents' own chats.
+    await step("the Agents' chats button holds them, no second line", async () => {
       await page.getByTestId("sidebar-d-view-trigger").filter({ hasText: "My chats" }).waitFor();
-      await page.waitForTimeout(400);
-      const left = (await startedBy("Uno").count()) + (await startedBy("Bolt").count());
-      // The open chat stays (Bolt's channel is not a started chat).
-      if (left > 0) throw new Error(`${left} assistants' chats still listed`);
+      if ((await page.getByTestId("sidebar-d-hidden-agent-chats").count()) > 0) {
+        throw new Error("the old 'N agent chats hidden' line is back");
+      }
+      await page.getByTestId("sidebar-agents-shelf-toggle").click();
+      await page.getByTestId("sidebar-agents-threads").waitFor();
     });
-    await shot("hidden-filter");
-    await step("the switch shows them again (the title's × leaves Only mine, T65)", async () => {
+    await shot("agents-shelf");
+    await step("Agents' threads in the menu brings them into the list", async () => {
       await page.getByTestId("sidebar-d-view-trigger").click();
-      await page.getByTestId("sidebar-d-only-mine").click();
+      await page.getByTestId("sidebar-d-inline-agent-threads").click();
       await page.keyboard.press("Escape");
       await startedBy("Uno").first().waitFor();
     });

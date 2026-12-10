@@ -98,13 +98,9 @@ await shot("03-inbox-call");
 await page.keyboard.press("Escape");
 await page.waitForTimeout(400);
 
-// 4. Only mine off: the chats agents lead, with the bot icon.
-// The demo resets storage on boot: switch it off the way a person does, with
-// "N agent chats hidden · Show" under the list.
-await page
-  .locator("[data-testid=sidebar-d-hidden-agent-chats]")
-  .getByRole("button", { name: "Show" })
-  .click({ timeout: 10_000 });
+// 4. The chats agents lead, with the bot icon: behind "Agents' chats" under
+// the list (0.0.204; until then "N agent chats hidden · Show").
+await page.getByTestId("sidebar-agents-shelf-toggle").click({ timeout: 10_000 });
 await page.waitForTimeout(1200);
 console.log("only mine off:\n  " + (await rows()).join("\n  "));
 await shot("04-only-mine-off", await sidebarBox());

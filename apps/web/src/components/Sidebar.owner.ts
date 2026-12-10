@@ -1,5 +1,6 @@
 // Who a chat answers to right now: the person or an agent (Misha 28.10, the
-// sidebar's "Only mine" filter). Misha 20.11: a chat is yours if you started
+// sidebar's "Only mine" filter; since 0.0.204 the agent's go behind the
+// "Agents' chats" button, agentTasks.logic.ts). Misha 20.11: a chat is yours if you started
 // it or wrote in it recently; your coordinator is always in view.
 // - A chat the person started is theirs (14.11), even while agents talk in it.
 //   Then it is "waiting on agents": no Ready, no badge (Sidebar.yourTurn).
