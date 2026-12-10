@@ -18,7 +18,8 @@ import { DesktopTabs } from "./DesktopTabs";
 import { NavRail, RAIL_WIDTH } from "./sidebar/NavRail";
 import { SidebarShortcutListener } from "./sidebar/SidebarShowButton";
 import { AppShortcuts } from "./AppShortcuts";
-import { SidebarDRail } from "./sidebar/SidebarDParts";
+import { SIDEBAR_D_RAIL_WIDTH, SidebarDRail } from "./sidebar/SidebarDParts";
+import { Uno2SidebarRail } from "./uno2/Uno2SidebarRail";
 import { useSidebarDOpenState } from "./sidebar/sidebarDState";
 import { useIsMobile } from "../hooks/useMediaQuery";
 import { BrowserBridgeListener } from "./preview/BrowserBridgeListener";
@@ -43,6 +44,7 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
   // Labs "Sidebar (legacy)": the old project-grouped sidebar. Off (default)
   // is the flat chat list ported from upstream T3 Code's Sidebar v2.
   const legacySidebar = useFeatureFlag("legacySidebar");
+  const unoWorkV2 = useFeatureFlag("unoWorkV2");
   // Labs "Layout options": rail + panel, or tabs on top (desktop app).
   const layout = useNavLayout();
   const rail = layout === "rail";
@@ -134,7 +136,13 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
         {rail ? <NavRail isElectron={isElectron} /> : null}
         {/* Spaces on (Settings, Misha 28.10): a space per computer, picked in this rail. */}
         {spacesRail && !rail ? <SpacesRail /> : null}
-        {sidebarD && sidebarDState.railShown ? <SidebarDRail isElectron={isElectron} /> : null}
+        {sidebarD && sidebarDState.railShown ? (
+          unoWorkV2 ? (
+            <Uno2SidebarRail isElectron={isElectron} width={SIDEBAR_D_RAIL_WIDTH} />
+          ) : (
+            <SidebarDRail isElectron={isElectron} />
+          )
+        ) : null}
         <Sidebar
           side="left"
           collapsible="offcanvas"

@@ -141,6 +141,13 @@ export const ExecutionEnvironmentDescriptor = Schema.Struct({
    * "stage" on Misha's stage computer (0.0.139). Absent: the release.
    */
   channel: Schema.optionalKey(TrimmedNonEmptyString),
+  /**
+   * Thin Compute Hand protocol identifier (Uno Work 2.0, e.g. "hand_protocol_v1").
+   * When present and compatible, the web/desktop client decouples its UI version
+   * from the daemon version on this computer and warns only on real protocol
+   * incompatibility.
+   */
+  handProtocol: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type ExecutionEnvironmentDescriptor = typeof ExecutionEnvironmentDescriptor.Type;
 

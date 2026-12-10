@@ -6,7 +6,7 @@ export const Route = createFileRoute("/settings/source-control")({
   beforeLoad: () => {
     const primary = readPrimaryEnvironmentDescriptor();
     if (!primary) {
-      throw redirect({ to: "/settings/app/general", replace: true });
+      throw redirect({ to: "/settings/account", replace: true });
     }
     throw redirect({
       to: "/settings/environment/$environmentId/source-control",

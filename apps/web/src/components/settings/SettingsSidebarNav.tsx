@@ -21,8 +21,8 @@ import {
   useSidebar,
 } from "../ui/sidebar";
 import { MachineMenuItems, MachineStatusDot } from "./SettingsScopeSwitcher";
-import { useTeamShown } from "../assistants/useAssistantTeam";
 import {
+  activeSettingsNavPath,
   buildSettingsNavGroups,
   SIMPLE_SETTINGS_PATHS,
   type SettingsNavGroup,
@@ -31,10 +31,10 @@ import { useThisComputerSettingShown } from "../computersLifecycle/WhereAgentsRu
 import { useSettingsScopeModel, type SettingsScopeModel } from "./useSettingsScope";
 
 /**
- * The nav shows two groups at once: the entries that belong to this app
- * wherever it runs, and the entries that belong to one machine — headed by
- * that machine's name, so it is obvious which pages change when the machine
- * at the top of Settings changes. Routes and section ids are unchanged.
+ * The nav (overhaul 09.12): the same four groups with and without Dev mode —
+ * Uno account, AI, Computers, This app — each heading saying what its pages
+ * belong to. Dev mode adds Developer tools and the raw pages of the machine
+ * being configured, headed by that machine's name. Routes are unchanged.
  */
 export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const navigate = useNavigate();
@@ -43,10 +43,8 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const flagOverrides = useFeatureFlagOverrides();
   const model = useSettingsScopeModel(pathname);
   const { location, selectedMachine, unknownMachine } = model;
-  // 01.10: five entries without Dev mode; with it, everything after them.
   const devMode = useDevMode();
-
-  const assistantsUpdate = useTeamShown();
+  const activePath = activeSettingsNavPath(pathname, devMode);
   // Computers lifecycle, variants b/c: in the desktop app "Computer" is this computer.
   const thisComputer = useThisComputerSettingShown();
   const builtGroups = useMemo(() => {
@@ -65,16 +63,8 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       isFlagEnabled,
       machine,
       mode: devMode ? "developer" : "simple",
-      assistantsUpdate,
     });
-  }, [
-    assistantsUpdate,
-    devMode,
-    flagOverrides,
-    location.environmentId,
-    selectedMachine,
-    unknownMachine,
-  ]);
+  }, [devMode, flagOverrides, location.environmentId, selectedMachine, unknownMachine]);
   const groups = useMemo(
     () =>
       thisComputer
@@ -82,7 +72,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
             ...group,
             entries: group.entries.map((entry) =>
               entry.to === SIMPLE_SETTINGS_PATHS.computer
-                ? { ...entry, label: "This computer" }
+                ? { ...entry, label: "This computer" } // the desktop app's own computer
                 : entry,
             ),
           }))
@@ -120,7 +110,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
             <SidebarMenu>
               {group.entries.map((item) => {
                 const Icon = item.icon;
-                const isActive = pathname === item.to;
+                const isActive = activePath === item.to;
                 return (
                   <SidebarMenuItem key={item.to}>
                     <SidebarMenuButton
@@ -184,7 +174,7 @@ function NavGroupHeading({
   readonly group: SettingsNavGroup;
   readonly model: SettingsScopeModel;
 }) {
-  if (group.kind === "app" || group.kind === "simple") {
+  if (group.kind !== "machine") {
     return <SidebarGroupLabel className={GROUP_HEADING_CLASS}>{group.heading}</SidebarGroupLabel>;
   }
 

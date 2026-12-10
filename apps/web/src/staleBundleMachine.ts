@@ -18,6 +18,7 @@ export function readStaleBundleMachine(environmentId: EnvironmentId): StaleBundl
       isPrimary: true,
       unoBoxId: primary.unoBoxId ?? null,
       serverVersion: primary.serverVersion,
+      handProtocol: primary.handProtocol ?? null,
     };
   }
   const record = useSavedEnvironmentRegistryStore.getState().byId[environmentId];
@@ -29,5 +30,7 @@ export function readStaleBundleMachine(environmentId: EnvironmentId): StaleBundl
       runtime?.serverConfig?.environment.serverVersion ??
       runtime?.descriptor?.serverVersion ??
       null,
+    handProtocol:
+      runtime?.serverConfig?.environment.handProtocol ?? runtime?.descriptor?.handProtocol ?? null,
   };
 }

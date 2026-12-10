@@ -103,6 +103,7 @@ import {
 } from "~/environments/runtime";
 import { useUiStateStore } from "~/uiStateStore";
 import { resolveServerConfigVersionMismatch } from "~/versionSkew";
+import { useFeatureFlag } from "~/hooks/useFeatureFlags";
 import { useServerConfig } from "~/rpc/serverState";
 import { useDirectMachineBaseUrl } from "~/hooks/useDirectMachineAddress";
 import { useMachineLabels } from "~/hooks/useMachineRows";
@@ -1389,7 +1390,10 @@ function SavedBackendListRow({
   // A box's Uno name, not the guest hostname its daemon reports.
   const displayLabel = machineLabel ?? descriptorLabel ?? record.label;
   const statusTooltip = getSavedBackendStatusTooltip(runtime, record, nowMs);
-  const versionMismatch = resolveServerConfigVersionMismatch(runtime?.serverConfig);
+  const unoWorkV2 = useFeatureFlag("unoWorkV2");
+  const versionMismatch = resolveServerConfigVersionMismatch(runtime?.serverConfig, {
+    decoupledClientServer: unoWorkV2,
+  });
   const metadataBits = [
     record.desktopSsh ? `SSH ${formatDesktopSshTarget(record.desktopSsh)}` : null,
     roleLabel,
@@ -1420,8 +1424,9 @@ function SavedBackendListRow({
           {versionMismatch ? (
             <p className="flex items-center gap-1 text-warning text-xs">
               <TriangleAlertIcon className="size-3.5 shrink-0" />
-              Version drift: client {versionMismatch.clientVersion}, server{" "}
-              {versionMismatch.serverVersion}.
+              {versionMismatch.protocolIncompatible
+                ? versionMismatch.hint
+                : `Version drift: client ${versionMismatch.clientVersion}, server ${versionMismatch.serverVersion}.`}
             </p>
           ) : null}
         </div>
@@ -1604,8 +1609,11 @@ export function ConnectionsSettings() {
   const [pendingDesktopServerExposureMode, setPendingDesktopServerExposureMode] = useState<
     DesktopServerExposureState["mode"] | null
   >(null);
+  const unoWorkV2 = useFeatureFlag("unoWorkV2");
   const primaryServerConfig = useServerConfig();
-  const primaryVersionMismatch = resolveServerConfigVersionMismatch(primaryServerConfig);
+  const primaryVersionMismatch = resolveServerConfigVersionMismatch(primaryServerConfig, {
+    decoupledClientServer: unoWorkV2,
+  });
   const [isAdvertisedEndpointListExpanded, setIsAdvertisedEndpointListExpanded] = useState(false);
   const defaultAdvertisedEndpointKey = useUiStateStore(
     (state) => state.defaultAdvertisedEndpointKey,
@@ -2552,13 +2560,17 @@ export function ConnectionsSettings() {
           <SettingsSection title="Manage local backend">
             {primaryVersionMismatch ? (
               <SettingsRow
-                title="Version drift"
+                title={
+                  primaryVersionMismatch.protocolIncompatible
+                    ? "Protocol incompatibility"
+                    : "Version drift"
+                }
                 description={
                   <span className="flex items-center gap-1 text-warning">
                     <TriangleAlertIcon className="size-3.5 shrink-0" />
-                    Client {primaryVersionMismatch.clientVersion}, server{" "}
-                    {primaryVersionMismatch.serverVersion}. Sync them if RPC calls or reconnects
-                    fail.
+                    {primaryVersionMismatch.protocolIncompatible
+                      ? primaryVersionMismatch.hint
+                      : `Client ${primaryVersionMismatch.clientVersion}, server ${primaryVersionMismatch.serverVersion}. Sync them if RPC calls or reconnects fail.`}
                   </span>
                 }
               />

@@ -10,7 +10,7 @@ export const Route = createFileRoute("/settings/assistant")({
   beforeLoad: () => {
     const primary = readPrimaryEnvironmentDescriptor();
     if (!primary) {
-      throw redirect({ to: "/settings/app/general", replace: true });
+      throw redirect({ to: "/settings/account", replace: true });
     }
     throw redirect({
       to: "/settings/environment/$environmentId/assistants",

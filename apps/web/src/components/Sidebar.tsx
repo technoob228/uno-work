@@ -283,6 +283,7 @@ import {
   SidebarDPlaces,
   UnoFace,
 } from "./sidebar/SidebarDParts";
+import { Uno2SidebarNav } from "./uno2/Uno2SidebarNav";
 import {
   LegacySidebarDChatsBar,
   SidebarDChatsBar,
@@ -1992,6 +1993,7 @@ export default function Sidebar() {
   const setupPreviewName = useSetupProjectPreview((state) => state.name);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const allMachinesSidebar = useFeatureFlag("allMachinesSidebar");
+  const unoWorkV2 = useFeatureFlag("unoWorkV2");
   // Labs "Sidebar view menu" (w0138 p5): the title menu, One list / Inbox
   // with the project on each row, computers. Off — the 0.0.137 sidebar.
   const sidebarViewMenu = useFeatureFlag("sidebarViewMenu");
@@ -5198,14 +5200,25 @@ export default function Sidebar() {
       <MachineIdentityProvider identities={machineIdentities}>
         <SidebarDComputersProvider computers={dComputers}>
           <SidebarDHeader isElectron={isElectron} />
-          <SidebarGroup className="shrink-0 px-[var(--sidebar-content-inset)] pt-0.5 pb-1">
-            {/* Sidebar D (0.0.105): Files, Apps & sites, Needs you when something
-              waits; the chats below with Uno pinned first. Settings and the
-              account live in the menu on top. */}
-            <SidebarSetupRow />
-            <SidebarDPlaces />
-          </SidebarGroup>
-          {dChatList(false)}
+          {unoWorkV2 ? (
+            <>
+              <SidebarGroup className="shrink-0 px-[var(--sidebar-content-inset)] pt-0.5 pb-0 empty:hidden">
+                <SidebarSetupRow />
+              </SidebarGroup>
+              <Uno2SidebarNav threadCount={totalThreadCount} workbenchSlot={dChatList(false)} />
+            </>
+          ) : (
+            <>
+              <SidebarGroup className="shrink-0 px-[var(--sidebar-content-inset)] pt-0.5 pb-1">
+                {/* Sidebar D (0.0.105): Files, Apps & sites, Needs you when something
+                  waits; the chats below with Uno pinned first. Settings and the
+                  account live in the menu on top. */}
+                <SidebarSetupRow />
+                <SidebarDPlaces />
+              </SidebarGroup>
+              {dChatList(false)}
+            </>
+          )}
           <SidebarFooter className="gap-1 px-[var(--sidebar-content-inset)] py-1 empty:hidden">
             <SidebarThreadUndoNotice />
             <SidebarUpdatePill />
@@ -5215,7 +5228,7 @@ export default function Sidebar() {
                 <div
                   ref={dPanelRef}
                   role="dialog"
-                  aria-label="Chats"
+                  aria-label={unoWorkV2 ? "Сессии / Верстак" : "Chats"}
                   data-testid="sidebar-chats-panel"
                   onPointerEnter={() => sidebarDPanel.enterPanel()}
                   onPointerLeave={() => sidebarDPanel.leave()}
@@ -5228,7 +5241,9 @@ export default function Sidebar() {
                   style={{ left: SIDEBAR_D_RAIL_WIDTH }}
                 >
                   <div className="flex h-11 shrink-0 items-center gap-2 px-4 pt-1">
-                    <span className="flex-1 text-sm font-semibold">Chats</span>
+                    <span className="flex-1 text-sm font-semibold">
+                      {unoWorkV2 ? "Сессии / Верстак" : "Chats"}
+                    </span>
                     <Tooltip>
                       <TooltipTrigger
                         render={

@@ -19,17 +19,19 @@ import { readStaleBundleMachine } from "../staleBundleMachine";
 import { selectSidebarThreadsForEnvironment, useStore } from "../store";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { useUiStateStore } from "../uiStateStore";
+import { useFeatureFlag } from "./useFeatureFlags";
 import { useSettings } from "./useSettings";
 
 export function useSwitchEnvironment() {
   const navigate = useNavigate();
+  const unoWorkV2 = useFeatureFlag("unoWorkV2");
   const setActiveEnvironmentId = useStore((state) => state.setActiveEnvironmentId);
   const sidebarThreadSortOrder = useSettings((settings) => settings.sidebarThreadSortOrder);
 
   return useCallback(
     (environmentId: EnvironmentId, options?: { readonly landing?: "computer" }) => {
       const reloadUrl = switchReloadUrl(
-        currentStaleBundlePage(),
+        currentStaleBundlePage({ cloudBotMode: unoWorkV2 }),
         readStaleBundleMachine(environmentId),
         options?.landing === "computer" ? "/computer" : undefined,
       );
@@ -59,6 +61,6 @@ export function useSwitchEnvironment() {
       }
       void navigate({ to: "/" });
     },
-    [navigate, setActiveEnvironmentId, sidebarThreadSortOrder],
+    [navigate, setActiveEnvironmentId, sidebarThreadSortOrder, unoWorkV2],
   );
 }

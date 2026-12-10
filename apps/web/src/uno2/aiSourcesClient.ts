@@ -1,0 +1,569 @@
+/**
+ * Typed HTTP client & routing policy logic for AI Sources
+ * (`/api/v1/ai/sources`, `/api/v1/ai/sources/policy`, CONTRACTS.md §1).
+ *
+ * Uses `accountRequest` when signed in to Uno (desktop keychain or `/_account`
+ * proxy) or an explicit base URL, with seamless local stateful demo fallback so
+ * Uno Work 2.0 UI works immediately before/alongside backend rollout.
+ *
+ * @module uno2/aiSourcesClient
+ */
+import { accountRequest, accountTransport } from "../account/unoAccount";
+import type {
+  AISource,
+  AISourceKind,
+  AISourceProvider,
+  AISourceRole,
+  AISourcesSnapshot,
+  AISourceStatus,
+  CreateAISourceInput,
+  ReportQuotaInput,
+  RoutingPolicy,
+  UpdateAISourceInput,
+} from "./types";
+import type { ClientTransportMode } from "./fluidBotsClient";
+
+export const AI_SOURCES_ROLES: readonly AISourceRole[] = ["voice", "coder", "deep", "distill"];
+
+export const AI_SOURCE_PROVIDERS: readonly AISourceProvider[] = [
+  "gemini",
+  "anthropic",
+  "openai",
+  "openrouter",
+  "uno",
+  "custom",
+];
+
+export const AI_SOURCE_PROVIDER_LABELS: Readonly<Record<AISourceProvider, string>> = {
+  gemini: "Google Gemini",
+  anthropic: "Anthropic Claude",
+  openai: "OpenAI",
+  openrouter: "OpenRouter",
+  uno: "Uno AI",
+  custom: "Свой / vLLM",
+};
+
+export const AI_SOURCE_KIND_LABELS: Readonly<Record<AISourceKind, string>> = {
+  api_key: "API-ключ",
+  oauth_gateway: "OAuth",
+  harness_host: "Харнесс-узел",
+};
+
+export const AI_SOURCE_ROLE_META: Readonly<
+  Record<AISourceRole, { readonly label: string; readonly description: string }>
+> = {
+  voice: {
+    label: "Голос бота (voice)",
+    description: "Быстрый микротред на каждое сообщение (1–2 с)",
+  },
+  coder: {
+    label: "Исполнитель кода (coder)",
+    description: "Сфокусированные рабочие задачи без компактов",
+  },
+  deep: {
+    label: "Глубокий анализ (deep)",
+    description: "Архитектура, сложный дебаг и планирование",
+  },
+  distill: {
+    label: "Дистилляция памяти (distill)",
+    description: "Фоновая выжимка устойчивых фактов и решений",
+  },
+};
+
+export const DEFAULT_ROUTING_POLICY: RoutingPolicy = {
+  voice: { prefer_providers: ["gemini", "openrouter"], reasoning: "low", fallback: true },
+  coder: {
+    prefer_providers: ["anthropic", "openai", "gemini"],
+    reasoning: "medium",
+    fallback: true,
+  },
+  deep: { prefer_providers: ["anthropic", "gemini", "openai"], reasoning: "high", fallback: true },
+  distill: { prefer_providers: ["gemini", "openrouter"], reasoning: "none", fallback: true },
+};
+
+export function effectiveSourceStatus(
+  source: AISource,
+  nowMs: number = Date.now(),
+): AISourceStatus {
+  if (!source.enabled) return "disabled";
+  if (source.status === "auth_required") return "auth_required";
+  if (source.cooldown_until) {
+    const untilMs = Date.parse(source.cooldown_until);
+    if (Number.isFinite(untilMs) && untilMs > nowMs) {
+      return "cooldown";
+    }
+  }
+  if (source.status === "cooldown" && !source.cooldown_until) {
+    return "cooldown";
+  }
+  return "ready";
+}
+
+export function cooldownRemainingSeconds(
+  cooldownUntil: string | null | undefined,
+  nowMs: number = Date.now(),
+): number {
+  if (!cooldownUntil) return 0;
+  const untilMs = Date.parse(cooldownUntil);
+  if (!Number.isFinite(untilMs) || untilMs <= nowMs) return 0;
+  return Math.ceil((untilMs - nowMs) / 1000);
+}
+
+export function formatCooldownRemaining(
+  cooldownUntil: string | null | undefined,
+  nowMs: number = Date.now(),
+): string | null {
+  const secs = cooldownRemainingSeconds(cooldownUntil, nowMs);
+  if (secs <= 0) return null;
+  const hours = Math.floor(secs / 3600);
+  const mins = Math.floor((secs % 3600) / 60);
+  const remSecs = secs % 60;
+  if (hours > 0) return `${hours}ч ${mins}м`;
+  if (mins > 0) return `${mins}м ${String(remSecs).padStart(2, "0")}с`;
+  return `${remSecs}с`;
+}
+
+export interface RoleRouteResolution {
+  readonly primary: AISource | null;
+  readonly spillover: AISource | null;
+  readonly coolingDown: readonly AISource[];
+}
+
+/**
+ * Selects the best ready source and spillover backup for an intelligence role,
+ * mirroring the backend router rules in CONTRACTS.md §1.2:
+ *   1. enabled + role included + effectiveStatus === "ready"
+ *   2. preferred provider order from `policy[role].prefer_providers`
+ *   3. lower `priority` number wins (multi-account ordering inside a provider)
+ */
+export function selectSourcesForRole(
+  sources: readonly AISource[],
+  policy: RoutingPolicy,
+  role: AISourceRole,
+  nowMs: number = Date.now(),
+): RoleRouteResolution {
+  const rule = policy[role];
+  const eligible = sources.filter((src) => src.enabled && src.roles.includes(role));
+  const coolingDown = eligible.filter((src) => effectiveSourceStatus(src, nowMs) === "cooldown");
+  const ready = eligible.filter((src) => effectiveSourceStatus(src, nowMs) === "ready");
+
+  const providerRank = (provider: AISourceProvider): number => {
+    const idx = rule.prefer_providers.indexOf(provider);
+    return idx === -1 ? 999 : idx;
+  };
+
+  const sorted = ready.toSorted((a, b) => {
+    const rankDiff = providerRank(a.provider) - providerRank(b.provider);
+    if (rankDiff !== 0) return rankDiff;
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    return a.label.localeCompare(b.label);
+  });
+
+  const preferredOnly = rule.fallback
+    ? sorted
+    : sorted.filter((src) => rule.prefer_providers.includes(src.provider));
+
+  return {
+    primary: preferredOnly[0] ?? null,
+    spillover: preferredOnly[1] ?? null,
+    coolingDown,
+  };
+}
+
+export interface ProviderSourceGroup {
+  readonly provider: AISourceProvider;
+  readonly label: string;
+  readonly sources: readonly AISource[];
+  readonly hasMultiAccount: boolean;
+}
+
+export function groupSourcesByProvider(
+  sources: readonly AISource[],
+): readonly ProviderSourceGroup[] {
+  const byProvider = new Map<AISourceProvider, AISource[]>();
+  for (const source of sources) {
+    const list = byProvider.get(source.provider) ?? [];
+    list.push(source);
+    byProvider.set(source.provider, list);
+  }
+  return AI_SOURCE_PROVIDERS.flatMap((provider) => {
+    const list = byProvider.get(provider);
+    if (!list || list.length === 0) return [];
+    const sorted = list.toSorted(
+      (a, b) => a.priority - b.priority || a.label.localeCompare(b.label),
+    );
+    return [
+      {
+        provider,
+        label: AI_SOURCE_PROVIDER_LABELS[provider],
+        sources: sorted,
+        hasMultiAccount: sorted.length > 1,
+      },
+    ];
+  });
+}
+
+export function validateCreateAISourceInput(input: CreateAISourceInput): string | null {
+  if (!input.label.trim()) return "Укажите название источника.";
+  if (!input.account_tag.trim()) return "Укажите тег аккаунта (например, personal или work).";
+  if (input.roles.length === 0) return "Выберите хотя бы одну роль интеллекта.";
+  if (!input.default_model.trim()) return "Укажите модель по умолчанию.";
+  if (input.kind === "api_key" && !(input.api_key?.trim() || input.secret?.trim())) {
+    return "Для типа «API-ключ» необходимо указать ключ.";
+  }
+  if (input.kind === "harness_host" && !input.harness_host_box_id && !input.computer_id?.trim()) {
+    return "Для «Харнесс-узла» выберите выделенный компьютер или Box ID.";
+  }
+  return null;
+}
+
+function makeSecretHint(secret: string | undefined): string | undefined {
+  const trimmed = secret?.trim();
+  if (!trimmed) return undefined;
+  return `...${trimmed.slice(-4)}`;
+}
+
+function seedDemoAISources(): AISourcesSnapshot {
+  const now = Date.now();
+  const isoNow = new Date(now).toISOString();
+  const cooldownIso = new Date(now + 14 * 60_000).toISOString();
+
+  return {
+    sources: [
+      {
+        id: "aisrc_gemini_personal",
+        label: "Gemini · личный Ultra",
+        provider: "gemini",
+        kind: "oauth_gateway",
+        account_tag: "personal",
+        priority: 10,
+        enabled: true,
+        roles: ["voice", "coder", "deep", "distill"],
+        default_model: "gemini-3-flash",
+        base_url: "",
+        harness_host_box_id: null,
+        status: "ready",
+        cooldown_until: null,
+        last_error: "",
+        created_at: "2026-12-01T10:00:00Z",
+        updated_at: isoNow,
+      },
+      {
+        id: "aisrc_anthropic_work",
+        label: "Claude Code · рабочий Max",
+        provider: "anthropic",
+        kind: "harness_host",
+        account_tag: "work",
+        priority: 10,
+        enabled: true,
+        roles: ["coder", "deep"],
+        default_model: "claude-sonnet-4.5",
+        base_url: "",
+        harness_host_box_id: 101,
+        computer_id: "harness-box",
+        harness_host_label: "harness-box (Always-On · без локального исполнения)",
+        status: "ready",
+        cooldown_until: null,
+        last_error: "",
+        created_at: "2026-12-02T10:00:00Z",
+        updated_at: isoNow,
+      },
+      {
+        id: "aisrc_anthropic_personal",
+        label: "Claude Code · личный Pro",
+        provider: "anthropic",
+        kind: "harness_host",
+        account_tag: "personal",
+        priority: 20,
+        enabled: true,
+        roles: ["coder", "deep"],
+        default_model: "claude-sonnet-4.5",
+        base_url: "",
+        harness_host_box_id: 204,
+        computer_id: "macbook-pro",
+        harness_host_label: "MacBook Pro (резервный харнесс-узел)",
+        status: "cooldown",
+        cooldown_until: cooldownIso,
+        last_error: "429 quota window reached — автоматический перелив на рабочий Max",
+        created_at: "2026-12-03T10:00:00Z",
+        updated_at: isoNow,
+      },
+      {
+        id: "aisrc_openai_work",
+        label: "OpenAI API · рабочий",
+        provider: "openai",
+        kind: "api_key",
+        account_tag: "work",
+        priority: 30,
+        enabled: true,
+        roles: ["coder", "deep"],
+        default_model: "gpt-5.3-codex",
+        base_url: "",
+        harness_host_box_id: null,
+        status: "ready",
+        cooldown_until: null,
+        last_error: "",
+        secret_hint: "...k9a2",
+        created_at: "2026-12-04T10:00:00Z",
+        updated_at: isoNow,
+      },
+      {
+        id: "aisrc_openrouter_fallback",
+        label: "OpenRouter · резервный пул",
+        provider: "openrouter",
+        kind: "api_key",
+        account_tag: "shared",
+        priority: 50,
+        enabled: true,
+        roles: ["voice", "distill"],
+        default_model: "google/gemini-3-flash",
+        base_url: "https://openrouter.ai/api/v1",
+        harness_host_box_id: null,
+        status: "ready",
+        cooldown_until: null,
+        last_error: "",
+        secret_hint: "...4f8e",
+        created_at: "2026-12-05T10:00:00Z",
+        updated_at: isoNow,
+      },
+    ],
+    policy: { ...DEFAULT_ROUTING_POLICY },
+  };
+}
+
+export interface AISourcesClientOptions {
+  readonly baseUrl?: string | null | undefined;
+  readonly fetchImpl?: typeof fetch | undefined;
+  readonly fallbackToDemo?: boolean | undefined;
+  readonly useAccountRequest?: boolean | undefined;
+}
+
+export interface AISourcesClient {
+  readonly getMode: () => ClientTransportMode;
+  readonly getSnapshot: () => Promise<AISourcesSnapshot>;
+  readonly createSource: (input: CreateAISourceInput) => Promise<AISource>;
+  readonly updateSource: (id: string, patch: UpdateAISourceInput) => Promise<AISource>;
+  readonly deleteSource: (id: string) => Promise<void>;
+  readonly updatePolicy: (policy: RoutingPolicy) => Promise<RoutingPolicy>;
+  readonly reportQuota: (id: string, input: ReportQuotaInput) => Promise<AISource>;
+}
+
+export function createDemoAISourcesStore(): AISourcesClient {
+  let state = seedDemoAISources();
+
+  return {
+    getMode: () => "demo",
+    async getSnapshot() {
+      return {
+        sources: [...state.sources],
+        policy: { ...state.policy },
+      };
+    },
+    async createSource(input) {
+      const error = validateCreateAISourceInput(input);
+      if (error) throw new Error(error);
+      const now = new Date().toISOString();
+      const hint = makeSecretHint(input.api_key ?? input.secret);
+      const created: AISource = {
+        id: `aisrc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        label: input.label.trim(),
+        provider: input.provider,
+        kind: input.kind,
+        account_tag: input.account_tag.trim(),
+        priority: input.priority,
+        enabled: input.enabled ?? true,
+        roles: [...input.roles],
+        default_model: input.default_model.trim(),
+        base_url: input.base_url?.trim() ?? "",
+        harness_host_box_id: input.harness_host_box_id ?? null,
+        ...(input.computer_id !== undefined ? { computer_id: input.computer_id } : {}),
+        ...(input.harness_host_label !== undefined
+          ? { harness_host_label: input.harness_host_label }
+          : {}),
+        status: input.enabled === false ? "disabled" : "ready",
+        cooldown_until: null,
+        last_error: "",
+        ...(hint ? { secret_hint: hint } : {}),
+        created_at: now,
+        updated_at: now,
+      };
+      state = { ...state, sources: [...state.sources, created] };
+      return created;
+    },
+    async updateSource(id, patch) {
+      const now = new Date().toISOString();
+      let updated: AISource | null = null;
+      const hint = makeSecretHint(patch.api_key ?? patch.secret);
+      state = {
+        ...state,
+        sources: state.sources.map((src) => {
+          if (src.id !== id) return src;
+          const nextEnabled = patch.enabled ?? src.enabled;
+          updated = {
+            ...src,
+            ...(patch.label !== undefined ? { label: patch.label.trim() } : {}),
+            ...(patch.account_tag !== undefined ? { account_tag: patch.account_tag.trim() } : {}),
+            ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+            enabled: nextEnabled,
+            ...(patch.roles !== undefined ? { roles: [...patch.roles] } : {}),
+            ...(patch.default_model !== undefined
+              ? { default_model: patch.default_model.trim() }
+              : {}),
+            ...(patch.base_url !== undefined ? { base_url: patch.base_url.trim() } : {}),
+            ...(patch.harness_host_box_id !== undefined
+              ? { harness_host_box_id: patch.harness_host_box_id }
+              : {}),
+            ...(patch.computer_id !== undefined ? { computer_id: patch.computer_id } : {}),
+            ...(patch.harness_host_label !== undefined
+              ? { harness_host_label: patch.harness_host_label }
+              : {}),
+            ...(hint ? { secret_hint: hint } : {}),
+            status: !nextEnabled ? "disabled" : src.status === "disabled" ? "ready" : src.status,
+            updated_at: now,
+          };
+          return updated;
+        }),
+      };
+      if (!updated) throw new Error(`Источник "${id}" не найден.`);
+      return updated;
+    },
+    async deleteSource(id) {
+      state = { ...state, sources: state.sources.filter((src) => src.id !== id) };
+    },
+    async updatePolicy(policy) {
+      state = { ...state, policy: { ...policy } };
+      return state.policy;
+    },
+    async reportQuota(id, input) {
+      const now = Date.now();
+      const cooldownUntil =
+        input.cooldown_until ??
+        new Date(now + (input.cooldown_seconds ?? 600) * 1000).toISOString();
+      let updated: AISource | null = null;
+      state = {
+        ...state,
+        sources: state.sources.map((src) => {
+          if (src.id !== id) return src;
+          updated = {
+            ...src,
+            status: "cooldown",
+            cooldown_until: cooldownUntil,
+            last_error: input.reason ?? "429 quota cooldown — перелив активен",
+            updated_at: new Date(now).toISOString(),
+          };
+          return updated;
+        }),
+      };
+      if (!updated) throw new Error(`Источник "${id}" не найден.`);
+      return updated;
+    },
+  };
+}
+
+export function createAISourcesClient(options: AISourcesClientOptions = {}): AISourcesClient {
+  const envUrl = (
+    import.meta.env as Record<string, string | undefined> | undefined
+  )?.VITE_AI_SOURCES_URL?.trim();
+  const baseUrl =
+    options.baseUrl !== undefined
+      ? options.baseUrl?.trim().replace(/\/+$/, "") || null
+      : envUrl?.replace(/\/+$/, "") || null;
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const fallbackToDemo = options.fallbackToDemo ?? true;
+  const useAccount = options.useAccountRequest ?? true;
+  const demo = createDemoAISourcesStore();
+  let mode: ClientTransportMode =
+    baseUrl || (useAccount && accountTransport() !== "none") ? "live" : "demo";
+
+  const callApi = async <T>(
+    method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
+    path: string,
+    body: unknown,
+    fallback: () => Promise<T>,
+  ): Promise<T> => {
+    try {
+      if (baseUrl) {
+        const response = await fetchImpl(`${baseUrl}${path}`, {
+          method,
+          headers: body === undefined ? {} : { "Content-Type": "application/json" },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+        if (!response.ok) {
+          if (fallbackToDemo && (response.status === 404 || response.status >= 500)) {
+            mode = "demo";
+            return fallback();
+          }
+          throw new Error(`HTTP ${response.status}`);
+        }
+        mode = "live";
+        if (response.status === 204) return undefined as T;
+        return (await response.json()) as T;
+      }
+
+      if (useAccount && accountTransport() !== "none") {
+        const result = await accountRequest(method, path, body);
+        mode = "live";
+        return result as T;
+      }
+
+      if (fallbackToDemo) {
+        mode = "demo";
+        return fallback();
+      }
+      throw new Error("AI Sources API недоступен: войдите в аккаунт Uno.");
+    } catch (error) {
+      if (fallbackToDemo) {
+        mode = "demo";
+        return fallback();
+      }
+      throw error;
+    }
+  };
+
+  return {
+    getMode: () => mode,
+    getSnapshot() {
+      return callApi<AISourcesSnapshot>("GET", "/api/v1/ai/sources", undefined, () =>
+        demo.getSnapshot(),
+      );
+    },
+    createSource(input) {
+      return callApi<AISource>("POST", "/api/v1/ai/sources", input, () => demo.createSource(input));
+    },
+    updateSource(id, patch) {
+      return callApi<AISource>("PATCH", `/api/v1/ai/sources/${encodeURIComponent(id)}`, patch, () =>
+        demo.updateSource(id, patch),
+      );
+    },
+    deleteSource(id) {
+      return callApi<void>(
+        "DELETE",
+        `/api/v1/ai/sources/${encodeURIComponent(id)}`,
+        undefined,
+        () => demo.deleteSource(id),
+      );
+    },
+    updatePolicy(policy) {
+      return callApi<RoutingPolicy>("PUT", "/api/v1/ai/sources/policy", policy, () =>
+        demo.updatePolicy(policy),
+      );
+    },
+    reportQuota(id, input) {
+      return callApi<AISource>(
+        "POST",
+        `/api/v1/ai/sources/${encodeURIComponent(id)}/report-quota`,
+        input,
+        () => demo.reportQuota(id, input),
+      );
+    },
+  };
+}
+
+let sharedAISourcesClient: AISourcesClient | null = null;
+
+export function getSharedAISourcesClient(): AISourcesClient {
+  if (!sharedAISourcesClient) {
+    sharedAISourcesClient = createAISourcesClient();
+  }
+  return sharedAISourcesClient;
+}

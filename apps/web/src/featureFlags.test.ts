@@ -16,6 +16,8 @@ describe("feature flags", () => {
   it("turns inbox sections on by default and the all-machines sidebar off", () => {
     expect(resolveFeatureFlag({}, "inboxSections")).toBe(true);
     expect(resolveFeatureFlag(undefined, "allMachinesSidebar")).toBe(false);
+    expect(resolveFeatureFlag({}, "unoWorkV2")).toBe(true);
+    expect(resolveFeatureFlag({ unoWorkV2: false }, "unoWorkV2")).toBe(false);
   });
 
   it("reads the all-machines sidebar choice stored under the old sidebarInbox key", () => {

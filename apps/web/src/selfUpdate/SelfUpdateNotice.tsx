@@ -20,6 +20,10 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from "../components/
 import { Button } from "../components/ui/button";
 import { Spinner } from "../components/ui/spinner";
 import { isElectron } from "../env";
+import { usePrimaryEnvironmentDescriptor } from "../environments/primary";
+import { useSavedEnvironmentRuntimeStore } from "../environments/runtime";
+import { useFeatureFlag } from "../hooks/useFeatureFlags";
+import { useServerConfig } from "../rpc/serverState";
 import { cn } from "../lib/utils";
 import {
   PAGE_LOADED_AT,
@@ -55,6 +59,18 @@ export interface SelfUpdateController {
 
 export function useSelfUpdate(environmentId: EnvironmentId | null): SelfUpdateController {
   const queryClient = useQueryClient();
+  const unoWorkV2 = useFeatureFlag("unoWorkV2");
+  const primaryDescriptor = usePrimaryEnvironmentDescriptor();
+  const primaryServerConfig = useServerConfig();
+  const runtime = useSavedEnvironmentRuntimeStore((state) =>
+    environmentId ? state.byId[environmentId] : undefined,
+  );
+  const handProtocol =
+    environmentId && primaryDescriptor?.environmentId === environmentId
+      ? (primaryServerConfig?.environment.handProtocol ?? primaryDescriptor.handProtocol ?? null)
+      : (runtime?.serverConfig?.environment.handProtocol ??
+        runtime?.descriptor?.handProtocol ??
+        null);
   const query = useQuery(selfUpdateQueryOptions(environmentId));
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
@@ -108,8 +124,10 @@ export function useSelfUpdate(environmentId: EnvironmentId | null): SelfUpdateCo
         clientVersion: APP_VERSION,
         now: Date.now(),
         pageLoadedAt: PAGE_LOADED_AT,
+        handProtocol,
+        cloudBotMode: unoWorkV2,
       }),
-    [query.data],
+    [handProtocol, query.data, unoWorkV2],
   );
   const key = view && "key" in view ? view.key : null;
   const dismissed =
@@ -256,6 +274,19 @@ function noticeParts(update: SelfUpdateController, size: "xs" | "sm"): NoticePar
             onClick={update.askToUpdate}
           >
             {COPY.tryAgain}
+          </Button>
+        ) : null,
+        dismissable: true,
+      };
+    case "protocol_incompatible":
+      return {
+        variant: "warning",
+        icon: <TriangleAlertIcon />,
+        title: `Несовместимый протокол (${view.protocol})`,
+        description: view.message,
+        actions: view.canUpdate ? (
+          <Button size={size} variant="outline" onClick={update.askToUpdate}>
+            {COPY.update}
           </Button>
         ) : null,
         dismissable: true,

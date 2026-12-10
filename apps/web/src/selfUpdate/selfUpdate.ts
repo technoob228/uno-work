@@ -12,6 +12,11 @@ import {
   environmentFetchResponse,
   isEnvironmentHttpError,
 } from "../environments/http/target";
+import {
+  evaluateHandProtocolCompatibility,
+  normalizeHandProtocol,
+  shouldSuppressVersionMismatchBanner,
+} from "../uno2/handProtocol";
 
 /** Mirrors `SelfUpdateStatus` in apps/server/src/selfUpdate.ts. */
 export interface SelfUpdateStatus {
@@ -189,6 +194,13 @@ export type SelfUpdateView =
       readonly canRetry: boolean;
       readonly version: string | null;
       readonly key: string;
+    }
+  | {
+      readonly kind: "protocol_incompatible";
+      readonly protocol: string;
+      readonly message: string;
+      readonly canUpdate: boolean;
+      readonly key: string;
     };
 
 function isFresh(finishedAt: string | null, now: number): boolean {
@@ -206,7 +218,32 @@ export function resolveSelfUpdateView(input: {
   readonly now: number;
   /** When this page was loaded: a page loaded after the update is already the new one. */
   readonly pageLoadedAt: number;
+  /** Thin compute hand protocol (e.g. "hand_protocol_v1"). */
+  readonly handProtocol?: string | null | undefined;
+  /** Uno Work 2.0 cloud-bot mode decouples client version from server releases. */
+  readonly cloudBotMode?: boolean | undefined;
 }): SelfUpdateView | null {
+  const normalizedProtocol = normalizeHandProtocol(input.handProtocol);
+  if (normalizedProtocol !== null) {
+    const compat = evaluateHandProtocolCompatibility({
+      handProtocol: normalizedProtocol,
+      serverVersion: input.status?.currentVersion ?? null,
+      clientVersion: input.clientVersion,
+      cloudBotMode: input.cloudBotMode,
+    });
+    if (!compat.compatible) {
+      return {
+        kind: "protocol_incompatible",
+        protocol: normalizedProtocol,
+        message:
+          compat.warning ??
+          `Несовместимый протокол ${normalizedProtocol}. Требуется hand_protocol_v1.`,
+        canUpdate: Boolean(input.status?.canUpdate),
+        key: `protocol:${normalizedProtocol}`,
+      };
+    }
+  }
+
   const status = input.status;
   if (!status?.supported) return null;
   if (status.state === "updating") {
@@ -239,6 +276,16 @@ export function resolveSelfUpdateView(input: {
     };
   }
   if (status.available && status.latestVersion) {
+    // Uno Work 2.0: thin hands (`hand_protocol_v1`) and cloud-bot mode do NOT
+    // nag to bump the VPS daemon on every client release.
+    if (
+      shouldSuppressVersionMismatchBanner({
+        handProtocol: normalizedProtocol,
+        cloudBotMode: input.cloudBotMode,
+      })
+    ) {
+      return null;
+    }
     return {
       kind: "available",
       version: status.latestVersion,

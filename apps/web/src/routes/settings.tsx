@@ -29,14 +29,14 @@ import {
 } from "../components/settings/settingsScope";
 import {
   environmentSettingsPath,
-  settingsLandingPath,
   type EnvironmentSettingsSection,
 } from "../components/settings/settingsScopeRoutes";
 import {
   SIMPLE_SETTINGS_LANDING,
+  SIMPLE_SETTINGS_PATHS,
   isSimpleSettingsPath,
 } from "../components/settings/settingsNavGroups";
-import { readDevMode, useDevMode } from "../devMode";
+import { useDevMode } from "../devMode";
 import {
   SettingsScopeBadgeContext,
   settingsScopeBadgeInfo,
@@ -45,9 +45,8 @@ import {
 import { Button } from "../components/ui/button";
 import { SidebarInset } from "../components/ui/sidebar";
 import { isElectron } from "../env";
-import { readPrimaryEnvironmentDescriptor, usePrimaryEnvironmentId } from "../environments/primary";
+import { usePrimaryEnvironmentId } from "../environments/primary";
 import { useActiveMachine } from "../hooks/useActiveMachine";
-import { useSavedEnvironmentRegistryStore } from "../environments/runtime";
 import { useUiStateStore } from "../uiStateStore";
 import { LITE_HOME_PATH } from "../lite/webLite";
 import { SidebarShowButton } from "../components/sidebar/SidebarShowButton";
@@ -142,10 +141,18 @@ function SettingsContentLayout() {
   const rawSearch = Route.useSearch();
   const pathEnvironmentId =
     scopeModel.location.kind === "environment" ? scopeModel.location.environmentId : null;
+  const { environmentId: activeEnvironmentId } = useActiveMachine();
   const scopeSearch = useMemo<SettingsScopeSearch>(() => {
     if (pageScope?.kind === "scoped") return effectiveScopeSearch(rawSearch, pathEnvironmentId);
-    return pathEnvironmentId === null ? {} : { machine: pathEnvironmentId };
-  }, [pageScope?.kind, pathEnvironmentId, rawSearch]);
+    if (pathEnvironmentId !== null) return { machine: pathEnvironmentId };
+    // A page about one computer outside the machine paths (Settings → Computer
+    // settings): the computer picked in its sentence, else the active one.
+    if (pageScope?.kind === "computer") {
+      const picked = effectiveScopeSearch(rawSearch, null).machine ?? activeEnvironmentId;
+      return picked ? { machine: picked } : {};
+    }
+    return {};
+  }, [activeEnvironmentId, pageScope?.kind, pathEnvironmentId, rawSearch]);
   const section = scopeModel.location.section;
   const selectScope = useCallback(
     (next: SettingsScopeSearch) => {
@@ -172,11 +179,10 @@ function SettingsContentLayout() {
     [location.pathname, navigate, pathEnvironmentId, section],
   );
   // Restoring defaults only ever resets this device's own preferences, so it
-  // is offered on the app scope's general page and nowhere else — a button
-  // that could mean "reset a daemon" depending on the page would be worse
-  // than no button.
-  const showRestoreDefaults =
-    location.pathname === "/settings/app/general" || location.pathname === SIMPLE_SETTINGS_LANDING;
+  // is offered on the app's General page and nowhere else — a button that
+  // could mean "reset a daemon" (or the account) depending on the page would
+  // be worse than no button.
+  const showRestoreDefaults = location.pathname === SIMPLE_SETTINGS_PATHS.general;
   const handleRestored = () => setRestoreSignal((value) => value + 1);
   const navigateBackWithinApp = useCallback(() => {
     if (canGoBack) {
@@ -280,23 +286,9 @@ export const Route = createFileRoute("/settings")({
       throw redirect({ to: "/pair", replace: true });
     }
 
-    if (location.pathname === "/settings" && !readDevMode()) {
-      throw redirect({ to: SIMPLE_SETTINGS_LANDING, replace: true });
-    }
+    // One door, with or without Dev mode (09.12): Settings opens on Account.
     if (location.pathname === "/settings") {
-      // Come back to the machine the user was configuring last, as long as
-      // the app still knows it; otherwise the app's own general page.
-      const primaryId = readPrimaryEnvironmentDescriptor()?.environmentId ?? null;
-      const savedIds = Object.values(useSavedEnvironmentRegistryStore.getState().byId).map(
-        (record) => record.environmentId,
-      );
-      throw redirect({
-        to: settingsLandingPath({
-          memory: useUiStateStore.getState().settingsScopeMemory,
-          knownEnvironmentIds: primaryId ? [primaryId, ...savedIds] : savedIds,
-        }),
-        replace: true,
-      });
+      throw redirect({ to: SIMPLE_SETTINGS_LANDING, replace: true });
     }
   },
   component: SettingsRouteLayout,

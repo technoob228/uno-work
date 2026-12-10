@@ -161,6 +161,13 @@ export const FEATURE_FLAGS = [
       "Requests from agents for a window to production show in the Inbox, Needs you and on Home: deny, close or freeze from here. Only for the team's approvers.",
     default: false,
   },
+  {
+    key: "unoWorkV2",
+    label: "Uno Work 2.0 (Боты · Приложения · AI Sources · Компьютеры)",
+    description:
+      "Новый верхний сайдбар Uno Work 2.0 из четырёх сущностей, флюидные боты без привязки к ВМ, единый пул AI Sources и тонкий протокол компьютеров hand_protocol_v1. Ручные треды сворачиваются в «Сессии / Верстак».",
+    default: true,
+  },
 ] as const satisfies readonly FeatureFlagDefinition[];
 
 export type FeatureFlagKey = (typeof FEATURE_FLAGS)[number]["key"];

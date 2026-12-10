@@ -27,6 +27,11 @@ import { APP_VERSION } from "./branding";
 import { isWorkProxyHost } from "./hooks/useDirectMachineAddress";
 import { isElectron } from "./env";
 import { isWebLite } from "./lite/flag";
+import {
+  evaluateHandProtocolCompatibility,
+  normalizeHandProtocol,
+  shouldSuppressVersionMismatchBanner,
+} from "./uno2/handProtocol";
 
 /** Console route on Work addresses: remember computer N and serve its interface. */
 export const WORK_OPEN_PATH = "/_work/open";
@@ -45,15 +50,20 @@ export interface StaleBundlePage {
   readonly isElectron: boolean;
   readonly isLite: boolean;
   readonly bundleVersion: string;
+  /** Uno Work 2.0 decoupled cloud-bot mode: client releases do not force VPS reloads. */
+  readonly cloudBotMode?: boolean | undefined;
 }
 
-export function currentStaleBundlePage(): StaleBundlePage {
+export function currentStaleBundlePage(options?: {
+  readonly cloudBotMode?: boolean | undefined;
+}): StaleBundlePage {
   return {
     onWorkProxyHost:
       typeof window !== "undefined" && isWorkProxyHost(window.location.hostname || ""),
     isElectron,
     isLite: isWebLite,
     bundleVersion: APP_VERSION,
+    ...(options?.cloudBotMode !== undefined ? { cloudBotMode: options.cloudBotMode } : {}),
   };
 }
 
@@ -64,6 +74,8 @@ export interface StaleBundleMachine {
   readonly unoBoxId: number | null;
   /** Its daemon version; null while not known (not connected yet). */
   readonly serverVersion: string | null;
+  /** Thin compute hand protocol (e.g. "hand_protocol_v1"). */
+  readonly handProtocol?: string | null | undefined;
 }
 
 function normalizeVersion(version: string | null | undefined): string | null {
@@ -109,15 +121,25 @@ export function switchReloadUrl(
 ): string | null {
   if (!page.onWorkProxyHost || page.isElectron || page.isLite) return null;
   if (target.isPrimary || target.unoBoxId === null || target.unoBoxId <= 0) return null;
+  if (
+    shouldSuppressVersionMismatchBanner({
+      handProtocol: target.handProtocol,
+      cloudBotMode: page.cloudBotMode,
+    })
+  ) {
+    return null;
+  }
   if (sameVersion(target.serverVersion, page.bundleVersion)) return null;
   return workMachineOpenUrl(target.unoBoxId, next);
 }
 
 export type StaleBundleNotice = {
-  /** The computer runs a newer interface than this page, or an older one. */
-  readonly kind: "newer" | "older";
+  /** The computer runs a newer interface, an older one, or an incompatible hand protocol. */
+  readonly kind: "newer" | "older" | "protocol_incompatible";
   readonly clientVersion: string;
   readonly serverVersion: string;
+  readonly handProtocol?: string | null;
+  readonly protocolWarning?: string | null;
   /** Full page load that fixes it: a plain reload or the computer's address. */
   readonly reload: { readonly kind: "reload" } | { readonly kind: "open"; readonly url: string };
   /** Stable per (computer, page version, computer version) for "Later". */
@@ -126,15 +148,35 @@ export type StaleBundleNotice = {
 
 /**
  * The global notice for the computer in use, or null. Shown only where a
- * full load gives the person the matching interface:
- *   - the computer that served the page updated itself → a reload;
- *   - another Uno computer on a Work address → its address;
- * never in the desktop app or lite, never when the version is unknown.
+ * full load gives the person the matching interface — and NEVER for a thin
+ * compute hand speaking a compatible `hand_protocol_v1` (or in Uno Work 2.0
+ * cloud bot mode unless the protocol itself is incompatible).
  */
 export function resolveStaleBundleNotice(
   page: StaleBundlePage,
   active: StaleBundleMachine & { readonly environmentId: string },
 ): StaleBundleNotice | null {
+  const handProtocol = normalizeHandProtocol(active.handProtocol);
+  if (handProtocol !== null) {
+    const compat = evaluateHandProtocolCompatibility({
+      handProtocol,
+      serverVersion: active.serverVersion,
+      clientVersion: page.bundleVersion,
+      cloudBotMode: page.cloudBotMode,
+    });
+    if (compat.compatible) return null;
+    return {
+      kind: "protocol_incompatible",
+      clientVersion: normalizeVersion(page.bundleVersion) ?? page.bundleVersion,
+      serverVersion: normalizeVersion(active.serverVersion) ?? "unknown",
+      handProtocol,
+      protocolWarning: compat.warning,
+      reload: { kind: "reload" },
+      key: `${active.environmentId}:protocol:${handProtocol}`,
+    };
+  }
+
+  if (page.cloudBotMode === true) return null;
   if (page.isElectron || page.isLite) return null;
   const client = normalizeVersion(page.bundleVersion);
   const server = normalizeVersion(active.serverVersion);
@@ -239,6 +281,10 @@ export const STALE_BUNDLE_COPY = {
     `Reload to use ${version}. Your chats and files stay as they are.`,
   olderTitle: (label: string, version: string) => `${label} runs Uno Work ${version}`,
   olderBody: "Reload to open it in its own version. Your chats and files stay as they are.",
+  protocolIncompatibleTitle: (label: string, protocol: string) =>
+    `${label}: несовместимый протокол (${protocol})`,
+  protocolIncompatibleBody:
+    "Обновите агент uno-connect на компьютере или клиент Uno Work для поддержки hand_protocol_v1.",
   reload: "Reload",
   later: "Later",
 } as const;

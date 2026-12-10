@@ -20,13 +20,15 @@ export default flow("d-flag-off", async ({ page, url, step, shot }) => {
       throw new Error("D notes beside Uno without the flag");
   });
   await shot("sidebar");
-  await step("Settings: no Connectors, no Skills", async () => {
+  // 09.12 (settings overhaul): Connectors and Skills are always in Settings —
+  // the 28.10 gate hid Gmail & co. from people without the assistants update.
+  await step("Settings: Connectors and Skills without the flag too", async () => {
     await page.evaluate(() => window.__assistDemo.go("/settings"));
-    await page.getByText("Account & plan").first().waitFor({ timeout: 10_000 });
+    await page.getByTestId("settings-account").first().waitFor({ timeout: 10_000 });
     const nav = await page.locator("nav").allInnerTexts();
     const text = nav.join(" ");
-    if (text.includes("Skills") || text.includes("Connectors"))
-      throw new Error("Connectors/Skills in Settings without the flag");
+    if (!text.includes("Skills") || !text.includes("Connectors"))
+      throw new Error("Connectors/Skills missing from Settings");
   });
   await shot("settings");
 });

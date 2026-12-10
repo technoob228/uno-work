@@ -32,18 +32,19 @@ const SCOPED_MACHINE_SECTIONS: ReadonlySet<string> = new Set([
   "worktrees",
 ]);
 
+// Account and Connectors say who they belong to in their own heading (09.12).
 const OWNED_PATHS: Readonly<Record<string, SettingsPageOwner>> = {
-  [SIMPLE_SETTINGS_PATHS.account]: "account",
-  [SIMPLE_SETTINGS_PATHS.connectors]: "connectors",
   [SIMPLE_SETTINGS_PATHS.skills]: "skills",
   [SIMPLE_SETTINGS_PATHS.assistants]: "assistants",
-  [SIMPLE_SETTINGS_PATHS.computer]: "this-computer",
   [SIMPLE_SETTINGS_PATHS.developer]: "dev-mode",
   "/settings/vault": "credentials",
 };
 
 export function settingsPageScope(pathname: string): SettingsPageScope | null {
   if (pathname === SIMPLE_SETTINGS_PATHS.ai) return { kind: "scoped" };
+  // Computer settings: pick the computer right on the page (09.12), not by
+  // switching the active computer somewhere else first.
+  if (pathname === SIMPLE_SETTINGS_PATHS.computer) return { kind: "computer" };
   const owner = OWNED_PATHS[pathname];
   if (owner) return { kind: "owned", owner };
   const location = parseSettingsScopeLocation(pathname);
