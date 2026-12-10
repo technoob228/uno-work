@@ -8,6 +8,11 @@
 
 ---
 
+## v0.0.204 — 2026-12-09
+
+- Project icons now load for projects on remote and cloud computers (using bearer authentication instead of an unauthenticated image request that previously got 401), and reset cleanly when switching projects.
+- Project icon discovery now supports an explicit `.uno/icon.{svg,png,webp,jpg,ico}` override and searches nested folders (up to depth 3) for `favicon`, `icon`, or `logo` files in monorepos and multi-folder projects.
+
 ## v0.0.203 — 2026-12-09
 
 - Queued "Up next" messages no longer get stuck under an open question card or after Stop/error: a queued reply answers the open question card cleanly, stale permissions from an ended turn no longer block the queue, and paused queues show an explicit Resume action.
