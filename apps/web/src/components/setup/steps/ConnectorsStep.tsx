@@ -1104,10 +1104,8 @@ export function ConnectorsList(
   const signIn =
     gate === "sign-in" && environmentId !== null
       ? () =>
-          void navigate({
-            to: "/settings/environment/$environmentId/general",
-            params: { environmentId },
-          })
+          // Sign in to the Uno account — not the machine's raw API-key page (09.12).
+          void navigate({ to: "/settings/account" })
       : null;
   const showOwnServers =
     props.ownServers !== false && environmentId !== null && environmentId === primaryEnvironmentId;

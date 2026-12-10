@@ -6,11 +6,13 @@
  * from what is connected here.
  */
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronRightIcon, CloudIcon, GitBranchIcon, ServerIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { useState } from "react";
 
 import { DEMO_PROTOTYPE } from "../../demo/demoFlag";
 import { usePrimaryEnvironmentId } from "../../environments/primary";
+import { useMachineRows } from "../../hooks/useMachineRows";
 import { useMyComputers } from "../../localComputer/useMyComputers";
 import { AssistantAvatar, avatarImageOf } from "../assistants/AssistantAvatar";
 import { accessOf, connectorsLine } from "../assistants/assistantTeam.logic";
@@ -21,10 +23,62 @@ import { LocalComputerConnector } from "../localComputer/LocalComputerConnector"
 import { ConnectorsList } from "../setup/steps/ConnectorsStep";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 
+function WhereTile(props: {
+  readonly icon: ReactNode;
+  readonly title: string;
+  readonly where: string;
+  readonly detail: string;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-card px-3.5 py-3">
+      <span className="flex items-center gap-2 text-[13px] font-semibold">
+        <span className="text-muted-foreground [&_svg]:size-4">{props.icon}</span>
+        {props.title}
+      </span>
+      <span className="text-xs font-medium text-foreground">{props.where}</span>
+      <span className="text-xs text-muted-foreground">{props.detail}</span>
+    </div>
+  );
+}
+
+/**
+ * Where a connector works, before the list (Misha 09.12: "непонятно где они
+ * работают"): apps belong to the account and reach every computer; GitHub is
+ * git on the computers; a server of your own stays on one computer.
+ */
+function WhereConnectorsWork({ computerLabel }: { readonly computerLabel: string }) {
+  return (
+    <div className="grid gap-2 px-1 sm:grid-cols-3" data-testid="connectors-where">
+      <WhereTile
+        icon={<CloudIcon />}
+        title="Gmail, Drive, Notion"
+        where="Your Uno account · every computer"
+        detail="Uno and your agents use them on any of your computers. Each assistant gets only the apps you allow it."
+      />
+      <WhereTile
+        icon={<GitBranchIcon />}
+        title="GitHub"
+        where="Your Uno account · git on every computer"
+        detail="Clone, pull and push your repos from any of your computers."
+      />
+      <WhereTile
+        icon={<ServerIcon />}
+        title="Your own tools (MCP)"
+        where={`Only on ${computerLabel}`}
+        detail="A server you add by address works in chats on that computer."
+      />
+    </div>
+  );
+}
+
 export function ConnectorsSettings() {
   const navigate = useNavigate();
   const { items, loading } = useConnectorItems();
-  const myComputers = useMyComputers(usePrimaryEnvironmentId());
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const myComputers = useMyComputers(primaryEnvironmentId);
+  const primaryLabel =
+    useMachineRows().find((row) => row.environmentId === primaryEnvironmentId)?.label ??
+    "this computer";
   const team = useAssistantTeam().filter((member) => !member.revoked);
   const [details, setDetails] = useState(false);
   const connected = items.filter((item) => item.connected);
@@ -37,22 +91,22 @@ export function ConnectorsSettings() {
       <div className="flex flex-col gap-1 px-1" data-testid="settings-connectors">
         <h1 className="text-lg font-semibold">Connectors</h1>
         <p className="text-sm text-muted-foreground">
-          Apps your AI can work in. Connect once for your Uno account: Uno and your assistants use
-          Google Drive, Gmail and Notion as tools in their chats, within the apps you let each
-          assistant use. GitHub here is for git — clone and push your repos. You approve each one on
-          the app’s own page and can disconnect any time.
+          Apps your AI can work in: Gmail and Calendar, Google Drive, Notion, GitHub. Connect once,
+          approve on the app’s own page, disconnect any time.
         </p>
       </div>
 
-      {myComputers.enabled ? (
-        <SettingsSection title="Your computer">
-          <LocalComputerConnector />
-        </SettingsSection>
-      ) : null}
+      <WhereConnectorsWork computerLabel={primaryLabel} />
 
       <SettingsSection title={loading ? "Apps" : `Apps · ${connectedSummary(items)}`}>
         <ConnectorsList className="rounded-none border-0" />
       </SettingsSection>
+
+      {myComputers.enabled ? (
+        <SettingsSection title="Your own computer">
+          <LocalComputerConnector />
+        </SettingsSection>
+      ) : null}
 
       {/* Per-teammate access ships with the team (Misha 16.10); the mock shows it already. */}
       {DEMO_PROTOTYPE && team.length > 0 ? (
