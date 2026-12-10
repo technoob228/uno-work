@@ -24,7 +24,9 @@ import { CONSOLE_URL, consoleLinks } from "../../account/accountOverview";
 import { planTitle } from "../../account/billingModel";
 import { accountTransport, refreshAccountQueries } from "../../account/unoAccount";
 import { useActiveMachine } from "../../hooks/useActiveMachine";
+import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { useMachineRows } from "../../hooks/useMachineRows";
+import { useConnectedComputers } from "../../uno2/useUno2Computers";
 import { isLoopbackHostname } from "../../environments/primary";
 import { isWebApp } from "../../webMode";
 import { AccountSignInCta } from "../account/AccountSignInCta";
@@ -87,7 +89,10 @@ export function AccountSettings() {
   });
   const { environmentId } = useActiveMachine();
   const apiKey = useEnvironmentSettings(environmentId)?.uno?.apiKey ?? "";
-  const computers = useMachineRows();
+  const unoWorkV2 = useFeatureFlag("unoWorkV2");
+  const legacyComputers = useMachineRows();
+  const v2Computers = useConnectedComputers();
+  const computerCount = unoWorkV2 ? v2Computers.length : legacyComputers.length;
   const { items: connectorItems, loading: connectorsLoading } = useConnectorItems();
 
   const signOutOfDesktop = async (then: "stay" | "sign-in") => {
@@ -290,18 +295,18 @@ export function AccountSettings() {
           icon={<LayersIcon />}
           title="Computers"
           description={
-            computers.length === 1
-              ? "1 computer connected"
-              : `${computers.length} computers connected`
+            computerCount === 1 ? "1 computer connected" : `${computerCount} computers connected`
           }
           onClick={() => void navigate({ to: "/computers" })}
         />
-        <LinkRow
-          icon={<BotIcon />}
-          title="Assistants & phone (legacy)"
-          description="Uno and your assistants, Telegram, Slack, Uno Work on your phone."
-          onClick={() => void navigate({ to: "/settings/assistants-phone" })}
-        />
+        {unoWorkV2 ? null : (
+          <LinkRow
+            icon={<BotIcon />}
+            title="Assistants & phone (legacy)"
+            description="Uno and your assistants, Telegram, Slack, Uno Work on your phone."
+            onClick={() => void navigate({ to: "/settings/assistants-phone" })}
+          />
+        )}
       </SettingsSection>
     </SettingsPageContainer>
   );
