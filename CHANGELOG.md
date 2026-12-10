@@ -8,6 +8,13 @@
 
 ---
 
+## v0.0.206 — 2026-12-10
+
+- Overhauled Settings into a clean 8-item sidebar grouped by scope (Uno account, Workspace & AI, This app) with an inline Dev mode toggle in the footer and zero duplicate pages when Dev mode is enabled.
+- Dedicated `Account` page now shows who is signed in, Switch account / Sign out on Desktop and Web, real plan & AI balance, and clear links across the account. `Connectors` (Gmail, Google Drive, Notion, GitHub) is always visible without Dev mode and clearly explains where account apps vs per-computer MCP tools run. `Computers` unifies 4 overlapping pages into 4 tabs and exposes Agents' access to your Uno account without Dev mode.
+- `AI Providers` now opens directly on the `Providers` tab with unlimited multi-connections across all multi-instance harnesses (Work, Personal, AWS Bedrock, Google Vertex, API key, Custom URL side by side) and per-connection fail-closed Network exits (proxy / VPN / tunnel).
+- Added `Suggest next prompt` after Claude and Codex turns (press `Tab` to insert; toggle in `Settings → AI Providers → Models & Chats → New chats`).
+
 ## v0.0.205 — 2026-12-09
 
 - "Waiting for you" now clears site-link items automatically once you have read them in view (for ~1.5s while the window is focused, or after scrolling past to the bottom) or replied in the chat — without requiring a click and without moving them into "hidden / Not needed". Replying in plain text after a card also clears the latest open card.
