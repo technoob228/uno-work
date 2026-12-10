@@ -8,6 +8,11 @@
 
 ---
 
+## v0.0.205 — 2026-12-09
+
+- "Waiting for you" now clears site-link items automatically once you have read them in view (for ~1.5s while the window is focused, or after scrolling past to the bottom) or replied in the chat — without requiring a click and without moving them into "hidden / Not needed". Replying in plain text after a card also clears the latest open card.
+- Removed the duplicate "N agent chats hidden · Show" line and legacy "Only mine" toggle from the sidebar so all agent-managed chats live cleanly in the single "Agents' chats" shelf.
+
 ## v0.0.204 — 2026-12-09
 
 - Project icons now load for projects on remote and cloud computers (using bearer authentication instead of an unauthenticated image request that previously got 401), and reset cleanly when switching projects.
