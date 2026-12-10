@@ -44,6 +44,7 @@ import { SidebarDAvatar } from "../sidebar/SidebarDAccountButton";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { accountSignOutKind } from "./accountSettings.logic";
 import { securityRowDescription } from "./security/protectionStatus";
 import { useProtectionStatus } from "./security/useProtection";
 import { UnoGatewayBalance } from "./SettingsPanels";
@@ -140,8 +141,14 @@ export function AccountSettings() {
         ? `@${me.username}`
         : null;
 
-  const showWebLogout = isWebApp && !isLoopbackHostname(window.location.hostname);
-  const canDesktopAuth = transport === "desktop" && Boolean(window.desktopBridge?.unoAccount);
+  const signOutKind = accountSignOutKind({
+    transport,
+    signedIn: !signedOut,
+    isWebApp,
+    loopback: isLoopbackHostname(window.location.hostname),
+  });
+  const showWebLogout = signOutKind === "web";
+  const canDesktopAuth = signOutKind === "desktop" && Boolean(window.desktopBridge?.unoAccount);
 
   const handleDesktopSignOut = async () => {
     const bridge = window.desktopBridge?.unoAccount;
@@ -217,191 +224,193 @@ export function AccountSettings() {
 
   return (
     <SettingsPageContainer>
-      <SettingsSection title="Uno account">
-        {signedOut ? (
-          <div className="px-4 py-4 sm:px-5" data-testid="settings-account-signed-out">
-            <AccountSignInCta />
-          </div>
-        ) : balance.isPending && !me ? (
-          <SettingsRow title="Loading account…" description="Checking your Uno session." />
-        ) : (
-          <div
-            className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5"
-            data-testid="settings-account-profile"
-          >
-            <div className="flex min-w-0 items-center gap-3">
-              <SidebarDAvatar who={who} className="size-10 text-sm" />
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="truncate text-sm font-semibold text-foreground">
-                    {displayName ?? "Uno account"}
-                  </span>
-                  <Badge variant="success" size="sm">
-                    Signed in
-                  </Badge>
-                </div>
-                <p className="truncate text-xs text-muted-foreground">
-                  {[
-                    secondaryLine,
-                    transport === "desktop" ? "Desktop app keychain" : "app.uno4.work session",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </p>
-              </div>
+      <div className="contents" data-testid="settings-account">
+        <SettingsSection title="Uno account">
+          {signedOut ? (
+            <div className="px-4 py-4 sm:px-5" data-testid="settings-account-signed-out">
+              <AccountSignInCta />
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {canDesktopAuth ? (
-                <>
+          ) : balance.isPending && !me ? (
+            <SettingsRow title="Loading account…" description="Checking your Uno session." />
+          ) : (
+            <div
+              className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5"
+              data-testid="settings-account-profile"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <SidebarDAvatar who={who} className="size-10 text-sm" />
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="truncate text-sm font-semibold text-foreground">
+                      {displayName ?? "Uno account"}
+                    </span>
+                    <Badge variant="success" size="sm">
+                      Signed in
+                    </Badge>
+                  </div>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {[
+                      secondaryLine,
+                      transport === "desktop" ? "Desktop app keychain" : "app.uno4.work session",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {canDesktopAuth ? (
+                  <>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={authBusy !== null}
+                      onClick={() => void handleDesktopSwitchAccount()}
+                      data-testid="settings-account-switch"
+                    >
+                      <ArrowLeftRightIcon className="size-3.5" />
+                      {authBusy === "switch" ? "Switching…" : "Switch account"}
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={authBusy !== null}
+                      onClick={() => void handleDesktopSignOut()}
+                      data-testid="settings-account-sign-out"
+                    >
+                      <LogOutIcon className="size-3.5" />
+                      {authBusy === "signout" ? "Signing out…" : "Sign out"}
+                    </Button>
+                  </>
+                ) : null}
+                {showWebLogout ? (
                   <Button
                     size="xs"
                     variant="outline"
-                    disabled={authBusy !== null}
-                    onClick={() => void handleDesktopSwitchAccount()}
-                    data-testid="settings-account-switch"
-                  >
-                    <ArrowLeftRightIcon className="size-3.5" />
-                    {authBusy === "switch" ? "Switching…" : "Switch account"}
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={authBusy !== null}
-                    onClick={() => void handleDesktopSignOut()}
-                    data-testid="settings-account-sign-out"
+                    onClick={() => {
+                      window.location.href = "/logout";
+                    }}
+                    data-testid="settings-account-logout"
                   >
                     <LogOutIcon className="size-3.5" />
-                    {authBusy === "signout" ? "Signing out…" : "Sign out"}
+                    Sign out
                   </Button>
-                </>
-              ) : null}
-              {showWebLogout ? (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => {
-                    window.location.href = "/logout";
-                  }}
-                  data-testid="settings-account-logout"
-                >
-                  <LogOutIcon className="size-3.5" />
-                  Sign out
-                </Button>
-              ) : null}
-            </div>
-          </div>
-        )}
-      </SettingsSection>
-
-      <SettingsSection title="Plan, AI time & balance">
-        <SettingsRow
-          title={
-            sub ? (
-              <span className="inline-flex items-center gap-2">
-                <span>{planLabel(sub.plan, sub.limits?.name)} plan</span>
-                {sub.status === "active" ? (
-                  <Badge variant="outline" size="sm">
-                    Active
-                  </Badge>
                 ) : null}
-              </span>
-            ) : (
-              "Your plan"
-            )
-          }
-          description={planStatusText}
-          control={
-            <div className="flex flex-wrap gap-2">
-              {hasAccount && !signedOut ? (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => void navigate({ to: "/my-uno", search: { tab: "billing" } })}
-                  data-testid="settings-account-billing"
-                >
-                  <CreditCardIcon className="size-3.5" />
-                  Plan &amp; billing
-                </Button>
-              ) : null}
-              <Button size="xs" variant="outline" onClick={() => openExternal(CONSOLE_URL)}>
-                Open console
-                <ArrowUpRightIcon className="size-3.5" />
-              </Button>
+              </div>
             </div>
-          }
-        />
+          )}
+        </SettingsSection>
 
-        {apiKey ? (
+        <SettingsSection title="Plan, AI time & balance">
           <SettingsRow
-            title="AI time & balance"
-            description="Smart and Fast come from your AI time; Premium models from premium credit, then your balance."
-            control={<UnoGatewayBalance apiKey={apiKey} />}
-          />
-        ) : me ? (
-          <SettingsRow
-            title="AI time & balance"
-            description="Smart and Fast use your AI time first; extra usage and premium models draw from your wallet."
-            control={
-              <div className="flex flex-wrap items-center gap-3">
-                {aiHoursSummary ? (
-                  <span className="text-sm font-semibold tabular-nums text-foreground">
-                    {aiHoursSummary}
-                  </span>
-                ) : null}
-                <span className="text-sm font-semibold tabular-nums text-foreground">
-                  ${me.balanceUsd.toFixed(2)}
+            title={
+              sub ? (
+                <span className="inline-flex items-center gap-2">
+                  <span>{planLabel(sub.plan, sub.limits?.name)} plan</span>
+                  {sub.status === "active" ? (
+                    <Badge variant="outline" size="sm">
+                      Active
+                    </Badge>
+                  ) : null}
                 </span>
-                {!me.oneWallet && me.aiBalanceUsd > 0 ? (
-                  <span className="text-xs tabular-nums text-muted-foreground">
-                    +${me.aiBalanceUsd.toFixed(2)} AI credit
-                  </span>
+              ) : (
+                "Your plan"
+              )
+            }
+            description={planStatusText}
+            control={
+              <div className="flex flex-wrap gap-2">
+                {hasAccount && !signedOut ? (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => void navigate({ to: "/my-uno", search: { tab: "billing" } })}
+                    data-testid="settings-account-billing"
+                  >
+                    <CreditCardIcon className="size-3.5" />
+                    Plan &amp; billing
+                  </Button>
                 ) : null}
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => openExternal(consoleLinks.addMoney)}
-                >
-                  Top up
+                <Button size="xs" variant="outline" onClick={() => openExternal(CONSOLE_URL)}>
+                  Open console
                   <ArrowUpRightIcon className="size-3.5" />
                 </Button>
               </div>
             }
           />
-        ) : null}
-      </SettingsSection>
 
-      <SettingsSection title="Across your account">
-        <OverviewLinkRow
-          icon={<BlocksIcon />}
-          title="Connectors"
-          description="Gmail & Calendar, Google Drive, Notion and GitHub — connect once and use on every computer."
-          badge={totalAppsCount > 0 ? `${connectedAppsCount} connected` : null}
-          onClick={() => void navigate({ to: "/settings/connectors" })}
-          testId="account-link-connectors"
-        />
-        <OverviewLinkRow
-          icon={<MonitorIcon />}
-          title="Computers"
-          description="Manage your cloud computers, this Mac/PC, sleep rules and account permissions."
-          badge={machines.length > 0 ? `${onlineMachinesCount}/${machines.length} online` : null}
-          onClick={() => void navigate({ to: "/settings/computer" })}
-          testId="account-link-computers"
-        />
-        <OverviewLinkRow
-          icon={<SparklesIcon />}
-          title="AI & provider accounts"
-          description="Your personal and work Claude, ChatGPT, Antigravity and other AI logins — configured per computer, separate from your Uno account."
-          onClick={() => void navigate({ to: "/settings/ai", hash: "provider-accounts" })}
-          testId="account-link-ai-providers"
-        />
-        <OverviewLinkRow
-          icon={<LockIcon />}
-          title="Security"
-          description={securityRowDescription(protection)}
-          onClick={() => void navigate({ to: "/settings/security" })}
-          testId="account-link-security"
-        />
-      </SettingsSection>
+          {apiKey ? (
+            <SettingsRow
+              title="AI time & balance"
+              description="Smart and Fast come from your AI time; Premium models from premium credit, then your balance."
+              control={<UnoGatewayBalance apiKey={apiKey} />}
+            />
+          ) : me ? (
+            <SettingsRow
+              title="AI time & balance"
+              description="Smart and Fast use your AI time first; extra usage and premium models draw from your wallet."
+              control={
+                <div className="flex flex-wrap items-center gap-3">
+                  {aiHoursSummary ? (
+                    <span className="text-sm font-semibold tabular-nums text-foreground">
+                      {aiHoursSummary}
+                    </span>
+                  ) : null}
+                  <span className="text-sm font-semibold tabular-nums text-foreground">
+                    ${me.balanceUsd.toFixed(2)}
+                  </span>
+                  {!me.oneWallet && me.aiBalanceUsd > 0 ? (
+                    <span className="text-xs tabular-nums text-muted-foreground">
+                      +${me.aiBalanceUsd.toFixed(2)} AI credit
+                    </span>
+                  ) : null}
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => openExternal(consoleLinks.addMoney)}
+                  >
+                    Top up
+                    <ArrowUpRightIcon className="size-3.5" />
+                  </Button>
+                </div>
+              }
+            />
+          ) : null}
+        </SettingsSection>
+
+        <SettingsSection title="Across your account">
+          <OverviewLinkRow
+            icon={<BlocksIcon />}
+            title="Connectors"
+            description="Gmail & Calendar, Google Drive, Notion and GitHub — connect once and use on every computer."
+            badge={totalAppsCount > 0 ? `${connectedAppsCount} connected` : null}
+            onClick={() => void navigate({ to: "/settings/connectors" })}
+            testId="account-link-connectors"
+          />
+          <OverviewLinkRow
+            icon={<MonitorIcon />}
+            title="Computers"
+            description="Manage your cloud computers, this Mac/PC, sleep rules and account permissions."
+            badge={machines.length > 0 ? `${onlineMachinesCount}/${machines.length} online` : null}
+            onClick={() => void navigate({ to: "/settings/computer" })}
+            testId="account-link-computers"
+          />
+          <OverviewLinkRow
+            icon={<SparklesIcon />}
+            title="AI & provider accounts"
+            description="Your personal and work Claude, ChatGPT, Antigravity and other AI logins — configured per computer, separate from your Uno account."
+            onClick={() => void navigate({ to: "/settings/ai", hash: "provider-accounts" })}
+            testId="account-link-ai-providers"
+          />
+          <OverviewLinkRow
+            icon={<LockIcon />}
+            title="Security"
+            description={securityRowDescription(protection)}
+            onClick={() => void navigate({ to: "/settings/security" })}
+            testId="account-link-security"
+          />
+        </SettingsSection>
+      </div>
     </SettingsPageContainer>
   );
 }

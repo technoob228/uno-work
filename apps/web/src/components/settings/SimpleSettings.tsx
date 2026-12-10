@@ -64,6 +64,7 @@ import { ChatCopiesCleanupSection } from "./ChatCopiesCleanup";
 import { DeveloperAppPreferencesSections, UnoGatewayBalance } from "./SettingsPanels";
 import { buildProviderInstanceUpdatePatch } from "./SettingsPanels.logic";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { UnoAgentAccessRow } from "./UnoAgentAccessRow";
 import { ChatRequestsSettingsSection } from "./ChatRequestsSettings";
 import { securityRowDescription } from "./security/protectionStatus";
 import { useProtectionStatus } from "./security/useProtection";
@@ -692,6 +693,10 @@ export function ComputerSettings() {
       <ComputersSubNav />
 
       <WhereAgentsRunSection />
+
+      <SettingsSection title={`Uno account on ${label}`}>
+        <UnoAgentAccessRow environmentId={environmentId} computerLabel={label} />
+      </SettingsSection>
 
       <SettingsSection title={`Sleep and economy · ${label}`}>
         {economy ? (

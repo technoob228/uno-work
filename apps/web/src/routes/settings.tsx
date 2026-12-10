@@ -43,6 +43,7 @@ import { Button } from "../components/ui/button";
 import { SidebarInset } from "../components/ui/sidebar";
 import { isElectron } from "../env";
 import { usePrimaryEnvironmentId } from "../environments/primary";
+import { useActiveMachine } from "../hooks/useActiveMachine";
 import { useUiStateStore } from "../uiStateStore";
 import { LITE_HOME_PATH } from "../lite/webLite";
 import { SidebarShowButton } from "../components/sidebar/SidebarShowButton";
@@ -129,12 +130,20 @@ function SettingsContentLayout() {
   const rawSearch = Route.useSearch();
   const pathEnvironmentId =
     scopeModel.location.kind === "environment" ? scopeModel.location.environmentId : null;
+  const { environmentId: activeEnvironmentId } = useActiveMachine();
   const scopeSearch = useMemo<SettingsScopeSearch>(() => {
-    if (pageScope?.kind === "scoped" || pageScope?.kind === "computer") {
+    if (pageScope?.kind === "scoped") {
       return effectiveScopeSearch(rawSearch, pathEnvironmentId);
     }
-    return pathEnvironmentId === null ? {} : { machine: pathEnvironmentId };
-  }, [pageScope?.kind, pathEnvironmentId, rawSearch]);
+    if (pathEnvironmentId !== null) return { machine: pathEnvironmentId };
+    // A page about one computer outside /settings/environment/$id/*:
+    // use the picked computer in the URL, falling back to the active computer.
+    if (pageScope?.kind === "computer") {
+      const picked = effectiveScopeSearch(rawSearch, null).machine ?? activeEnvironmentId;
+      return picked ? { machine: picked } : {};
+    }
+    return {};
+  }, [activeEnvironmentId, pageScope?.kind, pathEnvironmentId, rawSearch]);
   const section = scopeModel.location.section;
   const selectScope = useCallback(
     (next: SettingsScopeSearch) => {

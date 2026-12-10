@@ -12,7 +12,7 @@
  */
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronRightIcon, CloudIcon, MonitorIcon } from "lucide-react";
+import { ChevronRightIcon, CloudIcon, GitBranchIcon, MonitorIcon } from "lucide-react";
 import { useState } from "react";
 
 import { usePrimaryEnvironmentId } from "../../environments/primary";
@@ -54,37 +54,48 @@ export function ConnectorsSettings() {
 
   return (
     <SettingsPageContainer>
-      <div
-        className="grid gap-3 rounded-2xl border border-border bg-muted/30 p-4 sm:grid-cols-2"
-        data-testid="settings-connectors"
-      >
-        <div className="flex items-start gap-2.5">
-          <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg bg-background text-muted-foreground ring-1 ring-border/70">
-            <CloudIcon className="size-3.5" />
+      <div className="grid gap-2.5 sm:grid-cols-3" data-testid="settings-connectors">
+        <div className="flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-card px-3.5 py-3">
+          <span className="flex items-center gap-2 text-[13px] font-semibold">
+            <span className="text-muted-foreground">
+              <CloudIcon className="size-4" />
+            </span>
+            Gmail, Drive, Notion
           </span>
-          <div className="min-w-0">
-            <div className="text-xs font-semibold text-foreground">
-              Account apps · every computer
-            </div>
-            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-              Connect Gmail, Google Drive, Notion or GitHub once on your Uno account. Agents on all
-              your connected computers can use them.
-            </p>
-          </div>
+          <span className="text-xs font-medium text-foreground">
+            Your Uno account · every computer
+          </span>
+          <span className="text-xs leading-relaxed text-muted-foreground">
+            Connect once on your account. Agents use them on any connected computer within the
+            permissions you set below.
+          </span>
         </div>
-        <div className="flex items-start gap-2.5">
-          <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg bg-background text-muted-foreground ring-1 ring-border/70">
-            <MonitorIcon className="size-3.5" />
+        <div className="flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-card px-3.5 py-3">
+          <span className="flex items-center gap-2 text-[13px] font-semibold">
+            <span className="text-muted-foreground">
+              <GitBranchIcon className="size-4" />
+            </span>
+            GitHub
           </span>
-          <div className="min-w-0">
-            <div className="text-xs font-semibold text-foreground">
-              Custom MCP &amp; agent email · per computer
-            </div>
-            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-              MCP servers you paste by URL and the AI mailbox live on one computer and reach chats
-              running there.
-            </p>
-          </div>
+          <span className="text-xs font-medium text-foreground">
+            Your Uno account · git on every computer
+          </span>
+          <span className="text-xs leading-relaxed text-muted-foreground">
+            Clone, pull and push your repositories from any of your connected computers.
+          </span>
+        </div>
+        <div className="flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-card px-3.5 py-3">
+          <span className="flex items-center gap-2 text-[13px] font-semibold">
+            <span className="text-muted-foreground">
+              <MonitorIcon className="size-4" />
+            </span>
+            Custom MCP &amp; agent email
+          </span>
+          <span className="text-xs font-medium text-foreground">Only on {computerLabel}</span>
+          <span className="text-xs leading-relaxed text-muted-foreground">
+            MCP servers added by URL and the AI mailbox live on one computer and reach chats running
+            there.
+          </span>
         </div>
       </div>
 
