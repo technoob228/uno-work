@@ -25,13 +25,15 @@ import { computerConnectorItems } from "../connectors/connectorsCatalog.logic";
 import { ConnectorsList } from "../setup/steps/ConnectorsStep";
 import { Badge } from "../ui/badge";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { useSettingsScope, useSettingsTargetMachine } from "./SettingsScopeContext";
+import { useOptionalSettingsScope, useSettingsTargetMachine } from "./SettingsScopeContext";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 
 export function ConnectorsSettings() {
   const navigate = useNavigate();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const { allEnvironments, singleComputer } = useSettingsScope();
+  const scope = useOptionalSettingsScope();
+  const allEnvironments = scope?.allEnvironments ?? [];
+  const singleComputer = scope?.singleComputer ?? true;
   const { environmentId: defaultTargetId } = useSettingsTargetMachine();
   const [pickedEnvId, setPickedEnvId] = useState<EnvironmentId | null>(null);
   const computerEnvId =
