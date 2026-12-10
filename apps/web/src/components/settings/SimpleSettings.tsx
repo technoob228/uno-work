@@ -33,6 +33,7 @@ import {
   useEnvironmentSettings,
   useUpdateEnvironmentSettings,
 } from "../../environments/settings/serverSettings";
+import { useEnvironmentPlanFeatures } from "../../environments/planLimitsSupport";
 import { useMachineRows } from "../../hooks/useMachineRows";
 import { isWebApp } from "../../webMode";
 import { ConnectChannelDialog, type ConnectChannel } from "../assistant/ConnectChannelDialog";
@@ -59,6 +60,7 @@ import { AiProviderKeysSection } from "./AiProviderKeysSection";
 import { AiPlansSection } from "./AiPlansSection";
 import { ComputersSubNav } from "./ComputersSubNav";
 import { HarnessesSettingsPanel } from "./HarnessesSettingsPanel";
+import { MultipleAccountsRows } from "./MultipleAccounts";
 import { ChatCopiesCleanupSection } from "./ChatCopiesCleanup";
 import { DeveloperAppPreferencesSections, UnoGatewayBalance } from "./SettingsPanels";
 import { buildProviderInstanceUpdatePatch } from "./SettingsPanels.logic";
@@ -177,6 +179,7 @@ export function AiSettings() {
   const { singleComputer, allEnvironments } = useSettingsScope();
   // The computer picked in the menu above, not always this one.
   const { environmentId, isCloud } = useSettingsTargetMachine();
+  const planFeatures = useEnvironmentPlanFeatures(environmentId);
   const activeComputerLabel =
     allEnvironments.find((entry) => entry.environmentId === environmentId)?.label ??
     "this computer";
@@ -281,6 +284,7 @@ export function AiSettings() {
         )}
       </SettingsSection>
 
+      {/* Slot for new-chat defaults (access, prompt suggestions, etc.). */}
       <SettingsSection title="New chats">
         <NewChatAccessRow />
       </SettingsSection>
@@ -499,6 +503,21 @@ export function AiSettings() {
           );
         })}
       </SettingsSection>
+
+      {environmentId && planFeatures.providerAccounts ? (
+        <div id="provider-accounts">
+          {/* AI provider accounts (Work + Personal, Network exit, project bindings) live here — separate from Uno account (/settings/account). */}
+          <SettingsSection
+            title={
+              singleComputer
+                ? "AI provider accounts"
+                : `AI provider accounts · ${activeComputerLabel}`
+            }
+          >
+            <MultipleAccountsRows environmentId={environmentId} />
+          </SettingsSection>
+        </div>
+      ) : null}
 
       {environmentId ? (
         <>

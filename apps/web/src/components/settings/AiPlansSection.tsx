@@ -33,7 +33,6 @@ import { ClaudeAI, OpenAI } from "../Icons";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
-import { MultipleAccountsRows } from "./MultipleAccounts";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 const SWITCH_LABEL = {
@@ -233,9 +232,6 @@ export const AiPlansSection = memo(function AiPlansSection(props: {
       />
       {environmentId && features.planResume ? (
         <ResumeAutomaticallyRow environmentId={environmentId} isCloud={isCloud} />
-      ) : null}
-      {environmentId && features.providerAccounts ? (
-        <MultipleAccountsRows environmentId={environmentId} />
       ) : null}
     </SettingsSection>
   );

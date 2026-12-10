@@ -19,6 +19,7 @@ import {
   LockIcon,
   LogOutIcon,
   MonitorIcon,
+  SparklesIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -385,6 +386,13 @@ export function AccountSettings() {
           badge={machines.length > 0 ? `${onlineMachinesCount}/${machines.length} online` : null}
           onClick={() => void navigate({ to: "/settings/computer" })}
           testId="account-link-computers"
+        />
+        <OverviewLinkRow
+          icon={<SparklesIcon />}
+          title="AI & provider accounts"
+          description="Your personal and work Claude, ChatGPT, Antigravity and other AI logins — configured per computer, separate from your Uno account."
+          onClick={() => void navigate({ to: "/settings/ai", hash: "provider-accounts" })}
+          testId="account-link-ai-providers"
         />
         <OverviewLinkRow
           icon={<LockIcon />}
