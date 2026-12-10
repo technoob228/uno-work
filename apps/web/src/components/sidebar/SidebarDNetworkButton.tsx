@@ -39,6 +39,7 @@ import { cn } from "../../lib/utils";
 import {
   ADDRESS_TYPE_LABEL,
   NETWORK_CONFIG_MAX_CHARS,
+  NETWORK_KEY,
   NETWORK_LABEL_MAX_CHARS,
   NETWORK_PROXY_EXIT_ID,
   type NetworkAddressType,
@@ -66,7 +67,7 @@ import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ProxyCheckLine, ProxyForm, countryName } from "./SidebarDNetworkProxy";
 
-export const NETWORK_KEY = ["uno-network"] as const;
+export { NETWORK_KEY };
 
 const PROTOCOLS: ReadonlyArray<NetworkProtocol> = ["auto", "wireguard", "amneziawg", "openvpn"];
 
@@ -94,6 +95,7 @@ function useSetNetwork(environmentId: EnvironmentId | null) {
       // A proxy or a config is saved and checked first: the form waits for the daemon.
       const guess =
         change.proxy === undefined &&
+        change.addProxy === undefined &&
         change.importConfig === undefined &&
         change.removeExitId === undefined;
       if (before && guess) {
@@ -472,7 +474,8 @@ function ExitsView(props: {
   const { state } = props;
   const uno = state.exits.filter((item) => item.kind === "uno");
   const own = state.exits.filter((item) => item.kind !== "uno" && item.kind !== "proxy");
-  const proxy = state.exits.find((item) => item.kind === "proxy") ?? null;
+  const proxies = state.exits.filter((item) => item.kind === "proxy");
+  const defaultProxy = proxies.find((item) => item.id === NETWORK_PROXY_EXIT_ID) ?? null;
   const tunnelExits = uno.length + own.length > 0 || state.canImport === true;
   const row = (item: NetworkExit) => {
     const exitRow = (
@@ -545,8 +548,10 @@ function ExitsView(props: {
             ) : null}
           </>
         ) : null}
-        <SectionTitle first={!tunnelExits}>Your proxy</SectionTitle>
-        {proxy ? row(proxy) : null}
+        <SectionTitle first={!tunnelExits}>
+          {proxies.length > 1 ? "Your proxies" : "Your proxy"}
+        </SectionTitle>
+        {proxies.map(row)}
         <button
           type="button"
           onClick={props.onProxy}
@@ -557,7 +562,7 @@ function ExitsView(props: {
             <WaypointsIcon />
           </span>
           <span className="min-w-0 flex-1 text-sm text-foreground">
-            {proxy ? "Edit proxy" : "Add a proxy"}
+            {defaultProxy ? "Edit proxy" : "Add a proxy"}
             <span className="block text-[11px] text-muted-foreground">HTTP, HTTPS or SOCKS5</span>
           </span>
           <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />

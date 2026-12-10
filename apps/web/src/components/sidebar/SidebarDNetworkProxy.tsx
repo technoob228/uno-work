@@ -15,6 +15,7 @@ import { type FormEvent, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import {
+  NETWORK_LABEL_MAX_CHARS,
   type NetworkProxyCheck,
   type NetworkProxyInfo,
   type NetworkProxyInput,
@@ -102,9 +103,16 @@ export function ProxyForm(props: {
   busy: boolean;
   error: string | null;
   onUse: (proxy: NetworkProxyInput) => void;
-  onRemove: () => void;
+  onRemove?: () => void;
+  /** Show an optional display name field (used when saving a named per-connection proxy). */
+  showLabel?: boolean;
+  /** Override helper copy at top of the form. */
+  description?: string;
+  /** Override primary submit button text. */
+  submitLabel?: string;
 }) {
   const { saved } = props;
+  const [label, setLabel] = useState("");
   const [scheme, setScheme] = useState<NetworkProxyScheme>(saved?.scheme ?? "http");
   const [host, setHost] = useState(saved?.host ?? "");
   const [port, setPort] = useState(saved ? String(saved.port) : "");
@@ -123,6 +131,7 @@ export function ProxyForm(props: {
     saved.port === portNumber &&
     (saved.username ?? "") === username.trim();
   const input: NetworkProxyInput = {
+    ...(props.showLabel && label.trim() ? { label: label.trim() } : {}),
     scheme,
     host: host.trim(),
     port: portNumber,
@@ -139,6 +148,7 @@ export function ProxyForm(props: {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    event.stopPropagation();
     if (ready && !props.busy) props.onUse(input);
   };
 
@@ -149,8 +159,22 @@ export function ProxyForm(props: {
       data-testid="network-proxy"
     >
       <p className="text-[11px] leading-snug text-muted-foreground">
-        Agents, terminals and the apps Uno Work starts on this computer go online through it.
+        {props.description ??
+          "Agents, terminals and the apps Uno Work starts on this computer go online through it."}
       </p>
+      {props.showLabel ? (
+        <label>
+          <span className={FIELD_LABEL}>Name</span>
+          <Input
+            size="sm"
+            value={label}
+            onChange={(event) => setLabel(event.target.value.slice(0, NETWORK_LABEL_MAX_CHARS))}
+            placeholder="Optional (e.g. Work US Proxy)"
+            autoComplete="off"
+            data-testid="network-proxy-label"
+          />
+        </label>
+      ) : null}
       <div>
         <span className={FIELD_LABEL}>Type</span>
         <ToggleGroup
@@ -259,7 +283,7 @@ export function ProxyForm(props: {
           data-testid="network-proxy-use"
         >
           {props.busy ? <LoaderCircleIcon className="animate-spin" /> : null}
-          {props.active ? "Save" : "Use this proxy"}
+          {props.submitLabel ?? (props.active ? "Save" : "Use this proxy")}
         </Button>
         <Button
           type="button"
@@ -271,7 +295,7 @@ export function ProxyForm(props: {
         >
           Check
         </Button>
-        {saved ? (
+        {saved && props.onRemove ? (
           <Button
             type="button"
             size="xs"

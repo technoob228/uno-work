@@ -33,6 +33,7 @@ import * as OS from "node:os";
 import { join } from "node:path";
 
 import {
+  NETWORK_EXTRA_PROXY_EXIT_PREFIX,
   NETWORK_PROXY_EXIT_ID,
   PROVIDER_NETWORK_EXIT_DIRECT,
   PROVIDER_NETWORK_EXIT_INHERIT,
@@ -123,6 +124,13 @@ interface StoredProxy {
   readonly skip: ReadonlyArray<string>;
 }
 
+interface StoredExtraProxy {
+  readonly id: string;
+  readonly label: string;
+  readonly proxy: StoredProxy;
+  readonly check: NetworkProxyCheck | null;
+}
+
 interface StoredConfig {
   readonly id: string;
   readonly label: string;
@@ -140,13 +148,14 @@ interface StoredPeer {
 
 interface StoredNetwork {
   readonly version: 2;
-  /** A local exit (proxy, config) is on. */
+  /** A local exit (proxy, extra proxy, config) is on. */
   readonly enabled: boolean;
-  /** Which local exit: "proxy" or "config-…"; null — none chosen. */
+  /** Which local exit: "proxy", "proxy-…" or "config-…"; null — none chosen. */
   readonly exitId: string | null;
   readonly since: string | null;
   readonly proxy: StoredProxy | null;
   readonly check: NetworkProxyCheck | null;
+  readonly proxies?: ReadonlyArray<StoredExtraProxy>;
   readonly bridge: { readonly token: string; readonly port: number };
   readonly configs: ReadonlyArray<StoredConfig>;
   readonly device: {
@@ -281,7 +290,7 @@ export function confSecrets(conf: string): ReadonlyArray<string> {
 
 /** What this computer goes out through right now. */
 export type EffectiveExit =
-  | { readonly kind: "proxy"; readonly id: string }
+  | { readonly kind: "proxy"; readonly id: string; readonly proxy: StoredProxy }
   | { readonly kind: "config"; readonly id: string; readonly config: StoredConfig }
   | {
       readonly kind: "account";
@@ -291,7 +300,11 @@ export type EffectiveExit =
 
 export function effectiveExit(stored: StoredNetwork): EffectiveExit | null {
   if (stored.enabled && stored.exitId === NETWORK_PROXY_EXIT_ID && stored.proxy) {
-    return { kind: "proxy", id: NETWORK_PROXY_EXIT_ID };
+    return { kind: "proxy", id: NETWORK_PROXY_EXIT_ID, proxy: stored.proxy };
+  }
+  if (stored.enabled && stored.exitId?.startsWith(NETWORK_EXTRA_PROXY_EXIT_PREFIX)) {
+    const extra = (stored.proxies ?? []).find((entry) => entry.id === stored.exitId);
+    if (extra) return { kind: "proxy", id: extra.id, proxy: extra.proxy };
   }
   if (stored.enabled && stored.exitId?.startsWith(CONFIG_EXIT_PREFIX)) {
     const config = stored.configs.find((c) => c.id === stored.exitId);
@@ -306,10 +319,14 @@ export function effectiveExit(stored: StoredNetwork): EffectiveExit | null {
   return null;
 }
 
-/** Resolve any exit id (proxy, imported config, or account exit) regardless of global toggle. */
+/** Resolve any exit id (proxy, extra proxy, imported config, or account exit) regardless of global toggle. */
 export function exitForId(stored: StoredNetwork, exitId: string): EffectiveExit | null {
   if (exitId === NETWORK_PROXY_EXIT_ID) {
-    return stored.proxy ? { kind: "proxy", id: NETWORK_PROXY_EXIT_ID } : null;
+    return stored.proxy ? { kind: "proxy", id: NETWORK_PROXY_EXIT_ID, proxy: stored.proxy } : null;
+  }
+  if (exitId.startsWith(NETWORK_EXTRA_PROXY_EXIT_PREFIX)) {
+    const extra = (stored.proxies ?? []).find((entry) => entry.id === exitId);
+    return extra ? { kind: "proxy", id: extra.id, proxy: extra.proxy } : null;
   }
   if (exitId.startsWith(CONFIG_EXIT_PREFIX)) {
     const config = stored.configs.find((c) => c.id === exitId);
@@ -405,6 +422,7 @@ function parseStored(bytes: Uint8Array | null): StoredNetwork | null {
 }
 
 const emptyTunnelPart = () => ({
+  proxies: [] as ReadonlyArray<StoredExtraProxy>,
   configs: [] as ReadonlyArray<StoredConfig>,
   device: null,
   account: null,
@@ -430,9 +448,15 @@ export interface NetworkLive {
   readonly pending: string | null;
 }
 
-function proxyStatus(stored: StoredNetwork, checking: boolean): NetworkStatus {
-  if (checking || !stored.check) return "connecting";
-  return stored.check.status === "ok" ? "on" : "down";
+function proxyCheckOf(stored: StoredNetwork, exitId: string): NetworkProxyCheck | null {
+  if (exitId === NETWORK_PROXY_EXIT_ID) return stored.check;
+  return (stored.proxies ?? []).find((entry) => entry.id === exitId)?.check ?? null;
+}
+
+function proxyStatus(stored: StoredNetwork, exitId: string, checking: boolean): NetworkStatus {
+  const check = proxyCheckOf(stored, exitId);
+  if (checking || !check) return "connecting";
+  return check.status === "ok" ? "on" : "down";
 }
 
 function accountExitNote(exit: ConsoleNetworkExit): string | null {
@@ -515,12 +539,27 @@ export function networkStateOf(
       protocols: [],
     });
   }
+  for (const entry of stored.proxies ?? []) {
+    exits.push({
+      id: entry.id,
+      kind: "proxy",
+      label: entry.label,
+      country: entry.check?.status === "ok" ? entry.check.country : null,
+      city: null,
+      address: entry.check?.status === "ok" ? entry.check.ip : null,
+      latencyMs: entry.check?.status === "ok" ? entry.check.latencyMs : null,
+      online: entry.check?.status !== "failed",
+      addressType: "unknown",
+      protocols: [],
+      removable: true,
+    });
+  }
 
   let status: NetworkStatus = "off";
   let reason: string | null = null;
   let since: string | null = null;
   if (effective?.kind === "proxy") {
-    status = proxyStatus(stored, live.checking);
+    status = proxyStatus(stored, effective.id, live.checking);
     since = stored.since;
   } else if (effective) {
     const accountExit = effective.kind === "account" ? effective.exit : null;
@@ -709,6 +748,10 @@ export const makeNetworkService = (options?: {
       registerKnownSecret(value.bridge.token);
       registerKnownSecret(value.proxy?.password);
       if (value.proxy?.password) registerKnownSecret(encodeURIComponent(value.proxy.password));
+      for (const entry of value.proxies ?? []) {
+        registerKnownSecret(entry.proxy.password);
+        if (entry.proxy.password) registerKnownSecret(encodeURIComponent(entry.proxy.password));
+      }
       registerKnownSecret(value.device?.privateKey);
       for (const config of value.configs)
         for (const s of confSecrets(config.conf)) registerKnownSecret(s);
@@ -752,11 +795,11 @@ export const makeNetworkService = (options?: {
           slot.bridge.setUpstream("blocked");
           return;
         }
-        if (target.kind === "proxy" && stored.proxy) {
+        if (target.kind === "proxy") {
           if (slot.runtime) {
             yield* Effect.promise(() => slot.runtime!.setDesired(null, null));
           }
-          slot.bridge.setUpstream(upstreamOf(stored.proxy));
+          slot.bridge.setUpstream(upstreamOf(target.proxy));
           return;
         }
         // Reuse the global uno-net tunnel when it already carries this exact exit.
@@ -787,7 +830,11 @@ export const makeNetworkService = (options?: {
     /** Bridge, tunnel and the children's env as `stored` says. */
     const sync = Effect.gen(function* () {
       const effective = effectiveExit(stored);
-      const needsBridge = stored.proxy !== null || stored.configs.length > 0 || effective !== null;
+      const needsBridge =
+        stored.proxy !== null ||
+        (stored.proxies?.length ?? 0) > 0 ||
+        stored.configs.length > 0 ||
+        effective !== null;
       if (needsBridge && !bridge) {
         const started = yield* Effect.tryPromise(() =>
           startProxyBridge({
@@ -827,15 +874,17 @@ export const makeNetworkService = (options?: {
 
       if (bridge) {
         if (!effective) bridge.setUpstream(null);
-        else if (effective.kind === "proxy" && stored.proxy)
-          bridge.setUpstream(upstreamOf(stored.proxy));
+        else if (effective.kind === "proxy") bridge.setUpstream(upstreamOf(effective.proxy));
         else if (tunnel && "config" in tunnel) bridge.setUpstream(tunnelUpstream);
         // On, but nothing to carry it yet: fail-closed.
         else bridge.setUpstream("blocked");
       }
       // The browser panel follows the same bridge, so a tunnel that is down closes it too.
       const on = effective !== null && bridge !== null;
-      const bypass = [...direct, ...(stored.proxy?.skip ?? [])];
+      const bypass = [
+        ...direct,
+        ...(effective?.kind === "proxy" ? effective.proxy.skip : (stored.proxy?.skip ?? [])),
+      ];
       applyProxyEnvironment(
         env,
         on && bridge ? proxyEnvironment({ bridgeUrl: bridge.url, direct: bypass }) : null,
@@ -847,17 +896,45 @@ export const makeNetworkService = (options?: {
       }
     });
 
+    const recheckProxy = (exitId: string) =>
+      Effect.gen(function* () {
+        if (exitId === NETWORK_PROXY_EXIT_ID) {
+          const proxy = stored.proxy;
+          if (!proxy) return;
+          checking = true;
+          const result = yield* Effect.promise(() => runCheck(upstreamOf(proxy))).pipe(
+            Effect.ensuring(Effect.sync(() => (checking = false))),
+          );
+          // Saved anew meanwhile: this answer is about the old one.
+          if (stored.proxy !== proxy) return;
+          stored = { ...stored, check: result };
+          yield* persist(stored);
+          return;
+        }
+        const entry = (stored.proxies ?? []).find((item) => item.id === exitId);
+        if (!entry) return;
+        checking = true;
+        const result = yield* Effect.promise(() => runCheck(upstreamOf(entry.proxy))).pipe(
+          Effect.ensuring(Effect.sync(() => (checking = false))),
+        );
+        if (
+          !(stored.proxies ?? []).some((item) => item.id === exitId && item.proxy === entry.proxy)
+        ) {
+          return;
+        }
+        stored = {
+          ...stored,
+          proxies: (stored.proxies ?? []).map((item) =>
+            item.id === exitId ? { ...item, check: result } : item,
+          ),
+        };
+        yield* persist(stored);
+      });
+
     const recheck = Effect.gen(function* () {
-      const proxy = stored.proxy;
-      if (!proxy) return;
-      checking = true;
-      const result = yield* Effect.promise(() => runCheck(upstreamOf(proxy))).pipe(
-        Effect.ensuring(Effect.sync(() => (checking = false))),
-      );
-      // Saved anew meanwhile: this answer is about the old one.
-      if (stored.proxy !== proxy) return;
-      stored = { ...stored, check: result };
-      yield* persist(stored);
+      const effective = effectiveExit(stored);
+      const targetId = effective?.kind === "proxy" ? effective.id : NETWORK_PROXY_EXIT_ID;
+      yield* recheckProxy(targetId);
     });
 
     /** "Sites see" through the tunnel, while it's on. */
@@ -1089,7 +1166,23 @@ export const makeNetworkService = (options?: {
           lastComputerName = computer.name;
           let next = stored;
           let changedProxy = false;
+          let addedExtraProxyId: string | null = null;
           let accountTouched = false;
+          const assertNotSelfBridge = (proxy: StoredProxy) => {
+            const isLocal = ["localhost", "127.0.0.1", "::1"].includes(proxy.host.toLowerCase());
+            if (!isLocal) return Effect.void;
+            const bridgePorts = new Set<number>();
+            if (bridge) bridgePorts.add(bridge.port);
+            for (const slot of exitSlots.values()) bridgePorts.add(slot.bridge.port);
+            if (bridgePorts.has(proxy.port)) {
+              return Effect.fail(
+                new NetworkInputError(
+                  "That's Uno Work's own local proxy. Enter your proxy's address.",
+                ),
+              );
+            }
+            return Effect.void;
+          };
           if (input.proxy !== undefined) {
             if (input.proxy === null) {
               const wasOn = next.exitId === NETWORK_PROXY_EXIT_ID;
@@ -1111,6 +1204,27 @@ export const makeNetworkService = (options?: {
               next = { ...next, proxy, check: same ? next.check : null };
             }
             changedProxy = next.proxy !== stored.proxy;
+          }
+          if (input.addProxy) {
+            const proxy = yield* Effect.try({
+              try: () => normalizeProxyInput(input.addProxy!.proxy, null),
+              catch: (error) =>
+                error instanceof NetworkInputError
+                  ? error
+                  : new NetworkInputError("This proxy can't be saved."),
+            });
+            yield* assertNotSelfBridge(proxy);
+            const id = `${NETWORK_EXTRA_PROXY_EXIT_PREFIX}${randomBytes(4).toString("hex")}`;
+            const label = input.addProxy.proxy.label?.trim() || proxyLabel(proxy);
+            const extra: StoredExtraProxy = { id, label, proxy, check: null };
+            addedExtraProxyId = id;
+            next = {
+              ...next,
+              proxies: [...(next.proxies ?? []), extra],
+              ...(input.addProxy.activate
+                ? { enabled: true, exitId: id, since: new Date().toISOString() }
+                : {}),
+            };
           }
           if (input.importConfig) {
             if (!engineBinary) {
@@ -1149,13 +1263,29 @@ export const makeNetworkService = (options?: {
               ...(wasOn ? { enabled: false, exitId: null, since: null } : {}),
             };
           }
+          if (input.removeExitId?.startsWith(NETWORK_EXTRA_PROXY_EXIT_PREFIX)) {
+            const wasOn = next.exitId === input.removeExitId;
+            next = {
+              ...next,
+              proxies: (next.proxies ?? []).filter((p) => p.id !== input.removeExitId),
+              ...(wasOn ? { enabled: false, exitId: null, since: null } : {}),
+            };
+          }
 
           const localExit = (id: string | undefined) =>
-            id === NETWORK_PROXY_EXIT_ID || (id?.startsWith(CONFIG_EXIT_PREFIX) ?? false);
-          if (input.exitId !== undefined && !input.importConfig) {
+            id === NETWORK_PROXY_EXIT_ID ||
+            (id?.startsWith(NETWORK_EXTRA_PROXY_EXIT_PREFIX) ?? false) ||
+            (id?.startsWith(CONFIG_EXIT_PREFIX) ?? false);
+          if (input.exitId !== undefined && !input.importConfig && !input.addProxy) {
             if (localExit(input.exitId)) {
               if (input.exitId === NETWORK_PROXY_EXIT_ID && !next.proxy) {
                 return yield* Effect.fail(new NetworkInputError("Add a proxy first."));
+              }
+              if (
+                input.exitId.startsWith(NETWORK_EXTRA_PROXY_EXIT_PREFIX) &&
+                !(next.proxies ?? []).some((p) => p.id === input.exitId)
+              ) {
+                return yield* Effect.fail(new NetworkInputError("That proxy isn't here any more."));
               }
               if (
                 input.exitId.startsWith(CONFIG_EXIT_PREFIX) &&
@@ -1189,7 +1319,7 @@ export const makeNetworkService = (options?: {
               accountTouched = true;
               next = { ...stored, enabled: false, since: null };
             }
-          } else if (input.enabled !== undefined && !input.importConfig) {
+          } else if (input.enabled !== undefined && !input.importConfig && !input.addProxy) {
             const current = effectiveExit(next);
             if (input.enabled) {
               if (current) {
@@ -1197,6 +1327,14 @@ export const makeNetworkService = (options?: {
               } else if (next.exitId && localExit(next.exitId)) {
                 if (next.exitId === NETWORK_PROXY_EXIT_ID && !next.proxy) {
                   return yield* Effect.fail(new NetworkInputError("Add a proxy first."));
+                }
+                if (
+                  next.exitId.startsWith(NETWORK_EXTRA_PROXY_EXIT_PREFIX) &&
+                  !(next.proxies ?? []).some((p) => p.id === next.exitId)
+                ) {
+                  return yield* Effect.fail(
+                    new NetworkInputError("That proxy isn't here any more."),
+                  );
                 }
                 next = { ...next, enabled: true, since: new Date().toISOString() };
               } else if (next.account?.available && next.account.exitId) {
@@ -1209,6 +1347,13 @@ export const makeNetworkService = (options?: {
                   ...next,
                   enabled: true,
                   exitId: NETWORK_PROXY_EXIT_ID,
+                  since: new Date().toISOString(),
+                };
+              } else if (next.proxies?.[0]) {
+                next = {
+                  ...next,
+                  enabled: true,
+                  exitId: next.proxies[0].id,
                   since: new Date().toISOString(),
                 };
               } else if (next.configs[0]) {
@@ -1241,20 +1386,14 @@ export const makeNetworkService = (options?: {
             next = stored;
           }
 
-          if (
-            next.proxy &&
-            bridge &&
-            next.proxy.port === bridge.port &&
-            ["localhost", "127.0.0.1", "::1"].includes(next.proxy.host.toLowerCase())
-          ) {
-            return yield* Effect.fail(
-              new NetworkInputError(
-                "That's Uno Work's own local proxy. Enter your proxy's address.",
-              ),
-            );
+          if (next.proxy) {
+            yield* assertNotSelfBridge(next.proxy);
           }
+          const nextEffective = effectiveExit(next);
+          const prevEffective = effectiveExit(stored);
           const turnedOnProxy =
-            effectiveExit(next)?.kind === "proxy" && effectiveExit(stored)?.kind !== "proxy";
+            nextEffective?.kind === "proxy" &&
+            (prevEffective?.kind !== "proxy" || prevEffective.id !== nextEffective.id);
           stored = next;
           remember(stored);
           yield* persist(stored);
@@ -1264,7 +1403,13 @@ export const makeNetworkService = (options?: {
           }
           yield* sync;
           // A new proxy, or turned on: the person sees at once whether it works.
-          if (stored.proxy && (changedProxy || turnedOnProxy)) yield* recheck;
+          if (addedExtraProxyId) {
+            yield* recheckProxy(addedExtraProxyId);
+          } else if (nextEffective?.kind === "proxy" && turnedOnProxy) {
+            yield* recheckProxy(nextEffective.id);
+          } else if (stored.proxy && changedProxy) {
+            yield* recheckProxy(NETWORK_PROXY_EXIT_ID);
+          }
           return networkStateOf(stored, computer, live());
         }),
       );
@@ -1272,9 +1417,15 @@ export const makeNetworkService = (options?: {
     const check: NetworkServiceShape["check"] = (input) =>
       Effect.gen(function* () {
         if (!input.proxy) {
-          if (!stored.proxy) return yield* Effect.fail(new NetworkInputError("Add a proxy first."));
-          yield* lock.withPermits(1)(recheck);
-          return stored.check as NetworkProxyCheck;
+          const effective = effectiveExit(stored);
+          const targetId = effective?.kind === "proxy" ? effective.id : NETWORK_PROXY_EXIT_ID;
+          if (targetId === NETWORK_PROXY_EXIT_ID && !stored.proxy) {
+            return yield* Effect.fail(new NetworkInputError("Add a proxy first."));
+          }
+          yield* lock.withPermits(1)(recheckProxy(targetId));
+          const latest = proxyCheckOf(stored, targetId);
+          if (!latest) return yield* Effect.fail(new NetworkInputError("Add a proxy first."));
+          return latest;
         }
         const typed = input.proxy;
         const proxy = yield* Effect.try({
@@ -1365,7 +1516,11 @@ export const makeNetworkService = (options?: {
             )
             .pipe(Effect.ignore),
         );
-        const bypass = [...direct, ...(stored.proxy?.skip ?? [])];
+        const target = exitForId(stored, exitId);
+        const bypass = [
+          ...direct,
+          ...(target?.kind === "proxy" ? target.proxy.skip : (stored.proxy?.skip ?? [])),
+        ];
         return {
           set: proxyEnvironment({ bridgeUrl: acquired.bridge.url, direct: bypass }),
           unset: [],

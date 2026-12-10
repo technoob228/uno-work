@@ -291,4 +291,94 @@ describe("NetworkService", () => {
       ),
     );
   });
+
+  it("adds multiple named custom proxies without flipping global Network, pins separate bridges, and removes fail-closed", async () => {
+    const sendConnect = (proxyUrl: string): Promise<string> =>
+      new Promise((resolve, reject) => {
+        const parsed = new URL(proxyUrl);
+        const auth = Buffer.from(`${parsed.username}:${parsed.password}`).toString("base64");
+        const socket = Net.connect({ host: parsed.hostname, port: Number(parsed.port) }, () => {
+          socket.write(
+            `CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nProxy-Authorization: Basic ${auth}\r\n\r\n`,
+          );
+        });
+        let chunks = "";
+        socket.on("data", (chunk) => {
+          chunks += chunk.toString("utf8");
+          if (chunks.includes("\r\n\r\n")) {
+            socket.destroy();
+            resolve(chunks.split("\r\n")[0] ?? "");
+          }
+        });
+        socket.on("error", reject);
+      });
+
+    await withService({}, (service, env) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const afterWork = yield* service.change(
+            {
+              addProxy: {
+                proxy: {
+                  ...proxyInput,
+                  label: "Work US Proxy",
+                  host: "work.proxy.example",
+                  skip: ["*.work.internal"],
+                },
+                activate: false,
+              },
+            },
+            COMPUTER,
+          );
+          // Global computer Network stays off when activate is false.
+          expect(afterWork.enabled).toBe(false);
+          expect(env.HTTPS_PROXY).toBeUndefined();
+          const workExit = afterWork.exits.find((e) => e.label === "Work US Proxy");
+          expect(workExit?.kind).toBe("proxy");
+          expect(workExit?.removable).toBe(true);
+          expect(workExit?.address).toBe("203.0.113.9");
+          expect(workExit?.country).toBe("DE");
+
+          const afterPersonal = yield* service.change(
+            {
+              addProxy: {
+                proxy: {
+                  ...proxyInput,
+                  label: "Personal NL Proxy",
+                  host: "nl.proxy.example",
+                },
+                activate: false,
+              },
+            },
+            COMPUTER,
+          );
+          const personalExit = afterPersonal.exits.find((e) => e.label === "Personal NL Proxy");
+          expect(personalExit?.id).not.toBe(workExit?.id);
+          expect(afterPersonal.exits.filter((e) => e.kind === "proxy")).toHaveLength(2);
+
+          const scopeWork = yield* Scope.make();
+          const scopePersonal = yield* Scope.make();
+          const workEnv = yield* service
+            .acquireExitEnvironment(workExit!.id)
+            .pipe(Effect.provideService(Scope.Scope, scopeWork));
+          const personalEnv = yield* service
+            .acquireExitEnvironment(personalExit!.id)
+            .pipe(Effect.provideService(Scope.Scope, scopePersonal));
+          expect(workEnv.set.HTTPS_PROXY).toMatch(/^http:\/\/uno:[0-9a-f]+@127\.0\.0\.1:\d+$/);
+          expect(personalEnv.set.HTTPS_PROXY).not.toBe(workEnv.set.HTTPS_PROXY);
+          expect(workEnv.set.NO_PROXY).toContain(".work.internal");
+
+          // Removing workExit switches its live bridge to fail-closed (502) and removes it from exits.
+          const afterRemove = yield* service.change({ removeExitId: workExit!.id }, COMPUTER);
+          expect(afterRemove.exits.some((e) => e.id === workExit!.id)).toBe(false);
+          expect(afterRemove.exits.some((e) => e.id === personalExit!.id)).toBe(true);
+          const blockedStatus = yield* Effect.promise(() => sendConnect(workEnv.set.HTTPS_PROXY!));
+          expect(blockedStatus).toContain("502");
+
+          yield* Scope.close(scopeWork, Exit.void);
+          yield* Scope.close(scopePersonal, Exit.void);
+        }),
+      ),
+    );
+  });
 });

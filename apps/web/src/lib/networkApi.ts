@@ -53,9 +53,13 @@ export type {
 } from "@t3tools/contracts";
 export {
   NETWORK_CONFIG_MAX_CHARS,
+  NETWORK_EXTRA_PROXY_EXIT_PREFIX,
   NETWORK_LABEL_MAX_CHARS,
   NETWORK_PROXY_EXIT_ID,
 } from "@t3tools/contracts";
+
+/** Shared TanStack Query key prefix for `/api/manager/network` across sidebar & settings. */
+export const NETWORK_KEY = ["uno-network"] as const;
 
 export const NETWORK_UNAVAILABLE: NetworkState = {
   available: false,

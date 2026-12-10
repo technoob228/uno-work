@@ -26,6 +26,9 @@ import { Schema } from "effect";
 // macOS extension / Uno's node gateway.
 
 export const NETWORK_PROXY_EXIT_ID = "proxy";
+export const NETWORK_EXTRA_PROXY_EXIT_PREFIX = "proxy-";
+export const NETWORK_CONFIG_MAX_CHARS = 16_384;
+export const NETWORK_LABEL_MAX_CHARS = 64;
 
 /** How the person's proxy is spoken to. `https` — TLS to the proxy itself. */
 export const NetworkProxyScheme = Schema.Literals(["http", "https", "socks5"]);
@@ -38,6 +41,8 @@ export const NETWORK_PROXY_SKIP_MAX = 32;
 
 /** What the person types in the proxy form. */
 export const NetworkProxyInput = Schema.Struct({
+  /** Optional display name (e.g. "Work US Proxy"). Defaults to host:port. */
+  label: Schema.optional(Schema.String.check(Schema.isMaxLength(NETWORK_LABEL_MAX_CHARS))),
   scheme: NetworkProxyScheme,
   host: Schema.String.check(Schema.isMaxLength(NETWORK_PROXY_HOST_MAX_CHARS)),
   port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_535 })),
@@ -195,9 +200,6 @@ export const NetworkState = Schema.Struct({
   canImport: Schema.optional(Schema.Boolean),
 });
 
-export const NETWORK_CONFIG_MAX_CHARS = 16_384;
-export const NETWORK_LABEL_MAX_CHARS = 64;
-
 /** A wg-quick / AmneziaWG config the person pastes or opens. */
 export const NetworkConfigImport = Schema.Struct({
   conf: Schema.String.check(Schema.isMaxLength(NETWORK_CONFIG_MAX_CHARS)),
@@ -213,11 +215,18 @@ export const NetworkChangeInput = Schema.Struct({
   protocol: Schema.optional(NetworkProtocol),
   /** Ask the system to allow the network extension (macOS shows its own prompt). */
   askPermission: Schema.optional(Schema.Boolean),
-  /** Save the proxy (and check it); null — forget it (Network goes off if it was on it). */
+  /** Save the default proxy (and check it); null — forget it (Network goes off if it was on it). */
   proxy: Schema.optional(Schema.NullOr(NetworkProxyInput)),
+  /** Add an additional named proxy exit (`proxy-<id>`); keeps computer Network unchanged unless `activate: true`. */
+  addProxy: Schema.optional(
+    Schema.Struct({
+      proxy: NetworkProxyInput,
+      activate: Schema.optional(Schema.Boolean),
+    }),
+  ),
   /** Add an imported config as an exit (and switch to it). */
   importConfig: Schema.optional(NetworkConfigImport),
-  /** Remove an imported config (Network goes off if it was on it). */
+  /** Remove an imported config or additional proxy exit (Network goes off if it was on it). */
   removeExitId: Schema.optional(Schema.String),
 });
 export type NetworkChangeInput = typeof NetworkChangeInput.Type;

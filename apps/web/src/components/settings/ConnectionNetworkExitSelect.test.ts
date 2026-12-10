@@ -3,8 +3,10 @@ import type { NetworkExit, NetworkState } from "@t3tools/contracts";
 
 import {
   describeNetworkExit,
+  findAddedProxyExitId,
   formatExitOptionLabel,
   normalizeNetworkExitSelection,
+  partitionNetworkExits,
 } from "./ConnectionNetworkExitSelect";
 
 const US_PROXY: NetworkExit = {
@@ -84,5 +86,48 @@ describe("ConnectionNetworkExitSelect helpers", () => {
       label: "Missing exit (deleted-exit)",
       status: "missing",
     });
+  });
+
+  it("partitions exits clearly into Uno account addresses, imported tunnels, and custom proxies", () => {
+    const unoDe: NetworkExit = {
+      id: "uno-de",
+      kind: "uno",
+      label: "Germany",
+      country: "DE",
+      city: "Frankfurt",
+      address: "198.51.100.1",
+      latencyMs: 22,
+      online: true,
+      addressType: "clean",
+      protocols: ["wireguard"],
+    };
+    const cloudBox: NetworkExit = {
+      id: "box-395",
+      kind: "computer",
+      label: "uno-work",
+      country: "NL",
+      city: "Amsterdam",
+      address: "203.0.113.5",
+      latencyMs: 30,
+      online: true,
+      addressType: "datacenter",
+      protocols: ["wireguard"],
+    };
+    const extraProxy: NetworkExit = {
+      ...US_PROXY,
+      id: "proxy-abcd1234",
+      label: "Work US Proxy",
+      removable: true,
+    };
+
+    const grouped = partitionNetworkExits([US_PROXY, DE_TUNNEL, unoDe, cloudBox, extraProxy]);
+    expect(grouped.accountAddresses.map((e) => e.id)).toEqual(["uno-de", "box-395"]);
+    expect(grouped.tunnels.map((e) => e.id)).toEqual(["config:wg-de"]);
+    expect(grouped.proxies.map((e) => e.id)).toEqual(["proxy", "proxy-abcd1234"]);
+
+    expect(findAddedProxyExitId([US_PROXY, unoDe], [US_PROXY, unoDe, extraProxy])).toBe(
+      "proxy-abcd1234",
+    );
+    expect(findAddedProxyExitId([US_PROXY], [US_PROXY])).toBeNull();
   });
 });
