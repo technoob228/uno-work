@@ -1,7 +1,7 @@
 /**
  * Pure filtering, sorting, grouping and active-state logic for the Uno Work 2.0
- * top-level sidebar (4 entities: Bots, Apps, AI Sources, Computers + collapsed
- * Sessions / Workbench drawer).
+ * sidebar (WORK_V2_OVERHAUL.md §3.2): Inbox, Bots, then Apps · Files · AI ·
+ * Computers, and the collapsed Threads drawer at the bottom.
  *
  * Kept free of React so all rules are thoroughly unit-tested.
  *
@@ -9,19 +9,26 @@
  */
 import { effectiveSourceStatus } from "./aiSourcesClient";
 import { evaluateHandProtocolCompatibility } from "./handProtocol";
-import { isActiveBotTask } from "./fluidBotsClient";
+import { isActiveBotTask } from "./fluidBotsApi";
 import type { AISource, BotProfile, BotTask, ConnectedComputer } from "./types";
 
-export type Uno2TopEntityId = "bots" | "apps" | "ai-sources" | "computers";
+export type Uno2TopEntityId = "inbox" | "bots" | "apps" | "files" | "ai-sources" | "computers";
 
 export interface Uno2TopEntityDescriptor {
   readonly id: Uno2TopEntityId;
   readonly label: string;
-  readonly to: "/bots" | "/apps" | "/ai-sources" | "/computers";
+  readonly to: "/inbox" | "/bots" | "/apps" | "/files" | "/ai-sources" | "/computers";
   readonly description: string;
 }
 
+/** Top-to-bottom order of the sidebar's places. */
 export const UNO2_TOP_ENTITIES: readonly Uno2TopEntityDescriptor[] = [
+  {
+    id: "inbox",
+    label: "Inbox",
+    to: "/inbox",
+    description: "Decisions and finished work across your bots",
+  },
   {
     id: "bots",
     label: "Bots",
@@ -32,7 +39,13 @@ export const UNO2_TOP_ENTITIES: readonly Uno2TopEntityDescriptor[] = [
     id: "apps",
     label: "Apps",
     to: "/apps",
-    description: "Software that spans your Mac, cloud functions and render workers",
+    description: "Apps running on your computers and apps that span the cloud",
+  },
+  {
+    id: "files",
+    label: "Files",
+    to: "/files",
+    description: "Files on your computers and Uno Drive",
   },
   {
     id: "ai-sources",
@@ -47,6 +60,22 @@ export const UNO2_TOP_ENTITIES: readonly Uno2TopEntityDescriptor[] = [
     description: "Your Mac, outside servers and cloud computers in one list",
   },
 ] as const;
+
+/** Bots that lead the list when present: the main coordinator, then the personal assistant. */
+export const PINNED_BOT_IDS: readonly string[] = ["cooper", "uno"];
+
+/** The bot `/` and `/bots` open: the last one used, else Cooper, else the first. */
+export function resolveDefaultBotId(
+  bots: readonly Pick<BotProfile, "id">[],
+  lastBotId: string | null,
+): string | null {
+  if (bots.length === 0) return null;
+  if (lastBotId && bots.some((bot) => bot.id === lastBotId)) return lastBotId;
+  for (const pinned of PINNED_BOT_IDS) {
+    if (bots.some((bot) => bot.id === pinned)) return pinned;
+  }
+  return bots[0]!.id;
+}
 
 export interface SidebarBotItem {
   readonly bot: BotProfile;
@@ -90,12 +119,15 @@ export function buildSidebarBotsSummary(input: {
     };
   });
 
-  // Jarvis (primary coordinator) always leads, then bots waiting for user,
-  // then bots with active tasks, then alphabetical by name.
+  // Cooper (main coordinator) leads, then Uno, then bots waiting for the
+  // person, then bots with active tasks, then alphabetical by name.
+  const pinRank = (id: string) => {
+    const rank = PINNED_BOT_IDS.indexOf(id);
+    return rank === -1 ? PINNED_BOT_IDS.length : rank;
+  };
   const sorted = items.toSorted((a, b) => {
-    const aJarvis = a.bot.id === "jarvis" ? 0 : 1;
-    const bJarvis = b.bot.id === "jarvis" ? 0 : 1;
-    if (aJarvis !== bJarvis) return aJarvis - bJarvis;
+    const pinDiff = pinRank(a.bot.id) - pinRank(b.bot.id);
+    if (pinDiff !== 0) return pinDiff;
     if (a.waitingUserCount !== b.waitingUserCount) return b.waitingUserCount - a.waitingUserCount;
     if (a.activeTaskCount !== b.activeTaskCount) return b.activeTaskCount - a.activeTaskCount;
     return a.bot.name.localeCompare(b.bot.name, "ru");
@@ -204,7 +236,18 @@ export function summarizeComputersForSidebar(
 }
 
 export function activeUno2EntityForPath(pathname: string): Uno2TopEntityId | null {
+  if (pathname === "/inbox" || pathname.startsWith("/inbox/")) return "inbox";
   if (pathname === "/bots" || pathname.startsWith("/bots/")) return "bots";
+  if (
+    pathname === "/files" ||
+    pathname.startsWith("/files/") ||
+    pathname === "/drive" ||
+    pathname.startsWith("/drive/") ||
+    pathname === "/office" ||
+    pathname.startsWith("/office/")
+  ) {
+    return "files";
+  }
   if (
     pathname === "/apps" ||
     pathname.startsWith("/apps/") ||
@@ -222,7 +265,7 @@ export function activeUno2EntityForPath(pathname: string): Uno2TopEntityId | nul
 
 /**
  * Whether a route is a manual coding session / workbench thread route (as
- * opposed to one of the 4 primary Uno Work 2.0 surfaces).
+ * opposed to one of the primary Uno Work 2.0 places).
  */
 export function isManualWorkbenchThreadPath(pathname: string): boolean {
   if (pathname.startsWith("/draft/")) return true;
@@ -233,6 +276,7 @@ export function isManualWorkbenchThreadPath(pathname: string): boolean {
   if (segments.length !== 2) return false;
   const first = segments[0]!;
   const reserved = new Set([
+    "inbox",
     "bots",
     "apps",
     "ai-sources",

@@ -968,6 +968,11 @@ export function usePreviewPane(): PreviewPaneState {
   return ctx;
 }
 
+/** The panel when one is mounted; null outside `PreviewPaneProvider` (isolated views, tests). */
+export function useOptionalPreviewPane(): PreviewPaneState | null {
+  return useContext(Ctx);
+}
+
 export interface ChatPanelContext {
   readonly projectKey: string | null;
   readonly projectCwd: string | null;

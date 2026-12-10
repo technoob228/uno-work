@@ -41,6 +41,7 @@ import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-reques
 import { Route as ChatOfficeRouteImport } from './routes/_chat.office'
 import { Route as ChatNewRouteImport } from './routes/_chat.new'
 import { Route as ChatMyUnoRouteImport } from './routes/_chat.my-uno'
+import { Route as ChatInboxRouteImport } from './routes/_chat.inbox'
 import { Route as ChatFilesRouteImport } from './routes/_chat.files'
 import { Route as ChatDriveRouteImport } from './routes/_chat.drive'
 import { Route as ChatComputersRouteImport } from './routes/_chat.computers'
@@ -65,6 +66,7 @@ import { Route as ChatSharedChatIdRouteImport } from './routes/_chat.shared.$cha
 import { Route as ChatDraftDraftIdRouteImport } from './routes/_chat.draft.$draftId'
 import { Route as ChatBotsBotIdRouteImport } from './routes/_chat.bots.$botId'
 import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$environmentId.$threadId'
+import { Route as ChatBotsBotIdIndexRouteImport } from './routes/_chat.bots.$botId.index'
 import { Route as SettingsEnvironmentEnvironmentIdWorktreesRouteImport } from './routes/settings.environment.$environmentId.worktrees'
 import { Route as SettingsEnvironmentEnvironmentIdSourceControlRouteImport } from './routes/settings.environment.$environmentId.source-control'
 import { Route as SettingsEnvironmentEnvironmentIdProvidersRouteImport } from './routes/settings.environment.$environmentId.providers'
@@ -75,6 +77,7 @@ import { Route as SettingsEnvironmentEnvironmentIdDiagnosticsRouteImport } from 
 import { Route as SettingsEnvironmentEnvironmentIdAssistantsRouteImport } from './routes/settings.environment.$environmentId.assistants'
 import { Route as SettingsEnvironmentEnvironmentIdArchivedRouteImport } from './routes/settings.environment.$environmentId.archived'
 import { Route as SettingsEnvironmentEnvironmentIdAppsRouteImport } from './routes/settings.environment.$environmentId.apps'
+import { Route as ChatBotsBotIdSettingsRouteImport } from './routes/_chat.bots.$botId.settings'
 import { Route as ChatAssistantEnvironmentIdProjectIdRouteImport } from './routes/_chat.assistant.$environmentId.$projectId'
 
 const SettingsRoute = SettingsRouteImport.update({
@@ -236,6 +239,11 @@ const ChatMyUnoRoute = ChatMyUnoRouteImport.update({
   path: '/my-uno',
   getParentRoute: () => ChatRoute,
 } as any)
+const ChatInboxRoute = ChatInboxRouteImport.update({
+  id: '/inbox',
+  path: '/inbox',
+  getParentRoute: () => ChatRoute,
+} as any)
 const ChatFilesRoute = ChatFilesRouteImport.update({
   id: '/files',
   path: '/files',
@@ -358,6 +366,11 @@ const ChatEnvironmentIdThreadIdRoute =
     path: '/$environmentId/$threadId',
     getParentRoute: () => ChatRoute,
   } as any)
+const ChatBotsBotIdIndexRoute = ChatBotsBotIdIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => ChatBotsBotIdRoute,
+} as any)
 const SettingsEnvironmentEnvironmentIdWorktreesRoute =
   SettingsEnvironmentEnvironmentIdWorktreesRouteImport.update({
     id: '/worktrees',
@@ -418,6 +431,11 @@ const SettingsEnvironmentEnvironmentIdAppsRoute =
     path: '/apps',
     getParentRoute: () => SettingsEnvironmentEnvironmentIdRoute,
   } as any)
+const ChatBotsBotIdSettingsRoute = ChatBotsBotIdSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => ChatBotsBotIdRoute,
+} as any)
 const ChatAssistantEnvironmentIdProjectIdRoute =
   ChatAssistantEnvironmentIdProjectIdRouteImport.update({
     id: '/$environmentId/$projectId',
@@ -442,6 +460,7 @@ export interface FileRoutesByFullPath {
   '/computers': typeof ChatComputersRoute
   '/drive': typeof ChatDriveRoute
   '/files': typeof ChatFilesRoute
+  '/inbox': typeof ChatInboxRoute
   '/my-uno': typeof ChatMyUnoRoute
   '/new': typeof ChatNewRoute
   '/office': typeof ChatOfficeRoute
@@ -470,7 +489,7 @@ export interface FileRoutesByFullPath {
   '/settings/vault': typeof SettingsVaultRoute
   '/settings/workspace': typeof SettingsWorkspaceRoute
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
-  '/bots/$botId': typeof ChatBotsBotIdRoute
+  '/bots/$botId': typeof ChatBotsBotIdRouteWithChildren
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/shared/$chatId': typeof ChatSharedChatIdRoute
   '/settings/app/browser': typeof SettingsAppBrowserRoute
@@ -482,6 +501,7 @@ export interface FileRoutesByFullPath {
   '/assistant/': typeof ChatAssistantIndexRoute
   '/bots/': typeof ChatBotsIndexRoute
   '/assistant/$environmentId/$projectId': typeof ChatAssistantEnvironmentIdProjectIdRoute
+  '/bots/$botId/settings': typeof ChatBotsBotIdSettingsRoute
   '/settings/environment/$environmentId/apps': typeof SettingsEnvironmentEnvironmentIdAppsRoute
   '/settings/environment/$environmentId/archived': typeof SettingsEnvironmentEnvironmentIdArchivedRoute
   '/settings/environment/$environmentId/assistants': typeof SettingsEnvironmentEnvironmentIdAssistantsRoute
@@ -492,6 +512,7 @@ export interface FileRoutesByFullPath {
   '/settings/environment/$environmentId/providers': typeof SettingsEnvironmentEnvironmentIdProvidersRoute
   '/settings/environment/$environmentId/source-control': typeof SettingsEnvironmentEnvironmentIdSourceControlRoute
   '/settings/environment/$environmentId/worktrees': typeof SettingsEnvironmentEnvironmentIdWorktreesRoute
+  '/bots/$botId/': typeof ChatBotsBotIdIndexRoute
 }
 export interface FileRoutesByTo {
   '/onboarding': typeof OnboardingRoute
@@ -507,6 +528,7 @@ export interface FileRoutesByTo {
   '/computers': typeof ChatComputersRoute
   '/drive': typeof ChatDriveRoute
   '/files': typeof ChatFilesRoute
+  '/inbox': typeof ChatInboxRoute
   '/my-uno': typeof ChatMyUnoRoute
   '/new': typeof ChatNewRoute
   '/office': typeof ChatOfficeRoute
@@ -536,7 +558,6 @@ export interface FileRoutesByTo {
   '/settings/workspace': typeof SettingsWorkspaceRoute
   '/': typeof ChatIndexRoute
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
-  '/bots/$botId': typeof ChatBotsBotIdRoute
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/shared/$chatId': typeof ChatSharedChatIdRoute
   '/settings/app/browser': typeof SettingsAppBrowserRoute
@@ -548,6 +569,7 @@ export interface FileRoutesByTo {
   '/assistant': typeof ChatAssistantIndexRoute
   '/bots': typeof ChatBotsIndexRoute
   '/assistant/$environmentId/$projectId': typeof ChatAssistantEnvironmentIdProjectIdRoute
+  '/bots/$botId/settings': typeof ChatBotsBotIdSettingsRoute
   '/settings/environment/$environmentId/apps': typeof SettingsEnvironmentEnvironmentIdAppsRoute
   '/settings/environment/$environmentId/archived': typeof SettingsEnvironmentEnvironmentIdArchivedRoute
   '/settings/environment/$environmentId/assistants': typeof SettingsEnvironmentEnvironmentIdAssistantsRoute
@@ -558,6 +580,7 @@ export interface FileRoutesByTo {
   '/settings/environment/$environmentId/providers': typeof SettingsEnvironmentEnvironmentIdProvidersRoute
   '/settings/environment/$environmentId/source-control': typeof SettingsEnvironmentEnvironmentIdSourceControlRoute
   '/settings/environment/$environmentId/worktrees': typeof SettingsEnvironmentEnvironmentIdWorktreesRoute
+  '/bots/$botId': typeof ChatBotsBotIdIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -577,6 +600,7 @@ export interface FileRoutesById {
   '/_chat/computers': typeof ChatComputersRoute
   '/_chat/drive': typeof ChatDriveRoute
   '/_chat/files': typeof ChatFilesRoute
+  '/_chat/inbox': typeof ChatInboxRoute
   '/_chat/my-uno': typeof ChatMyUnoRoute
   '/_chat/new': typeof ChatNewRoute
   '/_chat/office': typeof ChatOfficeRoute
@@ -606,7 +630,7 @@ export interface FileRoutesById {
   '/settings/workspace': typeof SettingsWorkspaceRoute
   '/_chat/': typeof ChatIndexRoute
   '/_chat/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
-  '/_chat/bots/$botId': typeof ChatBotsBotIdRoute
+  '/_chat/bots/$botId': typeof ChatBotsBotIdRouteWithChildren
   '/_chat/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/_chat/shared/$chatId': typeof ChatSharedChatIdRoute
   '/settings/app/browser': typeof SettingsAppBrowserRoute
@@ -618,6 +642,7 @@ export interface FileRoutesById {
   '/_chat/assistant/': typeof ChatAssistantIndexRoute
   '/_chat/bots/': typeof ChatBotsIndexRoute
   '/_chat/assistant/$environmentId/$projectId': typeof ChatAssistantEnvironmentIdProjectIdRoute
+  '/_chat/bots/$botId/settings': typeof ChatBotsBotIdSettingsRoute
   '/settings/environment/$environmentId/apps': typeof SettingsEnvironmentEnvironmentIdAppsRoute
   '/settings/environment/$environmentId/archived': typeof SettingsEnvironmentEnvironmentIdArchivedRoute
   '/settings/environment/$environmentId/assistants': typeof SettingsEnvironmentEnvironmentIdAssistantsRoute
@@ -628,6 +653,7 @@ export interface FileRoutesById {
   '/settings/environment/$environmentId/providers': typeof SettingsEnvironmentEnvironmentIdProvidersRoute
   '/settings/environment/$environmentId/source-control': typeof SettingsEnvironmentEnvironmentIdSourceControlRoute
   '/settings/environment/$environmentId/worktrees': typeof SettingsEnvironmentEnvironmentIdWorktreesRoute
+  '/_chat/bots/$botId/': typeof ChatBotsBotIdIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -648,6 +674,7 @@ export interface FileRouteTypes {
     | '/computers'
     | '/drive'
     | '/files'
+    | '/inbox'
     | '/my-uno'
     | '/new'
     | '/office'
@@ -688,6 +715,7 @@ export interface FileRouteTypes {
     | '/assistant/'
     | '/bots/'
     | '/assistant/$environmentId/$projectId'
+    | '/bots/$botId/settings'
     | '/settings/environment/$environmentId/apps'
     | '/settings/environment/$environmentId/archived'
     | '/settings/environment/$environmentId/assistants'
@@ -698,6 +726,7 @@ export interface FileRouteTypes {
     | '/settings/environment/$environmentId/providers'
     | '/settings/environment/$environmentId/source-control'
     | '/settings/environment/$environmentId/worktrees'
+    | '/bots/$botId/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/onboarding'
@@ -713,6 +742,7 @@ export interface FileRouteTypes {
     | '/computers'
     | '/drive'
     | '/files'
+    | '/inbox'
     | '/my-uno'
     | '/new'
     | '/office'
@@ -742,7 +772,6 @@ export interface FileRouteTypes {
     | '/settings/workspace'
     | '/'
     | '/$environmentId/$threadId'
-    | '/bots/$botId'
     | '/draft/$draftId'
     | '/shared/$chatId'
     | '/settings/app/browser'
@@ -754,6 +783,7 @@ export interface FileRouteTypes {
     | '/assistant'
     | '/bots'
     | '/assistant/$environmentId/$projectId'
+    | '/bots/$botId/settings'
     | '/settings/environment/$environmentId/apps'
     | '/settings/environment/$environmentId/archived'
     | '/settings/environment/$environmentId/assistants'
@@ -764,6 +794,7 @@ export interface FileRouteTypes {
     | '/settings/environment/$environmentId/providers'
     | '/settings/environment/$environmentId/source-control'
     | '/settings/environment/$environmentId/worktrees'
+    | '/bots/$botId'
   id:
     | '__root__'
     | '/_chat'
@@ -782,6 +813,7 @@ export interface FileRouteTypes {
     | '/_chat/computers'
     | '/_chat/drive'
     | '/_chat/files'
+    | '/_chat/inbox'
     | '/_chat/my-uno'
     | '/_chat/new'
     | '/_chat/office'
@@ -823,6 +855,7 @@ export interface FileRouteTypes {
     | '/_chat/assistant/'
     | '/_chat/bots/'
     | '/_chat/assistant/$environmentId/$projectId'
+    | '/_chat/bots/$botId/settings'
     | '/settings/environment/$environmentId/apps'
     | '/settings/environment/$environmentId/archived'
     | '/settings/environment/$environmentId/assistants'
@@ -833,6 +866,7 @@ export interface FileRouteTypes {
     | '/settings/environment/$environmentId/providers'
     | '/settings/environment/$environmentId/source-control'
     | '/settings/environment/$environmentId/worktrees'
+    | '/_chat/bots/$botId/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1068,6 +1102,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatMyUnoRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/_chat/inbox': {
+      id: '/_chat/inbox'
+      path: '/inbox'
+      fullPath: '/inbox'
+      preLoaderRoute: typeof ChatInboxRouteImport
+      parentRoute: typeof ChatRoute
+    }
     '/_chat/files': {
       id: '/_chat/files'
       path: '/files'
@@ -1236,6 +1277,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatEnvironmentIdThreadIdRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/_chat/bots/$botId/': {
+      id: '/_chat/bots/$botId/'
+      path: '/'
+      fullPath: '/bots/$botId/'
+      preLoaderRoute: typeof ChatBotsBotIdIndexRouteImport
+      parentRoute: typeof ChatBotsBotIdRoute
+    }
     '/settings/environment/$environmentId/worktrees': {
       id: '/settings/environment/$environmentId/worktrees'
       path: '/worktrees'
@@ -1306,6 +1354,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsEnvironmentEnvironmentIdAppsRouteImport
       parentRoute: typeof SettingsEnvironmentEnvironmentIdRoute
     }
+    '/_chat/bots/$botId/settings': {
+      id: '/_chat/bots/$botId/settings'
+      path: '/settings'
+      fullPath: '/bots/$botId/settings'
+      preLoaderRoute: typeof ChatBotsBotIdSettingsRouteImport
+      parentRoute: typeof ChatBotsBotIdRoute
+    }
     '/_chat/assistant/$environmentId/$projectId': {
       id: '/_chat/assistant/$environmentId/$projectId'
       path: '/$environmentId/$projectId'
@@ -1331,13 +1386,27 @@ const ChatAssistantRouteWithChildren = ChatAssistantRoute._addFileChildren(
   ChatAssistantRouteChildren,
 )
 
+interface ChatBotsBotIdRouteChildren {
+  ChatBotsBotIdSettingsRoute: typeof ChatBotsBotIdSettingsRoute
+  ChatBotsBotIdIndexRoute: typeof ChatBotsBotIdIndexRoute
+}
+
+const ChatBotsBotIdRouteChildren: ChatBotsBotIdRouteChildren = {
+  ChatBotsBotIdSettingsRoute: ChatBotsBotIdSettingsRoute,
+  ChatBotsBotIdIndexRoute: ChatBotsBotIdIndexRoute,
+}
+
+const ChatBotsBotIdRouteWithChildren = ChatBotsBotIdRoute._addFileChildren(
+  ChatBotsBotIdRouteChildren,
+)
+
 interface ChatBotsRouteChildren {
-  ChatBotsBotIdRoute: typeof ChatBotsBotIdRoute
+  ChatBotsBotIdRoute: typeof ChatBotsBotIdRouteWithChildren
   ChatBotsIndexRoute: typeof ChatBotsIndexRoute
 }
 
 const ChatBotsRouteChildren: ChatBotsRouteChildren = {
-  ChatBotsBotIdRoute: ChatBotsBotIdRoute,
+  ChatBotsBotIdRoute: ChatBotsBotIdRouteWithChildren,
   ChatBotsIndexRoute: ChatBotsIndexRoute,
 }
 
@@ -1358,6 +1427,7 @@ interface ChatRouteChildren {
   ChatComputersRoute: typeof ChatComputersRoute
   ChatDriveRoute: typeof ChatDriveRoute
   ChatFilesRoute: typeof ChatFilesRoute
+  ChatInboxRoute: typeof ChatInboxRoute
   ChatMyUnoRoute: typeof ChatMyUnoRoute
   ChatNewRoute: typeof ChatNewRoute
   ChatOfficeRoute: typeof ChatOfficeRoute
@@ -1383,6 +1453,7 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatComputersRoute: ChatComputersRoute,
   ChatDriveRoute: ChatDriveRoute,
   ChatFilesRoute: ChatFilesRoute,
+  ChatInboxRoute: ChatInboxRoute,
   ChatMyUnoRoute: ChatMyUnoRoute,
   ChatNewRoute: ChatNewRoute,
   ChatOfficeRoute: ChatOfficeRoute,

@@ -23,34 +23,73 @@ vi.mock("../ui/sidebar", () => ({
 const { FluidBotView } = await import("./FluidBotView");
 
 describe("FluidBotView", () => {
-  it("renders a calm conversation with one active-tasks line and a memory toggle", async () => {
+  it("renders Cooper's conversation with cards, one task line, Settings and Memory", async () => {
     const demo = createDemoFluidBotsStore();
     const bots = await demo.listBots();
-    const stream = await demo.getStream("jarvis");
-    const tasks = await demo.listTasks("jarvis");
+    const stream = await demo.getStream("cooper");
+    const tasks = await demo.listTasks("cooper");
 
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
     queryClient.setQueryData(uno2QueryKeys.bots, bots);
-    queryClient.setQueryData(uno2QueryKeys.botStream("jarvis"), stream);
-    queryClient.setQueryData(uno2QueryKeys.botTasks("jarvis"), tasks);
+    queryClient.setQueryData(uno2QueryKeys.botStream("cooper"), stream);
+    queryClient.setQueryData(uno2QueryKeys.botTasks("cooper"), tasks);
 
     const html = renderToStaticMarkup(
       <QueryClientProvider client={queryClient}>
-        <FluidBotView botId="jarvis" />
+        <FluidBotView botId="cooper" />
       </QueryClientProvider>,
     );
 
-    expect(html).toContain("Jarvis");
-    expect(html).toContain("2 active");
-    expect(html).toContain("Fix VPS version check, Uno Cut 4K proxy");
+    expect(html).toContain("Cooper");
+    // One folded task line: the waiting question first.
+    expect(html).toContain("1 needs input, 1 active");
+    expect(html).toContain('data-testid="bot-choice-card-card_cooper_rollout"');
+    expect(html).toContain("Recommended");
+    expect(html).toContain('data-testid="bot-report-card-');
     expect(html).toContain("Gemini · ");
-    expect(html).toContain("Memory");
+    expect(html).toContain('data-testid="open-bot-settings"');
+    expect(html).toContain('data-testid="toggle-bot-memory"');
     expect(html).toContain('aria-label="Bot options"');
-    expect(html).toContain('placeholder="Message Jarvis"');
-    expect(html).not.toContain("engine: fluid");
-    expect(html).not.toMatch(/[А-Яа-яЁё]/);
+    expect(html).toContain('placeholder="Message Cooper"');
+    expect(html).toContain('data-testid="bot-project-picker"');
+    expect(html).toContain('data-testid="bot-attach-file"');
+    // No jargon or decoration in the chrome.
+    expect(html).not.toMatch(/engine: fluid|MEMORY:INDEX|hand_protocol|computer:395/);
+    expect(html).not.toMatch(/border-l-[2-9]|border-s-[2-9]|shadow-\[inset/);
+  });
+
+  it("opens the last bot you talked to on /bots, Cooper when there is none", async () => {
+    const demo = createDemoFluidBotsStore();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(uno2QueryKeys.bots, await demo.listBots());
+
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <FluidBotView />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('placeholder="Message Cooper"');
+  });
+
+  it("shows starter prompts in an empty conversation", async () => {
+    const demo = createDemoFluidBotsStore();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(uno2QueryKeys.bots, await demo.listBots());
+    queryClient.setQueryData(uno2QueryKeys.botStream("seersite"), {
+      messages: [],
+      active_tasks: [],
+    });
+    queryClient.setQueryData(uno2QueryKeys.botTasks("seersite"), []);
+
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <FluidBotView botId="seersite" />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('data-testid="bot-starters"');
+    expect(html).toContain("Summarize what changed in seersite this week");
   });
 
   it("shows a calm access-key card (not sample bots) when the live service answers 401", () => {
@@ -77,7 +116,7 @@ describe("FluidBotView", () => {
     expect(html).toContain("Enter bot access key");
     expect(html).toContain('type="password"');
     expect(html).toContain("Remember on this device");
-    expect(html).not.toContain("Jarvis");
+    expect(html).not.toContain("Cooper");
     expect(html).not.toContain("Message ");
     expect(html).not.toContain("That key didn&#x27;t work");
     expect(html).not.toMatch(/border-l-|border-s-\d|inset \d+px 0 0/);

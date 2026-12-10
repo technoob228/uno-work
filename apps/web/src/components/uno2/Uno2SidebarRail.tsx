@@ -1,5 +1,5 @@
 /**
- * Collapsed icon rail for Uno Work 2.0: Bots, Apps, AI, Computers, plus the
+ * Collapsed icon rail for Uno Work 2.0: Inbox, Bots, Apps, Files, AI, Computers, plus the
  * Threads hover/click drawer.
  *
  * @module components/uno2/Uno2SidebarRail
@@ -7,6 +7,8 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   BotIcon,
+  FolderIcon,
+  InboxIcon,
   LayoutGridIcon,
   MonitorIcon,
   PanelLeftIcon,
@@ -19,6 +21,7 @@ import { memo, type ReactNode } from "react";
 import { useCommandPaletteStore } from "../../commandPaletteStore";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { activeUno2EntityForPath } from "../../uno2/sidebar2.logic";
+import { useBotInbox } from "../../uno2/useUno2Data";
 import { SidebarDAccountMenu, useSidebarDComputerName } from "../sidebar/SidebarDParts";
 import { sidebarDPanel } from "../sidebar/sidebarDState";
 import { useSidebar } from "../ui/sidebar";
@@ -74,6 +77,7 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
   const openPalette = useCommandPaletteStore((store) => store.setOpen);
   const { setOpen } = useSidebar();
   const activeEntity = activeUno2EntityForPath(pathname);
+  const waiting = useBotInbox().inbox.waiting_count;
 
   const hoverWorkbench = {
     onPointerEnter: () => sidebarDPanel.enterTrigger(),
@@ -101,6 +105,20 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
         </Uno2RailButton>
         <span aria-hidden className="my-1 h-px w-6 bg-border" />
         <Uno2RailButton
+          label={waiting > 0 ? `Inbox · ${waiting} waiting` : "Inbox"}
+          active={activeEntity === "inbox"}
+          onClick={() => void navigate({ to: "/inbox" })}
+          testId="uno2-rail-inbox"
+        >
+          <InboxIcon />
+          {waiting > 0 ? (
+            <span
+              aria-hidden
+              className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-foreground"
+            />
+          ) : null}
+        </Uno2RailButton>
+        <Uno2RailButton
           label="Bots"
           active={activeEntity === "bots"}
           onClick={() => void navigate({ to: "/bots" })}
@@ -115,6 +133,14 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
           testId="uno2-rail-apps"
         >
           <LayoutGridIcon />
+        </Uno2RailButton>
+        <Uno2RailButton
+          label="Files"
+          active={activeEntity === "files"}
+          onClick={() => void navigate({ to: "/files" })}
+          testId="uno2-rail-files"
+        >
+          <FolderIcon />
         </Uno2RailButton>
         <Uno2RailButton
           label="AI"

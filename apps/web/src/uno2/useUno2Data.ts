@@ -1,24 +1,19 @@
 /**
- * React Query hooks & local thin-connected hands registry for Uno Work 2.0.
+ * React Query hooks for Uno Work 2.0.
  *
  * Bridges:
- * - Fluid Bots client (`/v1/bots/*`)
+ * - Fluid Bots client (`/v1/bots/*`, `/v1/inbox`): bots, stream, tasks and
+ *   traces, memory, schedules, inbox
  * - AI Sources client (`/api/v1/ai/sources*`)
- * - Unified Computers list (existing `useMachineRows` + `useMyComputers` + thin
- *   `uno-connect` hands registered via 1-command dialog)
+ * - Account connectors (`/api/v1/work/connectors` via the Uno account)
+ * - Unified Computers list (re-exported from `useUno2Computers`)
  *
  * @module uno2/useUno2Data
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo } from "react";
-import { create } from "zustand";
+import { useCallback } from "react";
 
-import { accountTransport } from "../account/unoAccount";
-import { usePrimaryEnvironmentDescriptor } from "../environments/primary";
-import { useSavedEnvironmentRuntimeStore } from "../environments/runtime";
-import { useMachineRows } from "../hooks/useMachineRows";
-import { useMyComputers } from "../localComputer/useMyComputers";
-import { useMyComputersHostId } from "../computersLifecycle/useComputers";
+import { accountRequest, accountTransport } from "../account/unoAccount";
 import { getSharedAISourcesClient } from "./aiSourcesClient";
 import {
   clearFluidBotsApiKey,
@@ -26,13 +21,16 @@ import {
   isFluidBotsAuthRequiredError,
   saveFluidBotsApiKey,
 } from "./fluidBotsClient";
-import { HAND_PROTOCOL_V1, normalizeComputerHandStatus } from "./handProtocol";
 import type {
+  BotInboxResponse,
   BotProfile,
+  BotSchedule,
+  BotStreamResponse,
   BotTask,
-  ConnectedComputer,
   CreateAISourceInput,
   CreateBotInput,
+  CreateBotScheduleInput,
+  CreateMemoryFactInput,
   ImportHermesInput,
   ReportQuotaInput,
   RoutingPolicy,
@@ -40,7 +38,17 @@ import type {
   SteerTaskInput,
   UpdateAISourceInput,
   UpdateBotInput,
+  UpdateBotScheduleInput,
 } from "./types";
+
+export {
+  BUILTIN_HANDS,
+  handIdForComputer,
+  handLabel,
+  shouldShowSampleComputers,
+  useConnectedComputers,
+  useThinHandsStore,
+} from "./useUno2Computers";
 
 // ── Query keys ────────────────────────────────────────────────────────────────
 
@@ -50,8 +58,39 @@ export const uno2QueryKeys = {
   botTasks: (botId: string) => ["uno2", "bots", botId, "tasks"] as const,
   botMemory: (botId: string) => ["uno2", "bots", botId, "memory"] as const,
   allBotTasks: ["uno2", "bots", "all-tasks"] as const,
+  botSchedules: (botId: string) => ["uno2", "bots", botId, "schedules"] as const,
+  allBotSchedules: ["uno2", "bots", "all-schedules"] as const,
+  taskTrace: (botId: string, taskId: string) =>
+    ["uno2", "bots", botId, "tasks", taskId, "trace"] as const,
+  inbox: ["uno2", "inbox"] as const,
+  workConnectors: ["uno2", "work-connectors"] as const,
   aiSources: ["uno2", "ai-sources"] as const,
 };
+
+// ── Last opened bot ───────────────────────────────────────────────────────────
+
+export const LAST_BOT_STORAGE_KEY = "uno2:last-bot-id";
+export const DEFAULT_BOT_ID = "cooper";
+
+/** The bot `/` reopens: the last one the person had open, else Cooper. */
+export function readLastBotId(): string {
+  try {
+    const stored =
+      typeof window !== "undefined" ? window.localStorage?.getItem(LAST_BOT_STORAGE_KEY) : null;
+    return stored?.trim() || DEFAULT_BOT_ID;
+  } catch {
+    return DEFAULT_BOT_ID;
+  }
+}
+
+export function writeLastBotId(botId: string): void {
+  if (typeof window === "undefined" || !botId) return;
+  try {
+    window.localStorage?.setItem(LAST_BOT_STORAGE_KEY, botId);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 // ── Fluid Bots hooks ──────────────────────────────────────────────────────────
 
@@ -123,6 +162,11 @@ export function useAllBotTasksMap(bots: readonly BotProfile[]) {
   });
 }
 
+/** Poll faster while something runs, so replies and task outcomes land on their own. */
+function streamRefetchMs(data: BotStreamResponse | undefined): number {
+  return data && data.active_tasks.length > 0 ? 5_000 : 30_000;
+}
+
 export function useBotStream(botId: string | null) {
   return useQuery({
     queryKey: uno2QueryKeys.botStream(botId ?? ""),
@@ -130,6 +174,7 @@ export function useBotStream(botId: string | null) {
     enabled: Boolean(botId),
     staleTime: 3_000,
     retry: retryUnlessAuth,
+    refetchInterval: (query) => streamRefetchMs(query.state.data),
   });
 }
 
@@ -139,6 +184,21 @@ export function useBotTasks(botId: string | null) {
     queryFn: () => getSharedFluidBotsClient().listTasks(botId!),
     enabled: Boolean(botId),
     staleTime: 3_000,
+    retry: retryUnlessAuth,
+    refetchInterval: (query) =>
+      (query.state.data ?? []).some((task) => task.status === "running" || task.status === "queued")
+        ? 5_000
+        : 30_000,
+  });
+}
+
+/** Step-by-step log of one task; fetched only while its timeline is open. */
+export function useTaskTrace(botId: string | null, taskId: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: uno2QueryKeys.taskTrace(botId ?? "", taskId ?? ""),
+    queryFn: () => getSharedFluidBotsClient().getTaskTrace(botId!, taskId!),
+    enabled: enabled && Boolean(botId) && Boolean(taskId),
+    staleTime: 4_000,
     retry: retryUnlessAuth,
   });
 }
@@ -174,6 +234,7 @@ export function useBotMutations() {
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botTasks(botId) }),
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botMemory(botId) }),
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotTasks }),
+      queryClient.invalidateQueries({ queryKey: uno2QueryKeys.inbox }),
     ]);
   };
 
@@ -240,6 +301,245 @@ export function useBotMutations() {
   return { createBot, updateBot, deleteBot, importHermes, sendMessage, steerTask };
 }
 
+// ── Inbox ─────────────────────────────────────────────────────────────────────
+
+const EMPTY_INBOX: BotInboxResponse = { items: [], waiting_count: 0, unread_count: 0 };
+
+export function useBotInbox() {
+  const query = useQuery({
+    queryKey: uno2QueryKeys.inbox,
+    queryFn: () => getSharedFluidBotsClient().getInbox(),
+    staleTime: 5_000,
+    refetchInterval: 20_000,
+    retry: retryUnlessAuth,
+  });
+  return { ...query, inbox: query.data ?? EMPTY_INBOX };
+}
+
+export function useBotInboxMutations() {
+  const queryClient = useQueryClient();
+  const refresh = async (botId?: string) => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: uno2QueryKeys.inbox }),
+      queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotTasks }),
+      ...(botId
+        ? [
+            queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(botId) }),
+            queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botTasks(botId) }),
+          ]
+        : []),
+    ]);
+  };
+
+  const dismiss = useMutation({
+    mutationFn: (itemId: string) => getSharedFluidBotsClient().dismissInboxItem(itemId),
+    onSuccess: () => refresh(),
+  });
+
+  /** Answering a waiting task resumes it right away (steer on `waiting_user`). */
+  const answer = useMutation({
+    mutationFn: (vars: {
+      readonly botId: string;
+      readonly taskId: string;
+      readonly text: string;
+    }) => getSharedFluidBotsClient().steerTask(vars.botId, vars.taskId, { text: vars.text }),
+    onSuccess: (_task, vars) => refresh(vars.botId),
+  });
+
+  return { dismiss, answer };
+}
+
+// ── Schedules ─────────────────────────────────────────────────────────────────
+
+export function useBotSchedules(botId: string | null) {
+  return useQuery({
+    queryKey: uno2QueryKeys.botSchedules(botId ?? ""),
+    queryFn: () => getSharedFluidBotsClient().listSchedules(botId!),
+    enabled: Boolean(botId),
+    staleTime: 10_000,
+    retry: retryUnlessAuth,
+  });
+}
+
+export interface BotSchedulesGroup {
+  readonly bot: BotProfile;
+  readonly schedules: readonly BotSchedule[];
+}
+
+/** Every bot's schedules, in bot order — for the one Schedules overview. */
+export function useAllBotSchedules(bots: readonly BotProfile[]) {
+  const botIdsKey = bots.map((bot) => bot.id).join(",");
+  return useQuery({
+    queryKey: [...uno2QueryKeys.allBotSchedules, botIdsKey],
+    queryFn: async (): Promise<readonly BotSchedulesGroup[]> => {
+      const client = getSharedFluidBotsClient();
+      return Promise.all(
+        bots.map(async (bot) => ({
+          bot,
+          schedules: await client.listSchedules(bot.id).catch(() => []),
+        })),
+      );
+    },
+    enabled: bots.length > 0,
+    staleTime: 10_000,
+  });
+}
+
+export function useBotScheduleMutations(botId: string | null) {
+  const queryClient = useQueryClient();
+  const refresh = async (targetBotId: string) => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botSchedules(targetBotId) }),
+      queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotSchedules }),
+    ]);
+  };
+  const requireBotId = (override?: string) => {
+    const id = override ?? botId;
+    if (!id) throw new Error("No bot selected.");
+    return id;
+  };
+
+  const create = useMutation({
+    mutationFn: (input: CreateBotScheduleInput) =>
+      getSharedFluidBotsClient().createSchedule(requireBotId(), input),
+    onSuccess: (schedule) => refresh(schedule.bot_id || requireBotId()),
+  });
+
+  const update = useMutation({
+    mutationFn: (vars: {
+      readonly scheduleId: string;
+      readonly patch: UpdateBotScheduleInput;
+      readonly botId?: string;
+    }) =>
+      getSharedFluidBotsClient().updateSchedule(
+        requireBotId(vars.botId),
+        vars.scheduleId,
+        vars.patch,
+      ),
+    onSuccess: (_schedule, vars) => refresh(requireBotId(vars.botId)),
+  });
+
+  const remove = useMutation({
+    mutationFn: (vars: { readonly scheduleId: string; readonly botId?: string }) =>
+      getSharedFluidBotsClient().deleteSchedule(requireBotId(vars.botId), vars.scheduleId),
+    onSuccess: (_res, vars) => refresh(requireBotId(vars.botId)),
+  });
+
+  const runNow = useMutation({
+    mutationFn: (vars: { readonly scheduleId: string; readonly botId?: string }) =>
+      getSharedFluidBotsClient().runScheduleNow(requireBotId(vars.botId), vars.scheduleId),
+    onSuccess: async (_res, vars) => {
+      const id = requireBotId(vars.botId);
+      await Promise.all([
+        refresh(id),
+        queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(id) }),
+        queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botTasks(id) }),
+        queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotTasks }),
+      ]);
+    },
+  });
+
+  return { create, update, remove, runNow };
+}
+
+// ── Memory ────────────────────────────────────────────────────────────────────
+
+export function useBotMemoryMutations(botId: string | null) {
+  const queryClient = useQueryClient();
+  const refresh = () =>
+    queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botMemory(botId ?? "") });
+  const requireBotId = () => {
+    if (!botId) throw new Error("No bot selected.");
+    return botId;
+  };
+
+  const add = useMutation({
+    mutationFn: (input: CreateMemoryFactInput) =>
+      getSharedFluidBotsClient().addMemoryFact(requireBotId(), input),
+    onSuccess: refresh,
+  });
+
+  const remove = useMutation({
+    mutationFn: (vars: { readonly factId: string; readonly scope: string }) =>
+      getSharedFluidBotsClient().deleteMemoryFact(requireBotId(), vars.factId, vars.scope),
+    onSuccess: refresh,
+  });
+
+  const distill = useMutation({
+    mutationFn: () => getSharedFluidBotsClient().distillMemory(requireBotId()),
+    onSuccess: refresh,
+  });
+
+  return { add, remove, distill };
+}
+
+// ── Account connectors ────────────────────────────────────────────────────────
+
+export interface WorkConnector {
+  readonly provider: string;
+  readonly name: string;
+  readonly connected: boolean;
+  readonly account: string | null;
+}
+
+const CONNECTOR_NAMES: Readonly<Record<string, string>> = {
+  gmail: "Gmail & Calendar",
+  "google-drive": "Google Drive",
+  notion: "Notion",
+  github: "GitHub",
+  microsoft: "Outlook & Teams",
+};
+
+/** The connectors a bot can be given, in this order, even before the account answers. */
+export const KNOWN_CONNECTORS: readonly string[] = ["gmail", "google-drive", "notion", "github"];
+
+export function connectorName(provider: string): string {
+  return CONNECTOR_NAMES[provider] ?? provider;
+}
+
+/** Accepts `{ connectors: [...] }` or a bare array; drops anything without a provider. */
+export function parseWorkConnectors(body: unknown): readonly WorkConnector[] {
+  const list = Array.isArray(body)
+    ? body
+    : body &&
+        typeof body === "object" &&
+        Array.isArray((body as { connectors?: unknown }).connectors)
+      ? (body as { connectors: unknown[] }).connectors
+      : [];
+  return list.flatMap((raw): WorkConnector[] => {
+    if (!raw || typeof raw !== "object") return [];
+    const item = raw as Record<string, unknown>;
+    const provider = typeof item["provider"] === "string" ? item["provider"] : null;
+    if (!provider) return [];
+    return [
+      {
+        provider,
+        name: typeof item["name"] === "string" ? item["name"] : connectorName(provider),
+        connected: item["connected"] === true,
+        account: typeof item["account"] === "string" ? item["account"] : null,
+      },
+    ];
+  });
+}
+
+/** The account's connectors (Gmail, Drive, Notion, GitHub); empty when the account isn't reachable. */
+export function useWorkConnectors() {
+  const query = useQuery({
+    queryKey: uno2QueryKeys.workConnectors,
+    queryFn: async (): Promise<readonly WorkConnector[]> => {
+      if (accountTransport() === "none") return [];
+      try {
+        return parseWorkConnectors(await accountRequest("GET", "/api/v1/work/connectors"));
+      } catch {
+        return [];
+      }
+    },
+    staleTime: 60_000,
+    retry: false,
+  });
+  return { ...query, connectors: query.data ?? [] };
+}
+
 // ── AI Sources hooks ──────────────────────────────────────────────────────────
 
 export function useAISources() {
@@ -292,153 +592,4 @@ export function useAISourcesMutations() {
   });
 
   return { createSource, updateSource, deleteSource, updatePolicy, reportQuota };
-}
-
-// ── Thin-connected hands registry (client-side preview + real daemon merge) ──
-
-interface ThinHandsState {
-  readonly hands: readonly ConnectedComputer[];
-  readonly addHand: (hand: ConnectedComputer) => void;
-  readonly removeHand: (id: string) => void;
-}
-
-const SAMPLE_COMPUTERS: readonly ConnectedComputer[] = [
-  {
-    id: "macbook-pro",
-    name: "MacBook Pro",
-    kind: "mac",
-    status: "online",
-    protocol: HAND_PROTOCOL_V1,
-    serverVersion: "uno-connect 1.0.0",
-    detail: "This Mac",
-    capabilities: ["exec", "files", "local-gpu"],
-    source: "thin-connect",
-    lastSeenAt: "2026-12-10T14:00:00Z",
-  },
-  {
-    id: "harness-box",
-    name: "harness-box",
-    kind: "cloud_vm",
-    status: "online",
-    protocol: HAND_PROTOCOL_V1,
-    serverVersion: "uno-connect 1.0.0",
-    detail: "Always on · AI host",
-    capabilities: ["harness-host"],
-    isHarnessHost: true,
-    boxId: 101,
-    source: "thin-connect",
-    lastSeenAt: "2026-12-10T14:00:00Z",
-  },
-  {
-    id: "contabo-eu",
-    name: "contabo-eu",
-    kind: "vps",
-    status: "idle",
-    protocol: HAND_PROTOCOL_V1,
-    serverVersion: "0.0.198",
-    detail: "Outside server",
-    capabilities: ["exec", "files"],
-    source: "thin-connect",
-    lastSeenAt: "2026-12-10T13:48:00Z",
-  },
-];
-
-/**
- * Sample computers appear only in a local preview with no Uno account and no
- * real machines — never next to someone's real computers.
- */
-export function shouldShowSampleComputers(input: {
-  readonly liveComputerCount: number;
-  readonly accountConnected: boolean;
-}): boolean {
-  return input.liveComputerCount === 0 && !input.accountConnected;
-}
-
-export const useThinHandsStore = create<ThinHandsState>((set) => ({
-  hands: [],
-  addHand: (hand) =>
-    set((state) => ({
-      hands: [hand, ...state.hands.filter((item) => item.id !== hand.id)],
-    })),
-  removeHand: (id) =>
-    set((state) => ({
-      hands: state.hands.filter((item) => item.id !== id),
-    })),
-}));
-
-/**
- * Unified list of connected hands for the Computers entity: merges live Uno
- * Work machines (`useMachineRows`), local computer connectors
- * (`useMyComputers`), and thin `uno-connect` hands (`hand_protocol_v1`).
- */
-export function useConnectedComputers(): readonly ConnectedComputer[] {
-  const machineRows = useMachineRows();
-  const primaryDescriptor = usePrimaryEnvironmentDescriptor();
-  const runtimeById = useSavedEnvironmentRuntimeStore((state) => state.byId);
-  const myComputersHostId = useMyComputersHostId();
-  const myComputers = useMyComputers(myComputersHostId);
-  const thinHands = useThinHandsStore((state) => state.hands);
-
-  return useMemo(() => {
-    const out: ConnectedComputer[] = [];
-    const seenIds = new Set<string>();
-
-    for (const row of machineRows) {
-      const envId = row.environmentId;
-      const descriptor =
-        envId && primaryDescriptor?.environmentId === envId
-          ? primaryDescriptor
-          : envId
-            ? (runtimeById[envId]?.descriptor ?? runtimeById[envId]?.serverConfig?.environment)
-            : null;
-      const id = envId ?? row.key;
-      seenIds.add(id);
-      out.push({
-        id,
-        name: row.label,
-        kind: row.kind === "uno_box" ? "cloud_vm" : row.kind === "computer" ? "mac" : "vps",
-        status: normalizeComputerHandStatus(row.status),
-        protocol: descriptor?.handProtocol ?? HAND_PROTOCOL_V1,
-        serverVersion: descriptor?.serverVersion ?? null,
-        detail: row.detail,
-        capabilities: ["exec", "files"],
-        environmentId: envId,
-        boxId: row.box?.id ?? null,
-        source: "daemon",
-      });
-    }
-
-    for (const local of myComputers.computers) {
-      if (seenIds.has(local.id)) continue;
-      seenIds.add(local.id);
-      out.push({
-        id: local.id,
-        name: local.name,
-        kind: "mac",
-        status: local.online ? "online" : "offline",
-        protocol: HAND_PROTOCOL_V1,
-        serverVersion: null,
-        detail: local.online ? "Connected" : "Offline",
-        capabilities: ["exec", "files", "local-gpu"],
-        source: "local-helper",
-      });
-    }
-
-    for (const hand of thinHands) {
-      if (seenIds.has(hand.id)) continue;
-      seenIds.add(hand.id);
-      out.push(hand);
-    }
-
-    if (
-      shouldShowSampleComputers({
-        liveComputerCount: out.length,
-        accountConnected: accountTransport() !== "none",
-      })
-    ) {
-      return [...SAMPLE_COMPUTERS];
-    }
-
-    return out;
-  }, [machineRows, myComputers.computers, primaryDescriptor, runtimeById, thinHands]);
 }

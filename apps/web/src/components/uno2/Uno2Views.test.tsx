@@ -20,8 +20,10 @@ vi.mock("../ui/sidebar", () => ({
   ),
 }));
 
+const programTiles = vi.hoisted(() => ({ tiles: [] as unknown[] }));
+
 vi.mock("../computer/useProgramTiles", () => ({
-  useProgramTiles: () => ({ tiles: [], loading: false, hasStore: true }),
+  useProgramTiles: () => ({ tiles: programTiles.tiles, loading: false, hasStore: true }),
 }));
 
 vi.mock("../../hooks/useMachineRows", () => ({
@@ -96,7 +98,22 @@ describe("Uno Work 2.0 screens", () => {
     expect(html).toContain("contabo-eu");
   });
 
-  it("renders FluidAppsView as one list with plain capability lines", () => {
+  it("renders FluidAppsView: apps on your computers, then Uno apps", () => {
+    programTiles.tiles = [
+      {
+        key: "store:nextcloud",
+        name: "Files & documents",
+        icon: null,
+        iconImage: null,
+        status: "running",
+        caption: "Running",
+        openUrl: "https://files.box-395.uno4.me",
+        online: true,
+        machineApp: null,
+        storeApp: null,
+        install: null,
+      },
+    ];
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -106,11 +123,54 @@ describe("Uno Work 2.0 screens", () => {
         <FluidAppsView />
       </QueryClientProvider>,
     );
+    programTiles.tiles = [];
 
-    expect(html).toContain("Software that spans your Mac, cloud functions, and render pool.");
+    expect(html).toContain("On your computers");
+    expect(html).toContain("1 running");
+    expect(html).toContain('data-testid="open-program-store:nextcloud"');
     expect(html).toContain("Uno Cut");
     expect(html).toContain("Mac files · Cloud render · Storage");
+    // Uno Cut is no longer a bot: without a running copy it says so plainly.
+    expect(html).toContain('data-testid="fluid-app-soon-uno-cut"');
+    expect(html).toContain("Sites &amp; hosting");
     expect(html).not.toMatch(/[А-Яа-яЁё]/);
+  });
+
+  it("says plainly when nothing runs on the computer", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <FluidAppsView />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('data-testid="apps-none-running"');
+  });
+});
+
+describe("tileForFluidApp", () => {
+  it("matches a running Uno Cut by key or name, never a stopped one", async () => {
+    const { tileForFluidApp } = await import("./FluidAppsView");
+    const app = { id: "uno-cut", name: "Uno Cut" };
+    expect(
+      tileForFluidApp(app, [
+        { key: "machine:uno-cut", name: "Cut", openUrl: "http://x", status: "running" },
+      ])?.key,
+    ).toBe("machine:uno-cut");
+    expect(
+      tileForFluidApp(app, [
+        { key: "m:1", name: "uno cut", openUrl: "http://x", status: "running" },
+      ])?.key,
+    ).toBe("m:1");
+    expect(
+      tileForFluidApp(app, [
+        { key: "machine:uno-cut", name: "Uno Cut", openUrl: "http://x", status: "stopped" },
+      ]),
+    ).toBeNull();
+    expect(
+      tileForFluidApp(app, [
+        { key: "machine:uno-cut", name: "Uno Cut", openUrl: null, status: "running" },
+      ]),
+    ).toBeNull();
   });
 });
 

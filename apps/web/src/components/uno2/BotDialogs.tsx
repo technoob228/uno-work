@@ -1,6 +1,7 @@
 /**
- * Dialogs for creating a new bot and bringing over an existing Hermes
- * assistant (`SOUL.md`, `MEMORY.md`, daily logs) into the cloud BotStore.
+ * Dialogs for creating a new bot and bringing over an existing assistant
+ * (from this computer in one click, or by pasting `SOUL.md` / memory files)
+ * into the cloud bot service.
  *
  * Kept deliberately short: a name, what the bot does, its projects and how
  * thorough its background tasks should be. Every bot may use every connected
@@ -11,6 +12,7 @@
 import { type FormEvent, type ReactNode, useState } from "react";
 
 import { cn } from "../../lib/utils";
+import type { ImportHermesInput } from "../../uno2/types";
 import { useBotMutations } from "../../uno2/useUno2Data";
 import {
   Dialog,
@@ -23,6 +25,7 @@ import {
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { ImportFromComputer } from "./ImportFromComputer";
 import { PrimaryButton, QuietButton } from "./uno2Layout";
 
 /** The API still stores an icon; the UI shows a monogram instead. */
@@ -64,7 +67,7 @@ export function CreateBotDialog(props: {
   const { createBot } = useBotMutations();
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
-  const [projectsText, setProjectsText] = useState("uno-2.0");
+  const [projectsText, setProjectsText] = useState("");
   const [workerTier, setWorkerTier] = useState<"coder" | "deep">("coder");
 
   const handleSubmit = async (event: FormEvent) => {
@@ -137,7 +140,7 @@ export function CreateBotDialog(props: {
               id="uno2-bot-projects"
               value={projectsText}
               onChange={(event) => setProjectsText(event.target.value)}
-              placeholder="uno-2.0, website"
+              placeholder="uno-project, website"
             />
           </Field>
 
@@ -181,33 +184,30 @@ export function CreateBotDialog(props: {
   );
 }
 
+type ImportSource = "computer" | "paste";
+
 export function ImportHermesDialog(props: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly onImported?: (botId: string) => void;
 }) {
   const { importHermes } = useBotMutations();
-  const [name, setName] = useState("Jarvis (from Hermes)");
+  const [source, setSource] = useState<ImportSource>("computer");
+  const [name, setName] = useState("");
   const [soulMd, setSoulMd] = useState("");
   const [memoryMd, setMemoryMd] = useState("");
   const [dailyLogs, setDailyLogs] = useState("");
 
-  const handleSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!name.trim() || !soulMd.trim()) return;
+  const runImport = async (input: ImportHermesInput) => {
     try {
-      const imported = await importHermes.mutateAsync({
-        name: name.trim(),
-        soul_md: soulMd,
-        ...(memoryMd.trim() ? { memory_md: memoryMd } : {}),
-        ...(dailyLogs.trim() ? { daily_logs: dailyLogs } : {}),
-      });
+      const imported = await importHermes.mutateAsync(input);
       toastManager.add({
         type: "success",
         title: `${imported.name} moved over`,
-        description: "Its role and memory came along. The old assistant is untouched.",
+        description: "Its role and memory came along. The original stays as it is.",
       });
       props.onOpenChange(false);
+      setName("");
       setSoulMd("");
       setMemoryMd("");
       setDailyLogs("");
@@ -215,75 +215,126 @@ export function ImportHermesDialog(props: {
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: "Couldn't import from Hermes",
+        title: "Couldn't import the assistant",
         description: errorText(error),
       });
     }
   };
 
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!name.trim() || !soulMd.trim()) return;
+    void runImport({
+      name: name.trim(),
+      soul_md: soulMd,
+      ...(memoryMd.trim() ? { memory_md: memoryMd } : {}),
+      ...(dailyLogs.trim() ? { daily_logs: dailyLogs } : {}),
+    });
+  };
+
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogPopup className="max-w-[460px]" data-testid="import-hermes-dialog">
+      <DialogPopup className="max-w-[480px]" data-testid="import-hermes-dialog">
         <DialogHeader>
-          <DialogTitle>Import from Hermes</DialogTitle>
+          <DialogTitle>Import existing assistant</DialogTitle>
           <DialogDescription>
-            Bring an existing assistant over with its role and memory. The original stays as it is.
+            Bring an assistant over with its role and memory. The original stays as it is.
           </DialogDescription>
         </DialogHeader>
-        <form
-          id="uno2-import-hermes-form"
-          className="flex flex-col gap-4 px-6 pb-5"
-          onSubmit={(event) => void handleSubmit(event)}
-        >
-          <Field id="hermes-name" label="Name">
-            <Input
-              id="hermes-name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              required
-            />
-          </Field>
-          <Field id="hermes-soul" label="Role" hint="SOUL.md">
-            <Textarea
-              id="hermes-soul"
-              value={soulMd}
-              onChange={(event) => setSoulMd(event.target.value)}
-              placeholder="Paste the contents of SOUL.md"
-              rows={4}
-              required
-            />
-          </Field>
-          <Field id="hermes-memory" label="Memory" hint="MEMORY.md, optional">
-            <Textarea
-              id="hermes-memory"
-              value={memoryMd}
-              onChange={(event) => setMemoryMd(event.target.value)}
-              placeholder="Paste the contents of MEMORY.md"
-              rows={3}
-            />
-          </Field>
-          <Field id="hermes-daily" label="Recent notes" hint="optional">
-            <Textarea
-              id="hermes-daily"
-              value={dailyLogs}
-              onChange={(event) => setDailyLogs(event.target.value)}
-              placeholder="Recent daily notes worth keeping"
-              rows={2}
-            />
-          </Field>
-        </form>
-        <DialogFooter>
-          <QuietButton onClick={() => props.onOpenChange(false)} disabled={importHermes.isPending}>
-            Cancel
-          </QuietButton>
-          <PrimaryButton
-            type="submit"
-            form="uno2-import-hermes-form"
-            disabled={importHermes.isPending || !name.trim() || !soulMd.trim()}
+        <div className="px-6 pb-4">
+          <div
+            className="grid grid-cols-2 gap-1 rounded-lg border border-border p-0.5"
+            role="tablist"
           >
-            {importHermes.isPending ? "Importing…" : "Import"}
-          </PrimaryButton>
-        </DialogFooter>
+            {(
+              [
+                { id: "computer", label: "From this computer" },
+                { id: "paste", label: "Paste files" },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={source === tab.id}
+                onClick={() => setSource(tab.id)}
+                data-testid={`import-source-${tab.id}`}
+                className={cn(
+                  "h-7 cursor-pointer rounded-md text-[13px] transition-colors",
+                  source === tab.id
+                    ? "bg-muted font-medium text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {source === "computer" ? (
+          <ImportFromComputer busy={importHermes.isPending} onImport={runImport} />
+        ) : (
+          <>
+            <form
+              id="uno2-import-hermes-form"
+              className="flex flex-col gap-4 px-6 pb-5"
+              onSubmit={handleSubmit}
+            >
+              <Field id="hermes-name" label="Name">
+                <Input
+                  id="hermes-name"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  placeholder="Seersite"
+                  required
+                />
+              </Field>
+              <Field id="hermes-soul" label="Role" hint="SOUL.md or AGENTS.md">
+                <Textarea
+                  id="hermes-soul"
+                  value={soulMd}
+                  onChange={(event) => setSoulMd(event.target.value)}
+                  placeholder="Paste who it is and how it works"
+                  rows={4}
+                  required
+                />
+              </Field>
+              <Field id="hermes-memory" label="Memory" hint="MEMORY.md or NOTES.md, optional">
+                <Textarea
+                  id="hermes-memory"
+                  value={memoryMd}
+                  onChange={(event) => setMemoryMd(event.target.value)}
+                  placeholder="Paste what it should remember"
+                  rows={3}
+                />
+              </Field>
+              <Field id="hermes-daily" label="Recent notes" hint="optional">
+                <Textarea
+                  id="hermes-daily"
+                  value={dailyLogs}
+                  onChange={(event) => setDailyLogs(event.target.value)}
+                  placeholder="Recent daily notes worth keeping"
+                  rows={2}
+                />
+              </Field>
+            </form>
+            <DialogFooter>
+              <QuietButton
+                onClick={() => props.onOpenChange(false)}
+                disabled={importHermes.isPending}
+              >
+                Cancel
+              </QuietButton>
+              <PrimaryButton
+                type="submit"
+                form="uno2-import-hermes-form"
+                disabled={importHermes.isPending || !name.trim() || !soulMd.trim()}
+              >
+                {importHermes.isPending ? "Importing…" : "Import"}
+              </PrimaryButton>
+            </DialogFooter>
+          </>
+        )}
       </DialogPopup>
     </Dialog>
   );

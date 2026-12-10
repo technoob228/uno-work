@@ -1,10 +1,12 @@
 /**
- * Apps screen (`/apps`, BLUEPRINT.md §§4, 6): one calm list.
+ * Apps screen (`/apps`, BLUEPRINT.md §§4, 6), two calm lists:
  *
- * Each app: a monochrome icon tile, its name, one plain sentence, one muted
- * capability line (`Mac files · Cloud render · Storage` — plain text, not
- * pills) and one quiet `Open` button. One quiet line under the list leads to
- * the apps on your computers, Sites & hosting and the App Store.
+ * - Running on your computers — the live apps from the active computer; Open
+ *   shows them in Uno Work's right panel, next to whatever you're doing.
+ * - Uno apps — fluid apps (Uno Cut and friends): an icon tile, one plain
+ *   sentence, one muted capability line and one quiet `Open`.
+ *
+ * One quiet line under the lists leads to Sites & hosting and the App Store.
  *
  * @module components/uno2/FluidAppsView
  */
@@ -27,7 +29,9 @@ import {
   FLUID_APP_CAPABILITY_META,
 } from "../../uno2/fluidApps";
 import type { FluidAppManifest } from "../../uno2/types";
+import type { ProgramTile } from "../computer/programModel";
 import { useProgramTiles } from "../computer/useProgramTiles";
+import { usePanelOpener } from "./usePanelOpener";
 import {
   QuietButton,
   Uno2IconTile,
@@ -62,6 +66,34 @@ function AppDescription(props: { readonly line: string; readonly meta?: string }
   );
 }
 
+/** The running tile that serves a fluid app (Uno Cut installed on a computer), if any. */
+export function tileForFluidApp(
+  app: Pick<FluidAppManifest, "id" | "name">,
+  tiles: readonly Pick<ProgramTile, "key" | "name" | "openUrl" | "status">[],
+): Pick<ProgramTile, "key" | "name" | "openUrl" | "status"> | null {
+  const name = app.name.toLowerCase();
+  return (
+    tiles.find(
+      (tile) =>
+        tile.openUrl !== null &&
+        tile.status === "running" &&
+        (tile.key.toLowerCase().includes(app.id) || tile.name.toLowerCase() === name),
+    ) ?? null
+  );
+}
+
+function TileIcon(props: { readonly tile: ProgramTile }) {
+  return (
+    <Uno2IconTile>
+      {props.tile.iconImage ? (
+        <img src={props.tile.iconImage} alt="" className="size-5 rounded-sm object-contain" />
+      ) : (
+        <AppWindowIcon />
+      )}
+    </Uno2IconTile>
+  );
+}
+
 function MoreLink(props: { readonly onClick: () => void; readonly children: ReactNode }) {
   return (
     <button
@@ -77,7 +109,8 @@ function MoreLink(props: { readonly onClick: () => void; readonly children: Reac
 
 export function FluidAppsView() {
   const navigate = useNavigate();
-  const { tiles, hasStore } = useProgramTiles();
+  const { tiles, hasStore, loading } = useProgramTiles();
+  const openInPanel = usePanelOpener();
   const [query, setQuery] = useState("");
 
   const fluidApps = useMemo(() => filterFluidApps(BUILTIN_FLUID_APPS, query), [query]);
@@ -87,8 +120,9 @@ export function FluidAppsView() {
   }, [query, tiles]);
 
   const openFluidApp = (app: FluidAppManifest) => {
-    if (app.openRoute === "/bots/uno-cut") {
-      void navigate({ to: "/bots/$botId", params: { botId: "uno-cut" } });
+    const tile = tileForFluidApp(app, tiles);
+    if (tile?.openUrl) {
+      openInPanel({ url: tile.openUrl, name: app.name });
     } else if (app.openRoute === "/files") {
       void navigate({ to: "/files" });
     } else if (app.openRoute === "/computers") {
@@ -102,7 +136,7 @@ export function FluidAppsView() {
     <Uno2Page testId="fluid-apps-view" width="wide">
       <Uno2PageHeader
         title="Apps"
-        description="Software that spans your Mac, cloud functions, and render pool."
+        description="What runs on your computers, and Uno apps that span them."
         action={
           <label className="relative block">
             <span className="sr-only">Search apps</span>
@@ -117,12 +151,50 @@ export function FluidAppsView() {
         }
       />
 
+      {installed.length > 0 ? (
+        <Uno2Section
+          label="On your computers"
+          aside={`${installed.filter((tile) => tile.status === "running").length} running`}
+          testId="apps-running"
+        >
+          {installed.map((tile) => (
+            <Uno2Row
+              key={tile.key}
+              testId={`program-tile-${tile.key}`}
+              leading={<TileIcon tile={tile} />}
+              title={tile.name}
+              description={tile.caption}
+              trailing={
+                tile.openUrl ? (
+                  <QuietButton
+                    onClick={() => openInPanel({ url: tile.openUrl!, name: tile.name })}
+                    data-testid={`open-program-${tile.key}`}
+                  >
+                    Open
+                  </QuietButton>
+                ) : (
+                  <QuietButton onClick={() => void navigate({ to: "/computer" })}>
+                    Details
+                  </QuietButton>
+                )
+              }
+            />
+          ))}
+        </Uno2Section>
+      ) : loading ? null : (
+        <p className="-mb-4 px-1 text-[13px] text-muted-foreground" data-testid="apps-none-running">
+          Nothing runs on this computer yet. Add apps from the App Store or ask a bot to set one up.
+        </p>
+      )}
+
       <Uno2Section label="Uno apps" testId="fluid-apps-list">
         {fluidApps.length === 0 ? (
           <Uno2Row title="Nothing matches" description="Try another word." />
         ) : (
           fluidApps.map((app) => {
             const Icon = APP_ICONS[app.id] ?? AppWindowIcon;
+            const openable =
+              Boolean(app.openRoute || app.externalUrl) || tileForFluidApp(app, tiles) !== null;
             return (
               <Uno2Row
                 key={app.id}
@@ -142,12 +214,21 @@ export function FluidAppsView() {
                 }
                 description={<AppDescription line={app.tagline} meta={capabilityLine(app)} />}
                 trailing={
-                  <QuietButton
-                    onClick={() => openFluidApp(app)}
-                    data-testid={`open-fluid-app-${app.id}`}
-                  >
-                    Open
-                  </QuietButton>
+                  openable ? (
+                    <QuietButton
+                      onClick={() => openFluidApp(app)}
+                      data-testid={`open-fluid-app-${app.id}`}
+                    >
+                      Open
+                    </QuietButton>
+                  ) : (
+                    <span
+                      className="text-xs text-muted-foreground"
+                      data-testid={`fluid-app-soon-${app.id}`}
+                    >
+                      Not on your computers yet
+                    </span>
+                  )
                 }
               />
             );
@@ -159,14 +240,6 @@ export function FluidAppsView() {
         aria-label="More apps"
         className="-mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 px-1 text-[13px]"
       >
-        {installed.length > 0 ? (
-          <MoreLink onClick={() => void navigate({ to: "/computer" })}>
-            <AppWindowIcon />
-            {installed.length === 1
-              ? "1 app on your computers"
-              : `${installed.length} apps on your computers`}
-          </MoreLink>
-        ) : null}
         <MoreLink onClick={() => void navigate({ to: "/sites" })}>
           <GlobeIcon />
           Sites & hosting

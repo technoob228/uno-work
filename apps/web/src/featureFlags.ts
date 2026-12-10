@@ -163,9 +163,9 @@ export const FEATURE_FLAGS = [
   },
   {
     key: "unoWorkV2",
-    label: "Uno Work 2.0 (Bots, Apps, AI, Computers)",
+    label: "Uno Work 2.0 (Inbox, Bots, Apps, Files, AI, Computers)",
     description:
-      "A sidebar with four places: bots that live in the cloud, apps, one shared set of AI accounts, and every connected computer. Manual threads fold into Threads at the bottom.",
+      "Opens on your bots. The sidebar has Inbox (what's waiting for you), bots that live in the cloud, apps, files, one shared set of AI accounts and every connected computer. Manual threads fold into Threads at the bottom.",
     default: true,
   },
 ] as const satisfies readonly FeatureFlagDefinition[];

@@ -1,0 +1,472 @@
+/**
+ * Stateful local demo of the Fluid Bots service: used when no live service URL
+ * is configured or it can't be reached, and by unit and screenshot tests.
+ * Behaves like the real service (WORK_V2_OVERHAUL.md §2.1): answering a choice
+ * resumes its task, the inbox follows the tasks, schedules can run now.
+ *
+ * @module uno2/fluidBotsDemo
+ */
+import { type FluidBotsClient, inboxItemIdFor, isActiveBotTask } from "./fluidBotsApi";
+import { DEMO_VOICE_ROUTE, type DemoBotRecord, seedDemoBots } from "./fluidBotsDemoSeed";
+import type {
+  BotCard,
+  BotInboxItem,
+  BotMessage,
+  BotProfile,
+  BotSchedule,
+  BotTask,
+  MemoryFact,
+} from "./types";
+
+function slugifyId(name: string): string {
+  const ascii = name
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/g, "-")
+    .replaceAll(/^-+|-+$/g, "");
+  return ascii || `bot-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function shouldSpawnDemoTask(text: string): boolean {
+  return /(сделай|запусти|почини|проверь|рендер|собери|разверни|обнови|исправь|build|fix|run|deploy|test|check|render|review)/i.test(
+    text,
+  );
+}
+
+function parseHermesMemoryFacts(memoryMd: string | undefined, now: string): MemoryFact[] {
+  if (!memoryMd?.trim()) return [];
+  return memoryMd
+    .split("\n")
+    .map((line) => line.replace(/^\s*[-*•]\s*/, "").trim())
+    .filter((line) => line.length >= 6 && !line.startsWith("#"))
+    .slice(0, 12)
+    .map((text, index) => ({
+      id: `mem_hermes_${index + 1}`,
+      kind: index === 0 ? "decision" : "fact",
+      text,
+      updated_at: now,
+    }));
+}
+
+/** Marks the choice card of `taskId` as answered with `answer`. */
+function markChoiceAnswered(messages: BotMessage[], taskId: string, answer: string): BotMessage[] {
+  return messages.map((msg) => {
+    if (!msg.cards?.some((card) => card.kind === "choice" && card.task_id === taskId)) return msg;
+    const cards: BotCard[] = msg.cards.map((card) =>
+      card.kind === "choice" && card.task_id === taskId ? { ...card, selected: answer } : card,
+    );
+    return { ...msg, cards };
+  });
+}
+
+function inboxItemsOf(rec: DemoBotRecord): BotInboxItem[] {
+  const out: BotInboxItem[] = [];
+  for (const task of rec.tasks) {
+    const base = {
+      id: inboxItemIdFor(rec.profile.id, task.id),
+      bot_id: rec.profile.id,
+      bot_name: rec.profile.name,
+      task_id: task.id,
+      title: task.title,
+      created_at: task.created_at,
+      updated_at: task.updated_at,
+    };
+    if (task.status === "waiting_user") {
+      out.push({
+        ...base,
+        kind: "needs_input",
+        summary: task.waiting_question ?? task.summary,
+        ...(task.waiting_options ? { options: task.waiting_options } : {}),
+      });
+    } else if (task.status === "done" || task.status === "failed") {
+      out.push({
+        ...base,
+        kind: task.status === "done" ? "completed" : "failed",
+        summary: task.summary,
+      });
+    }
+  }
+  return out;
+}
+
+export function createDemoFluidBotsStore(): FluidBotsClient {
+  const bots = seedDemoBots();
+  const dismissed = new Set<string>();
+  let counter = 0;
+  const nextId = (prefix: string) => {
+    counter += 1;
+    return `${prefix}_${Date.now().toString(36)}${counter}`;
+  };
+
+  const requireBot = (botId: string): DemoBotRecord => {
+    const rec = bots.get(botId);
+    if (!rec) throw new Error(`Bot "${botId}" not found.`);
+    return rec;
+  };
+  const requireSchedule = (rec: DemoBotRecord, scheduleId: string): BotSchedule => {
+    const schedule = rec.schedules.find((item) => item.id === scheduleId);
+    if (!schedule) throw new Error(`Schedule "${scheduleId}" not found.`);
+    return schedule;
+  };
+  const appendMessage = (rec: DemoBotRecord, msg: Omit<BotMessage, "seq" | "id">): BotMessage => {
+    const seq = (rec.messages.at(-1)?.seq ?? 0) + 1;
+    const full: BotMessage = { ...msg, seq, id: `msg_${rec.profile.id}_${seq}` };
+    rec.messages = [...rec.messages, full];
+    return full;
+  };
+  const startTask = (
+    rec: DemoBotRecord,
+    input: { title: string; project?: string | undefined; hand?: string | undefined },
+  ): BotTask => {
+    const now = new Date().toISOString();
+    const id = nextId(`task_${rec.profile.id}`);
+    const hand =
+      input.hand ??
+      rec.profile.default_hand ??
+      (rec.profile.allowed_computers.includes("*")
+        ? "ephemeral"
+        : (rec.profile.allowed_computers[0] ?? "spark"));
+    const task: BotTask = {
+      id,
+      bot_id: rec.profile.id,
+      title: input.title.slice(0, 72),
+      ...(input.project ? { project: input.project } : {}),
+      mode: "focused",
+      status: "running",
+      role_tier: rec.profile.model_roles.worker,
+      target_hand: hand,
+      rules: ["One focused session", "Report a short summary when done"],
+      summary: "Started · gathering context",
+      steering_queue: [],
+      created_at: now,
+      updated_at: now,
+    };
+    rec.tasks = [task, ...rec.tasks];
+    rec.traces[id] = [
+      {
+        step: 1,
+        kind: "think",
+        label: "Plan the work",
+        provider: "gemini",
+        duration_ms: 900,
+        at: now,
+      },
+    ];
+    return task;
+  };
+
+  const client: FluidBotsClient = {
+    getMode: () => "demo",
+    getBaseUrl: () => null,
+    getApiKey: () => null,
+    async listBots() {
+      return [...bots.values()].map((entry) => entry.profile);
+    },
+    async createBot(input) {
+      const now = new Date().toISOString();
+      const baseId = slugifyId(input.name);
+      let id = baseId;
+      let n = 2;
+      while (bots.has(id)) {
+        id = `${baseId}-${n}`;
+        n += 1;
+      }
+      const profile: BotProfile = {
+        id,
+        name: input.name.trim(),
+        emoji: input.emoji?.trim() || "🤖",
+        role: input.role.trim(),
+        projects: input.projects?.filter(Boolean) ?? [],
+        allowed_computers: input.allowed_computers?.length ? [...input.allowed_computers] : ["*"],
+        model_roles: { voice: "voice", worker: input.worker_tier ?? "coder", distill: "distill" },
+        engine: "fluid",
+        created_at: now,
+        updated_at: now,
+      };
+      bots.set(id, {
+        profile,
+        messages: [
+          {
+            seq: 1,
+            id: `msg_${id}_welcome`,
+            sender: "bot",
+            text: `Hi, I'm ${profile.name}. Write here anytime — I answer right away and hand longer work to background tasks.`,
+            route: { provider: "gemini", model: "gemini-3-flash", role: "voice" },
+            created_at: now,
+          },
+        ],
+        tasks: [],
+        memory: {
+          bot: {
+            updated_at: now,
+            facts: [
+              {
+                id: `mem_${id}_role`,
+                kind: "convention",
+                text: `Role: ${profile.role}`,
+                updated_at: now,
+              },
+            ],
+          },
+        },
+        schedules: [],
+        traces: {},
+      });
+      return profile;
+    },
+    async updateBot(botId, patch) {
+      const rec = requireBot(botId);
+      const { worker_tier: workerTier, ...rest } = patch;
+      const cleaned = Object.fromEntries(
+        Object.entries(rest).filter(([, value]) => value !== undefined),
+      ) as Partial<BotProfile>;
+      rec.profile = {
+        ...rec.profile,
+        ...cleaned,
+        ...(patch.name !== undefined ? { name: patch.name.trim() || rec.profile.name } : {}),
+        ...(patch.emoji !== undefined ? { emoji: patch.emoji.trim() || rec.profile.emoji } : {}),
+        ...(patch.role !== undefined ? { role: patch.role.trim() } : {}),
+        ...(workerTier !== undefined
+          ? { model_roles: { ...rec.profile.model_roles, worker: workerTier } }
+          : {}),
+        updated_at: new Date().toISOString(),
+      };
+      return rec.profile;
+    },
+    async deleteBot(botId) {
+      bots.delete(botId);
+    },
+    async getStream(botId, params) {
+      const rec = requireBot(botId);
+      const limit = params?.limit ?? 50;
+      const before = params?.before;
+      const filtered =
+        before !== undefined ? rec.messages.filter((msg) => msg.seq < before) : rec.messages;
+      return { messages: filtered.slice(-limit), active_tasks: rec.tasks.filter(isActiveBotTask) };
+    },
+    async sendMessage(botId, input) {
+      const rec = requireBot(botId);
+      const now = new Date().toISOString();
+      const text = input.text.trim();
+      appendMessage(rec, { sender: "user", text, created_at: now });
+      const spawned = shouldSpawnDemoTask(text)
+        ? [startTask(rec, { title: text, project: input.project_hint || rec.profile.projects[0] })]
+        : [];
+      const reply = appendMessage(rec, {
+        sender: "bot",
+        text:
+          spawned.length > 0
+            ? `On it. I started “${spawned[0]!.title}” in the background — you can steer it while it runs.`
+            : "Noted. If you want me to do something on a computer, just say so and I'll start a task for it.",
+        ...(spawned.length > 0 ? { task_ids: spawned.map((item) => item.id) } : {}),
+        route: DEMO_VOICE_ROUTE,
+        created_at: now,
+      });
+      return { reply, spawned_tasks: spawned, steered_tasks: [], memory_updates: [] };
+    },
+    async listTasks(botId) {
+      return [...requireBot(botId).tasks];
+    },
+    async getTask(botId, taskId) {
+      const task = requireBot(botId).tasks.find((item) => item.id === taskId);
+      if (!task) throw new Error(`Task "${taskId}" not found.`);
+      return { task, trace_url: `/v1/bots/${botId}/tasks/${taskId}/trace` };
+    },
+    async getTaskTrace(botId, taskId) {
+      return { task_id: taskId, entries: [...(requireBot(botId).traces[taskId] ?? [])] };
+    },
+    async steerTask(botId, taskId, input) {
+      const rec = requireBot(botId);
+      const now = new Date().toISOString();
+      const index = rec.tasks.findIndex((item) => item.id === taskId);
+      if (index === -1) throw new Error(`Task "${taskId}" not found.`);
+      const existing = rec.tasks[index]!;
+      const text = input.text.trim();
+      const wasWaiting = existing.status === "waiting_user";
+      const next: BotTask = input.cancel
+        ? { ...existing, status: "cancelled", summary: text || "Stopped by you", updated_at: now }
+        : {
+            ...existing,
+            status: wasWaiting ? "running" : existing.status,
+            steering_queue: [...(existing.steering_queue ?? []), text],
+            summary: wasWaiting ? `Resumed with your answer: ${text}` : `Steer received: ${text}`,
+            updated_at: now,
+          };
+      if (wasWaiting && !input.cancel) {
+        const { waiting_question: _q, waiting_options: _o, ...rest } = next;
+        rec.tasks[index] = rest;
+        rec.messages = markChoiceAnswered(rec.messages, taskId, text);
+        dismissed.add(inboxItemIdFor(botId, taskId));
+        return rest;
+      }
+      rec.tasks[index] = next;
+      return next;
+    },
+    async getMemory(botId) {
+      const rec = requireBot(botId);
+      const entries = Object.entries(rec.memory);
+      const scopes = Object.fromEntries(
+        entries.map(([scope, data]) => [
+          scope,
+          { scope, updated_at: data.updated_at, facts: [...data.facts] },
+        ]),
+      );
+      const index = entries.map(([scope, data]) => ({
+        scope,
+        summary:
+          data.facts
+            .slice(0, 2)
+            .map((item) => item.text)
+            .join(" · ") || "Empty",
+        fact_count: data.facts.length,
+        updated_at: data.updated_at,
+      }));
+      return { index, scopes };
+    },
+    async addMemoryFact(botId, input) {
+      const rec = requireBot(botId);
+      const now = new Date().toISOString();
+      const scope = input.scope?.trim() || "bot";
+      const created: MemoryFact = {
+        id: nextId("mem"),
+        kind: input.kind,
+        text: input.text.trim(),
+        updated_at: now,
+      };
+      const current = rec.memory[scope]?.facts ?? [];
+      rec.memory[scope] = { updated_at: now, facts: [...current, created] };
+      return created;
+    },
+    async deleteMemoryFact(botId, factId, scope) {
+      const rec = requireBot(botId);
+      const data = rec.memory[scope];
+      if (!data) return;
+      rec.memory[scope] = {
+        updated_at: new Date().toISOString(),
+        facts: data.facts.filter((item) => item.id !== factId),
+      };
+    },
+    async distillMemory(botId) {
+      const rec = requireBot(botId);
+      let removed = 0;
+      for (const [scope, data] of Object.entries(rec.memory)) {
+        const seen = new Set<string>();
+        const facts = data.facts.filter((item) => {
+          const key = item.text.trim().toLowerCase();
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+        removed += data.facts.length - facts.length;
+        rec.memory[scope] = { updated_at: new Date().toISOString(), facts };
+      }
+      return { ok: true, facts_added: 0, facts_removed: removed };
+    },
+    async listSchedules(botId) {
+      return [...requireBot(botId).schedules];
+    },
+    async createSchedule(botId, input) {
+      const rec = requireBot(botId);
+      const now = new Date().toISOString();
+      const schedule: BotSchedule = {
+        id: nextId("sch"),
+        bot_id: botId,
+        name: input.name.trim(),
+        cron: input.cron.trim(),
+        prompt: input.prompt.trim(),
+        enabled: input.enabled ?? true,
+        ...(input.timezone ? { timezone: input.timezone } : {}),
+        ...(input.label ? { label: input.label } : {}),
+        ...(input.project ? { project: input.project } : {}),
+        ...(input.target_hand ? { target_hand: input.target_hand } : {}),
+        created_at: now,
+        updated_at: now,
+      };
+      rec.schedules = [...rec.schedules, schedule];
+      return schedule;
+    },
+    async updateSchedule(botId, scheduleId, patch) {
+      const rec = requireBot(botId);
+      const existing = requireSchedule(rec, scheduleId);
+      const cleaned = Object.fromEntries(
+        Object.entries(patch).filter(([, value]) => value !== undefined),
+      ) as Partial<BotSchedule>;
+      const next: BotSchedule = { ...existing, ...cleaned, updated_at: new Date().toISOString() };
+      rec.schedules = rec.schedules.map((item) => (item.id === scheduleId ? next : item));
+      return next;
+    },
+    async deleteSchedule(botId, scheduleId) {
+      const rec = requireBot(botId);
+      rec.schedules = rec.schedules.filter((item) => item.id !== scheduleId);
+    },
+    async runScheduleNow(botId, scheduleId) {
+      const rec = requireBot(botId);
+      const existing = requireSchedule(rec, scheduleId);
+      const task = startTask(rec, {
+        title: existing.name,
+        project: existing.project,
+        hand: existing.target_hand,
+      });
+      const now = new Date().toISOString();
+      const schedule: BotSchedule = {
+        ...existing,
+        last_run_at: now,
+        last_task_id: task.id,
+        updated_at: now,
+      };
+      rec.schedules = rec.schedules.map((item) => (item.id === scheduleId ? schedule : item));
+      appendMessage(rec, {
+        sender: "system",
+        text: `Started “${existing.name}” on request.`,
+        task_ids: [task.id],
+        created_at: now,
+      });
+      return { schedule, task };
+    },
+    async getInbox() {
+      const items = [...bots.values()]
+        .flatMap(inboxItemsOf)
+        .filter((item) => !dismissed.has(item.id))
+        .toSorted((a, b) => {
+          if (a.kind === "needs_input" && b.kind !== "needs_input") return -1;
+          if (b.kind === "needs_input" && a.kind !== "needs_input") return 1;
+          return b.updated_at.localeCompare(a.updated_at);
+        });
+      const waiting = items.filter((item) => item.kind === "needs_input").length;
+      return { items, waiting_count: waiting, unread_count: items.length };
+    },
+    async dismissInboxItem(itemId) {
+      dismissed.add(itemId);
+    },
+    async importHermes(input) {
+      const now = new Date().toISOString();
+      const lines = input.soul_md
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+      const firstBodyLine = lines.find((line) => !line.startsWith("#"));
+      const firstLine =
+        firstBodyLine ?? lines[0]?.replace(/^#+\s*/, "").trim() ?? "Imported assistant";
+      const profile = await client.createBot({
+        name: input.name,
+        emoji: input.emoji ?? "🕊️",
+        role: firstLine.slice(0, 180),
+        projects: input.projects ?? [],
+      });
+      const rec = requireBot(profile.id);
+      const importedFacts = parseHermesMemoryFacts(input.memory_md, now);
+      if (importedFacts.length > 0) {
+        rec.memory.bot = {
+          updated_at: now,
+          facts: [...(rec.memory.bot?.facts ?? []), ...importedFacts],
+        };
+      }
+      appendMessage(rec, {
+        sender: "system",
+        text: `Imported with ${importedFacts.length} memory notes.`,
+        created_at: now,
+      });
+      return profile;
+    },
+  };
+  return client;
+}

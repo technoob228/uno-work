@@ -1,0 +1,204 @@
+/**
+ * Unified Computers list for Uno Work 2.0: live Uno Work machines, local
+ * computer connectors and thin `uno-connect` hands registered via the
+ * 1-command dialog — plus labels for where a bot task runs.
+ *
+ * @module uno2/useUno2Computers
+ */
+import { useMemo } from "react";
+import { create } from "zustand";
+
+import { accountTransport } from "../account/unoAccount";
+import { usePrimaryEnvironmentDescriptor } from "../environments/primary";
+import { useSavedEnvironmentRuntimeStore } from "../environments/runtime";
+import { useMachineRows } from "../hooks/useMachineRows";
+import { useMyComputers } from "../localComputer/useMyComputers";
+import { useMyComputersHostId } from "../computersLifecycle/useComputers";
+import { HAND_PROTOCOL_V1, normalizeComputerHandStatus } from "./handProtocol";
+import type { ConnectedComputer } from "./types";
+
+// ── Thin-connected hands registry (client-side preview + real daemon merge) ──
+
+interface ThinHandsState {
+  readonly hands: readonly ConnectedComputer[];
+  readonly addHand: (hand: ConnectedComputer) => void;
+  readonly removeHand: (id: string) => void;
+}
+
+const SAMPLE_COMPUTERS: readonly ConnectedComputer[] = [
+  {
+    id: "macbook-pro",
+    name: "MacBook Pro",
+    kind: "mac",
+    status: "online",
+    protocol: HAND_PROTOCOL_V1,
+    serverVersion: "uno-connect 1.0.0",
+    detail: "This Mac",
+    capabilities: ["exec", "files", "local-gpu"],
+    source: "thin-connect",
+    lastSeenAt: "2026-12-10T14:00:00Z",
+  },
+  {
+    id: "harness-box",
+    name: "harness-box",
+    kind: "cloud_vm",
+    status: "online",
+    protocol: HAND_PROTOCOL_V1,
+    serverVersion: "uno-connect 1.0.0",
+    detail: "Always on · AI host",
+    capabilities: ["harness-host"],
+    isHarnessHost: true,
+    boxId: 101,
+    source: "thin-connect",
+    lastSeenAt: "2026-12-10T14:00:00Z",
+  },
+  {
+    id: "contabo-eu",
+    name: "contabo-eu",
+    kind: "vps",
+    status: "idle",
+    protocol: HAND_PROTOCOL_V1,
+    serverVersion: "0.0.198",
+    detail: "Outside server",
+    capabilities: ["exec", "files"],
+    source: "thin-connect",
+    lastSeenAt: "2026-12-10T13:48:00Z",
+  },
+];
+
+/**
+ * Sample computers appear only in a local preview with no Uno account and no
+ * real machines — never next to someone's real computers.
+ */
+export function shouldShowSampleComputers(input: {
+  readonly liveComputerCount: number;
+  readonly accountConnected: boolean;
+}): boolean {
+  return input.liveComputerCount === 0 && !input.accountConnected;
+}
+
+export const useThinHandsStore = create<ThinHandsState>((set) => ({
+  hands: [],
+  addHand: (hand) =>
+    set((state) => ({
+      hands: [hand, ...state.hands.filter((item) => item.id !== hand.id)],
+    })),
+  removeHand: (id) =>
+    set((state) => ({
+      hands: state.hands.filter((item) => item.id !== id),
+    })),
+}));
+
+/**
+ * Unified list of connected hands for the Computers entity: merges live Uno
+ * Work machines (`useMachineRows`), local computer connectors
+ * (`useMyComputers`), and thin `uno-connect` hands (`hand_protocol_v1`).
+ */
+export function useConnectedComputers(): readonly ConnectedComputer[] {
+  const machineRows = useMachineRows();
+  const primaryDescriptor = usePrimaryEnvironmentDescriptor();
+  const runtimeById = useSavedEnvironmentRuntimeStore((state) => state.byId);
+  const myComputersHostId = useMyComputersHostId();
+  const myComputers = useMyComputers(myComputersHostId);
+  const thinHands = useThinHandsStore((state) => state.hands);
+
+  return useMemo(() => {
+    const out: ConnectedComputer[] = [];
+    const seenIds = new Set<string>();
+
+    for (const row of machineRows) {
+      const envId = row.environmentId;
+      const descriptor =
+        envId && primaryDescriptor?.environmentId === envId
+          ? primaryDescriptor
+          : envId
+            ? (runtimeById[envId]?.descriptor ?? runtimeById[envId]?.serverConfig?.environment)
+            : null;
+      const id = envId ?? row.key;
+      seenIds.add(id);
+      out.push({
+        id,
+        name: row.label,
+        kind: row.kind === "uno_box" ? "cloud_vm" : row.kind === "computer" ? "mac" : "vps",
+        status: normalizeComputerHandStatus(row.status),
+        protocol: descriptor?.handProtocol ?? HAND_PROTOCOL_V1,
+        serverVersion: descriptor?.serverVersion ?? null,
+        detail: row.detail,
+        capabilities: ["exec", "files"],
+        environmentId: envId,
+        boxId: row.box?.id ?? null,
+        source: "daemon",
+      });
+    }
+
+    for (const local of myComputers.computers) {
+      if (seenIds.has(local.id)) continue;
+      seenIds.add(local.id);
+      out.push({
+        id: local.id,
+        name: local.name,
+        kind: "mac",
+        status: local.online ? "online" : "offline",
+        protocol: HAND_PROTOCOL_V1,
+        serverVersion: null,
+        detail: local.online ? "Connected" : "Offline",
+        capabilities: ["exec", "files", "local-gpu"],
+        source: "local-helper",
+      });
+    }
+
+    for (const hand of thinHands) {
+      if (seenIds.has(hand.id)) continue;
+      seenIds.add(hand.id);
+      out.push(hand);
+    }
+
+    if (
+      shouldShowSampleComputers({
+        liveComputerCount: out.length,
+        accountConnected: accountTransport() !== "none",
+      })
+    ) {
+      return [...SAMPLE_COMPUTERS];
+    }
+
+    return out;
+  }, [machineRows, myComputers.computers, primaryDescriptor, runtimeById, thinHands]);
+}
+
+/** Built-in places a task can run that aren't one of the person's computers. */
+export const BUILTIN_HANDS: readonly { readonly id: string; readonly label: string }[] = [
+  { id: "ephemeral", label: "Cloud sandbox" },
+  { id: "spark", label: "Spark" },
+];
+
+/**
+ * `ephemeral` → Cloud sandbox, `spark` → Spark, `computer:<id>` → the
+ * computer's name when known (by id, environment or box number), else
+ * `Computer <id>`. Never the raw `computer:` prefix.
+ */
+export function handLabel(
+  hand: string | null | undefined,
+  computers: readonly Pick<ConnectedComputer, "id" | "name" | "environmentId" | "boxId">[] = [],
+): string {
+  if (!hand) return "Cloud sandbox";
+  if (hand === "*") return "Any computer";
+  const builtin = BUILTIN_HANDS.find((item) => item.id === hand);
+  if (builtin) return builtin.label;
+  const ref = hand.startsWith("computer:") ? hand.slice("computer:".length) : hand;
+  const match = computers.find(
+    (comp) =>
+      comp.id === ref ||
+      comp.environmentId === ref ||
+      (comp.boxId !== null && comp.boxId !== undefined && String(comp.boxId) === ref),
+  );
+  if (match) return match.name;
+  return /^\d+$/.test(ref) ? `Computer ${ref}` : ref;
+}
+
+/** `computer:<id>` for a connected computer (its box number when it is an Uno box). */
+export function handIdForComputer(comp: Pick<ConnectedComputer, "id" | "boxId">): string {
+  return comp.boxId !== null && comp.boxId !== undefined
+    ? `computer:${comp.boxId}`
+    : `computer:${comp.id}`;
+}

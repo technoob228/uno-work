@@ -1,12 +1,6 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Outlet } from "@tanstack/react-router";
 
-import { FluidBotView } from "../components/uno2/FluidBotView";
-
+// `/bots/$botId` (the conversation) and `/bots/$botId/settings`.
 export const Route = createFileRoute("/_chat/bots/$botId")({
-  component: FluidBotDetailRouteView,
+  component: Outlet,
 });
-
-function FluidBotDetailRouteView() {
-  const { botId } = Route.useParams();
-  return <FluidBotView botId={botId} />;
-}

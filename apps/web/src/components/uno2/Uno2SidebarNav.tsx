@@ -1,11 +1,13 @@
 /**
  * Uno Work 2.0 sidebar body (BLUEPRINT.md §4), calm like Settings:
  *
- *   BOTS                 +      ← `+` menu: New bot · Import from Hermes
- *   (J) Jarvis           2      ← muted count only while tasks run
- *   (U) Uno Cloud
+ *   Inbox                •2     ← decisions waiting across all bots
  *
- *   Apps · AI · Computers       ← plain nav rows, one quiet counter at most
+ *   BOTS                 +      ← `+` menu: New bot · Import existing assistant
+ *   (C) Cooper           •      ← dot = waiting for you; muted count = running
+ *   (U) Uno
+ *
+ *   Apps · Files · AI · Computers  ← plain nav rows, one quiet counter at most
  *
  *   › Threads                   ← manual threads, collapsed by default
  *
@@ -17,6 +19,8 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   ChevronRightIcon,
+  FolderIcon,
+  InboxIcon,
   LayoutGridIcon,
   MonitorIcon,
   PlusIcon,
@@ -29,11 +33,18 @@ import { cn } from "../../lib/utils";
 import {
   activeUno2EntityForPath,
   buildSidebarBotsSummary,
+  resolveDefaultBotId,
   resolveWorkbenchExpanded,
   summarizeComputersForSidebar,
   type Uno2TopEntityId,
 } from "../../uno2/sidebar2.logic";
-import { useAllBotTasksMap, useConnectedComputers, useFluidBots } from "../../uno2/useUno2Data";
+import {
+  readLastBotId,
+  useAllBotTasksMap,
+  useBotInbox,
+  useConnectedComputers,
+  useFluidBots,
+} from "../../uno2/useUno2Data";
 import { sidebarDPanel } from "../sidebar/sidebarDState";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SidebarContent, SidebarGroup, useSidebar } from "../ui/sidebar";
@@ -50,12 +61,13 @@ function rowStateClass(active: boolean) {
 }
 
 const NAV_ITEMS: readonly {
-  readonly id: Exclude<Uno2TopEntityId, "bots">;
+  readonly id: Exclude<Uno2TopEntityId, "bots" | "inbox">;
   readonly label: string;
-  readonly to: "/apps" | "/ai-sources" | "/computers";
+  readonly to: "/apps" | "/files" | "/ai-sources" | "/computers";
   readonly icon: typeof LayoutGridIcon;
 }[] = [
   { id: "apps", label: "Apps", to: "/apps", icon: LayoutGridIcon },
+  { id: "files", label: "Files", to: "/files", icon: FolderIcon },
   { id: "ai-sources", label: "AI", to: "/ai-sources", icon: SparklesIcon },
   { id: "computers", label: "Computers", to: "/computers", icon: MonitorIcon },
 ];
@@ -70,6 +82,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   const { bots } = useFluidBots();
   const tasksQuery = useAllBotTasksMap(bots);
   const computers = useConnectedComputers();
+  const { inbox } = useBotInbox();
 
   const [workbenchChoice, setWorkbenchChoice] = useState<boolean | null>(null);
   const [createBotOpen, setCreateBotOpen] = useState(false);
@@ -83,7 +96,15 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
     [bots, tasksQuery.data],
   );
   const computersSummary = useMemo(() => summarizeComputersForSidebar(computers), [computers]);
-  const firstBotId = botsSummary.items[0]?.bot.id ?? "";
+  // `/bots` opens the last bot you talked to, else Cooper — light that row.
+  const defaultBotId = useMemo(
+    () =>
+      resolveDefaultBotId(
+        botsSummary.items.map((item) => item.bot),
+        readLastBotId(),
+      ) ?? "",
+    [botsSummary.items],
+  );
 
   const closeOverlay = () => {
     if (isMobile) setOpenMobile(false);
@@ -94,6 +115,30 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
     <>
       <SidebarContent className="min-h-full gap-0" data-testid="uno2-sidebar">
         <SidebarGroup className="flex flex-col gap-5 px-[var(--sidebar-content-inset)] pt-2 pb-2">
+          <button
+            type="button"
+            onClick={() => {
+              closeOverlay();
+              void navigate({ to: "/inbox" });
+            }}
+            aria-current={activeEntity === "inbox" ? "page" : undefined}
+            data-testid="uno2-nav-inbox"
+            className={cn(ROW_CLASS, rowStateClass(activeEntity === "inbox"))}
+          >
+            <InboxIcon className="size-4 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate">Inbox</span>
+            {inbox.waiting_count > 0 ? (
+              <span
+                className="inline-flex items-center gap-1.5 text-xs font-medium tabular-nums text-foreground"
+                data-testid="uno2-inbox-count"
+                title={`${inbox.waiting_count} waiting for you`}
+              >
+                <span aria-hidden className="size-1.5 rounded-full bg-foreground" />
+                {inbox.waiting_count}
+              </span>
+            ) : null}
+          </button>
+
           <section className="flex flex-col gap-0.5" data-testid="uno2-nav-bots">
             <div className="flex h-7 items-center px-2">
               <button
@@ -124,7 +169,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
                     data-testid="uno2-sidebar-import-hermes"
                   >
                     <UploadIcon />
-                    Import from Hermes
+                    Import existing assistant
                   </MenuItem>
                 </MenuPopup>
               </Menu>
@@ -134,7 +179,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
               {botsSummary.items.map((item) => {
                 const botPath = `/bots/${item.bot.id}`;
                 const isActive =
-                  pathname === botPath || (pathname === "/bots" && item.bot.id === firstBotId);
+                  pathname === botPath || (pathname === "/bots" && item.bot.id === defaultBotId);
                 return (
                   <li key={item.bot.id} className="list-none">
                     <button
@@ -149,7 +194,14 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
                     >
                       <BotMonogram name={item.bot.name} />
                       <span className="min-w-0 flex-1 truncate">{item.bot.name}</span>
-                      {item.activeTaskCount > 0 ? (
+                      {item.waitingUserCount > 0 ? (
+                        <span
+                          aria-label={`${item.waitingUserCount} waiting for you`}
+                          title={`${item.waitingUserCount} waiting for you`}
+                          data-testid={`uno2-bot-waiting-${item.bot.id}`}
+                          className="me-1 size-1.5 shrink-0 rounded-full bg-foreground"
+                        />
+                      ) : item.activeTaskCount > 0 ? (
                         <span
                           className="text-xs font-normal tabular-nums text-muted-foreground"
                           data-testid={`uno2-bot-tasks-${item.bot.id}`}
@@ -188,7 +240,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
                       className="text-xs font-normal tabular-nums text-muted-foreground"
                       title={`${computersSummary.online} of ${computersSummary.total} online`}
                     >
-                      {computersSummary.total}
+                      {computersSummary.online}/{computersSummary.total}
                     </span>
                   ) : null}
                 </button>

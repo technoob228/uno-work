@@ -1,0 +1,78 @@
+/**
+ * The Fluid Bots client surface (`/v1/bots/*`, `/v1/inbox`), shared by the live
+ * HTTP client (`fluidBotsClient.ts`) and the local demo store
+ * (`fluidBotsDemo.ts`) so both stay exactly interchangeable.
+ *
+ * @module uno2/fluidBotsApi
+ */
+import type {
+  BotInboxResponse,
+  BotMemoryResponse,
+  BotProfile,
+  BotSchedule,
+  BotStreamResponse,
+  BotTask,
+  BotTaskDetailResponse,
+  CreateBotInput,
+  CreateBotScheduleInput,
+  CreateMemoryFactInput,
+  DistillMemoryResponse,
+  ImportHermesInput,
+  MemoryFact,
+  RunBotScheduleResponse,
+  SendBotMessageInput,
+  SendBotMessageResponse,
+  SteerTaskInput,
+  TaskTraceResponse,
+  UpdateBotInput,
+  UpdateBotScheduleInput,
+} from "./types";
+
+export type ClientTransportMode = "live" | "demo" | "auth_required";
+
+export interface FluidBotsClient {
+  readonly getMode: () => ClientTransportMode;
+  readonly getBaseUrl: () => string | null;
+  readonly getApiKey: () => string | null;
+  readonly listBots: () => Promise<readonly BotProfile[]>;
+  readonly createBot: (input: CreateBotInput) => Promise<BotProfile>;
+  readonly updateBot: (botId: string, patch: UpdateBotInput) => Promise<BotProfile>;
+  readonly deleteBot: (botId: string) => Promise<void>;
+  readonly getStream: (
+    botId: string,
+    params?: { readonly limit?: number; readonly before?: number },
+  ) => Promise<BotStreamResponse>;
+  readonly sendMessage: (
+    botId: string,
+    input: SendBotMessageInput,
+  ) => Promise<SendBotMessageResponse>;
+  readonly listTasks: (botId: string) => Promise<readonly BotTask[]>;
+  readonly getTask: (botId: string, taskId: string) => Promise<BotTaskDetailResponse>;
+  readonly getTaskTrace: (botId: string, taskId: string) => Promise<TaskTraceResponse>;
+  readonly steerTask: (botId: string, taskId: string, input: SteerTaskInput) => Promise<BotTask>;
+  readonly getMemory: (botId: string) => Promise<BotMemoryResponse>;
+  readonly addMemoryFact: (botId: string, input: CreateMemoryFactInput) => Promise<MemoryFact>;
+  readonly deleteMemoryFact: (botId: string, factId: string, scope: string) => Promise<void>;
+  readonly distillMemory: (botId: string) => Promise<DistillMemoryResponse>;
+  readonly listSchedules: (botId: string) => Promise<readonly BotSchedule[]>;
+  readonly createSchedule: (botId: string, input: CreateBotScheduleInput) => Promise<BotSchedule>;
+  readonly updateSchedule: (
+    botId: string,
+    scheduleId: string,
+    patch: UpdateBotScheduleInput,
+  ) => Promise<BotSchedule>;
+  readonly deleteSchedule: (botId: string, scheduleId: string) => Promise<void>;
+  readonly runScheduleNow: (botId: string, scheduleId: string) => Promise<RunBotScheduleResponse>;
+  readonly getInbox: () => Promise<BotInboxResponse>;
+  readonly dismissInboxItem: (itemId: string) => Promise<void>;
+  readonly importHermes: (input: ImportHermesInput) => Promise<BotProfile>;
+}
+
+export function isActiveBotTask(task: Pick<BotTask, "status">): boolean {
+  return task.status === "queued" || task.status === "running" || task.status === "waiting_user";
+}
+
+/** `task:<botId>:<taskId>` — the inbox id of a task outcome. */
+export function inboxItemIdFor(botId: string, taskId: string): string {
+  return `task:${botId}:${taskId}`;
+}

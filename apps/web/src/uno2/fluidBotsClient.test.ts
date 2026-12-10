@@ -7,8 +7,11 @@ import {
   FLUID_BOTS_KEY_STORAGE_KEY,
   FLUID_BOTS_URL_STORAGE_KEY,
   FluidBotsAuthRequiredError,
+  defaultProxyBaseUrl,
   getSharedFluidBotsClient,
+  inboxItemIdFor,
   isActiveBotTask,
+  isProxyBotsBaseUrl,
   isFluidBotsApiKeyRemembered,
   isFluidBotsAuthRequiredError,
   resetSharedFluidBotsClient,
@@ -68,28 +71,29 @@ const jsonResponse = (body: unknown, status = 200) =>
   });
 
 describe("fluidBotsClient (demo fallback)", () => {
-  it("seeds persistent bots including Jarvis with active tasks and multi-scope memory", async () => {
+  it("seeds Misha's three bots — Cooper, Uno, Seersite — with tasks and multi-scope memory", async () => {
     const client = createDemoFluidBotsStore();
     expect(client.getMode()).toBe("demo");
 
     const bots = await client.listBots();
-    expect(bots.length).toBeGreaterThanOrEqual(4);
-    expect(bots.some((bot) => bot.id === "jarvis" && bot.engine === "fluid")).toBe(true);
+    expect(bots.map((bot) => bot.id)).toEqual(["cooper", "uno", "seersite"]);
+    expect(bots.every((bot) => bot.engine === "fluid")).toBe(true);
+    expect(bots.some((bot) => ["jarvis", "uno-cloud", "uno-cut"].includes(bot.id))).toBe(false);
 
-    const stream = await client.getStream("jarvis");
+    const stream = await client.getStream("cooper");
     expect(stream.messages.length).toBeGreaterThan(0);
     expect(stream.messages.some((msg) => msg.route?.provider === "gemini")).toBe(true);
     expect(stream.active_tasks.every(isActiveBotTask)).toBe(true);
 
-    const memory = await client.getMemory("jarvis");
+    const memory = await client.getMemory("cooper");
     expect(memory.index.map((entry) => entry.scope)).toContain("bot");
-    expect(memory.index.map((entry) => entry.scope)).toContain("project:uno-2.0");
+    expect(memory.index.map((entry) => entry.scope)).toContain("project:uno-project");
     expect(memory.scopes.bot?.facts.length).toBeGreaterThan(0);
   });
 
   it("spawns a focused task on actionable messages and supports steer + cancel", async () => {
     const client = createDemoFluidBotsStore();
-    const sent = await client.sendMessage("jarvis", {
+    const sent = await client.sendMessage("cooper", {
       text: "Запусти проверку сборки Uno Work 2.0",
       project_hint: "uno-work-app",
     });
@@ -101,22 +105,119 @@ describe("fluidBotsClient (demo fallback)", () => {
     expect(task.status).toBe("running");
     expect(task.project).toBe("uno-work-app");
 
-    const detail = await client.getTask("jarvis", task.id);
+    const detail = await client.getTask("cooper", task.id);
     expect(detail.task.id).toBe(task.id);
     expect(detail.trace_url).toBeTruthy();
 
-    const steered = await client.steerTask("jarvis", task.id, {
-      text: "Добавь тест на hand_protocol_v1",
-    });
-    expect(steered.steering_queue).toContain("Добавь тест на hand_protocol_v1");
+    const steered = await client.steerTask("cooper", task.id, { text: "Добавь тест" });
+    expect(steered.steering_queue).toContain("Добавь тест");
     expect(steered.status).toBe("running");
 
-    const cancelled = await client.steerTask("jarvis", task.id, {
-      text: "Стоп",
-      cancel: true,
-    });
+    const cancelled = await client.steerTask("cooper", task.id, { text: "Стоп", cancel: true });
     expect(cancelled.status).toBe("cancelled");
     expect(isActiveBotTask(cancelled)).toBe(false);
+  });
+
+  it("answers a choice card: the waiting task resumes, the card shows the pick, the inbox clears", async () => {
+    const client = createDemoFluidBotsStore();
+    const before = await client.getInbox();
+    const waiting = before.items.find((item) => item.task_id === "task_cooper_rollout");
+    expect(waiting?.kind).toBe("needs_input");
+    expect(waiting?.id).toBe(inboxItemIdFor("cooper", "task_cooper_rollout"));
+    expect(before.waiting_count).toBeGreaterThanOrEqual(1);
+    // Waiting questions come first.
+    expect(before.items[0]?.kind).toBe("needs_input");
+
+    const resumed = await client.steerTask("cooper", "task_cooper_rollout", {
+      text: "Только мой аккаунт",
+    });
+    expect(resumed.status).toBe("running");
+    expect(resumed.waiting_question).toBeUndefined();
+
+    const stream = await client.getStream("cooper");
+    const card = stream.messages
+      .flatMap((msg) => msg.cards ?? [])
+      .find((item) => item.kind === "choice" && item.task_id === "task_cooper_rollout");
+    expect(card && card.kind === "choice" ? card.selected : null).toBe("Только мой аккаунт");
+
+    const after = await client.getInbox();
+    expect(after.items.some((item) => item.task_id === "task_cooper_rollout")).toBe(false);
+    expect(after.waiting_count).toBe(before.waiting_count - 1);
+  });
+
+  it("dismisses finished inbox items", async () => {
+    const client = createDemoFluidBotsStore();
+    const inbox = await client.getInbox();
+    const done = inbox.items.find((item) => item.kind !== "needs_input");
+    expect(done).toBeDefined();
+    await client.dismissInboxItem(done!.id);
+    expect((await client.getInbox()).items.some((item) => item.id === done!.id)).toBe(false);
+  });
+
+  it("lists, creates, pauses, runs and deletes schedules", async () => {
+    const client = createDemoFluidBotsStore();
+    const seeded = await client.listSchedules("uno");
+    expect(seeded.map((item) => item.cron)).toEqual(["0 12 * * 5", "0 12 17 12 *"]);
+
+    const created = await client.createSchedule("cooper", {
+      name: "Morning check",
+      cron: "0 6 * * 1-5",
+      prompt: "Check production",
+    });
+    expect(created.bot_id).toBe("cooper");
+    expect(created.enabled).toBe(true);
+
+    const paused = await client.updateSchedule("cooper", created.id, { enabled: false });
+    expect(paused.enabled).toBe(false);
+
+    const run = await client.runScheduleNow("cooper", created.id);
+    expect(run.schedule.last_run_at).toBeTruthy();
+    expect(run.task?.status).toBe("running");
+
+    await client.deleteSchedule("cooper", created.id);
+    expect((await client.listSchedules("cooper")).some((item) => item.id === created.id)).toBe(
+      false,
+    );
+  });
+
+  it("adds, forgets and distills memory notes", async () => {
+    const client = createDemoFluidBotsStore();
+    const fact = await client.addMemoryFact("seersite", {
+      scope: "project:seersite",
+      kind: "decision",
+      text: "Vault tree ships behind a flag",
+    });
+    let memory = await client.getMemory("seersite");
+    expect(memory.scopes["project:seersite"]?.facts.some((item) => item.id === fact.id)).toBe(true);
+
+    await client.addMemoryFact("seersite", {
+      scope: "project:seersite",
+      kind: "decision",
+      text: "Vault tree ships behind a flag",
+    });
+    const distilled = await client.distillMemory("seersite");
+    expect(distilled.facts_removed).toBeGreaterThanOrEqual(1);
+
+    memory = await client.getMemory("seersite");
+    const remaining = memory.scopes["project:seersite"]?.facts ?? [];
+    const keep = remaining.find((item) => item.text === "Vault tree ships behind a flag")!;
+    await client.deleteMemoryFact("seersite", keep.id, "project:seersite");
+    memory = await client.getMemory("seersite");
+    expect(
+      memory.scopes["project:seersite"]?.facts.some(
+        (item) => item.text === "Vault tree ships behind a flag",
+      ),
+    ).toBe(false);
+  });
+
+  it("returns a step-by-step trace for a task", async () => {
+    const client = createDemoFluidBotsStore();
+    const trace = await client.getTaskTrace("cooper", "task_cooper_dkim");
+    expect(trace.entries.length).toBeGreaterThan(1);
+    expect(trace.entries.some((entry) => entry.kind === "exec")).toBe(true);
+    expect(trace.entries.map((entry) => entry.step)).toEqual(
+      trace.entries.map((entry) => entry.step).toSorted((a, b) => a - b),
+    );
   });
 
   it("creates new bots and imports Hermes assistants (SOUL.md + MEMORY.md)", async () => {
@@ -350,6 +451,88 @@ describe("fluidBotsClient (live HTTP contract)", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe("fluidBotsClient (/_bots proxy on *.uno4.work)", () => {
+  it("defaults to /_bots only in the hosted web app on uno4.work", () => {
+    expect(defaultProxyBaseUrl({ hostname: "misha.uno4.work", webApp: true })).toBe("/_bots");
+    expect(defaultProxyBaseUrl({ hostname: "uno4.work", webApp: true })).toBe("/_bots");
+    expect(defaultProxyBaseUrl({ hostname: "misha.uno4.work", webApp: false })).toBeNull();
+    expect(defaultProxyBaseUrl({ hostname: "uno4.work.evil.com", webApp: true })).toBeNull();
+    expect(defaultProxyBaseUrl({ hostname: "localhost", webApp: true })).toBeNull();
+    expect(isProxyBotsBaseUrl("/_bots")).toBe(true);
+    expect(isProxyBotsBaseUrl("https://uno-fluid-bot.spark.uno4.me")).toBe(false);
+    expect(isProxyBotsBaseUrl(null)).toBe(false);
+  });
+
+  it("sends the session marker, never a bot key, and calls the new endpoints", async () => {
+    const calls: Array<{ url: string; method: string; headers: Headers; body?: string }> = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({
+        url,
+        method: init?.method ?? "GET",
+        headers: new Headers(init?.headers),
+        ...(typeof init?.body === "string" ? { body: init.body } : {}),
+      });
+      if (url === "/_bots/v1/inbox") {
+        return jsonResponse({ items: [], waiting_count: 0, unread_count: 0 });
+      }
+      if (url.endsWith("/schedules") && (init?.method ?? "GET") === "GET") {
+        return jsonResponse({ schedules: [] });
+      }
+      if (url.endsWith("/trace")) {
+        return jsonResponse({
+          task_id: "t1",
+          entries: [{ step: 1, type: "exec", script: "dig TXT", exit_code: 0 }],
+        });
+      }
+      return jsonResponse({ ok: true });
+    }) as unknown as typeof fetch;
+
+    const client = createFluidBotsClient({
+      baseUrl: "/_bots",
+      apiKey: "must-not-be-sent",
+      fetchImpl,
+      fallbackToDemo: false,
+    });
+    expect(client.getApiKey()).toBeNull();
+
+    await client.getInbox();
+    await client.listSchedules("cooper");
+    const trace = await client.getTaskTrace("cooper", "t1");
+    await client.dismissInboxItem("task:cooper:t1");
+
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      "GET /_bots/v1/inbox",
+      "GET /_bots/v1/bots/cooper/schedules",
+      "GET /_bots/v1/bots/cooper/tasks/t1/trace",
+      "POST /_bots/v1/inbox/task%3Acooper%3At1/dismiss",
+    ]);
+    for (const call of calls) {
+      expect(call.headers.get("X-Uno-Account")).toBe("1");
+      expect(call.headers.get("X-Bot-Api-Key")).toBeNull();
+    }
+    // Alternative trace keys normalize to the contract.
+    expect(trace.entries[0]).toMatchObject({
+      step: 1,
+      kind: "exec",
+      command: "dig TXT",
+      exit_code: 0,
+    });
+  });
+
+  it("asks to sign in again (not for a key) when the proxy answers 401", async () => {
+    const client = createFluidBotsClient({
+      baseUrl: "/_bots",
+      fetchImpl: vi.fn(async () =>
+        jsonResponse({ error: "UNAUTHORIZED" }, 401),
+      ) as unknown as typeof fetch,
+    });
+    const error = await client.listBots().catch((caught: unknown) => caught);
+    expect(isFluidBotsAuthRequiredError(error)).toBe(true);
+    expect(client.getMode()).toBe("auth_required");
   });
 });
 

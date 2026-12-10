@@ -1,6 +1,6 @@
 /**
  * Dialogs mounted once alongside Uno2SidebarNav so the sidebar's `+` menu can
- * open New bot and Import from Hermes from any route.
+ * open New bot and Import existing assistant from any route.
  *
  * @module components/uno2/Uno2SidebarDialogs
  */

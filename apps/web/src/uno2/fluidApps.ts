@@ -34,7 +34,7 @@ export const BUILTIN_FLUID_APPS: readonly FluidAppManifest[] = [
     status: "live",
     featured: true,
     capabilities: ["local_files", "render_farm", "s3_drive", "cloud_ui", "spark", "devices"],
-    openRoute: "/bots/uno-cut",
+    // Opens the running Uno Cut from one of your computers (matched by name in Apps).
   },
   {
     id: "uno-docs-studio",

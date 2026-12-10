@@ -16,6 +16,7 @@ import { useActiveMachine } from "../hooks/useActiveMachine";
 import { useSettings } from "../hooks/useSettings";
 import { isWebApp } from "../webMode";
 import { useDefaultEnvironment } from "../hooks/useDefaultEnvironment";
+import { useFeatureFlag } from "../hooks/useFeatureFlags";
 import { useFirstSnapshotPending } from "../lib/firstSnapshot";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { getProjectOrderKey } from "../logicalProject";
@@ -113,23 +114,25 @@ function ChatIndexRouteView() {
   // local one resumes the most recent chat.
   const machine = useActiveMachine();
   const firstSnapshotPending = useFirstSnapshotPending();
-  const openHome = !needsEnvironment && !rootSendsToSetup && machine.isCloud;
-  useDefaultLandingRedirect(!needsEnvironment && !rootSendsToSetup && !openHome);
+  // Work 2.0 opens on Bots — the last bot you talked to, else Cooper.
+  const openBots = useFeatureFlag("unoWorkV2") && !needsEnvironment && !rootSendsToSetup;
+  const openHome = !needsEnvironment && !rootSendsToSetup && !openBots && machine.isCloud;
+  useDefaultLandingRedirect(!needsEnvironment && !rootSendsToSetup && !openHome && !openBots);
   // Once, not <Navigate>: this view stays mounted while the root's async
   // beforeLoad is pending, and a <Navigate> re-fired the same navigation on
   // every render — React "Maximum update depth exceeded" (#185).
   const navigate = useNavigate();
   const homeRedirected = useRef(false);
   useEffect(() => {
-    if (!openHome || homeRedirected.current) return;
+    if ((!openHome && !openBots) || homeRedirected.current) return;
     homeRedirected.current = true;
-    void navigate({ to: "/computer", replace: true });
-  }, [navigate, openHome]);
+    void navigate({ to: openBots ? "/bots" : "/computer", replace: true });
+  }, [navigate, openBots, openHome]);
 
   if (needsEnvironment) {
     return <HostedStaticOnboardingState />;
   }
-  if (openHome) {
+  if (openHome || openBots) {
     return null;
   }
   // Until the computer's chats arrive, "/" doesn't know whether it resumes a

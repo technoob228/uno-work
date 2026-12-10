@@ -104,6 +104,20 @@ export interface BotTelegramBinding {
   readonly username?: string;
   readonly chat_id?: string;
   readonly connected: boolean;
+  /** The old bot that still runs on a computer in parallel (`@cooper_helper_bot`). */
+  readonly legacy_username?: string;
+  /** Where that old bot runs (`box-395`). */
+  readonly legacy_host?: string;
+}
+
+export type BotRoutingTier = "voice" | "coder" | "deep";
+
+/** `UI work → deep`: which worker tier a kind of task goes to (WORK_V2_OVERHAUL §2.1). */
+export interface BotRoutingRule {
+  readonly task_type: string;
+  readonly tier: BotRoutingTier;
+  readonly model?: string;
+  readonly note?: string;
 }
 
 export interface BotProfile {
@@ -116,9 +130,60 @@ export interface BotProfile {
   readonly model_roles: BotModelRoles;
   readonly telegram?: BotTelegramBinding;
   readonly engine: "fluid";
+  /** Tone of voice: `Direct · Brief · Nerdy`. */
+  readonly character?: string;
+  readonly duties?: readonly string[];
+  /** Where tasks run unless told otherwise: `ephemeral`, `spark`, `computer:<id>`. */
+  readonly default_hand?: string;
+  /** Account connectors this bot may use: `gmail`, `google-drive`, `notion`, `github`. */
+  readonly connectors?: readonly string[];
+  readonly routing_rules?: readonly BotRoutingRule[];
+  /** Project → folder on a computer (`uno-project` → `~/projects/uno-project`). */
+  readonly workspace_paths?: Readonly<Record<string, string>>;
   readonly created_at: string;
   readonly updated_at: string;
 }
+
+// ── Interactive cards on bot messages ────────────────────────────────────────
+
+export interface BotChoiceOption {
+  readonly label: string;
+  readonly description?: string;
+  readonly value?: string;
+  readonly recommended?: boolean;
+}
+
+export interface BotChoiceCard {
+  readonly kind: "choice";
+  readonly id: string;
+  readonly question: string;
+  readonly task_id?: string;
+  readonly options: readonly BotChoiceOption[];
+  readonly selected?: string;
+}
+
+export interface BotReportMetric {
+  readonly label: string;
+  readonly value: string;
+  readonly tone?: "good" | "bad" | "neutral";
+}
+
+export interface BotReportLink {
+  readonly label: string;
+  readonly url: string;
+  readonly open_in?: "panel" | "external";
+}
+
+export interface BotReportCard {
+  readonly kind: "report";
+  readonly id: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly metrics?: readonly BotReportMetric[];
+  readonly links?: readonly BotReportLink[];
+}
+
+export type BotCard = BotChoiceCard | BotReportCard;
 
 export interface BotMessageRoute {
   readonly source_id?: string;
@@ -134,6 +199,7 @@ export interface BotMessage {
   readonly text: string;
   readonly task_ids?: readonly string[];
   readonly route?: BotMessageRoute;
+  readonly cards?: readonly BotCard[];
   readonly created_at: string;
 }
 
@@ -156,6 +222,9 @@ export interface BotTask {
   readonly summary: string;
   readonly artifact_urls?: readonly string[];
   readonly steering_queue?: readonly string[];
+  /** Set while `waiting_user`: what the task asks. */
+  readonly waiting_question?: string;
+  readonly waiting_options?: readonly BotChoiceOption[];
   readonly created_at: string;
   readonly updated_at: string;
 }
@@ -231,6 +300,126 @@ export interface UpdateBotInput {
   readonly projects?: readonly string[];
   readonly allowed_computers?: readonly string[];
   readonly worker_tier?: "coder" | "deep";
+  readonly character?: string;
+  readonly duties?: readonly string[];
+  readonly default_hand?: string;
+  readonly connectors?: readonly string[];
+  readonly routing_rules?: readonly BotRoutingRule[];
+  readonly workspace_paths?: Readonly<Record<string, string>>;
+}
+
+export interface CreateMemoryFactInput {
+  /** `bot` (General) or `project:<slug>`; the service defaults to `bot`. */
+  readonly scope?: string;
+  readonly kind: MemoryFactKind;
+  readonly text: string;
+}
+
+export interface DistillMemoryResponse {
+  readonly ok?: boolean;
+  readonly facts_added?: number;
+  readonly facts_removed?: number;
+}
+
+// ── Cloud schedules (`env.TIMERS.cron`, WORK_V2_OVERHAUL §2.1) ────────────────
+
+export interface BotSchedule {
+  readonly id: string;
+  readonly bot_id: string;
+  readonly name: string;
+  /** 5-field cron in UTC. */
+  readonly cron: string;
+  /** Display timezone, e.g. `Europe/Moscow`. */
+  readonly timezone?: string;
+  /** Human words, e.g. `Fridays at 15:00 MSK`. */
+  readonly label?: string;
+  readonly prompt: string;
+  readonly project?: string;
+  readonly target_hand?: string;
+  readonly enabled: boolean;
+  readonly timer_id?: string;
+  readonly last_run_at?: string;
+  readonly last_task_id?: string;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+export interface CreateBotScheduleInput {
+  readonly name: string;
+  readonly cron: string;
+  readonly timezone?: string;
+  readonly label?: string;
+  readonly prompt: string;
+  readonly project?: string;
+  readonly target_hand?: string;
+  readonly enabled?: boolean;
+}
+
+export interface UpdateBotScheduleInput {
+  readonly name?: string;
+  readonly cron?: string;
+  readonly timezone?: string;
+  readonly label?: string;
+  readonly prompt?: string;
+  readonly project?: string;
+  readonly target_hand?: string;
+  readonly enabled?: boolean;
+}
+
+export interface RunBotScheduleResponse {
+  readonly schedule: BotSchedule;
+  readonly task?: BotTask;
+}
+
+// ── Unified inbox (`GET /v1/inbox`) ──────────────────────────────────────────
+
+export type BotInboxItemKind = "needs_input" | "completed" | "failed";
+
+export interface BotInboxItem {
+  /** `task:<botId>:<taskId>`. */
+  readonly id: string;
+  readonly kind: BotInboxItemKind;
+  readonly bot_id: string;
+  readonly bot_name: string;
+  readonly task_id: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly options?: readonly BotChoiceOption[];
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+export interface BotInboxResponse {
+  readonly items: readonly BotInboxItem[];
+  readonly waiting_count: number;
+  readonly unread_count: number;
+}
+
+// ── Task trace (`GET /v1/bots/{botId}/tasks/{taskId}/trace`) ─────────────────
+
+export type TaskTraceKind = "think" | "exec" | "ask" | "note" | "result" | "error";
+
+export interface TaskTraceEntry {
+  readonly step: number;
+  readonly kind: TaskTraceKind;
+  /** Short words: `Read the DNS records`. */
+  readonly label?: string;
+  readonly provider?: string;
+  readonly model?: string;
+  /** `ephemeral`, `spark`, `computer:<id>`. */
+  readonly hand?: string;
+  /** Friendly computer name when the service knows it (`uno-work`, `Mac`). */
+  readonly hand_label?: string;
+  readonly command?: string;
+  readonly exit_code?: number;
+  readonly duration_ms?: number;
+  readonly output?: string;
+  readonly at?: string;
+}
+
+export interface TaskTraceResponse {
+  readonly task_id: string;
+  readonly entries: readonly TaskTraceEntry[];
 }
 
 export interface ImportHermesInput {

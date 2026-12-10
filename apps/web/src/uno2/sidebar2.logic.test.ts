@@ -4,6 +4,7 @@ import {
   activeUno2EntityForPath,
   buildSidebarBotsSummary,
   isManualWorkbenchThreadPath,
+  resolveDefaultBotId,
   resolveWorkbenchExpanded,
   summarizeAISourcesForSidebar,
   summarizeComputersForSidebar,
@@ -42,49 +43,68 @@ function makeTask(id: string, botId: string, status: BotTask["status"]): BotTask
 }
 
 describe("sidebar2.logic", () => {
-  it("exposes exactly 4 top-level entities with Bots raised to #1", () => {
+  it("lists Inbox, Bots, Apps, Files, AI and Computers in sidebar order", () => {
     expect(UNO2_TOP_ENTITIES.map((entity) => entity.id)).toEqual([
+      "inbox",
       "bots",
       "apps",
+      "files",
       "ai-sources",
       "computers",
     ]);
     expect(UNO2_TOP_ENTITIES.map((entity) => entity.label)).toEqual([
+      "Inbox",
       "Bots",
       "Apps",
+      "Files",
       "AI",
       "Computers",
     ]);
   });
 
-  it("orders Jarvis first, then waiting_user bots, then active tasks, and filters by query", () => {
+  it("orders Cooper, then Uno, then waiting bots, then busy bots, then by name; filters by query", () => {
     const bots = [
       makeBot("ops", "Ops", "Серверы", ["infra"]),
-      makeBot("cloud", "Uno Cloud", "Пул часов", ["fishcode"]),
-      makeBot("jarvis", "Джарвис", "Координатор", ["uno-2.0"]),
-      makeBot("cut", "Uno Cut", "Видеомонтаж", ["uno-cut"]),
+      makeBot("seersite", "Seersite", "Seersite project lead", ["seersite"]),
+      makeBot("uno", "Uno", "Личный ассистент", []),
+      makeBot("cooper", "Cooper", "Координатор", ["uno-project"]),
+      makeBot("alpha", "Alpha", "Видеомонтаж", []),
     ];
 
     const summary = buildSidebarBotsSummary({
       bots,
       tasksByBotId: {
-        jarvis: [makeTask("t1", "jarvis", "running"), makeTask("t2", "jarvis", "done")],
-        cloud: [makeTask("t3", "cloud", "waiting_user")],
+        cooper: [makeTask("t1", "cooper", "running"), makeTask("t2", "cooper", "done")],
+        seersite: [makeTask("t3", "seersite", "waiting_user")],
         ops: [makeTask("t4", "ops", "running"), makeTask("t5", "ops", "queued")],
-        cut: [],
+        uno: [],
       },
     });
 
-    expect(summary.items.map((item) => item.bot.id)).toEqual(["jarvis", "cloud", "ops", "cut"]);
+    expect(summary.items.map((item) => item.bot.id)).toEqual([
+      "cooper",
+      "uno",
+      "seersite",
+      "ops",
+      "alpha",
+    ]);
+    expect(summary.items.find((item) => item.bot.id === "seersite")?.waitingUserCount).toBe(1);
     expect(summary.totalActiveTasks).toBe(4);
     expect(summary.totalWaitingUser).toBe(1);
 
-    const filtered = buildSidebarBotsSummary({
-      bots,
-      tasksByBotId: {},
-      query: "видео",
-    });
-    expect(filtered.items.map((item) => item.bot.id)).toEqual(["cut"]);
+    const filtered = buildSidebarBotsSummary({ bots, tasksByBotId: {}, query: "видео" });
+    expect(filtered.items.map((item) => item.bot.id)).toEqual(["alpha"]);
+  });
+
+  it("opens the last bot you talked to, else Cooper, else Uno, else the first", () => {
+    const cooper = makeBot("cooper", "Cooper");
+    const uno = makeBot("uno", "Uno");
+    const seersite = makeBot("seersite", "Seersite");
+    expect(resolveDefaultBotId([cooper, uno, seersite], "seersite")).toBe("seersite");
+    expect(resolveDefaultBotId([cooper, uno, seersite], "deleted-bot")).toBe("cooper");
+    expect(resolveDefaultBotId([uno, seersite], null)).toBe("uno");
+    expect(resolveDefaultBotId([seersite], "cooper")).toBe("seersite");
+    expect(resolveDefaultBotId([], "cooper")).toBeNull();
   });
 
   it("summarizes AI Sources ready and cooldown counts", () => {
@@ -184,13 +204,18 @@ describe("sidebar2.logic", () => {
 
   it("maps routes to active entity and collapses Workbench except on manual thread routes", () => {
     expect(activeUno2EntityForPath("/bots")).toBe("bots");
-    expect(activeUno2EntityForPath("/bots/jarvis")).toBe("bots");
+    expect(activeUno2EntityForPath("/bots/cooper")).toBe("bots");
+    expect(activeUno2EntityForPath("/bots/cooper/settings")).toBe("bots");
+    expect(activeUno2EntityForPath("/inbox")).toBe("inbox");
+    expect(activeUno2EntityForPath("/files")).toBe("files");
+    expect(activeUno2EntityForPath("/drive")).toBe("files");
     expect(activeUno2EntityForPath("/apps")).toBe("apps");
     expect(activeUno2EntityForPath("/ai-sources")).toBe("ai-sources");
     expect(activeUno2EntityForPath("/computers")).toBe("computers");
     expect(activeUno2EntityForPath("/env-1/thread-99")).toBeNull();
 
-    expect(isManualWorkbenchThreadPath("/bots/jarvis")).toBe(false);
+    expect(isManualWorkbenchThreadPath("/bots/cooper")).toBe(false);
+    expect(isManualWorkbenchThreadPath("/inbox")).toBe(false);
     expect(isManualWorkbenchThreadPath("/env-1/thread-99")).toBe(true);
     expect(isManualWorkbenchThreadPath("/draft/abc")).toBe(true);
 

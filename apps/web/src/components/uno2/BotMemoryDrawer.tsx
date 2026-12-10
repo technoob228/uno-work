@@ -1,0 +1,290 @@
+/**
+ * A bot's editable memory: notes grouped by scope (General, then each
+ * project), a quiet `Add note` composer, hover-reveal delete per note and a
+ * `Distill` action that tidies duplicates. Used as a slide-over on the bot
+ * screen and as the Memory tab of Bot Settings.
+ *
+ * @module components/uno2/BotMemoryDrawer
+ */
+import { PlusIcon, SparklesIcon, XIcon } from "lucide-react";
+import { type FormEvent, useMemo, useState } from "react";
+
+import type { MemoryFact, MemoryFactKind } from "../../uno2/types";
+import { useBotMemory, useBotMemoryMutations } from "../../uno2/useUno2Data";
+import { toastManager } from "../ui/toast";
+import { QuietButton, TextAction } from "./uno2Layout";
+
+/** `bot` → General, `project:uno-2.0` → uno-2.0. */
+export function memoryScopeLabel(scope: string): string {
+  if (scope === "bot") return "General";
+  if (scope.startsWith("project:")) return scope.slice("project:".length);
+  return scope;
+}
+
+const KIND_OPTIONS: readonly { readonly id: MemoryFactKind; readonly label: string }[] = [
+  { id: "fact", label: "Fact" },
+  { id: "decision", label: "Decision" },
+  { id: "preference", label: "Preference" },
+  { id: "convention", label: "Rule" },
+];
+
+const FIELD_CLASS =
+  "h-8 rounded-lg border border-border bg-background px-2.5 text-[13px] text-foreground outline-none focus:border-foreground/25";
+
+/** General first, then projects in name order. */
+export function sortMemoryScopes<T>(
+  entries: readonly (readonly [string, T])[],
+): (readonly [string, T])[] {
+  return entries.toSorted(([a], [b]) => {
+    if (a === "bot") return -1;
+    if (b === "bot") return 1;
+    return a.localeCompare(b);
+  });
+}
+
+function AddNoteForm(props: {
+  readonly scopes: readonly string[];
+  readonly busy: boolean;
+  readonly onCancel: () => void;
+  readonly onSave: (input: { scope: string; kind: MemoryFactKind; text: string }) => Promise<void>;
+}) {
+  const [scope, setScope] = useState(props.scopes[0] ?? "bot");
+  const [kind, setKind] = useState<MemoryFactKind>("fact");
+  const [text, setText] = useState("");
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!text.trim()) return;
+    await props.onSave({ scope, kind, text: text.trim() });
+    setText("");
+  };
+
+  return (
+    <form
+      onSubmit={(event) => void submit(event)}
+      className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-3"
+      data-testid="bot-memory-add-form"
+    >
+      <textarea
+        autoFocus
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        placeholder="Something worth remembering"
+        rows={2}
+        aria-label="Note"
+        className="w-full resize-none bg-transparent px-1 text-[13px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/70"
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <select
+          aria-label="Where it applies"
+          value={scope}
+          onChange={(event) => setScope(event.target.value)}
+          className={FIELD_CLASS}
+        >
+          {props.scopes.map((item) => (
+            <option key={item} value={item}>
+              {memoryScopeLabel(item)}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Kind"
+          value={kind}
+          onChange={(event) => setKind(event.target.value as MemoryFactKind)}
+          className={FIELD_CLASS}
+        >
+          {KIND_OPTIONS.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.label}
+            </option>
+          ))}
+        </select>
+        <div className="ms-auto flex items-center gap-2">
+          <TextAction onClick={props.onCancel}>Cancel</TextAction>
+          <QuietButton type="submit" disabled={props.busy || !text.trim()}>
+            Save
+          </QuietButton>
+        </div>
+      </div>
+    </form>
+  );
+}
+
+function FactRow(props: {
+  readonly fact: MemoryFact;
+  readonly busy: boolean;
+  readonly onDelete: () => void;
+}) {
+  return (
+    <div
+      className="group flex items-start gap-3 px-4 py-3"
+      data-testid={`memory-fact-${props.fact.id}`}
+    >
+      <p className="min-w-0 flex-1 text-[13px] leading-relaxed text-foreground">
+        {props.fact.text}
+      </p>
+      <button
+        type="button"
+        aria-label="Forget this note"
+        disabled={props.busy}
+        onClick={props.onDelete}
+        className="-me-1 mt-0.5 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition hover:bg-muted/60 hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 disabled:cursor-default"
+      >
+        <XIcon className="size-3.5" />
+      </button>
+    </div>
+  );
+}
+
+/** The memory list with add, delete and distill; no frame of its own. */
+export function BotMemoryList(props: {
+  readonly botId: string;
+  readonly botName: string;
+  readonly projects: readonly string[];
+  /** Show the Distill action in this list's own header row. */
+  readonly showDistill?: boolean;
+}) {
+  const memoryQuery = useBotMemory(props.botId);
+  const { add, remove, distill } = useBotMemoryMutations(props.botId);
+  const [adding, setAdding] = useState(false);
+
+  const scopes = useMemo(
+    () => sortMemoryScopes(Object.entries(memoryQuery.data?.scopes ?? {})),
+    [memoryQuery.data],
+  );
+  const scopeChoices = useMemo(() => {
+    const all = new Set<string>(["bot", ...props.projects.map((slug) => `project:${slug}`)]);
+    for (const [scope] of scopes) all.add(scope);
+    return [...all];
+  }, [props.projects, scopes]);
+
+  const runDistill = async () => {
+    try {
+      const result = await distill.mutateAsync();
+      const removed = result.facts_removed ?? 0;
+      toastManager.add({
+        type: "success",
+        title: removed > 0 ? `Tidied ${removed} duplicate notes` : "Memory is already tidy",
+      });
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: "Couldn't tidy memory",
+        description: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-6" data-testid="bot-memory-list">
+      <div className="flex items-center gap-4">
+        <p className="min-w-0 flex-1 text-[13px] text-muted-foreground">
+          What {props.botName} remembers. It updates as you talk.
+        </p>
+        {props.showDistill ? (
+          <TextAction disabled={distill.isPending} onClick={() => void runDistill()}>
+            <SparklesIcon />
+            {distill.isPending ? "Tidying…" : "Distill"}
+          </TextAction>
+        ) : null}
+        {!adding ? (
+          <TextAction onClick={() => setAdding(true)} data-testid="bot-memory-add">
+            <PlusIcon />
+            Add note
+          </TextAction>
+        ) : null}
+      </div>
+
+      {adding ? (
+        <AddNoteForm
+          scopes={scopeChoices}
+          busy={add.isPending}
+          onCancel={() => setAdding(false)}
+          onSave={async (input) => {
+            try {
+              await add.mutateAsync(input);
+              setAdding(false);
+            } catch (error) {
+              toastManager.add({
+                type: "error",
+                title: "Note not saved",
+                description: error instanceof Error ? error.message : String(error),
+              });
+            }
+          }}
+        />
+      ) : null}
+
+      {memoryQuery.isLoading ? null : scopes.length === 0 ? (
+        <p className="text-[13px] text-muted-foreground">Nothing saved yet.</p>
+      ) : (
+        scopes.map(([scope, data]) => (
+          <section key={scope} className="flex flex-col gap-2">
+            <h3 className="px-1 text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
+              {memoryScopeLabel(scope)}
+            </h3>
+            <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+              {data.facts.length === 0 ? (
+                <p className="px-4 py-3 text-[13px] text-muted-foreground">Nothing saved yet.</p>
+              ) : (
+                data.facts.map((fact) => (
+                  <FactRow
+                    key={fact.id}
+                    fact={fact}
+                    busy={remove.isPending}
+                    onDelete={() => void remove.mutateAsync({ factId: fact.id, scope })}
+                  />
+                ))
+              )}
+            </div>
+          </section>
+        ))
+      )}
+    </div>
+  );
+}
+
+/** Slide-over on the right of the bot screen. */
+export function BotMemoryDrawer(props: {
+  readonly botId: string;
+  readonly botName: string;
+  readonly projects: readonly string[];
+  readonly onClose: () => void;
+}) {
+  const { distill } = useBotMemoryMutations(props.botId);
+  return (
+    <aside
+      data-testid="bot-memory-panel"
+      aria-label="Memory"
+      className="absolute inset-y-0 right-0 z-20 flex w-full max-w-[380px] flex-col border-s border-border bg-background shadow-float"
+    >
+      <div className="flex h-12 shrink-0 items-center gap-2 px-5">
+        <h2 className="min-w-0 flex-1 text-sm font-medium">Memory</h2>
+        <TextAction
+          disabled={distill.isPending}
+          onClick={() =>
+            void distill.mutateAsync().then(
+              () => toastManager.add({ type: "success", title: "Memory tidied" }),
+              () => toastManager.add({ type: "error", title: "Couldn't tidy memory" }),
+            )
+          }
+          data-testid="bot-memory-distill"
+        >
+          <SparklesIcon />
+          Distill
+        </TextAction>
+        <button
+          type="button"
+          aria-label="Close memory"
+          onClick={props.onClose}
+          className="ms-1 inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+        >
+          <XIcon className="size-4" />
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-1 pb-8">
+        <BotMemoryList botId={props.botId} botName={props.botName} projects={props.projects} />
+      </div>
+    </aside>
+  );
+}

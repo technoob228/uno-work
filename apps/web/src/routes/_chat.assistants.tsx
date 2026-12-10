@@ -5,6 +5,7 @@ import {
   type AssistantsRouteSearch,
 } from "../components/assistants/AssistantsView";
 import { assistantProfileTab } from "../components/assistants/assistantSettingsNav.logic";
+import { BotsInsteadWhenV2 } from "../components/uno2/Uno2Redirect";
 
 export const Route = createFileRoute("/_chat/assistants")({
   validateSearch: (search: Record<string, unknown>): AssistantsRouteSearch => {
@@ -38,5 +39,13 @@ export const Route = createFileRoute("/_chat/assistants")({
     }
     return view === "new" || view === "here" || view === "card" ? { view } : {};
   },
-  component: AssistantsView,
+  component: AssistantsRouteView,
 });
+
+function AssistantsRouteView() {
+  return (
+    <BotsInsteadWhenV2>
+      <AssistantsView />
+    </BotsInsteadWhenV2>
+  );
+}
