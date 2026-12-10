@@ -33,7 +33,6 @@ import {
   useEnvironmentSettings,
   useUpdateEnvironmentSettings,
 } from "../../environments/settings/serverSettings";
-import { useEnvironmentPlanFeatures } from "../../environments/planLimitsSupport";
 import { useMachineRows } from "../../hooks/useMachineRows";
 import { isWebApp } from "../../webMode";
 import { ConnectChannelDialog, type ConnectChannel } from "../assistant/ConnectChannelDialog";
@@ -179,7 +178,6 @@ export function AiSettings() {
   const { singleComputer, allEnvironments } = useSettingsScope();
   // The computer picked in the menu above, not always this one.
   const { environmentId, isCloud } = useSettingsTargetMachine();
-  const planFeatures = useEnvironmentPlanFeatures(environmentId);
   const activeComputerLabel =
     allEnvironments.find((entry) => entry.environmentId === environmentId)?.label ??
     "this computer";
@@ -504,9 +502,9 @@ export function AiSettings() {
         })}
       </SettingsSection>
 
-      {environmentId && planFeatures.providerAccounts ? (
+      {environmentId ? (
         <div id="provider-accounts">
-          {/* AI provider accounts (Work + Personal, Network exit, project bindings) live here — separate from Uno account (/settings/account). */}
+          {/* AI provider accounts & connections (unlimited OAuth/Bedrock/Vertex/API key, Network exit, project bindings) — separate from Uno account (/settings/account). */}
           <SettingsSection
             title={
               singleComputer
