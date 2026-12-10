@@ -543,10 +543,14 @@ export function createAISourcesClient(options: AISourcesClientOptions = {}): AIS
         () => demo.deleteSource(id),
       );
     },
-    updatePolicy(policy) {
-      return callApi<RoutingPolicy>("PUT", "/api/v1/ai/sources/policy", policy, () =>
-        demo.updatePolicy(policy),
+    async updatePolicy(policy) {
+      const data = await callApi<RoutingPolicy | { readonly policy: RoutingPolicy }>(
+        "PUT",
+        "/api/v1/ai/sources/policy",
+        policy,
+        () => demo.updatePolicy(policy),
       );
+      return "policy" in data ? data.policy : data;
     },
     reportQuota(id, input) {
       return callApi<AISource>(

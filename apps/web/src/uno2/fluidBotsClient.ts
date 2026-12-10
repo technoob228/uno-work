@@ -766,19 +766,45 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
       );
       return data.bots;
     },
-    createBot(input) {
-      return requestJson<BotProfile>(
+    async createBot(input) {
+      const payload = {
+        ...input,
+        ...(input.worker_tier
+          ? {
+              model_roles: {
+                voice: "voice" as const,
+                worker: input.worker_tier,
+                distill: "distill" as const,
+              },
+            }
+          : {}),
+      };
+      const data = await requestJson<BotProfile | { readonly bot: BotProfile }>(
         "/v1/bots",
-        { method: "POST", body: JSON.stringify(input) },
+        { method: "POST", body: JSON.stringify(payload) },
         () => demo.createBot(input),
       );
+      return "bot" in data ? data.bot : data;
     },
-    updateBot(botId, patch) {
-      return requestJson<BotProfile>(
+    async updateBot(botId, patch) {
+      const payload = {
+        ...patch,
+        ...(patch.worker_tier
+          ? {
+              model_roles: {
+                voice: "voice" as const,
+                worker: patch.worker_tier,
+                distill: "distill" as const,
+              },
+            }
+          : {}),
+      };
+      const data = await requestJson<BotProfile | { readonly bot: BotProfile }>(
         `/v1/bots/${encodeURIComponent(botId)}`,
-        { method: "PATCH", body: JSON.stringify(patch) },
+        { method: "PATCH", body: JSON.stringify(payload) },
         () => demo.updateBot(botId, patch),
       );
+      return "bot" in data ? data.bot : data;
     },
     deleteBot(botId) {
       return requestJson<void>(`/v1/bots/${encodeURIComponent(botId)}`, { method: "DELETE" }, () =>
@@ -818,26 +844,56 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         () => demo.getTask(botId, taskId),
       );
     },
-    steerTask(botId, taskId, input) {
-      return requestJson<BotTask>(
+    async steerTask(botId, taskId, input) {
+      const data = await requestJson<BotTask | { readonly task: BotTask }>(
         `/v1/bots/${encodeURIComponent(botId)}/tasks/${encodeURIComponent(taskId)}/steer`,
         { method: "POST", body: JSON.stringify(input) },
         () => demo.steerTask(botId, taskId, input),
       );
+      return "task" in data ? data.task : data;
     },
-    getMemory(botId) {
-      return requestJson<BotMemoryResponse>(
-        `/v1/bots/${encodeURIComponent(botId)}/memory`,
-        { method: "GET" },
-        () => demo.getMemory(botId),
+    async getMemory(botId) {
+      type ScopedIndexEntry = {
+        readonly scope: string;
+        readonly summary: string;
+        readonly count?: number;
+        readonly fact_count?: number;
+        readonly updated_at: string;
+      };
+      type ScopedIndexEnvelope = {
+        readonly scopes?: Readonly<Record<string, ScopedIndexEntry>>;
+      };
+      const raw = await requestJson<
+        | BotMemoryResponse
+        | {
+            readonly index: ScopedIndexEnvelope;
+            readonly scopes: BotMemoryResponse["scopes"];
+          }
+      >(`/v1/bots/${encodeURIComponent(botId)}/memory`, { method: "GET" }, () =>
+        demo.getMemory(botId),
       );
+      if (Array.isArray(raw.index)) {
+        return raw as BotMemoryResponse;
+      }
+      const envelope = raw.index as ScopedIndexEnvelope | undefined;
+      const index = Object.values(envelope?.scopes ?? {}).map((entry) => ({
+        scope: entry.scope,
+        summary: entry.summary,
+        fact_count: entry.fact_count ?? entry.count ?? 0,
+        updated_at: entry.updated_at,
+      }));
+      return {
+        index,
+        scopes: raw.scopes ?? {},
+      };
     },
-    importHermes(input) {
-      return requestJson<BotProfile>(
+    async importHermes(input) {
+      const data = await requestJson<BotProfile | { readonly bot: BotProfile }>(
         "/v1/bots/import-hermes",
         { method: "POST", body: JSON.stringify(input) },
         () => demo.importHermes(input),
       );
+      return "bot" in data ? data.bot : data;
     },
   };
 }
