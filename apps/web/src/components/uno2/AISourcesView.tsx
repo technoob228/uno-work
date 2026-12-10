@@ -1,36 +1,23 @@
 /**
- * AI Sources screen (CONTRACTS.md §1):
- * - Unified token & subscription pool owned by the Uno account (auth once!)
- * - Multi-accounts per provider (personal + work) with priority ordering
- * - Three connection kinds: API-ключ, OAuth, Харнесс-узел (explicit no-local-exec
- *   invariant explained clearly)
- * - Live status badges (`ready` / `cooldown` with live ticking spillover countdown)
- * - Role routing policy editor (`voice` / `coder` / `deep` / `distill`)
+ * AI screen (CONTRACTS.md §1), modeled on Settings → AI Providers.
  *
- * Strictly zero colored side stripes.
+ * - ACCOUNTS: one list of every connected AI account (several per provider
+ *   are fine). Each row: name, one muted line, an on/off switch and a `···`
+ *   menu (move up / down, test spillover, remove).
+ * - ROUTING: four rows (Quick replies, Coding, Deep thinking, Memory), each
+ *   with a preferred-provider menu and a reasoning menu inline.
+ *
+ * The contract vocabulary (`voice`, `harness_host`, `cooldown`, priorities)
+ * never reaches the screen as-is.
  *
  * @module components/uno2/AISourcesView
  */
-import {
-  ArrowDownIcon,
-  ArrowUpIcon,
-  ClockIcon,
-  CpuIcon,
-  FlameIcon,
-  KeyRoundIcon,
-  LayersIcon,
-  PlusIcon,
-  ShieldCheckIcon,
-  SparklesIcon,
-  Trash2Icon,
-  ZapIcon,
-} from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { ChevronDownIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import {
   AI_SOURCE_KIND_LABELS,
-  AI_SOURCE_PROVIDER_LABELS,
   AI_SOURCE_PROVIDERS,
   AI_SOURCE_ROLE_META,
   AI_SOURCES_ROLES,
@@ -50,9 +37,6 @@ import type {
   RoutingPolicy,
 } from "../../uno2/types";
 import { useAISources, useAISourcesMutations, useConnectedComputers } from "../../uno2/useUno2Data";
-import { SidebarShowButton } from "../sidebar/SidebarShowButton";
-import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
 import {
   Dialog,
   DialogDescription,
@@ -61,10 +45,46 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import { Input } from "../ui/input";
-import { SidebarInset } from "../ui/sidebar";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
+import {
+  CALM_SWITCH_CLASS,
+  MoreMenuTrigger,
+  PrimaryButton,
+  QuietButton,
+  StatusDot,
+  Uno2Page,
+  Uno2PageHeader,
+  Uno2Row,
+  Uno2Section,
+} from "./uno2Layout";
+
+/** Short provider names for rows and menus. */
+export const PROVIDER_SHORT: Readonly<Record<AISourceProvider, string>> = {
+  gemini: "Gemini",
+  anthropic: "Claude",
+  openai: "OpenAI",
+  openrouter: "OpenRouter",
+  uno: "Uno AI",
+  custom: "Custom",
+};
+
+const REASONING_LABEL: Readonly<Record<AISourceReasoning, string>> = {
+  none: "Off",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+};
 
 const REASONING_LEVELS: readonly AISourceReasoning[] = ["none", "low", "medium", "high"];
 
@@ -77,87 +97,119 @@ const DEFAULT_MODEL_BY_PROVIDER: Readonly<Record<AISourceProvider, string>> = {
   custom: "qwen3-coder-32b",
 };
 
+/** `Claude · Work Max` → title `Claude`, detail `Work Max`. */
+export function splitSourceLabel(source: AISource): {
+  readonly title: string;
+  readonly detail: string;
+} {
+  const [head, ...rest] = source.label.split(" · ");
+  const fallbackDetail = source.account_tag
+    ? source.account_tag.charAt(0).toUpperCase() + source.account_tag.slice(1)
+    : "";
+  return {
+    title: head?.trim() || PROVIDER_SHORT[source.provider],
+    detail: rest.join(" · ").trim() || fallbackDetail,
+  };
+}
+
+/** One concise muted line: `Work Max · Runs on harness-box`, `Personal Pro · Cooling down, 14m left`. */
+export function describeSource(source: AISource, nowMs: number): string {
+  const { detail } = splitSourceLabel(source);
+  const status = effectiveSourceStatus(source, nowMs);
+  let tail: string;
+  if (status === "disabled") tail = "Off";
+  else if (status === "auth_required") tail = "Sign in again";
+  else if (status === "cooldown") {
+    const left = formatCooldownRemaining(source.cooldown_until, nowMs);
+    tail = left ? `Cooling down, ${left.split(" ")[0]} left` : "Cooling down";
+  } else if (source.kind === "harness_host") {
+    tail = `Runs on ${source.harness_host_label || source.computer_id || "your computer"}`;
+  } else if (source.kind === "api_key") {
+    tail = source.secret_hint ? `API key ${source.secret_hint.replace(/^\.+/, "···")}` : "API key";
+  } else {
+    tail = "Signed in";
+  }
+  return detail ? `${detail} · ${tail}` : tail;
+}
+
+// ── Add account ──────────────────────────────────────────────────────────────
+
+const FIELD_CLASS =
+  "h-9 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-foreground/25";
+
+function Field(props: {
+  readonly label: string;
+  readonly htmlFor?: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label className="text-xs font-medium text-foreground" htmlFor={props.htmlFor}>
+        {props.label}
+      </label>
+      {props.children}
+    </div>
+  );
+}
+
 function AddAISourceDialog(props: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  readonly initialKind?: AISourceKind;
 }) {
   const { createSource } = useAISourcesMutations();
   const computers = useConnectedComputers();
 
-  const [kind, setKind] = useState<AISourceKind>(props.initialKind ?? "api_key");
-  const [provider, setProvider] = useState<AISourceProvider>("gemini");
-  const [label, setLabel] = useState("");
-  const [accountTag, setAccountTag] = useState("personal");
-  const [priority, setPriority] = useState("10");
-  const [defaultModel, setDefaultModel] = useState(DEFAULT_MODEL_BY_PROVIDER.gemini);
+  const [kind, setKind] = useState<AISourceKind>("oauth_gateway");
+  const [provider, setProvider] = useState<AISourceProvider>("anthropic");
+  const [accountTag, setAccountTag] = useState("Personal");
+  const [plan, setPlan] = useState("");
+  const [defaultModel, setDefaultModel] = useState(DEFAULT_MODEL_BY_PROVIDER.anthropic);
   const [apiKey, setApiKey] = useState("");
-  const [baseUrl, setBaseUrl] = useState("");
-  const [computerId, setComputerId] = useState<string>(computers[0]?.id ?? "harness-box");
-  const [roles, setRoles] = useState<readonly AISourceRole[]>(["voice", "coder"]);
+  const [computerId, setComputerId] = useState<string>(computers[0]?.id ?? "");
+  const [roles, setRoles] = useState<readonly AISourceRole[]>(["voice", "coder", "deep"]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (props.open && props.initialKind) {
-      setKind(props.initialKind);
-      if (props.initialKind === "harness_host") {
-        setProvider("anthropic");
-        setDefaultModel(DEFAULT_MODEL_BY_PROVIDER.anthropic);
-        setRoles(["coder", "deep"]);
-      }
-    }
-  }, [props.initialKind, props.open]);
+    if (!computerId && computers[0]) setComputerId(computers[0].id);
+  }, [computerId, computers]);
 
-  const toggleRole = (role: AISourceRole) => {
-    setRoles((prev) =>
-      prev.includes(role) ? prev.filter((item) => item !== role) : [...prev, role],
-    );
-  };
+  const toggleRole = (role: AISourceRole) =>
+    setRoles((prev) => (prev.includes(role) ? prev.filter((r) => r !== role) : [...prev, role]));
 
-  const handleSubmit = async (event: React.FormEvent) => {
+  const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    const chosenComputer = computers.find((c) => c.id === computerId);
+    const chosen = computers.find((c) => c.id === computerId);
+    const who = accountTag.trim();
+    const detail = [who, plan.trim()].filter(Boolean).join(" ");
     const payload = {
-      label: label.trim() || `${AI_SOURCE_PROVIDER_LABELS[provider]} · ${accountTag}`,
+      label: detail ? `${PROVIDER_SHORT[provider]} · ${detail}` : PROVIDER_SHORT[provider],
       provider,
       kind,
-      account_tag: accountTag.trim(),
-      priority: Math.max(1, Number(priority) || 10),
+      account_tag: who.toLowerCase(),
+      priority: 10,
       roles,
       default_model: defaultModel.trim(),
-      ...(baseUrl.trim() ? { base_url: baseUrl.trim() } : {}),
       ...(kind === "api_key" ? { api_key: apiKey.trim() } : {}),
       ...(kind === "harness_host"
         ? {
-            harness_host_box_id: chosenComputer?.boxId ?? 101,
+            harness_host_box_id: chosen?.boxId ?? null,
             computer_id: computerId,
-            harness_host_label: chosenComputer
-              ? `${chosenComputer.name} (без локального исполнения)`
-              : computerId,
+            harness_host_label: chosen?.name ?? computerId,
           }
         : {}),
     };
-
     const validationError = validateCreateAISourceInput(payload);
     if (validationError) {
       setError(validationError);
       return;
     }
     setError(null);
-
     try {
       const created = await createSource.mutateAsync(payload);
-      toastManager.add({
-        type: "success",
-        title: `Источник «${created.label}» подключён`,
-        description:
-          kind === "harness_host"
-            ? "Харнесс-узел авторизуется 1 раз и работает без локального исполнения кода."
-            : "Доступен всем ботам и приложениям на аккаунте Uno.",
-      });
+      toastManager.add({ type: "success", title: `${created.label} added` });
       props.onOpenChange(false);
-      setLabel("");
       setApiKey("");
+      setPlan("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
@@ -165,67 +217,46 @@ function AddAISourceDialog(props: {
 
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogPopup className="max-w-xl" data-testid="add-ai-source-dialog">
+      <DialogPopup className="max-w-[460px]" data-testid="add-ai-source-dialog">
         <DialogHeader>
-          <DialogTitle>Подключить AI Source</DialogTitle>
+          <DialogTitle>Add an AI account</DialogTitle>
           <DialogDescription>
-            Добавьте API-ключ, OAuth-провайдер или выделенный Харнесс-узел. Поддерживаются несколько
-            аккаунтов одного провайдера (personal + work).
+            Every bot and computer on your Uno account can use it.
           </DialogDescription>
         </DialogHeader>
 
         <form
           id="uno2-add-ai-source-form"
-          className="flex flex-col gap-3.5 px-6 pb-4"
+          className="flex flex-col gap-4 px-6 pb-4"
           onSubmit={(event) => void handleSubmit(event)}
         >
-          <div className="grid grid-cols-3 gap-2">
-            {(["api_key", "oauth_gateway", "harness_host"] as const).map((option) => (
+          <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted/60 p-1">
+            {(["oauth_gateway", "harness_host", "api_key"] as const).map((option) => (
               <button
                 key={option}
                 type="button"
                 onClick={() => setKind(option)}
-                className={cn(
-                  "flex cursor-pointer flex-col gap-0.5 rounded-xl border px-3 py-2 text-left transition-colors",
-                  kind === option
-                    ? "border-primary bg-primary/10 text-foreground"
-                    : "border-border bg-card text-muted-foreground hover:bg-accent/50",
-                )}
                 data-testid={`source-kind-${option}`}
+                className={cn(
+                  "h-7 cursor-pointer rounded-md text-xs font-medium transition-colors",
+                  kind === option
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
               >
-                <span className="text-xs font-semibold">{AI_SOURCE_KIND_LABELS[option]}</span>
-                <span className="text-[10px]">
-                  {option === "api_key"
-                    ? "Прямой облачный шлюз"
-                    : option === "oauth_gateway"
-                      ? "Разрешённый OAuth"
-                      : "Подписка CLI 1 раз"}
-                </span>
+                {AI_SOURCE_KIND_LABELS[option]}
               </button>
             ))}
           </div>
-
           {kind === "harness_host" ? (
-            <div className="flex items-start gap-2.5 rounded-xl border border-primary/30 bg-primary/8 p-3 text-xs">
-              <ShieldCheckIcon className="mt-0.5 size-4 shrink-0 text-primary" />
-              <div className="space-y-1">
-                <p className="font-semibold text-foreground">
-                  Принцип Харнесс-узла: авторизация 1 раз, без локального исполнения
-                </p>
-                <p className="text-muted-foreground">
-                  Официальный CLI-харнесс (Claude Code / Codex) авторизуется один раз на выделенном
-                  компьютере. Локальный shell для пользовательского кода на нём отключён — узел
-                  вызывает только инструменты Uno API (compute_hand, KV, S3, коннекторы).
-                </p>
-              </div>
-            </div>
+            <p className="-mt-1 text-xs text-muted-foreground">
+              Your subscription signs in once on a computer you pick. That computer only runs the
+              AI, never project code.
+            </p>
           ) : null}
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-medium" htmlFor="aisrc-provider">
-                Провайдер
-              </label>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Provider" htmlFor="aisrc-provider">
               <select
                 id="aisrc-provider"
                 value={provider}
@@ -234,591 +265,365 @@ function AddAISourceDialog(props: {
                   setProvider(next);
                   setDefaultModel(DEFAULT_MODEL_BY_PROVIDER[next]);
                 }}
-                className="h-9 rounded-lg border border-input bg-background px-2.5 text-sm"
+                className={FIELD_CLASS}
               >
                 {AI_SOURCE_PROVIDERS.map((p) => (
                   <option key={p} value={p}>
-                    {AI_SOURCE_PROVIDER_LABELS[p]}
+                    {PROVIDER_SHORT[p]}
                   </option>
                 ))}
               </select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-medium" htmlFor="aisrc-tag">
-                Тег аккаунта (мультиаккаунт)
-              </label>
-              <Input
+            </Field>
+            <Field label="Whose account" htmlFor="aisrc-tag">
+              <input
                 id="aisrc-tag"
                 value={accountTag}
                 onChange={(event) => setAccountTag(event.target.value)}
-                placeholder="personal / work / team"
+                placeholder="Personal or Work"
+                className={FIELD_CLASS}
               />
-            </div>
+            </Field>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="flex flex-col gap-1.5 sm:col-span-2">
-              <label className="text-xs font-medium" htmlFor="aisrc-label">
-                Название источника
-              </label>
-              <Input
-                id="aisrc-label"
-                value={label}
-                onChange={(event) => setLabel(event.target.value)}
-                placeholder="Например: Claude · рабочий Max"
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Plan (optional)" htmlFor="aisrc-plan">
+              <input
+                id="aisrc-plan"
+                value={plan}
+                onChange={(event) => setPlan(event.target.value)}
+                placeholder="Max, Pro, Ultra"
+                className={FIELD_CLASS}
               />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-medium" htmlFor="aisrc-priority">
-                Приоритет (меньше = выше)
-              </label>
-              <Input
-                id="aisrc-priority"
-                type="number"
-                min={1}
-                max={999}
-                value={priority}
-                onChange={(event) => setPriority(event.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-medium" htmlFor="aisrc-model">
-                Модель по умолчанию
-              </label>
-              <Input
+            </Field>
+            <Field label="Default model" htmlFor="aisrc-model">
+              <input
                 id="aisrc-model"
                 value={defaultModel}
                 onChange={(event) => setDefaultModel(event.target.value)}
-                required
+                className={FIELD_CLASS}
               />
-            </div>
-            {kind === "api_key" ? (
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-medium" htmlFor="aisrc-key">
-                  API-ключ (хранится зашифрованно)
-                </label>
-                <Input
-                  id="aisrc-key"
-                  type="password"
-                  value={apiKey}
-                  onChange={(event) => setApiKey(event.target.value)}
-                  placeholder="sk-..."
-                />
-              </div>
-            ) : kind === "harness_host" ? (
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-medium" htmlFor="aisrc-host">
-                  Выделенный компьютер
-                </label>
-                <select
-                  id="aisrc-host"
-                  value={computerId}
-                  onChange={(event) => setComputerId(event.target.value)}
-                  className="h-9 rounded-lg border border-input bg-background px-2.5 text-sm"
-                >
-                  {computers.map((comp) => (
-                    <option key={comp.id} value={comp.id}>
-                      {comp.name} ({comp.status})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-medium" htmlFor="aisrc-url">
-                  Base URL (опционально)
-                </label>
-                <Input
-                  id="aisrc-url"
-                  value={baseUrl}
-                  onChange={(event) => setBaseUrl(event.target.value)}
-                  placeholder="https://..."
-                />
-              </div>
-            )}
+            </Field>
           </div>
 
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium">Роли интеллекта</span>
-            <div className="flex flex-wrap gap-1.5">
-              {AI_SOURCES_ROLES.map((role) => {
-                const active = roles.includes(role);
-                return (
-                  <button
-                    key={role}
-                    type="button"
-                    onClick={() => toggleRole(role)}
-                    className={cn(
-                      "cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
-                      active
-                        ? "border-primary bg-primary/12 text-foreground"
-                        : "border-border bg-card text-muted-foreground hover:bg-accent/50",
-                    )}
-                  >
-                    {role}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {error ? (
-            <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-              {error}
-            </p>
+          {kind === "api_key" ? (
+            <Field label="API key" htmlFor="aisrc-key">
+              <input
+                id="aisrc-key"
+                type="password"
+                value={apiKey}
+                onChange={(event) => setApiKey(event.target.value)}
+                placeholder="Stored encrypted"
+                className={FIELD_CLASS}
+              />
+            </Field>
+          ) : kind === "harness_host" ? (
+            <Field label="Computer" htmlFor="aisrc-host">
+              <select
+                id="aisrc-host"
+                value={computerId}
+                onChange={(event) => setComputerId(event.target.value)}
+                className={FIELD_CLASS}
+              >
+                {computers.map((comp) => (
+                  <option key={comp.id} value={comp.id}>
+                    {comp.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
           ) : null}
+
+          <div className="flex flex-col gap-2">
+            <span className="text-xs font-medium text-foreground">Use it for</span>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-2">
+              {AI_SOURCES_ROLES.map((role) => (
+                <label
+                  key={role}
+                  className="flex cursor-pointer items-center gap-2 text-[13px] text-foreground"
+                >
+                  <input
+                    type="checkbox"
+                    checked={roles.includes(role)}
+                    onChange={() => toggleRole(role)}
+                    className="size-3.5 accent-foreground"
+                  />
+                  {AI_SOURCE_ROLE_META[role].label}
+                </label>
+              ))}
+            </div>
+          </div>
+
+          {error ? <p className="text-xs text-destructive-foreground">{error}</p> : null}
         </form>
 
         <DialogFooter>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => props.onOpenChange(false)}
-            disabled={createSource.isPending}
-          >
-            Отмена
-          </Button>
-          <Button
-            size="sm"
+          <QuietButton onClick={() => props.onOpenChange(false)} disabled={createSource.isPending}>
+            Cancel
+          </QuietButton>
+          <PrimaryButton
             type="submit"
             form="uno2-add-ai-source-form"
             disabled={createSource.isPending}
           >
-            {createSource.isPending ? "Сохраняю…" : "Добавить источник"}
-          </Button>
+            {createSource.isPending ? "Adding…" : "Add account"}
+          </PrimaryButton>
         </DialogFooter>
       </DialogPopup>
     </Dialog>
   );
 }
 
-function SourceRow(props: {
+// ── Rows ─────────────────────────────────────────────────────────────────────
+
+function AccountRow(props: {
   readonly source: AISource;
   readonly nowMs: number;
+  readonly busy: boolean;
+  readonly canMoveUp: boolean;
   readonly onToggleEnabled: (enabled: boolean) => void;
   readonly onShiftPriority: (delta: number) => void;
-  readonly onSimulateCooldown: () => void;
+  readonly onTestSpillover: () => void;
   readonly onDelete: () => void;
-  readonly busy: boolean;
 }) {
+  const { title } = splitSourceLabel(props.source);
   const status = effectiveSourceStatus(props.source, props.nowMs);
-  const cooldownText = formatCooldownRemaining(props.source.cooldown_until, props.nowMs);
-
   return (
-    <div
-      data-testid={`ai-source-row-${props.source.id}`}
-      className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-3.5 sm:flex-row sm:items-center"
-    >
-      <div className="min-w-0 flex-1 space-y-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span
-            className={cn(
-              "size-2 shrink-0 rounded-full",
-              status === "ready"
-                ? "bg-success"
-                : status === "cooldown"
-                  ? "bg-warning"
-                  : status === "auth_required"
-                    ? "bg-destructive"
-                    : "bg-muted-foreground/40",
-            )}
-          />
-          <span className="text-sm font-semibold text-foreground">{props.source.label}</span>
-          <Badge variant="outline" size="sm">
-            {AI_SOURCE_KIND_LABELS[props.source.kind]}
-          </Badge>
-          <Badge variant="secondary" size="sm">
-            {props.source.account_tag}
-          </Badge>
-          <Badge variant="outline" size="sm">
-            приоритет #{props.source.priority}
-          </Badge>
-          {props.source.secret_hint ? (
-            <span className="font-mono text-[11px] text-muted-foreground">
-              ключ {props.source.secret_hint}
-            </span>
-          ) : null}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span className="font-mono text-[11px] text-foreground/85">
-            {props.source.default_model}
-          </span>
-          <span>·</span>
-          <span>роли: {props.source.roles.join(", ")}</span>
-          {props.source.kind === "harness_host" && props.source.harness_host_label ? (
-            <>
-              <span>·</span>
-              <span className="inline-flex items-center gap-1 text-foreground/80">
-                <CpuIcon className="size-3" />
-                {props.source.harness_host_label}
-              </span>
-            </>
-          ) : null}
-        </div>
-
-        {status === "cooldown" ? (
-          <div className="flex flex-wrap items-center gap-2 pt-0.5">
-            <Badge variant="warning" size="sm" data-testid={`cooldown-timer-${props.source.id}`}>
-              <ClockIcon className="size-3" />
-              Перелив · cooldown {cooldownText ?? "активен"}
-            </Badge>
-            {props.source.last_error ? (
-              <span className="text-[11px] text-muted-foreground">{props.source.last_error}</span>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
-        <Button
-          size="icon-xs"
-          variant="outline"
-          aria-label="Повысить приоритет"
-          disabled={props.busy || props.source.priority <= 1}
-          onClick={() => props.onShiftPriority(-5)}
-        >
-          <ArrowUpIcon className="size-3.5" />
-        </Button>
-        <Button
-          size="icon-xs"
-          variant="outline"
-          aria-label="Понизить приоритет"
-          disabled={props.busy}
-          onClick={() => props.onShiftPriority(5)}
-        >
-          <ArrowDownIcon className="size-3.5" />
-        </Button>
-        {status === "ready" ? (
-          <Button
-            size="xs"
-            variant="outline"
+    <Uno2Row
+      testId={`ai-source-row-${props.source.id}`}
+      title={
+        <span className="inline-flex items-center gap-2">
+          {title}
+          {status === "cooldown" ? <StatusDot tone="attention" /> : null}
+        </span>
+      }
+      description={
+        <span data-testid={status === "cooldown" ? `cooldown-timer-${props.source.id}` : undefined}>
+          {describeSource(props.source, props.nowMs)}
+        </span>
+      }
+      trailing={
+        <>
+          <Switch
+            className={CALM_SWITCH_CLASS}
+            checked={props.source.enabled}
             disabled={props.busy}
-            onClick={props.onSimulateCooldown}
-            title="Пометить квоту исчерпанной (POST /report-quota)"
-          >
-            <FlameIcon className="size-3" />
-            Перелив
-          </Button>
-        ) : null}
-        <Switch
-          checked={props.source.enabled}
-          disabled={props.busy}
-          onCheckedChange={(checked) => props.onToggleEnabled(checked === true)}
-          aria-label={`Включить ${props.source.label}`}
-        />
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          aria-label={`Удалить ${props.source.label}`}
-          disabled={props.busy}
-          onClick={props.onDelete}
-        >
-          <Trash2Icon className="size-3.5 text-muted-foreground" />
-        </Button>
-      </div>
-    </div>
+            onCheckedChange={(checked) => props.onToggleEnabled(checked === true)}
+            aria-label={`Use ${props.source.label}`}
+          />
+          <Menu>
+            <MoreMenuTrigger label={`${props.source.label} options`} />
+            <MenuPopup align="end" side="bottom" className="min-w-52">
+              <MenuItem disabled={!props.canMoveUp} onClick={() => props.onShiftPriority(-5)}>
+                Use first
+              </MenuItem>
+              <MenuItem onClick={() => props.onShiftPriority(5)}>Use later</MenuItem>
+              {status === "ready" ? (
+                <MenuItem onClick={props.onTestSpillover}>Test switching to backup</MenuItem>
+              ) : null}
+              <MenuSeparator />
+              <MenuItem variant="destructive" onClick={props.onDelete}>
+                <Trash2Icon />
+                Remove
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        </>
+      }
+    />
   );
 }
 
+const MENU_TRIGGER_CLASS =
+  "inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-[13px] text-foreground transition-colors hover:bg-muted/60 data-[popup-open]:bg-muted/60";
+
+function RoutingRow(props: {
+  readonly role: AISourceRole;
+  readonly rule: RoutingPolicy[AISourceRole];
+  readonly nowLabel: string;
+  readonly onChange: (patch: Partial<RoutingPolicy[AISourceRole]>) => void;
+}) {
+  const preferred = props.rule.prefer_providers[0] ?? null;
+  return (
+    <Uno2Row
+      testId={`policy-role-${props.role}`}
+      title={AI_SOURCE_ROLE_META[props.role].label}
+      description={props.nowLabel}
+      trailing={
+        <>
+          <Menu>
+            <MenuTrigger className={MENU_TRIGGER_CLASS} aria-label="Preferred provider">
+              {preferred ? PROVIDER_SHORT[preferred] : "Any"}
+              <ChevronDownIcon className="size-3.5 text-muted-foreground" />
+            </MenuTrigger>
+            <MenuPopup align="end" side="bottom" className="min-w-52">
+              <MenuRadioGroup
+                value={preferred ?? ""}
+                onValueChange={(value) => {
+                  const next = String(value) as AISourceProvider;
+                  props.onChange({
+                    prefer_providers: [
+                      next,
+                      ...props.rule.prefer_providers.filter((p) => p !== next),
+                    ],
+                  });
+                }}
+              >
+                {AI_SOURCE_PROVIDERS.map((p) => (
+                  <MenuRadioItem key={p} value={p}>
+                    {PROVIDER_SHORT[p]}
+                  </MenuRadioItem>
+                ))}
+              </MenuRadioGroup>
+              <MenuSeparator />
+              <MenuCheckboxItem
+                checked={props.rule.fallback}
+                onCheckedChange={(checked) => props.onChange({ fallback: checked === true })}
+              >
+                Switch to a backup when busy
+              </MenuCheckboxItem>
+            </MenuPopup>
+          </Menu>
+          <span aria-hidden className="h-4 w-px bg-border" />
+          <Menu>
+            <MenuTrigger
+              className={cn(MENU_TRIGGER_CLASS, "w-[7.5rem] justify-between whitespace-nowrap")}
+              aria-label="Reasoning"
+            >
+              <span>
+                <span className="text-muted-foreground">Think </span>
+                {REASONING_LABEL[props.rule.reasoning]}
+              </span>
+              <ChevronDownIcon className="size-3.5 text-muted-foreground" />
+            </MenuTrigger>
+            <MenuPopup align="end" side="bottom" className="min-w-40">
+              <MenuRadioGroup
+                value={props.rule.reasoning}
+                onValueChange={(value) =>
+                  props.onChange({ reasoning: String(value) as AISourceReasoning })
+                }
+              >
+                {REASONING_LEVELS.map((level) => (
+                  <MenuRadioItem key={level} value={level}>
+                    {REASONING_LABEL[level]}
+                  </MenuRadioItem>
+                ))}
+              </MenuRadioGroup>
+            </MenuPopup>
+          </Menu>
+        </>
+      }
+    />
+  );
+}
+
+// ── Screen ───────────────────────────────────────────────────────────────────
+
 export function AISourcesView() {
-  const { sources, policy, mode } = useAISources();
+  const { sources, policy } = useAISources();
   const { updateSource, deleteSource, updatePolicy, reportQuota } = useAISourcesMutations();
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [addOpen, setAddOpen] = useState(false);
-  const [addInitialKind, setAddInitialKind] = useState<AISourceKind>("api_key");
 
-  // Tick every second so cooldown spillover timers stay live.
+  // Cooldown countdowns stay live; a minute is enough for "14m left".
   useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1_000);
+    const timer = window.setInterval(() => setNowMs(Date.now()), 15_000);
     return () => window.clearInterval(timer);
   }, []);
 
   const activePolicy: RoutingPolicy = policy ?? DEFAULT_ROUTING_POLICY;
-  const groups = useMemo(() => groupSourcesByProvider(sources), [sources]);
+  const ordered = useMemo(
+    () => groupSourcesByProvider(sources).flatMap((group) => group.sources),
+    [sources],
+  );
+  const busy = updateSource.isPending || deleteSource.isPending || reportQuota.isPending;
 
-  const handleUpdateRolePolicy = async (
-    role: AISourceRole,
-    patch: Partial<RoutingPolicy[AISourceRole]>,
-  ) => {
-    const next: RoutingPolicy = {
+  const updateRole = async (role: AISourceRole, patch: Partial<RoutingPolicy[AISourceRole]>) => {
+    await updatePolicy.mutateAsync({
       ...activePolicy,
-      [role]: {
-        ...activePolicy[role],
-        ...patch,
-      },
-    };
-    await updatePolicy.mutateAsync(next);
-    toastManager.add({
-      type: "success",
-      title: `Политика роли «${role}» обновлена`,
+      [role]: { ...activePolicy[role], ...patch },
     });
   };
 
-  const rotatePreferredProvider = (role: AISourceRole) => {
-    const current = [...activePolicy[role].prefer_providers];
-    if (current.length <= 1) return;
-    const [first, ...rest] = current;
-    void handleUpdateRolePolicy(role, { prefer_providers: [...rest, first!] });
-  };
-
   return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden bg-background text-foreground">
-      <div
-        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
-        data-testid="ai-sources-view"
-      >
-        <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-6">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <SidebarShowButton />
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-base font-semibold">AI Sources — единый пул токенов</h1>
-                <Badge variant="outline" size="sm">
-                  {sources.length} источников
-                </Badge>
-                {mode === "demo" ? (
-                  <Badge variant="secondary" size="sm">
-                    Локальный предпросмотр (/api/v1/ai/sources)
-                  </Badge>
-                ) : null}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Авторизация 1 раз на аккаунт Uno. Автоматический перелив квот между личными и
-                рабочими аккаунтами.
-              </p>
-            </div>
-          </div>
+    <Uno2Page
+      testId="ai-sources-view"
+      overlay={<AddAISourceDialog open={addOpen} onOpenChange={setAddOpen} />}
+    >
+      <Uno2PageHeader
+        title="AI"
+        description="Connect your accounts once and use them across every bot and computer."
+        action={
+          <QuietButton onClick={() => setAddOpen(true)} data-testid="add-ai-source-btn">
+            <PlusIcon />
+            Add source
+          </QuietButton>
+        }
+      />
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setAddInitialKind("harness_host");
-                setAddOpen(true);
-              }}
-              data-testid="connect-harness-host-btn"
-            >
-              <ShieldCheckIcon className="size-4" />
-              Подключить Харнесс-узел
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => {
-                setAddInitialKind("api_key");
-                setAddOpen(true);
-              }}
-              data-testid="add-ai-source-btn"
-            >
-              <PlusIcon className="size-4" />
-              Добавить источник
-            </Button>
-          </div>
-        </header>
+      <Uno2Section label="Accounts" testId="ai-sources-list-section">
+        {ordered.length === 0 ? (
+          <Uno2Row
+            title="No AI accounts yet"
+            description="Add Claude, ChatGPT, Gemini or an API key."
+          />
+        ) : (
+          ordered.map((source, index) => (
+            <AccountRow
+              key={source.id}
+              source={source}
+              nowMs={nowMs}
+              busy={busy}
+              canMoveUp={index > 0 && source.priority > 1}
+              onToggleEnabled={(enabled) =>
+                void updateSource.mutateAsync({ id: source.id, patch: { enabled } })
+              }
+              onShiftPriority={(delta) =>
+                void updateSource.mutateAsync({
+                  id: source.id,
+                  patch: { priority: Math.max(1, source.priority + delta) },
+                })
+              }
+              onTestSpillover={() =>
+                void reportQuota
+                  .mutateAsync({
+                    id: source.id,
+                    input: { cooldown_seconds: 900, reason: "Usage limit test" },
+                  })
+                  .then(() =>
+                    toastManager.add({
+                      type: "info",
+                      title: `${source.label} is resting for 15 minutes`,
+                      description: "Requests go to the next account meanwhile.",
+                    }),
+                  )
+              }
+              onDelete={() =>
+                void deleteSource
+                  .mutateAsync(source.id)
+                  .then(() => toastManager.add({ type: "info", title: `${source.label} removed` }))
+              }
+            />
+          ))
+        )}
+      </Uno2Section>
 
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-5 sm:px-6">
-          {/* Role Routing Policy */}
-          <section className="flex flex-col gap-3" data-testid="ai-sources-policy-section">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-sm font-semibold">Политика маршрутизации по ролям</h2>
-                <p className="text-xs text-muted-foreground">
-                  Боты запрашивают класс интеллекта, а роутер сам выбирает лучший готовый источник и
-                  переливает при 429.
-                </p>
-              </div>
-            </div>
-
-            <div className="grid gap-3 md:grid-cols-2">
-              {AI_SOURCES_ROLES.map((role) => {
-                const rule = activePolicy[role];
-                const meta = AI_SOURCE_ROLE_META[role];
-                const resolved = selectSourcesForRole(sources, activePolicy, role, nowMs);
-                return (
-                  <div
-                    key={role}
-                    data-testid={`policy-role-${role}`}
-                    className="flex flex-col gap-2.5 rounded-2xl border border-border bg-card p-4"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="text-sm font-semibold">{meta.label}</p>
-                        <p className="text-xs text-muted-foreground">{meta.description}</p>
-                      </div>
-                      <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                        <span>Перелив</span>
-                        <Switch
-                          checked={rule.fallback}
-                          onCheckedChange={(checked) =>
-                            void handleUpdateRolePolicy(role, { fallback: checked === true })
-                          }
-                        />
-                      </label>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] text-muted-foreground">Порядок:</span>
-                      {rule.prefer_providers.map((prov, index) => (
-                        <Badge key={prov} variant={index === 0 ? "info" : "outline"} size="sm">
-                          {index + 1}. {AI_SOURCE_PROVIDER_LABELS[prov]}
-                        </Badge>
-                      ))}
-                      {rule.prefer_providers.length > 1 ? (
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          onClick={() => rotatePreferredProvider(role)}
-                        >
-                          Сменить приоритет
-                        </Button>
-                      ) : null}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] text-muted-foreground">Reasoning:</span>
-                      {REASONING_LEVELS.map((level) => (
-                        <button
-                          key={level}
-                          type="button"
-                          onClick={() => void handleUpdateRolePolicy(role, { reasoning: level })}
-                          className={cn(
-                            "cursor-pointer rounded-md border px-2 py-0.5 text-[11px] transition-colors",
-                            rule.reasoning === level
-                              ? "border-primary/50 bg-primary/12 font-medium text-foreground"
-                              : "border-border bg-background text-muted-foreground hover:text-foreground",
-                          )}
-                        >
-                          {level}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/70 bg-muted/30 px-3 py-2 text-xs">
-                      <ZapIcon className="size-3.5 shrink-0 text-primary" />
-                      {resolved.primary ? (
-                        <span className="min-w-0 flex-1 truncate">
-                          Сейчас: <strong>{resolved.primary.label}</strong>
-                          {resolved.spillover
-                            ? ` → резерв: ${resolved.spillover.label}`
-                            : " (без резерва)"}
-                        </span>
-                      ) : (
-                        <span className="text-warning">Нет готового источника для роли {role}</span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* Connected Sources grouped by Provider */}
-          <section className="flex flex-col gap-3" data-testid="ai-sources-list-section">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-sm font-semibold">Подключённые источники и мультиаккаунты</h2>
-                <p className="text-xs text-muted-foreground">
-                  Можно держать личный и рабочий аккаунт одного провайдера — роутер соблюдает
-                  приоритет и переливает нагрузку при cooldown.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-4">
-              {groups.map((group) => (
-                <div key={group.provider} className="flex flex-col gap-2">
-                  <div className="flex items-center gap-2 px-1">
-                    <SparklesIcon className="size-3.5 text-muted-foreground" />
-                    <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                      {group.label}
-                    </h3>
-                    {group.hasMultiAccount ? (
-                      <Badge variant="info" size="sm">
-                        <LayersIcon className="size-3" />
-                        Мультиаккаунт ({group.sources.length})
-                      </Badge>
-                    ) : null}
-                  </div>
-
-                  <div className="flex flex-col gap-2">
-                    {group.sources.map((source) => (
-                      <SourceRow
-                        key={source.id}
-                        source={source}
-                        nowMs={nowMs}
-                        busy={
-                          updateSource.isPending || deleteSource.isPending || reportQuota.isPending
-                        }
-                        onToggleEnabled={(enabled) =>
-                          void updateSource.mutateAsync({ id: source.id, patch: { enabled } })
-                        }
-                        onShiftPriority={(delta) =>
-                          void updateSource.mutateAsync({
-                            id: source.id,
-                            patch: { priority: Math.max(1, source.priority + delta) },
-                          })
-                        }
-                        onSimulateCooldown={() =>
-                          void reportQuota
-                            .mutateAsync({
-                              id: source.id,
-                              input: {
-                                cooldown_seconds: 900,
-                                reason: "429 quota window — автоматический перелив квоты",
-                              },
-                            })
-                            .then(() => {
-                              toastManager.add({
-                                type: "info",
-                                title: `Источник «${source.label}» переведён в cooldown (15 мин)`,
-                                description:
-                                  "Запросы автоматически переливаются в следующий источник.",
-                              });
-                            })
-                        }
-                        onDelete={() =>
-                          void deleteSource.mutateAsync(source.id).then(() => {
-                            toastManager.add({
-                              type: "info",
-                              title: `Источник «${source.label}» удалён`,
-                            });
-                          })
-                        }
-                      />
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          {/* Harness host architectural explainer */}
-          <section className="rounded-2xl border border-border bg-card p-4">
-            <div className="flex items-start gap-3">
-              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
-                <KeyRoundIcon className="size-4" />
-              </span>
-              <div className="space-y-1 text-xs">
-                <p className="text-sm font-semibold">
-                  Как работают подписки (Claude Code / Codex) без разбрасывания токенов
-                </p>
-                <p className="leading-relaxed text-muted-foreground">
-                  Потребительские подписки не выносятся в сырой API-шлюз. Вы один раз авторизуете
-                  официальный CLI на одном выделенном узле (Always-On ВМ или свой Mac) в режиме
-                  Харнесс-узла. На нём отключено локальное исполнение чужого кода — он выступает
-                  только как «мозг» и вызывает ваши компьютеры и песочницы через Uno API.
-                </p>
-              </div>
-            </div>
-          </section>
-        </div>
-      </div>
-
-      <AddAISourceDialog open={addOpen} onOpenChange={setAddOpen} initialKind={addInitialKind} />
-    </SidebarInset>
+      <Uno2Section label="Routing" testId="ai-sources-policy-section">
+        {AI_SOURCES_ROLES.map((role) => {
+          const resolved = selectSourcesForRole(sources, activePolicy, role, nowMs);
+          const nowLabel = resolved.primary
+            ? `Now using ${resolved.primary.label}`
+            : "No account ready";
+          return (
+            <RoutingRow
+              key={role}
+              role={role}
+              rule={activePolicy[role]}
+              nowLabel={nowLabel}
+              onChange={(patch) => void updateRole(role, patch)}
+            />
+          );
+        })}
+      </Uno2Section>
+    </Uno2Page>
   );
 }

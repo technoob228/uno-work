@@ -163,9 +163,9 @@ export const FEATURE_FLAGS = [
   },
   {
     key: "unoWorkV2",
-    label: "Uno Work 2.0 (Боты · Приложения · AI Sources · Компьютеры)",
+    label: "Uno Work 2.0 (Bots, Apps, AI, Computers)",
     description:
-      "Новый верхний сайдбар Uno Work 2.0 из четырёх сущностей, флюидные боты без привязки к ВМ, единый пул AI Sources и тонкий протокол компьютеров hand_protocol_v1. Ручные треды сворачиваются в «Сессии / Верстак».",
+      "A sidebar with four places: bots that live in the cloud, apps, one shared set of AI accounts, and every connected computer. Manual threads fold into Threads at the bottom.",
     default: true,
   },
 ] as const satisfies readonly FeatureFlagDefinition[];

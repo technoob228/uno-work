@@ -178,9 +178,9 @@ function seedDemoBots(): Map<string, DemoBotRecord> {
   const jarvis: DemoBotRecord = {
     profile: {
       id: "jarvis",
-      name: "Джарвис",
+      name: "Jarvis",
       emoji: "🧠",
-      role: "Главный координатор Uno: мгновенный голос на Gemini, запускает сфокусированные задачи в облаке и на Mac.",
+      role: "Your main assistant. Answers right away and hands longer work to background tasks.",
       projects: ["uno-2.0", "uno-work-app", "fishcode"],
       allowed_computers: ["*"],
       model_roles: { voice: "voice", worker: "coder", distill: "distill" },
@@ -194,14 +194,14 @@ function seedDemoBots(): Map<string, DemoBotRecord> {
         seq: 1,
         id: "msg_j_1",
         sender: "user",
-        text: "Проверь, почему на VPS 158.255.3.32 просит обновить Uno Work до 0.0.205, и подготовь перевод на hand_protocol_v1.",
+        text: "Find out why the VPS at 158.255.3.32 keeps asking to update Uno Work to 0.0.205, and fix it.",
         created_at: "2026-12-10T13:42:00Z",
       },
       {
         seq: 2,
         id: "msg_j_2",
         sender: "bot",
-        text: "Понял! Ответил сразу из микротреда и запустил сфокусированную задачу на разбор версий + тонкого коннекта. Параллельно проверил пул AI Sources — Gemini Ultra готов.",
+        text: "On it. I started a background task to trace the version check on that VPS and will tell you what I find. The VPS itself keeps working in the meantime.",
         task_ids: ["task_j_protocol"],
         route: {
           source_id: "aisrc_gemini_personal",
@@ -215,14 +215,14 @@ function seedDemoBots(): Map<string, DemoBotRecord> {
         seq: 3,
         id: "msg_j_3",
         sender: "user",
-        text: "Ещё прогони рендер превью в Uno Cut через эфемерную ферму, исходники лежат на MacBook.",
+        text: "Also render a preview of the Uno Cut project. The footage is on my MacBook.",
         created_at: "2026-12-10T13:55:00Z",
       },
       {
         seq: 4,
         id: "msg_j_4",
         sender: "bot",
-        text: "Запустил задачу рендера: прокси-клипы забираю с `computer:macbook-pro`, сборка идёт на 4 эфемерных ВМ из свободного пула часов (резерв Always-On не трогаем).",
+        text: "Rendering now. I'm reading the clips from your MacBook and rendering on four cloud workers, so your always-on computer stays free.\n\nOne question before the final pass: H.265 10-bit or ProRes Proxy?",
         task_ids: ["task_j_render"],
         route: {
           source_id: "aisrc_gemini_personal",
@@ -237,34 +237,34 @@ function seedDemoBots(): Map<string, DemoBotRecord> {
       {
         id: "task_j_protocol",
         bot_id: "jarvis",
-        title: "Отвязать VPS от клиентского релиза 0.0.205",
+        title: "Fix VPS version check",
         project: "uno-work-app",
         mode: "focused",
         status: "running",
         role_tier: "coder",
         target_hand: "computer:macbook-pro",
         rules: [
-          "Проверять только hand_protocol_v1, не patch-версию клиента",
-          "Не ломать существующие unit-тесты versionSkew и staleBundle",
-          "Без цветной полосы сбоку в UI",
+          "Check the connection protocol, not the app version",
+          "Keep the existing tests passing",
+          "No colored side stripes in the interface",
         ],
-        summary: "Проверяю staleBundle.ts и SelfUpdateNotice.tsx — 3/4 шага готовы",
+        summary: "Checking the update notice · 3 of 4 steps done",
         artifact_urls: ["https://drive.uno4.me/traces/jarvis/task_j_protocol.json"],
-        steering_queue: ["Сохрани обратную совместимость для старых демонов без поля handProtocol"],
+        steering_queue: ["Keep older computers working too"],
         created_at: "2026-12-10T13:42:02Z",
         updated_at: "2026-12-10T13:58:00Z",
       },
       {
         id: "task_j_render",
         bot_id: "jarvis",
-        title: "Uno Cut: прокси-рендер ролика 4K (4 эфемерных узла)",
+        title: "Uno Cut 4K proxy",
         project: "uno-2.0",
         mode: "focused",
         status: "waiting_user",
         role_tier: "deep",
         target_hand: "ephemeral",
-        rules: ["Брать ресурсы только из free_cu_hours", "Сохранять результат в S3 / Uno Drive"],
-        summary: "Ожидает подтверждения профиля кодека (H.265 10-bit vs ProRes Proxy)",
+        rules: ["Use only spare cloud hours", "Save the result to Uno Drive"],
+        summary: "Waiting for you: H.265 10-bit or ProRes Proxy?",
         artifact_urls: ["https://drive.uno4.me/traces/jarvis/task_j_render.log"],
         steering_queue: [],
         created_at: "2026-12-10T13:55:02Z",
@@ -273,14 +273,14 @@ function seedDemoBots(): Map<string, DemoBotRecord> {
       {
         id: "task_j_distill",
         bot_id: "jarvis",
-        title: "Ночная дистилляция решений по Uno 2.0",
+        title: "Nightly memory cleanup",
         project: "uno-2.0",
         mode: "micro",
         status: "done",
         role_tier: "voice",
         target_hand: "spark",
-        rules: ["Фиксировать только устойчивые архитектурные решения"],
-        summary: "Записано 3 факта в project:uno-2.0, отброшен шум из 14 сообщений",
+        rules: ["Keep only lasting decisions"],
+        summary: "Saved 3 notes to uno-2.0",
         artifact_urls: ["https://drive.uno4.me/traces/jarvis/task_j_distill.json"],
         steering_queue: [],
         created_at: "2026-12-10T10:00:00Z",
@@ -294,14 +294,14 @@ function seedDemoBots(): Map<string, DemoBotRecord> {
           {
             id: "mem_b_1",
             kind: "preference",
-            text: "Миша предпочитает короткие сводки без воды и квиз при принятии продуктовых решений.",
+            text: "Prefers short summaries and quick multiple-choice questions for product decisions.",
             source_seq: 2,
             updated_at: now,
           },
           {
             id: "mem_b_2",
             kind: "convention",
-            text: "Никакой цветной полосы сбоку у карточек и плашек (решение 10.11.2026).",
+            text: "No colored side stripes on cards or banners.",
             source_seq: 2,
             updated_at: now,
           },
@@ -313,21 +313,21 @@ function seedDemoBots(): Map<string, DemoBotRecord> {
           {
             id: "mem_p_1",
             kind: "decision",
-            text: "Верхний сайдбар Uno Work 2.0 состоит из 4 сущностей: Боты, Приложения, AI Sources, Компьютеры.",
+            text: "The sidebar has four places: Bots, Apps, AI and Computers.",
             source_seq: 2,
             updated_at: now,
           },
           {
             id: "mem_p_2",
             kind: "decision",
-            text: "Все внешние VPS и Mac подключаются одной командой по протоколу hand_protocol_v1 без привязки к версии клиента.",
+            text: "Any Mac or VPS connects with one command and doesn't depend on the app version.",
             source_seq: 2,
             updated_at: now,
           },
           {
             id: "mem_p_3",
             kind: "fact",
-            text: "Эфемерные ВМ тратят только free_cu_hours и физически не могут залезть в резерв Always-On.",
+            text: "Cloud workers only use spare hours and never touch the always-on computer.",
             source_seq: 4,
             updated_at: now,
           },
@@ -341,7 +341,7 @@ function seedDemoBots(): Map<string, DemoBotRecord> {
       id: "uno-cloud",
       name: "Uno Cloud",
       emoji: "☁️",
-      role: "Архитектор и дежурный по облаку 2.0: пул CU-часов, резерв Always-On, Spark и S3/KV.",
+      role: "Watches your cloud hours, the always-on computer and storage.",
       projects: ["fishcode", "uno-console", "spark-engine"],
       allowed_computers: ["computer:harness-box", "spark", "ephemeral"],
       model_roles: { voice: "voice", worker: "deep", distill: "distill" },
@@ -354,7 +354,7 @@ function seedDemoBots(): Map<string, DemoBotRecord> {
         seq: 1,
         id: "msg_c_1",
         sender: "bot",
-        text: "Пул подписки Plus: 2 000 CU-ч / мес. Резерв Always-On (`harness-box`, 1 CU) = 730 CU-ч. Свободный остаток под эфемерные запуски: 1 127.7 CU-ч.",
+        text: "Your Plus plan includes 2,000 cloud hours a month. The always-on computer uses 730, which leaves about 1,128 hours for renders and builds.",
         route: {
           source_id: "aisrc_gemini_personal",
           provider: "gemini",
@@ -368,14 +368,17 @@ function seedDemoBots(): Map<string, DemoBotRecord> {
       {
         id: "task_c_pool",
         bot_id: "uno-cloud",
-        title: "Проверить инвариант free_cu_hours и concurrency cap",
+        title: "Check the spare-hours limit",
         project: "fishcode",
         mode: "focused",
         status: "running",
         role_tier: "deep",
         target_hand: "ephemeral",
-        rules: ["CU = max(vCPU, ceil(RAM_MB / 1024))", "Эфемерные ВМ не трогают Always-On резерв"],
-        summary: "Прогон табличных тестов миграции 320_compute_pool_cu",
+        rules: [
+          "One cloud hour = the larger of vCPUs and GB of RAM",
+          "Never use the always-on reserve",
+        ],
+        summary: "Running the billing tests",
         artifact_urls: ["https://drive.uno4.me/traces/uno-cloud/task_c_pool.log"],
         steering_queue: [],
         created_at: "2026-12-10T13:30:00Z",
@@ -389,7 +392,7 @@ function seedDemoBots(): Map<string, DemoBotRecord> {
           {
             id: "mem_cb_1",
             kind: "fact",
-            text: "Овердрафт сверх пула тарифицируется по $0.02 / CU-ч.",
+            text: "Usage beyond the plan costs $0.02 per cloud hour.",
             updated_at: now,
           },
         ],
@@ -400,7 +403,7 @@ function seedDemoBots(): Map<string, DemoBotRecord> {
           {
             id: "mem_cf_1",
             kind: "convention",
-            text: "Баланс пользователя меняется строго через таблицу transactions, прямой UPDATE запрещён archcheck.",
+            text: "Balance changes always go through recorded transactions.",
             updated_at: now,
           },
         ],
@@ -413,7 +416,7 @@ function seedDemoBots(): Map<string, DemoBotRecord> {
       id: "uno-cut",
       name: "Uno Cut",
       emoji: "🎬",
-      role: "Продюсер монтажа: работает с локальными исходниками на Mac и собирает рендер на облачной ферме.",
+      role: "Edits video from footage on your Mac and renders it in the cloud.",
       projects: ["uno-cut"],
       allowed_computers: ["computer:macbook-pro", "ephemeral", "spark"],
       model_roles: { voice: "voice", worker: "coder", distill: "distill" },
@@ -426,7 +429,7 @@ function seedDemoBots(): Map<string, DemoBotRecord> {
         seq: 1,
         id: "msg_cut_1",
         sender: "bot",
-        text: "Готов к монтажу: вижу локальный диск `MacBook Pro` через `hand_protocol_v1` и 15 слотов эфемерного рендера.",
+        text: "Ready to edit. I can see the footage on your MacBook Pro, and 15 render workers are free.",
         route: {
           source_id: "aisrc_gemini_personal",
           provider: "gemini",
@@ -444,7 +447,7 @@ function seedDemoBots(): Map<string, DemoBotRecord> {
           {
             id: "mem_cut_1",
             kind: "preference",
-            text: "Черновые прокси собирать в 1080p, финал — 4K H.265 10-bit в Uno Drive.",
+            text: "Draft proxies in 1080p; final renders in 4K H.265 10-bit, saved to Uno Drive.",
             updated_at: now,
           },
         ],
@@ -457,7 +460,7 @@ function seedDemoBots(): Map<string, DemoBotRecord> {
       id: "ops-infra",
       name: "Ops & Infra",
       emoji: "🛡️",
-      role: "Надёжность серверов, мониторинг внешних VPS и контроль квот харнесс-узлов.",
+      role: "Keeps servers healthy and watches your connected computers.",
       projects: ["infra", "uno-work-app"],
       allowed_computers: ["computer:harness-box", "computer:contabo-eu", "spark"],
       model_roles: { voice: "voice", worker: "coder", distill: "distill" },
@@ -470,7 +473,7 @@ function seedDemoBots(): Map<string, DemoBotRecord> {
         seq: 1,
         id: "msg_ops_1",
         sender: "bot",
-        text: "Все 3 подключённых узла отвечают по `hand_protocol_v1`. Харнесс-узел `harness-box` работает без локального исполнения кода.",
+        text: "All 3 computers are reachable. harness-box runs your AI accounts only and never runs project code.",
         route: {
           source_id: "aisrc_gemini_personal",
           provider: "gemini",
@@ -488,7 +491,7 @@ function seedDemoBots(): Map<string, DemoBotRecord> {
           {
             id: "mem_ops_1",
             kind: "convention",
-            text: "На харнесс-узле отключён локальный shell для клиентских задач — только вызовы Uno API.",
+            text: "harness-box never runs project code — only your signed-in AI accounts.",
             updated_at: now,
           },
         ],
@@ -530,7 +533,7 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
 
   const requireBot = (botId: string): DemoBotRecord => {
     const rec = bots.get(botId);
-    if (!rec) throw new Error(`Бот "${botId}" не найден.`);
+    if (!rec) throw new Error(`Bot "${botId}" not found.`);
     return rec;
   };
 
@@ -573,7 +576,7 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
             seq: 1,
             id: `msg_${id}_welcome`,
             sender: "bot",
-            text: `Привет! Я ${profile.name} (флюидный бот). Пиши прямо сюда — отвечу мгновенно, а тяжёлую работу вынесу в сфокусированные задачи.`,
+            text: `Hi, I'm ${profile.name}. Write here anytime — I answer right away and hand longer work to background tasks.`,
             route: { provider: "gemini", model: "gemini-3-flash", role: "voice" },
             created_at: now,
           },
@@ -586,7 +589,7 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
               {
                 id: `mem_${id}_role`,
                 kind: "convention",
-                text: `Роль: ${profile.role}`,
+                text: `Role: ${profile.role}`,
                 updated_at: now,
               },
             ],
@@ -657,11 +660,8 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
           target_hand: rec.profile.allowed_computers.includes("*")
             ? "ephemeral"
             : (rec.profile.allowed_computers[0] ?? "spark"),
-          rules: [
-            "Сфокусированная сессия без компактов",
-            "Отдать краткий итог и патч памяти по завершении",
-          ],
-          summary: "Запущена сфокусированная задача — собираю чистый контекст",
+          rules: ["One focused session", "Report a short summary when done"],
+          summary: "Started · gathering context",
           artifact_urls: [`https://drive.uno4.me/traces/${botId}/${taskId}.json`],
           steering_queue: [],
           created_at: now,
@@ -678,8 +678,8 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
         sender: "bot",
         text:
           spawned.length > 0
-            ? `Принял! Запустил задачу «${spawned[0]!.title}» на ${spawned[0]!.target_hand ?? "облачном узле"} — следи за прогрессом на полочке «В работе сейчас» или уточняй прямо в ходе выполнения.`
-            : `Зафиксировал в контексте ${rec.profile.name}. Если нужно выполнить конкретное действие в коде или на компьютере — скажи «запусти» или «почини», и я выделю под это чистую задачу.`,
+            ? `On it. I started "${spawned[0]!.title}" in the background — you can steer it while it runs.`
+            : `Noted. If you want me to do something on a computer, just say so and I'll start a task for it.`,
         ...(spawned.length > 0 ? { task_ids: spawned.map((item) => item.id) } : {}),
         route: {
           source_id: "aisrc_gemini_personal",
@@ -704,7 +704,7 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
     async getTask(botId, taskId) {
       const rec = requireBot(botId);
       const task = rec.tasks.find((item) => item.id === taskId);
-      if (!task) throw new Error(`Задача "${taskId}" не найдена.`);
+      if (!task) throw new Error(`Task "${taskId}" not found.`);
       return {
         task,
         ...(task.artifact_urls?.[0] ? { trace_url: task.artifact_urls[0] } : {}),
@@ -714,20 +714,20 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
       const rec = requireBot(botId);
       const now = new Date().toISOString();
       const index = rec.tasks.findIndex((item) => item.id === taskId);
-      if (index === -1) throw new Error(`Задача "${taskId}" не найдена.`);
+      if (index === -1) throw new Error(`Task "${taskId}" not found.`);
       const existing = rec.tasks[index]!;
       const next: BotTask = input.cancel
         ? {
             ...existing,
             status: "cancelled",
-            summary: input.text.trim() || "Отменено пользователем",
+            summary: input.text.trim() || "Stopped by you",
             updated_at: now,
           }
         : {
             ...existing,
             status: existing.status === "waiting_user" ? "running" : existing.status,
             steering_queue: [...(existing.steering_queue ?? []), input.text.trim()],
-            summary: `Уточнение принято: ${input.text.trim()}`,
+            summary: `Steer received: ${input.text.trim()}`,
             updated_at: now,
           };
       rec.tasks = rec.tasks.map((item, i) => (i === index ? next : item));
@@ -747,7 +747,7 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
           data.facts
             .slice(0, 2)
             .map((fact) => fact.text)
-            .join(" · ") || "Пустой скоуп",
+            .join(" · ") || "Empty",
         fact_count: data.facts.length,
         updated_at: data.updated_at,
       }));
@@ -761,7 +761,7 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
         .filter((line) => line.length > 0);
       const firstBodyLine = lines.find((line) => !line.startsWith("#"));
       const firstLine =
-        firstBodyLine ?? lines[0]?.replace(/^#+\s*/, "").trim() ?? "Импортированный бот из Hermes";
+        firstBodyLine ?? lines[0]?.replace(/^#+\s*/, "").trim() ?? "Imported from Hermes";
       const profile = await this.createBot({
         name: input.name,
         emoji: input.emoji ?? "🕊️",
@@ -782,7 +782,7 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
           seq: (rec.messages.at(-1)?.seq ?? 0) + 1,
           id: `msg_${profile.id}_hermes`,
           sender: "system",
-          text: `Импортировано из Hermes: SOUL.md (${input.soul_md.length} симв.), фактов памяти — ${importedFacts.length}.`,
+          text: `Imported from Hermes with ${importedFacts.length} memory notes.`,
           created_at: now,
         },
       ];

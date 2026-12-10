@@ -1,6 +1,6 @@
 /**
- * Collapsed 56px icon rail for Uno Work 2.0 (4 top-level entities + Workbench
- * hover/click drawer).
+ * Collapsed icon rail for Uno Work 2.0: Bots, Apps, AI, Computers, plus the
+ * Threads hover/click drawer.
  *
  * @module components/uno2/Uno2SidebarRail
  */
@@ -87,13 +87,13 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
       data-testid="uno2-sidebar-rail"
       style={{ width: props.width }}
       className={cn(
-        "relative z-20 flex h-dvh shrink-0 flex-col items-center gap-1 border-r border-border bg-card pb-2",
+        "relative z-20 flex h-dvh shrink-0 flex-col items-center gap-1 border-r border-border bg-sidebar pb-2",
         props.isElectron ? "drag-region pt-[52px] fullscreen:pt-2" : "pt-2",
       )}
     >
       <div className="no-drag flex flex-col items-center gap-1">
         <Uno2RailButton
-          label={`Поиск · ${searchShortcut()}`}
+          label={`Search · ${searchShortcut()}`}
           onClick={() => openPalette(true)}
           testId="uno2-rail-search"
         >
@@ -101,7 +101,7 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
         </Uno2RailButton>
         <span aria-hidden className="my-1 h-px w-6 bg-border" />
         <Uno2RailButton
-          label="Боты"
+          label="Bots"
           active={activeEntity === "bots"}
           onClick={() => void navigate({ to: "/bots" })}
           testId="uno2-rail-bots"
@@ -109,7 +109,7 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
           <BotIcon />
         </Uno2RailButton>
         <Uno2RailButton
-          label="Приложения"
+          label="Apps"
           active={activeEntity === "apps"}
           onClick={() => void navigate({ to: "/apps" })}
           testId="uno2-rail-apps"
@@ -117,7 +117,7 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
           <LayoutGridIcon />
         </Uno2RailButton>
         <Uno2RailButton
-          label="AI Sources"
+          label="AI"
           active={activeEntity === "ai-sources"}
           onClick={() => void navigate({ to: "/ai-sources" })}
           testId="uno2-rail-ai-sources"
@@ -125,7 +125,7 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
           <SparklesIcon />
         </Uno2RailButton>
         <Uno2RailButton
-          label="Компьютеры"
+          label="Computers"
           active={activeEntity === "computers"}
           onClick={() => void navigate({ to: "/computers" })}
           testId="uno2-rail-computers"
@@ -133,13 +133,13 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
           <MonitorIcon />
         </Uno2RailButton>
         <span aria-hidden className="my-1 h-px w-6 bg-border" />
-        <Uno2RailButton label="Сессии / Верстак" testId="uno2-rail-workbench" {...hoverWorkbench}>
+        <Uno2RailButton label="Threads" testId="uno2-rail-workbench" {...hoverWorkbench}>
           <TerminalSquareIcon />
         </Uno2RailButton>
       </div>
       <div className="no-drag mt-auto flex flex-col items-center gap-1">
         <Uno2RailButton
-          label="Развернуть сайдбар · ⌘B"
+          label="Show sidebar · ⌘B"
           onClick={() => setOpen(true)}
           testId="sidebar-expand"
         >

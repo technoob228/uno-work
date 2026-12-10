@@ -282,9 +282,8 @@ export const STALE_BUNDLE_COPY = {
   olderTitle: (label: string, version: string) => `${label} runs Uno Work ${version}`,
   olderBody: "Reload to open it in its own version. Your chats and files stay as they are.",
   protocolIncompatibleTitle: (label: string, protocol: string) =>
-    `${label}: несовместимый протокол (${protocol})`,
-  protocolIncompatibleBody:
-    "Обновите агент uno-connect на компьютере или клиент Uno Work для поддержки hand_protocol_v1.",
+    `${label} can't connect (${protocol})`,
+  protocolIncompatibleBody: "Update the Uno connector on that computer, or update Uno Work.",
   reload: "Reload",
   later: "Later",
 } as const;

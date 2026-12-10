@@ -56,8 +56,9 @@ describe("handProtocol", () => {
     });
     expect(older.compatible).toBe(false);
     expect(older.requiresUpdate).toBe(true);
-    expect(older.warning).toContain("hand_protocol_v0");
-    expect(older.warning).toContain("uno-connect");
+    // Human wording only: no protocol ids or package names in the UI text.
+    expect(older.warning).toContain("Update the Uno connector");
+    expect(older.warning).not.toContain("hand_protocol");
 
     const newer = evaluateHandProtocolCompatibility({
       handProtocol: "hand_protocol_v2",
@@ -66,7 +67,7 @@ describe("handProtocol", () => {
     });
     expect(newer.compatible).toBe(false);
     expect(newer.requiresUpdate).toBe(true);
-    expect(newer.warning).toContain("Обновите клиент Uno Work");
+    expect(newer.warning).toContain("Update Uno Work");
     expect(shouldSuppressVersionMismatchBanner({ handProtocol: "hand_protocol_v2" })).toBe(false);
   });
 

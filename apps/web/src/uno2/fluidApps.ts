@@ -1,9 +1,9 @@
 /**
  * Fluid Apps showcase model & catalog (Uno Work 2.0, BLUEPRINT.md §§4, 6).
  *
- * A Fluid App does not live on one server: it combines an instant cloud UI
- * with Spark serverless functions, ephemeral compute from the CU-hours pool,
- * local computer files via `hand_protocol_v1`, and local network devices.
+ * An app here does not live on one server: it combines an instant cloud UI
+ * with cloud functions, short-lived render workers, files on a connected
+ * computer, and devices on the local network.
  *
  * @module uno2/fluidApps
  */
@@ -12,53 +12,51 @@ import type { FluidAppCapability, FluidAppManifest } from "./types";
 export const FLUID_APP_CAPABILITY_META: Readonly<
   Record<FluidAppCapability, { readonly label: string; readonly short: string }>
 > = {
-  cloud_ui: { label: "Облачный UI", short: "Cloud UI" },
-  spark: { label: "Spark Serverless", short: "Spark" },
-  render_farm: { label: "Рендер-ферма (пул CU-ч)", short: "Рендер-ферма" },
-  local_files: { label: "Локальные файлы (Mac / VPS)", short: "Локальные файлы" },
-  local_gpu: { label: "Локальный GPU", short: "Local GPU" },
-  devices: { label: "Устройства в сети (DMX / камеры)", short: "Устройства" },
-  s3_drive: { label: "S3 / Uno Drive", short: "S3 / Drive" },
-  kv_data: { label: "Сервис данных (KV / Spaces)", short: "KV / Spaces" },
+  cloud_ui: { label: "Opens in the browser", short: "Cloud app" },
+  spark: { label: "Cloud functions", short: "Cloud functions" },
+  render_farm: { label: "Cloud render workers", short: "Cloud render" },
+  local_files: { label: "Files on your Mac or server", short: "Mac files" },
+  local_gpu: { label: "Your Mac's GPU", short: "Mac GPU" },
+  devices: { label: "Devices on your network", short: "Local devices" },
+  s3_drive: { label: "Uno Drive storage", short: "Storage" },
+  kv_data: { label: "App data", short: "Data" },
 };
 
+/** Capabilities are listed most-telling first; rows show the first three. */
 export const BUILTIN_FLUID_APPS: readonly FluidAppManifest[] = [
   {
     id: "uno-cut",
     name: "Uno Cut",
     emoji: "🎬",
-    tagline: "Флюидный видеоредактор: локальные исходники + облачная рендер-ферма",
+    tagline: "Video editor using local Mac footage and cloud render workers.",
     description:
-      "Открывается мгновенно в Uno Work: лёгкая таймлайн-логика работает на Spark и KV, прокси и 4K-рендер раздаются на эфемерные ВМ из свободного пула CU-часов, а исходники читаются напрямую с вашего Mac по hand_protocol_v1.",
+      "Opens instantly. Reads footage straight from your Mac and sends proxy and 4K renders to cloud workers, so your own computers stay free.",
     status: "live",
     featured: true,
-    capabilities: ["cloud_ui", "spark", "render_farm", "local_files", "s3_drive", "devices"],
+    capabilities: ["local_files", "render_farm", "s3_drive", "cloud_ui", "spark", "devices"],
     openRoute: "/bots/uno-cut",
-    metricsLabel: "до 15 эфемерных узлов · резерв Always-On защищён",
   },
   {
     id: "uno-docs-studio",
-    name: "Uno Docs & Decks",
+    name: "Uno Docs",
     emoji: "📄",
-    tagline: "Совместные документы, таблицы и отчёты поверх Uno Drive",
+    tagline: "Shared docs, sheets and reports on top of Uno Drive.",
     description:
-      "Мгновенный веб-интерфейс с доступом к локальным проектам и облачному S3. Боты могут собирать и обновлять отчёты без развёртывания отдельного сервера.",
+      "Works in the browser with your local projects and Uno Drive. Bots can write and update reports without a server of their own.",
     status: "ready",
-    capabilities: ["cloud_ui", "s3_drive", "kv_data", "local_files"],
+    capabilities: ["cloud_ui", "s3_drive", "local_files", "kv_data"],
     openRoute: "/files",
-    metricsLabel: "S3 + локальный кэш",
   },
   {
     id: "uno-device-deck",
     name: "Uno Device Deck",
     emoji: "🎛️",
-    tagline: "Пульт локальных устройств и медиа в сети",
+    tagline: "Control cameras, screens and speakers on your network from anywhere.",
     description:
-      "Управляет камерами, ТВ, колонками и DMX/OSC-контроллерами через подключённый Mac или Raspberry Pi по тонкому протоколу hand_protocol_v1.",
+      "Talks to cameras, TVs, speakers and lighting controllers through a connected Mac or Raspberry Pi.",
     status: "beta",
-    capabilities: ["cloud_ui", "spark", "devices", "local_files"],
+    capabilities: ["devices", "local_files", "cloud_ui", "spark"],
     openRoute: "/computers",
-    metricsLabel: "hand_protocol_v1 · LAN bridge",
   },
 ];
 

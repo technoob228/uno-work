@@ -50,7 +50,7 @@ const { ComputersView } = await import("./ComputersView");
 const { FluidAppsView } = await import("./FluidAppsView");
 
 describe("Uno Work 2.0 screens", () => {
-  it("renders AISourcesView with multi-account providers, cooldown spillover and role policies", async () => {
+  it("renders AISourcesView with accounts and four routing rows", async () => {
     const demo = createDemoAISourcesStore();
     const snapshot = await demo.getSnapshot();
     const queryClient = new QueryClient({
@@ -64,18 +64,20 @@ describe("Uno Work 2.0 screens", () => {
       </QueryClientProvider>,
     );
 
-    expect(html).toContain("AI Sources — единый пул токенов");
-    expect(html).toContain("Мультиаккаунт");
-    expect(html).toContain("Подключить Харнесс-узел");
-    expect(html).toContain("Политика маршрутизации по ролям");
-    expect(html).toContain("Голос бота (voice)");
-    expect(html).toContain("Исполнитель кода (coder)");
-    expect(html).toContain("Глубокий анализ (deep)");
-    expect(html).toContain("Дистилляция памяти (distill)");
-    expect(html).toContain("Перелив");
+    expect(html).toContain(
+      "Connect your accounts once and use them across every bot and computer.",
+    );
+    expect(html).toContain("Add source");
+    expect(html).toContain("Work Max");
+    expect(html).toContain("Cooling down");
+    expect(html).toContain("Quick replies");
+    expect(html).toContain("Coding");
+    expect(html).toContain("Deep thinking");
+    expect(html).toContain("Memory");
+    expect(html).not.toMatch(/[А-Яа-яЁё]/);
   });
 
-  it("renders ComputersView with hand_protocol_v1, status badges and 1-command connect", () => {
+  it("renders ComputersView as one list without protocol jargon", () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -86,14 +88,15 @@ describe("Uno Work 2.0 screens", () => {
       </QueryClientProvider>,
     );
 
-    expect(html).toContain("Компьютеры — подключённые руки");
-    expect(html).toContain("hand_protocol_v1");
-    expect(html).toContain("Подключить компьютер (1 команда)");
+    expect(html).toContain("Computers");
+    expect(html).toContain("Connect computer");
+    expect(html).not.toContain("hand_protocol_v1");
+    expect(html).not.toMatch(/[А-Яа-яЁё]/);
     expect(html).toContain("MacBook Pro");
     expect(html).toContain("contabo-eu");
   });
 
-  it("renders FluidAppsView featuring Uno Cut with fluid capabilities", () => {
+  it("renders FluidAppsView as one list with plain capability lines", () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -104,10 +107,9 @@ describe("Uno Work 2.0 screens", () => {
       </QueryClientProvider>,
     );
 
-    expect(html).toContain("Приложения — Флюидный компьютер");
+    expect(html).toContain("Software that spans your Mac, cloud functions, and render pool.");
     expect(html).toContain("Uno Cut");
-    expect(html).toContain("Рендер-ферма");
-    expect(html).toContain("Spark");
-    expect(html).toContain("Локальные файлы");
+    expect(html).toContain("Mac files · Cloud render · Storage");
+    expect(html).not.toMatch(/[А-Яа-яЁё]/);
   });
 });

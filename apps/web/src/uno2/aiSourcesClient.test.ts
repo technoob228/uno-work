@@ -122,13 +122,13 @@ describe("AI Sources routing policy & multi-account spillover", () => {
       formatCooldownRemaining(new Date(BASE_TIME - 1_000).toISOString(), BASE_TIME),
     ).toBeNull();
     expect(formatCooldownRemaining(new Date(BASE_TIME + 45_000).toISOString(), BASE_TIME)).toBe(
-      "45с",
+      "45s",
     );
     expect(formatCooldownRemaining(new Date(BASE_TIME + 125_000).toISOString(), BASE_TIME)).toBe(
-      "2м 05с",
+      "2m 05s",
     );
     expect(formatCooldownRemaining(new Date(BASE_TIME + 3_900_000).toISOString(), BASE_TIME)).toBe(
-      "1ч 5м",
+      "1h 5m",
     );
   });
 
@@ -143,7 +143,7 @@ describe("AI Sources routing policy & multi-account spillover", () => {
         roles: ["voice"],
         default_model: "gemini-3-flash",
       }),
-    ).toContain("API-ключ");
+    ).toContain("API key");
 
     expect(
       validateCreateAISourceInput({
@@ -155,7 +155,7 @@ describe("AI Sources routing policy & multi-account spillover", () => {
         roles: ["coder"],
         default_model: "claude-sonnet-4.5",
       }),
-    ).toContain("Харнесс-узла");
+    ).toContain("computer");
 
     expect(
       validateCreateAISourceInput({

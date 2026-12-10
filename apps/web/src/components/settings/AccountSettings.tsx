@@ -263,15 +263,15 @@ export function AccountSettings() {
       <SettingsSection title="On this account">
         <LinkRow
           icon={<BotIcon />}
-          title="Боты (Uno Work 2.0)"
-          description="Постоянные флюидные боты с фоновыми задачами и облачной памятью."
+          title="Bots"
+          description="Assistants that live in the cloud, with background tasks and memory."
           testId="settings-account-bots"
           onClick={() => void navigate({ to: "/bots" })}
         />
         <LinkRow
           icon={<SparklesIcon />}
-          title="AI Sources"
-          description="Единый пул токенов, мультиаккаунтов и харнесс-узлов (авторизация 1 раз)."
+          title="AI"
+          description="Your AI accounts, connected once and shared by every bot and computer."
           testId="settings-account-ai-sources"
           onClick={() => void navigate({ to: "/ai-sources" })}
         />
@@ -288,11 +288,11 @@ export function AccountSettings() {
         />
         <LinkRow
           icon={<LayersIcon />}
-          title="Компьютеры"
+          title="Computers"
           description={
             computers.length === 1
-              ? "1 компьютер · тонкий протокол hand_protocol_v1"
-              : `${computers.length} компьютеров · тонкий протокол hand_protocol_v1`
+              ? "1 computer connected"
+              : `${computers.length} computers connected`
           }
           onClick={() => void navigate({ to: "/computers" })}
         />

@@ -182,7 +182,7 @@ export async function requestComputerPairingToken(
     } else if (fallbackToPreview) {
       return buildLocalPairingTokenPreview(input, nowMs);
     } else {
-      throw new Error("Pairing token endpoint недоступен: войдите в аккаунт Uno.");
+      throw new Error("Sign in to your Uno account to connect a computer.");
     }
 
     const parsed = normalizePairingTokenResponse(raw, input, nowMs);
@@ -190,7 +190,7 @@ export async function requestComputerPairingToken(
       if (fallbackToPreview) {
         return buildLocalPairingTokenPreview(input, nowMs);
       }
-      throw new Error("Некорректный ответ POST /api/v1/computers/pairing-token.");
+      throw new Error("Unexpected response from POST /api/v1/computers/pairing-token.");
     }
 
     return {

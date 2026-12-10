@@ -237,7 +237,7 @@ export function resolveSelfUpdateView(input: {
         protocol: normalizedProtocol,
         message:
           compat.warning ??
-          `Несовместимый протокол ${normalizedProtocol}. Требуется hand_protocol_v1.`,
+          `This computer uses an incompatible connection (${normalizedProtocol}). Update its Uno connector.`,
         canUpdate: Boolean(input.status?.canUpdate),
         key: `protocol:${normalizedProtocol}`,
       };

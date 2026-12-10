@@ -49,7 +49,12 @@ describe("sidebar2.logic", () => {
       "ai-sources",
       "computers",
     ]);
-    expect(UNO2_TOP_ENTITIES[0]!.label).toBe("Боты");
+    expect(UNO2_TOP_ENTITIES.map((entity) => entity.label)).toEqual([
+      "Bots",
+      "Apps",
+      "AI",
+      "Computers",
+    ]);
   });
 
   it("orders Jarvis first, then waiting_user bots, then active tasks, and filters by query", () => {
@@ -128,7 +133,7 @@ describe("sidebar2.logic", () => {
       total: 2,
       ready: 1,
       cooldown: 1,
-      label: "1 ready · 1 перелив",
+      label: "1 ready, 1 cooling down",
     });
   });
 

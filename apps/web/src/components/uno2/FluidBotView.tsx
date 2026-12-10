@@ -1,41 +1,38 @@
 /**
- * Fluid Bot screen (CONTRACTS.md §2.3):
- * - Continuous message stream (`BotMessage[]`) with model route badges
- *   (e.g. `gemini · gemini-3-flash · voice`) and clickable spawned task chips
- * - Compact "В работе сейчас" shelf inside the bot screen for active `BotTask`s
- *   (`queued | running | waiting_user`) with inline `steer`, `cancel`, and
- *   expandable details + S3 trace URL
- * - Memory inspector panel (`memory:index` + `bot` / `project:*` scopes)
+ * Bot screen (CONTRACTS.md §2.3) — the conversation is the screen.
  *
- * Strictly zero colored side stripes: cards use full borders and surface fill.
+ * - 48px top bar: bot name, a quiet `Memory` toggle (closed by default) and a
+ *   `···` menu (New bot, Import from Hermes). Nothing else.
+ * - A calm centered reading column: the user's messages in a soft neutral
+ *   bubble, the bot's replies as borderless prose on the canvas; the model and
+ *   time appear only on hover.
+ * - Active tasks fold into ONE line above the composer
+ *   (`2 active · Fix VPS version check, Uno Cut 4K proxy`); it expands into a
+ *   `divide-y` list with quiet `Steer` / `Stop` actions.
+ * - Memory is a slide-over with plain notes grouped by scope.
+ *
+ * Zero colored side stripes, zero pills, zero emoji.
  *
  * @module components/uno2/FluidBotView
  */
 import { useNavigate } from "@tanstack/react-router";
 import {
-  ActivityIcon,
-  ArrowUpRightIcon,
+  ArrowUpIcon,
   BookOpenIcon,
-  CheckCircle2Icon,
   ChevronDownIcon,
   ChevronUpIcon,
-  ClockIcon,
-  CpuIcon,
   ExternalLinkIcon,
   FolderIcon,
-  LayersIcon,
+  ListChecksIcon,
   PlusIcon,
-  SendIcon,
-  SparklesIcon,
-  SquareXIcon,
   UploadIcon,
   XIcon,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { isActiveBotTask } from "../../uno2/fluidBotsClient";
-import type { BotMessage, BotProfile, BotTask, MemoryFactKind } from "../../uno2/types";
+import type { BotMessage, BotProfile, BotTask } from "../../uno2/types";
 import {
   useBotMemory,
   useBotMutations,
@@ -43,37 +40,26 @@ import {
   useBotTasks,
   useFluidBots,
 } from "../../uno2/useUno2Data";
-import { SidebarShowButton } from "../sidebar/SidebarShowButton";
-import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
-import { Input } from "../ui/input";
+import { Menu, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
-import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { CreateBotDialog, ImportHermesDialog } from "./BotDialogs";
+import {
+  BotMonogram,
+  MoreMenuTrigger,
+  PrimaryButton,
+  StatusDot,
+  TextAction,
+  Uno2TopBar,
+} from "./uno2Layout";
 
-const TASK_STATUS_META: Readonly<
-  Record<
-    BotTask["status"],
-    {
-      readonly label: string;
-      readonly variant: "info" | "warning" | "success" | "error" | "secondary";
-    }
-  >
-> = {
-  queued: { label: "В очереди", variant: "secondary" },
-  running: { label: "В работе", variant: "info" },
-  waiting_user: { label: "Ждёт тебя", variant: "warning" },
-  done: { label: "Готово", variant: "success" },
-  failed: { label: "Ошибка", variant: "error" },
-  cancelled: { label: "Отменено", variant: "secondary" },
-};
-
-const FACT_KIND_LABEL: Readonly<Record<MemoryFactKind, string>> = {
-  decision: "Решение",
-  preference: "Предпочтение",
-  fact: "Факт",
-  convention: "Правило",
+export const TASK_STATUS_LABEL: Readonly<Record<BotTask["status"], string>> = {
+  queued: "Queued",
+  running: "Running",
+  waiting_user: "Needs input",
+  done: "Done",
+  failed: "Failed",
+  cancelled: "Stopped",
 };
 
 function formatTime(iso: string): string {
@@ -82,301 +68,371 @@ function formatTime(iso: string): string {
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-function formatRouteLabel(msg: BotMessage): string | null {
-  if (!msg.route) return null;
+/** `Gemini · 10:42` — the provider in plain words, never model ids or roles. */
+export function formatMessageFootnote(msg: BotMessage): string {
+  const time = formatTime(msg.created_at);
+  if (!msg.route) return time;
   const provider = msg.route.provider.charAt(0).toUpperCase() + msg.route.provider.slice(1);
-  const rolePart = msg.route.role ? ` · ${msg.route.role}` : "";
-  return `${provider} · ${msg.route.model}${rolePart}`;
+  return time ? `${provider} · ${time}` : provider;
 }
 
-function TaskCard(props: {
+/** `bot` → General, `project:uno-2.0` → uno-2.0. */
+export function memoryScopeLabel(scope: string): string {
+  if (scope === "bot") return "General";
+  if (scope.startsWith("project:")) return scope.slice("project:".length);
+  return scope;
+}
+
+/** One quiet line for the collapsed tasks bar. */
+export function summarizeActiveTasks(tasks: readonly BotTask[]): string {
+  return tasks.map((task) => task.title).join(", ");
+}
+
+// ── Active tasks ─────────────────────────────────────────────────────────────
+
+function TaskRow(props: {
   readonly task: BotTask;
-  readonly selected: boolean;
-  readonly onSelect: () => void;
+  readonly detailsOpen: boolean;
+  readonly onToggleDetails: () => void;
   readonly onSteer: (text: string) => Promise<void>;
-  readonly onCancel: () => Promise<void>;
+  readonly onStop: () => Promise<void>;
   readonly busy: boolean;
 }) {
-  const [steeringOpen, setSteeringOpen] = useState(false);
+  const [steering, setSteering] = useState(false);
   const [steerText, setSteerText] = useState("");
-  const meta = TASK_STATUS_META[props.task.status];
   const active = isActiveBotTask(props.task);
 
   const submitSteer = async () => {
-    if (!steerText.trim()) return;
-    await props.onSteer(steerText.trim());
+    const text = steerText.trim();
+    if (!text) return;
+    await props.onSteer(text);
     setSteerText("");
-    setSteeringOpen(false);
+    setSteering(false);
   };
 
   return (
-    <div
-      data-testid={`bot-task-card-${props.task.id}`}
-      className={cn(
-        "flex flex-col gap-2 rounded-xl border bg-card p-3 transition-colors",
-        props.selected ? "border-primary/60 bg-primary/5" : "border-border hover:bg-accent/30",
-      )}
-    >
-      <div className="flex items-start gap-2">
+    <div className="px-4 py-3" data-testid={`bot-task-card-${props.task.id}`}>
+      <div className="flex items-start gap-4">
         <button
           type="button"
-          onClick={props.onSelect}
+          onClick={props.onToggleDetails}
+          aria-expanded={props.detailsOpen}
           className="min-w-0 flex-1 cursor-pointer text-left"
         >
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge variant={meta.variant} size="sm">
-              {meta.label}
-            </Badge>
-            <Badge variant="outline" size="sm">
-              {props.task.mode} · {props.task.role_tier}
-            </Badge>
-            {props.task.target_hand ? (
-              <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                {props.task.target_hand}
-              </span>
-            ) : null}
-          </div>
-          <p className="mt-1.5 text-[13px] font-medium leading-snug text-foreground">
-            {props.task.title}
+          <p className="truncate text-[13px] font-medium text-foreground">{props.task.title}</p>
+          <p className="mt-0.5 truncate text-xs text-muted-foreground">
+            {TASK_STATUS_LABEL[props.task.status]}
+            {props.task.summary ? ` · ${props.task.summary}` : ""}
           </p>
-          <p className="mt-0.5 text-xs text-muted-foreground">{props.task.summary}</p>
         </button>
+        {active ? (
+          <div className="flex shrink-0 items-center gap-3 pt-0.5">
+            <TextAction
+              disabled={props.busy}
+              onClick={() => setSteering((prev) => !prev)}
+              data-testid={`steer-toggle-${props.task.id}`}
+            >
+              Steer
+            </TextAction>
+            <TextAction
+              disabled={props.busy}
+              onClick={() => void props.onStop()}
+              data-testid={`cancel-task-${props.task.id}`}
+            >
+              Stop
+            </TextAction>
+          </div>
+        ) : null}
       </div>
 
-      {active ? (
-        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={props.busy}
-            onClick={() => setSteeringOpen((prev) => !prev)}
-            data-testid={`steer-toggle-${props.task.id}`}
-          >
-            Уточнить
-          </Button>
-          <Button
-            size="xs"
-            variant="ghost"
-            disabled={props.busy}
-            onClick={() => void props.onCancel()}
-            data-testid={`cancel-task-${props.task.id}`}
-          >
-            <SquareXIcon className="size-3.5" />
-            Отменить
-          </Button>
-          <button
-            type="button"
-            onClick={props.onSelect}
-            className="ms-auto inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
-          >
-            Детали и трейс
-            <ArrowUpRightIcon className="size-3" />
-          </button>
-        </div>
-      ) : null}
-
-      {steeringOpen ? (
-        <div className="flex items-center gap-1.5 pt-1">
-          <Input
+      {steering ? (
+        <form
+          className="mt-2.5 flex items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submitSteer();
+          }}
+        >
+          <input
+            autoFocus
             value={steerText}
             onChange={(event) => setSteerText(event.target.value)}
-            placeholder="Уточнение в живую задачу (steer)…"
-            className="h-7 text-xs"
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                void submitSteer();
-              }
-            }}
+            placeholder="Tell the task what to change"
+            className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-[13px] outline-none placeholder:text-muted-foreground/70 focus:border-foreground/25"
           />
-          <Button
-            size="xs"
+          <button
+            type="submit"
             disabled={props.busy || !steerText.trim()}
-            onClick={() => void submitSteer()}
+            className="h-8 shrink-0 cursor-pointer rounded-lg border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted/50 disabled:cursor-default disabled:opacity-50"
           >
-            Отправить
-          </Button>
-        </div>
+            Send
+          </button>
+        </form>
       ) : null}
 
-      {props.selected ? (
-        <div className="mt-1 flex flex-col gap-2 rounded-lg border border-border/80 bg-background/80 p-2.5 text-xs">
-          {props.task.rules.length > 0 ? (
-            <div>
-              <p className="text-[11px] font-semibold text-muted-foreground">
-                Узкие правила задачи ({props.task.rules.length})
-              </p>
-              <ul className="mt-1 flex flex-col gap-1 text-foreground/90">
-                {props.task.rules.map((rule) => (
-                  <li key={rule} className="flex items-start gap-1.5">
-                    <CheckCircle2Icon className="mt-0.5 size-3 shrink-0 text-muted-foreground" />
-                    <span>{rule}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-
-          {props.task.steering_queue && props.task.steering_queue.length > 0 ? (
-            <div>
-              <p className="text-[11px] font-semibold text-muted-foreground">
-                Очередь уточнений (steer)
-              </p>
-              <ul className="mt-1 flex flex-col gap-1">
-                {props.task.steering_queue.map((item) => (
-                  <li
-                    key={item}
-                    className="rounded-md bg-muted/60 px-2 py-1 text-[11px] text-foreground"
-                  >
-                    {item}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-
-          {props.task.artifact_urls && props.task.artifact_urls.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-2 pt-0.5">
-              {props.task.artifact_urls.map((url) => (
-                <a
-                  key={url}
-                  href={url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium text-primary hover:bg-accent"
-                >
-                  <ExternalLinkIcon className="size-3" />
-                  Полный трейс в S3 / Drive
-                </a>
-              ))}
-            </div>
-          ) : null}
+      {props.detailsOpen ? (
+        <div className="mt-2.5 space-y-1.5 text-xs text-muted-foreground">
+          {props.task.rules.map((rule) => (
+            <p key={rule}>{rule}</p>
+          ))}
+          {(props.task.steering_queue ?? []).map((item) => (
+            <p key={item} className="text-foreground/80">
+              You: {item}
+            </p>
+          ))}
+          {(props.task.artifact_urls ?? []).slice(0, 1).map((url) => (
+            <a
+              key={url}
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-medium text-foreground/80 hover:text-foreground"
+            >
+              Open log
+              <ExternalLinkIcon className="size-3" />
+            </a>
+          ))}
         </div>
       ) : null}
     </div>
   );
 }
 
-function BotMemoryDrawer(props: { readonly botId: string; readonly onClose: () => void }) {
+function ActiveTasksBar(props: {
+  readonly activeTasks: readonly BotTask[];
+  readonly finishedTasks: readonly BotTask[];
+  readonly expanded: boolean;
+  readonly onExpandedChange: (expanded: boolean) => void;
+  readonly selectedTaskId: string | null;
+  readonly onSelectTask: (taskId: string | null) => void;
+  readonly onSteer: (task: BotTask, text: string) => Promise<void>;
+  readonly onStop: (task: BotTask) => Promise<void>;
+  readonly busy: boolean;
+}) {
+  const [showFinished, setShowFinished] = useState(false);
+  if (props.activeTasks.length === 0) return null;
+  const needsInput = props.activeTasks.some((task) => task.status === "waiting_user");
+  const visible = showFinished ? [...props.activeTasks, ...props.finishedTasks] : props.activeTasks;
+
+  return (
+    <section
+      data-testid="bot-active-tasks-shelf"
+      className="mb-2 overflow-hidden rounded-xl border border-border bg-card"
+    >
+      <button
+        type="button"
+        onClick={() => props.onExpandedChange(!props.expanded)}
+        aria-expanded={props.expanded}
+        className="flex h-10 w-full cursor-pointer items-center gap-2.5 px-4 text-left text-[13px] transition-colors hover:bg-muted/30"
+      >
+        <StatusDot tone={needsInput ? "attention" : "ok"} />
+        <span className="shrink-0 font-medium text-foreground">
+          {props.activeTasks.length} active
+        </span>
+        <span className="min-w-0 flex-1 truncate text-muted-foreground">
+          {summarizeActiveTasks(props.activeTasks)}
+        </span>
+        {props.expanded ? (
+          <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" />
+        ) : (
+          <ChevronUpIcon className="size-4 shrink-0 text-muted-foreground" />
+        )}
+      </button>
+
+      {props.expanded ? (
+        <div className="divide-y divide-border border-t border-border">
+          {visible.map((task) => (
+            <TaskRow
+              key={task.id}
+              task={task}
+              busy={props.busy}
+              detailsOpen={props.selectedTaskId === task.id}
+              onToggleDetails={() =>
+                props.onSelectTask(props.selectedTaskId === task.id ? null : task.id)
+              }
+              onSteer={(text) => props.onSteer(task, text)}
+              onStop={() => props.onStop(task)}
+            />
+          ))}
+          {props.finishedTasks.length > 0 ? (
+            <div className="px-4 py-2">
+              <TextAction onClick={() => setShowFinished((prev) => !prev)}>
+                {showFinished ? "Hide finished" : `Show finished (${props.finishedTasks.length})`}
+              </TextAction>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+// ── Memory slide-over ────────────────────────────────────────────────────────
+
+function BotMemoryPanel(props: {
+  readonly botId: string;
+  readonly botName: string;
+  readonly onClose: () => void;
+}) {
   const memoryQuery = useBotMemory(props.botId);
-  const [selectedScope, setSelectedScope] = useState<string>("bot");
-
-  const memory = memoryQuery.data;
-  const scopeKeys = useMemo(() => {
-    if (!memory) return ["bot"];
-    const keys = Object.keys(memory.scopes);
-    return keys.length > 0 ? keys : ["bot"];
-  }, [memory]);
-
-  const activeScope = scopeKeys.includes(selectedScope) ? selectedScope : (scopeKeys[0] ?? "bot");
-  const currentScopeData = memory?.scopes[activeScope];
+  const scopes = useMemo(() => {
+    const entries = Object.entries(memoryQuery.data?.scopes ?? {});
+    // General first, then projects in name order.
+    return entries.toSorted(([a], [b]) => {
+      if (a === "bot") return -1;
+      if (b === "bot") return 1;
+      return a.localeCompare(b);
+    });
+  }, [memoryQuery.data]);
 
   return (
     <aside
       data-testid="bot-memory-panel"
-      className="flex w-full shrink-0 flex-col border-t border-border bg-card/60 lg:w-88 lg:border-t-0 lg:border-s"
+      aria-label="Memory"
+      className="absolute inset-y-0 right-0 z-20 flex w-full max-w-[360px] flex-col border-s border-border bg-background shadow-float"
     >
-      <div className="flex items-center justify-between border-b border-border px-4 py-3">
-        <div className="flex items-center gap-2">
-          <BookOpenIcon className="size-4 text-primary" />
-          <h2 className="text-sm font-semibold">Память бота (KV)</h2>
-        </div>
-        <Button size="icon-xs" variant="ghost" aria-label="Закрыть память" onClick={props.onClose}>
+      <div className="flex h-12 shrink-0 items-center justify-between px-5">
+        <h2 className="text-sm font-medium">Memory</h2>
+        <button
+          type="button"
+          aria-label="Close memory"
+          onClick={props.onClose}
+          className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+        >
           <XIcon className="size-4" />
-        </Button>
+        </button>
       </div>
-
-      <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
-        <section className="flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-              memory:index (Слой 1 · кэш Голоса)
-            </span>
-            <Badge variant="outline" size="sm">
-              {memory?.index.length ?? 0} скоупов
-            </Badge>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            {(memory?.index ?? []).map((entry) => (
-              <button
-                key={entry.scope}
-                type="button"
-                onClick={() => setSelectedScope(entry.scope)}
-                className={cn(
-                  "flex flex-col gap-0.5 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer",
-                  activeScope === entry.scope
-                    ? "border-primary/50 bg-primary/10"
-                    : "border-border bg-card hover:bg-accent/40",
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-8">
+        <p className="text-[13px] text-muted-foreground">
+          What {props.botName} remembers. It updates as you talk.
+        </p>
+        {scopes.length === 0 ? (
+          <p className="mt-6 text-[13px] text-muted-foreground">Nothing saved yet.</p>
+        ) : (
+          scopes.map(([scope, data]) => (
+            <section key={scope} className="mt-6 flex flex-col gap-2">
+              <h3 className="px-1 text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
+                {memoryScopeLabel(scope)}
+              </h3>
+              <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+                {data.facts.length === 0 ? (
+                  <p className="px-4 py-3 text-[13px] text-muted-foreground">Nothing saved yet.</p>
+                ) : (
+                  data.facts.map((fact) => (
+                    <p
+                      key={fact.id}
+                      className="px-4 py-3 text-[13px] leading-relaxed text-foreground"
+                    >
+                      {fact.text}
+                    </p>
+                  ))
                 )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-xs font-medium text-foreground">
-                    {entry.scope}
-                  </span>
-                  <span className="text-[11px] text-muted-foreground">
-                    {entry.fact_count} фактов
-                  </span>
-                </div>
-                <p className="line-clamp-2 text-[11px] text-muted-foreground">{entry.summary}</p>
-              </button>
-            ))}
-          </div>
-        </section>
-
-        <section className="flex flex-col gap-2">
-          <div className="flex flex-wrap gap-1.5">
-            {scopeKeys.map((scope) => (
-              <Button
-                key={scope}
-                size="xs"
-                variant={activeScope === scope ? "default" : "outline"}
-                onClick={() => setSelectedScope(scope)}
-              >
-                {scope}
-              </Button>
-            ))}
-          </div>
-
-          <div className="flex flex-col gap-2">
-            {(currentScopeData?.facts ?? []).length === 0 ? (
-              <p className="rounded-xl border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">
-                Дистиллятор ещё не записал фактов в скоуп «{activeScope}».
-              </p>
-            ) : (
-              (currentScopeData?.facts ?? []).map((fact) => (
-                <div
-                  key={fact.id}
-                  className="flex flex-col gap-1 rounded-xl border border-border bg-card p-3"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <Badge variant="secondary" size="sm">
-                      {FACT_KIND_LABEL[fact.kind]}
-                    </Badge>
-                    {fact.source_seq !== undefined ? (
-                      <span className="font-mono text-[10px] text-muted-foreground">
-                        seq #{fact.source_seq}
-                      </span>
-                    ) : null}
-                  </div>
-                  <p className="text-xs leading-relaxed text-foreground">{fact.text}</p>
-                </div>
-              ))
-            )}
-          </div>
-        </section>
+              </div>
+            </section>
+          ))
+        )}
       </div>
     </aside>
   );
 }
 
+// ── Messages ─────────────────────────────────────────────────────────────────
+
+function MessageItem(props: {
+  readonly message: BotMessage;
+  readonly taskById: ReadonlyMap<string, BotTask>;
+  readonly onOpenTask: (taskId: string) => void;
+}) {
+  const { message } = props;
+  if (message.sender === "user") {
+    return (
+      <div className="flex justify-end">
+        <div className="max-w-[82%] whitespace-pre-wrap rounded-2xl bg-muted/60 px-4 py-2.5 text-[15px] leading-relaxed text-foreground">
+          {message.text}
+        </div>
+      </div>
+    );
+  }
+  if (message.sender === "system") {
+    return <p className="text-center text-xs text-muted-foreground">{message.text}</p>;
+  }
+  const footnote = formatMessageFootnote(message);
+  return (
+    <div className="group">
+      <div className="whitespace-pre-wrap text-[15px] leading-7 text-foreground">
+        {message.text}
+      </div>
+      {message.task_ids && message.task_ids.length > 0 ? (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {message.task_ids.map((taskId) => {
+            const task = props.taskById.get(taskId);
+            return (
+              <button
+                key={taskId}
+                type="button"
+                onClick={() => props.onOpenTask(taskId)}
+                className="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+              >
+                <ListChecksIcon className="size-3.5 shrink-0" />
+                <span className="truncate text-foreground/85">{task?.title ?? "Task"}</span>
+                {task ? <span className="shrink-0">· {TASK_STATUS_LABEL[task.status]}</span> : null}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+      {footnote ? (
+        <p
+          data-testid="bot-message-route"
+          className="mt-1.5 text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
+        >
+          {footnote}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+// ── Composer ─────────────────────────────────────────────────────────────────
+
+function ProjectPicker(props: {
+  readonly projects: readonly string[];
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+}) {
+  if (props.projects.length === 0) return <span />;
+  return (
+    <Menu>
+      <MenuTrigger
+        data-testid="bot-project-picker"
+        className="inline-flex h-7 max-w-56 cursor-pointer items-center gap-1.5 rounded-full border border-border px-2.5 text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground data-[popup-open]:bg-muted/50"
+      >
+        <FolderIcon className="size-3.5 shrink-0" />
+        <span className="truncate">{props.value || "Any project"}</span>
+        <ChevronDownIcon className="size-3 shrink-0 opacity-60" />
+      </MenuTrigger>
+      <MenuPopup align="start" side="top" className="min-w-48">
+        <MenuRadioGroup value={props.value} onValueChange={(value) => props.onChange(value)}>
+          <MenuRadioItem value="">Any project</MenuRadioItem>
+          {props.projects.map((slug) => (
+            <MenuRadioItem key={slug} value={slug}>
+              {slug}
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+// ── Screen ───────────────────────────────────────────────────────────────────
+
 export function FluidBotView(props: { readonly botId?: string | undefined }) {
   const navigate = useNavigate();
-  const { bots, mode, isLoading } = useFluidBots();
+  const { bots, isLoading } = useFluidBots();
   const activeBot: BotProfile | null = useMemo(() => {
     if (bots.length === 0) return null;
-    if (props.botId) {
-      return bots.find((bot) => bot.id === props.botId) ?? bots[0] ?? null;
-    }
+    if (props.botId) return bots.find((bot) => bot.id === props.botId) ?? bots[0] ?? null;
     return bots.find((bot) => bot.id === "jarvis") ?? bots[0] ?? null;
   }, [bots, props.botId]);
 
@@ -386,395 +442,232 @@ export function FluidBotView(props: { readonly botId?: string | undefined }) {
   const { sendMessage, steerTask } = useBotMutations();
 
   const [draft, setDraft] = useState("");
-  const [projectHint, setProjectHint] = useState<string>("");
+  const [projectHint, setProjectHint] = useState("");
   const [memoryOpen, setMemoryOpen] = useState(false);
-  const [shelfExpanded, setShelfExpanded] = useState(true);
-  const [showCompletedTasks, setShowCompletedTasks] = useState(false);
+  const [tasksExpanded, setTasksExpanded] = useState(false);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
-  const messages = streamQuery.data?.messages ?? [];
+  const messages = useMemo(() => streamQuery.data?.messages ?? [], [streamQuery.data?.messages]);
   const allTasks = useMemo(
     () => tasksQuery.data ?? streamQuery.data?.active_tasks ?? [],
     [streamQuery.data?.active_tasks, tasksQuery.data],
   );
   const activeTasks = useMemo(() => allTasks.filter(isActiveBotTask), [allTasks]);
-  const completedTasks = useMemo(
+  const finishedTasks = useMemo(
     () => allTasks.filter((task) => !isActiveBotTask(task)),
     [allTasks],
   );
-  const visibleTasks = showCompletedTasks ? allTasks : activeTasks;
-
   const taskById = useMemo(
     () => new Map(allTasks.map((task) => [task.id, task] as const)),
     [allTasks],
   );
 
-  const handleSend = async (event?: React.FormEvent) => {
+  // Keep the newest message in view.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages.length, botId]);
+
+  const handleSend = async (event?: FormEvent) => {
     event?.preventDefault();
     if (!botId || !draft.trim() || sendMessage.isPending) return;
     const text = draft.trim();
     setDraft("");
     try {
-      const result = await sendMessage.mutateAsync({
+      await sendMessage.mutateAsync({
         botId,
-        input: {
-          text,
-          ...(projectHint ? { project_hint: projectHint } : {}),
-        },
+        input: { text, ...(projectHint ? { project_hint: projectHint } : {}) },
       });
-      if (result.spawned_tasks.length > 0) {
-        setShelfExpanded(true);
-        setSelectedTaskId(result.spawned_tasks[0]!.id);
-      }
     } catch (error) {
       setDraft(text);
       toastManager.add({
         type: "error",
-        title: "Не удалось отправить сообщение боту",
+        title: "Message not sent",
         description: error instanceof Error ? error.message : String(error),
       });
     }
   };
 
+  const openTask = (taskId: string) => {
+    setTasksExpanded(true);
+    setSelectedTaskId(taskId);
+  };
+
+  const draftRows = Math.min(8, Math.max(1, draft.split("\n").length));
+
   return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden bg-background text-foreground">
+    <SidebarInset className="relative h-dvh min-h-0 overflow-hidden bg-background text-foreground">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="fluid-bot-view">
-        {/* Top bar */}
-        <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-2.5 sm:px-6">
-          <SidebarShowButton />
+        <Uno2TopBar
+          actions={
+            <>
+              <button
+                type="button"
+                onClick={() => setMemoryOpen((prev) => !prev)}
+                aria-pressed={memoryOpen}
+                data-testid="toggle-bot-memory"
+                disabled={!botId}
+                className={cn(
+                  "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[13px] transition-colors disabled:cursor-default disabled:opacity-50",
+                  memoryOpen
+                    ? "bg-muted/70 text-foreground"
+                    : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                )}
+              >
+                <BookOpenIcon className="size-4" />
+                Memory
+              </button>
+              <Menu>
+                <MoreMenuTrigger label="Bot options" testId="bot-options-menu" />
+                <MenuPopup align="end" side="bottom" className="min-w-48">
+                  <MenuItem onClick={() => setCreateOpen(true)} data-testid="open-create-bot">
+                    <PlusIcon />
+                    New bot
+                  </MenuItem>
+                  <MenuItem onClick={() => setImportOpen(true)} data-testid="open-import-hermes">
+                    <UploadIcon />
+                    Import from Hermes
+                  </MenuItem>
+                </MenuPopup>
+              </Menu>
+            </>
+          }
+        >
           {activeBot ? (
-            <div className="flex min-w-0 flex-1 items-center gap-2.5">
-              <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-border bg-card text-lg">
-                {activeBot.emoji}
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="truncate text-sm font-semibold">{activeBot.name}</h1>
-                  <Badge variant="info" size="sm">
-                    engine: fluid
-                  </Badge>
-                  {activeBot.telegram?.connected ? (
-                    <Badge variant="success" size="sm">
-                      Telegram {activeBot.telegram.username ?? "подключён"}
-                    </Badge>
-                  ) : null}
-                  {mode === "demo" ? (
-                    <Badge variant="outline" size="sm">
-                      Локальный предпросмотр (/v1/bots)
-                    </Badge>
-                  ) : null}
-                </div>
-                <p className="truncate text-xs text-muted-foreground">{activeBot.role}</p>
-              </div>
-            </div>
+            <>
+              <BotMonogram name={activeBot.name} size="md" />
+              <h1 className="truncate text-sm font-medium">{activeBot.name}</h1>
+            </>
           ) : (
-            <h1 className="text-sm font-semibold">Флюидные Боты</h1>
+            <h1 className="text-sm font-medium">Bots</h1>
           )}
+        </Uno2TopBar>
 
-          <div className="flex items-center gap-1.5">
-            <Button
-              size="xs"
-              variant={memoryOpen ? "default" : "outline"}
-              onClick={() => setMemoryOpen((prev) => !prev)}
-              data-testid="toggle-bot-memory"
-            >
-              <BookOpenIcon className="size-3.5" />
-              Память
-            </Button>
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => setImportOpen(true)}
-              data-testid="open-import-hermes"
-            >
-              <UploadIcon className="size-3.5" />
-              Из Hermes
-            </Button>
-            <Button size="xs" onClick={() => setCreateOpen(true)} data-testid="open-create-bot">
-              <PlusIcon className="size-3.5" />
-              Новый бот
-            </Button>
-          </div>
-        </header>
-
-        {/* Main body: Stream + Active Tasks shelf + optional Memory panel */}
-        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            {/* Compact "В работе сейчас" shelf */}
-            <section
-              data-testid="bot-active-tasks-shelf"
-              className="shrink-0 border-b border-border bg-muted/25 px-4 py-2.5 sm:px-6"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShelfExpanded((prev) => !prev)}
-                  className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-foreground"
-                >
-                  <ActivityIcon className="size-3.5 text-primary" />
-                  <span>В работе сейчас</span>
-                  <Badge variant={activeTasks.length > 0 ? "info" : "secondary"} size="sm">
-                    {activeTasks.length}
-                  </Badge>
-                  {shelfExpanded ? (
-                    <ChevronUpIcon className="size-3.5 text-muted-foreground" />
-                  ) : (
-                    <ChevronDownIcon className="size-3.5 text-muted-foreground" />
-                  )}
-                </button>
-                <div className="flex items-center gap-2">
-                  {completedTasks.length > 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => setShowCompletedTasks((prev) => !prev)}
-                      className="cursor-pointer text-[11px] font-medium text-muted-foreground hover:text-foreground"
-                    >
-                      {showCompletedTasks
-                        ? "Скрыть завершённые"
-                        : `Показать завершённые (${completedTasks.length})`}
-                    </button>
-                  ) : null}
-                  {activeBot ? (
-                    <span className="hidden items-center gap-1 text-[11px] text-muted-foreground sm:inline-flex">
-                      <CpuIcon className="size-3" />
-                      руки: {activeBot.allowed_computers.join(", ")}
-                    </span>
-                  ) : null}
-                </div>
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto" data-testid="bot-stream">
+          <div className="mx-auto flex w-full max-w-[720px] flex-col gap-8 px-6 pt-6 pb-10">
+            {isLoading ? null : !activeBot ? (
+              <div className="flex flex-col items-center gap-4 pt-[18vh] text-center">
+                <p className="text-[15px] text-muted-foreground">
+                  A bot answers right away and works in the background.
+                </p>
+                <PrimaryButton onClick={() => setCreateOpen(true)}>
+                  <PlusIcon />
+                  New bot
+                </PrimaryButton>
               </div>
-
-              {shelfExpanded ? (
-                visibleTasks.length === 0 ? (
-                  <p className="mt-2 text-xs text-muted-foreground">
-                    Сейчас нет активных фоновых задач. Напишите боту поручение — он ответит Голосом
-                    за 1–2 с и выделит чистую задачу без компактов.
-                  </p>
-                ) : (
-                  <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
-                    {visibleTasks.map((task) => (
-                      <TaskCard
-                        key={task.id}
-                        task={task}
-                        selected={selectedTaskId === task.id}
-                        busy={steerTask.isPending}
-                        onSelect={() =>
-                          setSelectedTaskId((prev) => (prev === task.id ? null : task.id))
-                        }
-                        onSteer={async (text) => {
-                          if (!botId) return;
-                          await steerTask.mutateAsync({
-                            botId,
-                            taskId: task.id,
-                            input: { text },
-                          });
-                          toastManager.add({
-                            type: "success",
-                            title: "Уточнение отправлено в задачу",
-                          });
-                        }}
-                        onCancel={async () => {
-                          if (!botId) return;
-                          await steerTask.mutateAsync({
-                            botId,
-                            taskId: task.id,
-                            input: { text: "Отменено пользователем", cancel: true },
-                          });
-                          toastManager.add({
-                            type: "info",
-                            title: `Задача «${task.title}» отменена`,
-                          });
-                        }}
-                      />
-                    ))}
-                  </div>
-                )
-              ) : null}
-            </section>
-
-            {/* Continuous stream */}
-            <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6" data-testid="bot-stream">
-              {isLoading ? (
-                <p className="text-xs text-muted-foreground">Загрузка ленты бота…</p>
-              ) : messages.length === 0 ? (
-                <div className="mx-auto max-w-xl rounded-2xl border border-border bg-card p-6 text-center">
-                  <p className="text-sm font-semibold">Непрерывная лента {activeBot?.name}</p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Больше не нужно выбирать тред: пиши идеи и задачи прямо сюда.
-                  </p>
-                </div>
-              ) : (
-                <div className="mx-auto flex max-w-3xl flex-col gap-3">
-                  {messages.map((message) => {
-                    const isUser = message.sender === "user";
-                    const isSystem = message.sender === "system";
-                    const routeLabel = formatRouteLabel(message);
-                    return (
-                      <div
-                        key={message.id}
-                        className={cn(
-                          "flex flex-col gap-1",
-                          isUser ? "items-end" : isSystem ? "items-center" : "items-start",
-                        )}
-                      >
-                        <div
-                          className={cn(
-                            "max-w-[85%] rounded-2xl border px-4 py-2.5 text-sm leading-relaxed",
-                            isUser
-                              ? "border-primary/25 bg-primary/10 text-foreground"
-                              : isSystem
-                                ? "border-border/70 bg-muted/40 text-xs text-muted-foreground"
-                                : "border-border bg-card text-foreground",
-                          )}
-                        >
-                          <p className="whitespace-pre-wrap">{message.text}</p>
-
-                          {message.task_ids && message.task_ids.length > 0 ? (
-                            <div className="mt-2 flex flex-wrap gap-1.5">
-                              {message.task_ids.map((taskId) => {
-                                const task = taskById.get(taskId);
-                                return (
-                                  <button
-                                    key={taskId}
-                                    type="button"
-                                    onClick={() => {
-                                      setShelfExpanded(true);
-                                      setSelectedTaskId(taskId);
-                                    }}
-                                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-2 py-1 text-xs font-medium text-foreground hover:bg-accent"
-                                  >
-                                    <LayersIcon className="size-3 text-primary" />
-                                    <span className="max-w-56 truncate">
-                                      {task?.title ?? taskId}
-                                    </span>
-                                    {task ? (
-                                      <Badge
-                                        variant={TASK_STATUS_META[task.status].variant}
-                                        size="sm"
-                                      >
-                                        {TASK_STATUS_META[task.status].label}
-                                      </Badge>
-                                    ) : null}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          ) : null}
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2 px-1 text-[11px] text-muted-foreground">
-                          <span className="inline-flex items-center gap-1">
-                            <ClockIcon className="size-3" />
-                            {formatTime(message.created_at)}
-                          </span>
-                          {routeLabel ? (
-                            <span
-                              data-testid="bot-message-route"
-                              className="inline-flex items-center gap-1 rounded-full bg-muted/70 px-2 py-0.5 text-[10px] font-medium text-foreground/80"
-                            >
-                              <SparklesIcon className="size-2.5 text-primary" />
-                              {routeLabel}
-                            </span>
-                          ) : null}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Composer */}
-            <form
-              onSubmit={(event) => void handleSend(event)}
-              className="shrink-0 border-t border-border bg-card/50 px-4 py-3 sm:px-6"
-            >
-              <div className="mx-auto flex max-w-3xl flex-col gap-2">
-                {activeBot && activeBot.projects.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                      <FolderIcon className="size-3" />
-                      Проект:
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setProjectHint("")}
-                      className={cn(
-                        "cursor-pointer rounded-md border px-2 py-0.5 text-[11px] transition-colors",
-                        projectHint === ""
-                          ? "border-primary/40 bg-primary/10 font-medium text-foreground"
-                          : "border-border bg-card text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      Авто
-                    </button>
-                    {activeBot.projects.map((slug) => (
-                      <button
-                        key={slug}
-                        type="button"
-                        onClick={() => setProjectHint(slug)}
-                        className={cn(
-                          "cursor-pointer rounded-md border px-2 py-0.5 text-[11px] transition-colors",
-                          projectHint === slug
-                            ? "border-primary/40 bg-primary/10 font-medium text-foreground"
-                            : "border-border bg-card text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {slug}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-
-                <div className="flex items-end gap-2">
-                  <Textarea
-                    value={draft}
-                    onChange={(event) => setDraft(event.target.value)}
-                    placeholder={`Написать ${activeBot?.name ?? "боту"}… (Enter — отправить, Shift+Enter — перенос)`}
-                    rows={2}
-                    className="min-h-11 resize-none"
-                    data-testid="bot-message-input"
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" && !event.shiftKey) {
-                        event.preventDefault();
-                        void handleSend();
-                      }
-                    }}
-                  />
-                  <Button
-                    type="submit"
-                    size="sm"
-                    disabled={sendMessage.isPending || !draft.trim() || !botId}
-                    data-testid="bot-message-send"
-                  >
-                    <SendIcon className="size-3.5" />
-                    {sendMessage.isPending ? "…" : "Отправить"}
-                  </Button>
-                </div>
-              </div>
-            </form>
+            ) : messages.length === 0 ? (
+              <p className="pt-[18vh] text-center text-[15px] text-muted-foreground">
+                Write to {activeBot.name} — no threads to pick, just talk.
+              </p>
+            ) : (
+              messages.map((message) => (
+                <MessageItem
+                  key={message.id}
+                  message={message}
+                  taskById={taskById}
+                  onOpenTask={openTask}
+                />
+              ))
+            )}
           </div>
-
-          {memoryOpen && botId ? (
-            <BotMemoryDrawer botId={botId} onClose={() => setMemoryOpen(false)} />
-          ) : null}
         </div>
+
+        {activeBot ? (
+          <div className="shrink-0 px-6 pb-5">
+            <div className="mx-auto w-full max-w-[720px]">
+              <ActiveTasksBar
+                activeTasks={activeTasks}
+                finishedTasks={finishedTasks}
+                expanded={tasksExpanded}
+                onExpandedChange={setTasksExpanded}
+                selectedTaskId={selectedTaskId}
+                onSelectTask={setSelectedTaskId}
+                busy={steerTask.isPending}
+                onSteer={async (task, text) => {
+                  await steerTask.mutateAsync({
+                    botId: activeBot.id,
+                    taskId: task.id,
+                    input: { text },
+                  });
+                  toastManager.add({ type: "success", title: "Sent to the task" });
+                }}
+                onStop={async (task) => {
+                  await steerTask.mutateAsync({
+                    botId: activeBot.id,
+                    taskId: task.id,
+                    input: { text: "Stopped by you", cancel: true },
+                  });
+                  toastManager.add({ type: "info", title: `Stopped "${task.title}"` });
+                }}
+              />
+
+              <form
+                onSubmit={(event) => void handleSend(event)}
+                className="rounded-2xl border border-border bg-card shadow-xs transition-colors focus-within:border-foreground/20"
+              >
+                <textarea
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  placeholder={`Message ${activeBot.name}`}
+                  rows={draftRows}
+                  aria-label={`Message ${activeBot.name}`}
+                  data-testid="bot-message-input"
+                  className="block w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/70"
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === "Enter" &&
+                      !event.shiftKey &&
+                      !event.nativeEvent.isComposing
+                    ) {
+                      event.preventDefault();
+                      void handleSend();
+                    }
+                  }}
+                />
+                <div className="flex items-center justify-between gap-2 px-3 pb-3">
+                  <ProjectPicker
+                    projects={activeBot.projects}
+                    value={projectHint}
+                    onChange={setProjectHint}
+                  />
+                  <button
+                    type="submit"
+                    aria-label="Send"
+                    disabled={sendMessage.isPending || !draft.trim()}
+                    data-testid="bot-message-send"
+                    className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full bg-foreground text-background transition-colors hover:bg-foreground/90 disabled:cursor-default disabled:bg-foreground/15 disabled:text-background"
+                  >
+                    <ArrowUpIcon className="size-4" />
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        ) : null}
       </div>
+
+      {memoryOpen && activeBot ? (
+        <BotMemoryPanel
+          botId={activeBot.id}
+          botName={activeBot.name}
+          onClose={() => setMemoryOpen(false)}
+        />
+      ) : null}
 
       <CreateBotDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
-        onCreated={(newBotId) => {
-          void navigate({ to: "/bots/$botId", params: { botId: newBotId } });
-        }}
+        onCreated={(newBotId) => void navigate({ to: "/bots/$botId", params: { botId: newBotId } })}
       />
       <ImportHermesDialog
         open={importOpen}
         onOpenChange={setImportOpen}
-        onImported={(newBotId) => {
-          void navigate({ to: "/bots/$botId", params: { botId: newBotId } });
-        }}
+        onImported={(newBotId) =>
+          void navigate({ to: "/bots/$botId", params: { botId: newBotId } })
+        }
       />
     </SidebarInset>
   );

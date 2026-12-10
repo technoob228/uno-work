@@ -23,7 +23,7 @@ vi.mock("../ui/sidebar", () => ({
 const { FluidBotView } = await import("./FluidBotView");
 
 describe("FluidBotView", () => {
-  it("renders bot stream with model route pills, active tasks shelf and memory toggle", async () => {
+  it("renders a calm conversation with one active-tasks line and a memory toggle", async () => {
     const demo = createDemoFluidBotsStore();
     const bots = await demo.listBots();
     const stream = await demo.getStream("jarvis");
@@ -42,15 +42,14 @@ describe("FluidBotView", () => {
       </QueryClientProvider>,
     );
 
-    expect(html).toContain("Джарвис");
-    expect(html).toContain("engine: fluid");
-    expect(html).toContain("В работе сейчас");
-    expect(html).toContain("Отвязать VPS от клиентского релиза 0.0.205");
-    expect(html).toContain("Gemini · gemini-3-flash · voice");
-    expect(html).toContain("Уточнить");
-    expect(html).toContain("Отменить");
-    expect(html).toContain("Память");
-    expect(html).toContain("Новый бот");
-    expect(html).toContain("Из Hermes");
+    expect(html).toContain("Jarvis");
+    expect(html).toContain("2 active");
+    expect(html).toContain("Fix VPS version check, Uno Cut 4K proxy");
+    expect(html).toContain("Gemini · ");
+    expect(html).toContain("Memory");
+    expect(html).toContain('aria-label="Bot options"');
+    expect(html).toContain('placeholder="Message Jarvis"');
+    expect(html).not.toContain("engine: fluid");
+    expect(html).not.toMatch(/[А-Яа-яЁё]/);
   });
 });

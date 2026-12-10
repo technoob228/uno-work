@@ -24,27 +24,27 @@ export interface Uno2TopEntityDescriptor {
 export const UNO2_TOP_ENTITIES: readonly Uno2TopEntityDescriptor[] = [
   {
     id: "bots",
-    label: "Боты",
+    label: "Bots",
     to: "/bots",
-    description: "Постоянные флюидные боты с фоновыми задачами и памятью",
+    description: "Assistants that live in the cloud, with background tasks and memory",
   },
   {
     id: "apps",
-    label: "Приложения",
+    label: "Apps",
     to: "/apps",
-    description: "Флюидные приложения (Uno Cut, Spark, рендер-фермы)",
+    description: "Software that spans your Mac, cloud functions and render workers",
   },
   {
     id: "ai-sources",
-    label: "AI Sources",
+    label: "AI",
     to: "/ai-sources",
-    description: "Единый пул токенов, мультиаккаунтов и харнесс-узлов",
+    description: "Your AI accounts, shared by every bot and computer",
   },
   {
     id: "computers",
-    label: "Компьютеры",
+    label: "Computers",
     to: "/computers",
-    description: "Подключённые руки: Mac, внешние VPS, облачные ВМ",
+    description: "Your Mac, outside servers and cloud computers in one list",
   },
 ] as const;
 
@@ -136,9 +136,9 @@ export function summarizeAISourcesForSidebar(
 
   const label =
     sources.length === 0
-      ? "не настроены"
+      ? "Not set up"
       : cooldown > 0
-        ? `${ready} ready · ${cooldown} перелив`
+        ? `${ready} ready, ${cooldown} cooling down`
         : `${ready} ready`;
 
   return {
@@ -256,7 +256,7 @@ export function isManualWorkbenchThreadPath(pathname: string): boolean {
 }
 
 /**
- * Secondary "Сессии / Верстак" section is collapsed by default so the user
+ * Secondary "Threads" section is collapsed by default so the user
  * never faces "which thread do I write into?", and expands either by explicit
  * click or when the user opens a manual thread directly.
  */

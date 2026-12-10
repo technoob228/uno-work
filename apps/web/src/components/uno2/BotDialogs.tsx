@@ -1,13 +1,17 @@
 /**
- * Dialogs for creating a new Fluid Bot and importing an existing Hermes
- * assistant (`SOUL.md`, `MEMORY.md`, `daily_logs`) into the cloud BotStore.
+ * Dialogs for creating a new bot and bringing over an existing Hermes
+ * assistant (`SOUL.md`, `MEMORY.md`, daily logs) into the cloud BotStore.
+ *
+ * Kept deliberately short: a name, what the bot does, its projects and how
+ * thorough its background tasks should be. Every bot may use every connected
+ * computer by default; narrower access lives in the bot's settings.
  *
  * @module components/uno2/BotDialogs
  */
-import { useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 
+import { cn } from "../../lib/utils";
 import { useBotMutations } from "../../uno2/useUno2Data";
-import { Button } from "../ui/button";
 import {
   Dialog,
   DialogDescription,
@@ -19,8 +23,38 @@ import {
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { PrimaryButton, QuietButton } from "./uno2Layout";
 
-const EMOJI_CHOICES = ["🧠", "🤖", "☁️", "🎬", "🛡️", "⚡", "🧭", "🛠️"] as const;
+/** The API still stores an icon; the UI shows a monogram instead. */
+const DEFAULT_BOT_EMOJI = "🤖";
+
+const WORKER_TIERS = [
+  { id: "coder", title: "Fast", desc: "Quick, focused changes" },
+  { id: "deep", title: "Thorough", desc: "Careful analysis and planning" },
+] as const;
+
+function Field(props: {
+  readonly id: string;
+  readonly label: string;
+  readonly hint?: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label className="text-xs font-medium text-foreground" htmlFor={props.id}>
+        {props.label}
+        {props.hint ? (
+          <span className="ms-1.5 font-normal text-muted-foreground">{props.hint}</span>
+        ) : null}
+      </label>
+      {props.children}
+    </div>
+  );
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 export function CreateBotDialog(props: {
   readonly open: boolean;
@@ -29,13 +63,11 @@ export function CreateBotDialog(props: {
 }) {
   const { createBot } = useBotMutations();
   const [name, setName] = useState("");
-  const [emoji, setEmoji] = useState<string>("🤖");
   const [role, setRole] = useState("");
   const [projectsText, setProjectsText] = useState("uno-2.0");
-  const [computersText, setComputersText] = useState("*");
   const [workerTier, setWorkerTier] = useState<"coder" | "deep">("coder");
 
-  const handleSubmit = async (event: React.FormEvent) => {
+  const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!name.trim() || !role.trim()) return;
     try {
@@ -43,23 +75,15 @@ export function CreateBotDialog(props: {
         .split(",")
         .map((item) => item.trim())
         .filter(Boolean);
-      const allowedComputers = computersText
-        .split(",")
-        .map((item) => item.trim())
-        .filter(Boolean);
       const created = await createBot.mutateAsync({
         name: name.trim(),
-        emoji,
+        emoji: DEFAULT_BOT_EMOJI,
         role: role.trim(),
         projects,
-        allowed_computers: allowedComputers.length > 0 ? allowedComputers : ["*"],
+        allowed_computers: ["*"],
         worker_tier: workerTier,
       });
-      toastManager.add({
-        type: "success",
-        title: `Бот «${created.name}» создан`,
-        description: "Хранится в облачном BotStore (KV + S3) без привязки к ВМ.",
-      });
+      toastManager.add({ type: "success", title: `${created.name} is ready` });
       props.onOpenChange(false);
       setName("");
       setRole("");
@@ -67,142 +91,90 @@ export function CreateBotDialog(props: {
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: "Не удалось создать бота",
-        description: error instanceof Error ? error.message : String(error),
+        title: "Couldn't create the bot",
+        description: errorText(error),
       });
     }
   };
 
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogPopup className="max-w-lg" data-testid="create-bot-dialog">
+      <DialogPopup className="max-w-[460px]" data-testid="create-bot-dialog">
         <DialogHeader>
-          <DialogTitle>Новый Флюидный Бот</DialogTitle>
+          <DialogTitle>New bot</DialogTitle>
           <DialogDescription>
-            Живёт в облаке (KV + S3), отвечает мгновенным Голосом и выносит работу в сфокусированные
-            задачи без компактов.
+            It answers right away and hands longer work to background tasks.
           </DialogDescription>
         </DialogHeader>
         <form
           id="uno2-create-bot-form"
-          className="flex flex-col gap-3.5 px-6 pb-4"
+          className="flex flex-col gap-4 px-6 pb-5"
           onSubmit={(event) => void handleSubmit(event)}
         >
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-foreground">Иконка</span>
-            <div className="flex flex-wrap gap-1.5">
-              {EMOJI_CHOICES.map((choice) => (
-                <button
-                  key={choice}
-                  type="button"
-                  onClick={() => setEmoji(choice)}
-                  className={
-                    emoji === choice
-                      ? "grid size-8 cursor-pointer place-items-center rounded-lg border border-primary bg-primary/12 text-base"
-                      : "grid size-8 cursor-pointer place-items-center rounded-lg border border-border bg-card text-base hover:bg-accent"
-                  }
-                >
-                  {choice}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium" htmlFor="uno2-bot-name">
-              Имя бота
-            </label>
+          <Field id="uno2-bot-name" label="Name">
             <Input
               id="uno2-bot-name"
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder="Например: Продуктовый аналитик"
+              placeholder="Product analyst"
               required
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium" htmlFor="uno2-bot-role">
-              Роль и границы
-            </label>
+          <Field id="uno2-bot-role" label="What it does">
             <Textarea
               id="uno2-bot-role"
               value={role}
               onChange={(event) => setRole(event.target.value)}
-              placeholder="За что отвечает бот, какие решения принимает сам, что эскалирует"
+              placeholder="What it owns, what it decides on its own, and when it should ask you"
               rows={3}
               required
             />
-          </div>
+          </Field>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-medium" htmlFor="uno2-bot-projects">
-                Проекты (через запятую)
-              </label>
-              <Input
-                id="uno2-bot-projects"
-                value={projectsText}
-                onChange={(event) => setProjectsText(event.target.value)}
-                placeholder="uno-2.0, fishcode"
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-medium" htmlFor="uno2-bot-computers">
-                Разрешённые руки
-              </label>
-              <Input
-                id="uno2-bot-computers"
-                value={computersText}
-                onChange={(event) => setComputersText(event.target.value)}
-                placeholder="* или computer:macbook-pro"
-              />
-            </div>
-          </div>
+          <Field id="uno2-bot-projects" label="Projects" hint="comma-separated">
+            <Input
+              id="uno2-bot-projects"
+              value={projectsText}
+              onChange={(event) => setProjectsText(event.target.value)}
+              placeholder="uno-2.0, website"
+            />
+          </Field>
 
           <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium">Класс интеллекта для задач</span>
+            <span className="text-xs font-medium text-foreground">Background tasks</span>
             <div className="grid grid-cols-2 gap-2">
-              {(
-                [
-                  { id: "coder", title: "coder", desc: "Быстрый исполнитель кода" },
-                  { id: "deep", title: "deep", desc: "Глубокий анализ и архитектура" },
-                ] as const
-              ).map((option) => (
+              {WORKER_TIERS.map((option) => (
                 <button
                   key={option.id}
                   type="button"
+                  aria-pressed={workerTier === option.id}
                   onClick={() => setWorkerTier(option.id)}
-                  className={
+                  className={cn(
+                    "flex cursor-pointer flex-col rounded-lg border px-3 py-2 text-left transition-colors",
                     workerTier === option.id
-                      ? "flex cursor-pointer flex-col rounded-xl border border-primary bg-primary/10 px-3 py-2 text-left"
-                      : "flex cursor-pointer flex-col rounded-xl border border-border bg-card px-3 py-2 text-left hover:bg-accent/60"
-                  }
+                      ? "border-foreground/30 bg-muted/60"
+                      : "border-border bg-background hover:bg-muted/40",
+                  )}
                 >
-                  <span className="text-xs font-semibold">{option.title}</span>
-                  <span className="text-[11px] text-muted-foreground">{option.desc}</span>
+                  <span className="text-[13px] font-medium text-foreground">{option.title}</span>
+                  <span className="text-xs text-muted-foreground">{option.desc}</span>
                 </button>
               ))}
             </div>
           </div>
         </form>
         <DialogFooter>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => props.onOpenChange(false)}
-            disabled={createBot.isPending}
-          >
-            Отмена
-          </Button>
-          <Button
-            size="sm"
+          <QuietButton onClick={() => props.onOpenChange(false)} disabled={createBot.isPending}>
+            Cancel
+          </QuietButton>
+          <PrimaryButton
             type="submit"
             form="uno2-create-bot-form"
             disabled={createBot.isPending || !name.trim() || !role.trim()}
           >
-            {createBot.isPending ? "Создаю…" : "Создать бота"}
-          </Button>
+            {createBot.isPending ? "Creating…" : "Create bot"}
+          </PrimaryButton>
         </DialogFooter>
       </DialogPopup>
     </Dialog>
@@ -215,12 +187,12 @@ export function ImportHermesDialog(props: {
   readonly onImported?: (botId: string) => void;
 }) {
   const { importHermes } = useBotMutations();
-  const [name, setName] = useState("Джарвис (из Hermes)");
+  const [name, setName] = useState("Jarvis (from Hermes)");
   const [soulMd, setSoulMd] = useState("");
   const [memoryMd, setMemoryMd] = useState("");
   const [dailyLogs, setDailyLogs] = useState("");
 
-  const handleSubmit = async (event: React.FormEvent) => {
+  const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!name.trim() || !soulMd.trim()) return;
     try {
@@ -232,8 +204,8 @@ export function ImportHermesDialog(props: {
       });
       toastManager.add({
         type: "success",
-        title: `Импортирован бот «${imported.name}»`,
-        description: "SOUL.md и MEMORY.md перенесены в облачный BotStore (engine: fluid).",
+        title: `${imported.name} moved over`,
+        description: "Its role and memory came along. The old assistant is untouched.",
       });
       props.onOpenChange(false);
       setSoulMd("");
@@ -243,93 +215,74 @@ export function ImportHermesDialog(props: {
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: "Не удалось импортировать из Hermes",
-        description: error instanceof Error ? error.message : String(error),
+        title: "Couldn't import from Hermes",
+        description: errorText(error),
       });
     }
   };
 
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogPopup className="max-w-lg" data-testid="import-hermes-dialog">
+      <DialogPopup className="max-w-[460px]" data-testid="import-hermes-dialog">
         <DialogHeader>
-          <DialogTitle>Импорт из Hermes</DialogTitle>
+          <DialogTitle>Import from Hermes</DialogTitle>
           <DialogDescription>
-            Мягкая миграция старого ассистента с ВМ в Флюидного Бота (POST /v1/bots/import-hermes).
-            Старый ассистент не удаляется.
+            Bring an existing assistant over with its role and memory. The original stays as it is.
           </DialogDescription>
         </DialogHeader>
         <form
           id="uno2-import-hermes-form"
-          className="flex flex-col gap-3 px-6 pb-4"
+          className="flex flex-col gap-4 px-6 pb-5"
           onSubmit={(event) => void handleSubmit(event)}
         >
-          <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium" htmlFor="hermes-name">
-              Имя нового бота
-            </label>
+          <Field id="hermes-name" label="Name">
             <Input
               id="hermes-name"
               value={name}
               onChange={(event) => setName(event.target.value)}
               required
             />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium" htmlFor="hermes-soul">
-              SOUL.md (роль и границы)
-            </label>
+          </Field>
+          <Field id="hermes-soul" label="Role" hint="SOUL.md">
             <Textarea
               id="hermes-soul"
               value={soulMd}
               onChange={(event) => setSoulMd(event.target.value)}
-              placeholder="# SOUL&#10;Главный ассистент Миши по стартапу UNO..."
+              placeholder="Paste the contents of SOUL.md"
               rows={4}
               required
             />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium" htmlFor="hermes-memory">
-              MEMORY.md (опционально)
-            </label>
+          </Field>
+          <Field id="hermes-memory" label="Memory" hint="MEMORY.md, optional">
             <Textarea
               id="hermes-memory"
               value={memoryMd}
               onChange={(event) => setMemoryMd(event.target.value)}
-              placeholder="- Решение по Uno 2.0&#10;- Предпочтения по отчётам"
+              placeholder="Paste the contents of MEMORY.md"
               rows={3}
             />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium" htmlFor="hermes-daily">
-              Дневники / daily_logs (опционально)
-            </label>
+          </Field>
+          <Field id="hermes-daily" label="Recent notes" hint="optional">
             <Textarea
               id="hermes-daily"
               value={dailyLogs}
               onChange={(event) => setDailyLogs(event.target.value)}
-              placeholder="Свежие заметки из дневников Hermes для дистилляции"
+              placeholder="Recent daily notes worth keeping"
               rows={2}
             />
-          </div>
+          </Field>
         </form>
         <DialogFooter>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => props.onOpenChange(false)}
-            disabled={importHermes.isPending}
-          >
-            Отмена
-          </Button>
-          <Button
-            size="sm"
+          <QuietButton onClick={() => props.onOpenChange(false)} disabled={importHermes.isPending}>
+            Cancel
+          </QuietButton>
+          <PrimaryButton
             type="submit"
             form="uno2-import-hermes-form"
             disabled={importHermes.isPending || !name.trim() || !soulMd.trim()}
           >
-            {importHermes.isPending ? "Импортирую…" : "Импортировать в облако"}
-          </Button>
+            {importHermes.isPending ? "Importing…" : "Import"}
+          </PrimaryButton>
         </DialogFooter>
       </DialogPopup>
     </Dialog>

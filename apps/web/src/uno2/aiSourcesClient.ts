@@ -40,33 +40,33 @@ export const AI_SOURCE_PROVIDER_LABELS: Readonly<Record<AISourceProvider, string
   openai: "OpenAI",
   openrouter: "OpenRouter",
   uno: "Uno AI",
-  custom: "Свой / vLLM",
+  custom: "Custom",
 };
 
 export const AI_SOURCE_KIND_LABELS: Readonly<Record<AISourceKind, string>> = {
-  api_key: "API-ключ",
-  oauth_gateway: "OAuth",
-  harness_host: "Харнесс-узел",
+  api_key: "API key",
+  oauth_gateway: "Sign-in",
+  harness_host: "AI host",
 };
 
 export const AI_SOURCE_ROLE_META: Readonly<
   Record<AISourceRole, { readonly label: string; readonly description: string }>
 > = {
   voice: {
-    label: "Голос бота (voice)",
-    description: "Быстрый микротред на каждое сообщение (1–2 с)",
+    label: "Quick replies",
+    description: "Answers every message in a second or two",
   },
   coder: {
-    label: "Исполнитель кода (coder)",
-    description: "Сфокусированные рабочие задачи без компактов",
+    label: "Coding",
+    description: "Focused work on code and computers",
   },
   deep: {
-    label: "Глубокий анализ (deep)",
-    description: "Архитектура, сложный дебаг и планирование",
+    label: "Deep thinking",
+    description: "Architecture, hard bugs and planning",
   },
   distill: {
-    label: "Дистилляция памяти (distill)",
-    description: "Фоновая выжимка устойчивых фактов и решений",
+    label: "Memory",
+    description: "Keeps lasting notes and decisions",
   },
 };
 
@@ -118,9 +118,9 @@ export function formatCooldownRemaining(
   const hours = Math.floor(secs / 3600);
   const mins = Math.floor((secs % 3600) / 60);
   const remSecs = secs % 60;
-  if (hours > 0) return `${hours}ч ${mins}м`;
-  if (mins > 0) return `${mins}м ${String(remSecs).padStart(2, "0")}с`;
-  return `${remSecs}с`;
+  if (hours > 0) return `${hours}h ${mins}m`;
+  if (mins > 0) return `${mins}m ${String(remSecs).padStart(2, "0")}s`;
+  return `${remSecs}s`;
 }
 
 export interface RoleRouteResolution {
@@ -204,15 +204,15 @@ export function groupSourcesByProvider(
 }
 
 export function validateCreateAISourceInput(input: CreateAISourceInput): string | null {
-  if (!input.label.trim()) return "Укажите название источника.";
-  if (!input.account_tag.trim()) return "Укажите тег аккаунта (например, personal или work).";
-  if (input.roles.length === 0) return "Выберите хотя бы одну роль интеллекта.";
-  if (!input.default_model.trim()) return "Укажите модель по умолчанию.";
+  if (!input.label.trim()) return "Give this account a name.";
+  if (!input.account_tag.trim()) return "Say whose account this is, for example personal or work.";
+  if (input.roles.length === 0) return "Pick at least one job for this account.";
+  if (!input.default_model.trim()) return "Enter a default model.";
   if (input.kind === "api_key" && !(input.api_key?.trim() || input.secret?.trim())) {
-    return "Для типа «API-ключ» необходимо указать ключ.";
+    return "Paste the API key.";
   }
   if (input.kind === "harness_host" && !input.harness_host_box_id && !input.computer_id?.trim()) {
-    return "Для «Харнесс-узла» выберите выделенный компьютер или Box ID.";
+    return "Pick the computer that will run this AI account.";
   }
   return null;
 }
@@ -232,7 +232,7 @@ function seedDemoAISources(): AISourcesSnapshot {
     sources: [
       {
         id: "aisrc_gemini_personal",
-        label: "Gemini · личный Ultra",
+        label: "Gemini · Personal Ultra",
         provider: "gemini",
         kind: "oauth_gateway",
         account_tag: "personal",
@@ -250,7 +250,7 @@ function seedDemoAISources(): AISourcesSnapshot {
       },
       {
         id: "aisrc_anthropic_work",
-        label: "Claude Code · рабочий Max",
+        label: "Claude · Work Max",
         provider: "anthropic",
         kind: "harness_host",
         account_tag: "work",
@@ -261,7 +261,7 @@ function seedDemoAISources(): AISourcesSnapshot {
         base_url: "",
         harness_host_box_id: 101,
         computer_id: "harness-box",
-        harness_host_label: "harness-box (Always-On · без локального исполнения)",
+        harness_host_label: "harness-box",
         status: "ready",
         cooldown_until: null,
         last_error: "",
@@ -270,7 +270,7 @@ function seedDemoAISources(): AISourcesSnapshot {
       },
       {
         id: "aisrc_anthropic_personal",
-        label: "Claude Code · личный Pro",
+        label: "Claude · Personal Pro",
         provider: "anthropic",
         kind: "harness_host",
         account_tag: "personal",
@@ -281,16 +281,16 @@ function seedDemoAISources(): AISourcesSnapshot {
         base_url: "",
         harness_host_box_id: 204,
         computer_id: "macbook-pro",
-        harness_host_label: "MacBook Pro (резервный харнесс-узел)",
+        harness_host_label: "MacBook Pro",
         status: "cooldown",
         cooldown_until: cooldownIso,
-        last_error: "429 quota window reached — автоматический перелив на рабочий Max",
+        last_error: "Usage limit reached — Work Max is covering",
         created_at: "2026-12-03T10:00:00Z",
         updated_at: isoNow,
       },
       {
         id: "aisrc_openai_work",
-        label: "OpenAI API · рабочий",
+        label: "OpenAI · Work API key",
         provider: "openai",
         kind: "api_key",
         account_tag: "work",
@@ -309,7 +309,7 @@ function seedDemoAISources(): AISourcesSnapshot {
       },
       {
         id: "aisrc_openrouter_fallback",
-        label: "OpenRouter · резервный пул",
+        label: "OpenRouter · Shared backup",
         provider: "openrouter",
         kind: "api_key",
         account_tag: "shared",
@@ -424,7 +424,7 @@ export function createDemoAISourcesStore(): AISourcesClient {
           return updated;
         }),
       };
-      if (!updated) throw new Error(`Источник "${id}" не найден.`);
+      if (!updated) throw new Error(`AI account "${id}" not found.`);
       return updated;
     },
     async deleteSource(id) {
@@ -448,13 +448,13 @@ export function createDemoAISourcesStore(): AISourcesClient {
             ...src,
             status: "cooldown",
             cooldown_until: cooldownUntil,
-            last_error: input.reason ?? "429 quota cooldown — перелив активен",
+            last_error: input.reason ?? "Usage limit reached",
             updated_at: new Date(now).toISOString(),
           };
           return updated;
         }),
       };
-      if (!updated) throw new Error(`Источник "${id}" не найден.`);
+      if (!updated) throw new Error(`AI account "${id}" not found.`);
       return updated;
     },
   };
@@ -510,7 +510,7 @@ export function createAISourcesClient(options: AISourcesClientOptions = {}): AIS
         mode = "demo";
         return fallback();
       }
-      throw new Error("AI Sources API недоступен: войдите в аккаунт Uno.");
+      throw new Error("Sign in to your Uno account to manage AI accounts.");
     } catch (error) {
       if (fallbackToDemo) {
         mode = "demo";

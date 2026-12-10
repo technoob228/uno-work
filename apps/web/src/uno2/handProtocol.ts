@@ -81,16 +81,16 @@ export function evaluateHandProtocolCompatibility(input: {
     const parsed = parseHandProtocol(normalized);
     const direction =
       parsed && parsed.major > 1
-        ? "Обновите клиент Uno Work: узел использует более новую версию протокола."
-        : "Обновите агент uno-connect на этом компьютере: протокол несовместим.";
+        ? "Update Uno Work: this computer uses a newer connection protocol."
+        : "Update the Uno connector on this computer.";
 
     return {
       status: "incompatible",
       compatible: false,
       requiresUpdate: true,
       protocol: normalized,
-      badgeLabel: `${normalized} (несовместим)`,
-      warning: `Несовместимый протокол ${normalized} (клиент поддерживает ${HAND_PROTOCOL_V1}). ${direction}`,
+      badgeLabel: `${normalized} (incompatible)`,
+      warning: `This computer can't talk to this version of Uno Work. ${direction}`,
     };
   }
 

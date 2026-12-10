@@ -5205,7 +5205,7 @@ export default function Sidebar() {
               <SidebarGroup className="shrink-0 px-[var(--sidebar-content-inset)] pt-0.5 pb-0 empty:hidden">
                 <SidebarSetupRow />
               </SidebarGroup>
-              <Uno2SidebarNav threadCount={totalThreadCount} workbenchSlot={dChatList(false)} />
+              <Uno2SidebarNav workbenchSlot={dChatList(false)} />
             </>
           ) : (
             <>
@@ -5228,7 +5228,7 @@ export default function Sidebar() {
                 <div
                   ref={dPanelRef}
                   role="dialog"
-                  aria-label={unoWorkV2 ? "Сессии / Верстак" : "Chats"}
+                  aria-label={unoWorkV2 ? "Threads" : "Chats"}
                   data-testid="sidebar-chats-panel"
                   onPointerEnter={() => sidebarDPanel.enterPanel()}
                   onPointerLeave={() => sidebarDPanel.leave()}
@@ -5242,7 +5242,7 @@ export default function Sidebar() {
                 >
                   <div className="flex h-11 shrink-0 items-center gap-2 px-4 pt-1">
                     <span className="flex-1 text-sm font-semibold">
-                      {unoWorkV2 ? "Сессии / Верстак" : "Chats"}
+                      {unoWorkV2 ? "Threads" : "Chats"}
                     </span>
                     <Tooltip>
                       <TooltipTrigger

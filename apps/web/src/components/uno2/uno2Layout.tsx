@@ -1,0 +1,226 @@
+/**
+ * Calm layout primitives shared by the Uno Work 2.0 screens (Bots, Apps, AI,
+ * Computers). Modeled on the native Settings pages: one centered column, a
+ * quiet uppercase section label, and ONE bordered card per section with
+ * `divide-y` rows — never cards inside cards, never colored side stripes.
+ *
+ * Buttons: one solid `PrimaryButton` per view at most (foreground on
+ * background, never the indigo brand fill); everything else is `QuietButton`.
+ *
+ * @module components/uno2/uno2Layout
+ */
+import { MoreHorizontalIcon } from "lucide-react";
+import type { ButtonHTMLAttributes, ReactNode } from "react";
+
+import { isElectron } from "../../env";
+import { cn } from "../../lib/utils";
+import { SidebarShowButton } from "../sidebar/SidebarShowButton";
+import { MenuTrigger } from "../ui/menu";
+import { SidebarInset } from "../ui/sidebar";
+
+/** Thin 48px top strip: window drag area + the "show sidebar" affordance. */
+export function Uno2TopBar(props: {
+  readonly children?: ReactNode;
+  readonly actions?: ReactNode;
+  readonly bordered?: boolean;
+}) {
+  return (
+    <header
+      className={cn(
+        "flex h-12 shrink-0 items-center gap-2 px-4 sm:px-5",
+        props.bordered && "border-b border-border",
+        isElectron && "drag-region",
+      )}
+    >
+      <div className="no-drag empty:hidden">
+        <SidebarShowButton />
+      </div>
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">{props.children}</div>
+      {props.actions ? (
+        <div className="no-drag flex shrink-0 items-center gap-1">{props.actions}</div>
+      ) : null}
+    </header>
+  );
+}
+
+/** Full-height screen shell with a scrolling centered column. */
+export function Uno2Page(props: {
+  readonly testId: string;
+  readonly width?: "narrow" | "wide";
+  readonly children: ReactNode;
+  readonly overlay?: ReactNode;
+}) {
+  return (
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden bg-background text-foreground">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid={props.testId}>
+        <Uno2TopBar />
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div
+            className={cn(
+              "mx-auto flex w-full flex-col gap-9 px-6 pt-4 pb-16",
+              props.width === "wide" ? "max-w-[720px]" : "max-w-[680px]",
+            )}
+          >
+            {props.children}
+          </div>
+        </div>
+      </div>
+      {props.overlay}
+    </SidebarInset>
+  );
+}
+
+/** Page title + one short muted line + (optional) one action on the right. */
+export function Uno2PageHeader(props: {
+  readonly title: string;
+  readonly description: string;
+  readonly action?: ReactNode;
+}) {
+  return (
+    <div className="flex items-end justify-between gap-6">
+      <div className="min-w-0">
+        <h1 className="text-xl font-semibold tracking-[-0.01em] text-foreground">{props.title}</h1>
+        <p className="mt-1 text-sm text-muted-foreground">{props.description}</p>
+      </div>
+      {props.action ? <div className="shrink-0">{props.action}</div> : null}
+    </div>
+  );
+}
+
+/** Quiet uppercase label + ONE `rounded-xl border bg-card divide-y` container. */
+export function Uno2Section(props: {
+  readonly label: string;
+  readonly aside?: ReactNode;
+  readonly testId?: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <section className="flex flex-col gap-2.5" data-testid={props.testId}>
+      <div className="flex h-5 items-center justify-between px-1">
+        <h2 className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
+          {props.label}
+        </h2>
+        {props.aside ? <div className="text-xs text-muted-foreground">{props.aside}</div> : null}
+      </div>
+      <div className="overflow-hidden rounded-xl border border-border bg-card divide-y divide-border">
+        {props.children}
+      </div>
+    </section>
+  );
+}
+
+/** One row inside a section card: leading slot, title, one muted line, trailing controls. */
+export function Uno2Row(props: {
+  readonly leading?: ReactNode;
+  readonly title: ReactNode;
+  readonly description?: ReactNode;
+  readonly trailing?: ReactNode;
+  readonly testId?: string;
+  readonly children?: ReactNode;
+}) {
+  return (
+    <div data-testid={props.testId} className="px-5 py-3.5">
+      <div className="flex items-center gap-3.5">
+        {props.leading}
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium text-foreground">{props.title}</div>
+          {props.description ? (
+            <div className="mt-0.5 text-[13px] leading-snug text-muted-foreground">
+              {props.description}
+            </div>
+          ) : null}
+        </div>
+        {props.trailing ? (
+          <div className="flex shrink-0 items-center gap-2">{props.trailing}</div>
+        ) : null}
+      </div>
+      {props.children}
+    </div>
+  );
+}
+
+/** Monochrome rounded tile for a Lucide icon (16px). */
+export function Uno2IconTile(props: { readonly children: ReactNode }) {
+  return (
+    <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-border bg-background text-foreground/75 [&_svg]:size-4">
+      {props.children}
+    </span>
+  );
+}
+
+/** One-letter monochrome monogram used for bots instead of emoji. */
+export function BotMonogram(props: { readonly name: string; readonly size?: "sm" | "md" }) {
+  const letter = props.name.trim().charAt(0).toUpperCase() || "B";
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "grid shrink-0 place-items-center rounded-full border border-border bg-background font-medium text-foreground/70",
+        props.size === "md" ? "size-7 text-xs" : "size-5 text-[10px]",
+      )}
+    >
+      {letter}
+    </span>
+  );
+}
+
+/** Switch override: checked state in foreground ink, never the indigo brand fill. */
+export const CALM_SWITCH_CLASS = "data-checked:bg-foreground";
+
+const PRIMARY_CLASS =
+  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-foreground px-3 text-[13px] font-medium text-background transition-colors hover:bg-foreground/90 disabled:cursor-default disabled:opacity-50 [&_svg]:size-3.5";
+
+const QUIET_CLASS =
+  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-[13px] font-medium text-foreground transition-colors hover:bg-muted/50 disabled:cursor-default disabled:opacity-50 [&_svg]:size-3.5";
+
+export function PrimaryButton({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button type="button" {...props} className={cn(PRIMARY_CLASS, className)} />;
+}
+
+export function QuietButton({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button type="button" {...props} className={cn(QUIET_CLASS, className)} />;
+}
+
+/** Borderless text action (`Steer`, `Regenerate`). */
+export function TextAction({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button
+      type="button"
+      {...props}
+      className={cn(
+        "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md text-xs font-medium text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default disabled:opacity-50 [&_svg]:size-3",
+        className,
+      )}
+    />
+  );
+}
+
+/** Subtle `···` trigger for a `<Menu>`. */
+export function MoreMenuTrigger(props: { readonly label: string; readonly testId?: string }) {
+  return (
+    <MenuTrigger
+      aria-label={props.label}
+      data-testid={props.testId}
+      className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground data-[popup-open]:bg-muted/60"
+    >
+      <MoreHorizontalIcon className="size-4" />
+    </MenuTrigger>
+  );
+}
+
+/** A small status dot: green for good, amber for attention, grey for off. */
+export function StatusDot(props: { readonly tone: "ok" | "attention" | "off" }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "inline-block size-1.5 shrink-0 rounded-full",
+        props.tone === "ok"
+          ? "bg-success"
+          : props.tone === "attention"
+            ? "bg-warning"
+            : "bg-muted-foreground/40",
+      )}
+    />
+  );
+}

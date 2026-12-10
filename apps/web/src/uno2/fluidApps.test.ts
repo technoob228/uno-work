@@ -13,7 +13,7 @@ describe("fluidApps", () => {
   });
 
   it("filters fluid apps by search query and capability", () => {
-    expect(filterFluidApps(BUILTIN_FLUID_APPS, "рендер").map((a) => a.id)).toEqual(["uno-cut"]);
+    expect(filterFluidApps(BUILTIN_FLUID_APPS, "render").map((a) => a.id)).toEqual(["uno-cut"]);
     expect(filterFluidApps(BUILTIN_FLUID_APPS, "", "render_farm").map((a) => a.id)).toEqual([
       "uno-cut",
     ]);
