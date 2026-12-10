@@ -1,9 +1,16 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   createDemoFluidBotsStore,
   createFluidBotsClient,
+  FLUID_BOTS_KEY_STORAGE_KEY,
+  FLUID_BOTS_URL_STORAGE_KEY,
+  getSharedFluidBotsClient,
   isActiveBotTask,
+  resetSharedFluidBotsClient,
+  resolveFluidBotsApiKey,
+  resolveFluidBotsBaseUrl,
+  syncFluidBotsParamsFromUrl,
 } from "./fluidBotsClient";
 
 describe("fluidBotsClient (demo fallback)", () => {
@@ -173,4 +180,76 @@ describe("fluidBotsClient (live HTTP contract)", () => {
     expect(client.getMode()).toBe("demo");
     expect(bots.length).toBeGreaterThan(0);
   });
+
+  it("reads ?botsUrl and ?botsKey URL params, persists them, and sends X-Bot-Api-Key header", async () => {
+    const originalWindow = globalThis.window;
+    const storage = new Map<string, string>();
+    const fakeWindow = {
+      location: {
+        search: "?botsUrl=https%3A%2F%2Funo-fluid-bot.spark.uno4.me%2F&botsKey=bot_secret_42",
+      },
+      localStorage: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          storage.set(key, value);
+        },
+        removeItem: (key: string) => {
+          storage.delete(key);
+        },
+      },
+    };
+    Object.defineProperty(globalThis, "window", {
+      value: fakeWindow,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      resetSharedFluidBotsClient();
+      const parsed = syncFluidBotsParamsFromUrl();
+      expect(parsed).toEqual({
+        botsUrl: "https://uno-fluid-bot.spark.uno4.me",
+        botsKey: "bot_secret_42",
+      });
+      expect(storage.get(FLUID_BOTS_URL_STORAGE_KEY)).toBe("https://uno-fluid-bot.spark.uno4.me");
+      expect(storage.get(FLUID_BOTS_KEY_STORAGE_KEY)).toBe("bot_secret_42");
+
+      // Clearing search still resolves from persisted localStorage.
+      fakeWindow.location.search = "";
+      expect(resolveFluidBotsBaseUrl()).toBe("https://uno-fluid-bot.spark.uno4.me");
+      expect(resolveFluidBotsApiKey()).toBe("bot_secret_42");
+
+      const shared = getSharedFluidBotsClient();
+      expect(shared.getBaseUrl()).toBe("https://uno-fluid-bot.spark.uno4.me");
+      expect(shared.getApiKey()).toBe("bot_secret_42");
+
+      let sentHeader: string | null = null;
+      const fetchImpl = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const headers = new Headers(init?.headers);
+        sentHeader = headers.get("X-Bot-Api-Key");
+        return new Response(JSON.stringify({ bots: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as unknown as typeof fetch;
+
+      const liveClient = createFluidBotsClient({
+        fetchImpl,
+        fallbackToDemo: false,
+      });
+      await liveClient.listBots();
+      expect(sentHeader).toBe("bot_secret_42");
+    } finally {
+      resetSharedFluidBotsClient();
+      Object.defineProperty(globalThis, "window", {
+        value: originalWindow,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+});
+
+afterEach(() => {
+  resetSharedFluidBotsClient();
 });

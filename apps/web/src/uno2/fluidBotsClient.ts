@@ -22,11 +22,13 @@ import type {
 } from "./types";
 
 export const FLUID_BOTS_URL_STORAGE_KEY = "uno2:fluid-bots-url";
+export const FLUID_BOTS_KEY_STORAGE_KEY = "uno2:fluid-bots-key";
 
 export type ClientTransportMode = "live" | "demo";
 
 export interface FluidBotsClientOptions {
   readonly baseUrl?: string | null | undefined;
+  readonly apiKey?: string | null | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
   readonly fallbackToDemo?: boolean | undefined;
   readonly authToken?: string | null | undefined;
@@ -35,6 +37,7 @@ export interface FluidBotsClientOptions {
 export interface FluidBotsClient {
   readonly getMode: () => ClientTransportMode;
   readonly getBaseUrl: () => string | null;
+  readonly getApiKey: () => string | null;
   readonly listBots: () => Promise<readonly BotProfile[]>;
   readonly createBot: (input: CreateBotInput) => Promise<BotProfile>;
   readonly updateBot: (botId: string, patch: UpdateBotInput) => Promise<BotProfile>;
@@ -54,19 +57,96 @@ export interface FluidBotsClient {
   readonly importHermes: (input: ImportHermesInput) => Promise<BotProfile>;
 }
 
-export function resolveFluidBotsBaseUrl(explicit?: string | null): string | null {
-  if (explicit !== undefined) {
-    const trimmed = explicit?.trim() ?? "";
-    return trimmed ? trimmed.replace(/\/+$/, "") : null;
+function normalizeBaseUrl(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim() ?? "";
+  return trimmed ? trimmed.replace(/\/+$/, "") : null;
+}
+
+function normalizeApiKey(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim() ?? "";
+  return trimmed || null;
+}
+
+export interface FluidBotsUrlParams {
+  readonly botsUrl: string | null;
+  readonly botsKey: string | null;
+}
+
+/**
+ * Reads `?botsUrl=...&botsKey=...` from the current URL query string (or a
+ * provided search string) and persists non-empty values into localStorage so
+ * subsequent navigations stay connected to the live Fluid Bot service.
+ */
+export function syncFluidBotsParamsFromUrl(search?: string): FluidBotsUrlParams {
+  const rawSearch =
+    search !== undefined ? search : typeof window !== "undefined" ? window.location.search : "";
+  if (!rawSearch) {
+    return { botsUrl: null, botsKey: null };
   }
-  const envUrl = (
-    import.meta.env as Record<string, string | undefined> | undefined
-  )?.VITE_FLUID_BOTS_URL?.trim();
-  if (envUrl) return envUrl.replace(/\/+$/, "");
+
+  let botsUrl: string | null = null;
+  let botsKey: string | null = null;
+  try {
+    const params = new URLSearchParams(rawSearch);
+    botsUrl = normalizeBaseUrl(params.get("botsUrl"));
+    botsKey = normalizeApiKey(params.get("botsKey"));
+  } catch {
+    return { botsUrl: null, botsKey: null };
+  }
+
   if (typeof window !== "undefined") {
     try {
-      const stored = window.localStorage.getItem(FLUID_BOTS_URL_STORAGE_KEY)?.trim();
-      if (stored) return stored.replace(/\/+$/, "");
+      if (botsUrl) {
+        window.localStorage.setItem(FLUID_BOTS_URL_STORAGE_KEY, botsUrl);
+      }
+      if (botsKey) {
+        window.localStorage.setItem(FLUID_BOTS_KEY_STORAGE_KEY, botsKey);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  return { botsUrl, botsKey };
+}
+
+export function resolveFluidBotsBaseUrl(explicit?: string | null): string | null {
+  if (explicit !== undefined) {
+    return normalizeBaseUrl(explicit);
+  }
+  const fromUrl = syncFluidBotsParamsFromUrl().botsUrl;
+  if (fromUrl) return fromUrl;
+
+  const envUrl = normalizeBaseUrl(
+    (import.meta.env as Record<string, string | undefined> | undefined)?.VITE_FLUID_BOTS_URL,
+  );
+  if (envUrl) return envUrl;
+  if (typeof window !== "undefined") {
+    try {
+      const stored = normalizeBaseUrl(window.localStorage.getItem(FLUID_BOTS_URL_STORAGE_KEY));
+      if (stored) return stored;
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return null;
+}
+
+export function resolveFluidBotsApiKey(explicit?: string | null): string | null {
+  if (explicit !== undefined) {
+    return normalizeApiKey(explicit);
+  }
+  const fromUrl = syncFluidBotsParamsFromUrl().botsKey;
+  if (fromUrl) return fromUrl;
+
+  const envKey = normalizeApiKey(
+    (import.meta.env as Record<string, string | undefined> | undefined)?.VITE_FLUID_BOTS_KEY,
+  );
+  if (envKey) return envKey;
+  if (typeof window !== "undefined") {
+    try {
+      const stored = normalizeApiKey(window.localStorage.getItem(FLUID_BOTS_KEY_STORAGE_KEY));
+      if (stored) return stored;
     } catch {
       // ignore storage errors
     }
@@ -457,6 +537,7 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
   return {
     getMode: () => "demo",
     getBaseUrl: () => null,
+    getApiKey: () => null,
     async listBots() {
       return [...bots.values()].map((entry) => entry.profile);
     },
@@ -712,6 +793,7 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
 
 export function createFluidBotsClient(options: FluidBotsClientOptions = {}): FluidBotsClient {
   const baseUrl = resolveFluidBotsBaseUrl(options.baseUrl);
+  const apiKey = resolveFluidBotsApiKey(options.apiKey);
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const fallbackToDemo = options.fallbackToDemo ?? true;
   const demo = createDemoFluidBotsStore();
@@ -733,6 +815,9 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
       }
       if (options.authToken) {
         headers.set("Authorization", `Bearer ${options.authToken}`);
+      }
+      if (apiKey) {
+        headers.set("X-Bot-Api-Key", apiKey);
       }
       const response = await fetchImpl(`${baseUrl}${path}`, { ...init, headers });
       if (!response.ok) {
@@ -758,6 +843,7 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
   return {
     getMode: () => mode,
     getBaseUrl: () => baseUrl,
+    getApiKey: () => apiKey,
     async listBots() {
       const data = await requestJson<{ readonly bots: readonly BotProfile[] }>(
         "/v1/bots",
@@ -900,9 +986,22 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
 
 let sharedFluidBotsClient: FluidBotsClient | null = null;
 
+export function resetSharedFluidBotsClient(): void {
+  sharedFluidBotsClient = null;
+}
+
 export function getSharedFluidBotsClient(): FluidBotsClient {
-  if (!sharedFluidBotsClient) {
-    sharedFluidBotsClient = createFluidBotsClient();
+  const nextUrl = resolveFluidBotsBaseUrl();
+  const nextKey = resolveFluidBotsApiKey();
+  if (
+    !sharedFluidBotsClient ||
+    sharedFluidBotsClient.getBaseUrl() !== nextUrl ||
+    sharedFluidBotsClient.getApiKey() !== nextKey
+  ) {
+    sharedFluidBotsClient = createFluidBotsClient({
+      baseUrl: nextUrl,
+      apiKey: nextKey,
+    });
   }
   return sharedFluidBotsClient;
 }

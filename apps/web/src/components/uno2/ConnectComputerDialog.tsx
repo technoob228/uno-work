@@ -9,17 +9,24 @@
  */
 import {
   CheckIcon,
+  ClockIcon,
   CopyIcon,
   LaptopIcon,
+  RefreshCwIcon,
   ServerIcon,
   ShieldCheckIcon,
   TerminalIcon,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { APP_VERSION } from "../../branding";
 import { cn } from "../../lib/utils";
 import { buildThinConnectCommand, HAND_PROTOCOL_V1 } from "../../uno2/handProtocol";
+import {
+  buildLocalPairingTokenPreview,
+  requestComputerPairingToken,
+  type PairingTokenResult,
+} from "../../uno2/pairingTokenClient";
 import type { ComputerHandKind } from "../../uno2/types";
 import { useThinHandsStore } from "../../uno2/useUno2Data";
 import { Badge } from "../ui/badge";
@@ -36,6 +43,12 @@ import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 
+function formatPairingExpiry(expiresAt: string): string | null {
+  const date = new Date(expiresAt);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
 export function ConnectComputerDialog(props: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
@@ -46,18 +59,69 @@ export function ConnectComputerDialog(props: {
   const [kind, setKind] = useState<ComputerHandKind>("vps");
   const [harnessHost, setHarnessHost] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [token] = useState(() => `uno_hand_${Math.random().toString(36).slice(2, 10)}`);
-
-  const command = useMemo(
-    () =>
-      buildThinConnectCommand({
-        name,
-        token,
-        mode,
-        harnessHost,
-      }),
-    [harnessHost, mode, name, token],
+  const [loadingToken, setLoadingToken] = useState(false);
+  const [pairing, setPairing] = useState<PairingTokenResult>(() =>
+    buildLocalPairingTokenPreview({ name: "my-vps-eu", kind: "vps", harness_host: false }),
   );
+  const [issuedFor, setIssuedFor] = useState<{
+    readonly name: string;
+    readonly harnessHost: boolean;
+  }>({ name: "my-vps-eu", harnessHost: false });
+  const requestSeqRef = useRef(0);
+
+  const issuePairingToken = useCallback(
+    async (params: {
+      readonly name: string;
+      readonly kind: ComputerHandKind;
+      readonly harnessHost: boolean;
+    }) => {
+      const seq = ++requestSeqRef.current;
+      setLoadingToken(true);
+      try {
+        const result = await requestComputerPairingToken({
+          name: params.name,
+          kind: params.kind,
+          harness_host: params.harnessHost,
+          hand_protocol: HAND_PROTOCOL_V1,
+        });
+        if (requestSeqRef.current !== seq) return;
+        setPairing(result);
+        setIssuedFor({ name: params.name, harnessHost: params.harnessHost });
+      } finally {
+        if (requestSeqRef.current === seq) {
+          setLoadingToken(false);
+        }
+      }
+    },
+    [],
+  );
+
+  const latestParamsRef = useRef({ name, kind, harnessHost });
+  latestParamsRef.current = { name, kind, harnessHost };
+
+  useEffect(() => {
+    if (!props.open) return;
+    void issuePairingToken(latestParamsRef.current);
+  }, [issuePairingToken, props.open]);
+
+  const command = useMemo(() => {
+    if (
+      pairing.source === "live" &&
+      issuedFor.name === name &&
+      issuedFor.harnessHost === harnessHost
+    ) {
+      return mode === "cli" ? pairing.cli_command : pairing.command;
+    }
+    return buildThinConnectCommand({
+      name,
+      token: pairing.token,
+      mode,
+      harnessHost,
+    });
+  }, [harnessHost, issuedFor, mode, name, pairing]);
+
+  const activeProtocol = pairing.hand_protocol || HAND_PROTOCOL_V1;
+  const expiresLabel = useMemo(() => formatPairingExpiry(pairing.expires_at), [pairing.expires_at]);
 
   const handleCopy = async () => {
     try {
@@ -122,11 +186,24 @@ export function ConnectComputerDialog(props: {
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/35 px-3.5 py-2.5 text-xs">
             <div className="flex items-center gap-2">
               <ShieldCheckIcon className="size-4 text-success" />
-              <span className="font-medium text-foreground">Протокол: {HAND_PROTOCOL_V1}</span>
+              <span className="font-medium text-foreground">Протокол: {activeProtocol}</span>
             </div>
-            <Badge variant="success" size="sm">
-              Без привязки к версии клиента ({APP_VERSION})
-            </Badge>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge
+                variant={pairing.source === "live" ? "success" : "secondary"}
+                size="sm"
+                data-testid="pairing-token-source"
+              >
+                {loadingToken
+                  ? "Выдаю токен…"
+                  : pairing.source === "live"
+                    ? "Токен API выдан"
+                    : "Локальный предпросмотр"}
+              </Badge>
+              <Badge variant="success" size="sm">
+                Без привязки к версии клиента ({APP_VERSION})
+              </Badge>
+            </div>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
@@ -191,31 +268,52 @@ export function ConnectComputerDialog(props: {
           </div>
 
           <div className="flex flex-col gap-2">
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setMode("curl")}
-                className={cn(
-                  "cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-medium",
-                  mode === "curl"
-                    ? "border-primary bg-primary/10 text-foreground"
-                    : "border-border bg-card text-muted-foreground",
-                )}
-              >
-                curl … | sh (любой VPS)
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode("cli")}
-                className={cn(
-                  "cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-medium",
-                  mode === "cli"
-                    ? "border-primary bg-primary/10 text-foreground"
-                    : "border-border bg-card text-muted-foreground",
-                )}
-              >
-                uno connect (Mac / CLI)
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setMode("curl")}
+                  className={cn(
+                    "cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-medium",
+                    mode === "curl"
+                      ? "border-primary bg-primary/10 text-foreground"
+                      : "border-border bg-card text-muted-foreground",
+                  )}
+                >
+                  curl … | sh (любой VPS)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode("cli")}
+                  className={cn(
+                    "cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-medium",
+                    mode === "cli"
+                      ? "border-primary bg-primary/10 text-foreground"
+                      : "border-border bg-card text-muted-foreground",
+                  )}
+                >
+                  uno connect (Mac / CLI)
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                {expiresLabel ? (
+                  <span className="inline-flex items-center gap-1">
+                    <ClockIcon className="size-3" />
+                    до {expiresLabel}
+                  </span>
+                ) : null}
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={loadingToken}
+                  onClick={() => void issuePairingToken({ name, kind, harnessHost })}
+                  data-testid="refresh-pairing-token-btn"
+                >
+                  <RefreshCwIcon className={cn("size-3", loadingToken && "animate-spin")} />
+                  Новый токен
+                </Button>
+              </div>
             </div>
 
             <div className="flex items-center gap-2 rounded-xl border border-border bg-muted/50 p-3">
