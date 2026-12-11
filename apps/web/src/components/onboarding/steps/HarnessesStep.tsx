@@ -1,8 +1,9 @@
-import { AlertTriangle, Loader2 } from "lucide-react";
+import { AlertTriangle, CloudIcon, Loader2, SparklesIcon } from "lucide-react";
 import { useCallback, useState } from "react";
 
 import { ProviderDriverKind } from "@t3tools/contracts";
 
+import { lifecycle } from "~/computersLifecycle/store";
 import { useServerProviders } from "~/rpc/serverState";
 import { useDesktopUnoCodeInstallState } from "~/lib/desktopUnoCodeReactQuery";
 import { plainExplanation } from "../../../plainLanguage";
@@ -58,7 +59,34 @@ export function HarnessesStep() {
         or an API key.
       </StepLead>
 
-      <div className="mt-6 max-w-2xl">
+      <div className="mt-5 max-w-2xl rounded-xl border border-primary/30 bg-primary/5 p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-primary/15 text-primary">
+              <CloudIcon className="size-4" />
+            </span>
+            <div>
+              <div className="text-sm font-semibold">
+                Easiest setup: sign in once in your Uno cloud
+              </div>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                No local agent installs or VPN/proxy setup needed — your Gemini, Claude, Codex or
+                Uno AI accounts stay in the cloud while every command runs locally on this computer.
+              </p>
+            </div>
+          </div>
+          <Button
+            size="sm"
+            onClick={lifecycle.openOneClickSetup}
+            data-testid="onboarding-one-click-cloud-setup"
+          >
+            <SparklesIcon className="size-3.5" />
+            1-click setup
+          </Button>
+        </div>
+      </div>
+
+      <div className="mt-5 max-w-2xl">
         <HarnessSetupList
           providers={providers}
           renderRowExtra={(driver) => {

@@ -3322,6 +3322,15 @@ app
     powerMonitor.on("resume", () => {
       desktopSshEnvironmentBridge.notifySystemResume();
     });
+    // Closing the lid / system sleep: let the renderer run optional cloud
+    // auto-offload for active local chats (off by default in Settings).
+    powerMonitor.on("suspend", () => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) {
+          win.webContents.send("desktop:system-suspend");
+        }
+      }
+    });
     void bootstrap().catch((error) => {
       if (isBackendReadinessAborted(error) && isQuitting) {
         return;

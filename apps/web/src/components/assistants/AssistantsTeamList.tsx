@@ -81,16 +81,16 @@ export function AssistantsTeamList() {
         <header className="flex min-h-12 items-center gap-2 border-b border-border px-3 sm:px-5">
           <SidebarShowButton />
           <BotIcon className="size-4 text-muted-foreground" />
-          <span className="text-sm font-medium">Assistants</span>
+          <span className="text-sm font-medium">Bots</span>
         </header>
         <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6">
           <div className="mx-auto flex w-full max-w-2xl flex-col gap-5">
             <div className="flex flex-wrap items-end gap-3">
               <div className="min-w-0 flex-1">
-                <h1 className="text-xl font-semibold tracking-tight">Assistants</h1>
+                <h1 className="text-xl font-semibold tracking-tight">Bots</h1>
                 <p className="text-sm text-muted-foreground">
-                  Open one to change its name and face, permission level, computer, apps, AI,
-                  Telegram and instructions.
+                  Microthread bots with durable memory and focused background tasks. Open one to
+                  change its name, permission level, computer, apps, AI, Telegram and instructions.
                 </p>
               </div>
               <Button
@@ -98,7 +98,7 @@ export function AssistantsTeamList() {
                 data-testid="assistants-new"
               >
                 <PlusIcon className="size-4" />
-                New assistant
+                New bot
               </Button>
             </div>
             <div className="flex flex-col gap-2" data-testid="assistants-list">
@@ -107,8 +107,7 @@ export function AssistantsTeamList() {
               ))}
               {live.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
-                  Loading your assistants… (a computer that is asleep shows its assistants when it
-                  wakes up)
+                  Loading your bots… (a computer that is asleep shows its bots when it wakes up)
                 </p>
               ) : null}
             </div>

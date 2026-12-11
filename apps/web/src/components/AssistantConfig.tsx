@@ -301,7 +301,7 @@ export function AssistantConfig({
             </Button>
             <BotIcon className="size-4 text-muted-foreground" />
             <span className="text-sm font-medium text-foreground">
-              {assistant?.title ?? "Assistant"} — settings
+              {assistant?.title ?? "Bot"} — settings
             </span>
             <span className="truncate text-xs text-muted-foreground">· {environmentLabel}</span>
             <Button size="xs" variant="ghost" className="ml-auto" render={<Link to="/assistant" />}>

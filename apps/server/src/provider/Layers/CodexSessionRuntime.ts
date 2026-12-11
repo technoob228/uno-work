@@ -115,6 +115,13 @@ export interface CodexSessionRuntimeOptions {
    * command that asks to leave the sandbox goes through {@link CodexCommandGuard.check}.
    */
   readonly guard?: CodexCommandGuard;
+  /**
+   * Brain-in-the-cloud execution: the harness runs here while commands and
+   * files execute on the person's own computer through `uno-work`'s
+   * `workspace_*` MCP tools. Pins `read-only` sandbox + `on-request` approvals
+   * and declines local shell/fileChange approval requests immediately.
+   */
+  readonly computerWorkspace?: boolean;
   /** Labs flag, read live per completed turn: ask Codex to predict the next user prompt. */
   readonly promptSuggestions?: Effect.Effect<boolean>;
 }
@@ -328,10 +335,14 @@ function readResumeCursorThreadId(
 function runtimeModeToThreadConfig(
   input: RuntimeMode,
   guarded = false,
+  computerWorkspace = false,
 ): {
   readonly approvalPolicy: EffectCodexSchema.V2ThreadStartParams__AskForApproval;
   readonly sandbox: EffectCodexSchema.V2ThreadStartParams__SandboxMode;
 } {
+  if (computerWorkspace) {
+    return { approvalPolicy: "on-request", sandbox: "read-only" };
+  }
   // A held chat never runs outside the sandbox: a command asks to leave it.
   if (guarded && input !== "approval-required") {
     return { approvalPolicy: "on-request", sandbox: "workspace-write" };
@@ -362,8 +373,13 @@ function buildThreadStartParams(input: {
   readonly model: string | undefined;
   readonly serviceTier: EffectCodexSchema.V2ThreadStartParams__ServiceTier | undefined;
   readonly guarded?: boolean;
+  readonly computerWorkspace?: boolean;
 }): EffectCodexSchema.V2ThreadStartParams {
-  const config = runtimeModeToThreadConfig(input.runtimeMode, input.guarded === true);
+  const config = runtimeModeToThreadConfig(
+    input.runtimeMode,
+    input.guarded === true,
+    input.computerWorkspace === true,
+  );
   return {
     cwd: input.cwd,
     approvalPolicy: config.approvalPolicy,
@@ -433,6 +449,7 @@ export function buildTurnStartParams(input: {
   readonly interactionMode?: ProviderInteractionMode;
   readonly appendDeveloperInstructions?: string;
   readonly guard?: Pick<CodexCommandGuard, "readableRoots" | "writableRoots">;
+  readonly computerWorkspace?: boolean;
 }): Effect.Effect<
   CodexTurnStartParamsWithCollaborationMode,
   CodexErrors.CodexAppServerProtocolParseError
@@ -448,9 +465,15 @@ export function buildTurnStartParams(input: {
     turnInput.push(attachment);
   }
 
-  const config = runtimeModeToThreadConfig(input.runtimeMode, input.guard !== undefined);
+  const config = runtimeModeToThreadConfig(
+    input.runtimeMode,
+    input.guard !== undefined,
+    input.computerWorkspace === true,
+  );
+  const effectiveInteractionMode =
+    input.interactionMode ?? (input.computerWorkspace === true ? "default" : undefined);
   const collaborationMode = buildCodexCollaborationMode({
-    ...(input.interactionMode ? { interactionMode: input.interactionMode } : {}),
+    ...(effectiveInteractionMode ? { interactionMode: effectiveInteractionMode } : {}),
     ...(input.model ? { model: input.model } : {}),
     ...(input.effort ? { effort: input.effort } : {}),
     ...(input.appendDeveloperInstructions
@@ -462,9 +485,12 @@ export function buildTurnStartParams(input: {
     threadId: input.threadId,
     input: turnInput,
     approvalPolicy: config.approvalPolicy,
-    sandboxPolicy: input.guard
-      ? guardedTurnSandboxPolicy(input.runtimeMode, input.guard)
-      : runtimeModeToTurnSandboxPolicy(input.runtimeMode),
+    sandboxPolicy:
+      input.computerWorkspace === true
+        ? { type: "readOnly" }
+        : input.guard
+          ? guardedTurnSandboxPolicy(input.runtimeMode, input.guard)
+          : runtimeModeToTurnSandboxPolicy(input.runtimeMode),
     ...(input.model ? { model: input.model } : {}),
     ...(input.serviceTier ? { serviceTier: input.serviceTier } : {}),
     ...(input.effort ? { effort: input.effort } : {}),
@@ -524,6 +550,7 @@ export const openCodexThread = (input: {
   readonly serviceTier: EffectCodexSchema.V2ThreadStartParams__ServiceTier | undefined;
   readonly resumeThreadId: string | undefined;
   readonly guarded?: boolean;
+  readonly computerWorkspace?: boolean;
 }): Effect.Effect<CodexThreadOpenResponse, CodexErrors.CodexAppServerError> => {
   const resumeThreadId = input.resumeThreadId;
   const startParams = buildThreadStartParams({
@@ -532,6 +559,7 @@ export const openCodexThread = (input: {
     model: input.requestedModel,
     serviceTier: input.serviceTier,
     ...(input.guarded === true ? { guarded: true } : {}),
+    ...(input.computerWorkspace === true ? { computerWorkspace: true } : {}),
   });
 
   if (resumeThreadId === undefined) {
@@ -1089,6 +1117,14 @@ export const makeCodexSessionRuntime = (
 
     yield* client.handleServerRequest("item/commandExecution/requestApproval", (payload) =>
       Effect.gen(function* () {
+        if (options.computerWorkspace === true) {
+          yield* Effect.logInfo("codex.computer-workspace.blocked-local-command", {
+            threadId: options.threadId,
+          });
+          return {
+            decision: "decline",
+          } satisfies EffectCodexSchema.CommandExecutionRequestApprovalResponse;
+        }
         // A held chat: the rules of this computer answer first (no card for a no).
         if (options.guard !== undefined) {
           const guard = options.guard;
@@ -1164,6 +1200,14 @@ export const makeCodexSessionRuntime = (
 
     yield* client.handleServerRequest("item/fileChange/requestApproval", (payload) =>
       Effect.gen(function* () {
+        if (options.computerWorkspace === true) {
+          yield* Effect.logInfo("codex.computer-workspace.blocked-local-file-change", {
+            threadId: options.threadId,
+          });
+          return {
+            decision: "decline",
+          } satisfies EffectCodexSchema.FileChangeRequestApprovalResponse;
+        }
         const requestId = ApprovalRequestId.make(yield* Random.nextUUIDv4);
         const turnId = TurnId.make(payload.turnId);
         const itemId = ProviderItemId.make(payload.itemId);
@@ -1368,6 +1412,7 @@ export const makeCodexSessionRuntime = (
         serviceTier: options.serviceTier,
         resumeThreadId: readResumeCursorThreadId(options.resumeCursor),
         ...(options.guard ? { guarded: true } : {}),
+        ...(options.computerWorkspace === true ? { computerWorkspace: true } : {}),
       });
 
       const providerThreadId = opened.thread.id;
@@ -1433,6 +1478,7 @@ export const makeCodexSessionRuntime = (
               ? { appendDeveloperInstructions: options.appendDeveloperInstructions }
               : {}),
             ...(options.guard ? { guard: options.guard } : {}),
+            ...(options.computerWorkspace === true ? { computerWorkspace: true } : {}),
           });
           const rawResponse = yield* client.raw.request("turn/start", params);
           const response = yield* Schema.decodeUnknownEffect(EffectCodexSchema.V2TurnStartResponse)(

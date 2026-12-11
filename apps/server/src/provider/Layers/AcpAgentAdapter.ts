@@ -78,12 +78,19 @@ import {
   makeAcpRequestResolvedEvent,
   makeAcpToolCallEvent,
 } from "../acp/AcpCoreRuntimeEvents.ts";
-import { acpPermissionResponse } from "../acp/AcpAdapterSupport.ts";
+import { acpPermissionResponse, optionOfKinds } from "../acp/AcpAdapterSupport.ts";
 import {
   type ElicitationQuestionForm,
   parseElicitationForm,
   withRequiredFieldCheck,
 } from "../acp/AcpElicitationForm.ts";
+import {
+  acpWorkspaceOptions,
+  isAcpBlockedLocalToolPermission,
+  isAcpUnoWorkToolPermission,
+  joinNotes,
+} from "../../myComputer/computerWorkspaceHarness.ts";
+import type { ComputerWorkspacePlan } from "../Services/ComputerWorkspacePolicy.ts";
 import { type AcpToolCallState, parsePermissionRequest } from "../acp/AcpRuntimeModel.ts";
 import { makeAcpNativeLoggers } from "../acp/AcpNativeLogging.ts";
 import {
@@ -225,6 +232,8 @@ export interface AcpAgentProfile {
    * retry once as text-only (with saved image paths noted in text).
    */
   readonly shouldRetryPromptWithoutMedia?: (errorMessage: string) => boolean;
+  /** True when the harness supports brain-in-the-cloud execution via `workspace_*` MCP tools. */
+  readonly computerWorkspace?: boolean;
 }
 
 export interface AcpAgentAdapterOptions {
@@ -282,6 +291,8 @@ interface SessionContext {
   lastPlanFingerprint: string | undefined;
   /** The brief still owed to this ACP session (see harnessInstructions). */
   pendingHarnessInstructions: string | undefined;
+  /** Non-undefined when commands & files execute on the person's computer via workspace_* MCP tools. */
+  readonly computerWorkspace: ComputerWorkspacePlan | undefined;
   currentModel: string | undefined;
   /** The ACP mode the session is in (agents that advertise `modes`). */
   currentModeId: string | undefined;
@@ -726,10 +737,30 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
                       : profile.userInputResponse?.(params, resolved);
                   return response ?? { outcome: { outcome: "cancelled" as const } };
                 }
+                if (input.computerWorkspace !== undefined) {
+                  if (isAcpUnoWorkToolPermission(params)) {
+                    const allow = optionOfKinds(params, ["allow_once", "allow_always"]);
+                    if (allow !== undefined) {
+                      return { outcome: { outcome: "selected" as const, optionId: allow } };
+                    }
+                  }
+                  if (isAcpBlockedLocalToolPermission(params)) {
+                    yield* Effect.logInfo("acp.computer-workspace.blocked-local-tool", {
+                      provider: PROVIDER,
+                      threadId: input.threadId,
+                      title: params.toolCall.title ?? "",
+                      kind: params.toolCall.kind ?? "",
+                    });
+                    return acpPermissionResponse(params, "decline");
+                  }
+                }
                 const runtimeMode = ctx?.session.runtimeMode ?? input.runtimeMode;
                 const autoOption =
                   profile.autoApprove?.(params) ??
-                  autoApprovedPermissionOption(params, runtimeMode);
+                  autoApprovedPermissionOption(
+                    params,
+                    input.computerWorkspace !== undefined ? "approval-required" : runtimeMode,
+                  );
                 if (autoOption !== undefined) {
                   return { outcome: { outcome: "selected" as const, optionId: autoOption } };
                 }
@@ -909,14 +940,23 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
             activeTurnId: undefined,
             openToolCalls: new Map(),
             stopped: false,
-            pendingHarnessInstructions:
+            pendingHarnessInstructions: joinNotes(
               resumeSessionId !== undefined && started.sessionId === resumeSessionId
                 ? undefined
                 : options.harnessInstructions,
+              input.computerWorkspace
+                ? acpWorkspaceOptions(input.computerWorkspace).note
+                : undefined,
+            ),
+            computerWorkspace: input.computerWorkspace,
           };
 
           yield* applyModel(ctx, modelSelection?.model, modelSelection?.options);
-          yield* applyMode(ctx, { runtimeMode: input.runtimeMode, interactionMode: undefined });
+          yield* applyMode(ctx, {
+            runtimeMode:
+              input.computerWorkspace !== undefined ? "approval-required" : input.runtimeMode,
+            interactionMode: undefined,
+          });
 
           const nf = yield* Stream.runDrain(
             Stream.mapEffect(acp.getEvents(), (event) =>
@@ -1135,7 +1175,10 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
             const liveCtx = yield* requireSession(input.threadId);
             yield* applyModel(liveCtx, model, modelOptions);
             yield* applyMode(liveCtx, {
-              runtimeMode: liveCtx.session.runtimeMode,
+              runtimeMode:
+                liveCtx.computerWorkspace !== undefined
+                  ? "approval-required"
+                  : liveCtx.session.runtimeMode,
               interactionMode: input.interactionMode,
             });
             liveCtx.activeTurnId = turnId;
@@ -1360,7 +1403,10 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
 
     return {
       provider: PROVIDER,
-      capabilities: { sessionModelSwitch: "in-session" },
+      capabilities: {
+        sessionModelSwitch: "in-session",
+        ...(profile.computerWorkspace === true ? { computerWorkspace: true } : {}),
+      },
       startSession,
       sendTurn,
       interruptTurn,

@@ -3265,7 +3265,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
               >
                 <FolderPlusIcon className="size-3.5" />
               </TooltipTrigger>
-              <TooltipPopup side="right">New assistant</TooltipPopup>
+              <TooltipPopup side="right">New bot</TooltipPopup>
             </Tooltip>
           </div>
           <SidebarMenu>

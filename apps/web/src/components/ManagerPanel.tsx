@@ -90,7 +90,7 @@ export function ManagerPanel() {
           <div className="flex items-center gap-2">
             <SidebarShowButton />
             <BotIcon className="size-4 text-muted-foreground" />
-            <span className="text-sm font-medium text-foreground">Assistant</span>
+            <span className="text-sm font-medium text-foreground">Bot</span>
             {proposals.pending.length > 0 ? (
               <Badge variant="warning">{proposals.pending.length} pending</Badge>
             ) : null}
@@ -166,7 +166,7 @@ export function ManagerPanel() {
                   onKeyDown={(event) => {
                     if (event.key === "Enter") handleCreateAssistant();
                   }}
-                  placeholder="New assistant name…"
+                  placeholder="New bot name…"
                   className="flex-1 rounded-lg border border-border bg-background px-3 py-1.5 text-xs"
                 />
                 <Button size="xs" disabled={creating || !canMutate} onClick={handleCreateAssistant}>

@@ -61,6 +61,11 @@ import {
   findAskCardQuestion,
   isAskCardRequest,
 } from "../../assistants/askCards.ts";
+import {
+  botMicrothreadEnabled,
+  prepareBotMicrothreadTurn,
+  shouldStartFreshBotMicrothread,
+} from "../../assistants/botMicrothread.ts";
 import { agentMessageEnvelope, withAssistantChatRule } from "../../agentThreads/logic.ts";
 import { currentAssistantModelSelection } from "../../manager/assistantEngineSelection.ts";
 import {
@@ -528,10 +533,10 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * The Hermes selection an assistant conversation's turn runs on: the one
-   * asked for / the chat's own when it is Hermes, else the main chat's (a
-   * conversation that ran on another harness before 0.0.85 follows the
-   * assistant's engine, BYOK included), else the default.
+   * Model selection for a Bot conversation: prefers Hermes when Hermes is ready
+   * (or in tests without ProviderRegistry), and seamlessly falls back to the
+   * person's ready subscription harness (Antigravity, Claude Code, Uno AI,
+   * Codex, OpenCode) when Hermes isn't installed/ready.
    */
   const assistantSelectionForTurn = (
     thread: Pick<OrchestrationThread, "modelSelection">,
@@ -539,6 +544,34 @@ const make = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       const candidate = requested ?? thread.modelSelection;
+      if (providerRegistry !== undefined) {
+        const providers = yield* providerRegistry.getProviders.pipe(Effect.orElseSucceed(() => []));
+        const hermesReady = providers.some(
+          (provider) => provider.driver === "hermes" && provider.status === "ready",
+        );
+        if (!hermesReady) {
+          const candidateReady = providers.find(
+            (provider) =>
+              provider.instanceId === candidate.instanceId && provider.status === "ready",
+          );
+          if (candidateReady) return candidate;
+          const fallbackOrder = ["antigravity", "claudeAgent", "uno", "codex", "opencode"];
+          for (const driver of fallbackOrder) {
+            const ready = providers.find(
+              (provider) =>
+                provider.driver === driver &&
+                provider.status === "ready" &&
+                provider.models.length > 0,
+            );
+            if (ready && ready.models[0]) {
+              return {
+                instanceId: ready.instanceId,
+                model: ready.models[0].slug,
+              } satisfies ModelSelection;
+            }
+          }
+        }
+      }
       if (isAssistantHarnessSelection(candidate)) {
         return coerceAssistantModelSelection(candidate);
       }
@@ -591,6 +624,24 @@ const make = Effect.gen(function* () {
         .pipe(Effect.map((sessions) => sessions.find((session) => session.threadId === threadId)));
 
     let activeSession = yield* resolveActiveSession(threadId);
+    const priorAssistantReplyCount = thread.messages.filter(
+      (msg) => msg.role === "assistant" && msg.text.trim().length > 0,
+    ).length;
+    if (
+      shouldStartFreshBotMicrothread({
+        isBotConversation: isAssistantChat,
+        hasActiveSession: activeSession !== undefined,
+        priorAssistantReplyCount,
+      })
+    ) {
+      yield* Effect.logInfo("bot microthread: resetting session for fresh voice turn", {
+        threadId,
+        priorAssistantReplyCount,
+      });
+      yield* providerService.stopSession({ threadId });
+      sessionStartSelections.delete(threadId);
+      activeSession = undefined;
+    }
     if (
       isAssistantChat &&
       requestedModelSelection !== undefined &&
@@ -910,8 +961,9 @@ const make = Effect.gen(function* () {
         new Error(`Thread '${rawInput.threadId}' was not found in read model.`),
       );
     }
-    // The assistant's conversations always carry a Hermes selection.
-    const input = isAssistantConversation(thread)
+    const isBotChat = isAssistantConversation(thread);
+    const useBotMicrothread = isBotChat && botMicrothreadEnabled();
+    const input = isBotChat
       ? {
           ...rawInput,
           modelSelection: yield* assistantSelectionForTurn(thread, rawInput.modelSelection),
@@ -928,9 +980,32 @@ const make = Effect.gen(function* () {
     const normalizedAttachments = input.attachments ?? [];
     // Every harness hears where the attached files are on this computer
     // (~/Uploads/…); the stored message the UI shows stays clean.
-    const normalizedInput = toNonEmptyProviderInput(
-      appendChatAttachmentsNote(input.messageText, attachmentsNote(normalizedAttachments)),
+    const baseInputText = appendChatAttachmentsNote(
+      input.messageText,
+      attachmentsNote(normalizedAttachments),
     );
+    let microthreadPrompt: string | undefined;
+    if (useBotMicrothread) {
+      const [project, shellSnapshot, streamMessages] = yield* Effect.all([
+        resolveProject(thread.projectId).pipe(Effect.orElseSucceed(() => undefined)),
+        projectionSnapshotQuery.getShellSnapshot().pipe(Effect.orElseSucceed(() => null)),
+        isUnoDispatcherThread(thread) ? dispatcherHistory(thread) : Effect.succeed(thread.messages),
+      ]);
+      const latestUser = [...thread.messages].toReversed().find((msg) => msg.role === "user");
+      microthreadPrompt = yield* Effect.promise(() =>
+        prepareBotMicrothreadTurn({
+          stateDir: serverConfig.stateDir,
+          botProjectId: thread.projectId,
+          ...(project?.title ? { botTitle: project.title } : {}),
+          workspaceRoot: project?.workspaceRoot ?? null,
+          shellThreads: shellSnapshot?.threads ?? [],
+          streamMessages,
+          ...(latestUser?.id ? { currentMessageId: latestUser.id } : {}),
+          currentMessageText: baseInputText,
+        }),
+      );
+    }
+    const normalizedInput = toNonEmptyProviderInput(microthreadPrompt ?? baseInputText);
     // A chat imported from the person's computer goes on here: its earlier
     // conversation is on that computer (cached here when opened), not in events.
     const importedHistory =
@@ -938,7 +1013,7 @@ const make = Effect.gen(function* () {
         ? yield* Effect.promise(() => cachedImportedHistory(serverConfig.stateDir, thread.source!))
         : [];
     const contextMessages =
-      input.carriesHistory === true
+      input.carriesHistory === true || useBotMicrothread
         ? []
         : buildProviderContextMessages({
             messages: isUnoDispatcherThread(thread)

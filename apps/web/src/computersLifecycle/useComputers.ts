@@ -22,25 +22,40 @@ import { usePrimaryEnvironmentId } from "../environments/primary";
 import { useMachineRows } from "../hooks/useMachineRows";
 import { useMyComputers } from "../localComputer/useMyComputers";
 import { setLifecycleServerFlag } from "./flag";
+import { useLifecycle } from "./store";
 
 const COMPUTERS_KEY = ["computers"] as const;
 const OFF: ComputersState = { lifecycle: false, purposes: [] };
 /** The flag can change on the console: ask again now and then. */
 const STATE_POLL_MS = 60_000;
 
+/** All non-background cloud computers eligible to act as the harness host. */
+export function useCloudHarnessHosts() {
+  const rows = useMachineRows();
+  return useMemo(
+    () =>
+      rows.filter(
+        (row) => row.kind === "uno_box" && row.environmentId !== null && row.isBackground !== true,
+      ),
+    [rows],
+  );
+}
+
 /** The cloud computer that answers for the person's own computers (null: none connected). */
 export function useComputersHostId(): EnvironmentId | null {
-  const rows = useMachineRows();
+  const boxes = useCloudHarnessHosts();
+  const preferredId = useLifecycle((state) => state.preferredHarnessHostId);
   return useMemo(() => {
-    // A background computer (connected by Uno Work, not opened yet) never answers
-    // for the person's own computers.
-    const boxes = rows.filter(
-      (row) => row.kind === "uno_box" && row.environmentId !== null && row.isBackground !== true,
-    );
+    if (preferredId !== null) {
+      const preferred = boxes.find(
+        (row) => row.environmentId === preferredId && row.status === "online",
+      );
+      if (preferred) return preferred.environmentId;
+    }
     const primary = boxes.find((row) => row.isPrimary);
     if (primary) return primary.environmentId;
     return boxes.find((row) => row.status === "online")?.environmentId ?? null;
-  }, [rows]);
+  }, [boxes, preferredId]);
 }
 
 /**

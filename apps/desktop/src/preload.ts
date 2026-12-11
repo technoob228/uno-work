@@ -53,6 +53,7 @@ const SET_SERVER_EXPOSURE_MODE_CHANNEL = "desktop:set-server-exposure-mode";
 const SET_TAILSCALE_SERVE_ENABLED_CHANNEL = "desktop:set-tailscale-serve-enabled";
 const GET_ADVERTISED_ENDPOINTS_CHANNEL = "desktop:get-advertised-endpoints";
 const BROWSER_CREDENTIALS_LIST_CHANNEL = "desktop:browser-credentials-list";
+const SYSTEM_SUSPEND_CHANNEL = "desktop:system-suspend";
 const BROWSER_CREDENTIALS_SAVE_CHANNEL = "desktop:browser-credentials-save";
 const BROWSER_CREDENTIALS_DELETE_CHANNEL = "desktop:browser-credentials-delete";
 const BROWSER_CREDENTIALS_REVEAL_CHANNEL = "desktop:browser-credentials-reveal";
@@ -255,6 +256,15 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.on(UNO_CODE_STATE_CHANNEL, wrappedListener);
     return () => {
       ipcRenderer.removeListener(UNO_CODE_STATE_CHANNEL, wrappedListener);
+    };
+  },
+  onSystemSuspend: (listener) => {
+    const wrappedListener = () => {
+      listener();
+    };
+    ipcRenderer.on(SYSTEM_SUSPEND_CHANNEL, wrappedListener);
+    return () => {
+      ipcRenderer.removeListener(SYSTEM_SUSPEND_CHANNEL, wrappedListener);
     };
   },
 } satisfies DesktopBridge);

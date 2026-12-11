@@ -807,6 +807,8 @@ export interface DesktopBridge {
   clearBrowserData: (input: BrowserClearDataInput) => Promise<void>;
   /** Fired when a page inside the embedded browser asks to open a new window. */
   onBrowserOpenUrlRequest: (listener: (url: string) => void) => () => void;
+  /** Fired when the OS is about to suspend (e.g. closing the laptop lid). Absent before 0.0.208. */
+  onSystemSuspend?: (listener: () => void) => () => void;
   /**
    * `uno-work://new?prompt=…` opened from outside: the app path to go to. The
    * listener also gets a link that arrived before the window was ready.

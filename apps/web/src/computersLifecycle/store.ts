@@ -42,10 +42,20 @@ export interface BroughtWork {
 /** Desktop app, Settings → This computer: where this Mac's chats run (SPEC variant b). */
 export type WhereAgentsRun = "cloud" | "here";
 
+/**
+ * Default execution target when harnesses live in the cloud:
+ * - "local": always execute commands and file ops on this computer (default)
+ * - "cloud": execute inside the cloud computer itself
+ * - "ask": choose per chat in the composer picker
+ */
+export type DefaultExecutionTarget = "local" | "cloud" | "ask";
+
 interface LifecycleState {
   /** The "Add computer" window. */
   readonly addOpen: boolean;
   readonly step: AddStep;
+  /** The 1-click "Cloud harness + local execution" wizard dialog. */
+  readonly oneClickSetupOpen: boolean;
   /** The cloud path: today's flow (plan, region) in AddEnvModal. */
   readonly cloudOpen: boolean;
   /** Dev Mode's old ways in (SSH, address + code). */
@@ -64,6 +74,15 @@ interface LifecycleState {
   readonly thisMacPrompt: "ask" | "installing" | "done";
   readonly brought: BroughtWork | null;
   readonly whereAgentsRun: WhereAgentsRun;
+  /** Preferred cloud environmentId used as the harness host (null = first online cloud box). */
+  readonly preferredHarnessHostId: string | null;
+  /** Default execution environment for new chats when using a cloud harness host. */
+  readonly defaultExecutionTarget: DefaultExecutionTarget;
+  /**
+   * Automatically move/continue active chats in the cloud when this computer
+   * goes to sleep or closes the lid. Strictly OFF by default.
+   */
+  readonly autoOffloadToCloud: boolean;
   readonly confirm: LifecycleConfirm | null;
 }
 
@@ -81,6 +100,15 @@ const closedWindow = {
 
 const THIS_MAC_PROMPT_KEY = "uno:this-mac-prompt";
 const WHERE_AGENTS_RUN_KEY = "uno:where-agents-run";
+const HARNESS_HOST_ID_KEY = "uno:harness-host-id";
+const DEFAULT_EXECUTION_TARGET_KEY = "uno:default-execution-target";
+const AUTO_OFFLOAD_TO_CLOUD_KEY = "uno:auto-offload-to-cloud";
+
+function readExecutionTarget(): DefaultExecutionTarget {
+  const raw = read(DEFAULT_EXECUTION_TARGET_KEY);
+  if (raw === "cloud" || raw === "ask" || raw === "local") return raw;
+  return "local";
+}
 
 function read(key: string): string | null {
   try {
@@ -101,12 +129,16 @@ function write(key: string, value: string | null) {
 
 export const useLifecycle = create<LifecycleState>(() => ({
   ...closedWindow,
+  oneClickSetupOpen: false,
   cloudOpen: false,
   customOpen: false,
   os: "mac",
   confirm: null,
   thisMacPrompt: read(THIS_MAC_PROMPT_KEY) === "done" ? "done" : "ask",
   whereAgentsRun: read(WHERE_AGENTS_RUN_KEY) === "here" ? "here" : "cloud",
+  preferredHarnessHostId: read(HARNESS_HOST_ID_KEY),
+  defaultExecutionTarget: readExecutionTarget(),
+  autoOffloadToCloud: read(AUTO_OFFLOAD_TO_CLOUD_KEY) === "1",
 }));
 
 export const lifecycle = {
@@ -156,4 +188,18 @@ export const lifecycle = {
     write(WHERE_AGENTS_RUN_KEY, whereAgentsRun === "here" ? "here" : null);
     useLifecycle.setState({ whereAgentsRun });
   },
+  setPreferredHarnessHostId: (preferredHarnessHostId: string | null) => {
+    write(HARNESS_HOST_ID_KEY, preferredHarnessHostId);
+    useLifecycle.setState({ preferredHarnessHostId });
+  },
+  setDefaultExecutionTarget: (defaultExecutionTarget: DefaultExecutionTarget) => {
+    write(DEFAULT_EXECUTION_TARGET_KEY, defaultExecutionTarget);
+    useLifecycle.setState({ defaultExecutionTarget });
+  },
+  setAutoOffloadToCloud: (autoOffloadToCloud: boolean) => {
+    write(AUTO_OFFLOAD_TO_CLOUD_KEY, autoOffloadToCloud ? "1" : "0");
+    useLifecycle.setState({ autoOffloadToCloud });
+  },
+  openOneClickSetup: () => useLifecycle.setState({ oneClickSetupOpen: true }),
+  closeOneClickSetup: () => useLifecycle.setState({ oneClickSetupOpen: false }),
 };

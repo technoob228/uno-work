@@ -35,6 +35,7 @@ import { withHarnessLeftoverSweep } from "./harnessLeftovers.ts";
 import { collectStreamAsString } from "./providerSnapshot.ts";
 import { NetService } from "@t3tools/shared/Net";
 
+import { OPENCODE_LOCAL_PERMISSIONS } from "../myComputer/computerWorkspaceHarness.ts";
 import { OPENCODE_UNO_WORK_PERMISSION } from "../mcp/customMcpServers.ts";
 
 const OPENCODE_SERVER_READY_PREFIX = "opencode server listening";
@@ -237,7 +238,28 @@ export function toOpenCodeFileParts(input: {
 export function buildOpenCodePermissionRules(
   runtimeMode: RuntimeMode,
   openFolders: ReadonlyArray<string> = [],
+  options?: { readonly computerWorkspace?: boolean },
 ): PermissionRuleset {
+  if (options?.computerWorkspace === true) {
+    const webAction = runtimeMode === "full-access" ? "allow" : "ask";
+    return [
+      { permission: "*", pattern: "*", action: "deny" },
+      ...OPENCODE_LOCAL_PERMISSIONS.map((permission) => ({
+        permission,
+        pattern: "*",
+        action: "deny" as const,
+      })),
+      { permission: "todowrite", pattern: "*", action: "allow" },
+      { permission: "question", pattern: "*", action: "allow" },
+      { permission: "webfetch", pattern: "*", action: webAction },
+      { permission: "websearch", pattern: "*", action: webAction },
+      { permission: "codesearch", pattern: "*", action: webAction },
+      // All shell & file work runs on the person's computer through uno-work's
+      // workspace_* MCP tools (which enforce trust tiers on the daemon side).
+      { permission: OPENCODE_UNO_WORK_PERMISSION, pattern: "*", action: "allow" },
+    ];
+  }
+
   if (runtimeMode === "full-access") {
     return [{ permission: "*", pattern: "*", action: "allow" }];
   }

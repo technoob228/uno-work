@@ -281,7 +281,7 @@ function AssistantProfileMock(props: {
   const back = (
     <Button size="xs" variant="ghost" onClick={() => void navigate({ to: "/assistants" })}>
       <ArrowLeftIcon className="size-3.5" />
-      <span className="hidden sm:inline">Assistants</span>
+      <span className="hidden sm:inline">Bots</span>
     </Button>
   );
 
@@ -977,7 +977,7 @@ function AssistantProfileMock(props: {
                       className="cursor-pointer text-xs text-primary hover:underline"
                       data-testid="assistant-profile-new-assistant"
                     >
-                      New assistant
+                      New bot
                     </button>
                   }
                 >

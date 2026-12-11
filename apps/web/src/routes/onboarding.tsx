@@ -21,6 +21,7 @@ import { skipRemaining, withSetupFlow } from "~/components/setup/setupModel";
 import { useStartSetupTour } from "~/components/setup/SetupTour";
 import { useUpdateSetupProgress } from "~/components/setup/useSetupProgress";
 import { useCommandPaletteStore } from "~/commandPaletteStore";
+import { enableLifecycleForNewUser } from "~/computersLifecycle/flag";
 import { ensureClientSettingsHydrated, useUpdateSettings } from "~/hooks/useSettings";
 import { isWebApp } from "~/webMode";
 
@@ -41,6 +42,11 @@ function OnboardingRouteView() {
   const { updateSettings } = useUpdateSettings();
   const navigate = useNavigate();
   const openAddProjectRef = useRef(false);
+
+  // New users entering onboarding get the cloud-harness + local-execution path on by default.
+  useEffect(() => {
+    enableLifecycleForNewUser();
+  }, []);
 
   const updateSetup = useUpdateSetupProgress();
   const markCompleted = useCallback(async () => {

@@ -588,14 +588,14 @@ export function AssistantsPhoneSettings() {
   const phoneUrl = isWebApp && !isElectron ? window.location.origin : PHONE_WORK_URL;
   return (
     <SettingsPageContainer>
-      <SettingsSection title="Assistants">
+      <SettingsSection title="Bots">
         <LinkRow
           icon={<BotIcon />}
-          title={teamShown ? "Your assistants" : "Assistants"}
+          title={teamShown ? "Your bots" : "Bots"}
           description={
             teamShown
-              ? "Uno and your helpers. Open one to change its name, permission level, computer, apps, AI, Telegram and instructions."
-              : "Bots that answer in Telegram or Slack 24/7. Create, pause or delete them."
+              ? "Uno and your microthread bots. Open one to change its name, permission level, computer, apps, AI, Telegram and instructions."
+              : "Microthread bots that answer in Uno Work, Telegram or Slack 24/7. Create, pause or delete them."
           }
           onClick={() => void navigate({ to: "/assistants" })}
         />

@@ -139,7 +139,7 @@ const WORKSPACE_NAV_ENTRIES: ReadonlyArray<SettingsNavEntry> = [
     icon: SparklesIcon,
     matchPaths: AI_SECTION_PATHS,
   },
-  { label: "Assistants", to: SIMPLE_SETTINGS_PATHS.assistants, icon: SmartphoneIcon },
+  { label: "Bots", to: SIMPLE_SETTINGS_PATHS.assistants, icon: SmartphoneIcon },
   {
     label: "Computers",
     to: SIMPLE_SETTINGS_PATHS.computer,

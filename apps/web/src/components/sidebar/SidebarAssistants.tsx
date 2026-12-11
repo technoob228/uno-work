@@ -549,7 +549,7 @@ export const SidebarAssistants = memo(function SidebarAssistants(props: {
           data-testid="sidebar-show-assistants"
         >
           <EyeIcon className="size-3" />
-          Show assistants
+          Show bots
         </button>
       </li>
     );
@@ -563,10 +563,10 @@ export const SidebarAssistants = memo(function SidebarAssistants(props: {
           data-testid="sidebar-assistants-header"
         >
           <span className="min-w-0 flex-1 truncate text-xs font-medium text-sidebar-muted-foreground/70">
-            Assistants
+            Bots
           </span>
           <HeaderButton
-            label="Hide assistants"
+            label="Hide bots"
             onClick={() => setHidden(true)}
             testId="sidebar-hide-assistants"
             hoverOnly
@@ -575,7 +575,7 @@ export const SidebarAssistants = memo(function SidebarAssistants(props: {
           </HeaderButton>
           {header.showSettings ? (
             <HeaderButton
-              label="All assistants and their settings"
+              label="All bots and their settings"
               onClick={openSettings}
               testId="sidebar-assistants-settings"
             >
@@ -584,7 +584,7 @@ export const SidebarAssistants = memo(function SidebarAssistants(props: {
           ) : null}
           {header.showCreate ? (
             <HeaderButton
-              label="New assistant"
+              label="New bot"
               onClick={openGallery}
               disabled={quick.creating || !quick.available}
               testId="sidebar-new-assistant"

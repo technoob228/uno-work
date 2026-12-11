@@ -31,6 +31,7 @@ import {
   type CustomMcpServersGetter,
 } from "../../mcp/customMcpServers.ts";
 import { CODEX_GUARD_INSTRUCTIONS, makeCodexCommandGuard } from "../../chatRequests/codexGuard.ts";
+import { codexWorkspaceOptions } from "../../myComputer/computerWorkspaceHarness.ts";
 import { Effect, Exit, Fiber, FileSystem, Queue, Schema, Scope, Stream } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";
 import * as CodexErrors from "effect-codex-app-server/errors";
@@ -1427,11 +1428,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }),
           }),
         );
+        const workspace = input.computerWorkspace
+          ? codexWorkspaceOptions(input.computerWorkspace)
+          : undefined;
+        const extraArgs = [...mcpArgs, ...(workspace ? workspace.extraArgs : [])];
         // Held to this computer's rules (chatRequests/codexGuard.ts): the agent hears them.
         const developerInstructions =
           [
             options?.appendDeveloperInstructions,
             input.commandGuard ? CODEX_GUARD_INSTRUCTIONS : undefined,
+            workspace?.note,
           ]
             .filter((part): part is string => part !== undefined && part.length > 0)
             .join("\n\n") || undefined;
@@ -1453,8 +1459,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               }
             : {}),
+          ...(workspace ? { computerWorkspace: true } : {}),
           ...(options?.promptSuggestions ? { promptSuggestions: options.promptSuggestions } : {}),
-          ...(mcpArgs.length > 0 ? { extraArgs: mcpArgs } : {}),
+          ...(extraArgs.length > 0 ? { extraArgs } : {}),
           ...(codexConfig.homePath ? { homePath: codexConfig.homePath } : {}),
           ...(input.harnessSandbox ? { sandbox: input.harnessSandbox } : {}),
           ...(Schema.is(CodexResumeCursorSchema)(input.resumeCursor)
@@ -1749,6 +1756,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
       sessionModelSwitch: "in-session",
       harnessSandbox: true,
       commandGuard: true,
+      computerWorkspace: true,
     },
     startSession,
     sendTurn,

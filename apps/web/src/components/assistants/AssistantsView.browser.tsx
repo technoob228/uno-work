@@ -68,7 +68,7 @@ describe("Assistants and the account's assistants flag", () => {
       .element(screen.getByTestId("assistants-empty-create"))
       .toHaveTextContent("Create an assistant");
     expect(screen.getByTestId("assistants-new").query()).toBeNull();
-    expect(screen.getByText("New assistant").query()).toBeNull();
+    expect(screen.getByText("New bot").query()).toBeNull();
     expect(screen.getByText("its own computer").query()).toBeNull();
   });
 
@@ -76,7 +76,7 @@ describe("Assistants and the account's assistants flag", () => {
     availability = "no-account";
     const screen = await mount();
     await expect.element(screen.getByTestId("assistants-classic")).toBeInTheDocument();
-    expect(screen.getByText("New assistant").query()).toBeNull();
+    expect(screen.getByText("New bot").query()).toBeNull();
   });
 
   it("while the flag is being read nothing new flashes", async () => {
@@ -84,14 +84,14 @@ describe("Assistants and the account's assistants flag", () => {
     const screen = await mount();
     await expect.element(screen.getByTestId("assistants-classic")).toBeInTheDocument();
     expect(screen.getByTestId("assistants-empty").query()).toBeNull();
-    expect(screen.getByText("New assistant").query()).toBeNull();
+    expect(screen.getByText("New bot").query()).toBeNull();
   });
 
-  it("flag on: every assistant, each opening its one settings page (29.10)", async () => {
+  it("flag on: every bot, each opening its one settings page (29.10)", async () => {
     availability = "on";
     const screen = await mount();
     await expect.element(screen.getByTestId("assistants-team-list")).toBeInTheDocument();
-    await expect.element(screen.getByTestId("assistants-new")).toHaveTextContent("New assistant");
+    await expect.element(screen.getByTestId("assistants-new")).toHaveTextContent("New bot");
     expect(screen.getByTestId("assistants-classic").query()).toBeNull();
     expect(screen.getByTestId("assistants-empty").query()).toBeNull();
   });

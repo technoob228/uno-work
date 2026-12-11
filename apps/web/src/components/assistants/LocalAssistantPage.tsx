@@ -285,7 +285,7 @@ export function LocalAssistantPage({
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-xl font-semibold tracking-tight">{name}</h1>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            {template ? template.title : "Assistant"} · on this computer, {machineLabel}
+            {template ? template.title : "Bot"} · microthread · on this computer, {machineLabel}
           </p>
         </div>
         <Button size="sm" onClick={() => void talk()} disabled={busy !== null}>

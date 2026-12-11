@@ -224,12 +224,12 @@ function AssistantsViewClassic({ checking }: { checking: boolean }) {
             {creating || showCard ? (
               <Button size="xs" variant="ghost" onClick={() => setView(undefined)}>
                 <ArrowLeftIcon className="size-3.5" />
-                <span className="hidden sm:inline">Assistants</span>
+                <span className="hidden sm:inline">Bots</span>
               </Button>
             ) : (
               <>
                 <BotIcon className="size-4 text-muted-foreground" />
-                <span className="text-sm font-medium text-foreground">Assistants</span>
+                <span className="text-sm font-medium text-foreground">Bots</span>
               </>
             )}
           </div>
@@ -383,12 +383,12 @@ function AssistantsViewMvp() {
             {inside ? (
               <Button size="xs" variant="ghost" onClick={() => setView(undefined)}>
                 <ArrowLeftIcon className="size-3.5" />
-                <span className="hidden sm:inline">Assistants</span>
+                <span className="hidden sm:inline">Bots</span>
               </Button>
             ) : (
               <>
                 <BotIcon className="size-4 text-muted-foreground" />
-                <span className="text-sm font-medium text-foreground">Assistants</span>
+                <span className="text-sm font-medium text-foreground">Bots</span>
               </>
             )}
           </div>
@@ -457,15 +457,16 @@ function AssistantsViewMvp() {
               <>
                 <div className="flex flex-wrap items-end gap-3">
                   <div className="min-w-0 flex-1">
-                    <h1 className="text-xl font-semibold tracking-tight">Assistants</h1>
+                    <h1 className="text-xl font-semibold tracking-tight">Bots</h1>
                     <p className="text-sm text-muted-foreground">
-                      They live on this computer and open only the apps you allow. Give one its own
-                      computer when it reads other people's emails or sites.
+                      Microthread bots with durable memory and focused background tasks. They open
+                      only the apps you allow; give one its own computer when it reads other
+                      people&apos;s emails or sites.
                     </p>
                   </div>
                   <Button onClick={() => setView("new")} data-testid="assistants-new">
                     <PlusIcon className="size-4" />
-                    New assistant
+                    New bot
                   </Button>
                 </div>
                 <div className="flex flex-col gap-2" data-testid="assistants-list">
@@ -534,7 +535,7 @@ function EmptyAssistants({ loading, onCreate }: { loading: boolean; onCreate: ()
       </div>
       <Button onClick={onCreate} disabled={loading} data-testid="assistants-empty-create">
         <PlusIcon className="size-4" />
-        New assistant
+        New bot
       </Button>
     </section>
   );
@@ -890,7 +891,7 @@ function CreateAssistant({
       {step === 1 ? (
         <>
           <div className="flex flex-col gap-1">
-            <h1 className="text-xl font-semibold tracking-tight">New assistant</h1>
+            <h1 className="text-xl font-semibold tracking-tight">New bot</h1>
             <p className="text-sm text-muted-foreground">
               It lives on {machineLabel} and answers while the computer is on.
             </p>

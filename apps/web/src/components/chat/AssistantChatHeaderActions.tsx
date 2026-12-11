@@ -91,7 +91,9 @@ export function AssistantChatHeadline({
           ) : null}
         </h2>
         <p className="truncate text-[11px] text-muted-foreground" data-testid="uno-status-line">
-          {where ? `${where}${status.includes("Telegram") ? " · in Telegram" : ""}` : status}
+          {where
+            ? `${where} · Microthread${status.includes("Telegram") ? " · in Telegram" : ""}`
+            : `${status} · Microthread`}
         </p>
       </div>
     </div>

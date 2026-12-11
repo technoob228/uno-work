@@ -74,6 +74,11 @@ import {
 import { makeSessionEventHub, type SessionEventHub } from "../sessionEventHub.ts";
 import { makeSharedProcessPool } from "../sharedProcessPool.ts";
 import { withSharedServerUnoWorkMcp } from "../../mcp/customMcpServers.ts";
+import {
+  isOpenCodeLocalPermission,
+  openCodeWorkspaceOptions,
+} from "../../myComputer/computerWorkspaceHarness.ts";
+import type { ComputerWorkspacePlan } from "../Services/ComputerWorkspacePolicy.ts";
 
 const PROVIDER = ProviderDriverKind.make("opencode");
 /** Max parent hops when checking whether a session descends from ours. */
@@ -136,6 +141,8 @@ interface OpenCodeSessionContext {
   readonly events: SessionEventHub<OpenCodeSubscribedEvent>;
   readonly directory: string;
   readonly openCodeSessionId: string;
+  /** Non-undefined when commands & files execute on the person's computer via workspace_* MCP tools. */
+  readonly computerWorkspace: ComputerWorkspacePlan | undefined;
   /**
    * OpenCode sessions spawned (transitively) by the main session — subagent
    * `task` runs. Their permission / question requests must reach the same
@@ -1771,6 +1778,24 @@ export function makeOpenCodeAdapter(
       context: OpenCodeSessionContext,
       request: PermissionRequest,
     ) {
+      if (
+        context.computerWorkspace !== undefined &&
+        isOpenCodeLocalPermission(request.permission)
+      ) {
+        yield* Effect.logInfo("opencode.computer-workspace.blocked-local-tool", {
+          threadId: context.session.threadId,
+          permission: request.permission,
+        });
+        yield* Effect.exit(
+          runOpenCodeSdk("permission.reply", () =>
+            context.client.permission.reply({
+              requestID: request.id,
+              reply: "reject",
+            }),
+          ),
+        );
+        return true;
+      }
       if (context.session.runtimeMode !== "full-access") {
         return false;
       }
@@ -2430,9 +2455,11 @@ export function makeOpenCodeAdapter(
                 directory,
                 ...(server.external && serverPassword ? { serverPassword } : {}),
               });
-              const permission = buildOpenCodePermissionRules(input.runtimeMode, [
-                path.join(serverConfig.stateDir, "fix-work"),
-              ]);
+              const permission = buildOpenCodePermissionRules(
+                input.runtimeMode,
+                [path.join(serverConfig.stateDir, "fix-work")],
+                { computerWorkspace: input.computerWorkspace !== undefined },
+              );
               // Resume: the same OpenCode session, if it still exists and
               // belongs to this directory. Any failure falls back to a new
               // session — the thread keeps working, only without history. That
@@ -2553,6 +2580,7 @@ export function makeOpenCodeAdapter(
           events: started.events,
           directory,
           openCodeSessionId: started.openCodeSession.id,
+          computerWorkspace: input.computerWorkspace,
           childSessionIds: new Set(),
           foreignSessionIds: new Set(),
           pendingPermissions: new Map(),
@@ -2705,12 +2733,16 @@ export function makeOpenCodeAdapter(
         contextMessages: input.contextMessages,
         requireFinalAnswerMarker: isUnoLeakyReasoningModel(parsedModel),
       });
+      const workspaceSystem = context.computerWorkspace
+        ? openCodeWorkspaceOptions(context.computerWorkspace).note
+        : undefined;
       yield* runOpenCodeSdk("session.promptAsync", () =>
         context.client.session.promptAsync({
           sessionID: context.openCodeSessionId,
           model: parsedModel,
           ...(context.activeAgent ? { agent: context.activeAgent } : {}),
           ...(context.activeVariant ? { variant: context.activeVariant } : {}),
+          ...(workspaceSystem ? { system: workspaceSystem } : {}),
           parts: [
             ...(promptText ? [{ type: "text" as const, text: promptText }] : []),
             ...fileParts,
@@ -2940,6 +2972,7 @@ export function makeOpenCodeAdapter(
         sessionModelSwitch: "in-session",
         sharesProcessAcrossSessions:
           serverPool !== undefined || Boolean(openCodeSettings.serverUrl?.trim()),
+        computerWorkspace: true,
       },
       startSession,
       sendTurn,

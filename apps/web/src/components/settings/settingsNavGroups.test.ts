@@ -36,7 +36,7 @@ describe("buildSettingsNavGroups", () => {
     ]);
     expect(groups[1]!.entries.map((entry) => entry.label)).toEqual([
       "AI Providers",
-      "Assistants",
+      "Bots",
       "Computers",
     ]);
     expect(groups[2]!.entries.map((entry) => entry.label)).toEqual(["App", "Browser"]);

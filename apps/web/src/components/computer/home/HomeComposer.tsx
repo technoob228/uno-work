@@ -110,11 +110,13 @@ import {
   openOwnComputerFolder,
 } from "../../computersLifecycle/OwnComputerFolderPicker";
 import { useComputersLifecycleOn } from "../../../computersLifecycle/flag";
+import { useLifecycle } from "../../../computersLifecycle/store";
 import {
   errorText,
   useComputersHostId,
   useOwnComputers,
 } from "../../../computersLifecycle/useComputers";
+import { useThisMacComputerId } from "../../computersLifecycle/WhereAgentsRun";
 import {
   useNameAmongComputers,
   useSwitcherMachines,
@@ -293,8 +295,13 @@ export function HomeComposer({
   // Computers lifecycle: the chat goes "on" one of the person's own computers —
   // it runs on the cloud computer (`hostId`), its commands and files there.
   const hostId = useComputersHostId();
+  const thisMacId = useThisMacComputerId();
+  const whereAgentsRun = useLifecycle((state) => state.whereAgentsRun);
+  const defaultExecutionTarget = useLifecycle((state) => state.defaultExecutionTarget);
   const [ownTarget, setOwnTarget] = useState<{ id: string; name: string } | null>(null);
+  const userPickedTargetRef = useRef(false);
   const pickComputer = (next: EnvironmentId) => {
+    userPickedTargetRef.current = true;
     setActiveEnvironmentId(next);
     setOwnTarget(null);
     // Folders belong to a computer: a new one starts in its home folder.
@@ -302,6 +309,7 @@ export function HomeComposer({
   };
   const pickOwnComputer = async (computer: { id: string; name: string }) => {
     if (hostId === null) return;
+    userPickedTargetRef.current = true;
     try {
       const home = await openOwnComputerFolder({ hostId, computerId: computer.id, path: "~" });
       setActiveEnvironmentId(hostId);
@@ -318,6 +326,46 @@ export function HomeComposer({
   // computer the newcomer's Home hid the picker, and "on MacBook" with it.
   const lifecycleOn = useComputersLifecycleOn();
   const { computers: ownComputers } = useOwnComputers();
+  // Default execution = "Always this computer": route new chats through the
+  // cloud harness host while executing commands & file ops locally here.
+  useEffect(() => {
+    if (
+      !lifecycleOn ||
+      userPickedTargetRef.current ||
+      ownTarget !== null ||
+      whereAgentsRun !== "cloud" ||
+      defaultExecutionTarget !== "local" ||
+      hostId === null ||
+      thisMacId === null
+    ) {
+      return;
+    }
+    const thisMac = ownComputers.find(
+      (computer) => computer.id === thisMacId && computer.purpose === "full",
+    );
+    if (!thisMac) return;
+    let cancelled = false;
+    void openOwnComputerFolder({ hostId, computerId: thisMac.id, path: "~" })
+      .then((home) => {
+        if (cancelled || userPickedTargetRef.current) return;
+        setActiveEnvironmentId(hostId);
+        setOwnTarget({ id: thisMac.id, name: thisMac.name });
+        setFolder((current) => current ?? home);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    defaultExecutionTarget,
+    hostId,
+    lifecycleOn,
+    ownComputers,
+    ownTarget,
+    setActiveEnvironmentId,
+    thisMacId,
+    whereAgentsRun,
+  ]);
   const severalComputers =
     useSwitcherMachines().length > 1 ||
     (lifecycleOn && ownComputers.some((computer) => computer.purpose === "full"));

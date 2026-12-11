@@ -708,10 +708,10 @@ export function TelegramPage({
         <CollapsiblePanel>
           <div className="flex flex-col gap-8 pt-4">
             {assistants.length > 1 ? (
-              <SettingsSection title="Assistants" icon={<Settings2Icon className="size-3.5" />}>
+              <SettingsSection title="Bots" icon={<Settings2Icon className="size-3.5" />}>
                 <SettingsRow
-                  title="Which assistant this page edits"
-                  description="More than one assistant exists on this environment. The Telegram page edits the selected one; the default is the Helper."
+                  title="Which bot this page edits"
+                  description="More than one bot exists on this environment. The Telegram page edits the selected one; the default is Uno."
                   control={
                     <Select
                       value={helperProjectId ?? ""}
@@ -720,7 +720,7 @@ export function TelegramPage({
                         setSelectedProjectId(value ? (value as ProjectId) : null);
                       }}
                     >
-                      <SelectTrigger className="w-full sm:w-56" aria-label="Assistant">
+                      <SelectTrigger className="w-full sm:w-56" aria-label="Bot">
                         <SelectValue>{helper?.title ?? "—"}</SelectValue>
                       </SelectTrigger>
                       <SelectPopup align="end" alignItemWithTrigger={false}>

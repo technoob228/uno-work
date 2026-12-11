@@ -127,6 +127,7 @@ export function antigravityProfile(
     userInputResponse: makeAntigravityUserInputResponse,
     extractElicitationForm: extractAntigravityElicitationForm,
     shouldRetryPromptWithoutMedia: isAntigravityPendingQuestionMediaError,
+    computerWorkspace: true,
   };
 }
 

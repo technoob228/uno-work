@@ -683,7 +683,7 @@ export function AssistantProfileSimple(props: {
                       className="cursor-pointer text-xs text-primary hover:underline"
                       data-testid="assistant-profile-new-assistant"
                     >
-                      New assistant
+                      New bot
                     </button>
                   }
                 >

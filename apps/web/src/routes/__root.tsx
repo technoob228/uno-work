@@ -22,7 +22,9 @@ import { CommandPalette } from "../components/CommandPalette";
 import { SetupTourCoach } from "../components/setup/SetupTour";
 import { ConnectComputerDialog } from "../components/localComputer/ConnectComputerDialog";
 import { AddComputerWindow } from "../components/computersLifecycle/AddComputerWindow";
+import { CloudHarnessOneClickDialog } from "../components/computersLifecycle/CloudHarnessOneClickDialog";
 import { LifecycleConfirmDialogs } from "../components/computersLifecycle/ComputerActions";
+import { AutoOffloadSync } from "../computersLifecycle/AutoOffloadSync";
 import { useComputersLifecycleOn } from "../computersLifecycle/flag";
 import { AccountComputersSync } from "../accountComputers/AccountComputersSync";
 import { ComputersLifecycleSync } from "../computersLifecycle/useComputers";
@@ -252,6 +254,8 @@ function RootRouteView() {
         <ConnectComputerDialog />
         <AccountComputersSync />
         <ComputersLifecycleSync />
+        <AutoOffloadSync />
+        <CloudHarnessOneClickDialog />
         {lifecycleOn ? (
           <>
             <AddComputerWindow />

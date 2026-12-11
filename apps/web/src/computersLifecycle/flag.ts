@@ -83,6 +83,27 @@ export function setLifecycleServerFlag(server: boolean) {
   if (useLifecycleFlag.getState().server !== server) useLifecycleFlag.setState({ server });
 }
 
+/** Explicit opt-in / opt-out toggle for existing users on this device (Settings). */
+export function setLifecycleDeviceOverride(device: boolean | null) {
+  try {
+    if (device === null) localStorage.removeItem(DEVICE_FLAG_KEY);
+    else localStorage.setItem(DEVICE_FLAG_KEY, device ? "1" : "0");
+  } catch {
+    // locked-down browser
+  }
+  useLifecycleFlag.setState({ device });
+}
+
+/**
+ * Enable the new harness/execution split by default for brand-new users
+ * entering onboarding, without overriding an explicit choice or existing users.
+ */
+export function enableLifecycleForNewUser() {
+  if (DEMO_ASSIST || typeof window === "undefined") return;
+  if (stored(DEVICE_FLAG_KEY) !== null) return;
+  setLifecycleDeviceOverride(true);
+}
+
 const resolve = (state: FlagState) => state.device ?? state.server;
 
 /** For code outside React (store actions). */
@@ -92,6 +113,16 @@ export function computersLifecycleOn(): boolean {
 
 export function useComputersLifecycleOn(): boolean {
   return useLifecycleFlag(resolve);
+}
+
+export function useLifecycleFlagState(): {
+  readonly enabled: boolean;
+  readonly server: boolean;
+  readonly device: boolean | null;
+} {
+  const server = useLifecycleFlag((state) => state.server);
+  const device = useLifecycleFlag((state) => state.device);
+  return { enabled: device ?? server, server, device };
 }
 
 /** After this long without the computer, a waiting chat offers "Continue in the cloud". */

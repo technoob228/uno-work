@@ -49,6 +49,7 @@ export function geminiProfile(settings: Pick<GeminiSettings, "binaryPath">): Acp
     modeFor: geminiModeFor,
     autoApprove: geminiAutoApprove,
     dropAgentText: isGeminiControlText,
+    computerWorkspace: true,
   };
 }
 

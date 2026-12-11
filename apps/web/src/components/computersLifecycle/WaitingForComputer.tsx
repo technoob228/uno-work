@@ -25,6 +25,7 @@ import { useCallback, useEffect, useState } from "react";
 import { waitForThreadInStore } from "../../assistant/useAssistantChat";
 
 import { CONTINUE_OFFER_MS, useComputersLifecycleOn } from "../../computersLifecycle/flag";
+import { useLifecycle } from "../../computersLifecycle/store";
 import { ownComputerChatState } from "../../computersLifecycle/chatState";
 import { errorText, useOwnComputers } from "../../computersLifecycle/useComputers";
 import { ensureEnvironmentApi } from "../../environmentApi";
@@ -65,6 +66,8 @@ export function useContinueInCloud() {
   return { run, busy, available: lifecycleOn };
 }
 
+const AUTO_OFFLOAD_DELAY_MS = 30_000;
+
 export function useOwnComputerWaitingItem(input: {
   readonly environmentId: EnvironmentId | null;
   readonly threadId: ThreadId | null;
@@ -72,8 +75,11 @@ export function useOwnComputerWaitingItem(input: {
   readonly wait: ThreadComputerWait | null | undefined;
 }): ComposerBannerStackItem | null {
   const lifecycleOn = useComputersLifecycleOn();
+  const autoOffloadToCloud = useLifecycle((state) => state.autoOffloadToCloud);
   const { computers, settled, enabled } = useOwnComputers();
   const continueInCloud = useContinueInCloud();
+  const [autoOffloadCancelled, setAutoOffloadCancelled] = useState(false);
+  const [autoOffloadTriggeredFor, setAutoOffloadTriggeredFor] = useState<string | null>(null);
   const state = lifecycleOn
     ? ownComputerChatState({
         computer: input.computer,
@@ -84,41 +90,91 @@ export function useOwnComputerWaitingItem(input: {
     : null;
   const sinceMs = state?.kind === "waiting" ? Date.parse(state.since) : null;
   const [now, setNow] = useState(() => Date.now());
+  const autoOffloadActive =
+    autoOffloadToCloud && !autoOffloadCancelled && state?.kind === "waiting";
+  const autoOffloadRemainingSec =
+    autoOffloadActive && sinceMs !== null
+      ? Math.max(0, Math.ceil((AUTO_OFFLOAD_DELAY_MS - (now - sinceMs)) / 1_000))
+      : null;
   const offered =
     state !== null &&
-    (state.kind !== "waiting" || (sinceMs !== null && now - sinceMs >= CONTINUE_OFFER_MS));
+    (state.kind !== "waiting" ||
+      autoOffloadActive ||
+      (sinceMs !== null && now - sinceMs >= CONTINUE_OFFER_MS));
   useEffect(() => {
-    if (sinceMs === null || offered) return;
+    if (sinceMs === null || (offered && !autoOffloadActive)) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(timer);
-  }, [offered, sinceMs]);
+  }, [autoOffloadActive, offered, sinceMs]);
+
+  useEffect(() => {
+    if (
+      !autoOffloadActive ||
+      autoOffloadRemainingSec !== 0 ||
+      input.environmentId === null ||
+      input.threadId === null ||
+      continueInCloud.busy ||
+      autoOffloadTriggeredFor === input.threadId
+    ) {
+      return;
+    }
+    setAutoOffloadTriggeredFor(input.threadId);
+    void continueInCloud.run(input.environmentId, input.threadId);
+  }, [
+    autoOffloadActive,
+    autoOffloadRemainingSec,
+    autoOffloadTriggeredFor,
+    continueInCloud,
+    input.environmentId,
+    input.threadId,
+  ]);
 
   if (state === null || input.environmentId === null || input.threadId === null) return null;
   const { environmentId, threadId } = input;
   const action = offered
     ? {
         actions: (
-          <Button
-            size="xs"
-            disabled={continueInCloud.busy}
-            onClick={() => void continueInCloud.run(environmentId, threadId)}
-            data-testid="lc-continue-cloud"
-          >
-            {continueInCloud.busy ? <Loader2Icon className="animate-spin" /> : <CloudIcon />}
-            Continue in the cloud
-          </Button>
+          <div className="flex items-center gap-1.5">
+            {autoOffloadActive &&
+            autoOffloadRemainingSec !== null &&
+            autoOffloadRemainingSec > 0 ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => setAutoOffloadCancelled(true)}
+                data-testid="lc-cancel-auto-offload"
+              >
+                Stay local
+              </Button>
+            ) : null}
+            <Button
+              size="xs"
+              disabled={continueInCloud.busy}
+              onClick={() => void continueInCloud.run(environmentId, threadId)}
+              data-testid="lc-continue-cloud"
+            >
+              {continueInCloud.busy ? <Loader2Icon className="animate-spin" /> : <CloudIcon />}
+              Continue in the cloud
+            </Button>
+          </div>
         ),
       }
     : {};
   if (state.kind === "waiting") {
+    const autoDescription =
+      autoOffloadActive && autoOffloadRemainingSec !== null
+        ? autoOffloadRemainingSec > 0
+          ? `Auto-offload is on — moving to the cloud in ${autoOffloadRemainingSec}s.`
+          : "Moving this chat to the cloud…"
+        : offered
+          ? `It goes on when ${state.name} wakes, or now in the cloud.`
+          : "It goes on when it wakes. You can keep writing.";
     return {
       id: `lc-waiting:${threadId}`,
       variant: "info",
       icon: <Loader2Icon className="animate-spin" />,
       title: <span data-testid="lc-waiting-banner">Waiting for {state.name}…</span>,
-      description: offered
-        ? `It goes on when ${state.name} wakes, or now in the cloud.`
-        : "It goes on when it wakes. You can keep writing.",
+      description: autoDescription,
       ...action,
     };
   }
