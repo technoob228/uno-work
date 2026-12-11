@@ -61,9 +61,12 @@ export interface AssistWorld {
    * for the reset, Settings can add a second account on uno-work; `signin`
    * (13.11, "Move my projects here") — Claude Code and Codex installed on
    * uno-work but not signed in yet: a sign-in finishes by itself in a moment;
-   * `both` — Claude and ChatGPT on uno-work; `codex` — only ChatGPT (T41 v4, 14.11).
+   * `both` — Claude and ChatGPT on uno-work; `codex` — only ChatGPT (T41 v4, 14.11);
+   * `harnesses` — `full`, and every other harness signed in on uno-work
+   * (Antigravity, Cursor, Gemini CLI, Grok, Hermes, a custom one) in AI plan
+   * limits (08.12).
    */
-  readonly plans?: "none" | "full" | "accounts" | "signin" | "both" | "codex";
+  readonly plans?: "none" | "full" | "accounts" | "signin" | "both" | "codex" | "harnesses";
   /** Five more cloud computers, asleep: an account with many (Misha's own, 01.11). */
   readonly fleet?: "off" | "on";
   /** The console's "Connect my computer" for this account (a flag there). */
@@ -176,7 +179,15 @@ export function worldFromSearch(search: string, base: AssistWorld): AssistWorld 
     gh: take("gh", ["ok", "norepo", "noperm", "off"] as const) ?? start.gh,
     assistants: take("assistants", ["on", "off"] as const) ?? start.assistants ?? "on",
     plans:
-      take("plans", ["none", "full", "accounts", "signin", "both", "codex"] as const) ??
+      take("plans", [
+        "none",
+        "full",
+        "accounts",
+        "signin",
+        "both",
+        "codex",
+        "harnesses",
+      ] as const) ??
       start.plans ??
       "none",
     fleet: take("fleet", ["off", "on"] as const) ?? start.fleet ?? "off",

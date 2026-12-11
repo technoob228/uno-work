@@ -6,7 +6,7 @@
  * Plain words for people who aren't developers: "5-hour limit", "Weekly
  * limit", "Resets in 3 h 20 min", and why numbers are old when they are.
  */
-import type { PlanLimitsAccount, PlanLimitsWindow } from "@t3tools/contracts";
+import type { PlanLimitsAccount, PlanLimitsHarness, PlanLimitsWindow } from "@t3tools/contracts";
 
 import { shortAgo } from "./homeModel";
 
@@ -131,4 +131,91 @@ export function planProblemText(account: PlanLimitsAccount): string | null {
 /** Nothing to show for this account: a read that went fine without any limit. */
 export function planHasNoLimits(account: PlanLimitsAccount): boolean {
   return account.windows.length === 0 && account.problem === undefined;
+}
+
+// ---------------------------------------------------------------- harnesses --
+
+/**
+ * The other harnesses signed in on the computer (Antigravity, Cursor, Gemini
+ * CLI, Grok, Hermes, OpenCode, custom ones) — `PlanLimits.harnesses`.
+ */
+
+/** "SuperGrok Heavy · me@x.ai" under the harness's name. */
+export function harnessSubtitle(harness: PlanLimitsHarness): string | null {
+  const parts = [harness.plan, harness.account].filter((part): part is string => Boolean(part));
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+/** Has numbers, or will have them: a block of its own (not a "not available" line). */
+export function harnessHasLimits(harness: PlanLimitsHarness): boolean {
+  return harness.unavailable === undefined;
+}
+
+/** Why there are no limits for this harness — the "Limits not available" line. */
+export function harnessUnavailableText(harness: PlanLimitsHarness): string | null {
+  switch (harness.unavailable) {
+    case undefined:
+      return null;
+    case "apiKey":
+      return "Signed in with an API key: pay as you go, no plan limits.";
+    case "update":
+      return `Update ${harness.name} in Settings → Agents to see its limits.`;
+    case "noHook":
+      return "Add a limits command in Settings → Harnesses to see them here.";
+    case "unsupported":
+      switch (harness.driver) {
+        case "opencode":
+          return "Runs on the provider you pick in it; that provider's limits apply.";
+        case "hermes":
+          return "Its provider doesn't report limits.";
+        case "gemini":
+          return "Google reports limits only for Gemini Code Assist accounts.";
+        case "cursor":
+          return "Sign in with cursor-agent on this computer to see them.";
+        default:
+          return `${harness.name} doesn't report limits for this sign-in.`;
+      }
+  }
+}
+
+/** Why the latest read gave no fresh numbers, in the harness's name. */
+export function harnessProblemText(harness: PlanLimitsHarness): string | null {
+  const known = harness.windows.length > 0;
+  switch (harness.problem) {
+    case undefined:
+      return null;
+    case "expired":
+      return known
+        ? `They update the next time you chat with ${harness.name} here.`
+        : `Limits show after your next chat with ${harness.name} here.`;
+    case "rejected":
+      return `${harness.name} didn't accept this computer's sign-in. Sign in again in Settings → Agents.`;
+    case "busy":
+      return `${harness.name} asked to wait. Trying again in a few minutes.`;
+    case "locked":
+    case "unreachable":
+    case "unexpected":
+      return known ? "Couldn't read new ones just now." : "Couldn't read limits just now.";
+  }
+}
+
+/** "Numbers from 3 h ago" for a harness's old numbers. */
+export function harnessStaleText(harness: PlanLimitsHarness, now: number): string | null {
+  if (!harness.stale || !harness.checkedAt) return null;
+  const ago = shortAgo(Date.parse(harness.checkedAt), now);
+  if (!ago || ago === "now") return "Numbers from a moment ago";
+  return ago === "yesterday" ? "Numbers from yesterday" : `Numbers from ${ago} ago`;
+}
+
+/** A harness's window in its own words ("Gemini · 5-hour", "Daily · gemini-2.5-pro"). */
+export function harnessWindowTitle(window: PlanLimitsWindow): string {
+  return window.scope ? `${window.scope} · ${window.label}` : window.label;
+}
+
+/** Harnesses with numbers first, then the "not available" ones; each by name (stable). */
+export function orderHarnessRows(harnesses: ReadonlyArray<PlanLimitsHarness>): PlanLimitsHarness[] {
+  return [
+    ...harnesses.filter(harnessHasLimits),
+    ...harnesses.filter((harness) => !harnessHasLimits(harness)),
+  ];
 }

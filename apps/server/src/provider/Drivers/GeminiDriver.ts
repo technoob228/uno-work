@@ -32,11 +32,14 @@ import {
   sessionMcpServers,
 } from "../../mcp/customMcpServers.ts";
 import type { TextGenerationShape } from "../../textGeneration/TextGeneration.ts";
+import { makeGeminiLimitsReader } from "../../planLimits/harnessLimits.ts";
 import { harnessPath } from "../acp/CustomAcpSupport.ts";
 import {
   GEMINI_DISPLAY_NAME,
   GEMINI_DRIVER_KIND,
   GEMINI_PROCESS_ENV,
+  geminiConfigDir,
+  probeGeminiAuth,
 } from "../acp/GeminiAcpSupport.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { makeGeminiAdapter } from "../Layers/GeminiAdapter.ts";
@@ -198,6 +201,10 @@ export const GeminiDriver: ProviderDriver<GeminiSettings, GeminiDriverEnv> = {
         snapshot,
         adapter,
         textGeneration: makeUnsupportedTextGeneration(),
+        readLimits: makeGeminiLimitsReader({
+          configDir: geminiConfigDir(processEnv),
+          authType: async () => (await probeGeminiAuth(processEnv)).type,
+        }),
       } satisfies ProviderInstance;
     }),
 };

@@ -41,7 +41,8 @@ import { useStartingAppId } from "../useAppPrimaryAction";
 import { useMinuteClock } from "../../../hooks/useMinuteClock";
 import { aiSpendDays, formatUsdShort, type SpendDay } from "./homeInfo";
 import { recentHomeEntries } from "./homeModel";
-import { PlanLimitsAccountBlock } from "./PlanLimitsAccountBlock";
+import { PlanLimitsAccountBlock, PlanLimitsHarnessBlock } from "./PlanLimitsAccountBlock";
+import { orderHarnessRows } from "./planLimitsModel";
 import { planLimitsQueryOptions, useAiHours, useAiSpend } from "./useHomeInfo";
 import { PlanLimitsElsewhere } from "./PlanLimitsElsewhere";
 import {
@@ -510,7 +511,8 @@ export function AiSpendWidget({ environmentId }: { environmentId: EnvironmentId 
 /**
  * The person's own Claude and ChatGPT plans on this computer: the 5-hour and
  * weekly limits (and per-model ones), how much is used, when each resets.
- * Home only offers it where Claude Code or Codex is signed in.
+ * Then every other harness signed in here, with its limits or why there are
+ * none. Home only offers it where at least one of them is signed in.
  */
 export function PlanLimitsWidget({ environmentId }: { environmentId: EnvironmentId | null }) {
   const query = useQuery(planLimitsQueryOptions(environmentId, { signInsOnly: false }));
@@ -518,12 +520,13 @@ export function PlanLimitsWidget({ environmentId }: { environmentId: Environment
   const now = Math.max(Date.parse(clock), Date.now());
   if (query.isPending) return <Skeleton className="h-24 rounded-xl" />;
   const accounts = query.data?.accounts ?? [];
-  if (accounts.length === 0) {
+  const harnesses = orderHarnessRows(query.data?.harnesses ?? []);
+  if (accounts.length === 0 && harnesses.length === 0) {
     return (
       <p className="text-xs text-muted-foreground">
         {query.isError
           ? "Couldn't read limits just now."
-          : "Sign in to Claude or Codex on this computer to see your plan's limits here."}
+          : "Sign in to an agent on this computer (Claude, Codex, Antigravity, Cursor…) to see your plan's limits here."}
       </p>
     );
   }
@@ -531,6 +534,9 @@ export function PlanLimitsWidget({ environmentId }: { environmentId: Environment
     <div className="flex flex-col gap-4" data-testid="home-plan-limits">
       {accounts.map((account) => (
         <PlanLimitsAccountBlock key={account.id} account={account} now={now} />
+      ))}
+      {harnesses.map((harness) => (
+        <PlanLimitsHarnessBlock key={harness.instanceId} harness={harness} now={now} />
       ))}
       <PlanLimitsElsewhere environmentId={environmentId} now={now} />
     </div>

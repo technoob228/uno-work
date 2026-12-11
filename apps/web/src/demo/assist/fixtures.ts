@@ -683,7 +683,10 @@ export function installAssistFixtures(world: AssistWorld) {
   const live = world.account === "live";
   const projects = live ? liveProjects() : newProjects();
   const chats = live ? [...liveChats(world), ...teamDemoChats()] : [];
-  if (live && (world.plans === "full" || world.plans === "accounts")) {
+  if (
+    live &&
+    (world.plans === "full" || world.plans === "accounts" || world.plans === "harnesses")
+  ) {
     chats.push({
       ...PLAN_LIMIT_CHAT,
       project: "p-work-landing",

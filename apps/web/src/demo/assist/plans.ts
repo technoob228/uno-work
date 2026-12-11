@@ -6,7 +6,12 @@
  * stop line as its last reply). Data goes through the daemon's real route
  * (`uno.computer.planLimits`) and provider snapshots, like on a real computer.
  */
-import type { ModelCapabilities, PlanLimits, PlanLimitsAccount } from "@t3tools/contracts";
+import type {
+  ModelCapabilities,
+  PlanLimits,
+  PlanLimitsAccount,
+  PlanLimitsHarness,
+} from "@t3tools/contracts";
 import {
   PLAN_RESUME_ENDED_ACTIVITY,
   PLAN_RESUME_SCHEDULED_ACTIVITY,
@@ -50,8 +55,14 @@ const CLAUDE_TRAITS: ModelCapabilities = {
 };
 
 export const DEMO_ACCOUNTS = WORLD.plans === "accounts";
+/** `plans=harnesses`: `full`, and the other harnesses signed in on uno-work (08.12). */
+export const DEMO_HARNESSES = WORLD.plans === "harnesses";
 export const DEMO_PLANS =
-  WORLD.plans === "full" || WORLD.plans === "both" || WORLD.plans === "codex" || DEMO_ACCOUNTS;
+  WORLD.plans === "full" ||
+  WORLD.plans === "both" ||
+  WORLD.plans === "codex" ||
+  DEMO_ACCOUNTS ||
+  DEMO_HARNESSES;
 /** `plans=signin`: Claude Code and Codex on uno-work, not signed in until the person does. */
 export const DEMO_SIGN_IN = WORLD.plans === "signin";
 /** Which of them the person signed in to (the demo's sign-in finishes by itself). */
@@ -251,6 +262,133 @@ export const planResumeEndedActivity = () => ({
   createdAt: new Date().toISOString(),
 });
 
+/** uno-work's other harnesses, as their drivers read them (plans=harnesses). */
+function demoHarnessRows(): PlanLimitsHarness[] {
+  const checkedAt = ago(2);
+  return [
+    {
+      instanceId: "antigravity",
+      driver: "antigravity",
+      name: "Antigravity",
+      account: "misha@getuno.xyz",
+      checkedAt,
+      windows: [
+        {
+          id: "g5",
+          kind: "session",
+          label: "Gemini · 5-hour",
+          usedPercent: 72,
+          resetsAt: later(95),
+          windowDurationMins: 300,
+        },
+        {
+          id: "c5",
+          kind: "session",
+          label: "Claude/GPT · 5-hour",
+          usedPercent: 18,
+          resetsAt: later(95),
+          windowDurationMins: 300,
+        },
+        {
+          id: "gw",
+          kind: "weekly",
+          label: "Gemini · Weekly",
+          usedPercent: 41,
+          resetsAt: later(60 * 24 * 4),
+          windowDurationMins: 10080,
+        },
+      ],
+    },
+    {
+      instanceId: "cursor",
+      driver: "cursor",
+      name: "Cursor",
+      plan: "Pro",
+      account: "misha@getuno.xyz",
+      checkedAt,
+      windows: [
+        {
+          id: "billing_cycle",
+          kind: "monthly",
+          label: "Monthly",
+          usedPercent: 58,
+          resetsAt: later(60 * 24 * 23),
+        },
+      ],
+    },
+    {
+      instanceId: "gemini",
+      driver: "gemini",
+      name: "Gemini CLI",
+      plan: "Standard",
+      account: "misha@getuno.xyz",
+      checkedAt,
+      windows: [
+        {
+          id: "gemini-2.5-pro",
+          kind: "other",
+          label: "Daily · gemini-2.5-pro",
+          usedPercent: 91,
+          resetsAt: later(60 * 7),
+          windowDurationMins: 1440,
+        },
+        {
+          id: "gemini-2.5-flash",
+          kind: "other",
+          label: "Daily · gemini-2.5-flash",
+          usedPercent: 12,
+          resetsAt: later(60 * 7),
+          windowDurationMins: 1440,
+        },
+      ],
+    },
+    {
+      instanceId: "grok",
+      driver: "grok",
+      name: "Grok",
+      plan: "SuperGrok",
+      checkedAt,
+      windows: [
+        {
+          id: "credits",
+          kind: "weekly",
+          label: "Weekly",
+          usedPercent: 37,
+          resetsAt: later(60 * 24 * 2 + 300),
+          windowDurationMins: 10080,
+        },
+      ],
+    },
+    {
+      instanceId: "custom-kimi",
+      driver: "acp",
+      name: "Kimi",
+      iconText: "🌙",
+      plan: "Moderato",
+      checkedAt,
+      windows: [
+        { id: "w", kind: "weekly", label: "Weekly", usedPercent: 26, resetsAt: later(60 * 24 * 6) },
+      ],
+    },
+    {
+      instanceId: "hermes",
+      driver: "hermes",
+      name: "Hermes",
+      checkedAt,
+      windows: [],
+      unavailable: "unsupported",
+    },
+    {
+      instanceId: "opencode",
+      driver: "opencode",
+      name: "OpenCode",
+      checkedAt,
+      windows: [],
+      unavailable: "unsupported",
+    },
+  ];
+}
+
 export function planLimitsFor(machineKey: string): PlanLimits {
   if (!DEMO_PLANS) return { accounts: [] };
   if (machineKey === "work") {
@@ -282,6 +420,7 @@ export function planLimitsFor(machineKey: string): PlanLimits {
           ],
         },
       ],
+      ...(DEMO_HARNESSES ? { harnesses: demoHarnessRows() } : {}),
     };
   }
   if (machineKey === "mac") {

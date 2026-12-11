@@ -170,12 +170,46 @@ Write one file; Uno Work picks it up within a few seconds (no restart). `<id>` =
 | `detect`                             | no       | Command whose exit code 0 means "installed"; the first line of its output is shown as the version (e.g. `["gemini", "--version"]`).                                                                |
 | `models`                             | no       | `["id", …]` or `[{"id": "…", "name": "…"}]` for the picker. Empty → the models your agent advertises in `session/new`, or one "Default".                                                           |
 | `authMethod`                         | no       | ACP `authenticate` method id to call after `initialize`.                                                                                                                                           |
+| `limits`, `limitsUrl`                | no       | Your plan's limits for Home → **AI plan limits**: a command printing them, or a URL answering them. See [Plan limits](#plan-limits).                                                               |
 | `enabled`                            | no       | `false` hides it without deleting the file.                                                                                                                                                        |
 | `shareUnoGateway`, `shareUnoAccount` | no       | See the environment table. Default `false`.                                                                                                                                                        |
 
 Rules Uno Work enforces (the file is treated as untrusted input): commands are argument lists and are **never run through a shell** — no `$VARS`, `~` only at the start of a path, no pipes/redirects (put those in a script and point `command` at it); files larger than 32 KB, symlinks and invalid files are skipped and listed under _Invalid files_ in Settings → Harnesses with the reason. A Settings harness with the same instance id wins over a file.
 
 Delete the file to remove the harness.
+
+---
+
+### Plan limits
+
+Home's **AI plan limits** shows a row for every harness signed in on the computer. A custom harness gets numbers there through a **limits hook** — otherwise its row says _limits not available_:
+
+- `"limits": ["my-agent", "usage", "--json"]` — a command (same rules as `detect`: argv, no shell), run with the harness's environment, secrets included. It must print the JSON below to stdout and exit 0.
+- or `"limitsUrl": "https://api.example.com/v1/usage"` — answered to a `GET` with the same JSON. `https` anywhere, `http` only on `localhost`. If the harness has a secret `UNO_LIMITS_TOKEN`, it is sent as `Authorization: Bearer …`. Never put a token in the URL.
+
+In Settings → Harnesses these are **Limits command** / **Or limits URL**. Uno Work calls the hook at most every 5 minutes, cuts a command after 20 s and a request after 10 s, and reads at most 256 KB. stderr is ignored.
+
+```json
+{
+  "plan": "Pro",
+  "account": "me@example.com",
+  "windows": [
+    { "label": "5-hour", "usedPercent": 42, "resetsAt": "2026-12-08T20:00:00Z" },
+    { "label": "Weekly", "remainingPercent": 75, "resetsAt": "2026-12-14T00:00:00Z" },
+    { "label": "Monthly credits", "used": 30, "limit": 120 }
+  ]
+}
+```
+
+| Window field                                                                         | Meaning                                                                                        |
+| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `label`                                                                              | **required** — shown as is ("5-hour", "Weekly · Opus").                                        |
+| `usedPercent` or `remainingPercent` or `remainingFraction` (0–1) or `used` + `limit` | **one required** — how much is used. Clamped to 0–100.                                         |
+| `resetsAt`                                                                           | ISO time (or epoch seconds/ms) when the window starts over.                                    |
+| `kind`, `windowMinutes`                                                              | Optional: `session` / `weekly` / `monthly` / `other`, length in minutes; guessed from `label`. |
+| `id`, `scope`                                                                        | Optional: a stable id; the model or feature the window is for.                                 |
+
+`{"windows": []}` means "signed in, no limits"; `{"windows": [], "unavailable_reason": "…"}` means "this account has no limits to read". Also accepted as is: upstream T3 Code's HTTP quota format (`{"version": 1, "accounts": [{"label", "windows": [...]}]}`) and the output of `hermes usage --json`.
 
 ---
 

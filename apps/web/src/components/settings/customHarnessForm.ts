@@ -24,6 +24,7 @@ import {
   splitCommandLine,
   validateHarnessCommandLine,
   validateHarnessConfig,
+  validateHarnessLimitsUrl,
 } from "@t3tools/shared/customHarness";
 
 export interface HarnessEnvDraft {
@@ -46,6 +47,10 @@ export interface HarnessDraft {
   readonly customDirectory: string;
   readonly installLine: string;
   readonly detectLine: string;
+  /** Limits hook (AI plan limits): a command printing the limits JSON… */
+  readonly limitsLine: string;
+  /** …or a URL answering it. */
+  readonly limitsUrl: string;
   /** One model id per line, optionally `id = Display name`. */
   readonly modelsText: string;
   readonly authMethodId: string;
@@ -61,6 +66,8 @@ export type HarnessDraftField =
   | "customDirectory"
   | "installLine"
   | "detectLine"
+  | "limitsLine"
+  | "limitsUrl"
   | "env"
   | "modelsText";
 
@@ -73,6 +80,8 @@ export const EMPTY_HARNESS_DRAFT: HarnessDraft = {
   customDirectory: "",
   installLine: "",
   detectLine: "",
+  limitsLine: "",
+  limitsUrl: "",
   modelsText: "",
   authMethodId: "",
   env: [],
@@ -94,6 +103,8 @@ export function draftFromInstance(
     customDirectory: config.customDirectory,
     installLine: formatCommandLine(config.installCommand),
     detectLine: formatCommandLine(config.detectCommand),
+    limitsLine: formatCommandLine(config.limitsCommand),
+    limitsUrl: config.limitsUrl,
     modelsText: config.models
       .map((model) => (model.name ? `${model.id} = ${model.name}` : model.id))
       .join("\n"),
@@ -153,6 +164,10 @@ export function buildHarnessInstance(draft: HarnessDraft): BuildHarnessResult {
   if (!install.ok) errors.installLine = install.reason;
   const detect = validateHarnessCommandLine(draft.detectLine.trim(), "detect");
   if (!detect.ok) errors.detectLine = detect.reason;
+  const limits = validateHarnessCommandLine(draft.limitsLine.trim(), "limits");
+  if (!limits.ok) errors.limitsLine = limits.reason;
+  const limitsUrl = validateHarnessLimitsUrl(draft.limitsUrl);
+  if (!limitsUrl.ok) errors.limitsUrl = limitsUrl.reason;
 
   const seen = new Set<string>();
   for (const variable of draft.env) {
@@ -175,6 +190,8 @@ export function buildHarnessInstance(draft: HarnessDraft): BuildHarnessResult {
     customDirectory: draft.workingDirectory === "custom" ? draft.customDirectory.trim() : "",
     installCommand: install.ok ? [...install.value] : [],
     detectCommand: detect.ok ? [...detect.value] : [],
+    limitsCommand: limits.ok ? [...limits.value] : [],
+    limitsUrl: limitsUrl.ok ? limitsUrl.value : "",
     models: parseModelsText(draft.modelsText),
     authMethodId: draft.authMethodId.trim(),
     icon: cleanHarnessIcon(draft.icon),

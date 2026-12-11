@@ -400,6 +400,32 @@ export function CustomHarnessDialog({
                       />
                     </Field>
                   </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field
+                      label="Limits command"
+                      error={errors.limitsLine}
+                      hint="Prints the plan's limits as JSON for AI plan limits on Home."
+                    >
+                      <Input
+                        className="bg-background font-mono text-xs"
+                        placeholder="my-agent usage --json"
+                        value={draft.limitsLine}
+                        onChange={(event) => update({ limitsLine: event.target.value })}
+                      />
+                    </Field>
+                    <Field
+                      label="Or limits URL"
+                      error={errors.limitsUrl}
+                      hint="Same JSON from a GET. A token goes in the secret UNO_LIMITS_TOKEN."
+                    >
+                      <Input
+                        className="bg-background font-mono text-xs"
+                        placeholder="https://api.example.com/v1/usage"
+                        value={draft.limitsUrl}
+                        onChange={(event) => update({ limitsUrl: event.target.value })}
+                      />
+                    </Field>
+                  </div>
                   <Field
                     label="Models"
                     hint="One per line, optionally `id = Name`. Empty: the models the agent advertises, or its default."
