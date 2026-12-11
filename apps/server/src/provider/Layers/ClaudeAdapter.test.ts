@@ -152,6 +152,8 @@ function makeHarness(config?: {
   readonly claudeConfig?: Partial<ClaudeSettings>;
   readonly instanceId?: ProviderInstanceId;
   readonly promptSuggestions?: boolean;
+  readonly bridgeEnvironment?: ClaudeAdapterLiveOptions["bridgeEnvironment"];
+  readonly customMcpServers?: ClaudeAdapterLiveOptions["customMcpServers"];
 }) {
   const query = new FakeClaudeQuery();
   let createInput:
@@ -166,6 +168,8 @@ function makeHarness(config?: {
     ...(config?.promptSuggestions !== undefined
       ? { promptSuggestions: Effect.succeed(config.promptSuggestions) }
       : {}),
+    ...(config?.bridgeEnvironment ? { bridgeEnvironment: config.bridgeEnvironment } : {}),
+    ...(config?.customMcpServers ? { customMcpServers: config.customMcpServers } : {}),
     createQuery: (input) => {
       createInput = input;
       return query;
@@ -2592,6 +2596,7 @@ describe("ClaudeAdapterLive", () => {
             },
           ],
           toolUseID: "tool-use-1",
+          requestId: "req-tool-use-1",
         },
       );
 
@@ -2668,6 +2673,7 @@ describe("ClaudeAdapterLive", () => {
         {
           signal: new AbortController().signal,
           toolUseID: "tool-agent-1",
+          requestId: "req-tool-agent-1",
         },
       );
 
@@ -2692,6 +2698,7 @@ describe("ClaudeAdapterLive", () => {
         {
           signal: new AbortController().signal,
           toolUseID: "tool-grep-approval-1",
+          requestId: "req-tool-grep-approval-1",
         },
       );
 
@@ -3285,6 +3292,7 @@ describe("ClaudeAdapterLive", () => {
         {
           signal: new AbortController().signal,
           toolUseID: "tool-exit-1",
+          requestId: "req-tool-exit-1",
         },
       );
 
@@ -3451,6 +3459,7 @@ describe("ClaudeAdapterLive", () => {
       const permissionPromise = canUseTool("AskUserQuestion", askInput, {
         signal: new AbortController().signal,
         toolUseID: "tool-ask-1",
+        requestId: "req-tool-ask-1",
       });
 
       // The adapter should emit a user-input.requested event.
@@ -3577,6 +3586,7 @@ describe("ClaudeAdapterLive", () => {
       const permissionPromise = canUseTool("AskUserQuestion", askInput, {
         signal: new AbortController().signal,
         toolUseID: "tool-ask-2",
+        requestId: "req-tool-ask-2",
       });
 
       // Should still get user-input.requested even in full-access mode.
@@ -3642,6 +3652,7 @@ describe("ClaudeAdapterLive", () => {
         {
           signal: controller.signal,
           toolUseID: "tool-ask-abort",
+          requestId: "req-tool-ask-abort",
         },
       );
 
@@ -3861,6 +3872,32 @@ describe("ClaudeAdapterLive", () => {
       Effect.provide(harness.layer),
     );
   });
+
+  it.effect(
+    "passes mcpServersDelivery: 'argv' when attaching MCP servers so external Claude CLIs < 2.1.326 work",
+    () => {
+      const harness = makeHarness({
+        bridgeEnvironment: () => ({
+          UNO_WORK_BRIDGE_URL: "http://127.0.0.1:41234",
+          UNO_WORK_BRIDGE_TOKEN: "secret-bridge-token",
+        }),
+      });
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+        });
+        const opts = harness.getLastCreateQueryInput()?.options;
+        assert.isDefined(opts?.mcpServers?.["uno-work"]);
+        assert.equal(opts?.mcpServersDelivery, "argv");
+      }).pipe(
+        Effect.provideService(Random.Random, makeDeterministicRandomService()),
+        Effect.provide(harness.layer),
+      );
+    },
+  );
 });
 
 // Upstream t3code e9e46972fb.

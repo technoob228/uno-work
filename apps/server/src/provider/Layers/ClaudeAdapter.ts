@@ -3173,9 +3173,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         input.commandGuard === undefined
           ? yield* options?.promptSuggestions ?? Effect.succeed(false)
           : false;
+      const hasMcpServers = Object.keys(mcpServerEntries).length > 0;
       const queryOptions: ClaudeQueryOptions = {
         ...(input.cwd ? { cwd: input.cwd } : {}),
-        ...(Object.keys(mcpServerEntries).length > 0 ? { mcpServers: mcpServerEntries } : {}),
+        ...(hasMcpServers
+          ? {
+              mcpServers: mcpServerEntries,
+              // claude-agent-sdk >= 0.3.339 defaults mcpServersDelivery to
+              // "initialize" (stdin), which aborts startup for external Claude
+              // Code CLIs older than 2.1.326. claudeMcpServers() keeps secrets
+              // out of the JSON via ${VAR} references, so --mcp-config argv
+              // delivery stays safe and works with every installed CLI version.
+              mcpServersDelivery: "argv" as const,
+            }
+          : {}),
         ...(preApprovedMcpTools.length > 0 ? { allowedTools: preApprovedMcpTools } : {}),
         ...(apiModelId ? { model: apiModelId } : {}),
         pathToClaudeCodeExecutable: claudeBinaryPath,
