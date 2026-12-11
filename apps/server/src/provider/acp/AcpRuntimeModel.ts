@@ -77,6 +77,13 @@ export type AcpParsedSessionEvent =
       readonly itemId?: string;
       readonly text: string;
       readonly rawPayload: unknown;
+    }
+  | {
+      /** `usage_update`: current context window usage (`used` / `size`). */
+      readonly _tag: "UsageUpdated";
+      readonly usedTokens: number;
+      readonly maxTokens?: number;
+      readonly rawPayload: unknown;
     };
 
 type AcpSessionSetupResponse =
@@ -496,6 +503,25 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
         events.push({
           _tag: "ReasoningDelta",
           text: upd.content.text,
+          rawPayload: params,
+        });
+      }
+      break;
+    }
+    case "usage_update": {
+      const usedTokens =
+        typeof upd.used === "number" && Number.isFinite(upd.used) && upd.used >= 0
+          ? Math.floor(upd.used)
+          : undefined;
+      const maxTokens =
+        typeof upd.size === "number" && Number.isFinite(upd.size) && upd.size > 0
+          ? Math.floor(upd.size)
+          : undefined;
+      if (usedTokens !== undefined) {
+        events.push({
+          _tag: "UsageUpdated",
+          usedTokens,
+          ...(maxTokens !== undefined ? { maxTokens } : {}),
           rawPayload: params,
         });
       }

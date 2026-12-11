@@ -196,6 +196,10 @@ export interface AcpSessionRuntimeShape {
   readonly getEvents: () => Stream.Stream<AcpParsedSessionEvent, never>;
   readonly getModeState: Effect.Effect<AcpSessionModeState | undefined>;
   readonly getConfigOptions: Effect.Effect<ReadonlyArray<EffectAcpSchema.SessionConfigOption>>;
+  /** Latest context window usage observed via ACP `usage_update` notifications. */
+  readonly getContextUsage: Effect.Effect<
+    { readonly usedTokens?: number; readonly maxTokens?: number } | undefined
+  >;
   readonly prompt: (
     payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
   ) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
@@ -272,6 +276,9 @@ const makeAcpSessionRuntime = (
     // без tool-границы сливаются). Nonce в id исключает коллизии между запусками.
     const assistantSegmentRunNonce = randomUUID().slice(0, 8);
     const configOptionsRef = yield* Ref.make(sessionConfigOptionsFromSetup(undefined));
+    const contextUsageRef = yield* Ref.make<
+      { readonly usedTokens?: number; readonly maxTokens?: number } | undefined
+    >(undefined);
     const startStateRef = yield* Ref.make<AcpStartState>({ _tag: "NotStarted" });
 
     const logRequest = (event: AcpSessionRequestLogEvent) =>
@@ -399,6 +406,7 @@ const makeAcpSessionRuntime = (
       return handleSessionUpdate({
         queue: eventQueue,
         modeStateRef,
+        contextUsageRef,
         toolCallsRef,
         assistantSegmentRef,
         runNonce: assistantSegmentRunNonce,
@@ -715,6 +723,7 @@ const makeAcpSessionRuntime = (
       getEvents: () => Stream.fromQueue(eventQueue),
       getModeState: Ref.get(modeStateRef),
       getConfigOptions: Ref.get(configOptionsRef),
+      getContextUsage: Ref.get(contextUsageRef),
       prompt: (payload) =>
         getStartedState.pipe(
           Effect.flatMap((started) => {
@@ -801,6 +810,7 @@ function configOptionCurrentValueMatches(
 const handleSessionUpdate = ({
   queue,
   modeStateRef,
+  contextUsageRef,
   toolCallsRef,
   assistantSegmentRef,
   runNonce,
@@ -809,6 +819,9 @@ const handleSessionUpdate = ({
 }: {
   readonly queue: Queue.Queue<AcpParsedSessionEvent>;
   readonly modeStateRef: Ref.Ref<AcpSessionModeState | undefined>;
+  readonly contextUsageRef: Ref.Ref<
+    { readonly usedTokens?: number; readonly maxTokens?: number } | undefined
+  >;
   readonly toolCallsRef: Ref.Ref<Map<string, AcpToolCallState>>;
   readonly assistantSegmentRef: Ref.Ref<AcpAssistantSegmentState>;
   readonly runNonce: string;
@@ -827,6 +840,20 @@ const handleSessionUpdate = ({
       );
     }
     for (const event of parsed.events) {
+      if (event._tag === "UsageUpdated") {
+        yield* Ref.update(contextUsageRef, (current) => {
+          const usedTokens = event.usedTokens > 0 ? event.usedTokens : current?.usedTokens;
+          const maxTokens = event.maxTokens ?? current?.maxTokens;
+          return usedTokens === undefined && maxTokens === undefined
+            ? undefined
+            : {
+                ...(usedTokens !== undefined ? { usedTokens } : {}),
+                ...(maxTokens !== undefined ? { maxTokens } : {}),
+              };
+        });
+        yield* Queue.offer(queue, event);
+        continue;
+      }
       if (event._tag === "ToolCallUpdated") {
         yield* closeActiveAssistantSegment({
           queue,

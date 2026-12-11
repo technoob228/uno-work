@@ -71,11 +71,13 @@ import {
 import { mapAcpToAdapterError } from "../acp/AcpAdapterSupport.ts";
 import { type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
 import {
+  buildAcpPromptUsageSnapshot,
   makeAcpAssistantItemEvent,
   makeAcpContentDeltaEvent,
   makeAcpPlanUpdatedEvent,
   makeAcpRequestOpenedEvent,
   makeAcpRequestResolvedEvent,
+  makeAcpTokenUsageUpdatedEvent,
   makeAcpToolCallEvent,
 } from "../acp/AcpCoreRuntimeEvents.ts";
 import { acpPermissionResponse } from "../acp/AcpAdapterSupport.ts";
@@ -269,6 +271,12 @@ interface SessionContext {
   currentModeId: string | undefined;
   readonly availableModeIds: ReadonlyArray<string>;
   activeTurnId: TurnId | undefined;
+  /** Latest context window fill reported during the active turn via ACP `usage_update`. */
+  turnContextUsedTokens: number | undefined;
+  /** Latest context window size reported for this session via ACP `usage_update`. */
+  lastContextMaxTokens: number | undefined;
+  /** Latest usage emitted for the active turn, to avoid overwriting prompt totals with a late bare `usage_update`. */
+  lastEmittedPromptUsage: { readonly usedTokens: number; readonly maxTokens?: number } | undefined;
   /**
    * Tool calls of the active turn the agent has not finished. A turn that
    * fails or is cancelled leaves them running in the chat forever unless
@@ -819,6 +827,9 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
             currentModeId: modeState?.currentModeId,
             availableModeIds: (modeState?.availableModes ?? []).map((mode) => mode.id),
             activeTurnId: undefined,
+            turnContextUsedTokens: undefined,
+            lastContextMaxTokens: undefined,
+            lastEmittedPromptUsage: undefined,
             openToolCalls: new Map(),
             stopped: false,
             pendingHarnessInstructions:
@@ -920,6 +931,37 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
                       }),
                     );
                     return;
+                  case "UsageUpdated": {
+                    yield* logNative(ctx.threadId, "session/update", event.rawPayload);
+                    if (event.maxTokens !== undefined) {
+                      ctx.lastContextMaxTokens = event.maxTokens;
+                    }
+                    if (event.usedTokens <= 0) return;
+                    ctx.turnContextUsedTokens = event.usedTokens;
+                    const maxTokens = event.maxTokens ?? ctx.lastContextMaxTokens;
+                    if (
+                      ctx.lastEmittedPromptUsage !== undefined &&
+                      ctx.lastEmittedPromptUsage.usedTokens === event.usedTokens &&
+                      ctx.lastEmittedPromptUsage.maxTokens === maxTokens
+                    ) {
+                      return;
+                    }
+                    yield* offerRuntimeEvent(
+                      makeAcpTokenUsageUpdatedEvent({
+                        stamp: yield* makeEventStamp(),
+                        provider: PROVIDER,
+                        threadId: ctx.threadId,
+                        turnId: ctx.activeTurnId,
+                        usage: {
+                          usedTokens: event.usedTokens,
+                          ...(maxTokens !== undefined ? { maxTokens } : {}),
+                        },
+                        method: "session/update",
+                        rawPayload: event.rawPayload,
+                      }),
+                    );
+                    return;
+                  }
                 }
               }),
             ),
@@ -1049,6 +1091,8 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
               interactionMode: input.interactionMode,
             });
             liveCtx.activeTurnId = turnId;
+            liveCtx.turnContextUsedTokens = undefined;
+            liveCtx.lastEmittedPromptUsage = undefined;
             liveCtx.openToolCalls = new Map();
             liveCtx.lastPlanFingerprint = undefined;
             liveCtx.session = {
@@ -1108,6 +1152,31 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
             }
 
             liveCtx.turns.push({ id: turnId, items: [{ prompt: promptParts, result }] });
+            const runtimeContextUsage = yield* liveCtx.acp.getContextUsage;
+            const promptUsage = buildAcpPromptUsageSnapshot({
+              usage: result.usage,
+              contextUsedTokens: liveCtx.turnContextUsedTokens ?? runtimeContextUsage?.usedTokens,
+              contextMaxTokens: liveCtx.lastContextMaxTokens ?? runtimeContextUsage?.maxTokens,
+            });
+            if (promptUsage) {
+              liveCtx.lastEmittedPromptUsage = {
+                usedTokens: promptUsage.usedTokens,
+                ...(promptUsage.maxTokens !== undefined
+                  ? { maxTokens: promptUsage.maxTokens }
+                  : {}),
+              };
+              yield* offerRuntimeEvent(
+                makeAcpTokenUsageUpdatedEvent({
+                  stamp: yield* makeEventStamp(),
+                  provider: PROVIDER,
+                  threadId: input.threadId,
+                  turnId,
+                  usage: promptUsage,
+                  method: "session/prompt",
+                  rawPayload: result,
+                }),
+              );
+            }
             liveCtx.session = {
               ...liveCtx.session,
               activeTurnId: turnId,

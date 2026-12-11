@@ -325,4 +325,24 @@ describe("AcpRuntimeModel", () => {
       },
     });
   });
+
+  it("parses ACP usage_update notifications into UsageUpdated events", () => {
+    const update = {
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "usage_update",
+        used: 9659,
+        size: 1_048_576,
+      },
+    } satisfies EffectAcpSchema.SessionNotification;
+
+    expect(parseSessionUpdateEvent(update).events).toEqual([
+      {
+        _tag: "UsageUpdated",
+        usedTokens: 9659,
+        maxTokens: 1_048_576,
+        rawPayload: update,
+      },
+    ]);
+  });
 });
