@@ -73,6 +73,7 @@ import {
   makeAcpPlanUpdatedEvent,
   makeAcpRequestOpenedEvent,
   makeAcpRequestResolvedEvent,
+  makeAcpTokenUsageUpdatedEvent,
   makeAcpToolCallEvent,
 } from "../acp/AcpCoreRuntimeEvents.ts";
 import { parsePermissionRequest } from "../acp/AcpRuntimeModel.ts";
@@ -1136,6 +1137,23 @@ export function makeHermesAdapter(
               Effect.gen(function* () {
                 switch (event._tag) {
                   case "ModeChanged":
+                    return;
+                  case "UsageUpdated":
+                    if (event.usedTokens <= 0) return;
+                    yield* offerRuntimeEvent(
+                      makeAcpTokenUsageUpdatedEvent({
+                        stamp: yield* makeEventStamp(),
+                        provider: PROVIDER,
+                        threadId: ctx.threadId,
+                        turnId: eventTurnId(ctx),
+                        usage: {
+                          usedTokens: event.usedTokens,
+                          ...(event.maxTokens !== undefined ? { maxTokens: event.maxTokens } : {}),
+                        },
+                        method: "session/update",
+                        rawPayload: event.rawPayload,
+                      }),
+                    );
                     return;
                   case "AssistantItemStarted":
                     yield* offerRuntimeEvent(

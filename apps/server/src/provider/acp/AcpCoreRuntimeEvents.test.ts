@@ -2,11 +2,13 @@ import { ProviderDriverKind, RuntimeRequestId, TurnId } from "@t3tools/contracts
 import { describe, expect, it } from "vitest";
 
 import {
+  buildAcpPromptUsageSnapshot,
   makeAcpAssistantItemEvent,
   makeAcpContentDeltaEvent,
   makeAcpPlanUpdatedEvent,
   makeAcpRequestOpenedEvent,
   makeAcpRequestResolvedEvent,
+  makeAcpTokenUsageUpdatedEvent,
   makeAcpToolCallEvent,
 } from "./AcpCoreRuntimeEvents.ts";
 
@@ -150,6 +152,66 @@ describe("AcpCoreRuntimeEvents", () => {
         itemType: "assistant_message",
         status: "inProgress",
       },
+    });
+  });
+
+  it("builds canonical token-usage snapshots from ACP usage_update and PromptResponse.usage", () => {
+    const snapshot = buildAcpPromptUsageSnapshot({
+      contextUsedTokens: 9659,
+      contextMaxTokens: 1_048_576,
+      usage: {
+        inputTokens: 11851,
+        outputTokens: 433,
+        cachedReadTokens: 6968,
+        cachedWriteTokens: 0,
+        thoughtTokens: 338,
+        totalTokens: 19252,
+      },
+    });
+    expect(snapshot).toEqual({
+      usedTokens: 9659,
+      maxTokens: 1_048_576,
+      totalProcessedTokens: 19252,
+      lastUsedTokens: 19252,
+      inputTokens: 11851,
+      lastInputTokens: 11851,
+      cachedInputTokens: 6968,
+      lastCachedInputTokens: 6968,
+      outputTokens: 433,
+      lastOutputTokens: 433,
+      reasoningOutputTokens: 338,
+      lastReasoningOutputTokens: 338,
+    });
+
+    // Falls back to input + cached tokens when no usage_update arrived yet.
+    expect(
+      buildAcpPromptUsageSnapshot({
+        contextMaxTokens: 1_048_576,
+        usage: {
+          inputTokens: 2000,
+          outputTokens: 100,
+          cachedReadTokens: 500,
+          totalTokens: 2600,
+        },
+      }),
+    ).toMatchObject({
+      usedTokens: 2500,
+      maxTokens: 1_048_576,
+      totalProcessedTokens: 2600,
+    });
+
+    const event = makeAcpTokenUsageUpdatedEvent({
+      stamp: { eventId: "event-2" as never, createdAt: "2026-12-10T00:00:00.000Z" },
+      provider: ProviderDriverKind.make("antigravity"),
+      threadId: "thread-1" as never,
+      turnId: TurnId.make("turn-1"),
+      usage: snapshot!,
+      method: "session/prompt",
+      rawPayload: { stopReason: "end_turn" },
+    });
+    expect(event).toMatchObject({
+      type: "thread.token-usage.updated",
+      payload: { usage: { usedTokens: 9659, maxTokens: 1_048_576 } },
     });
   });
 });

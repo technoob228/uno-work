@@ -9,9 +9,11 @@ import {
   type ProviderRuntimeEvent,
   type RuntimeRequestId,
   type ThreadId,
+  type ThreadTokenUsageSnapshot,
   type ToolLifecycleItemType,
   type TurnId,
 } from "@t3tools/contracts";
+import type * as EffectAcpSchema from "effect-acp/schema";
 
 import type { AcpPermissionRequest, AcpPlanUpdate, AcpToolCallState } from "./AcpRuntimeModel.ts";
 
@@ -239,6 +241,83 @@ export function makeAcpContentDeltaEvent(input: {
     raw: {
       source: "acp.jsonrpc",
       method: "session/update",
+      payload: input.rawPayload,
+    },
+  };
+}
+
+function nonNegativeInt(value: number | null | undefined): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.floor(value)
+    : undefined;
+}
+
+/**
+ * Builds a canonical `ThreadTokenUsageSnapshot` from ACP `PromptResponse.usage`
+ * enriched with the session's latest `usage_update` context fill/window size.
+ */
+export function buildAcpPromptUsageSnapshot(input: {
+  readonly usage: EffectAcpSchema.Usage | null | undefined;
+  readonly contextUsedTokens?: number | undefined;
+  readonly contextMaxTokens?: number | undefined;
+}): ThreadTokenUsageSnapshot | undefined {
+  const usage = input.usage;
+  if (!usage) return undefined;
+  const inputTokens = nonNegativeInt(usage.inputTokens);
+  const outputTokens = nonNegativeInt(usage.outputTokens);
+  const cachedInputTokens = nonNegativeInt(usage.cachedReadTokens);
+  const cachedWriteTokens = nonNegativeInt(usage.cachedWriteTokens);
+  const reasoningOutputTokens = nonNegativeInt(usage.thoughtTokens);
+  const totalProcessedTokens = nonNegativeInt(usage.totalTokens);
+  const maxTokens =
+    input.contextMaxTokens !== undefined && input.contextMaxTokens > 0
+      ? Math.floor(input.contextMaxTokens)
+      : undefined;
+  const fallbackUsed =
+    inputTokens !== undefined
+      ? inputTokens + (cachedInputTokens ?? 0) + (cachedWriteTokens ?? 0)
+      : totalProcessedTokens;
+  const usedTokens =
+    input.contextUsedTokens !== undefined && input.contextUsedTokens > 0
+      ? Math.floor(input.contextUsedTokens)
+      : fallbackUsed;
+  if (usedTokens === undefined || usedTokens <= 0) return undefined;
+  return {
+    usedTokens,
+    ...(maxTokens !== undefined ? { maxTokens } : {}),
+    ...(totalProcessedTokens !== undefined && totalProcessedTokens > 0
+      ? { totalProcessedTokens, lastUsedTokens: totalProcessedTokens }
+      : {}),
+    ...(inputTokens !== undefined ? { inputTokens, lastInputTokens: inputTokens } : {}),
+    ...(cachedInputTokens !== undefined
+      ? { cachedInputTokens, lastCachedInputTokens: cachedInputTokens }
+      : {}),
+    ...(outputTokens !== undefined ? { outputTokens, lastOutputTokens: outputTokens } : {}),
+    ...(reasoningOutputTokens !== undefined
+      ? { reasoningOutputTokens, lastReasoningOutputTokens: reasoningOutputTokens }
+      : {}),
+  };
+}
+
+export function makeAcpTokenUsageUpdatedEvent(input: {
+  readonly stamp: AcpEventStamp;
+  readonly provider: ProviderDriverKind;
+  readonly threadId: ThreadId;
+  readonly turnId: TurnId | undefined;
+  readonly usage: ThreadTokenUsageSnapshot;
+  readonly method: "session/update" | "session/prompt";
+  readonly rawPayload: unknown;
+}): ProviderRuntimeEvent {
+  return {
+    type: "thread.token-usage.updated",
+    ...input.stamp,
+    provider: input.provider,
+    threadId: input.threadId,
+    turnId: input.turnId,
+    payload: { usage: input.usage },
+    raw: {
+      source: "acp.jsonrpc",
+      method: input.method,
       payload: input.rawPayload,
     },
   };
