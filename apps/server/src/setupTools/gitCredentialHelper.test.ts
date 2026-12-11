@@ -235,6 +235,7 @@ function git(
     let stderr = "";
     child.stdout.on("data", (chunk) => (stdout += chunk));
     child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.stdin.on("error", () => {});
     child.on("close", (code) => resolve({ code: code ?? -1, stdout, stderr }));
     child.stdin.end(stdin);
   });
@@ -323,6 +324,7 @@ describe("git asks git-credential-uno", () => {
         });
         let stdout = "";
         child.stdout.on("data", (chunk) => (stdout += chunk));
+        child.stdin.on("error", () => {});
         child.on("close", () => resolve({ stdout }));
         child.stdin.end(ask("github.com", "octocat/site.git"));
       });
