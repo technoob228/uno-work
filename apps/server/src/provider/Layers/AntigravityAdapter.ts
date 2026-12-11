@@ -33,7 +33,9 @@ import {
   antigravityModeFor,
   antigravityPreflight,
   antigravityRefusePrompt,
+  extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
+  isAntigravityPendingQuestionMediaError,
   isAntigravityVersionSupported,
   makeAntigravitySessionUpdateTransform,
   makeAntigravityUserInputResponse,
@@ -123,6 +125,8 @@ export function antigravityProfile(
     planModel: planAntigravityModelSelection,
     userInputQuestion: extractAntigravityUserInputQuestion,
     userInputResponse: makeAntigravityUserInputResponse,
+    extractElicitationForm: extractAntigravityElicitationForm,
+    shouldRetryPromptWithoutMedia: isAntigravityPendingQuestionMediaError,
   };
 }
 

@@ -79,6 +79,11 @@ import {
   makeAcpToolCallEvent,
 } from "../acp/AcpCoreRuntimeEvents.ts";
 import { acpPermissionResponse } from "../acp/AcpAdapterSupport.ts";
+import {
+  type ElicitationQuestionForm,
+  parseElicitationForm,
+  withRequiredFieldCheck,
+} from "../acp/AcpElicitationForm.ts";
 import { type AcpToolCallState, parsePermissionRequest } from "../acp/AcpRuntimeModel.ts";
 import { makeAcpNativeLoggers } from "../acp/AcpNativeLogging.ts";
 import {
@@ -207,6 +212,19 @@ export interface AcpAgentProfile {
     request: EffectAcpSchema.RequestPermissionRequest,
     answers: ProviderUserInputAnswers,
   ) => EffectAcpSchema.RequestPermissionResponse | undefined;
+  /**
+   * Custom mapping for ACP form elicitations (`elicitation/create` /
+   * `session/elicitation`), e.g. Antigravity's `ask_question` form. Falls back
+   * to the generic ACP form parser when omitted or returning `undefined`.
+   */
+  readonly extractElicitationForm?: (
+    request: EffectAcpSchema.ElicitationRequest,
+  ) => ElicitationQuestionForm | undefined;
+  /**
+   * Whether a failed `session/prompt` carrying inline image attachments should
+   * retry once as text-only (with saved image paths noted in text).
+   */
+  readonly shouldRetryPromptWithoutMedia?: (errorMessage: string) => boolean;
 }
 
 export interface AcpAgentAdapterOptions {
@@ -646,6 +664,9 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
               name: "uno-work",
               version: options.clientVersion ?? "0.0.0",
             },
+            clientCapabilities: {
+              elicitation: { form: {} },
+            },
             ...makeAcpNativeLoggers({
               nativeEventLogger,
               provider: PROVIDER,
@@ -746,6 +767,73 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
                   }),
                 );
                 return acpPermissionResponse(params, resolved);
+              }),
+            );
+            yield* acp.handleElicitation((params) =>
+              Effect.gen(function* () {
+                yield* logNative(input.threadId, "elicitation/create", params);
+                if (params.mode !== "form") {
+                  return { action: { action: "decline" as const } };
+                }
+                const nativeForm = profile.extractElicitationForm?.(params);
+                const parsedForm =
+                  nativeForm === undefined
+                    ? parseElicitationForm(params.requestedSchema, params.message, {
+                        allowOther:
+                          isRecord(params._meta) &&
+                          params._meta["cognition.ai/allowOther"] === true,
+                      })
+                    : undefined;
+                const form: ElicitationQuestionForm | undefined =
+                  nativeForm !== undefined
+                    ? withRequiredFieldCheck(nativeForm, params.requestedSchema)
+                    : parsedForm === undefined
+                      ? undefined
+                      : {
+                          questions: parsedForm.questions,
+                          respond: (answers) => {
+                            const content = parsedForm.content(answers);
+                            return content === undefined
+                              ? { action: "cancel" as const }
+                              : { action: "accept" as const, content };
+                          },
+                        };
+                if (form === undefined || form.questions.length === 0) {
+                  return { action: { action: "decline" as const } };
+                }
+                const requestId = ApprovalRequestId.make(crypto.randomUUID());
+                const runtimeRequestId = RuntimeRequestId.make(requestId);
+                const answers = yield* Deferred.make<ProviderUserInputAnswers | undefined>();
+                pendingUserInputs.set(requestId, { answers });
+                yield* offerRuntimeEvent({
+                  type: "user-input.requested",
+                  ...(yield* makeEventStamp()),
+                  provider: PROVIDER,
+                  threadId: input.threadId,
+                  turnId: ctx?.activeTurnId,
+                  requestId: runtimeRequestId,
+                  payload: { questions: form.questions },
+                  raw: {
+                    source: "acp.jsonrpc",
+                    method: "elicitation/create",
+                    payload: params,
+                  },
+                });
+                const resolved = yield* Deferred.await(answers);
+                pendingUserInputs.delete(requestId);
+                yield* offerRuntimeEvent({
+                  type: "user-input.resolved",
+                  ...(yield* makeEventStamp()),
+                  provider: PROVIDER,
+                  threadId: input.threadId,
+                  turnId: ctx?.activeTurnId,
+                  requestId: runtimeRequestId,
+                  payload: { answers: resolved ?? {} },
+                });
+                return {
+                  action:
+                    resolved === undefined ? { action: "cancel" as const } : form.respond(resolved),
+                };
               }),
             );
             const handshake = acp.start();
@@ -991,6 +1079,7 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
           promptParts.push({ type: "text", text: input.input.trim() });
         }
         let skippedImages = 0;
+        const attachedImages: Array<{ readonly name: string; readonly path: string }> = [];
         for (const attachment of input.attachments ?? []) {
           if (attachment.type !== "image") continue;
           if (!ctx.acceptsImages) {
@@ -1019,6 +1108,7 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
                 }),
             ),
           );
+          attachedImages.push({ name: attachment.name, path: attachmentPath });
           promptParts.push({
             type: "image",
             data: Buffer.from(bytes).toString("base64"),
@@ -1059,19 +1149,18 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
 
             const pendingInstructions = liveCtx.pendingHarnessInstructions;
             liveCtx.pendingHarnessInstructions = undefined;
-            const result = yield* liveCtx.acp
-              .prompt({
-                prompt: pendingInstructions
-                  ? [
-                      {
-                        type: "text",
-                        text: `<uno-work-instructions>\n${pendingInstructions}\n</uno-work-instructions>`,
-                      },
-                      ...promptParts,
-                    ]
-                  : promptParts,
-              })
-              .pipe(
+            const initialPrompt: Array<EffectAcpSchema.ContentBlock> = pendingInstructions
+              ? [
+                  {
+                    type: "text",
+                    text: `<uno-work-instructions>\n${pendingInstructions}\n</uno-work-instructions>`,
+                  },
+                  ...promptParts,
+                ]
+              : promptParts;
+
+            const runPrompt = (parts: ReadonlyArray<EffectAcpSchema.ContentBlock>) =>
+              liveCtx.acp.prompt({ prompt: [...parts] }).pipe(
                 Effect.mapError((error) => {
                   const mapped = mapAcpToAdapterError(
                     PROVIDER,
@@ -1101,8 +1190,32 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
                     }),
                   ),
                 ),
-                Effect.tapError(() => settleOpenToolCalls(liveCtx, turnId)),
               );
+
+            const result = yield* runPrompt(initialPrompt).pipe(
+              Effect.catch((error) => {
+                if (
+                  attachedImages.length === 0 ||
+                  !profile.shouldRetryPromptWithoutMedia?.(error.message)
+                ) {
+                  return Effect.fail(error);
+                }
+                const textOnlyParts = initialPrompt.filter((part) => part.type !== "image");
+                const existingText = textOnlyParts
+                  .map((part) => (part.type === "text" ? part.text : ""))
+                  .join("\n");
+                for (const image of attachedImages) {
+                  if (!existingText.includes(image.path)) {
+                    textOnlyParts.push({
+                      type: "text",
+                      text: `[Attached image "${image.name}" is on disk at ${image.path}.]`,
+                    });
+                  }
+                }
+                return runPrompt(textOnlyParts);
+              }),
+              Effect.tapError(() => settleOpenToolCalls(liveCtx, turnId)),
+            );
             if (result.stopReason === "cancelled") {
               yield* settleOpenToolCalls(liveCtx, turnId);
             }
@@ -1183,9 +1296,9 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
         yield* Deferred.succeed(pending.decision, decision);
       });
 
-    // ACP has no standard "ask the user a question" request (elicitation is
-    // not advertised by us); only agents whose profile reads some permission
-    // requests as questions (Antigravity) have pending user-input requests.
+    // Pending user-input requests come from ACP form elicitations
+    // (`elicitation/create` / `session/elicitation`) or permission requests
+    // interpreted as questions by the agent's profile (Antigravity `interaction_*`).
     const respondToUserInput: AcpAgentAdapterShape["respondToUserInput"] = (
       threadId,
       requestId,

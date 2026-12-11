@@ -16,6 +16,7 @@ import * as RpcServer from "effect/unstable/rpc/RpcServer";
 import * as AcpSchema from "./_generated/schema.gen.ts";
 import { CLIENT_METHODS } from "./_generated/meta.gen.ts";
 import * as AcpError from "./errors.ts";
+import { ELICITATION_COMPLETE_METHOD } from "./rpc.ts";
 
 export interface AcpProtocolLogEvent {
   readonly direction: "incoming" | "outgoing";
@@ -31,7 +32,9 @@ export type AcpIncomingNotification =
     }
   | {
       readonly _tag: "ElicitationComplete";
-      readonly method: typeof CLIENT_METHODS.session_elicitation_complete;
+      readonly method:
+        | typeof CLIENT_METHODS.session_elicitation_complete
+        | typeof ELICITATION_COMPLETE_METHOD;
       readonly params: typeof AcpSchema.ElicitationCompleteNotification.Type;
     }
   | {
@@ -85,6 +88,68 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
   const extPending = yield* Ref.make(
     new Map<string, Deferred.Deferred<unknown, AcpError.AcpError>>(),
   );
+  // Effect RPC's ndJsonRpc codec expects numeric JSON-RPC ids (`BigInt` / `Number`).
+  // ACP agents such as `agy acp` send string ids (e.g. `"1"` or `"elic-1"`), which
+  // ndJsonRpc would coerce to a number or `null`. Map string ids of inbound server
+  // requests to synthetic numeric ids internally and restore the exact wire string id
+  // on the outgoing response.
+  const stringServerRequestIds = new Map<string, string>();
+  let nextSyntheticServerRequestId = 900_000_000;
+  const incomingDecoder = new TextDecoder();
+  let incomingLineBuffer = "";
+
+  const rewriteIncomingStringRequestIds = (data: string | Uint8Array): string => {
+    const chunk = typeof data === "string" ? data : incomingDecoder.decode(data, { stream: true });
+    const combined = incomingLineBuffer + chunk;
+    const lastNewline = combined.lastIndexOf("\n");
+    if (lastNewline === -1) {
+      incomingLineBuffer = combined;
+      return "";
+    }
+    incomingLineBuffer = combined.slice(lastNewline + 1);
+    const lines = combined.slice(0, lastNewline).split("\n");
+    const rewritten = lines.map((line) => {
+      if (!line.includes('"id"') || !line.includes('"method"')) return line;
+      try {
+        const parsed = JSON.parse(line) as unknown;
+        if (
+          typeof parsed === "object" &&
+          parsed !== null &&
+          !Array.isArray(parsed) &&
+          typeof (parsed as { method?: unknown }).method === "string" &&
+          typeof (parsed as { id?: unknown }).id === "string" &&
+          (parsed as { id: string }).id.length > 0
+        ) {
+          const syntheticId = nextSyntheticServerRequestId++;
+          stringServerRequestIds.set(String(syntheticId), (parsed as { id: string }).id);
+          return JSON.stringify({ ...(parsed as Record<string, unknown>), id: syntheticId });
+        }
+      } catch {
+        // Leave malformed JSON intact so parser.decode handles it identically.
+      }
+      return line;
+    });
+    return `${rewritten.join("\n")}\n`;
+  };
+
+  const restoreOutgoingStringRequestId = (
+    message: RpcMessage.FromClientEncoded | RpcMessage.FromServerEncoded,
+    encoded: string | Uint8Array,
+  ): string | Uint8Array => {
+    if (message._tag !== "Exit") return encoded;
+    const originalId = stringServerRequestIds.get(message.requestId);
+    if (originalId === undefined) return encoded;
+    stringServerRequestIds.delete(message.requestId);
+    const raw = typeof encoded === "string" ? encoded : new TextDecoder().decode(encoded);
+    const trimmed = raw.trim();
+    if (!trimmed) return encoded;
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      return `${JSON.stringify({ ...parsed, id: originalId })}\n`;
+    } catch {
+      return encoded;
+    }
+  };
 
   const logProtocol = (event: AcpProtocolLogEvent) => {
     if (event.direction === "incoming" && !options.logIncoming) {
@@ -118,13 +183,15 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
     });
 
     if (encoded) {
+      const wireEncoded = restoreOutgoingStringRequestId(message, encoded);
       yield* logProtocol({
         direction: "outgoing",
         stage: "raw",
-        payload: typeof encoded === "string" ? encoded : new TextDecoder().decode(encoded),
+        payload:
+          typeof wireEncoded === "string" ? wireEncoded : new TextDecoder().decode(wireEncoded),
       });
 
-      yield* Queue.offer(outgoing, encoded).pipe(Effect.asVoid);
+      yield* Queue.offer(outgoing, wireEncoded).pipe(Effect.asVoid);
     }
   });
 
@@ -269,20 +336,24 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
           Effect.flatMap(dispatchNotification),
         );
       }
-      if (message.tag === CLIENT_METHODS.session_elicitation_complete) {
+      if (
+        message.tag === CLIENT_METHODS.session_elicitation_complete ||
+        message.tag === ELICITATION_COMPLETE_METHOD
+      ) {
+        const method = message.tag;
         return decodeElicitationComplete(message.payload).pipe(
           Effect.map(
             (params) =>
               ({
                 _tag: "ElicitationComplete",
-                method: CLIENT_METHODS.session_elicitation_complete,
+                method,
                 params,
               }) satisfies AcpIncomingNotification,
           ),
           Effect.mapError(
             (cause) =>
               new AcpError.AcpProtocolParseError({
-                detail: `Invalid ${CLIENT_METHODS.session_elicitation_complete} notification payload`,
+                detail: `Invalid ${method} notification payload`,
                 cause,
               }),
           ),
@@ -371,10 +442,16 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
         stage: "raw",
         payload: typeof data === "string" ? data : new TextDecoder().decode(data),
       }).pipe(
-        Effect.flatMap(() =>
-          Effect.try({
+        Effect.flatMap(() => {
+          const prepared = rewriteIncomingStringRequestIds(data);
+          if (prepared.length === 0) {
+            return Effect.succeed<
+              ReadonlyArray<RpcMessage.FromClientEncoded | RpcMessage.FromServerEncoded>
+            >([]);
+          }
+          return Effect.try({
             try: () =>
-              parser.decode(data) as ReadonlyArray<
+              parser.decode(prepared) as ReadonlyArray<
                 RpcMessage.FromClientEncoded | RpcMessage.FromServerEncoded
               >,
             catch: (cause) =>
@@ -382,8 +459,8 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
                 detail: "Failed to decode ACP wire message",
                 cause,
               }),
-          }),
-        ),
+          });
+        }),
         Effect.tap((messages) =>
           logProtocol({
             direction: "incoming",

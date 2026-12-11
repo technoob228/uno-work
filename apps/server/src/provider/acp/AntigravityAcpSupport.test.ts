@@ -29,9 +29,11 @@ import {
   antigravityTokenFile,
   antigravityToolOutlivesPrompt,
   describeAntigravityAuth,
+  extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
   findAntigravityAuthorizationUrl,
   hasAntigravityToken,
+  isAntigravityPendingQuestionMediaError,
   isAntigravitySignInRequiredText,
   isAntigravityVersionSupported,
   legacyAntigravityFamily,
@@ -467,6 +469,129 @@ describe("Antigravity questions", () => {
     expect(
       makeAntigravityUserInputResponse(request, { interaction_9960062f: label + "..." }),
     ).toEqual({ outcome: { outcome: "selected", optionId: "stable-choice" } });
+  });
+
+  it("extracts agy ask_question elicitation forms in numeric order and routes labels, custom text, and attached files", () => {
+    const singleChoiceField = {
+      type: "string" as const,
+      title: "Как переводим ассистентов на микротред-архитектуру в быстром релизе 0.0.208?",
+      oneOf: [
+        { const: "1", title: "(Recommended) Встроенный микротред-движок в uno-work-app" },
+        { const: "2", title: "Подключить облачный uno-fluid-bot" },
+      ],
+    };
+    const multiChoiceField = {
+      type: "array" as const,
+      title: "Какие харнессы должны работать завтра?",
+      items: {
+        anyOf: [
+          { const: "1", title: "Claude Code" },
+          { const: "2", title: "Antigravity" },
+          { const: "3", title: "Codex" },
+        ],
+      },
+    };
+    const otherField = {
+      type: "string" as const,
+      title: "Other",
+      description: "Optional free-form answer",
+    };
+
+    const form = extractAntigravityElicitationForm({
+      sessionId: "session-1",
+      mode: "form",
+      message: "The agent has 3 questions.",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          q1: singleChoiceField,
+          q1_other: otherField,
+          q10: { type: "string", title: "Ship it?", oneOf: [{ const: "1", title: "Yes" }] },
+          q10_other: otherField,
+          q2: multiChoiceField,
+          q2_other: otherField,
+        },
+      },
+    });
+
+    expect(
+      form?.questions.map(({ id, header, question, multiSelect }) => ({
+        id,
+        header,
+        question,
+        multiSelect,
+      })),
+    ).toEqual([
+      {
+        id: "q1",
+        header: "Question 1",
+        question: singleChoiceField.title,
+        multiSelect: false,
+      },
+      {
+        id: "q2",
+        header: "Question 2",
+        question: multiChoiceField.title,
+        multiSelect: true,
+      },
+      {
+        id: "q10",
+        header: "Question 3",
+        question: "Ship it?",
+        multiSelect: false,
+      },
+    ]);
+
+    // Label answers from Uno Work's UI map back to const option ids.
+    expect(
+      form?.respond({
+        q1: "(Recommended) Встроенный микротред-движок в uno-work-app",
+        q2: ["Claude Code", "Antigravity"],
+        q10: "Yes",
+      }),
+    ).toEqual({
+      action: "accept",
+      content: { q1: "1", q2: ["1", "2"], q10: "1" },
+    });
+
+    // Typed custom text goes to qN_other for both single-select and multi-select.
+    expect(
+      form?.respond({
+        q1: "Свой вариант",
+        q2: "клод код кодекс опенкод уно код антигравити",
+      }),
+    ).toEqual({
+      action: "accept",
+      content: {
+        q1_other: "Свой вариант",
+        q2_other: "клод код кодекс опенкод уно код антигравити",
+      },
+    });
+
+    // Attached files on either single-select or multi-select preserve choices AND file paths.
+    expect(
+      form?.respond({
+        q1: "Подключить облачный uno-fluid-bot\n\nAttached files:\n- /Users/mikhail/Uploads/2026-12/shot1.png",
+        q2: ["Claude Code", "Codex", "Attached files:\n- /Users/mikhail/Uploads/2026-12/shot2.png"],
+      }),
+    ).toEqual({
+      action: "accept",
+      content: {
+        q1: "2",
+        q1_other: "Attached files:\n- /Users/mikhail/Uploads/2026-12/shot1.png",
+        q2: ["1", "3"],
+        q2_other: "Attached files:\n- /Users/mikhail/Uploads/2026-12/shot2.png",
+      },
+    });
+  });
+
+  it("detects agy pending-question media rejection errors", () => {
+    expect(
+      isAntigravityPendingQuestionMediaError(
+        "Media attachments can't answer the agent's pending question; reply in text",
+      ),
+    ).toBe(true);
+    expect(isAntigravityPendingQuestionMediaError("Authentication required")).toBe(false);
   });
 });
 

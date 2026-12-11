@@ -1,5 +1,6 @@
 import * as Path from "effect/Path";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -444,6 +445,116 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
 
       yield* Fiber.join(initializeFiber);
       assert.deepEqual(yield* Fiber.join(extFiber), { ok: true });
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect("handles elicitation/create with flat wire responses and elicitation/complete", () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const scope = yield* Scope.make();
+      const acp = yield* AcpClient.make(stdio).pipe(Effect.provideService(Scope.Scope, scope));
+      const receivedRequests = yield* Ref.make<Array<AcpSchema.ElicitationRequest>>([]);
+      const completed = yield* Deferred.make<AcpSchema.ElicitationCompleteNotification>();
+
+      yield* acp.handleElicitation((request) =>
+        Ref.update(receivedRequests, (current) => [...current, request]).pipe(
+          Effect.as({
+            action: {
+              action: "accept",
+              content: { q1: "1", q2: ["1", "2"] },
+            },
+          }),
+        ),
+      );
+      yield* acp.handleElicitationComplete((notification) =>
+        Deferred.succeed(completed, notification).pipe(Effect.asVoid),
+      );
+
+      const encoder = new TextEncoder();
+      // Exact wire shape sent by `agy acp` 1.5.28 for `ask_question` (note string id `"1"`
+      // and arbitrary non-numeric string id `"elic-1"`).
+      for (const wireId of ["1", "elic-1"]) {
+        yield* Queue.offer(
+          input,
+          encoder.encode(
+            `${JSON.stringify({
+              jsonrpc: "2.0",
+              id: wireId,
+              method: "elicitation/create",
+              params: {
+                sessionId: "sess-1",
+                toolCallId: "call_123",
+                mode: "form",
+                message: "The agent has 2 questions.",
+                requestedSchema: {
+                  type: "object",
+                  properties: {
+                    q1: {
+                      type: "string",
+                      title: "Select A or B?",
+                      oneOf: [
+                        { const: "1", title: "A" },
+                        { const: "2", title: "B" },
+                      ],
+                    },
+                    q1_other: {
+                      type: "string",
+                      title: "Other",
+                      description: "Optional free-form answer to: Select A or B?",
+                    },
+                    q2: {
+                      type: "array",
+                      title: "Select from X, Y, Z?",
+                      items: {
+                        anyOf: [
+                          { const: "1", title: "X" },
+                          { const: "2", title: "Y" },
+                          { const: "3", title: "Z" },
+                        ],
+                      },
+                    },
+                    q2_other: {
+                      type: "string",
+                      title: "Other",
+                      description: "Optional free-form answer to: Select from X, Y, Z?",
+                    },
+                  },
+                },
+              },
+            })}\n`,
+          ),
+        );
+
+        const outboundRaw = yield* Queue.take(output);
+        const outbound = JSON.parse(outboundRaw.trim()) as {
+          readonly id: unknown;
+          readonly result: unknown;
+        };
+        assert.strictEqual(outbound.id, wireId);
+        assert.deepEqual(outbound.result, {
+          action: "accept",
+          content: { q1: "1", q2: ["1", "2"] },
+        });
+      }
+
+      const requests = yield* Ref.get(receivedRequests);
+      assert.equal(requests.length, 2);
+      assert.equal(requests[0]?.mode, "form");
+      assert.equal(requests[0]?.message, "The agent has 2 questions.");
+
+      yield* Queue.offer(
+        input,
+        encoder.encode(
+          `${JSON.stringify({
+            jsonrpc: "2.0",
+            method: "elicitation/complete",
+            params: { elicitationId: "elic-1" },
+          })}\n`,
+        ),
+      );
+      assert.deepEqual(yield* Deferred.await(completed), { elicitationId: "elic-1" });
+
       yield* Scope.close(scope, Exit.void);
     }),
   );

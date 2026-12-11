@@ -418,6 +418,15 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
         ),
       [CLIENT_METHODS.session_elicitation]: (payload) =>
         runHandler(coreHandlers.elicitation, payload, CLIENT_METHODS.session_elicitation),
+      [AcpRpcs.UNSTABLE_SESSION_ELICITATION_METHOD]: (payload) =>
+        runHandler(coreHandlers.elicitation, payload, AcpRpcs.UNSTABLE_SESSION_ELICITATION_METHOD),
+      [AcpRpcs.ELICITATION_CREATE_METHOD]: (payload) =>
+        runHandler(coreHandlers.elicitation, payload, AcpRpcs.ELICITATION_CREATE_METHOD).pipe(
+          Effect.map(({ action, _meta }) => ({
+            ...action,
+            ...(_meta === undefined ? {} : { _meta }),
+          })),
+        ),
       [CLIENT_METHODS.fs_read_text_file]: (payload) =>
         runHandler(coreHandlers.readTextFile, payload, CLIENT_METHODS.fs_read_text_file),
       [CLIENT_METHODS.fs_write_text_file]: (payload) =>

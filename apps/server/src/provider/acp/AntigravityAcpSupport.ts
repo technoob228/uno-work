@@ -53,6 +53,13 @@ import {
 import type * as EffectAcpSchema from "effect-acp/schema";
 
 import { UNO_WORK_MCP_SERVER_NAME } from "../../unoWork/constants.ts";
+import {
+  type ElicitationQuestionForm,
+  type ParsedElicitationOption,
+  parseElicitationForm,
+  resolveChoiceOptionValue,
+  splitAttachedFilesNote,
+} from "./AcpElicitationForm.ts";
 import type { AcpToolCallState } from "./AcpRuntimeModel.ts";
 import { optionOfKinds } from "./AcpAdapterSupport.ts";
 
@@ -851,6 +858,127 @@ export function makeAntigravityUserInputResponse(
   const matching = request.options.filter((_, index) => labels[index] === value.trim());
   const option = matching.length === 1 ? matching[0] : undefined;
   return option ? { outcome: { outcome: "selected", optionId: option.optionId } } : undefined;
+}
+
+const ASK_QUESTION_ID = /^q\d+$/;
+
+function isOtherTextField(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const record = value as { type?: unknown; title?: unknown };
+  return record.type === "string" && record.title === "Other";
+}
+
+function askQuestionFieldTitle(value: unknown): string | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const record = value as { title?: unknown; description?: unknown };
+  if (typeof record.description === "string" && record.description.trim().length > 0) {
+    return undefined;
+  }
+  return typeof record.title === "string" && record.title.trim().length > 0
+    ? record.title.trim()
+    : undefined;
+}
+
+/**
+ * `agy`'s `ask_question` sends each question via ACP `elicitation/create` as
+ * choice `qN` with an "Other" text field `qN_other`, the question in the
+ * field's `title`, keys in lexical order (`q1`, `q10`, `q2`), and a count in
+ * `message` ("The agent has N questions.").
+ */
+export function extractAntigravityElicitationForm(
+  request: EffectAcpSchema.ElicitationRequest,
+): ElicitationQuestionForm | undefined {
+  if (request.mode !== "form") return undefined;
+  const properties = request.requestedSchema.properties;
+  if (!properties || typeof properties !== "object") return undefined;
+  const form = parseElicitationForm(request.requestedSchema, request.message);
+  if (form === undefined) return undefined;
+
+  // `parseElicitationForm` folds single-choice `qN_other`; fold multi-select `qN_other` here too.
+  const multiSelectOptions = new Map<string, ReadonlyArray<ParsedElicitationOption>>();
+  for (const question of form.questions) {
+    const options = form.optionsById.get(question.id);
+    if (question.multiSelect && options && isOtherTextField(properties[`${question.id}_other`])) {
+      multiSelectOptions.set(question.id, options);
+    }
+  }
+  const folded = new Set([...multiSelectOptions.keys()].map((id) => `${id}_other`));
+  const visible = form.questions.filter((question) => !folded.has(question.id));
+  if (visible.length === 0) return undefined;
+  const ordered = visible.every((question) => ASK_QUESTION_ID.test(question.id))
+    ? visible.toSorted((left, right) => Number(left.id.slice(1)) - Number(right.id.slice(1)))
+    : visible;
+  const questions: ReadonlyArray<UserInputQuestion> = ordered.map((question, index) => {
+    const title = askQuestionFieldTitle(properties[question.id]);
+    if (title === undefined) return question;
+    return {
+      ...question,
+      header: `Question ${index + 1}`,
+      question: boundText(title, QUESTION_TEXT_LIMIT),
+    };
+  });
+
+  return {
+    questions,
+    respond: (answers) => {
+      const prepared: Record<string, unknown> = { ...answers };
+      for (const [id, options] of multiSelectOptions) {
+        const answer = Object.hasOwn(answers, id) ? answers[id] : undefined;
+        if (typeof answer === "string") {
+          const split = splitAttachedFilesNote(answer);
+          if (split !== undefined) {
+            const matched = resolveChoiceOptionValue(options, split.primary);
+            if (matched !== undefined) {
+              prepared[id] = [matched];
+              prepared[`${id}_other`] = split.attachedNote;
+              continue;
+            }
+          }
+          const direct = resolveChoiceOptionValue(options, answer);
+          if (direct !== undefined) {
+            prepared[id] = [direct];
+          } else if (answer.trim().length > 0) {
+            delete prepared[id];
+            prepared[`${id}_other`] = answer;
+          }
+          continue;
+        }
+        if (Array.isArray(answer)) {
+          const selected: string[] = [];
+          const extra: string[] = [];
+          for (const item of answer) {
+            if (typeof item !== "string") continue;
+            const matched = resolveChoiceOptionValue(options, item);
+            if (matched !== undefined) {
+              selected.push(matched);
+            } else if (item.trim().length > 0) {
+              extra.push(item);
+            }
+          }
+          if (extra.length > 0) {
+            if (selected.length > 0) {
+              prepared[id] = selected;
+            } else {
+              delete prepared[id];
+            }
+            prepared[`${id}_other`] = extra.join("\n");
+          }
+        }
+      }
+      const content = form.content(prepared);
+      return content === undefined ? { action: "cancel" } : { action: "accept", content };
+    },
+  };
+}
+
+/**
+ * Defense-in-depth detector for `agy acp`'s chat-fallback pending-question error
+ * (e.g. a resumed session that already had a pending text-fallback question before
+ * elicitation was enabled). Retrying the prompt without inline media blocks lets
+ * the user's text answer (and saved file paths) through.
+ */
+export function isAntigravityPendingQuestionMediaError(message: string): boolean {
+  return /Media attachments can't answer the agent's pending question/i.test(message);
 }
 
 /**

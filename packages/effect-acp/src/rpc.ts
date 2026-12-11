@@ -1,8 +1,44 @@
+import * as Schema from "effect/Schema";
 import * as Rpc from "effect/unstable/rpc/Rpc";
 import * as RpcGroup from "effect/unstable/rpc/RpcGroup";
 
 import * as AcpSchema from "./_generated/schema.gen.ts";
 import { AGENT_METHODS, CLIENT_METHODS } from "./_generated/meta.gen.ts";
+
+/** Current ACP elicitation RPC method (`elicitation/create`, flat `{ action, content? }` result). */
+export const ELICITATION_CREATE_METHOD = "elicitation/create" as const;
+/** Current ACP elicitation completion notification (`elicitation/complete`). */
+export const ELICITATION_COMPLETE_METHOD = "elicitation/complete" as const;
+/** Unstable legacy alias (`_session/elicitation`, nested `{ action: { action, content? } }` result). */
+export const UNSTABLE_SESSION_ELICITATION_METHOD = "_session/elicitation" as const;
+
+const OptionalMeta = Schema.optionalKey(
+  Schema.Union([Schema.Record(Schema.String, Schema.Unknown), Schema.Null]),
+);
+
+const CreateElicitationWireResponse = Schema.Union(
+  [
+    Schema.Struct({
+      _meta: OptionalMeta,
+      action: Schema.Literal("accept"),
+      content: Schema.optionalKey(
+        Schema.Union([
+          Schema.Record(Schema.String, AcpSchema.ElicitationContentValue),
+          Schema.Null,
+        ]),
+      ),
+    }),
+    Schema.Struct({
+      _meta: OptionalMeta,
+      action: Schema.Literal("decline"),
+    }),
+    Schema.Struct({
+      _meta: OptionalMeta,
+      action: Schema.Literal("cancel"),
+    }),
+  ],
+  { mode: "oneOf" },
+);
 
 export const InitializeRpc = Rpc.make(AGENT_METHODS.initialize, {
   payload: AcpSchema.InitializeRequest,
@@ -100,6 +136,18 @@ export const ElicitationRpc = Rpc.make(CLIENT_METHODS.session_elicitation, {
   error: AcpSchema.Error,
 });
 
+export const UnstableElicitationRpc = Rpc.make(UNSTABLE_SESSION_ELICITATION_METHOD, {
+  payload: AcpSchema.ElicitationRequest,
+  success: AcpSchema.ElicitationResponse,
+  error: AcpSchema.Error,
+});
+
+export const CreateElicitationRpc = Rpc.make(ELICITATION_CREATE_METHOD, {
+  payload: AcpSchema.ElicitationRequest,
+  success: CreateElicitationWireResponse,
+  error: AcpSchema.Error,
+});
+
 export const CreateTerminalRpc = Rpc.make(CLIENT_METHODS.terminal_create, {
   payload: AcpSchema.CreateTerminalRequest,
   success: AcpSchema.CreateTerminalResponse,
@@ -150,6 +198,8 @@ export const ClientRpcs = RpcGroup.make(
   WriteTextFileRpc,
   RequestPermissionRpc,
   ElicitationRpc,
+  UnstableElicitationRpc,
+  CreateElicitationRpc,
   CreateTerminalRpc,
   TerminalOutputRpc,
   ReleaseTerminalRpc,

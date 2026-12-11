@@ -244,7 +244,7 @@ export function makeTextTail(maxChars = 8_000) {
 
 export interface CustomAcpRuntimeInput extends Omit<
   AcpSessionRuntimeOptions,
-  "clientCapabilities" | "spawn" | "dropUnsupportedMcpTransports"
+  "spawn" | "dropUnsupportedMcpTransports"
 > {
   readonly childProcessSpawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
   /** Resolved absolute executable. */
@@ -257,7 +257,14 @@ export const makeCustomAcpRuntime = (
   input: CustomAcpRuntimeInput,
 ): Effect.Effect<AcpSessionRuntimeShape, EffectAcpErrors.AcpError, Scope.Scope> =>
   Effect.gen(function* () {
-    const { childProcessSpawner, command, args, environment, ...runtimeOptions } = input;
+    const {
+      childProcessSpawner,
+      command,
+      args,
+      environment,
+      clientCapabilities,
+      ...runtimeOptions
+    } = input;
     const acpContext = yield* Layer.build(
       AcpSessionRuntime.layer({
         ...runtimeOptions,
@@ -274,7 +281,11 @@ export const makeCustomAcpRuntime = (
         // Uno Work does not serve fs/* or terminal/* to custom agents: they
         // read, write and run commands themselves and report it through
         // tool_call updates (docs/custom-harness.md).
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientCapabilities: {
+          ...clientCapabilities,
+          fs: { readTextFile: false, writeTextFile: false },
+          terminal: false,
+        },
       }).pipe(
         Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner)),
       ),
