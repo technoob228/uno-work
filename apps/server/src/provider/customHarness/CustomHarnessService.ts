@@ -354,6 +354,7 @@ export const CustomHarnessServiceLive = Layer.effect(
             args: [...harness.config.args],
             installCommand: [...harness.config.installCommand],
             detectCommand: [...harness.config.detectCommand],
+            limitsCommand: [...harness.config.limitsCommand],
             models: harness.config.models.map((model) => ({ ...model })),
           },
           secrets: harness.secretEnv.map((name) => ({ name, isSet: setNames.has(name) })),

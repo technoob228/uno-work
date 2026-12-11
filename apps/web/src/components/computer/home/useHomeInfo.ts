@@ -81,7 +81,7 @@ export function planLimitsQueryOptions(
 
 /**
  * Whether Home offers "AI plan limits" for this computer: its daemon reads
- * them (0.0.157) and Claude Code or Codex is signed in there. False while
+ * them (0.0.157) and Claude Code, Codex or another harness is signed in there. False while
  * that's unknown — never an empty widget.
  */
 export function usePlanLimitsAvailable(environmentId: EnvironmentId | null): {
@@ -94,7 +94,9 @@ export function usePlanLimitsAvailable(environmentId: EnvironmentId | null): {
     planLimitsQueryOptions(environmentId, { signInsOnly: true, enabled: supported }),
   );
   return {
-    available: supported && (signIns.data?.accounts.length ?? 0) > 0,
+    available:
+      supported &&
+      (signIns.data?.accounts.length ?? 0) + (signIns.data?.harnesses?.length ?? 0) > 0,
     pending: supported && signIns.isPending && !signIns.isError,
   };
 }

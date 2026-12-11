@@ -1355,7 +1355,7 @@ export const ChatComposer = memo(
                 },
               ] as const)
             : []),
-          ...(chatPlanLimits.accounts.length > 0
+          ...(chatPlanLimits.account !== null || chatPlanLimits.harness !== null
             ? ([
                 {
                   id: "slash:limits",
@@ -1424,7 +1424,8 @@ export const ChatComposer = memo(
       composerTrigger,
       planModeUiEnabled,
       goalAvailable,
-      chatPlanLimits.accounts.length,
+      chatPlanLimits.account,
+      chatPlanLimits.harness,
       selectedProvider,
       selectedProviderStatus,
       workspaceEntries,

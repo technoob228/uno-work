@@ -12,6 +12,7 @@
  *
  * @module provider/Drivers/HermesDriver
  */
+import { makeHermesLimitsReader } from "../../planLimits/harnessLimits.ts";
 import {
   ASSISTANT_PROJECT_ID,
   AI_PROVIDER_LABELS,
@@ -376,6 +377,11 @@ export const HermesDriver: ProviderDriver<HermesSettings, HermesDriverEnv> = {
         snapshot,
         adapter,
         textGeneration: makeUnsupportedTextGeneration(),
+        // The provider Hermes is signed in to in its own home (HERMES_HOME).
+        readLimits: makeHermesLimitsReader({
+          binaryPath: effectiveConfig.binaryPath,
+          env: processEnv,
+        }),
       } satisfies ProviderInstance;
     }),
 };

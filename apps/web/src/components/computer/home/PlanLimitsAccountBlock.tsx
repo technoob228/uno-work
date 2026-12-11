@@ -1,9 +1,20 @@
 /** One plan's limits: what each is, how much is used, when it resets. */
-import type { PlanLimitsAccount, PlanLimitsWindow } from "@t3tools/contracts";
+import type {
+  PlanLimitsAccount,
+  PlanLimitsHarness,
+  PlanLimitsWindow,
+  ProviderDriverKind,
+} from "@t3tools/contracts";
 
 import { cn } from "../../../lib/utils";
+import { ProviderInstanceIcon } from "../../chat/ProviderInstanceIcon";
 import { ClaudeAI, OpenAI } from "../../Icons";
 import {
+  harnessProblemText,
+  harnessStaleText,
+  harnessSubtitle,
+  harnessUnavailableText,
+  harnessWindowTitle,
   planAccountTitle,
   planHasNoLimits,
   planProblemText,
@@ -26,10 +37,13 @@ function PlanLimitRow({
   window,
   now,
   scoped,
+  title,
 }: {
   window: PlanLimitsWindow;
   now: number;
   scoped: boolean;
+  /** Defaults to the Claude/ChatGPT wording ({@link planWindowTitle}). */
+  title?: string;
 }) {
   const percent = planUsedPercent(window);
   const reset = planResetText(window.resetsAt, now);
@@ -37,7 +51,7 @@ function PlanLimitRow({
     <div className="flex flex-col gap-1" data-testid={`home-plan-limit-${window.id}`}>
       <div className="flex items-baseline justify-between gap-2 text-xs">
         <span className={cn("truncate", scoped ? "text-muted-foreground" : "font-medium")}>
-          {planWindowTitle(window)}
+          {title ?? planWindowTitle(window)}
         </span>
         {reset ? <span className="shrink-0 text-[11px] text-muted-foreground">{reset}</span> : null}
       </div>
@@ -96,6 +110,66 @@ export function PlanLimitsAccountBlock({
         <p className="text-xs text-muted-foreground">No usage limits to show for this plan.</p>
       ) : note ? (
         <p className="text-xs text-muted-foreground">{note}</p>
+      ) : null}
+    </section>
+  );
+}
+
+/**
+ * Another harness signed in here (Antigravity, Cursor, Gemini CLI, Grok,
+ * Hermes, a custom one): its limits in its own words, or why there are none.
+ */
+export function PlanLimitsHarnessBlock({
+  harness,
+  now,
+}: {
+  harness: PlanLimitsHarness;
+  now: number;
+}) {
+  const subtitle = harnessSubtitle(harness);
+  const unavailable = harnessUnavailableText(harness);
+  const note = [harnessStaleText(harness, now), harnessProblemText(harness)]
+    .filter(Boolean)
+    .join(". ");
+  return (
+    <section
+      className="flex flex-col gap-2"
+      data-testid={`home-plan-harness-${harness.instanceId}`}
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <ProviderInstanceIcon
+          driverKind={harness.driver as ProviderDriverKind}
+          displayName={harness.name}
+          iconText={harness.iconText}
+          className="size-3.5"
+          iconClassName="size-3.5 text-xs"
+        />
+        <span className="shrink-0 text-sm font-medium">{harness.name}</span>
+        {subtitle ? (
+          <span className="min-w-0 truncate text-[11px] text-muted-foreground">{subtitle}</span>
+        ) : null}
+      </div>
+      {harness.windows.length > 0 ? (
+        <div className={cn("flex flex-col gap-2", harness.stale && "opacity-60")}>
+          {harness.windows.map((window) => (
+            <PlanLimitRow
+              key={window.id}
+              window={window}
+              now={now}
+              scoped={false}
+              title={harnessWindowTitle(window)}
+            />
+          ))}
+        </div>
+      ) : null}
+      {unavailable ? (
+        <p className="text-xs text-muted-foreground">Limits not available. {unavailable}</p>
+      ) : note ? (
+        <p className="text-xs text-muted-foreground">{note}</p>
+      ) : harness.windows.length === 0 && harness.checkedAt ? (
+        <p className="text-xs text-muted-foreground">No usage limits to show right now.</p>
+      ) : harness.windows.length === 0 ? (
+        <p className="text-xs text-muted-foreground">Reading limits…</p>
       ) : null}
     </section>
   );

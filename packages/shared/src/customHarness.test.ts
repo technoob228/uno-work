@@ -7,6 +7,7 @@ import {
   splitCommandLine,
   validateHarnessConfig,
   validateHarnessExecutable,
+  validateHarnessLimitsUrl,
 } from "./customHarness.ts";
 
 const file = (value: unknown) => JSON.stringify(value);
@@ -98,6 +99,8 @@ describe("parseHarnessFile", () => {
           customDirectory: "~/agents",
           installCommand: ["npm", "install", "-g", "@google/gemini-cli"],
           detectCommand: ["gemini", "--version"],
+          limitsCommand: [],
+          limitsUrl: "",
           models: [{ id: "gemini-2.5-pro" }, { id: "flash", name: "Flash" }],
           authMethodId: "gemini-api-key",
           icon: "✨",
@@ -164,6 +167,53 @@ describe("validateHarnessConfig", () => {
       validateHarnessConfig({ ...base, workingDirectory: "custom", customDirectory: "x" }).ok,
     ).toBe(false);
     expect(validateHarnessConfig({ ...base, detectCommand: ["../x"] }).ok).toBe(false);
+  });
+});
+
+describe("limits hook", () => {
+  it("reads `limits` and `limitsUrl` from a harness file", () => {
+    const result = parseHarnessFile(
+      "kimi",
+      file({
+        command: "kimi",
+        limits: "kimi usage --json",
+        limitsUrl: "https://api.kimi.example/usage",
+      }),
+    );
+    expect(result.ok && result.value.config.limitsCommand).toEqual(["kimi", "usage", "--json"]);
+    expect(result.ok && result.value.config.limitsUrl).toBe("https://api.kimi.example/usage");
+    expect(parseHarnessFile("kimi", file({ command: "kimi", limits: "kimi | jq ." })).ok).toBe(
+      false,
+    );
+  });
+
+  it("takes https anywhere and http only on this computer, never credentials in the URL", () => {
+    expect(validateHarnessLimitsUrl("https://api.example.com/v1/usage")).toEqual({
+      ok: true,
+      value: "https://api.example.com/v1/usage",
+    });
+    expect(validateHarnessLimitsUrl("http://127.0.0.1:8080/usage").ok).toBe(true);
+    expect(validateHarnessLimitsUrl("http://localhost:3000/usage").ok).toBe(true);
+    expect(validateHarnessLimitsUrl("http://api.example.com/usage").ok).toBe(false);
+    expect(validateHarnessLimitsUrl("https://me:secret@api.example.com/usage").ok).toBe(false);
+    expect(validateHarnessLimitsUrl("file:///etc/passwd").ok).toBe(false);
+    expect(validateHarnessLimitsUrl("").ok).toBe(true);
+  });
+
+  it("validateHarnessConfig checks the limits command and URL", () => {
+    const base = {
+      command: "kimi",
+      args: [],
+      workingDirectory: "project" as const,
+      customDirectory: "",
+      installCommand: [],
+      detectCommand: [],
+    };
+    expect(validateHarnessConfig({ ...base, limitsCommand: ["./usage"] }).ok).toBe(false);
+    expect(validateHarnessConfig({ ...base, limitsUrl: "ftp://x" }).ok).toBe(false);
+    expect(
+      validateHarnessConfig({ ...base, limitsCommand: ["kimi", "usage"], limitsUrl: "" }).ok,
+    ).toBe(true);
   });
 });
 

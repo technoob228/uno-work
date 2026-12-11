@@ -161,7 +161,7 @@ export const HOME_WIDGETS: Record<HomeWidgetId, WidgetMeta> = {
   },
   "plan-limits": {
     title: "AI plan limits",
-    description: "How much of your Claude and ChatGPT plan is used, and when it resets",
+    description: "How much of each AI plan on this computer is used, and when it resets",
     icon: <GaugeIcon />,
     span: 2,
   },
