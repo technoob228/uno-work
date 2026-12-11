@@ -1,17 +1,21 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  classifyAISourceRail,
   createAISourcesClient,
   createDemoAISourcesStore,
   DEFAULT_ROUTING_POLICY,
+  describeTokenVmStatus,
   effectiveSourceStatus,
   formatCooldownRemaining,
   groupSourcesByProvider,
   normalizeAISourcesSnapshot,
+  partitionSourcesByRail,
   selectSourcesForRole,
+  sourceHostKind,
   validateCreateAISourceInput,
 } from "./aiSourcesClient";
-import type { AISource } from "./types";
+import type { AISource, ConnectedComputer } from "./types";
 
 const BASE_TIME = Date.parse("2026-12-10T14:00:00Z");
 
@@ -272,5 +276,197 @@ describe("normalizeAISourcesSnapshot", () => {
     const snapshot = await client.getSnapshot();
     expect(client.getMode()).toBe("live");
     expect(snapshot.sources).toEqual([]);
+  });
+});
+
+describe("two rails: API & Uno AI vs personal subscription", () => {
+  it("classifies API keys, gateway sign-ins and Uno AI as the API rail", () => {
+    expect(classifyAISourceRail({ kind: "api_key", provider: "openai" })).toBe("api");
+    expect(classifyAISourceRail({ kind: "oauth_gateway", provider: "gemini" })).toBe("api");
+    expect(classifyAISourceRail({ kind: "api_key", provider: "uno" })).toBe("api");
+    expect(classifyAISourceRail({ kind: "harness_host", provider: "uno" })).toBe("api");
+    expect(classifyAISourceRail({ kind: "harness_host", provider: "anthropic" })).toBe(
+      "subscription",
+    );
+  });
+
+  it("partitions by rail keeping provider order and multi-account priority", () => {
+    const sources: AISource[] = [
+      makeSource({ id: "a_personal", kind: "harness_host", priority: 20 }),
+      makeSource({ id: "or", provider: "openrouter", kind: "api_key", priority: 50 }),
+      makeSource({ id: "a_work", kind: "harness_host", priority: 10 }),
+      makeSource({ id: "g", provider: "gemini", kind: "oauth_gateway", priority: 10 }),
+      makeSource({ id: "a_key", provider: "anthropic", kind: "api_key", priority: 30 }),
+    ];
+    const byRail = partitionSourcesByRail(sources);
+    expect(byRail.api.map((s) => s.id)).toEqual(["g", "a_key", "or"]);
+    expect(byRail.subscription.map((s) => s.id)).toEqual(["a_work", "a_personal"]);
+    expect(partitionSourcesByRail([])).toEqual({ api: [], subscription: [] });
+  });
+
+  it("splits the demo sources across both rails", async () => {
+    const snapshot = await createDemoAISourcesStore().getSnapshot();
+    const byRail = partitionSourcesByRail(snapshot.sources);
+    expect(byRail.api.map((s) => s.label)).toEqual([
+      "Gemini · Personal Ultra",
+      "OpenAI · Work API key",
+      "OpenRouter · Shared backup",
+    ]);
+    expect(byRail.subscription.map((s) => s.label)).toEqual([
+      "Claude · Work Max",
+      "Claude · Personal Pro",
+    ]);
+  });
+});
+
+describe("describeTokenVmStatus", () => {
+  const tokenVm = (overrides: Partial<AISource> = {}) =>
+    makeSource({
+      kind: "harness_host",
+      harness_host_box_id: 101,
+      computer_id: "harness-box",
+      harness_host_label: "harness-box",
+      ...overrides,
+    });
+
+  it("shows the host's own IP when the service knows it", () => {
+    const source = tokenVm({
+      dedicated_ip: " 185.241.62.14 ",
+      sterile_mode: true,
+      execution_sandbox_mode: "remote_cow",
+      host_kind: "token_vm",
+    });
+    expect(describeTokenVmStatus(source, [], BASE_TIME)).toBe(
+      "harness-box · Dedicated IP 185.241.62.14 · Sterile · Remote sandbox",
+    );
+  });
+
+  it("says Dedicated IP when only the fact is known", () => {
+    const source = tokenVm({ dedicated_ip: true, sterile_mode: true, host_kind: "token_vm" });
+    expect(describeTokenVmStatus(source, [], BASE_TIME)).toBe(
+      "harness-box · Dedicated IP · Sterile · Remote sandbox",
+    );
+  });
+
+  it("falls back to calm defaults when the service sends no metadata", () => {
+    expect(describeTokenVmStatus(tokenVm(), [], BASE_TIME)).toBe(
+      "harness-box · Dedicated IP · Sterile · Remote sandbox",
+    );
+  });
+
+  it("drops what the service says is not so", () => {
+    const source = tokenVm({
+      dedicated_ip: false,
+      sterile_mode: false,
+      execution_sandbox_mode: "local",
+    });
+    expect(sourceHostKind(source)).toBe("token_vm");
+    expect(describeTokenVmStatus(source, [], BASE_TIME)).toBe("harness-box · Local");
+  });
+
+  it("treats a remote sandbox or sterile mode as a Token VM even without a box", () => {
+    const source = makeSource({
+      kind: "harness_host",
+      computer_id: "vm-7",
+      execution_sandbox_mode: "remote_cow",
+    });
+    expect(sourceHostKind(source)).toBe("token_vm");
+    expect(describeTokenVmStatus(source, [], BASE_TIME)).toBe(
+      "vm-7 · Dedicated IP · Sterile · Remote sandbox",
+    );
+  });
+
+  it("names a Mac with its residential IP", () => {
+    const explicit = makeSource({
+      kind: "harness_host",
+      computer_id: "macbook-pro",
+      harness_host_label: "MacBook Pro",
+      host_kind: "mac",
+      execution_sandbox_mode: "local",
+    });
+    expect(describeTokenVmStatus(explicit, [], BASE_TIME)).toBe(
+      "MacBook Pro · Residential IP · Local",
+    );
+
+    const byName = makeSource({ kind: "harness_host", computer_id: "mikhails-macbook-air" });
+    expect(sourceHostKind(byName)).toBe("mac");
+    expect(describeTokenVmStatus(byName, [], BASE_TIME)).toBe(
+      "mikhails-macbook-air · Residential IP",
+    );
+
+    // `machine` is not a Mac.
+    expect(sourceHostKind(makeSource({ kind: "harness_host", computer_id: "machine-1" }))).toBe(
+      "other",
+    );
+  });
+
+  it("reads the host kind from the matched computer", () => {
+    const computers: ConnectedComputer[] = [
+      {
+        id: "env-mac",
+        name: "Studio",
+        kind: "mac",
+        status: "online",
+        protocol: null,
+        serverVersion: null,
+        detail: "",
+        capabilities: [],
+        environmentId: "env-mac",
+        boxId: null,
+        source: "daemon",
+      },
+      {
+        id: "env-box",
+        name: "token-vm",
+        kind: "cloud_vm",
+        status: "online",
+        protocol: null,
+        serverVersion: null,
+        detail: "",
+        capabilities: [],
+        environmentId: "env-box",
+        boxId: 77,
+        source: "daemon",
+      },
+    ];
+    const onMac = makeSource({ kind: "harness_host", computer_id: "env-mac" });
+    expect(describeTokenVmStatus(onMac, computers, BASE_TIME)).toBe("Studio · Residential IP");
+
+    const onBox = makeSource({ kind: "harness_host", harness_host_box_id: 77 });
+    expect(sourceHostKind(onBox, computers)).toBe("token_vm");
+    expect(describeTokenVmStatus(onBox, computers, BASE_TIME)).toBe(
+      "token-vm · Dedicated IP · Sterile · Remote sandbox",
+    );
+  });
+
+  it("keeps status first: off, sign in again, cooling down", () => {
+    const mac = makeSource({
+      kind: "harness_host",
+      computer_id: "macbook-pro",
+      harness_host_label: "MacBook Pro",
+      host_kind: "mac",
+    });
+    expect(
+      describeTokenVmStatus(
+        { ...mac, status: "cooldown", cooldown_until: "2026-12-10T14:14:00Z" },
+        [],
+        BASE_TIME,
+      ),
+    ).toBe("MacBook Pro · Cooling down, 14m left");
+    expect(describeTokenVmStatus({ ...mac, enabled: false }, [], BASE_TIME)).toBe(
+      "MacBook Pro · Off",
+    );
+    expect(describeTokenVmStatus({ ...mac, status: "auth_required" }, [], BASE_TIME)).toBe(
+      "MacBook Pro · Sign in again",
+    );
+  });
+
+  it("never leaks contract words", () => {
+    const line = describeTokenVmStatus(
+      tokenVm({ execution_sandbox_mode: "remote_cow", host_kind: "token_vm" }),
+      [],
+      BASE_TIME,
+    );
+    expect(line).not.toMatch(/remote_cow|harness_host|token_vm|oauth_gateway/);
   });
 });

@@ -12,6 +12,12 @@ const flags = vi.hoisted(() => ({ unoWorkV2: true }));
 const agentRows = vi.hoisted(() => ({ rows: [] as unknown[] }));
 const machineRows = vi.hoisted(() => ({ rows: [] as unknown[] }));
 const createSource = vi.hoisted(() => vi.fn());
+const primary = vi.hoisted(() => ({ id: "env-mac" as string | null }));
+const unoKey = vi.hoisted(() => ({ value: "" }));
+const boxFlow = vi.hoisted(() => ({
+  stage: null as string | null,
+  submit: vi.fn(),
+}));
 
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => vi.fn(),
@@ -35,7 +41,7 @@ vi.mock("../../hooks/useMachineRows", () => ({
 
 vi.mock("../../environments/primary", () => ({
   usePrimaryEnvironmentDescriptor: () => null,
-  usePrimaryEnvironmentId: () => "env-mac",
+  usePrimaryEnvironmentId: () => primary.id,
   isLoopbackHostname: () => false,
 }));
 
@@ -58,7 +64,35 @@ vi.mock("../../environments/settings/serverSettings", () => ({
 vi.mock("../settings/AiProvidersSignIn", () => ({
   useAgentRows: () => agentRows.rows,
   useRecheckWhileSigningIn: () => {},
+  useUnoAiKey: () => unoKey.value,
+  AiProvidersSignInSection: (props: { showBalance?: boolean }) => (
+    <div data-testid="per-computer-agents-stub" data-balance={String(props.showBalance)} />
+  ),
 }));
+
+vi.mock("../useCreateUnoBoxFlow", () => ({
+  useCreateUnoBoxFlow: () => ({
+    stage: boxFlow.stage,
+    error: null,
+    clearError: vi.fn(),
+    stillStarting: null,
+    creating: boxFlow.stage !== null,
+    retrying: false,
+    isPending: boxFlow.stage !== null,
+    submit: boxFlow.submit,
+    retryNow: vi.fn(),
+  }),
+}));
+
+// Settings → AI reads the Settings scope; outside the Settings shell, a fake one.
+vi.mock("../settings/SettingsScopeContext", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../settings/SettingsScopeContext")>();
+  return {
+    ...actual,
+    useSettingsScope: () =>
+      actual.useOptionalSettingsScope() ?? { allEnvironments: [], selectScope: vi.fn() },
+  };
+});
 
 vi.mock("../harness/useHarnessSetup", () => ({ useHarnessSetup: () => ({}) }));
 
@@ -136,7 +170,17 @@ vi.mock("./WorkspaceComputerControls", () => ({ useWorkspaceEnvironmentId: () =>
 vi.mock("./ConnectComputerDialog", () => ({ ConnectComputerDialog: () => null }));
 
 const { AccountSettings } = await import("../settings/AccountSettings");
-const { aiSourceKindPostsRecord, SignInProviderPanel } = await import("./AISourcesView");
+const { AddAISourceBody, aiSourceKindPostsRecord, SignInProviderPanel } =
+  await import("./AISourcesView");
+const {
+  buildApiSourceInput,
+  buildSubscriptionSourceInput,
+  nextTokenVmName,
+  subscriptionHostsFrom,
+} = await import("./AddAISourceDialog");
+const { UnifiedAiSettings } = await import("./UnifiedAiSettings");
+const { createDemoAISourcesStore } = await import("../../uno2/aiSourcesClient");
+const { uno2QueryKeys } = await import("../../uno2/useUno2Data");
 const {
   computerSettingsSearch,
   matchMachineRow,
@@ -147,14 +191,27 @@ const {
 const { botConnectorsLine } = await import("../settings/ConnectorsSettings");
 const { appSettingsTabs, parseAppSettingsTab } = await import("./UnifiedAppSettings");
 
-const render = (node: ReactNode) =>
+const render = (node: ReactNode, client?: QueryClient) =>
   renderToStaticMarkup(
     <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      client={client ?? new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
       {node}
     </QueryClientProvider>,
   );
+
+async function demoSourcesClient(): Promise<QueryClient> {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(uno2QueryKeys.aiSources, await createDemoAISourcesStore().getSnapshot());
+  return client;
+}
+
+/** The order two markers appear in rendered HTML. */
+function indexOf(html: string, marker: string): number {
+  const index = html.indexOf(marker);
+  expect(index, `${marker} is rendered`).toBeGreaterThan(-1);
+  return index;
+}
 
 const MAC_ROW = {
   key: "env-mac",
@@ -189,6 +246,10 @@ beforeEach(() => {
   agentRows.rows = [];
   machineRows.rows = [];
   createSource.mockReset();
+  primary.id = "env-mac";
+  unoKey.value = "";
+  boxFlow.stage = null;
+  boxFlow.submit.mockReset();
 });
 
 describe("Settings → Account (Work 2.0)", () => {
@@ -253,6 +314,244 @@ describe("Add source → Sign-in (no fake OAuth record)", () => {
     const html = render(<SignInProviderPanel environmentId={null} />);
     expect(html).toContain('data-testid="ai-source-signin-unavailable"');
     expect(html).toContain("Settings → Computers");
+  });
+});
+
+describe("Settings → AI: two rails (Work 2.0)", () => {
+  it("shows API & Uno AI, then Personal subscription, then routing, then per-computer agents", async () => {
+    const html = render(<UnifiedAiSettings />, await demoSourcesClient());
+
+    // Header, tabs and Add source stay.
+    expect(html).toContain('data-testid="settings-ai-tabs"');
+    expect(html).toContain('data-testid="add-ai-source-btn"');
+
+    const list = indexOf(html, 'data-testid="ai-sources-list-section"');
+    const api = indexOf(html, 'data-testid="ai-rail-api"');
+    const subscription = indexOf(html, 'data-testid="ai-rail-subscription"');
+    const routing = indexOf(html, 'data-testid="ai-sources-policy-section"');
+    const agents = indexOf(html, 'data-testid="per-computer-agents-stub"');
+    expect(list).toBeLessThan(api);
+    expect(api).toBeLessThan(subscription);
+    expect(subscription).toBeLessThan(routing);
+    expect(routing).toBeLessThan(agents);
+
+    expect(html).toContain("API &amp; Uno AI");
+    expect(html).toContain("0 VMs");
+    expect(html).toContain(
+      "No always-on computer needed — tasks run directly in disposable cloud sandboxes with temporary tokens.",
+    );
+    expect(html).toContain("Personal subscription");
+    expect(html).toContain(
+      "Claude or ChatGPT plans on a Sterile Token VM (dedicated IP) or your Mac — zero user code runs here.",
+    );
+    expect(html).toContain('data-testid="ai-rail-api-add"');
+    expect(html).toContain('data-testid="ai-rail-subscription-add"');
+
+    // API rail rows vs subscription rail rows.
+    const apiRail = html.slice(api, subscription);
+    expect(apiRail).toContain("Personal Ultra");
+    expect(apiRail).toContain("Work API key · API key ···k9a2");
+    expect(apiRail).toContain("Shared backup");
+    expect(apiRail).not.toContain("Work Max");
+    const subscriptionRail = html.slice(subscription, routing);
+    expect(subscriptionRail).toContain(
+      "Work Max · harness-box · Dedicated IP · Sterile · Remote sandbox",
+    );
+    expect(subscriptionRail).toContain("Personal Pro · MacBook Pro · Cooling down, 14m left");
+
+    for (const role of ["Quick replies", "Coding", "Deep thinking", "Memory"]) {
+      expect(html).toContain(role);
+    }
+    // The balance moved onto the API rail; the agents section doesn't repeat it.
+    expect(html).toContain('data-balance="false"');
+    expect(html).not.toMatch(/remote_cow|harness_host|oauth_gateway|token_vm/);
+    expect(html).not.toMatch(/[А-Яа-яЁё]/);
+  });
+
+  it("puts the Uno AI balance on the API rail when the computer has a Uno key", async () => {
+    unoKey.value = "uno-key";
+    const html = render(<UnifiedAiSettings />, await demoSourcesClient());
+    const api = indexOf(html, 'data-testid="ai-rail-api"');
+    const balance = indexOf(html, 'data-testid="ai-rail-uno-balance"');
+    expect(balance).toBeGreaterThan(api);
+    expect(balance).toBeLessThan(indexOf(html, 'data-testid="ai-rail-subscription"'));
+  });
+
+  it("shows one quiet empty row per rail with nothing connected", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(uno2QueryKeys.aiSources, {
+      sources: [],
+      policy: undefined,
+    });
+    const html = render(<UnifiedAiSettings />, client);
+    expect(html).toContain('data-testid="ai-rail-api-empty"');
+    expect(html).toContain("No API keys yet");
+    expect(html).toContain('data-testid="ai-rail-subscription-empty"');
+    expect(html).toContain("No personal subscriptions yet");
+    expect(html).toContain("Connect subscription");
+  });
+});
+
+describe("Add source → two rails", () => {
+  it("opens on API key / Uno AI with provider, key, model and roles", () => {
+    const html = render(<AddAISourceBody onClose={vi.fn()} />);
+    expect(html).toMatch(/aria-checked="true"[^>]*data-testid="source-rail-api"/);
+    expect(html).toContain('data-testid="source-rail-subscription"');
+    expect(html).toContain("0 VMs · disposable sandboxes");
+    expect(html).toContain("Sterile Token VM · dedicated IP, or your Mac");
+    for (const label of ["Anthropic", "OpenAI", "Gemini", "OpenRouter", "Uno AI", "Custom"]) {
+      expect(html).toContain(`>${label}</option>`);
+    }
+    expect(html).toContain('placeholder="sk-… (stored encrypted)"');
+    expect(html).toContain('type="password"');
+    expect(html).toContain("Quick replies");
+    expect(html).toContain("Add source");
+    expect(html).not.toContain('data-testid="subscription-host-picker"');
+    expect(html).not.toMatch(/border-l-\d|[А-Яа-яЁё]/);
+  });
+
+  it("opens on Personal subscription: hosts, real sign-in, save for routing", () => {
+    const TOKEN_VM_ROW = {
+      ...BOX_ROW,
+      key: "env-token-vm",
+      environmentId: "env-token-vm",
+      label: "token-vm",
+      status: "online",
+      box: { id: 99, name: "token-vm", status: "running", workMachine: true },
+    };
+    machineRows.rows = [BOX_ROW, MAC_ROW, TOKEN_VM_ROW];
+    agentRows.rows = [
+      {
+        agent: { driver: "claudeAgent", label: "Claude" },
+        entry: { driverKind: "claudeAgent" },
+        row: { state: "setup", paneKind: "signin", detail: null, canSignOut: false },
+      },
+    ];
+    const html = render(<AddAISourceBody initialRail="subscription" onClose={vi.fn()} />);
+    expect(html).toMatch(/aria-checked="true"[^>]*data-testid="source-rail-subscription"/);
+    expect(html).toContain(
+      "Zero user code runs on your Token VM — bash, builds, and files run in isolated cloud sandboxes.",
+    );
+    // Dedicated Token VMs first, then Macs, then general cloud computers.
+    const tokenVm = indexOf(html, 'data-testid="subscription-host-env-token-vm"');
+    const mac = indexOf(html, 'data-testid="subscription-host-env-mac"');
+    const generalBox = indexOf(html, 'data-testid="subscription-host-env-box"');
+    expect(tokenVm).toBeLessThan(mac);
+    expect(mac).toBeLessThan(generalBox);
+    expect(html).toMatch(/aria-pressed="true"[^>]*data-testid="subscription-host-env-token-vm"/);
+    expect(html).toContain("Sterile Token VM · Dedicated IP");
+    expect(html).toContain("Your Mac · Residential IP");
+    expect(html).toContain(
+      'Office box</span><span class="text-muted-foreground"> · Cloud computer',
+    );
+    expect(html).toContain('data-testid="subscription-host-create"');
+    // Real sign-in for Claude / ChatGPT only.
+    expect(html).toContain('data-testid="provider-setup-pane-stub" data-kind="signin"');
+    expect(html).toContain('data-testid="signin-provider-claudeAgent"');
+    expect(html).toContain('data-testid="signin-provider-codex"');
+    expect(html).not.toContain('data-testid="signin-provider-grok"');
+    expect(html).toContain("Plan (optional)");
+    expect(html).toContain("Save subscription source");
+    expect(createSource).not.toHaveBeenCalled();
+    expect(html).not.toMatch(/[А-Яа-яЁё]/);
+  });
+
+  it("offers a one-click Sterile Token VM when there is no host yet", () => {
+    const html = render(<AddAISourceBody initialRail="subscription" onClose={vi.fn()} />);
+    expect(html).toMatch(/aria-pressed="true"[^>]*data-testid="subscription-host-create"/);
+    expect(html).toContain('data-testid="token-vm-creator"');
+    expect(html).toContain('value="token-vm"');
+    expect(html).toContain("Create Sterile Token VM");
+    expect(html).toContain("Dedicated clean IP · always-on · runs AI auth only");
+    expect(html).toContain("Pick a host or create a Token VM first.");
+  });
+
+  it("shows live progress while the Token VM is made", () => {
+    boxFlow.stage = "starting";
+    const html = render(<AddAISourceBody initialRail="subscription" onClose={vi.fn()} />);
+    expect(html).toContain("Starting…");
+  });
+
+  it("says how to create a Token VM when signed out", () => {
+    primary.id = null;
+    const html = render(<AddAISourceBody initialRail="subscription" onClose={vi.fn()} />);
+    expect(html).toContain('data-testid="token-vm-creator-signed-out"');
+    expect(html).toContain(
+      "Sign in to your Uno account to create a Sterile Token VM, or pick an existing host above.",
+    );
+  });
+
+  it("builds an API key source and a subscription source on the picked host", () => {
+    expect(
+      buildApiSourceInput({
+        provider: "openai",
+        accountTag: " ",
+        apiKey: " sk-1 ",
+        defaultModel: "gpt-5.3-codex",
+        baseUrl: "https://ignored",
+        roles: ["coder"],
+      }),
+    ).toEqual({
+      label: "OpenAI · Personal",
+      provider: "openai",
+      kind: "api_key",
+      account_tag: "personal",
+      priority: 10,
+      roles: ["coder"],
+      default_model: "gpt-5.3-codex",
+      api_key: "sk-1",
+    });
+    expect(
+      buildApiSourceInput({
+        provider: "custom",
+        accountTag: "Work",
+        apiKey: "k",
+        defaultModel: "m",
+        baseUrl: " https://llm.example/v1 ",
+        roles: ["voice"],
+      }).base_url,
+    ).toBe("https://llm.example/v1");
+
+    const [host] = subscriptionHostsFrom([
+      {
+        id: "env-box",
+        name: "token-vm",
+        kind: "cloud_vm",
+        status: "online",
+        protocol: null,
+        serverVersion: null,
+        detail: "",
+        capabilities: [],
+        environmentId: "env-box",
+        boxId: 42,
+        source: "daemon",
+      },
+    ]);
+    expect(
+      buildSubscriptionSourceInput({
+        driver: "codex",
+        accountTag: "Work",
+        plan: "Pro",
+        roles: ["coder", "deep"],
+        host: host!,
+      }),
+    ).toEqual({
+      label: "ChatGPT · Work Pro",
+      provider: "openai",
+      kind: "harness_host",
+      account_tag: "work",
+      priority: 10,
+      roles: ["coder", "deep"],
+      default_model: "gpt-5.3-codex",
+      harness_host_box_id: 42,
+      computer_id: "env-box",
+      harness_host_label: "token-vm",
+    });
+  });
+
+  it("names a new Token VM without clashing", () => {
+    expect(nextTokenVmName([])).toBe("token-vm");
+    expect(nextTokenVmName(["Token-VM", "token-vm-2"])).toBe("token-vm-3");
   });
 });
 

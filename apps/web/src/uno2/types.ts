@@ -36,6 +36,15 @@ export interface AISource {
   readonly cooldown_until: string | null;
   readonly last_error: string;
   readonly secret_hint?: string;
+  /**
+   * Sterile Token VM metadata (STERILE_TOKEN_VM_SPEC §0, §3). Optional: older
+   * services leave them out and the UI falls back to calm defaults.
+   * `dedicated_ip` is the host's own IP when known, `true` when only the fact is.
+   */
+  readonly dedicated_ip?: string | boolean | null;
+  readonly sterile_mode?: boolean | null;
+  readonly execution_sandbox_mode?: "remote_cow" | "local" | (string & {}) | null;
+  readonly host_kind?: "token_vm" | "mac" | "vps" | (string & {}) | null;
   readonly created_at: string;
   readonly updated_at: string;
 }

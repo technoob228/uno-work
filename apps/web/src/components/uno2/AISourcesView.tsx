@@ -1,9 +1,11 @@
 /**
  * AI screen (CONTRACTS.md §1), modeled on Settings → AI Providers.
  *
- * - ACCOUNTS: one list of every connected AI account (several per provider
- *   are fine). Each row: name, one muted line, an on/off switch and a `···`
- *   menu (move up / down, test spillover, remove).
+ * - TWO RAILS (STERILE_TOKEN_VM_SPEC §0): "API & Uno AI" (keys and Uno AI,
+ *   no always-on computer) and "Personal subscription" (Claude / ChatGPT plans
+ *   on a Sterile Token VM with its own IP, or the person's Mac). Each row:
+ *   name, one muted line, an on/off switch and a `···` menu (move up / down,
+ *   test spillover, remove). Several accounts per provider are fine.
  * - ROUTING: four rows (Quick replies, Coding, Deep thinking, Memory), each
  *   with a preferred-provider menu and a reasoning menu inline.
  *
@@ -12,49 +14,33 @@
  *
  * @module components/uno2/AISourcesView
  */
-import type { EnvironmentId } from "@t3tools/contracts";
-import { CheckCircle2Icon, ChevronDownIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
+import { ChevronDownIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 
-import { useActiveMachine } from "../../hooks/useActiveMachine";
 import { cn } from "../../lib/utils";
 import {
-  AI_SOURCE_KIND_LABELS,
+  AI_SOURCE_PROVIDER_SHORT,
   AI_SOURCE_PROVIDERS,
   AI_SOURCE_ROLE_META,
   AI_SOURCES_ROLES,
+  type AISourceRail,
   DEFAULT_ROUTING_POLICY,
+  describeSourceAttention,
+  describeTokenVmStatus,
   effectiveSourceStatus,
-  formatCooldownRemaining,
-  groupSourcesByProvider,
+  partitionSourcesByRail,
   selectSourcesForRole,
-  validateCreateAISourceInput,
 } from "../../uno2/aiSourcesClient";
 import type {
   AISource,
-  AISourceKind,
   AISourceProvider,
   AISourceReasoning,
   AISourceRole,
+  ConnectedComputer,
   RoutingPolicy,
 } from "../../uno2/types";
 import { useAISources, useAISourcesMutations, useConnectedComputers } from "../../uno2/useUno2Data";
-import { ProviderSetupPane } from "../chat/ProviderSetupPane";
-import { useHarnessSetup } from "../harness/useHarnessSetup";
-import {
-  type AgentDriver,
-  useAgentRows,
-  useRecheckWhileSigningIn,
-} from "../settings/AiProvidersSignIn";
 import { SettingsSection } from "../settings/settingsLayout";
-import {
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
 import {
   Menu,
   MenuCheckboxItem,
@@ -67,10 +53,10 @@ import {
 } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
+import { AddAISourceDialog } from "./AddAISourceDialog";
 import {
   CALM_SWITCH_CLASS,
   MoreMenuTrigger,
-  PrimaryButton,
   QuietButton,
   StatusDot,
   TextAction,
@@ -80,15 +66,16 @@ import {
   Uno2Section,
 } from "./uno2Layout";
 
+export {
+  AddAISourceBody,
+  AddAISourceDialog,
+  aiSourceKindPostsRecord,
+  SIGN_IN_PROVIDERS,
+  SignInProviderPanel,
+} from "./AddAISourceDialog";
+
 /** Short provider names for rows and menus. */
-export const PROVIDER_SHORT: Readonly<Record<AISourceProvider, string>> = {
-  gemini: "Gemini",
-  anthropic: "Claude",
-  openai: "OpenAI",
-  openrouter: "OpenRouter",
-  uno: "Uno AI",
-  custom: "Custom",
-};
+export const PROVIDER_SHORT: Readonly<Record<AISourceProvider, string>> = AI_SOURCE_PROVIDER_SHORT;
 
 const REASONING_LABEL: Readonly<Record<AISourceReasoning, string>> = {
   none: "Off",
@@ -98,15 +85,6 @@ const REASONING_LABEL: Readonly<Record<AISourceReasoning, string>> = {
 };
 
 const REASONING_LEVELS: readonly AISourceReasoning[] = ["none", "low", "medium", "high"];
-
-const DEFAULT_MODEL_BY_PROVIDER: Readonly<Record<AISourceProvider, string>> = {
-  gemini: "gemini-3-flash",
-  anthropic: "claude-sonnet-4.5",
-  openai: "gpt-5.3-codex",
-  openrouter: "google/gemini-3-flash",
-  uno: "uno-smart",
-  custom: "qwen3-coder-32b",
-};
 
 /** `Claude · Work Max` → title `Claude`, detail `Work Max`. */
 export function splitSourceLabel(source: AISource): {
@@ -123,365 +101,34 @@ export function splitSourceLabel(source: AISource): {
   };
 }
 
-/** One concise muted line: `Work Max · Runs on harness-box`, `Personal Pro · Cooling down, 14m left`. */
-export function describeSource(source: AISource, nowMs: number): string {
+/**
+ * One concise muted line: `Work Max · harness-box · Dedicated IP · Sterile ·
+ * Remote sandbox`, `Personal Pro · MacBook Pro · Cooling down, 14m left`,
+ * `Work · API key ···k9a2`.
+ */
+export function describeSource(
+  source: AISource,
+  nowMs: number,
+  computers: readonly ConnectedComputer[] = [],
+): string {
   const { detail } = splitSourceLabel(source);
-  const status = effectiveSourceStatus(source, nowMs);
   let tail: string;
-  if (status === "disabled") tail = "Off";
-  else if (status === "auth_required") tail = "Sign in again";
-  else if (status === "cooldown") {
-    const left = formatCooldownRemaining(source.cooldown_until, nowMs);
-    tail = left ? `Cooling down, ${left.split(" ")[0]} left` : "Cooling down";
-  } else if (source.kind === "harness_host") {
-    tail = `Runs on ${source.harness_host_label || source.computer_id || "your computer"}`;
-  } else if (source.kind === "api_key") {
-    tail = source.secret_hint ? `API key ${source.secret_hint.replace(/^\.+/, "···")}` : "API key";
+  if (source.kind === "harness_host" && source.provider !== "uno") {
+    tail = describeTokenVmStatus(source, computers, nowMs);
   } else {
-    tail = "Signed in";
+    const attention = describeSourceAttention(source, nowMs);
+    if (attention) tail = attention;
+    else if (source.kind === "api_key") {
+      tail = source.secret_hint
+        ? `API key ${source.secret_hint.replace(/^\.+/, "···")}`
+        : "API key";
+    } else if (source.kind === "harness_host") {
+      tail = `Runs on ${source.harness_host_label || source.computer_id || "your computer"}`;
+    } else {
+      tail = "Signed in";
+    }
   }
   return detail ? `${detail} · ${tail}` : tail;
-}
-
-// ── Add account ──────────────────────────────────────────────────────────────
-
-const FIELD_CLASS =
-  "h-9 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-foreground/25";
-
-function Field(props: {
-  readonly label: string;
-  readonly htmlFor?: string;
-  readonly children: ReactNode;
-}) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <label className="text-xs font-medium text-foreground" htmlFor={props.htmlFor}>
-        {props.label}
-      </label>
-      {props.children}
-    </div>
-  );
-}
-
-/**
- * The subscriptions that sign in on a computer (Claude Code, Codex, Antigravity,
- * Grok CLI). The "Sign-in" tab runs their real login there — never a metadata
- * stub on the account that nothing could use.
- */
-export const SIGN_IN_PROVIDERS: readonly {
-  readonly driver: AgentDriver;
-  readonly label: string;
-}[] = [
-  { driver: "claudeAgent", label: "Claude" },
-  { driver: "codex", label: "ChatGPT" },
-  { driver: "antigravity", label: "Antigravity (Gemini)" },
-  { driver: "grok", label: "Grok" },
-];
-
-const NO_COMPUTER_NOTE =
-  "Connect a computer in Settings → Computers to sign in with an AI subscription, or add an API key instead.";
-
-/**
- * Whether a tab of "Add source" saves an account record. Sign-in does not: it
- * signs the subscription in on a computer, which is what makes it usable.
- */
-export function aiSourceKindPostsRecord(kind: AISourceKind): boolean {
-  return kind !== "oauth_gateway";
-}
-
-export function SignInProviderPanel(props: { readonly environmentId: EnvironmentId | null }) {
-  const [driver, setDriver] = useState<AgentDriver>("claudeAgent");
-  const rows = useAgentRows(props.environmentId);
-  const setup = useHarnessSetup(props.environmentId);
-  const chosen = rows.find((item) => item.agent.driver === driver) ?? null;
-  useRecheckWhileSigningIn(props.environmentId, chosen?.row.paneKind === "signin");
-  const entry = chosen?.entry ?? null;
-  const row = chosen?.row ?? null;
-
-  return (
-    <div className="flex flex-col gap-3" data-testid="ai-source-signin-panel">
-      <div className="flex flex-wrap gap-1.5">
-        {SIGN_IN_PROVIDERS.map((provider) => (
-          <button
-            key={provider.driver}
-            type="button"
-            onClick={() => setDriver(provider.driver)}
-            data-testid={`signin-provider-${provider.driver}`}
-            aria-pressed={driver === provider.driver}
-            className={cn(
-              "h-7 cursor-pointer rounded-lg border px-2.5 text-xs font-medium transition-colors",
-              driver === provider.driver
-                ? "border-foreground/25 bg-background text-foreground"
-                : "border-border text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {provider.label}
-          </button>
-        ))}
-      </div>
-      {props.environmentId === null || entry === null || row === null ? (
-        <p className="text-xs text-muted-foreground" data-testid="ai-source-signin-unavailable">
-          {NO_COMPUTER_NOTE}
-        </p>
-      ) : row.state === "connected" ? (
-        <p
-          className="inline-flex items-center gap-1.5 text-[13px] text-foreground"
-          data-testid="ai-source-signin-connected"
-        >
-          <CheckCircle2Icon className="size-3.5 text-success" />
-          Signed in{row.detail ? ` · ${row.detail}` : ""}
-        </p>
-      ) : (
-        <div className="overflow-hidden rounded-xl border border-border">
-          <ProviderSetupPane
-            entry={entry}
-            kind={row.paneKind ?? "signin"}
-            setup={setup}
-            environmentId={props.environmentId}
-          />
-        </div>
-      )}
-    </div>
-  );
-}
-
-export function AddAISourceDialog(props: {
-  readonly open: boolean;
-  readonly onOpenChange: (open: boolean) => void;
-}) {
-  const { environmentId } = useActiveMachine();
-  const { createSource } = useAISourcesMutations();
-  const computers = useConnectedComputers();
-
-  const [kind, setKind] = useState<AISourceKind>("oauth_gateway");
-  const [provider, setProvider] = useState<AISourceProvider>("anthropic");
-  const [accountTag, setAccountTag] = useState("Personal");
-  const [plan, setPlan] = useState("");
-  const [defaultModel, setDefaultModel] = useState(DEFAULT_MODEL_BY_PROVIDER.anthropic);
-  const [apiKey, setApiKey] = useState("");
-  const [computerId, setComputerId] = useState<string>(computers[0]?.id ?? "");
-  const [roles, setRoles] = useState<readonly AISourceRole[]>(["voice", "coder", "deep"]);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!computerId && computers[0]) setComputerId(computers[0].id);
-  }, [computerId, computers]);
-
-  const toggleRole = (role: AISourceRole) =>
-    setRoles((prev) => (prev.includes(role) ? prev.filter((r) => r !== role) : [...prev, role]));
-
-  const signInTab = !aiSourceKindPostsRecord(kind);
-
-  const handleSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    // Sign-in runs on a computer (SignInProviderPanel); nothing to post here.
-    if (signInTab) return;
-    const chosen = computers.find((c) => c.id === computerId);
-    const who = accountTag.trim();
-    const detail = [who, plan.trim()].filter(Boolean).join(" ");
-    const payload = {
-      label: detail ? `${PROVIDER_SHORT[provider]} · ${detail}` : PROVIDER_SHORT[provider],
-      provider,
-      kind,
-      account_tag: who.toLowerCase(),
-      priority: 10,
-      roles,
-      default_model: defaultModel.trim(),
-      ...(kind === "api_key" ? { api_key: apiKey.trim() } : {}),
-      ...(kind === "harness_host"
-        ? {
-            harness_host_box_id: chosen?.boxId ?? null,
-            computer_id: computerId,
-            harness_host_label: chosen?.name ?? computerId,
-          }
-        : {}),
-    };
-    const validationError = validateCreateAISourceInput(payload);
-    if (validationError) {
-      setError(validationError);
-      return;
-    }
-    setError(null);
-    try {
-      const created = await createSource.mutateAsync(payload);
-      toastManager.add({ type: "success", title: `${created.label} added` });
-      props.onOpenChange(false);
-      setApiKey("");
-      setPlan("");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    }
-  };
-
-  return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogPopup className="max-w-[460px]" data-testid="add-ai-source-dialog">
-        <DialogHeader>
-          <DialogTitle>Add an AI account</DialogTitle>
-          <DialogDescription>
-            Every bot and computer on your Uno account can use it.
-          </DialogDescription>
-        </DialogHeader>
-
-        <form
-          id="uno2-add-ai-source-form"
-          className="flex flex-col gap-4 px-6 pb-4"
-          onSubmit={(event) => void handleSubmit(event)}
-        >
-          <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted/60 p-1">
-            {(["oauth_gateway", "harness_host", "api_key"] as const).map((option) => (
-              <button
-                key={option}
-                type="button"
-                onClick={() => setKind(option)}
-                data-testid={`source-kind-${option}`}
-                className={cn(
-                  "h-7 cursor-pointer rounded-md text-xs font-medium transition-colors",
-                  kind === option
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {AI_SOURCE_KIND_LABELS[option]}
-              </button>
-            ))}
-          </div>
-          {kind === "harness_host" ? (
-            <p className="-mt-1 text-xs text-muted-foreground">
-              Your subscription signs in once on a computer you pick. That computer only runs the
-              AI, never project code.
-            </p>
-          ) : null}
-
-          {signInTab ? <SignInProviderPanel environmentId={environmentId} /> : null}
-
-          <div className={cn("grid grid-cols-2 gap-3", signInTab && "hidden")}>
-            <Field label="Provider" htmlFor="aisrc-provider">
-              <select
-                id="aisrc-provider"
-                value={provider}
-                onChange={(event) => {
-                  const next = event.target.value as AISourceProvider;
-                  setProvider(next);
-                  setDefaultModel(DEFAULT_MODEL_BY_PROVIDER[next]);
-                }}
-                className={FIELD_CLASS}
-              >
-                {AI_SOURCE_PROVIDERS.map((p) => (
-                  <option key={p} value={p}>
-                    {PROVIDER_SHORT[p]}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Whose account" htmlFor="aisrc-tag">
-              <input
-                id="aisrc-tag"
-                value={accountTag}
-                onChange={(event) => setAccountTag(event.target.value)}
-                placeholder="Personal or Work"
-                className={FIELD_CLASS}
-              />
-            </Field>
-          </div>
-
-          <div className={cn("grid grid-cols-2 gap-3", signInTab && "hidden")}>
-            <Field label="Plan (optional)" htmlFor="aisrc-plan">
-              <input
-                id="aisrc-plan"
-                value={plan}
-                onChange={(event) => setPlan(event.target.value)}
-                placeholder="Max, Pro, Ultra"
-                className={FIELD_CLASS}
-              />
-            </Field>
-            <Field label="Default model" htmlFor="aisrc-model">
-              <input
-                id="aisrc-model"
-                value={defaultModel}
-                onChange={(event) => setDefaultModel(event.target.value)}
-                className={FIELD_CLASS}
-              />
-            </Field>
-          </div>
-
-          {kind === "api_key" ? (
-            <Field label="API key" htmlFor="aisrc-key">
-              <input
-                id="aisrc-key"
-                type="password"
-                value={apiKey}
-                onChange={(event) => setApiKey(event.target.value)}
-                placeholder="Stored encrypted"
-                className={FIELD_CLASS}
-              />
-            </Field>
-          ) : kind === "harness_host" ? (
-            <Field label="Computer" htmlFor="aisrc-host">
-              <select
-                id="aisrc-host"
-                value={computerId}
-                onChange={(event) => setComputerId(event.target.value)}
-                className={FIELD_CLASS}
-              >
-                {computers.map((comp) => (
-                  <option key={comp.id} value={comp.id}>
-                    {comp.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          ) : null}
-
-          <div className={cn("flex flex-col gap-2", signInTab && "hidden")}>
-            <span className="text-xs font-medium text-foreground">Use it for</span>
-            <div className="grid grid-cols-2 gap-x-4 gap-y-2">
-              {AI_SOURCES_ROLES.map((role) => (
-                <label
-                  key={role}
-                  className="flex cursor-pointer items-center gap-2 text-[13px] text-foreground"
-                >
-                  <input
-                    type="checkbox"
-                    checked={roles.includes(role)}
-                    onChange={() => toggleRole(role)}
-                    className="size-3.5 accent-foreground"
-                  />
-                  {AI_SOURCE_ROLE_META[role].label}
-                </label>
-              ))}
-            </div>
-          </div>
-
-          {error ? <p className="text-xs text-destructive-foreground">{error}</p> : null}
-        </form>
-
-        <DialogFooter>
-          {signInTab ? (
-            <QuietButton onClick={() => props.onOpenChange(false)} data-testid="ai-source-done">
-              Done
-            </QuietButton>
-          ) : (
-            <>
-              <QuietButton
-                onClick={() => props.onOpenChange(false)}
-                disabled={createSource.isPending}
-              >
-                Cancel
-              </QuietButton>
-              <PrimaryButton
-                type="submit"
-                form="uno2-add-ai-source-form"
-                disabled={createSource.isPending}
-              >
-                {createSource.isPending ? "Adding…" : "Add account"}
-              </PrimaryButton>
-            </>
-          )}
-        </DialogFooter>
-      </DialogPopup>
-    </Dialog>
-  );
 }
 
 // ── Rows ─────────────────────────────────────────────────────────────────────
@@ -489,6 +136,7 @@ export function AddAISourceDialog(props: {
 function AccountRow(props: {
   readonly source: AISource;
   readonly nowMs: number;
+  readonly computers: readonly ConnectedComputer[];
   readonly busy: boolean;
   readonly canMoveUp: boolean;
   readonly onToggleEnabled: (enabled: boolean) => void;
@@ -509,7 +157,7 @@ function AccountRow(props: {
       }
       description={
         <span data-testid={status === "cooldown" ? `cooldown-timer-${props.source.id}` : undefined}>
-          {describeSource(props.source, props.nowMs)}
+          {describeSource(props.source, props.nowMs, props.computers)}
         </span>
       }
       trailing={
@@ -647,23 +295,84 @@ function SourcesSection(props: {
   readonly inSettings: boolean;
   readonly label: string;
   readonly testId: string;
+  /** Quiet muted words + one text action on the right of the title. */
+  readonly aside?: ReactNode;
   readonly children: ReactNode;
 }) {
   if (!props.inSettings) {
     return (
-      <Uno2Section label={props.label} testId={props.testId}>
+      <Uno2Section label={props.label} aside={props.aside} testId={props.testId}>
         {props.children}
       </Uno2Section>
     );
   }
   return (
     <div data-testid={props.testId}>
-      <SettingsSection title={props.label}>
+      <SettingsSection title={props.label} headerAction={props.aside}>
         <div className="divide-y divide-border/60">{props.children}</div>
       </SettingsSection>
     </div>
   );
 }
+
+/** `0 VMs   + Add API key`: muted words, then one quiet text action. */
+function RailAside(props: {
+  readonly note: string;
+  readonly action: string;
+  readonly testId: string;
+  readonly onAction?: (() => void) | undefined;
+}) {
+  return (
+    <span className="inline-flex items-center gap-3 normal-case tracking-normal">
+      <span className="text-xs font-normal text-muted-foreground">{props.note}</span>
+      {props.onAction ? (
+        <TextAction onClick={props.onAction} data-testid={props.testId}>
+          <PlusIcon />
+          {props.action}
+        </TextAction>
+      ) : null}
+    </span>
+  );
+}
+
+/** The one explaining line under a rail's title, inside its card. */
+function RailIntro(props: { readonly children: ReactNode }) {
+  return (
+    <p className="bg-muted/25 px-5 py-2.5 text-xs leading-snug text-muted-foreground">
+      {props.children}
+    </p>
+  );
+}
+
+const RAIL_COPY: Readonly<
+  Record<
+    AISourceRail,
+    {
+      readonly label: string;
+      readonly note: string;
+      readonly action: string;
+      readonly intro: string;
+      readonly emptyTitle: string;
+    }
+  >
+> = {
+  api: {
+    label: "API & Uno AI",
+    note: "0 VMs",
+    action: "Add API key",
+    intro:
+      "No always-on computer needed — tasks run directly in disposable cloud sandboxes with temporary tokens.",
+    emptyTitle: "No API keys yet",
+  },
+  subscription: {
+    label: "Personal subscription",
+    note: "Token VM or Mac",
+    action: "Connect subscription",
+    intro:
+      "Claude or ChatGPT plans on a Sterile Token VM (dedicated IP) or your Mac — zero user code runs here.",
+    emptyTitle: "No personal subscriptions yet",
+  },
+};
 
 interface SourcesSectionProps {
   readonly label?: string;
@@ -671,82 +380,134 @@ interface SourcesSectionProps {
   readonly inSettings?: boolean;
 }
 
-/** Every AI account on the Uno account: switch, priority, spillover test, remove. */
-export function AISourcesAccountsSection(props: SourcesSectionProps = {}) {
+interface AccountsSectionProps extends SourcesSectionProps {
+  /** Opens "Add source" on a rail (`+ Add API key`, `+ Connect subscription`). */
+  readonly onAdd?: (rail: AISourceRail) => void;
+  /** An extra first row on the API rail: the Uno AI balance of the picked computer. */
+  readonly unoAiRow?: ReactNode;
+}
+
+/**
+ * Every AI account on the Uno account, split into the two rails: switch,
+ * priority, spillover test, remove.
+ */
+export function AISourcesAccountsSection(props: AccountsSectionProps = {}) {
   const { sources, isLoading, isError, refetch, isRefetching } = useAISources();
   const { updateSource, deleteSource, reportQuota } = useAISourcesMutations();
+  const computers = useConnectedComputers();
   const nowMs = useNowTick();
-  const ordered = useMemo(
-    () => groupSourcesByProvider(sources).flatMap((group) => group.sources),
-    [sources],
-  );
+  const byRail = useMemo(() => partitionSourcesByRail(sources), [sources]);
   const busy = updateSource.isPending || deleteSource.isPending || reportQuota.isPending;
+  const inSettings = props.inSettings === true;
 
-  return (
-    <SourcesSection
-      inSettings={props.inSettings === true}
-      label={props.label ?? "Accounts"}
-      testId="ai-sources-list-section"
-    >
-      {isLoading ? (
-        <Uno2Row title="Loading your AI accounts" description="One moment." />
-      ) : isError ? (
-        <Uno2Row
-          testId="ai-sources-load-error"
-          title="Couldn't load your AI accounts"
-          description="Uno didn't answer just now. Nothing was changed."
-          trailing={
-            <TextAction disabled={isRefetching} onClick={() => void refetch()}>
-              Try again
-            </TextAction>
-          }
-        />
-      ) : ordered.length === 0 ? (
-        <Uno2Row
-          testId="ai-sources-empty"
-          title="No AI accounts yet"
-          description="Add Claude, ChatGPT, Gemini or an API key."
-        />
-      ) : (
-        ordered.map((source, index) => (
-          <AccountRow
-            key={source.id}
-            source={source}
-            nowMs={nowMs}
-            busy={busy}
-            canMoveUp={index > 0 && source.priority > 1}
-            onToggleEnabled={(enabled) =>
-              void updateSource.mutateAsync({ id: source.id, patch: { enabled } })
-            }
-            onShiftPriority={(delta) =>
-              void updateSource.mutateAsync({
-                id: source.id,
-                patch: { priority: Math.max(1, source.priority + delta) },
-              })
-            }
-            onTestSpillover={() =>
-              void reportQuota
-                .mutateAsync({
-                  id: source.id,
-                  input: { cooldown_seconds: 900, reason: "Usage limit test" },
-                })
-                .then(() =>
-                  toastManager.add({
-                    type: "info",
-                    title: `${source.label} is resting for 15 minutes`,
-                    description: "Requests go to the next account meanwhile.",
-                  }),
-                )
-            }
-            onDelete={() =>
-              void deleteSource
-                .mutateAsync(source.id)
-                .then(() => toastManager.add({ type: "info", title: `${source.label} removed` }))
+  if (isLoading || isError) {
+    return (
+      <SourcesSection
+        inSettings={inSettings}
+        label={props.label ?? "AI sources"}
+        testId="ai-sources-list-section"
+      >
+        {isLoading ? (
+          <Uno2Row title="Loading your AI accounts" description="One moment." />
+        ) : (
+          <Uno2Row
+            testId="ai-sources-load-error"
+            title="Couldn't load your AI accounts"
+            description="Uno didn't answer just now. Nothing was changed."
+            trailing={
+              <TextAction disabled={isRefetching} onClick={() => void refetch()}>
+                Try again
+              </TextAction>
             }
           />
-        ))
-      )}
-    </SourcesSection>
+        )}
+      </SourcesSection>
+    );
+  }
+
+  const renderRow = (source: AISource, index: number) => (
+    <AccountRow
+      key={source.id}
+      source={source}
+      nowMs={nowMs}
+      computers={computers}
+      busy={busy}
+      canMoveUp={index > 0 && source.priority > 1}
+      onToggleEnabled={(enabled) =>
+        void updateSource.mutateAsync({ id: source.id, patch: { enabled } })
+      }
+      onShiftPriority={(delta) =>
+        void updateSource.mutateAsync({
+          id: source.id,
+          patch: { priority: Math.max(1, source.priority + delta) },
+        })
+      }
+      onTestSpillover={() =>
+        void reportQuota
+          .mutateAsync({
+            id: source.id,
+            input: { cooldown_seconds: 900, reason: "Usage limit test" },
+          })
+          .then(() =>
+            toastManager.add({
+              type: "info",
+              title: `${source.label} is resting for 15 minutes`,
+              description: "Requests go to the next account meanwhile.",
+            }),
+          )
+      }
+      onDelete={() =>
+        void deleteSource
+          .mutateAsync(source.id)
+          .then(() => toastManager.add({ type: "info", title: `${source.label} removed` }))
+      }
+    />
+  );
+
+  const renderRail = (rail: AISourceRail) => {
+    const copy = RAIL_COPY[rail];
+    const list = byRail[rail];
+    const extra = rail === "api" ? (props.unoAiRow ?? null) : null;
+    const onAdd = props.onAdd;
+    return (
+      <SourcesSection
+        inSettings={inSettings}
+        label={copy.label}
+        testId={`ai-rail-${rail}`}
+        aside={
+          <RailAside
+            note={copy.note}
+            action={copy.action}
+            testId={`ai-rail-${rail}-add`}
+            onAction={onAdd ? () => onAdd(rail) : undefined}
+          />
+        }
+      >
+        <RailIntro>{copy.intro}</RailIntro>
+        {extra}
+        {list.length === 0 && extra === null ? (
+          <Uno2Row
+            testId={`ai-rail-${rail}-empty`}
+            title={copy.emptyTitle}
+            trailing={
+              onAdd ? <TextAction onClick={() => onAdd(rail)}>{copy.action}</TextAction> : null
+            }
+          />
+        ) : (
+          list.map(renderRow)
+        )}
+      </SourcesSection>
+    );
+  };
+
+  return (
+    <div
+      className={cn("flex flex-col", inSettings ? "gap-8" : "gap-9")}
+      data-testid="ai-sources-list-section"
+    >
+      {renderRail("api")}
+      {renderRail("subscription")}
+    </div>
   );
 }
 
@@ -794,23 +555,28 @@ export function AISourcesRoutingSection(props: SourcesSectionProps = {}) {
 
 export function AISourcesView() {
   const [addOpen, setAddOpen] = useState(false);
+  const [addRail, setAddRail] = useState<AISourceRail>("api");
+  const openAdd = (rail: AISourceRail) => {
+    setAddRail(rail);
+    setAddOpen(true);
+  };
 
   return (
     <Uno2Page
       testId="ai-sources-view"
-      overlay={<AddAISourceDialog open={addOpen} onOpenChange={setAddOpen} />}
+      overlay={<AddAISourceDialog open={addOpen} initialRail={addRail} onOpenChange={setAddOpen} />}
     >
       <Uno2PageHeader
         title="AI"
         description="Connect your accounts once and use them across every bot and computer."
         action={
-          <QuietButton onClick={() => setAddOpen(true)} data-testid="add-ai-source-btn">
+          <QuietButton onClick={() => openAdd("api")} data-testid="add-ai-source-btn">
             <PlusIcon />
             Add source
           </QuietButton>
         }
       />
-      <AISourcesAccountsSection />
+      <AISourcesAccountsSection onAdd={openAdd} />
       <AISourcesRoutingSection />
     </Uno2Page>
   );

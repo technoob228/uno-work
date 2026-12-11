@@ -17,6 +17,7 @@ import type {
   AISourceRole,
   AISourcesSnapshot,
   AISourceStatus,
+  ConnectedComputer,
   CreateAISourceInput,
   ReportQuotaInput,
   RoleRoutingRule,
@@ -43,6 +44,25 @@ export const AI_SOURCE_PROVIDER_LABELS: Readonly<Record<AISourceProvider, string
   openrouter: "OpenRouter",
   uno: "Uno AI",
   custom: "Custom",
+};
+
+/** Short provider names for rows and menus. */
+export const AI_SOURCE_PROVIDER_SHORT: Readonly<Record<AISourceProvider, string>> = {
+  gemini: "Gemini",
+  anthropic: "Claude",
+  openai: "OpenAI",
+  openrouter: "OpenRouter",
+  uno: "Uno AI",
+  custom: "Custom",
+};
+
+export const AI_SOURCE_DEFAULT_MODELS: Readonly<Record<AISourceProvider, string>> = {
+  gemini: "gemini-3-flash",
+  anthropic: "claude-sonnet-4.5",
+  openai: "gpt-5.3-codex",
+  openrouter: "google/gemini-3-flash",
+  uno: "uno-smart",
+  custom: "qwen3-coder-32b",
 };
 
 export const AI_SOURCE_KIND_LABELS: Readonly<Record<AISourceKind, string>> = {
@@ -205,6 +225,146 @@ export function groupSourcesByProvider(
   });
 }
 
+// ── Two rails: API & Uno AI vs personal subscription (STERILE_TOKEN_VM_SPEC §0) ──
+
+/**
+ * `api`: API keys, Uno AI and gateway sign-ins — tasks run in disposable cloud
+ * sandboxes, no always-on computer. `subscription`: a personal Claude or
+ * ChatGPT plan signed in on a Sterile Token VM (dedicated IP) or the person's Mac.
+ */
+export type AISourceRail = "api" | "subscription";
+
+export function classifyAISourceRail(source: Pick<AISource, "kind" | "provider">): AISourceRail {
+  if (source.provider === "uno") return "api";
+  return source.kind === "harness_host" ? "subscription" : "api";
+}
+
+export interface AISourcesByRail {
+  readonly api: readonly AISource[];
+  readonly subscription: readonly AISource[];
+}
+
+/** Splits sources by rail, keeping provider order and priority inside each one. */
+export function partitionSourcesByRail(sources: readonly AISource[]): AISourcesByRail {
+  const ordered = groupSourcesByProvider(sources).flatMap((group) => group.sources);
+  return {
+    api: ordered.filter((source) => classifyAISourceRail(source) === "api"),
+    subscription: ordered.filter((source) => classifyAISourceRail(source) === "subscription"),
+  };
+}
+
+/** Where a subscription runs: a Sterile Token VM, the person's Mac, or not known yet. */
+export type AISourceHostKind = "token_vm" | "mac" | "other";
+
+type HostComputer = Pick<
+  ConnectedComputer,
+  "id" | "name" | "kind" | "isHarnessHost" | "environmentId" | "boxId"
+>;
+
+/** `macbook-pro`, `MacBook Pro`, `Mac mini`, `imac` — but not `machine`. */
+const MAC_NAME_PATTERN = /(^|[^a-z])(i?mac|macbook)([^a-z]|$)/i;
+
+/** A computer as a subscription host: cloud computers are Token VMs, Macs are Macs. */
+export function hostKindForComputer(computer: Pick<HostComputer, "kind" | "isHarnessHost">) {
+  if (computer.kind === "mac") return "mac" as const;
+  if (computer.isHarnessHost === true || computer.kind === "cloud_vm") return "token_vm" as const;
+  return "other" as const;
+}
+
+export function findSourceHostComputer<C extends HostComputer>(
+  source: Pick<AISource, "computer_id" | "harness_host_box_id">,
+  computers: readonly C[],
+): C | null {
+  const ref = source.computer_id?.trim() || null;
+  return (
+    computers.find(
+      (computer) =>
+        (ref !== null && (computer.id === ref || computer.environmentId === ref)) ||
+        (source.harness_host_box_id != null &&
+          computer.boxId != null &&
+          computer.boxId === source.harness_host_box_id),
+    ) ?? null
+  );
+}
+
+/**
+ * Backend metadata first (`host_kind`, sterile mode, remote sandbox), then the
+ * matched computer, then the host's name and box number.
+ */
+export function sourceHostKind(
+  source: AISource,
+  computers: readonly HostComputer[] = [],
+): AISourceHostKind {
+  if (source.host_kind === "token_vm") return "token_vm";
+  if (source.host_kind === "mac") return "mac";
+  if (source.host_kind) return "other";
+  if (source.sterile_mode === true || source.execution_sandbox_mode === "remote_cow") {
+    return "token_vm";
+  }
+  const computer = findSourceHostComputer(source, computers);
+  if (computer) return hostKindForComputer(computer);
+  const names = `${source.harness_host_label ?? ""} ${source.computer_id ?? ""}`;
+  if (MAC_NAME_PATTERN.test(names)) return "mac";
+  if (source.harness_host_box_id != null) return "token_vm";
+  return "other";
+}
+
+/** `Cooling down, 14m left` / `Off` / `Sign in again`, or null when ready. */
+export function describeSourceAttention(source: AISource, nowMs: number): string | null {
+  const status = effectiveSourceStatus(source, nowMs);
+  if (status === "disabled") return "Off";
+  if (status === "auth_required") return "Sign in again";
+  if (status === "cooldown") {
+    const left = formatCooldownRemaining(source.cooldown_until, nowMs);
+    return left ? `Cooling down, ${left.split(" ")[0]} left` : "Cooling down";
+  }
+  return null;
+}
+
+/**
+ * The muted tail for a subscription source: where it runs and how clean that
+ * place is. `harness-box · Dedicated IP · Sterile · Remote sandbox`,
+ * `MacBook Pro · Residential IP · Local`, `MacBook Pro · Cooling down, 14m left`.
+ */
+export function describeTokenVmStatus(
+  source: AISource,
+  computers: readonly HostComputer[] = [],
+  nowMs: number = Date.now(),
+): string {
+  const kind = sourceHostKind(source, computers);
+  const computer = findSourceHostComputer(source, computers);
+  const host =
+    source.harness_host_label?.trim() ||
+    computer?.name ||
+    source.computer_id?.trim() ||
+    (kind === "mac" ? "Your Mac" : kind === "token_vm" ? "Token VM" : "your computer");
+
+  const attention = describeSourceAttention(source, nowMs);
+  if (attention) return `${host} · ${attention}`;
+
+  if (kind === "token_vm") {
+    const ip =
+      typeof source.dedicated_ip === "string" && source.dedicated_ip.trim()
+        ? `Dedicated IP ${source.dedicated_ip.trim()}`
+        : source.dedicated_ip !== false
+          ? "Dedicated IP"
+          : null;
+    const sterile = source.sterile_mode !== false ? "Sterile" : null;
+    const sandbox = source.execution_sandbox_mode === "local" ? "Local" : "Remote sandbox";
+    return [host, ip, sterile, sandbox].filter(Boolean).join(" · ");
+  }
+  if (kind === "mac") {
+    const sandbox =
+      source.execution_sandbox_mode === "local"
+        ? "Local"
+        : source.execution_sandbox_mode === "remote_cow"
+          ? "Remote sandbox"
+          : null;
+    return [host, "Residential IP", sandbox].filter(Boolean).join(" · ");
+  }
+  return `Runs on ${host}`;
+}
+
 export function validateCreateAISourceInput(input: CreateAISourceInput): string | null {
   if (!input.label.trim()) return "Give this account a name.";
   if (!input.account_tag.trim()) return "Say whose account this is, for example personal or work.";
@@ -264,6 +424,10 @@ function seedDemoAISources(): AISourcesSnapshot {
         harness_host_box_id: 101,
         computer_id: "harness-box",
         harness_host_label: "harness-box",
+        dedicated_ip: true,
+        sterile_mode: true,
+        execution_sandbox_mode: "remote_cow",
+        host_kind: "token_vm",
         status: "ready",
         cooldown_until: null,
         last_error: "",
@@ -281,9 +445,11 @@ function seedDemoAISources(): AISourcesSnapshot {
         roles: ["coder", "deep"],
         default_model: "claude-sonnet-4.5",
         base_url: "",
-        harness_host_box_id: 204,
+        harness_host_box_id: null,
         computer_id: "macbook-pro",
         harness_host_label: "MacBook Pro",
+        host_kind: "mac",
+        execution_sandbox_mode: "local",
         status: "cooldown",
         cooldown_until: cooldownIso,
         last_error: "Usage limit reached — Work Max is covering",

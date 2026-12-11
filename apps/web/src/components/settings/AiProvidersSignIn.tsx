@@ -143,9 +143,14 @@ export function useRecheckWhileSigningIn(
   }, [environmentId, waitsForSignIn]);
 }
 
+/** The Uno AI key set on a computer, or "" without one. */
+export function useUnoAiKey(environmentId: EnvironmentId | null): string {
+  return useEnvironmentSettings(environmentId)?.uno?.apiKey ?? "";
+}
+
 /** Uno AI: AI time this month, premium credit and the balance (only with a Uno key). */
 export function UnoAiBalanceSection(props: { readonly environmentId: EnvironmentId | null }) {
-  const apiKey = useEnvironmentSettings(props.environmentId)?.uno?.apiKey ?? "";
+  const apiKey = useUnoAiKey(props.environmentId);
   if (!apiKey) return null;
   return (
     <SettingsSection title="AI">
@@ -429,16 +434,20 @@ export function AiAgentsSection({
 }
 
 /**
- * Work 2.0 Settings → AI, first block: the Uno AI balance and every agent's
- * real sign-in, for one computer.
+ * Work 2.0 Settings → AI, below the rails and routing: the Uno AI balance and
+ * every agent's real sign-in, for one computer.
  */
 export function AiProvidersSignInSection(props: {
   readonly environmentId: EnvironmentId | null;
   readonly computerLabel: string;
+  /** Off where the page already shows the Uno AI balance (the API rail). */
+  readonly showBalance?: boolean;
 }) {
   return (
     <>
-      <UnoAiBalanceSection environmentId={props.environmentId} />
+      {props.showBalance === false ? null : (
+        <UnoAiBalanceSection environmentId={props.environmentId} />
+      )}
       <AiAgentsSection environmentId={props.environmentId} computerLabel={props.computerLabel} />
     </>
   );

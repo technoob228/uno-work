@@ -127,6 +127,38 @@ describe("Uno Work 2.0 screens", () => {
     expect(html).not.toMatch(/[А-Яа-яЁё]/);
   });
 
+  it("splits AISourcesView into the API rail and the subscription rail", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(
+      uno2QueryKeys.aiSources,
+      await createDemoAISourcesStore().getSnapshot(),
+    );
+
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <AISourcesView />
+      </QueryClientProvider>,
+    );
+
+    const api = html.indexOf('data-testid="ai-rail-api"');
+    const subscription = html.indexOf('data-testid="ai-rail-subscription"');
+    const routing = html.indexOf('data-testid="ai-sources-policy-section"');
+    expect(html.indexOf('data-testid="ai-sources-list-section"')).toBeGreaterThan(-1);
+    expect(api).toBeGreaterThan(-1);
+    expect(subscription).toBeGreaterThan(api);
+    expect(routing).toBeGreaterThan(subscription);
+    expect(html.slice(api, subscription)).toContain("OpenAI");
+    expect(html.slice(subscription, routing)).toContain(
+      "Work Max · harness-box · Dedicated IP · Sterile · Remote sandbox",
+    );
+    expect(html.slice(subscription, routing)).toContain(
+      "Personal Pro · MacBook Pro · Cooling down",
+    );
+    expect(html).toContain("Add API key");
+    expect(html).toContain("Connect subscription");
+    expect(html).not.toMatch(/remote_cow|harness_host|oauth_gateway|token_vm/);
+  });
+
   it("renders ComputersView as one list without protocol jargon", () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
