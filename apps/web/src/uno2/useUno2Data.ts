@@ -104,12 +104,14 @@ function retryUnlessAuth(failureCount: number, error: unknown): boolean {
 // Every queryFn asks for the shared client at call time, so a freshly entered
 // access key is used by the very next fetch.
 
-export function useFluidBots() {
+/** `enabled: false` — nothing is read (a v1 screen that also renders with Work 2.0 off). */
+export function useFluidBots(options: { readonly enabled?: boolean } = {}) {
   const query = useQuery({
     queryKey: uno2QueryKeys.bots,
     queryFn: () => getSharedFluidBotsClient().listBots(),
     staleTime: 15_000,
     retry: retryUnlessAuth,
+    enabled: options.enabled ?? true,
   });
   const client = getSharedFluidBotsClient();
   const authError = isFluidBotsAuthRequiredError(query.error) ? query.error : null;
@@ -161,6 +163,13 @@ export function useAllBotTasksMap(bots: readonly BotProfile[]) {
     },
     enabled: bots.length > 0,
     staleTime: 5_000,
+    // Home's In progress follows the tasks on its own: faster while one runs.
+    refetchInterval: (query) =>
+      Object.values(query.state.data ?? {}).some((tasks) =>
+        tasks.some((task) => task.status === "running" || task.status === "queued"),
+      )
+        ? 10_000
+        : 60_000,
   });
 }
 
@@ -307,13 +316,15 @@ export function useBotMutations() {
 
 const EMPTY_INBOX: BotInboxResponse = { items: [], waiting_count: 0, unread_count: 0 };
 
-export function useBotInbox() {
+/** `enabled: false` — nothing is read (Work 2.0 off: Home's Needs you has no bots). */
+export function useBotInbox(options: { readonly enabled?: boolean } = {}) {
   const query = useQuery({
     queryKey: uno2QueryKeys.inbox,
     queryFn: () => getSharedFluidBotsClient().getInbox(),
     staleTime: 5_000,
     refetchInterval: 20_000,
     retry: retryUnlessAuth,
+    enabled: options.enabled ?? true,
   });
   return { ...query, inbox: query.data ?? EMPTY_INBOX };
 }

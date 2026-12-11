@@ -1,6 +1,6 @@
 /**
  * Stateful local demo of the Fluid Bots service: used when no live service URL
- * is configured or it can't be reached, and by unit and screenshot tests.
+ * is configured (or `?demo=1` asks for it), and by unit and screenshot tests.
  * Behaves like the real service (WORK_V2_OVERHAUL.md §2.1): answering a choice
  * resumes its task, the inbox follows the tasks, schedules can run now.
  *
@@ -45,6 +45,24 @@ function parseHermesMemoryFacts(memoryMd: string | undefined, now: string): Memo
       text,
       updated_at: now,
     }));
+}
+
+/**
+ * Demo stand-in for the service's BotFather check: a token shaped like
+ * `123456:ABC…` connects the bot as `@<name>_bot`; anything else is refused.
+ */
+function demoTelegramBinding(
+  profile: BotProfile,
+  token: string,
+): NonNullable<BotProfile["telegram"]> {
+  if (!/^\d{5,}:[\w-]{20,}$/.test(token.trim())) {
+    throw new Error("Telegram didn't accept that token. Copy it again from @BotFather.");
+  }
+  return {
+    ...profile.telegram,
+    connected: true,
+    username: `@${slugifyId(profile.name).replaceAll("-", "_")}_bot`,
+  };
 }
 
 /** Marks the choice card of `taskId` as answered with `answer`. */
@@ -215,13 +233,27 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
     },
     async updateBot(botId, patch) {
       const rec = requireBot(botId);
-      const { worker_tier: workerTier, ...rest } = patch;
+      const {
+        worker_tier: workerTier,
+        telegram_bot_token: telegramToken,
+        telegram: telegramPatch,
+        ...rest
+      } = patch;
       const cleaned = Object.fromEntries(
         Object.entries(rest).filter(([, value]) => value !== undefined),
       ) as Partial<BotProfile>;
+      // Like the service: the token decides the bot; a typed username / chat wins.
+      const telegram = telegramToken
+        ? {
+            ...demoTelegramBinding(rec.profile, telegramToken),
+            ...(telegramPatch?.username ? { username: telegramPatch.username } : {}),
+            ...(telegramPatch?.chat_id ? { chat_id: telegramPatch.chat_id } : {}),
+          }
+        : telegramPatch;
       rec.profile = {
         ...rec.profile,
         ...cleaned,
+        ...(telegram !== undefined ? { telegram } : {}),
         ...(patch.name !== undefined ? { name: patch.name.trim() || rec.profile.name } : {}),
         ...(patch.emoji !== undefined ? { emoji: patch.emoji.trim() || rec.profile.emoji } : {}),
         ...(patch.role !== undefined ? { role: patch.role.trim() } : {}),

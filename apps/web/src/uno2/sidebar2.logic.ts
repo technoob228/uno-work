@@ -1,7 +1,7 @@
 /**
  * Pure filtering, sorting, grouping and active-state logic for the Uno Work 2.0
- * sidebar (WORK_V2_OVERHAUL.md §3.2): Inbox, Bots, then Apps · Files · AI ·
- * Computers, and the collapsed Threads drawer at the bottom.
+ * sidebar (WORK_V2_SIMPLIFICATION.md): Home · Apps · Files, the Bots list, the
+ * collapsed Threads drawer, and Settings at the bottom.
  *
  * Kept free of React so all rules are thoroughly unit-tested.
  *
@@ -14,34 +14,31 @@ import { evaluateHandProtocolCompatibility } from "./handProtocol";
 import { isActiveBotTask } from "./fluidBotsApi";
 import type { AISource, BotProfile, BotTask, ConnectedComputer } from "./types";
 
-export type Uno2TopEntityId = "inbox" | "bots" | "apps" | "files" | "ai-sources" | "computers";
+export type Uno2TopEntityId = "home" | "bots" | "apps" | "files";
 
 export interface Uno2TopEntityDescriptor {
   readonly id: Uno2TopEntityId;
   readonly label: string;
-  readonly to: "/inbox" | "/bots" | "/apps" | "/files" | "/ai-sources" | "/computers";
+  readonly to: "/" | "/bots" | "/apps" | "/files";
   readonly description: string;
 }
 
-/** Top-to-bottom order of the sidebar's places. */
+/**
+ * The daily places, top to bottom. Bots are listed by name under them, AI and
+ * Computers live in Settings, so neither takes a row of its own.
+ */
 export const UNO2_TOP_ENTITIES: readonly Uno2TopEntityDescriptor[] = [
   {
-    id: "inbox",
-    label: "Inbox",
-    to: "/inbox",
-    description: "Decisions and finished work across your bots",
-  },
-  {
-    id: "bots",
-    label: "Bots",
-    to: "/bots",
-    description: "Assistants that live in the cloud, with background tasks and memory",
+    id: "home",
+    label: "Home",
+    to: "/",
+    description: "What needs you, what is in progress, and your computer",
   },
   {
     id: "apps",
     label: "Apps",
     to: "/apps",
-    description: "Apps running on your computers and apps that span the cloud",
+    description: "Apps on your computers and your sites",
   },
   {
     id: "files",
@@ -49,24 +46,12 @@ export const UNO2_TOP_ENTITIES: readonly Uno2TopEntityDescriptor[] = [
     to: "/files",
     description: "Files on your computers and Uno Drive",
   },
-  {
-    id: "ai-sources",
-    label: "AI",
-    to: "/ai-sources",
-    description: "Your AI accounts, shared by every bot and computer",
-  },
-  {
-    id: "computers",
-    label: "Computers",
-    to: "/computers",
-    description: "Your Mac, outside servers and cloud computers in one list",
-  },
 ] as const;
 
 /** Bots that lead the list when present: the main coordinator, then the personal assistant. */
 export const PINNED_BOT_IDS: readonly string[] = ["cooper", "uno"];
 
-/** The bot `/` and `/bots` open: the last one used, else Cooper, else the first. */
+/** The bot `/bots` opens: the last one used, else Cooper, else the first. */
 export function resolveDefaultBotId(
   bots: readonly Pick<BotProfile, "id">[],
   lastBotId: string | null,
@@ -238,30 +223,11 @@ export function summarizeComputersForSidebar(
 }
 
 export function activeUno2EntityForPath(pathname: string): Uno2TopEntityId | null {
-  if (pathname === "/inbox" || pathname.startsWith("/inbox/")) return "inbox";
-  if (pathname === "/bots" || pathname.startsWith("/bots/")) return "bots";
-  if (
-    pathname === "/files" ||
-    pathname.startsWith("/files/") ||
-    pathname === "/drive" ||
-    pathname.startsWith("/drive/") ||
-    pathname === "/office" ||
-    pathname.startsWith("/office/")
-  ) {
-    return "files";
-  }
-  if (
-    pathname === "/apps" ||
-    pathname.startsWith("/apps/") ||
-    pathname === "/app" ||
-    pathname === "/sites"
-  ) {
-    return "apps";
-  }
-  if (pathname === "/ai-sources" || pathname.startsWith("/ai-sources/")) return "ai-sources";
-  if (pathname === "/computers" || pathname.startsWith("/computers/") || pathname === "/computer") {
-    return "computers";
-  }
+  const under = (base: string) => pathname === base || pathname.startsWith(`${base}/`);
+  if (pathname === "/" || under("/computer")) return "home";
+  if (under("/bots")) return "bots";
+  if (under("/apps") || pathname === "/app" || pathname === "/sites") return "apps";
+  if (under("/files") || under("/drive") || under("/office")) return "files";
   return null;
 }
 

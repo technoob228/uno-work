@@ -35,7 +35,9 @@ import {
   SIMPLE_SETTINGS_LANDING,
   SIMPLE_SETTINGS_PATHS,
   isSimpleSettingsPath,
+  isV2UnifiedSettingsPath,
 } from "../components/settings/settingsNavGroups";
+import { useFeatureFlag } from "../hooks/useFeatureFlags";
 import { useDevMode } from "../devMode";
 import {
   SettingsScopeBadgeContext,
@@ -132,11 +134,20 @@ function SettingsContentLayout() {
   // they carry no "applies to" badge or switcher; nor does anything without
   // Dev mode.
   const devMode = useDevMode();
+  const unoWorkV2 = useFeatureFlag("unoWorkV2");
   const simplePage = isSimpleSettingsPath(location.pathname);
   const pageScope = settingsPageScope(location.pathname);
-  // Pages with the sentence or an owner line say it once, at the top.
+  // Work 2.0: the five unified pages carry their own header (and their own
+  // computer picker where one matters); no scope line above them.
+  const showScopeLine = !(unoWorkV2 && isV2UnifiedSettingsPath(location.pathname));
+  // Pages with the sentence or an owner line say it once, at the top. Work 2.0
+  // keeps the header calm: no "applies to" switcher there.
   const showScope =
-    devMode && !simplePage && pageScope?.kind !== "scoped" && pageScope?.kind !== "computer";
+    !unoWorkV2 &&
+    devMode &&
+    !simplePage &&
+    pageScope?.kind !== "scoped" &&
+    pageScope?.kind !== "computer";
   const badgeInfo = showScope && pageScope === null ? settingsScopeBadgeInfo(scopeModel) : null;
   const rawSearch = Route.useSearch();
   const pathEnvironmentId =
@@ -256,7 +267,7 @@ function SettingsContentLayout() {
         <ScopeSwitchNotice pathname={location.pathname} />
 
         <SettingsScopeProvider search={scopeSearch} onChange={selectScope}>
-          <SettingsScopeLine pathname={location.pathname} />
+          {showScopeLine ? <SettingsScopeLine pathname={location.pathname} /> : null}
           <SettingsScopeBadgeContext.Provider value={badgeInfo}>
             <div key={restoreSignal} className="min-h-0 flex flex-1 flex-col">
               <Outlet />

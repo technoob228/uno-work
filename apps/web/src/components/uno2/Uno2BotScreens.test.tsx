@@ -31,8 +31,11 @@ vi.mock("../../computersLifecycle/useComputers", () => ({ useMyComputersHostId: 
 vi.mock("../../localComputer/useMyComputers", () => ({
   useMyComputers: () => ({ enabled: false, computers: [], updatedAt: 0, settled: true }),
 }));
+// The computer chip reads the live store; a marker says it sits in the top bar.
+vi.mock("./WorkspaceComputerControls", () => ({
+  WorkspaceComputerControls: () => <div data-testid="workspace-computer-controls" />,
+}));
 
-const { Uno2InboxView, splitInbox } = await import("./Uno2InboxView");
 const { Uno2SchedulesView } = await import("./Uno2SchedulesView");
 const { BotSettingsView, parseBotSettingsTab } = await import("./BotSettingsView");
 const { BotCards, choiceAnswer, orderedOptions } = await import("./BotCards");
@@ -53,52 +56,6 @@ async function seededClient() {
 
 const render = (queryClient: QueryClient, node: ReactNode) =>
   renderToStaticMarkup(<QueryClientProvider client={queryClient}>{node}</QueryClientProvider>);
-
-describe("Inbox", () => {
-  it("puts questions first with one-click options and a reply, then recent updates", async () => {
-    const { demo, queryClient } = await seededClient();
-    queryClient.setQueryData(uno2QueryKeys.inbox, await demo.getInbox());
-
-    const html = render(queryClient, <Uno2InboxView />);
-    expect(html).toContain("Decisions and finished work across your bots.");
-    expect(html).toContain('data-testid="inbox-waiting"');
-    expect(html).toContain('data-testid="inbox-item-task:cooper:task_cooper_rollout"');
-    expect(html).toContain('data-testid="inbox-options-task:cooper:task_cooper_rollout"');
-    expect(html).toContain("Только мой аккаунт");
-    expect(html).toContain('data-testid="inbox-reply-task:cooper:task_cooper_rollout"');
-    expect(html).toContain('data-testid="inbox-updates"');
-    expect(html.indexOf("inbox-waiting")).toBeLessThan(html.indexOf("inbox-updates"));
-    expect(html).not.toMatch(/border-l-[2-9]|border-s-[2-9]|shadow-\[inset/);
-  });
-
-  it("says nothing is waiting when the inbox is empty", async () => {
-    const { queryClient } = await seededClient();
-    queryClient.setQueryData(uno2QueryKeys.inbox, { items: [], waiting_count: 0, unread_count: 0 });
-    expect(render(queryClient, <Uno2InboxView />)).toContain("Nothing waiting for you.");
-  });
-
-  it("orders waiting questions oldest first and updates newest first", () => {
-    const item = (id: string, kind: "needs_input" | "completed", at: string) => ({
-      id,
-      kind,
-      bot_id: "cooper",
-      bot_name: "Cooper",
-      task_id: id,
-      title: id,
-      summary: "",
-      created_at: at,
-      updated_at: at,
-    });
-    const { waiting, updates } = splitInbox([
-      item("q2", "needs_input", "2026-12-10T10:00:00Z"),
-      item("d1", "completed", "2026-12-10T08:00:00Z"),
-      item("q1", "needs_input", "2026-12-10T09:00:00Z"),
-      item("d2", "completed", "2026-12-10T11:00:00Z"),
-    ]);
-    expect(waiting.map((entry) => entry.id)).toEqual(["q1", "q2"]);
-    expect(updates.map((entry) => entry.id)).toEqual(["d2", "d1"]);
-  });
-});
 
 describe("Schedules", () => {
   it("groups the bots' schedules with Run now and an on/off switch", async () => {
@@ -122,30 +79,38 @@ describe("Schedules", () => {
 });
 
 describe("Bot settings", () => {
-  it("reads the tab from the URL, General by default", () => {
+  it("reads the tab from the URL, General by default, old tabs on Connectors & Computers", () => {
     expect(parseBotSettingsTab("schedules")).toBe("schedules");
+    expect(parseBotSettingsTab("access")).toBe("access");
+    expect(parseBotSettingsTab("computers")).toBe("access");
+    expect(parseBotSettingsTab("connectors")).toBe("access");
     expect(parseBotSettingsTab("nope")).toBe("general");
+    expect(parseBotSettingsTab("toString")).toBe("general");
     expect(parseBotSettingsTab(undefined)).toBe("general");
   });
 
-  it("renders General with the bot's character, a back link and every tab", async () => {
+  it("renders General with the bot's character, a back link, five tabs and the computer chip", async () => {
     const { queryClient } = await seededClient();
     const html = render(queryClient, <BotSettingsView botId="cooper" tab="general" />);
     expect(html).toContain("Back to Cooper");
-    for (const tab of ["general", "computers", "schedules", "connectors", "telegram", "memory"]) {
-      expect(html).toContain(`data-testid="bot-settings-tab-${tab}"`);
-    }
+    const tabs = [...html.matchAll(/data-testid="bot-settings-tab-([a-z]+)"/g)].map((m) => m[1]);
+    expect(tabs).toEqual(["general", "telegram", "schedules", "access", "memory"]);
+    expect(html).toContain("Connectors &amp; Computers");
+    expect(html).toContain('data-testid="workspace-computer-controls"');
     expect(html).toContain("Direct · Brief · Nerdy");
     expect(html).toContain('data-testid="bot-settings-delete"');
   });
 
-  it("shows where tasks run in words, never computer ids", async () => {
+  it("shows connectors and where tasks run on one tab, in words, never computer ids", async () => {
     const { queryClient } = await seededClient();
-    const html = render(queryClient, <BotSettingsView botId="cooper" tab="computers" />);
+    const html = render(queryClient, <BotSettingsView botId="cooper" tab="access" />);
+    expect(html).toContain('data-testid="bot-settings-connectors"');
     expect(html).toContain('data-testid="bot-default-hand"');
     expect(html).toContain("Cloud sandbox");
     expect(html).toContain("Thorough");
+    expect(html).toContain("Your AI accounts");
     expect(html).not.toMatch(/>computer:\d+</);
+    expect(html).not.toContain("/ai-sources");
   });
 
   it("switches connectors per bot and shows which are linked to the account", async () => {
@@ -158,19 +123,50 @@ describe("Bot settings", () => {
         account: "misha@example.com",
       },
     ]);
-    const html = render(queryClient, <BotSettingsView botId="seersite" tab="connectors" />);
+    const html = render(queryClient, <BotSettingsView botId="seersite" tab="access" />);
     expect(html).toContain('data-testid="bot-connector-gmail"');
     expect(html).toContain("misha@example.com");
     expect(html).toContain('data-testid="bot-connector-github"');
     expect(html).toContain("Not connected to your account yet");
   });
 
-  it("explains Telegram parallel mode with the old bot", async () => {
+  it("offers a real Telegram connect form next to the old bot running in parallel", async () => {
     const { queryClient } = await seededClient();
     const html = render(queryClient, <BotSettingsView botId="cooper" tab="telegram" />);
-    expect(html).toContain("@cooper_helper_bot keeps running");
-    expect(html).toContain("box-395");
-    expect(html).toContain("@BotFather");
+    expect(html).toContain("Not connected");
+    expect(html).toContain("@cooper_helper_bot running on box-395");
+    expect(html).toContain(
+      "Keeps answering in parallel while you connect and test a new bot here.",
+    );
+    expect(html).toContain('href="https://t.me/BotFather"');
+    expect(html).toContain('type="password"');
+    expect(html).toContain('data-testid="bot-telegram-token"');
+    expect(html).toContain('placeholder="123456789:AAE…"');
+    expect(html).toContain('data-testid="bot-telegram-username"');
+    expect(html).toContain('data-testid="bot-telegram-chat-id"');
+    expect(html).toContain("Connect Telegram");
+    // The old placeholder: three lines of prose and no form.
+    expect(html).not.toContain("send /newbot");
+    expect(html).not.toContain('data-testid="bot-telegram-test"');
+  });
+
+  it("shows a connected bot with Open, Test connection, Update token and Disconnect", async () => {
+    const { demo, queryClient } = await seededClient();
+    await demo.updateBot("cooper", {
+      telegram_bot_token: "123456789:AAEabcdefghijklmnopqrstuvwxyz",
+      telegram: { connected: true, username: "@cooper_v2_bot", chat_id: "12345" },
+    });
+    queryClient.setQueryData(uno2QueryKeys.bots, await demo.listBots());
+    const html = render(queryClient, <BotSettingsView botId="cooper" tab="telegram" />);
+    expect(html).toContain("Connected as @cooper_v2_bot");
+    expect(html).toContain("Chat 12345 · Messages there and here are one conversation.");
+    expect(html).toContain("pause the old bot on box-395");
+    expect(html).toContain('href="https://t.me/cooper_v2_bot"');
+    expect(html).toContain('data-testid="bot-telegram-test"');
+    expect(html).toContain('data-testid="bot-telegram-edit"');
+    expect(html).toContain('data-testid="bot-telegram-disconnect"');
+    expect(html).not.toContain('data-testid="bot-telegram-form"');
+    expect(html).not.toMatch(/border-l-[2-9]|border-s-[2-9]|shadow-\[inset/);
   });
 
   it("lists a bot's schedules on its Schedules tab", async () => {

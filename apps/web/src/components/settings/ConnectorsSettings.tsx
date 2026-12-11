@@ -12,8 +12,10 @@ import { useState } from "react";
 
 import { DEMO_PROTOTYPE } from "../../demo/demoFlag";
 import { usePrimaryEnvironmentId } from "../../environments/primary";
+import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { useMachineRows } from "../../hooks/useMachineRows";
 import { useMyComputers } from "../../localComputer/useMyComputers";
+import { connectorName, useFluidBots } from "../../uno2/useUno2Data";
 import { AssistantAvatar, avatarImageOf } from "../assistants/AssistantAvatar";
 import { accessOf, connectorsLine } from "../assistants/assistantTeam.logic";
 import { useConnectorItems } from "../assistants/TeammateAccess";
@@ -21,6 +23,7 @@ import { useAssistantTeam } from "../assistants/useAssistantTeam";
 import { computerConnectorItems, connectedSummary } from "../connectors/connectorsCatalog.logic";
 import { LocalComputerConnector } from "../localComputer/LocalComputerConnector";
 import { ConnectorsList } from "../setup/steps/ConnectorsStep";
+import { BotMonogram } from "../uno2/uno2Layout";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 
 function WhereTile(props: {
@@ -72,14 +75,13 @@ function WhereConnectorsWork({ computerLabel }: { readonly computerLabel: string
 }
 
 export function ConnectorsSettings() {
-  const navigate = useNavigate();
+  const unoWorkV2 = useFeatureFlag("unoWorkV2");
   const { items, loading } = useConnectorItems();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const myComputers = useMyComputers(primaryEnvironmentId);
   const primaryLabel =
     useMachineRows().find((row) => row.environmentId === primaryEnvironmentId)?.label ??
     "this computer";
-  const team = useAssistantTeam().filter((member) => !member.revoked);
   const [details, setDetails] = useState(false);
   const connected = items.filter((item) => item.connected);
   const names = connected
@@ -108,48 +110,11 @@ export function ConnectorsSettings() {
         </SettingsSection>
       ) : null}
 
+      {/* Work 2.0: the bots that may use them; each bot picks on its own Access tab. */}
+      {unoWorkV2 ? <BotsWhoCanUseConnectors /> : null}
+
       {/* Per-teammate access ships with the team (Misha 16.10); the mock shows it already. */}
-      {DEMO_PROTOTYPE && team.length > 0 ? (
-        <SettingsSection title="Who can use them">
-          {team.map((member) => {
-            const access = accessOf(member.profile);
-            return (
-              <button
-                key={member.key}
-                type="button"
-                onClick={() =>
-                  void navigate({
-                    to: "/assistants",
-                    search: {
-                      view: "profile",
-                      env: member.environmentId,
-                      project: member.projectId,
-                      // Its apps are on that tab (29.10).
-                      tab: "apps",
-                    },
-                  })
-                }
-                className="flex w-full cursor-pointer items-center gap-3 border-t border-border/60 px-4 py-2.5 text-left first:border-t-0 hover:bg-accent/40 sm:px-5"
-              >
-                <AssistantAvatar
-                  emoji={member.profile.emoji}
-                  image={avatarImageOf(member.profile)}
-                  tone={member.profile.tone}
-                  className="size-6"
-                  emojiClassName="text-xs"
-                />
-                <span className="w-24 shrink-0 truncate text-sm font-medium">
-                  {member.profile.name}
-                </span>
-                <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-                  {names.length === 0 ? "—" : connectorsLine(access.connectors, names)}
-                </span>
-                <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
-              </button>
-            );
-          })}
-        </SettingsSection>
-      ) : null}
+      {!unoWorkV2 && DEMO_PROTOTYPE ? <TeamWhoCanUseConnectors names={names} /> : null}
 
       <div className="px-1">
         <button
@@ -196,5 +161,96 @@ export function ConnectorsSettings() {
         ) : null}
       </div>
     </SettingsPageContainer>
+  );
+}
+
+/** v1 (prototype only): each assistant and the apps it may use. */
+function TeamWhoCanUseConnectors({
+  names,
+}: {
+  readonly names: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+}) {
+  const navigate = useNavigate();
+  const team = useAssistantTeam().filter((member) => !member.revoked);
+  if (team.length === 0) return null;
+  return (
+    <SettingsSection title="Who can use them">
+      {team.map((member) => {
+        const access = accessOf(member.profile);
+        return (
+          <button
+            key={member.key}
+            type="button"
+            onClick={() =>
+              void navigate({
+                to: "/assistants",
+                search: {
+                  view: "profile",
+                  env: member.environmentId,
+                  project: member.projectId,
+                  // Its apps are on that tab (29.10).
+                  tab: "apps",
+                },
+              })
+            }
+            className="flex w-full cursor-pointer items-center gap-3 border-t border-border/60 px-4 py-2.5 text-left first:border-t-0 hover:bg-accent/40 sm:px-5"
+          >
+            <AssistantAvatar
+              emoji={member.profile.emoji}
+              image={avatarImageOf(member.profile)}
+              tone={member.profile.tone}
+              className="size-6"
+              emojiClassName="text-xs"
+            />
+            <span className="w-24 shrink-0 truncate text-sm font-medium">
+              {member.profile.name}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+              {names.length === 0 ? "—" : connectorsLine(access.connectors, names)}
+            </span>
+            <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
+          </button>
+        );
+      })}
+    </SettingsSection>
+  );
+}
+
+/** `Gmail & Calendar, Notion` — or that the bot has none yet. */
+export function botConnectorsLine(connectors: readonly string[] | undefined): string {
+  if (!connectors || connectors.length === 0) return "No connectors yet";
+  return connectors.map(connectorName).join(", ");
+}
+
+/** Work 2.0: live bots and the connectors each may use; a row opens its Access tab. */
+function BotsWhoCanUseConnectors() {
+  const navigate = useNavigate();
+  const { bots, isError } = useFluidBots();
+  if (isError || bots.length === 0) return null;
+  return (
+    <SettingsSection title="Who can use them">
+      {bots.map((bot) => (
+        <button
+          key={bot.id}
+          type="button"
+          data-testid={`connectors-bot-${bot.id}`}
+          onClick={() =>
+            void navigate({
+              to: "/bots/$botId/settings",
+              params: { botId: bot.id },
+              search: { tab: "access" },
+            })
+          }
+          className="flex w-full cursor-pointer items-center gap-3 border-t border-border/60 px-4 py-2.5 text-left first:border-t-0 hover:bg-accent/40 sm:px-5"
+        >
+          <BotMonogram name={bot.name} size="md" />
+          <span className="w-28 shrink-0 truncate text-sm font-medium">{bot.name}</span>
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+            {botConnectorsLine(bot.connectors)}
+          </span>
+          <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
+        </button>
+      ))}
+    </SettingsSection>
   );
 }

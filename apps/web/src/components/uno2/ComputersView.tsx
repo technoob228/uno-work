@@ -42,7 +42,7 @@ import {
   Uno2Section,
 } from "./uno2Layout";
 
-function KindIcon({ kind }: { readonly kind: ComputerHandKind }) {
+export function KindIcon({ kind }: { readonly kind: ComputerHandKind }) {
   if (kind === "mac") return <LaptopIcon />;
   if (kind === "cloud_vm") return <CloudIcon />;
   if (kind === "vps") return <ServerIcon />;
@@ -88,14 +88,13 @@ export function describeBackgroundBoxes(input: {
   return parts.length === 0 ? null : parts.join(" · ");
 }
 
-const UNO_CONSOLE_URL = "https://console.uno.place/";
+export const UNO_CONSOLE_URL = "https://console.uno.place/";
 
-function ComputerRow(props: {
-  readonly computer: ConnectedComputer;
-  readonly onDisconnect?: () => void;
-  readonly onOpenSettings: () => void;
-}) {
-  const { computer } = props;
+/** The row's dot and whether the computer's connection protocol needs an update. */
+export function computerHealth(computer: ConnectedComputer): {
+  readonly tone: "ok" | "attention" | "off";
+  readonly needsUpdate: boolean;
+} {
   const compat = evaluateHandProtocolCompatibility({
     handProtocol: computer.protocol,
     serverVersion: computer.serverVersion,
@@ -108,16 +107,27 @@ function ComputerRow(props: {
       : computer.status === "online"
         ? "ok"
         : "off";
+  return { tone, needsUpdate: compat.requiresUpdate };
+}
 
-  const copyId = async () => {
-    const target = `computer:${computer.id}`;
-    try {
-      await navigator.clipboard.writeText(target);
-      toastManager.add({ type: "success", title: "Computer ID copied" });
-    } catch {
-      toastManager.add({ type: "info", title: target });
-    }
-  };
+/** `computer:<id>` on the clipboard: how a bot's settings name a computer. */
+export async function copyComputerId(computer: ConnectedComputer): Promise<void> {
+  const target = `computer:${computer.id}`;
+  try {
+    await navigator.clipboard.writeText(target);
+    toastManager.add({ type: "success", title: "Computer ID copied" });
+  } catch {
+    toastManager.add({ type: "info", title: target });
+  }
+}
+
+function ComputerRow(props: {
+  readonly computer: ConnectedComputer;
+  readonly onDisconnect?: () => void;
+  readonly onOpenSettings: () => void;
+}) {
+  const { computer } = props;
+  const { tone, needsUpdate } = computerHealth(computer);
 
   return (
     <Uno2Row
@@ -133,12 +143,12 @@ function ComputerRow(props: {
           <StatusDot tone={tone} />
         </span>
       }
-      description={describeComputer(computer, compat.requiresUpdate)}
+      description={describeComputer(computer, needsUpdate)}
       trailing={
         <Menu>
           <MoreMenuTrigger label={`${computer.name} options`} />
           <MenuPopup align="end" side="bottom" className="min-w-48">
-            <MenuItem onClick={() => void copyId()}>
+            <MenuItem onClick={() => void copyComputerId(computer)}>
               <CopyIcon />
               Copy computer ID
             </MenuItem>
@@ -204,7 +214,13 @@ export function ComputersView() {
               <ComputerRow
                 key={computer.id}
                 computer={computer}
-                onOpenSettings={() => void navigate({ to: "/settings/computer" })}
+                // The computer clicked, not whichever one is active (`?machine=`).
+                onOpenSettings={() =>
+                  void navigate({
+                    to: "/settings/computer",
+                    search: computer.environmentId ? { machine: computer.environmentId } : {},
+                  })
+                }
                 {...(computer.source === "thin-connect"
                   ? {
                       onDisconnect: () => {

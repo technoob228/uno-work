@@ -45,23 +45,10 @@ function makeTask(id: string, botId: string, status: BotTask["status"]): BotTask
 }
 
 describe("sidebar2.logic", () => {
-  it("lists Inbox, Bots, Apps, Files, AI and Computers in sidebar order", () => {
-    expect(UNO2_TOP_ENTITIES.map((entity) => entity.id)).toEqual([
-      "inbox",
-      "bots",
-      "apps",
-      "files",
-      "ai-sources",
-      "computers",
-    ]);
-    expect(UNO2_TOP_ENTITIES.map((entity) => entity.label)).toEqual([
-      "Inbox",
-      "Bots",
-      "Apps",
-      "Files",
-      "AI",
-      "Computers",
-    ]);
+  it("lists the daily places Home, Apps and Files in sidebar order", () => {
+    expect(UNO2_TOP_ENTITIES.map((entity) => entity.id)).toEqual(["home", "apps", "files"]);
+    expect(UNO2_TOP_ENTITIES.map((entity) => entity.label)).toEqual(["Home", "Apps", "Files"]);
+    expect(UNO2_TOP_ENTITIES.map((entity) => entity.to)).toEqual(["/", "/apps", "/files"]);
   });
 
   it("orders Cooper, then Uno, then waiting bots, then busy bots, then by name; filters by query", () => {
@@ -208,12 +195,17 @@ describe("sidebar2.logic", () => {
     expect(activeUno2EntityForPath("/bots")).toBe("bots");
     expect(activeUno2EntityForPath("/bots/cooper")).toBe("bots");
     expect(activeUno2EntityForPath("/bots/cooper/settings")).toBe("bots");
-    expect(activeUno2EntityForPath("/inbox")).toBe("inbox");
+    expect(activeUno2EntityForPath("/")).toBe("home");
+    expect(activeUno2EntityForPath("/computer")).toBe("home");
+    expect(activeUno2EntityForPath("/computer/apps")).toBe("home");
     expect(activeUno2EntityForPath("/files")).toBe("files");
     expect(activeUno2EntityForPath("/drive")).toBe("files");
+    expect(activeUno2EntityForPath("/office/doc")).toBe("files");
     expect(activeUno2EntityForPath("/apps")).toBe("apps");
-    expect(activeUno2EntityForPath("/ai-sources")).toBe("ai-sources");
-    expect(activeUno2EntityForPath("/computers")).toBe("computers");
+    expect(activeUno2EntityForPath("/sites")).toBe("apps");
+    expect(activeUno2EntityForPath("/inbox")).toBeNull();
+    expect(activeUno2EntityForPath("/ai-sources")).toBeNull();
+    expect(activeUno2EntityForPath("/computers")).toBeNull();
     expect(activeUno2EntityForPath("/env-1/thread-99")).toBeNull();
 
     expect(isManualWorkbenchThreadPath("/bots/cooper")).toBe(false);

@@ -56,7 +56,7 @@ import {
   PaperclipIcon,
   XIcon,
 } from "lucide-react";
-import { type ClipboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type ClipboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { resolveComposerSubmissionIntent } from "~/composer-logic";
 import {
@@ -253,6 +253,7 @@ export function HomeComposer({
   minimal = false,
   ariaLabel = "What should we do?",
   onStarter,
+  toolbarStart,
 }: {
   environmentId: EnvironmentId | null;
   /** The folder the chip starts on (the setup's project); null = the home folder. */
@@ -273,6 +274,8 @@ export function HomeComposer({
   ariaLabel?: string;
   /** A pill with its own action (the assistant opens its quiz): true — handled, don't pre-fill. */
   onStarter?: (id: string) => boolean;
+  /** First among the chips: Work 2.0's "who gets this" pill (a bot or a direct thread). */
+  toolbarStart?: ReactNode;
 }) {
   // A first task handed over by the setup's last step is typed in, once.
   const [handoff] = useState(() => useSetupHandoff.getState().take());
@@ -683,6 +686,7 @@ export function HomeComposer({
               className="-m-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto p-1 [scrollbar-width:none] max-sm:flex-wrap max-sm:overflow-x-visible [&::-webkit-scrollbar]:hidden"
               data-testid="home-composer-chips"
             >
+              {toolbarStart}
               {assistant ? (
                 // An assistant's chat runs on its own computer, nothing to pick.
                 assistantComputer ? (

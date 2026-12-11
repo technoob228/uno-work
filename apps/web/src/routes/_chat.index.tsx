@@ -5,6 +5,7 @@ import { useShallow } from "zustand/react/shallow";
 import { scopeProjectRef } from "@t3tools/client-runtime";
 import { isAssistantProjectId } from "@t3tools/contracts";
 
+import { ComputerView } from "../components/computer/ComputerView";
 import { NoActiveThreadState } from "../components/NoActiveThreadState";
 import { Button } from "../components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
@@ -114,25 +115,28 @@ function ChatIndexRouteView() {
   // local one resumes the most recent chat.
   const machine = useActiveMachine();
   const firstSnapshotPending = useFirstSnapshotPending();
-  // Work 2.0 opens on Bots — the last bot you talked to, else Cooper.
-  const openBots = useFeatureFlag("unoWorkV2") && !needsEnvironment && !rootSendsToSetup;
-  const openHome = !needsEnvironment && !rootSendsToSetup && !openBots && machine.isCloud;
-  useDefaultLandingRedirect(!needsEnvironment && !rootSendsToSetup && !openHome && !openBots);
+  // Work 2.0: `/` is Home itself (`/computer` stays as its alias).
+  const v2Home = useFeatureFlag("unoWorkV2") && !needsEnvironment && !rootSendsToSetup;
+  const openHome = !needsEnvironment && !rootSendsToSetup && !v2Home && machine.isCloud;
+  useDefaultLandingRedirect(!needsEnvironment && !rootSendsToSetup && !openHome && !v2Home);
   // Once, not <Navigate>: this view stays mounted while the root's async
   // beforeLoad is pending, and a <Navigate> re-fired the same navigation on
   // every render — React "Maximum update depth exceeded" (#185).
   const navigate = useNavigate();
   const homeRedirected = useRef(false);
   useEffect(() => {
-    if ((!openHome && !openBots) || homeRedirected.current) return;
+    if (!openHome || homeRedirected.current) return;
     homeRedirected.current = true;
-    void navigate({ to: openBots ? "/bots" : "/computer", replace: true });
-  }, [navigate, openBots, openHome]);
+    void navigate({ to: "/computer", replace: true });
+  }, [navigate, openHome]);
 
   if (needsEnvironment) {
     return <HostedStaticOnboardingState />;
   }
-  if (openHome || openBots) {
+  if (v2Home) {
+    return <ComputerView />;
+  }
+  if (openHome) {
     return null;
   }
   // Until the computer's chats arrive, "/" doesn't know whether it resumes a

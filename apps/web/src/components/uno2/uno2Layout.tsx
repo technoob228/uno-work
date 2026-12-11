@@ -27,7 +27,7 @@ export function Uno2TopBar(props: {
   return (
     <header
       className={cn(
-        "flex h-12 shrink-0 items-center gap-2 px-4 sm:px-5",
+        "@container/header-actions flex h-12 shrink-0 items-center gap-2 px-4 sm:px-5",
         props.bordered && "border-b border-border",
         isElectron && "drag-region",
       )}
@@ -49,11 +49,13 @@ export function Uno2Page(props: {
   readonly width?: "narrow" | "wide";
   readonly children: ReactNode;
   readonly overlay?: ReactNode;
+  /** Right side of the top bar (the computer chip). */
+  readonly actions?: ReactNode;
 }) {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden bg-background text-foreground">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid={props.testId}>
-        <Uno2TopBar />
+        <Uno2TopBar actions={props.actions} />
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div
             className={cn(
@@ -170,7 +172,7 @@ export const CALM_SWITCH_CLASS = "data-checked:bg-foreground";
 const PRIMARY_CLASS =
   "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-foreground px-3 text-[13px] font-medium text-background transition-colors hover:bg-foreground/90 disabled:cursor-default disabled:opacity-50 [&_svg]:size-3.5";
 
-const QUIET_CLASS =
+export const QUIET_BUTTON_CLASS =
   "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-[13px] font-medium text-foreground transition-colors hover:bg-muted/50 disabled:cursor-default disabled:opacity-50 [&_svg]:size-3.5";
 
 export function PrimaryButton({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
@@ -178,7 +180,7 @@ export function PrimaryButton({ className, ...props }: ButtonHTMLAttributes<HTML
 }
 
 export function QuietButton({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
-  return <button type="button" {...props} className={cn(QUIET_CLASS, className)} />;
+  return <button type="button" {...props} className={cn(QUIET_BUTTON_CLASS, className)} />;
 }
 
 /** Borderless text action (`Steer`, `Regenerate`). */

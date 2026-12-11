@@ -119,3 +119,19 @@ export type AppsSitesTab = "apps" | "sites";
 export function parseAppsSitesSearch(search: Record<string, unknown>): { tab?: AppsSitesTab } {
   return search.tab === "apps" || search.tab === "sites" ? { tab: search.tab } : {};
 }
+
+/** Work 2.0's `/apps`: the tab, plus `?store=1` (App Store) and `?app=<tile key>` (an app's ⚙) opened in place. */
+export interface AppsRouteSearch {
+  readonly tab?: AppsSitesTab;
+  readonly store?: "1";
+  readonly app?: string;
+}
+
+export function parseAppsRouteSearch(search: Record<string, unknown>): AppsRouteSearch {
+  const app = typeof search.app === "string" && search.app.trim() ? search.app : null;
+  return {
+    ...parseAppsSitesSearch(search),
+    ...(search.store === "1" || search.store === 1 ? { store: "1" as const } : {}),
+    ...(app ? { app } : {}),
+  };
+}

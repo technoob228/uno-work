@@ -1,7 +1,8 @@
 /**
  * Bot Settings (`/bots/$botId/settings?tab=…`) — one calm page per bot with a
- * quiet tab strip: General, Computers & AI, Schedules, Connectors, Telegram,
+ * quiet five-tab strip: General, Telegram, Schedules, Connectors & Computers,
  * Memory. Every change saves to the bot service at once or with one Save.
+ * Old links (`?tab=computers`, `?tab=connectors`) land on Connectors & Computers.
  *
  * @module components/uno2/BotSettingsView
  */
@@ -36,19 +37,28 @@ import {
   Uno2Row,
   Uno2Section,
 } from "./uno2Layout";
+import { WorkspaceComputerControls } from "./WorkspaceComputerControls";
 
 export const BOT_SETTINGS_TABS = [
   { id: "general", label: "General" },
-  { id: "computers", label: "Computers & AI" },
-  { id: "schedules", label: "Schedules" },
-  { id: "connectors", label: "Connectors" },
   { id: "telegram", label: "Telegram" },
+  { id: "schedules", label: "Schedules" },
+  { id: "access", label: "Connectors & Computers" },
   { id: "memory", label: "Memory" },
 ] as const;
 
 export type BotSettingsTab = (typeof BOT_SETTINGS_TABS)[number]["id"];
 
+/** Tabs that were merged into Connectors & Computers. */
+const MERGED_TABS: ReadonlyMap<string, BotSettingsTab> = new Map([
+  ["computers", "access"],
+  ["connectors", "access"],
+]);
+
 export function parseBotSettingsTab(value: unknown): BotSettingsTab {
+  if (typeof value !== "string") return "general";
+  const merged = MERGED_TABS.get(value);
+  if (merged) return merged;
   return BOT_SETTINGS_TABS.some((tab) => tab.id === value) ? (value as BotSettingsTab) : "general";
 }
 
@@ -186,7 +196,7 @@ function GeneralTab(props: { readonly bot: BotProfile }) {
   );
 }
 
-function ComputersTab(props: { readonly bot: BotProfile }) {
+function AccessTab(props: { readonly bot: BotProfile }) {
   const { bot } = props;
   const computers = useConnectedComputers();
   const { updateBot } = useBotMutations();
@@ -216,6 +226,7 @@ function ComputersTab(props: { readonly bot: BotProfile }) {
 
   return (
     <>
+      <BotConnectorsSection bot={bot} />
       <Uno2Section label="Where tasks run" testId="bot-settings-computers">
         <Uno2Row
           title="By default"
@@ -277,8 +288,8 @@ function ComputersTab(props: { readonly bot: BotProfile }) {
       <Uno2Section
         label="AI"
         aside={
-          <Link to="/ai-sources" className="transition-colors hover:text-foreground">
-            Your AI sources
+          <Link to="/settings/ai" className="transition-colors hover:text-foreground">
+            Your AI accounts
           </Link>
         }
       >
@@ -337,7 +348,7 @@ export function BotSettingsView(props: { readonly botId: string; readonly tab: B
     });
 
   return (
-    <Uno2Page testId="bot-settings-view" width="wide">
+    <Uno2Page testId="bot-settings-view" width="wide" actions={<WorkspaceComputerControls />}>
       <div className="flex flex-col gap-4">
         <Link
           to="/bots/$botId"
@@ -379,12 +390,10 @@ export function BotSettingsView(props: { readonly botId: string; readonly tab: B
 
       {isLoading ? null : !bot ? (
         <p className="text-[15px] text-muted-foreground">This bot doesn't exist anymore.</p>
-      ) : props.tab === "computers" ? (
-        <ComputersTab bot={bot} />
+      ) : props.tab === "access" ? (
+        <AccessTab bot={bot} />
       ) : props.tab === "schedules" ? (
         <BotSchedulesSection bot={bot} />
-      ) : props.tab === "connectors" ? (
-        <BotConnectorsSection bot={bot} />
       ) : props.tab === "telegram" ? (
         <BotTelegramSection bot={bot} />
       ) : props.tab === "memory" ? (

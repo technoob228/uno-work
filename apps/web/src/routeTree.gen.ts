@@ -27,6 +27,7 @@ import { Route as SettingsExtensionsRouteImport } from './routes/settings.extens
 import { Route as SettingsDeveloperRouteImport } from './routes/settings.developer'
 import { Route as SettingsConnectorsRouteImport } from './routes/settings.connectors'
 import { Route as SettingsConnectionsRouteImport } from './routes/settings.connections'
+import { Route as SettingsComputersRouteImport } from './routes/settings.computers'
 import { Route as SettingsComputerAccessRouteImport } from './routes/settings.computer-access'
 import { Route as SettingsComputerRouteImport } from './routes/settings.computer'
 import { Route as SettingsBrowserRouteImport } from './routes/settings.browser'
@@ -167,6 +168,11 @@ const SettingsConnectorsRoute = SettingsConnectorsRouteImport.update({
 const SettingsConnectionsRoute = SettingsConnectionsRouteImport.update({
   id: '/connections',
   path: '/connections',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsComputersRoute = SettingsComputersRouteImport.update({
+  id: '/computers',
+  path: '/computers',
   getParentRoute: () => SettingsRoute,
 } as any)
 const SettingsComputerAccessRoute = SettingsComputerAccessRouteImport.update({
@@ -475,6 +481,7 @@ export interface FileRoutesByFullPath {
   '/settings/browser': typeof SettingsBrowserRoute
   '/settings/computer': typeof SettingsComputerRoute
   '/settings/computer-access': typeof SettingsComputerAccessRoute
+  '/settings/computers': typeof SettingsComputersRoute
   '/settings/connections': typeof SettingsConnectionsRoute
   '/settings/connectors': typeof SettingsConnectorsRoute
   '/settings/developer': typeof SettingsDeveloperRoute
@@ -543,6 +550,7 @@ export interface FileRoutesByTo {
   '/settings/browser': typeof SettingsBrowserRoute
   '/settings/computer': typeof SettingsComputerRoute
   '/settings/computer-access': typeof SettingsComputerAccessRoute
+  '/settings/computers': typeof SettingsComputersRoute
   '/settings/connections': typeof SettingsConnectionsRoute
   '/settings/connectors': typeof SettingsConnectorsRoute
   '/settings/developer': typeof SettingsDeveloperRoute
@@ -615,6 +623,7 @@ export interface FileRoutesById {
   '/settings/browser': typeof SettingsBrowserRoute
   '/settings/computer': typeof SettingsComputerRoute
   '/settings/computer-access': typeof SettingsComputerAccessRoute
+  '/settings/computers': typeof SettingsComputersRoute
   '/settings/connections': typeof SettingsConnectionsRoute
   '/settings/connectors': typeof SettingsConnectorsRoute
   '/settings/developer': typeof SettingsDeveloperRoute
@@ -689,6 +698,7 @@ export interface FileRouteTypes {
     | '/settings/browser'
     | '/settings/computer'
     | '/settings/computer-access'
+    | '/settings/computers'
     | '/settings/connections'
     | '/settings/connectors'
     | '/settings/developer'
@@ -757,6 +767,7 @@ export interface FileRouteTypes {
     | '/settings/browser'
     | '/settings/computer'
     | '/settings/computer-access'
+    | '/settings/computers'
     | '/settings/connections'
     | '/settings/connectors'
     | '/settings/developer'
@@ -828,6 +839,7 @@ export interface FileRouteTypes {
     | '/settings/browser'
     | '/settings/computer'
     | '/settings/computer-access'
+    | '/settings/computers'
     | '/settings/connections'
     | '/settings/connectors'
     | '/settings/developer'
@@ -1002,6 +1014,13 @@ declare module '@tanstack/react-router' {
       path: '/connections'
       fullPath: '/settings/connections'
       preLoaderRoute: typeof SettingsConnectionsRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/computers': {
+      id: '/settings/computers'
+      path: '/computers'
+      fullPath: '/settings/computers'
+      preLoaderRoute: typeof SettingsComputersRouteImport
       parentRoute: typeof SettingsRoute
     }
     '/settings/computer-access': {
@@ -1519,6 +1538,7 @@ interface SettingsRouteChildren {
   SettingsBrowserRoute: typeof SettingsBrowserRoute
   SettingsComputerRoute: typeof SettingsComputerRoute
   SettingsComputerAccessRoute: typeof SettingsComputerAccessRoute
+  SettingsComputersRoute: typeof SettingsComputersRoute
   SettingsConnectionsRoute: typeof SettingsConnectionsRoute
   SettingsConnectorsRoute: typeof SettingsConnectorsRoute
   SettingsDeveloperRoute: typeof SettingsDeveloperRoute
@@ -1549,6 +1569,7 @@ const SettingsRouteChildren: SettingsRouteChildren = {
   SettingsBrowserRoute: SettingsBrowserRoute,
   SettingsComputerRoute: SettingsComputerRoute,
   SettingsComputerAccessRoute: SettingsComputerAccessRoute,
+  SettingsComputersRoute: SettingsComputersRoute,
   SettingsConnectionsRoute: SettingsConnectionsRoute,
   SettingsConnectorsRoute: SettingsConnectorsRoute,
   SettingsDeveloperRoute: SettingsDeveloperRoute,

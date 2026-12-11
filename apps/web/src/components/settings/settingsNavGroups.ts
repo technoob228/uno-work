@@ -163,16 +163,7 @@ interface MainNavItem extends SettingsNavEntry {
   readonly flag?: FeatureFlagKey;
 }
 
-/**
- * Uno Work 2.0 has its own places for what these pages did: bots keep their
- * settings on the bot, AI accounts live under AI, computers under Computers.
- * Settings must not open a second copy of any of them.
- */
-const V2_HIDDEN_PATHS: ReadonlySet<string> = new Set([SIMPLE_SETTINGS_PATHS.assistants]);
-const V2_REDIRECTED_ENTRIES: Readonly<Record<string, SettingsNavEntry>> = {
-  [SIMPLE_SETTINGS_PATHS.ai]: { label: "AI accounts", to: "/ai-sources", icon: SparklesIcon },
-  [SIMPLE_SETTINGS_PATHS.computers]: { label: "All computers", to: "/computers", icon: LayersIcon },
-};
+/** Uno Work 2.0: assistants are bots, so no machine lists its Assistant page. */
 const V2_HIDDEN_ENVIRONMENT_SECTIONS: ReadonlySet<EnvironmentSettingsSection> = new Set([
   "assistants",
 ]);
@@ -229,6 +220,91 @@ const MAIN_NAV: ReadonlyArray<{
   },
 ];
 
+/**
+ * Uno Work 2.0 Settings (Pass 4): five flat pages, never leaving `/settings/*`.
+ * Everything the 38 old routes did folds into one of them; Dev mode adds one
+ * `Advanced` entry (the Developer page lists the raw pages), not 26 rows.
+ */
+export const V2_SETTINGS_PATHS = {
+  account: "/settings/account",
+  ai: "/settings/ai",
+  computers: "/settings/computers",
+  connectors: "/settings/connectors",
+  app: "/settings/app/general",
+  advanced: "/settings/developer",
+} as const;
+
+export const V2_SETTINGS_NAV_ENTRIES: ReadonlyArray<SettingsNavEntry> = [
+  { label: "Account", to: V2_SETTINGS_PATHS.account, icon: CircleUserIcon },
+  { label: "AI", to: V2_SETTINGS_PATHS.ai, icon: SparklesIcon },
+  { label: "Computers", to: V2_SETTINGS_PATHS.computers, icon: MonitorIcon },
+  { label: "Connectors", to: V2_SETTINGS_PATHS.connectors, icon: BlocksIcon },
+  { label: "App", to: V2_SETTINGS_PATHS.app, icon: Settings2Icon },
+];
+
+const V2_ADVANCED_ENTRY: SettingsNavEntry = {
+  label: "Advanced",
+  to: V2_SETTINGS_PATHS.advanced,
+  icon: CodeIcon,
+};
+
+/** The five unified pages: they carry their own header, no scope line above it. */
+export function isV2UnifiedSettingsPath(pathname: string): boolean {
+  return V2_SETTINGS_NAV_ENTRIES.some((entry) => entry.to === pathname);
+}
+
+const V2_AI_PATHS: ReadonlySet<string> = new Set(["/settings/ai", "/settings/skills"]);
+const V2_COMPUTER_PATHS: ReadonlySet<string> = new Set([
+  "/settings/computers",
+  "/settings/computer",
+  "/settings/workspace",
+  "/settings/my-computer",
+  "/settings/projects",
+  "/settings/security",
+  "/settings/computer-access",
+  "/settings/archived",
+]);
+const V2_APP_PATHS: ReadonlySet<string> = new Set([
+  "/settings/app/general",
+  "/settings/general",
+  "/settings/keyboard",
+  "/settings/app/browser",
+  "/settings/browser",
+]);
+const V2_ADVANCED_PATHS: ReadonlySet<string> = new Set([
+  "/settings/developer",
+  "/settings/app/labs",
+  "/settings/app/connections",
+  "/settings/app/phone",
+  "/settings/vault",
+  "/settings/extensions",
+]);
+
+/** Which of the five pages (or Advanced) a Work 2.0 Settings path belongs to. */
+function v2ActiveSettingsNavPath(pathname: string): string {
+  const section = /^\/settings\/environment\/[^/]+\/([^/]+)/.exec(pathname)?.[1];
+  if (section !== undefined) {
+    switch (section) {
+      case "providers":
+      case "harnesses":
+        return V2_SETTINGS_PATHS.ai;
+      case "archived":
+      case "general":
+      case "projects":
+        return V2_SETTINGS_PATHS.computers;
+      default:
+        return V2_SETTINGS_PATHS.advanced;
+    }
+  }
+  if (pathname === V2_SETTINGS_PATHS.account) return V2_SETTINGS_PATHS.account;
+  if (pathname === V2_SETTINGS_PATHS.connectors) return V2_SETTINGS_PATHS.connectors;
+  if (V2_AI_PATHS.has(pathname)) return V2_SETTINGS_PATHS.ai;
+  if (V2_COMPUTER_PATHS.has(pathname)) return V2_SETTINGS_PATHS.computers;
+  if (V2_APP_PATHS.has(pathname)) return V2_SETTINGS_PATHS.app;
+  if (V2_ADVANCED_PATHS.has(pathname)) return V2_SETTINGS_PATHS.advanced;
+  return pathname;
+}
+
 /** The main entries, flat (Developer page, tests). */
 export const SIMPLE_NAV_ENTRIES: ReadonlyArray<SettingsNavEntry> = MAIN_NAV.flatMap(
   (group) => group.entries,
@@ -250,7 +326,12 @@ export function machineNavGroupHeading(machineLabel: string): string {
  * pages it doesn't list itself — a chat's "Sign in" lands on the machine's
  * Agents page, an assistant's link on its machine's Assistant page.
  */
-export function activeSettingsNavPath(pathname: string, devMode: boolean): string {
+export function activeSettingsNavPath(
+  pathname: string,
+  devMode: boolean,
+  unoWorkV2 = false,
+): string {
+  if (unoWorkV2) return v2ActiveSettingsNavPath(pathname);
   if (devMode) return pathname;
   const section = /^\/settings\/environment\/[^/]+\/([^/]+)/.exec(pathname)?.[1];
   switch (section) {
@@ -287,15 +368,26 @@ export function buildSettingsNavGroups(input: {
   readonly mode?: "classic" | "simple" | "developer";
 }): ReadonlyArray<SettingsNavGroup> {
   const unoWorkV2 = input.isFlagEnabled("unoWorkV2");
+  // Work 2.0: one flat list of five pages; Dev mode adds Advanced, nothing more.
+  // "classic" (the Developer page's own list of raw pages) is unchanged below.
+  if (unoWorkV2 && input.mode !== "classic") {
+    return [
+      {
+        kind: "account",
+        heading: "",
+        entries:
+          input.mode === "developer"
+            ? [...V2_SETTINGS_NAV_ENTRIES, V2_ADVANCED_ENTRY]
+            : V2_SETTINGS_NAV_ENTRIES,
+      },
+    ];
+  }
   const mainGroups: SettingsNavGroup[] = MAIN_NAV.map((group) => ({
     kind: group.kind,
     heading: group.heading,
     entries: group.entries
       .filter((entry) => input.isFlagEnabled(entry.flag))
-      .filter((entry) => !(unoWorkV2 && V2_HIDDEN_PATHS.has(entry.to)))
-      .map(({ label, to, icon }) =>
-        unoWorkV2 && V2_REDIRECTED_ENTRIES[to] ? V2_REDIRECTED_ENTRIES[to] : { label, to, icon },
-      ),
+      .map(({ label, to, icon }) => ({ label, to, icon })),
   }));
   if (input.mode === "simple") return mainGroups;
   const appEntries: SettingsNavEntry[] = [

@@ -5,7 +5,7 @@
  * the change up from the server's stream, nothing restarts.
  */
 import { SearchIcon, TriangleAlertIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { KeybindingCommand } from "@t3tools/contracts";
 
@@ -101,7 +101,9 @@ function KeyRowView({
   );
 }
 
-export function KeyboardSettings() {
+/** `embedded`: inside Work 2.0 Settings → App (one page, three tabs), no own container. */
+export function KeyboardSettings({ embedded = false }: { readonly embedded?: boolean } = {}) {
+  const Page = embedded ? Fragment : SettingsPageContainer;
   const keybindings = useServerKeybindings();
   const devMode = useDevMode();
   const rows = useMemo(() => buildKeyRows(keybindings, { devMode }), [devMode, keybindings]);
@@ -123,7 +125,7 @@ export function KeyboardSettings() {
   }, []);
 
   return (
-    <SettingsPageContainer>
+    <Page>
       <div className="relative">
         <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 z-10 size-3.5 -translate-y-1/2 text-muted-foreground" />
         <Input
@@ -177,6 +179,6 @@ export function KeyboardSettings() {
       {sections.length === 0 ? (
         <p className="px-1 text-sm text-muted-foreground">Nothing found.</p>
       ) : null}
-    </SettingsPageContainer>
+    </Page>
   );
 }

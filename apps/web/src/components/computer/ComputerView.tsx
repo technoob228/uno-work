@@ -21,40 +21,23 @@
  * On a laptop daemon the home screen is the laptop's own; the account's cloud
  * computers can be picked to look at, which shows that computer's cloud view.
  */
-import type { UnoMachineAppAction } from "@t3tools/contracts";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, getRouteApi, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { Link, useNavigate, useRouter, useRouterState, useSearch } from "@tanstack/react-router";
 import { isUsefulBackTarget, previousEntryPath } from "../../navigation/inAppBack";
-import { ArrowLeftIcon, HardDriveIcon, HouseIcon, MonitorIcon } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { ArrowLeftIcon, HouseIcon, MonitorIcon } from "lucide-react";
+import { useEffect, useState } from "react";
 
 import { usePrimaryEnvironmentId } from "../../environments/primary";
 import { useStore } from "../../store";
 import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
 import { useSpaceScope } from "../../spaces";
-import { toastManager } from "../ui/toast";
-import { AppCatalogDialog } from "./AppCatalogDialog";
 import { BoostControl } from "./BoostControl";
 import { ChatInFolderDialog } from "./ChatInFolderDialog";
 import { ComputerActivityCard } from "./ComputerActivityCard";
 import { ComputerEngineersDoor } from "./ComputerEngineersDoor";
 import type { BuiltInPrograms } from "./ComputerPrograms";
-import {
-  appAiQueryKey,
-  appAiQueryOptions,
-  appAiUpdate,
-  appSignInApi,
-  computerActivityQueryOptions,
-  computerAppsQueryOptions,
-  computerQueryKeys,
-  machineAppActionMutationOptions,
-  machineAppsQueryOptions,
-  removeStoreAppMutationOptions,
-  setAppAiLimitMutationOptions,
-} from "./computerQueries";
-import { ProgramDialog, type ProgramRemoveControls } from "./ProgramDialog";
-import { openAppSignedIn } from "./openSignedIn";
+import { computerActivityQueryOptions } from "./computerQueries";
 import { ComputerPill } from "./home/ComputerPill";
 import { useOverviewComputers } from "./home/ComputersOverview";
 import { HomeTerminalButton } from "./home/HomeTerminalButton";
@@ -65,31 +48,26 @@ import { HomeAgentSignIn } from "./home/HomeAgentSignIn";
 import { isWebLite } from "../../lite/webLite";
 import { ResourcesView } from "./resources/ResourcesView";
 import type { ResourceLook } from "./resources/resourceModel";
-import {
-  buildProgramTiles,
-  withAiNotes,
-  hiddenMachineApps,
-  isBrowserOnMachine,
-  removalCloudFiles,
-  type ProgramTile,
-} from "./programModel";
-import { appPrimaryAction } from "./appPrimaryAction";
-import { useAppInstalls } from "./useAppInstalls";
 import { NotetakerConfirmDialog, useNotetakerApp } from "./NotetakerBuiltIn";
+import { hiddenMachineApps } from "./programModel";
 import { catalogTemplates } from "./useProgramTiles";
-import { useAppPrimaryAction } from "./useAppPrimaryAction";
+import { useComputerProgramsDialogs } from "./useComputerProgramsDialogs";
 import { useHomeLaunchers } from "./useHomeLaunchers";
 import { useUnoAiArrivals } from "../../unoai/useUnoAiArrivals";
 import { SidebarShowButton } from "../sidebar/SidebarShowButton";
 import { useDevMode } from "../../devMode";
 
-const routeApi = getRouteApi("/_chat/computer");
+/** What `/computer` (and `/` in Work 2.0) accepts: `routes/_chat.computer.tsx`. */
+interface HomeRouteSearch {
+  readonly store?: "1";
+  readonly app?: string;
+  readonly look?: ResourceLook;
+}
 
 export function ComputerView() {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const activeEnvironmentId = useStore((state) => state.activeEnvironmentId);
   const environmentId = activeEnvironmentId ?? primaryEnvironmentId;
-  const queryClient = useQueryClient();
   const router = useRouter();
   // Back only to a screen inside Work — never to /setup, the landing or the console (WG-22).
   const canGoBack = useRouterState({
@@ -103,7 +81,8 @@ export function ComputerView() {
   /** Only set when the daemon is not an Uno computer and the user picked one. */
   const linkDown = useComputerLinkDown(environmentId);
 
-  const routeSearch = routeApi.useSearch();
+  // Home renders at `/` (Work 2.0) and at `/computer`: read the search loosely.
+  const routeSearch = useSearch({ strict: false }) as HomeRouteSearch;
   const navigate = useNavigate();
   // "What's using your computer": this machine's own daemon reads it.
   const look = routeSearch.look;
@@ -127,69 +106,41 @@ export function ComputerView() {
     homeComputer,
   } = home;
   const hasBox = box !== null;
-  const machineAppsQuery = useQuery(machineAppsQueryOptions(environmentId, true));
   const activityQuery = useQuery(computerActivityQueryOptions(environmentId, null, hasBox));
-  const appsQuery = useQuery(computerAppsQueryOptions(environmentId, null, hasBox));
-  // Apps' cloud folders (Settings → Apps): only this machine's daemon knows them.
-  const appAiQuery = useQuery({
-    ...appAiQueryOptions(environmentId, true),
-    // Read when the screen opens; Settings → Apps is the one that keeps polling.
-    refetchInterval: false,
-  });
-
-  const appAction = useMutation(machineAppActionMutationOptions(environmentId, queryClient));
-  const removeStoreApp = useMutation(
-    removeStoreAppMutationOptions(environmentId, null, queryClient),
-  );
-  const setAiLimit = useMutation(setAppAiLimitMutationOptions(environmentId, null, queryClient));
-  const signIn = appSignInApi(environmentId, null);
-  const installs = useAppInstalls({
-    environmentId,
-    boxId: null,
-    inFlight: appsQuery.data?.installed.apps ?? [],
-  });
   const launchers = useHomeLaunchers(environmentId);
   const overviewComputers = useOverviewComputers();
   // A space is its computer: its Terminal has nowhere else to go.
   const terminalComputers = useSpaceScope() === null ? overviewComputers : [];
   // The console's first message / a Uno AI chat moving to this computer.
   useUnoAiArrivals(environmentId, launchers.startTask);
-  const primary = useAppPrimaryAction({ environmentId, boxId: null });
-
-  const [storeOpen, setStoreOpen] = useState(false);
   const [folderOpen, setFolderOpen] = useState(false);
-  const [detailsKey, setDetailsKey] = useState<string | null>(null);
   const layout = useHomeLayout();
-
-  const browserOnMachine =
-    typeof window !== "undefined" && isBrowserOnMachine(window.location.hostname);
-
-  const tiles = useMemo(
-    () =>
-      withAiNotes(
-        buildProgramTiles({
-          machineApps: machineAppsQuery.data?.apps ?? [],
-          storeApps: appsQuery.data?.installed.apps ?? [],
-          installs: installs.installs,
-          browserOnMachine,
-          computerOn,
-        }),
-        appAiQuery.data?.apps,
-      ),
-    [
-      appAiQuery.data,
-      appsQuery.data,
-      browserOnMachine,
-      computerOn,
-      installs.installs,
-      machineAppsQuery.data,
-    ],
-  );
-  const detailsTile = tiles.find((tile) => tile.key === detailsKey) ?? null;
-
-  const catalog = appsQuery.data?.catalog;
-  const hasFilesApp = "/files" in (router.routesByPath as unknown as Record<string, unknown>);
   const hasDriveApp = "/drive" in (router.routesByPath as unknown as Record<string, unknown>);
+  const onDrive = hasDriveApp
+    ? computer?.linked
+      ? () => router.history.push("/drive")
+      : null
+    : undefined;
+  const programs = useComputerProgramsDialogs({
+    environmentId,
+    hasBox,
+    computerOn,
+    // The machine's size (what the console compares against), else what it reports.
+    memTotalMb: box?.ramMb || load?.memTotalMb || null,
+    onOpenDrive: onDrive,
+  });
+  const {
+    tiles,
+    catalog,
+    machineAppsQuery,
+    appAction,
+    installs,
+    setStoreOpen,
+    openDetails,
+    openTile,
+  } = programs;
+
+  const hasFilesApp = "/files" in (router.routesByPath as unknown as Record<string, unknown>);
   // Uno Notetaker next to Uno Drive: added with one click, then an app like the others.
   const notetaker = useNotetakerApp({
     installs,
@@ -202,26 +153,16 @@ export function ComputerView() {
       templates: catalogTemplates(catalog),
     },
     onOpen: (tile) => openTile(tile),
-    onDetails: (tile) => {
-      resetTileMutations();
-      setDetailsKey(tile.key);
-    },
+    onDetails: (tile) => openDetails(tile.key),
   });
   const builtIns: BuiltInPrograms = {
     onNewChat: () => void launchers.newChat(),
     onChatInFolder: () => setFolderOpen(true),
     onFiles: hasFilesApp ? () => router.history.push("/files") : null,
-    onDrive: hasDriveApp
-      ? computer?.linked
-        ? () => router.history.push("/drive")
-        : null
-      : undefined,
+    onDrive,
     notetaker,
     onTerminal: () => void launchers.openTerminal(),
-    onAppStore:
-      hasBox && catalog?.availability === "ok" && catalog.templates.length > 0
-        ? () => setStoreOpen(true)
-        : null,
+    onAppStore: programs.storeAvailable ? () => setStoreOpen(true) : null,
     appStoreHint: !computer?.linked
       ? "Needs your Uno account"
       : !hasBox
@@ -231,114 +172,10 @@ export function ComputerView() {
           : null,
   };
 
-  const resetTileMutations = () => {
-    appAction.reset();
-    removeStoreApp.reset();
-    setAiLimit.reset();
-  };
-
-  const deleteAppCloudFiles = (appId: string, name: string) => {
-    appAiUpdate(environmentId, { appId, deleteCloudFiles: true })
-      .then((overview) => {
-        queryClient.setQueryData(appAiQueryKey(environmentId), overview);
-        toastManager.add({ type: "success", title: `Deleted ${name}'s files in the cloud` });
-      })
-      .catch((error: unknown) =>
-        toastManager.add({
-          type: "error",
-          title: `${name} is removed, but its cloud files are still there`,
-          description: `${
-            error instanceof Error ? error.message : String(error)
-          } You can delete them in Files → Cloud storage → apps.`,
-        }),
-      );
-  };
-
-  const removingContainer = appAction.isPending && appAction.variables?.action === "remove";
-  const remove: ProgramRemoveControls = {
-    pending: removeStoreApp.isPending || removingContainer,
-    error:
-      removeStoreApp.error instanceof Error
-        ? removeStoreApp.error.message
-        : appAction.variables?.action === "remove" && appAction.error instanceof Error
-          ? appAction.error.message
-          : null,
-    onReset: () => {
-      removeStoreApp.reset();
-      if (appAction.variables?.action === "remove") appAction.reset();
-    },
-    cloudFiles: (removal) => removalCloudFiles(removal, appAiQuery.data?.apps),
-    onRemove: (removal, deleteData, deleteCloudFiles, deleteCode) => {
-      if (removal.kind === "store") {
-        // Asked when the dialog opened; the app's id on this computer.
-        const cloudFiles = deleteCloudFiles
-          ? removalCloudFiles(removal, appAiQuery.data?.apps)
-          : null;
-        removeStoreApp.mutate(
-          { deploymentId: removal.deploymentId, deleteData },
-          {
-            onSuccess: () => {
-              installs.dismiss(removal.deploymentId);
-              setDetailsKey(null);
-              // After the app is gone, so it can't write new files meanwhile.
-              if (cloudFiles) deleteAppCloudFiles(cloudFiles.appId, removal.name);
-            },
-          },
-        );
-        return;
-      }
-      if (removal.kind === "registered") {
-        const cloudFiles = deleteCloudFiles
-          ? removalCloudFiles(removal, appAiQuery.data?.apps)
-          : null;
-        const name = detailsTile?.name ?? removal.manifestId;
-        appAction.mutate(
-          { appId: removal.appId, action: "remove", ...(deleteCode ? { deleteCode: true } : {}) },
-          {
-            onSuccess: () => {
-              setDetailsKey(null);
-              toastManager.add({
-                type: "success",
-                title: `Removed ${name}`,
-                ...(removal.codeDir && !deleteCode
-                  ? { description: `Its code stays in ${removal.codeDir}.` }
-                  : {}),
-              });
-              // After the app is stopped and its token withdrawn, so nothing writes meanwhile.
-              if (cloudFiles) deleteAppCloudFiles(cloudFiles.appId, name);
-              else void queryClient.invalidateQueries({ queryKey: appAiQueryKey(environmentId) });
-            },
-          },
-        );
-        return;
-      }
-      appAction.mutate(
-        { appId: removal.appId, action: "remove" },
-        { onSuccess: () => setDetailsKey(null) },
-      );
-    },
-  };
-
-  /**
-   * A tile's click is its one primary action (Open / Start / Fix with Uno);
-   * with nothing to open, or while it has nothing to do yet (installing,
-   * asleep) — its settings (⚙).
-   */
-  const openTile = (tile: ProgramTile) => {
-    const action = appPrimaryAction(tile);
-    if (!action.disabled && action.kind !== "settings") {
-      primary.run(tile);
-      return;
-    }
-    resetTileMutations();
-    setDetailsKey(tile.key);
-  };
-
   // ⚙ of an app from the sidebar / Apps & sites lands here with ?app=<tile key>.
   useEffect(() => {
     if (!routeSearch.app) return;
-    resetTileMutations();
-    setDetailsKey(routeSearch.app);
+    openDetails(routeSearch.app);
     void navigate({ to: "/computer", search: {}, replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per arrival
   }, [navigate, routeSearch.app]);
@@ -349,7 +186,7 @@ export function ComputerView() {
     if (routeSearch.store !== "1" || !storeAvailable) return;
     setStoreOpen(true);
     void navigate({ to: "/computer", search: {}, replace: true });
-  }, [navigate, routeSearch.store, storeAvailable]);
+  }, [navigate, routeSearch.store, setStoreOpen, storeAvailable]);
 
   const boostNode =
     boostControls && (home.power === "on" || boosting) ? (
@@ -455,10 +292,7 @@ export function ComputerView() {
                 appsLoading={machineAppsQuery.isPending}
                 machineAppsLoaded={machineAppsQuery.isSuccess}
                 onOpenTile={openTile}
-                onTileDetails={(tile) => {
-                  resetTileMutations();
-                  setDetailsKey(tile.key);
-                }}
+                onTileDetails={(tile) => openDetails(tile.key)}
                 hiddenApps={hiddenMachineApps(machineAppsQuery.data?.apps ?? [])}
                 unhidingId={
                   appAction.isPending && appAction.variables?.action === "unhide"
@@ -478,126 +312,13 @@ export function ComputerView() {
 
       <NotetakerConfirmDialog notetaker={notetaker} />
 
-      <ProgramDialog
-        tile={detailsTile}
-        machineApps={machineAppsQuery.data}
-        browserOnMachine={browserOnMachine}
-        pendingAction={
-          appAction.isPending
-            ? (appAction.variables?.action ?? null)
-            : (null as UnoMachineAppAction | null)
-        }
-        actionError={
-          appAction.error instanceof Error && appAction.variables?.action !== "remove"
-            ? appAction.error.message
-            : null
-        }
-        onAction={(appId, action) =>
-          appAction.mutate(
-            { appId, action },
-            // Hidden: it leaves the home screen, and its details with it.
-            action === "hide" ? { onSuccess: () => setDetailsKey(null) } : undefined,
-          )
-        }
-        onClose={() => setDetailsKey(null)}
-        onPrimaryAction={(tile) => {
-          const action = appPrimaryAction(tile);
-          // Starting stays on the card, with its progress and any error there.
-          if (action.kind === "start" && action.machineAppId !== null) {
-            appAction.mutate({ appId: action.machineAppId, action: "start" });
-            return;
-          }
-          primary.run(tile);
-          setDetailsKey(null);
-        }}
-        remove={remove}
-        aiLimit={{
-          pending: setAiLimit.isPending,
-          error: setAiLimit.error instanceof Error ? setAiLimit.error.message : null,
-          onSave: (deploymentId, limitUsd) => setAiLimit.mutateAsync({ deploymentId, limitUsd }),
-        }}
-        signIn={{
-          open: (deploymentId, fallbackUrl) =>
-            void openAppSignedIn(() => signIn.openLink(deploymentId), fallbackUrl),
-          access: signIn.access,
-          share: (deploymentId, login) =>
-            signIn.share(deploymentId, login).then((r) => {
-              void queryClient.invalidateQueries({
-                queryKey: computerQueryKeys.apps(environmentId, null),
-              });
-              return r;
-            }),
-          unshare: (deploymentId, userId) =>
-            signIn.unshare(deploymentId, userId).then((r) => {
-              void queryClient.invalidateQueries({
-                queryKey: computerQueryKeys.apps(environmentId, null),
-              });
-              return r;
-            }),
-        }}
-      />
+      {programs.dialogs}
 
       <ChatInFolderDialog
         environmentId={environmentId}
         open={folderOpen}
         onOpenChange={setFolderOpen}
         onStart={launchers.chatInFolder}
-      />
-
-      <AppCatalogDialog
-        open={storeOpen}
-        onOpenChange={(open) => {
-          setStoreOpen(open);
-          if (!open) {
-            installs.clearStartError();
-            installs.clearConfirm();
-          }
-        }}
-        templates={catalog?.templates ?? []}
-        categories={catalog?.categories ?? []}
-        // The machine's size (what the console compares against), else what it reports.
-        memTotalMb={box?.ramMb || load?.memTotalMb || null}
-        installedTemplateIds={
-          new Set(
-            [
-              ...installs.installs.map((i) => i.templateId),
-              ...(appsQuery.data?.installed.apps ?? []).map((a) => a.templateId),
-            ].filter((id): id is string => id !== null),
-          )
-        }
-        starting={installs.starting}
-        error={installs.startError}
-        computerOn={computerOn}
-        onInstall={async (template, settings, options) => {
-          if (await installs.install(template, settings, options)) setStoreOpen(false);
-        }}
-        confirm={installs.confirm}
-        onCancelConfirm={installs.clearConfirm}
-        appAddresses={
-          new Map(
-            (appsQuery.data?.installed.apps ?? []).flatMap((a) =>
-              a.templateId && a.url ? [[a.templateId, a.url] as const] : [],
-            ),
-          )
-        }
-        builtInApps={
-          builtIns.onDrive
-            ? [
-                {
-                  id: "uno-drive",
-                  name: "Uno Drive",
-                  tagline:
-                    "Your Cloud storage: find, share and open files from any computer. Send files to the Uno bot in Telegram — they land here, even while your computer sleeps.",
-                  icon: (
-                    <span className="flex size-12 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 to-indigo-600 text-white">
-                      <HardDriveIcon className="size-6" />
-                    </span>
-                  ),
-                  onOpen: builtIns.onDrive,
-                },
-              ]
-            : []
-        }
       />
     </SidebarInset>
   );

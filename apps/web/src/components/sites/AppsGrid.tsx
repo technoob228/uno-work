@@ -8,7 +8,8 @@
  * person's apps. Typing keeps only the apps that match (`appsGridModel.ts`),
  * Enter opens the first one, Esc clears. A click does the app's one primary
  * action (Open — on whichever computer it is, Start, Fix with Uno…), a right
- * click or the ⚙ on hover opens its settings on Home, the pin on hover pins it
+ * click or the ⚙ on hover opens its settings (in place on Work 2.0's Apps,
+ * `onOpenDetails`; on Home otherwise), the pin on hover pins it
  * to the sidebar (the tile's own pin, as on Home). The port, the kind
  * ("App · 8471") and "On the internet" moved into the tooltip — under every
  * icon they were noise; a word stays under the name only when the app isn't
@@ -65,7 +66,17 @@ interface BuiltIn {
 
 const GRID = "grid grid-cols-[repeat(auto-fill,minmax(6.75rem,1fr))] gap-x-1 gap-y-2";
 
-export function AppsGrid() {
+export function AppsGrid(
+  props: {
+    /**
+     * An app's settings in place (Work 2.0's Apps opens `ProgramDialog` right
+     * there). Left out — Home with `?app=`.
+     */
+    readonly onOpenDetails?: (tile: ProgramTile) => void;
+    /** The App Store in place. Left out — Home with `?store=1`. */
+    readonly onOpenStore?: () => void;
+  } = {},
+) {
   const { tiles, loading, hasStore, computer } = useProgramTiles();
   const machine = useActiveMachine();
   const launchers = useHomeLaunchers(machine.environmentId);
@@ -77,12 +88,16 @@ export function AppsGrid() {
   const [query, setQuery] = useState("");
   const [terminalBusy, setTerminalBusy] = useState(false);
 
+  const { onOpenDetails, onOpenStore } = props;
   const openSettings = (tile: ProgramTile) =>
-    void navigate({ to: "/computer", search: { app: tile.key } });
+    onOpenDetails
+      ? onOpenDetails(tile)
+      : void navigate({ to: "/computer", search: { app: tile.key } });
   const runTile = (tile: ProgramTile) => {
-    // Installing or asleep: the app's card on Home says why.
+    // Installing or asleep: the app's card says why.
     if (appPrimaryAction(tile).disabled) {
-      void navigate({ to: "/computer" });
+      if (onOpenDetails) onOpenDetails(tile);
+      else void navigate({ to: "/computer" });
       return;
     }
     primary.run(tile);
@@ -168,7 +183,10 @@ export function AppsGrid() {
                 <ShoppingBagIcon />
               </BuiltInIcon>
             ),
-            run: () => void navigate({ to: "/computer", search: { store: "1" } }),
+            run: () =>
+              onOpenStore
+                ? onOpenStore()
+                : void navigate({ to: "/computer", search: { store: "1" } }),
           },
         ]
       : []),

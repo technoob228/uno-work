@@ -6,7 +6,9 @@ import {
   activeSettingsNavPath,
   buildSettingsNavGroups,
   isSimpleSettingsPath,
+  isV2UnifiedSettingsPath,
   machineNavGroupHeading,
+  V2_SETTINGS_NAV_ENTRIES,
 } from "./settingsNavGroups.ts";
 
 const BOX = { environmentId: "env-box" as EnvironmentId, label: "Office box" };
@@ -52,7 +54,7 @@ describe("settings nav (overhaul 09.12)", () => {
   it("keeps the same main groups in Dev mode and adds the developer tools after them", () => {
     const groups = buildSettingsNavGroups({
       isWebApp: false,
-      isFlagEnabled: allFlagsOn,
+      isFlagEnabled: v1FlagsOn,
       machine: BOX,
       mode: "developer",
     });
@@ -69,7 +71,7 @@ describe("settings nav (overhaul 09.12)", () => {
   it("lists nothing twice in Dev mode", () => {
     const groups = buildSettingsNavGroups({
       isWebApp: true,
-      isFlagEnabled: allFlagsOn,
+      isFlagEnabled: v1FlagsOn,
       machine: BOX,
       mode: "developer",
     });
@@ -125,7 +127,7 @@ describe("settings nav (overhaul 09.12)", () => {
   it("shows no machine group before any machine is known", () => {
     const groups = buildSettingsNavGroups({
       isWebApp: false,
-      isFlagEnabled: allFlagsOn,
+      isFlagEnabled: v1FlagsOn,
       machine: null,
       mode: "developer",
     });
@@ -159,50 +161,96 @@ describe("settings nav (overhaul 09.12)", () => {
   });
 });
 
-describe("settings nav with Uno Work 2.0", () => {
-  const paths = (mode: "simple" | "developer" | "classic") =>
-    buildSettingsNavGroups({
-      isWebApp: false,
-      isFlagEnabled: allFlagsOn,
-      machine: BOX,
-      mode,
-    }).flatMap((group) => group.entries.map((entry) => entry.to));
+describe("settings nav with Uno Work 2.0 (five flat pages)", () => {
+  const build = (mode: "simple" | "developer" | "classic", machine = BOX) =>
+    buildSettingsNavGroups({ isWebApp: false, isFlagEnabled: allFlagsOn, machine, mode });
 
-  it("opens no second copy of Bots, AI or Computers", () => {
-    const groups = buildSettingsNavGroups({
-      isWebApp: false,
-      isFlagEnabled: allFlagsOn,
-      machine: BOX,
-      mode: "simple",
-    });
-    expect(
-      groups.map((group) => [group.heading, group.entries.map((entry) => entry.label)]),
-    ).toEqual([
-      ["Uno account", ["Account", "Connectors"]],
-      ["AI", ["AI accounts", "Skills"]],
-      [
-        "Computers",
-        ["All computers", "Computer settings", "Agents on my computer", "Projects", "Security"],
-      ],
-      ["This app", ["General", "Keyboard", "Browser", "Developer"]],
+  it("is exactly five flat items, in one group without a heading", () => {
+    const groups = build("simple");
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.heading).toBe("");
+    expect(groups[0]!.entries.map((entry) => [entry.label, entry.to])).toEqual([
+      ["Account", "/settings/account"],
+      ["AI", "/settings/ai"],
+      ["Computers", "/settings/computers"],
+      ["Connectors", "/settings/connectors"],
+      ["App", "/settings/app/general"],
     ]);
-    const entries = groups.flatMap((group) => group.entries);
-    expect(entries.find((entry) => entry.label === "AI accounts")?.to).toBe("/ai-sources");
-    expect(entries.find((entry) => entry.label === "All computers")?.to).toBe("/computers");
+    expect(V2_SETTINGS_NAV_ENTRIES).toHaveLength(5);
   });
 
-  it("lists no assistant page in any mode", () => {
-    for (const mode of ["simple", "developer", "classic"] as const) {
-      const listed = paths(mode);
-      expect(listed).not.toContain("/settings/assistants-phone");
-      expect(listed.some((path) => path.endsWith("/assistants"))).toBe(false);
-      expect(listed).not.toContain("/settings/ai");
-      expect(listed).not.toContain("/settings/workspace");
+  it("never leaves Settings", () => {
+    for (const mode of ["simple", "developer"] as const) {
+      const listed = build(mode).flatMap((group) => group.entries.map((entry) => entry.to));
+      expect(listed.every((path) => path.startsWith("/settings/"))).toBe(true);
     }
   });
 
-  it("still lists nothing twice in Dev mode", () => {
-    const listed = paths("developer");
-    expect(new Set(listed).size).toBe(listed.length);
+  it("adds ONE Advanced entry with Dev mode, not the raw pages", () => {
+    const groups = build("developer");
+    expect(groups).toHaveLength(1);
+    const entries = groups[0]!.entries;
+    expect(entries).toHaveLength(6);
+    expect(entries.at(-1)).toMatchObject({ label: "Advanced", to: "/settings/developer" });
+    expect(entries.some((entry) => entry.to.startsWith("/settings/environment/"))).toBe(false);
+  });
+
+  it("keeps the Developer page's list of raw pages, without assistants", () => {
+    const groups = build("classic");
+    expect(groups.map((group) => group.kind)).toEqual(["app", "machine"]);
+    const listed = groups.flatMap((group) => group.entries.map((entry) => entry.to));
+    expect(listed).toContain("/settings/app/labs");
+    expect(listed).toContain("/settings/environment/env-box/diagnostics");
+    expect(listed.some((path) => path.endsWith("/assistants"))).toBe(false);
+  });
+
+  it("lights the page every old path folds into", () => {
+    const cases: ReadonlyArray<readonly [string, string]> = [
+      ["/settings/account", "/settings/account"],
+      ["/settings/ai", "/settings/ai"],
+      ["/settings/skills", "/settings/ai"],
+      ["/settings/environment/e/providers", "/settings/ai"],
+      ["/settings/environment/e/harnesses", "/settings/ai"],
+      ["/settings/computers", "/settings/computers"],
+      ["/settings/computer", "/settings/computers"],
+      ["/settings/workspace", "/settings/computers"],
+      ["/settings/my-computer", "/settings/computers"],
+      ["/settings/projects", "/settings/computers"],
+      ["/settings/security", "/settings/computers"],
+      ["/settings/computer-access", "/settings/computers"],
+      ["/settings/archived", "/settings/computers"],
+      ["/settings/environment/e/archived", "/settings/computers"],
+      ["/settings/environment/e/general", "/settings/computers"],
+      ["/settings/environment/e/projects", "/settings/computers"],
+      ["/settings/connectors", "/settings/connectors"],
+      ["/settings/app/general", "/settings/app/general"],
+      ["/settings/general", "/settings/app/general"],
+      ["/settings/keyboard", "/settings/app/general"],
+      ["/settings/app/browser", "/settings/app/general"],
+      ["/settings/browser", "/settings/app/general"],
+      ["/settings/developer", "/settings/developer"],
+      ["/settings/app/labs", "/settings/developer"],
+      ["/settings/app/connections", "/settings/developer"],
+      ["/settings/app/phone", "/settings/developer"],
+      ["/settings/vault", "/settings/developer"],
+      ["/settings/extensions", "/settings/developer"],
+      ["/settings/environment/e/diagnostics", "/settings/developer"],
+      ["/settings/environment/e/apps", "/settings/developer"],
+      ["/settings/environment/e/source-control", "/settings/developer"],
+      ["/settings/environment/e/worktrees", "/settings/developer"],
+    ];
+    for (const [path, active] of cases) {
+      for (const devMode of [false, true]) {
+        expect(activeSettingsNavPath(path, devMode, true), path).toBe(active);
+      }
+    }
+  });
+
+  it("knows the five unified pages", () => {
+    for (const entry of V2_SETTINGS_NAV_ENTRIES) {
+      expect(isV2UnifiedSettingsPath(entry.to)).toBe(true);
+    }
+    expect(isV2UnifiedSettingsPath("/settings/developer")).toBe(false);
+    expect(isV2UnifiedSettingsPath("/settings/computer")).toBe(false);
   });
 });

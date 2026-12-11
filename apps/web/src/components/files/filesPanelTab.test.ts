@@ -13,6 +13,12 @@ describe("Files in the right panel (Misha 18.10)", () => {
     expect(filesOpensInPanel({ inChat: false, isMobile: false, hasEnvironment: true })).toBe(false);
     expect(filesOpensInPanel({ inChat: true, isMobile: true, hasEnvironment: true })).toBe(false);
     expect(filesOpensInPanel({ inChat: true, isMobile: false, hasEnvironment: false })).toBe(false);
+    expect(
+      filesOpensInPanel({ inChat: false, inBot: true, isMobile: false, hasEnvironment: true }),
+    ).toBe(true);
+    expect(
+      filesOpensInPanel({ inChat: false, inBot: true, isMobile: true, hasEnvironment: true }),
+    ).toBe(false);
   });
 
   it("is one tab per computer, not a file: no path, nothing to download", () => {

@@ -123,6 +123,7 @@ import {
 import { folderTagOf, folderTags, type FolderTag } from "./folderTags";
 import { prewarmOfficeEngine, readUsedKinds } from "../office/officePrewarm";
 import { SidebarShowButton, SidebarShowButtonHidden } from "../sidebar/SidebarShowButton";
+import { FilesComputerChip } from "../uno2/WorkspaceComputerControls";
 
 /** Let the listing load first. */
 const FILES_OFFICE_PREWARM_DELAY_MS = 2_000;
@@ -1021,6 +1022,7 @@ function FolderBrowser({
             </>
           )}
           {narrow ? null : actions}
+          {narrow ? null : <FilesComputerChip environmentId={environmentId} />}
         </div>
         <div className="mt-1.5 flex items-center">
           <nav

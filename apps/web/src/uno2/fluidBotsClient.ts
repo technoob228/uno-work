@@ -1,7 +1,9 @@
 /**
  * Typed HTTP client for Fluid Bots (`/v1/bots/*`, `/v1/inbox`; CONTRACTS.md
- * §2.3 and WORK_V2_OVERHAUL.md §2.1) with a stateful local demo fallback when
- * the live service URL is not configured or unreachable.
+ * §2.3 and WORK_V2_OVERHAUL.md §2.1). A stateful local demo store stands in
+ * only when no service URL is configured, or when `?demo=1` asks for it. A
+ * configured service that is down or answers 404/5xx throws — the screen shows
+ * a calm error with Retry instead of sample bots that hide the outage.
  *
  * Two ways to reach the live service:
  * - **Seamless proxy** — a same-origin base like `/_bots`: the Work server
@@ -185,6 +187,18 @@ export function isFluidBotsApiKeyRemembered(): boolean {
   return normalizeApiKey(readStorage("localStorage", FLUID_BOTS_KEY_STORAGE_KEY)) !== null;
 }
 
+/** `?demo=1` in the address bar: sample bots instead of a failing live service. */
+export function isDemoModeRequested(search?: string): boolean {
+  const rawSearch =
+    search !== undefined ? search : typeof window !== "undefined" ? window.location?.search : "";
+  if (!rawSearch) return false;
+  try {
+    return new URLSearchParams(rawSearch).get("demo") === "1";
+  } catch {
+    return false;
+  }
+}
+
 /**
  * In the hosted web app on `*.uno4.work` the Work server proxies the bot
  * service at `/_bots` with the signed-in session (no key in the browser).
@@ -327,7 +341,8 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
   // Behind the proxy the server holds the key; never send a browser one there.
   const apiKey = viaProxy ? null : resolveFluidBotsApiKey(options.apiKey);
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  const fallbackToDemo = options.fallbackToDemo ?? true;
+  // A configured service never hides its outage behind sample bots unless asked.
+  const fallbackToDemo = options.fallbackToDemo ?? (baseUrl ? isDemoModeRequested() : true);
   const demo = createDemoFluidBotsStore();
   let mode: ReturnType<FluidBotsClient["getMode"]> = baseUrl ? "live" : "demo";
 
@@ -364,7 +379,8 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         mode = "demo";
         return fallback();
       }
-      throw error;
+      mode = "live";
+      throw new Error("Can't reach bot service", { cause: error });
     }
 
     // The service is there and wants a key (or a fresh session): ask, never fake bots.
@@ -377,6 +393,7 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         mode = "demo";
         return fallback();
       }
+      mode = "live";
       const detail = await response.text().catch(() => "");
       throw new Error(detail ? `HTTP ${response.status}: ${detail}` : `HTTP ${response.status}`);
     }

@@ -43,7 +43,9 @@ import { useOpenInboxItem } from "../../../inbox/useOpenInboxItem";
 import { useUiStateStore } from "../../../uiStateStore";
 import { SkipForNowMenu } from "../../inbox/InboxItemActions";
 import { ItemIcon } from "../../inbox/InboxPanel";
+import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
 import { Button } from "../../ui/button";
+import { BotNeedsYouRows, useBotNeedsYouItems } from "../../uno2/HomeBotSections";
 import { toastManager } from "../../ui/toast";
 import {
   approvalQuestion,
@@ -437,12 +439,17 @@ function QuestionRow({
 /** Widget: the chats waiting for the person — approvals answered in place, questions open or wait. */
 export function NeedsYouWidget({ threads, now }: { threads: HomeThread[]; now: number }) {
   const open = useOpenThread();
-  const waiting = useAttentionThreads(threads, now).slice(0, 4);
+  // Work 2.0: one queue — the bots' waiting questions too, and every item
+  // (the sidebar's Home count is the same list, so the two always agree).
+  const v2 = useFeatureFlag("unoWorkV2");
+  const attention = useAttentionThreads(threads, now);
+  const waiting = v2 ? attention : attention.slice(0, 4);
+  const botItems = useBotNeedsYouItems(v2);
   // Deploy-window requests and open windows (deployApprovals/): on top.
   const deployLive = useDeployLiveCount();
   // Chat requests from the cloud (chatRequests/), first: they wait at most 2 h.
   const chatRequests = useChatRequestsWaitingCount();
-  if (waiting.length === 0 && deployLive === 0 && chatRequests === 0) {
+  if (waiting.length === 0 && botItems.length === 0 && deployLive === 0 && chatRequests === 0) {
     return (
       <p className="flex items-center gap-2 text-sm text-muted-foreground">
         <span className="size-2 rounded-full bg-success" aria-hidden />
@@ -455,6 +462,7 @@ export function NeedsYouWidget({ threads, now }: { threads: HomeThread[]; now: n
       <TeamRequestCards className="-mx-1 px-0" />
       <ChatRequestCards className="-mx-1 px-0" />
       <DeployApprovalCards liveOnly className="-mx-1 px-0" />
+      <BotNeedsYouRows items={botItems} now={now} />
       {waiting.length > 0 ? (
         <ul className="-mx-2 flex flex-col">
           {waiting.map((thread) => (

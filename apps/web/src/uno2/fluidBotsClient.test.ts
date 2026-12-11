@@ -13,6 +13,7 @@ import {
   isActiveBotTask,
   isProxyBotsBaseUrl,
   isFluidBotsApiKeyRemembered,
+  isDemoModeRequested,
   isFluidBotsAuthRequiredError,
   resetSharedFluidBotsClient,
   resolveFluidBotsApiKey,
@@ -407,15 +408,55 @@ describe("fluidBotsClient (live HTTP contract)", () => {
     expect((error as FluidBotsAuthRequiredError).keyRejected).toBe(true);
   });
 
-  it("still falls back to samples when the service is simply unreachable", async () => {
-    const client = createFluidBotsClient({
+  it("never hides a down service behind sample bots: 503 and network errors throw", async () => {
+    const down = createFluidBotsClient({
       baseUrl: "https://uno-fluid-bot.spark.uno4.me",
       apiKey: "k",
       fetchImpl: vi.fn(async () => jsonResponse({ error: "down" }, 503)) as unknown as typeof fetch,
     });
-    const bots = await client.listBots();
-    expect(client.getMode()).toBe("demo");
-    expect(bots.length).toBeGreaterThan(0);
+    await expect(down.listBots()).rejects.toThrow(/^HTTP 503/);
+    expect(down.getMode()).toBe("live");
+
+    const missing = createFluidBotsClient({
+      baseUrl: "/_bots",
+      fetchImpl: vi.fn(
+        async () => new Response("Not found", { status: 404 }),
+      ) as unknown as typeof fetch,
+    });
+    await expect(missing.getInbox()).rejects.toThrow("HTTP 404: Not found");
+
+    const offline = createFluidBotsClient({
+      baseUrl: "https://uno-fluid-bot.spark.uno4.me",
+      fetchImpl: vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }) as unknown as typeof fetch,
+    });
+    await expect(offline.listBots()).rejects.toThrow("Can't reach bot service");
+    expect(offline.getMode()).toBe("live");
+  });
+
+  it("uses sample bots only when no service is configured or ?demo=1 asks", async () => {
+    expect(isDemoModeRequested("?demo=1")).toBe(true);
+    expect(isDemoModeRequested("?demo=0")).toBe(false);
+    expect(isDemoModeRequested("")).toBe(false);
+
+    const unconfigured = createFluidBotsClient({ baseUrl: null });
+    expect((await unconfigured.listBots()).length).toBeGreaterThan(0);
+    expect(unconfigured.getMode()).toBe("demo");
+  });
+
+  it("connects Telegram in demo mode from a BotFather token and keeps the binding", async () => {
+    const demo = createDemoFluidBotsStore();
+    const bot = await demo.updateBot("cooper", {
+      telegram_bot_token: "1234567:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw",
+    });
+    expect(bot.telegram).toMatchObject({ connected: true, username: "@cooper_bot" });
+    expect(bot).not.toHaveProperty("telegram_bot_token");
+    await expect(demo.updateBot("cooper", { telegram_bot_token: "nope" })).rejects.toThrow(
+      /BotFather/,
+    );
+    const off = await demo.updateBot("cooper", { telegram: { connected: false } });
+    expect(off.telegram).toEqual({ connected: false });
   });
 
   it("saves the key per tab by default, per device when remembered, and forgets it", async () => {

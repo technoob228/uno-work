@@ -56,7 +56,15 @@ import { CreateBotDialog, ImportHermesDialog } from "./BotDialogs";
 import { BotMemoryDrawer } from "./BotMemoryDrawer";
 import { BotMessageContent } from "./BotMessageContent";
 import { ActiveTasksBar, providerLabel, TASK_STATUS_LABEL } from "./BotTaskTrace";
-import { BotMonogram, MoreMenuTrigger, PrimaryButton, TextAction, Uno2TopBar } from "./uno2Layout";
+import {
+  BotMonogram,
+  MoreMenuTrigger,
+  PrimaryButton,
+  QuietButton,
+  TextAction,
+  Uno2TopBar,
+} from "./uno2Layout";
+import { WorkspaceComputerControls } from "./WorkspaceComputerControls";
 
 export { TASK_STATUS_LABEL } from "./BotTaskTrace";
 export { memoryScopeLabel } from "./BotMemoryDrawer";
@@ -137,6 +145,32 @@ function MessageItem(props: {
   );
 }
 
+/** The bot service is down or answered 404/5xx: say so calmly, offer one retry. */
+function BotsUnreachableCard(props: {
+  readonly error: unknown;
+  readonly retrying: boolean;
+  readonly onRetry: () => void;
+}) {
+  const detail = errorText(props.error).trim();
+  return (
+    <div
+      className="mx-auto mt-[14vh] flex w-full max-w-[420px] flex-col items-center gap-3 rounded-xl border border-border bg-card px-6 py-7 text-center"
+      data-testid="bot-service-error"
+      role="alert"
+    >
+      <p className="text-[15px] font-medium text-foreground">Couldn't reach your bots.</p>
+      {detail ? (
+        <p className="line-clamp-2 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">
+          {detail}
+        </p>
+      ) : null}
+      <QuietButton disabled={props.retrying} onClick={props.onRetry} data-testid="bot-retry">
+        {props.retrying ? "Trying…" : "Try again"}
+      </QuietButton>
+    </div>
+  );
+}
+
 /** Behind the `/_bots` proxy a 401 means the Work session ended — no key to type. */
 function SessionEndedCard() {
   return (
@@ -160,6 +194,7 @@ export function FluidBotView(props: { readonly botId?: string | undefined }) {
     isLoading,
     isError,
     isFetching,
+    error: botsError,
     authRequired,
     keyRejected,
     baseUrl,
@@ -168,8 +203,9 @@ export function FluidBotView(props: { readonly botId?: string | undefined }) {
   } = useFluidBots();
   const { reload } = useFluidBotsAccessKey();
   const viaProxy = isProxyBotsBaseUrl(baseUrl);
-  // A configured live service we couldn't reach: say so, don't pass samples off as real.
-  const showingSamples = Boolean(baseUrl) && mode === "demo" && !isLoading;
+  // Sample bots asked for with `?demo=1` while the live service is down. A live
+  // service that fails shows the error card instead — never samples.
+  const showingSamples = Boolean(baseUrl) && mode === "demo" && !isLoading && !isError;
 
   const activeBot: BotProfile | null = useMemo(() => {
     const requested = props.botId ? bots.find((bot) => bot.id === props.botId) : undefined;
@@ -275,6 +311,7 @@ export function FluidBotView(props: { readonly botId?: string | undefined }) {
         <Uno2TopBar
           actions={
             <>
+              <WorkspaceComputerControls />
               {ready ? (
                 <>
                   <button
@@ -373,12 +410,11 @@ export function FluidBotView(props: { readonly botId?: string | undefined }) {
                 <BotAccessKeyCard baseUrl={baseUrl} rejected={keyRejected} />
               )
             ) : isError && !activeBot ? (
-              <div className="flex flex-col items-center gap-3 pt-[18vh] text-center">
-                <p className="text-[15px] text-muted-foreground">Couldn't load your bots.</p>
-                <TextAction disabled={isFetching} onClick={() => void reload()}>
-                  Try again
-                </TextAction>
-              </div>
+              <BotsUnreachableCard
+                error={botsError}
+                retrying={isFetching}
+                onRetry={() => void reload()}
+              />
             ) : !activeBot ? (
               <div className="flex flex-col items-center gap-4 pt-[18vh] text-center">
                 <p className="text-[15px] text-muted-foreground">

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   changeSitePrompt,
+  parseAppsRouteSearch,
   parseAppsSitesSearch,
   siteLabel,
   siteRows,
@@ -93,5 +94,19 @@ describe("one name and one status for a site everywhere", () => {
     expect(siteSubline({ updatedAt: null }, now)).toBeNull();
     expect(siteStatus({ hasPassword: false }).label).toBe("Live");
     expect(siteStatusTitle({ hasPassword: true })).toBe("Opens only with its password");
+  });
+});
+
+describe("parseAppsRouteSearch", () => {
+  it("keeps the tab and opens the App Store or an app's settings in place", () => {
+    expect(parseAppsRouteSearch({})).toEqual({});
+    expect(parseAppsRouteSearch({ tab: "sites" })).toEqual({ tab: "sites" });
+    expect(parseAppsRouteSearch({ store: "1" })).toEqual({ store: "1" });
+    expect(parseAppsRouteSearch({ store: 1 })).toEqual({ store: "1" });
+    expect(parseAppsRouteSearch({ app: "store:nextcloud", tab: "apps" })).toEqual({
+      tab: "apps",
+      app: "store:nextcloud",
+    });
+    expect(parseAppsRouteSearch({ tab: "nope", store: "yes", app: "  " })).toEqual({});
   });
 });

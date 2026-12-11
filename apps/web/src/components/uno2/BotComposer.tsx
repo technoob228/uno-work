@@ -15,7 +15,15 @@ import {
   PaperclipIcon,
   XIcon,
 } from "lucide-react";
-import { type ChangeEvent, type FormEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ChangeEvent,
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import type { BotProfile } from "../../uno2/types";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
@@ -148,6 +156,11 @@ export function BotComposer(props: {
   readonly onDraftChange: (draft: string) => void;
   readonly busy: boolean;
   readonly onSend: (text: string, projectHint: string) => Promise<boolean>;
+  /** First in the footer: Home's "who gets this" pill. */
+  readonly toolbarStart?: ReactNode;
+  readonly placeholder?: string;
+  /** Focus the box when it appears (Home's composer). */
+  readonly autoFocus?: boolean;
 }) {
   const [projectHint, setProjectHint] = useState("");
   const [attachments, setAttachments] = useState<readonly ComposerAttachment[]>([]);
@@ -161,6 +174,11 @@ export function BotComposer(props: {
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
   }, [props.draft]);
+
+  const { autoFocus } = props;
+  useEffect(() => {
+    if (autoFocus) textareaRef.current?.focus();
+  }, [autoFocus]);
 
   const canSend = !props.busy && (props.draft.trim().length > 0 || attachments.length > 0);
 
@@ -233,7 +251,7 @@ export function BotComposer(props: {
         ref={textareaRef}
         value={props.draft}
         onChange={(event) => props.onDraftChange(event.target.value)}
-        placeholder={`Message ${props.botName}`}
+        placeholder={props.placeholder ?? `Message ${props.botName}`}
         rows={1}
         aria-label={`Message ${props.botName}`}
         data-testid="bot-message-input"
@@ -246,6 +264,7 @@ export function BotComposer(props: {
         }}
       />
       <div className="flex items-center gap-1 px-2.5 pb-2.5">
+        {props.toolbarStart}
         {props.projects.length > 0 ? (
           <ProjectScopeMenu
             projects={props.projects}

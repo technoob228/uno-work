@@ -1,7 +1,7 @@
 import { ArchiveIcon, ArchiveX } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useMemo, useState, type ReactNode } from "react";
 import { UpdateEverythingDialog } from "../../updateEverything/UpdateEverythingDialog";
 import { type DesktopUpdateChannel, type ScopedThreadRef } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime";
@@ -572,10 +572,13 @@ export function useSettingsRestore(onRestored?: () => void) {
 export function GeneralSettingsPanel({
   simple = false,
   before,
+  embedded = false,
 }: {
   simple?: boolean;
   /** Sections shown above General. Signing out lives on Settings → Account (09.12). */
   before?: ReactNode;
+  /** Inside another Settings page (Work 2.0 App → General): no own page container. */
+  embedded?: boolean;
 } = {}) {
   const { theme, setTheme } = useTheme();
   const settings = useSettings();
@@ -586,39 +589,47 @@ export function GeneralSettingsPanel({
   const { updateSettings } = useUpdateSettings();
   const navigate = useNavigate();
 
+  // Work 2.0 has no v1 start screen or full setup to go back to.
+  const unoWorkV2 = useFeatureFlag("unoWorkV2");
+  const Page = embedded ? Fragment : SettingsPageContainer;
+
   return (
-    <SettingsPageContainer>
+    <Page>
       {before}
       <SettingsSection title="General">
-        <SettingsRow
-          title="Start screen"
-          description="Pick what you want to do again: assistant, website, bot, your agent, server."
-          control={
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => {
-                updateSettings({ onboardingCompleted: false });
-                void navigate({ to: "/onboarding" });
-              }}
-            >
-              Show again
-            </Button>
-          }
-        />
-        <SettingsRow
-          title="Full setup"
-          description="Default AI, instructions, skills, connectors, Telegram and Slack, your files."
-          control={
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => void navigate({ to: "/setup", search: { step: "ai" } })}
-            >
-              Open
-            </Button>
-          }
-        />
+        {unoWorkV2 ? null : (
+          <>
+            <SettingsRow
+              title="Start screen"
+              description="Pick what you want to do again: assistant, website, bot, your agent, server."
+              control={
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => {
+                    updateSettings({ onboardingCompleted: false });
+                    void navigate({ to: "/onboarding" });
+                  }}
+                >
+                  Show again
+                </Button>
+              }
+            />
+            <SettingsRow
+              title="Full setup"
+              description="Default AI, instructions, skills, connectors, Telegram and Slack, your files."
+              control={
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => void navigate({ to: "/setup", search: { step: "ai" } })}
+                >
+                  Open
+                </Button>
+              }
+            />
+          </>
+        )}
 
         <SettingsRow
           title="Theme"
@@ -1068,7 +1079,7 @@ export function GeneralSettingsPanel({
           </>
         )}
       </SettingsSection>
-    </SettingsPageContainer>
+    </Page>
   );
 }
 

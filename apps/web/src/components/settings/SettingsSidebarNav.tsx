@@ -1,9 +1,9 @@
 import { useCallback, useMemo } from "react";
-import { ArrowLeftIcon, ChevronDownIcon } from "lucide-react";
+import { ArrowLeftIcon, ChevronDownIcon, CodeIcon } from "lucide-react";
 import { useCanGoBack, useNavigate } from "@tanstack/react-router";
 
 import { isWebApp } from "../../webMode";
-import { useDevMode } from "../../devMode";
+import { setDevMode, useDevMode } from "../../devMode";
 import { type FeatureFlagKey, resolveFeatureFlag } from "../../featureFlags";
 import { useFeatureFlagOverrides } from "../../hooks/useFeatureFlags";
 import { cn } from "../../lib/utils";
@@ -20,6 +20,7 @@ import {
   SidebarSeparator,
   useSidebar,
 } from "../ui/sidebar";
+import { Switch } from "../ui/switch";
 import { MachineMenuItems, MachineStatusDot } from "./SettingsScopeSwitcher";
 import {
   activeSettingsNavPath,
@@ -44,7 +45,8 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const model = useSettingsScopeModel(pathname);
   const { location, selectedMachine, unknownMachine } = model;
   const devMode = useDevMode();
-  const activePath = activeSettingsNavPath(pathname, devMode);
+  const unoWorkV2 = resolveFeatureFlag(flagOverrides, "unoWorkV2");
+  const activePath = activeSettingsNavPath(pathname, devMode, unoWorkV2);
   // Computers lifecycle, variants b/c: in the desktop app "Computer" is this computer.
   const thisComputer = useThisComputerSettingShown();
   const builtGroups = useMemo(() => {
@@ -85,14 +87,21 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       if (isMobile) {
         setOpenMobile(false);
       }
-      // Uno Work 2.0 entries (AI accounts, All computers) leave Settings:
-      // a normal step in history, without Settings' scope.
+      // An entry outside Settings: a normal step in history, without Settings' scope.
       if (!to.startsWith("/settings")) {
         void navigate({ to });
         return;
       }
-      // The scope picked in the sentence follows the person between pages.
-      void navigate({ to, search: (previous) => previous, replace: true });
+      // The scope picked in the sentence follows the person between pages; a
+      // page's own tab does not (Work 2.0 pages read `?tab=`).
+      void navigate({
+        to,
+        search: (previous) => {
+          const { tab: _tab, ...rest } = previous as Record<string, unknown>;
+          return rest;
+        },
+        replace: true,
+      });
     },
     [isMobile, navigate, setOpenMobile],
   );
@@ -112,7 +121,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       <SidebarContent className="overflow-x-hidden">
         {groups.map((group) => (
           <SidebarGroup key={group.kind} className="px-2 py-2 first:pt-3">
-            <NavGroupHeading group={group} model={model} />
+            {group.heading === "" ? null : <NavGroupHeading group={group} model={model} />}
             <SidebarMenu>
               {group.entries.map((item) => {
                 const Icon = item.icon;
@@ -149,6 +158,21 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       <SidebarSeparator />
       <SidebarFooter className="p-2">
         <SidebarMenu>
+          {unoWorkV2 ? (
+            <SidebarMenuItem>
+              <label className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground">
+                <CodeIcon className="size-4" />
+                <span className="flex-1">Dev mode</span>
+                <Switch
+                  className="data-checked:bg-foreground"
+                  checked={devMode}
+                  onCheckedChange={(value) => setDevMode(Boolean(value))}
+                  aria-label="Dev mode"
+                  data-testid="settings-sidebar-dev-mode"
+                />
+              </label>
+            </SidebarMenuItem>
+          ) : null}
           <SidebarMenuItem>
             <SidebarMenuButton
               size="sm"

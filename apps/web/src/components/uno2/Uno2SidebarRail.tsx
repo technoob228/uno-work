@@ -1,6 +1,6 @@
 /**
- * Collapsed icon rail for Uno Work 2.0: Inbox, Bots, Apps, Files, AI, Computers, plus the
- * Threads hover/click drawer.
+ * Collapsed icon rail for Uno Work 2.0: Home, Bots, Apps, Files, the Threads
+ * hover/click drawer, and Settings at the bottom.
  *
  * @module components/uno2/Uno2SidebarRail
  */
@@ -8,12 +8,11 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   BotIcon,
   FolderIcon,
-  InboxIcon,
+  HouseIcon,
   LayoutGridIcon,
-  MonitorIcon,
   PanelLeftIcon,
   SearchIcon,
-  SparklesIcon,
+  SettingsIcon,
   TerminalSquareIcon,
 } from "lucide-react";
 import { memo, type ReactNode } from "react";
@@ -21,7 +20,8 @@ import { memo, type ReactNode } from "react";
 import { useCommandPaletteStore } from "../../commandPaletteStore";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { activeUno2EntityForPath } from "../../uno2/sidebar2.logic";
-import { useBotInbox } from "../../uno2/useUno2Data";
+import { useUnifiedNeedsYouCount } from "../../uno2/useUnifiedNeedsYou";
+import { useOpenFilesInPanel } from "../files/filesPanelTab";
 import { SidebarDAccountMenu, useSidebarDComputerName } from "../sidebar/SidebarDParts";
 import { sidebarDPanel } from "../sidebar/sidebarDState";
 import { useSidebar } from "../ui/sidebar";
@@ -75,9 +75,10 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
   const pathname = useLocation({ select: (location) => location.pathname });
   const computerName = useSidebarDComputerName();
   const openPalette = useCommandPaletteStore((store) => store.setOpen);
-  const { setOpen } = useSidebar();
+  const { isMobile, setOpen } = useSidebar();
   const activeEntity = activeUno2EntityForPath(pathname);
-  const waiting = useBotInbox().inbox.waiting_count;
+  const waiting = useUnifiedNeedsYouCount();
+  const openFilesInPanel = useOpenFilesInPanel(isMobile);
 
   const hoverWorkbench = {
     onPointerEnter: () => sidebarDPanel.enterTrigger(),
@@ -105,15 +106,16 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
         </Uno2RailButton>
         <span aria-hidden className="my-1 h-px w-6 bg-border" />
         <Uno2RailButton
-          label={waiting > 0 ? `Inbox · ${waiting} waiting` : "Inbox"}
-          active={activeEntity === "inbox"}
-          onClick={() => void navigate({ to: "/inbox" })}
-          testId="uno2-rail-inbox"
+          label={waiting > 0 ? `Home · ${waiting} waiting` : "Home"}
+          active={activeEntity === "home"}
+          onClick={() => void navigate({ to: "/" })}
+          testId="uno2-rail-home"
         >
-          <InboxIcon />
+          <HouseIcon />
           {waiting > 0 ? (
             <span
               aria-hidden
+              data-testid="uno2-rail-home-waiting"
               className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-foreground"
             />
           ) : null}
@@ -137,26 +139,12 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
         <Uno2RailButton
           label="Files"
           active={activeEntity === "files"}
-          onClick={() => void navigate({ to: "/files" })}
+          onClick={() => {
+            if (!openFilesInPanel()) void navigate({ to: "/files" });
+          }}
           testId="uno2-rail-files"
         >
           <FolderIcon />
-        </Uno2RailButton>
-        <Uno2RailButton
-          label="AI"
-          active={activeEntity === "ai-sources"}
-          onClick={() => void navigate({ to: "/ai-sources" })}
-          testId="uno2-rail-ai-sources"
-        >
-          <SparklesIcon />
-        </Uno2RailButton>
-        <Uno2RailButton
-          label="Computers"
-          active={activeEntity === "computers"}
-          onClick={() => void navigate({ to: "/computers" })}
-          testId="uno2-rail-computers"
-        >
-          <MonitorIcon />
         </Uno2RailButton>
         <span aria-hidden className="my-1 h-px w-6 bg-border" />
         <Uno2RailButton label="Threads" testId="uno2-rail-workbench" {...hoverWorkbench}>
@@ -164,6 +152,14 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
         </Uno2RailButton>
       </div>
       <div className="no-drag mt-auto flex flex-col items-center gap-1">
+        <Uno2RailButton
+          label="Settings"
+          active={pathname.startsWith("/settings")}
+          onClick={() => void navigate({ to: "/settings/account" })}
+          testId="uno2-rail-settings"
+        >
+          <SettingsIcon />
+        </Uno2RailButton>
         <Uno2RailButton
           label="Show sidebar · ⌘B"
           onClick={() => setOpen(true)}

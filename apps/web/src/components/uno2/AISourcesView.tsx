@@ -12,9 +12,11 @@
  *
  * @module components/uno2/AISourcesView
  */
-import { ChevronDownIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { CheckCircle2Icon, ChevronDownIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 
+import { useActiveMachine } from "../../hooks/useActiveMachine";
 import { cn } from "../../lib/utils";
 import {
   AI_SOURCE_KIND_LABELS,
@@ -37,6 +39,14 @@ import type {
   RoutingPolicy,
 } from "../../uno2/types";
 import { useAISources, useAISourcesMutations, useConnectedComputers } from "../../uno2/useUno2Data";
+import { ProviderSetupPane } from "../chat/ProviderSetupPane";
+import { useHarnessSetup } from "../harness/useHarnessSetup";
+import {
+  type AgentDriver,
+  useAgentRows,
+  useRecheckWhileSigningIn,
+} from "../settings/AiProvidersSignIn";
+import { SettingsSection } from "../settings/settingsLayout";
 import {
   Dialog,
   DialogDescription,
@@ -153,10 +163,93 @@ function Field(props: {
   );
 }
 
-function AddAISourceDialog(props: {
+/**
+ * The subscriptions that sign in on a computer (Claude Code, Codex, Antigravity,
+ * Grok CLI). The "Sign-in" tab runs their real login there — never a metadata
+ * stub on the account that nothing could use.
+ */
+export const SIGN_IN_PROVIDERS: readonly {
+  readonly driver: AgentDriver;
+  readonly label: string;
+}[] = [
+  { driver: "claudeAgent", label: "Claude" },
+  { driver: "codex", label: "ChatGPT" },
+  { driver: "antigravity", label: "Antigravity (Gemini)" },
+  { driver: "grok", label: "Grok" },
+];
+
+const NO_COMPUTER_NOTE =
+  "Connect a computer in Settings → Computers to sign in with an AI subscription, or add an API key instead.";
+
+/**
+ * Whether a tab of "Add source" saves an account record. Sign-in does not: it
+ * signs the subscription in on a computer, which is what makes it usable.
+ */
+export function aiSourceKindPostsRecord(kind: AISourceKind): boolean {
+  return kind !== "oauth_gateway";
+}
+
+export function SignInProviderPanel(props: { readonly environmentId: EnvironmentId | null }) {
+  const [driver, setDriver] = useState<AgentDriver>("claudeAgent");
+  const rows = useAgentRows(props.environmentId);
+  const setup = useHarnessSetup(props.environmentId);
+  const chosen = rows.find((item) => item.agent.driver === driver) ?? null;
+  useRecheckWhileSigningIn(props.environmentId, chosen?.row.paneKind === "signin");
+  const entry = chosen?.entry ?? null;
+  const row = chosen?.row ?? null;
+
+  return (
+    <div className="flex flex-col gap-3" data-testid="ai-source-signin-panel">
+      <div className="flex flex-wrap gap-1.5">
+        {SIGN_IN_PROVIDERS.map((provider) => (
+          <button
+            key={provider.driver}
+            type="button"
+            onClick={() => setDriver(provider.driver)}
+            data-testid={`signin-provider-${provider.driver}`}
+            aria-pressed={driver === provider.driver}
+            className={cn(
+              "h-7 cursor-pointer rounded-lg border px-2.5 text-xs font-medium transition-colors",
+              driver === provider.driver
+                ? "border-foreground/25 bg-background text-foreground"
+                : "border-border text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {provider.label}
+          </button>
+        ))}
+      </div>
+      {props.environmentId === null || entry === null || row === null ? (
+        <p className="text-xs text-muted-foreground" data-testid="ai-source-signin-unavailable">
+          {NO_COMPUTER_NOTE}
+        </p>
+      ) : row.state === "connected" ? (
+        <p
+          className="inline-flex items-center gap-1.5 text-[13px] text-foreground"
+          data-testid="ai-source-signin-connected"
+        >
+          <CheckCircle2Icon className="size-3.5 text-success" />
+          Signed in{row.detail ? ` · ${row.detail}` : ""}
+        </p>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-border">
+          <ProviderSetupPane
+            entry={entry}
+            kind={row.paneKind ?? "signin"}
+            setup={setup}
+            environmentId={props.environmentId}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function AddAISourceDialog(props: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }) {
+  const { environmentId } = useActiveMachine();
   const { createSource } = useAISourcesMutations();
   const computers = useConnectedComputers();
 
@@ -177,8 +270,12 @@ function AddAISourceDialog(props: {
   const toggleRole = (role: AISourceRole) =>
     setRoles((prev) => (prev.includes(role) ? prev.filter((r) => r !== role) : [...prev, role]));
 
+  const signInTab = !aiSourceKindPostsRecord(kind);
+
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    // Sign-in runs on a computer (SignInProviderPanel); nothing to post here.
+    if (signInTab) return;
     const chosen = computers.find((c) => c.id === computerId);
     const who = accountTag.trim();
     const detail = [who, plan.trim()].filter(Boolean).join(" ");
@@ -256,7 +353,9 @@ function AddAISourceDialog(props: {
             </p>
           ) : null}
 
-          <div className="grid grid-cols-2 gap-3">
+          {signInTab ? <SignInProviderPanel environmentId={environmentId} /> : null}
+
+          <div className={cn("grid grid-cols-2 gap-3", signInTab && "hidden")}>
             <Field label="Provider" htmlFor="aisrc-provider">
               <select
                 id="aisrc-provider"
@@ -286,7 +385,7 @@ function AddAISourceDialog(props: {
             </Field>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className={cn("grid grid-cols-2 gap-3", signInTab && "hidden")}>
             <Field label="Plan (optional)" htmlFor="aisrc-plan">
               <input
                 id="aisrc-plan"
@@ -334,7 +433,7 @@ function AddAISourceDialog(props: {
             </Field>
           ) : null}
 
-          <div className="flex flex-col gap-2">
+          <div className={cn("flex flex-col gap-2", signInTab && "hidden")}>
             <span className="text-xs font-medium text-foreground">Use it for</span>
             <div className="grid grid-cols-2 gap-x-4 gap-y-2">
               {AI_SOURCES_ROLES.map((role) => (
@@ -358,16 +457,27 @@ function AddAISourceDialog(props: {
         </form>
 
         <DialogFooter>
-          <QuietButton onClick={() => props.onOpenChange(false)} disabled={createSource.isPending}>
-            Cancel
-          </QuietButton>
-          <PrimaryButton
-            type="submit"
-            form="uno2-add-ai-source-form"
-            disabled={createSource.isPending}
-          >
-            {createSource.isPending ? "Adding…" : "Add account"}
-          </PrimaryButton>
+          {signInTab ? (
+            <QuietButton onClick={() => props.onOpenChange(false)} data-testid="ai-source-done">
+              Done
+            </QuietButton>
+          ) : (
+            <>
+              <QuietButton
+                onClick={() => props.onOpenChange(false)}
+                disabled={createSource.isPending}
+              >
+                Cancel
+              </QuietButton>
+              <PrimaryButton
+                type="submit"
+                form="uno2-add-ai-source-form"
+                disabled={createSource.isPending}
+              >
+                {createSource.isPending ? "Adding…" : "Add account"}
+              </PrimaryButton>
+            </>
+          )}
         </DialogFooter>
       </DialogPopup>
     </Dialog>
@@ -517,26 +627,135 @@ function RoutingRow(props: {
   );
 }
 
-// ── Screen ───────────────────────────────────────────────────────────────────
+// ── Sections ─────────────────────────────────────────────────────────────────
 
-export function AISourcesView() {
-  const { sources, policy, isLoading, isError, refetch, isRefetching } = useAISources();
-  const { updateSource, deleteSource, updatePolicy, reportQuota } = useAISourcesMutations();
+/** Cooldown countdowns stay live; 15 seconds is enough for "14m left". */
+function useNowTick(): number {
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [addOpen, setAddOpen] = useState(false);
-
-  // Cooldown countdowns stay live; a minute is enough for "14m left".
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 15_000);
     return () => window.clearInterval(timer);
   }, []);
+  return nowMs;
+}
 
-  const activePolicy: RoutingPolicy = policy ?? DEFAULT_ROUTING_POLICY;
+/**
+ * One section: the calm Work 2.0 card on its own screen, the Settings card
+ * inside Settings (so a page never mixes two section styles).
+ */
+function SourcesSection(props: {
+  readonly inSettings: boolean;
+  readonly label: string;
+  readonly testId: string;
+  readonly children: ReactNode;
+}) {
+  if (!props.inSettings) {
+    return (
+      <Uno2Section label={props.label} testId={props.testId}>
+        {props.children}
+      </Uno2Section>
+    );
+  }
+  return (
+    <div data-testid={props.testId}>
+      <SettingsSection title={props.label}>
+        <div className="divide-y divide-border/60">{props.children}</div>
+      </SettingsSection>
+    </div>
+  );
+}
+
+interface SourcesSectionProps {
+  readonly label?: string;
+  /** Rendered inside Settings (Work 2.0 Settings → AI). */
+  readonly inSettings?: boolean;
+}
+
+/** Every AI account on the Uno account: switch, priority, spillover test, remove. */
+export function AISourcesAccountsSection(props: SourcesSectionProps = {}) {
+  const { sources, isLoading, isError, refetch, isRefetching } = useAISources();
+  const { updateSource, deleteSource, reportQuota } = useAISourcesMutations();
+  const nowMs = useNowTick();
   const ordered = useMemo(
     () => groupSourcesByProvider(sources).flatMap((group) => group.sources),
     [sources],
   );
   const busy = updateSource.isPending || deleteSource.isPending || reportQuota.isPending;
+
+  return (
+    <SourcesSection
+      inSettings={props.inSettings === true}
+      label={props.label ?? "Accounts"}
+      testId="ai-sources-list-section"
+    >
+      {isLoading ? (
+        <Uno2Row title="Loading your AI accounts" description="One moment." />
+      ) : isError ? (
+        <Uno2Row
+          testId="ai-sources-load-error"
+          title="Couldn't load your AI accounts"
+          description="Uno didn't answer just now. Nothing was changed."
+          trailing={
+            <TextAction disabled={isRefetching} onClick={() => void refetch()}>
+              Try again
+            </TextAction>
+          }
+        />
+      ) : ordered.length === 0 ? (
+        <Uno2Row
+          testId="ai-sources-empty"
+          title="No AI accounts yet"
+          description="Add Claude, ChatGPT, Gemini or an API key."
+        />
+      ) : (
+        ordered.map((source, index) => (
+          <AccountRow
+            key={source.id}
+            source={source}
+            nowMs={nowMs}
+            busy={busy}
+            canMoveUp={index > 0 && source.priority > 1}
+            onToggleEnabled={(enabled) =>
+              void updateSource.mutateAsync({ id: source.id, patch: { enabled } })
+            }
+            onShiftPriority={(delta) =>
+              void updateSource.mutateAsync({
+                id: source.id,
+                patch: { priority: Math.max(1, source.priority + delta) },
+              })
+            }
+            onTestSpillover={() =>
+              void reportQuota
+                .mutateAsync({
+                  id: source.id,
+                  input: { cooldown_seconds: 900, reason: "Usage limit test" },
+                })
+                .then(() =>
+                  toastManager.add({
+                    type: "info",
+                    title: `${source.label} is resting for 15 minutes`,
+                    description: "Requests go to the next account meanwhile.",
+                  }),
+                )
+            }
+            onDelete={() =>
+              void deleteSource
+                .mutateAsync(source.id)
+                .then(() => toastManager.add({ type: "info", title: `${source.label} removed` }))
+            }
+          />
+        ))
+      )}
+    </SourcesSection>
+  );
+}
+
+/** Four roles, each with a preferred provider, a backup switch and reasoning. */
+export function AISourcesRoutingSection(props: SourcesSectionProps = {}) {
+  const { sources, policy, isError } = useAISources();
+  const { updatePolicy } = useAISourcesMutations();
+  const nowMs = useNowTick();
+  const activePolicy: RoutingPolicy = policy ?? DEFAULT_ROUTING_POLICY;
 
   const updateRole = async (role: AISourceRole, patch: Partial<RoutingPolicy[AISourceRole]>) => {
     await updatePolicy.mutateAsync({
@@ -544,6 +763,37 @@ export function AISourcesView() {
       [role]: { ...activePolicy[role], ...patch },
     });
   };
+
+  if (isError) return null;
+  return (
+    <SourcesSection
+      inSettings={props.inSettings === true}
+      label={props.label ?? "Routing"}
+      testId="ai-sources-policy-section"
+    >
+      {AI_SOURCES_ROLES.map((role) => {
+        const resolved = selectSourcesForRole(sources, activePolicy, role, nowMs);
+        const nowLabel = resolved.primary
+          ? `Now using ${resolved.primary.label}`
+          : "No account ready";
+        return (
+          <RoutingRow
+            key={role}
+            role={role}
+            rule={activePolicy[role]}
+            nowLabel={nowLabel}
+            onChange={(patch) => void updateRole(role, patch)}
+          />
+        );
+      })}
+    </SourcesSection>
+  );
+}
+
+// ── Screen ───────────────────────────────────────────────────────────────────
+
+export function AISourcesView() {
+  const [addOpen, setAddOpen] = useState(false);
 
   return (
     <Uno2Page
@@ -560,87 +810,8 @@ export function AISourcesView() {
           </QuietButton>
         }
       />
-
-      <Uno2Section label="Accounts" testId="ai-sources-list-section">
-        {isLoading ? (
-          <Uno2Row title="Loading your AI accounts" description="One moment." />
-        ) : isError ? (
-          <Uno2Row
-            testId="ai-sources-load-error"
-            title="Couldn't load your AI accounts"
-            description="Uno didn't answer just now. Nothing was changed."
-            trailing={
-              <TextAction disabled={isRefetching} onClick={() => void refetch()}>
-                Try again
-              </TextAction>
-            }
-          />
-        ) : ordered.length === 0 ? (
-          <Uno2Row
-            testId="ai-sources-empty"
-            title="No AI accounts yet"
-            description="Add Claude, ChatGPT, Gemini or an API key."
-          />
-        ) : (
-          ordered.map((source, index) => (
-            <AccountRow
-              key={source.id}
-              source={source}
-              nowMs={nowMs}
-              busy={busy}
-              canMoveUp={index > 0 && source.priority > 1}
-              onToggleEnabled={(enabled) =>
-                void updateSource.mutateAsync({ id: source.id, patch: { enabled } })
-              }
-              onShiftPriority={(delta) =>
-                void updateSource.mutateAsync({
-                  id: source.id,
-                  patch: { priority: Math.max(1, source.priority + delta) },
-                })
-              }
-              onTestSpillover={() =>
-                void reportQuota
-                  .mutateAsync({
-                    id: source.id,
-                    input: { cooldown_seconds: 900, reason: "Usage limit test" },
-                  })
-                  .then(() =>
-                    toastManager.add({
-                      type: "info",
-                      title: `${source.label} is resting for 15 minutes`,
-                      description: "Requests go to the next account meanwhile.",
-                    }),
-                  )
-              }
-              onDelete={() =>
-                void deleteSource
-                  .mutateAsync(source.id)
-                  .then(() => toastManager.add({ type: "info", title: `${source.label} removed` }))
-              }
-            />
-          ))
-        )}
-      </Uno2Section>
-
-      {isError ? null : (
-        <Uno2Section label="Routing" testId="ai-sources-policy-section">
-          {AI_SOURCES_ROLES.map((role) => {
-            const resolved = selectSourcesForRole(sources, activePolicy, role, nowMs);
-            const nowLabel = resolved.primary
-              ? `Now using ${resolved.primary.label}`
-              : "No account ready";
-            return (
-              <RoutingRow
-                key={role}
-                role={role}
-                rule={activePolicy[role]}
-                nowLabel={nowLabel}
-                onChange={(patch) => void updateRole(role, patch)}
-              />
-            );
-          })}
-        </Uno2Section>
-      )}
+      <AISourcesAccountsSection />
+      <AISourcesRoutingSection />
     </Uno2Page>
   );
 }

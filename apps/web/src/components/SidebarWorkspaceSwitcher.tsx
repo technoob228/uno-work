@@ -31,6 +31,7 @@ import {
   useSavedEnvironmentRuntimeStore,
 } from "../environments/runtime";
 import { useDefaultEnvironment } from "../hooks/useDefaultEnvironment";
+import { useFeatureFlag } from "../hooks/useFeatureFlags";
 import { useMachineRows } from "../hooks/useMachineRows";
 import { useReconnectEnvironment } from "../hooks/useReconnectEnvironment";
 import { useSettings, useUpdateSettings } from "../hooks/useSettings";
@@ -54,6 +55,7 @@ export function SidebarWorkspaceSwitcher({
   variant = "card",
 }: { variant?: "card" | "compact" } = {}) {
   const navigate = useNavigate();
+  const unoWorkV2 = useFeatureFlag("unoWorkV2");
   const [addEnvOpen, setAddEnvOpen] = useState(false);
   const { reconnect, reconnectingId } = useReconnectEnvironment();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -331,7 +333,9 @@ export function SidebarWorkspaceSwitcher({
             <div className="my-1 h-px bg-border" />
             <button
               type="button"
-              onClick={() => void navigate({ to: "/settings/workspace" })}
+              onClick={() =>
+                void navigate({ to: unoWorkV2 ? "/settings/computers" : "/settings/workspace" })
+              }
               className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent"
             >
               <SettingsIcon className="size-3.5" />

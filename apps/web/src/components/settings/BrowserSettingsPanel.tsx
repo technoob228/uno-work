@@ -1,5 +1,5 @@
 import { GlobeIcon, KeyRoundIcon, Loader2Icon, ShieldIcon } from "lucide-react";
-import { useCallback, useState } from "react";
+import { Fragment, useCallback, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 
 import { ensureLocalApi } from "../../localApi";
@@ -14,7 +14,9 @@ import { toastManager } from "../ui/toast";
 import { FeatureDisabledPanel } from "./FeatureDisabledPanel";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 
-export function BrowserSettingsPanel() {
+/** `embedded`: inside Work 2.0 Settings → App (one page, three tabs), no own container. */
+export function BrowserSettingsPanel({ embedded = false }: { readonly embedded?: boolean } = {}) {
+  const Page = embedded ? Fragment : SettingsPageContainer;
   const browserEnabled = useFeatureFlag("browserCompanion");
   const browserProfileScope = useSettings((settings) => settings.browserProfileScope);
   const browserAutomationLevel = useSettings((settings) => settings.browserAutomationLevel);
@@ -84,7 +86,7 @@ export function BrowserSettingsPanel() {
   }
 
   return (
-    <SettingsPageContainer>
+    <Page>
       <SettingsSection title="Browser profile" icon={<GlobeIcon className="size-3.5" />}>
         <SettingsRow
           title="Sessions and cookies"
@@ -167,6 +169,6 @@ export function BrowserSettingsPanel() {
           />
         ) : null}
       </SettingsSection>
-    </SettingsPageContainer>
+    </Page>
   );
 }

@@ -10,8 +10,12 @@ import {
   uno2QueryKeys,
 } from "../../uno2/useUno2Data";
 
+const routeSearch = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
+
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => vi.fn(),
+  useSearch: () => routeSearch.value,
+  useRouter: () => ({ routesByPath: { "/drive": {} } }),
 }));
 
 vi.mock("../sidebar/SidebarShowButton", () => ({
@@ -24,10 +28,48 @@ vi.mock("../ui/sidebar", () => ({
   ),
 }));
 
-const programTiles = vi.hoisted(() => ({ tiles: [] as unknown[] }));
+// Apps (`/apps`): the real Launchpad grid and sites list, with the App Store
+// and an app's settings mounted in place — each stubbed to a marker here.
+vi.mock("../sites/AppsGrid", () => ({
+  AppsGrid: (props: { onOpenStore?: () => void; onOpenDetails?: () => void }) => (
+    <div
+      data-testid="apps-grid-stub"
+      data-inline-store={String(typeof props.onOpenStore === "function")}
+      data-inline-details={String(typeof props.onOpenDetails === "function")}
+    />
+  ),
+}));
 
-vi.mock("../computer/useProgramTiles", () => ({
-  useProgramTiles: () => ({ tiles: programTiles.tiles, loading: false, hasStore: true }),
+vi.mock("../sites/SitesListView", () => ({
+  SitesList: () => <div data-testid="sites-list-stub" />,
+}));
+
+vi.mock("../sites/useWorkSites", () => ({
+  useWorkSites: () => ({
+    data: { availability: "ok", sites: [{ slug: "a" }, { slug: "b" }] },
+    isLoading: false,
+    isError: false,
+  }),
+}));
+
+vi.mock("../computer/useComputerProgramsDialogs", () => ({
+  useComputerProgramsDialogs: () => ({
+    openDetails: vi.fn(),
+    setStoreOpen: vi.fn(),
+    storeAvailable: true,
+    appsQuery: { isFetched: true },
+    dialogs: <div data-testid="program-dialogs-stub" />,
+  }),
+}));
+
+vi.mock("./WorkspaceComputerControls", () => ({
+  WorkspaceComputerControls: (props: { terminal?: boolean }) => (
+    <div data-testid="workspace-computer-controls" data-terminal={String(props.terminal)} />
+  ),
+}));
+
+vi.mock("../../hooks/useActiveMachine", () => ({
+  useActiveMachine: () => ({ environmentId: null }),
 }));
 
 const machineRows = vi.hoisted(() => ({ rows: [] as unknown[] }));
@@ -104,79 +146,46 @@ describe("Uno Work 2.0 screens", () => {
     expect(html).toContain("contabo-eu");
   });
 
-  it("renders FluidAppsView: apps on your computers, then Uno apps", () => {
-    programTiles.tiles = [
-      {
-        key: "store:nextcloud",
-        name: "Files & documents",
-        icon: null,
-        iconImage: null,
-        status: "running",
-        caption: "Running",
-        openUrl: "https://files.box-395.uno4.me",
-        online: true,
-        machineApp: null,
-        storeApp: null,
-        install: null,
-      },
-    ];
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-
-    const html = renderToStaticMarkup(
-      <QueryClientProvider client={queryClient}>
-        <FluidAppsView />
-      </QueryClientProvider>,
-    );
-    programTiles.tiles = [];
-
-    expect(html).toContain("On your computers");
-    expect(html).toContain("1 running");
-    expect(html).toContain('data-testid="open-program-store:nextcloud"');
-    expect(html).toContain("Uno Cut");
-    expect(html).toContain("Mac files · Cloud render · Storage");
-    // Uno Cut is no longer a bot: without a running copy it says so plainly.
-    expect(html).toContain('data-testid="fluid-app-soon-uno-cut"');
-    expect(html).toContain("Sites &amp; hosting");
-    expect(html).not.toMatch(/[А-Яа-яЁё]/);
-  });
-
-  it("says plainly when nothing runs on the computer", () => {
+  it("renders Apps as the real Launchpad grid with the store and settings in place", () => {
+    routeSearch.value = {};
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const html = renderToStaticMarkup(
       <QueryClientProvider client={queryClient}>
         <FluidAppsView />
       </QueryClientProvider>,
     );
-    expect(html).toContain('data-testid="apps-none-running"');
-  });
-});
 
-describe("tileForFluidApp", () => {
-  it("matches a running Uno Cut by key or name, never a stopped one", async () => {
-    const { tileForFluidApp } = await import("./FluidAppsView");
-    const app = { id: "uno-cut", name: "Uno Cut" };
-    expect(
-      tileForFluidApp(app, [
-        { key: "machine:uno-cut", name: "Cut", openUrl: "http://x", status: "running" },
-      ])?.key,
-    ).toBe("machine:uno-cut");
-    expect(
-      tileForFluidApp(app, [
-        { key: "m:1", name: "uno cut", openUrl: "http://x", status: "running" },
-      ])?.key,
-    ).toBe("m:1");
-    expect(
-      tileForFluidApp(app, [
-        { key: "machine:uno-cut", name: "Uno Cut", openUrl: "http://x", status: "stopped" },
-      ]),
-    ).toBeNull();
-    expect(
-      tileForFluidApp(app, [
-        { key: "machine:uno-cut", name: "Uno Cut", openUrl: null, status: "running" },
-      ]),
-    ).toBeNull();
+    expect(html).toContain('data-testid="apps-grid-stub"');
+    expect(html).toContain('data-inline-store="true"');
+    expect(html).toContain('data-inline-details="true"');
+    expect(html).toContain('data-testid="program-dialogs-stub"');
+    // The computer and its Terminal, one click away in the top bar.
+    expect(html).toContain('data-testid="workspace-computer-controls" data-terminal="true"');
+    // Calm segmented tabs, Sites with its live count; Apps is the one open.
+    expect(html).toMatch(
+      /data-testid="apps-sites-tab-apps"[^>]*aria-selected="true"|aria-selected="true"[^>]*data-testid="apps-sites-tab-apps"/,
+    );
+    expect(html).toMatch(/Sites<span[^>]*>2<\/span>/);
+    expect(html).not.toContain('data-testid="sites-list-stub"');
+    // No showcase apps, no loud gradient box in the header.
+    expect(html).not.toMatch(/Uno Cut|Uno Docs|Device Deck/);
+    expect(html).not.toContain("bg-gradient-to-br");
+    expect(html).not.toMatch(/[А-Яа-яЁё]/);
+  });
+
+  it("shows the sites on ?tab=sites, inside Apps", () => {
+    routeSearch.value = { tab: "sites" };
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <FluidAppsView />
+      </QueryClientProvider>,
+    );
+    routeSearch.value = {};
+    expect(html).toContain('data-testid="sites-list-stub"');
+    expect(html).not.toContain('data-testid="apps-grid-stub"');
+    // The dialogs stay mounted on either tab.
+    expect(html).toContain('data-testid="program-dialogs-stub"');
   });
 });
 

@@ -26,7 +26,6 @@ import { accountTransport, refreshAccountQueries } from "../../account/unoAccoun
 import { useActiveMachine } from "../../hooks/useActiveMachine";
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { useMachineRows } from "../../hooks/useMachineRows";
-import { useConnectedComputers } from "../../uno2/useUno2Computers";
 import { isLoopbackHostname } from "../../environments/primary";
 import { isWebApp } from "../../webMode";
 import { AccountSignInCta } from "../account/AccountSignInCta";
@@ -90,10 +89,6 @@ export function AccountSettings() {
   const { environmentId } = useActiveMachine();
   const apiKey = useEnvironmentSettings(environmentId)?.uno?.apiKey ?? "";
   const unoWorkV2 = useFeatureFlag("unoWorkV2");
-  const legacyComputers = useMachineRows();
-  const v2Computers = useConnectedComputers();
-  const computerCount = unoWorkV2 ? v2Computers.length : legacyComputers.length;
-  const { items: connectorItems, loading: connectorsLoading } = useConnectorItems();
 
   const signOutOfDesktop = async (then: "stay" | "sign-in") => {
     if (then === "stay" && !window.confirm("Sign out of your Uno account in this app?")) return;
@@ -119,8 +114,9 @@ export function AccountSettings() {
       <div className="flex flex-col gap-1 px-1" data-testid="settings-account">
         <h1 className="text-lg font-semibold">Account</h1>
         <p className="text-sm text-muted-foreground">
-          Your Uno account is the same on every computer and in every app: plan, balance, connectors
-          and assistants belong to it.
+          {unoWorkV2
+            ? "Your Uno account, plan and balance — shared across every computer and bot."
+            : "Your Uno account is the same on every computer and in every app: plan, balance, connectors and assistants belong to it."}
         </p>
       </div>
 
@@ -265,49 +261,58 @@ export function AccountSettings() {
         </SettingsSection>
       ) : null}
 
-      <SettingsSection title="On this account">
-        <LinkRow
-          icon={<BotIcon />}
-          title="Bots"
-          description="Assistants that live in the cloud, with background tasks and memory."
-          testId="settings-account-bots"
-          onClick={() => void navigate({ to: "/bots" })}
-        />
-        <LinkRow
-          icon={<SparklesIcon />}
-          title="AI"
-          description="Your AI accounts, connected once and shared by every bot and computer."
-          testId="settings-account-ai-sources"
-          onClick={() => void navigate({ to: "/ai-sources" })}
-        />
-        <LinkRow
-          icon={<BlocksIcon />}
-          title="Connectors"
-          description={
-            connectorsLoading
-              ? "Gmail, Google Drive, Calendar, Notion, GitHub"
-              : `Gmail, Google Drive, Calendar, Notion, GitHub · ${connectedSummary(connectorItems)}`
-          }
-          testId="settings-account-connectors"
-          onClick={() => void navigate({ to: "/settings/connectors" })}
-        />
-        <LinkRow
-          icon={<LayersIcon />}
-          title="Computers"
-          description={
-            computerCount === 1 ? "1 computer connected" : `${computerCount} computers connected`
-          }
-          onClick={() => void navigate({ to: "/computers" })}
-        />
-        {unoWorkV2 ? null : (
-          <LinkRow
-            icon={<BotIcon />}
-            title="Assistants & phone (legacy)"
-            description="Uno and your assistants, Telegram, Slack, Uno Work on your phone."
-            onClick={() => void navigate({ to: "/settings/assistants-phone" })}
-          />
-        )}
-      </SettingsSection>
+      {/* Work 2.0: the Settings nav itself lists AI, Computers and Connectors. */}
+      {unoWorkV2 ? null : <OnThisAccountSection />}
     </SettingsPageContainer>
+  );
+}
+
+/** v1 only: what lives on the account, as links (Work 2.0 has them in the nav). */
+function OnThisAccountSection() {
+  const navigate = useNavigate();
+  const computerCount = useMachineRows().length;
+  const { items: connectorItems, loading: connectorsLoading } = useConnectorItems();
+  return (
+    <SettingsSection title="On this account">
+      <LinkRow
+        icon={<BotIcon />}
+        title="Bots"
+        description="Assistants that live in the cloud, with background tasks and memory."
+        testId="settings-account-bots"
+        onClick={() => void navigate({ to: "/bots" })}
+      />
+      <LinkRow
+        icon={<SparklesIcon />}
+        title="AI"
+        description="Your AI accounts, connected once and shared by every bot and computer."
+        testId="settings-account-ai-sources"
+        onClick={() => void navigate({ to: "/ai-sources" })}
+      />
+      <LinkRow
+        icon={<BlocksIcon />}
+        title="Connectors"
+        description={
+          connectorsLoading
+            ? "Gmail, Google Drive, Calendar, Notion, GitHub"
+            : `Gmail, Google Drive, Calendar, Notion, GitHub · ${connectedSummary(connectorItems)}`
+        }
+        testId="settings-account-connectors"
+        onClick={() => void navigate({ to: "/settings/connectors" })}
+      />
+      <LinkRow
+        icon={<LayersIcon />}
+        title="Computers"
+        description={
+          computerCount === 1 ? "1 computer connected" : `${computerCount} computers connected`
+        }
+        onClick={() => void navigate({ to: "/computers" })}
+      />
+      <LinkRow
+        icon={<BotIcon />}
+        title="Assistants & phone (legacy)"
+        description="Uno and your assistants, Telegram, Slack, Uno Work on your phone."
+        onClick={() => void navigate({ to: "/settings/assistants-phone" })}
+      />
+    </SettingsSection>
   );
 }

@@ -4973,9 +4973,14 @@ export default function Sidebar() {
   const dChatList = (inPanel: boolean) => {
     const body = (
       <SidebarGroup className="min-h-full flex-1 px-[var(--sidebar-content-inset)] pt-1 pb-1">
-        {/* A cloud chat asks to start a chat here (chatRequests/): above everything else. */}
-        <SidebarChatRequests />
-        <SidebarSharedWithMe />
+        {/* A cloud chat asks to start a chat here (chatRequests/): above everything else.
+            2.0 shows these requests in Home → Needs you, not in Threads. */}
+        {unoWorkV2 ? null : (
+          <>
+            <SidebarChatRequests />
+            <SidebarSharedWithMe />
+          </>
+        )}
         <SidebarDraftsBlock />
         <TooltipProvider delay={150} closeDelay={0} timeout={400}>
           <ul
@@ -5032,7 +5037,9 @@ export default function Sidebar() {
                 <SidebarPinned hasPinnedChats={false} pinnedChats={null} emptyHint={false} />
               </li>
             ) : null}
-            {!sidebarViewMenu ? (
+            {/* 2.0's Threads stays a plain list: no filter bar, and New thread
+                is the + on the Threads header (Uno2SidebarNav). */}
+            {unoWorkV2 ? null : !sidebarViewMenu ? (
               <LegacySidebarDChatsBar onAddProject={handleAddProject} />
             ) : (
               <SidebarDChatsBar
@@ -5088,10 +5095,12 @@ export default function Sidebar() {
                 onAddProject={handleAddProject}
               />
             )}
-            <SidebarDNewChatButton
-              onNewChat={handleNewThreadClick}
-              newChatShortcutLabel={newChatShortcutLabel}
-            />
+            {unoWorkV2 ? null : (
+              <SidebarDNewChatButton
+                onNewChat={handleNewThreadClick}
+                newChatShortcutLabel={newChatShortcutLabel}
+              />
+            )}
             {dShowAddProject ? <SidebarAddProjectButton onAddProject={handleAddProject} /> : null}
             {/* Pinned chats lead the chats, in any grouping (T65, Misha 24.11);
                 not grouped, so each says its project (Misha 30.10). */}
@@ -5222,7 +5231,10 @@ export default function Sidebar() {
               <SidebarGroup className="shrink-0 px-[var(--sidebar-content-inset)] pt-0.5 pb-0 empty:hidden">
                 <SidebarSetupRow />
               </SidebarGroup>
-              <Uno2SidebarNav workbenchSlot={dChatList(false)} />
+              <Uno2SidebarNav
+                workbenchSlot={dChatList(false)}
+                onNewThread={() => handleNewThreadClick()}
+              />
             </>
           ) : (
             <>

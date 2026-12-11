@@ -155,7 +155,7 @@ export function SitesListView() {
   );
 }
 
-function SitesList({
+export function SitesList({
   environmentId,
   sites,
 }: {

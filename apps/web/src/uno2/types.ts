@@ -306,6 +306,10 @@ export interface UpdateBotInput {
   readonly connectors?: readonly string[];
   readonly routing_rules?: readonly BotRoutingRule[];
   readonly workspace_paths?: Readonly<Record<string, string>>;
+  /** Replace the Telegram binding (e.g. `{ connected: false }` to disconnect). */
+  readonly telegram?: BotTelegramBinding;
+  /** A BotFather token: the service checks it and binds the bot's Telegram. */
+  readonly telegram_bot_token?: string;
 }
 
 export interface CreateMemoryFactInput {
@@ -472,30 +476,4 @@ export interface ConnectedComputer {
   readonly boxId?: number | null;
   readonly lastSeenAt?: string | null;
   readonly source: "daemon" | "local-helper" | "thin-connect";
-}
-
-// ── Fluid Apps ────────────────────────────────────────────────────────────────
-
-export type FluidAppCapability =
-  | "cloud_ui"
-  | "spark"
-  | "render_farm"
-  | "local_files"
-  | "local_gpu"
-  | "devices"
-  | "s3_drive"
-  | "kv_data";
-
-export interface FluidAppManifest {
-  readonly id: string;
-  readonly name: string;
-  readonly emoji: string;
-  readonly tagline: string;
-  readonly description: string;
-  readonly status: "live" | "beta" | "ready";
-  readonly featured?: boolean;
-  readonly capabilities: readonly FluidAppCapability[];
-  readonly openRoute?: string;
-  readonly externalUrl?: string;
-  readonly metricsLabel?: string;
 }

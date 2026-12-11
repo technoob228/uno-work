@@ -143,4 +143,33 @@ describe("FluidBotView", () => {
     );
     expect(html).toContain("didn&#x27;t work");
   });
+
+  it("shows a calm error card with Try again when the bot service is down — never samples", () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, retryOnMount: false } },
+    });
+    queryClient
+      .getQueryCache()
+      .build(queryClient, { queryKey: uno2QueryKeys.bots })
+      .setState({
+        status: "error",
+        fetchStatus: "idle",
+        error: new Error("HTTP 503: upstream unavailable"),
+        data: undefined,
+      });
+
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <FluidBotView />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('data-testid="bot-service-error"');
+    expect(html).toContain("Couldn&#x27;t reach your bots.");
+    expect(html).toContain("HTTP 503: upstream unavailable");
+    expect(html).toContain('data-testid="bot-retry"');
+    expect(html).toContain("Try again");
+    expect(html).not.toContain('data-testid="bot-service-unreachable"');
+    expect(html).not.toContain("sample bots");
+    expect(html).not.toContain("Cooper");
+  });
 });

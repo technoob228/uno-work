@@ -110,6 +110,10 @@ import { useAssistantsAvailability } from "../../assistants/useAssistants";
 import { openUploadAndAsk } from "../../newProject/uploadAndAsk";
 import { useDeployLiveCount } from "../../../deployApprovals/deployApprovalsStore";
 import { useChatRequestsWaitingCount } from "../../../chatRequests/chatRequestsStore";
+import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
+import { useUnifiedNeedsYouSummary } from "../../../uno2/useUnifiedNeedsYou";
+import { BotInProgressCards, useActiveBotTasks } from "../../uno2/HomeBotSections";
+import { HomeUniversalComposer } from "../../uno2/HomeUniversalComposer";
 
 const LAYOUT_SCHEMA = Schema.Array(Schema.String);
 /** "Everything else on Home" opened by the person (remembered per device). */
@@ -290,8 +294,12 @@ export function HomeStart({
   // recipe c). Until then the widgets wait, so everything below the box lands
   // at once. Capped (FIRST_SNAPSHOT_MAX_WAIT_MS) for a computer that never answers.
   const firstSnapshotPending = useFirstSnapshotPending();
-  // 01.10: the simple start screen unless Dev mode is on.
+  // 01.10: the simple start screen unless Dev mode is on. Work 2.0 has one
+  // calm Home for everyone (Dev mode's extras live in Settings → Advanced).
+  const v2 = useFeatureFlag("unoWorkV2");
   const devMode = useDevMode();
+  // The sidebar's Home count, item for item: Home's Needs you shows when it does.
+  const needsYou = useUnifiedNeedsYouSummary({ bots: v2 });
   // The same box takes a project (Misha 01.10): Upload a project or a dropped
   // folder / .zip → New project → Upload; once it's on the computer, Uno looks
   // at it and offers to put it online. (The console's ?do=upload: WorkIntentBridge.)
@@ -581,13 +589,19 @@ export function HomeStart({
     }
   };
 
-  if (!devMode) {
-    const widgetBlocks = shown.filter((id) => !isHomeFixedBlockId(id));
+  if (!devMode || v2) {
+    // Work 2.0: Needs you is a section of its own, always there when something
+    // waits — not a second copy among the widgets.
+    const widgetBlocks = shown.filter(
+      (id) => !isHomeFixedBlockId(id) && !(v2 && id === "needs-you"),
+    );
     const waiting = attentionThreads(threads, now, skippedQuestions);
     // A newcomer (no chats yet) gets one box, the pills and one quiet line, nothing else:
     // no greeting, next step, empty sections, widgets or Customize.
     // (The assistant's own chats — Telegram & co — don't count: not on Home.)
+    // Work 2.0: never — Home is the calm home base from the first visit.
     const firstScreen =
+      !v2 &&
       bootstrapped &&
       !layout.editing &&
       !threads.some((thread) => !isAssistantProjectId(thread.projectId));
@@ -725,7 +739,7 @@ export function HomeStart({
             </p>
           ) : null}
         </div>
-        {layout.editing || nextStep.step?.id === "pick_goal" ? null : (
+        {v2 || layout.editing || nextStep.step?.id === "pick_goal" ? null : (
           <HomeNextStepCard
             state={nextStep}
             onStartTask={(prompt, folder) =>
@@ -738,19 +752,30 @@ export function HomeStart({
             onAskUno={(prompt) => void onAskUno(prompt)}
           />
         )}
-        <div className="flex flex-col gap-3">
-          <HomeComposer
+        {v2 ? (
+          <HomeUniversalComposer
             environmentId={environmentId}
-            starters={[]}
             defaultFolder={setupHome.project}
             onStart={onStartTask}
-            placeholder="What do you want to build?"
             onDropProject={dropProject}
           />
-          {ownAgentLine}
-          {ownToolsDialog}
-        </div>
-        {waiting.length > 0 || deployLive > 0 || chatRequestsWaiting > 0 ? (
+        ) : (
+          <div className="flex flex-col gap-3">
+            <HomeComposer
+              environmentId={environmentId}
+              starters={[]}
+              defaultFolder={setupHome.project}
+              onStart={onStartTask}
+              placeholder="What do you want to build?"
+              onDropProject={dropProject}
+            />
+            {ownAgentLine}
+            {ownToolsDialog}
+          </div>
+        )}
+        {(
+          v2 ? needsYou.total > 0 : waiting.length > 0 || deployLive > 0 || chatRequestsWaiting > 0
+        ) ? (
           <section className="flex flex-col gap-2" data-testid="home-needs-you-section">
             <HomeSectionTitle>Needs you</HomeSectionTitle>
             <NeedsYouWidget threads={threads} now={now} />
@@ -761,7 +786,7 @@ export function HomeStart({
             Customize → Add widget brings it back; the choice is the layout's. */}
         {inProgressShown(layout.blocks) ? (
           <section
-            className="hidden flex-col gap-2 has-[[data-testid=home-continue]]:flex"
+            className="hidden flex-col gap-2 has-[[data-testid=home-bot-in-progress]]:flex has-[[data-testid=home-continue]]:flex"
             data-testid="home-in-progress"
           >
             <div className="flex items-center gap-2">
@@ -788,6 +813,7 @@ export function HomeStart({
                 Hide
               </button>
             </div>
+            {v2 ? <HomeBotInProgress now={now} /> : null}
             <ContinueCards threads={threads} now={now} withoutWaiting hideWhenEmpty />
           </section>
         ) : null}
@@ -982,6 +1008,12 @@ function HomeAlsoHere({ goalButtons, assistant }: { goalButtons: boolean; assist
       {assistant ? <HomeUnoEntry /> : null}
     </section>
   );
+}
+
+/** Work 2.0: the bots' running and queued tasks, above the chats in progress. */
+function HomeBotInProgress({ now }: { now: number }) {
+  const tasks = useActiveBotTasks(true);
+  return <BotInProgressCards tasks={tasks} now={now} />;
 }
 
 function HomeSectionTitle({ children }: { children: ReactNode }) {
