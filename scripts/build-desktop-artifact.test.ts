@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { ConfigProvider, Effect, Option } from "effect";
@@ -180,4 +183,16 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.equal(resolved.mockUpdates, false);
     }),
   );
+
+  it("pins @anthropic-ai/claude-agent-sdk to an exact version so unfrozen desktop/cloud installs cannot drift", () => {
+    const serverPkg = JSON.parse(
+      readFileSync(resolve(import.meta.dirname, "../apps/server/package.json"), "utf8"),
+    ) as { dependencies?: Record<string, string> };
+    const sdkSpec = serverPkg.dependencies?.["@anthropic-ai/claude-agent-sdk"] ?? "";
+    assert.match(
+      sdkSpec,
+      /^\d+\.\d+\.\d+$/,
+      `Expected an exact pinned semver for @anthropic-ai/claude-agent-sdk (got "${sdkSpec}"); desktop staging and cloud deploy/install.sh install without bun.lock, so caret ranges silently pull breaking SDK defaults.`,
+    );
+  });
 });
