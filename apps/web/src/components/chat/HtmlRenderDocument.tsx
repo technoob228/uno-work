@@ -50,7 +50,7 @@ import {
 import { chatLinkTarget, openUntrustedLinkExternally } from "../../lib/externalLinks";
 import { useServerKeybindings } from "../../rpc/serverState";
 import { cn, isMacPlatform } from "../../lib/utils";
-import { usePreviewPane } from "../preview/PreviewPaneContext";
+import { useOptionalPreviewPane } from "../preview/PreviewPaneContext";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 
@@ -96,10 +96,16 @@ export function HtmlRenderDocument(props: {
   readonly onContentHeight?: (height: number) => void;
   /** The chat the page is in and who drew it: what it sends goes there. Without it the page can't send. */
   readonly messages?: PageMessageOrigin;
+  /**
+   * Somewhere else to send what the page says (a bot's stream): used instead of
+   * `messages`, with the same focus-and-gesture rule.
+   */
+  readonly onSend?: (text: string) => void | Promise<unknown>;
 }) {
   const theme = useHtmlRenderTheme();
   const composerRef = useComposerHandleContext();
-  const { openUrl } = usePreviewPane();
+  // The panel when there is one (a bot block, a test without it: links open outside).
+  const pane = useOptionalPreviewPane();
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [srcDoc] = useState(() => htmlRenderFrameDocument(withHtmlRenderTheme(props.html, theme)));
   const [loaded, setLoaded] = useState(false);
@@ -151,6 +157,20 @@ export function HtmlRenderDocument(props: {
       // must hold focus too; the page's own 2 s check is a courtesy only.
       const gesture =
         document.activeElement === frame && navigator.userActivation?.isActive === true;
+      if (props.onSend) {
+        if (!gesture) {
+          post(
+            htmlRenderMessageResult(message.id, {
+              ok: false,
+              reason: "Click inside the card to send.",
+            }),
+          );
+          return;
+        }
+        void props.onSend(message.text);
+        post(htmlRenderMessageResult(message.id, { ok: true }));
+        return;
+      }
       const origin = props.messages;
       const delivery = origin
         ? deliverPageMessage({
@@ -177,7 +197,7 @@ export function HtmlRenderDocument(props: {
     if (document.activeElement !== frame || navigator.userActivation?.isActive === false) return;
     const link = readHtmlRenderLinkRequest(event.data);
     if (link !== undefined) {
-      if (chatLinkTarget(link.url) === "own") openUrl(link.url);
+      if (chatLinkTarget(link.url) === "own" && pane) pane.openUrl(link.url);
       else openUntrustedLinkExternally(link.url);
       post(htmlRenderResult(link.id));
       return;

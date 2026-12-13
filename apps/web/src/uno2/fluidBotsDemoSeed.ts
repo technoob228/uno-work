@@ -7,6 +7,7 @@
  * @module uno2/fluidBotsDemoSeed
  */
 import type {
+  BotDoc,
   BotMessage,
   BotMessageRoute,
   BotProfile,
@@ -23,6 +24,8 @@ export interface DemoBotRecord {
   memory: Record<string, { updated_at: string; facts: MemoryFact[] }>;
   schedules: BotSchedule[];
   traces: Record<string, TaskTraceEntry[]>;
+  /** Collaborative cloud docs the person and the bot co-edit. */
+  docs: BotDoc[];
 }
 
 export const DEMO_NOW = "2026-12-10T14:00:00Z";
@@ -33,6 +36,71 @@ export const DEMO_VOICE_ROUTE: BotMessageRoute = {
   model: "gemini-3-flash",
   role: "voice",
 };
+
+const LAUNCH_PLAN_MD = `# Launch Plan — Uno Work 2.0
+
+The new Work for your account first, everyone else after a calm week.
+
+## Checklist
+
+- [x] Bots answer right away, long work goes to tasks
+- [x] Settings in five pages
+- [x] Checks green: lint, types, 42 tests
+- [ ] Roll out to your account
+- [ ] Changelog and docs in the same release
+- [ ] Stage channel
+
+## Phases
+
+| Phase | Who | When |
+| --- | --- | --- |
+| Your account | Misha | Today |
+| Stage channel | Early clients | After 3 quiet days |
+| Everyone | All clients | Next week |
+
+## Sign-off
+
+Misha approves each phase. Roll back with one switch in the console.
+`;
+
+const ROLLOUT_METRICS_CSV = `Day,Active bots,Replies,Tasks done,Errors
+Mon,3,128,14,0
+Tue,3,142,17,1
+Wed,3,156,19,0
+Thu,3,171,22,0
+Fri,3,164,20,0
+`;
+
+const RELEASE_READINESS_HTML = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; padding: 20px; color: #1a1a1a; background: #fff; }
+  h1 { font-size: 16px; font-weight: 600; margin: 0 0 4px; }
+  p { margin: 0 0 16px; color: #666; }
+  ul { list-style: none; margin: 0; padding: 0; border: 1px solid #e5e5e5; border-radius: 10px; }
+  li { display: flex; justify-content: space-between; padding: 10px 14px; border-top: 1px solid #e5e5e5; }
+  li:first-child { border-top: 0; }
+  .done { color: #666; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #111; color: #eee; }
+    ul, li { border-color: #2a2a2a; }
+    p, .done { color: #999; }
+  }
+</style>
+</head>
+<body>
+  <h1>Release readiness</h1>
+  <p>Work 2.0 · your account first</p>
+  <ul>
+    <li><span>Checks</span><span class="done">Green</span></li>
+    <li><span>Docs</span><span class="done">Drafted</span></li>
+    <li><span>Rollout</span><span>Waits for your pick</span></li>
+  </ul>
+</body>
+</html>
+`;
 
 const fact = (
   id: string,
@@ -96,6 +164,22 @@ function seedCooper(): DemoBotRecord {
               { label: "Open Пульт", url: "https://pult.uno4.me/", open_in: "panel" },
               { label: "Changelog", url: "https://uno.place/changelog/", open_in: "external" },
             ],
+            sections: [
+              {
+                heading: "Backups",
+                table: {
+                  columns: ["Backup", "Taken", "Size"],
+                  rows: [
+                    ["Database", "03:00", "2.4 GB"],
+                    ["Files", "03:10", "18 GB"],
+                    ["Config", "03:12", "4 MB"],
+                  ],
+                },
+              },
+            ],
+            actions: [
+              { label: "Restore drill", prompt: "Run a restore drill on the database backup." },
+            ],
           },
         ],
         created_at: "2026-12-10T07:00:00Z",
@@ -130,6 +214,46 @@ function seedCooper(): DemoBotRecord {
         text: "Сборка готова, проверки зелёные:\n\n- `bun lint` — 0 предупреждений\n- `bun typecheck` — чисто\n- 42 теста Work 2.0 прошли\n\nОдин вопрос перед выкаткой.",
         task_ids: ["task_cooper_rollout"],
         route: DEMO_VOICE_ROUTE,
+        blocks: [
+          {
+            kind: "board",
+            id: "block_cooper_launch_board",
+            title: "Work 2.0 launch",
+            columns: [
+              {
+                id: "ready",
+                title: "Ready",
+                items: [
+                  { id: "b1", title: "Bots with live replies" },
+                  { id: "b2", title: "Unified Settings", note: "5 pages instead of 12" },
+                ],
+              },
+              {
+                id: "in_progress",
+                title: "In progress",
+                items: [{ id: "b3", title: "Rollout to your account", tag: "Waits for you" }],
+              },
+              {
+                id: "next",
+                title: "Next",
+                items: [
+                  { id: "b4", title: "Changelog and docs" },
+                  { id: "b5", title: "Stage channel" },
+                ],
+              },
+            ],
+          },
+          {
+            kind: "artifact",
+            id: "block_cooper_launch_plan",
+            doc_id: "doc_launch_plan",
+            title: "Launch Plan.md",
+            doc_kind: "markdown",
+            excerpt: "Checklist, rollout phases and who signs off.",
+            version: 2,
+            action: "updated",
+          },
+        ],
         cards: [
           {
             kind: "choice",
@@ -309,6 +433,41 @@ function seedCooper(): DemoBotRecord {
         },
       ],
     },
+    docs: [
+      {
+        id: "doc_launch_plan",
+        bot_id: "cooper",
+        title: "Launch Plan.md",
+        kind: "markdown",
+        content: LAUNCH_PLAN_MD,
+        version: 2,
+        updated_by: "bot",
+        created_at: "2026-12-10T13:30:00Z",
+        updated_at: "2026-12-10T13:58:00Z",
+      },
+      {
+        id: "doc_rollout_metrics",
+        bot_id: "cooper",
+        title: "Rollout Metrics.csv",
+        kind: "csv",
+        content: ROLLOUT_METRICS_CSV,
+        version: 1,
+        updated_by: "bot",
+        created_at: "2026-12-10T13:45:00Z",
+        updated_at: "2026-12-10T13:45:00Z",
+      },
+      {
+        id: "doc_status_widget",
+        bot_id: "cooper",
+        title: "Release Readiness.html",
+        kind: "html",
+        content: RELEASE_READINESS_HTML,
+        version: 1,
+        updated_by: "bot",
+        created_at: "2026-12-10T13:50:00Z",
+        updated_at: "2026-12-10T13:50:00Z",
+      },
+    ],
   };
 }
 
@@ -454,6 +613,7 @@ function seedUno(): DemoBotRecord {
         },
       ],
     },
+    docs: [],
   };
 }
 
@@ -581,6 +741,7 @@ function seedSeersite(): DemoBotRecord {
         },
       ],
     },
+    docs: [],
   };
 }
 

@@ -20,7 +20,20 @@ vi.mock("../ui/sidebar", () => ({
   ),
 }));
 
+vi.mock("./WorkspaceComputerControls", () => ({ useWorkspaceEnvironmentId: () => null }));
+
 const { FluidBotView } = await import("./FluidBotView");
+const { PreviewPaneProvider } = await import("../preview/PreviewPaneContext");
+
+async function cooperClient() {
+  const demo = createDemoFluidBotsStore();
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  queryClient.setQueryData(uno2QueryKeys.bots, await demo.listBots());
+  queryClient.setQueryData(uno2QueryKeys.botStream("cooper"), await demo.getStream("cooper"));
+  queryClient.setQueryData(uno2QueryKeys.botTasks("cooper"), await demo.listTasks("cooper"));
+  queryClient.setQueryData(uno2QueryKeys.botDocs("cooper"), await demo.listDocs("cooper"));
+  return { demo, queryClient };
+}
 
 describe("FluidBotView", () => {
   it("renders Cooper's conversation with cards, one task line, Settings and Memory", async () => {
@@ -171,5 +184,94 @@ describe("FluidBotView", () => {
     expect(html).not.toContain('data-testid="bot-service-unreachable"');
     expect(html).not.toContain("sample bots");
     expect(html).not.toContain("Cooper");
+  });
+
+  it("is a co-working canvas: Docs, the panel toggle, a board and the doc it made", async () => {
+    const { queryClient } = await cooperClient();
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <PreviewPaneProvider>
+          <FluidBotView botId="cooper" />
+        </PreviewPaneProvider>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('data-testid="bot-docs-menu"');
+    expect(html).toContain('data-testid="toggle-bot-panel"');
+    expect(html).toMatch(
+      /data-testid="toggle-bot-panel"[^>]*aria-pressed="false"|aria-pressed="false"[^>]*data-testid="toggle-bot-panel"/,
+    );
+    expect(html).toContain('data-testid="bot-block-board-block_cooper_launch_board"');
+    expect(html).toContain('data-testid="bot-block-artifact-block_cooper_launch_plan"');
+    expect(html).toContain("Document · v2 · Updated");
+    // The overnight report brings its table and a follow-up.
+    expect(html).toContain("Restore drill");
+    // Nothing is open on the right yet, so nothing rides along with a message.
+    expect(html).not.toContain("Working on:");
+    // A clean header: no computer chip or terminal next to the bot.
+    expect(html).not.toContain("computer-connection-chip");
+    expect(html).not.toContain('data-testid="home-terminal"');
+    expect(html).not.toMatch(/bot_doc|remote_cow|computer:395/);
+    expect(html).not.toMatch(/border-l-[2-9]|border-s-[2-9]|shadow-\[inset/);
+  });
+
+  it("hides the panel toggle outside Work's panel, and Docs when the bot has none", async () => {
+    const { queryClient } = await cooperClient();
+    queryClient.setQueryData(uno2QueryKeys.botDocs("cooper"), []);
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <FluidBotView botId="cooper" />
+      </QueryClientProvider>,
+    );
+    expect(html).not.toContain('data-testid="toggle-bot-panel"');
+    expect(html).not.toContain('data-testid="bot-docs-menu"');
+  });
+
+  it("renders a system message with cards and blocks like a report, a bare one as a caption", async () => {
+    const { demo, queryClient } = await cooperClient();
+    const stream = await demo.getStream("cooper");
+    const now = "2026-12-13T09:00:00Z";
+    queryClient.setQueryData(uno2QueryKeys.botStream("cooper"), {
+      ...stream,
+      messages: [
+        {
+          id: "sys_plain",
+          bot_id: "cooper",
+          seq: 100,
+          sender: "system",
+          text: "Cooper was renamed",
+          created_at: now,
+        },
+        {
+          id: "sys_report",
+          bot_id: "cooper",
+          seq: 101,
+          sender: "system",
+          text: "Scheduled: morning check",
+          created_at: now,
+          cards: [{ kind: "report", id: "rep_sys", title: "Morning check", summary: "All green." }],
+          blocks: [
+            {
+              kind: "artifact",
+              id: "art_sys",
+              doc_id: "doc_rollout_metrics",
+              title: "Rollout metrics",
+              doc_kind: "csv",
+              version: 1,
+            },
+          ],
+        },
+      ],
+    });
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <FluidBotView botId="cooper" />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain("Cooper was renamed");
+    expect(html).not.toContain('data-testid="bot-message-sys_plain"');
+    expect(html).toContain('data-testid="bot-message-sys_report"');
+    expect(html).toContain("Scheduled: morning check");
+    expect(html).toContain('data-testid="bot-report-card-rep_sys"');
+    expect(html).toContain('data-testid="bot-block-artifact-art_sys"');
   });
 });

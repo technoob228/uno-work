@@ -37,7 +37,6 @@ import {
   Uno2Row,
   Uno2Section,
 } from "./uno2Layout";
-import { WorkspaceComputerControls } from "./WorkspaceComputerControls";
 
 export const BOT_SETTINGS_TABS = [
   { id: "general", label: "General" },
@@ -348,7 +347,7 @@ export function BotSettingsView(props: { readonly botId: string; readonly tab: B
     });
 
   return (
-    <Uno2Page testId="bot-settings-view" width="wide" actions={<WorkspaceComputerControls />}>
+    <Uno2Page testId="bot-settings-view" width="wide">
       <div className="flex flex-col gap-4">
         <Link
           to="/bots/$botId"

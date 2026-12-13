@@ -4,8 +4,9 @@
  * - `choice` — a crisp question with clickable options. The recommended one
  *   is quietly emphasised; a click answers at once (resuming the waiting task)
  *   and the card shows what was chosen.
- * - `report` — title, one-line summary, a hairline metrics strip and links;
- *   `open_in: "panel"` opens right inside Uno Work's right panel.
+ * - `report` — title, one-line summary, a hairline metrics strip, optional
+ *   sections (Markdown and small tables), links (`open_in: "panel"` opens in
+ *   Uno Work's right panel) and follow-up actions that send a prompt.
  *
  * One bordered card, monochrome, no side stripes, no pills.
  *
@@ -15,9 +16,20 @@ import { CheckIcon, ExternalLinkIcon, PanelRightIcon } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
-import type { BotCard, BotChoiceCard, BotChoiceOption, BotReportCard } from "../../uno2/types";
+import type {
+  BotCard,
+  BotChoiceCard,
+  BotChoiceOption,
+  BotReportAction,
+  BotReportCard,
+  BotReportSection,
+} from "../../uno2/types";
+import { BotMarkdownTable, BotMessageContent, withContentKeys } from "./BotMessageContent";
 import { openExternal, usePanelOpener } from "./usePanelOpener";
 import { StatusDot } from "./uno2Layout";
+
+/** Sends a follow-up to the bot (a report action, a form, a page in a card). */
+export type BotPromptSender = (text: string) => Promise<void> | void;
 
 /** What an option sends back: its value, else its label. */
 export function choiceAnswer(option: BotChoiceOption): string {
@@ -169,10 +181,76 @@ function ChoiceCardView(props: {
   );
 }
 
-function ReportCardView(props: { readonly card: BotReportCard }) {
+function ReportSectionView(props: { readonly section: BotReportSection }) {
+  const { section } = props;
+  return (
+    <div className="flex flex-col gap-2.5 border-t border-border px-4 py-3.5">
+      {section.heading ? (
+        <p className="text-[13px] font-medium text-foreground">{section.heading}</p>
+      ) : null}
+      {section.markdown?.trim() ? (
+        <div className="text-[13.5px] [&>div]:gap-2 [&>div]:text-[13.5px] [&>div]:leading-6">
+          <BotMessageContent text={section.markdown} />
+        </div>
+      ) : null}
+      {section.table && section.table.columns.length > 0 ? (
+        <BotMarkdownTable headers={section.table.columns} rows={section.table.rows} />
+      ) : null}
+    </div>
+  );
+}
+
+function ReportActions(props: {
+  readonly actions: readonly BotReportAction[];
+  readonly onSendPrompt: BotPromptSender;
+}) {
+  const [sent, setSent] = useState<string | null>(null);
+  const send = async (action: BotReportAction) => {
+    if (sent) return;
+    setSent(action.label);
+    try {
+      await props.onSendPrompt(action.prompt?.trim() || action.label);
+    } catch {
+      setSent(null);
+    }
+  };
+  return (
+    <div
+      className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3"
+      data-testid="bot-report-actions"
+    >
+      {props.actions.map((action) => (
+        <button
+          key={action.label}
+          type="button"
+          disabled={sent !== null}
+          onClick={() => void send(action)}
+          aria-pressed={sent === action.label}
+          className={cn(
+            "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-colors disabled:cursor-default [&_svg]:size-3.5",
+            action.recommended
+              ? "bg-foreground text-background hover:bg-foreground/90"
+              : "border border-border bg-background text-foreground hover:bg-muted/50",
+            sent !== null && sent !== action.label && "opacity-45",
+          )}
+        >
+          {sent === action.label ? <CheckIcon /> : null}
+          {action.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function ReportCardView(props: {
+  readonly card: BotReportCard;
+  readonly onSendPrompt?: BotPromptSender | undefined;
+}) {
   const openInPanel = usePanelOpener();
   const metrics = props.card.metrics ?? [];
   const links = props.card.links ?? [];
+  const sections = withContentKeys(props.card.sections ?? [], (section) => JSON.stringify(section));
+  const actions = props.card.actions ?? [];
   return (
     <section
       className="overflow-hidden rounded-xl border border-border bg-card"
@@ -201,6 +279,9 @@ function ReportCardView(props: { readonly card: BotReportCard }) {
           ))}
         </dl>
       ) : null}
+      {sections.map(({ key, item }) => (
+        <ReportSectionView key={key} section={item} />
+      ))}
       {links.length > 0 ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border px-4 py-2.5">
           {links.map((link) => {
@@ -223,6 +304,9 @@ function ReportCardView(props: { readonly card: BotReportCard }) {
           })}
         </div>
       ) : null}
+      {actions.length > 0 && props.onSendPrompt ? (
+        <ReportActions actions={actions} onSendPrompt={props.onSendPrompt} />
+      ) : null}
     </section>
   );
 }
@@ -230,6 +314,7 @@ function ReportCardView(props: { readonly card: BotReportCard }) {
 export function BotCards(props: {
   readonly cards: readonly BotCard[];
   readonly onChoose: (card: BotChoiceCard, option: BotChoiceOption) => Promise<void>;
+  readonly onSendPrompt?: BotPromptSender;
 }) {
   if (props.cards.length === 0) return null;
   return (
@@ -238,7 +323,7 @@ export function BotCards(props: {
         card.kind === "choice" ? (
           <ChoiceCardView key={card.id} card={card} onChoose={props.onChoose} />
         ) : (
-          <ReportCardView key={card.id} card={card} />
+          <ReportCardView key={card.id} card={card} onSendPrompt={props.onSendPrompt} />
         ),
       )}
     </div>

@@ -12,6 +12,7 @@ import type { BrowserLivePage, EnvironmentId, ProjectId } from "@t3tools/contrac
 import { BROWSER_LIVE_SETUP_PAGE_ID } from "@t3tools/contracts";
 
 import { DEMO, demoHooks, useDemoSwitch } from "../../demo/demoFlag";
+import type { BotDoc, BotDocKind } from "../../uno2/types";
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { useIsMobile } from "../../hooks/useMediaQuery";
 import { recordFileOpened } from "../files/filesApi";
@@ -38,6 +39,7 @@ import {
   setPanelOpen,
   togglePanelOpen,
   updatePanelView,
+  updateTab,
   type PanelOpenSource,
   type PreviewBucketState,
   type PreviewStates,
@@ -103,6 +105,53 @@ export interface PreviewFile {
   livePageId?: string;
   /** Вкладку открыл агент (а не человек) — маленький значок в ряду вкладок. */
   openedBy?: "agent";
+  /** A bot's cloud doc (not a file of a computer): edited and saved through the bot service. */
+  botDoc?: PreviewBotDocMeta;
+}
+
+/** Where a cloud bot doc tab saves to, and which version it shows. */
+export interface PreviewBotDocMeta {
+  readonly botId: string;
+  readonly docId: string;
+  readonly docKind: BotDocKind;
+  readonly version: number;
+  readonly updatedBy?: "bot" | "user";
+  readonly language?: string;
+}
+
+export function botDocTabId(botId: string, docId: string): string {
+  return `botdoc:${botId}:${docId}`;
+}
+
+export function isBotDocTab(
+  file: Pick<PreviewFile, "botDoc">,
+): file is Pick<PreviewFile, "botDoc"> & { botDoc: PreviewBotDocMeta } {
+  return file.botDoc !== undefined;
+}
+
+const BOT_DOC_PREVIEW_KIND: Readonly<Record<BotDocKind, PreviewFileKind>> = {
+  markdown: "md",
+  html: "html",
+  csv: "csv",
+  code: "text",
+};
+
+/** A bot's cloud doc as a panel tab: one tab per doc, the same id for every version. */
+export function makeBotDocFile(doc: BotDoc): PreviewFile {
+  return {
+    id: botDocTabId(doc.bot_id, doc.id),
+    name: doc.title,
+    kind: BOT_DOC_PREVIEW_KIND[doc.kind],
+    content: doc.content,
+    botDoc: {
+      botId: doc.bot_id,
+      docId: doc.id,
+      docKind: doc.kind,
+      version: doc.version,
+      updatedBy: doc.updated_by,
+      ...(doc.language ? { language: doc.language } : {}),
+    },
+  };
 }
 
 export function isBrowserTab(file: Pick<PreviewFile, "kind">): boolean {
@@ -402,6 +451,8 @@ interface PreviewPaneState {
   startEditing: (id: string) => void;
   cancelEditing: () => void;
   applyEditedContent: (id: string, content: string) => void;
+  /** Change an open tab in place (a saved bot doc: content and version). */
+  updateFile: (id: string, updater: (file: PreviewFile) => PreviewFile) => void;
   setCurrentChatContext: (context: {
     projectKey: string | null;
     projectCwd: string | null;
@@ -783,6 +834,13 @@ export function PreviewPaneProvider({ children }: { children: ReactNode }) {
     [currentTarget],
   );
 
+  const updateFile = useCallback(
+    (id: string, updater: (file: PreviewFile) => PreviewFile) => {
+      transition((prev) => updateTab(prev, currentTarget, id, updater));
+    },
+    [currentTarget, transition],
+  );
+
   const setActiveFile = useCallback(
     (id: string) => {
       updateViewState((current) =>
@@ -914,6 +972,7 @@ export function PreviewPaneProvider({ children }: { children: ReactNode }) {
       startEditing,
       cancelEditing,
       applyEditedContent,
+      updateFile,
       setCurrentChatContext,
       leaveChat,
     }),
@@ -953,6 +1012,7 @@ export function PreviewPaneProvider({ children }: { children: ReactNode }) {
       startEditing,
       cancelEditing,
       applyEditedContent,
+      updateFile,
       setCurrentChatContext,
       leaveChat,
     ],
@@ -989,7 +1049,23 @@ export interface ChatPanelContext {
  * панель экземпляр), ничего не проставляем.
  */
 export function useChatPanelContext(context: ChatPanelContext | null): void {
-  const { setCurrentChatContext, leaveChat } = usePreviewPane();
+  useChatPanelContextOn(usePreviewPane(), context);
+}
+
+/**
+ * The same, safe outside `PreviewPaneProvider` (isolated views and tests):
+ * without a panel there is nothing to tell.
+ */
+export function useOptionalChatPanelContext(context: ChatPanelContext | null): void {
+  useChatPanelContextOn(useOptionalPreviewPane(), context);
+}
+
+function useChatPanelContextOn(
+  pane: Pick<PreviewPaneState, "setCurrentChatContext" | "leaveChat"> | null,
+  context: ChatPanelContext | null,
+): void {
+  const setCurrentChatContext = pane?.setCurrentChatContext ?? null;
+  const leaveChat = pane?.leaveChat ?? null;
   const active = context !== null;
   const projectKey = context?.projectKey ?? null;
   const projectCwd = context?.projectCwd ?? null;
@@ -997,7 +1073,7 @@ export function useChatPanelContext(context: ChatPanelContext | null): void {
   const environmentId = context?.environmentId ?? null;
   const threadId = context?.threadId ?? null;
   useEffect(() => {
-    if (!active) return;
+    if (!active || !setCurrentChatContext || !leaveChat) return;
     setCurrentChatContext({ projectKey, projectCwd, projectId, environmentId, threadId });
     return () => {
       if (threadId) leaveChat(threadId);

@@ -16,6 +16,8 @@ export function HtmlRenderDialog(props: {
   readonly title: string;
   readonly onClose: () => void;
   readonly messages?: PageMessageOrigin;
+  /** Send what the page says somewhere else (a bot's stream); see `HtmlRenderDocument`. */
+  readonly onSend?: (text: string) => void | Promise<unknown>;
 }) {
   const { onClose } = props;
   const [zoom, setZoom] = useState(1);
@@ -51,6 +53,7 @@ export function HtmlRenderDialog(props: {
             title={props.title}
             className="block size-full"
             {...(props.messages ? { messages: props.messages } : {})}
+            {...(props.onSend ? { onSend: props.onSend } : {})}
           />
         </div>
       </div>

@@ -9,13 +9,18 @@
 import { type FluidBotsClient, inboxItemIdFor, isActiveBotTask } from "./fluidBotsApi";
 import { DEMO_VOICE_ROUTE, type DemoBotRecord, seedDemoBots } from "./fluidBotsDemoSeed";
 import type {
+  BotBlock,
   BotCard,
+  BotDoc,
+  BotDocSummary,
   BotInboxItem,
   BotMessage,
+  BotPanelAction,
   BotProfile,
   BotSchedule,
   BotTask,
   MemoryFact,
+  SendBotMessageInput,
 } from "./types";
 
 function slugifyId(name: string): string {
@@ -30,6 +35,87 @@ function shouldSpawnDemoTask(text: string): boolean {
   return /(сделай|запусти|почини|проверь|рендер|собери|разверни|обнови|исправь|build|fix|run|deploy|test|check|render|review)/i.test(
     text,
   );
+}
+
+/** One calm line of a doc for the saved docs list: no Markdown marks, no tags. */
+export function docExcerpt(doc: Pick<BotDoc, "kind" | "content">): string {
+  const text =
+    doc.kind === "html"
+      ? doc.content.replaceAll(/<(style|script)[\s\S]*?<\/\1>/gi, " ").replaceAll(/<[^>]+>/g, " ")
+      : doc.content;
+  const line =
+    text
+      .split("\n")
+      .map((row) =>
+        row
+          .replace(/^\s*(#+|[-*]\s+\[[ x]\]|[-*]|\|)\s*/i, "")
+          .replaceAll(/[*_`|]/g, " ")
+          .replaceAll(/\s+/g, " ")
+          .trim(),
+      )
+      .find((row) => row.length > 0 && !/^-+$/.test(row)) ?? "";
+  return line.length > 120 ? `${line.slice(0, 119).trimEnd()}…` : line;
+}
+
+function docSummary(doc: BotDoc): BotDocSummary {
+  return {
+    id: doc.id,
+    bot_id: doc.bot_id,
+    title: doc.title,
+    kind: doc.kind,
+    ...(doc.language ? { language: doc.language } : {}),
+    excerpt: docExcerpt(doc),
+    version: doc.version,
+    updated_by: doc.updated_by,
+    updated_at: doc.updated_at,
+  };
+}
+
+function artifactBlock(doc: BotDoc, action: "created" | "updated"): BotBlock {
+  return {
+    kind: "artifact",
+    id: `block_${doc.id}_v${doc.version}`,
+    doc_id: doc.id,
+    title: doc.title,
+    doc_kind: doc.kind,
+    excerpt: docExcerpt(doc),
+    version: doc.version,
+    action,
+  };
+}
+
+function openDocAction(doc: BotDoc): BotPanelAction {
+  return { action: "open", doc_id: doc.id, title: doc.title, kind: doc.kind };
+}
+
+const OPEN_INTENT = /\b(open|show)\b|открой|покажи/i;
+const DRAFT_INTENT =
+  /\b(draft|write up|create (a )?doc)|набросай|черновик|создай документ|напиши план/i;
+const EDIT_INTENT =
+  /\b(add|update|edit|change|fix|rewrite)\b|добавь|обнови|поправь|измени|перепиши/i;
+
+/** The doc the person names (`open the launch plan`), by title words. */
+function findMentionedDoc(docs: readonly BotDoc[], text: string): BotDoc | undefined {
+  const lower = text.toLowerCase();
+  return docs.find((doc) => {
+    const words = doc.title
+      .replace(/\.[a-z]+$/i, "")
+      .toLowerCase()
+      .split(/[^a-z0-9а-яё]+/i)
+      .filter((word) => word.length > 3);
+    return words.some((word) => lower.includes(word));
+  });
+}
+
+function draftTitle(text: string): string {
+  const topic = text
+    .replace(DRAFT_INTENT, "")
+    .replace(/^[\s:,-]*(a|an|the|for|про|для)?\s*/i, "")
+    .trim()
+    .replace(/[.!?]+$/, "");
+  const words = topic.split(/\s+/).filter(Boolean).slice(0, 5).join(" ");
+  const title = words ? words.charAt(0).toUpperCase() + words.slice(1) : "Draft";
+  return `${title}.md`;
 }
 
 function parseHermesMemoryFacts(memoryMd: string | undefined, now: string): MemoryFact[] {
@@ -124,6 +210,95 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
     const schedule = rec.schedules.find((item) => item.id === scheduleId);
     if (!schedule) throw new Error(`Schedule "${scheduleId}" not found.`);
     return schedule;
+  };
+  const requireDoc = (rec: DemoBotRecord, docId: string): BotDoc => {
+    const doc = rec.docs.find((item) => item.id === docId);
+    if (!doc) throw new Error(`Doc "${docId}" not found.`);
+    return doc;
+  };
+  const saveDoc = (rec: DemoBotRecord, doc: BotDoc): BotDoc => {
+    rec.docs = rec.docs.some((item) => item.id === doc.id)
+      ? rec.docs.map((item) => (item.id === doc.id ? doc : item))
+      : [...rec.docs, doc];
+    return doc;
+  };
+  /**
+   * Replies about docs, like the real voice: open one, draft one, or change
+   * the one open on the right. Null — an ordinary message.
+   */
+  const docReply = (
+    rec: DemoBotRecord,
+    input: SendBotMessageInput,
+    now: string,
+  ): Omit<BotMessage, "seq" | "id"> | null => {
+    const text = input.text.trim();
+    const panel = input.active_panel;
+    const panelDoc =
+      panel?.source === "bot_doc" && panel.doc_id
+        ? rec.docs.find((doc) => doc.id === panel.doc_id)
+        : undefined;
+    if (panelDoc && EDIT_INTENT.test(text)) {
+      const updated = saveDoc(rec, {
+        ...panelDoc,
+        content:
+          panelDoc.kind === "csv"
+            ? panelDoc.content
+            : `${panelDoc.content.trimEnd()}\n\n${panelDoc.kind === "markdown" ? "- " : ""}${text}\n`,
+        version: panelDoc.version + 1,
+        updated_by: "bot",
+        updated_at: now,
+      });
+      return {
+        sender: "bot",
+        text: `Updated **${updated.title}** — it's open on the right.`,
+        blocks: [artifactBlock(updated, "updated")],
+        panel_action: openDocAction(updated),
+        route: DEMO_VOICE_ROUTE,
+        created_at: now,
+      };
+    }
+    if (DRAFT_INTENT.test(text)) {
+      const created = saveDoc(rec, {
+        id: nextId("doc"),
+        bot_id: rec.profile.id,
+        title: draftTitle(text),
+        kind: "markdown",
+        content: `# ${draftTitle(text).replace(/\.md$/, "")}\n\n${text}\n\n## Next steps\n\n- [ ] Review together\n`,
+        version: 1,
+        updated_by: "bot",
+        created_at: now,
+        updated_at: now,
+      });
+      return {
+        sender: "bot",
+        text: `Drafted **${created.title}**. Edit it on the right — I'll see your changes.`,
+        blocks: [artifactBlock(created, "created")],
+        panel_action: openDocAction(created),
+        route: DEMO_VOICE_ROUTE,
+        created_at: now,
+      };
+    }
+    const mentioned = OPEN_INTENT.test(text) ? findMentionedDoc(rec.docs, text) : undefined;
+    if (mentioned) {
+      return {
+        sender: "bot",
+        text: `Here's **${mentioned.title}**.`,
+        panel_action: openDocAction(mentioned),
+        route: DEMO_VOICE_ROUTE,
+        created_at: now,
+      };
+    }
+    if (panel) {
+      return {
+        sender: "bot",
+        text: `Looking at **${panel.title}** with you. ${
+          panel.updated_by_user ? "I see your latest edits. " : ""
+        }Tell me what to change and I'll do it there.`,
+        route: DEMO_VOICE_ROUTE,
+        created_at: now,
+      };
+    }
+    return null;
   };
   const appendMessage = (rec: DemoBotRecord, msg: Omit<BotMessage, "seq" | "id">): BotMessage => {
     const seq = (rec.messages.at(-1)?.seq ?? 0) + 1;
@@ -228,6 +403,7 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
         },
         schedules: [],
         traces: {},
+        docs: [],
       });
       return profile;
     },
@@ -280,6 +456,11 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
       const now = new Date().toISOString();
       const text = input.text.trim();
       appendMessage(rec, { sender: "user", text, created_at: now });
+      const aboutDocs = docReply(rec, input, now);
+      if (aboutDocs) {
+        const reply = appendMessage(rec, aboutDocs);
+        return { reply, spawned_tasks: [], steered_tasks: [], memory_updates: [] };
+      }
       const spawned = shouldSpawnDemoTask(text)
         ? [startTask(rec, { title: text, project: input.project_hint || rec.profile.projects[0] })]
         : [];
@@ -453,6 +634,48 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
         created_at: now,
       });
       return { schedule, task };
+    },
+    async listDocs(botId) {
+      return requireBot(botId)
+        .docs.toSorted((a, b) => b.updated_at.localeCompare(a.updated_at))
+        .map(docSummary);
+    },
+    async createDoc(botId, input) {
+      const rec = requireBot(botId);
+      const now = new Date().toISOString();
+      return saveDoc(rec, {
+        id: nextId("doc"),
+        bot_id: botId,
+        title: input.title.trim() || "Untitled",
+        kind: input.kind,
+        ...(input.language ? { language: input.language } : {}),
+        content: input.content,
+        version: 1,
+        updated_by: input.updated_by ?? "user",
+        created_at: now,
+        updated_at: now,
+      });
+    },
+    async getDoc(botId, docId) {
+      return requireDoc(requireBot(botId), docId);
+    },
+    async updateDoc(botId, docId, patch) {
+      const rec = requireBot(botId);
+      const existing = requireDoc(rec, docId);
+      return saveDoc(rec, {
+        ...existing,
+        ...(patch.title !== undefined ? { title: patch.title.trim() || existing.title } : {}),
+        ...(patch.content !== undefined ? { content: patch.content } : {}),
+        ...(patch.kind !== undefined ? { kind: patch.kind } : {}),
+        ...(patch.language !== undefined ? { language: patch.language } : {}),
+        version: existing.version + 1,
+        updated_by: patch.updated_by ?? "user",
+        updated_at: new Date().toISOString(),
+      });
+    },
+    async deleteDoc(botId, docId) {
+      const rec = requireBot(botId);
+      rec.docs = rec.docs.filter((item) => item.id !== docId);
     },
     async getInbox() {
       const items = [...bots.values()]

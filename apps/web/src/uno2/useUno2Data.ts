@@ -28,6 +28,7 @@ import type {
   BotStreamResponse,
   BotTask,
   CreateAISourceInput,
+  CreateBotDocInput,
   CreateBotInput,
   CreateBotScheduleInput,
   CreateMemoryFactInput,
@@ -37,6 +38,7 @@ import type {
   SendBotMessageInput,
   SteerTaskInput,
   UpdateAISourceInput,
+  UpdateBotDocInput,
   UpdateBotInput,
   UpdateBotScheduleInput,
 } from "./types";
@@ -61,6 +63,8 @@ export const uno2QueryKeys = {
   botMemory: (botId: string) => ["uno2", "bots", botId, "memory"] as const,
   allBotTasks: ["uno2", "bots", "all-tasks"] as const,
   botSchedules: (botId: string) => ["uno2", "bots", botId, "schedules"] as const,
+  botDocs: (botId: string) => ["uno2", "bots", botId, "docs"] as const,
+  botDoc: (botId: string, docId: string) => ["uno2", "bots", botId, "docs", docId] as const,
   allBotSchedules: ["uno2", "bots", "all-schedules"] as const,
   taskTrace: (botId: string, taskId: string) =>
     ["uno2", "bots", botId, "tasks", taskId, "trace"] as const,
@@ -244,6 +248,8 @@ export function useBotMutations() {
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(botId) }),
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botTasks(botId) }),
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botMemory(botId) }),
+      // A reply may have created or changed a doc: the saved docs list stays fresh.
+      queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botDocs(botId) }),
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotTasks }),
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.inbox }),
     ]);
@@ -363,6 +369,51 @@ export function useBotInboxMutations() {
 }
 
 // ── Schedules ─────────────────────────────────────────────────────────────────
+
+// ── Cloud docs ────────────────────────────────────────────────────────────────
+
+/** The bot's saved cloud docs (summaries; the full doc is fetched on open). */
+export function useBotDocs(botId: string | null) {
+  return useQuery({
+    queryKey: uno2QueryKeys.botDocs(botId ?? ""),
+    queryFn: () => getSharedFluidBotsClient().listDocs(botId!),
+    enabled: Boolean(botId),
+    staleTime: 10_000,
+    retry: retryUnlessAuth,
+  });
+}
+
+export function useBotDocMutations(botId: string | null) {
+  const queryClient = useQueryClient();
+  const requireBotId = () => {
+    if (!botId) throw new Error("No bot selected.");
+    return botId;
+  };
+  const refresh = (targetBotId: string) =>
+    queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botDocs(targetBotId) });
+
+  const create = useMutation({
+    mutationFn: (input: CreateBotDocInput) =>
+      getSharedFluidBotsClient().createDoc(requireBotId(), input),
+    onSuccess: (doc) => refresh(doc.bot_id || requireBotId()),
+  });
+
+  const update = useMutation({
+    mutationFn: (vars: { readonly docId: string; readonly patch: UpdateBotDocInput }) =>
+      getSharedFluidBotsClient().updateDoc(requireBotId(), vars.docId, vars.patch),
+    onSuccess: (doc) => {
+      queryClient.setQueryData(uno2QueryKeys.botDoc(doc.bot_id, doc.id), doc);
+      return refresh(doc.bot_id || requireBotId());
+    },
+  });
+
+  const remove = useMutation({
+    mutationFn: (docId: string) => getSharedFluidBotsClient().deleteDoc(requireBotId(), docId),
+    onSuccess: () => refresh(requireBotId()),
+  });
+
+  return { create, update, remove };
+}
 
 export function useBotSchedules(botId: string | null) {
   return useQuery({

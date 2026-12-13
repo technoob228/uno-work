@@ -62,11 +62,7 @@ vi.mock("../computer/useComputerProgramsDialogs", () => ({
   }),
 }));
 
-vi.mock("./WorkspaceComputerControls", () => ({
-  WorkspaceComputerControls: (props: { terminal?: boolean }) => (
-    <div data-testid="workspace-computer-controls" data-terminal={String(props.terminal)} />
-  ),
-}));
+vi.mock("./WorkspaceComputerControls", () => ({ useWorkspaceEnvironmentId: () => null }));
 
 vi.mock("../../hooks/useActiveMachine", () => ({
   useActiveMachine: () => ({ environmentId: null }),
@@ -191,8 +187,10 @@ describe("Uno Work 2.0 screens", () => {
     expect(html).toContain('data-inline-store="true"');
     expect(html).toContain('data-inline-details="true"');
     expect(html).toContain('data-testid="program-dialogs-stub"');
-    // The computer and its Terminal, one click away in the top bar.
-    expect(html).toContain('data-testid="workspace-computer-controls" data-terminal="true"');
+    // A clean header: the computer lives in Settings, Terminal in ⌘K.
+    expect(html).not.toContain("workspace-computer-controls");
+    expect(html).not.toContain('data-testid="home-terminal"');
+    expect(html).not.toContain('data-testid="computer-connection-chip"');
     // Calm segmented tabs, Sites with its live count; Apps is the one open.
     expect(html).toMatch(
       /data-testid="apps-sites-tab-apps"[^>]*aria-selected="true"|aria-selected="true"[^>]*data-testid="apps-sites-tab-apps"/,

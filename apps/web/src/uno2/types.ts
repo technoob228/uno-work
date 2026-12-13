@@ -183,6 +183,25 @@ export interface BotReportLink {
   readonly open_in?: "panel" | "external";
 }
 
+export interface BotReportTable {
+  readonly columns: readonly string[];
+  readonly rows: readonly (readonly string[])[];
+}
+
+/** A titled part of a report: Markdown and/or a small table. */
+export interface BotReportSection {
+  readonly heading?: string;
+  readonly markdown?: string;
+  readonly table?: BotReportTable;
+}
+
+/** A follow-up the report offers: one click sends `prompt ?? label` to the bot. */
+export interface BotReportAction {
+  readonly label: string;
+  readonly prompt?: string;
+  readonly recommended?: boolean;
+}
+
 export interface BotReportCard {
   readonly kind: "report";
   readonly id: string;
@@ -190,6 +209,8 @@ export interface BotReportCard {
   readonly summary: string;
   readonly metrics?: readonly BotReportMetric[];
   readonly links?: readonly BotReportLink[];
+  readonly sections?: readonly BotReportSection[];
+  readonly actions?: readonly BotReportAction[];
 }
 
 export type BotCard = BotChoiceCard | BotReportCard;
@@ -201,6 +222,162 @@ export interface BotMessageRoute {
   readonly role?: AISourceRole;
 }
 
+// ── Collaborative cloud docs (BOT_WORKSPACE_CANVAS_SPEC §2.1) ────────────────
+
+export type BotDocKind = "markdown" | "html" | "csv" | "code";
+
+export type BotDocAuthor = "bot" | "user";
+
+/** A document the person and the bot co-edit; it lives with the bot, not on a computer. */
+export interface BotDoc {
+  readonly id: string;
+  readonly bot_id: string;
+  readonly title: string;
+  readonly kind: BotDocKind;
+  /** `ts`, `sql`, `json`… when `kind === "code"`. */
+  readonly language?: string;
+  readonly content: string;
+  readonly version: number;
+  readonly updated_by: BotDocAuthor;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+export interface BotDocSummary {
+  readonly id: string;
+  readonly bot_id: string;
+  readonly title: string;
+  readonly kind: BotDocKind;
+  readonly language?: string;
+  readonly excerpt: string;
+  readonly version: number;
+  readonly updated_by: BotDocAuthor;
+  readonly updated_at: string;
+}
+
+export interface CreateBotDocInput {
+  readonly title: string;
+  readonly kind: BotDocKind;
+  readonly content: string;
+  readonly language?: string;
+  readonly updated_by?: BotDocAuthor;
+}
+
+export interface UpdateBotDocInput {
+  readonly title?: string;
+  readonly content?: string;
+  readonly kind?: BotDocKind;
+  readonly language?: string;
+  readonly updated_by?: BotDocAuthor;
+}
+
+// ── Dynamic message blocks (BOT_WORKSPACE_CANVAS_SPEC §2.2) ──────────────────
+
+export interface BotFormField {
+  readonly name: string;
+  readonly label: string;
+  readonly kind: "text" | "textarea" | "select" | "checkbox" | "number";
+  readonly placeholder?: string;
+  readonly required?: boolean;
+  readonly default_value?: string | boolean;
+  /** For `select`. */
+  readonly options?: readonly string[];
+}
+
+export interface BotBoardItem {
+  readonly id: string;
+  readonly title: string;
+  readonly note?: string;
+  readonly tag?: string;
+}
+
+export interface BotBoardColumn {
+  readonly id: string;
+  readonly title: string;
+  readonly items: readonly BotBoardItem[];
+}
+
+export interface BotGalleryImage {
+  readonly url: string;
+  readonly alt?: string;
+  readonly caption?: string;
+}
+
+export interface BotHtmlBlock {
+  readonly kind: "html";
+  readonly id: string;
+  readonly title: string;
+  /** A self-contained document, rendered sandboxed. */
+  readonly html: string;
+  readonly height?: number;
+  readonly open_in_panel_doc_id?: string;
+}
+
+export interface BotFormBlock {
+  readonly kind: "form";
+  readonly id: string;
+  readonly title: string;
+  readonly description?: string;
+  readonly submit_label?: string;
+  readonly fields: readonly BotFormField[];
+  readonly submitted?: Readonly<Record<string, string | boolean>>;
+}
+
+export interface BotBoardBlock {
+  readonly kind: "board";
+  readonly id: string;
+  readonly title: string;
+  readonly summary?: string;
+  readonly columns: readonly BotBoardColumn[];
+}
+
+export interface BotGalleryBlock {
+  readonly kind: "gallery";
+  readonly id: string;
+  readonly title?: string;
+  readonly images: readonly BotGalleryImage[];
+}
+
+export interface BotArtifactBlock {
+  readonly kind: "artifact";
+  readonly id: string;
+  readonly doc_id: string;
+  readonly title: string;
+  readonly doc_kind: BotDocKind;
+  readonly excerpt?: string;
+  readonly version?: number;
+  readonly action?: "created" | "updated";
+}
+
+export type BotBlock =
+  | BotHtmlBlock
+  | BotFormBlock
+  | BotBoardBlock
+  | BotGalleryBlock
+  | BotArtifactBlock;
+
+/** The bot asks Work to show something in the right panel (new messages only). */
+export interface BotPanelAction {
+  readonly action: "open";
+  readonly doc_id?: string;
+  readonly url?: string;
+  readonly title: string;
+  readonly kind?: BotDocKind | "url" | "app";
+}
+
+/** What the person has open on the right while they write (§2.3). */
+export interface BotActivePanelContext {
+  readonly source: "bot_doc" | "file" | "app" | "url";
+  readonly doc_id?: string;
+  readonly path?: string;
+  readonly url?: string;
+  readonly title: string;
+  readonly kind?: string;
+  /** Capped at 6000 characters. */
+  readonly content_excerpt?: string;
+  readonly updated_by_user?: boolean;
+}
+
 export interface BotMessage {
   readonly seq: number;
   readonly id: string;
@@ -209,6 +386,8 @@ export interface BotMessage {
   readonly task_ids?: readonly string[];
   readonly route?: BotMessageRoute;
   readonly cards?: readonly BotCard[];
+  readonly blocks?: readonly BotBlock[];
+  readonly panel_action?: BotPanelAction;
   readonly created_at: string;
 }
 
@@ -274,6 +453,7 @@ export interface BotStreamResponse {
 export interface SendBotMessageInput {
   readonly text: string;
   readonly project_hint?: string;
+  readonly active_panel?: BotActivePanelContext;
 }
 
 export interface SendBotMessageResponse {

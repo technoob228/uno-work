@@ -11,7 +11,7 @@ import { makeAppFile, useOptionalPreviewPane } from "../preview/PreviewPaneConte
 
 export type PanelOpener = (target: { readonly url: string; readonly name: string }) => void;
 
-function absoluteUrl(url: string): string {
+export function absoluteUrl(url: string): string {
   if (typeof window === "undefined") return url;
   try {
     return new URL(url, window.location.origin).toString();

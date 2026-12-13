@@ -10,6 +10,9 @@
  * - Active tasks fold into ONE line above the composer; it expands into a list
  *   with Answer / Steer / Stop and a step-by-step Trace.
  * - Memory is an editable slide-over.
+ * - The right panel is the bot's co-working canvas: `Docs` opens the bot's
+ *   documents there (editable), the bot opens what it made there as it
+ *   replies, and what is open goes along with the next message (`Working on`).
  *
  * Zero colored side stripes, zero pills, zero emoji in the chrome.
  *
@@ -50,7 +53,7 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
 import { BotAccessKeyCard, BotAccessKeyDialog, botServiceHost } from "./BotAccessKey";
-import { BotCards, choiceAnswer } from "./BotCards";
+import { BotCards, type BotPromptSender, choiceAnswer } from "./BotCards";
 import { BotComposer, StarterPrompts } from "./BotComposer";
 import { CreateBotDialog, ImportHermesDialog } from "./BotDialogs";
 import { BotMemoryDrawer } from "./BotMemoryDrawer";
@@ -64,7 +67,10 @@ import {
   TextAction,
   Uno2TopBar,
 } from "./uno2Layout";
-import { WorkspaceComputerControls } from "./WorkspaceComputerControls";
+import { BotDocsMenu, BotPanelToggle } from "./BotDocsMenu";
+import { BotDynamicBlocks } from "./BotDynamicBlocks";
+import { useBotWorkspacePanel } from "./useBotWorkspacePanel";
+import { useWorkspaceEnvironmentId } from "./WorkspaceComputerControls";
 
 export { TASK_STATUS_LABEL } from "./BotTaskTrace";
 export { memoryScopeLabel } from "./BotMemoryDrawer";
@@ -88,13 +94,46 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 
 // ── Messages ─────────────────────────────────────────────────────────────────
 
+function TaskLinks(props: {
+  readonly message: BotMessage;
+  readonly taskById: ReadonlyMap<string, BotTask>;
+  readonly onOpenTask: (taskId: string) => void;
+}) {
+  const taskIds = props.message.task_ids ?? [];
+  if (taskIds.length === 0) return null;
+  return (
+    <div className="mt-3 flex flex-wrap gap-2">
+      {taskIds.map((taskId) => {
+        const task = props.taskById.get(taskId);
+        return (
+          <button
+            key={taskId}
+            type="button"
+            onClick={() => props.onOpenTask(taskId)}
+            className="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+          >
+            <ListChecksIcon className="size-3.5 shrink-0" />
+            <span className="truncate text-foreground/85">{task?.title ?? "Task"}</span>
+            {task ? <span className="shrink-0">· {TASK_STATUS_LABEL[task.status]}</span> : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function MessageItem(props: {
   readonly message: BotMessage;
   readonly taskById: ReadonlyMap<string, BotTask>;
   readonly onOpenTask: (taskId: string) => void;
   readonly onChoose: (card: BotChoiceCard, option: BotChoiceOption) => Promise<void>;
+  readonly onSendPrompt: BotPromptSender;
+  readonly onOpenDoc: (docId: string) => void;
+  readonly openDocId: string | null;
 }) {
   const { message } = props;
+  const hasCards = Boolean(message.cards && message.cards.length > 0);
+  const hasBlocks = Boolean(message.blocks && message.blocks.length > 0);
   if (message.sender === "user") {
     return (
       <div className="flex justify-end">
@@ -104,35 +143,47 @@ function MessageItem(props: {
       </div>
     );
   }
-  if (message.sender === "system") {
+  // A system note is one quiet caption — unless it brings cards or blocks
+  // (a scheduled report, a reminder with choices): those render like a bot's.
+  if (message.sender === "system" && !hasCards && !hasBlocks) {
     return <p className="text-center text-xs text-muted-foreground">{message.text}</p>;
+  }
+  const extras = (
+    <>
+      {hasCards ? (
+        <BotCards
+          cards={message.cards ?? []}
+          onChoose={props.onChoose}
+          onSendPrompt={props.onSendPrompt}
+        />
+      ) : null}
+      {hasBlocks ? (
+        <BotDynamicBlocks
+          blocks={message.blocks ?? []}
+          onSendPrompt={props.onSendPrompt}
+          onOpenDoc={props.onOpenDoc}
+          openDocId={props.openDocId}
+        />
+      ) : null}
+    </>
+  );
+  if (message.sender === "system") {
+    return (
+      <div data-testid={`bot-message-${message.id}`}>
+        {message.text.trim() ? (
+          <p className="mb-3 text-center text-xs text-muted-foreground">{message.text}</p>
+        ) : null}
+        {extras}
+        <TaskLinks message={message} taskById={props.taskById} onOpenTask={props.onOpenTask} />
+      </div>
+    );
   }
   const footnote = formatMessageFootnote(message);
   return (
     <div className="group" data-testid={`bot-message-${message.id}`}>
       {message.text.trim() ? <BotMessageContent text={message.text} /> : null}
-      {message.cards && message.cards.length > 0 ? (
-        <BotCards cards={message.cards} onChoose={props.onChoose} />
-      ) : null}
-      {message.task_ids && message.task_ids.length > 0 ? (
-        <div className="mt-3 flex flex-wrap gap-2">
-          {message.task_ids.map((taskId) => {
-            const task = props.taskById.get(taskId);
-            return (
-              <button
-                key={taskId}
-                type="button"
-                onClick={() => props.onOpenTask(taskId)}
-                className="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-              >
-                <ListChecksIcon className="size-3.5 shrink-0" />
-                <span className="truncate text-foreground/85">{task?.title ?? "Task"}</span>
-                {task ? <span className="shrink-0">· {TASK_STATUS_LABEL[task.status]}</span> : null}
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
+      {extras}
+      <TaskLinks message={message} taskById={props.taskById} onOpenTask={props.onOpenTask} />
       {footnote ? (
         <p
           data-testid="bot-message-route"
@@ -223,6 +274,12 @@ export function FluidBotView(props: { readonly botId?: string | undefined }) {
   const tasksQuery = useBotTasks(botId);
   const computers = useConnectedComputers();
   const { sendMessage, steerTask } = useBotMutations();
+  const workspaceEnvironmentId = useWorkspaceEnvironmentId();
+  const panel = useBotWorkspacePanel({
+    botId,
+    environmentId: workspaceEnvironmentId,
+    messages: streamQuery.data?.messages,
+  });
 
   const [draft, setDraft] = useState("");
   const [memoryOpen, setMemoryOpen] = useState(false);
@@ -268,8 +325,13 @@ export function FluidBotView(props: { readonly botId?: string | undefined }) {
     try {
       await sendMessage.mutateAsync({
         botId,
-        input: { text, ...(projectHint ? { project_hint: projectHint } : {}) },
+        input: {
+          text,
+          ...(projectHint ? { project_hint: projectHint } : {}),
+          ...(panel.activePanel ? { active_panel: panel.activePanel } : {}),
+        },
       });
+      panel.resetDetach();
       return true;
     } catch (error) {
       setDraft(previous);
@@ -294,6 +356,22 @@ export function FluidBotView(props: { readonly botId?: string | undefined }) {
     }
   };
 
+  /** A button in a card or block answers for the person: the prompt goes as their message. */
+  const sendPrompt: BotPromptSender = async (text) => {
+    if (!botId || !text.trim()) return;
+    try {
+      await sendMessage.mutateAsync({
+        botId,
+        input: { text, ...(panel.activePanel ? { active_panel: panel.activePanel } : {}) },
+      });
+    } catch (error) {
+      toastManager.add({ type: "error", title: "Message not sent", description: errorText(error) });
+      throw error;
+    }
+  };
+
+  const openDoc = (docId: string) => void panel.openDoc(docId, "person");
+
   const openTask = (taskId: string) => {
     setTasksExpanded(true);
     setFocusTaskId(taskId);
@@ -311,9 +389,13 @@ export function FluidBotView(props: { readonly botId?: string | undefined }) {
         <Uno2TopBar
           actions={
             <>
-              <WorkspaceComputerControls />
-              {ready ? (
+              {ready && activeBot ? (
                 <>
+                  <BotDocsMenu
+                    botId={activeBot.id}
+                    openDocId={panel.openDocId}
+                    onOpenDoc={openDoc}
+                  />
                   <button
                     type="button"
                     onClick={openSettings}
@@ -338,6 +420,14 @@ export function FluidBotView(props: { readonly botId?: string | undefined }) {
                     <BookOpenIcon className="size-4" />
                     <span className="hidden sm:inline">Memory</span>
                   </button>
+                  {panel.available ? (
+                    <BotPanelToggle
+                      open={panel.open}
+                      tabCount={panel.tabCount}
+                      unseenCount={panel.unseenCount}
+                      onToggle={panel.toggle}
+                    />
+                  ) : null}
                 </>
               ) : null}
               <Menu>
@@ -435,6 +525,9 @@ export function FluidBotView(props: { readonly botId?: string | undefined }) {
                   taskById={taskById}
                   onOpenTask={openTask}
                   onChoose={choose}
+                  onSendPrompt={sendPrompt}
+                  onOpenDoc={openDoc}
+                  openDocId={panel.openDocId}
                 />
               ))
             )}
@@ -484,6 +577,15 @@ export function FluidBotView(props: { readonly botId?: string | undefined }) {
                 onDraftChange={setDraft}
                 busy={sendMessage.isPending}
                 onSend={send}
+                activePanel={
+                  panel.activePanel
+                    ? {
+                        title: panel.activePanel.title,
+                        ...(panel.activePanel.kind ? { kind: panel.activePanel.kind } : {}),
+                        onDetach: panel.detach,
+                      }
+                    : null
+                }
               />
             </div>
           </div>

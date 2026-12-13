@@ -76,6 +76,7 @@ import {
   detectFileKind,
   DUAL_VIEW_KINDS,
   isAppTab,
+  isBotDocTab,
   isBrowserTab,
   isFilesTab,
   isLiveBrowserTab,
@@ -119,11 +120,14 @@ import { useSidebar } from "../ui/sidebar";
 import { CodeFileView } from "./CodeFileView";
 import { HtmlFileFrame } from "./HtmlFileFrame";
 import { MemoizedScrollArea, useScrollMemoryRef } from "./previewScrollArea";
+import { BotDocEditableBody, BotDocPathBar } from "./BotDocPreview";
 import { TableEditableBody } from "./TableEditor";
 import {
   parseDelimitedRows,
   type PreviewDownloadSource,
   previewDownloadSource,
+  canEditFile,
+  KIND_EDITABLE,
   resolveWriteTarget,
   spreadsheetColumnLabel,
 } from "./previewFileUtils";
@@ -181,14 +185,6 @@ const SCOPE_ICON: Record<PreviewTabScope, typeof FileIcon | null> = {
   project: FolderIcon,
   global: PinIcon,
 };
-
-const KIND_EDITABLE: ReadonlySet<PreviewFileKind> = new Set<PreviewFileKind>([
-  "md",
-  "html",
-  "text",
-  "csv",
-  "xlsx",
-]);
 
 const PREVIEW_WIDTH_STORAGE_KEY = "preview_pane_width";
 const DEFAULT_PREVIEW_WIDTH = 24 * 16;
@@ -1093,14 +1089,6 @@ function LoadedBody({ file, sourceView }: { file: PreviewFile; sourceView: boole
 /** The panel's editor has no "unsaved" mark: Save writes what the document reads now. */
 const noop = () => {};
 
-function canEditFile(file: PreviewFile, fallbackEnvId: EnvironmentId | null): boolean {
-  if (!KIND_EDITABLE.has(file.kind)) return false;
-  if (!file.path) return false;
-  const env = file.environmentId ?? fallbackEnvId ?? null;
-  if (!env) return false;
-  return resolveWriteTarget(file) !== null;
-}
-
 function EditableBody({
   file,
   effectiveEnvironmentId,
@@ -1552,6 +1540,15 @@ function Body({ file }: { file: PreviewFile }) {
   const hasInlineContent = Boolean(file.content) || Boolean(file.blobUrl);
   const sourceView = DUAL_VIEW_KINDS.has(file.kind) && sourceViewFileIds.includes(file.id);
 
+  if (editingFileId === file.id && isBotDocTab(file) && KIND_EDITABLE.has(file.kind)) {
+    if (file.kind === "csv") {
+      return (
+        <TableEditableBody file={file} effectiveEnvironmentId={effectiveEnvironmentId ?? null} />
+      );
+    }
+    return <BotDocEditableBody file={file} />;
+  }
+
   if (editingFileId === file.id && effectiveEnvironmentId && KIND_EDITABLE.has(file.kind)) {
     if (file.kind === "csv" || file.kind === "xlsx") {
       return <TableEditableBody file={file} effectiveEnvironmentId={effectiveEnvironmentId} />;
@@ -1586,12 +1583,19 @@ function Body({ file }: { file: PreviewFile }) {
       return <MermaidBody file={file} content={file.content} />;
     case "html":
       return <HtmlBody file={file} />;
+    case "text":
+      return (
+        <CodeFileView
+          fileId={file.id}
+          fileName={file.name}
+          content={file.content}
+          language={file.botDoc?.language}
+        />
+      );
     case "csv":
       return <CsvBody file={file} content={file.content} />;
     case "json":
       return <JsonBody file={file} content={file.content} />;
-    case "text":
-      return <CodeFileView fileId={file.id} fileName={file.name} content={file.content} />;
     case "svg":
       return <SvgBody file={file} content={file.content} />;
     case "pdf":
@@ -2437,7 +2441,11 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
       !isLiveBrowserTab(active) &&
       !isTasksTab(active) &&
       !isFilesTab(active) ? (
-        <PathBar file={active} onOpenAt={handleOpenAt} />
+        isBotDocTab(active) ? (
+          <BotDocPathBar file={active} />
+        ) : (
+          <PathBar file={active} onOpenAt={handleOpenAt} />
+        )
       ) : null}
       <div
         className="relative min-h-0 flex-1"

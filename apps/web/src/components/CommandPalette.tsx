@@ -32,6 +32,7 @@ import {
   SettingsIcon,
   SparklesIcon,
   SquarePenIcon,
+  TerminalIcon,
   TextSearchIcon,
 } from "lucide-react";
 import {
@@ -57,6 +58,7 @@ import {
   useSavedEnvironmentRuntimeStore,
 } from "../environments/runtime";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useHomeLaunchers } from "./computer/useHomeLaunchers";
 import { useSettings } from "../hooks/useSettings";
 import { newChatEnvMode } from "../newChatDefaults";
 import { readLocalApi } from "../localApi";
@@ -485,6 +487,9 @@ function OpenCommandPaletteDialog() {
   const [isRemoteProjectLookingUp, setIsRemoteProjectLookingUp] = useState(false);
   const [isRemoteProjectCloning, setIsRemoteProjectCloning] = useState(false);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  // Terminal left the global headers (BOT_WORKSPACE_CANVAS_SPEC §1): ⌘K and Apps reach it.
+  const terminalEnvironmentId = activeEnvironmentId ?? primaryEnvironmentId;
+  const terminalLaunchers = useHomeLaunchers(terminalEnvironmentId);
   const primaryEnvironmentLabel = readPrimaryEnvironmentDescriptor()?.label ?? null;
   const savedEnvironmentRegistry = useSavedEnvironmentRegistryStore((state) => state.byId);
   const savedEnvironmentRuntimeById = useSavedEnvironmentRuntimeStore((state) => state.byId);
@@ -1254,6 +1259,19 @@ function OpenCommandPaletteDialog() {
         },
       });
     }
+  }
+
+  if (terminalEnvironmentId !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:open-terminal",
+      searchTerms: ["terminal", "shell", "command line", "console", "bash", "zsh"],
+      title: "Open terminal",
+      icon: <TerminalIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await terminalLaunchers.openTerminal();
+      },
+    });
   }
 
   // Uno, the assistant: always reachable here, also when hidden from the

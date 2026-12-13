@@ -1,0 +1,565 @@
+/**
+ * Rich blocks a bot puts in its message (BOT_WORKSPACE_CANVAS_SPEC §2.2),
+ * shown under the text and before cards:
+ *
+ * - `html` — a self-contained page in the sandboxed frame; what it sends goes
+ *   to this bot. Expand opens it full screen.
+ * - `form` — a few fields and Submit; the answers go to the bot as one message
+ *   and the card turns into a calm summary.
+ * - `board` — columns of small cards (Ready / In progress / Next).
+ * - `gallery` — a grid of pictures, opened full screen with arrows.
+ * - `artifact` — a doc the bot made or changed, one click from the right panel.
+ *
+ * Monochrome, full borders only: no side stripes, no colored badges, no emoji.
+ *
+ * @module components/uno2/BotDynamicBlocks
+ */
+import {
+  CheckIcon,
+  Code2Icon,
+  FileCode2Icon,
+  FileTextIcon,
+  Maximize2Icon,
+  PanelRightIcon,
+  TableIcon,
+} from "lucide-react";
+import { type FormEvent, useState } from "react";
+
+import { cn } from "../../lib/utils";
+import { safeImageSrc } from "../../uno2/botMarkdown";
+import type {
+  BotArtifactBlock,
+  BotBlock,
+  BotBoardBlock,
+  BotDocKind,
+  BotFormBlock,
+  BotFormField,
+  BotGalleryBlock,
+  BotHtmlBlock,
+} from "../../uno2/types";
+import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
+import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
+import { HtmlRenderDocument } from "../chat/HtmlRenderDocument";
+import type { BotPromptSender } from "./BotCards";
+import { BotImagePreview } from "./BotMessageContent";
+import { PrimaryButton } from "./uno2Layout";
+
+export const HTML_BLOCK_MIN_HEIGHT = 120;
+export const HTML_BLOCK_MAX_HEIGHT = 560;
+const HTML_BLOCK_DEFAULT_HEIGHT = 260;
+
+/** The frame's height: what the page asks for, within calm bounds. */
+export function clampHtmlBlockHeight(height: number | undefined): number {
+  const wanted =
+    height !== undefined && Number.isFinite(height) ? height : HTML_BLOCK_DEFAULT_HEIGHT;
+  return Math.round(Math.min(HTML_BLOCK_MAX_HEIGHT, Math.max(HTML_BLOCK_MIN_HEIGHT, wanted)));
+}
+
+const QUIET_ACTION =
+  "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground [&_svg]:size-3.5";
+
+// ── html ─────────────────────────────────────────────────────────────────────
+
+function HtmlBlockView(props: {
+  readonly block: BotHtmlBlock;
+  readonly onSendPrompt?: BotPromptSender | undefined;
+  readonly onOpenDoc?: ((docId: string) => void) | undefined;
+}) {
+  const { block } = props;
+  const [height, setHeight] = useState(() => clampHtmlBlockHeight(block.height));
+  const [expanded, setExpanded] = useState(false);
+  const panelDocId = block.open_in_panel_doc_id;
+  return (
+    <section
+      className="overflow-hidden rounded-xl border border-border bg-card"
+      data-testid={`bot-block-html-${block.id}`}
+    >
+      <div className="flex items-center gap-2 border-b border-border px-3.5 py-2">
+        <p className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
+          {block.title}
+        </p>
+        {panelDocId && props.onOpenDoc ? (
+          <button
+            type="button"
+            className={QUIET_ACTION}
+            onClick={() => props.onOpenDoc?.(panelDocId)}
+          >
+            <PanelRightIcon />
+            Open in panel
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className={cn(QUIET_ACTION, "w-7 justify-center px-0")}
+          onClick={() => setExpanded(true)}
+          aria-label="Expand"
+          title="Expand"
+        >
+          <Maximize2Icon />
+        </button>
+      </div>
+      <div className="transition-[height] duration-200" style={{ height }}>
+        <HtmlRenderDocument
+          html={block.html}
+          title={block.title}
+          className="block size-full"
+          onContentHeight={(next) => setHeight(clampHtmlBlockHeight(next))}
+          {...(props.onSendPrompt ? { onSend: props.onSendPrompt } : {})}
+        />
+      </div>
+      {expanded ? (
+        <HtmlRenderDialog
+          html={block.html}
+          title={block.title}
+          onClose={() => setExpanded(false)}
+          {...(props.onSendPrompt ? { onSend: props.onSendPrompt } : {})}
+        />
+      ) : null}
+    </section>
+  );
+}
+
+// ── form ─────────────────────────────────────────────────────────────────────
+
+type FormValues = Record<string, string | boolean>;
+
+function initialFormValues(fields: readonly BotFormField[]): FormValues {
+  const values: FormValues = {};
+  for (const field of fields) {
+    if (field.kind === "checkbox") values[field.name] = field.default_value === true;
+    else if (typeof field.default_value === "string") values[field.name] = field.default_value;
+    else if (field.kind === "select") values[field.name] = field.options?.[0] ?? "";
+    else values[field.name] = "";
+  }
+  return values;
+}
+
+function displayValue(value: string | boolean | undefined): string {
+  if (value === true) return "Yes";
+  if (value === false) return "No";
+  return value?.trim() ? value.trim() : "—";
+}
+
+/** The answers as one message: the form's title, then `Label: value` lines. */
+export function formatFormSubmission(
+  block: Pick<BotFormBlock, "title" | "fields">,
+  values: Readonly<Record<string, string | boolean>>,
+): string {
+  const lines = block.fields.map(
+    (field) => `- ${field.label}: ${displayValue(values[field.name])}`,
+  );
+  return [`**${block.title}**`, ...lines].join("\n");
+}
+
+const FIELD_CLASS =
+  "w-full rounded-lg border border-border bg-background px-3 py-2 text-[13.5px] text-foreground outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-foreground/40";
+
+function FormFieldInput(props: {
+  readonly field: BotFormField;
+  readonly value: string | boolean;
+  readonly onChange: (value: string | boolean) => void;
+  readonly inputId: string;
+}) {
+  const { field } = props;
+  const common = {
+    id: props.inputId,
+    name: field.name,
+    required: field.required === true,
+    ...(field.placeholder ? { placeholder: field.placeholder } : {}),
+  };
+  switch (field.kind) {
+    case "textarea":
+      return (
+        <textarea
+          {...common}
+          rows={3}
+          value={String(props.value)}
+          onChange={(event) => props.onChange(event.target.value)}
+          className={cn(FIELD_CLASS, "resize-y")}
+        />
+      );
+    case "select":
+      return (
+        <select
+          {...common}
+          value={String(props.value)}
+          onChange={(event) => props.onChange(event.target.value)}
+          className={cn(FIELD_CLASS, "cursor-pointer")}
+        >
+          {(field.options ?? []).map((option) => (
+            <option key={option} value={option}>
+              {option}
+            </option>
+          ))}
+        </select>
+      );
+    case "checkbox":
+      return (
+        <input
+          id={props.inputId}
+          name={field.name}
+          type="checkbox"
+          checked={props.value === true}
+          onChange={(event) => props.onChange(event.target.checked)}
+          className="size-4 cursor-pointer accent-foreground"
+        />
+      );
+    case "number":
+    case "text":
+      return (
+        <input
+          {...common}
+          type={field.kind === "number" ? "number" : "text"}
+          value={String(props.value)}
+          onChange={(event) => props.onChange(event.target.value)}
+          className={FIELD_CLASS}
+        />
+      );
+  }
+}
+
+function FormSummary(props: {
+  readonly fields: readonly BotFormField[];
+  readonly values: Readonly<Record<string, string | boolean>>;
+}) {
+  return (
+    <dl className="divide-y divide-border rounded-lg border border-border">
+      {props.fields.map((field) => (
+        <div key={field.name} className="flex gap-4 px-3 py-2 text-[13px]">
+          <dt className="w-2/5 shrink-0 truncate text-muted-foreground">{field.label}</dt>
+          <dd className="min-w-0 flex-1 whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
+            {displayValue(props.values[field.name])}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function FormBlockView(props: {
+  readonly block: BotFormBlock;
+  readonly onSendPrompt?: BotPromptSender | undefined;
+}) {
+  const { block } = props;
+  const [values, setValues] = useState<FormValues>(() => initialFormValues(block.fields));
+  const [sent, setSent] = useState<FormValues | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submitted = block.submitted ?? sent;
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy || submitted || !props.onSendPrompt) return;
+    setBusy(true);
+    try {
+      await props.onSendPrompt(formatFormSubmission(block, values));
+      setSent(values);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section
+      className="rounded-xl border border-border bg-card p-4"
+      data-testid={`bot-block-form-${block.id}`}
+    >
+      <p className="text-[14px] font-medium text-foreground">{block.title}</p>
+      {block.description ? (
+        <p className="mt-0.5 text-[13px] leading-snug text-muted-foreground">{block.description}</p>
+      ) : null}
+      {submitted ? (
+        <div className="mt-3 flex flex-col gap-2" data-testid="bot-form-submitted">
+          <FormSummary fields={block.fields} values={submitted} />
+          <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            <CheckIcon className="size-3.5" />
+            Sent
+          </p>
+        </div>
+      ) : (
+        <form className="mt-3 flex flex-col gap-3" onSubmit={(event) => void submit(event)}>
+          {block.fields.map((field) => {
+            const inputId = `bot-form-${block.id}-${field.name}`;
+            const value = values[field.name] ?? "";
+            const input = (
+              <FormFieldInput
+                field={field}
+                value={value}
+                inputId={inputId}
+                onChange={(next) => setValues((prev) => ({ ...prev, [field.name]: next }))}
+              />
+            );
+            return field.kind === "checkbox" ? (
+              <label
+                key={field.name}
+                htmlFor={inputId}
+                className="flex cursor-pointer items-center gap-2.5 text-[13.5px] text-foreground"
+              >
+                {input}
+                {field.label}
+              </label>
+            ) : (
+              <div key={field.name} className="flex flex-col gap-1.5">
+                <label htmlFor={inputId} className="text-[13px] text-muted-foreground">
+                  {field.label}
+                  {field.required ? <span aria-hidden> *</span> : null}
+                </label>
+                {input}
+              </div>
+            );
+          })}
+          <div>
+            <PrimaryButton type="submit" disabled={busy || !props.onSendPrompt}>
+              {block.submit_label?.trim() || "Submit"}
+            </PrimaryButton>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}
+
+// ── board ────────────────────────────────────────────────────────────────────
+
+function BoardBlockView(props: { readonly block: BotBoardBlock }) {
+  const { block } = props;
+  const wide = block.columns.length > 3;
+  const [wrapped, setWrapped] = useState(false);
+  return (
+    <section
+      className="overflow-hidden rounded-xl border border-border bg-card"
+      data-testid={`bot-block-board-${block.id}`}
+    >
+      <div className="flex items-start gap-3 px-4 pt-3.5 pb-1">
+        <div className="min-w-0 flex-1">
+          <p className="text-[14px] font-medium text-foreground">{block.title}</p>
+          {block.summary ? (
+            <p className="mt-0.5 text-[13px] leading-snug text-muted-foreground">{block.summary}</p>
+          ) : null}
+        </div>
+        {wide ? (
+          <button type="button" className={QUIET_ACTION} onClick={() => setWrapped((v) => !v)}>
+            {wrapped ? "Compact" : "Show all"}
+          </button>
+        ) : null}
+      </div>
+      <div
+        className={cn(
+          "gap-2.5 p-3",
+          wide && !wrapped
+            ? "grid auto-cols-[minmax(190px,1fr)] grid-flow-col overflow-x-auto"
+            : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3",
+        )}
+      >
+        {block.columns.map((column) => (
+          <div
+            key={column.id}
+            className="flex min-w-0 flex-col gap-2 rounded-lg bg-muted/30 p-2"
+            data-testid={`bot-board-column-${column.id}`}
+          >
+            <p className="flex items-baseline justify-between gap-2 px-1 pt-0.5 text-xs">
+              <span className="truncate font-medium text-foreground">{column.title}</span>
+              <span className="tabular-nums text-muted-foreground">{column.items.length}</span>
+            </p>
+            {column.items.map((item) => (
+              <div key={item.id} className="rounded-lg border border-border bg-background p-2.5">
+                <p className="text-[13px] leading-snug text-foreground">{item.title}</p>
+                {item.note ? (
+                  <p className="mt-0.5 text-xs leading-snug text-muted-foreground">{item.note}</p>
+                ) : null}
+                {item.tag ? (
+                  <p className="mt-1.5 text-[11px] text-muted-foreground">{item.tag}</p>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+// ── gallery ──────────────────────────────────────────────────────────────────
+
+function GalleryBlockView(props: { readonly block: BotGalleryBlock }) {
+  const images = props.block.images.flatMap((image) => {
+    const src = safeImageSrc(image.url);
+    return src ? [{ ...image, src }] : [];
+  });
+  const [preview, setPreview] = useState<ExpandedImagePreview | null>(null);
+  if (images.length === 0) return null;
+  const open = (index: number) =>
+    setPreview({
+      images: images.map((image) => ({
+        src: image.src,
+        name: image.caption ?? image.alt ?? "Image",
+      })),
+      index,
+    });
+  return (
+    <section className="flex flex-col gap-2" data-testid={`bot-block-gallery-${props.block.id}`}>
+      {props.block.title ? (
+        <p className="text-[13px] font-medium text-foreground">{props.block.title}</p>
+      ) : null}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+        {images.map((image, index) => (
+          <figure key={image.src} className="m-0 flex min-w-0 flex-col gap-1">
+            <button
+              type="button"
+              onClick={() => open(index)}
+              aria-label={image.alt ? `Open image: ${image.alt}` : "Open image"}
+              className="aspect-[4/3] cursor-zoom-in overflow-hidden rounded-xl border border-border bg-muted/20"
+            >
+              <img
+                src={image.src}
+                alt={image.alt ?? ""}
+                loading="lazy"
+                referrerPolicy="no-referrer"
+                className="size-full object-cover transition-opacity hover:opacity-90"
+              />
+            </button>
+            {image.caption ? (
+              <figcaption className="truncate text-xs text-muted-foreground">
+                {image.caption}
+              </figcaption>
+            ) : null}
+          </figure>
+        ))}
+      </div>
+      <BotImagePreview preview={preview} onClose={() => setPreview(null)} />
+    </section>
+  );
+}
+
+// ── artifact ─────────────────────────────────────────────────────────────────
+
+export const BOT_DOC_KIND_LABEL: Readonly<Record<BotDocKind, string>> = {
+  markdown: "Document",
+  html: "Page",
+  csv: "Table",
+  code: "Code",
+};
+
+const BOT_DOC_KIND_ICON: Readonly<Record<BotDocKind, typeof FileTextIcon>> = {
+  markdown: FileTextIcon,
+  html: FileCode2Icon,
+  csv: TableIcon,
+  code: Code2Icon,
+};
+
+export function BotDocKindIcon(props: { readonly kind: BotDocKind; readonly className?: string }) {
+  const Icon = BOT_DOC_KIND_ICON[props.kind] ?? FileTextIcon;
+  return <Icon className={props.className} />;
+}
+
+/** `Document · v2 · Updated`: what it is, which version, what just happened. */
+export function artifactMetaLine(
+  block: Pick<BotArtifactBlock, "doc_kind" | "version" | "action">,
+): string {
+  return [
+    BOT_DOC_KIND_LABEL[block.doc_kind] ?? "Document",
+    block.version !== undefined ? `v${block.version}` : null,
+    block.action === "created" ? "Created" : block.action === "updated" ? "Updated" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function ArtifactBlockView(props: {
+  readonly block: BotArtifactBlock;
+  readonly openDocId?: string | null | undefined;
+  readonly onOpenDoc?: ((docId: string) => void) | undefined;
+}) {
+  const { block } = props;
+  const onRight = props.openDocId === block.doc_id;
+  const open = () => props.onOpenDoc?.(block.doc_id);
+  return (
+    <section
+      className="flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-3"
+      data-testid={`bot-block-artifact-${block.id}`}
+    >
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground">
+        <BotDocKindIcon kind={block.doc_kind} className="size-4" />
+      </span>
+      <button
+        type="button"
+        onClick={open}
+        disabled={!props.onOpenDoc}
+        className="min-w-0 flex-1 cursor-pointer text-left disabled:cursor-default"
+      >
+        <span className="block truncate text-[13.5px] font-medium text-foreground">
+          {block.title}
+        </span>
+        <span className="block truncate text-xs text-muted-foreground">
+          {artifactMetaLine(block)}
+          {block.excerpt ? ` — ${block.excerpt}` : ""}
+        </span>
+      </button>
+      {onRight ? (
+        <span
+          className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground [&_svg]:size-3.5"
+          data-testid="bot-artifact-open-on-right"
+        >
+          <PanelRightIcon />
+          Open on right
+        </span>
+      ) : props.onOpenDoc ? (
+        <button
+          type="button"
+          onClick={open}
+          className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-[13px] font-medium text-foreground transition-colors hover:bg-muted/50 [&_svg]:size-3.5"
+          data-testid="bot-artifact-open"
+        >
+          <PanelRightIcon />
+          Open in panel
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
+// ── All blocks ───────────────────────────────────────────────────────────────
+
+export function BotDynamicBlocks(props: {
+  readonly blocks: readonly BotBlock[];
+  readonly onSendPrompt?: BotPromptSender | undefined;
+  readonly onOpenDoc?: ((docId: string) => void) | undefined;
+  /** The doc shown in the right panel now: its card says so instead of offering to open. */
+  readonly openDocId?: string | null | undefined;
+}) {
+  if (props.blocks.length === 0) return null;
+  return (
+    <div className="mt-4 flex flex-col gap-3" data-testid="bot-blocks">
+      {props.blocks.map((block) => {
+        switch (block.kind) {
+          case "html":
+            return (
+              <HtmlBlockView
+                key={block.id}
+                block={block}
+                onSendPrompt={props.onSendPrompt}
+                onOpenDoc={props.onOpenDoc}
+              />
+            );
+          case "form":
+            return <FormBlockView key={block.id} block={block} onSendPrompt={props.onSendPrompt} />;
+          case "board":
+            return <BoardBlockView key={block.id} block={block} />;
+          case "gallery":
+            return <GalleryBlockView key={block.id} block={block} />;
+          case "artifact":
+            return (
+              <ArtifactBlockView
+                key={block.id}
+                block={block}
+                openDocId={props.openDocId}
+                onOpenDoc={props.onOpenDoc}
+              />
+            );
+          default:
+            // A block kind from a newer bot service: skip it, keep the message.
+            return null;
+        }
+      })}
+    </div>
+  );
+}

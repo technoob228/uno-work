@@ -31,10 +31,7 @@ vi.mock("../../computersLifecycle/useComputers", () => ({ useMyComputersHostId: 
 vi.mock("../../localComputer/useMyComputers", () => ({
   useMyComputers: () => ({ enabled: false, computers: [], updatedAt: 0, settled: true }),
 }));
-// The computer chip reads the live store; a marker says it sits in the top bar.
-vi.mock("./WorkspaceComputerControls", () => ({
-  WorkspaceComputerControls: () => <div data-testid="workspace-computer-controls" />,
-}));
+vi.mock("./WorkspaceComputerControls", () => ({ useWorkspaceEnvironmentId: () => null }));
 
 const { Uno2SchedulesView } = await import("./Uno2SchedulesView");
 const { BotSettingsView, parseBotSettingsTab } = await import("./BotSettingsView");
@@ -89,14 +86,15 @@ describe("Bot settings", () => {
     expect(parseBotSettingsTab(undefined)).toBe("general");
   });
 
-  it("renders General with the bot's character, a back link, five tabs and the computer chip", async () => {
+  it("renders General with the bot's character, a back link and five tabs — no computer chip", async () => {
     const { queryClient } = await seededClient();
     const html = render(queryClient, <BotSettingsView botId="cooper" tab="general" />);
     expect(html).toContain("Back to Cooper");
     const tabs = [...html.matchAll(/data-testid="bot-settings-tab-([a-z]+)"/g)].map((m) => m[1]);
     expect(tabs).toEqual(["general", "telegram", "schedules", "access", "memory"]);
     expect(html).toContain("Connectors &amp; Computers");
-    expect(html).toContain('data-testid="workspace-computer-controls"');
+    expect(html).not.toContain("workspace-computer-controls");
+    expect(html).not.toContain('data-testid="computer-connection-chip"');
     expect(html).toContain("Direct · Brief · Nerdy");
     expect(html).toContain('data-testid="bot-settings-delete"');
   });

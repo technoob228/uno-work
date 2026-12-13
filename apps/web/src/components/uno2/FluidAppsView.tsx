@@ -28,7 +28,6 @@ import { useWorkSites } from "../sites/useWorkSites";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
 import { Uno2TopBar } from "./uno2Layout";
-import { WorkspaceComputerControls } from "./WorkspaceComputerControls";
 
 const TABS: ReadonlyArray<{ readonly id: AppsSitesTab; readonly label: string }> = [
   { id: "apps", label: "Apps" },
@@ -138,7 +137,7 @@ export function FluidAppsView() {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none bg-background text-foreground">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="fluid-apps-view">
-        <Uno2TopBar bordered actions={<WorkspaceComputerControls terminal />}>
+        <Uno2TopBar bordered>
           <h1 className="sr-only">Apps</h1>
           <AppsTabs tab={tab} siteCount={siteCount} onPick={pickTab} />
         </Uno2TopBar>

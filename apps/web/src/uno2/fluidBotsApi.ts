@@ -6,6 +6,8 @@
  * @module uno2/fluidBotsApi
  */
 import type {
+  BotDoc,
+  BotDocSummary,
   BotInboxResponse,
   BotMemoryResponse,
   BotProfile,
@@ -13,6 +15,7 @@ import type {
   BotStreamResponse,
   BotTask,
   BotTaskDetailResponse,
+  CreateBotDocInput,
   CreateBotInput,
   CreateBotScheduleInput,
   CreateMemoryFactInput,
@@ -24,6 +27,7 @@ import type {
   SendBotMessageResponse,
   SteerTaskInput,
   TaskTraceResponse,
+  UpdateBotDocInput,
   UpdateBotInput,
   UpdateBotScheduleInput,
 } from "./types";
@@ -63,6 +67,12 @@ export interface FluidBotsClient {
   ) => Promise<BotSchedule>;
   readonly deleteSchedule: (botId: string, scheduleId: string) => Promise<void>;
   readonly runScheduleNow: (botId: string, scheduleId: string) => Promise<RunBotScheduleResponse>;
+  /** Collaborative cloud docs (`/v1/bots/{botId}/docs`): GET, POST, PATCH, DELETE — never PUT. */
+  readonly listDocs: (botId: string) => Promise<readonly BotDocSummary[]>;
+  readonly createDoc: (botId: string, input: CreateBotDocInput) => Promise<BotDoc>;
+  readonly getDoc: (botId: string, docId: string) => Promise<BotDoc>;
+  readonly updateDoc: (botId: string, docId: string, patch: UpdateBotDocInput) => Promise<BotDoc>;
+  readonly deleteDoc: (botId: string, docId: string) => Promise<void>;
   readonly getInbox: () => Promise<BotInboxResponse>;
   readonly dismissInboxItem: (itemId: string) => Promise<void>;
   readonly importHermes: (input: ImportHermesInput) => Promise<BotProfile>;

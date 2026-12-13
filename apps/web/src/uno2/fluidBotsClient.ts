@@ -22,6 +22,8 @@ import { isWebApp } from "../webMode";
 import type { FluidBotsClient } from "./fluidBotsApi";
 import { createDemoFluidBotsStore } from "./fluidBotsDemo";
 import type {
+  BotDoc,
+  BotDocSummary,
   BotInboxResponse,
   BotMemoryResponse,
   BotProfile,
@@ -584,6 +586,44 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         `${bot(botId)}/schedules/${enc(scheduleId)}/run`,
         { method: "POST", body: "{}" },
         () => demo.runScheduleNow(botId, scheduleId),
+      );
+    },
+    async listDocs(botId) {
+      const data = await requestJson<
+        { readonly docs?: readonly BotDocSummary[] } | readonly BotDocSummary[]
+      >(`${bot(botId)}/docs`, { method: "GET" }, async () => ({
+        docs: await demo.listDocs(botId),
+      }));
+      return Array.isArray(data) ? data : ((data as { docs?: BotDocSummary[] }).docs ?? []);
+    },
+    async createDoc(botId, input) {
+      const data = await requestJson<Envelope<"doc", BotDoc>>(
+        `${bot(botId)}/docs`,
+        { method: "POST", body: JSON.stringify(input) },
+        () => demo.createDoc(botId, input),
+      );
+      return unwrap(data, "doc");
+    },
+    async getDoc(botId, docId) {
+      const data = await requestJson<Envelope<"doc", BotDoc>>(
+        `${bot(botId)}/docs/${enc(docId)}`,
+        { method: "GET" },
+        () => demo.getDoc(botId, docId),
+      );
+      return unwrap(data, "doc");
+    },
+    async updateDoc(botId, docId, patch) {
+      // PATCH, never PUT: the `/_bots` proxy forwards GET / POST / PATCH / DELETE only.
+      const data = await requestJson<Envelope<"doc", BotDoc>>(
+        `${bot(botId)}/docs/${enc(docId)}`,
+        { method: "PATCH", body: JSON.stringify(patch) },
+        () => demo.updateDoc(botId, docId, patch),
+      );
+      return unwrap(data, "doc");
+    },
+    async deleteDoc(botId, docId) {
+      await requestJson<unknown>(`${bot(botId)}/docs/${enc(docId)}`, { method: "DELETE" }, () =>
+        demo.deleteDoc(botId, docId),
       );
     },
     async getInbox() {

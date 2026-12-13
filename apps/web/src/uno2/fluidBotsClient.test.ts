@@ -580,3 +580,140 @@ describe("fluidBotsClient (/_bots proxy on *.uno4.work)", () => {
 afterEach(() => {
   resetSharedFluidBotsClient();
 });
+
+describe("fluidBotsClient (bot docs)", () => {
+  it("lists, reads, creates, edits and deletes docs in demo mode", async () => {
+    const demo = createDemoFluidBotsStore();
+    const docs = await demo.listDocs("cooper");
+    expect(docs.map((doc) => doc.id).toSorted()).toEqual([
+      "doc_launch_plan",
+      "doc_rollout_metrics",
+      "doc_status_widget",
+    ]);
+    expect(docs.every((doc) => doc.excerpt.length <= 120)).toBe(true);
+
+    const plan = await demo.getDoc("cooper", "doc_launch_plan");
+    expect(plan.kind).toBe("markdown");
+    expect(plan.version).toBe(2);
+
+    const edited = await demo.updateDoc("cooper", "doc_launch_plan", {
+      content: "# Launch\n\nEdited",
+      updated_by: "user",
+    });
+    expect(edited.version).toBe(3);
+    expect(edited.updated_by).toBe("user");
+    expect((await demo.getDoc("cooper", "doc_launch_plan")).content).toBe("# Launch\n\nEdited");
+
+    const created = await demo.createDoc("cooper", {
+      title: "Notes.md",
+      kind: "markdown",
+      content: "# Notes",
+    });
+    expect(created.version).toBe(1);
+    expect((await demo.listDocs("cooper")).map((doc) => doc.id)).toContain(created.id);
+
+    await demo.deleteDoc("cooper", created.id);
+    await expect(demo.getDoc("cooper", created.id)).rejects.toThrow();
+    expect(await demo.listDocs("seersite")).toEqual([]);
+  });
+
+  it("opens, drafts and edits docs from a message with a panel action", async () => {
+    const demo = createDemoFluidBotsStore();
+    const opened = await demo.sendMessage("cooper", { text: "Open the launch plan" });
+    expect(opened.reply.panel_action).toMatchObject({ action: "open", doc_id: "doc_launch_plan" });
+
+    const drafted = await demo.sendMessage("cooper", { text: "Draft a rollout note for Friday" });
+    expect(drafted.reply.panel_action?.doc_id).toBeTruthy();
+    expect(drafted.reply.blocks?.[0]).toMatchObject({ kind: "artifact", action: "created" });
+
+    const updated = await demo.sendMessage("cooper", {
+      text: "Add a step for the DNS check",
+      active_panel: { source: "bot_doc", doc_id: "doc_launch_plan", title: "Launch Plan.md" },
+    });
+    expect(updated.reply.blocks?.[0]).toMatchObject({
+      kind: "artifact",
+      doc_id: "doc_launch_plan",
+      action: "updated",
+      version: 3,
+    });
+    expect((await demo.getDoc("cooper", "doc_launch_plan")).content).toContain("DNS check");
+  });
+
+  it("calls the docs endpoints over /_bots — PATCH to edit, never PUT — and sends active_panel", async () => {
+    const calls: Array<{ method: string; url: string; body?: string }> = [];
+    const doc = {
+      id: "d1",
+      bot_id: "cooper",
+      title: "Plan.md",
+      kind: "markdown",
+      content: "# Plan",
+      version: 2,
+      updated_by: "user",
+      created_at: "2026-12-10T00:00:00Z",
+      updated_at: "2026-12-10T00:00:00Z",
+    };
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      calls.push({
+        method,
+        url,
+        ...(typeof init?.body === "string" ? { body: init.body } : {}),
+      });
+      if (url.endsWith("/docs") && method === "GET") return jsonResponse({ docs: [doc] });
+      if (url.endsWith("/messages")) {
+        return jsonResponse({
+          reply: {
+            id: "m1",
+            bot_id: "cooper",
+            seq: 9,
+            sender: "bot",
+            text: "Ok",
+            created_at: "2026-12-10T00:00:00Z",
+          },
+          spawned_tasks: [],
+          steered_tasks: [],
+          memory_updates: [],
+        });
+      }
+      if (method === "DELETE") return jsonResponse({ ok: true });
+      return jsonResponse(method === "POST" ? { doc } : doc);
+    }) as unknown as typeof fetch;
+
+    const client = createFluidBotsClient({
+      baseUrl: "/_bots",
+      fetchImpl,
+      fallbackToDemo: false,
+    });
+
+    expect((await client.listDocs("cooper"))[0]!.id).toBe("d1");
+    expect((await client.getDoc("cooper", "d1")).version).toBe(2);
+    expect(
+      (await client.createDoc("cooper", { title: "Plan.md", kind: "markdown", content: "# Plan" }))
+        .id,
+    ).toBe("d1");
+    await client.updateDoc("cooper", "d1", { content: "# Plan 2", updated_by: "user" });
+    await client.deleteDoc("cooper", "d1");
+    await client.sendMessage("cooper", {
+      text: "Tighten this",
+      active_panel: { source: "bot_doc", doc_id: "d1", title: "Plan.md", kind: "markdown" },
+    });
+
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      "GET /_bots/v1/bots/cooper/docs",
+      "GET /_bots/v1/bots/cooper/docs/d1",
+      "POST /_bots/v1/bots/cooper/docs",
+      "PATCH /_bots/v1/bots/cooper/docs/d1",
+      "DELETE /_bots/v1/bots/cooper/docs/d1",
+      "POST /_bots/v1/bots/cooper/messages",
+    ]);
+    expect(calls.some((call) => call.method === "PUT")).toBe(false);
+    expect(JSON.parse(calls[3]!.body!)).toEqual({ content: "# Plan 2", updated_by: "user" });
+    expect(JSON.parse(calls[5]!.body!).active_panel).toEqual({
+      source: "bot_doc",
+      doc_id: "d1",
+      title: "Plan.md",
+      kind: "markdown",
+    });
+  });
+});

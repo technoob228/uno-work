@@ -9,7 +9,8 @@ import { readEnvironmentApi } from "../../environmentApi";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
-import { type PreviewFile, usePreviewPane } from "./PreviewPaneContext";
+import { useSaveBotDoc } from "./BotDocPreview";
+import { isBotDocTab, type PreviewFile, usePreviewPane } from "./PreviewPaneContext";
 import {
   delimiterForFileName,
   parseDelimitedRows,
@@ -263,9 +264,11 @@ export function TableEditableBody({
   effectiveEnvironmentId,
 }: {
   file: PreviewFile;
-  effectiveEnvironmentId: EnvironmentId;
+  /** null — no computer: only a bot's cloud table (saved to the bot service) edits then. */
+  effectiveEnvironmentId: EnvironmentId | null;
 }) {
   const { applyEditedContent, cancelEditing } = usePreviewPane();
+  const saveBotDoc = useSaveBotDoc();
   const queryClient = useQueryClient();
   const [saving, setSaving] = useState(false);
   const [activeSheetIndex, setActiveSheetIndex] = useState(0);
@@ -273,7 +276,8 @@ export function TableEditableBody({
 
   const path = file.path;
   const isXlsx = file.kind === "xlsx";
-  const hasInlineContent = !isXlsx && Boolean(file.content);
+  const botDoc = isBotDocTab(file);
+  const hasInlineContent = !isXlsx && (Boolean(file.content) || botDoc);
 
   const {
     data: loaded,
@@ -283,12 +287,12 @@ export function TableEditableBody({
   } = useQuery({
     queryKey: ["previewReadFile", effectiveEnvironmentId, path],
     queryFn: async () => {
-      if (!path) return null;
+      if (!path || !effectiveEnvironmentId) return null;
       const api = readEnvironmentApi(effectiveEnvironmentId);
       if (!api) throw new Error("Computer unavailable");
       return api.filesystem.readFile({ path });
     },
-    enabled: Boolean(path && !hasInlineContent),
+    enabled: Boolean(path && !hasInlineContent && effectiveEnvironmentId),
     staleTime: 30_000,
   });
 
@@ -302,7 +306,7 @@ export function TableEditableBody({
     }
     let parsed: ParsedTable | null = null;
     if (hasInlineContent) {
-      parsed = parseCsvTable(file.content, delimiterForFileName(file.name));
+      parsed = parseCsvTable(file.content, botDoc ? "," : delimiterForFileName(file.name));
     } else if (loaded) {
       if (isXlsx) {
         parsed =
@@ -320,7 +324,7 @@ export function TableEditableBody({
     if (parsed.error) return parsed.error;
     sheetsRef.current = parsed.sheets;
     return null;
-  }, [file.content, file.name, hasInlineContent, isXlsx, loaded]);
+  }, [botDoc, file.content, file.name, hasInlineContent, isXlsx, loaded]);
 
   const mutateStructure = useCallback((mutate: (rows: string[][]) => void) => {
     const sheets = sheetsRef.current;
@@ -348,8 +352,17 @@ export function TableEditableBody({
 
   const handleSave = useCallback(async () => {
     const sheets = sheetsRef.current;
+    if (sheets && botDoc) {
+      setSaving(true);
+      try {
+        await saveBotDoc(file, serializeDelimitedRows(sheets[0]?.rows ?? [], ","));
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     const target = resolveWriteTarget(file);
-    if (!sheets || !path || !target) return;
+    if (!sheets || !path || !target || !effectiveEnvironmentId) return;
     setSaving(true);
     try {
       const api = readEnvironmentApi(effectiveEnvironmentId);
@@ -400,6 +413,7 @@ export function TableEditableBody({
     }
   }, [
     applyEditedContent,
+    botDoc,
     cancelEditing,
     effectiveEnvironmentId,
     file,
@@ -407,6 +421,7 @@ export function TableEditableBody({
     isXlsx,
     path,
     queryClient,
+    saveBotDoc,
   ]);
 
   if (!hasInlineContent && isPending) {

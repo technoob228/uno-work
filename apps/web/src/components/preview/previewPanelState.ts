@@ -292,7 +292,14 @@ export function openTab(
   const existingKey = visibleScopeKeys(target).find((scopeKey) =>
     (states[scopeKey]?.files ?? []).some((candidate) => candidate.id === file.id),
   );
-  if (existingKey) return revealTab(states, target, existingKey, file.id, source, options);
+  if (existingKey) {
+    // A bot doc the bot just changed: the open tab shows the new version —
+    // unless the person is editing it right now (their draft wins).
+    const editing = getPreviewBucketState(states, viewScopeKey(target)).editingFileId === file.id;
+    const refreshed =
+      file.botDoc && !editing ? refreshTab(states, existingKey, file.id, file) : states;
+    return revealTab(refreshed, target, existingKey, file.id, source, options);
+  }
   const bucketKey = scopeKeyForTarget(target, scope);
   const bucket = getPreviewBucketState(states, bucketKey);
   // What the agent opened carries a small mark in the tab row (w0138 p4).
@@ -300,6 +307,51 @@ export function openTab(
     options.markAgentTabs === true && source === "agent" ? { ...file, openedBy: "agent" } : file;
   const next = { ...states, [bucketKey]: { ...bucket, files: [...bucket.files, tab] } };
   return revealTab(next, target, bucketKey, file.id, source, options);
+}
+
+/** Name, content and bot-doc metadata of an open tab replaced by `file`'s. */
+function refreshTab(
+  states: PreviewStates,
+  scopeKey: string,
+  id: string,
+  file: PreviewFile,
+): PreviewStates {
+  return replaceTab(states, scopeKey, id, (existing) => ({
+    ...existing,
+    name: file.name,
+    content: file.content,
+    ...(file.botDoc ? { botDoc: file.botDoc } : {}),
+  }));
+}
+
+function replaceTab(
+  states: PreviewStates,
+  scopeKey: string,
+  id: string,
+  updater: (file: PreviewFile) => PreviewFile,
+): PreviewStates {
+  const bucket = getPreviewBucketState(states, scopeKey);
+  const index = bucket.files.findIndex((candidate) => candidate.id === id);
+  if (index === -1) return states;
+  const current = bucket.files[index]!;
+  const updated = updater(current);
+  if (updated === current) return states;
+  const files = [...bucket.files.slice(0, index), updated, ...bucket.files.slice(index + 1)];
+  return { ...states, [scopeKey]: { ...bucket, files } };
+}
+
+/**
+ * Update a tab in place wherever it lives (a saved bot doc: new content and
+ * version). Visible levels of `target` first; nothing to do when it is gone.
+ */
+export function updateTab(
+  states: PreviewStates,
+  target: PreviewTabTarget,
+  id: string,
+  updater: (file: PreviewFile) => PreviewFile,
+): PreviewStates {
+  const scopeKey = findTabScopeKey(states, id, visibleScopeKeys(target));
+  return scopeKey ? replaceTab(states, scopeKey, id, updater) : states;
 }
 
 /**

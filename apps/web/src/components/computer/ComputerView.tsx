@@ -3,8 +3,8 @@
  *
  * Start work first: a greeting, the composer (a task typed here starts a chat
  * that sends it), what needs the person, "Continue", and widgets they arrange
- * (files, apps, recent chats…; see `home/`). The computer itself is one pill in
- * the header — on or asleep, how busy, Boost, Memory / cores, Sleep — and
+ * (files, apps, recent chats…; see `home/`). The computer itself — on or
+ * asleep, Boost, Memory / cores, Sleep — lives in Settings → Computers, and
  * "What's using my computer" (`?look=`) holds the live drill-down, what the
  * computer's apps wrote lately and the "For engineers" door.
  *
@@ -31,16 +31,12 @@ import { usePrimaryEnvironmentId } from "../../environments/primary";
 import { useStore } from "../../store";
 import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
-import { useSpaceScope } from "../../spaces";
 import { BoostControl } from "./BoostControl";
 import { ChatInFolderDialog } from "./ChatInFolderDialog";
 import { ComputerActivityCard } from "./ComputerActivityCard";
 import { ComputerEngineersDoor } from "./ComputerEngineersDoor";
 import type { BuiltInPrograms } from "./ComputerPrograms";
 import { computerActivityQueryOptions } from "./computerQueries";
-import { ComputerPill } from "./home/ComputerPill";
-import { useOverviewComputers } from "./home/ComputersOverview";
-import { HomeTerminalButton } from "./home/HomeTerminalButton";
 import { useComputerLinkDown } from "./home/useComputerConnection";
 import { useHomeComputer } from "./home/useHomeComputer";
 import { HomeStart, useHomeLayout } from "./home/HomeStart";
@@ -108,9 +104,6 @@ export function ComputerView() {
   const hasBox = box !== null;
   const activityQuery = useQuery(computerActivityQueryOptions(environmentId, null, hasBox));
   const launchers = useHomeLaunchers(environmentId);
-  const overviewComputers = useOverviewComputers();
-  // A space is its computer: its Terminal has nowhere else to go.
-  const terminalComputers = useSpaceScope() === null ? overviewComputers : [];
   // The console's first message / a Uno AI chat moving to this computer.
   useUnoAiArrivals(environmentId, launchers.startTask);
   const [folderOpen, setFolderOpen] = useState(false);
@@ -193,15 +186,6 @@ export function ComputerView() {
       <BoostControl controls={boostControls} computerName={home.name} />
     ) : null;
 
-  const pill = (
-    <ComputerPill
-      computer={homeComputer}
-      loading={stateQuery.isPending || home.nameLoading}
-      environmentId={environmentId}
-      computers={overviewComputers}
-    />
-  );
-
   const notices = (
     <>
       {/* While the link is down the chip in the header says so — no big notice for a reconnect. */}
@@ -218,42 +202,33 @@ export function ComputerView() {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none bg-background text-foreground">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
-        <header className="border-b border-border px-3 py-2 sm:px-5 sm:py-3">
-          <div className="flex min-h-8 items-center gap-2">
-            <SidebarShowButton />
-            {canGoBack && !look ? (
-              // Rama 26.09: "from Home there's no way back to where I was".
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() => window.history.back()}
-                aria-label="Back"
-                data-testid="home-back"
-              >
-                <ArrowLeftIcon className="size-3.5" />
-                <span className="hidden sm:inline">Back</span>
-              </Button>
-            ) : null}
+        {/* Calm Home: no computer pill or Terminal up here (Terminal lives in Apps and ⌘K,
+            computers in Settings → Computers). With nothing to show the header collapses. */}
+        <header
+          className="flex items-center gap-2 px-3 pt-2 empty:hidden sm:px-5 sm:pt-3"
+          data-testid="home-header"
+        >
+          <SidebarShowButton />
+          {canGoBack && !look ? (
+            // Rama 26.09: "from Home there's no way back to where I was".
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => window.history.back()}
+              aria-label="Back"
+              data-testid="home-back"
+            >
+              <ArrowLeftIcon className="size-3.5" />
+              <span className="hidden sm:inline">Back</span>
+            </Button>
+          ) : null}
+          {/* 01.10: no "Home" title in the simple start screen; Dev mode keeps it. */}
+          {devMode ? (
             <>
-              {/* 01.10: no "Home" title in the simple start screen — it's the
-                    logo and "New chat"; Dev mode keeps it. */}
-              {devMode ? (
-                <>
-                  <HouseIcon className="size-4 text-muted-foreground" />
-                  <span className="text-sm font-medium text-foreground">Home</span>
-                </>
-              ) : null}
-              <div className="ml-auto flex min-w-0 items-center gap-1.5">
-                <HomeTerminalButton
-                  computers={terminalComputers}
-                  homeId={environmentId}
-                  linkDown={linkDown}
-                  onOpen={() => void launchers.openTerminal()}
-                />
-                {pill}
-              </div>
+              <HouseIcon className="size-4 text-muted-foreground" />
+              <span className="text-sm font-medium text-foreground">Home</span>
             </>
-          </div>
+          ) : null}
         </header>
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">

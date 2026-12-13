@@ -1,7 +1,7 @@
 /**
  * A small, safe Markdown reader for bot messages: blocks (headings,
- * paragraphs, fenced code, lists, quotes, rules) and inline spans (bold,
- * italic, inline code, links, bare URLs). Produces plain data rendered by
+ * paragraphs, fenced code, lists, quotes, rules, GFM tables) and inline spans
+ * (bold, italic, inline code, links, bare URLs, images). Produces plain data rendered by
  * React — never HTML strings, never `dangerouslySetInnerHTML`.
  *
  * Also decides which links are Uno apps or sites that can open in the right
@@ -15,9 +15,12 @@ export type BotInline =
   | { readonly kind: "bold"; readonly children: readonly BotInline[] }
   | { readonly kind: "italic"; readonly children: readonly BotInline[] }
   | { readonly kind: "code"; readonly text: string }
-  | { readonly kind: "link"; readonly href: string; readonly label: string };
+  | { readonly kind: "link"; readonly href: string; readonly label: string }
+  | { readonly kind: "image"; readonly src: string; readonly alt: string };
 
-export type BotBlock =
+export type BotTableAlignment = "left" | "center" | "right";
+
+export type BotMarkdownBlock =
   | { readonly kind: "heading"; readonly level: 1 | 2 | 3; readonly text: string }
   | { readonly kind: "paragraph"; readonly text: string }
   | { readonly kind: "code"; readonly lang: string; readonly code: string }
@@ -28,7 +31,13 @@ export type BotBlock =
       readonly items: readonly string[];
     }
   | { readonly kind: "quote"; readonly text: string }
-  | { readonly kind: "rule" };
+  | { readonly kind: "rule" }
+  | {
+      readonly kind: "table";
+      readonly headers: readonly string[];
+      readonly alignments: readonly BotTableAlignment[];
+      readonly rows: readonly (readonly string[])[];
+    };
 
 const FENCE = /^\s*(```|~~~)\s*([\w+#.-]*)\s*$/;
 const HEADING = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
@@ -36,11 +45,50 @@ const BULLET = /^\s*[-*•+]\s+(.*)$/;
 const ORDERED = /^\s*(\d{1,4})[.)]\s+(.*)$/;
 const QUOTE_LINE = /^\s*>\s?(.*)$/;
 const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
+const TABLE_SEPARATOR = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
+
+/** The cells of a `| a | b |` row; `\|` stays a pipe inside a cell. */
+export function splitTableRow(line: string): string[] {
+  let row = line.trim();
+  if (row.startsWith("|")) row = row.slice(1);
+  if (row.endsWith("|") && !row.endsWith("\\|")) row = row.slice(0, -1);
+  const cells: string[] = [];
+  let cell = "";
+  for (let i = 0; i < row.length; i += 1) {
+    const ch = row[i]!;
+    if (ch === "\\" && row[i + 1] === "|") {
+      cell += "|";
+      i += 1;
+      continue;
+    }
+    if (ch === "|") {
+      cells.push(cell.trim());
+      cell = "";
+      continue;
+    }
+    cell += ch;
+  }
+  cells.push(cell.trim());
+  return cells;
+}
+
+function tableAlignment(cell: string): BotTableAlignment {
+  const left = cell.startsWith(":");
+  const right = cell.endsWith(":");
+  return left && right ? "center" : right ? "right" : "left";
+}
+
+/** A header row followed by a `| --- | :---: |` separator with as many cells. */
+function isTableStart(line: string, next: string | undefined): boolean {
+  if (next === undefined || !line.includes("|") || !TABLE_SEPARATOR.test(next)) return false;
+  if (!next.includes("|") && !line.trim().startsWith("|")) return false;
+  return splitTableRow(line).length === splitTableRow(next).length;
+}
 
 /** Splits message text into blocks. Unclosed code fences run to the end. */
-export function parseBotMarkdown(source: string): readonly BotBlock[] {
+export function parseBotMarkdown(source: string): readonly BotMarkdownBlock[] {
   const lines = source.replaceAll("\r\n", "\n").split("\n");
-  const blocks: BotBlock[] = [];
+  const blocks: BotMarkdownBlock[] = [];
   let paragraph: string[] = [];
 
   const flushParagraph = () => {
@@ -71,6 +119,21 @@ export function parseBotMarkdown(source: string): readonly BotBlock[] {
     if (!line.trim()) {
       flushParagraph();
       i += 1;
+      continue;
+    }
+
+    if (isTableStart(line, lines[i + 1])) {
+      flushParagraph();
+      const headers = splitTableRow(line);
+      const alignments = splitTableRow(lines[i + 1]!).map(tableAlignment);
+      const rows: string[][] = [];
+      i += 2;
+      while (i < lines.length && lines[i]!.trim() && lines[i]!.includes("|")) {
+        const cells = splitTableRow(lines[i]!);
+        rows.push(headers.map((_, column) => cells[column] ?? ""));
+        i += 1;
+      }
+      blocks.push({ kind: "table", headers, alignments, rows });
       continue;
     }
 
@@ -151,6 +214,12 @@ export function safeHref(raw: string): string | null {
   }
 }
 
+/** Pictures load only from the web or Work itself: never `data:`, `javascript:` or mail. */
+export function safeImageSrc(raw: string): string | null {
+  const href = safeHref(raw);
+  return href && !href.startsWith("mailto:") ? href : null;
+}
+
 const BARE_URL = /https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"»”]/y;
 
 /** Parses inline Markdown. Unmatched markers are kept as plain text. */
@@ -204,6 +273,28 @@ export function parseBotInline(source: string): readonly BotInline[] {
           pushText();
           out.push({ kind: "italic", children: parseBotInline(source.slice(i + 1, end)) });
           i = end + 1;
+          continue;
+        }
+      }
+    }
+
+    if (ch === "!" && source[i + 1] === "[") {
+      const close = source.indexOf("]", i + 2);
+      if (close > i && source[close + 1] === "(") {
+        const paren = source.indexOf(")", close + 2);
+        if (paren > close) {
+          const alt = source.slice(i + 2, close);
+          const src = safeImageSrc(
+            source
+              .slice(close + 2, paren)
+              .trim()
+              .split(/\s+/)[0] ?? "",
+          );
+          pushText();
+          // An unsafe address never loads: only its words stay.
+          if (src) out.push({ kind: "image", src, alt });
+          else if (alt) out.push({ kind: "text", text: alt });
+          i = paren + 1;
           continue;
         }
       }

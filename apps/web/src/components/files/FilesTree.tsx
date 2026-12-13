@@ -37,7 +37,6 @@ import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Skeleton } from "../ui/skeleton";
 import { SidebarShowButton } from "../sidebar/SidebarShowButton";
-import { FilesComputerChip } from "../uno2/WorkspaceComputerControls";
 import { FILE_KIND_ICON, FILE_KIND_TINT, dirname, fileKindOf, joinPath } from "./fileTypes";
 import { filesListQueryOptions, filesQueryKeys } from "./filesApi";
 import { prefetchFileForView } from "./filesPrefetch";
@@ -302,8 +301,6 @@ export const FilesTree = memo(function FilesTree(props: {
             onComputer={props.onOpenHome}
             onCloud={props.onOpenCloud}
           />
-          <span className="flex-1" />
-          <FilesComputerChip environmentId={props.environmentId} />
         </div>
         <div className="flex items-center gap-1.5">
           <FilesNavButtons history={props.history} />

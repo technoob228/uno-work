@@ -1,0 +1,258 @@
+import type { ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+import { parseBotInline, parseBotMarkdown, safeImageSrc } from "../../uno2/botMarkdown";
+import type { BotBlock, BotReportCard } from "../../uno2/types";
+import { BotCards } from "./BotCards";
+import { BotComposer } from "./BotComposer";
+import {
+  artifactMetaLine,
+  BotDynamicBlocks,
+  clampHtmlBlockHeight,
+  formatFormSubmission,
+  HTML_BLOCK_MAX_HEIGHT,
+  HTML_BLOCK_MIN_HEIGHT,
+} from "./BotDynamicBlocks";
+import { BotMessageContent } from "./BotMessageContent";
+
+// The sandboxed page reads the app's theme colors from the live DOM.
+vi.mock("../../hooks/useHtmlRenderTheme", async () => {
+  const { HTML_RENDER_DEFAULT_FONTS, htmlRenderTheme } = await import("@t3tools/shared/htmlRender");
+  const { UNO_LIGHT_THEME_COLORS } = await import("@t3tools/shared/themePalettes");
+  return {
+    useHtmlRenderTheme: () =>
+      htmlRenderTheme(UNO_LIGHT_THEME_COLORS, "light", HTML_RENDER_DEFAULT_FONTS),
+  };
+});
+
+const html = (node: ReactNode) => renderToStaticMarkup(<>{node}</>);
+const SIDE_STRIPE = /border-l-[2-9]|border-s-[2-9]|shadow-\[inset/;
+
+describe("bot Markdown: tables and images", () => {
+  it("parses a GFM table with alignment", () => {
+    const blocks = parseBotMarkdown("| Day | Replies |\n|:--|--:|\n| Mon | 12 |\n| Tue | 30 |");
+    expect(blocks).toEqual([
+      {
+        kind: "table",
+        headers: ["Day", "Replies"],
+        alignments: ["left", "right"],
+        rows: [
+          ["Mon", "12"],
+          ["Tue", "30"],
+        ],
+      },
+    ]);
+  });
+
+  it("keeps safe images and drops unsafe ones to their alt text", () => {
+    expect(parseBotInline("![Chart](https://x.dev/c.png)")).toEqual([
+      { kind: "image", src: "https://x.dev/c.png", alt: "Chart" },
+    ]);
+    expect(safeImageSrc("javascript:alert(1)")).toBeNull();
+    expect(safeImageSrc("mailto:me@x.dev")).toBeNull();
+    const unsafe = parseBotInline("![Oops](javascript:alert(1))");
+    expect(unsafe.some((node) => node.kind === "image")).toBe(false);
+  });
+
+  it("renders tables, images, highlighted code and diagrams in a message", () => {
+    const out = html(
+      <BotMessageContent
+        text={[
+          "| A | B |",
+          "|---|---|",
+          "| 1 | 2 |",
+          "",
+          "![Chart](https://x.dev/c.png)",
+          "",
+          "```ts",
+          "const a = 1;",
+          "```",
+          "",
+          "```mermaid",
+          "graph TD; A-->B",
+          "```",
+          "",
+          "See [the shop](https://shop.uno4.me).",
+        ].join("\n")}
+      />,
+    );
+    expect(out).toContain('data-testid="bot-markdown-table"');
+    expect(out).toContain('data-testid="bot-inline-image"');
+    expect(out).toContain('src="https://x.dev/c.png"');
+    // Code shows right away (plain until Shiki is ready), with its language and Copy.
+    expect(out).toContain("const a = 1;");
+    expect(out).toContain(">ts<");
+    expect(out).toContain("Copy");
+    expect(out).toContain('data-testid="bot-code-mermaid"');
+    expect(out).toContain('data-testid="bot-open-in-panel"');
+    expect(out).not.toContain("<script");
+    expect(out).not.toMatch(SIDE_STRIPE);
+  });
+});
+
+describe("BotDynamicBlocks", () => {
+  const blocks: readonly BotBlock[] = [
+    {
+      kind: "html",
+      id: "h1",
+      title: "Status",
+      html: "<p>Ready</p>",
+      height: 9000,
+      open_in_panel_doc_id: "doc_status_widget",
+    },
+    {
+      kind: "form",
+      id: "f1",
+      title: "Rollout window",
+      fields: [
+        { name: "day", label: "Day", kind: "select", options: ["Mon", "Tue"] },
+        { name: "notify", label: "Notify the team", kind: "checkbox", default_value: true },
+      ],
+    },
+    {
+      kind: "board",
+      id: "b1",
+      title: "Launch",
+      columns: [
+        { id: "ready", title: "Ready", items: [{ id: "i1", title: "Backups" }] },
+        { id: "next", title: "Next", items: [{ id: "i2", title: "DNS", tag: "Waits for you" }] },
+      ],
+    },
+    {
+      kind: "gallery",
+      id: "g1",
+      title: "Screens",
+      images: [
+        { url: "https://x.dev/1.png", alt: "One" },
+        { url: "javascript:alert(1)", alt: "Bad" },
+      ],
+    },
+    {
+      kind: "artifact",
+      id: "a1",
+      doc_id: "doc_launch_plan",
+      title: "Launch Plan.md",
+      doc_kind: "markdown",
+      version: 2,
+      action: "updated",
+      excerpt: "Checklist and phases.",
+    },
+  ];
+
+  it("renders every kind of block calmly, with no protocol words or stripes", () => {
+    const out = html(<BotDynamicBlocks blocks={blocks} onOpenDoc={() => {}} openDocId={null} />);
+    for (const testId of [
+      "bot-blocks",
+      "bot-block-html-h1",
+      "bot-block-form-f1",
+      "bot-block-board-b1",
+      "bot-block-gallery-g1",
+      "bot-block-artifact-a1",
+    ]) {
+      expect(out).toContain(`data-testid="${testId}"`);
+    }
+    expect(out).toContain('aria-label="Expand"');
+    expect(out).toContain("Open in panel");
+    expect(out).toContain('data-testid="bot-artifact-open"');
+    expect(out).toContain("Document · v2 · Updated");
+    expect(out).toContain("Waits for you");
+    expect(out).toContain('src="https://x.dev/1.png"');
+    expect(out).not.toContain("javascript:");
+    expect(out).not.toMatch(/bot_doc|remote_cow|computer:395|doc_launch_plan</);
+    expect(out).not.toMatch(SIDE_STRIPE);
+  });
+
+  it("says the doc is already open on the right", () => {
+    const out = html(
+      <BotDynamicBlocks blocks={blocks} onOpenDoc={() => {}} openDocId="doc_launch_plan" />,
+    );
+    expect(out).toContain('data-testid="bot-artifact-open-on-right"');
+    expect(out).not.toContain('data-testid="bot-artifact-open"');
+  });
+
+  it("shows a submitted form as a quiet summary", () => {
+    const out = html(
+      <BotDynamicBlocks
+        blocks={[
+          {
+            kind: "form",
+            id: "f2",
+            title: "Window",
+            fields: [{ name: "day", label: "Day", kind: "text" }],
+            submitted: { day: "Tue" },
+          },
+        ]}
+      />,
+    );
+    expect(out).toContain('data-testid="bot-form-submitted"');
+    expect(out).toContain("Tue");
+  });
+
+  it("formats a form answer as the person's message", () => {
+    const form = blocks[1] as Extract<BotBlock, { kind: "form" }>;
+    expect(formatFormSubmission(form, { day: "Tue", notify: false })).toBe(
+      "**Rollout window**\n- Day: Tue\n- Notify the team: No",
+    );
+  });
+
+  it("keeps html blocks between a sane min and max height", () => {
+    expect(clampHtmlBlockHeight(undefined)).toBeGreaterThanOrEqual(HTML_BLOCK_MIN_HEIGHT);
+    expect(clampHtmlBlockHeight(10)).toBe(HTML_BLOCK_MIN_HEIGHT);
+    expect(clampHtmlBlockHeight(9000)).toBe(HTML_BLOCK_MAX_HEIGHT);
+    expect(artifactMetaLine({ doc_kind: "csv", version: 1, action: "created" })).toBe(
+      "Table · v1 · Created",
+    );
+  });
+});
+
+describe("Report cards", () => {
+  it("render sections with tables and follow-up actions", () => {
+    const card: BotReportCard = {
+      kind: "report",
+      id: "r1",
+      title: "Overnight",
+      summary: "All good.",
+      sections: [
+        {
+          heading: "Backups",
+          markdown: "Taken on time.",
+          table: { columns: ["Backup", "Size"], rows: [["Database", "2.4 GB"]] },
+        },
+      ],
+      actions: [
+        { label: "Restore drill", prompt: "Run a restore drill.", recommended: true },
+        { label: "Later" },
+      ],
+    };
+    const out = html(<BotCards cards={[card]} onChoose={async () => {}} onSendPrompt={() => {}} />);
+    expect(out).toContain("Backups");
+    expect(out).toContain('data-testid="bot-markdown-table"');
+    expect(out).toContain("2.4 GB");
+    expect(out).toContain('data-testid="bot-report-actions"');
+    expect(out).toContain("Restore drill");
+    expect(out).not.toMatch(SIDE_STRIPE);
+  });
+});
+
+describe("Composer: what's open on the right", () => {
+  it("shows Working on with a detach button, and nothing when detached", () => {
+    const base = {
+      botName: "Cooper",
+      projects: [],
+      draft: "",
+      onDraftChange: () => {},
+      busy: false,
+      onSend: async () => true,
+    };
+    const attached = html(
+      <BotComposer {...base} activePanel={{ title: "Launch Plan.md", onDetach: () => {} }} />,
+    );
+    expect(attached).toContain('data-testid="bot-panel-context"');
+    expect(attached).toContain("Working on:");
+    expect(attached).toContain("Launch Plan.md");
+    expect(attached).toContain('data-testid="bot-panel-context-detach"');
+    const detached = html(<BotComposer {...base} activePanel={null} />);
+    expect(detached).not.toContain("Working on:");
+  });
+});

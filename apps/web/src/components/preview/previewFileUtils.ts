@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 
-import type { PreviewFile } from "./PreviewPaneContext";
+import type { PreviewFile, PreviewFileKind } from "./PreviewPaneContext";
 
 export function computeRelativePath(absolutePath: string, projectCwd: string): string | null {
   const normalizedCwd = projectCwd.replace(/[\\/]+$/, "");
@@ -137,4 +137,27 @@ export function previewDownloadSource(
   if (file.blobUrl) return { kind: "blob", blobUrl: file.blobUrl };
   if (file.content.length > 0) return { kind: "content", content: file.content };
   return null;
+}
+
+/** Kinds the panel can edit in place. */
+export const KIND_EDITABLE: ReadonlySet<PreviewFileKind> = new Set<PreviewFileKind>([
+  "md",
+  "html",
+  "text",
+  "csv",
+  "xlsx",
+]);
+
+/**
+ * Whether the panel offers Edit for a tab. A bot's cloud doc edits without a
+ * computer (it saves to the bot service); a computer's file needs a computer
+ * and a project to write into.
+ */
+export function canEditFile(file: PreviewFile, fallbackEnvId: EnvironmentId | null): boolean {
+  if (!KIND_EDITABLE.has(file.kind)) return false;
+  if (file.botDoc) return true;
+  if (!file.path) return false;
+  const env = file.environmentId ?? fallbackEnvId ?? null;
+  if (!env) return false;
+  return resolveWriteTarget(file) !== null;
 }

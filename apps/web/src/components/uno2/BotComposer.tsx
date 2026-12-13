@@ -2,7 +2,8 @@
  * The bot composer: an auto-growing textarea (Enter sends, Shift+Enter adds a
  * line) with a quiet footer — project scope, attach a text file, Send.
  * Attached files show as removable chips above the text and travel with the
- * message as fenced blocks. Also the starter prompts shown only while a
+ * message as fenced blocks. While a doc, file or page is open in the right
+ * panel, one quiet line says the bot sees it ("Working on: …", × detaches). Also the starter prompts shown only while a
  * conversation is empty.
  *
  * @module components/uno2/BotComposer
@@ -12,6 +13,7 @@ import {
   ChevronDownIcon,
   FileTextIcon,
   FolderIcon,
+  PanelRightIcon,
   PaperclipIcon,
   XIcon,
 } from "lucide-react";
@@ -120,6 +122,36 @@ function formatSize(bytes: number): string {
   return bytes < 1_024 ? `${bytes} B` : `${Math.round(bytes / 1_024)} KB`;
 }
 
+/** What the composer says the bot sees on the right; × sends without it. */
+export interface ComposerActivePanel {
+  readonly title: string;
+  readonly kind?: string;
+  readonly onDetach: () => void;
+}
+
+function ActivePanelStrip(props: { readonly panel: ComposerActivePanel }) {
+  return (
+    <div
+      className="flex h-8 items-center gap-1.5 px-3.5 pt-2 text-xs"
+      data-testid="bot-panel-context"
+    >
+      <PanelRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="shrink-0 text-muted-foreground">Working on:</span>
+      <span className="min-w-0 truncate font-medium text-foreground">{props.panel.title}</span>
+      <button
+        type="button"
+        onClick={props.panel.onDetach}
+        aria-label="Detach panel context"
+        title="Send without it"
+        data-testid="bot-panel-context-detach"
+        className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+      >
+        <XIcon className="size-3" />
+      </button>
+    </div>
+  );
+}
+
 function ProjectScopeMenu(props: {
   readonly projects: readonly string[];
   readonly value: string;
@@ -161,6 +193,8 @@ export function BotComposer(props: {
   readonly placeholder?: string;
   /** Focus the box when it appears (Home's composer). */
   readonly autoFocus?: boolean;
+  /** The doc / file / page open in the right panel that goes with the message. */
+  readonly activePanel?: ComposerActivePanel | null;
 }) {
   const [projectHint, setProjectHint] = useState("");
   const [attachments, setAttachments] = useState<readonly ComposerAttachment[]>([]);
@@ -225,6 +259,7 @@ export function BotComposer(props: {
       className="rounded-2xl border border-border bg-card shadow-xs transition-colors focus-within:border-foreground/20"
       data-testid="bot-composer"
     >
+      {props.activePanel ? <ActivePanelStrip panel={props.activePanel} /> : null}
       {attachments.length > 0 ? (
         <div className="flex flex-wrap gap-1.5 px-3 pt-3" data-testid="bot-composer-attachments">
           {attachments.map((file) => (
