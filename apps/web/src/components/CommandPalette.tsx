@@ -29,7 +29,9 @@ import {
   LinkIcon,
   MessageSquareIcon,
   MonitorIcon,
+  PaletteIcon,
   SettingsIcon,
+  SlidersHorizontalIcon,
   SparklesIcon,
   SquarePenIcon,
   TerminalIcon,
@@ -151,6 +153,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { ComposerHandleContext, useComposerHandleContext } from "../composerHandleContext";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { openNewProject } from "../navigation/newProjectStore";
+import { useWorkspaceUiStore } from "../uno2/workspaceUiStore";
 import { useFeatureFlag } from "../hooks/useFeatureFlags";
 import { isUno2ThreadsChat } from "../uno2/sidebar2.logic";
 
@@ -1259,6 +1262,28 @@ function OpenCommandPaletteDialog() {
         },
       });
     }
+    actionItems.push({
+      kind: "action",
+      value: "action:customize-sidebar",
+      searchTerms: ["customize", "sidebar", "blocks", "layout", "presets", "widgets"],
+      title: "Customize sidebar",
+      icon: <SlidersHorizontalIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        useWorkspaceUiStore.getState().setEditingSidebar(true);
+        // Settings has its own sidebar: go where the main one is.
+        if (window.location.pathname.startsWith("/settings")) await navigate({ to: "/" });
+      },
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:settings-appearance",
+      searchTerms: ["appearance", "look", "theme", "accent", "color", "density", "text size"],
+      title: "Appearance",
+      icon: <PaletteIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/settings/app/general", search: { tab: "appearance" } });
+      },
+    });
   }
 
   if (terminalEnvironmentId !== null) {

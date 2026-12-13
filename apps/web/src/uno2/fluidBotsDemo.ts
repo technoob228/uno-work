@@ -2,7 +2,8 @@
  * Stateful local demo of the Fluid Bots service: used when no live service URL
  * is configured (or `?demo=1` asks for it), and by unit and screenshot tests.
  * Behaves like the real service (WORK_V2_OVERHAUL.md §2.1): answering a choice
- * resumes its task, the inbox follows the tasks, schedules can run now.
+ * resumes its task, the inbox follows the tasks, schedules can run now, and
+ * the workspace UI keeps a 10-step undo history like `workspace:ui:v1`.
  *
  * @module uno2/fluidBotsDemo
  */
@@ -21,7 +22,19 @@ import type {
   BotTask,
   MemoryFact,
   SendBotMessageInput,
+  WorkspaceLook,
+  WorkspaceUIPatch,
+  WorkspaceUISettings,
 } from "./types";
+import {
+  type ApplyWorkspaceUIPatchResult,
+  addBlock,
+  applyWorkspaceUIPatch,
+  createDefaultWorkspaceUI,
+  MAX_WORKSPACE_UI_HISTORY,
+  moveBlock,
+  restoreWorkspaceUI,
+} from "./workspaceUiModel";
 
 function slugifyId(name: string): string {
   const ascii = name
@@ -116,6 +129,65 @@ function draftTitle(text: string): string {
   const words = topic.split(/\s+/).filter(Boolean).slice(0, 5).join(" ");
   const title = words ? words.charAt(0).toUpperCase() + words.slice(1) : "Draft";
   return `${title}.md`;
+}
+
+// ── Workspace requests (demo voice; the service's `customize_workspace`) ────
+
+/** Only a message about the workspace itself is a workspace request. */
+const WORKSPACE_NOUN =
+  /\b(sidebar|workspace|layout|interface|appearance|accent)\b|сайдбар|боков\S* панел|интерфейс|раскладк|оформлени|акцент/i;
+const WORKSPACE_GENERIC =
+  /\b(customi[sz]e|rearrange|reorgani[sz]e|personali[sz]e)\b|настрой|перестрой|переставь|поменяй/i;
+
+const PRESET_WORDS: ReadonlyArray<readonly [RegExp, WorkspaceUIPatch["preset"]]> = [
+  [/\bfounder\b|фаундер|основател/i, "founder"],
+  [/\bdeveloper\b|разработчик/i, "developer"],
+  [/\bminimal\b|минимал/i, "minimal"],
+  [/\b(default|reset)\b|по умолчанию|сбрось/i, "default"],
+];
+
+const ACCENT_WORDS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bindigo\b|индиго/i, "indigo"],
+  [/\b(emerald|green)\b|изумруд|зел[её]н/i, "emerald"],
+  [/\b(amber|orange)\b|янтар|оранж/i, "amber"],
+  [/\b(rose|pink)\b|розов/i, "rose"],
+  [/\b(sky|blue)\b|голуб|небесн|син(ий|им|его|ей)\b/i, "sky"],
+  [/\b(violet|purple)\b|фиолет/i, "violet"],
+  [/\b(graphite|gr[ae]y|monochrome)\b|графит|сер(ый|ым|ого)\b/i, "graphite"],
+];
+
+/** The change a workspace request asks for; null when it isn't one (or names nothing to do). */
+export function workspacePatchFor(
+  text: string,
+  current: WorkspaceUISettings,
+): WorkspaceUIPatch | null {
+  if (!WORKSPACE_NOUN.test(text)) return null;
+  const preset = PRESET_WORDS.find(([pattern]) => pattern.test(text))?.[1];
+  const hex = /#[0-9a-fA-F]{6}\b/.exec(text)?.[0];
+  const accent = hex ?? ACCENT_WORDS.find(([pattern]) => pattern.test(text))?.[1];
+  const look: { -readonly [K in keyof WorkspaceLook]?: WorkspaceLook[K] } = {};
+  if (accent) look.accent = accent;
+  if (/\btint(ed)?\b|тонир|подкрас/i.test(text)) look.sidebar = "tinted";
+  else if (/\bplain\b/i.test(text)) look.sidebar = "plain";
+  if (/\b(compact|dense)\b|компакт|плотн/i.test(text)) look.density = "compact";
+  else if (/\bcomfortable\b|просторн/i.test(text)) look.density = "normal";
+  if (/\b(bigger|larger) text\b|крупн\S* (текст|шрифт)/i.test(text)) look.text_size = "l";
+  else if (/\bsmaller text\b|мелк\S* (текст|шрифт)/i.test(text)) look.text_size = "s";
+  const hasLook = Object.keys(look).length > 0;
+  if (preset || hasLook) {
+    return { ...(preset ? { preset } : {}), ...(hasLook ? { look } : {}) };
+  }
+  if (!WORKSPACE_GENERIC.test(text)) return null;
+  // "Customize my workspace" with nothing named: what waits for you goes on top.
+  const withNeedsYou = addBlock(
+    current.sidebar,
+    { id: "needs-you", type: "needs-you", label: "Needs you" },
+    0,
+  );
+  return {
+    sidebar: moveBlock(withNeedsYou, "needs-you", 0),
+    summary: "Put Needs you on top of your sidebar",
+  };
 }
 
 function parseHermesMemoryFacts(memoryMd: string | undefined, now: string): MemoryFact[] {
@@ -221,6 +293,57 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
       ? rec.docs.map((item) => (item.id === doc.id ? doc : item))
       : [...rec.docs, doc];
     return doc;
+  };
+  let workspaceUI = createDefaultWorkspaceUI();
+  let workspaceHistory: WorkspaceUISettings[] = [];
+  const patchWorkspace = (patch: WorkspaceUIPatch): ApplyWorkspaceUIPatchResult => {
+    const result = applyWorkspaceUIPatch(workspaceUI, patch);
+    if (!result.mutated) return result;
+    const { can_undo: _canUndo, ...snapshot } = workspaceUI;
+    workspaceHistory = [...workspaceHistory, snapshot].slice(-MAX_WORKSPACE_UI_HISTORY);
+    workspaceUI = { ...result.ui, can_undo: true };
+    return { ...result, ui: workspaceUI };
+  };
+  /** A workspace request changes the UI at once and answers with an undoable change card. */
+  const workspaceReply = (
+    rec: DemoBotRecord,
+    input: SendBotMessageInput,
+    now: string,
+  ): Omit<BotMessage, "seq" | "id"> | null => {
+    const patch = workspacePatchFor(input.text.trim(), workspaceUI);
+    if (!patch) return null;
+    const result = patchWorkspace({
+      ...patch,
+      changed_by: {
+        kind: "bot",
+        label: rec.profile.name,
+        ...(patch.summary ? { summary: patch.summary } : {}),
+        at: now,
+      },
+    });
+    if (!result.mutated) {
+      return {
+        sender: "bot",
+        text: "Your workspace already looks like that — nothing to change.",
+        route: DEMO_VOICE_ROUTE,
+        created_at: now,
+      };
+    }
+    return {
+      sender: "bot",
+      text: `Done: ${result.summary}. Undo brings the old one back.`,
+      blocks: [
+        {
+          kind: "workspace_change",
+          id: `ws_${result.ui.version}`,
+          summary: result.summary,
+          version: result.ui.version,
+          changes: result.changes,
+        },
+      ],
+      route: DEMO_VOICE_ROUTE,
+      created_at: now,
+    };
   };
   /**
    * Replies about docs, like the real voice: open one, draft one, or change
@@ -456,6 +579,11 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
       const now = new Date().toISOString();
       const text = input.text.trim();
       appendMessage(rec, { sender: "user", text, created_at: now });
+      const aboutWorkspace = workspaceReply(rec, input, now);
+      if (aboutWorkspace) {
+        const reply = appendMessage(rec, aboutWorkspace);
+        return { reply, spawned_tasks: [], steered_tasks: [], memory_updates: [] };
+      }
       const aboutDocs = docReply(rec, input, now);
       if (aboutDocs) {
         const reply = appendMessage(rec, aboutDocs);
@@ -721,6 +849,32 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
         created_at: now,
       });
       return profile;
+    },
+    async getWorkspaceUI() {
+      return workspaceUI;
+    },
+    async patchWorkspaceUI(patch) {
+      return patchWorkspace(patch).ui;
+    },
+    async undoWorkspaceUI() {
+      const previous = workspaceHistory.at(-1);
+      if (!previous) {
+        workspaceUI = { ...workspaceUI, can_undo: false };
+        return { ui: workspaceUI, undone: false };
+      }
+      workspaceHistory = workspaceHistory.slice(0, -1);
+      workspaceUI = restoreWorkspaceUI(workspaceUI, previous, {
+        canUndo: workspaceHistory.length > 0,
+      });
+      return { ui: workspaceUI, undone: true };
+    },
+    async resetWorkspaceUI() {
+      const summary = "Reset workspace to default";
+      return patchWorkspace({
+        preset: "default",
+        summary,
+        changed_by: { kind: "reset", label: "You", summary },
+      }).ui;
     },
   };
   return client;

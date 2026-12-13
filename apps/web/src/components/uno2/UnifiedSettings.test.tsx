@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const flags = vi.hoisted(() => ({ unoWorkV2: true }));
+const flags = vi.hoisted(() => ({ unoWorkV2: true, plugins: false }));
 const agentRows = vi.hoisted(() => ({ rows: [] as unknown[] }));
 const machineRows = vi.hoisted(() => ({ rows: [] as unknown[] }));
 const createSource = vi.hoisted(() => vi.fn());
@@ -26,7 +26,8 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 vi.mock("../../hooks/useFeatureFlags", () => ({
-  useFeatureFlag: (key: string) => (key === "unoWorkV2" ? flags.unoWorkV2 : false),
+  useFeatureFlag: (key: string) =>
+    key === "unoWorkV2" ? flags.unoWorkV2 : key === "plugins" ? flags.plugins : false,
   useFeatureFlagOverrides: () => ({}),
 }));
 
@@ -189,7 +190,8 @@ const {
   UnifiedComputersSettings,
 } = await import("./UnifiedComputersSettings");
 const { botConnectorsLine } = await import("../settings/ConnectorsSettings");
-const { appSettingsTabs, parseAppSettingsTab } = await import("./UnifiedAppSettings");
+const { appSettingsTabs, parseAppSettingsTab, UnifiedAppSettings } =
+  await import("./UnifiedAppSettings");
 
 const render = (node: ReactNode, client?: QueryClient) =>
   renderToStaticMarkup(
@@ -610,11 +612,54 @@ describe("Settings → Connectors and App (Work 2.0)", () => {
     expect(botConnectorsLine(undefined)).toBe("No connectors yet");
   });
 
-  it("keeps General, Keyboard and Browser on one App page", () => {
+  it("keeps General, Appearance, Keyboard, Extensions and Browser on one App page", () => {
+    expect(parseAppSettingsTab("appearance")).toBe("appearance");
     expect(parseAppSettingsTab("keyboard")).toBe("keyboard");
+    expect(parseAppSettingsTab("extensions")).toBe("extensions");
     expect(parseAppSettingsTab("browser")).toBe("browser");
     expect(parseAppSettingsTab("labs")).toBe("general");
-    expect(appSettingsTabs(false).map((tab) => tab.id)).toEqual(["general", "keyboard"]);
-    expect(appSettingsTabs(true).map((tab) => tab.id)).toEqual(["general", "keyboard", "browser"]);
+    expect(parseAppSettingsTab(undefined)).toBe("general");
+    const ids = (options: Parameters<typeof appSettingsTabs>[0]) =>
+      appSettingsTabs(options).map((tab) => tab.id);
+    // Extensions is on by default (the `plugins` flag), Browser only with the companion.
+    expect(ids({})).toEqual(["general", "appearance", "keyboard", "extensions"]);
+    expect(ids({ plugins: false })).toEqual(["general", "appearance", "keyboard"]);
+    expect(ids({ plugins: true, browserCompanion: true })).toEqual([
+      "general",
+      "appearance",
+      "keyboard",
+      "extensions",
+      "browser",
+    ]);
+    expect(appSettingsTabs().map((tab) => tab.label)).toEqual([
+      "General",
+      "Appearance",
+      "Keyboard",
+      "Extensions",
+    ]);
+  });
+
+  it("shows the look on the Appearance tab", () => {
+    const html = render(<UnifiedAppSettings tab="appearance" />);
+    expect(html).toContain('data-testid="settings-app-tabs"');
+    expect(html).toContain(">Appearance<");
+    expect(html).toContain('data-testid="look-section"');
+    expect(html).toContain('data-testid="look-customize-sidebar"');
+    // Plugins off: no Extensions tab.
+    expect(html).not.toContain(">Extensions<");
+  });
+
+  it("shows plugins on the Extensions tab, inside the App page", () => {
+    flags.plugins = true;
+    try {
+      const html = render(<UnifiedAppSettings tab="extensions" />);
+      expect(html).toContain(">Extensions<");
+      expect(html).toContain("Plugins");
+      expect(html).not.toContain('data-testid="look-section"');
+      // Embedded: one page container (the App page's), not a second one inside it.
+      expect(html.match(/max-w-3xl/g)).toHaveLength(1);
+    } finally {
+      flags.plugins = false;
+    }
   });
 });

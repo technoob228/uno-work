@@ -717,3 +717,119 @@ describe("fluidBotsClient (bot docs)", () => {
     });
   });
 });
+
+describe("fluidBotsClient (workspace UI)", () => {
+  it("keeps the workspace UI in demo mode: patch, undo with history, reset", async () => {
+    const demo = createDemoFluidBotsStore();
+    const initial = await demo.getWorkspaceUI();
+    expect(initial.preset).toBe("default");
+    expect(initial.sidebar.map((block) => block.type)).toEqual(["places", "bots", "threads"]);
+    expect(initial.look.accent).toBe("graphite");
+
+    const founder = await demo.patchWorkspaceUI({ preset: "founder" });
+    expect(founder.version).toBe(initial.version + 1);
+    expect(founder.sidebar.map((block) => block.type)).toEqual([
+      "needs-you",
+      "bots",
+      "places",
+      "apps",
+      "threads",
+    ]);
+    expect(founder.changed_by?.kind).toBe("preset");
+    expect(founder.can_undo).toBe(true);
+
+    const tinted = await demo.patchWorkspaceUI({ look: { accent: "#2563eb", sidebar: "tinted" } });
+    expect(tinted.look).toMatchObject({ accent: "#2563EB", sidebar: "tinted" });
+    expect(tinted.preset).toBe("founder");
+
+    const undone = await demo.undoWorkspaceUI();
+    expect(undone.undone).toBe(true);
+    expect(undone.ui.look.accent).toBe("graphite");
+    expect(undone.ui.preset).toBe("founder");
+    expect(undone.ui.changed_by?.kind).toBe("undo");
+
+    const reset = await demo.resetWorkspaceUI();
+    expect(reset.preset).toBe("default");
+    expect(reset.changed_by?.kind).toBe("reset");
+
+    // Undo walks back through the history, then says there is nothing left.
+    await demo.undoWorkspaceUI();
+    await demo.undoWorkspaceUI();
+    expect((await demo.undoWorkspaceUI()).undone).toBe(false);
+  });
+
+  it("lets a demo bot change the workspace with an undoable change card, and only when asked", async () => {
+    const demo = createDemoFluidBotsStore();
+    const res = await demo.sendMessage("cooper", {
+      text: "Switch my sidebar to the founder layout and make it tinted",
+    });
+    const block = res.reply.blocks?.find((item) => item.kind === "workspace_change");
+    expect(block).toMatchObject({ kind: "workspace_change" });
+    const ui = await demo.getWorkspaceUI();
+    expect(ui.preset).toBe("founder");
+    expect(ui.look.sidebar).toBe("tinted");
+    expect(ui.changed_by).toMatchObject({ kind: "bot", label: "Cooper" });
+    expect(block && block.kind === "workspace_change" ? block.version : 0).toBe(ui.version);
+
+    const ru = await demo.sendMessage("cooper", { text: "Настрой интерфейс: акцент #10B981" });
+    expect(ru.reply.blocks?.[0]?.kind).toBe("workspace_change");
+    expect((await demo.getWorkspaceUI()).look.accent).toBe("#10B981");
+
+    const before = (await demo.getWorkspaceUI()).version;
+    for (const text of [
+      "Open the launch plan",
+      "Draft a rollout note for Friday",
+      "Запусти проверку сборки Uno Work 2.0",
+      "Ask the developer about the minimal fix",
+    ]) {
+      const reply = await demo.sendMessage("cooper", { text });
+      expect(reply.reply.blocks?.some((item) => item.kind === "workspace_change") ?? false).toBe(
+        false,
+      );
+    }
+    expect((await demo.getWorkspaceUI()).version).toBe(before);
+  });
+
+  it("calls /v1/workspace/ui over /_bots with GET, PATCH and POST — never PUT", async () => {
+    const calls: Array<{ method: string; url: string; body?: string }> = [];
+    const ui = {
+      version: 3,
+      preset: "developer",
+      sidebar: [{ id: "places", type: "places" }],
+      home: [],
+      look: { accent: "graphite", sidebar: "plain", density: "compact", text_size: "m" },
+      can_undo: true,
+      updated_at: "2026-12-13T00:00:00Z",
+    };
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      calls.push({
+        method,
+        url,
+        ...(typeof init?.body === "string" ? { body: init.body } : {}),
+      });
+      if (url.endsWith("/undo")) return jsonResponse({ ui, undone: true });
+      return jsonResponse({ ui });
+    }) as unknown as typeof fetch;
+    const client = createFluidBotsClient({ baseUrl: "/_bots", fetchImpl, fallbackToDemo: false });
+
+    expect((await client.getWorkspaceUI()).version).toBe(3);
+    expect((await client.patchWorkspaceUI({ look: { density: "compact" } })).preset).toBe(
+      "developer",
+    );
+    expect(await client.undoWorkspaceUI()).toMatchObject({ undone: true, ui: { version: 3 } });
+    expect((await client.resetWorkspaceUI()).version).toBe(3);
+
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      "GET /_bots/v1/workspace/ui",
+      "PATCH /_bots/v1/workspace/ui",
+      "POST /_bots/v1/workspace/ui/undo",
+      "POST /_bots/v1/workspace/ui/reset",
+    ]);
+    expect(calls.some((call) => call.method === "PUT")).toBe(false);
+    expect(JSON.parse(calls[1]!.body!)).toEqual({ look: { density: "compact" } });
+    expect(calls[2]!.body).toBe("{}");
+    expect(calls[3]!.body).toBe("{}");
+  });
+});

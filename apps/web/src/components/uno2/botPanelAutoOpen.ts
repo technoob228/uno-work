@@ -72,3 +72,48 @@ export function useBotPanelAutoOpen(input: {
     }
   }, [botId, messages]);
 }
+
+// ── Workspace changes ────────────────────────────────────────────────────────
+
+/**
+ * True when a message newer than the last seen for `botId` carries a
+ * `workspace_change` block (the bot just changed the sidebar, Home or look).
+ * Advances the mark; the first call for a bot (its history) is always false.
+ */
+export function hasNewWorkspaceChange(
+  lastSeen: LastSeenSeqByBot,
+  botId: string,
+  messages: readonly Pick<BotMessage, "seq" | "blocks">[],
+): boolean {
+  const newest = maxSeq(messages);
+  const previous = lastSeen.get(botId);
+  if (previous === undefined) {
+    lastSeen.set(botId, newest);
+    return false;
+  }
+  if (newest <= previous) return false;
+  lastSeen.set(botId, newest);
+  return messages.some(
+    (message) =>
+      message.seq > previous &&
+      (message.blocks ?? []).some((block) => block.kind === "workspace_change"),
+  );
+}
+
+/**
+ * Calls `onWorkspaceChange` when a newly arrived message of `botId` changed
+ * the workspace UI — so the sidebar, Home and look morph live.
+ */
+export function useBotWorkspaceChangeSync(input: {
+  readonly botId: string | null;
+  readonly messages: readonly BotMessage[] | undefined;
+  readonly onWorkspaceChange: () => void;
+}): void {
+  const lastSeenRef = useRef<LastSeenSeqByBot>(new Map());
+  const onWorkspaceChange = useEffectEvent(input.onWorkspaceChange);
+  const { botId, messages } = input;
+  useEffect(() => {
+    if (!botId || messages === undefined) return;
+    if (hasNewWorkspaceChange(lastSeenRef.current, botId, messages)) onWorkspaceChange();
+  }, [botId, messages]);
+}

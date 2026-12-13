@@ -92,6 +92,15 @@ export function SidebarDComputersProvider(props: {
   return <ComputersContext.Provider value={byId}>{props.children}</ComputersContext.Provider>;
 }
 
+/**
+ * The connected computers the surrounding `SidebarDComputersProvider` knows;
+ * none outside it (a test, a screen without the sidebar) — never a crash.
+ */
+export function useConnectedSidebarDComputers(): ReadonlyArray<SidebarDComputer> {
+  const byId = useContext(ComputersContext);
+  return useMemo(() => [...byId.values()], [byId]);
+}
+
 function ComputerIcon(props: { cloud: boolean; className?: string }) {
   return props.cloud ? (
     <CloudIcon aria-hidden className={cn("size-3 shrink-0", props.className)} />

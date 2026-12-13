@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { BotMessage } from "../../uno2/types";
-import { collectNewPanelActions, type LastSeenSeqByBot } from "./botPanelAutoOpen";
+import {
+  collectNewPanelActions,
+  hasNewWorkspaceChange,
+  type LastSeenSeqByBot,
+} from "./botPanelAutoOpen";
 
 const msg = (seq: number, panel_action?: BotMessage["panel_action"]) => ({
   seq,
@@ -53,5 +57,34 @@ describe("collectNewPanelActions", () => {
     expect(
       collectNewPanelActions(lastSeen, "cooper", [msg(2, { action: "open", title: "Nothing" })]),
     ).toEqual([]);
+  });
+});
+
+describe("hasNewWorkspaceChange", () => {
+  const CHANGE = {
+    kind: "workspace_change",
+    id: "wc1",
+    summary: "Sidebar tinted",
+    version: 4,
+    changes: ["Sidebar: tinted"],
+  } as const;
+  const withBlocks = (seq: number, blocks?: BotMessage["blocks"]) => ({
+    seq,
+    ...(blocks ? { blocks } : {}),
+  });
+
+  it("ignores a change already in the history a bot loads with", () => {
+    const lastSeen: LastSeenSeqByBot = new Map();
+    expect(hasNewWorkspaceChange(lastSeen, "cooper", [withBlocks(1, [CHANGE])])).toBe(false);
+    expect(hasNewWorkspaceChange(lastSeen, "cooper", [withBlocks(1, [CHANGE])])).toBe(false);
+  });
+
+  it("reports a change in a reply that arrives now, once", () => {
+    const lastSeen: LastSeenSeqByBot = new Map();
+    hasNewWorkspaceChange(lastSeen, "cooper", [withBlocks(1)]);
+    const next = [withBlocks(1), withBlocks(2, [CHANGE])];
+    expect(hasNewWorkspaceChange(lastSeen, "cooper", next)).toBe(true);
+    expect(hasNewWorkspaceChange(lastSeen, "cooper", next)).toBe(false);
+    expect(hasNewWorkspaceChange(lastSeen, "cooper", [...next, withBlocks(3)])).toBe(false);
   });
 });

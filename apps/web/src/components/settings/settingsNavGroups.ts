@@ -270,6 +270,8 @@ const V2_APP_PATHS: ReadonlySet<string> = new Set([
   "/settings/keyboard",
   "/settings/app/browser",
   "/settings/browser",
+  // Extensions is a tab of App in Work 2.0 (no Dev mode needed).
+  "/settings/extensions",
 ]);
 const V2_ADVANCED_PATHS: ReadonlySet<string> = new Set([
   "/settings/developer",
@@ -277,7 +279,6 @@ const V2_ADVANCED_PATHS: ReadonlySet<string> = new Set([
   "/settings/app/connections",
   "/settings/app/phone",
   "/settings/vault",
-  "/settings/extensions",
 ]);
 
 /** Which of the five pages (or Advanced) a Work 2.0 Settings path belongs to. */

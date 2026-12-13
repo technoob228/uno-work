@@ -27,11 +27,12 @@ import {
   Settings2Icon,
   UploadIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { isActiveBotTask, isProxyBotsBaseUrl } from "../../uno2/fluidBotsClient";
 import { resolveDefaultBotId } from "../../uno2/sidebar2.logic";
+import { refreshWorkspaceUI } from "../../uno2/workspaceUiStore";
 import type {
   BotChoiceCard,
   BotChoiceOption,
@@ -69,6 +70,7 @@ import {
 } from "./uno2Layout";
 import { BotDocsMenu, BotPanelToggle } from "./BotDocsMenu";
 import { BotDynamicBlocks } from "./BotDynamicBlocks";
+import { useBotWorkspaceChangeSync } from "./botPanelAutoOpen";
 import { useBotWorkspacePanel } from "./useBotWorkspacePanel";
 import { useWorkspaceEnvironmentId } from "./WorkspaceComputerControls";
 
@@ -238,7 +240,15 @@ function SessionEndedCard() {
 
 // ── Screen ───────────────────────────────────────────────────────────────────
 
-export function FluidBotView(props: { readonly botId?: string | undefined }) {
+export function FluidBotView(props: {
+  readonly botId?: string | undefined;
+  /** Open this doc in the right panel once the bot is ready (`?doc=`). */
+  readonly initialDocId?: string | undefined;
+  /** Prefill the composer once the bot is ready (`?draft=`). */
+  readonly initialDraft?: string | undefined;
+  /** `initialDocId` / `initialDraft` were used: clear them from the address. */
+  readonly onInitialSearchConsumed?: (() => void) | undefined;
+}) {
   const navigate = useNavigate();
   const {
     bots,
@@ -296,6 +306,28 @@ export function FluidBotView(props: { readonly botId?: string | undefined }) {
     setFocusTaskId(null);
     setTasksExpanded(false);
   }, [botId]);
+
+  // The bot changed the sidebar, Home or look: morph them live.
+  useBotWorkspaceChangeSync({
+    botId,
+    messages: streamQuery.data?.messages,
+    onWorkspaceChange: () => void refreshWorkspaceUI(),
+  });
+
+  // `?draft=` / `?doc=`: after the reset above, so the draft survives it.
+  const { initialDraft, initialDocId, onInitialSearchConsumed } = props;
+  const consumeInitialSearch = useEffectEvent(() => onInitialSearchConsumed?.());
+  useEffect(() => {
+    if (!botId || !initialDraft) return;
+    setDraft(initialDraft);
+    consumeInitialSearch();
+  }, [botId, initialDraft]);
+  const openInitialDoc = useEffectEvent((docId: string) => void panel.openDoc(docId, "person"));
+  useEffect(() => {
+    if (!botId || !initialDocId || !panel.available) return;
+    openInitialDoc(initialDocId);
+    consumeInitialSearch();
+  }, [botId, initialDocId, panel.available]);
 
   const messages = useMemo(() => streamQuery.data?.messages ?? [], [streamQuery.data?.messages]);
   const allTasks = useMemo(

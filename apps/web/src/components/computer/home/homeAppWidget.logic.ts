@@ -15,6 +15,7 @@
  */
 import type { UnoMachineApp } from "@t3tools/contracts";
 
+import { accentHexForWidgets, appendUnoThemeParams } from "../../../uno2/workspaceUiModel";
 import { machineAppOpenUrl } from "../programModel";
 import { appWidgetUrl } from "./homeLayout";
 
@@ -66,4 +67,22 @@ export function homeWidgetSource(
     if (localUrl) return { kind: "port", localUrl };
   }
   return { kind: "none", why: "no-address" };
+}
+
+/** A widget source wearing Work's look (Work 2.0); unchanged in the classic app. */
+export function themedWidgetSource(
+  source: HomeWidgetSource | null,
+  theme: "light" | "dark",
+  accent: string | null,
+): HomeWidgetSource | null {
+  if (!source || accent === null) return source;
+  const accentHex = accentHexForWidgets(accent);
+  switch (source.kind) {
+    case "direct":
+      return { kind: "direct", url: appendUnoThemeParams(source.url, theme, accentHex) };
+    case "port":
+      return { kind: "port", localUrl: appendUnoThemeParams(source.localUrl, theme, accentHex) };
+    case "none":
+      return source;
+  }
 }

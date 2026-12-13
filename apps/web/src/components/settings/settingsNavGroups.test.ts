@@ -233,7 +233,7 @@ describe("settings nav with Uno Work 2.0 (five flat pages)", () => {
       ["/settings/app/connections", "/settings/developer"],
       ["/settings/app/phone", "/settings/developer"],
       ["/settings/vault", "/settings/developer"],
-      ["/settings/extensions", "/settings/developer"],
+      ["/settings/extensions", "/settings/app/general"],
       ["/settings/environment/e/diagnostics", "/settings/developer"],
       ["/settings/environment/e/apps", "/settings/developer"],
       ["/settings/environment/e/source-control", "/settings/developer"],

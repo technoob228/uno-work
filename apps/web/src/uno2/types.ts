@@ -349,12 +349,25 @@ export interface BotArtifactBlock {
   readonly action?: "created" | "updated";
 }
 
+/** A bot changed the account's workspace UI (sidebar, Home, look); one click undoes it. */
+export interface BotWorkspaceChangeBlock {
+  readonly kind: "workspace_change";
+  readonly id: string;
+  readonly summary: string;
+  /** The `WorkspaceUISettings.version` the change produced. */
+  readonly version: number;
+  /** 1–4 short human bullets of what changed. */
+  readonly changes: readonly string[];
+  readonly undone?: boolean;
+}
+
 export type BotBlock =
   | BotHtmlBlock
   | BotFormBlock
   | BotBoardBlock
   | BotGalleryBlock
-  | BotArtifactBlock;
+  | BotArtifactBlock
+  | BotWorkspaceChangeBlock;
 
 /** The bot asks Work to show something in the right panel (new messages only). */
 export interface BotPanelAction {
@@ -665,4 +678,84 @@ export interface ConnectedComputer {
   readonly boxId?: number | null;
   readonly lastSeenAt?: string | null;
   readonly source: "daemon" | "local-helper" | "thin-connect";
+}
+
+// ── Workspace UI (`/v1/workspace/ui`, WORKSPACE_CUSTOMIZATION_SPEC.md §2) ────
+
+export type WorkspaceBlockType =
+  | "places"
+  | "bots"
+  | "needs-you"
+  | "pinned"
+  | "threads"
+  | "apps"
+  | "widget"
+  | "bot-doc"
+  | "custom-view";
+
+export type WorkspaceBlockSize = "s" | "m" | "l";
+
+export interface WorkspaceBlock {
+  readonly id: string;
+  readonly type: WorkspaceBlockType;
+  readonly label?: string;
+  readonly hidden?: boolean;
+  readonly size?: WorkspaceBlockSize;
+  readonly bot_id?: string;
+  readonly doc_id?: string;
+  readonly env_id?: string;
+  readonly app_id?: string;
+  readonly url?: string;
+}
+
+export type WorkspacePreset = "default" | "founder" | "developer" | "minimal";
+
+export type WorkspaceAccentPreset =
+  | "indigo"
+  | "graphite"
+  | "emerald"
+  | "amber"
+  | "rose"
+  | "sky"
+  | "violet";
+
+export interface WorkspaceLook {
+  /** An accent preset name, or a custom `#RRGGBB`. */
+  readonly accent: string;
+  readonly sidebar: "plain" | "tinted";
+  readonly density: "normal" | "compact";
+  readonly text_size: "s" | "m" | "l";
+}
+
+export interface WorkspaceChangeMeta {
+  readonly kind: "user" | "preset" | "bot" | "reset" | "undo";
+  readonly label: string;
+  readonly summary?: string;
+  readonly at: string;
+}
+
+export interface WorkspaceUISettings {
+  readonly version: number;
+  readonly preset?: WorkspacePreset;
+  readonly sidebar: readonly WorkspaceBlock[];
+  readonly home: readonly WorkspaceBlock[];
+  readonly look: WorkspaceLook;
+  readonly changed_by?: WorkspaceChangeMeta;
+  readonly can_undo?: boolean;
+  readonly updated_at: string;
+}
+
+/** `PATCH /v1/workspace/ui` — never PUT: the `/_bots` proxy forwards GET / POST / PATCH / DELETE. */
+export interface WorkspaceUIPatch {
+  readonly preset?: WorkspacePreset;
+  readonly sidebar?: readonly WorkspaceBlock[];
+  readonly home?: readonly WorkspaceBlock[];
+  readonly look?: Partial<WorkspaceLook>;
+  readonly summary?: string;
+  readonly changed_by?: Partial<WorkspaceChangeMeta>;
+}
+
+export interface WorkspaceUIUndoResponse {
+  readonly ui: WorkspaceUISettings;
+  readonly undone: boolean;
 }

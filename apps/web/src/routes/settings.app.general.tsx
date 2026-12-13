@@ -11,7 +11,8 @@ import { useFeatureFlag } from "../hooks/useFeatureFlags";
 
 /**
  * This app's own preferences (09.12: in the main nav); diff options only with
- * Dev mode. Work 2.0: one App page with General, Keyboard and Browser tabs.
+ * Dev mode. Work 2.0: one App page with General, Appearance, Keyboard,
+ * Extensions and Browser tabs.
  */
 function GeneralRoute() {
   const devMode = useDevMode();

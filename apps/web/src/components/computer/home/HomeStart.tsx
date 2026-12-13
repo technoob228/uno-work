@@ -114,6 +114,7 @@ import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
 import { useUnifiedNeedsYouSummary } from "../../../uno2/useUnifiedNeedsYou";
 import { BotInProgressCards, useActiveBotTasks } from "../../uno2/HomeBotSections";
 import { HomeUniversalComposer } from "../../uno2/HomeUniversalComposer";
+import { useHomeV2Layout } from "./useHomeV2Layout";
 
 const LAYOUT_SCHEMA = Schema.Array(Schema.String);
 /** "Everything else on Home" opened by the person (remembered per device). */
@@ -379,6 +380,8 @@ export function HomeStart({
     return out;
   }, [machineApps]);
 
+  const widgetAppIdSet = useMemo(() => new Set(widgetApps.keys()), [widgetApps]);
+
   useNewAppWidgetsOnHome({
     layout,
     widgetAppIds: [...widgetApps.keys()],
@@ -589,6 +592,16 @@ export function HomeStart({
     }
   };
 
+  // Work 2.0: sections and widgets follow the account's `ui.home` (synced, undoable).
+  const homeV2 = useHomeV2Layout({
+    enabled: v2,
+    deviceBlocks: layout.blocks,
+    available,
+    widgetAppIds: widgetAppIdSet,
+    metaOf,
+    render,
+  });
+
   if (!devMode || v2) {
     // Work 2.0: Needs you is a section of its own, always there when something
     // waits — not a second copy among the widgets.
@@ -774,7 +787,9 @@ export function HomeStart({
           </div>
         )}
         {(
-          v2 ? needsYou.total > 0 : waiting.length > 0 || deployLive > 0 || chatRequestsWaiting > 0
+          v2
+            ? homeV2.needsYouShown && needsYou.total > 0
+            : waiting.length > 0 || deployLive > 0 || chatRequestsWaiting > 0
         ) ? (
           <section className="flex flex-col gap-2" data-testid="home-needs-you-section">
             <HomeSectionTitle>Needs you</HomeSectionTitle>
@@ -784,7 +799,7 @@ export function HomeStart({
         {/* No empty "In progress": the section shows only with something in it.
             A widget like the others (Misha 08.10): "Hide" takes it off Home,
             Customize → Add widget brings it back; the choice is the layout's. */}
-        {inProgressShown(layout.blocks) ? (
+        {(v2 ? homeV2.inProgressShown : inProgressShown(layout.blocks)) ? (
           <section
             className="hidden flex-col gap-2 has-[[data-testid=home-bot-in-progress]]:flex has-[[data-testid=home-continue]]:flex"
             data-testid="home-in-progress"
@@ -794,14 +809,16 @@ export function HomeStart({
               <button
                 type="button"
                 onClick={() => {
-                  layout.dispatch(hideInProgress());
+                  if (v2) homeV2.hideInProgress();
+                  else layout.dispatch(hideInProgress());
                   toastManager.add({
                     type: "success",
                     title: "In progress is off Home",
                     description: "Customize → Add widget brings it back.",
                     actionProps: {
                       children: "Undo",
-                      onClick: () => layout.dispatch(showInProgress()),
+                      onClick: () =>
+                        v2 ? homeV2.showInProgress() : layout.dispatch(showInProgress()),
                     },
                   });
                 }}
@@ -826,7 +843,12 @@ export function HomeStart({
             <p className="mr-auto text-xs text-muted-foreground">
               Widgets: drag to rearrange, × to hide.
             </p>
-            <Button size="xs" variant="ghost" onClick={() => layout.dispatch({ type: "reset" })}>
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => (v2 ? homeV2.reset() : layout.dispatch({ type: "reset" }))}
+              data-testid="home-customize-reset"
+            >
               <RotateCcwIcon />
               Reset
             </Button>
@@ -856,7 +878,17 @@ export function HomeStart({
             Customize widgets
           </button>
         )}
-        {widgetBlocks.length > 0 && (layout.editing || !widgetsWaiting) ? (
+        {v2 ? (
+          homeV2.grid.ids.length > 0 && (layout.editing || !widgetsWaiting) ? (
+            <HomeWidgetGrid
+              blocks={homeV2.grid.ids}
+              editing={layout.editing}
+              dispatch={homeV2.grid.dispatch}
+              metaOf={homeV2.grid.metaOf}
+              render={homeV2.grid.render}
+            />
+          ) : null
+        ) : widgetBlocks.length > 0 && (layout.editing || !widgetsWaiting) ? (
           <HomeWidgetGrid
             blocks={widgetBlocks}
             editing={layout.editing}
@@ -865,17 +897,32 @@ export function HomeStart({
             render={render}
           />
         ) : null}
-        <AddWidgetDialog
-          open={layout.adding}
-          onOpenChange={layout.setAdding}
-          blocks={shown}
-          available={available}
-          metaOf={metaOf}
-          appWidgets={appWidgets}
-          customIdeas={ideas}
-          onAskForWidget={(prompt) => void onAskUno(prompt)}
-          dispatch={layout.dispatch}
-        />
+        {v2 ? (
+          <AddWidgetDialog
+            open={layout.adding}
+            onOpenChange={layout.setAdding}
+            blocks={homeV2.dialog.blocks}
+            available={homeV2.dialog.available}
+            metaOf={metaOf}
+            appWidgets={appWidgets}
+            customIdeas={ideas}
+            onAskForWidget={(prompt) => void onAskUno(prompt)}
+            dispatch={homeV2.dialog.dispatch}
+            extraRows={homeV2.dialog.extraRows}
+          />
+        ) : (
+          <AddWidgetDialog
+            open={layout.adding}
+            onOpenChange={layout.setAdding}
+            blocks={shown}
+            available={available}
+            metaOf={metaOf}
+            appWidgets={appWidgets}
+            customIdeas={ideas}
+            onAskForWidget={(prompt) => void onAskUno(prompt)}
+            dispatch={layout.dispatch}
+          />
+        )}
       </div>
     );
   }

@@ -7,18 +7,25 @@
  * An app only its cloud computer reaches is shown from the port's address
  * (P16, 28.10 — `homeAppWidget.logic.ts`), like "Your site" in the panel:
  * the widget works inside Uno Work by default, nothing to publish.
+ *
+ * Work 2.0: the widget's address carries Work's look — `uno-theme` and, for a
+ * picked accent, `uno-accent` (`appendUnoThemeParams`). On a port they go on
+ * the widget's own address before the one-time link is made (they travel in
+ * its `next`), never on the signed link itself.
  */
 import type { EnvironmentId, UnoMachineApp } from "@t3tools/contracts";
 import { ExternalLinkIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { isElectron } from "~/env";
+import { useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
+import { useAppliedWorkspaceLook } from "~/uno2/useWorkspaceLook";
 import { useOpenApp } from "../../../navigation/useOpenApp";
 import { useCloudComputer, usePortFrame } from "../../preview/portPreview";
 import { Spinner } from "../../ui/spinner";
 import { isBrowserOnMachine, machineAppOpenUrl } from "../programModel";
-import { homeWidgetSource } from "./homeAppWidget.logic";
+import { homeWidgetSource, themedWidgetSource } from "./homeAppWidget.logic";
 import { appWidgetSandbox } from "./homeLayout";
 
 const HEIGHT: Record<"small" | "medium" | "wide", string> = {
@@ -46,16 +53,25 @@ function useFocusTick(): number {
 export function HomeAppWidget({
   app,
   environmentId,
+  heightPx,
 }: {
   app: UnoMachineApp;
   environmentId: EnvironmentId | null;
+  /** A fixed height (the sidebar's S / M / L) instead of the manifest size's. */
+  heightPx?: number;
 }) {
   const tick = useFocusTick();
   const computer = useCloudComputer(environmentId);
-  const source = homeWidgetSource(app, {
-    browserOnMachine: isBrowserOnMachine(window.location.hostname),
-    cloudComputer: computer !== null,
-  });
+  const { resolvedTheme } = useTheme();
+  const accent = useAppliedWorkspaceLook()?.accent ?? null;
+  const source = themedWidgetSource(
+    homeWidgetSource(app, {
+      browserOnMachine: isBrowserOnMachine(window.location.hostname),
+      cloudComputer: computer !== null,
+    }),
+    resolvedTheme,
+    accent,
+  );
   const port = usePortFrame({
     localUrl: source?.kind === "port" ? source.localUrl : null,
     computer,
@@ -66,7 +82,8 @@ export function HomeAppWidget({
   const firstShown = useRef<{ readonly firstSrc: string; readonly tick: number } | null>(null);
   const widget = app.widget;
   if (!widget || !source) return null;
-  const height = HEIGHT[widget.size];
+  const height = heightPx === undefined ? HEIGHT[widget.size] : undefined;
+  const heightStyle = heightPx === undefined ? undefined : { height: heightPx };
 
   if (source.kind === "none") {
     return (
@@ -85,6 +102,7 @@ export function HomeAppWidget({
             "flex flex-col items-start justify-center gap-2 text-xs text-muted-foreground",
             height,
           )}
+          style={heightStyle}
           data-testid={`app-widget-unavailable-${app.id}`}
         >
           <p>
@@ -103,7 +121,7 @@ export function HomeAppWidget({
       );
     }
     return (
-      <div className={cn("flex items-center justify-center", height)}>
+      <div className={cn("flex items-center justify-center", height)} style={heightStyle}>
         <Spinner className="size-4 text-muted-foreground" />
       </div>
     );
@@ -129,7 +147,7 @@ export function HomeAppWidget({
         src={src}
         partition="persist:uno-apps"
         className={cn("w-full rounded-lg", height)}
-        style={{ display: "flex" }}
+        style={{ display: "flex", ...heightStyle }}
         data-testid={`app-widget-frame-${app.id}`}
       />
     );
@@ -144,6 +162,7 @@ export function HomeAppWidget({
       // A port's one-time link lives a minute: load it now, not on scroll.
       loading={ready ? "eager" : "lazy"}
       className={cn("w-full rounded-lg border-0 bg-transparent", height)}
+      style={heightStyle}
       data-testid={`app-widget-frame-${app.id}`}
     />
   );

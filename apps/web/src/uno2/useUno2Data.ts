@@ -3,7 +3,9 @@
  *
  * Bridges:
  * - Fluid Bots client (`/v1/bots/*`, `/v1/inbox`): bots, stream, tasks and
- *   traces, memory, schedules, inbox
+ *   traces, memory, schedules, inbox, cloud docs
+ * - The account's workspace UI store (`workspaceUiStore`), refreshed when a
+ *   bot's reply changed it
  * - AI Sources client (`/api/v1/ai/sources*`)
  * - Account connectors (`/api/v1/work/connectors` via the Uno account)
  * - Unified Computers list (re-exported from `useUno2Computers`)
@@ -22,6 +24,7 @@ import {
   saveFluidBotsApiKey,
 } from "./fluidBotsClient";
 import type {
+  BotDocSummary,
   BotInboxResponse,
   BotProfile,
   BotSchedule,
@@ -42,6 +45,7 @@ import type {
   UpdateBotInput,
   UpdateBotScheduleInput,
 } from "./types";
+import { refreshWorkspaceUI } from "./workspaceUiStore";
 
 export {
   BUILTIN_HANDS,
@@ -65,6 +69,7 @@ export const uno2QueryKeys = {
   botSchedules: (botId: string) => ["uno2", "bots", botId, "schedules"] as const,
   botDocs: (botId: string) => ["uno2", "bots", botId, "docs"] as const,
   botDoc: (botId: string, docId: string) => ["uno2", "bots", botId, "docs", docId] as const,
+  allBotDocs: ["uno2", "bots", "all-docs"] as const,
   allBotSchedules: ["uno2", "bots", "all-schedules"] as const,
   taskTrace: (botId: string, taskId: string) =>
     ["uno2", "bots", botId, "tasks", taskId, "trace"] as const,
@@ -250,6 +255,7 @@ export function useBotMutations() {
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botMemory(botId) }),
       // A reply may have created or changed a doc: the saved docs list stays fresh.
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botDocs(botId) }),
+      queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotDocs }),
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotTasks }),
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.inbox }),
     ]);
@@ -295,7 +301,11 @@ export function useBotMutations() {
       readonly botId: string;
       readonly input: SendBotMessageInput;
     }) => client.sendMessage(botId, input),
-    onSuccess: async (_res, vars) => {
+    onSuccess: async (res, vars) => {
+      // The bot changed the sidebar / Home / look: morph right away, not on the next poll.
+      if (res.reply.blocks?.some((block) => block.kind === "workspace_change")) {
+        void refreshWorkspaceUI();
+      }
       await invalidateBot(vars.botId);
     },
   });
@@ -383,6 +393,41 @@ export function useBotDocs(botId: string | null) {
   });
 }
 
+/** One full doc — for a `bot-doc` block pinned to the sidebar or Home. */
+export function useBotDoc(botId: string | null, docId: string | null, enabled = true) {
+  return useQuery({
+    queryKey: uno2QueryKeys.botDoc(botId ?? "", docId ?? ""),
+    queryFn: () => getSharedFluidBotsClient().getDoc(botId!, docId!),
+    enabled: enabled && Boolean(botId) && Boolean(docId),
+    staleTime: 15_000,
+    retry: retryUnlessAuth,
+  });
+}
+
+export interface BotDocsGroup {
+  readonly bot: BotProfile;
+  readonly docs: readonly BotDocSummary[];
+}
+
+/** Every bot's saved docs, in bot order — what can be pinned to the sidebar or Home. */
+export function useAllBotDocs(bots: readonly BotProfile[]) {
+  const botIdsKey = bots.map((bot) => bot.id).join(",");
+  return useQuery({
+    queryKey: [...uno2QueryKeys.allBotDocs, botIdsKey],
+    queryFn: async (): Promise<readonly BotDocsGroup[]> => {
+      const client = getSharedFluidBotsClient();
+      return Promise.all(
+        bots.map(async (bot) => ({
+          bot,
+          docs: await client.listDocs(bot.id).catch(() => []),
+        })),
+      );
+    },
+    enabled: bots.length > 0,
+    staleTime: 15_000,
+  });
+}
+
 export function useBotDocMutations(botId: string | null) {
   const queryClient = useQueryClient();
   const requireBotId = () => {
@@ -390,7 +435,10 @@ export function useBotDocMutations(botId: string | null) {
     return botId;
   };
   const refresh = (targetBotId: string) =>
-    queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botDocs(targetBotId) });
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botDocs(targetBotId) }),
+      queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotDocs }),
+    ]);
 
   const create = useMutation({
     mutationFn: (input: CreateBotDocInput) =>

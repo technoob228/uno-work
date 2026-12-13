@@ -84,6 +84,7 @@ import {
 import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
 import { isWebLite } from "../lite/flag";
 import { isWebApp } from "../webMode";
+import { LookApplier } from "../blocks/LookSettings";
 import { LiteRoot } from "../lite/LiteShell";
 import { EconomyPresenceBootstrap } from "../components/economy/EconomyPresence";
 import { hasUnoAiArrival } from "../unoai/useUnoAiArrivals";
@@ -175,7 +176,17 @@ export const Route = createRootRouteWithContext<{
   }),
 });
 
+/** Every screen wears the account's look (Lite, onboarding and the app shell alike). */
 function RootRouteView() {
+  return (
+    <>
+      <LookApplier />
+      <RootRouteScreens />
+    </>
+  );
+}
+
+function RootRouteScreens() {
   const pathname = useLocation({ select: (location) => location.pathname });
   const lifecycleOn = useComputersLifecycleOn();
   const context = Route.useRouteContext();

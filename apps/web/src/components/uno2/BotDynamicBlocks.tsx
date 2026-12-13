@@ -9,6 +9,7 @@
  * - `board` — columns of small cards (Ready / In progress / Next).
  * - `gallery` — a grid of pictures, opened full screen with arrows.
  * - `artifact` — a doc the bot made or changed, one click from the right panel.
+ * - `workspace_change` — the bot changed the sidebar, Home or look; one-click Undo.
  *
  * Monochrome, full borders only: no side stripes, no colored badges, no emoji.
  *
@@ -19,6 +20,7 @@ import {
   Code2Icon,
   FileCode2Icon,
   FileTextIcon,
+  LayoutPanelLeftIcon,
   Maximize2Icon,
   PanelRightIcon,
   TableIcon,
@@ -36,7 +38,9 @@ import type {
   BotFormField,
   BotGalleryBlock,
   BotHtmlBlock,
+  BotWorkspaceChangeBlock,
 } from "../../uno2/types";
+import { useWorkspaceUiStore } from "../../uno2/workspaceUiStore";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
 import { HtmlRenderDocument } from "../chat/HtmlRenderDocument";
@@ -517,6 +521,69 @@ function ArtifactBlockView(props: {
   );
 }
 
+// ── workspace_change ─────────────────────────────────────────────────────────
+
+function WorkspaceChangeBlockView(props: {
+  readonly block: BotWorkspaceChangeBlock;
+  readonly onUndo?: (() => Promise<unknown> | void) | undefined;
+}) {
+  const { block } = props;
+  const [state, setState] = useState<"idle" | "pending" | "undone">("idle");
+  const undone = block.undone === true || state === "undone";
+  const undo = async () => {
+    if (state !== "idle") return;
+    setState("pending");
+    try {
+      await (props.onUndo ?? (() => useWorkspaceUiStore.getState().undo()))();
+      setState("undone");
+    } catch {
+      setState("idle");
+    }
+  };
+  const changes = block.changes.slice(0, 4);
+  return (
+    <section
+      className="rounded-xl border border-border bg-card px-4 py-3.5"
+      data-testid={`bot-block-workspace-change-${block.id}`}
+    >
+      <div className="flex items-center gap-2.5">
+        <LayoutPanelLeftIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <p className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-foreground">
+          {block.summary}
+        </p>
+        {undone ? (
+          <span
+            className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
+            data-testid="bot-workspace-change-undone"
+          >
+            <CheckIcon className="size-3.5" />
+            Undone
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={() => void undo()}
+            disabled={state === "pending"}
+            data-testid="bot-workspace-change-undo"
+            className="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:cursor-default disabled:opacity-60"
+          >
+            Undo
+          </button>
+        )}
+      </div>
+      {changes.length > 0 ? (
+        <ul className="mt-2 flex flex-col gap-0.5 ps-[26px] text-xs text-muted-foreground">
+          {changes.map((line) => (
+            <li key={line} className="list-disc">
+              {line}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
 // ── All blocks ───────────────────────────────────────────────────────────────
 
 export function BotDynamicBlocks(props: {
@@ -525,6 +592,8 @@ export function BotDynamicBlocks(props: {
   readonly onOpenDoc?: ((docId: string) => void) | undefined;
   /** The doc shown in the right panel now: its card says so instead of offering to open. */
   readonly openDocId?: string | null | undefined;
+  /** Undo for a `workspace_change` card; the account's workspace undo by default. */
+  readonly onUndoWorkspaceChange?: (() => Promise<unknown> | void) | undefined;
 }) {
   if (props.blocks.length === 0) return null;
   return (
@@ -553,6 +622,14 @@ export function BotDynamicBlocks(props: {
                 block={block}
                 openDocId={props.openDocId}
                 onOpenDoc={props.onOpenDoc}
+              />
+            );
+          case "workspace_change":
+            return (
+              <WorkspaceChangeBlockView
+                key={block.id}
+                block={block}
+                onUndo={props.onUndoWorkspaceChange}
               />
             );
           default:

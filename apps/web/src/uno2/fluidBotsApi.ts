@@ -1,5 +1,5 @@
 /**
- * The Fluid Bots client surface (`/v1/bots/*`, `/v1/inbox`), shared by the live
+ * The Fluid Bots client surface (`/v1/bots/*`, `/v1/inbox`, `/v1/workspace/ui`), shared by the live
  * HTTP client (`fluidBotsClient.ts`) and the local demo store
  * (`fluidBotsDemo.ts`) so both stay exactly interchangeable.
  *
@@ -30,6 +30,9 @@ import type {
   UpdateBotDocInput,
   UpdateBotInput,
   UpdateBotScheduleInput,
+  WorkspaceUIPatch,
+  WorkspaceUISettings,
+  WorkspaceUIUndoResponse,
 } from "./types";
 
 export type ClientTransportMode = "live" | "demo" | "auth_required";
@@ -76,6 +79,11 @@ export interface FluidBotsClient {
   readonly getInbox: () => Promise<BotInboxResponse>;
   readonly dismissInboxItem: (itemId: string) => Promise<void>;
   readonly importHermes: (input: ImportHermesInput) => Promise<BotProfile>;
+  /** The account-wide workspace UI (`/v1/workspace/ui`): GET, PATCH, POST — never PUT. */
+  readonly getWorkspaceUI: () => Promise<WorkspaceUISettings>;
+  readonly patchWorkspaceUI: (patch: WorkspaceUIPatch) => Promise<WorkspaceUISettings>;
+  readonly undoWorkspaceUI: () => Promise<WorkspaceUIUndoResponse>;
+  readonly resetWorkspaceUI: () => Promise<WorkspaceUISettings>;
 }
 
 export function isActiveBotTask(task: Pick<BotTask, "status">): boolean {

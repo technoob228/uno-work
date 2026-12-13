@@ -1,5 +1,5 @@
 /**
- * Typed HTTP client for Fluid Bots (`/v1/bots/*`, `/v1/inbox`; CONTRACTS.md
+ * Typed HTTP client for Fluid Bots (`/v1/bots/*`, `/v1/inbox`, `/v1/workspace/ui`; CONTRACTS.md
  * §2.3 and WORK_V2_OVERHAUL.md §2.1). A stateful local demo store stands in
  * only when no service URL is configured, or when `?demo=1` asks for it. A
  * configured service that is down or answers 404/5xx throws — the screen shows
@@ -38,6 +38,8 @@ import type {
   TaskTraceEntry,
   TaskTraceKind,
   TaskTraceResponse,
+  WorkspaceUISettings,
+  WorkspaceUIUndoResponse,
 } from "./types";
 
 export {
@@ -654,6 +656,38 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         () => demo.importHermes(input),
       );
       return unwrap(data, "bot");
+    },
+    async getWorkspaceUI() {
+      const data = await requestJson<Envelope<"ui", WorkspaceUISettings>>(
+        "/v1/workspace/ui",
+        { method: "GET" },
+        () => demo.getWorkspaceUI(),
+      );
+      return unwrap(data, "ui");
+    },
+    async patchWorkspaceUI(patch) {
+      // PATCH, never PUT: the `/_bots` proxy forwards GET / POST / PATCH / DELETE only.
+      const data = await requestJson<Envelope<"ui", WorkspaceUISettings>>(
+        "/v1/workspace/ui",
+        { method: "PATCH", body: JSON.stringify(patch) },
+        () => demo.patchWorkspaceUI(patch),
+      );
+      return unwrap(data, "ui");
+    },
+    undoWorkspaceUI() {
+      return requestJson<WorkspaceUIUndoResponse>(
+        "/v1/workspace/ui/undo",
+        { method: "POST", body: "{}" },
+        () => demo.undoWorkspaceUI(),
+      );
+    },
+    async resetWorkspaceUI() {
+      const data = await requestJson<Envelope<"ui", WorkspaceUISettings>>(
+        "/v1/workspace/ui/reset",
+        { method: "POST", body: "{}" },
+        () => demo.resetWorkspaceUI(),
+      );
+      return unwrap(data, "ui");
     },
   };
 }

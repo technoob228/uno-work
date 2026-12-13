@@ -58,7 +58,6 @@ import { Button } from "../../ui/button";
 import { ProgramIcon } from "../ComputerPrograms";
 import {
   addableBlocks,
-  isHomeBlockId,
   type HomeBlockId,
   type HomeFixedBlockId,
   type HomeLayoutAction,
@@ -173,19 +172,24 @@ const pointerFirst: CollisionDetection = (args) => {
   return within.length > 0 ? within : closestCenter(args);
 };
 
-export function HomeWidgetGrid({
+/** What the grid asks of its layout: a drag and a ×. */
+export type HomeGridAction<Id extends string> =
+  | { readonly type: "move"; readonly from: Id; readonly to: Id }
+  | { readonly type: "remove"; readonly id: Id };
+
+export function HomeWidgetGrid<Id extends string = HomeBlockId>({
   blocks,
   editing,
   dispatch,
   metaOf,
   render,
 }: {
-  blocks: ReadonlyArray<HomeBlockId>;
+  blocks: ReadonlyArray<Id>;
   editing: boolean;
-  dispatch: (action: HomeLayoutAction) => void;
-  metaOf: (id: HomeBlockId) => WidgetMeta;
+  dispatch: (action: HomeGridAction<Id>) => void;
+  metaOf: (id: Id) => WidgetMeta;
   /** The block's body and an optional link at the right of its title. */
-  render: (id: HomeBlockId) => { body: ReactNode; action?: ReactNode };
+  render: (id: Id) => { body: ReactNode; action?: ReactNode };
 }) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -193,8 +197,10 @@ export function HomeWidgetGrid({
   );
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
-    if (!isHomeBlockId(active.id) || !isHomeBlockId(over.id)) return;
-    dispatch({ type: "move", from: active.id, to: over.id });
+    const from = blocks.find((id) => id === active.id);
+    const to = blocks.find((id) => id === over.id);
+    if (from === undefined || to === undefined) return;
+    dispatch({ type: "move", from, to });
   };
   return (
     <DndContext sensors={sensors} collisionDetection={pointerFirst} onDragEnd={onDragEnd}>
@@ -232,7 +238,7 @@ function WidgetFrame({
   onRemove,
   children,
 }: {
-  id: HomeBlockId;
+  id: string;
   meta: WidgetMeta;
   editing: boolean;
   action?: ReactNode;
@@ -300,6 +306,16 @@ function WidgetFrame({
   );
 }
 
+/** One more thing "Add widget" offers (Work 2.0: a hidden section, a bot's doc). */
+export interface AddWidgetExtraRow {
+  readonly key: string;
+  readonly icon: ReactNode;
+  readonly title: string;
+  readonly description: string;
+  readonly onAdd: () => void;
+  readonly testId?: string;
+}
+
 /** An app that declares a Home widget, for "Add widget". */
 export interface AddableAppWidget {
   readonly id: HomeBlockId;
@@ -319,6 +335,7 @@ export function AddWidgetDialog({
   customIdeas,
   onAskForWidget,
   dispatch,
+  extraRows = [],
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -333,6 +350,8 @@ export function AddWidgetDialog({
   /** Opens a new chat with `prompt` typed in (not sent). */
   onAskForWidget: (prompt: string) => void;
   dispatch: (action: HomeLayoutAction) => void;
+  /** Rows before "Add custom widget" (each closes the dialog after its own add). */
+  extraRows?: ReadonlyArray<AddWidgetExtraRow>;
 }) {
   const [custom, setCustom] = useState(false);
   const missing = addableBlocks(blocks, available);
@@ -433,6 +452,19 @@ export function AddWidgetDialog({
                   title={app.title}
                   description={`A widget of ${app.name}`}
                   onClick={() => add(app.id)}
+                />
+              ))}
+              {extraRows.map((row) => (
+                <AddRow
+                  key={row.key}
+                  icon={row.icon}
+                  title={row.title}
+                  description={row.description}
+                  onClick={() => {
+                    row.onAdd();
+                    close(false);
+                  }}
+                  {...(row.testId ? { testId: row.testId } : {})}
                 />
               ))}
               <AddRow

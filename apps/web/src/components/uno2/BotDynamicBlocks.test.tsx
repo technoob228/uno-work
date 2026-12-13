@@ -256,3 +256,28 @@ describe("Composer: what's open on the right", () => {
     expect(detached).not.toContain("Working on:");
   });
 });
+
+describe("workspace_change block", () => {
+  const change: BotBlock = {
+    kind: "workspace_change",
+    id: "wc1",
+    summary: "Made your sidebar tinted",
+    version: 4,
+    changes: ["Sidebar: tinted", "Rows: compact"],
+  };
+
+  it("says what changed and offers Undo, calm and without a side stripe", () => {
+    const out = html(<BotDynamicBlocks blocks={[change]} onUndoWorkspaceChange={() => {}} />);
+    expect(out).toContain('data-testid="bot-block-workspace-change-wc1"');
+    expect(out).toContain("Made your sidebar tinted");
+    expect(out).toContain("Rows: compact");
+    expect(out).toContain('data-testid="bot-workspace-change-undo"');
+    expect(out).not.toMatch(SIDE_STRIPE);
+  });
+
+  it("an undone change shows Undone instead of the button", () => {
+    const out = html(<BotDynamicBlocks blocks={[{ ...change, undone: true }]} />);
+    expect(out).toContain('data-testid="bot-workspace-change-undone"');
+    expect(out).not.toContain('data-testid="bot-workspace-change-undo"');
+  });
+});

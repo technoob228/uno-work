@@ -1,38 +1,51 @@
 import type { PluginsSnapshot, ServerPlugin } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { AlertTriangleIcon, Loader2Icon, PuzzleIcon } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 
 import { getPrimaryEnvironmentConnection } from "../../environments/runtime";
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
-import { makePluginPanelFile, usePreviewPane } from "../preview/PreviewPaneContext";
+import { makePluginPanelFile, useOptionalPreviewPane } from "../preview/PreviewPaneContext";
 import { toastManager } from "../ui/toast";
 import { FeatureDisabledPanel } from "./FeatureDisabledPanel";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 
-export function ExtensionsSettingsPanel() {
+/** `embedded`: inside Work 2.0 Settings → App (a tab), no own container. */
+export function ExtensionsSettingsPanel({
+  embedded = false,
+}: { readonly embedded?: boolean } = {}) {
+  const Page = embedded ? Fragment : SettingsPageContainer;
   const pluginsEnabled = useFeatureFlag("plugins");
   const [snapshot, setSnapshot] = useState<PluginsSnapshot | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [approvingId, setApprovingId] = useState<string | null>(null);
-  const { openFile } = usePreviewPane();
+  // Outside the app shell (an isolated view, a test) there is no panel to open.
+  const openFile = useOptionalPreviewPane()?.openFile ?? null;
   const navigate = useNavigate();
 
   // Правая панель в настройках скрыта, поэтому после открытия вкладки уводим
   // пользователя обратно в чат — иначе «Открыть панель» выглядит как no-op.
   const handleOpenPanel = useCallback(
     (plugin: ServerPlugin) => {
-      if (!plugin.panel) return;
+      if (!plugin.panel || !openFile) return;
       openFile(makePluginPanelFile(plugin.id, plugin.panel.title));
       void navigate({ to: "/" });
     },
     [navigate, openFile],
   );
 
+  // Plugins live on this app's own computer; without one (a browser with no
+  // computer connected yet) there is nothing to list.
+  const [unavailable, setUnavailable] = useState(false);
   useEffect(() => {
-    return getPrimaryEnvironmentConnection().client.server.subscribePlugins((next) => {
-      setSnapshot(next);
-    });
+    try {
+      return getPrimaryEnvironmentConnection().client.server.subscribePlugins((next) => {
+        setSnapshot(next);
+      });
+    } catch {
+      setUnavailable(true);
+      return undefined;
+    }
   }, []);
 
   const handleToggle = useCallback(async (plugin: ServerPlugin) => {
@@ -81,9 +94,11 @@ export function ExtensionsSettingsPanel() {
   }
 
   return (
-    <SettingsPageContainer>
+    <Page>
       <SettingsSection title="Plugins" icon={<PuzzleIcon className="size-3.5" />}>
-        {snapshot === null ? (
+        {unavailable && snapshot === null ? (
+          <SettingsRow title="No computer connected" description="Plugins run on your computer." />
+        ) : snapshot === null ? (
           <SettingsRow
             title={<Loader2Icon className="size-4 animate-spin text-muted-foreground" />}
             description="Loading…"
@@ -102,7 +117,7 @@ export function ExtensionsSettingsPanel() {
               approving={approvingId === plugin.id}
               onToggle={() => void handleToggle(plugin)}
               onApprove={() => void handleApprove(plugin)}
-              onOpenPanel={() => handleOpenPanel(plugin)}
+              onOpenPanel={openFile ? () => handleOpenPanel(plugin) : null}
             />
           ))
         )}
@@ -119,7 +134,7 @@ export function ExtensionsSettingsPanel() {
           plugin panel opens as a tab in the right panel.
         </p>
       ) : null}
-    </SettingsPageContainer>
+    </Page>
   );
 }
 
@@ -145,7 +160,8 @@ function PluginRow({
   approving: boolean;
   onToggle: () => void;
   onApprove: () => void;
-  onOpenPanel: () => void;
+  /** Null where there is no panel to open (outside the app shell). */
+  onOpenPanel: (() => void) | null;
 }) {
   const needsApproval = pluginNeedsApproval(plugin);
   const summaryParts = [
@@ -223,7 +239,7 @@ function PluginRow({
                 Approve
               </button>
             ) : null}
-            {plugin.panel && plugin.enabled && !needsApproval ? (
+            {plugin.panel && plugin.enabled && !needsApproval && onOpenPanel ? (
               <button
                 type="button"
                 onClick={onOpenPanel}
