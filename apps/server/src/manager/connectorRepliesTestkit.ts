@@ -58,6 +58,7 @@ export class World {
   running: { turnId: string; messageId: string; endsAtMs: number; answer: string } | null = null;
   turnCount = 0;
   dispatchedTexts: Array<string> = [];
+  interruptedTurnIds: Array<string | null> = [];
   turns: ProjectionTurnRepositoryShape | null = null;
   script: (text: string) => Script = (text) => ({ durationMs: 30_000, answer: `ответ: ${text}` });
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -81,7 +82,11 @@ export class World {
     };
   }
 
-  private upsertTurn(turnId: string, messageId: string, state: "running" | "completed") {
+  private upsertTurn(
+    turnId: string,
+    messageId: string,
+    state: "running" | "completed" | "interrupted",
+  ) {
     const at = iso();
     return this.turns === null
       ? Promise.resolve()
@@ -97,7 +102,7 @@ export class World {
               state,
               requestedAt: at,
               startedAt: at,
-              completedAt: state === "completed" ? at : null,
+              completedAt: state === "running" ? null : at,
               checkpointTurnCount: null,
               checkpointRef: null,
               checkpointStatus: null,
@@ -169,6 +174,16 @@ export class World {
 
   dispatch(command: OrchestrationCommand) {
     if (command.type === "thread.create") this.threadId = command.threadId;
+    if (command.type === "thread.turn.interrupt") {
+      this.interruptedTurnIds.push(command.turnId ?? null);
+      const active = this.running;
+      if (active !== null) {
+        this.running = null;
+        void this.upsertTurn(active.turnId, active.messageId, "interrupted");
+        this.setSession("stopped", null);
+      }
+      return;
+    }
     if (command.type === "thread.turn.start") {
       this.threadId = command.threadId;
       this.dispatchedTexts.push(command.message.text);

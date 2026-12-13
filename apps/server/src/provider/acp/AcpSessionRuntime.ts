@@ -131,9 +131,9 @@ export interface AcpSessionRuntimeOptions {
    */
   readonly sessionLoadTimeoutMs?: number;
   /**
-   * Receives the agent's stderr as it arrives. When set, stderr is drained
-   * (a chatty agent can't block on a full pipe) — custom harnesses keep a
-   * tail of it for diagnostics.
+   * Receives the agent's stderr as it arrives. Stderr is always drained so a
+   * chatty agent can't block on a full pipe; custom harnesses pass this to
+   * keep a tail of it for diagnostics.
    */
   readonly onStderr?: (text: string) => void;
   /**
@@ -375,15 +375,27 @@ const makeAcpSessionRuntime = (
       );
     }
 
-    if (options.onStderr) {
-      const onStderr = options.onStderr;
-      yield* child.stderr.pipe(
-        Stream.decodeText(),
-        Stream.runForEach((text) => Effect.sync(() => onStderr(text))),
-        Effect.ignore,
-        Effect.forkIn(runtimeScope),
-      );
-    }
+    // Always drain stderr even when `onStderr` is unset: Effect spawns piped
+    // stdio by default, and a chatty ACP child (e.g. `hermes acp` logging tool
+    // calls to fd 2) fills the OS pipe buffer and deadlocks in write(2) if the
+    // parent never reads it.
+    const onStderr = options.onStderr;
+    yield* (
+      onStderr
+        ? child.stderr.pipe(
+            Stream.decodeText(),
+            Stream.runForEach((text) =>
+              Effect.sync(() => {
+                try {
+                  onStderr(text);
+                } catch {
+                  // A throwing observer must never stop draining stderr.
+                }
+              }),
+            ),
+          )
+        : child.stderr.pipe(Stream.runDrain)
+    ).pipe(Effect.ignore, Effect.forkIn(runtimeScope));
 
     const acpContext = yield* Layer.build(
       EffectAcpClient.layerChildProcess(child, {

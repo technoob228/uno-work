@@ -198,3 +198,62 @@ describe("ACP session/load", () => {
     expect(Exit.isSuccess(exit)).toBe(true);
   }, 20_000);
 });
+
+describe("ACP harness stderr draining", () => {
+  const runChattyStderr = async (onStderr?: (text: string) => void) => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "acp-stderr-drain-"));
+    const donePath = path.join(tmpDir, "done");
+    // Write 1 MiB synchronously to fd 2 (far above macOS/Linux pipe & unix
+    // socketpair buffers) before touching the sentinel file. Without draining
+    // stderr on the parent side, writeSync blocks forever in the kernel.
+    const script = [
+      "const fs = require('node:fs');",
+      "const chunk = Buffer.alloc(16 * 1024, 0x78);",
+      "for (let i = 0; i < 64; i++) fs.writeSync(2, chunk);",
+      `fs.writeFileSync(${JSON.stringify(donePath)}, 'ok');`,
+      "setInterval(() => {}, 1000);",
+    ].join(" ");
+    try {
+      const exit = await Effect.runPromiseExit(
+        Effect.gen(function* () {
+          const scope = yield* Scope.make("sequential");
+          yield* Layer.buildWithScope(
+            AcpSessionRuntime.layer({
+              spawn: {
+                command: process.execPath,
+                args: ["-e", script],
+                forceKillAfterMs: 300,
+              },
+              cwd: process.cwd(),
+              clientInfo: { name: "t3-test", version: "0.0.0" },
+              authMethodId: "test",
+              ...(onStderr ? { onStderr } : {}),
+            }),
+            scope,
+          );
+          for (let attempt = 0; attempt < 100; attempt += 1) {
+            if (fs.existsSync(donePath)) break;
+            yield* Effect.sleep("50 millis");
+          }
+          const completed = fs.existsSync(donePath);
+          yield* Scope.close(scope, Exit.void);
+          return completed;
+        }).pipe(Effect.provide(NodeServices.layer)),
+      );
+      expect(Exit.isSuccess(exit)).toBe(true);
+      if (Exit.isSuccess(exit)) expect(exit.value).toBe(true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  };
+
+  it("drains stderr even without onStderr so a chatty agent cannot deadlock on a full pipe", async () => {
+    await runChattyStderr();
+  }, 15_000);
+
+  it("keeps draining stderr even if onStderr throws", async () => {
+    await runChattyStderr(() => {
+      throw new Error("observer boom");
+    });
+  }, 15_000);
+});

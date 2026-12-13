@@ -552,3 +552,40 @@ it.live(
     }),
   120_000,
 );
+
+it.live(
+  "a named assistant stalled in silence past 15 min: watchdog interrupts, retries once, and drains the queue",
+  () =>
+    Effect.gen(function* () {
+      const dbPath = nodePath.join(tmpDir, "state.sqlite");
+      const plain = world.detail.bind(world);
+      world.detail = () => ({ ...plain(), projectId: "assistant-chief" }) as never;
+      world.script = (text) => {
+        if (text.includes("не банить партнёров") && !text.includes("stalled with no activity")) {
+          // Simulates Cooper deadlocking in write(2) on stderr for 12 hours.
+          return { durationMs: 12 * 60 * MINUTE, answer: "ответ: никогда не дойдёт" };
+        }
+        return {
+          durationMs: 20_000,
+          answer: text.includes("nl-2") ? "ответ: nl-2 проверил" : "ответ: партнёров не баним",
+        };
+      };
+      yield* daemonRun(
+        dbPath,
+        Effect.gen(function* () {
+          yield* connect;
+          const first = say("не банить партнёров");
+          expect(yield* waitFor(() => world.turnCount === 1, real(2 * MINUTE))).toBe(true);
+          const second = say("как дела с nl-2?");
+          expect(yield* waitFor(() => answers().length >= 2, real(25 * MINUTE))).toBe(true);
+          expect(world.interruptedTurnIds).toEqual(["turn-1"]);
+          expect(world.dispatchedTexts[1]).toContain("stalled with no activity");
+          expect(answers()).toEqual([
+            expect.objectContaining({ text: "ответ: партнёров не баним", replyTo: first }),
+            expect.objectContaining({ text: "ответ: nl-2 проверил", replyTo: second }),
+          ]);
+        }),
+      );
+    }),
+  120_000,
+);

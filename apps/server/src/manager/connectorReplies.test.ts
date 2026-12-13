@@ -3,8 +3,10 @@ import { MessageId, TurnId } from "@t3tools/contracts";
 
 import { ORPHANED_PROVIDER_SESSION_ERROR } from "../orchestration/orphanedSession.ts";
 import {
+  ASSISTANT_STALL_WATCHDOG_MS,
   decidePendingReply,
   failedText,
+  isNamedAssistantTurnStalled,
   isThreadBusyForNewTurn,
   LOST_TURN_MS,
   NO_TEXT_GRACE_MS,
@@ -483,5 +485,89 @@ describe("isThreadBusyForNewTurn", () => {
   it("still waits for a turn sent after an older failure", () => {
     const failed = { kind: "provider.turn.start.failed", createdAt: at(-5) };
     expect(isThreadBusyForNewTurn({ ...input, activities: [failed] }).busy).toBe(true);
+  });
+});
+
+describe("isNamedAssistantTurnStalled", () => {
+  const base = {
+    turnId: "t1",
+    requestedAt: at(0),
+    turnStartedAt: at(0),
+    messages: [userMessage("m1", 0)],
+    activities: [] as ReplyProbe["activities"],
+    session: running("t1", 1),
+  };
+
+  it("does not fire while a turn is within the silence budget", () => {
+    expect(
+      isNamedAssistantTurnStalled({
+        ...base,
+        nowMs: T0 + ASSISTANT_STALL_WATCHDOG_MS - 1_000,
+      }),
+    ).toBe(false);
+  });
+
+  it("fires when a turn goes completely silent past ASSISTANT_STALL_WATCHDOG_MS", () => {
+    // Reproduces Cooper (assistant-chief) deadlocking in stderr write(2) right
+    // after a tool completed at t+15s and producing zero events afterward.
+    expect(
+      isNamedAssistantTurnStalled({
+        ...base,
+        activities: [{ kind: "tool.completed", turnId: "t1", createdAt: at(15), payload: {} }],
+        nowMs: T0 + 15_000 + ASSISTANT_STALL_WATCHDOG_MS,
+      }),
+    ).toBe(true);
+  });
+
+  it("stays quiet while a long multi-step turn keeps emitting tool activity or text", () => {
+    const thirtyMin = 30 * 60;
+    expect(
+      isNamedAssistantTurnStalled({
+        ...base,
+        activities: [
+          { kind: "tool.completed", turnId: "t1", createdAt: at(thirtyMin - 60), payload: {} },
+        ],
+        nowMs: T0 + thirtyMin * 1000,
+      }),
+    ).toBe(false);
+
+    expect(
+      isNamedAssistantTurnStalled({
+        ...base,
+        messages: [userMessage("m1", 0), assistant("a1", "t1", thirtyMin - 120, "working…", true)],
+        nowMs: T0 + thirtyMin * 1000,
+      }),
+    ).toBe(false);
+  });
+
+  it("never stalls out a turn waiting on an open approval or user-input request", () => {
+    const openApproval = {
+      kind: "approval.requested",
+      turnId: "t1",
+      createdAt: at(10),
+      payload: { requestId: "req-1" },
+    };
+    expect(
+      isNamedAssistantTurnStalled({
+        ...base,
+        activities: [openApproval],
+        nowMs: T0 + 2 * 3600_000,
+      }),
+    ).toBe(false);
+
+    // Once resolved, silence after resolution counts normally again.
+    const resolvedApproval = {
+      kind: "approval.resolved",
+      turnId: "t1",
+      createdAt: at(20),
+      payload: { requestId: "req-1" },
+    };
+    expect(
+      isNamedAssistantTurnStalled({
+        ...base,
+        activities: [openApproval, resolvedApproval],
+        nowMs: T0 + 20_000 + ASSISTANT_STALL_WATCHDOG_MS,
+      }),
+    ).toBe(true);
   });
 });

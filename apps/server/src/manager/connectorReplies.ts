@@ -34,6 +34,7 @@
 import {
   ASSISTANT_PROJECT_ID,
   isAssistantNoReply,
+  isAssistantProjectId,
   CommandId,
   MessageId,
   type ChatAttachment,
@@ -133,6 +134,15 @@ export const DISPATCHER_TURN_WATCHDOG_MS = 45_000;
 export const DISPATCHER_STOP_SETTLE_MS = 12_000;
 /** Watchdog stops of one message before it is answered with {@link watchdogGiveUpText}. */
 export const DISPATCHER_WATCHDOG_RETRIES = 1;
+/**
+ * A named assistant (`assistant-*`, e.g. `assistant-chief`) keeps tools of its
+ * own and can run multi-minute turns, unlike the 45 s Uno dispatcher. Complete
+ * silence (no tool activity, assistant message updates, session updates, or
+ * open approval/question for the person) for this long means the harness is
+ * wedged: stop the turn, restart the session, and unblock the queue instead of
+ * sending "still working" notes for hours.
+ */
+export const ASSISTANT_STALL_WATCHDOG_MS = 15 * 60_000;
 
 /** A send that failed for a passing reason is retried after this long. */
 export const SEND_RETRY_MS = 30_000;
@@ -392,6 +402,69 @@ export const decidePendingReply = (probe: ReplyProbe): ReplyVerdict => {
 /** Why a turn with no text and no work is re-run; {@link readableFailure} hides it from the person. */
 export const EMPTY_TURN_REASON = "EmptyTurnError: the turn ended without a word or a tool call";
 
+export interface AssistantStallProbe {
+  readonly turnId: string;
+  readonly requestedAt: string;
+  readonly turnStartedAt: string | null | undefined;
+  readonly messages: ReadonlyArray<ReplyProbeMessage>;
+  readonly activities: ReplyProbe["activities"];
+  readonly session: ReplyProbe["session"];
+  readonly nowMs: number;
+  readonly stallAfterMs?: number;
+}
+
+const hasOpenHumanRequest = (
+  activities: AssistantStallProbe["activities"],
+  turnId: string,
+): boolean => {
+  const requested = new Set<string>();
+  const resolved = new Set<string>();
+  for (const activity of activities) {
+    if (activity.turnId !== turnId) continue;
+    const payload = activity.payload;
+    const requestId =
+      payload !== null &&
+      typeof payload === "object" &&
+      "requestId" in payload &&
+      typeof (payload as { readonly requestId?: unknown }).requestId === "string"
+        ? (payload as { readonly requestId: string }).requestId
+        : null;
+    if (requestId === null) continue;
+    if (activity.kind === "approval.requested" || activity.kind === "user-input.requested") {
+      requested.add(requestId);
+    } else if (activity.kind === "approval.resolved" || activity.kind === "user-input.resolved") {
+      resolved.add(requestId);
+    }
+  }
+  for (const id of requested) {
+    if (!resolved.has(id)) return true;
+  }
+  return false;
+};
+
+/**
+ * True when a named assistant's running turn has shown no sign of life
+ * (no activity, assistant message update, or session update) for at least
+ * {@link ASSISTANT_STALL_WATCHDOG_MS} and is not waiting for the person to
+ * answer an approval or question card.
+ */
+export const isNamedAssistantTurnStalled = (input: AssistantStallProbe): boolean => {
+  if (hasOpenHumanRequest(input.activities, input.turnId)) return false;
+  const lastLifeMs = Math.max(
+    toMs(input.requestedAt),
+    toMs(input.turnStartedAt),
+    input.session?.activeTurnId === input.turnId ? toMs(input.session.updatedAt) : 0,
+    ...input.activities
+      .filter((activity) => activity.turnId === input.turnId)
+      .map((activity) => toMs(activity.createdAt)),
+    ...input.messages
+      .filter((message) => message.role === "assistant" && message.turnId === input.turnId)
+      .map((message) => Math.max(toMs(message.createdAt), toMs(message.updatedAt))),
+  );
+  if (lastLifeMs <= 0) return false;
+  return input.nowMs - lastLifeMs >= (input.stallAfterMs ?? ASSISTANT_STALL_WATCHDOG_MS);
+};
+
 // ── Texts the watcher itself says ───────────────────────────────────────
 
 const say = (language: ReplyLanguage, ru: string, en: string) => (language === "ru" ? ru : en);
@@ -460,6 +533,24 @@ export const watchdogGiveUpText = (language: ReplyLanguage) =>
     "I couldn't answer this quickly, so I stopped to keep the chat free. Tell me which folder it's for and I'll start it in a separate chat.",
   );
 
+/** The re-run of a named assistant turn stopped by the silent-stall watchdog. */
+export const stallWatchdogPromptText = (original: string) =>
+  [
+    "[Uno Work: your previous turn on this message stalled with no activity and was " +
+      "restarted. Check what was already done (do not repeat completed side effects) " +
+      "and finish answering the person.]",
+    "",
+    original,
+  ].join("\n");
+
+/** The stall watchdog stopped a named assistant twice on one message. */
+export const stallWatchdogGiveUpText = (language: ReplyLanguage) =>
+  say(
+    language,
+    "Завис на этом сообщении и перезапустился, чтобы не держать чат. Напишите ещё раз — попробую снова.",
+    "I stalled on this message and restarted to keep the chat moving. Send it again and I'll retry.",
+  );
+
 /** The re-run of a turn a restart cut off: the original message, framed. */
 export const resumePromptText = (original: string) =>
   [
@@ -483,9 +574,11 @@ export interface PendingReplyMeta {
   };
   /** The queued note went out. */
   readonly queuedNoteSent?: boolean;
-  /** The watchdog stopped the row's current Uno turn at this time (cleared on the retry). */
+  /** The watchdog stopped the row's current assistant turn at this time (cleared on the retry). */
   readonly watchdogStoppedAt?: string;
-  /** Uno turns of this row the watchdog stopped and ran again. */
+  /** Which watchdog stopped the turn: Uno's 45 s dispatcher cap or a named assistant's silent stall. */
+  readonly watchdogKind?: "dispatcher" | "stall";
+  /** Assistant turns of this row the watchdog stopped and ran again. */
   readonly watchdogRetries?: number;
   /**
    * Hidden launch checks made for this row: Uno's answer said it started a
@@ -675,6 +768,11 @@ export const makeConnectorReplies = (transport: ReplyTransport) =>
         yield* Ref.update(dispatcherRef, (map) => new Map(map).set(threadId, value));
         return value;
       });
+
+    const isNamedAssistantThread = (detail: Pick<OrchestrationThread, "projectId"> | null) =>
+      typeof detail?.projectId === "string" &&
+      isAssistantProjectId(detail.projectId) &&
+      detail.projectId !== ASSISTANT_PROJECT_ID;
 
     const loadThread = (threadId: ThreadId) =>
       Effect.gen(function* () {
@@ -1040,15 +1138,23 @@ export const makeConnectorReplies = (transport: ReplyTransport) =>
         return yield* save({ ...row, progressNotes: row.progressNotes + 1 });
       });
 
-    // ── the Uno chat's watchdog ──
+    // ── the assistant watchdog (Uno 45 s cap + named-assistant silent stall) ──
 
-    /** Stop the row's running Uno turn; the next ticks settle it ({@link afterWatchdogStop}). */
-    const watchdogStop = (row: ConnectorPendingReply, turnId: string | null) =>
+    /** Stop the row's running assistant turn; the next ticks settle it ({@link afterWatchdogStop}). */
+    const watchdogStop = (
+      row: ConnectorPendingReply,
+      turnId: string | null,
+      kind: "dispatcher" | "stall",
+    ) =>
       Effect.gen(function* () {
         const createdAt = yield* nowIso;
         yield* Effect.logInfo(
-          `${transport.logPrefix} Uno turn ran past the watchdog; stopping it`,
-        ).pipe(Effect.annotateLogs({ threadId: row.threadId, replyKey: row.replyKey, turnId }));
+          kind === "stall"
+            ? `${transport.logPrefix} assistant turn stalled with no activity; stopping it`
+            : `${transport.logPrefix} Uno turn ran past the watchdog; stopping it`,
+        ).pipe(
+          Effect.annotateLogs({ threadId: row.threadId, replyKey: row.replyKey, turnId, kind }),
+        );
         yield* engine
           .dispatch(
             {
@@ -1067,17 +1173,21 @@ export const makeConnectorReplies = (transport: ReplyTransport) =>
               ),
             ),
           );
-        return yield* save({ ...row, meta: { ...readMeta(row), watchdogStoppedAt: createdAt } });
+        return yield* save({
+          ...row,
+          meta: { ...readMeta(row), watchdogStoppedAt: createdAt, watchdogKind: kind },
+        });
       });
 
     /**
-     * The stopped turn has settled: run the message once more, told to hand
-     * it off in one line; stopped again → one line to the person. A work
-     * update (system turn) gets its facts instead.
+     * The stopped turn has settled: run the message once more (Uno: hand it off
+     * in one line; named assistant: resume after the stall); stopped again → one
+     * line to the person. A work update (system turn) gets its facts instead.
      */
     const afterWatchdogStop = (row: ConnectorPendingReply) =>
       Effect.gen(function* () {
         const meta = readMeta(row);
+        const stall = meta.watchdogKind === "stall";
         if (meta.systemTurn === true) {
           return yield* deliver(row, fallbackParts(row), "delivered", "watchdog");
         }
@@ -1085,7 +1195,14 @@ export const makeConnectorReplies = (transport: ReplyTransport) =>
         if (retries >= DISPATCHER_WATCHDOG_RETRIES) {
           return yield* deliver(
             row,
-            [{ kind: "text", text: watchdogGiveUpText(row.language) }],
+            [
+              {
+                kind: "text",
+                text: stall
+                  ? stallWatchdogGiveUpText(row.language)
+                  : watchdogGiveUpText(row.language),
+              },
+            ],
             "delivered",
             "watchdog",
           );
@@ -1093,10 +1210,12 @@ export const makeConnectorReplies = (transport: ReplyTransport) =>
         const messageId = MessageId.make(crypto.randomUUID());
         const requestedAt = yield* dispatchTurn(
           row,
-          watchdogPromptText(meta.dispatch.text),
+          stall
+            ? stallWatchdogPromptText(meta.dispatch.text)
+            : watchdogPromptText(meta.dispatch.text),
           messageId,
         );
-        const { watchdogStoppedAt: _stopped, ...rest } = meta;
+        const { watchdogStoppedAt: _stopped, watchdogKind: _kind, ...rest } = meta;
         return yield* save({
           ...row,
           userMessageId: messageId,
@@ -1282,7 +1401,8 @@ export const makeConnectorReplies = (transport: ReplyTransport) =>
           current = yield* save({ ...current, turnId: TurnId.make(verdict.turnId) });
         }
         const dispatcher = yield* isDispatcherThread(row.threadId, detail);
-        if (dispatcher) {
+        const namedAssistant = !dispatcher && isNamedAssistantThread(detail);
+        if (dispatcher || namedAssistant) {
           const stoppedAt = readMeta(current).watchdogStoppedAt;
           if (stoppedAt !== undefined) {
             // Stopped by the watchdog: the projection says "ready" at once,
@@ -1296,9 +1416,24 @@ export const makeConnectorReplies = (transport: ReplyTransport) =>
           }
           if (verdict.kind === "wait" && verdict.turnId !== null) {
             const turn = turns.find((entry) => entry.turnId === verdict.turnId);
-            const startedMs = toMs(turn?.startedAt ?? current.requestedAt);
-            if (nowMs - startedMs >= DISPATCHER_TURN_WATCHDOG_MS) {
-              yield* watchdogStop(current, verdict.turnId);
+            if (dispatcher) {
+              const startedMs = toMs(turn?.startedAt ?? current.requestedAt);
+              if (nowMs - startedMs >= DISPATCHER_TURN_WATCHDOG_MS) {
+                yield* watchdogStop(current, verdict.turnId, "dispatcher");
+                return;
+              }
+            } else if (
+              isNamedAssistantTurnStalled({
+                turnId: verdict.turnId,
+                requestedAt: current.requestedAt,
+                turnStartedAt: turn?.startedAt,
+                messages: detail.messages,
+                activities: detail.activities,
+                session: detail.session,
+                nowMs,
+              })
+            ) {
+              yield* watchdogStop(current, verdict.turnId, "stall");
               return;
             }
           }
