@@ -4,7 +4,7 @@
  * address sites see, Check, where it works, what happens when it stops, Use /
  * Stop using on this computer, Remove.
  *
- This computer's own proxy and configs act through its daemon (Check,
+ * This computer's own proxy, configs and share links act through its daemon (Check,
  * Remove, Use here); the account's proxies and Uno addresses through the
  * console (stage 1b: Check, Remove, Change country / New IP once per 30
  * days). Buying another address stays in the console.
@@ -239,7 +239,7 @@ function PanelBody(props: {
         ) : null}
       </div>
 
-      {exit.kind === "own_proxy" ? (
+      {exit.kind === "own_proxy" || (exit.kind === "own_tunnel" && exit.checkable) ? (
         <div className="flex items-center gap-3">
           <p
             className="min-w-0 flex-1 text-xs text-muted-foreground"
@@ -305,7 +305,7 @@ function PanelBody(props: {
               onClick={() => props.onUseHere(exit, true)}
               data-testid="network-exit-use"
             >
-              Use on {exit.onlyOn ?? "this computer"}
+              Use on {exit.onlyOn ?? "your computer"}
             </PrimaryButton>
           )}
         </div>

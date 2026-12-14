@@ -31,7 +31,11 @@ import type {
   NetworkTransport,
 } from "../../lib/networkApi";
 
-const ALL: ReadonlyArray<NetworkTransport> = ["wireguard", "amneziawg", "openvpn"];
+const ALL = [
+  "wireguard",
+  "amneziawg",
+  "openvpn",
+] as const satisfies ReadonlyArray<NetworkTransport>;
 
 const EXITS: ReadonlyArray<NetworkExit> = [
   {

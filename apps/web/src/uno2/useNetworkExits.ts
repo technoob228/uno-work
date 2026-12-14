@@ -152,10 +152,16 @@ export function useNetworkExits() {
     mutationFn: async (input: { readonly conf: string; readonly label: string | null }) => {
       const before = queryClient.getQueryData<NetworkState>(key) ?? null;
       const added = await send({
-        importConfig: input.label ? { conf: input.conf, label: input.label } : { conf: input.conf },
+        importConfig: {
+          conf: input.conf,
+          ...(input.label ? { label: input.label } : {}),
+          activate: false,
+        },
       });
-      // The daemon switches to a config on import; adding must not move anything.
-      if (before) await send(restoreAfterImport(before)).catch(() => added);
+      // Adding must not move anything. An older daemon ignores `activate: false`
+      // and switches to the config on import: put it back then.
+      const restore = before ? restoreAfterImport(before, added) : null;
+      if (restore) await send(restore).catch(() => added);
       return added;
     },
   });
@@ -179,8 +185,15 @@ export function useNetworkExits() {
         await refreshAccount();
         return;
       }
-      if (exit.kind !== "own_proxy" || exit.ref.source !== "daemon") return;
-      await checkNetworkProxy({ environmentId: environmentId! });
+      if (exit.ref.source !== "daemon") return;
+      if (exit.kind === "own_proxy") {
+        await checkNetworkProxy({ environmentId: environmentId! });
+      } else if (exit.kind === "own_tunnel" && exit.checkable) {
+        // A config or a share link, used or not: the daemon keeps what it saw.
+        await checkNetworkProxy({ environmentId: environmentId!, exitId: exit.id });
+      } else {
+        return;
+      }
       await queryClient.invalidateQueries({ queryKey: key });
     },
   });

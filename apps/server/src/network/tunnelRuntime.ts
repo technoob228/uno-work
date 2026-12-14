@@ -65,6 +65,10 @@ export const TRANSPORT_LABEL: Record<NetworkTransport, string> = {
   wireguard: "WireGuard",
   amneziawg: "AmneziaWG",
   openvpn: "OpenVPN",
+  vless: "VLESS",
+  hysteria2: "Hysteria2",
+  shadowsocks: "Shadowsocks",
+  trojan: "Trojan",
 };
 
 /**

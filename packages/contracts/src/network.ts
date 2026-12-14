@@ -106,7 +106,27 @@ export type NetworkExitKind = typeof NetworkExitKind.Type;
  */
 export const NetworkProtocol = Schema.Literals(["auto", "wireguard", "amneziawg", "openvpn"]);
 export type NetworkProtocol = typeof NetworkProtocol.Type;
-export const NetworkTransport = Schema.Literals(["wireguard", "amneziawg", "openvpn"]);
+/**
+ * Share-link exits (14.12): `vless://`, `hysteria2://` / `hy2://`, `ss://`,
+ * `trojan://`, pasted into the same "import" as a wg-quick config. They run
+ * in sing-box (a separate process the daemon downloads once, pinned and
+ * checked by SHA-256) behind the same local bridge; this computer's only.
+ */
+export const NetworkLinkProtocol = Schema.Literals(["vless", "hysteria2", "shadowsocks", "trojan"]);
+export type NetworkLinkProtocol = typeof NetworkLinkProtocol.Type;
+export const NETWORK_LINK_PROTOCOLS: ReadonlyArray<NetworkLinkProtocol> = [
+  "vless",
+  "hysteria2",
+  "shadowsocks",
+  "trojan",
+];
+
+export const NetworkTransport = Schema.Literals([
+  "wireguard",
+  "amneziawg",
+  "openvpn",
+  ...NETWORK_LINK_PROTOCOLS,
+]);
 export type NetworkTransport = typeof NetworkTransport.Type;
 
 export const NetworkAddressType = Schema.Literals(["clean", "datacenter", "unknown"]);
@@ -193,15 +213,27 @@ export const NetworkState = Schema.Struct({
   reason: Schema.optional(Schema.NullOr(Schema.String)),
   /** Can this computer import a WireGuard / AmneziaWG config (the engine is installed)? */
   canImport: Schema.optional(Schema.Boolean),
+  /**
+   * Share links this computer can take through `importConfig` (sing-box runs
+   * here; downloaded on first use). Absent or empty — none (an older daemon,
+   * or a platform without sing-box).
+   */
+  linkProtocols: Schema.optional(Schema.Array(NetworkLinkProtocol)),
 });
 
 export const NETWORK_CONFIG_MAX_CHARS = 16_384;
 export const NETWORK_LABEL_MAX_CHARS = 64;
 
-/** A wg-quick / AmneziaWG config the person pastes or opens. */
+/**
+ * A wg-quick / AmneziaWG config the person pastes or opens, or a share link
+ * (`vless://`, `hysteria2://`, `hy2://`, `ss://`, `trojan://`): the daemon
+ * tells them apart.
+ */
 export const NetworkConfigImport = Schema.Struct({
   conf: Schema.String.check(Schema.isMaxLength(NETWORK_CONFIG_MAX_CHARS)),
   label: Schema.optional(Schema.String.check(Schema.isMaxLength(NETWORK_LABEL_MAX_CHARS))),
+  /** false — save it as an exit without switching this computer to it. Default true. */
+  activate: Schema.optional(Schema.Boolean),
 });
 export type NetworkConfigImport = typeof NetworkConfigImport.Type;
 export type NetworkState = typeof NetworkState.Type;
@@ -225,5 +257,10 @@ export type NetworkChangeInput = typeof NetworkChangeInput.Type;
 /** `POST /api/manager/network/check`: the saved proxy, or the one typed in the form (not saved). */
 export const NetworkCheckInput = Schema.Struct({
   proxy: Schema.optional(NetworkProxyInput),
+  /**
+   * A saved exit of this computer to check (a proxy, a config or a link),
+   * whether or not this computer goes out through it now.
+   */
+  exitId: Schema.optional(Schema.String),
 });
 export type NetworkCheckInput = typeof NetworkCheckInput.Type;

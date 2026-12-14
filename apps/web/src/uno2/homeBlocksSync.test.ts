@@ -6,8 +6,10 @@ import {
   HOME_DEVICE_WIDGETS_BLOCK_ID,
   HOME_IN_PROGRESS_BLOCK_ID,
   HOME_NEEDS_YOU_BLOCK_ID,
+  HOME_ORDER_BLOCK_ID,
   HOME_PINNED_BLOCK_ID,
   hideHomeSection,
+  homeBlocksOf,
   homeEntries,
   homeEntryOf,
   homeSectionShown,
@@ -15,6 +17,7 @@ import {
   materializeHomeBlocks,
   showHomeSection,
   withHomeCoreBlocks,
+  withHomeOrder,
 } from "./homeBlocksSync";
 import { setBlockHidden } from "./workspaceUiModel";
 import type { WorkspaceBlock } from "./types";
@@ -123,14 +126,17 @@ describe("homeBlocksSync", () => {
 });
 
 describe("Home's own blocks: Message and Resources (Misha 14.12: customizable)", () => {
-  it("puts them on top of a Home that never had them, message box first", () => {
+  it("puts them right after the sections a Home that never had them starts with, message box first", () => {
     const next = withHomeCoreBlocks(defaultHome());
-    expect(next.slice(0, 2).map((block) => block.id)).toEqual([
+    expect(next.map((block) => block.id)).toEqual([
+      HOME_NEEDS_YOU_BLOCK_ID,
+      HOME_IN_PROGRESS_BLOCK_ID,
       HOME_CORE_BLOCK_IDS.message,
       HOME_CORE_BLOCK_IDS.resources,
+      HOME_DEVICE_WIDGETS_BLOCK_ID,
     ]);
-    expect(homeEntryOf(next[0]!)).toMatchObject({ kind: "core", core: "message" });
-    expect(homeEntryOf(next[1]!)).toMatchObject({ kind: "core", core: "resources" });
+    expect(homeEntryOf(next[2]!)).toMatchObject({ kind: "core", core: "message" });
+    expect(homeEntryOf(next[3]!)).toMatchObject({ kind: "core", core: "resources" });
     // Twice is the same.
     expect(withHomeCoreBlocks(next)).toBe(next);
   });
@@ -145,7 +151,9 @@ describe("Home's own blocks: Message and Resources (Misha 14.12: customizable)",
     expect(withHomeCoreBlocks(moved)).toBe(moved);
     const hidden = setBlockHidden(moved, HOME_CORE_BLOCK_IDS.message, true, "home");
     expect(withHomeCoreBlocks(hidden)).toBe(hidden);
-    expect(homeEntries(hidden).some((entry) => entry.kind === "core" && entry.core === "message")).toBe(false);
+    expect(
+      homeEntries(hidden).some((entry) => entry.kind === "core" && entry.core === "message"),
+    ).toBe(false);
     // Add widget shows it again in its place.
     const back = addOrShowHomeBlock(hidden, { id: HOME_CORE_BLOCK_IDS.message, type: "apps" });
     expect(back.at(-1)).toEqual({ id: HOME_CORE_BLOCK_IDS.message, type: "apps" });
@@ -176,5 +184,70 @@ describe("Home's own blocks: Message and Resources (Misha 14.12: customizable)",
       "home:files",
     ]);
     expect(homeEntryOf(next[2]!)).toMatchObject({ kind: "widget", widget: "computer" });
+  });
+});
+
+describe("Needs you and In progress are blocks in Home's order (14.12)", () => {
+  const ids = (blocks: readonly WorkspaceBlock[]) => blocks.map((block) => block.id);
+  const shown = (blocks: readonly WorkspaceBlock[]) =>
+    homeEntries(blocks).map((entry) => entry.block.id);
+
+  it("a Home saved before: the same order on screen — sections first, as they were drawn", () => {
+    // Never had Home's own blocks: the device's widgets under the sections.
+    const old = homeBlocksOf(defaultHome(), ["files", "apps"]);
+    expect(shown(old)).toEqual([
+      HOME_NEEDS_YOU_BLOCK_ID,
+      HOME_IN_PROGRESS_BLOCK_ID,
+      HOME_CORE_BLOCK_IDS.message,
+      HOME_CORE_BLOCK_IDS.resources,
+      "home:files",
+      "home:apps",
+    ]);
+    expect(ids(old).at(-1)).toBe(HOME_ORDER_BLOCK_ID);
+    // Saved with the message box and Resources on top of the list: they were
+    // drawn under the sections, and stay there.
+    const saved: WorkspaceBlock[] = [
+      { id: HOME_CORE_BLOCK_IDS.message, type: "apps" },
+      { id: HOME_CORE_BLOCK_IDS.resources, type: "apps" },
+      { id: "home:files", type: "apps" },
+      { id: HOME_IN_PROGRESS_BLOCK_ID, type: "threads", hidden: true },
+      { id: HOME_NEEDS_YOU_BLOCK_ID, type: "needs-you" },
+    ];
+    expect(shown(homeBlocksOf(saved, []))).toEqual([
+      HOME_NEEDS_YOU_BLOCK_ID,
+      HOME_CORE_BLOCK_IDS.message,
+      HOME_CORE_BLOCK_IDS.resources,
+      "home:files",
+    ]);
+    // The hidden section keeps its place among the sections (Add widget puts it back there).
+    expect(ids(withHomeOrder(saved)).slice(0, 2)).toEqual([
+      HOME_IN_PROGRESS_BLOCK_ID,
+      HOME_NEEDS_YOU_BLOCK_ID,
+    ]);
+  });
+
+  it("once marked, the order is the person's: the message box can stand first", () => {
+    const marked = homeBlocksOf(defaultHome(), []);
+    expect(withHomeOrder(marked)).toBe(marked);
+    expect(homeBlocksOf(marked, [])).toEqual(marked);
+    const moved = [
+      marked.find((block) => block.id === HOME_CORE_BLOCK_IDS.message)!,
+      ...marked.filter((block) => block.id !== HOME_CORE_BLOCK_IDS.message),
+    ];
+    expect(shown(homeBlocksOf(moved, []))).toEqual([
+      HOME_CORE_BLOCK_IDS.message,
+      HOME_NEEDS_YOU_BLOCK_ID,
+      HOME_IN_PROGRESS_BLOCK_ID,
+      HOME_CORE_BLOCK_IDS.resources,
+    ]);
+    // The mark is never drawn.
+    expect(homeEntryOf({ id: HOME_ORDER_BLOCK_ID, type: "apps", hidden: true })).toBeNull();
+  });
+
+  it("hiding and showing a section keeps its place", () => {
+    const marked = homeBlocksOf(defaultHome(), []);
+    const hidden = hideHomeSection(marked, "needs-you");
+    expect(shown(hidden)).not.toContain(HOME_NEEDS_YOU_BLOCK_ID);
+    expect(shown(showHomeSection(hidden, "needs-you"))).toEqual(shown(marked));
   });
 });

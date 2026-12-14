@@ -94,7 +94,7 @@ export function ImportFromComputer(props: {
   if (assistantsQuery.isError || assistants.length === 0) {
     return (
       <p className="px-6 pb-5 text-[13px] text-muted-foreground">
-        No assistants found on this computer. Paste the files instead.
+        No assistants found on your computer. Paste the files instead.
       </p>
     );
   }

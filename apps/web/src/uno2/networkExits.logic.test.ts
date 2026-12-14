@@ -115,7 +115,9 @@ describe("one list of the account's exits", () => {
   it("with nothing at all: the Uno data center, used by everything, and the clean-address offer", () => {
     const model = buildNetworkModel({ daemon: OFF, account: EMPTY_ACCOUNT });
     expect(model.exits.map((e) => e.id)).toEqual(["dc"]);
-    expect(model.headline).toBe("Your computers, bots and AI go online through the Uno data center.");
+    expect(model.headline).toBe(
+      "Your computers, bots and AI go online through the Uno data center.",
+    );
     expect(usageWords(model.exits[0]!)).toBe("Used by everything");
     expect(model.offerClean).toBe(true);
     expect(model.loadIssue).toBeNull();
@@ -246,8 +248,53 @@ describe("one list of the account's exits", () => {
       account: null,
     });
     expect(model.overrides).toBe(1);
-    expect(model.headline).toBe("Your computers, bots and AI go online through Germany. 1 thing uses another exit.");
+    expect(model.headline).toBe(
+      "Your computers, bots and AI go online through Germany. 1 thing uses another exit.",
+    );
     expect(usageWords(model.exits.find((e) => e.id === "proxy")!)).toBe("uno-work");
+  });
+
+  it("a share-link exit: its kind, a check of its own whether used or not", () => {
+    const LINK = exit({
+      id: "config-cd34",
+      kind: "config",
+      label: "Frankfurt home",
+      protocols: ["vless"],
+      address: "203.0.113.10",
+      country: "DE",
+      latencyMs: 80,
+      removable: true,
+    });
+    const DEAD = exit({
+      id: "config-ef56",
+      kind: "config",
+      label: "Tokyo",
+      protocols: ["hysteria2"],
+      online: false,
+      removable: true,
+    });
+    const model = buildNetworkModel({
+      daemon: { ...OFF, exits: [LINK, DEAD], linkProtocols: ["vless", "hysteria2"] },
+      account: null,
+    });
+    expect(model.canAddLinks).toBe(true);
+    const link = model.exits.find((e) => e.id === "config-cd34")!;
+    expect(link).toMatchObject({
+      kind: "own_tunnel",
+      type: "vless",
+      state: "ready",
+      checkable: true,
+      check: { ok: true, ip: "203.0.113.10", country: "DE", latencyMs: 80 },
+    });
+    expect(usageWords(link)).toBe("Not used");
+    const dead = model.exits.find((e) => e.id === "config-ef56")!;
+    expect(dead).toMatchObject({ type: "hysteria2", state: "down", check: { ok: false } });
+    // Down but nobody on it: no alert.
+    expect(model.alert).toBeNull();
+    // An older daemon: no links, no check by exit.
+    const old = buildNetworkModel({ daemon: { ...OFF, exits: [OFFICE] }, account: null });
+    expect(old.canAddLinks).toBe(false);
+    expect(old.exits.find((e) => e.id === "config-ab12")?.checkable).toBe(false);
   });
 
   it("a daemon without Network: nothing to add, the data center only", () => {
@@ -255,6 +302,7 @@ describe("one list of the account's exits", () => {
     expect(model.available).toBe(false);
     expect(model.canAddProxy).toBe(false);
     expect(model.canAddConfig).toBe(false);
+    expect(model.canAddLinks).toBe(false);
     expect(model.assignments).toEqual([]);
   });
 
@@ -425,6 +473,17 @@ describe("who uses what", () => {
   });
 
   it("an import doesn't move this computer: back to what it was on", () => {
+    // A daemon that took `activate: false` stayed put: nothing to undo.
+    const onProxy = { ...OFF, enabled: true, exitId: "proxy" };
+    expect(restoreAfterImport(OFF, OFF)).toBeNull();
+    expect(restoreAfterImport(onProxy, onProxy)).toBeNull();
+    // An older one switched to the new config: back.
+    expect(restoreAfterImport(onProxy, { ...onProxy, exitId: "config-new" })).toEqual({
+      exitId: "proxy",
+    });
+    expect(restoreAfterImport(OFF, { ...OFF, enabled: true, exitId: "config-new" })).toEqual({
+      enabled: false,
+    });
     expect(restoreAfterImport(OFF)).toEqual({ enabled: false });
     expect(restoreAfterImport({ ...OFF, enabled: true, exitId: "proxy" })).toEqual({
       exitId: "proxy",
@@ -508,12 +567,8 @@ describe("Add exit recognises what was pasted", () => {
 
   it("says calmly what's coming soon, and saves nothing", () => {
     const cases: Array<[string, string, string?]> = [
-      ["vless://uuid@host:443?security=reality#name", "VLESS Reality"],
       ["vmess://eyJ2IjoiMiJ9", "VMess"],
-      ["hysteria2://pass@host:443", "Hysteria2"],
-      ["hy2://pass@host:443", "Hysteria2"],
-      ["ss://YWVzOnBhc3M@host:8388#x", "Shadowsocks"],
-      ["trojan://pw@host:443", "Trojan"],
+      ["tuic://uuid:pw@host:443", "TUIC"],
       ["vpn://AAAA", "An Amnezia link"],
       ["client\ndev tun\nremote vpn.example.com 1194\n<ca>\n</ca>", "OpenVPN"],
       ["anything", "OpenVPN", "work.ovpn"],
@@ -527,6 +582,56 @@ describe("Add exit recognises what was pasted", () => {
         message: `${what} is coming soon. Nothing was saved.`,
       });
     }
+  });
+
+  // Made-up keys and hosts (documentation ranges): nothing here is a real exit.
+  const VLESS_REALITY =
+    "vless://11111111-2222-4333-8444-555555555555@203.0.113.10:443?type=tcp&security=reality&pbk=FAKEpublicKEYfakeKEYfakeKEYfakeKEYfake000&sid=0a1b2c&sni=www.example.com&fp=chrome&flow=xtls-rprx-vision#Frankfurt%20home";
+  const HY2 = "hysteria2://not-a-real-password@203.0.113.11:8443?sni=example.com&insecure=0#Tokyo";
+  const HY2_SHORT = "hy2://fakepass@[2001:db8::7]:443";
+  const SS = "ss://Y2hhY2hhMjAtaWV0Zi1wb2x5MTMwNTpmYWtlLXBhc3M@203.0.113.12:8388#Office%20SS";
+  const TROJAN = "trojan://fake-trojan-pass@vpn.example.com:443?security=tls&sni=vpn.example.com";
+
+  it("VLESS (Reality too), Hysteria2, Shadowsocks and Trojan links are exits", () => {
+    expect(recognizeExit(VLESS_REALITY)).toEqual({
+      kind: "config",
+      type: "vless",
+      conf: VLESS_REALITY,
+      label: "Frankfurt home",
+    });
+    expect(recognizeExit(`  ${HY2}\n`)).toEqual({
+      kind: "config",
+      type: "hysteria2",
+      conf: HY2,
+      label: "Tokyo",
+    });
+    expect(recognizeExit(HY2_SHORT)).toEqual({
+      kind: "config",
+      type: "hysteria2",
+      conf: HY2_SHORT,
+      label: null,
+    });
+    expect(recognizeExit(SS)).toEqual({
+      kind: "config",
+      type: "shadowsocks",
+      conf: SS,
+      label: "Office SS",
+    });
+    expect(recognizeExit(TROJAN)).toEqual({
+      kind: "config",
+      type: "trojan",
+      conf: TROJAN,
+      label: null,
+    });
+    // The scheme in any case.
+    expect(recognizeExit(TROJAN.replace("trojan", "TROJAN"))).toMatchObject({ type: "trojan" });
+  });
+
+  it("one link at a time: a list saves nothing", () => {
+    expect(recognizeExit(`${VLESS_REALITY}\n${TROJAN}`)).toEqual({
+      kind: "invalid",
+      message: "Paste one link at a time. Nothing was saved.",
+    });
   });
 
   it("nothing, or something unknown", () => {

@@ -27,7 +27,7 @@ import {
 } from "./connectionExits.logic";
 
 export const CONNECTION_EXIT_NEEDS_UPDATE =
-  "Uno Work on this computer needs an update to pick an exit for AI.";
+  "Uno Work on the computer needs an update to pick an exit for AI.";
 
 export interface ConnectionExits {
   /** The computer's settings arrived (it's connected). */
@@ -63,7 +63,7 @@ export function useConnectionExits(environmentId: EnvironmentId | null): Connect
       readonly value: string;
     }) => {
       if (environmentId === null || settings === null) {
-        throw new Error("This computer isn't connected right now. Nothing was changed.");
+        throw new Error("The computer isn't connected right now. Nothing was changed.");
       }
       const saved = await updateEnvironmentSettings(
         environmentId,

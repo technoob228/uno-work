@@ -13,6 +13,7 @@ import { ChevronRightIcon } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 
 import { useAssistantLlm } from "../../assistant/useAssistantLlm";
+import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { cn } from "../../lib/utils";
 import { AssistantPowerPicker } from "../assistant/AssistantPowerPicker";
 import { KindOfTaskTable } from "../assistants/AssistantMemoryModels";
@@ -110,6 +111,9 @@ function KindOfTaskFold({ environmentId }: { readonly environmentId: Environment
 
 export function DefaultModelFolds({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const llm = useAssistantLlm(environmentId);
+  // 2.0: this sits inside Settings → AI's own "Advanced" — one Advanced, so
+  // this one says what it is (QA 14.12); and a browser has no "this computer".
+  const v2 = useFeatureFlag("unoWorkV2");
   return (
     <div className="mt-3 -mx-4 px-4 sm:-mx-5 sm:px-5">
       <Fold
@@ -122,8 +126,8 @@ export function DefaultModelFolds({ environmentId }: { readonly environmentId: E
       {llm.supported ? (
         <Fold
           id={DEFAULT_MODEL_FOLD_HASH.advanced}
-          title="Advanced"
-          hint="how your assistant connects to its AI"
+          title={v2 ? "Assistant's connection" : "Advanced"}
+          hint={v2 ? "how your assistant reaches its AI" : "how your assistant connects to its AI"}
         >
           <div className="flex flex-col gap-2">
             <p className="text-xs text-muted-foreground">
@@ -133,7 +137,7 @@ export function DefaultModelFolds({ environmentId }: { readonly environmentId: E
             </p>
             <AssistantPowerPicker
               environmentId={environmentId}
-              note="One choice for every assistant on this computer. Uno AI is in your plan; with your own plan or key Uno doesn't charge."
+              note={`One choice for every assistant on ${v2 ? "the computer" : "this computer"}. Uno AI is in your plan; with your own plan or key Uno doesn't charge.`}
             />
           </div>
         </Fold>

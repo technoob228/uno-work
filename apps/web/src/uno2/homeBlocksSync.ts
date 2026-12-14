@@ -4,6 +4,10 @@
  * - `needs-you` → the Needs you section (Misha's rule 4: a regular block —
  *   hide it, and Customize → Add widget brings it back);
  * - `threads` (`home-in-progress`) → the In progress section;
+ *   both are drawn in their place among the other blocks (14.12: the
+ *   message box can stand first). Before that they were drawn above every
+ *   block wherever they lay; `withHomeOrder` turns such a saved Home into
+ *   the same order on screen once, and marks it (`home:order`, hidden);
  * - `home-widgets` → the device's own widget grid as it was before sync
  *   (the default — so an upgraded Home looks the same). The first edit
  *   writes those widgets into the account as blocks of their own;
@@ -16,7 +20,8 @@
  *   message box with the bots, and the account's computers (Misha 14.12:
  *   "должно быть customizable"). Shown by default — an account that never had
  *   them gets them on top; hiding keeps the block (hidden), so they never come
- *   back by themselves. The old single-computer `home:computer` widget is not
+ *   back by themselves; they land right after the sections a Home starts
+ *   with, where they were drawn before. The old single-computer `home:computer` widget is not
  *   drawn in 2.0 and is left alone where it lies.
  *
  * Pure rules here; the hook at the end writes through `workspaceUiStore`.
@@ -72,12 +77,14 @@ function homeCoreOf(block: WorkspaceBlock): HomeCoreBlock | null {
 }
 
 /**
- * Home's own blocks the account doesn't have yet, put on top (the message box
- * first, the computers right after it). A hidden one counts as had.
+ * Home's own blocks the account doesn't have yet, put right after the
+ * sections it starts with (the message box first, the computers right after
+ * it) — where they showed before they were blocks. A hidden one counts as had.
  */
 export function withHomeCoreBlocks(blocks: readonly WorkspaceBlock[]): readonly WorkspaceBlock[] {
   let next = blocks;
   let at = 0;
+  while (at < next.length && isHomeSectionBlock(next[at]!)) at += 1;
   for (const core of HOME_CORE_ORDER) {
     const index = next.findIndex((block) => block.id === HOME_CORE_BLOCK_IDS[core]);
     if (index === -1) {
@@ -91,6 +98,46 @@ export function withHomeCoreBlocks(blocks: readonly WorkspaceBlock[]): readonly 
 }
 
 export type HomeSection = "needs-you" | "in-progress";
+
+function isHomeSectionBlock(block: WorkspaceBlock): boolean {
+  return block.type === "needs-you" || block.type === "threads";
+}
+
+/**
+ * Marks a Home whose sections are drawn where they lie. Hidden, never drawn
+ * or offered; a type the account already keeps (`apps`), so nothing new for
+ * the bots' service to take.
+ */
+export const HOME_ORDER_BLOCK_ID = "home:order";
+const HOME_ORDER_BLOCK: WorkspaceBlock = {
+  id: HOME_ORDER_BLOCK_ID,
+  type: "apps",
+  label: "Order",
+  hidden: true,
+};
+
+/**
+ * Needs you and In progress used to be drawn above all of Home's blocks,
+ * wherever they lay in the list. A Home saved like that (no `home:order`)
+ * gets them moved to the front — the order it showed — and the mark, so the
+ * person's later moves stay theirs. Marked: as it is.
+ */
+export function withHomeOrder(blocks: readonly WorkspaceBlock[]): readonly WorkspaceBlock[] {
+  if (blocks.some((block) => block.id === HOME_ORDER_BLOCK_ID)) return blocks;
+  return [
+    ...blocks.filter(isHomeSectionBlock),
+    ...blocks.filter((block) => !isHomeSectionBlock(block)),
+    HOME_ORDER_BLOCK,
+  ];
+}
+
+/** The account's Home as 2.0 draws it: device widgets written out, the order mark, Home's own blocks. */
+export function homeBlocksOf(
+  home: readonly WorkspaceBlock[],
+  deviceWidgets: readonly HomeBlockId[],
+): readonly WorkspaceBlock[] {
+  return withHomeCoreBlocks(withHomeOrder(materializeHomeBlocks(home, deviceWidgets)));
+}
 
 /** A widget Home's grid draws itself: a built-in one or this computer's app widget. */
 export type HomeGridWidgetId = Exclude<HomeWidgetId, "needs-you"> | AppWidgetBlockId;
@@ -262,15 +309,12 @@ export function useHomeBlocks(deviceWidgets: readonly HomeBlockId[]): HomeBlocks
     () => (deviceKey ? (deviceKey.split(",") as HomeBlockId[]) : []),
     [deviceKey],
   );
-  const blocks = useMemo(
-    () => withHomeCoreBlocks(materializeHomeBlocks(home, device)),
-    [home, device],
-  );
+  const blocks = useMemo(() => homeBlocksOf(home, device), [home, device]);
 
   const write = useCallback(
     (op: (list: readonly WorkspaceBlock[]) => readonly WorkspaceBlock[]) => {
       const store = useWorkspaceUiStore.getState();
-      const current = withHomeCoreBlocks(materializeHomeBlocks(store.ui.home, device));
+      const current = homeBlocksOf(store.ui.home, device);
       const next = op(current);
       if (next !== store.ui.home && JSON.stringify(next) !== JSON.stringify(store.ui.home)) {
         store.updateHome(next);

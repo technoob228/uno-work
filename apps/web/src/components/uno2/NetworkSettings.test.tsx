@@ -254,9 +254,36 @@ describe("Add exit's verdict", () => {
     );
   });
 
+  it("a share link: what it is and where it lives, or an update when Uno Work there can't run it", () => {
+    const vless = recognizeExit(
+      "vless://11111111-2222-4333-8444-555555555555@203.0.113.10:443?security=reality&pbk=FAKE#x",
+    );
+    expect(addExitVerdict(vless, { ...context, canAddLinks: true })).toEqual({
+      lines: ["VLESS link", "Works on uno-work only. Its keys stay there."],
+      tone: "muted",
+      ok: true,
+    });
+    expect(addExitVerdict(vless, context)).toEqual({
+      lines: ["Uno Work on uno-work can't use VLESS links yet. Update it. Nothing was saved."],
+      tone: "error",
+      ok: false,
+    });
+    const names: Array<[string, string]> = [
+      ["hysteria2://fake@203.0.113.11:443", "Hysteria2 link"],
+      ["hy2://fake@203.0.113.11:443", "Hysteria2 link"],
+      ["ss://ZmFrZTpmYWtl@203.0.113.12:8388", "Shadowsocks link"],
+      ["trojan://fake@203.0.113.13:443", "Trojan link"],
+    ];
+    for (const [link, line] of names) {
+      expect(addExitVerdict(recognizeExit(link), { ...context, canAddLinks: true }).lines[0]).toBe(
+        line,
+      );
+    }
+  });
+
   it("says 'coming soon' calmly, and refuses configs this computer can't run", () => {
-    expect(addExitVerdict(recognizeExit("vless://x@h:443"), context)).toEqual({
-      lines: ["VLESS Reality is coming soon. Nothing was saved."],
+    expect(addExitVerdict(recognizeExit("vmess://eyJ2IjoiMiJ9"), context)).toEqual({
+      lines: ["VMess is coming soon. Nothing was saved."],
       tone: "error",
       ok: false,
     });

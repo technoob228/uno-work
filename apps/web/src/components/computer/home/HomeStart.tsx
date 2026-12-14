@@ -513,7 +513,7 @@ export function HomeStart({
       case "computer":
         return {
           body: v2 ? (
-            <AccountResourcesWidget />
+            <AccountResourcesWidget inFrame={layout.editing} />
           ) : computer ? (
             <ComputerDetails computer={computer} compact />
           ) : null,
@@ -639,6 +639,69 @@ export function HomeStart({
     }
   };
 
+  /**
+   * Needs you / In progress as drawn on Home: above the widgets on the classic
+   * Home, a block of the grid in Work 2.0 (in Customize — a card that says
+   * what it is). null — nothing to show.
+   */
+  const renderHomeSection = (section: "needs-you" | "in-progress"): ReactNode => {
+    if (v2 && layout.editing) {
+      return (
+        <p className="text-xs text-muted-foreground">
+          {section === "needs-you"
+            ? "Questions and approvals waiting for you"
+            : "What your bots and chats are working on"}
+        </p>
+      );
+    }
+    if (section === "needs-you") {
+      if (v2 && needsYou.total === 0) return null;
+      return (
+        <section className="flex flex-col gap-2" data-testid="home-needs-you-section">
+          <HomeSectionTitle>Needs you</HomeSectionTitle>
+          <NeedsYouWidget threads={threads} now={now} />
+        </section>
+      );
+    }
+    // No empty "In progress": the section shows only with something in it.
+    // A widget like the others (Misha 08.10): "Hide" takes it off Home,
+    // Customize → Add widget brings it back; the choice is the layout's.
+    return (
+      <section
+        className="hidden flex-col gap-2 has-[[data-testid=home-bot-in-progress]]:flex has-[[data-testid=home-continue]]:flex"
+        data-testid="home-in-progress"
+      >
+        <div className="flex items-center gap-2">
+          <HomeSectionTitle>In progress</HomeSectionTitle>
+          <button
+            type="button"
+            onClick={() => {
+              if (v2) homeV2.hideInProgress();
+              else layout.dispatch(hideInProgress());
+              toastManager.add({
+                type: "success",
+                title: "In progress is off Home",
+                description: "Customize → Add widget brings it back.",
+                actionProps: {
+                  children: "Undo",
+                  onClick: () => (v2 ? homeV2.showInProgress() : layout.dispatch(showInProgress())),
+                },
+              });
+            }}
+            aria-label="Hide In progress from Home"
+            data-testid="home-in-progress-hide"
+            className="ml-auto flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-muted-foreground/70 transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <XIcon className="size-3" />
+            Hide
+          </button>
+        </div>
+        {v2 ? <HomeBotInProgress now={now} /> : null}
+        <ContinueCards threads={threads} now={now} withoutWaiting hideWhenEmpty />
+      </section>
+    );
+  };
+
   // Work 2.0: sections and widgets follow the account's `ui.home` (synced, undoable).
   // Resources and the message box are Home's own blocks there (`home:resources`,
   // `home:message`); the old single-computer widget (`home:computer`) isn't drawn
@@ -654,6 +717,7 @@ export function HomeStart({
     widgetAppIds: widgetAppIdSet,
     metaOf,
     render,
+    renderSection: renderHomeSection,
   });
 
   if (!devMode || v2) {
@@ -847,54 +911,12 @@ export function HomeStart({
             {ownToolsDialog}
           </div>
         )}
-        {(
-          v2
-            ? homeV2.needsYouShown && needsYou.total > 0
-            : waiting.length > 0 || deployLive > 0 || chatRequestsWaiting > 0
-        ) ? (
-          <section className="flex flex-col gap-2" data-testid="home-needs-you-section">
-            <HomeSectionTitle>Needs you</HomeSectionTitle>
-            <NeedsYouWidget threads={threads} now={now} />
-          </section>
-        ) : null}
-        {/* No empty "In progress": the section shows only with something in it.
-            A widget like the others (Misha 08.10): "Hide" takes it off Home,
-            Customize → Add widget brings it back; the choice is the layout's. */}
-        {(v2 ? homeV2.inProgressShown : inProgressShown(layout.blocks)) ? (
-          <section
-            className="hidden flex-col gap-2 has-[[data-testid=home-bot-in-progress]]:flex has-[[data-testid=home-continue]]:flex"
-            data-testid="home-in-progress"
-          >
-            <div className="flex items-center gap-2">
-              <HomeSectionTitle>In progress</HomeSectionTitle>
-              <button
-                type="button"
-                onClick={() => {
-                  if (v2) homeV2.hideInProgress();
-                  else layout.dispatch(hideInProgress());
-                  toastManager.add({
-                    type: "success",
-                    title: "In progress is off Home",
-                    description: "Customize → Add widget brings it back.",
-                    actionProps: {
-                      children: "Undo",
-                      onClick: () =>
-                        v2 ? homeV2.showInProgress() : layout.dispatch(showInProgress()),
-                    },
-                  });
-                }}
-                aria-label="Hide In progress from Home"
-                data-testid="home-in-progress-hide"
-                className="ml-auto flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-muted-foreground/70 transition-colors hover:bg-accent hover:text-foreground"
-              >
-                <XIcon className="size-3" />
-                Hide
-              </button>
-            </div>
-            {v2 ? <HomeBotInProgress now={now} /> : null}
-            <ContinueCards threads={threads} now={now} withoutWaiting hideWhenEmpty />
-          </section>
-        ) : null}
+        {/* Work 2.0: Needs you and In progress are blocks of the grid below, in the
+            account's order (`renderHomeSection`). */}
+        {!v2 && (waiting.length > 0 || deployLive > 0 || chatRequestsWaiting > 0)
+          ? renderHomeSection("needs-you")
+          : null}
+        {!v2 && inProgressShown(layout.blocks) ? renderHomeSection("in-progress") : null}
 
         {layout.editing ? (
           <div

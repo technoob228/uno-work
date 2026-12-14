@@ -174,7 +174,16 @@ function PlanRow(props: { readonly computerCount: number }) {
   );
 }
 
-export function AccountResourcesWidget() {
+export function AccountResourcesWidget(
+  props: {
+    /**
+     * Inside Home's Customize frame, which has its own card and "Resources"
+     * title: no second card, no second title (QA 14.12).
+     */
+    readonly inFrame?: boolean;
+  } = {},
+) {
+  const inFrame = props.inFrame === true;
   const navigate = useNavigate();
   const { computers } = useConnectedComputersSummary();
   const shown = resourceComputers(computers);
@@ -188,7 +197,11 @@ export function AccountResourcesWidget() {
       data-testid="account-resources-widget"
       // The same card as the Home widgets below it (HomeWidgets: rounded-2xl,
       // border-border/70, bg-card, shadow-xs/5).
-      className="flex w-full flex-col rounded-2xl border border-border/70 bg-card px-4 pt-3 pb-1.5 shadow-xs/5 transition-colors hover:border-foreground/20"
+      className={
+        inFrame
+          ? "flex w-full flex-col"
+          : "flex w-full flex-col rounded-2xl border border-border/70 bg-card px-4 pt-3 pb-1.5 shadow-xs/5 transition-colors hover:border-foreground/20"
+      }
     >
       <button
         type="button"
@@ -196,10 +209,12 @@ export function AccountResourcesWidget() {
         data-testid="account-resources-computers"
         className="group flex w-full cursor-pointer flex-col text-left"
       >
-        <span className="flex items-center justify-between gap-2 pb-1">
-          <span className="text-sm font-semibold text-foreground">Resources</span>
-          <ChevronRightIcon className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
-        </span>
+        {inFrame ? null : (
+          <span className="flex items-center justify-between gap-2 pb-1">
+            <span className="text-sm font-semibold text-foreground">Resources</span>
+            <ChevronRightIcon className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
+          </span>
+        )}
         <span className="flex flex-col divide-y divide-border/60">
           {rows.length === 0 ? (
             <span className="py-2 text-xs text-muted-foreground" data-testid="resources-empty">

@@ -1,8 +1,9 @@
 /**
  * Work 2.0 Home's customizable part from the account's `ui.home`
- * (uno2/homeBlocksSync.ts): which sections show, the widget grid (built-in
- * widgets, this computer's app widgets, bots' pinned docs, and Home's own
- * Message and Resources blocks) and what
+ * (uno2/homeBlocksSync.ts): one grid in the account's order — built-in
+ * widgets, this computer's app widgets, bots' pinned docs, Home's own
+ * Message and Resources blocks, and the Needs you / In progress sections
+ * (14.12: blocks like the rest, so the message box can stand first) — and what
  * Customize → Add widget offers. The classic Home keeps its per-device
  * layout and never calls this.
  */
@@ -26,6 +27,7 @@ import {
   useHomeBlocks,
   type HomeCoreBlock,
   type HomeEntry,
+  type HomeSection,
 } from "../../../uno2/homeBlocksSync";
 import {
   appIdOfBlock,
@@ -36,8 +38,41 @@ import {
 } from "./homeLayout";
 import type { AddWidgetExtraRow, HomeGridAction, WidgetMeta } from "./HomeWidgets";
 
-type GridEntry = Extract<HomeEntry, { kind: "widget" | "bot-doc" | "pinned" | "core" }>;
+type GridEntry = Extract<
+  HomeEntry,
+  { kind: "widget" | "bot-doc" | "pinned" | "core" | "needs-you" | "in-progress" }
+>;
 
+/**
+ * The sections in the grid: bare (their own title) and gone while empty, so
+ * an idle Home has no gap where they'd be; a card with × in Customize.
+ */
+const SECTION_META: Readonly<Record<HomeSection, WidgetMeta>> = {
+  "needs-you": {
+    title: "Needs you",
+    description: "Questions and approvals waiting for you",
+    icon: <MessageCircleQuestionIcon />,
+    span: 4,
+    bare: true,
+    bareClassName: "empty:hidden",
+  },
+  "in-progress": {
+    title: "In progress",
+    description: "What your bots and chats are working on",
+    icon: <ListChecksIcon />,
+    span: 4,
+    bare: true,
+    // Its lists draw nothing while idle (see HomeStart's In progress).
+    bareClassName:
+      "hidden has-[[data-testid=home-bot-in-progress]]:flex has-[[data-testid=home-continue]]:flex",
+  },
+};
+
+function isSectionEntry(
+  entry: GridEntry | undefined,
+): entry is Extract<GridEntry, { kind: HomeSection }> {
+  return entry?.kind === "needs-you" || entry?.kind === "in-progress";
+}
 /** Home's own blocks as the page draws them: the message box and the computers. */
 const CORE_AS_BLOCK: Readonly<Record<HomeCoreBlock, HomeBlockId>> = {
   message: "composer",
@@ -62,15 +97,23 @@ export function useHomeV2Layout(input: {
   readonly widgetAppIds: ReadonlySet<string>;
   readonly metaOf: (id: HomeBlockId) => WidgetMeta;
   readonly render: (id: HomeBlockId) => { body: ReactNode; action?: ReactNode };
+  /** Needs you / In progress as Home draws them (null while there's nothing in it). */
+  readonly renderSection: (section: HomeSection) => ReactNode;
 }) {
-  const { deviceBlocks, available, widgetAppIds, metaOf, render } = input;
+  const { deviceBlocks, available, widgetAppIds, metaOf, render, renderSection } = input;
   const home = useHomeBlocks(deviceBlocks);
   const docs = useCatalogBotDocs({ enabled: input.enabled });
 
   const grid = useMemo(() => {
     const byId = new Map<string, GridEntry>();
     for (const entry of home.entries) {
-      if (entry.kind === "bot-doc" || entry.kind === "pinned" || entry.kind === "core") {
+      if (
+        entry.kind === "bot-doc" ||
+        entry.kind === "pinned" ||
+        entry.kind === "core" ||
+        entry.kind === "needs-you" ||
+        entry.kind === "in-progress"
+      ) {
         byId.set(entry.block.id, entry);
       }
       if (entry.kind !== "widget") continue;
@@ -88,6 +131,7 @@ export function useHomeV2Layout(input: {
     const entry = grid.get(id);
     if (entry?.kind === "widget") return metaOf(entry.widget);
     if (entry?.kind === "core") return metaOf(CORE_AS_BLOCK[entry.core]);
+    if (isSectionEntry(entry)) return SECTION_META[entry.kind];
     if (entry?.kind === "pinned") {
       return {
         title: entry.block.label ?? "Pinned",
@@ -109,6 +153,7 @@ export function useHomeV2Layout(input: {
     if (!entry) return { body: null };
     if (entry.kind === "widget") return render(entry.widget);
     if (entry.kind === "core") return render(CORE_AS_BLOCK[entry.core]);
+    if (isSectionEntry(entry)) return { body: renderSection(entry.kind) };
     if (entry.kind === "pinned")
       return { body: <HomePinnedWidget />, action: <HomePinnedAction /> };
     return {
@@ -120,8 +165,13 @@ export function useHomeV2Layout(input: {
   const gridDispatch = (action: HomeGridAction<string>) => {
     if (action.type === "move") home.move(action.from, action.to);
     // Home's own blocks are hidden, not removed: removed, they'd come back on top.
-    else if (grid.get(action.id)?.kind === "core") home.hide(action.id);
-    else home.remove(action.id);
+    // A section is hidden in place too: Add widget brings it back where it was.
+    else {
+      const entry = grid.get(action.id);
+      if (entry?.kind === "core") home.hide(action.id);
+      else if (isSectionEntry(entry)) home.hideSection(entry.kind);
+      else home.remove(action.id);
+    }
   };
 
   // "Add widget": the widgets not on Home (by their grid id), sections hidden, docs not pinned.

@@ -243,7 +243,7 @@ export function ImportHermesDialog(props: {
           >
             {(
               [
-                { id: "computer", label: "From this computer" },
+                { id: "computer", label: "From a computer" },
                 { id: "paste", label: "Paste files" },
               ] as const
             ).map((tab) => (

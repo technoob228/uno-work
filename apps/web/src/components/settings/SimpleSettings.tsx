@@ -269,7 +269,10 @@ export function ComputerSettings() {
   // The computer picked in the sentence above (09.12), not only the active one.
   const { environmentId, isCloud } = useSettingsTargetMachine();
   const rows = useMachineRows();
-  const label = rows.find((row) => row.environmentId === environmentId)?.label ?? "This computer";
+  // A browser has no "this computer" (2.0): the name, or "Your computer" until it's known.
+  const label =
+    rows.find((row) => row.environmentId === environmentId)?.label ??
+    (unoWorkV2 ? "Your computer" : "This computer");
   const { economy } = useComputerEconomy(environmentId, null);
   const protection = useProtectionStatus();
   return (
@@ -287,7 +290,7 @@ export function ComputerSettings() {
             title="Sleep and economy"
             description={
               isCloud
-                ? "Not offered on this computer's plan."
+                ? "Not offered on this plan."
                 : "Sleep and economy are for Uno cloud computers. This one is yours to switch off."
             }
           />

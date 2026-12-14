@@ -74,6 +74,8 @@ export interface WidgetMeta {
   readonly bare?: boolean;
   /** × in Customize; false only for the composer. */
   readonly removable?: boolean;
+  /** More classes of the bare frame outside Customize (e.g. gone while it has nothing to show). */
+  readonly bareClassName?: string;
 }
 
 export const HOME_FIXED_BLOCK_META: Record<HomeFixedBlockId, WidgetMeta> = {
@@ -255,7 +257,7 @@ function WidgetFrame({
       <div
         ref={setNodeRef}
         data-testid={`home-widget-${id}`}
-        className={cn("flex min-w-0 flex-col gap-2.5", SPAN_CLASS[meta.span])}
+        className={cn("flex min-w-0 flex-col gap-2.5", SPAN_CLASS[meta.span], meta.bareClassName)}
       >
         {id === "continue" ? <h2 className="text-sm font-semibold">{meta.title}</h2> : null}
         {children}

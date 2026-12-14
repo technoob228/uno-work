@@ -28,6 +28,7 @@ import type {
   NetworkAddressType,
   NetworkComputer,
   NetworkExit,
+  NetworkLinkProtocol,
   NetworkProxyInput,
   NetworkProxyScheme,
   NetworkState,
@@ -46,7 +47,16 @@ import type {
 export type ExitKind = "uno_clean" | "uno_datacenter" | "own_proxy" | "own_tunnel" | "computer";
 export type ExitState = "ready" | "setting_up" | "down" | "asleep";
 /** What carries it, for the details only. */
-export type ExitType = NetworkProxyScheme | "wireguard" | "amneziawg";
+export type ExitType = NetworkProxyScheme | "wireguard" | "amneziawg" | NetworkLinkProtocol;
+/** What a pasted config or share link is: what the daemon's `importConfig` takes. */
+export type ConfigType = "wireguard" | "amneziawg" | NetworkLinkProtocol;
+
+const LINK_TYPES: ReadonlySet<string> = new Set(["vless", "hysteria2", "shadowsocks", "trojan"]);
+
+/** A share link (VLESS, Hysteria2, Shadowsocks, Trojan), not a wg-quick config. */
+export function isLinkType(type: string | null | undefined): type is NetworkLinkProtocol {
+  return type != null && LINK_TYPES.has(type);
+}
 
 export interface ExitUser {
   readonly id: string;
@@ -85,6 +95,11 @@ export interface NetworkExitView {
   readonly state: ExitState;
   /** null — the whole account; a name — it lives on that computer only. */
   readonly onlyOn: string | null;
+  /**
+   * This computer's daemon checks it on demand, used or not (configs and share
+   * links; a daemon that takes links does). Proxies are always checkable.
+   */
+  readonly checkable?: boolean;
   /** Who goes out through it now; null — not known yet (1a, Uno addresses). */
   readonly usedBy: ReadonlyArray<ExitUser> | null;
   /** Computers offline because it stopped (fail-closed). */
@@ -145,6 +160,8 @@ export interface NetworkModel {
   /** Add exit can take a proxy / a WireGuard config on this computer. */
   readonly canAddProxy: boolean;
   readonly canAddConfig: boolean;
+  /** Add exit can take VLESS / Hysteria2 / Shadowsocks / Trojan links (this computer's daemon says which). */
+  readonly canAddLinks: boolean;
   /** This computer's name, for "Works on … only". */
   readonly thisComputer: string;
   /** The daemon keeps one proxy: a new one replaces it. */
@@ -308,7 +325,11 @@ function daemonExits(
         break;
       }
       case "config": {
-        const type = exit.protocols[0] === "amneziawg" ? "amneziawg" : "wireguard";
+        const carrier = exit.protocols[0];
+        const type: ExitType =
+          carrier === "amneziawg" || isLinkType(carrier) ? carrier : "wireguard";
+        // The daemon keeps each config's last check (its own, used or not).
+        const failed = !inUse && !exit.online;
         out.push({
           ...base,
           kind: "own_tunnel",
@@ -318,22 +339,33 @@ function daemonExits(
               : daemon.status === "connecting"
                 ? "setting_up"
                 : "ready"
-            : "ready",
+            : failed
+              ? "down"
+              : "ready",
           onlyOn: thisComputer.name,
           usedBy: inUse ? [thisComputer] : [],
           type,
-          check:
-            inUse && exit.address
+          checkable: (daemon.linkProtocols?.length ?? 0) > 0,
+          check: exit.address
+            ? {
+                ok: true,
+                ip: exit.address,
+                country: exit.country,
+                latencyMs: exit.latencyMs,
+                reason: null,
+                at: null,
+              }
+            : failed
               ? {
-                  ok: true,
-                  ip: exit.address,
-                  country: exit.country,
-                  latencyMs: exit.latencyMs,
-                  reason: null,
+                  ok: false,
+                  ip: null,
+                  country: null,
+                  latencyMs: null,
+                  reason: "Didn't answer the last check.",
                   at: null,
                 }
               : null,
-          note: exit.note ? "Needs an update of Uno Work on this computer" : null,
+          note: exit.note ? `Needs an update of Uno Work on ${thisComputer.name}` : null,
         });
         break;
       }
@@ -490,9 +522,7 @@ export function automaticHeadline(
     const busiest = uno
       .filter((exit) => (exit.usedBy?.length ?? 0) > 0)
       .toSorted((a, b) => (b.usedBy?.length ?? 0) - (a.usedBy?.length ?? 0))[0];
-    base = busiest
-      ? `${who} Uno addresses, mostly ${busiest.label}.`
-      : `${who} Uno addresses.`;
+    base = busiest ? `${who} Uno addresses, mostly ${busiest.label}.` : `${who} Uno addresses.`;
   }
   if (overrides === 0) return base;
   return `${base} ${overrides === 1 ? "1 thing uses another exit." : `${overrides} things use other exits.`}`;
@@ -602,6 +632,10 @@ export const EXIT_TYPE_LABEL: Record<ExitType, string> = {
   https: "HTTPS",
   wireguard: "WireGuard",
   amneziawg: "AmneziaWG",
+  vless: "VLESS",
+  hysteria2: "Hysteria2",
+  shadowsocks: "Shadowsocks",
+  trojan: "Trojan",
 };
 
 /** A cloud computer's exit in the console's terms (1b): `uno-<address>`, `proxy:<id>` or `dc`. */
@@ -838,6 +872,7 @@ export function buildNetworkModel(input: {
     overrides,
     canAddProxy: daemon !== null || input.account !== null,
     canAddConfig: daemon?.canImport === true,
+    canAddLinks: (daemon?.linkProtocols?.length ?? 0) > 0,
     thisComputer: thisComputer.name,
     savedProxy: daemon?.proxy ? `${daemon.proxy.host}:${daemon.proxy.port}` : null,
     offerClean: accountLoad === "ok" && !hasUno && planHasNone,
@@ -867,13 +902,17 @@ export function daemonChangeFor(
 }
 
 /**
- * The daemon switches this computer to a config the moment it is imported.
- * Adding an exit must not move anything: this puts it back.
+ * Adding an exit must not move anything. A daemon that takes `activate: false`
+ * keeps this computer where it was; an older one switches to the config the
+ * moment it is imported, and this puts it back. With `after` — null when
+ * nothing moved.
  */
 export function restoreAfterImport(
   before: NetworkState,
-): { readonly exitId: string } | { readonly enabled: false } {
+  after?: NetworkState,
+): { readonly exitId: string } | { readonly enabled: false } | null {
   const effective = effectiveDaemonExit(before);
+  if (after && effectiveDaemonExit(after) === effective) return null;
   return effective && isLocalDaemonExit(effective) ? { exitId: effective } : { enabled: false };
 }
 
@@ -891,7 +930,8 @@ export type PastedExit =
     }
   | {
       readonly kind: "config";
-      readonly type: "wireguard" | "amneziawg";
+      /** A wg-quick config, or a share link (`vless://`, …) the daemon runs in sing-box. */
+      readonly type: ConfigType;
       readonly conf: string;
       readonly label: string | null;
     }
@@ -910,15 +950,20 @@ function unsupported(what: string): PastedExit {
 /** Add exit's quiet line about going out through the person's own Mac. */
 export const MAC_EXIT_SOON = "Going out through your Mac is coming soon.";
 
+/** Share links this computer's daemon can run (its `linkProtocols` says which). */
+const EXIT_LINKS: Record<string, NetworkLinkProtocol> = {
+  vless: "vless",
+  hysteria2: "hysteria2",
+  hy2: "hysteria2",
+  ss: "shadowsocks",
+  trojan: "trojan",
+};
+
+/** Recognised, not run yet. */
 const LINK_KINDS: Record<string, string> = {
-  vless: "VLESS Reality",
   vmess: "VMess",
-  trojan: "Trojan",
-  ss: "Shadowsocks",
   ssr: "ShadowsocksR",
   hysteria: "Hysteria",
-  hysteria2: "Hysteria2",
-  hy2: "Hysteria2",
   tuic: "TUIC",
   anytls: "AnyTLS",
   wireguard: "A WireGuard link",
@@ -1077,6 +1122,13 @@ export function recognizeExit(raw: string, fileName?: string): PastedExit {
     .map((line) => line.trim())
     .filter(Boolean);
   const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(lines[0]!)?.[1]?.toLowerCase();
+  const link = scheme ? EXIT_LINKS[scheme] : undefined;
+  if (link) {
+    if (lines.length > 1) {
+      return { kind: "invalid", message: `Paste one link at a time. ${NOTHING_SAVED}` };
+    }
+    return { kind: "config", type: link, conf: lines[0]!, label: linkName(lines[0]!) };
+  }
   if (scheme && LINK_KINDS[scheme]) return unsupported(LINK_KINDS[scheme]);
 
   const first = parseProxyLine(lines[0]!);
@@ -1093,6 +1145,14 @@ export function recognizeExit(raw: string, fileName?: string): PastedExit {
     kind: "invalid",
     message: `Uno doesn't recognise this. Paste a proxy address (socks5://…) or a WireGuard config. ${NOTHING_SAVED}`,
   };
+}
+
+/** The name a share link carries after `#` ("vless://…#Frankfurt" → "Frankfurt"), or null. */
+function linkName(link: string): string | null {
+  const hash = link.indexOf("#");
+  if (hash < 0) return null;
+  const name = (decode(link.slice(hash + 1)) ?? "").trim();
+  return name ? name.slice(0, 64) : null;
 }
 
 /** "SOCKS5 · 203.0.113.9:1080" for the confirmation line. */

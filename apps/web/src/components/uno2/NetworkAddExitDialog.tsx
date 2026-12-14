@@ -3,10 +3,12 @@
  * drop a file — and Uno works out what it is (`recognizeExit`). A SOCKS5 /
  * HTTP proxy goes to the account when the console takes it (stage 1b; every
  * computer can use it), else to this computer; a WireGuard / AmneziaWG config
- * to this computer ("Works on … only"). What Uno recognises but doesn't run
- * yet (VLESS Reality, Hysteria2, Shadowsocks, Trojan, OpenVPN, …) gets one calm
- * line — "VLESS Reality is coming soon. Nothing was saved." — and nothing is
- * sent anywhere. Going out through the person's Mac: one "coming soon" line
+ * to this computer ("Works on … only"), and so does a VLESS (Reality too) /
+ * Hysteria2 / Shadowsocks / Trojan link when Uno Work there runs them (its
+ * daemon's `linkProtocols`; the first one takes a few seconds — the engine is
+ * downloaded once). Without that: "Update it. Nothing was saved." What Uno
+ * recognises but doesn't run yet (VMess, OpenVPN, …) gets one calm line —
+ * "OpenVPN is coming soon. Nothing was saved." — and nothing is sent anywhere. Going out through the person's Mac: one "coming soon" line
  * here, never an item of the list (Misha 14.12).
  *
  * Adding an exit doesn't move anything: this computer stays on what it used.
@@ -14,6 +16,7 @@
  * @module components/uno2/NetworkAddExitDialog
  */
 import { NETWORK_CONFIG_MAX_CHARS, NETWORK_LABEL_MAX_CHARS } from "@t3tools/contracts";
+import { LoaderCircleIcon } from "lucide-react";
 import { useId, useState } from "react";
 
 import { cn } from "../../lib/utils";
@@ -22,6 +25,7 @@ import {
   describePastedProxy,
   MAC_EXIT_SOON,
   EXIT_TYPE_LABEL,
+  isLinkType,
   type PastedExit,
   recognizeExit,
 } from "../../uno2/networkExits.logic";
@@ -48,6 +52,8 @@ export function addExitVerdict(
   context: {
     readonly canAddProxy: boolean;
     readonly canAddConfig: boolean;
+    /** This computer's Uno Work runs VLESS / Hysteria2 / Shadowsocks / Trojan links. */
+    readonly canAddLinks?: boolean;
     readonly thisComputer: string;
     readonly savedProxy: string | null;
     /** 1b: SOCKS5 / HTTP proxies are saved to the account. */
@@ -89,6 +95,23 @@ export function addExitVerdict(
         ok: true,
       };
     case "config":
+      if (isLinkType(pasted.type)) {
+        const name = EXIT_TYPE_LABEL[pasted.type];
+        if (!context.canAddLinks) {
+          return {
+            lines: [
+              `Uno Work on ${context.thisComputer} can't use ${name} links yet. Update it. Nothing was saved.`,
+            ],
+            tone: "error",
+            ok: false,
+          };
+        }
+        return {
+          lines: [`${name} link`, `Works on ${context.thisComputer} only. Its keys stay there.`],
+          tone: "muted",
+          ok: true,
+        };
+      }
       if (!context.canAddConfig) {
         return {
           lines: [
@@ -114,6 +137,7 @@ export function NetworkAddExitDialog(props: {
   readonly onOpenChange: (open: boolean) => void;
   readonly canAddProxy: boolean;
   readonly canAddConfig: boolean;
+  readonly canAddLinks: boolean;
   readonly thisComputer: string;
   readonly savedProxy: string | null;
   readonly accountOpen: boolean;
@@ -134,6 +158,8 @@ export function NetworkAddExitDialog(props: {
       ? ({ kind: "invalid", message: "This is too long for a config. Nothing was saved." } as const)
       : recognizeExit(text, fileName);
   const verdict = addExitVerdict(pasted, props);
+  // The first link sets up its engine on that computer: a few seconds, said calmly.
+  const settingUpLink = props.busy && pasted.kind === "config" && isLinkType(pasted.type);
 
   const reset = () => {
     setText("");
@@ -188,7 +214,9 @@ export function NetworkAddExitDialog(props: {
         <DialogHeader>
           <DialogTitle>Add exit</DialogTitle>
           <DialogDescription>
-            A proxy address or a WireGuard config. Uno works out which.
+            {props.canAddLinks
+              ? "A proxy, a VPN link or a WireGuard config. Uno works out which."
+              : "A proxy address or a WireGuard config. Uno works out which."}
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-3 px-6 pb-2">
@@ -213,6 +241,7 @@ export function NetworkAddExitDialog(props: {
                 setFileError(null);
               }}
               placeholder="Paste a link or config, or drop a file"
+              readOnly={props.busy}
               spellCheck={false}
               autoComplete="off"
               autoFocus
@@ -251,6 +280,7 @@ export function NetworkAddExitDialog(props: {
               value={label ?? pasted.label ?? ""}
               onChange={(event) => setLabel(event.target.value.slice(0, NETWORK_LABEL_MAX_CHARS))}
               placeholder="Name (optional)"
+              readOnly={props.busy}
               autoComplete="off"
               data-testid="network-add-exit-name"
             />
@@ -277,6 +307,15 @@ export function NetworkAddExitDialog(props: {
                 </span>
               ))
             )}
+            {settingUpLink ? (
+              <span
+                className="inline-flex items-center gap-1.5"
+                data-testid="network-add-exit-setting-up"
+              >
+                <LoaderCircleIcon className="size-3.5 animate-spin" />
+                Setting it up on {props.thisComputer}. The first link takes a few seconds.
+              </span>
+            ) : null}
             {props.error ? (
               <span className="text-destructive-foreground">{props.error}</span>
             ) : null}

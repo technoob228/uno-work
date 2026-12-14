@@ -33,6 +33,7 @@ import type {
   NetworkProxyCheck,
   NetworkProxyInput,
   NetworkState,
+  NetworkTransport,
 } from "@t3tools/contracts";
 
 import { EnvironmentHttpError, environmentFetchJson } from "~/environments/http/target";
@@ -109,16 +110,25 @@ export function setNetwork(
   });
 }
 
-/** "Check": the saved proxy, or the one typed in the form (not saved). */
+/**
+ * "Check": the saved proxy, the one typed in the form (not saved), or — by
+ * `exitId` — any saved exit of this computer (a proxy, a config, a share link),
+ * used or not. `exitId` needs a daemon that takes links (`linkProtocols`).
+ */
 export function checkNetworkProxy(input: {
   environmentId: EnvironmentId;
   proxy?: NetworkProxyInput;
+  exitId?: string;
 }): Promise<NetworkProxyCheck> {
   return environmentFetchJson<NetworkProxyCheck>({
     environmentId: input.environmentId,
     pathname: `${ROOT}/check`,
     method: "POST",
-    body: input.proxy ? { proxy: input.proxy } : {},
+    body: input.proxy
+      ? { proxy: input.proxy }
+      : input.exitId !== undefined
+        ? { exitId: input.exitId }
+        : {},
   });
 }
 
@@ -128,11 +138,16 @@ export const ADDRESS_TYPE_LABEL: Record<NetworkAddressType, string> = {
   unknown: "Not checked",
 };
 
-export const PROTOCOL_LABEL: Record<NetworkProtocol, string> = {
+/** A protocol choice or what carries an exit (share links included: VLESS, Hysteria2, …). */
+export const PROTOCOL_LABEL: Record<NetworkProtocol | NetworkTransport, string> = {
   auto: "Auto",
   wireguard: "WireGuard",
   amneziawg: "AmneziaWG",
   openvpn: "OpenVPN",
+  vless: "VLESS",
+  hysteria2: "Hysteria2",
+  shadowsocks: "Shadowsocks",
+  trojan: "Trojan",
 };
 
 export const PROTOCOL_HINT: Record<NetworkProtocol, string> = {

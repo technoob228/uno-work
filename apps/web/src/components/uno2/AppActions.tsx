@@ -237,7 +237,7 @@ function AppDialogsFor(props: { readonly request: AppDialogRequest; readonly onD
       type: "info",
       title: tile
         ? `${tile.name} can't be removed from here`
-        : "That app isn't on this computer anymore",
+        : "That app isn't on the computer anymore",
       ...(tile ? { description: "Its Details say what it is and how to stop it." } : {}),
     });
     onDone();

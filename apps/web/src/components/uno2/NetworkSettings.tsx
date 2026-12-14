@@ -268,6 +268,7 @@ export function NetworkSettings() {
         onOpenChange={setAdding}
         canAddProxy={model?.canAddProxy ?? false}
         canAddConfig={model?.canAddConfig ?? false}
+        canAddLinks={model?.canAddLinks ?? false}
         thisComputer={model?.thisComputer ?? "your computer"}
         savedProxy={model?.savedProxy ?? null}
         accountOpen={model?.accountOpen ?? false}
