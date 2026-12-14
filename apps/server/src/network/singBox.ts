@@ -455,7 +455,10 @@ export async function startSingBox(options: SingBoxEngineOptions): Promise<
         error = "The exit's server doesn't answer. Nothing goes out until it's back.";
       }
     }
-    timer = setTimeout(() => void runProbe(gen), state === "on" ? probeEvery : probeEveryDown);
+    timer = setTimeout(
+      () => void runProbe(gen),
+      state === "on" && failures === 0 ? probeEvery : probeEveryDown,
+    );
     timer.unref?.();
   };
 
