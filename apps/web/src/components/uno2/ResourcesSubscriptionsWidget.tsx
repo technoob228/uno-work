@@ -82,11 +82,11 @@ export function ResourcesSubscriptionsWidget(props: {
         type="button"
         onClick={() => void navigate({ to: "/settings/computers" })}
         data-testid="resources-computers-card"
-        className="group flex cursor-pointer flex-col gap-2.5 rounded-xl border border-border bg-card/70 p-3.5 text-left transition-colors hover:border-primary/35 hover:bg-card"
+        className="group flex cursor-pointer flex-col gap-3 rounded-xl border border-border bg-card/70 p-4 text-left transition-colors hover:border-primary/35 hover:bg-card"
       >
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="grid size-7 place-items-center rounded-lg bg-primary/10 text-primary">
+          <div className="flex items-center gap-2.5">
+            <span className="grid size-7 place-items-center rounded-lg bg-primary/12 text-primary">
               <CpuIcon className="size-3.5" />
             </span>
             <div>
@@ -101,11 +101,11 @@ export function ResourcesSubscriptionsWidget(props: {
           <ChevronRightIcon className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
         </div>
         {visibleComputers.length > 0 ? (
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-1 flex-col divide-y divide-border/60">
             {visibleComputers.slice(0, 3).map((entry) => (
               <div
                 key={entry.id}
-                className="flex items-center justify-between gap-2 rounded-lg bg-muted/50 px-2.5 py-1.5 text-xs"
+                className="flex items-center justify-between gap-2 py-2 first:pt-0.5 last:pb-0 text-xs"
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <span
@@ -118,6 +118,11 @@ export function ResourcesSubscriptionsWidget(props: {
                 </span>
               </div>
             ))}
+            {visibleComputers.length < 3 ? (
+              <div className="mt-auto pt-2.5 text-[11.5px] text-muted-foreground transition-colors group-hover:text-foreground">
+                + Connect Mac or server · serverless sandboxes active
+              </div>
+            ) : null}
           </div>
         ) : (
           <p className="text-xs text-muted-foreground">
@@ -131,11 +136,11 @@ export function ResourcesSubscriptionsWidget(props: {
         type="button"
         onClick={() => void navigate({ to: "/settings/ai" })}
         data-testid="resources-subscriptions-card"
-        className="group flex cursor-pointer flex-col gap-2.5 rounded-xl border border-border bg-card/70 p-3.5 text-left transition-colors hover:border-primary/35 hover:bg-card"
+        className="group flex cursor-pointer flex-col gap-3 rounded-xl border border-border bg-card/70 p-4 text-left transition-colors hover:border-primary/35 hover:bg-card"
       >
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="grid size-7 place-items-center rounded-lg bg-emerald-500/12 text-emerald-700 dark:text-emerald-300">
+          <div className="flex items-center gap-2.5">
+            <span className="grid size-7 place-items-center rounded-lg bg-emerald-500/14 text-emerald-600 dark:text-emerald-300">
               <SparklesIcon className="size-3.5" />
             </span>
             <div>
@@ -152,13 +157,13 @@ export function ResourcesSubscriptionsWidget(props: {
           <ChevronRightIcon className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
         </div>
         {enabledSources.length > 0 ? (
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col divide-y divide-border/60">
             {enabledSources.slice(0, 3).map((src) => {
               const st = effectiveSourceStatus(src, nowMs);
               return (
                 <div
                   key={src.id}
-                  className="flex items-center justify-between gap-2 rounded-lg bg-muted/50 px-2.5 py-1.5 text-xs"
+                  className="flex items-center justify-between gap-2 py-2 first:pt-0.5 last:pb-0 text-xs"
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <span className={cn("size-1.5 shrink-0 rounded-full", statusToneClass(st))} />

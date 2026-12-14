@@ -598,9 +598,9 @@ export function BotComposer(props: {
           title="Attach a text file (or drop / paste)"
           onClick={() => fileInputRef.current?.click()}
           data-testid="bot-attach-file"
-          className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          className="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
         >
-          <PaperclipIcon className="size-3.5" />
+          <PaperclipIcon className="size-4" />
         </button>
         <input
           ref={fileInputRef}
@@ -622,17 +622,17 @@ export function BotComposer(props: {
             title={dictationLabel}
             data-testid="bot-dictate"
             className={cn(
-              "inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-default disabled:opacity-60",
+              "inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground disabled:cursor-default disabled:opacity-60",
               dictation.state === "recording" &&
                 "animate-pulse text-destructive hover:text-destructive",
             )}
           >
             {dictation.state === "transcribing" ? (
-              <LoaderCircleIcon className="size-3.5 animate-spin" />
+              <LoaderCircleIcon className="size-4 animate-spin" />
             ) : dictation.state === "recording" ? (
-              <SquareIcon className="size-3 fill-current" />
+              <SquareIcon className="size-3.5 fill-current" />
             ) : (
-              <MicIcon className="size-3.5" />
+              <MicIcon className="size-4" />
             )}
           </button>
         ) : null}

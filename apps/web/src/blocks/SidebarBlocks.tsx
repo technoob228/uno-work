@@ -425,9 +425,9 @@ function SortableBlock(props: {
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
-        "relative list-none rounded-lg border border-border bg-card p-1",
+        "relative list-none rounded-xl bg-muted/45 p-1.5 transition-colors",
         block.hidden && !isDragging && "opacity-55",
-        isDragging && "z-20 shadow-lg",
+        isDragging && "z-20 bg-card shadow-lg ring-1 ring-border",
       )}
       data-testid={`block-frame-${block.id}`}
     >
@@ -508,10 +508,12 @@ function SortableBlock(props: {
       <div
         className={cn(
           !interactive && "pointer-events-none select-none",
-          (block.type === "bots" || block.type === "apps") && "[&>section>div:first-child]:hidden",
-          // A long list: a glimpse is enough to place it, and dragging stays light.
+          (block.type === "bots" || block.type === "apps" || block.type === "pinned") &&
+            "[&>section>div:first-child]:hidden",
+          block.type === "threads" && "[&>div>div:first-child]:hidden",
+          // Show up to ~5 bots without clipping Seersite; cap only genuinely long lists.
           longList &&
-            "max-h-32 overflow-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)]",
+            "max-h-48 overflow-hidden [mask-image:linear-gradient(to_bottom,black_82%,transparent)]",
         )}
         aria-hidden={interactive ? undefined : true}
       >

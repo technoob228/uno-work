@@ -66,7 +66,7 @@ export function CreateBotDialog(props: {
   readonly onCreated?: (botId: string) => void;
 }) {
   const { createBot } = useBotMutations();
-  const knowledgeProjects = useKnowledgeProjects(props.open);
+  const knowledgeProjects = useKnowledgeProjects(true);
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
   const [selectedProjects, setSelectedProjects] = useState<readonly string[]>([]);
@@ -146,6 +146,7 @@ export function CreateBotDialog(props: {
               onChange={(event) => setRole(event.target.value)}
               placeholder="What it owns, what it can decide on its own, and when to check with you"
               rows={3}
+              className="resize-none"
               required
             />
           </Field>
@@ -192,11 +193,13 @@ export function CreateBotDialog(props: {
                     >
                       {picked ? <CheckIcon className="size-3" /> : null}
                       <span>{project.slug}</span>
-                      {project.commit_count > 0 || project.session_count > 0 ? (
+                      {project.session_count > 0 ? (
                         <span className="text-[10.5px] opacity-65">
-                          {project.session_count > 0
-                            ? `${project.session_count}c`
-                            : `${project.commit_count}g`}
+                          {project.session_count} chats
+                        </span>
+                      ) : project.commit_count > 0 ? (
+                        <span className="text-[10.5px] opacity-65">
+                          {project.commit_count} commits
                         </span>
                       ) : null}
                     </button>

@@ -910,7 +910,7 @@ export function HomeStart({
                 type="button"
                 onClick={() => layout.setEditing(true)}
                 data-testid="home-customize"
-                className="flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-muted-foreground/75 transition-colors hover:bg-accent hover:text-foreground"
+                className="flex cursor-pointer items-center gap-1 rounded-full ps-2 pe-0 py-0.5 text-[11px] text-muted-foreground/75 transition-colors hover:text-foreground"
               >
                 <PencilIcon className="size-3" />
                 Edit widgets

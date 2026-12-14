@@ -120,8 +120,8 @@ export function RecordButton(props: {
           title="Record your screen — the agent watches it and does what you show"
           disabled={props.disabled || !props.threadKey}
           className={cn(
-            "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground/70 hover:bg-accent hover:text-foreground/80 disabled:cursor-not-allowed disabled:opacity-50",
-            props.compact ? "size-7" : "size-8 sm:size-7",
+            "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground hover:bg-muted/80 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50",
+            props.compact ? "size-8" : "size-8 sm:size-7",
           )}
         >
           <VideoIcon className="size-4" />
@@ -191,11 +191,15 @@ export function RecordButton(props: {
               onCheckedChange={(checked) => setOptions({ microphone: checked })}
             />
           </label>
-          <Button data-testid="record-start" onClick={begin} className="w-full">
-            <span className="size-2.5 rounded-full bg-red-500" />
+          <Button
+            data-testid="record-start"
+            onClick={begin}
+            className="w-full bg-indigo-600 text-white hover:bg-indigo-500 dark:bg-indigo-500 dark:text-white dark:hover:bg-indigo-400"
+          >
+            <span className="size-2.5 rounded-full bg-red-400 ring-2 ring-white/30" />
             Start recording
           </Button>
-          <div className="text-[11px] leading-snug text-muted-foreground">
+          <div className="text-pretty text-[11px] leading-snug text-muted-foreground">
             Up to 60 minutes. {isElectron ? "macOS" : "Your browser"} asks what to share next.
           </div>
         </div>

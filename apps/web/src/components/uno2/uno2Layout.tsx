@@ -27,8 +27,8 @@ export function Uno2TopBar(props: {
   return (
     <header
       className={cn(
-        "@container/header-actions flex h-12 shrink-0 items-center gap-2 px-4 sm:px-5",
-        props.bordered && "border-b border-border",
+        "@container/header-actions sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 bg-background/95 px-4 backdrop-blur-sm sm:px-5",
+        props.bordered && "border-b border-border/80",
         isElectron && "drag-region",
       )}
     >
@@ -151,12 +151,12 @@ export function Uno2IconTile(props: { readonly children: ReactNode }) {
 }
 
 const BOT_AVATAR_PALETTES = [
-  "bg-indigo-500/14 text-indigo-700 ring-indigo-500/25 dark:bg-indigo-400/18 dark:text-indigo-200 dark:ring-indigo-400/30",
-  "bg-emerald-500/14 text-emerald-700 ring-emerald-500/25 dark:bg-emerald-400/18 dark:text-emerald-200 dark:ring-emerald-400/30",
-  "bg-violet-500/14 text-violet-700 ring-violet-500/25 dark:bg-violet-400/18 dark:text-violet-200 dark:ring-violet-400/30",
-  "bg-sky-500/14 text-sky-700 ring-sky-500/25 dark:bg-sky-400/18 dark:text-sky-200 dark:ring-sky-400/30",
-  "bg-amber-500/14 text-amber-800 ring-amber-500/25 dark:bg-amber-400/18 dark:text-amber-200 dark:ring-amber-400/30",
-  "bg-rose-500/14 text-rose-700 ring-rose-500/25 dark:bg-rose-400/18 dark:text-rose-200 dark:ring-rose-400/30",
+  "bg-indigo-500/15 text-indigo-700 ring-indigo-500/30 dark:bg-indigo-500/28 dark:text-indigo-200 dark:ring-indigo-400/45",
+  "bg-emerald-500/15 text-emerald-700 ring-emerald-500/30 dark:bg-emerald-500/28 dark:text-emerald-200 dark:ring-emerald-400/45",
+  "bg-amber-500/15 text-amber-800 ring-amber-500/30 dark:bg-amber-500/26 dark:text-amber-200 dark:ring-amber-400/45",
+  "bg-sky-500/15 text-sky-700 ring-sky-500/30 dark:bg-sky-500/28 dark:text-sky-200 dark:ring-sky-400/45",
+  "bg-rose-500/15 text-rose-700 ring-rose-500/30 dark:bg-rose-500/28 dark:text-rose-200 dark:ring-rose-400/45",
+  "bg-violet-500/15 text-violet-700 ring-violet-500/30 dark:bg-violet-500/28 dark:text-violet-200 dark:ring-violet-400/45",
 ] as const;
 
 function botPaletteFor(name: string): string {
@@ -197,10 +197,10 @@ export function BotMonogram(props: {
 export const CALM_SWITCH_CLASS = "data-checked:bg-primary";
 
 const PRIMARY_CLASS =
-  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-[13px] font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 disabled:cursor-default disabled:opacity-50 [&_svg]:size-3.5";
+  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-[13px] font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 disabled:cursor-default disabled:opacity-40 [&_svg]:size-3.5";
 
 export const QUIET_BUTTON_CLASS =
-  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-[13px] font-medium text-foreground transition-colors hover:bg-muted/60 disabled:cursor-default disabled:opacity-50 [&_svg]:size-3.5";
+  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-transparent px-3 text-[13px] font-medium text-foreground transition-colors hover:bg-muted/60 disabled:cursor-default disabled:opacity-40 [&_svg]:size-3.5";
 
 export function PrimaryButton({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
   return <button type="button" {...props} className={cn(PRIMARY_CLASS, className)} />;

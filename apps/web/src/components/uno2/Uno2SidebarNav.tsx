@@ -393,7 +393,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
 
         {trailingThreads ? (
           <div
-            className="mt-auto px-[var(--sidebar-content-inset)] pt-2 pb-1"
+            className="mt-3 border-t border-border/50 px-[var(--sidebar-content-inset)] pt-2.5 pb-1"
             data-testid="uno2-workbench-section"
           >
             {threadsBody}

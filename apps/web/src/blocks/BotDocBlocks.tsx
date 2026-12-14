@@ -10,8 +10,10 @@
  *
  * @module blocks/BotDocBlocks
  */
+import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
 import { useNavigate } from "@tanstack/react-router";
 import { PanelRightIcon } from "lucide-react";
+import { useState } from "react";
 
 import { cn } from "../lib/utils";
 import { HtmlRenderDocument } from "../components/chat/HtmlRenderDocument";
@@ -140,6 +142,13 @@ function DocExcerptCard(props: {
   );
 }
 
+function prepareDocHtml(rawHtml: string): string {
+  const html = rawHtml.trim();
+  if (!html) return rawHtml;
+  if (html.includes('<style id="t3-theme">')) return html;
+  return injectHtmlRenderBootstrap(html);
+}
+
 function HtmlDocCard(props: {
   readonly resolved: ResolvedBotDoc;
   readonly html: string;
@@ -156,7 +165,7 @@ function HtmlDocCard(props: {
       </div>
       <div style={{ height: props.height }}>
         <HtmlRenderDocument
-          html={props.html}
+          html={prepareDocHtml(props.html)}
           title={props.resolved.title}
           className="block size-full"
         />
@@ -220,23 +229,29 @@ export function BotDocSidebarBlock(props: { readonly block: WorkspaceBlock }) {
 export function HomeBotDocWidget(props: { readonly block: WorkspaceBlock }) {
   const resolved = useResolvedBotDoc(props.block);
   const openDoc = useOpenBotDoc();
+  const defaultHeight =
+    props.block.size === "l" ? 420 : props.block.size === "s" ? 240 : 320;
+  const [measuredHeight, setMeasuredHeight] = useState<number | null>(null);
   if (!resolved) return null;
   const open = () => {
     if (resolved.botId) openDoc(resolved.botId, resolved.docId);
   };
   if (resolved.doc?.kind === "html") {
-    const homeHeight =
-      props.block.size === "l" ? 420 : props.block.size === "s" ? 240 : 340;
+    const height =
+      measuredHeight !== null
+        ? Math.round(Math.min(440, Math.max(180, measuredHeight)))
+        : defaultHeight;
     return (
       <div
-        className="overflow-hidden rounded-lg"
-        style={{ height: homeHeight }}
+        className="overflow-hidden rounded-lg transition-[height] duration-150"
+        style={{ height }}
         data-testid={`home-bot-doc-${resolved.docId}`}
       >
         <HtmlRenderDocument
-          html={resolved.doc.content}
+          html={prepareDocHtml(resolved.doc.content)}
           title={resolved.title}
           className="block size-full"
+          onContentHeight={(next) => setMeasuredHeight(next)}
         />
       </div>
     );

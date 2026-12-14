@@ -150,11 +150,12 @@ function BotTargetStrip(props: {
           "ms-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-all",
           directActive
             ? "border-primary/40 bg-primary/10 text-foreground shadow-2xs"
-            : "border-transparent text-muted-foreground hover:border-border/80 hover:bg-card/70 hover:text-foreground",
+            : "border-transparent pe-1 text-muted-foreground hover:border-border/80 hover:bg-card/70 hover:text-foreground",
         )}
       >
         <SquareTerminalIcon className="size-3.5 shrink-0" />
-        <span>Direct thread</span>
+        <span className="hidden sm:inline">Direct thread</span>
+        <span className="sm:hidden">Direct</span>
       </button>
       {props.botsUnavailable ? (
         <span className="text-xs text-muted-foreground">Bots unreachable</span>

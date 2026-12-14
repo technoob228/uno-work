@@ -16,6 +16,7 @@ import { MessageId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
   BookOpenIcon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronUpIcon,
   FileTextIcon,
@@ -271,9 +272,14 @@ function UserMessageBubble(props: { readonly message: BotMessage }) {
 function TaskLinks(props: {
   readonly message: BotMessage;
   readonly taskById: ReadonlyMap<string, BotTask>;
+  readonly latestTaskMessageByTaskId?: ReadonlyMap<string, string>;
   readonly onOpenTask: (taskId: string) => void;
 }) {
-  const taskIds = props.message.task_ids ?? [];
+  const taskIds = (props.message.task_ids ?? []).filter(
+    (taskId) =>
+      !props.latestTaskMessageByTaskId ||
+      props.latestTaskMessageByTaskId.get(taskId) === props.message.id,
+  );
   if (taskIds.length === 0) return null;
   return (
     <div className="mt-3 flex flex-wrap gap-2">
@@ -299,6 +305,7 @@ function TaskLinks(props: {
 function MessageItem(props: {
   readonly message: BotMessage;
   readonly taskById: ReadonlyMap<string, BotTask>;
+  readonly latestTaskMessageByTaskId?: ReadonlyMap<string, string>;
   readonly onOpenTask: (taskId: string) => void;
   readonly onChoose: (card: BotChoiceCard, option: BotChoiceOption) => Promise<void>;
   readonly onSendPrompt: BotPromptSender;
@@ -364,6 +371,10 @@ function MessageItem(props: {
         break;
       }
     }
+    // Humanize raw mixed-language cancel logs ("отменено Cancelled by user: ... Branch: ...")
+    if (/cancelled by user:/i.test(systemText)) {
+      systemText = /отменен/i.test(systemText) ? "Задача отменена" : "Task cancelled";
+    }
     return (
       <div data-testid={`bot-message-${message.id}`}>
         {systemText ? (
@@ -375,7 +386,14 @@ function MessageItem(props: {
           </div>
         ) : null}
         {extras}
-        <TaskLinks message={message} taskById={props.taskById} onOpenTask={props.onOpenTask} />
+        <TaskLinks
+          message={message}
+          taskById={props.taskById}
+          {...(props.latestTaskMessageByTaskId
+            ? { latestTaskMessageByTaskId: props.latestTaskMessageByTaskId }
+            : {})}
+          onOpenTask={props.onOpenTask}
+        />
       </div>
     );
   }
@@ -389,7 +407,14 @@ function MessageItem(props: {
         </div>
       ) : null}
       {extras}
-      <TaskLinks message={message} taskById={props.taskById} onOpenTask={props.onOpenTask} />
+      <TaskLinks
+        message={message}
+        taskById={props.taskById}
+        {...(props.latestTaskMessageByTaskId
+          ? { latestTaskMessageByTaskId: props.latestTaskMessageByTaskId }
+          : {})}
+        onOpenTask={props.onOpenTask}
+      />
       {footnote || message.text.trim() ? (
         <div className="mt-1.5 flex items-center gap-1.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
           {footnote ? (
@@ -956,6 +981,14 @@ export function FluidBotView(props: {
     [displayMessages],
   );
 
+  const latestTaskMessageByTaskId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const msg of displayMessages) {
+      for (const id of msg.task_ids ?? []) map.set(id, msg.id);
+    }
+    return map;
+  }, [displayMessages]);
+
   const ready = Boolean(activeBot) && !authRequired;
   const isFocusMode = ready && panel.previewLayoutMode === "focus";
   const isFocusMinimized = isFocusMode && focusChatMode === "minimized";
@@ -1002,6 +1035,7 @@ export function FluidBotView(props: {
     <SidebarInset className="relative h-full min-h-0 overflow-hidden bg-background text-foreground">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="fluid-bot-view">
         <Uno2TopBar
+          bordered
           actions={
             <>
               {ready && activeBot ? (
@@ -1075,55 +1109,69 @@ export function FluidBotView(props: {
           }
         >
           {ready && activeBot ? (
-            <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
               {bots.length > 1 ? (
                 <Menu>
                   <MenuTrigger
                     data-testid="bot-header-switcher"
-                    className="no-drag inline-flex h-8 min-w-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 pe-2 transition-colors hover:bg-muted data-[popup-open]:bg-muted"
+                    className="no-drag inline-flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 pe-2 transition-colors hover:bg-muted data-[popup-open]:bg-muted"
                   >
                     <BotMonogram name={activeBot.name} size="md" />
-                    <span className="truncate text-sm font-semibold text-foreground">
+                    <span className="whitespace-nowrap text-sm font-semibold text-foreground">
                       {activeBot.name}
                     </span>
                     <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
                   </MenuTrigger>
-                  <MenuPopup align="start" side="bottom" className="min-w-60">
-                    {bots.map((entry) => (
-                      <MenuItem
-                        key={entry.id}
-                        onClick={() => {
-                          writeLastBotId(entry.id);
-                          void navigate({ to: "/bots/$botId", params: { botId: entry.id } });
-                        }}
-                        className={cn(entry.id === activeBot.id && "bg-accent/70 font-medium")}
-                      >
-                        <BotMonogram name={entry.name} />
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-[13px] font-medium">{entry.name}</div>
-                          {entry.role ? (
-                            <div className="truncate text-[11px] text-muted-foreground">
-                              {entry.role}
+                  <MenuPopup align="start" side="bottom" className="w-[340px] max-w-[90vw]">
+                    {bots.map((entry) => {
+                      const isCurrent = entry.id === activeBot.id;
+                      return (
+                        <MenuItem
+                          key={entry.id}
+                          onClick={() => {
+                            writeLastBotId(entry.id);
+                            void navigate({ to: "/bots/$botId", params: { botId: entry.id } });
+                          }}
+                          className={cn(
+                            "items-start gap-2.5 py-2",
+                            isCurrent && "bg-accent/70",
+                          )}
+                        >
+                          <BotMonogram name={entry.name} size="md" className="mt-0.5" />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[13px] font-semibold text-foreground">
+                              {entry.name}
                             </div>
+                            {entry.role ? (
+                              <div className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-muted-foreground">
+                                {entry.role}
+                              </div>
+                            ) : null}
+                          </div>
+                          {isCurrent ? (
+                            <CheckIcon className="mt-1 size-4 shrink-0 text-primary" />
                           ) : null}
-                        </div>
-                      </MenuItem>
-                    ))}
-                    <MenuSeparator />
-                    <MenuItem onClick={() => setCreateOpen(true)}>
+                        </MenuItem>
+                      );
+                    })}
+                    <MenuSeparator className="my-1.5" />
+                    <MenuItem onClick={() => setCreateOpen(true)} className="font-medium">
                       <PlusIcon />
                       New bot
                     </MenuItem>
                   </MenuPopup>
                 </Menu>
               ) : (
-                <>
+                <div className="flex shrink-0 items-center gap-2">
                   <BotMonogram name={activeBot.name} size="md" />
-                  <h1 className="shrink-0 truncate text-sm font-semibold">{activeBot.name}</h1>
-                </>
+                  <h1 className="whitespace-nowrap text-sm font-semibold">{activeBot.name}</h1>
+                </div>
               )}
               {activeBot.role ? (
-                <p className="hidden min-w-0 truncate text-[13px] text-muted-foreground md:block">
+                <p
+                  title={activeBot.role}
+                  className="hidden min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground/85 lg:block"
+                >
                   {activeBot.role}
                 </p>
               ) : null}
@@ -1189,7 +1237,13 @@ export function FluidBotView(props: {
                     New bot
                   </PrimaryButton>
                 </div>
-              ) : streamQuery.isLoading ? null : streamQuery.isError &&
+              ) : streamQuery.isLoading ? (
+                <div className="flex flex-col gap-5 pt-4" aria-busy="true" data-testid="bot-stream-loading">
+                  <div className="ms-auto h-10 w-56 animate-pulse rounded-2xl bg-muted/60" />
+                  <div className="h-24 w-3/4 animate-pulse rounded-xl bg-muted/40" />
+                  <div className="h-14 w-1/2 animate-pulse rounded-xl bg-muted/30" />
+                </div>
+              ) : streamQuery.isError &&
                 displayMessages.length === 0 ? (
                 <StreamErrorCard
                   error={streamQuery.error}
@@ -1231,6 +1285,7 @@ export function FluidBotView(props: {
                       key={message.id}
                       message={message}
                       taskById={taskById}
+                      latestTaskMessageByTaskId={latestTaskMessageByTaskId}
                       onOpenTask={openTask}
                       onChoose={choose}
                       onSendPrompt={sendPrompt}
