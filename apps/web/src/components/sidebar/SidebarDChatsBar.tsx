@@ -95,6 +95,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   SIDEBAR_D_HEADER_PRESETS,
   SIDEBAR_GROUP_LEVELS,
+  SIDEBAR_D_SORT_MENU_LABELS,
   SIDEBAR_THREAD_SORT_LABELS,
   headerPresetOf,
   levelsLabel,
@@ -678,8 +679,25 @@ export function SidebarDChatsBar(props: {
   const setOpen = useSidebarDViewMenu((state) => state.setOpen);
   const showComputers = props.multiComputer && props.computers.length > 1;
   // "My chats" isn't a filter: the × never touches the Agents' chats button.
-  const filtered = props.pickedProjects !== null || props.pickedComputers !== null;
-  const clearLabel = props.onlyMine ? "Show all my chats" : "Show all chats";
+  const picked = props.pickedProjects !== null || props.pickedComputers !== null;
+  // Work 2.0's icon: the menu's switches count too (QA 14.12: "Agents' threads"
+  // on left the icon grey and no × — the check looked at picks only), so the
+  // icon says something is changed even while Threads is folded.
+  const switched =
+    iconVariant && (props.inlineAgentThreads === true || props.inlineSubagents === true);
+  const filtered = picked || switched;
+  const clearLabel = switched
+    ? "Reset the threads view"
+    : props.onlyMine
+      ? "Show all my chats"
+      : "Show all chats";
+  const clearAll = () => {
+    if (picked) props.onClearFilters();
+    if (switched) {
+      if (props.inlineAgentThreads) props.onInlineAgentThreadsChange?.(false);
+      if (props.inlineSubagents) props.onInlineSubagentsChange?.(false);
+    }
+  };
   const levels = props.multiComputer
     ? props.levels
     : props.levels.filter((level) => level !== "computer");
@@ -690,7 +708,7 @@ export function SidebarDChatsBar(props: {
         render={
           <button
             type="button"
-            onClick={props.onClearFilters}
+            onClick={clearAll}
             aria-label={clearLabel}
             data-testid="sidebar-d-clear-filter"
             className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-row-hover hover:text-foreground"
@@ -821,7 +839,9 @@ export function SidebarDChatsBar(props: {
                   closeOnClick
                   data-testid={`sidebar-d-sort-${value}`}
                 >
-                  {`Sort by ${label.toLowerCase()}`}
+                  {iconVariant
+                    ? SIDEBAR_D_SORT_MENU_LABELS[value]
+                    : `Sort by ${label.toLowerCase()}`}
                 </MenuRadioItem>
               ))}
             </MenuRadioGroup>

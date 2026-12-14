@@ -160,10 +160,35 @@ function exitPlace(exit: NetworkExit): string {
 const TRIGGER_BASE =
   "no-drag inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md text-xs font-semibold outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4";
 
-function NetworkTrigger(props: { state: NetworkState; compact: boolean }) {
+function NetworkTrigger(props: { state: NetworkState; compact: boolean; iconOnly: boolean }) {
   const { state, compact } = props;
   const exit = currentExit(state);
   const code = exit?.country?.toUpperCase() ?? "";
+  if (props.iconOnly && state.status !== "off") {
+    // Work 2.0's header: the shield only, so the account name keeps its room.
+    // Calm while on; colour only when the exit is down (or still connecting).
+    return (
+      <span
+        className={cn(
+          TRIGGER_BASE,
+          "w-7 justify-center",
+          state.status === "down"
+            ? "text-destructive-foreground hover:bg-destructive/10"
+            : state.status === "connecting"
+              ? "text-warning-foreground hover:bg-sidebar-row-hover"
+              : "text-muted-foreground hover:bg-sidebar-row-hover hover:text-foreground data-[popup-open]:bg-sidebar-row-hover",
+        )}
+      >
+        {state.status === "down" ? (
+          <ShieldAlertIcon />
+        ) : state.status === "connecting" ? (
+          <LoaderCircleIcon className="animate-spin" />
+        ) : (
+          <ShieldCheckIcon />
+        )}
+      </span>
+    );
+  }
   if (state.status === "off") {
     return (
       <span
@@ -959,16 +984,21 @@ function NetworkPanel(props: {
 
 /**
  * The button on top of the sidebar: a shield while off; the exit's flag and
- * country while on. Nothing at all where the daemon has no Network.
+ * country while on (`iconOnly` — Work 2.0: the shield alone, the flag in the
+ * tooltip). Nothing at all where the daemon has no Network.
  */
 export const SidebarDNetworkButton = memo(function SidebarDNetworkButton(props: {
   side?: "bottom" | "right";
+  /** Only the shield (Work 2.0's header); the flag goes to the tooltip and the panel. */
+  iconOnly?: boolean;
 }) {
   const environmentId = usePrimaryEnvironmentId();
   const { data: state } = useNetwork(environmentId);
   const change = useSetNetwork(environmentId);
   const [open, setOpen] = useState(false);
   if (!state?.available) return null;
+  const flag = props.iconOnly ? flagOf(currentExit(state)?.country ?? null) : "";
+  const tooltipFlag = flag ? `${flag} ` : "";
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <Tooltip disabled={open}>
@@ -982,12 +1012,16 @@ export const SidebarDNetworkButton = memo(function SidebarDNetworkButton(props: 
             />
           }
         >
-          <NetworkTrigger state={state} compact={props.side === "right"} />
+          <NetworkTrigger
+            state={state}
+            compact={props.side === "right"}
+            iconOnly={props.iconOnly === true}
+          />
         </TooltipTrigger>
         <TooltipPopup side={props.side ?? "bottom"}>
           {state.status === "off"
             ? "Network is off · Uno Work uses this computer's own connection"
-            : `Network · ${networkHeadline(state)}`}
+            : `Network · ${tooltipFlag}${networkHeadline(state)}`}
         </TooltipPopup>
       </Tooltip>
       <PopoverPopup

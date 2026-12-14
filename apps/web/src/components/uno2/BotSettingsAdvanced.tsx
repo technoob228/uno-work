@@ -281,7 +281,7 @@ function CustomRules(props: { readonly bot: BotProfile }) {
   return (
     <div className="divide-y divide-border" data-testid="bot-custom-rules">
       <p className="px-5 py-3 text-xs text-muted-foreground">
-        These win over the three choices above for matching tasks.
+        Extra rules for specific kinds of tasks. The three choices above cover everything else.
       </p>
       {parsed.extras.map((rule, index) => {
         const described = describeExtraRule(rule, friendlyModelLabel);

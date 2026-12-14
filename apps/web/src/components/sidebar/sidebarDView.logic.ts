@@ -243,6 +243,12 @@ export const SIDEBAR_THREAD_SORT_LABELS: Record<SidebarThreadSortOrder, string> 
   created_at: "Created at",
 };
 
+/** Work 2.0's Threads menu: the same two orders in plain words (QA 14.12). */
+export const SIDEBAR_D_SORT_MENU_LABELS: Record<SidebarThreadSortOrder, string> = {
+  updated_at: "Newest reply first",
+  created_at: "Newest chat first",
+};
+
 /**
  * The four ready ways the title menu offers (critics 16.10); any other order
  * of levels is the person's own ("Customize…", Misha's Group by with order).

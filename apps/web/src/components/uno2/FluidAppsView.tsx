@@ -29,7 +29,7 @@ import { appPrimaryAction } from "../computer/appPrimaryAction";
 import { hiddenMachineApps, type ProgramTile } from "../computer/programModel";
 import { AppsGrid } from "../sites/AppsGrid";
 import { isNotetakerTile } from "../computer/notetakerApp";
-import { filterAppsBySearch, isTerminalApp } from "../sites/appsGridModel";
+import { filterAppsBySearch, isTerminalApp, looksLikeNotetakerApp } from "../sites/appsGridModel";
 import { SitesList } from "../sites/SitesListView";
 import type { AppsRouteSearch, AppsSitesTab } from "../sites/sitesModel";
 import { useWorkSites } from "../sites/useWorkSites";
@@ -122,7 +122,9 @@ function OtherComputerTiles(props: {
   const { environmentId, onDialog, onInstalled } = props;
   const programs = useComputerPrograms(environmentId);
   const shown = filterAppsBySearch(programs.tiles, props.query);
-  const notetaker = programs.tiles.some((tile) => isNotetakerTile(tile));
+  const notetaker = programs.tiles.some(
+    (tile) => isNotetakerTile(tile) || looksLikeNotetakerApp(tile),
+  );
   const terminal = programs.tiles.some((tile) => isTerminalApp(tile));
   useEffect(() => {
     onInstalled(environmentId, { notetaker, terminal });

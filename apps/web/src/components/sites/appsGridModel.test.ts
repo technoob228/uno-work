@@ -5,6 +5,7 @@ import {
   filterAppsBySearch,
   firstToOpen,
   isTerminalApp,
+  looksLikeNotetakerApp,
   matchesAppSearch,
 } from "./appsGridModel";
 
@@ -87,6 +88,21 @@ describe("built-ins that step aside for the installed app", () => {
     expect(isTerminalApp({ key: "store:42", name: "Console", templateId: "terminal" })).toBe(true);
     expect(isTerminalApp({ key: "terminally-ill-blog", name: "Blog" })).toBe(false);
     expect(isTerminalApp({ key: "grafana", name: "Grafana" })).toBe(false);
+  });
+
+  it("hides Notetaker's Coming soon when this computer has a Notetaker tile of its own", () => {
+    expect([
+      ...builtInsToHide({
+        notetakerInstalledHere: false,
+        notetakerElsewhere: false,
+        notetakerTileHere: true,
+        terminalInstalled: false,
+      }),
+    ]).toEqual(["notetaker"]);
+    expect(looksLikeNotetakerApp({ key: "manifest:uno-notetaker", name: "Notes" })).toBe(true);
+    expect(looksLikeNotetakerApp({ key: "store:9", name: "Uno Notetaker" })).toBe(true);
+    expect(looksLikeNotetakerApp({ key: "x", name: "Notes", templateId: "notetaker" })).toBe(true);
+    expect(looksLikeNotetakerApp({ key: "notetakers-blog", name: "Blog" })).toBe(false);
   });
 
   it("hides Notetaker's Coming soon when another computer has it, and Terminal once installed", () => {

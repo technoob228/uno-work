@@ -280,10 +280,11 @@ export function NetworkAddExitDialog(props: {
             {props.error ? (
               <span className="text-destructive-foreground">{props.error}</span>
             ) : null}
+            {/* Only while nothing is in the field: once something is pasted it's noise. */}
+            {text.trim() === "" && !fileName && !fileError && !props.error ? (
+              <span data-testid="network-add-exit-mac">{MAC_EXIT_SOON}</span>
+            ) : null}
           </div>
-          <p className="text-xs text-muted-foreground" data-testid="network-add-exit-mac">
-            {MAC_EXIT_SOON}
-          </p>
         </div>
         <DialogFooter>
           <QuietButton onClick={() => props.onOpenChange(false)}>Cancel</QuietButton>

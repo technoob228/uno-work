@@ -5228,7 +5228,7 @@ export default function Sidebar() {
     return (
       <MachineIdentityProvider identities={machineIdentities}>
         <SidebarDComputersProvider computers={dComputers}>
-          <SidebarDHeader isElectron={isElectron} />
+          <SidebarDHeader isElectron={isElectron} compactNetwork={unoWorkV2} />
           {unoWorkV2 ? (
             <>
               <SidebarGroup className="shrink-0 px-[var(--sidebar-content-inset)] pt-0.5 pb-0 empty:hidden">

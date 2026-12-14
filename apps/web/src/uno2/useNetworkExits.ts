@@ -48,6 +48,9 @@ export function useNetworkModel(): {
   readonly daemon: NetworkState | null;
   readonly environmentId: EnvironmentId | null;
   readonly loading: boolean;
+  /** Ask the console again (after "Couldn't load your Uno addresses"). */
+  readonly retryAccount: () => void;
+  readonly retryingAccount: boolean;
 } {
   const environmentId = usePrimaryEnvironmentId();
   const daemonQuery = useQuery({
@@ -67,15 +70,18 @@ export function useNetworkModel(): {
   const daemon = daemonQuery.data ?? null;
   const account = accountQuery.data ?? null;
   const settled = daemon !== null || !daemonQuery.isPending || environmentId === null;
+  const accountLoad = accountQuery.isPending ? "loading" : account !== null ? "ok" : "failed";
   const model = useMemo(
-    () => (settled ? buildNetworkModel({ daemon, account }) : null),
-    [daemon, account, settled],
+    () => (settled ? buildNetworkModel({ daemon, account, accountLoad }) : null),
+    [daemon, account, accountLoad, settled],
   );
   return {
     model,
     daemon,
     environmentId,
     loading: environmentId !== null && daemonQuery.isPending,
+    retryAccount: () => void accountQuery.refetch(),
+    retryingAccount: accountQuery.isFetching,
   };
 }
 

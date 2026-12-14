@@ -40,6 +40,7 @@ import { unoCloudBoxPowerMutationOptions, workspaceQueryKeys } from "../../lib/w
 import { isBoxDead } from "../../unoBoxConnect";
 import { summarizeComputersForSidebar } from "../../uno2/sidebar2.logic";
 import type { ConnectedComputer } from "../../uno2/types";
+import { canReadLive } from "../../uno2/computerState.logic";
 import {
   isInvisibleBaseHost,
   partitionAccountComputers,
@@ -48,6 +49,7 @@ import {
 } from "../../uno2/useUno2Computers";
 import { AddEnvModal } from "../AddEnvModal";
 import { ComputerDetails } from "../computer/home/ComputerPill";
+import { useLive } from "../computer/home/ComputersOverview";
 import { useHomeComputer } from "../computer/home/useHomeComputer";
 import { EconomyCard, useComputerEconomy } from "../computer/EconomyControl";
 import { useHomeLaunchers } from "../computer/useHomeLaunchers";
@@ -422,7 +424,7 @@ function AllComputers(props: {
 const ICON_BUTTON_CLASS =
   "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-background text-foreground/75 transition-colors hover:bg-muted/50 hover:text-foreground [&_svg]:size-3.5";
 
-function ComputerListRow(props: {
+type ComputerListRowProps = {
   readonly computer: ConnectedComputer;
   readonly row: MachineRow | null;
   readonly active: boolean;
@@ -432,9 +434,27 @@ function ComputerListRow(props: {
   readonly onSleep: (row: MachineRow) => void;
   readonly onOpenSettings: (environmentId: string) => void;
   readonly onDisconnect: (() => void) | undefined;
-}) {
+};
+
+/** A computer whose readings Uno Work sees: the same strain as Home's Resources. */
+function LiveComputerListRow(props: ComputerListRowProps) {
+  const live = useLive(props.computer.environmentId as EnvironmentId);
+  return <ComputerListRowView {...props} strained={live.strained} />;
+}
+
+function ComputerListRow(props: ComputerListRowProps) {
+  return canReadLive(props.computer) ? (
+    <LiveComputerListRow {...props} />
+  ) : (
+    <ComputerListRowView {...props} strained={null} />
+  );
+}
+
+function ComputerListRowView(
+  props: ComputerListRowProps & { readonly strained: "disk" | "memory" | "cpu" | null },
+) {
   const { computer, row } = props;
-  const { state, needsUpdate } = computerHealth(computer);
+  const { state, needsUpdate } = computerHealth(computer, props.strained);
   const environmentId = (computer.environmentId ?? null) as EnvironmentId | null;
   const online = computer.status === "online";
   const box = row?.box && !isBoxDead(row.box.status) ? row : null;
@@ -457,7 +477,7 @@ function ComputerListRow(props: {
       }
       description={
         <>
-          {describeComputer(computer, needsUpdate)}
+          {describeComputer(computer, needsUpdate, props.strained)}
           {props.active ? <span className="text-muted-foreground/70"> · Active</span> : null}
         </>
       }

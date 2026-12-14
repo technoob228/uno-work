@@ -1,17 +1,17 @@
 /**
  * Small pieces Settings → Network shares between the list, the exit's panel
  * and Who uses what: the exit's icon (a flag for a Uno address), the
- * Clean / Datacenter / Not checked badge and the status words with their tone
+ * Clean / Datacenter / Working / Not checked badge and the status words with their tone
  * (colour on the text only — never a stripe).
  *
  * @module components/uno2/networkExitParts
  */
-import { Building2Icon, CloudIcon, LockIcon, WaypointsIcon } from "lucide-react";
+import { Building2Icon, CableIcon, CloudIcon, WaypointsIcon } from "lucide-react";
 
 import { flagOf } from "../../lib/networkApi";
 import { cn } from "../../lib/utils";
 import {
-  ADDRESS_BADGE,
+  addressBadgeWords,
   exitStatusWords,
   type NetworkExitView,
 } from "../../uno2/networkExits.logic";
@@ -29,7 +29,8 @@ export function ExitIcon(props: { readonly exit: NetworkExitView }) {
       ) : exit.kind === "uno_datacenter" ? (
         <Building2Icon />
       ) : exit.kind === "own_tunnel" ? (
-        <LockIcon />
+        // A tunnel, not a lock: a lock read as "locked" when the config was down (QA 14.12).
+        <CableIcon />
       ) : exit.kind === "own_proxy" ? (
         <WaypointsIcon />
       ) : (
@@ -49,8 +50,9 @@ export function AddressBadge(props: { readonly exit: NetworkExitView }) {
           ? "bg-success/10 text-success-foreground"
           : "bg-muted text-muted-foreground",
       )}
+      data-testid="network-exit-badge"
     >
-      {ADDRESS_BADGE[type]}
+      {addressBadgeWords(props.exit)}
     </span>
   );
 }
@@ -64,9 +66,15 @@ export function statusTone(exit: NetworkExitView): string {
 }
 
 export function ExitStatus(props: { readonly exit: NetworkExitView; readonly className?: string }) {
-  // Rendered even when empty: the list's columns stay aligned.
+  // Rendered even when empty: the list's columns stay aligned. Down: a dot and words.
   return (
     <span className={cn(statusTone(props.exit), props.className)}>
+      {props.exit.state === "down" ? (
+        <span
+          aria-hidden
+          className="mr-1.5 inline-block size-1.5 rounded-full bg-current align-middle"
+        />
+      ) : null}
       {exitStatusWords(props.exit)}
     </span>
   );

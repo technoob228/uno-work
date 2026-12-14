@@ -58,6 +58,16 @@ describe("the account's network in the console (stage 1b)", () => {
       [1, null],
     ]);
     expect(snapshot?.proxies.map((p) => p.id)).toEqual([3]);
+    expect(snapshot?.proxiesFailed).toBeUndefined();
+
+    // The proxies alone refused: the addresses still come, the proxies are "not known".
+    answers.next = async (_m, path) => {
+      if (path === "/api/v1/exit-ip") return { computers: [] };
+      throw new unoAccount.AccountHttpError(403, "NOT_ALLOWED");
+    };
+    const partial = await client.loadAccountNetwork();
+    expect(partial?.proxies).toEqual([]);
+    expect(partial?.proxiesFailed).toBe(true);
 
     answers.next = async () => {
       throw new unoAccount.AccountHttpError(403, "NOT_ALLOWED");

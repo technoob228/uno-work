@@ -229,7 +229,7 @@ function PanelBody(props: {
           </Fact>
         ) : null}
         {exit.network ? <Fact label="Network">{exit.network}</Fact> : null}
-        <Fact label="Sites see it as">
+        <Fact label={exit.addressType === "unknown" ? "Status" : "Sites see it as"}>
           <AddressBadge exit={exit} />
         </Fact>
         {users !== null ? (

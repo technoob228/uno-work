@@ -42,6 +42,22 @@ const STATES: Readonly<Record<ComputerStateKind, Omit<ComputerState, "kind">>> =
   offline: { word: "Offline", dot: "bg-muted-foreground/40", quiet: false },
 };
 
+/**
+ * A computer whose live readings (processor, memory, disk) Uno Work can read
+ * itself: on, linked to this app's daemon. Home's Resources and Settings →
+ * Computers ask the same readings for these (`useLive`), so both say
+ * "Disk almost full" together (QA 14.12).
+ */
+export function canReadLive(computer: {
+  readonly environmentId?: string | null | undefined;
+  readonly status: ConnectedComputer["status"];
+  readonly source?: ConnectedComputer["source"] | undefined;
+}): boolean {
+  return (
+    Boolean(computer.environmentId) && computer.status === "online" && computer.source === "daemon"
+  );
+}
+
 export function computerState(input: {
   /** `idle` is how the unified computers list says a computer sleeps. */
   readonly status: ConnectedComputer["status"];

@@ -9,6 +9,8 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+import type { AccountNetworkSnapshot } from "../../uno2/accountNetworkClient";
+
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("../../environments/primary", () => ({ usePrimaryEnvironmentId: () => "env-1" }));
 
@@ -71,10 +73,30 @@ const DOWN: NetworkState = {
 
 const noop = () => {};
 
-function view(state: NetworkState, assignmentsOpen = false) {
+const EMPTY_ACCOUNT: AccountNetworkSnapshot = {
+  exitIp: {
+    enabled: true,
+    available: false,
+    model: "account",
+    failMode: "offline",
+    included: 0,
+    held: 0,
+    addresses: [],
+    computers: [],
+    countries: [],
+  },
+  proxies: [],
+};
+
+function view(
+  state: NetworkState,
+  assignmentsOpen = false,
+  account: AccountNetworkSnapshot | null = null,
+) {
   return renderToStaticMarkup(
     <NetworkSettingsView
-      model={buildNetworkModel({ daemon: state, account: null })}
+      model={buildNetworkModel({ daemon: state, account })}
+      onRetry={noop}
       loading={false}
       busy={false}
       onAdd={noop}
@@ -123,11 +145,21 @@ describe("Settings → Network", () => {
     expect(html).toContain('data-state="down"');
   });
 
-  it("with no Uno addresses: the data center and one line about clean ones", () => {
-    const html = view({ ...BASE, exits: [] });
+  it("with no Uno addresses: the data center, used by everything, and one line about clean ones", () => {
+    const html = view({ ...BASE, exits: [] }, false, EMPTY_ACCOUNT);
     expect(html).toContain("Uno data center");
     expect(html).toContain(">Datacenter<");
+    expect(html).toContain("Used by everything");
+    expect(html).not.toContain("Not used");
     expect(html).toContain("Clean addresses come with paid plans.");
+  });
+
+  it("the account's addresses didn't load: a calm retry line, never an offer to buy", () => {
+    const html = view({ ...BASE, exits: [] });
+    expect(html).toContain("Couldn&#x27;t load your Uno addresses.");
+    expect(html).toContain('data-testid="network-load-retry"');
+    expect(html).not.toContain("paid plans");
+    expect(html).not.toContain("See plans");
   });
 });
 

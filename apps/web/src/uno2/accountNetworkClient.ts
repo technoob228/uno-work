@@ -104,6 +104,8 @@ export interface AccountProxy {
 export interface AccountNetworkSnapshot {
   readonly exitIp: AccountExitIp | null;
   readonly proxies: ReadonlyArray<AccountProxy>;
+  /** The proxies list didn't come (refused or failed): empty means "not known", not "none". */
+  readonly proxiesFailed?: boolean;
 }
 
 const record = (value: unknown): Record<string, unknown> =>
@@ -214,16 +216,20 @@ async function proxyIdOf(boxId: number): Promise<number | null> {
 
 /**
  * Everything 1b shows, or `null` while the routes are closed (1a) or the
- * console refuses them. Other failures throw: the query shows them.
+ * console refuses them. Other failures throw. Either way the screen falls back
+ * to what this computer knows and says the account's part didn't load — a
+ * refusal is never read as "the account has no addresses".
  */
 export async function loadAccountNetwork(): Promise<AccountNetworkSnapshot | null> {
   if (!ACCOUNT_NETWORK_ROUTES_OPEN) return null;
   try {
+    let proxiesFailed = false;
     const [exitIp, proxies] = await Promise.all([
       accountRequest("GET", "/api/v1/exit-ip"),
-      accountRequest("GET", "/api/v1/proxies").catch((error: unknown) => {
-        if (closed(error)) return { proxies: [] };
-        throw error;
+      // The addresses can still be shown; the screen says the proxies didn't load.
+      accountRequest("GET", "/api/v1/proxies").catch(() => {
+        proxiesFailed = true;
+        return { proxies: [] };
       }),
     ]);
     const parsed = parseAccountExitIp(exitIp);
@@ -234,7 +240,11 @@ export async function loadAccountNetwork(): Promise<AccountNetworkSnapshot | nul
           : computer,
       ),
     );
-    return { exitIp: { ...parsed, computers }, proxies: parseAccountProxies(proxies) };
+    return {
+      exitIp: { ...parsed, computers },
+      proxies: parseAccountProxies(proxies),
+      ...(proxiesFailed ? { proxiesFailed: true } : {}),
+    };
   } catch (error) {
     if (closed(error)) return null;
     throw error;

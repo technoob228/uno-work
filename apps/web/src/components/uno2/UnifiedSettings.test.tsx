@@ -183,6 +183,13 @@ vi.mock("../computer/home/useHomeComputer", () => ({
   }),
 }));
 vi.mock("../computer/home/ComputerPill", () => ({ ComputerDetails: () => null }));
+// Settings → Computers reads the same live strain as Home's Resources (QA 14.12).
+vi.mock("../computer/home/ComputersOverview", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../computer/home/ComputersOverview")>()),
+  useLive: (environmentId: string) => ({
+    strained: environmentId === "env-mac" ? "disk" : null,
+  }),
+}));
 vi.mock("../computer/EconomyControl", () => ({
   EconomyCard: () => null,
   useComputerEconomy: () => ({ economy: undefined }),
@@ -663,6 +670,12 @@ describe("Settings → Computers (Work 2.0)", () => {
     expect(html).not.toContain('data-testid="computer-use-env-mac"');
     expect(html).toContain('data-testid="computer-terminal-env-mac"');
     expect(html).not.toMatch(/[А-Яа-яЁё]/);
+  });
+
+  it("says Disk almost full for a computer whose disk is near full, as Home does", () => {
+    machineRows.rows = [MAC_ROW, BOX_ROW];
+    const html = render(<UnifiedComputersSettings tab="all" machine={undefined} />);
+    expect(html).toContain("Disk almost full");
   });
 
   it("shows the computer named in ?machine= on Selected computer", () => {

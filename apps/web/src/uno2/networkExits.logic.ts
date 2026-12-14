@@ -97,6 +97,8 @@ export interface NetworkExitView {
   /** 1b: Change country / New IP. */
   readonly change: { readonly allowed: boolean; readonly nextAt: string | null } | null;
   readonly ref: ExitRef;
+  /** The data center when nothing else is listed: everything goes out through it. */
+  readonly usedByEverything?: boolean;
 }
 
 export interface ExitOption {
@@ -151,9 +153,23 @@ export interface NetworkModel {
   readonly accountOpen: boolean;
   /** Countries an address can move to (1b). */
   readonly countries: ReadonlyArray<{ readonly code: string; readonly name: string }>;
-  /** No Uno addresses: say once that clean ones come with paid plans. */
+  /**
+   * The account answered, has no Uno addresses and its plan includes none:
+   * say once that clean ones come with paid plans. Never when the answer
+   * didn't come (`loadIssue`).
+   */
   readonly offerClean: boolean;
+  /**
+   * The account's part didn't load (refused, failed, signed out): "addresses"
+   * — and no Uno address is known from this computer either; "proxies" — the
+   * addresses are known, the account's proxies aren't. null — nothing missing
+   * (or still loading).
+   */
+  readonly loadIssue: "addresses" | "proxies" | null;
 }
+
+/** How the account's part (stage 1b) went. */
+export type AccountLoad = "ok" | "loading" | "failed";
 
 export const AUTOMATIC = "automatic";
 export const DATACENTER_EXIT_ID = "dc";
@@ -521,6 +537,7 @@ export function exitStatusWords(exit: NetworkExitView): string {
 
 /** "3 computers" / "This computer" / "Not used"; "" when not known yet. */
 export function usageWords(exit: NetworkExitView, thisComputer?: string): string {
+  if (exit.usedByEverything) return "Used by everything";
   if (exit.usedBy === null) return "";
   if (exit.usedBy.length === 0) return "Not used";
   if (exit.usedBy.length === 1 && exit.usedBy[0]!.name === (thisComputer ?? exit.onlyOn)) {
@@ -535,6 +552,17 @@ export function exitWhereWords(exit: NetworkExitView): string {
   if (exit.kind === "uno_datacenter") return "Per computer";
   if (exit.onlyOn) return exit.ip ?? `On ${exit.onlyOn}`;
   return exit.ip ?? exit.city ?? "";
+}
+
+/**
+ * The badge next to an exit's name: "Clean" / "Datacenter"; for an address
+ * Uno can't classify, "Working" (and its country) once a check passed, else
+ * "Not checked".
+ */
+export function addressBadgeWords(exit: NetworkExitView): string {
+  if (exit.addressType !== "unknown" || !exit.check?.ok) return ADDRESS_BADGE[exit.addressType];
+  const country = countryLabel(exit.check.country ?? exit.country);
+  return country ? `Working · ${country}` : "Working";
 }
 
 /** "Clean" / "Datacenter" / "Not checked". */
@@ -739,7 +767,12 @@ export function planAssignment(
 export function buildNetworkModel(input: {
   readonly daemon: NetworkState | null;
   readonly account: AccountNetworkSnapshot | null;
+  /** Without a snapshot: "loading" while the query runs, else (default) "failed". */
+  readonly accountLoad?: AccountLoad;
 }): NetworkModel {
+  // No snapshot is never "ok": a refusal reads as "not known", not as "none".
+  const accountLoad: AccountLoad =
+    input.account !== null ? "ok" : input.accountLoad === "loading" ? "loading" : "failed";
   const daemon = input.daemon?.available ? input.daemon : null;
   const thisComputer = thisComputerOf(daemon);
   const fromAccount = input.account ? accountExits(input.account) : [];
@@ -748,18 +781,34 @@ export function buildNetworkModel(input: {
   const hasUno = listed.some((exit) => exit.kind === "uno_clean");
   // The data center is always there; listed on its own when it's all there is,
   // or (1b) when we know computers are on it.
-  const dc = datacenterExit(input.account);
-  const showDc = !hasUno || (dc.usedBy?.length ?? 0) > 0;
+  const dcBase = datacenterExit(input.account);
+  const showDc = !hasUno || (dcBase.usedBy?.length ?? 0) > 0;
+  // Nothing else to go out through, and the account said so: it's what everything uses.
+  const dc: NetworkExitView =
+    listed.length === 0 && accountLoad === "ok" && !input.account?.proxiesFailed
+      ? { ...dcBase, usedByEverything: true }
+      : dcBase;
   const exits = (showDc ? [...listed, dc] : listed).toSorted(
     (a, b) => EXIT_ORDER[a.kind] - EXIT_ORDER[b.kind],
   );
   const assignments = assignmentsOf(daemon, input.account, exits, thisComputer);
   const overrides = assignments.filter(isOverride).length;
   const alert = alertOf(exits, thisComputer.name);
+  const loadIssue =
+    accountLoad !== "failed" && !input.account?.proxiesFailed
+      ? null
+      : accountLoad === "failed" && !hasUno
+        ? "addresses"
+        : "proxies";
+  const planHasNone = (input.account?.exitIp?.included ?? 0) === 0;
   return {
     available: daemon !== null,
     exits,
-    headline: alert?.headline ?? automaticHeadline(exits, overrides),
+    headline:
+      alert?.headline ??
+      (loadIssue === "addresses"
+        ? "Your exits to the internet."
+        : automaticHeadline(exits, overrides)),
     alert,
     assignments,
     overrides,
@@ -767,7 +816,8 @@ export function buildNetworkModel(input: {
     canAddConfig: daemon?.canImport === true,
     thisComputer: thisComputer.name,
     savedProxy: daemon?.proxy ? `${daemon.proxy.host}:${daemon.proxy.port}` : null,
-    offerClean: !hasUno,
+    offerClean: accountLoad === "ok" && !hasUno && planHasNone,
+    loadIssue,
     accountOpen: input.account !== null,
     countries: (input.account?.exitIp?.countries ?? [])
       .filter((country) => country.available)

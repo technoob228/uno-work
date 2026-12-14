@@ -177,9 +177,7 @@ export const SidebarDAccountMenu = memo(function SidebarDAccountMenu(props: {
   // never fall back to a computer hostname like "uno-work".
   const accountFirst = unoWorkV2 && isWebApp;
   const displayLabel = accountLabel(who) ?? (accountFirst ? "Uno Work" : props.computerName);
-  const trigger = (
-    <SidebarDAccountTrigger label={displayLabel} who={who} variant={props.variant} />
-  );
+  const trigger = <SidebarDAccountTrigger label={displayLabel} who={who} variant={props.variant} />;
   return (
     <>
       {fixWorkOpen ? <FixWorkDialog open onOpenChange={setFixWorkOpen} /> : null}
@@ -303,14 +301,18 @@ export const SidebarDAccountMenu = memo(function SidebarDAccountMenu(props: {
  * Account and computer on top, Search ⌘K as an icon. No footer. New chat is Home
  * right below (15.10: a second New chat icon up here squeezed the account name).
  */
-export const SidebarDHeader = memo(function SidebarDHeader(props: { isElectron: boolean }) {
+export const SidebarDHeader = memo(function SidebarDHeader(props: {
+  isElectron: boolean;
+  /** Work 2.0: the network shield as an icon only, so the account name isn't cut. */
+  compactNetwork?: boolean;
+}) {
   const computerName = useSidebarDComputerName();
   const openPalette = useCommandPaletteStore((store) => store.setOpen);
   const { isMobile, setOpen } = useSidebar();
   const row = (
     <>
       <SidebarDAccountMenu computerName={computerName} variant="header" />
-      <SidebarDNetworkButton />
+      <SidebarDNetworkButton iconOnly={props.compactNetwork === true} />
       <SidebarDHeaderIcon
         label="Search"
         hint={`Search commands, projects and chats · ${searchShortcut()}`}

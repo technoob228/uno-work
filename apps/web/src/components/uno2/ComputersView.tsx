@@ -51,7 +51,12 @@ export function KindIcon({ kind }: { readonly kind: ComputerHandKind }) {
 }
 
 /** `Cloud computer · Connected`, `Mac · Asleep`, `External VPS · Needs an update`. */
-export function describeComputer(computer: ConnectedComputer, needsUpdate: boolean): string {
+export function describeComputer(
+  computer: ConnectedComputer,
+  needsUpdate: boolean,
+  /** What the live readings say runs near the limit (as on Home), when known. */
+  strained: "disk" | "memory" | "cpu" | null = null,
+): string {
   const place =
     computer.kind === "cloud_vm"
       ? computer.isHarnessHost
@@ -63,7 +68,7 @@ export function describeComputer(computer: ConnectedComputer, needsUpdate: boole
           ? "Mac"
           : "Device";
   // The same word as Home and the bot's chips (computerState).
-  return `${place} · ${computerState({ status: computer.status, needsUpdate }).word}`;
+  return `${place} · ${computerState({ status: computer.status, needsUpdate, strained }).word}`;
 }
 
 /** `5 tasks running in Uno cloud · 15 archived`, or null when there is nothing in the background. */
@@ -84,7 +89,10 @@ export function describeBackgroundBoxes(input: {
 export const UNO_CONSOLE_URL = "https://console.uno.place/";
 
 /** The row's state (word + dot, as everywhere) and whether the connection protocol needs an update. */
-export function computerHealth(computer: ConnectedComputer): {
+export function computerHealth(
+  computer: ConnectedComputer,
+  strained: "disk" | "memory" | "cpu" | null = null,
+): {
   readonly state: ComputerState;
   readonly needsUpdate: boolean;
 } {
@@ -95,7 +103,7 @@ export function computerHealth(computer: ConnectedComputer): {
     cloudBotMode: true,
   });
   return {
-    state: computerState({ status: computer.status, needsUpdate: compat.requiresUpdate }),
+    state: computerState({ status: computer.status, needsUpdate: compat.requiresUpdate, strained }),
     needsUpdate: compat.requiresUpdate,
   };
 }

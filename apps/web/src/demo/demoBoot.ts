@@ -22,6 +22,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { HttpResponse, delay, http, ws } from "msw";
 import { setupWorker } from "msw/browser";
 
+import { serviceWorkerContainer } from "../lib/serviceWorkerAccess";
 import { BrowserWsRpcHarness, type NormalizedWsRpcRequestBody } from "./rpcHarness";
 import { demoHooks } from "./demoFlag";
 import { deployApprovalHandlers } from "./deployApprovalsDemo";
@@ -1901,8 +1902,8 @@ export async function startDemo(): Promise<void> {
   if (!DEMO_ASSIST) seedAssistantTeam({ addInbox: addDemoInbox });
   void loadAgentFrame();
   // Touch every fixture once so a typo in them fails loudly at start.
-  void CHATS.length;
-  void ago(0);
+  void [CHATS.length, ago(0)];
+  if (serviceWorkerContainer() === null) return; // Widget frame: setupWorker() reads it already.
   const wsLink = ws.link(/^wss?:\/\/.*/);
   const worker = setupWorker(
     wsLink.addEventListener("connection", ({ client }) => {
@@ -1987,7 +1988,6 @@ export async function startDemo(): Promise<void> {
     // Anything else of a daemon: an empty answer, never the network.
     http.all("*/api/*", () => HttpResponse.json({}, { status: 404 })),
   );
-  if (window.origin === "null") return; // A sandboxed Home widget frame: reading navigator.serviceWorker throws.
   await worker.start({
     onUnhandledRequest(request) {
       const url = new URL(request.url);

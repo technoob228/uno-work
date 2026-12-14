@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AccountNetworkSnapshot } from "./accountNetworkClient";
 import {
+  addressBadgeWords,
   AUTOMATIC,
   buildNetworkModel,
   daemonChangeFor,
@@ -93,12 +94,58 @@ const PROXY_INFO = {
 };
 
 describe("one list of the account's exits", () => {
-  it("with nothing at all: the Uno data center and the clean-address offer", () => {
-    const model = buildNetworkModel({ daemon: OFF, account: null });
+  const EMPTY_ACCOUNT: AccountNetworkSnapshot = {
+    exitIp: {
+      enabled: true,
+      available: false,
+      model: "account",
+      failMode: "offline",
+      included: 0,
+      held: 0,
+      addresses: [],
+      computers: [],
+      countries: [],
+    },
+    proxies: [],
+  };
+
+  it("with nothing at all: the Uno data center, used by everything, and the clean-address offer", () => {
+    const model = buildNetworkModel({ daemon: OFF, account: EMPTY_ACCOUNT });
     expect(model.exits.map((e) => e.id)).toEqual(["dc"]);
     expect(model.headline).toBe("Everything goes out through the Uno data center.");
+    expect(usageWords(model.exits[0]!)).toBe("Used by everything");
     expect(model.offerClean).toBe(true);
+    expect(model.loadIssue).toBeNull();
     expect(model.alert).toBeNull();
+  });
+
+  it("the account didn't answer (403, 5xx, network): no offer to buy, a retry line instead", () => {
+    const model = buildNetworkModel({ daemon: OFF, account: null });
+    expect(model.offerClean).toBe(false);
+    expect(model.loadIssue).toBe("addresses");
+    expect(model.headline).not.toContain("Uno data center");
+    expect(usageWords(model.exits[0]!)).toBe("");
+    // Still asking: nothing said yet either way.
+    const loading = buildNetworkModel({ daemon: OFF, account: null, accountLoad: "loading" });
+    expect(loading.offerClean).toBe(false);
+    expect(loading.loadIssue).toBeNull();
+  });
+
+  it("the plan includes addresses, none yet: no offer to buy", () => {
+    const model = buildNetworkModel({
+      daemon: OFF,
+      account: { ...EMPTY_ACCOUNT, exitIp: { ...EMPTY_ACCOUNT.exitIp!, included: 1 } },
+    });
+    expect(model.offerClean).toBe(false);
+  });
+
+  it("the proxies didn't load: said, never read as 'no proxies'", () => {
+    const model = buildNetworkModel({
+      daemon: OFF,
+      account: { ...EMPTY_ACCOUNT, proxiesFailed: true },
+    });
+    expect(model.loadIssue).toBe("proxies");
+    expect(usageWords(model.exits[0]!)).not.toBe("Used by everything");
   });
 
   it("one Uno address: shown as ready (never 'soon'), the sentence names it", () => {
@@ -300,6 +347,11 @@ describe("one list of the account's exits", () => {
     expect(usageWords(model.exits[0]!)).toBe("3 computers");
     expect(model.exits[0]!.change).toEqual({ allowed: false, nextAt: "2027-01-12T00:00:00Z" });
     expect(model.exits.find((e) => e.id === "dc")!.usedBy).toEqual([{ id: "box-5", name: "e" }]);
+    // A SOCKS5 proxy whose check passed: "Working · United States", not "Not checked".
+    expect(addressBadgeWords(model.exits.find((e) => e.id === "proxy:3")!)).toBe(
+      "Working · United States",
+    );
+    expect(addressBadgeWords(model.exits.find((e) => e.id === "dc")!)).toBe("Datacenter");
     expect(model.exits.find((e) => e.id === "proxy:3")!.usedBy).toEqual([
       { id: "box-6", name: "f" },
     ]);

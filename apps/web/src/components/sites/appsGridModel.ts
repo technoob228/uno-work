@@ -62,15 +62,42 @@ export function isTerminalApp(tile: {
   );
 }
 
+/**
+ * A Notetaker installed some other way than the built-in tile knows (its own
+ * manifest id, a store template named differently, "Uno Notetaker" by name):
+ * still the Notetaker, so the built-in "Coming soon" tile steps aside (QA 14.12).
+ */
+export function looksLikeNotetakerApp(tile: {
+  readonly key: string;
+  readonly name: string;
+  readonly templateId?: string | null | undefined;
+}): boolean {
+  const ids = [tile.key, tile.templateId ?? ""].map((id) => id.toLowerCase());
+  const name = tile.name.trim().toLowerCase();
+  return (
+    ids.some((id) => /(^|[:/_-])(uno-)?notetaker($|[:/_-])/.test(id)) ||
+    name === "notetaker" ||
+    name === "uno notetaker"
+  );
+}
+
 /** Which built-in tiles step aside because the real app is installed (here or elsewhere). */
 export function builtInsToHide(input: {
   readonly notetakerInstalledHere: boolean;
   readonly notetakerElsewhere: boolean;
+  /** This computer has a Notetaker tile of its own (one the built-in tile didn't pick up). */
+  readonly notetakerTileHere?: boolean;
   readonly terminalInstalled: boolean;
 }): ReadonlySet<"notetaker" | "terminal"> {
   const hide = new Set<"notetaker" | "terminal">();
-  // Installed on another computer: its own tile is there; no "Coming soon" beside it.
-  if (input.notetakerElsewhere && !input.notetakerInstalledHere) hide.add("notetaker");
+  // Installed on any computer of the account (this one too): its own tile is
+  // there; no "Coming soon" placeholder beside it.
+  if (
+    !input.notetakerInstalledHere &&
+    (input.notetakerElsewhere || input.notetakerTileHere === true)
+  ) {
+    hide.add("notetaker");
+  }
   if (input.terminalInstalled) hide.add("terminal");
   return hide;
 }

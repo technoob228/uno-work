@@ -53,7 +53,13 @@ import { useProgramTiles } from "../computer/useProgramTiles";
 import { SidebarAppServers } from "../sidebar/SidebarAppServers";
 import { useSidebar } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
-import { builtInsToHide, filterAppsBySearch, firstToOpen, isTerminalApp } from "./appsGridModel";
+import {
+  builtInsToHide,
+  filterAppsBySearch,
+  firstToOpen,
+  isTerminalApp,
+  looksLikeNotetakerApp,
+} from "./appsGridModel";
 
 interface BuiltIn {
   readonly key: string;
@@ -156,6 +162,7 @@ export function AppsGrid(
   const hideBuiltIns = builtInsToHide({
     notetakerInstalledHere: notetakerInstalled !== null,
     notetakerElsewhere: props.installedElsewhere?.notetaker === true,
+    notetakerTileHere: ownTiles.some((tile) => looksLikeNotetakerApp(tile)),
     terminalInstalled:
       ownTiles.some((tile) => isTerminalApp(tile)) || props.installedElsewhere?.terminal === true,
   });

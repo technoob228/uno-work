@@ -20,7 +20,7 @@ import { ChevronRightIcon } from "lucide-react";
 
 import { usageLines, type UsageLine } from "../../account/billingModel";
 import { cn } from "../../lib/utils";
-import { computerState } from "../../uno2/computerState.logic";
+import { canReadLive, computerState } from "../../uno2/computerState.logic";
 import { isInvisibleBaseHost, useConnectedComputersSummary } from "../../uno2/useUno2Computers";
 import type { ConnectedComputer } from "../../uno2/types";
 import { dotClass, MiniBar, statusWords, useLive } from "../computer/home/ComputersOverview";
@@ -110,9 +110,7 @@ function QuietComputerRow(props: { readonly computer: ConnectedComputer }) {
 
 function ComputerRow(props: { readonly computer: ConnectedComputer }) {
   const { computer } = props;
-  const readable =
-    Boolean(computer.environmentId) && computer.status === "online" && computer.source === "daemon";
-  return readable ? (
+  return canReadLive(computer) ? (
     <LiveComputerRow computer={computer} />
   ) : (
     <QuietComputerRow computer={computer} />

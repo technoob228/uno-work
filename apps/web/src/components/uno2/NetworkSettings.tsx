@@ -5,7 +5,7 @@
  * но чтобы те, кому надо, могли найти").
  *
  * First level: one sentence about where things go out, the account's exits
- * as one list (flag, name, Clean / Datacenter / Not checked, the address,
+ * as one list (flag, name, Clean / Datacenter / Working / Not checked, the address,
  * who uses it), one Add exit, and "Who uses what" folded. No fields besides
  * Add exit; everything is Automatic until somebody picks otherwise. A click
  * on an exit opens its panel (`NetworkExitPanel`) with everything else.
@@ -37,7 +37,7 @@ import { NetworkAddExitDialog } from "./NetworkAddExitDialog";
 import { NetworkAssignments } from "./NetworkAssignments";
 import { NetworkExitPanel } from "./NetworkExitPanel";
 import { AddressBadge, ExitIcon, ExitStatus } from "./networkExitParts";
-import { PrimaryButton, Uno2Row } from "./uno2Layout";
+import { PrimaryButton, TextAction, Uno2Row } from "./uno2Layout";
 
 function ExitRow(props: { readonly exit: NetworkExitView; readonly onOpen: () => void }) {
   const { exit } = props;
@@ -87,6 +87,9 @@ export function NetworkSettingsView(props: {
   readonly onOpenExit: (exit: NetworkExitView) => void;
   readonly onAssign: (assignment: NetworkAssignment, value: string) => void;
   readonly assignmentsOpen?: boolean;
+  /** Ask the console again when the account's part didn't load. */
+  readonly onRetry?: () => void;
+  readonly retrying?: boolean;
 }) {
   const { model } = props;
   return (
@@ -127,7 +130,27 @@ export function NetworkSettingsView(props: {
               {model.exits.map((exit) => (
                 <ExitRow key={exit.id} exit={exit} onOpen={() => props.onOpenExit(exit)} />
               ))}
-              {model.offerClean ? (
+              {model.loadIssue ? (
+                <p
+                  className="flex items-center gap-2 px-5 py-3 text-xs text-muted-foreground"
+                  data-testid="network-load-issue"
+                >
+                  <span className="min-w-0 flex-1">
+                    {model.loadIssue === "addresses"
+                      ? "Couldn't load your Uno addresses."
+                      : "Couldn't load your proxies."}
+                  </span>
+                  {props.onRetry ? (
+                    <TextAction
+                      onClick={props.onRetry}
+                      disabled={props.retrying === true}
+                      data-testid="network-load-retry"
+                    >
+                      {props.retrying ? "Retrying…" : "Retry"}
+                    </TextAction>
+                  ) : null}
+                </p>
+              ) : model.offerClean ? (
                 <p
                   className="px-5 py-3 text-xs text-muted-foreground"
                   data-testid="network-offer-clean"
@@ -209,6 +232,8 @@ export function NetworkSettings() {
           setOpenExitId(exit.id);
         }}
         onAssign={(assignment, value) => network.assign.mutate({ assignment, value })}
+        onRetry={network.retryAccount}
+        retrying={network.retryingAccount}
       />
       <NetworkAddExitDialog
         open={adding}

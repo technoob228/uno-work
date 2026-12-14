@@ -139,4 +139,18 @@ describe("SidebarDChatsBar as Work 2.0's Threads icon", () => {
     );
     expect(filtered).toContain("sidebar-d-clear-filter");
   });
+
+  it("counts the menu's switches as a filter too: bright icon and × (QA 14.12)", () => {
+    const html = renderToStaticMarkup(
+      <SidebarDChatsBar
+        {...base}
+        variant="icon"
+        inlineAgentThreads
+        onInlineAgentThreadsChange={() => {}}
+      />,
+    );
+    expect(html).toContain("sidebar-d-clear-filter");
+    expect(html).toContain("Reset the threads view");
+    expect(html).toMatch(/data-testid="sidebar-d-view-trigger"[^>]*text-foreground/);
+  });
 });
