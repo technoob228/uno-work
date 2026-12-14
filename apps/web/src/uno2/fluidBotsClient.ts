@@ -53,7 +53,7 @@ export { createDemoFluidBotsStore } from "./fluidBotsDemo";
 export const FLUID_BOTS_URL_STORAGE_KEY = "uno2:fluid-bots-url";
 export const FLUID_BOTS_KEY_STORAGE_KEY = "uno2:fluid-bots-key";
 export const FLUID_BOTS_PROXY_PATH = "/_bots";
-export const FLUID_BOTS_REQUEST_TIMEOUT_MS = 95_000;
+export const FLUID_BOTS_REQUEST_TIMEOUT_MS = 180_000;
 
 /** Auth headers shared by JSON requests and authenticated artifact fetches. */
 export function buildFluidBotsAuthHeaders(input: {
@@ -565,6 +565,8 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         | {
             readonly index: ScopedIndexEnvelope;
             readonly scopes: BotMemoryResponse["scopes"];
+            readonly diary?: BotMemoryResponse["diary"];
+            readonly workspace_pulse?: BotMemoryResponse["workspace_pulse"];
           }
       >(`${bot(botId)}/memory`, { method: "GET" }, () => demo.getMemory(botId));
       if (Array.isArray(raw.index)) {
@@ -577,7 +579,12 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         fact_count: entry.fact_count ?? entry.count ?? 0,
         updated_at: entry.updated_at,
       }));
-      return { index, scopes: raw.scopes ?? {} };
+      return {
+        index,
+        scopes: raw.scopes ?? {},
+        ...(Array.isArray(raw.diary) ? { diary: raw.diary } : {}),
+        ...(raw.workspace_pulse !== undefined ? { workspace_pulse: raw.workspace_pulse } : {}),
+      };
     },
     async addMemoryFact(botId, input) {
       const data = await requestJson<Envelope<"fact", MemoryFact>>(

@@ -353,12 +353,23 @@ function MessageItem(props: {
   );
 
   if (message.sender === "system") {
+    // Strip legacy robotic `[Task done] Title: ` debug prefixes when rendering system notices.
+    let systemText = displayText.replace(/^\[Task\s+[a-z_ -]+\]\s*/i, "").trim();
+    const linkedTitles = (message.task_ids ?? [])
+      .map((id) => props.taskById.get(id)?.title?.trim())
+      .filter((t): t is string => Boolean(t));
+    for (const title of linkedTitles) {
+      if (systemText.startsWith(`${title}:`)) {
+        systemText = systemText.slice(title.length + 1).trim();
+        break;
+      }
+    }
     return (
       <div data-testid={`bot-message-${message.id}`}>
-        {displayText ? (
+        {systemText ? (
           <div className="mb-2 text-xs text-muted-foreground">
             <BotMessageContent
-              text={displayText}
+              text={systemText}
               className="text-[13px] leading-6 text-muted-foreground"
             />
           </div>

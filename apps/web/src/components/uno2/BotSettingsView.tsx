@@ -23,6 +23,7 @@ import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { friendlyModelLabel } from "./BotTaskTrace";
 import {
   BotConnectorsSection,
   BotMemorySection,
@@ -316,18 +317,22 @@ function AccessTab(props: { readonly bot: BotProfile }) {
             </div>
           }
         />
-        {(bot.routing_rules ?? []).map((rule) => (
-          <Uno2Row
-            key={rule.task_type}
-            title={rule.task_type}
-            description={rule.note}
-            trailing={
-              <span className="text-[13px] text-muted-foreground">
-                {TIER_LABEL[rule.tier] ?? rule.tier}
-              </span>
-            }
-          />
-        ))}
+        {(bot.routing_rules ?? []).map((rule) => {
+          const modelName = friendlyModelLabel(rule.model);
+          const tierName = TIER_LABEL[rule.tier] ?? rule.tier;
+          return (
+            <Uno2Row
+              key={rule.task_type}
+              title={rule.task_type}
+              description={rule.note}
+              trailing={
+                <span className="text-[13px] text-muted-foreground">
+                  {modelName ? `${modelName} · ${tierName}` : tierName}
+                </span>
+              }
+            />
+          );
+        })}
       </Uno2Section>
     </>
   );

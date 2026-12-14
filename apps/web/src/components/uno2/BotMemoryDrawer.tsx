@@ -6,10 +6,10 @@
  *
  * @module components/uno2/BotMemoryDrawer
  */
-import { PlusIcon, SparklesIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, PlusIcon, SparklesIcon, XIcon } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 
-import type { MemoryFact, MemoryFactKind } from "../../uno2/types";
+import type { BotDiaryDay, BotWorkspacePulse, MemoryFact, MemoryFactKind } from "../../uno2/types";
 import { useBotMemory, useBotMemoryMutations } from "../../uno2/useUno2Data";
 import { toastManager } from "../ui/toast";
 import { QuietButton, TextAction } from "./uno2Layout";
@@ -110,6 +110,115 @@ function AddNoteForm(props: {
   );
 }
 
+const KIND_LABEL: Readonly<Record<MemoryFactKind, string>> = {
+  fact: "Fact",
+  decision: "Decision",
+  preference: "Preference",
+  convention: "Rule",
+};
+
+function formatSyncAge(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "Synced";
+  const mins = Math.max(0, Math.floor((Date.now() - ms) / 60_000));
+  if (mins < 1) return "Synced just now";
+  if (mins < 60) return `Synced ${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `Synced ${hrs}h ago`;
+  return `Synced ${Math.floor(hrs / 24)}d ago`;
+}
+
+function WorkspacePulseSection(props: { readonly pulse: BotWorkspacePulse }) {
+  const [expanded, setExpanded] = useState(false);
+  const firstLine =
+    props.pulse.summary
+      .split("\n")
+      .map((l) => l.replace(/^#+\s*|^-\s*/g, "").trim())
+      .find(Boolean) ?? "Workspace summary synced automatically";
+  return (
+    <section className="flex flex-col gap-2" data-testid="memory-workspace-pulse">
+      <div className="flex items-center justify-between px-1">
+        <h3 className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
+          Live workspace context
+        </h3>
+        <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+          <span aria-hidden className="size-1.5 rounded-full bg-emerald-500" />
+          {formatSyncAge(props.pulse.updated_at)}
+        </span>
+      </div>
+      <div className="overflow-hidden rounded-xl border border-border bg-card">
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          aria-expanded={expanded}
+          className="flex w-full cursor-pointer items-center gap-2 px-4 py-3 text-left transition-colors hover:bg-accent/40"
+        >
+          {expanded ? (
+            <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          ) : (
+            <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          )}
+          <span className="min-w-0 flex-1 truncate text-[13px] text-foreground">{firstLine}</span>
+          <span className="shrink-0 text-[11px] text-muted-foreground">
+            {expanded ? "Hide" : "Show"}
+          </span>
+        </button>
+        {expanded ? (
+          <div className="border-t border-border px-4 py-3">
+            <pre className="whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-muted-foreground">
+              {props.pulse.summary}
+            </pre>
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+function RecentDiarySection(props: { readonly days: readonly BotDiaryDay[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const totalEntries = props.days.reduce((sum, d) => sum + d.entries.length, 0);
+  if (totalEntries === 0) return null;
+  const ordered = props.days.toReversed();
+  return (
+    <section className="flex flex-col gap-2" data-testid="memory-recent-diary">
+      <button
+        type="button"
+        onClick={() => setExpanded((prev) => !prev)}
+        aria-expanded={expanded}
+        className="flex cursor-pointer items-center gap-1.5 px-1 text-left"
+      >
+        {expanded ? (
+          <ChevronDownIcon className="size-3 text-muted-foreground" />
+        ) : (
+          <ChevronRightIcon className="size-3 text-muted-foreground" />
+        )}
+        <h3 className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
+          Recent diary ({props.days.length}d · {totalEntries})
+        </h3>
+      </button>
+      {expanded ? (
+        <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+          {ordered.map((day) => (
+            <div key={day.date} className="px-4 py-3">
+              <p className="mb-1.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+                {day.date}
+              </p>
+              <ul className="flex flex-col gap-1.5">
+                {day.entries.map((entry) => (
+                  <li key={entry.id} className="text-xs leading-relaxed text-foreground/90">
+                    {entry.text}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function FactRow(props: {
   readonly fact: MemoryFact;
   readonly busy: boolean;
@@ -120,9 +229,12 @@ function FactRow(props: {
       className="group flex items-start gap-3 px-4 py-3"
       data-testid={`memory-fact-${props.fact.id}`}
     >
-      <p className="min-w-0 flex-1 text-[13px] leading-relaxed text-foreground">
-        {props.fact.text}
-      </p>
+      <div className="min-w-0 flex-1">
+        <p className="text-[13px] leading-relaxed text-foreground">{props.fact.text}</p>
+        <span className="mt-0.5 block text-[11px] text-muted-foreground">
+          {KIND_LABEL[props.fact.kind] ?? props.fact.kind}
+        </span>
+      </div>
       <button
         type="button"
         aria-label="Forget this note"
@@ -213,6 +325,14 @@ export function BotMemoryList(props: {
             }
           }}
         />
+      ) : null}
+
+      {memoryQuery.data?.workspace_pulse?.summary ? (
+        <WorkspacePulseSection pulse={memoryQuery.data.workspace_pulse} />
+      ) : null}
+
+      {memoryQuery.data?.diary && memoryQuery.data.diary.length > 0 ? (
+        <RecentDiarySection days={memoryQuery.data.diary} />
       ) : null}
 
       {memoryQuery.isLoading ? null : scopes.length === 0 ? (

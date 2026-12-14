@@ -242,6 +242,7 @@ const appOpenUrl = liveAppUrl;
 
 export const RunningAppsSidebarBlock = memo(function RunningAppsSidebarBlock() {
   const apps = useConnectedMachineApps();
+  const editing = useWorkspaceUiStore((state) => state.editingSidebar);
   const { openHere } = useOpenApp();
   const running = useMemo(
     () =>
@@ -252,6 +253,7 @@ export const RunningAppsSidebarBlock = memo(function RunningAppsSidebarBlock() {
       }),
     [apps],
   );
+  if (running.length === 0 && !editing) return null;
   return (
     <section className="flex flex-col gap-0.5" data-testid="block-apps" aria-label="Apps">
       <BlockHeader label="Apps" />
@@ -563,6 +565,7 @@ export function SidebarBlocksEditor(props: {
 
 /** On top in edit mode: Done, the presets, Reset. */
 export function SidebarEditBar() {
+  const navigate = useNavigate();
   const ui = useWorkspaceUiStore((state) => state.ui);
   const applyPreset = useWorkspaceUiStore((state) => state.applyPreset);
   const updateSidebar = useWorkspaceUiStore((state) => state.updateSidebar);
@@ -617,9 +620,17 @@ export function SidebarEditBar() {
         ) : null}
       </div>
       <div className="mt-2 flex items-center gap-2">
-        <p className="min-w-0 flex-1 text-[11px] leading-snug text-muted-foreground">
-          Drag to reorder · Syncs across devices
-        </p>
+        <button
+          type="button"
+          onClick={() => {
+            setEditing(false);
+            void navigate({ to: "/settings/app/general", search: { tab: "appearance" } });
+          }}
+          data-testid="sidebar-edit-appearance"
+          className="min-w-0 flex-1 cursor-pointer truncate text-left text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+        >
+          Appearance &amp; accent →
+        </button>
         <button
           type="button"
           onClick={() => updateSidebar(workspacePresetTemplate("default").sidebar)}

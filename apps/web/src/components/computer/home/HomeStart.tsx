@@ -11,9 +11,11 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   CheckIcon,
   ChevronDownIcon,
+  PaletteIcon,
   PencilIcon,
   PlusIcon,
   RotateCcwIcon,
+  SlidersHorizontalIcon,
   XIcon,
 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
@@ -112,6 +114,9 @@ import { useDeployLiveCount } from "../../../deployApprovals/deployApprovalsStor
 import { useChatRequestsWaitingCount } from "../../../chatRequests/chatRequestsStore";
 import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
 import { useUnifiedNeedsYouSummary } from "../../../uno2/useUnifiedNeedsYou";
+import { HomePinnedWidget } from "../../../blocks/PinnedBlock";
+import { QuickPinPopover } from "../../../blocks/QuickPinPopover";
+import { selectPinnedItems, useWorkspaceUiStore } from "../../../uno2/workspaceUiStore";
 import { BotInProgressCards, useActiveBotTasks } from "../../uno2/HomeBotSections";
 import { HomeUniversalComposer } from "../../uno2/HomeUniversalComposer";
 import { useHomeV2Layout } from "./useHomeV2Layout";
@@ -340,7 +345,7 @@ export function HomeStart({
   // The same rule for "AI plan limits": until its sign-in check answers it
   // would pop into the grid later and shift the widgets after it. Same cap.
   const snapshotGraceOver = useFirstSnapshotGraceOver();
-  const widgetsWaiting = firstSnapshotPending || (planLimitsPending && !snapshotGraceOver);
+  const widgetsWaiting = !v2 && (firstSnapshotPending || (planLimitsPending && !snapshotGraceOver));
   // "A new version of Uno Work is ready · Update" (cloud computers, 0.0.113+).
   const updateNotice = isWebLite ? null : <SelfUpdateCard environmentId={environmentId} />;
   const homeStarters = useHomeStarters({ environmentId, threads, now });
@@ -766,12 +771,15 @@ export function HomeStart({
           />
         )}
         {v2 ? (
-          <HomeUniversalComposer
-            environmentId={environmentId}
-            defaultFolder={setupHome.project}
-            onStart={onStartTask}
-            onDropProject={dropProject}
-          />
+          <div className="flex flex-col gap-3">
+            <HomeUniversalComposer
+              environmentId={environmentId}
+              defaultFolder={setupHome.project}
+              onStart={onStartTask}
+              onDropProject={dropProject}
+            />
+            <HomeV2QuickShelf />
+          </div>
         ) : (
           <div className="flex flex-col gap-3">
             <HomeComposer
@@ -1054,6 +1062,56 @@ function HomeAlsoHere({ goalButtons, assistant }: { goalButtons: boolean; assist
       ) : null}
       {assistant ? <HomeUnoEntry /> : null}
     </section>
+  );
+}
+
+function HomeV2QuickShelf() {
+  const navigate = useNavigate();
+  const pinnedItems = useWorkspaceUiStore(selectPinnedItems);
+  const setEditingSidebar = useWorkspaceUiStore((state) => state.setEditingSidebar);
+
+  return (
+    <div className="flex flex-col gap-2.5" data-testid="home-v2-quick-shelf">
+      {pinnedItems.length > 0 ? (
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <HomePinnedWidget />
+          </div>
+          <QuickPinPopover testId="home-shelf-quick-pin" className="mt-1 shrink-0" />
+        </div>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-1 text-xs text-muted-foreground">
+        {pinnedItems.length === 0 ? (
+          <QuickPinPopover
+            testId="home-shelf-pin-empty"
+            className="inline-flex h-auto w-auto items-center gap-1.5 rounded-md px-1 py-0.5 text-xs text-muted-foreground hover:bg-transparent hover:text-foreground"
+          >
+            <PlusIcon className="size-3.5" />
+            <span>Pin file, doc or site</span>
+          </QuickPinPopover>
+        ) : null}
+        <button
+          type="button"
+          onClick={() => setEditingSidebar(true)}
+          data-testid="home-quick-customize-sidebar"
+          className="inline-flex cursor-pointer items-center gap-1.5 transition-colors hover:text-foreground"
+        >
+          <SlidersHorizontalIcon className="size-3" />
+          Customize sidebar
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            void navigate({ to: "/settings/app/general", search: { tab: "appearance" } })
+          }
+          data-testid="home-quick-appearance"
+          className="inline-flex cursor-pointer items-center gap-1.5 transition-colors hover:text-foreground"
+        >
+          <PaletteIcon className="size-3" />
+          Appearance
+        </button>
+      </div>
+    </div>
   );
 }
 

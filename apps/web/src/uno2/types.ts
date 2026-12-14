@@ -454,9 +454,33 @@ export interface BotMemoryScope {
   readonly facts: readonly MemoryFact[];
 }
 
+export interface BotDiaryEntry {
+  readonly id: string;
+  readonly kind: string;
+  readonly text: string;
+  readonly project?: string;
+  readonly task_id?: string;
+  readonly created_at: string;
+}
+
+export interface BotDiaryDay {
+  readonly date: string;
+  readonly updated_at: string;
+  readonly entries: readonly BotDiaryEntry[];
+}
+
+export interface BotWorkspacePulse {
+  readonly summary: string;
+  readonly updated_at: string;
+  readonly source?: string;
+  readonly hash?: string;
+}
+
 export interface BotMemoryResponse {
   readonly index: readonly BotMemoryIndexEntry[];
   readonly scopes: Readonly<Record<string, BotMemoryScope>>;
+  readonly diary?: readonly BotDiaryDay[];
+  readonly workspace_pulse?: BotWorkspacePulse | null;
 }
 
 export interface BotStreamResponse {
