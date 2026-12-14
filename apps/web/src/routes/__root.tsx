@@ -223,7 +223,12 @@ function RootRouteScreens() {
   // In the browser the welcome screen is a step of the in-app setup (the
   // sidebar with "Set up 0/8" stays on the left); the desktop app keeps its
   // own first-run flow at /onboarding.
-  if (needsOnboarding && pathname !== "/onboarding" && pathname !== "/pair") {
+  if (
+    needsOnboarding &&
+    pathname !== "/onboarding" &&
+    pathname !== "/pair" &&
+    pathname !== "/summon"
+  ) {
     if (isWebApp) {
       if (pathname !== "/setup") {
         return <Navigate to="/setup" search={{ step: "welcome" }} replace />;
