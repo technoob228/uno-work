@@ -312,11 +312,13 @@ import {
   chatPassesFilters,
   chatProjectFilterAction,
   livePicks,
-  orderComputers,
+  orderDProjectKeys,
   passes,
+  projectMoveNeighbours,
   projectRowComputers,
   resolveGroupLevels,
   sidebarDTitle,
+  sortDComputers,
   type SidebarDGroupNode,
   type SidebarGroupLevel,
 } from "./sidebar/sidebarDView.logic";
@@ -2074,6 +2076,7 @@ export default function Sidebar() {
     ),
   );
   const projectOrder = useUiStateStore((store) => store.projectOrder);
+  const reorderProjects = useUiStateStore((store) => store.reorderProjects);
   const sidebarThreadSortOrder = useSettings((s) => s.sidebarThreadSortOrder);
   const confirmThreadDelete = useSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useSettings((s) => s.confirmThreadArchive);
@@ -2772,10 +2775,50 @@ export default function Sidebar() {
     () => effectiveLevels(dLevelsChosen, dMultiComputer ? dComputersInView.length : 1),
     [dComputersInView.length, dLevelsChosen, dMultiComputer],
   );
+  // The old sidebar's project and computer settings (QA 14.12), same defaults.
+  const dProjectSortOrder = useSettings((settings) => settings.sidebarProjectSortOrder);
+  const dComputerSortOrder = useSettings((settings) => settings.sidebarMachineSortOrder);
+  const dComputerFirstSeen = useSettings((settings) => settings.sidebarMachineOrder);
+  const dComputerActivity = useMemo(() => {
+    const latest = new Map<string, string>();
+    for (const thread of threads) {
+      if (thread.archivedAt !== null) continue;
+      const at = thread.updatedAt ?? thread.latestUserMessageAt ?? thread.createdAt ?? null;
+      const before = latest.get(thread.environmentId);
+      if (at !== null && (before === undefined || at > before)) latest.set(thread.environmentId, at);
+    }
+    return latest;
+  }, [threads]);
   const dOrderedComputers = useMemo(
-    () => orderComputers(dComputers, dThisComputer),
-    [dComputers, dThisComputer],
+    () =>
+      sortDComputers({
+        computers: dComputers,
+        thisComputer: dThisComputer,
+        sortOrder: dComputerSortOrder,
+        manualOrder: dComputerFirstSeen,
+        lastActivityAt: (key) => dComputerActivity.get(key) ?? null,
+      }),
+    [dComputerActivity, dComputerFirstSeen, dComputerSortOrder, dComputers, dThisComputer],
   );
+  // The project rows' order: newest reply / newest chat / the person's own.
+  const dProjectOrder = useMemo(() => {
+    const projectsInOrder = [...dProjectInfo.entries()].map(([key, info]) => ({
+      key,
+      name: info.name,
+      createdAt: info.members[0]?.createdAt,
+      updatedAt: info.members[0]?.updatedAt,
+    }));
+    return orderDProjectKeys({
+      projects: [
+        ...projectsInOrder,
+        { key: HOME_FOLDER_GROUP_KEY, name: HOME_FOLDER_GROUP_NAME },
+      ],
+      chats: threads
+        .filter((thread) => thread.archivedAt === null)
+        .map((thread) => ({ ...thread, projectKey: dGroupOf(thread).key })),
+      sortOrder: dProjectSortOrder,
+    });
+  }, [dGroupOf, dProjectInfo, dProjectSortOrder, threads]);
   const dProjectName = useCallback(
     (key: string) =>
       key === HOME_FOLDER_GROUP_KEY ? HOME_FOLDER_GROUP_NAME : (dProjectInfo.get(key)?.name ?? key),
@@ -2847,6 +2890,7 @@ export default function Sidebar() {
             },
             orderOf: {
               computer: dOrderedComputers.map((computer) => computer.key),
+              project: dProjectOrder,
               status: dStatusOrder,
             },
             seedOf: {
@@ -2883,6 +2927,7 @@ export default function Sidebar() {
       dLevels,
       dOrderedComputers,
       dProjectInfo,
+      dProjectOrder,
       dProjectPicks,
       dShownChats,
       dStatusOrder,
@@ -4526,6 +4571,26 @@ export default function Sidebar() {
       onThreadSortOrderChange={(order) =>
         void updateSidebarSettings({ sidebarThreadSortOrder: order })
       }
+      projectSortOrder={dProjectSortOrder}
+      onProjectSortOrderChange={(order) =>
+        void updateSidebarSettings({ sidebarProjectSortOrder: order })
+      }
+      projectGroupingMode={projectGroupingSettings.sidebarProjectGroupingMode}
+      onProjectGroupingModeChange={(mode) =>
+        void updateSidebarSettings({ sidebarProjectGroupingMode: mode })
+      }
+      computerSortOrder={dComputerSortOrder}
+      onComputerSortOrderChange={(order) =>
+        void updateSidebarSettings({ sidebarMachineSortOrder: order })
+      }
+      // Inside a space, or with one computer, there is nothing more to show;
+      // the rail layout reads the setting only with the Labs all-computers flag.
+      showAllComputers={environmentScopeSetting === "all"}
+      onShowAllComputersChange={
+        dSpace === null && dComputers.length > 1 && (allMachinesSidebar || !railLayout)
+          ? (all) => void updateSidebarSettings({ sidebarEnvironmentScope: all ? "all" : "active" })
+          : undefined
+      }
       title={sidebarDTitle({
         projectNames: dPickedProjectNames,
         computerNames: dPickedComputerNames,
@@ -4635,10 +4700,17 @@ export default function Sidebar() {
       setMoveEmptyProject(project);
     }
   };
+  // My order (Sort projects → My order): a project moves past its neighbour row.
+  const dMoveProject = (key: string, past: string) => {
+    const keysOf = (group: string) =>
+      (dProjectInfo.get(group)?.members ?? []).map((member) => getProjectOrderKey(member));
+    reorderProjects(keysOf(key), keysOf(past));
+  };
   // A project row's menu. A project on several computers is one row: each
-  // action then asks which computer's entry it is about.
+  // action then asks which computer's entry it is about. In My order it also
+  // offers Move up / Move down.
   const dProjectMenu =
-    (members: ReadonlyArray<Project>) =>
+    (members: ReadonlyArray<Project>, move: { key: string; rows: ReadonlyArray<string> } | null) =>
     (position: { x: number; y: number }): void => {
       const api = readLocalApi();
       if (!api) return;
@@ -4701,6 +4773,17 @@ export default function Sidebar() {
           }),
         };
       });
+      const neighbours = move ? projectMoveNeighbours(move.rows, move.key) : null;
+      if (move && neighbours?.up) {
+        const up = neighbours.up;
+        handlers.set("move-up", () => dMoveProject(move.key, up));
+        items.push({ id: "move-up", label: "Move up" });
+      }
+      if (move && neighbours?.down) {
+        const down = neighbours.down;
+        handlers.set("move-down", () => dMoveProject(move.key, down));
+        items.push({ id: "move-down", label: "Move down" });
+      }
       void api.contextMenu.show(items, position).then((clicked) => {
         if (clicked) handlers.get(clicked)?.();
       });
@@ -4837,7 +4920,14 @@ export default function Sidebar() {
               onToggle={() => toggleProjectFolded(node.path)}
               onNewChat={block.newChatProject ? dNewChatIn(block.newChatProject) : null}
               onMenu={
-                block.isHome || block.members.length === 0 ? null : dProjectMenu(block.members)
+                block.isHome || block.members.length === 0
+                  ? null
+                  : dProjectMenu(
+                      block.members,
+                      dProjectSortOrder === "manual"
+                        ? { key: node.id, rows: nodes.map((sibling) => sibling.id) }
+                        : null,
+                    )
               }
               onRename={
                 block.isHome
@@ -4952,7 +5042,7 @@ export default function Sidebar() {
                 )}
                 onToggle={() => toggleProjectFolded(group.key)}
                 onNewChat={project ? dNewChatIn(project) : null}
-                onMenu={project ? dProjectMenu([project]) : null}
+                onMenu={project ? dProjectMenu([project], null) : null}
                 onRename={dRenameProject(project)}
               />
               {folded ? null : (

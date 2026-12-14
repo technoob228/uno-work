@@ -30,8 +30,7 @@ import {
 } from "../ui/dialog";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
-import { cn } from "../../lib/utils";
-import { CALM_SWITCH_CLASS, PrimaryButton, QuietButton, TextAction } from "./uno2Layout";
+import { PrimaryButton, QuietButton, TextAction } from "./uno2Layout";
 
 const DEFAULT_NAME = "my-server";
 const KIND: ComputerHandKind = "vps";
@@ -172,7 +171,7 @@ export function ConnectComputerDialog(props: {
               </span>
             </span>
             <Switch
-              className={cn("mt-0.5", CALM_SWITCH_CLASS)}
+              className="mt-0.5"
               checked={harnessHost}
               onCheckedChange={(value) => setHarnessHost(value === true)}
             />

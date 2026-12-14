@@ -13,7 +13,7 @@
   },
   "custom-button": {
     "blocks/LookSettings.tsx": 4,
-    "blocks/SidebarBlocks.tsx": 3,
+    "blocks/SidebarBlocks.tsx": 2,
     "components/assistants/AssistantFacePicker.tsx": 1,
     "components/assistants/AssistantSettingsButton.tsx": 1,
     "components/chat/AssistantChatHeaderActions.tsx": 3,
@@ -38,18 +38,8 @@
     "components/uno2/BotTaskTrace.tsx": 1,
     "screenRecording/RecordingCards.tsx": 1
   },
-  "mono-primary": {
-    "blocks/SidebarBlocks.tsx": 1,
-    "components/uno2/HomeBotSections.tsx": 1
-  },
   "switch-recolor": {
-    "components/settings/SettingsSidebarNav.tsx": 1,
-    "components/uno2/BotAccessKey.tsx": 1,
-    "components/uno2/BotSchedules.tsx": 1,
-    "components/uno2/ConnectComputerDialog.tsx": 1
-  },
-  "hardcoded-accent": {
-    "components/settings/AppsAiSettingsPanel.tsx": 2
+    "components/settings/SettingsSidebarNav.tsx": 1
   },
   "px-font-size": {
     "blocks/BotDocBlocks.tsx": 4,
@@ -297,7 +287,7 @@
     "components/team/TeamRequestCards.tsx": 2,
     "components/ThreadStatusIndicators.tsx": 1,
     "components/ThreadTerminalDrawer.tsx": 5,
-    "components/uno2/AccountResourcesWidget.tsx": 4,
+    "components/uno2/AccountResourcesWidget.tsx": 3,
     "components/uno2/AddAISourceDialog.tsx": 5,
     "components/uno2/AISourcesView.tsx": 3,
     "components/uno2/BotAccessKey.tsx": 3,
@@ -326,7 +316,7 @@
     "components/uno2/NetworkSettings.tsx": 1,
     "components/uno2/UnifiedComputersSettings.tsx": 1,
     "components/uno2/uno2Layout.tsx": 5,
-    "components/uno2/Uno2SchedulesView.tsx": 5,
+    "components/uno2/Uno2SchedulesView.tsx": 4,
     "components/uno2/Uno2SidebarNav.tsx": 2,
     "components/WebSocketConnectionSurface.tsx": 2,
     "contextMenuFallback.ts": 3,

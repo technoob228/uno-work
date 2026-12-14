@@ -58,7 +58,12 @@ import {
   type ReactNode,
 } from "react";
 import { create } from "zustand";
-import type { SidebarThreadSortOrder } from "@t3tools/contracts/settings";
+import type {
+  SidebarMachineSortOrder,
+  SidebarProjectGroupingMode,
+  SidebarProjectSortOrder,
+  SidebarThreadSortOrder,
+} from "@t3tools/contracts/settings";
 
 import { cn } from "../../lib/utils";
 import { NewChatPickerButton } from "./NewChatPicker";
@@ -81,6 +86,8 @@ import {
 import {
   Menu,
   MenuCheckboxItem,
+  MenuGroup,
+  MenuGroupLabel,
   MenuItem,
   MenuPopup,
   MenuRadioGroup,
@@ -93,7 +100,10 @@ import {
 } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
+  SIDEBAR_D_COMPUTER_SORT_LABELS,
   SIDEBAR_D_HEADER_PRESETS,
+  SIDEBAR_D_PROJECT_GROUPING_LABELS,
+  SIDEBAR_D_PROJECT_SORT_LABELS,
   SIDEBAR_GROUP_LEVELS,
   SIDEBAR_D_SORT_MENU_LABELS,
   SIDEBAR_THREAD_SORT_LABELS,
@@ -193,6 +203,35 @@ const LEVEL_ICON: Readonly<Record<SidebarGroupLevel, ReactNode>> = {
 };
 
 /** "Customize…": Misha's Group by — levels ticked in order, ↑↓ to reorder. */
+/** One labelled pick in Customize… (Sort projects, Merge projects, Sort computers). */
+function CustomizeRadio<T extends string>(props: {
+  label: string;
+  testId: string;
+  value: T;
+  labels: Readonly<Record<T, string>>;
+  onChange: (value: T) => void;
+}) {
+  const options = Object.keys(props.labels) as T[];
+  return (
+    <MenuGroup data-testid={props.testId}>
+      <MenuGroupLabel>{props.label}</MenuGroupLabel>
+      <MenuRadioGroup
+        value={props.value}
+        onValueChange={(value) => {
+          const picked = options.find((option) => option === value);
+          if (picked !== undefined) props.onChange(picked);
+        }}
+      >
+        {options.map((option) => (
+          <MenuRadioItem key={option} value={option} data-testid={`${props.testId}-${option}`}>
+            {props.labels[option]}
+          </MenuRadioItem>
+        ))}
+      </MenuRadioGroup>
+    </MenuGroup>
+  );
+}
+
 function GroupLevels(props: {
   levels: ReadonlyArray<SidebarGroupLevel>;
   computerAvailable: boolean;
@@ -668,6 +707,19 @@ export function SidebarDChatsBar(props: {
   threadSortOrder?: SidebarThreadSortOrder;
   onThreadSortOrderChange?: (order: SidebarThreadSortOrder) => void;
   /**
+   * The old sidebar's project and computer settings, in Customize… while the
+   * list is by project or by computer (QA 14.12). Absent: not offered.
+   */
+  projectSortOrder?: SidebarProjectSortOrder;
+  onProjectSortOrderChange?: (order: SidebarProjectSortOrder) => void;
+  projectGroupingMode?: SidebarProjectGroupingMode;
+  onProjectGroupingModeChange?: (mode: SidebarProjectGroupingMode) => void;
+  computerSortOrder?: SidebarMachineSortOrder;
+  onComputerSortOrderChange?: (order: SidebarMachineSortOrder) => void;
+  /** Chats from every computer, not only this one (`sidebarEnvironmentScope`). */
+  showAllComputers?: boolean;
+  onShowAllComputersChange?: ((all: boolean) => void) | undefined;
+  /**
    * "bar" — the full line over the chats (title + funnel + Add a project).
    * "icon" — Work 2.0's Threads header: one quiet icon beside its "+", the
    * same menu behind it, with Add a project inside the menu.
@@ -797,6 +849,60 @@ export function SidebarDChatsBar(props: {
                   computerAvailable={props.multiComputer}
                   onChange={props.onLevelsChange}
                 />
+                {levels.includes("project") &&
+                props.projectSortOrder &&
+                props.onProjectSortOrderChange ? (
+                  <>
+                    <MenuSeparator />
+                    <CustomizeRadio
+                      label="Sort projects"
+                      testId="sidebar-d-project-sort"
+                      value={props.projectSortOrder}
+                      labels={SIDEBAR_D_PROJECT_SORT_LABELS}
+                      onChange={props.onProjectSortOrderChange}
+                    />
+                  </>
+                ) : null}
+                {levels.includes("project") &&
+                props.projectGroupingMode &&
+                props.onProjectGroupingModeChange ? (
+                  <>
+                    <MenuSeparator />
+                    <CustomizeRadio
+                      label="Merge projects"
+                      testId="sidebar-d-project-grouping"
+                      value={props.projectGroupingMode}
+                      labels={SIDEBAR_D_PROJECT_GROUPING_LABELS}
+                      onChange={props.onProjectGroupingModeChange}
+                    />
+                  </>
+                ) : null}
+                {levels.includes("computer") &&
+                props.computerSortOrder &&
+                props.onComputerSortOrderChange ? (
+                  <>
+                    <MenuSeparator />
+                    <CustomizeRadio
+                      label="Sort computers"
+                      testId="sidebar-d-computer-sort"
+                      value={props.computerSortOrder}
+                      labels={SIDEBAR_D_COMPUTER_SORT_LABELS}
+                      onChange={props.onComputerSortOrderChange}
+                    />
+                  </>
+                ) : null}
+                {props.onShowAllComputersChange ? (
+                  <>
+                    <MenuSeparator />
+                    <MenuCheckboxItem
+                      checked={props.showAllComputers === true}
+                      onCheckedChange={(checked) => props.onShowAllComputersChange?.(checked)}
+                      data-testid="sidebar-d-show-all-computers"
+                    >
+                      Show all computers
+                    </MenuCheckboxItem>
+                  </>
+                ) : null}
               </MenuSubPopup>
             </MenuSub>
           </>

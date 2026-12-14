@@ -3,6 +3,7 @@ import type { PlanLimitsAccount, PlanLimitsWindow } from "@t3tools/contracts";
 
 import { cn } from "../../../lib/utils";
 import { ClaudeAI, OpenAI } from "../../Icons";
+import { Meter } from "../computerUi";
 import {
   planAccountTitle,
   planHasNoLimits,
@@ -12,14 +13,7 @@ import {
   planUsageTone,
   planUsedPercent,
   planWindowTitle,
-  type PlanUsageTone,
 } from "./planLimitsModel";
-
-const PLAN_TONE_CLASS: Record<PlanUsageTone, string> = {
-  ok: "bg-sky-500",
-  high: "bg-amber-500",
-  full: "bg-destructive",
-};
 
 /** One limit: what it is and when it resets, then a bar with the percent used. */
 function PlanLimitRow({
@@ -42,14 +36,8 @@ function PlanLimitRow({
         {reset ? <span className="shrink-0 text-[11px] text-muted-foreground">{reset}</span> : null}
       </div>
       <div className="flex items-center gap-2">
-        <div
-          className={cn("w-full overflow-hidden rounded-full bg-muted", scoped ? "h-1" : "h-1.5")}
-        >
-          <div
-            className={cn("h-full rounded-full", PLAN_TONE_CLASS[planUsageTone(window)])}
-            style={{ width: `${Math.max(2, percent)}%` }}
-          />
-        </div>
+        {/* The same bar and colors as Home's Resources (computerUi Meter). */}
+        <Meter value={percent} tone={planUsageTone(window)} className={scoped ? "h-1" : undefined} />
         <span className="w-16 shrink-0 whitespace-nowrap text-right text-[11px] tabular-nums text-muted-foreground">
           {percent}% used
         </span>

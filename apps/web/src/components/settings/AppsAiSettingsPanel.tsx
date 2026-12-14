@@ -43,6 +43,7 @@ import {
   appAiUpdate,
   machineAppsQueryOptions,
 } from "../computer/computerQueries";
+import { Meter } from "../computer/computerUi";
 import { useHomeLaunchers } from "../computer/useHomeLaunchers";
 import {
   Dialog,
@@ -432,7 +433,7 @@ function AppRow({
           ) : null}
           {storage ? (
             <span className="flex items-center gap-1" data-testid={`app-storage-${app.id}`}>
-              <CloudIcon className="size-3 shrink-0 text-sky-500" aria-hidden />
+              <CloudIcon className="size-3 shrink-0" aria-hidden />
               {appStorageLine(storage)}
               {storage.bucketId !== null ? (
                 <>
@@ -458,26 +459,18 @@ function AppRow({
       status={
         <span className="flex w-full max-w-72 flex-col gap-1">
           {usesAi ? (
-            <span className="block h-1 w-full overflow-hidden rounded bg-muted">
-              <span
-                className={
-                  app.status === "over-limit"
-                    ? "block h-full bg-amber-500"
-                    : "block h-full bg-primary/70"
-                }
-                style={{ width: `${percent}%` }}
-              />
-            </span>
+            <Meter
+              value={percent}
+              tone={app.status === "over-limit" ? "high" : "ok"}
+              className="h-1"
+            />
           ) : null}
           {storage ? (
-            <span className="block h-1 w-full overflow-hidden rounded bg-muted">
-              <span
-                className={
-                  storagePercent >= 90 ? "block h-full bg-amber-500" : "block h-full bg-sky-500"
-                }
-                style={{ width: `${storagePercent}%` }}
-              />
-            </span>
+            <Meter
+              value={storagePercent}
+              tone={storagePercent >= 90 ? "high" : "ok"}
+              className="h-1"
+            />
           ) : null}
         </span>
       }

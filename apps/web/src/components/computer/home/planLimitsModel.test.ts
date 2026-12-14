@@ -1,6 +1,7 @@
 import type { PlanLimitsAccount, PlanLimitsWindow } from "@t3tools/contracts";
 import { describe, expect, it } from "vitest";
 
+import { METER_TONE_CLASS, meterTone } from "../computerUi";
 import {
   planAccountTitle,
   planHasNoLimits,
@@ -67,6 +68,18 @@ describe("planUsedPercent and planUsageTone", () => {
     expect(planUsageTone(window({ usedPercent: 69.9 }))).toBe("ok");
     expect(planUsageTone(window({ usedPercent: 70 }))).toBe("high");
     expect(planUsageTone(window({ usedPercent: 90 }))).toBe("full");
+  });
+
+  it("uses the same thresholds and colors as every other usage bar (Meter)", () => {
+    for (const usedPercent of [0, 69.9, 70, 89.9, 90, 100]) {
+      expect(planUsageTone(window({ usedPercent }))).toBe(meterTone(usedPercent));
+    }
+    // One palette: the accent, then warning, then destructive — no own blue.
+    expect(METER_TONE_CLASS).toEqual({
+      ok: "bg-primary",
+      high: "bg-warning",
+      full: "bg-destructive",
+    });
   });
 });
 

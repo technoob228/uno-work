@@ -12,11 +12,14 @@ import {
   livePicks,
   moveLevel,
   orderComputers,
+  orderDProjectKeys,
   placeShown,
+  projectMoveNeighbours,
   presetOf,
   projectRowComputers,
   resolveGroupLevels,
   sidebarDTitle,
+  sortDComputers,
   toggleFilter,
   toggleLevel,
 } from "./sidebarDView.logic";
@@ -284,5 +287,93 @@ describe("chatRowShowsComputer: one computer in the list (25.11)", () => {
   });
   it("keeps the old rule when the count is unknown", () => {
     expect(chatRowShowsComputer(base)).toBe(true);
+  });
+});
+
+describe("project and computer order (the old sidebar's settings)", () => {
+  const projects = [
+    { key: "fishcode", name: "fishcode", createdAt: "2026-01-01T00:00:00Z" },
+    { key: "landing", name: "landing", createdAt: "2026-02-01T00:00:00Z" },
+    { key: "home-folder", name: "Home folder" },
+  ];
+  const chats = [
+    {
+      projectKey: "fishcode",
+      createdAt: "2026-03-01T00:00:00Z",
+      updatedAt: "2026-03-05T00:00:00Z",
+      latestUserMessageAt: "2026-03-05T00:00:00Z",
+    },
+    {
+      projectKey: "landing",
+      createdAt: "2026-03-03T00:00:00Z",
+      updatedAt: "2026-03-04T00:00:00Z",
+      latestUserMessageAt: "2026-03-04T00:00:00Z",
+    },
+    {
+      projectKey: "home-folder",
+      createdAt: "2026-03-02T00:00:00Z",
+      updatedAt: "2026-03-06T00:00:00Z",
+      latestUserMessageAt: "2026-03-06T00:00:00Z",
+    },
+  ];
+  it("sorts projects by newest reply, newest chat, or keeps the person's order", () => {
+    expect(orderDProjectKeys({ projects, chats, sortOrder: "updated_at" })).toEqual([
+      "home-folder",
+      "fishcode",
+      "landing",
+    ]);
+    expect(orderDProjectKeys({ projects, chats, sortOrder: "created_at" })).toEqual([
+      "landing",
+      "home-folder",
+      "fishcode",
+    ]);
+    expect(orderDProjectKeys({ projects, chats, sortOrder: "manual" })).toEqual([
+      "fishcode",
+      "landing",
+      "home-folder",
+    ]);
+  });
+  it("feeds the tree's project order", () => {
+    const tree = groupSidebarChats({
+      chats: [
+        { id: 1, project: "landing" },
+        { id: 2, project: "fishcode" },
+      ],
+      levels: ["project"],
+      keyOf: { computer: () => "mac", project: (chat) => chat.project, status: () => "idle" },
+      orderOf: { project: ["fishcode", "landing"] },
+    });
+    expect(tree?.map((node) => node.id)).toEqual(["fishcode", "landing"]);
+  });
+  it("moves a project past its neighbour row, never past the Home folder", () => {
+    const rows = ["home-folder", "fishcode", "landing", "notes"];
+    expect(projectMoveNeighbours(rows, "fishcode")).toEqual({ up: null, down: "landing" });
+    expect(projectMoveNeighbours(rows, "landing")).toEqual({ up: "fishcode", down: "notes" });
+    expect(projectMoveNeighbours(rows, "notes")).toEqual({ up: "landing", down: null });
+    expect(projectMoveNeighbours(rows, "gone")).toEqual({ up: null, down: null });
+  });
+  const computers = [
+    { environmentId: null, key: "box", label: "spark-lab", status: "sleeping" as const },
+    { environmentId: "work", key: "work", label: "uno-work", status: "online" as const },
+    { environmentId: "mac", key: "mac", label: "MacBook", status: "online" as const },
+    { environmentId: "prod", key: "prod", label: "alpha", status: "online" as const },
+  ];
+  const activity: Record<string, string> = {
+    work: "2026-03-05T00:00:00Z",
+    prod: "2026-03-06T00:00:00Z",
+    mac: "2026-03-01T00:00:00Z",
+  };
+  const sort = (sortOrder: "activity" | "name" | "manual") =>
+    sortDComputers({
+      computers,
+      thisComputer: "mac",
+      sortOrder,
+      manualOrder: ["work", "box", "mac", "prod"],
+      lastActivityAt: (key) => activity[key] ?? null,
+    }).map((computer) => computer.key);
+  it("sorts computers: recently active (this one first, asleep last), by name, or as added", () => {
+    expect(sort("activity")).toEqual(["mac", "prod", "work", "box"]);
+    expect(sort("name")).toEqual(["prod", "mac", "box", "work"]);
+    expect(sort("manual")).toEqual(["work", "box", "mac", "prod"]);
   });
 });

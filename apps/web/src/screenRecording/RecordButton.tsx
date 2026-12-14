@@ -194,9 +194,9 @@ export function RecordButton(props: {
           <Button
             data-testid="record-start"
             onClick={begin}
-            className="w-full bg-indigo-600 text-white hover:bg-indigo-500 dark:bg-indigo-500 dark:text-white dark:hover:bg-indigo-400"
+            className="w-full"
           >
-            <span className="size-2.5 rounded-full bg-red-400 ring-2 ring-white/30" />
+            <span className="size-2.5 rounded-full bg-red-400 ring-2 ring-primary-foreground/30" />
             Start recording
           </Button>
           <div className="text-pretty text-[11px] leading-snug text-muted-foreground">

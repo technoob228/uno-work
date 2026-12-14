@@ -34,7 +34,7 @@ import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
-import { CALM_SWITCH_CLASS, PrimaryButton, QuietButton } from "./uno2Layout";
+import { PrimaryButton, QuietButton } from "./uno2Layout";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -311,7 +311,6 @@ export function ScheduleRow(props: {
               patch: { enabled: Boolean(checked) },
             })
           }
-          className={CALM_SWITCH_CLASS}
           data-testid={`schedule-toggle-${schedule.id}`}
         />
       </div>

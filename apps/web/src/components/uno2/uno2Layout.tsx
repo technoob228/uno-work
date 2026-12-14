@@ -302,21 +302,14 @@ export function BotMonogram(props: {
   );
 }
 
-/**
- * @deprecated Adds nothing: `ui/switch` already fills with the accent
- * (`data-checked:bg-primary`). Pass no class to `Switch`; this export goes
- * once its last callers (BotSchedules, BotAccessKey, ConnectComputerDialog) drop it.
- */
-export const CALM_SWITCH_CLASS = "data-checked:bg-primary";
-
-const PRIMARY_CLASS =
+export const PRIMARY_BUTTON_CLASS =
   "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-[13px] font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 disabled:cursor-default disabled:opacity-40 [&_svg]:size-3.5";
 
 export const QUIET_BUTTON_CLASS =
   "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-transparent px-3 text-[13px] font-medium text-foreground transition-colors hover:bg-muted/60 disabled:cursor-default disabled:opacity-40 [&_svg]:size-3.5";
 
 export function PrimaryButton({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
-  return <button type="button" {...props} className={cn(PRIMARY_CLASS, className)} />;
+  return <button type="button" {...props} className={cn(PRIMARY_BUTTON_CLASS, className)} />;
 }
 
 export function QuietButton({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {

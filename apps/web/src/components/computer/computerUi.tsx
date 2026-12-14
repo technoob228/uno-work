@@ -92,13 +92,41 @@ export function CopyButton({ value, label }: { value: string; label: string }) {
   );
 }
 
-export function Meter({ value, className }: { value: number; className?: string }) {
+/** The one palette for every usage bar: normal (accent) / getting high / at the limit. */
+export type MeterTone = "ok" | "high" | "full";
+
+/** 90 % and up is the limit, 70 % and up is getting high. */
+export function meterTone(value: number): MeterTone {
+  if (value >= 90) return "full";
+  if (value >= 70) return "high";
+  return "ok";
+}
+
+export const METER_TONE_CLASS: Record<MeterTone, string> = {
+  ok: "bg-primary",
+  high: "bg-warning",
+  full: "bg-destructive",
+};
+
+/**
+ * A usage bar (computers, plan, AI plan limits). `tone` overrides the tone
+ * picked from `value` when the caller knows better (a limit that already hit).
+ */
+export function Meter({
+  value,
+  tone,
+  className,
+}: {
+  value: number;
+  tone?: MeterTone | undefined;
+  className?: string | undefined;
+}) {
   return (
     <div className={cn("h-1.5 w-full overflow-hidden rounded-full bg-muted", className)}>
       <div
         className={cn(
           "h-full rounded-full transition-[width] duration-500",
-          value >= 90 ? "bg-destructive" : value >= 70 ? "bg-warning" : "bg-primary",
+          METER_TONE_CLASS[tone ?? meterTone(value)],
         )}
         style={{ width: `${Math.max(2, value)}%` }}
       />

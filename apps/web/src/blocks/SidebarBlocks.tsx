@@ -73,7 +73,7 @@ import {
 import { attentionThreads } from "../components/computer/home/homeModel";
 import { BotDocKindIcon } from "../components/uno2/BotDynamicBlocks";
 import { useBotNeedsYouItems } from "../components/uno2/HomeBotSections";
-import { BotMonogram } from "../components/uno2/uno2Layout";
+import { BotMonogram, PrimaryButton } from "../components/uno2/uno2Layout";
 import { resolveDefaultBotId } from "../uno2/sidebar2.logic";
 import type { WorkspaceBlock, WorkspaceBlockSize } from "../uno2/types";
 import { useUnifiedNeedsYouSummary } from "../uno2/useUnifiedNeedsYou";
@@ -974,14 +974,13 @@ function BlockCatalogPanel(props: { readonly left?: string | undefined }) {
               data-testid="catalog-ask-input"
               className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 text-xs outline-none focus:border-foreground/30"
             />
-            <button
+            <PrimaryButton
               type="submit"
               disabled={!ask.trim()}
               data-testid="catalog-ask-submit"
-              className="h-8 shrink-0 cursor-pointer rounded-md bg-foreground px-3 text-xs font-medium text-background hover:bg-foreground/90 disabled:cursor-default disabled:opacity-50"
             >
               Ask {defaultBotName}
-            </button>
+            </PrimaryButton>
           </form>
         </section>
       </div>

@@ -166,7 +166,7 @@ function BotNeedsYouRow(props: { readonly item: BotInboxItem; readonly now: numb
                 type="submit"
                 aria-label="Send reply"
                 disabled={busy || !reply.trim()}
-                className="mr-1 grid size-6 shrink-0 cursor-pointer place-items-center rounded-md bg-foreground text-background transition-colors hover:bg-foreground/90 disabled:cursor-default disabled:bg-foreground/15"
+                className="mr-1 grid size-6 shrink-0 cursor-pointer place-items-center rounded-md bg-primary text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-default disabled:bg-foreground/15 disabled:text-background"
               >
                 <ArrowUpIcon className="size-3.5" />
               </button>

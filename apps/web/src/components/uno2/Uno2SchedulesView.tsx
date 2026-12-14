@@ -17,7 +17,14 @@ import type { BotProfile } from "../../uno2/types";
 import { useAllBotSchedules, useFluidBots } from "../../uno2/useUno2Data";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { NewScheduleDialog, ScheduleRow } from "./BotSchedules";
-import { BotMonogram, TextAction, Uno2Page, Uno2PageHeader, Uno2Section } from "./uno2Layout";
+import {
+  BotMonogram,
+  PRIMARY_BUTTON_CLASS,
+  TextAction,
+  Uno2Page,
+  Uno2PageHeader,
+  Uno2Section,
+} from "./uno2Layout";
 
 function LegacyAutomations() {
   const [open, setOpen] = useState(false);
@@ -97,7 +104,7 @@ export function Uno2SchedulesView() {
       <Menu>
         <MenuTrigger
           data-testid="schedules-new"
-          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-foreground px-3 text-[13px] font-medium text-background transition-colors hover:bg-foreground/90 [&_svg]:size-3.5"
+          className={PRIMARY_BUTTON_CLASS}
         >
           <PlusIcon />
           New schedule

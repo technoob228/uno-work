@@ -14,7 +14,17 @@
  * computers carry a small chip; a sleeping computer is grey.
  */
 
-import type { SidebarThreadSortOrder } from "@t3tools/contracts/settings";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type {
+  SidebarMachineSortOrder,
+  SidebarProjectGroupingMode,
+  SidebarProjectSortOrder,
+  SidebarThreadSortOrder,
+} from "@t3tools/contracts/settings";
+
+import type { ThreadSortInput } from "../../lib/threadSort";
+import { sortMachineEnvironmentIds } from "../../sidebarGrouping";
+import { sortProjectsForSidebar } from "../Sidebar.logic";
 
 // ── Group levels ─────────────────────────────────────────────────────────
 
@@ -456,4 +466,103 @@ export function groupSidebarChats<T>(input: {
     });
   };
   return build(input.chats, 0, "", {});
+}
+
+// ── Order of projects and computers (the old sidebar's sort menu) ───────
+
+/**
+ * Work 2.0 brings back the old sidebar's project and computer settings
+ * (QA 14.12: they were lost with the new list). Same settings, same defaults:
+ * projects by their newest reply, one project per repository folder across
+ * computers, computers by recent activity, this computer's chats only.
+ */
+export const SIDEBAR_D_PROJECT_SORT_LABELS: Record<SidebarProjectSortOrder, string> = {
+  updated_at: "Newest reply first",
+  created_at: "Newest chat first",
+  manual: "My order",
+};
+
+export const SIDEBAR_D_PROJECT_GROUPING_LABELS: Record<SidebarProjectGroupingMode, string> = {
+  repository_path: "Same repo and folder",
+  repository: "Same repo",
+  separate: "Don't merge",
+};
+
+export const SIDEBAR_D_COMPUTER_SORT_LABELS: Record<SidebarMachineSortOrder, string> = {
+  activity: "Recently active",
+  name: "Name",
+  manual: "Order added",
+};
+
+/**
+ * The project rows' order (the tree's `orderOf.project`): the old sidebar's
+ * `sortProjectsForSidebar` over the logical projects, each with its chats.
+ * `projects` come in the person's own order ("My order" keeps it); the Home
+ * folder, when the caller adds it, is one more project sorted by its chats.
+ */
+export function orderDProjectKeys(input: {
+  readonly projects: ReadonlyArray<{
+    readonly key: string;
+    readonly name: string;
+    readonly createdAt?: string | undefined;
+    readonly updatedAt?: string | undefined;
+  }>;
+  readonly chats: ReadonlyArray<{ readonly projectKey: string } & ThreadSortInput>;
+  readonly sortOrder: SidebarProjectSortOrder;
+}): string[] {
+  return sortProjectsForSidebar(
+    input.projects.map((project) => ({
+      id: project.key,
+      name: project.name,
+      createdAt: project.createdAt,
+      updatedAt: project.updatedAt,
+    })),
+    input.chats.map((chat) => ({ ...chat, projectId: chat.projectKey as ProjectId })),
+    input.sortOrder,
+  ).map((project) => project.id);
+}
+
+/**
+ * The computers' order (headers in By computer, the filter's list). Recently
+ * active keeps the new list's rule on top of the old sort: this computer
+ * first, the ones asleep or unreachable last. Name and Order added are the
+ * person's own choice and decide alone.
+ */
+export function sortDComputers(input: {
+  readonly computers: ReadonlyArray<SidebarDComputer>;
+  readonly thisComputer: string | null;
+  readonly sortOrder: SidebarMachineSortOrder;
+  /** `sidebarMachineOrder`: the order the computers were first seen in. */
+  readonly manualOrder: ReadonlyArray<string>;
+  readonly lastActivityAt: (key: string) => string | null;
+}): SidebarDComputer[] {
+  const byKey = new Map<string, SidebarDComputer>();
+  for (const computer of input.computers) {
+    if (!byKey.has(computer.key)) byKey.set(computer.key, computer);
+  }
+  // Keys are environment ids, or an account box's key: the sort treats both as ids.
+  const keys = sortMachineEnvironmentIds({
+    environmentIds: [...byKey.keys()] as EnvironmentId[],
+    sortOrder: input.sortOrder,
+    manualOrder: input.manualOrder,
+    resolveLabel: (key) => byKey.get(key)?.label ?? null,
+    resolveLastActivityAt: (key) => input.lastActivityAt(key),
+  });
+  const sorted = keys.map((key) => byKey.get(key)!);
+  return input.sortOrder === "activity" ? orderComputers(sorted, input.thisComputer) : sorted;
+}
+
+/**
+ * "Move up" / "Move down" on a project row while projects are in My order:
+ * the project next to it among the rows shown (the Home folder never moves
+ * and is never a neighbour). Null: nothing that way.
+ */
+export function projectMoveNeighbours(
+  rows: ReadonlyArray<string>,
+  key: string,
+): { readonly up: string | null; readonly down: string | null } {
+  const movable = rows.filter((row) => row !== HOME_FOLDER_GROUP_KEY);
+  const index = movable.indexOf(key);
+  if (index === -1) return { up: null, down: null };
+  return { up: movable[index - 1] ?? null, down: movable[index + 1] ?? null };
 }

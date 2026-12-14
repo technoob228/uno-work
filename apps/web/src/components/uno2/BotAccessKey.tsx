@@ -26,7 +26,6 @@ import {
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import {
-  CALM_SWITCH_CLASS,
   PrimaryButton,
   QuietButton,
   TextAction,
@@ -91,7 +90,6 @@ function KeyFields(props: {
           id={rememberId}
           checked={props.remember}
           onCheckedChange={(checked) => props.onRememberChange(Boolean(checked))}
-          className={CALM_SWITCH_CLASS}
           data-testid="bot-access-key-remember"
         />
       </div>

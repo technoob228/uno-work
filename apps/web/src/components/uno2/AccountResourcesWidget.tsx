@@ -155,7 +155,9 @@ export function AccountResourcesWidget() {
   return (
     <div
       data-testid="account-resources-widget"
-      className="flex w-full flex-col rounded-xl border border-border bg-card/70 px-4 pt-3 pb-1.5 transition-colors hover:border-foreground/20 hover:bg-card"
+      // The same card as the Home widgets below it (HomeWidgets: rounded-2xl,
+      // border-border/70, bg-card, shadow-xs/5).
+      className="flex w-full flex-col rounded-2xl border border-border/70 bg-card px-4 pt-3 pb-1.5 shadow-xs/5 transition-colors hover:border-foreground/20"
     >
       <button
         type="button"
@@ -164,7 +166,7 @@ export function AccountResourcesWidget() {
         className="group flex w-full cursor-pointer flex-col text-left"
       >
         <span className="flex items-center justify-between gap-2 pb-1">
-          <span className="text-[13px] font-medium text-foreground">Resources</span>
+          <span className="text-sm font-semibold text-foreground">Resources</span>
           <ChevronRightIcon className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
         </span>
         <span className="flex flex-col divide-y divide-border/60">
