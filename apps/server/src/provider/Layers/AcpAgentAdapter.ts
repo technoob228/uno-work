@@ -407,6 +407,12 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
     const sessions = new Map<ThreadId, SessionContext>();
     const threadLocksRef = yield* SynchronizedRef.make(new Map<string, Semaphore.Semaphore>());
     const promptLocksRef = yield* SynchronizedRef.make(new Map<string, Semaphore.Semaphore>());
+    /**
+     * How many times each chat was stopped. A turn that waited behind the
+     * prompt lock when Stop came compares its number and does not run: Stop
+     * ends the waiting messages too, not only the prompt in flight.
+     */
+    const stopEpochs = new Map<string, number>();
     const runtimeEventPubSub = yield* PubSub.unbounded<ProviderRuntimeEvent>();
 
     const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
@@ -1146,15 +1152,7 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
           input.modelSelection?.instanceId === boundInstanceId ? input.modelSelection : undefined;
         const model = turnModelSelection?.model ?? ctx.session.model;
         const modelOptions = turnModelSelection?.options;
-
-        yield* offerRuntimeEvent({
-          type: "turn.started",
-          ...(yield* makeEventStamp()),
-          provider: PROVIDER,
-          threadId: input.threadId,
-          turnId,
-          payload: { model: model ?? ctx.currentModel ?? CUSTOM_HARNESS_DEFAULT_MODEL },
-        });
+        const stopEpochAtSend = stopEpochs.get(String(input.threadId)) ?? 0;
 
         const promptParts: Array<EffectAcpSchema.ContentBlock> = [];
         if (input.input?.trim()) {
@@ -1215,6 +1213,35 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
           input.threadId,
           Effect.gen(function* () {
             const liveCtx = yield* requireSession(input.threadId);
+            // Only now, with the lock: a turn that waits behind another one
+            // has not started. Announced at send, its start was dropped as a
+            // conflict with the running turn, and the chat read "ready" while
+            // the agent worked on it — no Stop, and other agents refused.
+            yield* offerRuntimeEvent({
+              type: "turn.started",
+              ...(yield* makeEventStamp()),
+              provider: PROVIDER,
+              threadId: input.threadId,
+              turnId,
+              payload: { model: model ?? liveCtx.currentModel ?? CUSTOM_HARNESS_DEFAULT_MODEL },
+            });
+            if ((stopEpochs.get(String(input.threadId)) ?? 0) !== stopEpochAtSend) {
+              // The person pressed Stop while this message waited for the
+              // prompt before it: it ends as stopped, the agent never sees it.
+              yield* offerRuntimeEvent({
+                type: "turn.completed",
+                ...(yield* makeEventStamp()),
+                provider: PROVIDER,
+                threadId: input.threadId,
+                turnId,
+                payload: { state: "cancelled", stopReason: "cancelled" },
+              });
+              return {
+                threadId: input.threadId,
+                turnId,
+                resumeCursor: liveCtx.session.resumeCursor,
+              };
+            }
             yield* applyModel(liveCtx, model, modelOptions);
             yield* applyMode(liveCtx, {
               runtimeMode:
@@ -1384,6 +1411,9 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
 
     const interruptTurn: AcpAgentAdapterShape["interruptTurn"] = (threadId) =>
       Effect.gen(function* () {
+        // First, and without a session too: the turns waiting behind the
+        // prompt lock must see the stop whatever happens below.
+        stopEpochs.set(String(threadId), (stopEpochs.get(String(threadId)) ?? 0) + 1);
         const ctx = yield* requireSession(threadId);
         yield* settleAsCancelled(ctx.pendingApprovals);
         yield* settleUserInputs(ctx.pendingUserInputs);

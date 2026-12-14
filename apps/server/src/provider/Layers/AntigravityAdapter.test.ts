@@ -6,6 +6,8 @@
  *     lexical `q1`/`q10`/`q2` keys, `qN_other`, single- & multi-select, attached files)
  *     as interactive `user-input.requested` cards and answers with flat wire responses;
  *   - cancels pending elicitations on `interruptTurn`;
+ *   - Stop ends a turn that waited behind the running one, and such a turn
+ *     starts (`turn.started`) only when its own prompt does;
  *   - retries text-only when a session rejects inline image attachments for a pending question.
  */
 import { chmod, copyFile, mkdir, mkdtemp, writeFile } from "node:fs/promises";
@@ -224,6 +226,87 @@ it.effect("cancels an open ask_question elicitation when the turn is interrupted
           readonly result: unknown;
         };
         assert.deepEqual(parsedCancel.result, { action: "cancel" });
+
+        yield* adapter.stopSession(threadId);
+      }),
+    );
+  }),
+);
+
+// 14.12.2026, chat 61a2a412: a message sent with "Send now" waited behind the
+// running prompt. Stop cancelled only the prompt in flight, the waiting one
+// then ran for 8 minutes in a chat that read "ready" — no Stop to press, and
+// every message to another agent was refused as "still working".
+it.effect("Stop also ends a turn that waited behind the running one", () =>
+  Effect.gen(function* () {
+    const { bin, env } = yield* makeFakeAgy();
+    yield* withAdapter(bin, env, (adapter) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("agy-stop-waiting-turn");
+        yield* adapter.startSession({
+          threadId,
+          provider: PROVIDER,
+          cwd: process.cwd(),
+          runtimeMode: "full-access",
+        });
+
+        let completedTurns = 0;
+        const eventsFiber = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.threadId === threadId),
+          Stream.tap((event) =>
+            event.type === "user-input.requested"
+              ? Effect.gen(function* () {
+                  // The first prompt is in flight (it waits for an answer):
+                  // this one waits behind it.
+                  yield* adapter
+                    .sendTurn({ threadId, input: "second message", attachments: [] })
+                    .pipe(Effect.ignore, Effect.forkChild);
+                  yield* Effect.promise(
+                    () => new Promise<void>((resolve) => setTimeout(resolve, 50)),
+                  );
+                  yield* adapter.interruptTurn(threadId);
+                })
+              : Effect.void,
+          ),
+          Stream.takeUntil((event) => {
+            if (event.type === "turn.completed") completedTurns += 1;
+            return completedTurns === 2;
+          }),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+        yield* adapter.sendTurn({ threadId, input: "ASK_QUESTION", attachments: [] });
+        const events = Array.from(yield* Fiber.join(eventsFiber));
+
+        const lifecycle = events.flatMap((event) =>
+          event.type === "turn.started"
+            ? [{ turnId: event.turnId, step: "started" }]
+            : event.type === "turn.completed"
+              ? [{ turnId: event.turnId, step: event.payload.state }]
+              : [],
+        );
+        // The waiting turn starts after the first one ended, not when it was sent.
+        assert.deepEqual(
+          lifecycle.map((entry) => entry.step),
+          ["started", "cancelled", "started", "cancelled"],
+        );
+        assert.equal(lifecycle[0]?.turnId, lifecycle[1]?.turnId);
+        assert.equal(lifecycle[2]?.turnId, lifecycle[3]?.turnId);
+        assert.notEqual(lifecycle[0]?.turnId, lifecycle[2]?.turnId);
+        // The agent never saw the second message: a plain prompt answers this.
+        assert.notInclude(textOf(events), "elicitation_form=");
+
+        // The chat is free again: the next message runs as usual.
+        const nextFiber = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.threadId === threadId),
+          Stream.takeUntil((event) => event.type === "turn.completed"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+        yield* adapter.sendTurn({ threadId, input: "third message", attachments: [] });
+        assert.equal(textOf(Array.from(yield* Fiber.join(nextFiber))), "elicitation_form=true");
 
         yield* adapter.stopSession(threadId);
       }),
