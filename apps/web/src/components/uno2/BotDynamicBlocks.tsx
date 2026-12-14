@@ -15,6 +15,7 @@
  *
  * @module components/uno2/BotDynamicBlocks
  */
+import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
 import {
   CheckIcon,
   Code2Icon,
@@ -68,20 +69,12 @@ const QUIET_ACTION =
 
 // ── html ─────────────────────────────────────────────────────────────────────
 
-const BOT_HTML_BASE_STYLE =
-  "<style data-uno-bot-base>html,body{margin:0;padding:14px 16px;background:var(--card,transparent);color:var(--foreground);font-family:var(--font-sans,system-ui,-apple-system,sans-serif);font-size:14px;line-height:1.5;box-sizing:border-box;-webkit-font-smoothing:antialiased}*,*::before,*::after{box-sizing:border-box}</style>";
-
-/** Ensure fragments inherit Uno Work card background, foreground and font while letting author CSS override. */
-function withBotHtmlBaseStyle(rawHtml: string): string {
+/** Wrap raw bot HTML with Uno Work's sandbox bootstrap so theme CSS vars, dark mode, auto-height and `uno.send` work. */
+function prepareBotHtmlDocument(rawHtml: string): string {
   const html = rawHtml.trim();
   if (!html) return rawHtml;
-  if (/<head[\s>]/i.test(html)) {
-    return html.replace(/<head([^>]*)>/i, `<head$1>${BOT_HTML_BASE_STYLE}`);
-  }
-  if (/<html[\s>]/i.test(html)) {
-    return html.replace(/<html([^>]*)>/i, `<html$1><head>${BOT_HTML_BASE_STYLE}</head>`);
-  }
-  return `${BOT_HTML_BASE_STYLE}${html}`;
+  if (html.includes('<style id="t3-theme">')) return html;
+  return injectHtmlRenderBootstrap(html);
 }
 
 function HtmlBlockView(props: {
@@ -90,7 +83,7 @@ function HtmlBlockView(props: {
   readonly onOpenDoc?: ((docId: string) => void) | undefined;
 }) {
   const { block, onSendPrompt } = props;
-  const styledHtml = withBotHtmlBaseStyle(block.html);
+  const styledHtml = prepareBotHtmlDocument(block.html);
   const [height, setHeight] = useState(() => clampHtmlBlockHeight(block.height));
   const [expanded, setExpanded] = useState(false);
   const [sending, setSending] = useState(false);
