@@ -112,6 +112,19 @@ export const ProviderInstanceEnvironment = Schema.Array(ProviderInstanceEnvironm
 export type ProviderInstanceEnvironment = typeof ProviderInstanceEnvironment.Type;
 
 /**
+ * How a provider connection routes outbound network traffic:
+ * - `"inherit"` (or omitted): follows the computer's global Network setting.
+ * - `"direct"`: bypasses the computer's global Network proxy/tunnel.
+ * - Any other non-empty string: pins this connection to that specific exit id
+ *   from Network (e.g. `"proxy"`, `"config:<id>"`, or a console/box exit id),
+ *   fail-closed so traffic never leaks over the machine's direct IP if down.
+ */
+export const PROVIDER_NETWORK_EXIT_INHERIT = "inherit" as const;
+export const PROVIDER_NETWORK_EXIT_DIRECT = "direct" as const;
+export const ProviderInstanceNetworkExitId = TrimmedNonEmptyString;
+export type ProviderInstanceNetworkExitId = typeof ProviderInstanceNetworkExitId.Type;
+
+/**
  * Envelope shape for a provider instance configuration in `ServerSettings`.
  *
  * `driver` is intentionally accepted as any well-formed slug (see module
@@ -124,6 +137,7 @@ export const ProviderInstanceConfig = Schema.Struct({
   driver: ProviderDriverKind,
   displayName: Schema.optional(TrimmedNonEmptyString),
   accentColor: Schema.optional(TrimmedNonEmptyString),
+  networkExitId: Schema.optionalKey(ProviderInstanceNetworkExitId),
   environment: Schema.optionalKey(ProviderInstanceEnvironment),
   enabled: Schema.optionalKey(Schema.Boolean),
   config: Schema.optionalKey(Schema.Unknown),

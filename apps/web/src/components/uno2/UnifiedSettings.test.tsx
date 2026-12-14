@@ -14,6 +14,7 @@ const machineRows = vi.hoisted(() => ({ rows: [] as unknown[] }));
 const createSource = vi.hoisted(() => vi.fn());
 const primary = vi.hoisted(() => ({ id: "env-mac" as string | null }));
 const unoKey = vi.hoisted(() => ({ value: "" }));
+const myComputers = vi.hoisted(() => ({ enabled: false }));
 const boxFlow = vi.hoisted(() => ({
   stage: null as string | null,
   submit: vi.fn(),
@@ -57,12 +58,19 @@ vi.mock("../../environments/runtime", () => ({
 
 vi.mock("../../computersLifecycle/useComputers", () => ({ useMyComputersHostId: () => null }));
 vi.mock("../../localComputer/useMyComputers", () => ({
-  useMyComputers: () => ({ enabled: false, computers: [], updatedAt: 0, settled: true }),
+  useMyComputers: () => ({
+    enabled: myComputers.enabled,
+    computers: [],
+    updatedAt: 0,
+    settled: true,
+  }),
 }));
 
 vi.mock("../../environments/settings/serverSettings", () => ({
   useEnvironmentSettings: () => null,
+  useEnvironmentProviders: () => [],
   useUpdateEnvironmentSettings: () => ({ updateSettings: vi.fn() }),
+  updateEnvironmentSettings: vi.fn(async () => undefined),
   refreshEnvironmentProviders: vi.fn(async () => {}),
 }));
 
@@ -202,6 +210,13 @@ vi.mock("../../hooks/useSwitchEnvironment", () => ({ useSwitchEnvironment: () =>
 vi.mock("./WorkspaceComputerControls", () => ({ useWorkspaceEnvironmentId: () => "env-mac" }));
 vi.mock("./ConnectComputerDialog", () => ({ ConnectComputerDialog: () => null }));
 
+// Connectors: the list itself, stubbed — the page passes how it is worded.
+vi.mock("../setup/steps/ConnectorsStep", () => ({
+  ConnectorsList: (props: { accountLevel?: boolean }) => (
+    <div data-testid="connectors-list" data-account-level={String(props.accountLevel === true)} />
+  ),
+}));
+
 const { AccountSettings } = await import("../settings/AccountSettings");
 const { AddAISourceBody, aiSourceKindPostsRecord, SignInProviderPanel } =
   await import("./AISourcesView");
@@ -223,7 +238,7 @@ const {
   resolveSelectedComputer,
   UnifiedComputersSettings,
 } = await import("./UnifiedComputersSettings");
-const { botConnectorsLine } = await import("../settings/ConnectorsSettings");
+const { botConnectorsLine, ConnectorsSettings } = await import("../settings/ConnectorsSettings");
 const { appSettingsTabs, parseAppSettingsTab, UnifiedAppSettings } =
   await import("./UnifiedAppSettings");
 
@@ -284,6 +299,7 @@ beforeEach(() => {
   createSource.mockReset();
   primary.id = "env-mac";
   unoKey.value = "";
+  myComputers.enabled = false;
   boxFlow.stage = null;
   boxFlow.submit.mockReset();
 });
@@ -291,9 +307,8 @@ beforeEach(() => {
 describe("Settings → Account (Work 2.0)", () => {
   it("has no link farm and one short line under the title", () => {
     const html = render(<AccountSettings />);
-    expect(html).toContain(
-      "Your Uno account, plan and balance — shared across every computer and bot.",
-    );
+    expect(html).toContain("Your Uno account, plan and balance.");
+    expect(html).not.toContain("every computer");
     expect(html).not.toContain("On this account");
     expect(html).not.toContain('data-testid="settings-account-bots"');
     expect(html).not.toContain('data-testid="settings-account-ai-sources"');
@@ -672,6 +687,17 @@ describe("Settings → Computers (Work 2.0)", () => {
     expect(html).not.toMatch(/[А-Яа-яЁё]/);
   });
 
+  it("offers connecting your own Mac or PC here, once the account has it", () => {
+    machineRows.rows = [MAC_ROW];
+    expect(render(<UnifiedComputersSettings tab="all" machine={undefined} />)).not.toContain(
+      'data-testid="settings-connect-own-computer"',
+    );
+    myComputers.enabled = true;
+    const html = render(<UnifiedComputersSettings tab="all" machine={undefined} />);
+    expect(html).toContain('data-testid="settings-connect-own-computer"');
+    expect(html).toContain("Connect your own Mac or PC");
+  });
+
   it("says Disk almost full for a computer whose disk is near full, as Home does", () => {
     machineRows.rows = [MAC_ROW, BOX_ROW];
     const html = render(<UnifiedComputersSettings tab="all" machine={undefined} />);
@@ -692,6 +718,24 @@ describe("Settings → Connectors and App (Work 2.0)", () => {
     expect(botConnectorsLine(["gmail", "notion"])).toBe("Gmail & Calendar, Notion");
     expect(botConnectorsLine([])).toBe("No connectors yet");
     expect(botConnectorsLine(undefined)).toBe("No connectors yet");
+  });
+
+  it("shows only the account's services on Connectors, nothing about computers", () => {
+    myComputers.enabled = true;
+    const html = render(<ConnectorsSettings />);
+    expect(html).toContain('data-testid="settings-connectors"');
+    expect(html).toContain('data-account-level="true"');
+    expect(html).not.toContain('data-testid="connectors-where"');
+    expect(html).not.toContain('data-testid="connector-my-computer"');
+    expect(html).not.toContain("Your own computer");
+    expect(html).not.toMatch(/computer/i);
+  });
+
+  it("keeps v1 Connectors as it was", () => {
+    flags.unoWorkV2 = false;
+    const html = render(<ConnectorsSettings />);
+    expect(html).toContain('data-testid="connectors-where"');
+    expect(html).toContain('data-account-level="false"');
   });
 
   it("keeps General, Appearance, Keyboard, Extensions and Browser on one App page", () => {

@@ -556,13 +556,38 @@ export function exitWhereWords(exit: NetworkExitView): string {
 
 /**
  * The badge next to an exit's name: "Clean" / "Datacenter"; for an address
- * Uno can't classify, "Working" (and its country) once a check passed, else
- * "Not checked".
+ * Uno can't classify, its state now: "Not answering" while it is down (QA
+ * 14.12: never "Working" next to a red "Not answering"), "Working" (and its
+ * country) once a check passed, else "Not checked".
  */
 export function addressBadgeWords(exit: NetworkExitView): string {
+  if (badgeSaysDown(exit)) return "Not answering";
   if (exit.addressType !== "unknown" || !exit.check?.ok) return ADDRESS_BADGE[exit.addressType];
   const country = countryLabel(exit.check.country ?? exit.country);
   return country ? `Working · ${country}` : "Working";
+}
+
+/** The badge itself carries the outage: an unclassified address that is down now. */
+export function badgeSaysDown(exit: NetworkExitView): boolean {
+  return exit.addressType === "unknown" && exit.state === "down";
+}
+
+/** Next to a "Not answering" badge: the country it was in, as plain words; else "". */
+export function addressBadgeCaption(exit: NetworkExitView): string {
+  if (!badgeSaysDown(exit)) return "";
+  return countryLabel(exit.check?.country ?? exit.country) ?? "";
+}
+
+/**
+ * The status column of the exits list: as `exitStatusWords`, but when the
+ * badge already says "Not answering" only what it means ("1 computer
+ * offline") — one "Not answering" per row.
+ */
+export function exitRowStatusWords(exit: NetworkExitView): string {
+  if (!badgeSaysDown(exit)) return exitStatusWords(exit);
+  return exit.offline.length > 0
+    ? `${plural(exit.offline.length, "computer", "computers")} offline`
+    : "";
 }
 
 /** "Clean" / "Datacenter" / "Not checked". */

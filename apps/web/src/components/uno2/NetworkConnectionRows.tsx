@@ -1,0 +1,225 @@
+/**
+ * AI connections and bots in Settings → Network → "Who uses what", and the
+ * same picker for a subscription's ⋯ menu (Settings → AI) and a bot's
+ * Advanced.
+ *
+ * What is real: an AI connection on a computer keeps its own exit in Uno
+ * Work (`networkExitId`, 0.0.207+), the daemon pins it fail-closed. A bot's
+ * AI on a computer runs through that computer's connection for it, so a
+ * bot's exit is that connection's exit — changing it from a bot's row
+ * changes it for the connection, and the row says so.
+ *
+ * @module components/uno2/NetworkConnectionRows
+ */
+import type { EnvironmentId } from "@t3tools/contracts";
+import { BotIcon, ChevronDownIcon, SparklesIcon } from "lucide-react";
+import type { ReactNode } from "react";
+
+import { cn } from "../../lib/utils";
+import {
+  botHarnesses,
+  type ConnectionExitOption,
+  type ConnectionExitRow,
+  defaultConnectionRow,
+  driverOfHarness,
+} from "../../uno2/connectionExits.logic";
+import type { BotProfile, ConnectedComputer } from "../../uno2/types";
+import { type ConnectionExits, useConnectionExits } from "../../uno2/useConnectionExits";
+import { handIdForComputer } from "../../uno2/useUno2Computers";
+import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
+import { toastManager } from "../ui/toast";
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** Save, and say so only when it didn't work. */
+export function pickConnectionExit(
+  exits: ConnectionExits,
+  row: Pick<ConnectionExitRow, "instanceId" | "driver" | "value">,
+  value: string,
+): void {
+  if (value === row.value) return;
+  void exits
+    .setExit(row, value)
+    .catch((error: unknown) =>
+      toastManager.add({ type: "error", title: "Exit not changed", description: errorText(error) }),
+    );
+}
+
+export function ExitPicker(props: {
+  readonly value: string;
+  readonly valueLabel: string;
+  readonly options: ReadonlyArray<ConnectionExitOption>;
+  readonly disabled: boolean;
+  readonly warn?: boolean;
+  readonly label: string;
+  readonly testId: string;
+  readonly onPick: (value: string) => void;
+}) {
+  return (
+    <Menu>
+      <MenuTrigger
+        disabled={props.disabled}
+        data-testid={props.testId}
+        aria-label={props.label}
+        className={cn(
+          "inline-flex h-7 max-w-56 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-xs font-medium transition-colors hover:bg-muted/50 disabled:opacity-50 data-[popup-open]:bg-muted/50",
+          props.warn ? "text-warning-foreground" : "text-foreground",
+        )}
+      >
+        <span className="truncate">{props.valueLabel}</span>
+        <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      </MenuTrigger>
+      <MenuPopup align="end" side="bottom" className="min-w-52">
+        <MenuRadioGroup value={props.value} onValueChange={(value) => props.onPick(String(value))}>
+          {props.options.map((option) => (
+            <MenuRadioItem key={option.value} value={option.value}>
+              {option.label}
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+function Row(props: {
+  readonly icon: ReactNode;
+  readonly name: string;
+  readonly note: string | null;
+  readonly testId: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div className="flex items-center gap-3 px-5 py-3" data-testid={props.testId}>
+      <span className="grid size-6 shrink-0 place-items-center text-muted-foreground [&_svg]:size-4">
+        {props.icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm text-foreground">{props.name}</span>
+        {props.note ? (
+          <span className="block truncate text-xs text-muted-foreground">{props.note}</span>
+        ) : null}
+      </span>
+      {props.children}
+    </div>
+  );
+}
+
+/** The AI connections of the computer the Network screen talks to. */
+export function AiConnectionExitRows(props: {
+  readonly exits: ConnectionExits;
+  readonly computerName: string;
+}) {
+  const { exits } = props;
+  return (
+    <>
+      {exits.rows.map((row) => (
+        <Row
+          key={row.instanceId}
+          icon={<SparklesIcon />}
+          name={row.name}
+          note={
+            row.state === "missing"
+              ? "Its exit is gone, so it's paused. Pick another one."
+              : `AI on ${props.computerName}`
+          }
+          testId={`network-ai-${row.instanceId}`}
+        >
+          <ExitPicker
+            value={row.value}
+            valueLabel={row.valueLabel}
+            options={exits.options}
+            disabled={!exits.canChange || exits.pending}
+            warn={row.state === "missing"}
+            label={`Exit for ${row.name}`}
+            testId={`network-ai-pick-${row.instanceId}`}
+            onPick={(value) => pickConnectionExit(exits, row, value)}
+          />
+        </Row>
+      ))}
+    </>
+  );
+}
+
+/** The computer a bot works on (its default hand), when it's one of the person's. */
+export function botComputer(
+  bot: Pick<BotProfile, "default_hand">,
+  computers: ReadonlyArray<ConnectedComputer>,
+): ConnectedComputer | null {
+  const hand = bot.default_hand?.trim();
+  if (!hand?.startsWith("computer:")) return null;
+  return computers.find((computer) => handIdForComputer(computer) === hand) ?? null;
+}
+
+/**
+ * A bot's AI exit on its computer: the connection it runs through there.
+ * `row` null — the bot works in Uno cloud, or the computer isn't connected.
+ */
+export function useBotConnectionExit(
+  bot: Pick<BotProfile, "default_hand" | "routing_rules">,
+  computers: ReadonlyArray<ConnectedComputer>,
+): {
+  readonly computer: ConnectedComputer | null;
+  readonly exits: ConnectionExits;
+  readonly rows: ReadonlyArray<ConnectionExitRow>;
+} {
+  const computer = botComputer(bot, computers);
+  const environmentId = (computer?.environmentId ?? null) as EnvironmentId | null;
+  const exits = useConnectionExits(environmentId);
+  const rows = botHarnesses(bot.routing_rules).flatMap((harness) => {
+    const row = defaultConnectionRow(exits.rows, driverOfHarness(harness));
+    return row ? [row] : [];
+  });
+  return { computer, exits, rows };
+}
+
+function BotExitRow(props: {
+  readonly bot: BotProfile;
+  readonly computers: ReadonlyArray<ConnectedComputer>;
+}) {
+  const { bot } = props;
+  const { computer, exits, rows } = useBotConnectionExit(bot, props.computers);
+  const main = rows[0] ?? null;
+  const name = `${bot.emoji ? `${bot.emoji} ` : ""}${bot.name}`;
+  if (!computer || !main) {
+    return (
+      <Row icon={<BotIcon />} name={name} note={null} testId={`network-bot-${bot.id}`}>
+        <span className="shrink-0 text-xs text-muted-foreground">
+          {computer ? `Same as ${computer.name}` : "Automatic"}
+        </span>
+      </Row>
+    );
+  }
+  return (
+    <Row
+      icon={<BotIcon />}
+      name={name}
+      note={`Uses ${main.name} on ${computer.name} — changes it there too`}
+      testId={`network-bot-${bot.id}`}
+    >
+      <ExitPicker
+        value={main.value}
+        valueLabel={main.valueLabel}
+        options={exits.options}
+        disabled={!exits.canChange || exits.pending}
+        warn={main.state === "missing"}
+        label={`Exit for ${bot.name}`}
+        testId={`network-bot-pick-${bot.id}`}
+        onPick={(value) => pickConnectionExit(exits, main, value)}
+      />
+    </Row>
+  );
+}
+
+export function BotExitRows(props: {
+  readonly bots: ReadonlyArray<BotProfile>;
+  readonly computers: ReadonlyArray<ConnectedComputer>;
+}) {
+  return (
+    <>
+      {props.bots.map((bot) => (
+        <BotExitRow key={bot.id} bot={bot} computers={props.computers} />
+      ))}
+    </>
+  );
+}

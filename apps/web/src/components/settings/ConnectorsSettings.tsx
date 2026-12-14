@@ -4,6 +4,10 @@
  * servers of your own by address — the same list as the setup's Connectors
  * step (`ConnectorsList`), plus who can use them: Uno and each teammate pick
  * from what is connected here.
+ *
+ * Work 2.0 (Misha 14.12): the account's services only — the list, Connect /
+ * Disconnect, their state, and which bots use them. Nothing about computers:
+ * connecting your own computer lives in Settings → Computers.
  */
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronRightIcon, CloudIcon, GitBranchIcon, ServerIcon } from "lucide-react";
@@ -76,6 +80,59 @@ function WhereConnectorsWork({ computerLabel }: { readonly computerLabel: string
 
 export function ConnectorsSettings() {
   const unoWorkV2 = useFeatureFlag("unoWorkV2");
+  return unoWorkV2 ? <AccountConnectorsSettings /> : <ConnectorsSettingsV1 />;
+}
+
+/** Work 2.0: the account's connected services, worded without computers. */
+function AccountConnectorsSettings() {
+  const { items, loading } = useConnectorItems();
+  const [details, setDetails] = useState(false);
+  return (
+    <SettingsPageContainer>
+      <div className="flex flex-col gap-1 px-1" data-testid="settings-connectors">
+        <h1 className="text-lg font-semibold">Connectors</h1>
+        <p className="text-sm text-muted-foreground">
+          Apps your AI can work in. Connect once, approve on the app’s own page, disconnect any
+          time.
+        </p>
+      </div>
+
+      <SettingsSection title={loading ? "Apps" : `Apps · ${connectedSummary(items)}`}>
+        <ConnectorsList accountLevel className="rounded-none border-0" />
+      </SettingsSection>
+
+      <BotsWhoCanUseConnectors />
+
+      <div className="px-1">
+        <button
+          type="button"
+          onClick={() => setDetails((value) => !value)}
+          aria-expanded={details}
+          data-testid="connectors-details-toggle"
+          className="inline-flex cursor-pointer items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground"
+        >
+          <ChevronRightIcon className={details ? "size-3 rotate-90" : "size-3"} />
+          Details
+        </button>
+        {details ? (
+          <div className="mt-2 flex flex-col gap-1.5 rounded-xl border border-border px-4 py-3 text-xs text-muted-foreground">
+            <p>
+              Apps belong to your Uno account: the sign-in stays with Uno, and each bot gets only
+              the apps you allow it.
+            </p>
+            <p>
+              A server you add by address runs on the computer this app is connected to, and chats
+              there get its tools.
+            </p>
+          </div>
+        ) : null}
+      </div>
+    </SettingsPageContainer>
+  );
+}
+
+/** v1: apps, your own computer, and where each kind of connector works. */
+function ConnectorsSettingsV1() {
   const { items, loading } = useConnectorItems();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const myComputers = useMyComputers(primaryEnvironmentId);
@@ -110,11 +167,8 @@ export function ConnectorsSettings() {
         </SettingsSection>
       ) : null}
 
-      {/* Work 2.0: the bots that may use them; each bot picks on its own Access tab. */}
-      {unoWorkV2 ? <BotsWhoCanUseConnectors /> : null}
-
       {/* Per-teammate access ships with the team (Misha 16.10); the mock shows it already. */}
-      {!unoWorkV2 && DEMO_PROTOTYPE ? <TeamWhoCanUseConnectors names={names} /> : null}
+      {DEMO_PROTOTYPE ? <TeamWhoCanUseConnectors names={names} /> : null}
 
       <div className="px-1">
         <button

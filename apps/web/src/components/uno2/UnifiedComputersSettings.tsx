@@ -22,6 +22,7 @@ import {
   CopyIcon,
   ExternalLinkIcon,
   FolderKanbanIcon,
+  LaptopIcon,
   LockIcon,
   MousePointerClickIcon,
   PlusIcon,
@@ -32,11 +33,14 @@ import {
 } from "lucide-react";
 import { type ReactNode, useCallback, useMemo, useState } from "react";
 
+import { useMyComputersHostId } from "../../computersLifecycle/useComputers";
 import { readEnvironmentApi } from "../../environmentApi";
 import { usePrimaryEnvironmentId } from "../../environments/primary";
 import { useMachineRows } from "../../hooks/useMachineRows";
 import { useSwitchEnvironment } from "../../hooks/useSwitchEnvironment";
 import { unoCloudBoxPowerMutationOptions, workspaceQueryKeys } from "../../lib/workspaceReactQuery";
+import { localComputer } from "../../localComputer/localComputerStore";
+import { useMyComputers } from "../../localComputer/useMyComputers";
 import { isBoxDead } from "../../unoBoxConnect";
 import { summarizeComputersForSidebar } from "../../uno2/sidebar2.logic";
 import type { ConnectedComputer } from "../../uno2/types";
@@ -80,7 +84,14 @@ import {
   UNO_CONSOLE_URL,
 } from "./ComputersView";
 import { ConnectComputerDialog } from "./ConnectComputerDialog";
-import { MoreMenuTrigger, PrimaryButton, QuietButton, Uno2IconTile, Uno2Row } from "./uno2Layout";
+import {
+  MoreMenuTrigger,
+  PrimaryButton,
+  QuietButton,
+  TextAction,
+  Uno2IconTile,
+  Uno2Row,
+} from "./uno2Layout";
 import { ComputerPicker, SegmentedTabs, UnifiedSettingsHeader } from "./unifiedSettingsLayout";
 import { useWorkspaceEnvironmentId } from "./WorkspaceComputerControls";
 
@@ -274,6 +285,9 @@ function AllComputers(props: {
   );
   const removeHand = useThinHandsStore((state) => state.removeHand);
   const switchEnvironment = useSwitchEnvironment();
+  // Your own Mac or PC (the local connector, moved here from Connectors 14.12):
+  // its rows are in the list above; this opens the same Connect dialog.
+  const myComputers = useMyComputers(useMyComputersHostId());
   const boxPower = useMutation(unoCloudBoxPowerMutationOptions(primaryEnvironmentId, queryClient));
   const [sleepTarget, setSleepTarget] = useState<MachineRow | null>(null);
 
@@ -361,6 +375,18 @@ function AllComputers(props: {
           ))
         )}
       </div>
+
+      {myComputers.enabled ? (
+        <div className="px-1">
+          <TextAction
+            onClick={localComputer.openConnect}
+            data-testid="settings-connect-own-computer"
+          >
+            <LaptopIcon />
+            Connect your own Mac or PC
+          </TextAction>
+        </div>
+      ) : null}
 
       {background ? (
         <p className="px-1 text-xs text-muted-foreground" data-testid="computers-background-boxes">

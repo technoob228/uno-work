@@ -4,7 +4,9 @@
  * its projects on a computer, the routing rules it had before the three rows
  * of "How it works" ("Extra rules": kept as they are, they win for matching
  * tasks; effort can be changed or a rule removed; a model outside the three
- * choices is shown as it is, flagged), Import and Delete (asks first).
+ * choices is shown as it is, flagged), the exit its AI goes out through on its
+ * computer (that computer's connection for it — shared, and said so), Import
+ * and Delete (asks first).
  *
  * @module components/uno2/BotSettingsAdvanced
  */
@@ -19,7 +21,7 @@ import {
   parseBotRouting,
 } from "../../uno2/botRouting.logic";
 import type { BotProfile, BotRoutingEffort, BotRoutingRule } from "../../uno2/types";
-import { useBotMutations } from "../../uno2/useUno2Data";
+import { useBotMutations, useConnectedComputers } from "../../uno2/useUno2Data";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -36,6 +38,7 @@ import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { friendlyModelLabel } from "./BotTaskTrace";
 import { ImportHermesDialog } from "./BotDialogs";
+import { ExitPicker, pickConnectionExit, useBotConnectionExit } from "./NetworkConnectionRows";
 import { useAiPlans } from "./BotSettingsChoices";
 import { PrimaryButton, QuietButton, TextAction, Uno2Row, Uno2Section } from "./uno2Layout";
 
@@ -330,6 +333,62 @@ function CustomRules(props: { readonly bot: BotProfile }) {
   );
 }
 
+/**
+ * The exit the bot's AI goes out through on the computer it works on: the
+ * connection it uses there. Nothing to pick when it works in Uno cloud or the
+ * computer isn't connected to this app.
+ */
+function BotNetwork(props: { readonly bot: BotProfile }) {
+  const computers = useConnectedComputers();
+  const { computer, exits, rows } = useBotConnectionExit(props.bot, computers);
+  if (!computer) {
+    return (
+      <Uno2Row
+        title="Automatic"
+        description="It works in Uno cloud and goes out the way Uno decides."
+        testId="bot-network-cloud"
+      />
+    );
+  }
+  if (rows.length === 0) {
+    return (
+      <Uno2Row
+        title={`Same as ${computer.name}`}
+        description={
+          exits.reachable
+            ? `No AI is signed in on ${computer.name} yet.`
+            : `Open ${computer.name} in Uno Work to change it.`
+        }
+        testId="bot-network-computer"
+      />
+    );
+  }
+  return (
+    <>
+      {rows.map((row) => (
+        <Uno2Row
+          key={row.instanceId}
+          title={`${row.name} on ${computer.name}`}
+          description="Shared with everything that uses it there."
+          testId={`bot-network-${row.instanceId}`}
+          trailing={
+            <ExitPicker
+              value={row.value}
+              valueLabel={row.valueLabel}
+              options={exits.options}
+              disabled={!exits.canChange || exits.pending}
+              warn={row.state === "missing"}
+              label={`Exit for ${row.name} on ${computer.name}`}
+              testId={`bot-network-pick-${row.instanceId}`}
+              onPick={(value) => pickConnectionExit(exits, row, value)}
+            />
+          }
+        />
+      ))}
+    </>
+  );
+}
+
 function DeleteBot(props: { readonly bot: BotProfile }) {
   const { bot } = props;
   const navigate = useNavigate();
@@ -416,6 +475,9 @@ export function BotAdvancedSection(props: { readonly bot: BotProfile }) {
           </Uno2Section>
           <Uno2Section label="Extra rules">
             <CustomRules bot={bot} />
+          </Uno2Section>
+          <Uno2Section label="Goes out through" testId="bot-settings-network">
+            <BotNetwork bot={bot} />
           </Uno2Section>
           <Uno2Section label="More">
             <Uno2Row

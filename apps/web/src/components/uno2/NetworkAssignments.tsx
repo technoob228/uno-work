@@ -7,13 +7,15 @@
  * (its Uno Work does that alone); cloud computers switch between Uno
  * addresses, the data center and the account's proxies once the console
  * takes those requests (stage 1b) — before that they're shown, not picked.
- * Desktops other than this one are shown only; AI connections come with the
- * 1209 branch. Bots follow the computer they work on.
+ * Desktops other than this one are shown only. AI connections of this
+ * computer and bots come in `extra` (`NetworkConnectionRows`): each AI
+ * connection keeps its own exit (Uno Work 0.0.207+), a bot goes out through
+ * the connection it uses on its computer.
  *
  * @module components/uno2/NetworkAssignments
  */
 import { ChevronDownIcon, ChevronRightIcon, CloudIcon, LaptopIcon } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import type { NetworkAssignment } from "../../uno2/networkExits.logic";
@@ -61,9 +63,13 @@ export function NetworkAssignments(props: {
   readonly busy: boolean;
   readonly onPick: (assignment: NetworkAssignment, value: string) => void;
   readonly initialOpen?: boolean;
+  /** AI connections and bots, after the computers. */
+  readonly extra?: ReactNode;
+  readonly extraOverrides?: number;
 }) {
   const [open, setOpen] = useState(props.initialOpen === true);
-  if (props.assignments.length === 0) return null;
+  if (props.assignments.length === 0 && !props.extra) return null;
+  const overrides = props.overrides + (props.extraOverrides ?? 0);
   return (
     <section className="flex flex-col gap-2.5" data-testid="network-assignments">
       <button
@@ -78,11 +84,7 @@ export function NetworkAssignments(props: {
           Who uses what
         </span>
         <span className="font-normal">
-          {props.overrides === 0
-            ? "Automatic"
-            : props.overrides === 1
-              ? "1 change"
-              : `${props.overrides} changes`}
+          {overrides === 0 ? "Automatic" : overrides === 1 ? "1 change" : `${overrides} changes`}
         </span>
       </button>
       {open ? (
@@ -118,8 +120,9 @@ export function NetworkAssignments(props: {
               />
             </div>
           ))}
+          {props.extra}
           <p className="px-5 py-2.5 text-xs text-muted-foreground">
-            Bots and AI connections go out the way the computer they work on does.
+            On Automatic, AI and bots go out the way their computer does.
           </p>
         </div>
       ) : null}

@@ -3,10 +3,13 @@ import { describe, expect, it } from "vitest";
 
 import type { AccountNetworkSnapshot } from "./accountNetworkClient";
 import {
+  addressBadgeCaption,
   addressBadgeWords,
   AUTOMATIC,
   buildNetworkModel,
+  badgeSaysDown,
   daemonChangeFor,
+  exitRowStatusWords,
   exitStatusWords,
   planAssignment,
   recognizeExit,
@@ -364,6 +367,24 @@ describe("one list of the account's exits", () => {
     expect(model.alert?.headline).toBe(
       "France isn't answering. The computer on it is offline until it's back. You can move them to Germany.",
     );
+
+    // The same proxy once it stops answering (QA 14.12, a06a): one "Not answering"
+    // — on the badge — the country beside it, the status column only says who is offline.
+    const shop = model.exits.find((e) => e.id === "proxy:3")!;
+    expect(badgeSaysDown(shop)).toBe(false);
+    expect(addressBadgeCaption(shop)).toBe("");
+    expect(exitRowStatusWords(shop)).toBe(exitStatusWords(shop));
+    const down = { ...shop, state: "down" as const, offline: [{ id: "box-6", name: "f" }] };
+    expect(badgeSaysDown(down)).toBe(true);
+    expect(addressBadgeWords(down)).toBe("Not answering");
+    expect(addressBadgeCaption(down)).toBe("United States");
+    expect(exitRowStatusWords(down)).toBe("1 computer offline");
+    expect(exitStatusWords(down)).toBe("Not answering · 1 computer offline");
+    expect(exitRowStatusWords({ ...down, offline: [] })).toBe("");
+    // A classified address keeps its kind on the badge; the status says it is down.
+    const dc = { ...model.exits.find((e) => e.id === "dc")!, state: "down" as const };
+    expect(addressBadgeWords(dc)).toBe("Datacenter");
+    expect(exitRowStatusWords(dc)).toBe(exitStatusWords(dc));
   });
 });
 

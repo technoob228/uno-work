@@ -115,7 +115,7 @@ export function AccountSettings() {
         <h1 className="text-lg font-semibold">Account</h1>
         <p className="text-sm text-muted-foreground">
           {unoWorkV2
-            ? "Your Uno account, plan and balance — shared across every computer and bot."
+            ? "Your Uno account, plan and balance."
             : "Your Uno account is the same on every computer and in every app: plan, balance, connectors and assistants belong to it."}
         </p>
       </div>

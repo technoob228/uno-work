@@ -17,7 +17,7 @@
  * @module components/uno2/NetworkSettings
  */
 import { ChevronRightIcon, PlusIcon } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { consoleLinks } from "../../account/accountOverview";
 import { AccountHttpError } from "../../account/unoAccount";
@@ -31,10 +31,15 @@ import {
   type NetworkModel,
   AUTOMATIC,
 } from "../../uno2/networkExits.logic";
+import { connectionOverrides } from "../../uno2/connectionExits.logic";
+import { useConnectionExits } from "../../uno2/useConnectionExits";
 import { useNetworkExits } from "../../uno2/useNetworkExits";
+import { useConnectedComputers } from "../../uno2/useUno2Computers";
+import { useFluidBots } from "../../uno2/useUno2Data";
 import { SettingsPageContainer } from "../settings/settingsLayout";
 import { NetworkAddExitDialog } from "./NetworkAddExitDialog";
 import { NetworkAssignments } from "./NetworkAssignments";
+import { AiConnectionExitRows, BotExitRows } from "./NetworkConnectionRows";
 import { NetworkExitPanel } from "./NetworkExitPanel";
 import { AddressBadge, ExitIcon, ExitStatus } from "./networkExitParts";
 import { PrimaryButton, TextAction, Uno2Row } from "./uno2Layout";
@@ -56,9 +61,10 @@ function ExitRow(props: { readonly exit: NetworkExitView; readonly onOpen: () =>
           <span className="truncate text-sm font-medium text-foreground">{exit.label}</span>
           <AddressBadge exit={exit} />
         </span>
-        <span className="flex min-w-0 gap-1 truncate text-xs text-muted-foreground sm:hidden">
-          {where ? <span className="truncate">{where}</span> : null}
-          <ExitStatus exit={exit} className="truncate" />
+        {/* Narrow: the address may shorten, the status wraps whole (QA 14.12). */}
+        <span className="flex min-w-0 flex-wrap gap-x-1 text-xs text-muted-foreground sm:hidden">
+          {where ? <span className="max-w-full truncate">{where}</span> : null}
+          <ExitStatus exit={exit} besideBadge />
         </span>
       </span>
       <span
@@ -69,9 +75,11 @@ function ExitRow(props: { readonly exit: NetworkExitView; readonly onOpen: () =>
       >
         {where}
       </span>
+      {/* Never cut the status ("1 comput…", QA 14.12): it wraps to a second line. */}
       <ExitStatus
         exit={exit}
-        className="hidden w-40 shrink-0 truncate text-right text-xs sm:block"
+        besideBadge
+        className="hidden w-40 shrink-0 text-right text-xs break-words sm:block"
       />
       <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
     </button>
@@ -90,6 +98,9 @@ export function NetworkSettingsView(props: {
   /** Ask the console again when the account's part didn't load. */
   readonly onRetry?: () => void;
   readonly retrying?: boolean;
+  /** AI connections and bots for "Who uses what". */
+  readonly connections?: ReactNode;
+  readonly connectionOverrides?: number;
 }) {
   const { model } = props;
   return (
@@ -180,6 +191,8 @@ export function NetworkSettingsView(props: {
             busy={props.busy}
             onPick={props.onAssign}
             initialOpen={props.assignmentsOpen === true}
+            extra={props.connections}
+            extraOverrides={props.connectionOverrides ?? 0}
           />
         </>
       ) : props.loading ? (
@@ -194,6 +207,9 @@ export function NetworkSettingsView(props: {
 export function NetworkSettings() {
   const network = useNetworkExits();
   const { model, daemon } = network;
+  const connections = useConnectionExits(network.environmentId);
+  const bots = useFluidBots().bots;
+  const computers = useConnectedComputers();
   const [openExitId, setOpenExitId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
@@ -234,6 +250,18 @@ export function NetworkSettings() {
         onAssign={(assignment, value) => network.assign.mutate({ assignment, value })}
         onRetry={network.retryAccount}
         retrying={network.retryingAccount}
+        connections={
+          connections.rows.length > 0 || bots.length > 0 ? (
+            <>
+              <AiConnectionExitRows
+                exits={connections}
+                computerName={model?.thisComputer ?? "this computer"}
+              />
+              <BotExitRows bots={bots} computers={computers} />
+            </>
+          ) : null
+        }
+        connectionOverrides={connectionOverrides(connections.rows)}
       />
       <NetworkAddExitDialog
         open={adding}

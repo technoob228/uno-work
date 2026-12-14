@@ -33,7 +33,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Loader2Icon, MailIcon, ServerIcon } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 
 import { usePrimaryEnvironmentId } from "../../../environments/primary";
 import {
@@ -254,6 +254,12 @@ export function useConnectors(environmentId: ReturnType<typeof usePrimaryEnviron
   });
 }
 
+/**
+ * Work 2.0 Settings → Connectors (Misha 14.12): the account's services only,
+ * so the rows say nothing about computers. v1 and the setup keep their words.
+ */
+const AccountLevelCopy = createContext(false);
+
 const GITHUB_ACCOUNT_KEY = ["uno-setup", "github-account"] as const;
 /** How long to keep checking after GitHub's page opened. */
 const GITHUB_WAIT_MS = 180_000;
@@ -271,6 +277,7 @@ function GitHubAccountRow({
   first: boolean;
   environmentId: EnvironmentId | null;
 }) {
+  const accountLevel = useContext(AccountLevelCopy);
   const [waitingUntil, setWaitingUntil] = useState<number | null>(null);
   const account = useQuery({
     queryKey: [...GITHUB_ACCOUNT_KEY, environmentId],
@@ -327,6 +334,8 @@ function GitHubAccountRow({
             </ConnectedBadge>
             <span>{GITHUB_FOR_GIT_LINE} Not a tool in chats.</span>
           </span>
+        ) : accountLevel ? (
+          `${GITHUB_FOR_GIT_LINE} You pick the repos on GitHub.`
         ) : (
           `${GITHUB_FOR_GIT_LINE} On every computer; you pick the repos on GitHub.`
         )
@@ -359,8 +368,12 @@ function GitHubMachineRow({
   first: boolean;
   environmentId: EnvironmentId | null;
 }) {
+  const accountLevel = useContext(AccountLevelCopy);
   const discovery = useSourceControlDiscovery({ environmentId });
   const navigate = useNavigate();
+  const line = accountLevel
+    ? GITHUB_FOR_GIT_LINE
+    : `${GITHUB_FOR_GIT_LINE} With this computer’s GitHub sign-in.`;
   const github = discovery.data?.sourceControlProviders.find((item) => item.kind === "github");
   const signedIn = github?.auth.status === "authenticated";
   const account = github?.auth.account._tag === "Some" ? github.auth.account.value : null;
@@ -375,10 +388,10 @@ function GitHubMachineRow({
         signedIn ? (
           <span className="flex min-w-0 flex-col gap-0.5">
             <ConnectedBadge>Connected{account ? ` · ${account}` : ""}</ConnectedBadge>
-            <span>{GITHUB_FOR_GIT_LINE} With this computer’s GitHub sign-in.</span>
+            <span>{line}</span>
           </span>
         ) : (
-          `${GITHUB_FOR_GIT_LINE} With this computer’s GitHub sign-in.`
+          line
         )
       }
       side={
@@ -603,6 +616,7 @@ function ProviderRow({
   /** The console doesn't serve this computer yet (a Mac, before the console update). */
   outdated?: boolean;
 }) {
+  const accountLevel = useContext(AccountLevelCopy);
   const available = connector?.available === true;
   const connected = connectorSignedIn(connector);
   let side: ReactNode;
@@ -651,7 +665,11 @@ function ProviderRow({
         !available && onSignIn ? (
           "Sign in to Uno to connect."
         ) : !available && outdated ? (
-          "Connecting from this computer comes with the next Uno update. It works from your cloud computers today."
+          accountLevel ? (
+            "Comes with the next Uno update."
+          ) : (
+            "Connecting from this computer comes with the next Uno update. It works from your cloud computers today."
+          )
         ) : connected ? (
           <ConnectedBadge>
             Connected{connector?.account ? ` · ${connector.account}` : ""}
@@ -805,6 +823,7 @@ function McpServers({
   const { updateSettings: updateScopedSettings } = useUpdateEnvironmentSettings(
     scoped ? environmentId : null,
   );
+  const accountLevel = useContext(AccountLevelCopy);
   const servers = scoped ? (scopedSettings?.mcpServers ?? []) : pageServers;
   const updateSettings = scoped ? updateScopedSettings : updatePageSettings;
 
@@ -873,7 +892,11 @@ function McpServers({
       <McpAddRow
         environmentId={environmentId}
         title="Your own tool (MCP server)"
-        lead="Paste its address. Every chat on this computer gets its tools — not an assistant held to its projects; give one a server on its own page."
+        lead={
+          accountLevel
+            ? "Paste its address. New chats get its tools."
+            : "Paste its address. Every chat on this computer gets its tools — not an assistant held to its projects; give one a server on its own page."
+        }
         exists={(url) => servers.some((server) => server.url === url)}
         save={async (url) => {
           const name = mcpServerNameFromUrl(
@@ -1087,6 +1110,8 @@ export function ConnectorsList(
     readonly ownServers?: boolean;
     /** The person's own computer as the first row. */
     readonly computer?: boolean;
+    /** Work 2.0 Settings: the account's services, worded without computers. */
+    readonly accountLevel?: boolean;
   } = {},
 ) {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -1111,37 +1136,39 @@ export function ConnectorsList(
     props.ownServers !== false && environmentId !== null && environmentId === primaryEnvironmentId;
 
   return (
-    <div
-      className={cn("overflow-hidden rounded-2xl border border-border", props.className)}
-      data-testid="setup-connectors"
-    >
-      {props.computer ? <LocalComputerConnector className="border-b border-border" /> : null}
-      {environmentId !== null && mailbox !== null ? (
-        <AgentMailRow environmentId={environmentId} mailbox={mailbox} />
-      ) : null}
-      {shownProviders(connectors.data?.connectors).map((meta, index) =>
-        meta.provider === "github" && githubViaMachine ? (
-          <GitHubAccountRow
-            key={meta.provider}
-            first={index === 0 && !mailShown}
-            environmentId={environmentId}
-          />
-        ) : (
-          <ProviderRow
-            key={meta.provider}
-            meta={meta}
-            connector={byProvider.get(meta.provider)}
-            first={index === 0 && !mailShown}
-            pending={pending?.provider === meta.provider ? pending.action : null}
-            onConnect={() => void connect(meta.provider)}
-            onDisconnect={() => void disconnect(meta.provider)}
-            onSignIn={signIn}
-            outdated={gate === "outdated"}
-          />
-        ),
-      )}
-      {showOwnServers ? <McpServers environmentId={environmentId} scoped={scoped} /> : null}
-    </div>
+    <AccountLevelCopy.Provider value={props.accountLevel === true}>
+      <div
+        className={cn("overflow-hidden rounded-2xl border border-border", props.className)}
+        data-testid="setup-connectors"
+      >
+        {props.computer ? <LocalComputerConnector className="border-b border-border" /> : null}
+        {environmentId !== null && mailbox !== null ? (
+          <AgentMailRow environmentId={environmentId} mailbox={mailbox} />
+        ) : null}
+        {shownProviders(connectors.data?.connectors).map((meta, index) =>
+          meta.provider === "github" && githubViaMachine ? (
+            <GitHubAccountRow
+              key={meta.provider}
+              first={index === 0 && !mailShown}
+              environmentId={environmentId}
+            />
+          ) : (
+            <ProviderRow
+              key={meta.provider}
+              meta={meta}
+              connector={byProvider.get(meta.provider)}
+              first={index === 0 && !mailShown}
+              pending={pending?.provider === meta.provider ? pending.action : null}
+              onConnect={() => void connect(meta.provider)}
+              onDisconnect={() => void disconnect(meta.provider)}
+              onSignIn={signIn}
+              outdated={gate === "outdated"}
+            />
+          ),
+        )}
+        {showOwnServers ? <McpServers environmentId={environmentId} scoped={scoped} /> : null}
+      </div>
+    </AccountLevelCopy.Provider>
   );
 }
 

@@ -16,6 +16,7 @@
  *
  * @module components/uno2/AISourcesView
  */
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDownIcon, KeyRoundIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
@@ -47,6 +48,12 @@ import type {
   ConnectedComputer,
   RoutingPolicy,
 } from "../../uno2/types";
+import {
+  connectionViaWords,
+  defaultConnectionRow,
+  driverOfSource,
+} from "../../uno2/connectionExits.logic";
+import { useConnectionExits } from "../../uno2/useConnectionExits";
 import { useAISources, useAISourcesMutations } from "../../uno2/useUno2Data";
 import { useConnectedComputers } from "../../uno2/useUno2Computers";
 import { ClaudeAI, Gemini, OpenAI, UnoIcon } from "../Icons";
@@ -61,10 +68,14 @@ import {
   MenuRadioGroup,
   MenuRadioItem,
   MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
   MenuTrigger,
 } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { AddAISourceDialog, CONNECT_CHOICES, type ConnectChoice } from "./AddAISourceDialog";
+import { pickConnectionExit } from "./NetworkConnectionRows";
 import {
   MoreMenuTrigger,
   TextAction,
@@ -204,6 +215,23 @@ function PlanUsage(props: {
   );
 }
 
+/**
+ * A plan signed in on a computer goes out the way that computer's connection
+ * for it does (`networkExitId`, Uno Work 0.0.207+): the quiet "via …" and the
+ * ⋯ → "Goes out through" choice. Nothing for API keys, Uno-kept sign-ins and
+ * computers this app isn't connected to.
+ */
+function useSourceExit(source: AISource, computers: readonly ConnectedComputer[]) {
+  const host = source.kind === "harness_host" ? findSourceHostComputer(source, computers) : null;
+  const driver = driverOfSource(source.provider);
+  const environmentId = (
+    host?.environmentId && driver ? host.environmentId : null
+  ) as EnvironmentId | null;
+  const exits = useConnectionExits(environmentId);
+  const row = driver && environmentId ? defaultConnectionRow(exits.rows, driver) : null;
+  return { exits, row, via: connectionViaWords(row, exits.network) };
+}
+
 function AccountRow(props: {
   readonly source: AISource;
   readonly nowMs: number;
@@ -219,12 +247,14 @@ function AccountRow(props: {
   const { source } = props;
   const words = sourceStateWords(source, props.nowMs);
   const status = effectiveSourceStatus(source, props.nowMs);
+  const exit = useSourceExit(source, props.computers);
+  const place = sourcePlaceLine(source, props.computers);
   return (
     <Uno2Row
       testId={`ai-source-row-${source.id}`}
       leading={<ProviderLogo provider={source.provider} />}
       title={sourceRowTitle(source)}
-      description={sourcePlaceLine(source, props.computers)}
+      description={exit.via ? `${place} · ${exit.via}` : place}
       trailing={
         <>
           {words ? (
@@ -260,6 +290,31 @@ function AccountRow(props: {
               </MenuItem>
               {status === "ready" ? (
                 <MenuItem onClick={props.onTestSpillover}>Test switching to backup</MenuItem>
+              ) : null}
+              {exit.row ? (
+                <MenuSub>
+                  <MenuSubTrigger data-testid={`ai-source-exit-${source.id}`}>
+                    Goes out through
+                  </MenuSubTrigger>
+                  <MenuSubPopup className="min-w-52">
+                    <MenuRadioGroup
+                      value={exit.row.value}
+                      onValueChange={(value) => {
+                        if (exit.row) pickConnectionExit(exit.exits, exit.row, String(value));
+                      }}
+                    >
+                      {exit.exits.options.map((option) => (
+                        <MenuRadioItem
+                          key={option.value}
+                          value={option.value}
+                          disabled={!exit.exits.canChange || exit.exits.pending}
+                        >
+                          {option.label}
+                        </MenuRadioItem>
+                      ))}
+                    </MenuRadioGroup>
+                  </MenuSubPopup>
+                </MenuSub>
               ) : null}
               <MenuSeparator />
               <MenuItem variant="destructive" onClick={props.onDelete}>

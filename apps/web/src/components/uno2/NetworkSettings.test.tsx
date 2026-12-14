@@ -136,12 +136,56 @@ describe("Settings → Network", () => {
     expect(html).toContain("· this computer");
   });
 
+  it("lists AI connections with their own exit, counted as a change", async () => {
+    const { AiConnectionExitRows } = await import("./NetworkConnectionRows");
+    const { connectionExitOptions } = await import("../../uno2/connectionExits.logic");
+    const exits = {
+      reachable: true,
+      rows: [
+        {
+          instanceId: "claudeAgent",
+          driver: "claudeAgent",
+          name: "Claude",
+          value: "config-1",
+          valueLabel: "Office VPN",
+          state: "pinned",
+        },
+      ],
+      options: connectionExitOptions(BASE),
+      network: BASE,
+      canChange: true,
+      pending: false,
+      setExit: async () => {},
+    } as never;
+    const html = renderToStaticMarkup(
+      <NetworkSettingsView
+        model={buildNetworkModel({ daemon: BASE, account: null })}
+        loading={false}
+        busy={false}
+        onAdd={noop}
+        onOpenExit={noop}
+        onAssign={noop}
+        assignmentsOpen
+        connections={<AiConnectionExitRows exits={exits} computerName="uno-work" />}
+        connectionOverrides={1}
+      />,
+    );
+    expect(html).toContain('data-testid="network-ai-claudeAgent"');
+    expect(html).toContain("Office VPN");
+    expect(html).toContain("AI on uno-work");
+    expect(html).toContain("1 change");
+    expect(html).not.toMatch(/egress|gateway|harness|token vm/i);
+  });
+
   it("says when an exit stopped, in the headline and on the row", () => {
     const html = view(DOWN);
     expect(html).toContain(
       "Office VPN isn&#x27;t answering. This computer is offline until it&#x27;s back.",
     );
-    expect(html).toContain("Not answering · 1 computer offline");
+    // One "Not answering" per row (QA 14.12): on the badge; the status says who is offline.
+    expect(html.match(/>Not answering</g)).toHaveLength(1);
+    expect(html).toContain("1 computer offline");
+    expect(html).not.toContain("Working");
     expect(html).toContain('data-state="down"');
   });
 
