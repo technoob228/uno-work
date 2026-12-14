@@ -33,6 +33,7 @@ import type {
   NetworkProxyCheck,
   NetworkProxyInput,
   NetworkState,
+  NetworkTransport,
 } from "@t3tools/contracts";
 
 import { EnvironmentHttpError, environmentFetchJson } from "~/environments/http/target";
@@ -132,11 +133,16 @@ export const ADDRESS_TYPE_LABEL: Record<NetworkAddressType, string> = {
   unknown: "Not checked",
 };
 
-export const PROTOCOL_LABEL: Record<NetworkProtocol, string> = {
+/** A protocol choice or what carries an exit (share links included: VLESS, Hysteria2, …). */
+export const PROTOCOL_LABEL: Record<NetworkProtocol | NetworkTransport, string> = {
   auto: "Auto",
   wireguard: "WireGuard",
   amneziawg: "AmneziaWG",
   openvpn: "OpenVPN",
+  vless: "VLESS",
+  hysteria2: "Hysteria2",
+  shadowsocks: "Shadowsocks",
+  trojan: "Trojan",
 };
 
 export const PROTOCOL_HINT: Record<NetworkProtocol, string> = {

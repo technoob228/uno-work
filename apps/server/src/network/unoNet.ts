@@ -131,6 +131,7 @@ export interface UnoNetEngine {
   readonly onExit: (listener: (reason: string) => void) => void;
   readonly stop: () => Promise<void>;
 }
+// UnoNetEngine fits `TunnelEngine<UnoNetConfig>` (tunnelRuntime.ts) as is.
 
 export class UnoNetStartError extends Error {
   constructor(message: string) {

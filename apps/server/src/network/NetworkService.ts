@@ -34,12 +34,14 @@ import { join } from "node:path";
 
 import {
   NETWORK_EXTRA_PROXY_EXIT_PREFIX,
+  NETWORK_LINK_PROTOCOLS,
   NETWORK_PROXY_EXIT_ID,
   PROVIDER_NETWORK_EXIT_DIRECT,
   PROVIDER_NETWORK_EXIT_INHERIT,
   type NetworkChangeInput,
   type NetworkComputer,
   type NetworkExit,
+  type NetworkLinkProtocol,
   type NetworkProtocol,
   type NetworkProxyCheck,
   type NetworkProxyInput,
@@ -66,6 +68,13 @@ import {
   newDeviceKey,
   transportsFor,
 } from "./consoleNetwork.ts";
+import {
+  type SingBoxOutbound,
+  LINK_PROTOCOL_LABEL,
+  exitLinkProtocolOf,
+  parseExitLink,
+  unsupportedLinkReason,
+} from "./exitLinks.ts";
 import { checkProxy } from "./exitTrace.ts";
 import { type ProxyBridge, startProxyBridge } from "./proxyBridge.ts";
 import type { UpstreamProxy } from "./proxyDial.ts";
@@ -79,6 +88,13 @@ import {
   PROXY_ENV_NAMES,
   proxyEnvironment,
 } from "./proxyEnv.ts";
+import {
+  type SingBoxInstallOptions,
+  checkSingBoxOutbound,
+  ensureSingBox,
+  singBoxTarget,
+  startSingBox,
+} from "./singBox.ts";
 import { TRANSPORT_LABEL, type TunnelRuntime, makeTunnelRuntime } from "./tunnelRuntime.ts";
 import {
   type UnoNetConfig,
@@ -110,6 +126,9 @@ export const NETWORK_PEER_RETRY_MS = 10_000;
 export const PENDING_SETTING_UP = "setting up";
 export const PENDING_WAKING = "waking";
 
+/** A check of an exit this computer doesn't go out through: how long its engine may take to come up. */
+const CHECK_ASIDE_TIMEOUT_MS = 25_000;
+
 export const STRICT_MODE_NOTE =
   "Apps that ignore proxy settings go direct. Strict mode (everything or offline, incl. Docker) comes with the macOS extension.";
 
@@ -134,10 +153,23 @@ interface StoredExtraProxy {
 interface StoredConfig {
   readonly id: string;
   readonly label: string;
-  /** The wg-quick text as the person gave it (holds its private key). */
+  /**
+   * The wg-quick text or the share link as the person gave it (holds its
+   * private key / password).
+   */
   readonly conf: string;
-  readonly protocol: "wireguard" | "amneziawg";
+  /** WireGuard / AmneziaWG run in uno-net; share links in sing-box. */
+  readonly protocol: "wireguard" | "amneziawg" | NetworkLinkProtocol;
+  /** The last "Check" of it while this computer didn't go out through it. */
+  readonly check?: NetworkProxyCheck | null;
 }
+
+const LINK_PROTOCOLS = new Set<string>(NETWORK_LINK_PROTOCOLS);
+export const isLinkConfig = (config: Pick<StoredConfig, "protocol">): boolean =>
+  LINK_PROTOCOLS.has(config.protocol);
+
+/** The tunnel engines: uno-net for WireGuard / AmneziaWG, sing-box for share links. */
+export type TunnelEngineKind = "uno-net" | "sing-box";
 
 interface StoredPeer {
   readonly exitId: string;
@@ -217,6 +249,8 @@ export interface NetworkServiceShape {
   /** The saved proxy, or one typed in the form (not saved; its password, else the saved one). */
   readonly check: (input: {
     readonly proxy?: NetworkProxyInput | undefined;
+    /** A saved exit (proxy, config or link), on or not. */
+    readonly exitId?: string | undefined;
   }) => Effect.Effect<NetworkProxyCheck, NetworkInputError>;
   /**
    * Acquire a scoped environment overlay for a provider connection's
@@ -286,8 +320,12 @@ function proxyLabel(proxy: StoredProxy): string {
   return proxy.host.includes(":") ? `[${proxy.host}]:${proxy.port}` : `${proxy.host}:${proxy.port}`;
 }
 
-/** Private keys inside a wg-quick text (registered with the log redaction). */
+/** Private keys inside a wg-quick text, or a share link's secrets (registered with the log redaction). */
 export function confSecrets(conf: string): ReadonlyArray<string> {
+  if (exitLinkProtocolOf(conf)) {
+    const parsed = parseExitLink(conf);
+    return parsed.ok ? parsed.link.secrets : [conf.trim()];
+  }
   return [...conf.matchAll(/^\s*(?:PrivateKey|PresharedKey)\s*=\s*(\S+)\s*$/gim)].flatMap((m) =>
     m[1] ? [m[1]] : [],
   );
@@ -355,17 +393,24 @@ export function chosenExitAsleep(stored: StoredNetwork): boolean {
   return effective?.kind === "account" && effective.exit?.state === "asleep";
 }
 
-/** The uno-net config for a tunnel exit; null with the sentence why it can't run. */
+export type TunnelPlan =
+  | { readonly engine: "uno-net"; readonly config: UnoNetConfig; readonly key: string }
+  | { readonly engine: "sing-box"; readonly config: SingBoxOutbound; readonly key: string };
+
+/** The engine and its config for a tunnel exit; null with the sentence why it can't run. */
 export function tunnelConfigFor(
   stored: StoredNetwork,
   effective: EffectiveExit,
-): { readonly config: UnoNetConfig; readonly key: string } | { readonly blocked: string } | null {
+): TunnelPlan | { readonly blocked: string } | null {
   if (effective.kind === "proxy") return null;
   if (effective.kind === "config") {
-    return {
-      config: { transports: [{ conf: effective.config.conf }] },
-      key: `${effective.id}:${effective.config.conf.length}:${hashOf(effective.config.conf)}`,
-    };
+    const key = `${effective.id}:${effective.config.conf.length}:${hashOf(effective.config.conf)}`;
+    if (isLinkConfig(effective.config)) {
+      const parsed = parseExitLink(effective.config.conf);
+      if (!parsed.ok) return { blocked: `This exit can't be used: ${parsed.reason}` };
+      return { engine: "sing-box", config: parsed.link.outbound, key };
+    }
+    return { engine: "uno-net", config: { transports: [{ conf: effective.config.conf }] }, key };
   }
   const device = stored.device;
   const peer = device
@@ -388,6 +433,7 @@ export function tunnelConfigFor(
     };
   }
   return {
+    engine: "uno-net",
     config: { transports },
     key: `${effective.id}:${protocol}:${hashOf(JSON.stringify(peer.transports))}`,
   };
@@ -442,6 +488,8 @@ export interface NetworkLive {
   readonly direct: ReadonlyArray<string>;
   /** uno-net is installed here. */
   readonly engine: boolean;
+  /** Share links this computer can run (sing-box has a build for it). */
+  readonly linkProtocols?: ReadonlyArray<NetworkLinkProtocol>;
   readonly tunnel: {
     readonly status: NetworkStatus;
     readonly activeProtocol: NetworkTransport | null;
@@ -514,7 +562,19 @@ export function networkStateOf(
     });
   }
   for (const config of stored.configs) {
-    const seen = effective?.id === config.id && tunnelCheck?.status === "ok" ? tunnelCheck : null;
+    const current = effective?.id === config.id;
+    const own = config.check ?? null;
+    const seen = current
+      ? tunnelCheck?.status === "ok"
+        ? tunnelCheck
+        : null
+      : own?.status === "ok"
+        ? own
+        : null;
+    const link = isLinkConfig(config);
+    const runs = link
+      ? (live.linkProtocols ?? []).includes(config.protocol as NetworkLinkProtocol)
+      : live.engine;
     exits.push({
       id: config.id,
       kind: "config",
@@ -522,11 +582,15 @@ export function networkStateOf(
       country: seen?.country ?? null,
       city: null,
       address: seen?.ip ?? null,
-      latencyMs: effective?.id === config.id ? live.tunnel.latencyMs : null,
-      online: true,
+      latencyMs: current ? live.tunnel.latencyMs : seen ? seen.latencyMs : null,
+      online: current ? true : own?.status !== "failed",
       addressType: "unknown",
       protocols: [config.protocol],
-      note: live.engine ? null : "Needs the tunnel engine (update Uno Work)",
+      note: runs
+        ? null
+        : link
+          ? "This kind of exit doesn't run on this computer"
+          : "Needs the tunnel engine (update Uno Work)",
       removable: true,
     });
   }
@@ -593,7 +657,9 @@ export function networkStateOf(
   }
 
   const protocol: NetworkProtocol =
-    effective?.kind === "config" ? effective.config.protocol : (account?.protocol ?? "auto");
+    effective?.kind === "config" && !isLinkConfig(effective.config)
+      ? (effective.config.protocol as NetworkProtocol)
+      : (account?.protocol ?? "auto");
   const computers: NetworkComputer[] = [
     { id: computer.id, name: computer.name, current: true, kind: computer.kind, status },
   ];
@@ -645,6 +711,7 @@ export function networkStateOf(
     strict: false,
     reason,
     canImport: live.engine,
+    linkProtocols: [...(live.linkProtocols ?? [])],
   };
 }
 
@@ -683,6 +750,18 @@ export const makeNetworkService = (options?: {
   readonly makeSlotRuntime?: () => TunnelRuntime;
   /** uno-net's path; null — not installed (tests). */
   readonly engineBinary?: string | null;
+  /**
+   * sing-box for share-link exits: where it's kept (`<stateDir>/engines`);
+   * null — share links aren't offered here (tests without it).
+   */
+  readonly singBox?: Pick<SingBoxInstallOptions, "dir" | "fetch" | "env"> | null;
+  /** Tests: the share-link runtime and its per-exit factory. */
+  readonly linkRuntime?: TunnelRuntime<SingBoxOutbound>;
+  readonly makeLinkSlotRuntime?: () => TunnelRuntime<SingBoxOutbound>;
+  /** Tests: sing-box's own check of an outbound (default: `sing-box check`). */
+  readonly checkLinkOutbound?: (
+    outbound: SingBoxOutbound,
+  ) => Promise<{ ok: true } | { ok: false; reason: string }>;
   readonly accountRefreshMs?: number;
   readonly peerRetryMs?: number;
   readonly hostname?: string;
@@ -697,6 +776,31 @@ export const makeNetworkService = (options?: {
       options?.engineBinary !== undefined ? options.engineBinary : findNativeBinary("uno-net");
     const runtime = options?.runtime ?? makeLoggedRuntime(engineBinary);
     const createSlotRuntime = options?.makeSlotRuntime ?? (() => makeLoggedRuntime(engineBinary));
+    const singBoxOptions = options?.singBox ?? null;
+    const linkProtocols: ReadonlyArray<NetworkLinkProtocol> =
+      singBoxOptions && (singBoxOptions.env?.["UNO_SINGBOX_BIN"] || singBoxTarget())
+        ? NETWORK_LINK_PROTOCOLS
+        : [];
+    const locateSingBox = () => {
+      if (!singBoxOptions) {
+        return Promise.reject(new Error("This kind of exit doesn't run on this computer yet."));
+      }
+      return ensureSingBox(singBoxOptions);
+    };
+    const createLinkRuntime =
+      options?.makeLinkSlotRuntime ??
+      (() => makeLoggedLinkRuntime(locateSingBox, singBoxOptions?.dir ?? null));
+    const linkRuntime = options?.linkRuntime ?? createLinkRuntime();
+    const checkLinkOutbound =
+      options?.checkLinkOutbound ??
+      (async (outbound: SingBoxOutbound) => {
+        const binary = await locateSingBox();
+        return checkSingBoxOutbound({ binary, dir: singBoxOptions?.dir ?? "", outbound });
+      });
+    /** Which engine carries this computer's exit now. */
+    let activeEngine: TunnelEngineKind = "uno-net";
+    const activeRuntime = (): TunnelRuntime<unknown> =>
+      (activeEngine === "sing-box" ? linkRuntime : runtime) as TunnelRuntime<unknown>;
     const consoleClient = options?.consoleClient ?? (() => Effect.succeed(null));
     const hostname = options?.hostname ?? OS.hostname();
     // The person's own proxy variables (a corporate proxy in their shell), restored when off.
@@ -739,7 +843,9 @@ export const makeNetworkService = (options?: {
     interface ExitSlot {
       readonly exitId: string;
       readonly bridge: ProxyBridge;
-      runtime: TunnelRuntime | null;
+      runtime: TunnelRuntime<unknown> | null;
+      /** Which engine `runtime` is. */
+      engine: TunnelEngineKind | null;
       refCount: number;
     }
     const exitSlots = new Map<string, ExitSlot>();
@@ -774,7 +880,7 @@ export const makeNetworkService = (options?: {
           ),
         );
 
-    const socksUpstreamOf = (targetRuntime: TunnelRuntime): UpstreamProxy | "blocked" => {
+    const socksUpstreamOf = (targetRuntime: TunnelRuntime<unknown>): UpstreamProxy | "blocked" => {
       const socks = targetRuntime.socks();
       return socks
         ? {
@@ -787,7 +893,11 @@ export const makeNetworkService = (options?: {
         : "blocked";
     };
 
-    const tunnelUpstream = (): UpstreamProxy | "blocked" => socksUpstreamOf(runtime);
+    const tunnelUpstream = (): UpstreamProxy | "blocked" => socksUpstreamOf(activeRuntime());
+
+    /** A fresh runtime of the engine a plan needs. */
+    const runtimeFor = (engine: TunnelEngineKind): TunnelRuntime<unknown> =>
+      (engine === "sing-box" ? createLinkRuntime() : createSlotRuntime()) as TunnelRuntime<unknown>;
 
     /** Keep one per-exit bridge/tunnel in sync with `stored` (always fail-closed if unavailable). */
     const syncExitSlot = (slot: ExitSlot) =>
@@ -821,7 +931,13 @@ export const makeNetworkService = (options?: {
         }
         const tunnel = tunnelConfigFor(stored, target);
         if (tunnel && "config" in tunnel) {
-          const slotRuntime = (slot.runtime ??= createSlotRuntime());
+          if (slot.runtime && slot.engine !== tunnel.engine) {
+            const old = slot.runtime;
+            slot.runtime = null;
+            yield* Effect.promise(() => old.close());
+          }
+          const slotRuntime = (slot.runtime ??= runtimeFor(tunnel.engine));
+          slot.engine = tunnel.engine;
           yield* Effect.promise(() => slotRuntime.setDesired(tunnel.config, tunnel.key));
           slot.bridge.setUpstream(() => socksUpstreamOf(slotRuntime), `tunnel:${tunnel.key}`);
           return;
@@ -867,7 +983,15 @@ export const makeNetworkService = (options?: {
       if (effective && effective.kind !== "proxy") tunnel = tunnelConfigFor(stored, effective);
       if (tunnel && "config" in tunnel) {
         pending = null;
-        yield* Effect.promise(() => runtime.setDesired(tunnel.config, tunnel.key));
+        activeEngine = tunnel.engine;
+        // One engine at a time carries this computer's exit.
+        if (tunnel.engine === "sing-box") {
+          yield* Effect.promise(() => runtime.setDesired(null, null));
+          yield* Effect.promise(() => linkRuntime.setDesired(tunnel.config, tunnel.key));
+        } else {
+          yield* Effect.promise(() => linkRuntime.setDesired(null, null));
+          yield* Effect.promise(() => runtime.setDesired(tunnel.config, tunnel.key));
+        }
       } else {
         if (!tunnel) pending = null;
         else if (tunnel.blocked !== "pending") pending = tunnel.blocked;
@@ -875,6 +999,7 @@ export const makeNetworkService = (options?: {
         else if (pending === null || pending === PENDING_SETTING_UP)
           pending = chosenExitAsleep(stored) ? PENDING_WAKING : PENDING_SETTING_UP;
         yield* Effect.promise(() => runtime.setDesired(null, null));
+        yield* Effect.promise(() => linkRuntime.setDesired(null, null));
       }
 
       if (bridge) {
@@ -949,7 +1074,8 @@ export const makeNetworkService = (options?: {
     /** "Sites see" through the tunnel, while it's on. */
     const recheckTunnel = Effect.gen(function* () {
       const effective = effectiveExit(stored);
-      if (!effective || effective.kind === "proxy" || runtime.snapshot().status !== "on") return;
+      if (!effective || effective.kind === "proxy" || activeRuntime().snapshot().status !== "on")
+        return;
       const upstream = tunnelUpstream();
       if (upstream === "blocked") return;
       const result = yield* Effect.promise(() => runCheck(upstream));
@@ -1072,14 +1198,16 @@ export const makeNetworkService = (options?: {
 
     // The tunnel came up (or changed exits): see what sites see.
     const runFork = Effect.runForkWith(yield* Effect.context<never>());
-    let lastTunnelStatus = runtime.snapshot().status;
-    runtime.onChange(() => {
-      const now = runtime.snapshot().status;
+    let lastTunnelStatus = activeRuntime().snapshot().status;
+    const onTunnelChange = () => {
+      const now = activeRuntime().snapshot().status;
       if (now === "on" && lastTunnelStatus !== "on") {
         runFork(lock.withPermits(1)(recheckTunnel).pipe(Effect.ignore));
       }
       lastTunnelStatus = now;
-    });
+    };
+    runtime.onChange(onTunnelChange);
+    linkRuntime.onChange(onTunnelChange);
 
     const recheckMs = options?.recheckMs ?? NETWORK_RECHECK_MS;
     if (recheckMs > 0) {
@@ -1102,7 +1230,7 @@ export const makeNetworkService = (options?: {
     const waitingForExit = () =>
       pending === PENDING_SETTING_UP ||
       pending === PENDING_WAKING ||
-      (chosenExitAsleep(stored) && runtime.snapshot().status !== "on");
+      (chosenExitAsleep(stored) && activeRuntime().snapshot().status !== "on");
     if (accountRefreshMs > 0) {
       // Ticks at the short pace so a wait that starts mid-minute (an exit
       // picked, a 409) speeds up at once; otherwise a refresh once a minute.
@@ -1131,6 +1259,7 @@ export const makeNetworkService = (options?: {
           await slot.bridge.close();
         }
         await runtime.close();
+        await linkRuntime.close();
         await bridge?.close();
       }),
     );
@@ -1139,7 +1268,8 @@ export const makeNetworkService = (options?: {
       checking,
       direct,
       engine: engineBinary !== null,
-      tunnel: runtime.snapshot(),
+      linkProtocols,
+      tunnel: activeRuntime().snapshot(),
       pending,
     });
 
@@ -1235,7 +1365,65 @@ export const makeNetworkService = (options?: {
                 : {}),
             };
           }
-          if (input.importConfig) {
+          const importedLink = input.importConfig
+            ? exitLinkProtocolOf(input.importConfig.conf)
+            : null;
+          if (input.importConfig && !importedLink) {
+            const notALink = unsupportedLinkReason(input.importConfig.conf);
+            if (notALink) {
+              return yield* Effect.fail(new NetworkInputError(`${notALink} Nothing was saved.`));
+            }
+          }
+          if (input.importConfig && importedLink) {
+            const raw = input.importConfig.conf.trim();
+            const name = LINK_PROTOCOL_LABEL[importedLink];
+            if (!linkProtocols.includes(importedLink)) {
+              return yield* Effect.fail(
+                new NetworkInputError(
+                  `${name} exits don't run on this computer yet. Nothing was saved.`,
+                ),
+              );
+            }
+            const parsed = parseExitLink(raw);
+            if (!parsed.ok) {
+              return yield* Effect.fail(
+                new NetworkInputError(`${parsed.reason} Nothing was saved.`),
+              );
+            }
+            for (const secret of parsed.link.secrets) registerKnownSecret(secret);
+            // The engine (downloaded the first time) must take it, or nothing is kept.
+            const accepted = yield* Effect.promise(() =>
+              checkLinkOutbound(parsed.link.outbound).catch((error: unknown) => ({
+                ok: false as const,
+                reason:
+                  error instanceof Error && error.message
+                    ? error.message.replace(/[.!]$/, "")
+                    : "the engine for it couldn't be set up",
+              })),
+            );
+            if (!accepted.ok) {
+              return yield* Effect.fail(
+                new NetworkInputError(
+                  `This ${name} link can't be used: ${accepted.reason}. Nothing was saved.`,
+                ),
+              );
+            }
+            const activate = input.importConfig.activate !== false;
+            const config: StoredConfig = {
+              id: `${CONFIG_EXIT_PREFIX}${randomBytes(4).toString("hex")}`,
+              label: input.importConfig.label?.trim() || parsed.link.label,
+              conf: raw,
+              protocol: parsed.link.protocol,
+              check: null,
+            };
+            next = {
+              ...next,
+              configs: [...next.configs, config],
+              ...(activate
+                ? { enabled: true, exitId: config.id, since: new Date().toISOString() }
+                : {}),
+            };
+          } else if (input.importConfig) {
             if (!engineBinary) {
               return yield* Effect.fail(
                 new NetworkInputError(
@@ -1259,9 +1447,9 @@ export const makeNetworkService = (options?: {
             next = {
               ...next,
               configs: [...next.configs, config],
-              enabled: true,
-              exitId: config.id,
-              since: new Date().toISOString(),
+              ...(input.importConfig.activate !== false
+                ? { enabled: true, exitId: config.id, since: new Date().toISOString() }
+                : {}),
             };
           }
           if (input.removeExitId?.startsWith(CONFIG_EXIT_PREFIX)) {
@@ -1423,8 +1611,81 @@ export const makeNetworkService = (options?: {
         }),
       );
 
+    const failedCheck = (reason: string): NetworkProxyCheck => ({
+      status: "failed",
+      reason,
+      at: new Date().toISOString(),
+    });
+
+    /** "Sites see" through a saved config or link this computer doesn't go out through: a short-lived engine of its own. */
+    const checkConfigAside = (config: StoredConfig) =>
+      Effect.promise(async (): Promise<NetworkProxyCheck> => {
+        const plan = tunnelConfigFor(stored, { kind: "config", id: config.id, config });
+        if (!plan || !("config" in plan)) {
+          return failedCheck(plan?.blocked ?? "This exit can't be checked.");
+        }
+        const aside = runtimeFor(plan.engine);
+        try {
+          await aside.setDesired(plan.config, plan.key);
+          const deadline = Date.now() + CHECK_ASIDE_TIMEOUT_MS;
+          while (Date.now() < deadline) {
+            const status = aside.snapshot().status;
+            if (status === "on") return await runCheck(socksUpstreamOf(aside) as UpstreamProxy);
+            if (status === "down" && aside.snapshot().error) break;
+            await new Promise((resolve) => setTimeout(resolve, 250));
+          }
+          return failedCheck(aside.snapshot().error ?? "The exit doesn't answer.");
+        } catch {
+          return failedCheck("The exit doesn't answer.");
+        } finally {
+          await aside.close();
+        }
+      });
+
+    const checkExit = (exitId: string) =>
+      Effect.gen(function* () {
+        if (
+          exitId === NETWORK_PROXY_EXIT_ID ||
+          exitId.startsWith(NETWORK_EXTRA_PROXY_EXIT_PREFIX)
+        ) {
+          yield* lock.withPermits(1)(recheckProxy(exitId));
+          const latest = proxyCheckOf(stored, exitId);
+          if (!latest) {
+            return yield* Effect.fail(new NetworkInputError("That proxy isn't here any more."));
+          }
+          return latest;
+        }
+        const config = stored.configs.find((c) => c.id === exitId);
+        if (!config) {
+          return yield* Effect.fail(new NetworkInputError("That exit isn't here any more."));
+        }
+        if (effectiveExit(stored)?.id === exitId) {
+          const snapshot = activeRuntime().snapshot();
+          if (snapshot.status !== "on") {
+            return failedCheck(snapshot.error ?? "The exit doesn't answer yet.");
+          }
+          yield* lock.withPermits(1)(recheckTunnel);
+          return stored.tunnelCheckExit === exitId && stored.tunnelCheck
+            ? stored.tunnelCheck
+            : failedCheck("The exit doesn't answer.");
+        }
+        const result = yield* checkConfigAside(config);
+        yield* lock.withPermits(1)(
+          Effect.gen(function* () {
+            if (!stored.configs.some((c) => c.id === exitId && c.conf === config.conf)) return;
+            stored = {
+              ...stored,
+              configs: stored.configs.map((c) => (c.id === exitId ? { ...c, check: result } : c)),
+            };
+            yield* persist(stored);
+          }),
+        );
+        return result;
+      });
+
     const check: NetworkServiceShape["check"] = (input) =>
       Effect.gen(function* () {
+        if (input.exitId !== undefined && !input.proxy) return yield* checkExit(input.exitId);
         if (!input.proxy) {
           const effective = effectiveExit(stored);
           const targetId = effective?.kind === "proxy" ? effective.id : NETWORK_PROXY_EXIT_ID;
@@ -1478,7 +1739,7 @@ export const makeNetworkService = (options?: {
                 ),
               );
               if (!started) return null;
-              slot = { exitId, bridge: started, runtime: null, refCount: 0 };
+              slot = { exitId, bridge: started, runtime: null, engine: null, refCount: 0 };
               exitSlots.set(exitId, slot);
             }
             slot.refCount += 1;
@@ -1561,6 +1822,21 @@ function makeLoggedRuntime(binary: string | null): TunnelRuntime {
   });
 }
 
+function makeLoggedLinkRuntime(
+  locate: () => Promise<string>,
+  dir: string | null,
+): TunnelRuntime<SingBoxOutbound> {
+  return makeTunnelRuntime<SingBoxOutbound>({
+    binary: null,
+    locate,
+    start: ({ binary, onLog }) =>
+      startSingBox({ binary, dir: dir ?? "", ...(onLog ? { onLog } : {}) }),
+    log: (message, fields) => {
+      Effect.runFork(Effect.logWarning(message).pipe(Effect.annotateLogs(fields ?? {})));
+    },
+  });
+}
+
 export const NetworkServiceLive = Layer.effect(
   NetworkService,
   Effect.gen(function* () {
@@ -1570,6 +1846,8 @@ export const NetworkServiceLive = Layer.effect(
       // Only the desktop app has a browser panel of its own (Electron).
       browserProxyPath:
         config.mode === "desktop" ? join(config.stateDir, BROWSER_PROXY_FILE) : null,
+      // Share-link exits: sing-box, downloaded here on first use.
+      singBox: { dir: join(config.stateDir, "engines") },
       consoleClient: (deviceId) =>
         settings.getSettings.pipe(
           Effect.map((current) => {

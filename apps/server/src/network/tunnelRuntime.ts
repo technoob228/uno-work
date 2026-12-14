@@ -14,13 +14,39 @@
 import type { NetworkTransport } from "@t3tools/contracts";
 
 import { registerKnownSecret } from "../secretRedaction.ts";
-import {
-  type UnoNetConfig,
-  type UnoNetEngine,
-  type UnoNetEngineStatus,
-  type UnoNetStatus,
-  startUnoNet,
-} from "./unoNet.ts";
+import { type UnoNetConfig, type UnoNetEngineStatus, startUnoNet } from "./unoNet.ts";
+
+/** What the runtime reads from an engine's status (uno-net's `GET /v1/status`, sing-box's probe). */
+export interface TunnelEngineStatus {
+  readonly status: UnoNetEngineStatus;
+  readonly configured: boolean;
+  readonly activeProtocol?: NetworkTransport;
+  readonly since?: string;
+  readonly latencyMs?: number;
+  readonly error?: string;
+}
+
+/**
+ * One tunnel engine process: uno-net (WireGuard / AmneziaWG, `unoNet.ts`) or
+ * sing-box (share links, `singBox.ts`). Entered through a SOCKS5 on loopback
+ * with a token; refuses everything while its exit isn't up.
+ */
+export interface TunnelEngine<C> {
+  readonly socks: { readonly host: string; readonly port: number };
+  readonly socksToken: string;
+  readonly version: string | null;
+  readonly status: () => Promise<TunnelEngineStatus>;
+  readonly apply: (config: C) => Promise<TunnelEngineStatus>;
+  readonly clear: () => Promise<void>;
+  /** Called once when the process is gone (crash or stop). */
+  readonly onExit: (listener: (reason: string) => void) => void;
+  readonly stop: () => Promise<void>;
+}
+
+export type StartTunnelEngine<C> = (input: {
+  readonly binary: string;
+  readonly onLog?: (line: string) => void;
+}) => Promise<TunnelEngine<C>>;
 
 export interface TunnelSnapshot {
   /** off — nothing wanted; else the engine's view (connecting while it starts). */
@@ -32,9 +58,9 @@ export interface TunnelSnapshot {
   readonly error: string | null;
 }
 
-export interface TunnelRuntime {
+export interface TunnelRuntime<C = UnoNetConfig> {
   /** null — stop. `key` names the config: the same key again changes nothing. */
-  readonly setDesired: (config: UnoNetConfig | null, key: string | null) => Promise<void>;
+  readonly setDesired: (config: C | null, key: string | null) => Promise<void>;
   readonly snapshot: () => TunnelSnapshot;
   /** The engine's SOCKS while it runs; null while there's no engine. */
   readonly socks: () => {
@@ -65,6 +91,10 @@ export const TRANSPORT_LABEL: Record<NetworkTransport, string> = {
   wireguard: "WireGuard",
   amneziawg: "AmneziaWG",
   openvpn: "OpenVPN",
+  vless: "VLESS",
+  hysteria2: "Hysteria2",
+  shadowsocks: "Shadowsocks",
+  trojan: "Trojan",
 };
 
 /**
@@ -72,7 +102,7 @@ export const TRANSPORT_LABEL: Record<NetworkTransport, string> = {
  * it short). It names protocols by their ids ("over wireguard"); the panel
  * writes them as their names.
  */
-export function engineError(status: Pick<UnoNetStatus, "error">): string | null {
+export function engineError(status: Pick<TunnelEngineStatus, "error">): string | null {
   if (!status.error) return null;
   const first = (status.error.split("\n")[0] ?? status.error)
     .trim()
@@ -86,20 +116,26 @@ export function engineError(status: Pick<UnoNetStatus, "error">): string | null 
   return /[.!?…]$/.test(sentence) ? sentence : `${sentence}.`;
 }
 
-export function makeTunnelRuntime(options: {
-  /** Path of uno-net; null — not installed. */
+export function makeTunnelRuntime<C = UnoNetConfig>(options: {
+  /** Path of the engine; null — not installed (unless `locate` finds it). */
   readonly binary: string | null;
-  readonly start?: typeof startUnoNet;
+  /**
+   * Finds (or downloads) the engine when it's first needed; throws an Error
+   * whose message is a sentence for the person. Wins over `binary`.
+   */
+  readonly locate?: () => Promise<string>;
+  /** uno-net by default. */
+  readonly start?: StartTunnelEngine<C>;
   readonly pollMs?: number;
   readonly log?: (message: string, fields?: Record<string, unknown>) => void;
-}): TunnelRuntime {
-  const start = options.start ?? startUnoNet;
+}): TunnelRuntime<C> {
+  const start = options.start ?? (startUnoNet as unknown as StartTunnelEngine<C>);
   const pollMs = options.pollMs ?? POLL_MS;
   const log = options.log ?? (() => {});
-  let desired: { config: UnoNetConfig; key: string } | null = null;
+  let desired: { config: C; key: string } | null = null;
   let applied: string | null = null;
-  let engine: UnoNetEngine | null = null;
-  let starting: Promise<UnoNetEngine | null> | null = null;
+  let engine: TunnelEngine<C> | null = null;
+  let starting: Promise<TunnelEngine<C> | null> | null = null;
   let snapshot: TunnelSnapshot = OFF;
   let restarts = 0;
   let poller: ReturnType<typeof setInterval> | null = null;
@@ -113,7 +149,7 @@ export function makeTunnelRuntime(options: {
     if (changed) for (const listener of listeners) listener();
   };
 
-  const fromEngine = (status: UnoNetStatus): TunnelSnapshot => ({
+  const fromEngine = (status: TunnelEngineStatus): TunnelSnapshot => ({
     status: !status.configured || status.status === "off" ? "connecting" : status.status,
     activeProtocol: status.activeProtocol ?? null,
     latencyMs: typeof status.latencyMs === "number" ? status.latencyMs : null,
@@ -136,22 +172,27 @@ export function makeTunnelRuntime(options: {
     }
   };
 
-  const ensureEngine = async (): Promise<UnoNetEngine | null> => {
+  const ensureEngine = async (): Promise<TunnelEngine<C> | null> => {
     if (engine) return engine;
     if (starting) return starting;
-    if (!options.binary) {
+    const locate = options.locate;
+    const binary = options.binary;
+    if (!locate && !binary) {
       emit({ ...OFF, status: "down", error: ENGINE_MISSING_MESSAGE });
       return null;
     }
-    const binary = options.binary;
-    starting = start({
-      binary,
-      onLog: (line) => {
-        // uno-net logs JSON (slog) with no secrets; keep warnings and errors.
-        if (/"level":"(WARN|ERROR)"/.test(line))
-          log("network: engine", { line: line.slice(0, 500) });
-      },
-    })
+    starting = (locate ? locate() : Promise.resolve(binary as string))
+      .then((path) =>
+        start({
+          binary: path,
+          onLog: (line) => {
+            // uno-net logs JSON (slog), sing-box plain lines; keep warnings and errors
+            // (both pass the log redaction, which knows every key of the exit).
+            if (/"level":"(WARN|ERROR)"|\b(?:WARN|ERROR|FATAL)\b/.test(line))
+              log("network: engine", { line: line.slice(0, 500) });
+          },
+        }),
+      )
       .then((started) => {
         registerKnownSecret(started.socksToken);
         engine = started;
