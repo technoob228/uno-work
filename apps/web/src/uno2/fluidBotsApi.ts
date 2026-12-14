@@ -21,6 +21,7 @@ import type {
   CreateMemoryFactInput,
   DistillMemoryResponse,
   ImportHermesInput,
+  KnowledgeProjectsResponse,
   MemoryFact,
   RunBotScheduleResponse,
   SendBotMessageInput,
@@ -84,6 +85,8 @@ export interface FluidBotsClient {
   readonly patchWorkspaceUI: (patch: WorkspaceUIPatch) => Promise<WorkspaceUISettings>;
   readonly undoWorkspaceUI: () => Promise<WorkspaceUIUndoResponse>;
   readonly resetWorkspaceUI: () => Promise<WorkspaceUISettings>;
+  /** Auto-indexed projects from Claude/Codex/Gemini chats & git (`/v1/knowledge/projects`). */
+  readonly getKnowledgeProjects: () => Promise<KnowledgeProjectsResponse>;
 }
 
 export function isActiveBotTask(task: Pick<BotTask, "status">): boolean {

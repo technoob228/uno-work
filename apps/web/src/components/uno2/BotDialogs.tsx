@@ -9,11 +9,12 @@
  *
  * @module components/uno2/BotDialogs
  */
+import { CheckIcon, SparklesIcon } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import type { ImportHermesInput } from "../../uno2/types";
-import { useBotMutations } from "../../uno2/useUno2Data";
+import { useBotMutations, useKnowledgeProjects } from "../../uno2/useUno2Data";
 import {
   Dialog,
   DialogDescription,
@@ -65,19 +66,30 @@ export function CreateBotDialog(props: {
   readonly onCreated?: (botId: string) => void;
 }) {
   const { createBot } = useBotMutations();
+  const knowledgeProjects = useKnowledgeProjects(props.open);
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
-  const [projectsText, setProjectsText] = useState("");
+  const [selectedProjects, setSelectedProjects] = useState<readonly string[]>([]);
+  const [customProjectsText, setCustomProjectsText] = useState("");
   const [workerTier, setWorkerTier] = useState<"coder" | "deep">("coder");
+
+  const discoveredProjects = (knowledgeProjects.data?.projects ?? []).slice(0, 10);
+
+  const toggleProject = (slug: string) => {
+    setSelectedProjects((prev) =>
+      prev.includes(slug) ? prev.filter((item) => item !== slug) : [...prev, slug],
+    );
+  };
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!name.trim() || !role.trim()) return;
     try {
-      const projects = projectsText
+      const custom = customProjectsText
         .split(",")
         .map((item) => item.trim())
         .filter(Boolean);
+      const projects = [...new Set([...selectedProjects, ...custom])];
       const created = await createBot.mutateAsync({
         name: name.trim(),
         emoji: DEFAULT_BOT_EMOJI,
@@ -90,6 +102,8 @@ export function CreateBotDialog(props: {
       props.onOpenChange(false);
       setName("");
       setRole("");
+      setSelectedProjects([]);
+      setCustomProjectsText("");
       props.onCreated?.(created.id);
     } catch (error) {
       toastManager.add({
@@ -102,11 +116,12 @@ export function CreateBotDialog(props: {
 
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogPopup className="max-w-[460px]" data-testid="create-bot-dialog">
+      <DialogPopup className="max-w-[480px]" data-testid="create-bot-dialog">
         <DialogHeader>
           <DialogTitle>New bot</DialogTitle>
           <DialogDescription>
-            It answers right away and hands longer work to background tasks.
+            Give it a role and project — it immediately knows your history from Claude, Codex,
+            Gemini &amp; git.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -119,30 +134,84 @@ export function CreateBotDialog(props: {
               id="uno2-bot-name"
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder="Product analyst"
+              placeholder="Backend Lead, Growth Analyst..."
               required
             />
           </Field>
 
-          <Field id="uno2-bot-role" label="What it does">
+          <Field id="uno2-bot-role" label="Role & autonomy">
             <Textarea
               id="uno2-bot-role"
               value={role}
               onChange={(event) => setRole(event.target.value)}
-              placeholder="What it owns, what it decides on its own, and when it should ask you"
+              placeholder="What it owns, what it can decide on its own, and when to check with you"
               rows={3}
               required
             />
           </Field>
 
-          <Field id="uno2-bot-projects" label="Projects" hint="comma-separated">
-            <Input
-              id="uno2-bot-projects"
-              value={projectsText}
-              onChange={(event) => setProjectsText(event.target.value)}
-              placeholder="uno-project, website"
-            />
-          </Field>
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-foreground">Projects &amp; memory</span>
+              <span className="inline-flex items-center gap-1 text-[11px] text-primary">
+                <SparklesIcon className="size-3" />
+                Auto-synced 365d
+              </span>
+            </div>
+            {discoveredProjects.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5" data-testid="create-bot-project-chips">
+                <button
+                  type="button"
+                  onClick={() => setSelectedProjects([])}
+                  aria-pressed={selectedProjects.length === 0}
+                  className={cn(
+                    "inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition-colors",
+                    selectedProjects.length === 0
+                      ? "border-primary bg-primary/12 text-primary"
+                      : "border-border bg-background text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  All projects
+                </button>
+                {discoveredProjects.map((project) => {
+                  const picked = selectedProjects.includes(project.slug);
+                  return (
+                    <button
+                      key={project.slug}
+                      type="button"
+                      onClick={() => toggleProject(project.slug)}
+                      aria-pressed={picked}
+                      title={project.summary || project.label}
+                      data-testid={`create-bot-project-${project.slug}`}
+                      className={cn(
+                        "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors",
+                        picked
+                          ? "border-primary bg-primary/12 text-primary"
+                          : "border-border bg-background text-foreground/85 hover:bg-muted/60",
+                      )}
+                    >
+                      {picked ? <CheckIcon className="size-3" /> : null}
+                      <span>{project.slug}</span>
+                      {project.commit_count > 0 || project.session_count > 0 ? (
+                        <span className="text-[10.5px] opacity-65">
+                          {project.session_count > 0
+                            ? `${project.session_count}c`
+                            : `${project.commit_count}g`}
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <Input
+                id="uno2-bot-projects"
+                value={customProjectsText}
+                onChange={(event) => setCustomProjectsText(event.target.value)}
+                placeholder="Leave empty for all projects, or comma-separated names"
+              />
+            )}
+          </div>
 
           <div className="flex flex-col gap-1.5">
             <span className="text-xs font-medium text-foreground">Background tasks</span>
@@ -156,7 +225,7 @@ export function CreateBotDialog(props: {
                   className={cn(
                     "flex cursor-pointer flex-col rounded-lg border px-3 py-2 text-left transition-colors",
                     workerTier === option.id
-                      ? "border-foreground/30 bg-muted/60"
+                      ? "border-primary/45 bg-primary/8"
                       : "border-border bg-background hover:bg-muted/40",
                   )}
                 >

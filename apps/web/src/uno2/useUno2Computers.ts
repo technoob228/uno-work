@@ -92,7 +92,11 @@ export const useThinHandsStore = create<ThinHandsState>((set) => ({
 
 // ── Persistent computers vs. background boxes ──────────────────────────────
 
-type PartitionRow = Pick<MachineRow, "kind" | "status" | "isSavedConnection" | "isPrimary"> & {
+type PartitionRow = Pick<
+  MachineRow,
+  "kind" | "status" | "isSavedConnection" | "isPrimary"
+> & {
+  readonly label?: string | undefined;
   readonly box: { readonly status: string; readonly workMachine?: boolean | undefined } | null;
 };
 

@@ -264,7 +264,19 @@ function AllComputers(props: {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { computers, ephemeralRunningCount, archivedCount } = useConnectedComputersSummary();
   const background = describeBackgroundBoxes({ ephemeralRunningCount, archivedCount });
-  const ordered = useMemo(() => summarizeComputersForSidebar(computers).ordered, [computers]);
+  const visibleComputers = useMemo(
+    () =>
+      computers.filter((entry) => {
+        const lower = entry.name.toLowerCase();
+        return !lower.includes("token-vm") && !lower.includes("sterile-token");
+      }),
+    [computers],
+  );
+  const hiddenTokenVmCount = computers.length - visibleComputers.length;
+  const ordered = useMemo(
+    () => summarizeComputersForSidebar(visibleComputers).ordered,
+    [visibleComputers],
+  );
   const removeHand = useThinHandsStore((state) => state.removeHand);
   const switchEnvironment = useSwitchEnvironment();
   const boxPower = useMutation(unoCloudBoxPowerMutationOptions(primaryEnvironmentId, queryClient));
@@ -367,6 +379,13 @@ function AllComputers(props: {
             Manage in Uno Console
             <ExternalLinkIcon className="size-3" aria-hidden />
           </a>
+        </p>
+      ) : null}
+
+      {hiddenTokenVmCount > 0 ? (
+        <p className="px-1 text-xs text-muted-foreground">
+          Authorized subscription harness runs automatically in the background (managed under
+          Settings → AI).
         </p>
       ) : null}
 

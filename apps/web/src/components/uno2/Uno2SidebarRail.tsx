@@ -9,7 +9,6 @@ import {
   BotIcon,
   FolderIcon,
   HouseIcon,
-  LayoutGridIcon,
   PanelLeftIcon,
   SearchIcon,
   SettingsIcon,
@@ -127,14 +126,6 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
           testId="uno2-rail-bots"
         >
           <BotIcon />
-        </Uno2RailButton>
-        <Uno2RailButton
-          label="Apps"
-          active={activeEntity === "apps"}
-          onClick={() => void navigate({ to: "/apps" })}
-          testId="uno2-rail-apps"
-        >
-          <LayoutGridIcon />
         </Uno2RailButton>
         <Uno2RailButton
           label="Files"

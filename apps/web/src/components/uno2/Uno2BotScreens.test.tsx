@@ -262,8 +262,9 @@ describe("Message cards", () => {
         onChoose={async () => undefined}
       />,
     );
-    expect(html).toContain("Answered · the task picked up from here.");
-    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain("Q?");
+    expect(html).toContain("Yes");
+    expect(html).toContain("Details");
   });
 
   it("answers with an option's value, else its label", () => {

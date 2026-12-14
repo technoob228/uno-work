@@ -764,6 +764,23 @@ export interface WorkspaceLook {
   readonly sidebar: "plain" | "tinted";
   readonly density: "normal" | "compact";
   readonly text_size: "s" | "m" | "l";
+  /** Optional sanitized CSS authored by an agent or the person to restyle workspace chrome. */
+  readonly custom_css?: string;
+}
+
+export interface KnowledgeProjectInfo {
+  readonly slug: string;
+  readonly label: string;
+  readonly summary: string;
+  readonly last_activity: string;
+  readonly commit_count: number;
+  readonly session_count: number;
+}
+
+export interface KnowledgeProjectsResponse {
+  readonly projects: readonly KnowledgeProjectInfo[];
+  readonly total_chunks: number;
+  readonly updated_at: string;
 }
 
 export interface WorkspaceChangeMeta {

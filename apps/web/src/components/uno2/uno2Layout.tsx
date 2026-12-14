@@ -150,15 +150,42 @@ export function Uno2IconTile(props: { readonly children: ReactNode }) {
   );
 }
 
-/** One-letter monochrome monogram used for bots instead of emoji. */
-export function BotMonogram(props: { readonly name: string; readonly size?: "sm" | "md" }) {
+const BOT_AVATAR_PALETTES = [
+  "bg-indigo-500/14 text-indigo-700 ring-indigo-500/25 dark:bg-indigo-400/18 dark:text-indigo-200 dark:ring-indigo-400/30",
+  "bg-emerald-500/14 text-emerald-700 ring-emerald-500/25 dark:bg-emerald-400/18 dark:text-emerald-200 dark:ring-emerald-400/30",
+  "bg-violet-500/14 text-violet-700 ring-violet-500/25 dark:bg-violet-400/18 dark:text-violet-200 dark:ring-violet-400/30",
+  "bg-sky-500/14 text-sky-700 ring-sky-500/25 dark:bg-sky-400/18 dark:text-sky-200 dark:ring-sky-400/30",
+  "bg-amber-500/14 text-amber-800 ring-amber-500/25 dark:bg-amber-400/18 dark:text-amber-200 dark:ring-amber-400/30",
+  "bg-rose-500/14 text-rose-700 ring-rose-500/25 dark:bg-rose-400/18 dark:text-rose-200 dark:ring-rose-400/30",
+] as const;
+
+function botPaletteFor(name: string): string {
+  const clean = name.trim().toLowerCase();
+  if (clean.startsWith("cooper")) return BOT_AVATAR_PALETTES[0];
+  if (clean.startsWith("uno")) return BOT_AVATAR_PALETTES[1];
+  if (clean.startsWith("seer")) return BOT_AVATAR_PALETTES[2];
+  let hash = 0;
+  for (let i = 0; i < clean.length; i += 1) {
+    hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
+  }
+  return BOT_AVATAR_PALETTES[hash % BOT_AVATAR_PALETTES.length]!;
+}
+
+/** Tasteful color-coded rounded monogram for bots (zero side stripes, zero emoji). */
+export function BotMonogram(props: {
+  readonly name: string;
+  readonly size?: "sm" | "md";
+  readonly className?: string;
+}) {
   const letter = props.name.trim().charAt(0).toUpperCase() || "B";
   return (
     <span
       aria-hidden
       className={cn(
-        "grid shrink-0 place-items-center rounded-full border border-border bg-background font-medium text-foreground/70",
+        "grid shrink-0 place-items-center rounded-full font-semibold ring-1 ring-inset",
+        botPaletteFor(props.name),
         props.size === "md" ? "size-7 text-xs" : "size-5 text-[10px]",
+        props.className,
       )}
     >
       {letter}
@@ -166,14 +193,14 @@ export function BotMonogram(props: { readonly name: string; readonly size?: "sm"
   );
 }
 
-/** Switch override: checked state in foreground ink, never the indigo brand fill. */
-export const CALM_SWITCH_CLASS = "data-checked:bg-foreground";
+/** Switch override: respects the active accent (indigo by default). */
+export const CALM_SWITCH_CLASS = "data-checked:bg-primary";
 
 const PRIMARY_CLASS =
-  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-foreground px-3 text-[13px] font-medium text-background transition-colors hover:bg-foreground/90 disabled:cursor-default disabled:opacity-50 [&_svg]:size-3.5";
+  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-[13px] font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 disabled:cursor-default disabled:opacity-50 [&_svg]:size-3.5";
 
 export const QUIET_BUTTON_CLASS =
-  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-[13px] font-medium text-foreground transition-colors hover:bg-muted/50 disabled:cursor-default disabled:opacity-50 [&_svg]:size-3.5";
+  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-[13px] font-medium text-foreground transition-colors hover:bg-muted/60 disabled:cursor-default disabled:opacity-50 [&_svg]:size-3.5";
 
 export function PrimaryButton({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
   return <button type="button" {...props} className={cn(PRIMARY_CLASS, className)} />;

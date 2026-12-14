@@ -225,10 +225,12 @@ export function HomeBotDocWidget(props: { readonly block: WorkspaceBlock }) {
     if (resolved.botId) openDoc(resolved.botId, resolved.docId);
   };
   if (resolved.doc?.kind === "html") {
+    const homeHeight =
+      props.block.size === "l" ? 420 : props.block.size === "s" ? 240 : 340;
     return (
       <div
         className="overflow-hidden rounded-lg"
-        style={{ height: sidebarWidgetHeight(props.block.size ?? "m") }}
+        style={{ height: homeHeight }}
         data-testid={`home-bot-doc-${resolved.docId}`}
       >
         <HtmlRenderDocument

@@ -75,6 +75,7 @@ export const uno2QueryKeys = {
   taskTrace: (botId: string, taskId: string) =>
     ["uno2", "bots", botId, "tasks", taskId, "trace"] as const,
   inbox: ["uno2", "inbox"] as const,
+  knowledgeProjects: ["uno2", "knowledge-projects"] as const,
   workConnectors: ["uno2", "work-connectors"] as const,
   aiSources: ["uno2", "ai-sources"] as const,
 };
@@ -751,4 +752,15 @@ export function useAISourcesMutations() {
   });
 
   return { createSource, updateSource, deleteSource, updatePolicy, reportQuota };
+}
+
+/** Auto-indexed projects discovered from Claude/Codex/Gemini chats & git history. */
+export function useKnowledgeProjects(enabled = true) {
+  return useQuery({
+    queryKey: uno2QueryKeys.knowledgeProjects,
+    queryFn: () => getSharedFluidBotsClient().getKnowledgeProjects(),
+    enabled,
+    staleTime: 60_000,
+    retry: retryUnlessAuth,
+  });
 }

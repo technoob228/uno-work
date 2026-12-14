@@ -93,9 +93,9 @@ export function ChoiceOptions(props: {
               className={cn(
                 "flex w-full items-start gap-3 rounded-lg border px-3.5 py-2.5 text-left transition-colors",
                 chosen
-                  ? "border-foreground/35 bg-secondary"
+                  ? "border-primary/40 bg-primary/8"
                   : option.recommended && !locked
-                    ? "border-foreground/25 bg-secondary/60 hover:bg-muted"
+                    ? "border-primary/30 bg-primary/5 hover:bg-primary/10"
                     : "border-border bg-background hover:bg-muted",
                 locked && !chosen && "opacity-50",
                 !locked && !props.busy ? "cursor-pointer" : "cursor-default",
@@ -112,9 +112,9 @@ export function ChoiceOptions(props: {
                 ) : null}
               </span>
               {chosen ? (
-                <CheckIcon className="mt-0.5 size-4 shrink-0 text-foreground" />
+                <CheckIcon className="mt-0.5 size-4 shrink-0 text-primary" />
               ) : option.recommended && !locked ? (
-                <span className="mt-0.5 shrink-0 text-[11px] text-muted-foreground">
+                <span className="mt-0.5 shrink-0 rounded-full bg-primary/12 px-2 py-0.5 text-[10.5px] font-medium text-primary">
                   Recommended
                 </span>
               ) : null}
@@ -140,7 +140,7 @@ export function ChoiceOptions(props: {
             className={cn(
               "inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-colors [&_svg]:size-3.5",
               solid
-                ? "bg-foreground text-background hover:bg-foreground/90"
+                ? "bg-primary text-primary-foreground shadow-xs hover:bg-primary/90"
                 : "border border-border bg-background text-foreground hover:bg-muted",
               locked && !chosen && "opacity-50",
               !locked && !props.busy ? "cursor-pointer" : "cursor-default",
@@ -162,6 +162,7 @@ function ChoiceCardView(props: {
 }) {
   const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const selected = props.card.selected ?? picked;
   const closed = isChoiceCardClosed(props.card, props.taskById);
   const locked = selected !== null || closed;
@@ -179,12 +180,65 @@ function ChoiceCardView(props: {
     }
   };
 
+  // Historical answered or closed cards collapse to one clean, scannable row
+  // unless explicitly expanded (prevents old choice walls from cluttering chat).
+  if (locked && !busy && !expanded) {
+    const selectedLabel =
+      selected !== null
+        ? (props.card.options.find(
+            (opt) => choiceAnswer(opt) === selected || opt.label === selected,
+          )?.label ?? selected)
+        : null;
+    return (
+      <div
+        className="flex items-center gap-2.5 rounded-xl border border-border/80 bg-muted/35 px-3.5 py-2 text-xs"
+        data-testid={`bot-choice-card-${props.card.id}`}
+      >
+        {selectedLabel ? (
+          <CheckIcon className="size-3.5 shrink-0 text-primary" />
+        ) : (
+          <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
+        )}
+        <span className="min-w-0 flex-1 truncate text-muted-foreground">{props.card.question}</span>
+        {selectedLabel ? (
+          <span className="shrink-0 rounded-md bg-background px-2 py-0.5 font-medium text-foreground ring-1 ring-border">
+            {selectedLabel}
+          </span>
+        ) : (
+          <span className="shrink-0 text-muted-foreground" data-testid="bot-choice-closed">
+            Closed
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={() => setExpanded(true)}
+          className="shrink-0 cursor-pointer text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+        >
+          Details
+        </button>
+      </div>
+    );
+  }
+
   return (
     <section
-      className="rounded-xl border border-border bg-card p-4"
+      className="rounded-xl border border-border bg-card p-4 shadow-2xs"
       data-testid={`bot-choice-card-${props.card.id}`}
     >
-      <p className="text-[14px] font-medium leading-snug text-foreground">{props.card.question}</p>
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-[14px] font-medium leading-snug text-foreground">
+          {props.card.question}
+        </p>
+        {locked && expanded ? (
+          <button
+            type="button"
+            onClick={() => setExpanded(false)}
+            className="shrink-0 cursor-pointer text-[11px] font-medium text-muted-foreground hover:text-foreground"
+          >
+            Hide
+          </button>
+        ) : null}
+      </div>
       <div className="mt-3">
         <ChoiceOptions
           options={props.card.options}

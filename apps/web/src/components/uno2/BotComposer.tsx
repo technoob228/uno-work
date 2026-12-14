@@ -40,6 +40,11 @@ import { type DictationDraft, resolveDictationInsert } from "../../hooks/dictati
 import { isDictationSupported, useDictation } from "../../hooks/useDictation";
 import { appendQuotesToPrompt, type ChatQuote, quoteSummary } from "../../lib/chatQuotes";
 import { cn } from "../../lib/utils";
+import { homeRecordingPrefill, homeSendCheck } from "../../screenRecording/homeRecording";
+import { RecordButton, screenRecordingAvailable } from "../../screenRecording/RecordButton";
+import { RecordingComposerCard } from "../../screenRecording/RecordingCards";
+import { appendRecordingToPrompt } from "../../screenRecording/recordingLogic";
+import { useScreenRecordingStore } from "../../screenRecording/recordingStore";
 import type { BotProfile } from "../../uno2/types";
 import {
   buildComposerPromptHistoryEntries,
@@ -50,6 +55,7 @@ import {
 } from "../chat/composerPromptHistory";
 import { DictationRetryChip, showDictationError } from "../chat/DictationRetry";
 import { toastManager } from "../ui/toast";
+import { useWorkspaceEnvironmentId } from "./WorkspaceComputerControls";
 
 export interface ComposerAttachment {
   readonly id: string;
@@ -235,11 +241,12 @@ function ActivePanelStrip(props: { readonly panel: ComposerActivePanel }) {
 export function BotComposer(props: {
   readonly botId?: string | undefined;
   readonly botName: string;
+  readonly environmentId?: string | null | undefined;
   readonly draft: string;
   readonly onDraftChange: (draft: string) => void;
   readonly busy: boolean;
   readonly onSend: (text: string) => Promise<boolean>;
-  /** First in the footer: Home's "who gets this" pill. */
+  /** First in the footer: optional extra control. */
   readonly toolbarStart?: ReactNode;
   readonly placeholder?: string;
   /** Focus the box when it appears or switches bots. */
@@ -259,6 +266,12 @@ export function BotComposer(props: {
   const [attachments, setAttachments] = useState<readonly ComposerAttachment[]>([]);
   const [draggingFiles, setDraggingFiles] = useState(false);
   const [dictationSupported, setDictationSupported] = useState(false);
+  const [recordingSupported, setRecordingSupported] = useState(false);
+  const workspaceEnvId = useWorkspaceEnvironmentId();
+  const effectiveEnvId = props.environmentId ?? workspaceEnvId ?? null;
+  const recordingKey = props.botId ? `bot:${props.botId}` : "home:bot";
+  const recording = useScreenRecordingStore((state) => state.items[recordingKey] ?? null);
+  const markRecordingPrefilled = useScreenRecordingStore((state) => state.markPrefilled);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const draftRef = useRef(props.draft);
@@ -274,7 +287,15 @@ export function BotComposer(props: {
 
   useEffect(() => {
     setDictationSupported(isDictationSupported());
+    setRecordingSupported(screenRecordingAvailable());
   }, []);
+
+  useEffect(() => {
+    const prefill = homeRecordingPrefill(recording, draftRef.current);
+    if (!recording || !prefill.mark) return;
+    markRecordingPrefilled(recording.threadKey);
+    if (prefill.text !== null) onDraftChangeRef.current(prefill.text);
+  }, [recording, markRecordingPrefilled]);
 
   const syncTextareaHeight = useCallback(() => {
     const el = textareaRef.current;
@@ -348,7 +369,11 @@ export function BotComposer(props: {
         : "Dictate";
 
   const quotes = props.quotes ?? [];
-  const hasContent = props.draft.trim().length > 0 || attachments.length > 0 || quotes.length > 0;
+  const hasContent =
+    props.draft.trim().length > 0 ||
+    attachments.length > 0 ||
+    quotes.length > 0 ||
+    recording !== null;
   // Never block Enter / follow-up sends while a previous turn is in flight: the
   // backend queues concurrent sends via Single-Flight 202.
   const canSend = hasContent;
@@ -356,14 +381,30 @@ export function BotComposer(props: {
   const send = async (event?: FormEvent) => {
     event?.preventDefault();
     if (!canSend) return;
+    if (recording) {
+      const check = homeSendCheck({
+        text: props.draft,
+        attachments: attachments.length + quotes.length,
+        recording,
+      });
+      if (check.kind === "blocked") {
+        toastManager.add({ type: "info", title: check.message });
+        return;
+      }
+    }
     historyPosRef.current = null;
     const withFiles = composeMessageWithAttachments(props.draft, attachments);
-    const finalPayload = appendQuotesToPrompt(withFiles, quotes);
+    const withQuotes = appendQuotesToPrompt(withFiles, quotes);
+    const takenRecording = recording
+      ? useScreenRecordingStore.getState().take(recordingKey)
+      : null;
+    const finalPayload = appendRecordingToPrompt(withQuotes, takenRecording?.forAgent ?? null);
     const currentAttachments = attachments;
     setAttachments([]);
     const sent = await props.onSend(finalPayload);
     if (!sent) {
       setAttachments((prev) => (prev.length === 0 ? currentAttachments : prev));
+      if (takenRecording) useScreenRecordingStore.getState().restore(takenRecording.item);
     }
   };
 
@@ -481,12 +522,17 @@ export function BotComposer(props: {
       className={cn(
         props.docked
           ? "bg-transparent"
-          : "rounded-2xl border border-border bg-card shadow-xs transition-colors focus-within:border-foreground/20",
-        draggingFiles && "border-foreground/45 bg-secondary/40",
+          : "rounded-2xl border border-border bg-card shadow-xs transition-colors focus-within:border-primary/40",
+        draggingFiles && "border-primary/60 bg-primary/5",
       )}
       data-testid="bot-composer"
     >
       {props.activePanel ? <ActivePanelStrip panel={props.activePanel} /> : null}
+      {recording ? (
+        <div className="px-3 pt-3">
+          <RecordingComposerCard item={recording} />
+        </div>
+      ) : null}
       {quotes.length > 0 || attachments.length > 0 ? (
         <div className="flex flex-wrap gap-1.5 px-3 pt-3" data-testid="bot-composer-attachments">
           {quotes.map((quote) => (
@@ -593,12 +639,20 @@ export function BotComposer(props: {
         {dictationSupported && dictation.canRetry && dictation.state === "idle" ? (
           <DictationRetryChip onRetry={dictation.retry} onDiscard={dictation.discardRetry} />
         ) : null}
+        {recordingSupported ? (
+          <RecordButton
+            threadKey={recordingKey}
+            environmentId={effectiveEnvId}
+            compact
+            disabled={!effectiveEnvId}
+          />
+        ) : null}
         <button
           type="submit"
           aria-label={props.busy && !canSend ? "Sending" : "Send"}
           disabled={!canSend}
           data-testid="bot-message-send"
-          className="ms-auto grid size-8 shrink-0 cursor-pointer place-items-center rounded-full bg-foreground text-background transition-colors hover:bg-foreground/90 disabled:cursor-default disabled:bg-foreground/15 disabled:text-background"
+          className="ms-auto grid size-8 shrink-0 cursor-pointer place-items-center rounded-full bg-primary text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 disabled:cursor-default disabled:bg-muted disabled:text-muted-foreground"
         >
           {props.busy && !canSend ? (
             <LoaderCircleIcon className="size-4 animate-spin" data-testid="bot-send-spinner" />

@@ -51,7 +51,7 @@ const CHANGE_KINDS: ReadonlySet<string> = new Set(["user", "preset", "bot", "res
 // ── Presets ──────────────────────────────────────────────────────────────────
 
 export const DEFAULT_WORKSPACE_LOOK: WorkspaceLook = {
-  accent: "graphite",
+  accent: "indigo",
   sidebar: "plain",
   density: "normal",
   text_size: "m",
@@ -178,17 +178,8 @@ export interface WorkspaceAccent {
   readonly darkPrimary: string;
 }
 
-/** Calm accents; graphite (the default) keeps Work monochrome. */
+/** Refined accents; indigo (the default) brings tasteful warmth & clarity, graphite keeps monochrome optional. */
 export const WORKSPACE_ACCENTS: readonly WorkspaceAccent[] = [
-  {
-    id: "graphite",
-    label: "Graphite",
-    hue: 270,
-    chroma: 0.01,
-    hex: "#2B2C31",
-    lightPrimary: "oklch(0.28 0.01 270)",
-    darkPrimary: "oklch(0.86 0.01 270)",
-  },
   {
     id: "indigo",
     label: "Indigo",
@@ -197,6 +188,15 @@ export const WORKSPACE_ACCENTS: readonly WorkspaceAccent[] = [
     hex: "#5457CF",
     lightPrimary: "oklch(0.52 0.16 273)",
     darkPrimary: "oklch(0.72 0.13 273)",
+  },
+  {
+    id: "graphite",
+    label: "Graphite",
+    hue: 270,
+    chroma: 0.01,
+    hex: "#2B2C31",
+    lightPrimary: "oklch(0.28 0.01 270)",
+    darkPrimary: "oklch(0.86 0.01 270)",
   },
   {
     id: "emerald",
@@ -245,7 +245,28 @@ export const WORKSPACE_ACCENTS: readonly WorkspaceAccent[] = [
   },
 ];
 
-export const DEFAULT_ACCENT: WorkspaceAccentPreset = "graphite";
+export const DEFAULT_ACCENT: WorkspaceAccentPreset = "indigo";
+export const MAX_CUSTOM_CSS_BYTES = 8192;
+
+/**
+ * Sanitizes agent/user custom CSS overrides (mirrors uno-fluid-bot/src/workspaceUi.ts):
+ * allows standard CSS rules & variables while blocking </style escape, @import,
+ * javascript:/expression/behavior, and remote/data url() loads.
+ */
+export function normalizeCustomCss(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const cleaned = raw
+    .replaceAll("\x00", "")
+    .replaceAll(/<\/style/gi, "")
+    .replaceAll(/@import\b[^;]*;?/gi, "")
+    .replaceAll(/expression\s*\(/gi, "")
+    .replaceAll(/behavior\s*:/gi, "")
+    .replaceAll(/javascript\s*:/gi, "")
+    .replaceAll(/url\s*\(\s*["']?\s*(?:https?:|\/\/|data:)/gi, "url(")
+    .trim();
+  if (!cleaned) return undefined;
+  return cleaned.length > MAX_CUSTOM_CSS_BYTES ? cleaned.slice(0, MAX_CUSTOM_CSS_BYTES) : cleaned;
+}
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 
@@ -626,6 +647,8 @@ export function normalizeWorkspaceLook(
   if (!raw || typeof raw !== "object") return { ...fallback };
   const rec = raw as Record<string, unknown>;
   const textSize = rec["text_size"];
+  const hasCustomCss = "custom_css" in rec;
+  const customCss = hasCustomCss ? normalizeCustomCss(rec["custom_css"]) : normalizeCustomCss(fallback.custom_css);
   return {
     accent: normalizeAccent(rec["accent"]) ?? fallback.accent,
     sidebar:
@@ -636,6 +659,7 @@ export function normalizeWorkspaceLook(
         : fallback.density,
     text_size:
       textSize === "s" || textSize === "m" || textSize === "l" ? textSize : fallback.text_size,
+    ...(customCss ? { custom_css: customCss } : {}),
   };
 }
 

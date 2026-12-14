@@ -85,10 +85,10 @@ describe("LookSection", () => {
     expect(html).toContain(">System<");
     expect(html).toContain("This device only");
 
-    // Accent: the seven calm presets, graphite chosen by default, plus a custom colour.
+    // Accent: the seven calm presets, indigo chosen by default, plus a custom colour.
     expect(WORKSPACE_ACCENTS.map((accent) => accent.label)).toEqual([
-      "Graphite",
       "Indigo",
+      "Graphite",
       "Emerald",
       "Amber",
       "Rose",
@@ -99,7 +99,7 @@ describe("LookSection", () => {
       expect(html).toContain(`data-testid="look-accent-${accent.id}"`);
       expect(html).toContain(`aria-label="${accent.label}"`);
     }
-    expect(html).toMatch(/aria-checked="true"[^>]*data-testid="look-accent-graphite"/);
+    expect(html).toMatch(/aria-checked="true"[^>]*data-testid="look-accent-indigo"/);
     expect(html).toContain('type="color"');
     expect(html).toContain('aria-label="Custom accent hex"');
     expect(html).toContain('placeholder="#2563EB"');
@@ -120,8 +120,9 @@ describe("LookSection", () => {
     expect(html).toContain("Customize sidebar blocks →");
     expect(html).toContain("Reorder, hide, or pin apps and bot docs.");
     expect(html).toContain(
-      "Accent, sidebar surface, density and text size sync across your devices.",
+      "Accent, sidebar surface, density, text size and custom CSS sync across your devices",
     );
+    expect(html).toContain('data-testid="look-custom-css"');
 
     // The default look: nothing to reset. Calm: no emoji chrome, no side stripes.
     expect(html).not.toContain('data-testid="look-reset"');
@@ -329,7 +330,7 @@ describe("app widgets wear the look (appendUnoThemeParams)", () => {
     const direct = themedWidgetSource(
       { kind: "direct", url: "https://app.example.com/widget" },
       "light",
-      "graphite",
+      "indigo",
     );
     // The default accent: the widget keeps its own colours, only the mode is passed.
     expect(direct).toEqual({

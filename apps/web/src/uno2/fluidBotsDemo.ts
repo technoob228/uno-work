@@ -936,6 +936,9 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
         changed_by: { kind: "reset", label: "You", summary },
       }).ui;
     },
+    async getKnowledgeProjects() {
+      return { projects: [], total_chunks: 0, updated_at: new Date().toISOString() };
+    },
   };
   return client;
 }

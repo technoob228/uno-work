@@ -29,6 +29,7 @@ import {
   contrastForegroundForHex,
   DEFAULT_WORKSPACE_LOOK,
   lookCss,
+  normalizeCustomCss,
   normalizeHexColor,
   resolveAccentHex,
   WORKSPACE_ACCENTS,
@@ -37,6 +38,7 @@ import {
 import { useWorkspaceUiStore } from "../uno2/workspaceUiStore";
 
 export const LOOK_STYLE_ID = "uno-look";
+export const CUSTOM_CSS_STYLE_ID = "uno-workspace-custom-css";
 export const HEX_INPUT_HINT = "Use #RRGGBB, e.g. #2563EB";
 
 /** The bits of `document` the look touches (a fake one in tests). */
@@ -56,6 +58,7 @@ export function applyLookToDocument(doc: LookDocument, look: WorkspaceLook | nul
   const root = doc.documentElement;
   if (!look) {
     doc.getElementById(LOOK_STYLE_ID)?.remove();
+    doc.getElementById(CUSTOM_CSS_STYLE_ID)?.remove();
     delete root.dataset["unoDensity"];
     delete root.dataset["unoSidebar"];
     return;
@@ -68,6 +71,18 @@ export function applyLookToDocument(doc: LookDocument, look: WorkspaceLook | nul
   }
   const css = lookCss(look);
   if (style.textContent !== css) style.textContent = css;
+  const customCss = normalizeCustomCss(look.custom_css);
+  const existingCustom = doc.getElementById(CUSTOM_CSS_STYLE_ID) as HTMLStyleElement | null;
+  if (customCss) {
+    const customEl = existingCustom ?? doc.createElement("style");
+    if (!existingCustom) {
+      customEl.id = CUSTOM_CSS_STYLE_ID;
+      doc.head.append(customEl);
+    }
+    if (customEl.textContent !== customCss) customEl.textContent = customCss;
+  } else {
+    existingCustom?.remove();
+  }
   root.dataset["unoDensity"] = look.density;
   root.dataset["unoSidebar"] = look.sidebar;
 }
@@ -395,8 +410,93 @@ function AccentPicker(props: {
 // ── Section ──────────────────────────────────────────────────────────────────
 
 export function lookDiffersFromDefault(look: WorkspaceLook): boolean {
-  return (Object.keys(DEFAULT_WORKSPACE_LOOK) as Array<keyof WorkspaceLook>).some(
-    (key) => look[key] !== DEFAULT_WORKSPACE_LOOK[key],
+  return (
+    Boolean(look.custom_css) ||
+    (Object.keys(DEFAULT_WORKSPACE_LOOK) as Array<keyof WorkspaceLook>).some(
+      (key) => look[key] !== DEFAULT_WORKSPACE_LOOK[key],
+    )
+  );
+}
+
+function CustomCssRow(props: {
+  readonly customCss: string;
+  readonly onSave: (css: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState(props.customCss);
+  const hasCss = props.customCss.trim().length > 0;
+
+  useEffect(() => {
+    setDraft(props.customCss);
+  }, [props.customCss]);
+
+  return (
+    <div className="px-4 py-3.5 sm:px-5" data-testid="look-custom-css">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h3 className="text-[13px] font-medium text-foreground">Agent &amp; custom CSS</h3>
+            {hasCss ? (
+              <span className="rounded-full bg-primary/12 px-2 py-0.5 text-[10.5px] font-medium text-primary">
+                Active
+              </span>
+            ) : null}
+          </div>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Ask any bot to restyle the sidebar, cards or layout — or edit CSS directly.
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {hasCss ? (
+            <button
+              type="button"
+              onClick={() => {
+                props.onSave("");
+                setDraft("");
+              }}
+              data-testid="look-custom-css-clear"
+              className="inline-flex h-7 cursor-pointer items-center rounded-md border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+            >
+              Clear
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setOpen((prev) => !prev)}
+            data-testid="look-custom-css-toggle"
+            className="inline-flex h-7 cursor-pointer items-center rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:border-primary/50"
+          >
+            {open ? "Close" : hasCss ? "Edit CSS" : "Add CSS"}
+          </button>
+        </div>
+      </div>
+      {open ? (
+        <div className="mt-3 flex flex-col gap-2">
+          <textarea
+            value={draft}
+            onChange={(event) => setDraft(event.currentTarget.value)}
+            rows={5}
+            spellCheck={false}
+            placeholder={`:root { --radius: 0.75rem; }\n[data-testid="uno2-sidebar-nav"] { letter-spacing: -0.01em; }`}
+            data-testid="look-custom-css-input"
+            className="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-xs text-foreground outline-none focus:border-primary/60"
+          />
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                props.onSave(draft);
+                setOpen(false);
+              }}
+              data-testid="look-custom-css-save"
+              className="inline-flex h-7 cursor-pointer items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            >
+              Apply CSS
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -495,16 +595,18 @@ export function LookSection() {
                 useWorkspaceUiStore.getState().setEditingSidebar(true);
                 void navigate({ to: "/" });
               }}
-              className="inline-flex h-8 items-center rounded-lg border border-border bg-background px-3 text-xs font-medium hover:border-primary/50"
+              className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-border bg-background px-3 text-xs font-medium hover:border-primary/50"
               data-testid="look-customize-sidebar"
             >
               Customize sidebar blocks →
             </button>
           }
         />
+        <CustomCssRow customCss={look.custom_css ?? ""} onSave={(css) => setLook({ custom_css: css })} />
       </SettingsSection>
       <p className="px-1 text-[11px] text-muted-foreground">
-        Accent, sidebar surface, density and text size sync across your devices.
+        Accent, sidebar surface, density, text size and custom CSS sync across your devices — and any
+        bot can restyle or rebuild your workspace via API.
       </p>
     </div>
   );

@@ -29,7 +29,6 @@ import {
   ChevronRightIcon,
   FolderIcon,
   HouseIcon,
-  LayoutGridIcon,
   PlusIcon,
   RotateCwIcon,
   SettingsIcon,
@@ -79,11 +78,10 @@ import { BotDialogsHost } from "./Uno2SidebarDialogs";
 const NAV_ITEMS: readonly {
   readonly id: Exclude<Uno2TopEntityId, "bots">;
   readonly label: string;
-  readonly to: "/" | "/apps" | "/files";
-  readonly icon: typeof LayoutGridIcon;
+  readonly to: "/" | "/files";
+  readonly icon: typeof HouseIcon;
 }[] = [
   { id: "home", label: "Home", to: "/", icon: HouseIcon },
-  { id: "apps", label: "Apps", to: "/apps", icon: LayoutGridIcon },
   { id: "files", label: "Files", to: "/files", icon: FolderIcon },
 ];
 

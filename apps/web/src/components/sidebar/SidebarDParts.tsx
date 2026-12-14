@@ -170,18 +170,16 @@ export const SidebarDAccountMenu = memo(function SidebarDAccountMenu(props: {
     if (isMobile) setOpenMobile(false);
     sidebarDPanel.closeNow();
   };
-  const trigger = (
-    // Variant C (28.10): the account is named after the person, not "the current computer" —
-    // the computers live in the chip at the top right.
-    <SidebarDAccountTrigger
-      label={accountLabel(who) ?? props.computerName}
-      who={who}
-      variant={props.variant}
-    />
-  );
   const [fixWorkOpen, setFixWorkOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const unoWorkV2 = useFeatureFlag("unoWorkV2");
+  // Browser Work 2.0 is the person's whole cloud workspace, NOT a single VM —
+  // never fall back to a computer hostname like "uno-work".
+  const accountFirst = unoWorkV2 && isWebApp;
+  const displayLabel = accountLabel(who) ?? (accountFirst ? "Uno Work" : props.computerName);
+  const trigger = (
+    <SidebarDAccountTrigger label={displayLabel} who={who} variant={props.variant} />
+  );
   return (
     <>
       {fixWorkOpen ? <FixWorkDialog open onOpenChange={setFixWorkOpen} /> : null}
@@ -197,7 +195,9 @@ export const SidebarDAccountMenu = memo(function SidebarDAccountMenu(props: {
           data-testid="sidebar-account-menu"
         >
           <div className="px-2 py-1.5 leading-tight">
-            <p className="truncate text-sm font-medium">{props.computerName}</p>
+            <p className="truncate text-sm font-medium">
+              {accountFirst ? displayLabel : props.computerName}
+            </p>
             {who ? <p className="truncate text-xs text-muted-foreground">{who}</p> : null}
           </div>
           <MenuSeparator />

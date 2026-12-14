@@ -32,6 +32,7 @@ import type {
   BotTask,
   BotTaskDetailResponse,
   DistillMemoryResponse,
+  KnowledgeProjectsResponse,
   MemoryFact,
   RunBotScheduleResponse,
   SendBotMessageResponse,
@@ -745,6 +746,18 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         () => demo.resetWorkspaceUI(),
       );
       return unwrap(data, "ui");
+    },
+    async getKnowledgeProjects() {
+      const data = await requestJson<Partial<KnowledgeProjectsResponse>>(
+        "/v1/knowledge/projects",
+        { method: "GET" },
+        () => demo.getKnowledgeProjects(),
+      );
+      return {
+        projects: Array.isArray(data?.projects) ? data.projects : [],
+        total_chunks: typeof data?.total_chunks === "number" ? data.total_chunks : 0,
+        updated_at: typeof data?.updated_at === "string" ? data.updated_at : "",
+      };
     },
   };
 }

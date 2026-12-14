@@ -21,12 +21,11 @@ import { siteRows } from "../components/sites/sitesModel";
 import { useWorkSites } from "../components/sites/useWorkSites";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import { useActiveMachine } from "../hooks/useActiveMachine";
-import type { PinnedItemKind, WorkspacePinItemOp } from "../uno2/types";
+import type { WorkspacePinItemOp } from "../uno2/types";
 import { findPinnedItem, pinnedItemTargetKey } from "../uno2/workspaceUiModel";
 import { selectPinnedItems, useWorkspaceUiStore } from "../uno2/workspaceUiStore";
 import { liveAppUrl, useCatalogBotDocs, useConnectedMachineApps, usePinnableApps } from "./catalog";
 import { PinnedItemIcon } from "./PinnedItemIcon";
-import { type PinInputKind, pinFromInput, pinInputDefaultLabel } from "./pinInput";
 import { SIDEBAR_ICON_BUTTON_CLASS } from "./sidebarRow";
 
 export type QuickPinTab = "pick" | "link";
@@ -95,22 +94,17 @@ function useQuickPickRows(): readonly QuickPickRow[] {
   }, [apps, docs, paneFiles, pinnableApps, siteList]);
 }
 
-function QuickPickList(props: { readonly onLink: () => void }) {
+function QuickPickList() {
   const rows = useQuickPickRows();
   const pinnedItems = useWorkspaceUiStore(selectPinnedItems);
   const pinItem = useWorkspaceUiStore((state) => state.pinItem);
   const unpinItem = useWorkspaceUiStore((state) => state.unpinItem);
   if (rows.length === 0) {
     return (
-      <div className="px-1 py-3 text-center" data-testid="quick-pin-empty">
-        <p className="text-xs text-muted-foreground">Nothing open or running yet.</p>
-        <button
-          type="button"
-          onClick={props.onLink}
-          className="mt-1 cursor-pointer text-xs font-medium text-foreground hover:underline"
-        >
-          Pin a link or path
-        </button>
+      <div className="px-2 py-4 text-center" data-testid="quick-pin-empty">
+        <p className="text-xs text-muted-foreground">
+          Open a file, bot doc, or site — or ask any bot to pin something here.
+        </p>
       </div>
     );
   }
@@ -148,158 +142,17 @@ function QuickPickList(props: { readonly onLink: () => void }) {
   );
 }
 
-const KIND_OPTIONS: ReadonlyArray<{ readonly id: PinInputKind; readonly label: string }> = [
-  { id: "auto", label: "Auto" },
-  { id: "site", label: "Site" },
-  { id: "folder", label: "Folder" },
-  { id: "file", label: "File" },
-];
-
-const KIND_WORD: Readonly<Record<PinnedItemKind, string>> = {
-  site: "site",
-  folder: "folder",
-  file: "file",
-  doc: "doc",
-  app: "app",
-};
-
-function LinkOrPathForm(props: { readonly onPinned: () => void }) {
-  const pinItem = useWorkspaceUiStore((state) => state.pinItem);
-  const [value, setValue] = useState("");
-  const [kind, setKind] = useState<PinInputKind>("auto");
-  const [label, setLabel] = useState("");
-  const [touched, setTouched] = useState(false);
-  const result = pinFromInput(value, kind, label);
-  const error = touched && !result.ok ? result.error : null;
-  const submit = () => {
-    setTouched(true);
-    if (!result.ok) return;
-    pinItem(result.op);
-    setValue("");
-    setLabel("");
-    setKind("auto");
-    setTouched(false);
-    props.onPinned();
-  };
-  return (
-    <form
-      className="flex flex-col gap-2"
-      data-testid="quick-pin-form"
-      onSubmit={(event) => {
-        event.preventDefault();
-        submit();
-      }}
-    >
-      <input
-        value={value}
-        onChange={(event) => setValue(event.target.value)}
-        onBlur={() => setTouched(value.trim() !== "")}
-        placeholder="https://… or ~/projects/app"
-        aria-label="Link or path"
-        data-testid="quick-pin-input"
-        className="h-8 w-full rounded-md border border-border bg-background px-2.5 text-xs outline-none focus:border-foreground/30"
-      />
-      <div
-        className="flex items-center rounded-md border border-border bg-background p-px"
-        role="radiogroup"
-        aria-label="Kind"
-      >
-        {KIND_OPTIONS.map((option) => {
-          const checked = kind === option.id;
-          const guessed =
-            option.id === "auto" && kind === "auto" && result.ok
-              ? ` · ${KIND_WORD[result.kind]}`
-              : "";
-          return (
-            <button
-              key={option.id}
-              type="button"
-              role="radio"
-              aria-checked={checked}
-              onClick={() => setKind(option.id)}
-              data-testid={`quick-pin-kind-${option.id}`}
-              className={cn(
-                "h-6 flex-1 cursor-pointer truncate rounded-[5px] px-1.5 text-[11px] font-medium transition-colors",
-                checked
-                  ? "bg-accent text-foreground"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {option.label}
-              {guessed}
-            </button>
-          );
-        })}
-      </div>
-      <input
-        value={label}
-        onChange={(event) => setLabel(event.target.value)}
-        placeholder={pinInputDefaultLabel(value, kind) || "Label (optional)"}
-        aria-label="Label"
-        data-testid="quick-pin-label"
-        className="h-8 w-full rounded-md border border-border bg-background px-2.5 text-xs outline-none focus:border-foreground/30"
-      />
-      {error ? (
-        <p className="text-[11px] text-destructive" role="alert" data-testid="quick-pin-error">
-          {error}
-        </p>
-      ) : null}
-      <button
-        type="submit"
-        disabled={!value.trim()}
-        data-testid="quick-pin-submit"
-        className="h-8 cursor-pointer rounded-md bg-foreground text-xs font-medium text-background hover:bg-foreground/90 disabled:cursor-default disabled:opacity-50"
-      >
-        Pin
-      </button>
-    </form>
-  );
-}
-
-/** The popover's body: a two-way switch, then the quick pick or the form. */
-export function QuickPinPanel(props: {
+/** One-click pin picker: open files, bots' docs, running apps and sites (no manual raw path input). */
+export function QuickPinPanel(_props: {
   readonly initialTab?: QuickPinTab;
   readonly onPinned?: () => void;
 }) {
-  const quickPickRows = useQuickPickRows();
-  const [tab, setTab] = useState<QuickPinTab>(
-    () => props.initialTab ?? (quickPickRows.length > 0 ? "pick" : "link"),
-  );
-  const tabs: ReadonlyArray<{ readonly id: QuickPinTab; readonly label: string }> = [
-    { id: "pick", label: "Quick pick" },
-    { id: "link", label: "Link or path" },
-  ];
   return (
-    <div className="flex w-full flex-col gap-2.5" data-testid="quick-pin-panel">
-      <div
-        className="flex items-center rounded-lg border border-border bg-background p-0.5"
-        role="tablist"
-        aria-label="Pin from"
-      >
-        {tabs.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={tab === item.id}
-            onClick={() => setTab(item.id)}
-            data-testid={`quick-pin-tab-${item.id}`}
-            className={cn(
-              "h-7 flex-1 cursor-pointer rounded-md text-xs font-medium transition-colors",
-              tab === item.id
-                ? "bg-accent text-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {item.label}
-          </button>
-        ))}
+    <div className="flex w-full flex-col gap-2" data-testid="quick-pin-panel">
+      <div className="px-1 text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
+        Quick pin
       </div>
-      {tab === "pick" ? (
-        <QuickPickList onLink={() => setTab("link")} />
-      ) : (
-        <LinkOrPathForm onPinned={() => props.onPinned?.()} />
-      )}
+      <QuickPickList />
     </div>
   );
 }

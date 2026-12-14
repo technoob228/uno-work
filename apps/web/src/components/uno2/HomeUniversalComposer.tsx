@@ -17,6 +17,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { ChevronDownIcon, SquareTerminalIcon } from "lucide-react";
 import { useState } from "react";
 
+import { cn } from "../../lib/utils";
 import { markBotAwaitingReply, maxBotMessageSeq } from "../../uno2/botStreamState";
 import { resolveDefaultBotId } from "../../uno2/sidebar2.logic";
 import type { BotProfile, BotStreamResponse } from "../../uno2/types";
@@ -33,11 +34,9 @@ import {
   Menu,
   MenuGroup,
   MenuGroupLabel,
-  MenuItem,
   MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
-  MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
 import { toastManager } from "../ui/toast";
@@ -47,6 +46,9 @@ import { BotMonogram } from "./uno2Layout";
 /** The menu's value for the v1 composer. */
 export const DIRECT_THREAD = "direct";
 
+/** Max bots shown directly as one-click tabs before folding extras into a tidy overflow menu. */
+const VISIBLE_BOT_TABS = 4;
+
 /** Who gets the message before the person picks: the main bot, else a direct thread. */
 export function defaultComposerTarget(
   bots: readonly Pick<BotProfile, "id">[],
@@ -55,53 +57,109 @@ export function defaultComposerTarget(
   return resolveDefaultBotId(bots, lastBotId) ?? DIRECT_THREAD;
 }
 
-function TargetMenu(props: {
+/**
+ * Tactile segmented bot selector above the Home composer:
+ * one-click switching between live bots with color-coded avatars, plus a clean
+ * Direct thread toggle on the right (zero cramped dropdown pills).
+ */
+function BotTargetStrip(props: {
   readonly bots: readonly BotProfile[];
   readonly value: string;
-  /** The bot service didn't answer: say so in the menu, offer only a direct thread. */
   readonly botsUnavailable: boolean;
   readonly onChange: (value: string) => void;
 }) {
-  const bot = props.bots.find((entry) => entry.id === props.value) ?? null;
+  const directActive = props.value === DIRECT_THREAD;
+  const visibleBots = props.bots.slice(0, VISIBLE_BOT_TABS);
+  const overflowBots = props.bots.slice(VISIBLE_BOT_TABS);
+  const overflowSelected = overflowBots.find((entry) => entry.id === props.value) ?? null;
+
   return (
-    <Menu>
-      <MenuTrigger
-        data-testid="home-composer-target"
-        aria-label={`Send to ${bot ? bot.name : "a direct thread"}`}
-        className="inline-flex h-7 max-w-48 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground data-[popup-open]:bg-muted/60"
-      >
-        {bot ? (
-          <BotMonogram name={bot.name} />
-        ) : (
-          <SquareTerminalIcon className="size-3.5 shrink-0" />
+    <div
+      className="flex flex-wrap items-center gap-1.5"
+      role="radiogroup"
+      aria-label="Send to"
+      data-testid="home-composer-target"
+    >
+      {visibleBots.map((entry) => {
+        const active = props.value === entry.id;
+        return (
+          <button
+            key={entry.id}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            onClick={() => props.onChange(entry.id)}
+            data-testid="home-target-bot"
+            data-bot-id={entry.id}
+            title={entry.role || entry.name}
+            className={cn(
+              "inline-flex h-8 cursor-pointer items-center gap-2 rounded-full border px-2.5 pe-3 text-[13px] font-medium transition-all",
+              active
+                ? "border-primary/40 bg-primary/10 text-foreground shadow-2xs"
+                : "border-border/80 bg-card/70 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground",
+            )}
+          >
+            <BotMonogram name={entry.name} />
+            <span className="max-w-32 truncate">{entry.name}</span>
+          </button>
+        );
+      })}
+      {overflowBots.length > 0 ? (
+        <Menu>
+          <MenuTrigger
+            className={cn(
+              "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-all",
+              overflowSelected
+                ? "border-primary/40 bg-primary/10 text-foreground shadow-2xs"
+                : "border-border/80 bg-card/70 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground",
+            )}
+          >
+            {overflowSelected ? (
+              <>
+                <BotMonogram name={overflowSelected.name} />
+                <span className="max-w-28 truncate">{overflowSelected.name}</span>
+              </>
+            ) : (
+              <span>+{overflowBots.length} more</span>
+            )}
+            <ChevronDownIcon className="size-3 opacity-65" />
+          </MenuTrigger>
+          <MenuPopup align="start" side="bottom" className="min-w-52">
+            <MenuGroup>
+              <MenuGroupLabel>More bots</MenuGroupLabel>
+              <MenuRadioGroup value={props.value} onValueChange={props.onChange}>
+                {overflowBots.map((entry) => (
+                  <MenuRadioItem key={entry.id} value={entry.id} data-testid="home-target-bot">
+                    <BotMonogram name={entry.name} />
+                    <span className="truncate">{entry.name}</span>
+                  </MenuRadioItem>
+                ))}
+              </MenuRadioGroup>
+            </MenuGroup>
+          </MenuPopup>
+        </Menu>
+      ) : null}
+      <button
+        type="button"
+        role="radio"
+        aria-checked={directActive}
+        onClick={() => props.onChange(DIRECT_THREAD)}
+        data-testid="home-target-direct"
+        title="Start a direct coding thread"
+        className={cn(
+          "ms-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-all",
+          directActive
+            ? "border-primary/40 bg-primary/10 text-foreground shadow-2xs"
+            : "border-transparent text-muted-foreground hover:border-border/80 hover:bg-card/70 hover:text-foreground",
         )}
-        <span className="truncate">{bot ? bot.name : "Direct thread"}</span>
-        <ChevronDownIcon className="size-3 shrink-0 opacity-60" />
-      </MenuTrigger>
-      <MenuPopup align="start" side="top" className="min-w-56">
-        <MenuGroup>
-          <MenuGroupLabel>Send to</MenuGroupLabel>
-          <MenuRadioGroup value={props.value} onValueChange={(value) => props.onChange(value)}>
-            {props.bots.map((entry) => (
-              <MenuRadioItem key={entry.id} value={entry.id} data-testid="home-target-bot">
-                <BotMonogram name={entry.name} />
-                <span className="truncate">{entry.name}</span>
-              </MenuRadioItem>
-            ))}
-            {props.bots.length > 0 ? <MenuSeparator /> : null}
-            <MenuRadioItem value={DIRECT_THREAD} data-testid="home-target-direct">
-              <SquareTerminalIcon className="size-4 text-muted-foreground" />
-              <span>Direct thread</span>
-            </MenuRadioItem>
-          </MenuRadioGroup>
-          {props.botsUnavailable ? (
-            <MenuItem disabled className="text-xs text-muted-foreground">
-              Your bots aren't reachable right now
-            </MenuItem>
-          ) : null}
-        </MenuGroup>
-      </MenuPopup>
-    </Menu>
+      >
+        <SquareTerminalIcon className="size-3.5 shrink-0" />
+        <span>Direct thread</span>
+      </button>
+      {props.botsUnavailable ? (
+        <span className="text-xs text-muted-foreground">Bots unreachable</span>
+      ) : null}
+    </div>
   );
 }
 
@@ -144,8 +202,8 @@ export function HomeUniversalComposer(props: {
     );
   }
 
-  const targetMenu = (
-    <TargetMenu
+  const targetStrip = (
+    <BotTargetStrip
       bots={liveBots}
       value={bot ? bot.id : DIRECT_THREAD}
       botsUnavailable={isError || authRequired}
@@ -155,15 +213,17 @@ export function HomeUniversalComposer(props: {
 
   if (!bot) {
     return (
-      <HomeComposer
-        environmentId={props.environmentId}
-        starters={[]}
-        defaultFolder={props.defaultFolder}
-        onStart={props.onStart}
-        placeholder="What do you want to build?"
-        onDropProject={props.onDropProject}
-        toolbarStart={targetMenu}
-      />
+      <div className="flex flex-col gap-2.5" data-testid="home-universal-composer">
+        {targetStrip}
+        <HomeComposer
+          environmentId={props.environmentId}
+          starters={[]}
+          defaultFolder={props.defaultFolder}
+          onStart={props.onStart}
+          placeholder="What do you want to build?"
+          onDropProject={props.onDropProject}
+        />
+      </div>
     );
   }
 
@@ -196,16 +256,17 @@ export function HomeUniversalComposer(props: {
   };
 
   return (
-    <div data-testid="home-universal-composer">
+    <div className="flex flex-col gap-2.5" data-testid="home-universal-composer">
+      {targetStrip}
       <BotComposer
         key={bot.id}
         botId={bot.id}
         botName={bot.name}
+        environmentId={props.environmentId}
         draft={draft}
         onDraftChange={setDraft}
         busy={sendMessage.isPending}
         onSend={send}
-        toolbarStart={targetMenu}
         autoFocus
       />
     </div>

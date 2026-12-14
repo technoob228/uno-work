@@ -72,9 +72,7 @@ import {
   isPinnedWorkspaceBlock,
   isResizableWorkspaceBlock,
   isSafeWorkspaceUrl,
-  matchingSidebarPreset,
   sidebarWidgetHeight,
-  WORKSPACE_PRESETS,
   widgetRefOf,
   workspacePresetTemplate,
 } from "../uno2/workspaceUiModel";
@@ -564,14 +562,11 @@ export function SidebarBlocksEditor(props: {
   );
 }
 
-/** On top in edit mode: Done, the presets, Reset. */
+/** On top in edit mode: Done, concise guidance, Appearance/CSS and Reset (no bulky preset pills). */
 export function SidebarEditBar() {
   const navigate = useNavigate();
-  const ui = useWorkspaceUiStore((state) => state.ui);
-  const applyPreset = useWorkspaceUiStore((state) => state.applyPreset);
   const updateSidebar = useWorkspaceUiStore((state) => state.updateSidebar);
   const setEditing = useWorkspaceUiStore((state) => state.setEditingSidebar);
-  const active = ui.preset ?? matchingSidebarPreset(ui.sidebar);
   return (
     <div className="rounded-xl border border-border bg-card p-2.5" data-testid="sidebar-edit-bar">
       <div className="flex items-center gap-1.5">
@@ -580,46 +575,15 @@ export function SidebarEditBar() {
           type="button"
           onClick={() => setEditing(false)}
           data-testid="sidebar-edit-done"
-          className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md bg-foreground px-2 text-[11px] font-medium text-background hover:bg-foreground/90"
+          className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md bg-primary px-2 text-[11px] font-medium text-primary-foreground hover:bg-primary/90"
         >
           <CheckIcon className="size-3" />
           Done
         </button>
       </div>
-      <div className="mt-2 flex flex-wrap gap-1" role="radiogroup" aria-label="Presets">
-        {WORKSPACE_PRESETS.map((preset) => {
-          const checked = active === preset.id;
-          return (
-            <button
-              key={preset.id}
-              type="button"
-              role="radio"
-              aria-checked={checked}
-              title={preset.hint}
-              onClick={() => {
-                if (!checked) applyPreset(preset.id);
-              }}
-              data-testid={`sidebar-preset-${preset.id}`}
-              className={cn(
-                "h-6 cursor-pointer rounded-full border px-2 text-[11px] font-medium transition-colors",
-                checked
-                  ? "border-primary bg-primary text-primary-foreground"
-                  : "border-border bg-background text-foreground/80 hover:bg-accent",
-              )}
-            >
-              {preset.title}
-            </button>
-          );
-        })}
-        {active === undefined ? (
-          <span
-            className="inline-flex h-6 items-center rounded-full border border-border px-2 text-[11px] text-muted-foreground"
-            data-testid="sidebar-preset-custom"
-          >
-            Custom
-          </span>
-        ) : null}
-      </div>
+      <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">
+        Drag blocks to reorder, add more below, or ask any bot to restyle your workspace.
+      </p>
       <div className="mt-2 flex items-center gap-2">
         <button
           type="button"
@@ -630,7 +594,7 @@ export function SidebarEditBar() {
           data-testid="sidebar-edit-appearance"
           className="min-w-0 flex-1 cursor-pointer truncate text-left text-[11px] text-muted-foreground transition-colors hover:text-foreground"
         >
-          Appearance &amp; accent →
+          Appearance &amp; CSS →
         </button>
         <button
           type="button"

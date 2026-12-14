@@ -777,7 +777,7 @@ describe("fluidBotsClient (workspace UI)", () => {
     const initial = await demo.getWorkspaceUI();
     expect(initial.preset).toBe("default");
     expect(initial.sidebar.map((block) => block.type)).toEqual(["places", "bots", "threads"]);
-    expect(initial.look.accent).toBe("graphite");
+    expect(initial.look.accent).toBe("indigo");
 
     const founder = await demo.patchWorkspaceUI({ preset: "founder" });
     expect(founder.version).toBe(initial.version + 1);
@@ -797,7 +797,7 @@ describe("fluidBotsClient (workspace UI)", () => {
 
     const undone = await demo.undoWorkspaceUI();
     expect(undone.undone).toBe(true);
-    expect(undone.ui.look.accent).toBe("graphite");
+    expect(undone.ui.look.accent).toBe("indigo");
     expect(undone.ui.preset).toBe("founder");
     expect(undone.ui.changed_by?.kind).toBe("undo");
 

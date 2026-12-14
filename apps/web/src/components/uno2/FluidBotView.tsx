@@ -97,7 +97,7 @@ import {
   navigationReleasesFollow,
 } from "../chat/timelineFollow";
 import { useChatDockInset } from "../chat/useChatDockInset";
-import { Menu, MenuItem, MenuPopup, MenuSeparator } from "../ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SidebarInset, useOptionalSidebar } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
 import { BotAccessKeyCard, BotAccessKeyDialog, botServiceHost } from "./BotAccessKey";
@@ -1075,17 +1075,61 @@ export function FluidBotView(props: {
           }
         >
           {ready && activeBot ? (
-            <>
-              <BotMonogram name={activeBot.name} size="md" />
-              <h1 className="shrink-0 truncate text-sm font-medium">{activeBot.name}</h1>
+            <div className="flex min-w-0 items-center gap-2.5">
+              {bots.length > 1 ? (
+                <Menu>
+                  <MenuTrigger
+                    data-testid="bot-header-switcher"
+                    className="no-drag inline-flex h-8 min-w-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 pe-2 transition-colors hover:bg-muted data-[popup-open]:bg-muted"
+                  >
+                    <BotMonogram name={activeBot.name} size="md" />
+                    <span className="truncate text-sm font-semibold text-foreground">
+                      {activeBot.name}
+                    </span>
+                    <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  </MenuTrigger>
+                  <MenuPopup align="start" side="bottom" className="min-w-60">
+                    {bots.map((entry) => (
+                      <MenuItem
+                        key={entry.id}
+                        onClick={() => {
+                          writeLastBotId(entry.id);
+                          void navigate({ to: "/bots/$botId", params: { botId: entry.id } });
+                        }}
+                        className={cn(entry.id === activeBot.id && "bg-accent/70 font-medium")}
+                      >
+                        <BotMonogram name={entry.name} />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[13px] font-medium">{entry.name}</div>
+                          {entry.role ? (
+                            <div className="truncate text-[11px] text-muted-foreground">
+                              {entry.role}
+                            </div>
+                          ) : null}
+                        </div>
+                      </MenuItem>
+                    ))}
+                    <MenuSeparator />
+                    <MenuItem onClick={() => setCreateOpen(true)}>
+                      <PlusIcon />
+                      New bot
+                    </MenuItem>
+                  </MenuPopup>
+                </Menu>
+              ) : (
+                <>
+                  <BotMonogram name={activeBot.name} size="md" />
+                  <h1 className="shrink-0 truncate text-sm font-semibold">{activeBot.name}</h1>
+                </>
+              )}
               {activeBot.role ? (
                 <p className="hidden min-w-0 truncate text-[13px] text-muted-foreground md:block">
                   {activeBot.role}
                 </p>
               ) : null}
-            </>
+            </div>
           ) : (
-            <h1 className="text-sm font-medium">Bots</h1>
+            <h1 className="text-sm font-semibold">Bots</h1>
           )}
         </Uno2TopBar>
 
@@ -1100,7 +1144,7 @@ export function FluidBotView(props: {
           <div
             ref={setScrollEl}
             onScroll={handleStreamScroll}
-            className="min-h-0 flex-1 overflow-y-auto"
+            className="scrollbar-hide min-h-0 flex-1 overflow-y-auto"
             data-testid="bot-stream"
           >
             <div

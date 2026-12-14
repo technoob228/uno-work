@@ -11,11 +11,10 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   CheckIcon,
   ChevronDownIcon,
-  PaletteIcon,
+  CpuIcon,
   PencilIcon,
   PlusIcon,
   RotateCcwIcon,
-  SlidersHorizontalIcon,
   XIcon,
 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
@@ -115,10 +114,10 @@ import { useChatRequestsWaitingCount } from "../../../chatRequests/chatRequestsS
 import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
 import { useUnifiedNeedsYouSummary } from "../../../uno2/useUnifiedNeedsYou";
 import { HomePinnedWidget } from "../../../blocks/PinnedBlock";
-import { QuickPinPopover } from "../../../blocks/QuickPinPopover";
 import { selectPinnedItems, useWorkspaceUiStore } from "../../../uno2/workspaceUiStore";
 import { BotInProgressCards, useActiveBotTasks } from "../../uno2/HomeBotSections";
 import { HomeUniversalComposer } from "../../uno2/HomeUniversalComposer";
+import { ResourcesSubscriptionsWidget } from "../../uno2/ResourcesSubscriptionsWidget";
 import { useHomeV2Layout } from "./useHomeV2Layout";
 
 const LAYOUT_SCHEMA = Schema.Array(Schema.String);
@@ -456,6 +455,15 @@ export function HomeStart({
     if (id === "files" && setupHome.fresh && setupHome.project && !goalFirst) {
       return { ...HOME_WIDGETS.files, title: setupHome.project.name };
     }
+    // Work 2.0 replaces the single-VM "This computer" card with account-wide Resources & Subscriptions.
+    if (v2 && id === "computer") {
+      return {
+        title: "Resources & subscriptions",
+        description: "Connected computers and AI subscriptions",
+        icon: <CpuIcon />,
+        span: 4,
+      };
+    }
     return HOME_WIDGETS[id];
   };
 
@@ -487,7 +495,13 @@ export function HomeStart({
           ),
         };
       case "computer":
-        return { body: computer ? <ComputerDetails computer={computer} compact /> : null };
+        return {
+          body: v2 ? (
+            <ResourcesSubscriptionsWidget environmentId={environmentId} />
+          ) : computer ? (
+            <ComputerDetails computer={computer} compact />
+          ) : null,
+        };
       case "needs-you":
         return { body: <NeedsYouWidget threads={threads} now={now} /> };
       case "recent-chats":
@@ -771,17 +785,14 @@ export function HomeStart({
           />
         )}
         {v2 ? (
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-4">
             <HomeUniversalComposer
               environmentId={environmentId}
               defaultFolder={setupHome.project}
               onStart={onStartTask}
               onDropProject={dropProject}
             />
-            <HomeV2QuickShelf
-              editingWidgets={layout.editing}
-              onToggleWidgets={() => layout.setEditing(!layout.editing)}
-            />
+            <HomeV2PinnedIfAny />
           </div>
         ) : (
           <div className="flex flex-col gap-3">
@@ -890,6 +901,20 @@ export function HomeStart({
             Customize widgets
           </button>
         )}
+        {v2 && !layout.editing && !widgetsWaiting ? (
+          <div className="flex items-center justify-between gap-2">
+            <HomeSectionTitle>Workspace</HomeSectionTitle>
+            <button
+              type="button"
+              onClick={() => layout.setEditing(true)}
+              data-testid="home-customize"
+              className="flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-muted-foreground/75 transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <PencilIcon className="size-3" />
+              Edit widgets
+            </button>
+          </div>
+        ) : null}
         {v2 ? (
           homeV2.grid.ids.length > 0 && (layout.editing || !widgetsWaiting) ? (
             <HomeWidgetGrid
@@ -899,6 +924,8 @@ export function HomeStart({
               metaOf={homeV2.grid.metaOf}
               render={homeV2.grid.render}
             />
+          ) : !widgetsWaiting ? (
+            <ResourcesSubscriptionsWidget environmentId={environmentId} />
           ) : null
         ) : widgetBlocks.length > 0 && (layout.editing || !widgetsWaiting) ? (
           <HomeWidgetGrid
@@ -1069,64 +1096,12 @@ function HomeAlsoHere({ goalButtons, assistant }: { goalButtons: boolean; assist
   );
 }
 
-function HomeV2QuickShelf(props: {
-  readonly editingWidgets: boolean;
-  readonly onToggleWidgets: () => void;
-}) {
-  const navigate = useNavigate();
+function HomeV2PinnedIfAny() {
   const pinnedItems = useWorkspaceUiStore(selectPinnedItems);
-  const setEditingSidebar = useWorkspaceUiStore((state) => state.setEditingSidebar);
-
+  if (pinnedItems.length === 0) return null;
   return (
-    <div className="flex flex-col gap-2.5" data-testid="home-v2-quick-shelf">
-      {pinnedItems.length > 0 ? (
-        <div className="flex items-start gap-2">
-          <div className="min-w-0 flex-1">
-            <HomePinnedWidget />
-          </div>
-          <QuickPinPopover testId="home-shelf-quick-pin" className="mt-1 shrink-0" />
-        </div>
-      ) : null}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-1 text-xs text-muted-foreground">
-        {pinnedItems.length === 0 ? (
-          <QuickPinPopover
-            testId="home-shelf-pin-empty"
-            className="inline-flex h-auto w-auto items-center gap-1.5 rounded-md px-1 py-0.5 text-xs text-muted-foreground hover:bg-transparent hover:text-foreground"
-          >
-            <PlusIcon className="size-3.5" />
-            <span>Pin file, doc or site</span>
-          </QuickPinPopover>
-        ) : null}
-        <button
-          type="button"
-          onClick={() => setEditingSidebar(true)}
-          data-testid="home-quick-customize-sidebar"
-          className="inline-flex cursor-pointer items-center gap-1.5 transition-colors hover:text-foreground"
-        >
-          <SlidersHorizontalIcon className="size-3" />
-          Customize sidebar
-        </button>
-        <button
-          type="button"
-          onClick={props.onToggleWidgets}
-          data-testid="home-customize"
-          className="inline-flex cursor-pointer items-center gap-1.5 transition-colors hover:text-foreground"
-        >
-          <PencilIcon className="size-3" />
-          {props.editingWidgets ? "Done widgets" : "Widgets"}
-        </button>
-        <button
-          type="button"
-          onClick={() =>
-            void navigate({ to: "/settings/app/general", search: { tab: "appearance" } })
-          }
-          data-testid="home-quick-appearance"
-          className="inline-flex cursor-pointer items-center gap-1.5 transition-colors hover:text-foreground"
-        >
-          <PaletteIcon className="size-3" />
-          Appearance
-        </button>
-      </div>
+    <div data-testid="home-v2-pinned">
+      <HomePinnedWidget />
     </div>
   );
 }

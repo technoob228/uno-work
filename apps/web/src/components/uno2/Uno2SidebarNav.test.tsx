@@ -161,7 +161,7 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
   it("renders the calm default sidebar with zero edit chrome or side stripes", async () => {
     const html = renderSidebar(await seededClient());
     expect(html).toContain('data-testid="uno2-nav-home"');
-    expect(html).toContain('data-testid="uno2-nav-apps"');
+    expect(html).not.toContain('data-testid="uno2-nav-apps"');
     expect(html).toContain('data-testid="uno2-nav-files"');
     expect(html).toContain('data-testid="uno2-bot-row-cooper"');
     expect(html).toContain('data-testid="uno2-workbench-section"');
@@ -272,9 +272,7 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
     expect(html).toContain('data-testid="sidebar-edit-reset"');
     expect(html).toContain('data-testid="sidebar-blocks-editor"');
     expect(html).toContain('data-testid="sidebar-add-block"');
-    for (const preset of ["Default", "Founder", "Developer", "Minimal"]) {
-      expect(html).toContain(preset);
-    }
+    expect(html).toContain("ask any bot to restyle");
     expect(html).toContain('data-testid="block-frame-places"');
     expect(html).toContain("always on");
     expect(html).toContain('data-testid="block-size-doc:doc_status_widget-s"');
@@ -402,26 +400,13 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
         </QueryClientProvider>,
       );
     const pick = render("pick");
-    expect(pick).toContain('data-testid="quick-pin-tab-pick"');
-    expect(pick).toContain('data-testid="quick-pin-tab-link"');
+    expect(pick).toContain('data-testid="quick-pin-panel"');
+    expect(pick).not.toContain('data-testid="quick-pin-tab-link"');
     expect(pick).toContain('data-testid="quick-pin-row-doc:cooper:doc_launch_plan"');
     expect(pick).toContain('aria-pressed="true"');
     expect(pick).toContain('aria-label="Pinned"');
     expect(pick).not.toContain('data-testid="quick-pin-empty"');
-    const link = render("link");
-    for (const id of [
-      "form",
-      "input",
-      "label",
-      "submit",
-      "kind-auto",
-      "kind-site",
-      "kind-folder",
-      "kind-file",
-    ]) {
-      expect(link).toContain(`data-testid="quick-pin-${id}"`);
-    }
-    expect(link).not.toMatch(SIDE_STRIPE);
+    expect(pick).not.toMatch(SIDE_STRIPE);
   });
 });
 

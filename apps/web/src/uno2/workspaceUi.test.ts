@@ -71,7 +71,7 @@ describe("workspaceUiModel", () => {
     ]);
     expect(workspacePresetTemplate("developer").look.density).toBe("compact");
     expect(workspacePresetTemplate("default").look).toEqual({
-      accent: "graphite",
+      accent: "indigo",
       sidebar: "plain",
       density: "normal",
       text_size: "m",
@@ -96,7 +96,7 @@ describe("workspaceUiModel", () => {
     }
     expect(resolveAccentHex("indigo")).toMatch(/^#[0-9A-F]{6}$/);
     expect(resolveAccentHex("#10b981")).toBe("#10B981");
-    expect(accentHexForWidgets("graphite")).toBeNull();
+    expect(accentHexForWidgets("indigo")).toBeNull();
     expect(accentHexForWidgets("#10b981")).toBe("#10B981");
     expect(contrastForegroundForHex("#FFE066")).toBe("#111111");
     expect(contrastForegroundForHex("#1E3A8A")).toBe("#ffffff");
@@ -105,8 +105,8 @@ describe("workspaceUiModel", () => {
   it("writes the look as token overrides only", () => {
     const base = createDefaultWorkspaceUI().look;
     expect(lookCss(base)).toBe(
-      ":root{--primary:oklch(0.28 0.01 270);--ring:oklch(0.28 0.01 270);--primary-foreground:#ffffff;}\n" +
-        ":root.dark{--primary:oklch(0.86 0.01 270);--ring:oklch(0.86 0.01 270);--primary-foreground:#111111;}",
+      ":root{--primary:oklch(0.52 0.16 273);--ring:oklch(0.52 0.16 273);--primary-foreground:#ffffff;}\n" +
+        ":root.dark{--primary:oklch(0.72 0.13 273);--ring:oklch(0.72 0.13 273);--primary-foreground:#111111;}",
     );
     const custom = lookCss({ ...base, accent: "#FFE066", sidebar: "tinted", text_size: "l" });
     expect(custom).toContain("--primary:#FFE066");
@@ -154,7 +154,7 @@ describe("workspaceUiModel", () => {
     expect(ui.sidebar.some((block) => block.id === "v1")).toBe(false);
     expect(ui.sidebar.some((block) => block.id === "v2")).toBe(true);
     expect(ui.look).toEqual({
-      accent: "graphite",
+      accent: "indigo",
       sidebar: "tinted",
       density: "normal",
       text_size: "m",
