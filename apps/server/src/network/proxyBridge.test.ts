@@ -274,3 +274,59 @@ describe("Network proxy bridge", () => {
     expect(parseConnectTarget("x:70000")).toBeNull();
   });
 });
+
+describe("Network proxy bridge: open streams across re-syncs", () => {
+  /** A CONNECT through the bridge to an echo server; resolves with the open socket. */
+  async function openTunnel(bridge: ProxyBridge, port: number): Promise<Net.Socket> {
+    const auth = Buffer.from(`uno:${TOKEN}`).toString("base64");
+    const socket = Net.connect({ host: "127.0.0.1", port: bridge.port });
+    await new Promise<void>((resolve, reject) => {
+      socket.once("error", reject);
+      socket.once("connect", () =>
+        socket.write(
+          `CONNECT 127.0.0.1:${port} HTTP/1.1\r\nProxy-Authorization: Basic ${auth}\r\n\r\n`,
+        ),
+      );
+      socket.once("data", (chunk) =>
+        chunk.toString("utf8").startsWith("HTTP/1.1 200") ? resolve() : reject(new Error("no")),
+      );
+    });
+    return socket;
+  }
+  const echo = (socket: Net.Socket, text: string) =>
+    new Promise<string>((resolve) => {
+      socket.once("data", (chunk) => resolve(chunk.toString("utf8")));
+      socket.write(text);
+    });
+  const closed = (socket: Net.Socket) =>
+    new Promise<boolean>((resolve) => {
+      if (socket.destroyed) return resolve(true);
+      socket.once("close", () => resolve(true));
+      setTimeout(() => resolve(false), 1_000);
+    });
+
+  it("keeps a child's open stream when the same exit is set again, cuts it on a switch", async () => {
+    const server = Net.createServer((socket) => socket.pipe(socket));
+    const port = await listen(server);
+    const bridge = await startProxyBridge({ token: TOKEN, port: 0, upstream: null });
+    try {
+      bridge.setUpstream(null, "exit-a");
+      const socket = await openTunnel(bridge, port);
+      expect(await echo(socket, "one")).toBe("one");
+      // Network re-syncs (console refresh, the panel asking): same exit.
+      bridge.setUpstream(null, "exit-a");
+      bridge.setUpstream(null, "exit-a");
+      expect(await echo(socket, "two")).toBe("two");
+      // A switch: nothing stays on the old exit.
+      bridge.setUpstream(null, "exit-b");
+      expect(await closed(socket)).toBe(true);
+      // Without a key, every call cuts (as before).
+      const again = await openTunnel(bridge, port);
+      bridge.setUpstream(null);
+      expect(await closed(again)).toBe(true);
+    } finally {
+      await bridge.close();
+      server.close();
+    }
+  });
+});

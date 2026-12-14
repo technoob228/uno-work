@@ -381,4 +381,80 @@ describe("NetworkService", () => {
       ),
     );
   });
+
+  it("keeps a child's open stream through the exit across Network re-syncs, cuts it on a switch", async () => {
+    // A plain CONNECT proxy and an echo server behind it.
+    const echo = Net.createServer((socket) => socket.pipe(socket));
+    const proxy = Net.createServer((client) => {
+      client.once("data", (chunk) => {
+        const [host, port] = (/^CONNECT (\S+) /.exec(chunk.toString("utf8"))?.[1] ?? "").split(":");
+        const remote = Net.connect({ host: host ?? "", port: Number(port) }, () => {
+          client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+          remote.pipe(client);
+          client.pipe(remote);
+        });
+        remote.on("error", () => client.destroy());
+        client.on("error", () => remote.destroy());
+      });
+    });
+    const listen = (server: Net.Server) =>
+      new Promise<number>((resolve) =>
+        server.listen(0, "127.0.0.1", () => resolve((server.address() as Net.AddressInfo).port)),
+      );
+    const echoPort = await listen(echo);
+    const proxyPort = await listen(proxy);
+    try {
+      await withService({}, (service, env) =>
+        Effect.gen(function* () {
+          yield* service.change(
+            { proxy: { scheme: "http", host: "127.0.0.1", port: proxyPort }, enabled: true },
+            COMPUTER,
+          );
+          const bridge = new URL(env["HTTPS_PROXY"] as string);
+          const auth = Buffer.from(
+            `${decodeURIComponent(bridge.username)}:${decodeURIComponent(bridge.password)}`,
+          ).toString("base64");
+          const socket = yield* Effect.promise(
+            () =>
+              new Promise<Net.Socket>((resolve, reject) => {
+                const s = Net.connect({ host: bridge.hostname, port: Number(bridge.port) });
+                s.once("error", reject);
+                s.once("connect", () =>
+                  s.write(
+                    `CONNECT 127.0.0.1:${echoPort} HTTP/1.1\r\nProxy-Authorization: Basic ${auth}\r\n\r\n`,
+                  ),
+                );
+                s.once("data", (chunk) =>
+                  chunk.toString("utf8").startsWith("HTTP/1.1 200") ? resolve(s) : reject(chunk),
+                );
+              }),
+          );
+          const roundTrip = (text: string) =>
+            Effect.promise(
+              () =>
+                new Promise<string>((resolve) => {
+                  socket.once("data", (chunk) => resolve(chunk.toString("utf8")));
+                  socket.write(text);
+                }),
+            );
+          expect(yield* roundTrip("one")).toBe("one");
+          // The panel reads Network, the console refresh re-syncs it: same exit.
+          for (let i = 0; i < 3; i++) {
+            yield* service.state(COMPUTER);
+            yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)));
+          }
+          yield* service.change({ enabled: true }, COMPUTER);
+          expect(socket.destroyed).toBe(false);
+          expect(yield* roundTrip("two")).toBe("two");
+          // Turned off: the stream doesn't stay on the old exit, and closes at once.
+          yield* service.change({ enabled: false }, COMPUTER);
+          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 100)));
+          expect(socket.destroyed).toBe(true);
+        }),
+      );
+    } finally {
+      echo.close();
+      proxy.close();
+    }
+  });
 });

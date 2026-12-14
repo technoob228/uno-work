@@ -277,6 +277,11 @@ const upstreamOf = (proxy: StoredProxy): UpstreamProxy => ({
   password: proxy.password,
 });
 
+/** Names a proxy exit for the bridge: changes when the proxy (or its login) does. */
+function proxyKey(id: string, proxy: StoredProxy): string {
+  return `proxy:${id}:${hashOf(JSON.stringify(proxy))}`;
+}
+
 function proxyLabel(proxy: StoredProxy): string {
   return proxy.host.includes(":") ? `[${proxy.host}]:${proxy.port}` : `${proxy.host}:${proxy.port}`;
 }
@@ -792,14 +797,14 @@ export const makeNetworkService = (options?: {
           if (slot.runtime) {
             yield* Effect.promise(() => slot.runtime!.setDesired(null, null));
           }
-          slot.bridge.setUpstream("blocked");
+          slot.bridge.setUpstream("blocked", "blocked");
           return;
         }
         if (target.kind === "proxy") {
           if (slot.runtime) {
             yield* Effect.promise(() => slot.runtime!.setDesired(null, null));
           }
-          slot.bridge.setUpstream(upstreamOf(target.proxy));
+          slot.bridge.setUpstream(upstreamOf(target.proxy), proxyKey(target.id, target.proxy));
           return;
         }
         // Reuse the global uno-net tunnel when it already carries this exact exit.
@@ -809,22 +814,22 @@ export const makeNetworkService = (options?: {
             yield* Effect.promise(() => slot.runtime!.setDesired(null, null));
           }
           const globalTunnel = tunnelConfigFor(stored, globalEffective);
-          slot.bridge.setUpstream(
-            globalTunnel && "config" in globalTunnel ? tunnelUpstream : "blocked",
-          );
+          if (globalTunnel && "config" in globalTunnel) {
+            slot.bridge.setUpstream(tunnelUpstream, `tunnel:${globalTunnel.key}`);
+          } else slot.bridge.setUpstream("blocked", "blocked");
           return;
         }
         const tunnel = tunnelConfigFor(stored, target);
         if (tunnel && "config" in tunnel) {
           const slotRuntime = (slot.runtime ??= createSlotRuntime());
           yield* Effect.promise(() => slotRuntime.setDesired(tunnel.config, tunnel.key));
-          slot.bridge.setUpstream(() => socksUpstreamOf(slotRuntime));
+          slot.bridge.setUpstream(() => socksUpstreamOf(slotRuntime), `tunnel:${tunnel.key}`);
           return;
         }
         if (slot.runtime) {
           yield* Effect.promise(() => slot.runtime!.setDesired(null, null));
         }
-        slot.bridge.setUpstream("blocked");
+        slot.bridge.setUpstream("blocked", "blocked");
       });
 
     /** Bridge, tunnel and the children's env as `stored` says. */
@@ -873,11 +878,15 @@ export const makeNetworkService = (options?: {
       }
 
       if (bridge) {
-        if (!effective) bridge.setUpstream(null);
-        else if (effective.kind === "proxy") bridge.setUpstream(upstreamOf(effective.proxy));
-        else if (tunnel && "config" in tunnel) bridge.setUpstream(tunnelUpstream);
+        // Keyed by the exit: a re-sync (every minute, every panel refresh)
+        // must not cut a child's open streams; a switch does.
+        if (!effective) bridge.setUpstream(null, "direct");
+        else if (effective.kind === "proxy")
+          bridge.setUpstream(upstreamOf(effective.proxy), proxyKey(effective.id, effective.proxy));
+        else if (tunnel && "config" in tunnel)
+          bridge.setUpstream(tunnelUpstream, `tunnel:${tunnel.key}`);
         // On, but nothing to carry it yet: fail-closed.
-        else bridge.setUpstream("blocked");
+        else bridge.setUpstream("blocked", "blocked");
       }
       // The browser panel follows the same bridge, so a tunnel that is down closes it too.
       const on = effective !== null && bridge !== null;

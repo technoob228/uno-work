@@ -41,8 +41,13 @@ export interface ProxyBridge {
   readonly port: number;
   /** What children get: with the token, never the person's login. */
   readonly url: string;
-  /** null — go direct (Network off); "blocked" — refuse (fail-closed). */
-  readonly setUpstream: (upstream: BridgeUpstream) => void;
+  /**
+   * null — go direct (Network off); "blocked" — refuse (fail-closed).
+   * Open streams are cut so nothing stays on the old exit — unless `key`
+   * names the same exit as last time (a re-sync, not a switch): then they
+   * live on. Without a key every call cuts them.
+   */
+  readonly setUpstream: (upstream: BridgeUpstream, key?: string) => void;
   readonly close: () => Promise<void>;
 }
 
@@ -117,6 +122,8 @@ export function startProxyBridge(input: {
   const sockets = new Set<Net.Socket>();
   /** Streams to the far side: cut when the exit changes, so nothing stays on the old one. */
   const tunnels = new Set<Net.Socket>();
+  /** Which exit `upstream` is, as the caller named it; null — unnamed. */
+  let upstreamKey: string | null = null;
 
   const server = Http.createServer((request, response) => {
     if (!tokenMatches(request.headers["proxy-authorization"], token)) {
@@ -218,6 +225,10 @@ export function startProxyBridge(input: {
         remote.once("close", () => {
           sockets.delete(remote);
           tunnels.delete(remote);
+          // Cut on a switch, or dropped by the exit without an end: close the
+          // child's side too, so it fails at once instead of hanging. A normal
+          // end has already ended it through the pipe (data still flushes).
+          if (!client.writableEnded) client.destroy();
         });
         if (client.destroyed) {
           remote.destroy();
@@ -268,8 +279,11 @@ export function startProxyBridge(input: {
     .then((port) => ({
       port,
       url: `http://${BRIDGE_USER}:${encodeURIComponent(input.token)}@127.0.0.1:${port}`,
-      setUpstream: (next) => {
+      setUpstream: (next, key) => {
         upstream = next;
+        // Same exit as before (Network re-synced every minute): keep streams.
+        if (key !== undefined && key === upstreamKey) return;
+        upstreamKey = key ?? null;
         for (const tunnel of tunnels) tunnel.destroy();
       },
       close: () =>
