@@ -26,6 +26,7 @@ import {
   type KeyRow,
 } from "./KeyboardSettings.logic";
 import { SettingResetButton, SettingsPageContainer, SettingsSection } from "./settingsLayout";
+import { SummonShortcutsSection } from "./SummonShortcutsSection";
 
 function KeyRowView({
   row,
@@ -143,6 +144,7 @@ export function KeyboardSettings({ embedded = false }: { readonly embedded?: boo
           In a browser tab some keys stay with the browser. The Uno Work app gets them all.
         </p>
       ) : null}
+      <SummonShortcutsSection inAppRows={rows} query={query} />
       {sections.map((section) => (
         <SettingsSection key={section.title} title={section.title}>
           {section.rows.map((row) => (

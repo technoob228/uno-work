@@ -93,6 +93,7 @@ import { hasWorkIntent } from "../unoai/workIntent";
 // any redirect drops it (Home opens that CLI's sign-in: HomeAgentSignIn).
 import "../unoai/arrivedAgent";
 import { setServerUpdateChannel } from "../unoChannel";
+import { uno2QueryKeys } from "../uno2/useUno2Data";
 
 export const Route = createRootRouteWithContext<{
   queryClient: QueryClient;
@@ -156,7 +157,8 @@ export const Route = createRootRouteWithContext<{
       !hasUnoAiArrival() &&
       !hasWorkIntent() &&
       location.pathname !== "/onboarding" &&
-      location.pathname !== "/pair";
+      location.pathname !== "/pair" &&
+      location.pathname !== "/summon";
 
     return {
       authGateState,
@@ -235,7 +237,7 @@ function RootRouteScreens() {
   // a live connection to the primary machine: onboarding shows the machine's
   // label, probes and installs agents, and validates the Uno key over RPC.
   // Without these bootstraps every step sat on "connecting…" forever.
-  if (pathname === "/pair" || pathname === "/onboarding") {
+  if (pathname === "/pair" || pathname === "/onboarding" || pathname === "/summon") {
     return (
       <ToastProvider>
         <AnchoredToastProvider>
@@ -286,6 +288,7 @@ function RootRouteScreens() {
         <EnvironmentConnectionManagerBootstrap />
         <SshPasswordPromptDialog />
         {isElectron && primaryEnvironmentAuthenticated ? <LinkRequestPromptDialog /> : null}
+        {isElectron ? <SummonMainWindowBridge /> : null}
         <HostedStaticEnvironmentBootstrap />
         <DevModeSync />
         {primaryEnvironmentAuthenticated ? <EventRouter /> : null}
@@ -301,6 +304,29 @@ function RootRouteScreens() {
       </AnchoredToastProvider>
     </ToastProvider>
   );
+}
+
+function SummonMainWindowBridge() {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+
+  useEffect(() => {
+    const summon = window.desktopBridge?.summon;
+    if (!summon) return;
+    const stopOpen = summon.onOpenBotInMain((botId) => {
+      void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(botId) });
+      void navigate({ to: "/bots/$botId", params: { botId } });
+    });
+    const stopUpdated = summon.onBotUpdated((botId) => {
+      void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(botId) });
+    });
+    return () => {
+      stopOpen();
+      stopUpdated();
+    };
+  }, [navigate, queryClient]);
+
+  return null;
 }
 
 function HostedStaticEnvironmentBootstrap() {

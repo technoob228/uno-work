@@ -464,6 +464,9 @@ import {
   VideoDigest,
 } from "./video.ts";
 import {
+  UnoDescribeScreenError,
+  UnoDescribeScreenInput,
+  UnoDescribeScreenResult,
   UnoDescribeVideoError,
   UnoDescribeVideoInput,
   UnoDescribeVideoResult,
@@ -637,6 +640,7 @@ export const WS_METHODS = {
   unoVideoPackDigest: "uno.video.packDigest",
   unoTranscribeAudio: "uno.transcribeAudio",
   unoDescribeVideo: "uno.describeVideo",
+  unoDescribeScreen: "uno.describeScreen",
 
   // Source control methods
   sourceControlLookupRepository: "sourceControl.lookupRepository",
@@ -1380,6 +1384,12 @@ export const WsUnoDescribeVideoRpc = Rpc.make(WS_METHODS.unoDescribeVideo, {
   payload: UnoDescribeVideoInput,
   success: UnoDescribeVideoResult,
   error: UnoDescribeVideoError,
+});
+
+export const WsUnoDescribeScreenRpc = Rpc.make(WS_METHODS.unoDescribeScreen, {
+  payload: UnoDescribeScreenInput,
+  success: UnoDescribeScreenResult,
+  error: UnoDescribeScreenError,
 });
 
 export const WsSourceControlLookupRepositoryRpc = Rpc.make(
@@ -2984,6 +2994,7 @@ export const WsMainRpcGroup = RpcGroup.make(
   WsUnoVideoPackDigestRpc,
   WsUnoTranscribeAudioRpc,
   WsUnoDescribeVideoRpc,
+  WsUnoDescribeScreenRpc,
   WsSourceControlLookupRepositoryRpc,
   WsSourceControlCloneRepositoryRpc,
   WsSourceControlPublishRepositoryRpc,

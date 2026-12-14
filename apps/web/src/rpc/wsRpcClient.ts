@@ -220,6 +220,7 @@ export interface WsRpcClient {
     readonly packUnoVideoDigest: RpcUnaryMethod<typeof WS_METHODS.unoVideoPackDigest>;
     readonly transcribeAudio: RpcUnaryMethod<typeof WS_METHODS.unoTranscribeAudio>;
     readonly describeVideo: RpcUnaryMethod<typeof WS_METHODS.unoDescribeVideo>;
+    readonly describeScreen: RpcUnaryMethod<typeof WS_METHODS.unoDescribeScreen>;
     readonly subscribeConfig: RpcStreamMethod<typeof WS_METHODS.subscribeServerConfig>;
     readonly subscribeLifecycle: RpcStreamMethod<typeof WS_METHODS.subscribeServerLifecycle>;
     readonly subscribeAuthAccess: RpcStreamMethod<typeof WS_METHODS.subscribeAuthAccess>;
@@ -703,6 +704,8 @@ export function createWsRpcClient(transport: WsTransport): WsRpcClient {
         transport.request((client) => client[WS_METHODS.unoTranscribeAudio](input)),
       describeVideo: (input) =>
         transport.request((client) => client[WS_METHODS.unoDescribeVideo](input)),
+      describeScreen: (input) =>
+        transport.request((client) => client[WS_METHODS.unoDescribeScreen](input)),
       subscribeConfig: (listener, options) =>
         transport.subscribe((client) => client[WS_METHODS.subscribeServerConfig]({}), listener, {
           ...options,

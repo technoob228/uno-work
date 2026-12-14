@@ -112,3 +112,33 @@ export class UnoDescribeVideoError extends Schema.TaggedErrorClass<UnoDescribeVi
     ),
   },
 ) {}
+
+/**
+ * uno.describeScreen — Quick Bar screen vision: a single captured screen or
+ * active window JPEG is summarized server-side through the Uno Gateway so bots
+ * see what is on screen without exposing the account API key to the renderer.
+ */
+export const UNO_DESCRIBE_SCREEN_MAX_BASE64_LENGTH = 8_000_000;
+
+export const UnoDescribeScreenInput = Schema.Struct({
+  imageBase64: TrimmedNonEmptyString.check(
+    Schema.isMaxLength(UNO_DESCRIBE_SCREEN_MAX_BASE64_LENGTH),
+  ),
+  mimeType: TrimmedNonEmptyString,
+  sourceTitle: Schema.optional(Schema.String),
+  promptHint: Schema.optional(Schema.String),
+});
+export type UnoDescribeScreenInput = typeof UnoDescribeScreenInput.Type;
+
+export const UnoDescribeScreenResult = Schema.Struct({
+  description: Schema.String,
+});
+export type UnoDescribeScreenResult = typeof UnoDescribeScreenResult.Type;
+
+export class UnoDescribeScreenError extends Schema.TaggedErrorClass<UnoDescribeScreenError>()(
+  "UnoDescribeScreenError",
+  {
+    message: Schema.String,
+    reason: Schema.optional(Schema.Literals(["missing-api-key", "invalid-image", "gateway"])),
+  },
+) {}

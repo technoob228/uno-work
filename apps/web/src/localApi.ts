@@ -195,6 +195,10 @@ function createBrowserLocalApi(rpcClient?: WsRpcClient): LocalApi {
         rpcClient
           ? rpcClient.server.describeVideo(input)
           : Promise.reject(unavailableLocalBackendError()),
+      describeScreen: (input) =>
+        rpcClient
+          ? rpcClient.server.describeScreen(input)
+          : Promise.reject(unavailableLocalBackendError()),
     },
     vault: {
       list: () =>

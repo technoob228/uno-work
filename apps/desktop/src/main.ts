@@ -146,6 +146,8 @@ import {
   withoutFedCm,
 } from "./browserPopups.ts";
 import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider.ts";
+import { readSummonShortcutsConfig, writeSummonShortcutsConfig } from "./summonShortcuts.ts";
+import { createSummonController, type SummonController } from "./summonWindow.ts";
 
 syncShellEnvironment();
 
@@ -214,6 +216,17 @@ const UNO_ACCOUNT_REQUEST_CHANNEL = "desktop:uno-account-request";
 const UNO_DRIVE_SHARE_FILE_CHANNEL = "desktop:uno-drive-share-file";
 const CONNECT_HELPER_STATE_CHANNEL = "desktop:connect-helper-state";
 const CONNECT_HELPER_INSTALL_CHANNEL = "desktop:connect-helper-install";
+const SUMMON_GET_STATE_CHANNEL = "desktop:summon-get-state";
+const SUMMON_SET_SHORTCUTS_CHANNEL = "desktop:summon-set-shortcuts";
+const SUMMON_OPEN_CHANNEL = "desktop:summon-open";
+const SUMMON_HIDE_CHANNEL = "desktop:summon-hide";
+const SUMMON_RESIZE_CHANNEL = "desktop:summon-resize";
+const SUMMON_SET_PINNED_CHANNEL = "desktop:summon-set-pinned";
+const SUMMON_OPEN_IN_MAIN_CHANNEL = "desktop:summon-open-in-main";
+const SUMMON_NOTIFY_BOT_UPDATED_CHANNEL = "desktop:summon-notify-bot-updated";
+const SUMMON_CAPTURE_SCREEN_CHANNEL = "desktop:summon-capture-screen";
+const SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL = "desktop:summon-open-permission-settings";
+const SUMMON_REPORT_READY_METRIC_CHANNEL = "desktop:summon-report-ready-metric";
 const isDevelopment = Boolean(process.env.VITE_DEV_SERVER_URL);
 // "Uno Work Stage" (16.10) next to the release app: its own data home,
 // Chromium profile and ids (desktopFlavor.ts). Read before anything touches
@@ -246,6 +259,7 @@ const DESKTOP_SETTINGS_PATH = Path.join(STATE_DIR, "desktop-settings.json");
 const CLIENT_SETTINGS_PATH = Path.join(STATE_DIR, "client-settings.json");
 const SAVED_ENVIRONMENT_REGISTRY_PATH = Path.join(STATE_DIR, "saved-environments.json");
 const BROWSER_CREDENTIALS_PATH = Path.join(STATE_DIR, "browser-credentials.json");
+const SUMMON_SHORTCUTS_PATH = Path.join(STATE_DIR, "summon-shortcuts.json");
 // Encrypted with safeStorage (macOS Keychain); see unoAccount.ts.
 const UNO_ACCOUNT_PATH = Path.join(STATE_DIR, "uno-account.bin");
 const DESKTOP_SCHEME = "t3";
@@ -724,8 +738,17 @@ async function waitForBackendWindowReady(baseUrl: string): Promise<"listening" |
   });
 }
 
+function getNonSummonWindow(): BrowserWindow | null {
+  if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
+  return (
+    BrowserWindow.getAllWindows().find(
+      (win) => !win.isDestroyed() && !(summonController?.isSummonWindow(win) ?? false),
+    ) ?? null
+  );
+}
+
 function ensureInitialBackendWindowOpen(): void {
-  const existingWindow = mainWindow ?? BrowserWindow.getAllWindows()[0] ?? null;
+  const existingWindow = getNonSummonWindow();
   if (existingWindow !== null || backendInitialWindowOpenInFlight !== null) {
     return;
   }
@@ -733,11 +756,12 @@ function ensureInitialBackendWindowOpen(): void {
   const nextOpen = waitForBackendWindowReady(backendHttpUrl)
     .then((source) => {
       writeDesktopLogHeader(`bootstrap backend ready source=${source}`);
-      if (mainWindow ?? BrowserWindow.getAllWindows()[0]) {
+      if (getNonSummonWindow()) {
         return;
       }
       mainWindow = createWindow();
       writeDesktopLogHeader("bootstrap main window created");
+      getSummonController().warmUp();
     })
     .catch((error) => {
       if (isBackendReadinessAborted(error)) {
@@ -2538,6 +2562,84 @@ function registerIpcHandlers(): void {
     },
   );
 
+  ipcMain.removeHandler(SUMMON_GET_STATE_CHANNEL);
+  handleTrustedIpc(SUMMON_GET_STATE_CHANNEL, async () => getSummonController().getState());
+
+  ipcMain.removeHandler(SUMMON_SET_SHORTCUTS_CHANNEL);
+  handleTrustedIpc(SUMMON_SET_SHORTCUTS_CHANNEL, async (_event, rawConfig: unknown) =>
+    getSummonController().setShortcuts(
+      rawConfig as Parameters<SummonController["setShortcuts"]>[0],
+    ),
+  );
+
+  ipcMain.removeHandler(SUMMON_OPEN_CHANNEL);
+  handleTrustedIpc(SUMMON_OPEN_CHANNEL, async (_event, rawOptions: unknown) => {
+    const opts =
+      typeof rawOptions === "object" && rawOptions !== null
+        ? (rawOptions as { botId?: string | null; mode?: "type" | "voice" | "screen" })
+        : undefined;
+    getSummonController().open({
+      ...(opts?.botId !== undefined ? { botId: opts.botId } : {}),
+      ...(opts?.mode !== undefined ? { mode: opts.mode } : {}),
+      allowToggleHide: false,
+    });
+  });
+
+  ipcMain.removeHandler(SUMMON_HIDE_CHANNEL);
+  handleTrustedIpc(SUMMON_HIDE_CHANNEL, async () => {
+    getSummonController().hide();
+  });
+
+  ipcMain.removeHandler(SUMMON_RESIZE_CHANNEL);
+  handleTrustedIpc(SUMMON_RESIZE_CHANNEL, async (_event, rawInput: unknown) => {
+    const height =
+      typeof rawInput === "object" && rawInput !== null
+        ? Number((rawInput as { height?: unknown }).height)
+        : Number.NaN;
+    if (Number.isFinite(height)) {
+      getSummonController().resize(height);
+    }
+  });
+
+  ipcMain.removeHandler(SUMMON_SET_PINNED_CHANNEL);
+  handleTrustedIpc(SUMMON_SET_PINNED_CHANNEL, async (_event, rawPinned: unknown) => {
+    getSummonController().setPinned(rawPinned === true);
+  });
+
+  ipcMain.removeHandler(SUMMON_OPEN_IN_MAIN_CHANNEL);
+  handleTrustedIpc(SUMMON_OPEN_IN_MAIN_CHANNEL, async (_event, rawBotId: unknown) => {
+    if (typeof rawBotId === "string" && rawBotId.trim().length > 0) {
+      getSummonController().openInMainWindow(rawBotId.trim());
+    }
+  });
+
+  ipcMain.removeHandler(SUMMON_NOTIFY_BOT_UPDATED_CHANNEL);
+  handleTrustedIpc(SUMMON_NOTIFY_BOT_UPDATED_CHANNEL, async (_event, rawBotId: unknown) => {
+    if (typeof rawBotId === "string" && rawBotId.trim().length > 0) {
+      getSummonController().notifyBotUpdated(rawBotId.trim());
+    }
+  });
+
+  ipcMain.removeHandler(SUMMON_CAPTURE_SCREEN_CHANNEL);
+  handleTrustedIpc(SUMMON_CAPTURE_SCREEN_CHANNEL, async (_event, rawMode: unknown) => {
+    const mode = rawMode === "screen" ? "screen" : "window";
+    return getSummonController().captureScreen(mode);
+  });
+
+  ipcMain.removeHandler(SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL);
+  handleTrustedIpc(SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL, async (_event, rawKind: unknown) => {
+    const kind = rawKind === "microphone" ? "microphone" : "screen";
+    return getSummonController().openPermissionSettings(kind);
+  });
+
+  ipcMain.removeHandler(SUMMON_REPORT_READY_METRIC_CHANNEL);
+  handleTrustedIpc(SUMMON_REPORT_READY_METRIC_CHANNEL, async (_event, rawMs: unknown) => {
+    const openMs = typeof rawMs === "number" ? rawMs : Number.NaN;
+    if (Number.isFinite(openMs)) {
+      getSummonController().reportReadyMetric(openMs);
+    }
+  });
+
   ipcMain.removeHandler(OPEN_EXTERNAL_CHANNEL);
   handleTrustedIpc(OPEN_EXTERNAL_CHANNEL, async (_event, rawUrl: unknown) => {
     const externalUrl = getSafeExternalUrl(rawUrl);
@@ -2700,6 +2802,7 @@ function syncWindowAppearance(window: BrowserWindow): void {
 
 function syncAllWindowAppearance(): void {
   for (const window of BrowserWindow.getAllWindows()) {
+    if (summonController?.isSummonWindow(window)) continue;
     syncWindowAppearance(window);
   }
 }
@@ -2771,6 +2874,22 @@ function guardGuestSessionPermissions(guestSession: Electron.Session): void {
 }
 
 let browserProxy: BrowserProxy | null = null;
+let summonController: SummonController | null = null;
+
+function getSummonController(): SummonController {
+  summonController ??= createSummonController({
+    preloadPath: Path.join(__dirname, "preload.cjs"),
+    getAppBaseUrl: () => (isDevelopment ? resolveDesktopDevServerUrl() : backendHttpUrl || null),
+    getMainWindow: () => getNonSummonWindow(),
+    revealMainWindow: (win) => revealWindow(win),
+    getAppDisplayName: () => APP_DISPLAY_NAME,
+    isQuitting: () => isQuitting,
+    getInitialConfig: () => readSummonShortcutsConfig(SUMMON_SHORTCUTS_PATH),
+    persistConfig: (next) => writeSummonShortcutsConfig(SUMMON_SHORTCUTS_PATH, next),
+    log: (message, details) => console.info(message, details ?? {}),
+  });
+  return summonController;
+}
 /** Network's proxy for the panel browser's sessions (browserProxy.ts; the backend writes the file). */
 function getBrowserProxy(): BrowserProxy {
   browserProxy ??= createBrowserProxy({
@@ -3214,7 +3333,7 @@ let pendingPromptLinkPath: string | null = null;
 function openPromptLink(url: string): void {
   const appPath = promptLinkAppPath(url);
   if (appPath === null) return;
-  const window = mainWindow ?? BrowserWindow.getAllWindows()[0];
+  const window = getNonSummonWindow();
   if (!window || window.webContents.isLoading()) {
     pendingPromptLinkPath = appPath;
     return;
@@ -3288,6 +3407,7 @@ app.on("login", (event, _webContents, _details, authInfo, callback) => {
 });
 
 app.on("before-quit", () => {
+  summonController?.dispose();
   browserProxy?.dispose();
   isQuitting = true;
   updateInstallInFlight = false;
@@ -3331,7 +3451,7 @@ app
 
     app.on("activate", () => {
       retryUnoCodeIfTransientlyFailed("app-activate");
-      const existingWindow = mainWindow ?? BrowserWindow.getAllWindows()[0];
+      const existingWindow = getNonSummonWindow();
       if (existingWindow) {
         revealWindow(existingWindow);
         return;
@@ -3354,6 +3474,7 @@ if (process.platform !== "win32") {
     if (isQuitting) return;
     isQuitting = true;
     writeDesktopLogHeader("SIGINT received");
+    summonController?.dispose();
     clearUpdatePollTimer();
     cancelBackendReadinessWait();
     stopBackend();
@@ -3366,6 +3487,7 @@ if (process.platform !== "win32") {
     if (isQuitting) return;
     isQuitting = true;
     writeDesktopLogHeader("SIGTERM received");
+    summonController?.dispose();
     clearUpdatePollTimer();
     stopBackend();
     void desktopSshEnvironmentBridge.dispose().catch(() => undefined);

@@ -1,0 +1,625 @@
+/**
+ * Quick Bar (global summon overlay) controller for Uno Work 2.0 desktop.
+ *
+ * Pre-warms a hidden frameless transparent BrowserWindow on `/summon` at app
+ * boot so pressing the global hotkey shows and focuses the input in < 50 ms
+ * over any macOS/desktop app, without pulling the main Uno Work window forward.
+ *
+ * @module summonWindow
+ */
+import {
+  BrowserWindow,
+  desktopCapturer,
+  globalShortcut,
+  screen,
+  shell,
+  systemPreferences,
+} from "electron";
+import type {
+  DesktopSummonCaptureMode,
+  DesktopSummonCaptureResult,
+  DesktopSummonEvent,
+  DesktopSummonMetrics,
+  DesktopSummonOpenMode,
+  DesktopSummonPermissions,
+  DesktopSummonRegistrationEntry,
+  DesktopSummonShortcutsConfig,
+  DesktopSummonState,
+} from "@t3tools/contracts";
+
+import {
+  computeSummonBounds,
+  finalizeSummonRegistrations,
+  normalizeSummonShortcutsConfig,
+  primaryReleaseKeyForAccelerator,
+  SUMMON_WINDOW_MIN_HEIGHT,
+  SUMMON_WINDOW_WIDTH,
+} from "./summonShortcuts.ts";
+
+export const SUMMON_EVENT_CHANNEL = "desktop:summon-event";
+export const SUMMON_OPEN_BOT_IN_MAIN_CHANNEL = "desktop:summon-open-bot-in-main";
+export const SUMMON_BOT_UPDATED_CHANNEL = "desktop:summon-bot-updated";
+
+const MAX_LATENCY_SAMPLES = 25;
+const CAPTURE_HIDE_SETTLE_MS = 70;
+const CAPTURE_THUMBNAIL_SIZE = { width: 1280, height: 800 } as const;
+const CAPTURE_JPEG_QUALITY = 82;
+
+export interface SummonControllerDeps {
+  readonly preloadPath: string;
+  readonly getAppBaseUrl: () => string | null;
+  readonly getMainWindow: () => BrowserWindow | null;
+  readonly revealMainWindow: (window: BrowserWindow) => void;
+  readonly getAppDisplayName: () => string;
+  readonly isQuitting: () => boolean;
+  readonly getInitialConfig: () => DesktopSummonShortcutsConfig;
+  readonly persistConfig: (config: DesktopSummonShortcutsConfig) => void;
+  readonly log: (message: string, details?: Record<string, unknown>) => void;
+}
+
+export interface SummonController {
+  warmUp: () => void;
+  getState: () => DesktopSummonState;
+  setShortcuts: (config: DesktopSummonShortcutsConfig) => DesktopSummonState;
+  open: (options?: {
+    readonly botId?: string | null | undefined;
+    readonly mode?: DesktopSummonOpenMode | undefined;
+    readonly triggerKey?: string | undefined;
+    readonly allowToggleHide?: boolean | undefined;
+  }) => void;
+  hide: () => void;
+  resize: (height: number) => void;
+  setPinned: (pinned: boolean) => void;
+  openInMainWindow: (botId: string) => void;
+  notifyBotUpdated: (botId: string) => void;
+  captureScreen: (mode?: DesktopSummonCaptureMode) => Promise<DesktopSummonCaptureResult>;
+  openPermissionSettings: (kind: "screen" | "microphone") => Promise<boolean>;
+  reportReadyMetric: (openMs: number) => void;
+  isSummonWindow: (window: BrowserWindow) => boolean;
+  dispose: () => void;
+}
+
+function readPermissionStatus(kind: "screen" | "microphone"): DesktopSummonPermissions["screen"] {
+  if (process.platform !== "darwin") return "granted";
+  try {
+    const status = systemPreferences.getMediaAccessStatus(kind);
+    if (
+      status === "granted" ||
+      status === "denied" ||
+      status === "restricted" ||
+      status === "not-determined"
+    ) {
+      return status;
+    }
+    return "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+export function createSummonController(deps: SummonControllerDeps): SummonController {
+  let config: DesktopSummonShortcutsConfig = normalizeSummonShortcutsConfig(
+    deps.getInitialConfig(),
+  );
+  let registrations: DesktopSummonRegistrationEntry[] = [];
+  const registeredAccelerators = new Set<string>();
+  let summonWindow: BrowserWindow | null = null;
+  let loadedUrl: string | null = null;
+  let currentHeight = 148;
+  let isPinned = false;
+  let isCapturing = false;
+  let activeBotId: string | null = null;
+  let pendingOpenEvent: DesktopSummonEvent | null = null;
+  const latencySamples: number[] = [];
+
+  function metrics(): DesktopSummonMetrics {
+    if (latencySamples.length === 0) {
+      return { lastOpenMs: null, avgOpenMs: null, sampleCount: 0 };
+    }
+    const sum = latencySamples.reduce((acc, value) => acc + value, 0);
+    return {
+      lastOpenMs: latencySamples[latencySamples.length - 1] ?? null,
+      avgOpenMs: Math.round((sum / latencySamples.length) * 10) / 10,
+      sampleCount: latencySamples.length,
+    };
+  }
+
+  function permissions(): DesktopSummonPermissions {
+    return {
+      screen: readPermissionStatus("screen"),
+      microphone: readPermissionStatus("microphone"),
+    };
+  }
+
+  function getState(): DesktopSummonState {
+    return {
+      shortcuts: config,
+      registrations,
+      metrics: metrics(),
+      permissions: permissions(),
+    };
+  }
+
+  function unregisterOwnShortcuts(): void {
+    for (const accelerator of registeredAccelerators) {
+      try {
+        globalShortcut.unregister(accelerator);
+      } catch {
+        // ignore unregister errors during teardown
+      }
+    }
+    registeredAccelerators.clear();
+  }
+
+  function applyRegistrations(nextConfig: DesktopSummonShortcutsConfig): void {
+    unregisterOwnShortcuts();
+    config = normalizeSummonShortcutsConfig(nextConfig);
+    registrations = finalizeSummonRegistrations(config, (accelerator, target) => {
+      try {
+        const ok = globalShortcut.register(accelerator, () => {
+          const triggerKey = primaryReleaseKeyForAccelerator(accelerator);
+          if (target.kind === "toggle") {
+            open({ mode: "type", allowToggleHide: true, triggerKey });
+          } else if (target.kind === "voice") {
+            open({ mode: "voice", allowToggleHide: false, triggerKey });
+          } else if (target.kind === "screen") {
+            open({ mode: "screen", allowToggleHide: false, triggerKey });
+          } else {
+            open({
+              botId: target.botId,
+              mode: "type",
+              allowToggleHide: true,
+              triggerKey,
+            });
+          }
+        });
+        if (ok) {
+          registeredAccelerators.add(accelerator);
+        } else {
+          deps.log("[desktop] summon shortcut conflict with OS/app", {
+            accelerator,
+            target,
+          });
+        }
+        return ok;
+      } catch (error) {
+        deps.log("[desktop] summon shortcut registration threw", {
+          accelerator,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return false;
+      }
+    });
+  }
+
+  function summonRouteUrl(): string | null {
+    const base = deps.getAppBaseUrl();
+    if (!base) return null;
+    return `${base.replace(/\/+$/, "")}/summon`;
+  }
+
+  function ensureWindow(): BrowserWindow | null {
+    if (summonWindow && !summonWindow.isDestroyed()) {
+      const targetUrl = summonRouteUrl();
+      if (targetUrl && loadedUrl !== targetUrl) {
+        loadedUrl = targetUrl;
+        void summonWindow.loadURL(targetUrl).catch(() => undefined);
+      }
+      return summonWindow;
+    }
+
+    const targetUrl = summonRouteUrl();
+    if (!targetUrl) return null;
+
+    const cursorPoint = screen.getCursorScreenPoint();
+    const display = screen.getDisplayNearestPoint(cursorPoint);
+    const bounds = computeSummonBounds(display.workArea, {
+      width: SUMMON_WINDOW_WIDTH,
+      height: currentHeight,
+    });
+
+    const win = new BrowserWindow({
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+      show: false,
+      frame: false,
+      transparent: true,
+      hasShadow: false,
+      resizable: false,
+      movable: true,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      title: `${deps.getAppDisplayName()} Quick Bar`,
+      webPreferences: {
+        preload: deps.preloadPath,
+        backgroundThrottling: false,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+
+    if (process.platform === "darwin") {
+      win.setAlwaysOnTop(true, "floating");
+      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    } else {
+      win.setAlwaysOnTop(true, "pop-up-menu");
+    }
+
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      if (url.startsWith("https://") || url.startsWith("http://")) {
+        void shell.openExternal(url);
+      }
+      return { action: "deny" };
+    });
+
+    // Forward key-up events (including modifier releases like Alt/Control on macOS)
+    // so push-to-talk works cleanly even when the key was initially pressed in another app.
+    win.webContents.on("before-input-event", (_event, input) => {
+      if (input.type !== "keyUp") return;
+      if (
+        input.key === "Alt" ||
+        input.key === "Control" ||
+        input.key === "Shift" ||
+        input.key === "Meta" ||
+        input.key === " "
+      ) {
+        if (!win.isDestroyed()) {
+          win.webContents.send(SUMMON_EVENT_CHANNEL, {
+            type: "ptt-key-up",
+            key: input.key,
+          } satisfies DesktopSummonEvent);
+        }
+      }
+    });
+
+    win.on("blur", () => {
+      if (isCapturing || isPinned) return;
+      hide();
+    });
+
+    win.on("close", (event) => {
+      if (deps.isQuitting()) return;
+      event.preventDefault();
+      hide();
+    });
+
+    win.on("closed", () => {
+      if (summonWindow === win) {
+        summonWindow = null;
+        loadedUrl = null;
+      }
+    });
+
+    win.webContents.on("did-finish-load", () => {
+      deps.log("[desktop] summon window warmed", { url: targetUrl });
+      if (pendingOpenEvent && !win.isDestroyed()) {
+        const queued = pendingOpenEvent;
+        pendingOpenEvent = null;
+        win.webContents.send(SUMMON_EVENT_CHANNEL, queued);
+      }
+    });
+
+    summonWindow = win;
+    loadedUrl = targetUrl;
+    void win.loadURL(targetUrl).catch((error: unknown) => {
+      deps.log("[desktop] summon window failed to load", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+    return win;
+  }
+
+  function positionAtTopCenter(win: BrowserWindow, height: number): void {
+    const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    const bounds = computeSummonBounds(display.workArea, {
+      width: SUMMON_WINDOW_WIDTH,
+      height,
+    });
+    win.setBounds(bounds, false);
+  }
+
+  function hide(): void {
+    isPinned = false;
+    if (!summonWindow || summonWindow.isDestroyed()) return;
+    if (summonWindow.isVisible()) {
+      summonWindow.webContents.send(SUMMON_EVENT_CHANNEL, {
+        type: "hide",
+      } satisfies DesktopSummonEvent);
+      summonWindow.hide();
+    }
+  }
+
+  function open(options?: {
+    readonly botId?: string | null | undefined;
+    readonly mode?: DesktopSummonOpenMode | undefined;
+    readonly triggerKey?: string | undefined;
+    readonly allowToggleHide?: boolean | undefined;
+  }): void {
+    const mode = options?.mode ?? "type";
+    const requestedBotId = options?.botId ?? null;
+    const triggeredAtMs = Date.now();
+
+    const win = ensureWindow();
+    if (!win) {
+      deps.log("[desktop] summon open skipped — backend not ready yet");
+      return;
+    }
+
+    const sameTarget =
+      requestedBotId === null || activeBotId === null || requestedBotId === activeBotId;
+    if (win.isVisible() && options?.allowToggleHide && mode === "type" && sameTarget) {
+      hide();
+      return;
+    }
+
+    if (requestedBotId !== null) {
+      activeBotId = requestedBotId;
+    }
+
+    positionAtTopCenter(win, currentHeight);
+    if (process.platform === "darwin") {
+      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    }
+    win.show();
+    win.focus();
+    win.webContents.focus();
+
+    const event: DesktopSummonEvent = {
+      type: "open",
+      mode,
+      botId: requestedBotId,
+      triggeredAtMs,
+      ...(options?.triggerKey ? { triggerKey: options.triggerKey } : {}),
+    };
+
+    if (win.webContents.isLoadingMainFrame()) {
+      pendingOpenEvent = event;
+    } else {
+      win.webContents.send(SUMMON_EVENT_CHANNEL, event);
+    }
+  }
+
+  function resize(height: number): void {
+    if (!Number.isFinite(height)) return;
+    const clamped = Math.max(SUMMON_WINDOW_MIN_HEIGHT, Math.round(height));
+    currentHeight = clamped;
+    if (!summonWindow || summonWindow.isDestroyed()) return;
+    const current = summonWindow.getBounds();
+    const display = screen.getDisplayMatching(current);
+    const maxAllowed = Math.min(580, display.workArea.height - 48);
+    const nextHeight = Math.max(SUMMON_WINDOW_MIN_HEIGHT, Math.min(clamped, maxAllowed));
+    if (Math.abs(current.height - nextHeight) < 2) return;
+    summonWindow.setBounds(
+      {
+        x: current.x,
+        y: current.y,
+        width: current.width,
+        height: nextHeight,
+      },
+      false,
+    );
+  }
+
+  function setPinned(pinned: boolean): void {
+    isPinned = pinned;
+  }
+
+  function openInMainWindow(botId: string): void {
+    hide();
+    const main = deps.getMainWindow();
+    if (!main || main.isDestroyed()) return;
+    deps.revealMainWindow(main);
+    if (!main.isDestroyed()) {
+      main.webContents.send(SUMMON_OPEN_BOT_IN_MAIN_CHANNEL, botId);
+    }
+  }
+
+  function notifyBotUpdated(botId: string): void {
+    const main = deps.getMainWindow();
+    if (!main || main.isDestroyed()) return;
+    main.webContents.send(SUMMON_BOT_UPDATED_CHANNEL, botId);
+  }
+
+  async function captureScreen(
+    mode: DesktopSummonCaptureMode = "window",
+  ): Promise<DesktopSummonCaptureResult> {
+    if (process.platform === "darwin") {
+      const status = readPermissionStatus("screen");
+      if (status === "denied" || status === "restricted") {
+        return {
+          ok: false,
+          reason: "permission-denied",
+          message:
+            "Screen Recording permission is off for Uno Work. Allow it in System Settings → Privacy & Security → Screen Recording.",
+        };
+      }
+    }
+
+    const win = summonWindow && !summonWindow.isDestroyed() ? summonWindow : null;
+    const wasVisible = Boolean(win?.isVisible());
+    isCapturing = true;
+    try {
+      // Hide the Quick Bar briefly so it never covers the window we are capturing.
+      if (win && wasVisible) {
+        win.setOpacity(0);
+        await new Promise((resolve) => setTimeout(resolve, CAPTURE_HIDE_SETTLE_MS));
+      }
+
+      const appTitlePrefix = deps.getAppDisplayName().toLowerCase();
+      const types: Array<"window" | "screen"> =
+        mode === "window" ? ["window", "screen"] : ["screen"];
+      const sources = await desktopCapturer.getSources({
+        types,
+        thumbnailSize: CAPTURE_THUMBNAIL_SIZE,
+        fetchWindowIcons: false,
+      });
+
+      const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      const screenSources = sources.filter((source) => source.id.startsWith("screen:"));
+      const preferredScreen =
+        screenSources.find((source) => source.display_id === String(cursorDisplay.id)) ??
+        screenSources[0];
+
+      let chosen = preferredScreen;
+      let resolvedMode: DesktopSummonCaptureMode = "screen";
+
+      if (mode === "window") {
+        const candidateWindow = sources.find((source) => {
+          if (!source.id.startsWith("window:")) return false;
+          const name = source.name.trim();
+          if (!name) return false;
+          const lower = name.toLowerCase();
+          if (lower.includes("quick bar")) return false;
+          if (lower === appTitlePrefix || lower.startsWith(`${appTitlePrefix} `)) return false;
+          const size = source.thumbnail.getSize();
+          return size.width >= 120 && size.height >= 80;
+        });
+        if (candidateWindow) {
+          chosen = candidateWindow;
+          resolvedMode = "window";
+        }
+      }
+
+      if (!chosen) {
+        return {
+          ok: false,
+          reason: "no-source",
+          message: "No visible screen or window could be captured right now.",
+        };
+      }
+
+      const size = chosen.thumbnail.getSize();
+      if (size.width === 0 || size.height === 0) {
+        return {
+          ok: false,
+          reason: "permission-denied",
+          message:
+            "macOS blocked the screen image. Enable Screen Recording for Uno Work in System Settings, then try again.",
+        };
+      }
+
+      const jpegBuffer = chosen.thumbnail.toJPEG(CAPTURE_JPEG_QUALITY);
+      if (jpegBuffer.byteLength === 0) {
+        return {
+          ok: false,
+          reason: "failed",
+          message: "Captured frame was empty.",
+        };
+      }
+
+      return {
+        ok: true,
+        mode: resolvedMode,
+        sourceTitle: chosen.name.trim() || (resolvedMode === "screen" ? "Screen" : "Active window"),
+        width: size.width,
+        height: size.height,
+        mimeType: "image/jpeg",
+        imageBase64: jpegBuffer.toString("base64"),
+        capturedAt: new Date().toISOString(),
+      };
+    } catch (error) {
+      const raw = error instanceof Error ? error.message : String(error);
+      const denied = /permission|denied|not authorized|screen recording/i.test(raw);
+      return {
+        ok: false,
+        reason: denied ? "permission-denied" : "failed",
+        message: denied
+          ? "Allow Screen Recording for Uno Work in System Settings → Privacy & Security."
+          : `Couldn't capture the screen: ${raw}`,
+      };
+    } finally {
+      if (win && !win.isDestroyed()) {
+        win.setOpacity(1);
+        if (wasVisible) {
+          win.show();
+          win.focus();
+          win.webContents.focus();
+        }
+      }
+      isCapturing = false;
+    }
+  }
+
+  async function openPermissionSettings(kind: "screen" | "microphone"): Promise<boolean> {
+    if (process.platform === "darwin") {
+      if (kind === "microphone") {
+        const status = readPermissionStatus("microphone");
+        if (status === "not-determined") {
+          try {
+            return await systemPreferences.askForMediaAccess("microphone");
+          } catch {
+            // fall through to System Settings
+          }
+        }
+      }
+      const pane =
+        kind === "screen"
+          ? "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+          : "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
+      await shell.openExternal(pane);
+      return true;
+    }
+    return false;
+  }
+
+  function reportReadyMetric(openMs: number): void {
+    if (!Number.isFinite(openMs) || openMs < 0 || openMs > 30_000) return;
+    const rounded = Math.round(openMs * 10) / 10;
+    latencySamples.push(rounded);
+    if (latencySamples.length > MAX_LATENCY_SAMPLES) {
+      latencySamples.shift();
+    }
+    deps.log("[desktop] summon open latency", {
+      openMs: rounded,
+      avgOpenMs: metrics().avgOpenMs,
+      samples: latencySamples.length,
+    });
+  }
+
+  function warmUp(): void {
+    applyRegistrations(config);
+    ensureWindow();
+  }
+
+  function setShortcuts(nextConfig: DesktopSummonShortcutsConfig): DesktopSummonState {
+    const normalized = normalizeSummonShortcutsConfig(nextConfig);
+    deps.persistConfig(normalized);
+    applyRegistrations(normalized);
+    return getState();
+  }
+
+  function isSummonWindow(window: BrowserWindow): boolean {
+    return summonWindow !== null && summonWindow === window;
+  }
+
+  function dispose(): void {
+    unregisterOwnShortcuts();
+    if (summonWindow && !summonWindow.isDestroyed()) {
+      summonWindow.destroy();
+    }
+    summonWindow = null;
+  }
+
+  return {
+    warmUp,
+    getState,
+    setShortcuts,
+    open,
+    hide,
+    resize,
+    setPinned,
+    openInMainWindow,
+    notifyBotUpdated,
+    captureScreen,
+    openPermissionSettings,
+    reportReadyMetric,
+    isSummonWindow,
+    dispose,
+  };
+}

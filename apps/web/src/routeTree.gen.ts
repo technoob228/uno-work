@@ -9,6 +9,7 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as SummonRouteImport } from './routes/summon'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as PairRouteImport } from './routes/pair'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
@@ -82,6 +83,11 @@ import { Route as SettingsEnvironmentEnvironmentIdAppsRouteImport } from './rout
 import { Route as ChatBotsBotIdSettingsRouteImport } from './routes/_chat.bots.$botId.settings'
 import { Route as ChatAssistantEnvironmentIdProjectIdRouteImport } from './routes/_chat.assistant.$environmentId.$projectId'
 
+const SummonRoute = SummonRouteImport.update({
+  id: '/summon',
+  path: '/summon',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -460,6 +466,7 @@ export interface FileRoutesByFullPath {
   '/onboarding': typeof OnboardingRoute
   '/pair': typeof PairRoute
   '/settings': typeof SettingsRouteWithChildren
+  '/summon': typeof SummonRoute
   '/ai': typeof ChatAiRoute
   '/ai-sources': typeof ChatAiSourcesRoute
   '/app': typeof ChatAppRoute
@@ -532,6 +539,7 @@ export interface FileRoutesByTo {
   '/onboarding': typeof OnboardingRoute
   '/pair': typeof PairRoute
   '/settings': typeof SettingsRouteWithChildren
+  '/summon': typeof SummonRoute
   '/ai': typeof ChatAiRoute
   '/ai-sources': typeof ChatAiSourcesRoute
   '/app': typeof ChatAppRoute
@@ -604,6 +612,7 @@ export interface FileRoutesById {
   '/onboarding': typeof OnboardingRoute
   '/pair': typeof PairRoute
   '/settings': typeof SettingsRouteWithChildren
+  '/summon': typeof SummonRoute
   '/_chat/ai': typeof ChatAiRoute
   '/_chat/ai-sources': typeof ChatAiSourcesRoute
   '/_chat/app': typeof ChatAppRoute
@@ -680,6 +689,7 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/pair'
     | '/settings'
+    | '/summon'
     | '/ai'
     | '/ai-sources'
     | '/app'
@@ -752,6 +762,7 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/pair'
     | '/settings'
+    | '/summon'
     | '/ai'
     | '/ai-sources'
     | '/app'
@@ -823,6 +834,7 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/pair'
     | '/settings'
+    | '/summon'
     | '/_chat/ai'
     | '/_chat/ai-sources'
     | '/_chat/app'
@@ -898,10 +910,18 @@ export interface RootRouteChildren {
   OnboardingRoute: typeof OnboardingRoute
   PairRoute: typeof PairRoute
   SettingsRoute: typeof SettingsRouteWithChildren
+  SummonRoute: typeof SummonRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/summon': {
+      id: '/summon'
+      path: '/summon'
+      fullPath: '/summon'
+      preLoaderRoute: typeof SummonRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings': {
       id: '/settings'
       path: '/settings'
@@ -1622,6 +1642,7 @@ const rootRouteChildren: RootRouteChildren = {
   OnboardingRoute: OnboardingRoute,
   PairRoute: PairRoute,
   SettingsRoute: SettingsRouteWithChildren,
+  SummonRoute: SummonRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

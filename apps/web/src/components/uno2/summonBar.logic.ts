@@ -1,0 +1,137 @@
+/**
+ * Pure logic for the Quick Bar overlay (bot selection, cycling, push-to-talk
+ * threshold, shortcut formatting, screen active_panel builder, and exchange
+ * projection).
+ *
+ * @module components/uno2/summonBar.logic
+ */
+import type { DesktopSummonCaptureResult } from "@t3tools/contracts";
+
+import type { BotActivePanelContext, BotMessage, BotProfile } from "../../uno2/types";
+import { DEFAULT_BOT_ID } from "../../uno2/useUno2Data";
+
+/** Minimum hold duration (ms) for Push-to-Talk to auto-send on key release. */
+export const PTT_HOLD_THRESHOLD_MS = 280;
+
+/** Resolves which bot the Quick Bar should target. */
+export function resolveSummonBot(
+  bots: readonly BotProfile[],
+  input: {
+    readonly requestedBotId?: string | null;
+    readonly currentBotId?: string | null;
+    readonly lastBotId?: string | null;
+  },
+): BotProfile | null {
+  if (bots.length === 0) return null;
+  const lookup = (id: string | null | undefined) =>
+    id ? (bots.find((bot) => bot.id === id) ?? null) : null;
+  return (
+    lookup(input.requestedBotId) ??
+    lookup(input.currentBotId) ??
+    lookup(input.lastBotId) ??
+    lookup(DEFAULT_BOT_ID) ??
+    bots[0] ??
+    null
+  );
+}
+
+/** Cycles to the next or previous bot in the list. */
+export function cycleSummonBot(
+  bots: readonly BotProfile[],
+  currentBotId: string | null,
+  delta: 1 | -1,
+): BotProfile | null {
+  if (bots.length === 0) return null;
+  const index = currentBotId ? bots.findIndex((bot) => bot.id === currentBotId) : -1;
+  if (index < 0) return bots[0] ?? null;
+  const nextIndex = (index + delta + bots.length) % bots.length;
+  return bots[nextIndex] ?? null;
+}
+
+/** True when a hold-to-talk release should stop and immediately send the transcript. */
+export function shouldAutoSendVoice(
+  holdDurationMs: number,
+  thresholdMs = PTT_HOLD_THRESHOLD_MS,
+): boolean {
+  return Number.isFinite(holdDurationMs) && holdDurationMs >= thresholdMs;
+}
+
+/** Formats a stored shortcut string (`ctrl+space`, `alt+1`) for `<Kbd>` display. */
+export function formatSummonShortcutLabel(
+  shortcut: string,
+  platform: string = typeof navigator !== "undefined" ? navigator.platform : "MacIntel",
+): string {
+  const clean = shortcut.trim().toLowerCase();
+  if (!clean) return "";
+  const isMac = /mac|iphone|ipad|ipod/i.test(platform);
+  const parts = clean.split("+").filter(Boolean);
+  const formatted = parts.map((part) => {
+    if (part === "mod") return isMac ? "⌘" : "Ctrl";
+    if (part === "meta" || part === "cmd" || part === "command") return isMac ? "⌘" : "Win";
+    if (part === "ctrl" || part === "control") return isMac ? "⌃" : "Ctrl";
+    if (part === "alt" || part === "option") return isMac ? "⌥" : "Alt";
+    if (part === "shift") return isMac ? "⇧" : "Shift";
+    if (part === "space") return "Space";
+    if (part === "esc" || part === "escape") return "Esc";
+    if (part === "enter" || part === "return") return "↵";
+    if (part === "tab") return "Tab";
+    if (part.length === 1) return part.toUpperCase();
+    return part[0]!.toUpperCase() + part.slice(1);
+  });
+  return isMac ? formatted.join("") : formatted.join("+");
+}
+
+/** Builds the `active_panel` context payload carrying a captured screen summary. */
+export function buildScreenActivePanel(
+  capture: Extract<DesktopSummonCaptureResult, { ok: true }>,
+  description: string | null,
+): BotActivePanelContext {
+  const modeLabel = capture.mode === "window" ? "Window" : "Screen";
+  const excerpt = description?.trim()
+    ? description.trim().slice(0, 5_800)
+    : `Captured ${modeLabel.toLowerCase()}: ${capture.sourceTitle} (${capture.width}×${capture.height}). Visual reading was unavailable — ask the user to connect Uno AI in Settings if you need to read screen contents.`;
+  return {
+    source: "app",
+    title: `${modeLabel}: ${capture.sourceTitle}`,
+    kind: "screen",
+    content_excerpt: excerpt,
+  };
+}
+
+export interface SummonExchange {
+  readonly userMessage: BotMessage | null;
+  readonly botMessages: readonly BotMessage[];
+}
+
+/**
+ * Extracts the current Quick Bar turn (the latest user message sent at or after
+ * `sessionBaselineSeq` and all bot replies after it) from the real bot stream.
+ */
+export function extractSummonExchange(
+  messages: readonly BotMessage[],
+  sessionBaselineSeq: number | null,
+): SummonExchange {
+  if (sessionBaselineSeq === null || messages.length === 0) {
+    return { userMessage: null, botMessages: [] };
+  }
+  const recent = messages.filter((msg) => msg.seq > sessionBaselineSeq);
+  if (recent.length === 0) {
+    return { userMessage: null, botMessages: [] };
+  }
+  let lastUserIndex = -1;
+  for (let i = recent.length - 1; i >= 0; i -= 1) {
+    if (recent[i]?.sender === "user") {
+      lastUserIndex = i;
+      break;
+    }
+  }
+  if (lastUserIndex === -1) {
+    return {
+      userMessage: null,
+      botMessages: recent.filter((msg) => msg.sender === "bot"),
+    };
+  }
+  const userMessage = recent[lastUserIndex] ?? null;
+  const botMessages = recent.slice(lastUserIndex + 1).filter((msg) => msg.sender === "bot");
+  return { userMessage, botMessages };
+}

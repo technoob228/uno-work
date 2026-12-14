@@ -60,6 +60,20 @@ const BROWSER_CLEAR_DATA_CHANNEL = "desktop:browser-clear-data";
 const BROWSER_OPEN_URL_CHANNEL = "desktop:browser-open-url";
 const PROMPT_LINK_CHANNEL = "desktop:prompt-link";
 const PROMPT_LINK_TAKE_CHANNEL = "desktop:prompt-link-take";
+const SUMMON_GET_STATE_CHANNEL = "desktop:summon-get-state";
+const SUMMON_SET_SHORTCUTS_CHANNEL = "desktop:summon-set-shortcuts";
+const SUMMON_OPEN_CHANNEL = "desktop:summon-open";
+const SUMMON_HIDE_CHANNEL = "desktop:summon-hide";
+const SUMMON_RESIZE_CHANNEL = "desktop:summon-resize";
+const SUMMON_SET_PINNED_CHANNEL = "desktop:summon-set-pinned";
+const SUMMON_OPEN_IN_MAIN_CHANNEL = "desktop:summon-open-in-main";
+const SUMMON_NOTIFY_BOT_UPDATED_CHANNEL = "desktop:summon-notify-bot-updated";
+const SUMMON_CAPTURE_SCREEN_CHANNEL = "desktop:summon-capture-screen";
+const SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL = "desktop:summon-open-permission-settings";
+const SUMMON_REPORT_READY_METRIC_CHANNEL = "desktop:summon-report-ready-metric";
+const SUMMON_EVENT_CHANNEL = "desktop:summon-event";
+const SUMMON_OPEN_BOT_IN_MAIN_CHANNEL = "desktop:summon-open-bot-in-main";
+const SUMMON_BOT_UPDATED_CHANNEL = "desktop:summon-bot-updated";
 const SSH_PASSWORD_PROMPT_CANCELLED_RESULT = "ssh-password-prompt-cancelled";
 
 function unwrapEnsureSshEnvironmentResult(result: unknown) {
@@ -79,6 +93,50 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
 }
 
 contextBridge.exposeInMainWorld("desktopBridge", {
+  summon: {
+    getState: () => ipcRenderer.invoke(SUMMON_GET_STATE_CHANNEL),
+    setShortcuts: (config) => ipcRenderer.invoke(SUMMON_SET_SHORTCUTS_CHANNEL, config),
+    open: (options) => ipcRenderer.invoke(SUMMON_OPEN_CHANNEL, options),
+    hide: () => ipcRenderer.invoke(SUMMON_HIDE_CHANNEL),
+    resize: (input) => ipcRenderer.invoke(SUMMON_RESIZE_CHANNEL, input),
+    setPinned: (pinned) => ipcRenderer.invoke(SUMMON_SET_PINNED_CHANNEL, pinned),
+    openInMainWindow: (botId) => ipcRenderer.invoke(SUMMON_OPEN_IN_MAIN_CHANNEL, botId),
+    notifyBotUpdated: (botId) => ipcRenderer.invoke(SUMMON_NOTIFY_BOT_UPDATED_CHANNEL, botId),
+    captureScreen: (mode) => ipcRenderer.invoke(SUMMON_CAPTURE_SCREEN_CHANNEL, mode),
+    openPermissionSettings: (kind) =>
+      ipcRenderer.invoke(SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL, kind),
+    reportReadyMetric: (openMs) => ipcRenderer.invoke(SUMMON_REPORT_READY_METRIC_CHANNEL, openMs),
+    onEvent: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+        if (typeof payload !== "object" || payload === null) return;
+        listener(payload as Parameters<typeof listener>[0]);
+      };
+      ipcRenderer.on(SUMMON_EVENT_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(SUMMON_EVENT_CHANNEL, wrappedListener);
+      };
+    },
+    onOpenBotInMain: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, botId: unknown) => {
+        if (typeof botId !== "string" || botId.length === 0) return;
+        listener(botId);
+      };
+      ipcRenderer.on(SUMMON_OPEN_BOT_IN_MAIN_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(SUMMON_OPEN_BOT_IN_MAIN_CHANNEL, wrappedListener);
+      };
+    },
+    onBotUpdated: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, botId: unknown) => {
+        if (typeof botId !== "string" || botId.length === 0) return;
+        listener(botId);
+      };
+      ipcRenderer.on(SUMMON_BOT_UPDATED_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(SUMMON_BOT_UPDATED_CHANNEL, wrappedListener);
+      };
+    },
+  },
   unoAccount: {
     status: () => ipcRenderer.invoke(UNO_ACCOUNT_STATUS_CHANNEL),
     signIn: () => ipcRenderer.invoke(UNO_ACCOUNT_SIGN_IN_CHANNEL),

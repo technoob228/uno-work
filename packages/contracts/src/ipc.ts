@@ -416,6 +416,8 @@ import type {
   VideoDigest,
 } from "./video.ts";
 import type {
+  UnoDescribeScreenInput,
+  UnoDescribeScreenResult,
   UnoDescribeVideoInput,
   UnoDescribeVideoResult,
   UnoTranscribeAudioInput,
@@ -709,7 +711,113 @@ export interface DesktopConnectHelperBridge {
   install: (input: DesktopConnectHelperInstallInput) => Promise<DesktopConnectHelperInstallResult>;
 }
 
+/** Global Quick Bar (summon overlay) shortcut configuration persisted by the desktop shell. */
+export interface DesktopSummonShortcutsConfig {
+  readonly enabled: boolean;
+  /** Opens or hides the Quick Bar (keybinding syntax, e.g. "ctrl+space"). Empty disables. */
+  readonly toggleShortcut: string;
+  /** Opens the Quick Bar listening immediately / push-to-talk (e.g. "alt+space"). Empty disables. */
+  readonly voiceShortcut: string;
+  /** Opens the Quick Bar with the current screen attached (e.g. "ctrl+shift+space"). Empty disables. */
+  readonly screenShortcut: string;
+  /** Per-bot global shortcuts (`botId` → keybinding syntax, e.g. `{ cooper: "alt+1" }`). */
+  readonly botShortcuts: Readonly<Record<string, string>>;
+}
+
+export type DesktopSummonShortcutTarget =
+  | { readonly kind: "toggle" }
+  | { readonly kind: "voice" }
+  | { readonly kind: "screen" }
+  | { readonly kind: "bot"; readonly botId: string };
+
+export type DesktopSummonRegistrationIssue = "invalid" | "duplicate" | "os-conflict";
+
+export interface DesktopSummonRegistrationEntry {
+  readonly target: DesktopSummonShortcutTarget;
+  readonly shortcut: string;
+  readonly accelerator: string | null;
+  readonly registered: boolean;
+  readonly issue?: DesktopSummonRegistrationIssue;
+  /** Human label of the conflicting target when `issue === "duplicate"`. */
+  readonly conflictWith?: string;
+}
+
+export interface DesktopSummonMetrics {
+  readonly lastOpenMs: number | null;
+  readonly avgOpenMs: number | null;
+  readonly sampleCount: number;
+}
+
+export interface DesktopSummonPermissions {
+  readonly screen: "granted" | "denied" | "restricted" | "not-determined" | "unknown";
+  readonly microphone: "granted" | "denied" | "restricted" | "not-determined" | "unknown";
+}
+
+export interface DesktopSummonState {
+  readonly shortcuts: DesktopSummonShortcutsConfig;
+  readonly registrations: readonly DesktopSummonRegistrationEntry[];
+  readonly metrics: DesktopSummonMetrics;
+  readonly permissions: DesktopSummonPermissions;
+}
+
+export type DesktopSummonOpenMode = "type" | "voice" | "screen";
+
+export type DesktopSummonEvent =
+  | {
+      readonly type: "open";
+      readonly mode: DesktopSummonOpenMode;
+      readonly botId?: string | null;
+      readonly triggeredAtMs: number;
+      /** Electron accelerator modifiers that triggered the open (for push-to-talk release detection). */
+      readonly triggerKey?: string;
+    }
+  | { readonly type: "hide" }
+  | { readonly type: "ptt-key-up"; readonly key: string };
+
+export type DesktopSummonCaptureMode = "window" | "screen";
+
+export type DesktopSummonCaptureResult =
+  | {
+      readonly ok: true;
+      readonly mode: DesktopSummonCaptureMode;
+      readonly sourceTitle: string;
+      readonly width: number;
+      readonly height: number;
+      readonly mimeType: "image/jpeg";
+      readonly imageBase64: string;
+      readonly capturedAt: string;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: "permission-denied" | "no-source" | "failed";
+      readonly message: string;
+    };
+
+export interface DesktopSummonBridge {
+  getState: () => Promise<DesktopSummonState>;
+  setShortcuts: (config: DesktopSummonShortcutsConfig) => Promise<DesktopSummonState>;
+  open: (options?: {
+    readonly botId?: string | null;
+    readonly mode?: DesktopSummonOpenMode;
+  }) => Promise<void>;
+  hide: () => Promise<void>;
+  resize: (input: { readonly height: number }) => Promise<void>;
+  setPinned: (pinned: boolean) => Promise<void>;
+  openInMainWindow: (botId: string) => Promise<void>;
+  notifyBotUpdated: (botId: string) => Promise<void>;
+  captureScreen: (mode?: DesktopSummonCaptureMode) => Promise<DesktopSummonCaptureResult>;
+  openPermissionSettings: (kind: "screen" | "microphone") => Promise<boolean>;
+  reportReadyMetric: (openMs: number) => Promise<void>;
+  onEvent: (listener: (event: DesktopSummonEvent) => void) => () => void;
+  /** Main window listener: the Quick Bar asked to focus a bot conversation. */
+  onOpenBotInMain: (listener: (botId: string) => void) => () => void;
+  /** Main window listener: the Quick Bar sent a message to a bot (refresh stream). */
+  onBotUpdated: (listener: (botId: string) => void) => () => void;
+}
+
 export interface DesktopBridge {
+  /** Global Quick Bar overlay & shortcuts (Work 2.0). */
+  summon?: DesktopSummonBridge;
   /** Absent before the computers lifecycle wave (0.0.180). */
   connectHelper?: DesktopConnectHelperBridge;
   /** Absent in desktop builds before 0.0.70. */
@@ -908,6 +1016,8 @@ export interface LocalApi {
     transcribeAudio: (input: UnoTranscribeAudioInput) => Promise<UnoTranscribeAudioResult>;
     /** Loom Work: a staged screen recording watched by the gateway (speech + screen). */
     describeVideo: (input: UnoDescribeVideoInput) => Promise<UnoDescribeVideoResult>;
+    /** Quick Bar: a single captured screen/window frame described by the gateway. */
+    describeScreen?: (input: UnoDescribeScreenInput) => Promise<UnoDescribeScreenResult>;
   };
   /**
    * Credentials vault. Website logins managed from Settings instead of being
