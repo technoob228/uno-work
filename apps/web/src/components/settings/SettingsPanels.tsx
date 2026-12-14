@@ -107,7 +107,7 @@ function AboutVersionTitle() {
   return (
     <span className="inline-flex items-center gap-2">
       <span>Version</span>
-      <code className="text-[11px] font-medium text-muted-foreground">{APP_VERSION}</code>
+      <code className="text-2xs font-medium text-muted-foreground">{APP_VERSION}</code>
     </span>
   );
 }
@@ -480,7 +480,7 @@ function UnoCodeInstallSection() {
     statusNode = (
       <>
         <span className="font-mono tabular-nums">v{state.version}</span>
-        <span className="block break-all font-mono text-[11px] text-muted-foreground/80">
+        <span className="block break-all font-mono text-2xs text-muted-foreground/80">
           {state.binaryPath}
         </span>
       </>
@@ -504,7 +504,7 @@ function UnoCodeInstallSection() {
       <span className="text-destructive">
         {state.error}
         {state.willRetry ? (
-          <span className="mt-0.5 block text-[11px] text-muted-foreground">
+          <span className="mt-0.5 block text-2xs text-muted-foreground">
             Automatic retry scheduled.
           </span>
         ) : null}
@@ -678,16 +678,27 @@ export function ComputerSidebarSettingsRows() {
   );
 }
 
+/**
+ * Work 2.0 App → General shows the panel in parts: what everyone needs up
+ * front (`essentials`: theme, notifications, version), the rest folded
+ * (`chats`: sidebar view and chat confirmations; `legacy`: layout and legacy,
+ * dev mode only). Without `part` (v1) — the whole panel, as before.
+ */
+export type GeneralSettingsPart = "essentials" | "chats" | "legacy";
+
 export function GeneralSettingsPanel({
   simple = false,
   before,
   embedded = false,
+  part,
 }: {
   simple?: boolean;
   /** Sections shown above General. Signing out lives on Settings → Account (09.12). */
   before?: ReactNode;
   /** Inside another Settings page (Work 2.0 App → General): no own page container. */
   embedded?: boolean;
+  /** Work 2.0 only: one part of the panel (see `GeneralSettingsPart`). */
+  part?: GeneralSettingsPart;
 } = {}) {
   const { theme, setTheme } = useTheme();
   const settings = useSettings();
@@ -701,12 +712,67 @@ export function GeneralSettingsPanel({
   // Work 2.0 has no v1 start screen or full setup to go back to.
   const unoWorkV2 = useFeatureFlag("unoWorkV2");
   const Page = embedded ? Fragment : SettingsPageContainer;
+  const showEssentials = part === undefined || part === "essentials";
+  const showLegacy = !simple && (part === undefined || part === "legacy");
+  const themeRow = (
+    <SettingsRow
+      title="Theme"
+      description={`Choose how ${APP_BASE_NAME} looks across the app.`}
+      resetAction={
+        theme !== "system" ? (
+          <SettingResetButton label="theme" onClick={() => setTheme("system")} />
+        ) : null
+      }
+      control={
+        <Select
+          value={theme}
+          onValueChange={(value) => {
+            if (value === "system" || value === "light" || value === "dark") {
+              setTheme(value);
+            }
+          }}
+        >
+          <SelectTrigger className="w-full sm:w-40" aria-label="Theme preference">
+            <SelectValue>
+              {THEME_OPTIONS.find((option) => option.value === theme)?.label ?? "System"}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {THEME_OPTIONS.map((option) => (
+              <SelectItem hideIndicator key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+
+  if (part === "essentials") {
+    return (
+      <Page>
+        {before}
+        <SettingsSection title="General">{themeRow}</SettingsSection>
+        <NotificationsSection />
+        <AboutSection simple={simple} />
+      </Page>
+    );
+  }
+
+  if (part === "legacy") {
+    return showLegacy ? (
+      <Page>
+        <LayoutAndLegacySections />
+      </Page>
+    ) : null;
+  }
 
   return (
     <Page>
       {before}
-      <SettingsSection title="General">
-        {unoWorkV2 ? null : (
+      <SettingsSection title={part === "chats" ? "Chats" : "General"}>
+        {unoWorkV2 || !showEssentials ? null : (
           <>
             <SettingsRow
               title="Start screen"
@@ -740,38 +806,7 @@ export function GeneralSettingsPanel({
           </>
         )}
 
-        <SettingsRow
-          title="Theme"
-          description={`Choose how ${APP_BASE_NAME} looks across the app.`}
-          resetAction={
-            theme !== "system" ? (
-              <SettingResetButton label="theme" onClick={() => setTheme("system")} />
-            ) : null
-          }
-          control={
-            <Select
-              value={theme}
-              onValueChange={(value) => {
-                if (value === "system" || value === "light" || value === "dark") {
-                  setTheme(value);
-                }
-              }}
-            >
-              <SelectTrigger className="w-full sm:w-40" aria-label="Theme preference">
-                <SelectValue>
-                  {THEME_OPTIONS.find((option) => option.value === theme)?.label ?? "System"}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                {THEME_OPTIONS.map((option) => (
-                  <SelectItem hideIndicator key={option.value} value={option.value}>
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          }
-        />
+        {showEssentials ? themeRow : null}
 
         {sidebarViewMenu ? (
           <>
@@ -1056,68 +1091,92 @@ export function GeneralSettingsPanel({
         />
       </SettingsSection>
 
-      {simple ? null : <AppearanceLayoutSection />}
+      {part === undefined ? (
+        <>
+          {showLegacy ? <AppearanceLayoutSection /> : null}
+          <NotificationsSection />
+          {showLegacy ? <LegacySection /> : null}
+          <AboutSection simple={simple} />
+        </>
+      ) : null}
+    </Page>
+  );
+}
 
-      <NotificationsSection />
+/** Layout and the legacy switches (dev mode; Work 2.0 folds them). */
+function LayoutAndLegacySections() {
+  return (
+    <>
+      <AppearanceLayoutSection />
+      <LegacySection />
+    </>
+  );
+}
 
-      {simple ? null : (
-        <SettingsSection title="Legacy">
-          <SettingsRow
-            title="Plan mode (legacy)"
-            description="Brings back the Build/Plan switch in the message box, the /plan and /default commands and Shift+Tab. Off — every chat just does the work."
-            resetAction={
-              settings.planModeEnabled !== DEFAULT_UNIFIED_SETTINGS.planModeEnabled ? (
-                <SettingResetButton
-                  label="plan mode"
-                  onClick={() =>
-                    updateSettings({ planModeEnabled: DEFAULT_UNIFIED_SETTINGS.planModeEnabled })
-                  }
-                />
-              ) : null
-            }
-            control={
-              <Switch
-                checked={settings.planModeEnabled}
-                onCheckedChange={(checked) => updateSettings({ planModeEnabled: Boolean(checked) })}
-                aria-label="Plan mode (legacy)"
-              />
-            }
-          />
-        </SettingsSection>
-      )}
-
-      <SettingsSection title="About">
-        {isElectron ? (
-          <AboutVersionSection simple={simple} />
-        ) : (
-          <SettingsRow
-            title={<AboutVersionTitle />}
-            description="Current version of the application."
-          />
-        )}
-        <UpdateEverythingRow />
-        {isElectron && !simple ? <UnoCodeInstallSection /> : null}
-        {simple ? null : (
-          <>
-            <SettingsRow
-              title="Office editor"
-              description="Word, Excel and PowerPoint files open in ONLYOFFICE, which is AGPL-3.0. Our changes to it are published."
-              control={
-                <a
-                  href={OFFICE_SOURCE_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-sm text-primary underline-offset-4 hover:underline"
-                  data-testid="about-office-source"
-                >
-                  {OFFICE_SOURCE_LABEL}
-                </a>
+function LegacySection() {
+  const settings = useSettings();
+  const { updateSettings } = useUpdateSettings();
+  return (
+    <SettingsSection title="Legacy">
+      <SettingsRow
+        title="Plan mode (legacy)"
+        description="Brings back the Build/Plan switch in the message box, the /plan and /default commands and Shift+Tab. Off — every chat just does the work."
+        resetAction={
+          settings.planModeEnabled !== DEFAULT_UNIFIED_SETTINGS.planModeEnabled ? (
+            <SettingResetButton
+              label="plan mode"
+              onClick={() =>
+                updateSettings({ planModeEnabled: DEFAULT_UNIFIED_SETTINGS.planModeEnabled })
               }
             />
-          </>
-        )}
-      </SettingsSection>
-    </Page>
+          ) : null
+        }
+        control={
+          <Switch
+            checked={settings.planModeEnabled}
+            onCheckedChange={(checked) => updateSettings({ planModeEnabled: Boolean(checked) })}
+            aria-label="Plan mode (legacy)"
+          />
+        }
+      />
+    </SettingsSection>
+  );
+}
+
+/** Version, updates and (dev mode) the Office editor's source. */
+function AboutSection({ simple }: { simple: boolean }) {
+  return (
+    <SettingsSection title="About">
+      {isElectron ? (
+        <AboutVersionSection simple={simple} />
+      ) : (
+        <SettingsRow
+          title={<AboutVersionTitle />}
+          description="Current version of the application."
+        />
+      )}
+      <UpdateEverythingRow />
+      {isElectron && !simple ? <UnoCodeInstallSection /> : null}
+      {simple ? null : (
+        <>
+          <SettingsRow
+            title="Office editor"
+            description="Word, Excel and PowerPoint files open in ONLYOFFICE, which is AGPL-3.0. Our changes to it are published."
+            control={
+              <a
+                href={OFFICE_SOURCE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-sm text-primary underline-offset-4 hover:underline"
+                data-testid="about-office-source"
+              >
+                {OFFICE_SOURCE_LABEL}
+              </a>
+            }
+          />
+        </>
+      )}
+    </SettingsSection>
   );
 }
 

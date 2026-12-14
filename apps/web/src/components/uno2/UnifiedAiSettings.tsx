@@ -6,12 +6,11 @@
  *   AI with the account's balance) — usage or "Resting · 14m" on the right,
  *   ⋯ for priority and Remove. One "Connect" on top: Claude / ChatGPT /
  *   Gemini / API key; where a plan's sign-in lives, Uno decides.
- * - Advanced, folded: everything that used to be on the first level and is
- *   still needed — sign-ins per computer (another computer: a quiet link at
- *   the bottom), the
- *   account's default routing (roles and Think), and models & skills (default
- *   models, new-chat access, AI plans, skills, other agents, provider keys).
- *   Nothing is mounted until Advanced is opened.
+ * - Advanced, folded. Up front inside it only the default model; the rest
+ *   in folded groups with plain names (Misha 14.12: "Advanced — дохуя всего"):
+ *   "Sign-ins on <computer>" (per-agent sign-in and out, the Uno AI balance,
+ *   another computer), "Default routing", "Chat access and plan limits",
+ *   "Skills, agents and keys". Nothing is mounted until opened.
  *
  * Routing is set per bot (the bot's "How it works"); the account's default
  * stays here, in Advanced.
@@ -19,10 +18,10 @@
  * @module components/uno2/UnifiedAiSettings
  */
 import type { EnvironmentId } from "@t3tools/contracts";
-import { ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
 
-import { cn } from "../../lib/utils";
+import { useComputersLifecycleDesktop } from "../../computersLifecycle/desktop";
+import { useMachineLabels } from "../../hooks/useMachineRows";
 import { AiProviderKeysSection } from "../settings/AiProviderKeysSection";
 import { AiPlansSection } from "../settings/AiPlansSection";
 import { AiProvidersSignInSection } from "../settings/AiProvidersSignIn";
@@ -38,12 +37,18 @@ import {
   useConnectDialog,
   YourAISection,
 } from "./AISourcesView";
+import { SettingsFold } from "./UnifiedAppSettings";
 import { TextAction } from "./uno2Layout";
 import { ComputerPicker, UnifiedSettingsHeader } from "./unifiedSettingsLayout";
 
-export function UnifiedAiSettings(props: { readonly initialAdvancedOpen?: boolean } = {}) {
+export function UnifiedAiSettings(
+  props: {
+    readonly initialAdvancedOpen?: boolean;
+    /** Advanced's folded groups open too (tests, links to a group). */
+    readonly initialGroupsOpen?: boolean;
+  } = {},
+) {
   const connect = useConnectDialog();
-  const [advancedOpen, setAdvancedOpen] = useState(props.initialAdvancedOpen === true);
 
   return (
     <SettingsPageContainer>
@@ -56,21 +61,13 @@ export function UnifiedAiSettings(props: { readonly initialAdvancedOpen?: boolea
 
       <YourAISection inSettings onConnect={connect.open} />
 
-      <section className="flex flex-col gap-4" data-testid="settings-ai-advanced">
-        <button
-          type="button"
-          aria-expanded={advancedOpen}
-          onClick={() => setAdvancedOpen((open) => !open)}
-          data-testid="settings-ai-advanced-toggle"
-          className="inline-flex w-fit cursor-pointer items-center gap-1 px-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-        >
-          <ChevronRightIcon
-            className={cn("size-3.5 transition-transform", advancedOpen && "rotate-90")}
-          />
-          Advanced
-        </button>
-        {advancedOpen ? <AdvancedAiSettings /> : null}
-      </section>
+      <SettingsFold
+        title="Advanced"
+        testId="settings-ai-advanced"
+        defaultOpen={props.initialAdvancedOpen === true}
+      >
+        <AdvancedAiSettings groupsOpen={props.initialGroupsOpen === true} />
+      </SettingsFold>
 
       {connect.dialog}
     </SettingsPageContainer>
@@ -78,62 +75,39 @@ export function UnifiedAiSettings(props: { readonly initialAdvancedOpen?: boolea
 }
 
 /**
- * What used to be the page's first level: sign-ins on each computer, the
- * account's default routing, models and skills. They follow the active
- * computer; picking another one is a quiet link at the bottom, not the first
- * thing on the page (the web app is the account's place, not a computer's).
+ * The computer's name for sentences. In the browser never "this computer"
+ * (the web app is the account's place): the Settings list, then the machine
+ * rows, then "your computer"; only the desktop app may say "this computer".
  */
-function AdvancedAiSettings() {
-  const { allEnvironments, selectScope } = useSettingsScope();
-  const { environmentId, isCloud } = useSettingsTargetMachine();
-  const [pickComputer, setPickComputer] = useState(false);
-  const computerLabel =
-    allEnvironments.find((entry) => entry.environmentId === environmentId)?.label ??
-    "this computer";
+export function aiComputerLabel(input: {
+  readonly fromSettings: string | undefined;
+  readonly fromMachines: string | undefined;
+  readonly desktop: boolean;
+}): string {
   return (
-    <div className="flex flex-col gap-8" data-testid="settings-ai-advanced-body">
-      <AiProvidersSignInSection
-        environmentId={environmentId}
-        computerLabel={computerLabel}
-        showBalance
-      />
-      <AISourcesRoutingSection inSettings />
-      <ModelsAndSkills environmentId={environmentId} isCloud={isCloud} />
-      {allEnvironments.length > 1 ? (
-        <div
-          className="flex flex-wrap items-center gap-2 px-1 text-xs text-muted-foreground"
-          data-testid="settings-ai-computer-line"
-        >
-          <span>Sign-ins and models above are on {computerLabel}.</span>
-          {pickComputer ? (
-            <ComputerPicker
-              computers={allEnvironments}
-              value={environmentId}
-              prefix="On"
-              onChange={(machine) => selectScope({ machine })}
-              testId="settings-ai-computer"
-            />
-          ) : (
-            <TextAction
-              onClick={() => setPickComputer(true)}
-              data-testid="settings-ai-computer-change"
-            >
-              Another computer
-            </TextAction>
-          )}
-        </div>
-      ) : null}
-    </div>
+    input.fromSettings ?? input.fromMachines ?? (input.desktop ? "this computer" : "your computer")
   );
 }
 
-function ModelsAndSkills(props: {
-  readonly environmentId: EnvironmentId | null;
-  readonly isCloud: boolean;
-}) {
-  const { environmentId } = props;
+/**
+ * What used to be the page's first level. Up front only the default model;
+ * sign-ins on a computer, the account's default routing, chat access and plan
+ * limits, skills, other agents and keys wait in folded groups. Sign-ins follow
+ * the active computer; picking another one is a quiet link inside that group.
+ */
+function AdvancedAiSettings(props: { readonly groupsOpen: boolean }) {
+  const { allEnvironments, selectScope } = useSettingsScope();
+  const { environmentId, isCloud } = useSettingsTargetMachine();
+  const machineLabels = useMachineLabels();
+  const desktop = useComputersLifecycleDesktop();
+  const [pickComputer, setPickComputer] = useState(false);
+  const computerLabel = aiComputerLabel({
+    fromSettings: allEnvironments.find((entry) => entry.environmentId === environmentId)?.label,
+    fromMachines: environmentId ? machineLabels.get(environmentId) : undefined,
+    desktop,
+  });
   return (
-    <>
+    <div className="flex flex-col gap-6" data-testid="settings-ai-advanced-body">
       <SettingsSection title="Model">
         {environmentId ? (
           <DefaultModelRoles environmentId={environmentId} />
@@ -141,10 +115,76 @@ function ModelsAndSkills(props: {
           <NewChatModelRow environmentId={environmentId} />
         )}
       </SettingsSection>
-      <SettingsSection title="New chats">
-        <NewChatAccessRow />
-      </SettingsSection>
-      <AiPlansSection environmentId={environmentId} isCloud={props.isCloud} />
+
+      <SettingsFold
+        title={`Sign-ins on ${computerLabel}`}
+        testId="settings-ai-signins"
+        defaultOpen={props.groupsOpen}
+      >
+        <AiProvidersSignInSection
+          environmentId={environmentId}
+          computerLabel={computerLabel}
+          showBalance
+        />
+        {allEnvironments.length > 1 ? (
+          <div
+            className="flex flex-wrap items-center gap-2 px-1 text-xs text-muted-foreground"
+            data-testid="settings-ai-computer-line"
+          >
+            {pickComputer ? (
+              <ComputerPicker
+                computers={allEnvironments}
+                value={environmentId}
+                prefix="On"
+                onChange={(machine) => selectScope({ machine })}
+                testId="settings-ai-computer"
+              />
+            ) : (
+              <TextAction
+                onClick={() => setPickComputer(true)}
+                data-testid="settings-ai-computer-change"
+              >
+                Another computer
+              </TextAction>
+            )}
+          </div>
+        ) : null}
+      </SettingsFold>
+
+      <SettingsFold
+        title="Default routing"
+        testId="settings-ai-routing"
+        defaultOpen={props.groupsOpen}
+      >
+        <AISourcesRoutingSection inSettings />
+      </SettingsFold>
+
+      <SettingsFold
+        title="Chat access and plan limits"
+        testId="settings-ai-plans"
+        defaultOpen={props.groupsOpen}
+      >
+        <SettingsSection title="New chats">
+          <NewChatAccessRow />
+        </SettingsSection>
+        <AiPlansSection environmentId={environmentId} isCloud={isCloud} />
+      </SettingsFold>
+
+      <SettingsFold
+        title="Skills, agents and keys"
+        testId="settings-ai-skills"
+        defaultOpen={props.groupsOpen}
+      >
+        <SkillsAgentsKeys environmentId={environmentId} />
+      </SettingsFold>
+    </div>
+  );
+}
+
+function SkillsAgentsKeys(props: { readonly environmentId: EnvironmentId | null }) {
+  const { environmentId } = props;
+  return (
+    <>
       <SkillsSettings embedded />
       {environmentId ? (
         <>

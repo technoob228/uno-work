@@ -37,6 +37,18 @@ export const OPUS_MODEL_ID = "claude-opus-5-5";
 
 export const FABLE_MODEL_ID = "claude-fable-5-2";
 
+/**
+ * The one switch for "which AI plan this bot uses on its computer"
+ * (`routing_rules[].connection`). Off: a bot's task on a computer goes
+ * through the console's gateway and `uno-harness-bridge` there, which takes
+ * only the plan kind (claude / codex / gemini) and knows nothing about Uno
+ * Work's AI connections or their exits — so the pick would change nothing,
+ * and a bot goes online the way its computer does (in Uno cloud — through
+ * Uno). Turn on once the bridge honours `connection`; the code and tests
+ * stay.
+ */
+export const BOT_OWN_AI_CONNECTION = false;
+
 export interface RoutingModel {
   readonly id: RoutingModelId;
   /** In the picker: `Opus 5.5`. */
@@ -311,6 +323,27 @@ export function routingSummary(choice: RoutingChoice, plans: AiPlans): string {
     `hands work to ${ROUTING_MODELS[choice.work].short}${work}, ` +
     `hard problems go to ${ROUTING_MODELS[choice.hard].short}.`
   );
+}
+
+/** The source in two words, for a caption: "Claude plan", "Gemini plan", "Uno AI". */
+export const ROUTING_SOURCE_SHORT: Readonly<Record<RoutingSource, string>> = {
+  claude_plan: "Claude plan",
+  gemini_plan: "Gemini plan",
+  uno: "Uno AI",
+};
+
+/**
+ * The quiet caption beside Home's message box (Misha 14.12: "где-нибудь
+ * неявно… что это Claude Opus, какая подписка"): the model that does the
+ * bot's work and where it runs — "Opus 5.5 · Claude plan". The same row
+ * "Doing the work" of the bot's "How it works", where it is changed.
+ */
+export function botWorkCaption(
+  rules: readonly BotRoutingRule[] | undefined,
+  plans: AiPlans,
+): string {
+  const model = parseBotRouting(rules).choice.work;
+  return `${ROUTING_MODELS[model].label} · ${ROUTING_SOURCE_SHORT[routingRowSourceOf("work", model, plans)]}`;
 }
 
 // ── Extra rules (Advanced) ───────────────────────────────────────────────────

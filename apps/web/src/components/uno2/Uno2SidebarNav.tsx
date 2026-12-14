@@ -1,16 +1,18 @@
 /**
  * Uno Work 2.0 sidebar body (WORK_V2_SIMPLIFICATION.md), calm like Settings:
  *
- *   Home                 •2     ← everything that needs you (one count)
- *   Apps
- *   Files                       ← beside a bot or a thread: opens in the panel
+ *   ⌂  ▦  ▢              •2     ← Home · Apps · Files as one row of icons (the
+ *                                 name grows on hover, as v1's top row); the
+ *                                 count is everything that needs you. Files
+ *                                 beside a bot or a thread opens in the panel.
  *
  *   BOTS                 +      ← `+` menu: New bot · Import existing assistant
  *   (C) Cooper           •      ← dot = waiting for you; muted count = running
  *   (U) Uno
  *
  *   › Threads          ⫶ +      ← manual threads, collapsed by default;
- *                                 ⫶ = sort, group, filter (the old chats bar's menu)
+ *                                 ⫶ = sort, group, filter (the old chats bar's
+ *                                 menu) — only while Threads is open
  *   ─────────────────────
  *   Settings
  *
@@ -37,7 +39,7 @@ import {
   SlidersHorizontalIcon,
   UploadIcon,
 } from "lucide-react";
-import { Fragment, memo, type ReactNode, useMemo, useState } from "react";
+import { Fragment, memo, type ReactNode, useMemo, useRef, useState } from "react";
 
 import { BotDocSidebarBlock } from "../../blocks/BotDocBlocks";
 import {
@@ -59,6 +61,7 @@ import {
   sidebarRowStateClass as rowStateClass,
 } from "../../blocks/sidebarRow";
 import { cn } from "../../lib/utils";
+import { homeSectionShown } from "../../uno2/homeBlocksSync";
 import type { WorkspaceBlock } from "../../uno2/types";
 import { useWorkspaceUiStore } from "../../uno2/workspaceUiStore";
 import {
@@ -71,6 +74,7 @@ import {
 import { useUnifiedNeedsYouCount } from "../../uno2/useUnifiedNeedsYou";
 import { readLastBotId, useAllBotTasksMap, useFluidBots } from "../../uno2/useUno2Data";
 import { useOpenFilesInPanel } from "../files/filesPanelTab";
+import { PlaceIcon, usePlaceNamesFit } from "../sidebar/SidebarDParts";
 import { sidebarDPanel } from "../sidebar/sidebarDState";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SidebarContent, SidebarGroup, useSidebar } from "../ui/sidebar";
@@ -110,6 +114,12 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   const [importHermesOpen, setImportHermesOpen] = useState(false);
 
   const sidebarBlocks = useWorkspaceUiStore((state) => state.ui.sidebar);
+  // Needs you on Home already (a Home block): the sidebar's copy steps aside there.
+  const homeHasNeedsYou = useWorkspaceUiStore((state) =>
+    homeSectionShown(state.ui.home, "needs-you"),
+  );
+  const placesRow = useRef<HTMLElement>(null);
+  const placeNameFits = usePlaceNamesFit(placesRow, NAV_ITEMS.map((item) => item.id).join(" "));
   const preset = useWorkspaceUiStore((state) => state.ui.preset);
   const editingSidebar = useWorkspaceUiStore((state) => state.editingSidebar);
   const setEditingSidebar = useWorkspaceUiStore((state) => state.setEditingSidebar);
@@ -150,35 +160,39 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
     pathname,
   });
 
+  // One row of icons, as v1's top row (Misha 14.12: "как у нас было до этого").
   const places = (
-    <nav className="flex flex-col gap-px" aria-label="Uno Work">
+    <nav
+      ref={placesRow}
+      className="flex w-full min-w-0 items-center gap-0.5 px-0.5"
+      aria-label="Uno Work"
+      data-testid="uno2-places"
+    >
       {NAV_ITEMS.map((item) => {
         const Icon = item.icon;
-        const active = activeEntity === item.id;
+        const testId = `uno2-nav-${item.id}`;
         return (
-          <button
+          <PlaceIcon
             key={item.id}
-            type="button"
+            icon={<Icon />}
+            label={item.label}
+            active={activeEntity === item.id}
             onClick={() => openPlace(item)}
-            aria-current={active ? "page" : undefined}
-            data-testid={`uno2-nav-${item.id}`}
-            className={cn(ROW_CLASS, rowStateClass(active))}
-          >
-            <Icon className="size-4 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate">{item.label}</span>
-            {item.id === "home" && needsYouCount > 0 ? (
-              <span
-                className="inline-flex items-center gap-1.5 text-xs font-medium tabular-nums text-foreground"
-                data-testid="uno2-home-needs-you-count"
-                title={`${needsYouCount} waiting for you`}
-              >
-                <span aria-hidden className="size-1.5 rounded-full bg-foreground" />
-                {needsYouCount}
-              </span>
-            ) : null}
-          </button>
+            testId={testId}
+            nameFits={placeNameFits(testId)}
+          />
         );
       })}
+      {needsYouCount > 0 ? (
+        <span
+          className="ms-auto inline-flex items-center gap-1.5 pe-1.5 text-xs font-medium tabular-nums text-foreground"
+          data-testid="uno2-home-needs-you-count"
+          title={`${needsYouCount} waiting for you`}
+        >
+          <span aria-hidden className="size-1.5 rounded-full bg-foreground" />
+          {needsYouCount}
+        </span>
+      ) : null}
     </nav>
   );
 
@@ -317,7 +331,8 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
           />
           <span className="min-w-0 flex-1 truncate">Threads</span>
         </button>
-        {props.threadsControls ?? null}
+        {/* Sort and filter only for what is in sight (Misha 14.12). */}
+        {workbenchExpanded ? (props.threadsControls ?? null) : null}
         <button
           type="button"
           onClick={() => {
@@ -351,7 +366,10 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
       case "threads":
         return <div data-testid="uno2-workbench-section">{threadsBody}</div>;
       case "needs-you":
-        return <NeedsYouSidebarBlock />;
+        // On Home the same list is a Home block: one copy on the page (QA 14.12).
+        return activeEntity === "home" && homeHasNeedsYou && !editingSidebar ? null : (
+          <NeedsYouSidebarBlock />
+        );
       case "apps":
         return <RunningAppsSidebarBlock />;
       case "pinned":

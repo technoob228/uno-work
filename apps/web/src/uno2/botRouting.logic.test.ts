@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   aiPlansFromSources,
+  BOT_OWN_AI_CONNECTION,
+  botWorkCaption,
   buildRoutingRules,
   DEFAULT_ROUTING,
   defaultRoutingRules,
@@ -315,5 +317,27 @@ describe("a bot's own AI connection (one per bot, all three rows)", () => {
     expect(ruleHarness({ model: "claude-opus-5-5" })).toBe("claude");
     expect(ruleHarness({ model: "something-else" })).toBe("claude");
     expect(ruleHarness({ harness: "gemini", model: NEON_MODEL_ID })).toBe("gemini");
+  });
+});
+
+describe("botWorkCaption (Home's quiet line)", () => {
+  it("names the model doing the work and where it runs", () => {
+    expect(botWorkCaption(undefined, CLAUDE_PLAN)).toBe("Opus 5.5 · Claude plan");
+    expect(botWorkCaption(undefined, NO_AI_PLANS)).toBe("Opus 5.5 · Uno AI");
+    const fable = buildRoutingRules({ ...DEFAULT_ROUTING, work: "fable" }, [], CLAUDE_PLAN);
+    expect(botWorkCaption(fable, NO_AI_PLANS)).toBe("Fable 5.2 · Uno AI");
+    const neon = buildRoutingRules({ ...DEFAULT_ROUTING, work: "neon" }, [], BOTH_PLANS);
+    expect(botWorkCaption(neon, BOTH_PLANS)).toBe("Neon · Gemini plan");
+  });
+
+  it("never says Sonnet: an old Sonnet rule reads as Opus", () => {
+    const rules: BotRoutingRule[] = [{ task_type: "work", tier: "coder", model: "claude-sonnet-4.5" }];
+    expect(botWorkCaption(rules, CLAUDE_PLAN)).not.toMatch(/sonnet/i);
+  });
+});
+
+describe("a bot's own AI plan pick", () => {
+  it("stays off until the computer's bridge honours `connection` (one switch)", () => {
+    expect(BOT_OWN_AI_CONNECTION).toBe(false);
   });
 });

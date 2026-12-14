@@ -1,8 +1,11 @@
 /**
  * Work 2.0 Home's "Resources" (Misha 14.12: "Connected computers ничего не
- * говорит — должен кратко показывать, что свободно, что нет, микрошкалы"):
- * one quiet card, a row per connected computer — its status dot, name and
- * three micro bars (CPU · Memory · Disk, live from the computer) — and a last
+ * говорит — должен кратко показывать, что свободно, что нет, микрошкалы";
+ * then "нет никакого this machine… просто показывать статусы: connected —
+ * значит можно использовать, и какая загрузка"): one quiet card, a row per
+ * computer of the account by its name — its state in one word (Connected,
+ * Busy, Asleep, Offline…) and, when the computer reports them, two micro bars
+ * (CPU · Memory; no readings — no bars, never made-up numbers) — and a last
  * "Plan" row with how much of the plan's memory and disk is in use.
  *
  * Everything here is v1: `useLive`, `dotClass`, `statusWords` and `MiniBar`
@@ -54,16 +57,25 @@ export function planResourceBars(lines: ReadonlyArray<UsageLine>): {
 
 const ROW_CLASS = "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 text-xs";
 
+/** Micro bars for the readings there are; an unknown one is left out, not drawn empty. */
+export function knownBars(
+  bars: ReadonlyArray<{ readonly label: string; readonly pct: number | null | undefined }>,
+): ReadonlyArray<{ readonly label: string; readonly pct: number }> {
+  return bars.flatMap((bar) =>
+    typeof bar.pct === "number" ? [{ label: bar.label, pct: bar.pct }] : [],
+  );
+}
+
 function Bars(props: {
-  readonly cpu?: number | null;
-  readonly memory: number | null;
-  readonly disk: number | null;
+  readonly bars: ReadonlyArray<{ readonly label: string; readonly pct: number | null | undefined }>;
 }) {
+  const shown = knownBars(props.bars);
+  if (shown.length === 0) return null;
   return (
-    <span className="flex shrink-0 items-center gap-3 text-[11px] text-muted-foreground tabular-nums">
-      {props.cpu !== undefined ? <MiniBar label="CPU" pct={props.cpu} /> : null}
-      <MiniBar label="Memory" pct={props.memory} />
-      <MiniBar label="Disk" pct={props.disk} />
+    <span className="flex shrink-0 items-center gap-3 text-2xs text-muted-foreground tabular-nums">
+      {shown.map((bar) => (
+        <MiniBar key={bar.label} label={bar.label} pct={bar.pct} />
+      ))}
     </span>
   );
 }
@@ -78,32 +90,46 @@ function Name(props: {
       <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", props.dot)} />
       <span className="truncate font-medium text-foreground">{props.name}</span>
       {props.words ? (
-        <span className="shrink-0 truncate text-[11px] text-muted-foreground">{props.words}</span>
+        <span className="shrink-0 truncate text-2xs text-muted-foreground">{props.words}</span>
       ) : null}
     </span>
   );
 }
 
-/** A computer Uno Work talks to: live bars and a word only when there is something to say. */
+/**
+ * A computer Uno Work reads live: its state word (the same as Settings →
+ * Computers) and the CPU and memory bars it reports. A link that dropped says
+ * what the link says ("Reconnecting…"), with no bars.
+ */
 function LiveComputerRow(props: { readonly computer: ConnectedComputer }) {
   const live = useLive(props.computer.environmentId as EnvironmentId);
-  const words = statusWords(live);
-  const quiet = live.up && live.strained === null && live.running.length === 0;
+  const state = computerState({ status: props.computer.status, strained: live.strained });
   return (
     <span className={ROW_CLASS} data-testid={`resources-computer-${props.computer.id}`}>
-      <Name dot={dotClass(live, false)} name={props.computer.name} words={quiet ? null : words} />
-      {live.up ? <Bars cpu={live.cpu} memory={live.mem} disk={live.disk} /> : null}
+      <Name
+        dot={dotClass(live, false)}
+        name={props.computer.name}
+        words={live.up ? state.word : statusWords(live)}
+      />
+      {live.up ? (
+        <Bars
+          bars={[
+            { label: "CPU", pct: live.cpu },
+            { label: "Memory", pct: live.mem },
+          ]}
+        />
+      ) : null}
     </span>
   );
 }
 
-/** Asleep, or one Uno Work can't read: the dot and one word, no bars. */
+/** Asleep, offline, or one Uno Work can't read: the dot and its word, no bars. */
 function QuietComputerRow(props: { readonly computer: ConnectedComputer }) {
   // The same word and dot as Settings → Computers and the bot's chips.
   const state = computerState({ status: props.computer.status });
   return (
     <span className={ROW_CLASS} data-testid={`resources-computer-${props.computer.id}`}>
-      <Name dot={state.dot} name={props.computer.name} words={state.quiet ? null : state.word} />
+      <Name dot={state.dot} name={props.computer.name} words={state.word} />
     </span>
   );
 }
@@ -138,7 +164,12 @@ function PlanRow(props: { readonly computerCount: number }) {
         <span aria-hidden className="size-1.5 shrink-0" />
         <span className="truncate font-medium text-foreground">Plan</span>
       </span>
-      <Bars memory={bars.memory} disk={bars.disk} />
+      <Bars
+        bars={[
+          { label: "Memory", pct: bars.memory },
+          { label: "Disk", pct: bars.disk },
+        ]}
+      />
     </span>
   );
 }
@@ -178,7 +209,7 @@ export function AccountResourcesWidget() {
             rows.map((computer) => <ComputerRow key={computer.id} computer={computer} />)
           )}
           {more > 0 ? (
-            <span className="py-2 text-[11px] text-muted-foreground">+{more} more</span>
+            <span className="py-2 text-2xs text-muted-foreground">+{more} more</span>
           ) : null}
           <PlanRow computerCount={shown.length} />
         </span>

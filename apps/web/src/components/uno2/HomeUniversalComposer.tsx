@@ -1,13 +1,15 @@
 /**
- * Home's one box in Work 2.0 (WORK_V2_SIMPLIFICATION.md §1): it writes to the
- * main bot by default (the last one opened, else Cooper) and a quiet pill in
- * its footer switches who gets the message — any live bot, or "Direct
- * thread": the v1 Home composer itself, with its computer, folder and model,
- * that starts a coding / project thread.
+ * Home's "Message" block in Work 2.0 — a regular Home block (hide it, move
+ * it; Customize → Add widget brings it back). The box writes to the main bot
+ * (the last one opened, else Cooper); a bot's chip opens its conversation
+ * with the history (what was typed goes along); "Direct thread" turns the box
+ * into the v1 Home composer, with its computer, folder and model. Under the
+ * box, quietly: the model doing the bot's work and its plan — a click opens
+ * the bot's "How it works".
  *
  * A message to a bot is sent and Home opens that bot's conversation. No bots
  * (the bot service is down or there are none yet): the box is a direct thread
- * and the pill says why, quietly.
+ * and the strip says why, quietly.
  *
  * @module components/uno2/HomeUniversalComposer
  */
@@ -18,6 +20,7 @@ import { ChevronDownIcon, SquareTerminalIcon } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
+import { botWorkCaption } from "../../uno2/botRouting.logic";
 import { markBotAwaitingReply, maxBotMessageSeq } from "../../uno2/botStreamState";
 import { resolveDefaultBotId } from "../../uno2/sidebar2.logic";
 import type { BotProfile, BotStreamResponse } from "../../uno2/types";
@@ -30,19 +33,11 @@ import {
 } from "../../uno2/useUno2Data";
 import type { PickedFolder } from "../computer/FolderChipMenu";
 import { HomeComposer, type HomeStartOptions } from "../computer/home/HomeComposer";
-import {
-  Menu,
-  MenuGroup,
-  MenuGroupLabel,
-  MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuTrigger,
-} from "../ui/menu";
+import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { BotComposer } from "./BotComposer";
-import { botRoleLine } from "./botProfile.logic";
-import { BotMonogram } from "./uno2Layout";
+import { useAiPlans } from "./BotSettingsChoices";
+import { BotMonogram, TextAction } from "./uno2Layout";
 
 /** The menu's value for the v1 composer. */
 export const DIRECT_THREAD = "direct";
@@ -59,43 +54,44 @@ export function defaultComposerTarget(
 }
 
 /**
- * Tactile segmented bot selector above the Home composer:
- * one-click switching between live bots with color-coded avatars, plus a clean
- * Direct thread toggle on the right (zero cramped dropdown pills).
+ * The bots above Home's box. A bot is a way into its conversation (Misha
+ * 14.12: "Message Cooper не показывает последний диалог… ты должен
+ * оказываться сразу в этом диалоге"): a click opens it with its history,
+ * carrying what was typed. The box itself writes to the main bot (lit here);
+ * "Direct thread" turns it into the v1 composer in place.
  */
 function BotTargetStrip(props: {
   readonly bots: readonly BotProfile[];
   readonly value: string;
   readonly botsUnavailable: boolean;
-  readonly onChange: (value: string) => void;
+  readonly onOpenBot: (botId: string) => void;
+  readonly onDirect: (direct: boolean) => void;
 }) {
   const directActive = props.value === DIRECT_THREAD;
   const visibleBots = props.bots.slice(0, VISIBLE_BOT_TABS);
   const overflowBots = props.bots.slice(VISIBLE_BOT_TABS);
-  const overflowSelected = overflowBots.find((entry) => entry.id === props.value) ?? null;
 
   return (
     <div
       className="flex flex-wrap items-center gap-1.5"
-      role="radiogroup"
-      aria-label="Send to"
+      role="group"
+      aria-label="Your bots"
       data-testid="home-composer-target"
     >
       {visibleBots.map((entry) => {
-        const active = props.value === entry.id;
+        const main = props.value === entry.id;
         return (
           <button
             key={entry.id}
             type="button"
-            role="radio"
-            aria-checked={active}
-            onClick={() => props.onChange(entry.id)}
+            aria-current={main ? "true" : undefined}
+            onClick={() => props.onOpenBot(entry.id)}
             data-testid="home-target-bot"
             data-bot-id={entry.id}
-            title={botRoleLine(entry) || entry.name}
+            title={`Open the conversation with ${entry.name}`}
             className={cn(
-              "inline-flex h-8 cursor-pointer items-center gap-2 rounded-full border px-2.5 pe-3 text-[13px] font-medium transition-all",
-              active
+              "inline-flex h-8 cursor-pointer items-center gap-2 rounded-full border px-2.5 pe-3 text-[0.8125rem] font-medium transition-all",
+              main
                 ? "border-primary/40 bg-primary/10 text-foreground shadow-2xs"
                 : "border-border/80 bg-card/70 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground",
             )}
@@ -107,44 +103,31 @@ function BotTargetStrip(props: {
       })}
       {overflowBots.length > 0 ? (
         <Menu>
-          <MenuTrigger
-            className={cn(
-              "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-all",
-              overflowSelected
-                ? "border-primary/40 bg-primary/10 text-foreground shadow-2xs"
-                : "border-border/80 bg-card/70 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground",
-            )}
-          >
-            {overflowSelected ? (
-              <>
-                <BotMonogram name={overflowSelected.name} bot={overflowSelected} />
-                <span className="max-w-28 truncate">{overflowSelected.name}</span>
-              </>
-            ) : (
-              <span>+{overflowBots.length} more</span>
-            )}
+          <MenuTrigger className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-card/70 px-2.5 text-xs font-medium text-muted-foreground transition-all hover:border-border hover:bg-card hover:text-foreground">
+            <span>+{overflowBots.length} more</span>
             <ChevronDownIcon className="size-3 opacity-65" />
           </MenuTrigger>
           <MenuPopup align="start" side="bottom" className="min-w-52">
             <MenuGroup>
               <MenuGroupLabel>More bots</MenuGroupLabel>
-              <MenuRadioGroup value={props.value} onValueChange={props.onChange}>
-                {overflowBots.map((entry) => (
-                  <MenuRadioItem key={entry.id} value={entry.id} data-testid="home-target-bot">
-                    <BotMonogram name={entry.name} bot={entry} />
-                    <span className="truncate">{entry.name}</span>
-                  </MenuRadioItem>
-                ))}
-              </MenuRadioGroup>
+              {overflowBots.map((entry) => (
+                <MenuItem
+                  key={entry.id}
+                  onClick={() => props.onOpenBot(entry.id)}
+                  data-testid="home-target-bot"
+                >
+                  <BotMonogram name={entry.name} bot={entry} />
+                  <span className="truncate">{entry.name}</span>
+                </MenuItem>
+              ))}
             </MenuGroup>
           </MenuPopup>
         </Menu>
       ) : null}
       <button
         type="button"
-        role="radio"
-        aria-checked={directActive}
-        onClick={() => props.onChange(DIRECT_THREAD)}
+        aria-pressed={directActive}
+        onClick={() => props.onDirect(!directActive)}
         data-testid="home-target-direct"
         title="Start a direct coding thread"
         className={cn(
@@ -165,6 +148,30 @@ function BotTargetStrip(props: {
   );
 }
 
+/**
+ * The quiet line under the box (Misha 14.12): which model does this bot's
+ * work and on which plan — a click opens the bot's "How it works", where it
+ * changes. No new screen.
+ */
+function BotModelCaption(props: { readonly bot: BotProfile }) {
+  const navigate = useNavigate();
+  const plans = useAiPlans();
+  return (
+    <div className="flex px-1">
+      <TextAction
+        onClick={() =>
+          void navigate({ to: "/bots/$botId/settings", params: { botId: props.bot.id } })
+        }
+        title={`Change what ${props.bot.name} runs on`}
+        data-testid="home-bot-model"
+        className="font-normal"
+      >
+        {botWorkCaption(props.bot.routing_rules, plans)}
+      </TextAction>
+    </div>
+  );
+}
+
 export function HomeUniversalComposer(props: {
   readonly environmentId: EnvironmentId | null;
   readonly defaultFolder: PickedFolder | null;
@@ -176,20 +183,21 @@ export function HomeUniversalComposer(props: {
   const { bots, isLoading, isError, authRequired } = useFluidBots();
   const { sendMessage } = useBotMutations();
   const liveBots = isError || authRequired ? [] : bots;
-  const [picked, setPicked] = useState<string | null>(null);
+  const [direct, setDirect] = useState(false);
   const [draft, setDraft] = useState("");
 
-  const fallback = defaultComposerTarget(liveBots, readLastBotId());
-  // A picked bot that is gone (deleted, service down) falls back like a fresh Home.
-  const target =
-    picked === DIRECT_THREAD || liveBots.some((bot) => bot.id === picked)
-      ? (picked as string)
-      : fallback;
-  const bot = liveBots.find((entry) => entry.id === target) ?? null;
+  // The box writes to the main bot (the last one opened, else Cooper).
+  const target = defaultComposerTarget(liveBots, readLastBotId());
+  const bot = direct ? null : (liveBots.find((entry) => entry.id === target) ?? null);
 
-  const pick = (value: string) => {
-    setPicked(value);
-    if (value !== DIRECT_THREAD) writeLastBotId(value);
+  const openBot = (botId: string) => {
+    writeLastBotId(botId);
+    const typed = draft.trim();
+    void navigate({
+      to: "/bots/$botId",
+      params: { botId },
+      ...(typed ? { search: { draft: typed } } : {}),
+    });
   };
 
   // Until the bots answer the box waits in place — no direct box that turns
@@ -209,7 +217,8 @@ export function HomeUniversalComposer(props: {
       bots={liveBots}
       value={bot ? bot.id : DIRECT_THREAD}
       botsUnavailable={isError || authRequired}
-      onChange={pick}
+      onOpenBot={openBot}
+      onDirect={setDirect}
     />
   );
 
@@ -271,6 +280,7 @@ export function HomeUniversalComposer(props: {
         onSend={send}
         autoFocus
       />
+      <BotModelCaption bot={bot} />
     </div>
   );
 }

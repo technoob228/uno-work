@@ -115,7 +115,7 @@ describe("one list of the account's exits", () => {
   it("with nothing at all: the Uno data center, used by everything, and the clean-address offer", () => {
     const model = buildNetworkModel({ daemon: OFF, account: EMPTY_ACCOUNT });
     expect(model.exits.map((e) => e.id)).toEqual(["dc"]);
-    expect(model.headline).toBe("Everything goes out through the Uno data center.");
+    expect(model.headline).toBe("Your computers, bots and AI go online through the Uno data center.");
     expect(usageWords(model.exits[0]!)).toBe("Used by everything");
     expect(model.offerClean).toBe(true);
     expect(model.loadIssue).toBeNull();
@@ -158,7 +158,7 @@ describe("one list of the account's exits", () => {
     ]);
     expect(model.exits[0]!.note).toBeNull();
     expect(model.exits[0]!.usedBy).toBeNull();
-    expect(model.headline).toBe("Everything goes out through Germany.");
+    expect(model.headline).toBe("Your computers, bots and AI go online through Germany.");
     expect(model.offerClean).toBe(false);
   });
 
@@ -167,7 +167,7 @@ describe("one list of the account's exits", () => {
       daemon: { ...OFF, exits: [GERMANY, FRANCE] },
       account: null,
     });
-    expect(model.headline).toBe("Everything goes out through Uno addresses.");
+    expect(model.headline).toBe("Your computers, bots and AI go online through Uno addresses.");
   });
 
   it("hides cloud computers that aren't set up as exits", () => {
@@ -227,9 +227,9 @@ describe("one list of the account's exits", () => {
     expect(office.state).toBe("down");
     expect(exitStatusWords(office)).toBe("Not answering · 1 computer offline");
     expect(model.alert?.headline).toBe(
-      "Office VPN isn't answering. This computer is offline until it's back.",
+      "Office VPN isn't answering. uno-work is offline until it's back.",
     );
-    expect(model.alert?.widgetLine).toBe("Office VPN exit is down · this computer offline");
+    expect(model.alert?.widgetLine).toBe("Office VPN exit is down · uno-work offline");
     expect(model.headline).toBe(model.alert?.headline);
   });
 
@@ -246,8 +246,8 @@ describe("one list of the account's exits", () => {
       account: null,
     });
     expect(model.overrides).toBe(1);
-    expect(model.headline).toBe("Everything goes out through Germany. 1 thing uses another exit.");
-    expect(usageWords(model.exits.find((e) => e.id === "proxy")!)).toBe("This computer");
+    expect(model.headline).toBe("Your computers, bots and AI go online through Germany. 1 thing uses another exit.");
+    expect(usageWords(model.exits.find((e) => e.id === "proxy")!)).toBe("uno-work");
   });
 
   it("a daemon without Network: nothing to add, the data center only", () => {
@@ -365,7 +365,7 @@ describe("one list of the account's exits", () => {
     expect(f.options?.map((o) => o.value)).toEqual(["uno-7", "uno-8", "dc", "proxy:3"]);
     expect(model.overrides).toBe(1);
     expect(model.alert?.headline).toBe(
-      "France isn't answering. The computer on it is offline until it's back. You can move them to Germany.",
+      "France isn't answering. d is offline until it's back. You can move them to Germany.",
     );
 
     // The same proxy once it stops answering (QA 14.12, a06a): one "Not answering"

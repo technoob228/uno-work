@@ -12,6 +12,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   CpuIcon,
+  MessageSquareIcon,
   PencilIcon,
   PlusIcon,
   RotateCcwIcon,
@@ -118,6 +119,7 @@ import { selectPinnedItems, useWorkspaceUiStore } from "../../../uno2/workspaceU
 import { BotInProgressCards, useActiveBotTasks } from "../../uno2/HomeBotSections";
 import { HomeUniversalComposer } from "../../uno2/HomeUniversalComposer";
 import { AccountResourcesWidget } from "../../uno2/AccountResourcesWidget";
+import { TextAction } from "../../uno2/uno2Layout";
 import { useHomeV2Layout } from "./useHomeV2Layout";
 
 const LAYOUT_SCHEMA = Schema.Array(Schema.String);
@@ -441,6 +443,17 @@ export function HomeStart({
         description: "The chats Uno and your agents are working on",
       };
     }
+    // Work 2.0: the message box is a Home block like the others — hide it, move it.
+    if (v2 && id === "composer") {
+      return {
+        title: "Message",
+        description: "Write to your bots or start a thread",
+        icon: <MessageSquareIcon />,
+        span: 4,
+        bare: true,
+        removable: true,
+      };
+    }
     if (isHomeFixedBlockId(id)) return HOME_FIXED_BLOCK_META[id];
     if (isAppWidgetBlockId(id)) {
       const app = widgetApps.get(appIdOfBlock(id));
@@ -457,12 +470,14 @@ export function HomeStart({
     }
     // Work 2.0 replaces the single-VM "This computer" card with the account's Resources
     // (AI plans stay in their own "AI plan limits" widget).
+    // (its own card: bare in the grid, framed only while Customize is on).
     if (v2 && id === "computer") {
       return {
         title: "Resources",
-        description: "Your computers and plan: what is free and what is busy",
+        description: "Your computers: ready, asleep, how busy",
         icon: <CpuIcon />,
         span: 4,
+        bare: true,
       };
     }
     return HOME_WIDGETS[id];
@@ -583,6 +598,18 @@ export function HomeStart({
           ),
         };
       case "composer":
+        if (v2) {
+          return {
+            body: (
+              <HomeUniversalComposer
+                environmentId={environmentId}
+                defaultFolder={setupHome.project}
+                onStart={onStartTask}
+                onDropProject={dropProject}
+              />
+            ),
+          };
+        }
         return {
           body: (
             <div className="flex flex-col gap-4">
@@ -613,7 +640,9 @@ export function HomeStart({
   };
 
   // Work 2.0: sections and widgets follow the account's `ui.home` (synced, undoable).
-  // Resources sits above the grid in Work 2.0: "Add widget" doesn't offer it a second time.
+  // Resources and the message box are Home's own blocks there (`home:resources`,
+  // `home:message`); the old single-computer widget (`home:computer`) isn't drawn
+  // or offered — a saved one is skipped where it lies.
   const homeV2Available = useMemo(
     () => (v2 ? available.filter((id) => id !== "computer") : available),
     [available, v2],
@@ -628,9 +657,7 @@ export function HomeStart({
   });
 
   if (!devMode || v2) {
-    // Work 2.0 renders the account's Resources directly above the project widgets
-    // grid, so exclude the legacy single-VM "computer" block from the grid.
-    const homeV2GridIds = v2 ? homeV2.grid.ids.filter((id) => id !== "computer") : homeV2.grid.ids;
+    const homeV2GridIds = homeV2.grid.ids;
     const widgetBlocks = shown.filter(
       (id) => !isHomeFixedBlockId(id) && !(v2 && id === "needs-you"),
     );
@@ -768,10 +795,23 @@ export function HomeStart({
         {updateNotice}
         {setupHome.banner ? <SetupDoneBanner setup={setupHome} /> : null}
         <div className="flex flex-col gap-1">
-          <h1 className="text-[28px] font-semibold tracking-tight" data-testid="home-greeting">
-            {greeting(new Date(now).getHours())}
-            {firstName ? `, ${firstName}` : null}
-          </h1>
+          <div className="flex items-end justify-between gap-3">
+            <h1 className="text-[28px] font-semibold tracking-tight" data-testid="home-greeting">
+              {greeting(new Date(now).getHours())}
+              {firstName ? `, ${firstName}` : null}
+            </h1>
+            {/* Work 2.0: every block below, the message box included, is edited here. */}
+            {v2 && !layout.editing ? (
+              <TextAction
+                onClick={() => layout.setEditing(true)}
+                data-testid="home-customize"
+                className="mb-1.5 font-normal"
+              >
+                <PencilIcon />
+                Edit Home
+              </TextAction>
+            ) : null}
+          </div>
           {setupHome.project ? (
             <p className="text-sm text-muted-foreground" data-testid="home-subtitle">
               Working on <b className="font-medium text-foreground">{setupHome.project.name}</b>
@@ -792,15 +832,7 @@ export function HomeStart({
           />
         )}
         {v2 ? (
-          <div className="flex flex-col gap-4">
-            <HomeUniversalComposer
-              environmentId={environmentId}
-              defaultFolder={setupHome.project}
-              onStart={onStartTask}
-              onDropProject={dropProject}
-            />
-            <HomeV2PinnedIfAny />
-          </div>
+          <HomeV2PinnedIfAny />
         ) : (
           <div className="flex flex-col gap-3">
             <HomeComposer
@@ -908,23 +940,6 @@ export function HomeStart({
             Customize widgets
           </button>
         )}
-        {v2 && !layout.editing && !widgetsWaiting ? (
-          <div className="flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2">
-              <HomeSectionTitle>Workspace</HomeSectionTitle>
-              <button
-                type="button"
-                onClick={() => layout.setEditing(true)}
-                data-testid="home-customize"
-                className="flex cursor-pointer items-center gap-1 rounded-full ps-2 pe-0 py-0.5 text-[11px] text-muted-foreground/75 transition-colors hover:text-foreground"
-              >
-                <PencilIcon className="size-3" />
-                Edit widgets
-              </button>
-            </div>
-            <AccountResourcesWidget />
-          </div>
-        ) : null}
         {v2 ? (
           homeV2GridIds.length > 0 && (layout.editing || !widgetsWaiting) ? (
             <HomeWidgetGrid

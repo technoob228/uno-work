@@ -182,6 +182,13 @@ describe("Home's universal composer", () => {
     expect(html).toContain('placeholder="Message Cooper"');
     expect(html).toContain('data-testid="home-composer-target"');
     expect(html).not.toContain('data-testid="v1-home-composer"');
+    // The main bot is lit; a bot's chip opens its conversation (not a radio).
+    expect(html).toContain('aria-current="true"');
+    expect(html).not.toContain('role="radio"');
+    // The quiet line: the model doing its work and its plan, never Sonnet.
+    expect(html).toContain('data-testid="home-bot-model"');
+    expect(html).toContain("Opus 5.5 · Uno AI");
+    expect(html).not.toMatch(/sonnet/i);
   });
 
   it("falls back to a direct thread when the bots can't be reached", () => {

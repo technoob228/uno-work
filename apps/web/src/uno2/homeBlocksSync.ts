@@ -12,8 +12,14 @@
  * - `bot-doc` → a bot's doc pinned on Home (a live page or an excerpt);
  * - `pinned` (`home-pinned`) → the account's pins as a shelf.
  *
- * The composer is not a block: it stays on top. Pure rules here; the hook at
- * the end writes through `workspaceUiStore`.
+ * - `home:message` / `home:resources` (`apps`) → Home's own blocks: the
+ *   message box with the bots, and the account's computers (Misha 14.12:
+ *   "должно быть customizable"). Shown by default — an account that never had
+ *   them gets them on top; hiding keeps the block (hidden), so they never come
+ *   back by themselves. The old single-computer `home:computer` widget is not
+ *   drawn in 2.0 and is left alone where it lies.
+ *
+ * Pure rules here; the hook at the end writes through `workspaceUiStore`.
  *
  * @module uno2/homeBlocksSync
  */
@@ -43,6 +49,47 @@ export const HOME_DEVICE_WIDGETS_BLOCK_ID = "home-widgets";
 export const HOME_PINNED_BLOCK_ID = "home-pinned";
 const HOME_WIDGET_PREFIX = "home:";
 
+/** Home's own blocks in 2.0, and the ids they are kept under in the account. */
+export type HomeCoreBlock = "message" | "resources";
+export const HOME_CORE_BLOCK_IDS: Readonly<Record<HomeCoreBlock, string>> = {
+  message: "home:message",
+  resources: "home:resources",
+};
+const HOME_CORE_LABEL: Readonly<Record<HomeCoreBlock, string>> = {
+  message: "Message",
+  resources: "Resources",
+};
+/** In the order they land on a Home that never had them. */
+const HOME_CORE_ORDER: readonly HomeCoreBlock[] = ["message", "resources"];
+
+export function homeCoreWorkspaceBlock(core: HomeCoreBlock): WorkspaceBlock {
+  return { id: HOME_CORE_BLOCK_IDS[core], type: "apps", label: HOME_CORE_LABEL[core] };
+}
+
+function homeCoreOf(block: WorkspaceBlock): HomeCoreBlock | null {
+  if (block.type !== "apps") return null;
+  return HOME_CORE_ORDER.find((core) => HOME_CORE_BLOCK_IDS[core] === block.id) ?? null;
+}
+
+/**
+ * Home's own blocks the account doesn't have yet, put on top (the message box
+ * first, the computers right after it). A hidden one counts as had.
+ */
+export function withHomeCoreBlocks(blocks: readonly WorkspaceBlock[]): readonly WorkspaceBlock[] {
+  let next = blocks;
+  let at = 0;
+  for (const core of HOME_CORE_ORDER) {
+    const index = next.findIndex((block) => block.id === HOME_CORE_BLOCK_IDS[core]);
+    if (index === -1) {
+      next = [...next.slice(0, at), homeCoreWorkspaceBlock(core), ...next.slice(at)];
+      at += 1;
+    } else {
+      at = Math.max(at, index + 1);
+    }
+  }
+  return next;
+}
+
 export type HomeSection = "needs-you" | "in-progress";
 
 /** A widget Home's grid draws itself: a built-in one or this computer's app widget. */
@@ -54,7 +101,8 @@ export type HomeEntry =
   | { readonly kind: "device-widgets"; readonly block: WorkspaceBlock }
   | { readonly kind: "widget"; readonly block: WorkspaceBlock; readonly widget: HomeGridWidgetId }
   | { readonly kind: "bot-doc"; readonly block: WorkspaceBlock }
-  | { readonly kind: "pinned"; readonly block: WorkspaceBlock };
+  | { readonly kind: "pinned"; readonly block: WorkspaceBlock }
+  | { readonly kind: "core"; readonly block: WorkspaceBlock; readonly core: HomeCoreBlock };
 
 export function isHomeGridWidgetId(id: unknown): id is HomeGridWidgetId {
   return (isHomeWidgetId(id) && id !== "needs-you") || isAppWidgetBlockId(id);
@@ -82,6 +130,8 @@ export function homeEntryOf(block: WorkspaceBlock): HomeEntry | null {
       return { kind: "pinned", block };
     case "apps": {
       if (block.id === HOME_DEVICE_WIDGETS_BLOCK_ID) return { kind: "device-widgets", block };
+      const core = homeCoreOf(block);
+      if (core) return { kind: "core", block, core };
       const widget = block.id.startsWith(HOME_WIDGET_PREFIX)
         ? block.id.slice(HOME_WIDGET_PREFIX.length)
         : null;
@@ -190,6 +240,8 @@ export interface HomeBlocks {
   readonly inProgressShown: boolean;
   readonly move: (from: string, to: string) => void;
   readonly remove: (id: string) => void;
+  /** Hides a block in place (Home's own blocks: removing would bring them back on top). */
+  readonly hide: (id: string) => void;
   readonly add: (block: WorkspaceBlock) => void;
   readonly addWidget: (id: HomeBlockId, label?: string) => void;
   readonly hideSection: (section: HomeSection) => void;
@@ -210,12 +262,15 @@ export function useHomeBlocks(deviceWidgets: readonly HomeBlockId[]): HomeBlocks
     () => (deviceKey ? (deviceKey.split(",") as HomeBlockId[]) : []),
     [deviceKey],
   );
-  const blocks = useMemo(() => materializeHomeBlocks(home, device), [home, device]);
+  const blocks = useMemo(
+    () => withHomeCoreBlocks(materializeHomeBlocks(home, device)),
+    [home, device],
+  );
 
   const write = useCallback(
     (op: (list: readonly WorkspaceBlock[]) => readonly WorkspaceBlock[]) => {
       const store = useWorkspaceUiStore.getState();
-      const current = materializeHomeBlocks(store.ui.home, device);
+      const current = withHomeCoreBlocks(materializeHomeBlocks(store.ui.home, device));
       const next = op(current);
       if (next !== store.ui.home && JSON.stringify(next) !== JSON.stringify(store.ui.home)) {
         store.updateHome(next);
@@ -233,6 +288,7 @@ export function useHomeBlocks(deviceWidgets: readonly HomeBlockId[]): HomeBlocks
       inProgressShown: homeSectionShown(blocks, "in-progress"),
       move: (from, to) => write((list) => moveBlock(list, from, to)),
       remove: (id) => write((list) => removeBlock(list, id, "home")),
+      hide: (id) => write((list) => setBlockHidden(list, id, true, "home")),
       add: (block) => write((list) => addOrShowHomeBlock(list, block)),
       addWidget: (id, label) => {
         const block = homeWidgetWorkspaceBlock(id, label);

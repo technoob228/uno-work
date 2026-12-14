@@ -3,18 +3,23 @@
  *
  * - A plan (Claude, ChatGPT, Gemini): sign in for real (`ProviderSetupPane`)
  *   where Uno keeps the sign-in — Uno picks the place itself (the account's
- *   own cloud machine first, then the person's Mac, then another computer)
- *   and says it in one small line with "Change"; with nowhere yet, one "Set up"
- *   makes it. Saved as a `harness_host` source so bots can use it.
+ *   own place in Uno cloud first, then the person's Mac, then another
+ *   computer) and says it in one small line with "Change"; with nowhere yet,
+ *   one "Set up" makes it. Only places that can open a sign-in from here are
+ *   offered. Every state ends in a working sign-in or one sentence with an
+ *   action (Turn on, Choose another place, Add an API key instead). Connect is
+ *   on only once the plan is signed in; it saves a `harness_host` source so
+ *   bots can use it.
  * - An API key: provider, key, model — saved as an `api_key` source.
  *
- * Whose account it is, the plan's name and what it is used for are under
- * "Options", with defaults. The words never show the system's insides.
+ * The account's name (blank = Personal), the plan's name and what it is used
+ * for are folded under "Name and use", with defaults. The words never show
+ * the system's insides, and never "this computer": always the place's name.
  *
  * @module components/uno2/AddAISourceDialog
  */
 import type { EnvironmentId } from "@t3tools/contracts";
-import { CheckCircle2Icon, PlusIcon } from "lucide-react";
+import { CheckCircle2Icon, ChevronRightIcon } from "lucide-react";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 
 import { usePrimaryEnvironmentId } from "../../environments/primary";
@@ -45,7 +50,10 @@ import {
   type AgentDriver,
   useAgentRows,
   useRecheckWhileSigningIn,
+  useTurnOnAgent,
 } from "../settings/AiProvidersSignIn";
+import type { SubscriptionRowState } from "../settings/simpleSubscriptionRow.logic";
+import { Checkbox } from "../ui/checkbox";
 import {
   Dialog,
   DialogDescription,
@@ -54,14 +62,15 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { Input } from "../ui/input";
+import { Radio, RadioGroup } from "../ui/radio-group";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { useCreateUnoBoxFlow } from "../useCreateUnoBoxFlow";
+import { SegmentedTabs } from "./unifiedSettingsLayout";
 import { PrimaryButton, QuietButton, TextAction } from "./uno2Layout";
 
 // ── Shared bits ──────────────────────────────────────────────────────────────
-
-const FIELD_CLASS =
-  "h-9 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-foreground/25";
 
 function Field(props: {
   readonly label: string;
@@ -90,40 +99,18 @@ function RolesPicker(props: {
         {AI_SOURCES_ROLES.map((role) => (
           <label
             key={role}
-            className="flex cursor-pointer items-center gap-2 text-[13px] text-foreground"
+            className="flex cursor-pointer items-center gap-2 text-sm text-foreground"
           >
-            <input
-              type="checkbox"
+            <Checkbox
               data-testid={`${props.idPrefix}-role-${role}`}
               checked={props.roles.includes(role)}
-              onChange={() => props.onToggle(role)}
-              className="size-3.5 accent-foreground"
+              onCheckedChange={() => props.onToggle(role)}
             />
             {AI_SOURCE_ROLE_META[role].label}
           </label>
         ))}
       </div>
     </div>
-  );
-}
-
-/** Calm full-border choice: raised when picked, never a side stripe. */
-const CHOICE_CLASS =
-  "cursor-pointer rounded-xl border text-left transition-colors disabled:cursor-default disabled:opacity-60";
-const CHOICE_ACTIVE = "border-foreground/30 bg-muted/40";
-const CHOICE_IDLE = "border-border bg-background hover:bg-muted/30";
-
-function ChoiceDot(props: { readonly selected: boolean }) {
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        "grid size-3.5 shrink-0 place-items-center rounded-full border",
-        props.selected ? "border-foreground" : "border-border",
-      )}
-    >
-      {props.selected ? <span className="size-1.5 rounded-full bg-foreground" /> : null}
-    </span>
   );
 }
 
@@ -155,6 +142,55 @@ export function aiSourceKindPostsRecord(kind: AISourceKind): boolean {
   return kind !== "oauth_gateway";
 }
 
+/**
+ * Where the sign-in stands, so every path ends in a working sign-in or one
+ * sentence with an action (Misha 14.12: "что-то оно не работает"):
+ *
+ * - `no-computer` — nowhere to sign in;
+ * - `waiting` — the place is known but hasn't answered yet (just made, asleep);
+ * - `off` — the agent is switched off there: "Turn on";
+ * - `blocked` — on, but it can't run there: pick another place;
+ * - `pane` — the real sign-in (or install);
+ * - `connected` — signed in, Connect can save it.
+ */
+export type SignInPanelState =
+  | { readonly kind: "no-computer" }
+  | { readonly kind: "waiting" }
+  | { readonly kind: "off" }
+  | { readonly kind: "blocked" }
+  | { readonly kind: "pane"; readonly paneKind: "install" | "signin" }
+  | { readonly kind: "connected"; readonly detail: string | null };
+
+export function signInPanelState(input: {
+  readonly environmentId: string | null;
+  /** The computer's settings are known (it answered). */
+  readonly reachable: boolean;
+  readonly entry: { readonly enabled: boolean } | null;
+  readonly row: Pick<SubscriptionRowState, "state" | "paneKind" | "detail"> | null;
+}): SignInPanelState {
+  if (input.environmentId === null) return { kind: "no-computer" };
+  if (input.entry === null || !input.entry.enabled) {
+    return input.reachable ? { kind: "off" } : { kind: "waiting" };
+  }
+  if (input.row?.state === "connected") return { kind: "connected", detail: input.row.detail };
+  if (input.row?.paneKind) return { kind: "pane", paneKind: input.row.paneKind };
+  return { kind: "blocked" };
+}
+
+/** The sign-in for one plan on one place, as `signInPanelState` reads it. */
+function useSignInState(environmentId: EnvironmentId | null, driver: AgentDriver) {
+  const rows = useAgentRows(environmentId);
+  const turnOn = useTurnOnAgent(environmentId);
+  const chosen = rows.find((item) => item.agent.driver === driver) ?? null;
+  const state = signInPanelState({
+    environmentId,
+    reachable: turnOn.ready,
+    entry: chosen?.entry ?? null,
+    row: chosen?.row ?? null,
+  });
+  return { state, entry: chosen?.entry ?? null, turnOn };
+}
+
 export function SignInProviderPanel(props: {
   readonly environmentId: EnvironmentId | null;
   /** Which subscriptions to offer; all four by default. */
@@ -164,6 +200,12 @@ export function SignInProviderPanel(props: {
   readonly onDriverChange?: (driver: AgentDriver) => void;
   /** Shown instead of the Computers hint when there is nothing to sign in on. */
   readonly unavailableNote?: string;
+  /** The place's name in the sentences ("Office box", "Uno cloud"). */
+  readonly placeName?: string;
+  /** False while the place is known to be asleep or offline. */
+  readonly placeOnline?: boolean;
+  /** "Choose another place", where a place can't take the sign-in. */
+  readonly onChangePlace?: () => void;
 }) {
   const [ownDriver, setOwnDriver] = useState<AgentDriver>(props.driver ?? "claudeAgent");
   const driver = props.driver ?? ownDriver;
@@ -175,60 +217,87 @@ export function SignInProviderPanel(props: {
     ? SIGN_IN_PROVIDERS.filter((provider) => props.drivers?.includes(provider.driver))
     : SIGN_IN_PROVIDERS;
   const activeLabel = offered.find((provider) => provider.driver === driver)?.label ?? "This agent";
-  const rows = useAgentRows(props.environmentId);
+  const place = props.placeName ?? "your computer";
   const setup = useHarnessSetup(props.environmentId);
-  const chosen = rows.find((item) => item.agent.driver === driver) ?? null;
-  useRecheckWhileSigningIn(props.environmentId, chosen?.row.paneKind === "signin");
-  const entry = chosen?.entry ?? null;
-  const row = chosen?.row ?? null;
+  const { state, entry, turnOn } = useSignInState(props.environmentId, driver);
+  useRecheckWhileSigningIn(
+    props.environmentId,
+    state.kind === "pane" && state.paneKind === "signin",
+  );
+  const elsewhere = props.onChangePlace ? (
+    <TextAction onClick={props.onChangePlace} data-testid="ai-source-signin-elsewhere">
+      Choose another place
+    </TextAction>
+  ) : null;
+  const note = (testId: string, text: string, action: ReactNode = null) => (
+    <p
+      className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
+      data-testid={testId}
+    >
+      <span>{text}</span>
+      {action}
+    </p>
+  );
 
   return (
     <div className="flex flex-col gap-3" data-testid="ai-source-signin-panel">
-      <div className={cn("flex flex-wrap gap-1.5", offered.length < 2 && "hidden")}>
-        {offered.map((provider) => (
-          <button
-            key={provider.driver}
-            type="button"
-            onClick={() => pick(provider.driver)}
-            data-testid={`signin-provider-${provider.driver}`}
-            aria-pressed={driver === provider.driver}
-            className={cn(
-              "h-7 cursor-pointer rounded-lg border px-2.5 text-xs font-medium transition-colors",
-              driver === provider.driver
-                ? "border-foreground/25 bg-background text-foreground"
-                : "border-border text-muted-foreground hover:text-foreground",
-            )}
+      {offered.length > 1 ? (
+        <SegmentedTabs
+          label="Which plan"
+          testId="signin-provider"
+          tabs={offered.map((provider) => ({ id: provider.driver, label: provider.label }))}
+          value={driver}
+          onChange={pick}
+        />
+      ) : null}
+      {state.kind === "no-computer" ? (
+        note("ai-source-signin-unavailable", props.unavailableNote ?? NO_COMPUTER_NOTE)
+      ) : state.kind === "waiting" ? (
+        props.placeOnline === false ? (
+          note(
+            "ai-source-signin-waiting",
+            `${place} is asleep or offline. Wake it in Computers, or keep the sign-in elsewhere.`,
+            elsewhere,
+          )
+        ) : (
+          note("ai-source-signin-waiting", `Connecting to ${place}…`, elsewhere)
+        )
+      ) : state.kind === "off" ? (
+        note(
+          "ai-source-signin-off",
+          `${activeLabel} is off on ${place}.`,
+          <QuietButton
+            data-testid="ai-source-signin-turn-on"
+            disabled={turnOn.turningOn !== null}
+            onClick={() => void turnOn.turnOn(driver)}
           >
-            {provider.label}
-          </button>
-        ))}
-      </div>
-      {props.environmentId === null ? (
-        <p className="text-xs text-muted-foreground" data-testid="ai-source-signin-unavailable">
-          {props.unavailableNote ?? NO_COMPUTER_NOTE}
-        </p>
-      ) : entry === null || row === null ? (
-        <p className="text-xs text-muted-foreground" data-testid="ai-source-signin-unavailable">
-          {`${activeLabel} isn't turned on for this computer yet — enable it in Agents below, then sign in.`}
-        </p>
-      ) : row.state === "connected" ? (
+            {turnOn.turningOn === driver ? "Turning on…" : "Turn on"}
+          </QuietButton>,
+        )
+      ) : state.kind === "blocked" ? (
+        note(
+          "ai-source-signin-blocked",
+          `${activeLabel} can't run on ${place} right now.`,
+          elsewhere,
+        )
+      ) : state.kind === "connected" ? (
         <p
-          className="inline-flex items-center gap-1.5 text-[13px] text-foreground"
+          className="inline-flex items-center gap-1.5 text-sm text-foreground"
           data-testid="ai-source-signin-connected"
         >
           <CheckCircle2Icon className="size-3.5 text-success" />
-          Signed in{row.detail ? ` · ${row.detail}` : ""}
+          Signed in{state.detail ? ` · ${state.detail}` : ""}
         </p>
-      ) : (
+      ) : entry && props.environmentId ? (
         <div className="overflow-hidden rounded-xl border border-border">
           <ProviderSetupPane
             entry={entry}
-            kind={row.paneKind ?? "signin"}
+            kind={state.paneKind}
             setup={setup}
             environmentId={props.environmentId}
           />
         </div>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -236,7 +305,10 @@ export function SignInProviderPanel(props: {
 // ── Rail A: API key / Uno AI ─────────────────────────────────────────────────
 
 /** Provider names as people know their API keys. */
-const API_PROVIDERS: readonly { readonly provider: AISourceProvider; readonly label: string }[] = [
+export const API_PROVIDERS: readonly {
+  readonly provider: AISourceProvider;
+  readonly label: string;
+}[] = [
   { provider: "anthropic", label: "Anthropic" },
   { provider: "openai", label: "OpenAI" },
   { provider: "gemini", label: "Gemini" },
@@ -245,7 +317,10 @@ const API_PROVIDERS: readonly { readonly provider: AISourceProvider; readonly la
   { provider: "custom", label: "Custom" },
 ];
 
-/** `Personal` when left blank: every source belongs to someone. */
+/**
+ * `Personal` when left blank: every source belongs to someone. The dialog
+ * never shows the word up front — it is the account name's placeholder.
+ */
 function accountWho(raw: string): string {
   return raw.trim() || "Personal";
 }
@@ -306,6 +381,8 @@ export interface SubscriptionHost {
   readonly kind: "token_vm" | "mac" | "cloud_vm" | "other";
   readonly environmentId: EnvironmentId | null;
   readonly boxId: number | null;
+  /** False when the place is known to be asleep or offline. */
+  readonly online?: boolean;
 }
 
 const TOKEN_VM_NAME_PATTERN = /(^|[^a-z])(token[-_\s]?vm|harness)([^a-z]|$)/i;
@@ -320,12 +397,17 @@ function isDedicatedTokenVm(
   );
 }
 
-/** `Uno cloud · own IP`, `Your Mac`, `Cloud computer`, `Server`. */
+/** `Uno cloud`, `Your Mac`, `Cloud computer`, `Server`. */
 export function describeSubscriptionHost(kind: SubscriptionHost["kind"]): string {
-  if (kind === "token_vm") return "Uno cloud · own IP";
+  if (kind === "token_vm") return "Uno cloud";
   if (kind === "mac") return "Your Mac";
   if (kind === "cloud_vm") return "Cloud computer";
   return "Server";
+}
+
+/** How the place is called in sentences: the account's own sign-in place is just `Uno cloud`. */
+export function subscriptionPlaceName(host: SubscriptionHost): string {
+  return host.kind === "token_vm" ? "Uno cloud" : host.name;
 }
 
 /** The one small line under the sign-in: where Uno keeps it. */
@@ -333,6 +415,25 @@ export function subscriptionPlaceLine(host: SubscriptionHost | null): string {
   if (!host) return "Uno keeps this sign-in in Uno cloud once it is set up.";
   if (host.kind === "token_vm") return "Uno keeps this sign-in in Uno cloud.";
   return `Uno keeps this sign-in on ${host.name}.`;
+}
+
+/**
+ * Only places where a sign-in can actually open from here: those with an Uno
+ * Work connection (the active one counts). A computer seen only through the
+ * local helper or a thin hand has none — picking it led nowhere ("Sign-in
+ * opens here once … is connected", forever).
+ */
+export function signInCapableHosts(
+  hosts: readonly SubscriptionHost[],
+  activeEnvironmentId: EnvironmentId | null,
+): readonly SubscriptionHost[] {
+  return hosts.flatMap((host) => {
+    if (host.environmentId) return [host];
+    if (activeEnvironmentId !== null && host.id === activeEnvironmentId) {
+      return [{ ...host, environmentId: activeEnvironmentId }];
+    }
+    return [];
+  });
 }
 
 const HOST_ORDER: Readonly<Record<SubscriptionHost["kind"], number>> = {
@@ -364,6 +465,7 @@ export function subscriptionHostsFrom(
         kind,
         environmentId: (computer.environmentId as EnvironmentId | null | undefined) ?? null,
         boxId: computer.boxId ?? null,
+        online: computer.status !== "offline",
       };
     })
     .toSorted((a, b) => HOST_ORDER[a.kind] - HOST_ORDER[b.kind]);
@@ -421,6 +523,8 @@ function TokenVmCreator(props: {
   readonly defaultName: string;
   readonly onCreated: (host: SubscriptionHost) => void;
   readonly onBusyChange: (busy: boolean) => void;
+  /** Signed out of Uno: the other way to connect AI. */
+  readonly onUseApiKey: () => void;
 }) {
   const { onCreated, onBusyChange } = props;
   const handleCreated = useCallback(
@@ -444,17 +548,23 @@ function TokenVmCreator(props: {
 
   if (props.environmentId === null) {
     return (
-      <p className="px-1 text-xs text-muted-foreground" data-testid="token-vm-creator-signed-out">
-        Sign in to your Uno account to set this up, or pick one of your computers above.
+      <p
+        className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground"
+        data-testid="token-vm-creator-signed-out"
+      >
+        <span>Sign in to your Uno account to keep a plan in Uno cloud.</span>
+        <TextAction onClick={props.onUseApiKey} data-testid="token-vm-creator-use-key">
+          Add an API key instead
+        </TextAction>
       </p>
     );
   }
 
   return (
-    <div className="flex flex-col gap-2 px-1" data-testid="token-vm-creator">
+    <div className="flex flex-col gap-2" data-testid="token-vm-creator">
       <div className="flex items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground">
-          A small always-on place in Uno cloud, with its own IP, that only keeps your sign-in.
+          First, Uno sets up a private place for it in Uno cloud.
         </p>
         <QuietButton
           data-testid="create-token-vm-btn"
@@ -486,6 +596,7 @@ function TokenVmCreator(props: {
 
 const CREATE_HOST = "__create_token_vm__";
 
+/** Where to keep the sign-in: the places that can take it, then "Set up in Uno cloud". */
 function HostPicker(props: {
   readonly hosts: readonly SubscriptionHost[];
   readonly selected: string;
@@ -494,49 +605,33 @@ function HostPicker(props: {
   readonly creator: ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-1.5" data-testid="subscription-host-picker">
-      {props.hosts.map((host) => {
-        const selected = props.selected === host.id;
-        return (
-          <button
-            key={host.id}
-            type="button"
-            disabled={props.locked}
-            aria-pressed={selected}
-            data-testid={`subscription-host-${host.id}`}
-            onClick={() => props.onSelect(host.id)}
-            className={cn(
-              CHOICE_CLASS,
-              "flex items-center gap-3 rounded-lg px-3 py-2",
-              selected ? CHOICE_ACTIVE : CHOICE_IDLE,
-            )}
-          >
-            <ChoiceDot selected={selected} />
-            <span className="min-w-0 flex-1 truncate text-[13px]">
-              <span className="font-medium text-foreground">{host.name}</span>
-              <span className="text-muted-foreground">
-                {" "}
-                · {describeSubscriptionHost(host.kind)}
-              </span>
-            </span>
-          </button>
-        );
-      })}
-      <button
-        type="button"
+    <div className="flex flex-col gap-2" data-testid="subscription-host-picker">
+      <RadioGroup
+        aria-label="Where Uno keeps this sign-in"
+        className="gap-2"
+        value={props.selected}
         disabled={props.locked}
-        aria-pressed={props.selected === CREATE_HOST}
-        data-testid="subscription-host-create"
-        onClick={() => props.onSelect(CREATE_HOST)}
-        className={cn(
-          CHOICE_CLASS,
-          "flex items-center gap-3 rounded-lg px-3 py-2",
-          props.selected === CREATE_HOST ? CHOICE_ACTIVE : CHOICE_IDLE,
-        )}
+        onValueChange={(value) => props.onSelect(String(value))}
       >
-        <PlusIcon className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="text-[13px] font-medium text-foreground">Set up in Uno cloud</span>
-      </button>
+        {props.hosts.map((host) => (
+          <label key={host.id} className="flex cursor-pointer items-center gap-2 text-sm">
+            <Radio value={host.id} data-testid={`subscription-host-${host.id}`} />
+            <span className="min-w-0 flex-1 truncate">
+              <span className="font-medium text-foreground">{subscriptionPlaceName(host)}</span>
+              {host.kind === "token_vm" ? null : (
+                <span className="text-muted-foreground">
+                  {" "}
+                  · {describeSubscriptionHost(host.kind)}
+                </span>
+              )}
+            </span>
+          </label>
+        ))}
+        <label className="flex cursor-pointer items-center gap-2 text-sm">
+          <Radio value={CREATE_HOST} data-testid="subscription-host-create" />
+          <span className="font-medium text-foreground">Set up in Uno cloud</span>
+        </label>
+      </RadioGroup>
       {props.selected === CREATE_HOST ? props.creator : null}
     </div>
   );
@@ -545,6 +640,21 @@ function HostPicker(props: {
 // ── The form ─────────────────────────────────────────────────────────────────
 
 const FORM_ID = "uno2-add-ai-source-form";
+
+/**
+ * Connect is on only when saving gives the bots something that works: a plan
+ * signed in at its place, or an API key typed in (Misha 14.12: Connect used
+ * to save a plan nobody had signed in to).
+ */
+export function canSubmitConnect(input: {
+  readonly isApiKey: boolean;
+  readonly apiKey: string;
+  readonly signedIn: boolean;
+  readonly busy: boolean;
+}): boolean {
+  if (input.busy) return false;
+  return input.isApiKey ? input.apiKey.trim() !== "" : input.signedIn;
+}
 
 /**
  * Everything inside the dialog below its title: the four choices, the
@@ -562,7 +672,9 @@ export function AddAISourceBody(props: {
   const [choice, setChoice] = useState<ConnectChoice>(props.initialChoice ?? "claude");
   const driver = CONNECT_CHOICES.find((option) => option.id === choice)?.driver ?? null;
   const [roles, setRoles] = useState<readonly AISourceRole[]>(["voice", "coder", "deep"]);
-  const [accountTag, setAccountTag] = useState("Personal");
+  // Blank means "Personal" (`accountWho`): the word is a placeholder, not a value to puzzle over.
+  const [accountTag, setAccountTag] = useState("");
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // An API key.
@@ -577,15 +689,19 @@ export function AddAISourceBody(props: {
   const [creating, setCreating] = useState(false);
   const [changingHost, setChangingHost] = useState(false);
   const hosts = useMemo(() => {
-    const listed = subscriptionHostsFrom(computers);
+    const listed = signInCapableHosts(subscriptionHostsFrom(computers), activeEnvironmentId);
     if (!createdHost || listed.some((host) => host.id === createdHost.id)) return listed;
     return [createdHost, ...listed];
-  }, [computers, createdHost]);
+  }, [activeEnvironmentId, computers, createdHost]);
   const [hostChoice, setHostChoice] = useState<string | null>(null);
   const selectedHostId = hostChoice ?? hosts[0]?.id ?? CREATE_HOST;
   const host = hosts.find((item) => item.id === selectedHostId) ?? null;
-  const signInEnvironmentId =
-    host?.environmentId ?? (host && host.id === activeEnvironmentId ? activeEnvironmentId : null);
+  const signInEnvironmentId = host?.environmentId ?? null;
+  const signIn = useSignInState(
+    driver === null ? null : signInEnvironmentId,
+    driver ?? "claudeAgent",
+  );
+  const signedIn = driver !== null && host !== null && signIn.state.kind === "connected";
   const tokenVmName = useMemo(
     () => nextTokenVmName(computers.map((computer) => computer.name)),
     [computers],
@@ -595,10 +711,13 @@ export function AddAISourceBody(props: {
     setHostChoice(created.id);
     setChangingHost(false);
   }, []);
-  const showHostPicker = changingHost || hosts.length === 0;
 
   const toggleRole = (role: AISourceRole) =>
     setRoles((prev) => (prev.includes(role) ? prev.filter((r) => r !== role) : [...prev, role]));
+  const pickChoice = (next: ConnectChoice) => {
+    setChoice(next);
+    setError(null);
+  };
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -613,8 +732,8 @@ export function AddAISourceBody(props: {
         roles,
       });
     } else {
-      if (!host) {
-        setError("Pick where to keep this sign-in, or set it up in Uno cloud.");
+      if (!host || !signedIn) {
+        setError("Sign in above first.");
         return;
       }
       payload = buildSubscriptionSourceInput({ driver, accountTag, plan, roles, host });
@@ -634,6 +753,23 @@ export function AddAISourceBody(props: {
     }
   };
 
+  const tokenVmCreator = (
+    <TokenVmCreator
+      environmentId={accountEnvironmentId}
+      defaultName={tokenVmName}
+      onCreated={handleCreated}
+      onBusyChange={setCreating}
+      onUseApiKey={() => pickChoice("api")}
+    />
+  );
+
+  const canSubmit = canSubmitConnect({
+    isApiKey: driver === null,
+    apiKey,
+    signedIn,
+    busy: createSource.isPending || creating,
+  });
+
   return (
     <>
       <form
@@ -642,81 +778,66 @@ export function AddAISourceBody(props: {
         data-testid="add-ai-source-form"
         onSubmit={(event) => void handleSubmit(event)}
       >
-        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="What to connect">
-          {CONNECT_CHOICES.map((option) => {
-            const active = choice === option.id;
-            return (
-              <button
-                key={option.id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                data-testid={`connect-choice-${option.id}`}
-                onClick={() => {
-                  setChoice(option.id);
-                  setError(null);
-                }}
-                className={cn(
-                  CHOICE_CLASS,
-                  "h-8 rounded-lg px-3 text-[13px] font-medium",
-                  active ? CHOICE_ACTIVE : CHOICE_IDLE,
-                )}
-              >
-                {option.label}
-              </button>
-            );
-          })}
-        </div>
+        <SegmentedTabs
+          label="What to connect"
+          testId="connect-choice"
+          tabs={CONNECT_CHOICES.map((option) => ({ id: option.id, label: option.label }))}
+          value={choice}
+          onChange={pickChoice}
+        />
 
         {driver === null ? (
           <div className="flex flex-col gap-4" data-testid="add-source-api">
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Provider" htmlFor="aisrc-provider">
-                <select
-                  id="aisrc-provider"
+              <Field label="Provider">
+                <Select
                   value={provider}
-                  onChange={(event) => {
-                    const next = event.target.value as AISourceProvider;
-                    setProvider(next);
-                    setDefaultModel(AI_SOURCE_DEFAULT_MODELS[next]);
+                  onValueChange={(value) => {
+                    const next = API_PROVIDERS.find((option) => option.provider === value);
+                    if (!next) return;
+                    setProvider(next.provider);
+                    setDefaultModel(AI_SOURCE_DEFAULT_MODELS[next.provider]);
                   }}
-                  className={FIELD_CLASS}
                 >
-                  {API_PROVIDERS.map((option) => (
-                    <option key={option.provider} value={option.provider}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger aria-label="Provider" data-testid="aisrc-provider">
+                    <SelectValue>
+                      {API_PROVIDERS.find((option) => option.provider === provider)?.label}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {API_PROVIDERS.map((option) => (
+                      <SelectItem hideIndicator key={option.provider} value={option.provider}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
               </Field>
               <Field label="Model" htmlFor="aisrc-model">
-                <input
+                <Input
                   id="aisrc-model"
                   value={defaultModel}
                   onChange={(event) => setDefaultModel(event.target.value)}
-                  className={FIELD_CLASS}
                 />
               </Field>
             </div>
             <Field label="API key" htmlFor="aisrc-key">
-              <input
+              <Input
                 id="aisrc-key"
                 type="password"
                 autoComplete="off"
                 value={apiKey}
                 onChange={(event) => setApiKey(event.target.value)}
                 placeholder="sk-… (stored encrypted)"
-                className={FIELD_CLASS}
               />
             </Field>
             {provider === "custom" ? (
               <Field label="Base URL" htmlFor="aisrc-base-url">
-                <input
+                <Input
                   id="aisrc-base-url"
                   value={baseUrl}
                   onChange={(event) => setBaseUrl(event.target.value)}
                   placeholder="https://…/v1"
-                  className={FIELD_CLASS}
                 />
               </Field>
             ) : null}
@@ -728,24 +849,30 @@ export function AddAISourceBody(props: {
                 environmentId={signInEnvironmentId}
                 drivers={[driver]}
                 driver={driver}
-                unavailableNote={`Sign-in opens here once ${host.name} is connected to Uno Work.`}
+                placeName={subscriptionPlaceName(host)}
+                placeOnline={host.online !== false}
+                onChangePlace={() => setChangingHost(true)}
               />
             ) : null}
-            <p
-              className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground"
-              data-testid="subscription-place"
-            >
-              {subscriptionPlaceLine(host)}
-              {hosts.length > 0 && !changingHost ? (
-                <TextAction
-                  onClick={() => setChangingHost(true)}
-                  data-testid="subscription-place-change"
-                >
-                  Change
-                </TextAction>
-              ) : null}
-            </p>
-            {showHostPicker ? (
+            {hosts.length > 0 ? (
+              <p
+                className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground"
+                data-testid="subscription-place"
+              >
+                {subscriptionPlaceLine(host)}
+                {changingHost ? null : (
+                  <TextAction
+                    onClick={() => setChangingHost(true)}
+                    data-testid="subscription-place-change"
+                  >
+                    Change
+                  </TextAction>
+                )}
+              </p>
+            ) : null}
+            {hosts.length === 0 ? (
+              tokenVmCreator
+            ) : changingHost ? (
               <HostPicker
                 hosts={hosts}
                 selected={selectedHostId}
@@ -754,49 +881,48 @@ export function AddAISourceBody(props: {
                   setHostChoice(id);
                   setError(null);
                 }}
-                creator={
-                  <TokenVmCreator
-                    environmentId={accountEnvironmentId}
-                    defaultName={tokenVmName}
-                    onCreated={handleCreated}
-                    onBusyChange={setCreating}
-                  />
-                }
+                creator={tokenVmCreator}
               />
             ) : null}
           </div>
         )}
 
-        <details className="group/options" data-testid="add-source-options">
-          <summary className="cursor-pointer text-xs text-muted-foreground select-none hover:text-foreground">
-            Options
-          </summary>
-          <div className="mt-3 flex flex-col gap-3">
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Whose account" htmlFor="aisrc-tag">
-                <input
-                  id="aisrc-tag"
-                  value={accountTag}
-                  onChange={(event) => setAccountTag(event.target.value)}
-                  placeholder="Personal or Work"
-                  className={FIELD_CLASS}
-                />
-              </Field>
-              {driver !== null ? (
-                <Field label="Plan (optional)" htmlFor="aisrc-plan">
-                  <input
-                    id="aisrc-plan"
-                    value={plan}
-                    onChange={(event) => setPlan(event.target.value)}
-                    placeholder="Max, Pro"
-                    className={FIELD_CLASS}
+        <div className="flex flex-col gap-3" data-testid="add-source-options">
+          <TextAction
+            aria-expanded={detailsOpen}
+            onClick={() => setDetailsOpen((open) => !open)}
+            data-testid="add-source-options-toggle"
+            className="w-fit"
+          >
+            <ChevronRightIcon className={cn("transition-transform", detailsOpen && "rotate-90")} />
+            Name and use
+          </TextAction>
+          {detailsOpen ? (
+            <div className="flex flex-col gap-3">
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Account name" htmlFor="aisrc-tag">
+                  <Input
+                    id="aisrc-tag"
+                    value={accountTag}
+                    onChange={(event) => setAccountTag(event.target.value)}
+                    placeholder="Personal"
                   />
                 </Field>
-              ) : null}
+                {driver !== null ? (
+                  <Field label="Plan (optional)" htmlFor="aisrc-plan">
+                    <Input
+                      id="aisrc-plan"
+                      value={plan}
+                      onChange={(event) => setPlan(event.target.value)}
+                      placeholder="Max, Pro"
+                    />
+                  </Field>
+                ) : null}
+              </div>
+              <RolesPicker roles={roles} onToggle={toggleRole} idPrefix={choice} />
             </div>
-            <RolesPicker roles={roles} onToggle={toggleRole} idPrefix={choice} />
-          </div>
-        </details>
+          ) : null}
+        </div>
 
         {error ? <p className="text-xs text-destructive-foreground">{error}</p> : null}
       </form>
@@ -809,7 +935,7 @@ export function AddAISourceBody(props: {
           type="submit"
           form={FORM_ID}
           data-testid="add-ai-source-submit"
-          disabled={createSource.isPending || (driver !== null && (!host || creating))}
+          disabled={!canSubmit}
         >
           {createSource.isPending ? "Saving…" : driver === null ? "Add key" : "Connect"}
         </PrimaryButton>

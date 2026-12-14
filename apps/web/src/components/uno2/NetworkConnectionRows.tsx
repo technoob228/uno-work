@@ -4,11 +4,12 @@
  * Advanced.
  *
  * What is real: an AI connection on a computer keeps its own exit in Uno
- * Work (`networkExitId`, 0.0.207+), the daemon pins it fail-closed. A bot's
- * AI on a computer runs on a connection there — the default one for its
- * harness, or the bot's own pick (`routing_rules[].connection`) — so a bot's
- * exit is that connection's exit: changing it from a bot's row changes it for
- * the connection, and the row says so.
+ * Work (`networkExitId`, 0.0.207+), the daemon pins it fail-closed — that is
+ * what Uno Work's own chats and threads use. A bot's task on a computer does
+ * not go through Uno Work: the console's gateway hands it to
+ * `uno-harness-bridge` there, which knows only the plan kind. So a bot goes
+ * online the way its computer does (in Uno cloud — through Uno). The bot's
+ * own connection pick and its exit row wait behind `BOT_OWN_AI_CONNECTION`.
  *
  * @module components/uno2/NetworkConnectionRows
  */
@@ -17,6 +18,7 @@ import { BotIcon, ChevronDownIcon, SparklesIcon } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
 
 import { cn } from "../../lib/utils";
+import { BOT_OWN_AI_CONNECTION } from "../../uno2/botRouting.logic";
 import {
   type BotConnectionChoice,
   botConnectionChoices,
@@ -179,7 +181,41 @@ export function useBotConnectionExit(
   return { computer, exits, choices, rows };
 }
 
+/**
+ * A bot as it goes online today (`BOT_OWN_AI_CONNECTION` off): its tasks on
+ * a computer run there and go out the way that computer does; in Uno cloud,
+ * through Uno. Nothing to pick on the bot's row.
+ */
+function BotComputerExitRow(props: {
+  readonly bot: BotProfile;
+  readonly computers: ReadonlyArray<ConnectedComputer>;
+}) {
+  const { bot } = props;
+  const computer = botComputer(bot, props.computers);
+  const name = `${bot.emoji ? `${bot.emoji} ` : ""}${bot.name}`;
+  return (
+    <Row
+      icon={<BotIcon />}
+      name={name}
+      note={computer ? `Works on ${computer.name}` : "Works in Uno cloud"}
+      testId={`network-bot-${bot.id}`}
+    >
+      <span className="shrink-0 text-xs text-muted-foreground">
+        {computer ? `Same as ${computer.name}` : "Through Uno"}
+      </span>
+    </Row>
+  );
+}
+
 function BotExitRow(props: {
+  readonly bot: BotProfile;
+  readonly computers: ReadonlyArray<ConnectedComputer>;
+}) {
+  if (!BOT_OWN_AI_CONNECTION) return <BotComputerExitRow {...props} />;
+  return <BotConnectionExitRow {...props} />;
+}
+
+function BotConnectionExitRow(props: {
   readonly bot: BotProfile;
   readonly computers: ReadonlyArray<ConnectedComputer>;
 }) {

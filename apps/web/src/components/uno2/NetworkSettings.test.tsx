@@ -16,6 +16,7 @@ vi.mock("../../environments/primary", () => ({ usePrimaryEnvironmentId: () => "e
 
 const { NetworkSettingsView } = await import("./NetworkSettings");
 const { NetworkDownLine } = await import("./NetworkDownLine");
+const { BotExitRows } = await import("./NetworkConnectionRows");
 const { addExitVerdict } = await import("./NetworkAddExitDialog");
 const { buildNetworkModel, recognizeExit } = await import("../../uno2/networkExits.logic");
 
@@ -113,7 +114,7 @@ const withQuery = (node: ReactNode, client: QueryClient) =>
 describe("Settings → Network", () => {
   it("shows one sentence, the exits as one list and Add exit — nothing scary, no 'soon'", () => {
     const html = view(BASE);
-    expect(html).toContain("Everything goes out through Germany.");
+    expect(html).toContain("Your computers, bots and AI go online through Germany.");
     expect(html).toContain('data-testid="network-exit-uno-7"');
     expect(html).toContain('data-testid="network-exit-config-1"');
     expect(html).toContain(">Clean<");
@@ -125,7 +126,7 @@ describe("Settings → Network", () => {
     // No inputs on the first level.
     expect(html).not.toMatch(/<input|<textarea/);
     // Who uses what is folded and says Automatic.
-    expect(html).toContain("Who uses what");
+    expect(html).toContain("Who goes out where");
     expect(html).not.toContain('data-testid="network-assignment-env-1"');
   });
 
@@ -133,7 +134,9 @@ describe("Settings → Network", () => {
     const html = view(BASE, true);
     expect(html).toContain('data-testid="network-assignment-env-1"');
     expect(html).toContain("Automatic");
-    expect(html).toContain("· this computer");
+    // A browser has no "this computer": the computer is named, nothing more.
+    expect(html).not.toContain("· this computer");
+    expect(html).toContain("uno-work");
   });
 
   it("lists AI connections with their own exit, counted as a change", async () => {
@@ -180,7 +183,7 @@ describe("Settings → Network", () => {
   it("says when an exit stopped, in the headline and on the row", () => {
     const html = view(DOWN);
     expect(html).toContain(
-      "Office VPN isn&#x27;t answering. This computer is offline until it&#x27;s back.",
+      "Office VPN isn&#x27;t answering. uno-work is offline until it&#x27;s back.",
     );
     // One "Not answering" per row (QA 14.12): on the badge; the status says who is offline.
     expect(html.match(/>Not answering</g)).toHaveLength(1);
@@ -214,7 +217,7 @@ describe("Home → Resources' network line", () => {
     expect(withQuery(<NetworkDownLine />, client)).toBe("");
     client.setQueryData(["uno-network", "env-1"], DOWN);
     const html = withQuery(<NetworkDownLine />, client);
-    expect(html).toContain("Office VPN exit is down · this computer offline");
+    expect(html).toContain("Office VPN exit is down · uno-work offline");
     expect(html).not.toMatch(/border-l-\d|inset 2px 0 0/);
   });
 });
@@ -264,5 +267,29 @@ describe("Add exit's verdict", () => {
         "Uno Work on uno-work can't use WireGuard configs yet. Update it. Nothing was saved.",
       ],
     });
+  });
+});
+
+describe("bots in Who goes out where (honest: the bot's AI pick isn't used yet)", () => {
+  const bot = (id: string, hand: string | undefined) =>
+    ({ id, name: id, emoji: "", default_hand: hand, routing_rules: [] }) as never;
+  const office = { id: "office", name: "office", boxId: null } as never;
+
+  it("a bot on a computer goes out the way that computer does; in Uno cloud, through Uno", () => {
+    const html = renderToStaticMarkup(
+      <BotExitRows
+        bots={[bot("cooper", "computer:office"), bot("uno", undefined)]}
+        computers={[office]}
+      />,
+    );
+    const cooper = html.slice(html.indexOf('data-testid="network-bot-cooper"'));
+    expect(cooper).toContain("Works on office");
+    expect(cooper).toContain("Same as office");
+    const uno = html.slice(html.indexOf('data-testid="network-bot-uno"'));
+    expect(uno).toContain("Works in Uno cloud");
+    expect(uno).toContain("Through Uno");
+    // No picker and no "through its AI plan" while the bridge ignores it.
+    expect(html).not.toContain("network-bot-pick-");
+    expect(html).not.toMatch(/changes it there too|AI plan/i);
   });
 });

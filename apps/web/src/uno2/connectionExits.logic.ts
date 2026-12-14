@@ -90,6 +90,12 @@ function exitName(exit: NetworkState["exits"][number]): string {
   return exit.label.trim() || exit.address || exit.id;
 }
 
+/** "uno-work's own internet": by name, never "this computer" (a browser has none). */
+export function directExitLabel(network: NetworkState | null): string {
+  const name = network?.computers.find((computer) => computer.current)?.name?.trim();
+  return name ? `${name}'s own internet` : "Its computer's own internet";
+}
+
 /**
  * What a connection can be pinned to: Automatic, the exits this computer's
  * Uno Work can carry (an Uno address, a cloud computer, a proxy or a config
@@ -106,7 +112,7 @@ export function connectionExitOptions(
       options.push({ value: exit.id, label: exitName(exit) });
     }
   }
-  options.push({ value: PROVIDER_NETWORK_EXIT_DIRECT, label: "This computer's internet" });
+  options.push({ value: PROVIDER_NETWORK_EXIT_DIRECT, label: directExitLabel(network) });
   return options;
 }
 
@@ -118,7 +124,7 @@ export function describeConnectionExit(
   const normalized = normalizeConnectionExit(value);
   if (normalized === CONNECTION_AUTOMATIC) return { label: "Automatic", state: "automatic" };
   if (normalized === PROVIDER_NETWORK_EXIT_DIRECT) {
-    return { label: "This computer's internet", state: "direct" };
+    return { label: directExitLabel(network), state: "direct" };
   }
   const exit = network?.exits.find((entry) => entry.id === normalized);
   if (exit) return { label: exitName(exit), state: "pinned" };

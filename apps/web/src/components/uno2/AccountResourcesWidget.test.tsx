@@ -57,7 +57,7 @@ const SUBSCRIPTION = {
   diskGbOverride: null,
 };
 
-const { AccountResourcesWidget, planResourceBars, resourceComputers, RESOURCES_MAX_ROWS } =
+const { AccountResourcesWidget, knownBars, planResourceBars, resourceComputers, RESOURCES_MAX_ROWS } =
   await import("./AccountResourcesWidget");
 const { appMenuItems, findAppTile, programTileActions } = await import("./AppActions");
 
@@ -103,7 +103,17 @@ describe("Resources on Home", () => {
     expect(planResourceBars([{ key: "cloud", label: "", value: "", pct: 1 }])).toBeNull();
   });
 
-  it("shows a row per computer with three micro bars, Asleep without bars, and the Plan", () => {
+  it("draws only the readings there are, never an empty bar", () => {
+    expect(
+      knownBars([
+        { label: "CPU", pct: null },
+        { label: "Memory", pct: 0 },
+        { label: "Disk", pct: undefined },
+      ]),
+    ).toEqual([{ label: "Memory", pct: 0 }]);
+  });
+
+  it("shows each computer by name with its state, CPU and memory bars, Asleep without bars, and the Plan", () => {
     summary.computers = [
       computer("office"),
       computer("laptop", { status: "idle", kind: "mac" }),
@@ -117,8 +127,12 @@ describe("Resources on Home", () => {
     const office = html.slice(html.indexOf('data-testid="resources-computer-office"'));
     expect(office).toContain('data-testid="minibar-CPU"');
     expect(office).toContain('data-testid="minibar-Memory"');
-    expect(office).toContain('data-testid="minibar-Disk"');
+    expect(office.slice(0, office.indexOf("resources-computer-laptop"))).not.toContain(
+      "minibar-Disk",
+    );
     expect(html).toContain("Disk almost full");
+    // Names only: no "this machine" / "selected computer" in a browser.
+    expect(html).not.toMatch(/this machine|this computer|selected computer/i);
     const laptop = html.slice(
       html.indexOf('data-testid="resources-computer-laptop"'),
       html.indexOf('data-testid="resources-plan"'),

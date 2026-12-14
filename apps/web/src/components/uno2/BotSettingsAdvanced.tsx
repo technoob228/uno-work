@@ -4,10 +4,9 @@
  * its projects on a computer, the routing rules it had before the three rows
  * of "How it works" ("Extra rules": kept as they are, they win for matching
  * tasks; effort can be changed or a rule removed; a model outside the three
- * choices is shown as it is, flagged), the exit its AI goes out through on its
- * computer (that computer's connection for it — shared, and said so; with two
- * plans of a kind signed in there, the bot picks its own), Import and Delete
- * (asks first).
+ * choices is shown as it is, flagged), the way it goes online (its computer's
+ * own way, or Uno's in Uno cloud — the bot's own AI plan pick waits behind
+ * `BOT_OWN_AI_CONNECTION`), Import and Delete (asks first).
  *
  * @module components/uno2/BotSettingsAdvanced
  */
@@ -16,6 +15,7 @@ import { ChevronDownIcon, ChevronRightIcon, PlusIcon, XIcon } from "lucide-react
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 
 import {
+  BOT_OWN_AI_CONNECTION,
   buildRoutingRules,
   describeExtraRule,
   EFFORT_WORDS,
@@ -41,7 +41,12 @@ import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { friendlyModelLabel } from "./BotTaskTrace";
 import { ImportHermesDialog } from "./BotDialogs";
-import { ExitPicker, pickConnectionExit, useBotConnectionExit } from "./NetworkConnectionRows";
+import {
+  botComputer,
+  ExitPicker,
+  pickConnectionExit,
+  useBotConnectionExit,
+} from "./NetworkConnectionRows";
 import { useAiPlans } from "./BotSettingsChoices";
 import { PrimaryButton, QuietButton, TextAction, Uno2Row, Uno2Section } from "./uno2Layout";
 
@@ -346,6 +351,49 @@ function CustomRules(props: { readonly bot: BotProfile }) {
  * pick when it works in Uno cloud or the computer isn't connected to this app.
  */
 function BotNetwork(props: { readonly bot: BotProfile }) {
+  return BOT_OWN_AI_CONNECTION ? (
+    <BotOwnConnectionNetwork bot={props.bot} />
+  ) : (
+    <BotComputerNetwork bot={props.bot} />
+  );
+}
+
+/**
+ * What is true today: the bot's tasks on a computer run there through the
+ * computer's own way online; in Uno cloud, through Uno. Nothing to pick on
+ * the bot — the computer's exit is changed in Settings → Network.
+ */
+function BotComputerNetwork(props: { readonly bot: BotProfile }) {
+  const navigate = useNavigate();
+  const computers = useConnectedComputers();
+  const computer = botComputer(props.bot, computers);
+  if (!computer) {
+    return (
+      <Uno2Row
+        title="Uno cloud"
+        description="It works in Uno cloud and goes online through Uno."
+        testId="bot-network-cloud"
+      />
+    );
+  }
+  return (
+    <Uno2Row
+      title={computer.name}
+      description={`It works on ${computer.name} and goes online the way ${computer.name} does.`}
+      testId="bot-network-computer"
+      trailing={
+        <TextAction
+          onClick={() => void navigate({ to: "/settings/network" })}
+          data-testid="bot-network-open"
+        >
+          Network
+        </TextAction>
+      }
+    />
+  );
+}
+
+function BotOwnConnectionNetwork(props: { readonly bot: BotProfile }) {
   const { bot } = props;
   const computers = useConnectedComputers();
   const { computer, exits, choices } = useBotConnectionExit(bot, computers);
@@ -536,7 +584,7 @@ export function BotAdvancedSection(props: { readonly bot: BotProfile }) {
           <Uno2Section label="Extra rules">
             <CustomRules bot={bot} />
           </Uno2Section>
-          <Uno2Section label="Goes out through" testId="bot-settings-network">
+          <Uno2Section label="Goes online through" testId="bot-settings-network">
             <BotNetwork bot={bot} />
           </Uno2Section>
           <Uno2Section label="More">

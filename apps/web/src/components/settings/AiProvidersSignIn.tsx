@@ -163,26 +163,15 @@ export function UnoAiBalanceSection(props: { readonly environmentId: Environment
   );
 }
 
-/** The agent rows: sign in / out, install, turn on, Uno credits switches. */
-export function AiAgentsSection({
-  environmentId,
-  computerLabel,
-}: {
-  readonly environmentId: EnvironmentId | null;
-  readonly computerLabel: string;
-}) {
-  const setup = useHarnessSetup(environmentId);
-  const [open, setOpen] = useState<string | null>(null);
-  const [showMoreAgents, setShowMoreAgents] = useState(false);
-  const [signingOut, setSigningOut] = useState<string | null>(null);
-  const [signOutError, setSignOutError] = useState<{
-    readonly driver: string;
-    readonly message: string;
-  } | null>(null);
+/**
+ * Turn an agent on for a computer (Cursor ships switched off; an agent can be
+ * off on a computer): the row, and the Connect dialog, offer "Turn on". `ready`
+ * is false until the computer's settings are known.
+ */
+export function useTurnOnAgent(environmentId: EnvironmentId | null) {
   const serverSettings = useEnvironmentSettings(environmentId);
   const { updateSettings: updateEnvironmentSettings } = useUpdateEnvironmentSettings(environmentId);
   const [turningOn, setTurningOn] = useState<string | null>(null);
-  // Cursor ships switched off: the row turns it on, then offers Install / Connect.
   const turnOn = async (driverName: string) => {
     if (!environmentId || !serverSettings) return;
     const driver = ProviderDriverKind.make(driverName);
@@ -217,6 +206,33 @@ export function AiAgentsSection({
       setTurningOn(null);
     }
   };
+  return { turnOn, turningOn, ready: environmentId !== null && serverSettings !== null };
+}
+
+/** The agent rows: sign in / out, install, turn on, Uno credits switches. */
+export function AiAgentsSection({
+  environmentId,
+  computerLabel,
+  nameComputer = false,
+}: {
+  readonly environmentId: EnvironmentId | null;
+  readonly computerLabel: string;
+  /** Work 2.0: say the computer's name, never "this computer". */
+  readonly nameComputer?: boolean;
+}) {
+  const setup = useHarnessSetup(environmentId);
+  const [open, setOpen] = useState<string | null>(null);
+  const [showMoreAgents, setShowMoreAgents] = useState(false);
+  const [signingOut, setSigningOut] = useState<string | null>(null);
+  const [signOutError, setSignOutError] = useState<{
+    readonly driver: string;
+    readonly message: string;
+  } | null>(null);
+  const serverSettings = useEnvironmentSettings(environmentId);
+  const { updateSettings: updateEnvironmentSettings } = useUpdateEnvironmentSettings(environmentId);
+  const { turnOn, turningOn } = useTurnOnAgent(environmentId);
+  // Work 2.0 names the computer; v1 keeps "this computer".
+  const here = nameComputer ? computerLabel : "this computer";
 
   const agents = useAgentRows(environmentId);
 
@@ -272,7 +288,7 @@ export function AiAgentsSection({
         const signOut = async () => {
           if (!authDriver) return;
           const confirmed = window.confirm(
-            `Sign out of ${agent.label} on this computer? You can sign in again any time.`,
+            `Sign out of ${agent.label} on ${here}? You can sign in again any time.`,
           );
           if (!confirmed) return;
           setSigningOut(agent.driver);
@@ -298,7 +314,7 @@ export function AiAgentsSection({
           <SettingsRow
             key={agent.driver}
             title={agent.label}
-            description={description}
+            description={nameComputer ? description.replaceAll("this computer", here) : description}
             control={
               row.state === "connected" ? (
                 <span className="inline-flex items-center gap-2">
@@ -348,14 +364,14 @@ export function AiAgentsSection({
                   {turningOn === agent.driver ? "Turning on…" : "Turn on"}
                 </Button>
               ) : (
-                <span className="text-xs text-muted-foreground">Not on this computer</span>
+                <span className="text-xs text-muted-foreground">Not on {here}</span>
               )
             }
           >
             {open === agent.driver && ownKey ? (
               <div className="mt-3 flex flex-col gap-2">
                 <OpenCodeKeyForm className="mt-0" onSaved={() => setOpen(null)} />
-                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                <p className="text-2xs leading-relaxed text-muted-foreground">
                   An Anthropic, OpenRouter or OpenAI key works here. For OpenCode's own plan or any
                   other provider, run <code className="font-mono">opencode auth login</code> in the
                   Terminal — this page picks it up.
@@ -404,7 +420,7 @@ export function AiAgentsSection({
             title={`${harness} on Uno credits`}
             description={
               allowed
-                ? `When ${harness} isn't signed in on this computer, chats run it on your Uno credits: premium credit first, then your balance.`
+                ? `When ${harness} isn't signed in on ${here}, chats run it on your Uno credits: premium credit first, then your balance.`
                 : `Off: chats ask before running ${harness} on your Uno credits.`
             }
             control={
@@ -448,7 +464,11 @@ export function AiProvidersSignInSection(props: {
       {props.showBalance === false ? null : (
         <UnoAiBalanceSection environmentId={props.environmentId} />
       )}
-      <AiAgentsSection environmentId={props.environmentId} computerLabel={props.computerLabel} />
+      <AiAgentsSection
+        environmentId={props.environmentId}
+        computerLabel={props.computerLabel}
+        nameComputer
+      />
     </>
   );
 }

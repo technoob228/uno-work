@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   addOrShowHomeBlock,
+  HOME_CORE_BLOCK_IDS,
   HOME_DEVICE_WIDGETS_BLOCK_ID,
   HOME_IN_PROGRESS_BLOCK_ID,
   HOME_NEEDS_YOU_BLOCK_ID,
@@ -13,7 +14,9 @@ import {
   homeWidgetWorkspaceBlock,
   materializeHomeBlocks,
   showHomeSection,
+  withHomeCoreBlocks,
 } from "./homeBlocksSync";
+import { setBlockHidden } from "./workspaceUiModel";
 import type { WorkspaceBlock } from "./types";
 import { workspacePresetTemplate } from "./workspaceUiModel";
 
@@ -116,5 +119,62 @@ describe("homeBlocksSync", () => {
       block.type === "pinned" ? { ...block, hidden: true } : block,
     );
     expect(homeEntries(hidden).map((entry) => entry.kind)).not.toContain("pinned");
+  });
+});
+
+describe("Home's own blocks: Message and Resources (Misha 14.12: customizable)", () => {
+  it("puts them on top of a Home that never had them, message box first", () => {
+    const next = withHomeCoreBlocks(defaultHome());
+    expect(next.slice(0, 2).map((block) => block.id)).toEqual([
+      HOME_CORE_BLOCK_IDS.message,
+      HOME_CORE_BLOCK_IDS.resources,
+    ]);
+    expect(homeEntryOf(next[0]!)).toMatchObject({ kind: "core", core: "message" });
+    expect(homeEntryOf(next[1]!)).toMatchObject({ kind: "core", core: "resources" });
+    // Twice is the same.
+    expect(withHomeCoreBlocks(next)).toBe(next);
+  });
+
+  it("keeps where the person moved them, and a hidden one stays hidden", () => {
+    const moved: WorkspaceBlock[] = [
+      { id: HOME_NEEDS_YOU_BLOCK_ID, type: "needs-you" },
+      { id: HOME_CORE_BLOCK_IDS.resources, type: "apps" },
+      { id: "home:files", type: "apps" },
+      { id: HOME_CORE_BLOCK_IDS.message, type: "apps" },
+    ];
+    expect(withHomeCoreBlocks(moved)).toBe(moved);
+    const hidden = setBlockHidden(moved, HOME_CORE_BLOCK_IDS.message, true, "home");
+    expect(withHomeCoreBlocks(hidden)).toBe(hidden);
+    expect(homeEntries(hidden).some((entry) => entry.kind === "core" && entry.core === "message")).toBe(false);
+    // Add widget shows it again in its place.
+    const back = addOrShowHomeBlock(hidden, { id: HOME_CORE_BLOCK_IDS.message, type: "apps" });
+    expect(back.at(-1)).toEqual({ id: HOME_CORE_BLOCK_IDS.message, type: "apps" });
+  });
+
+  it("adds only the missing one, right after the other", () => {
+    const onlyMessage: WorkspaceBlock[] = [
+      { id: HOME_NEEDS_YOU_BLOCK_ID, type: "needs-you" },
+      { id: HOME_CORE_BLOCK_IDS.message, type: "apps" },
+    ];
+    expect(withHomeCoreBlocks(onlyMessage).map((block) => block.id)).toEqual([
+      HOME_NEEDS_YOU_BLOCK_ID,
+      HOME_CORE_BLOCK_IDS.message,
+      HOME_CORE_BLOCK_IDS.resources,
+    ]);
+  });
+
+  it("leaves the old single-computer widget where it lies (2.0 doesn't draw it)", () => {
+    const saved: WorkspaceBlock[] = [
+      { id: "home:computer", type: "apps" },
+      { id: "home:files", type: "apps" },
+    ];
+    const next = withHomeCoreBlocks(saved);
+    expect(next.map((block) => block.id)).toEqual([
+      HOME_CORE_BLOCK_IDS.message,
+      HOME_CORE_BLOCK_IDS.resources,
+      "home:computer",
+      "home:files",
+    ]);
+    expect(homeEntryOf(next[2]!)).toMatchObject({ kind: "widget", widget: "computer" });
   });
 });

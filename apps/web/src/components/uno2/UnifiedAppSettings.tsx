@@ -5,9 +5,15 @@
  * `?tab=general|appearance|keyboard|extensions|browser`. Dev mode lives in the
  * Settings sidebar.
  *
+ * General (Misha 14.12, "App — ещё куда ни шло, но всё равно немало"): theme,
+ * notifications and the version up front; the sidebar and chat confirmations
+ * folded under "Sidebar and chats" (dev mode adds "Layout and legacy").
+ *
  * @module components/uno2/UnifiedAppSettings
  */
 import { useNavigate } from "@tanstack/react-router";
+import { ChevronRightIcon } from "lucide-react";
+import { type ReactNode, useState } from "react";
 
 import { LookSection } from "../../blocks/LookSettings";
 import { useDevMode } from "../../devMode";
@@ -17,7 +23,9 @@ import { ExtensionsSettingsPanel } from "../settings/ExtensionsSettingsPanel";
 import { KeyboardSettings } from "../settings/KeyboardSettings";
 import { GeneralSettingsPanel } from "../settings/SettingsPanels";
 import { SettingsPageContainer } from "../settings/settingsLayout";
+import { cn } from "../../lib/utils";
 import { SegmentedTabs, UnifiedSettingsHeader } from "./unifiedSettingsLayout";
+import { TextAction } from "./uno2Layout";
 
 export type AppSettingsTab = "general" | "appearance" | "keyboard" | "extensions" | "browser";
 
@@ -52,6 +60,34 @@ export function appSettingsTabs(options: AppSettingsTabOptions = {}) {
     ...(plugins ? [{ id: "extensions" as const, label: "Extensions" }] : []),
     ...(browserCompanion ? [{ id: "browser" as const, label: "Browser" }] : []),
   ];
+}
+
+/**
+ * A folded group of settings (Misha 14.12: "дохуя всего, не могу понять,
+ * нужно оно всё или нет"): one quiet line with a chevron; nothing inside is
+ * mounted until it is opened. Settings → App and Settings → AI share it.
+ */
+export function SettingsFold(props: {
+  readonly title: ReactNode;
+  readonly testId: string;
+  readonly defaultOpen?: boolean;
+  readonly children: ReactNode;
+}) {
+  const [open, setOpen] = useState(props.defaultOpen === true);
+  return (
+    <section className="flex flex-col gap-4" data-testid={props.testId}>
+      <TextAction
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        data-testid={`${props.testId}-toggle`}
+        className="w-fit px-1"
+      >
+        <ChevronRightIcon className={cn("transition-transform", open && "rotate-90")} />
+        {props.title}
+      </TextAction>
+      {open ? props.children : null}
+    </section>
+  );
 }
 
 export function UnifiedAppSettings(props: { readonly tab: AppSettingsTab }) {
@@ -91,7 +127,17 @@ export function UnifiedAppSettings(props: { readonly tab: AppSettingsTab }) {
       ) : tab === "browser" ? (
         <BrowserSettingsPanel embedded />
       ) : (
-        <GeneralSettingsPanel simple={!devMode} embedded />
+        <>
+          <GeneralSettingsPanel simple={!devMode} embedded part="essentials" />
+          <SettingsFold title="Sidebar and chats" testId="settings-app-chats">
+            <GeneralSettingsPanel simple={!devMode} embedded part="chats" />
+          </SettingsFold>
+          {devMode ? (
+            <SettingsFold title="Layout and legacy" testId="settings-app-legacy">
+              <GeneralSettingsPanel simple={false} embedded part="legacy" />
+            </SettingsFold>
+          ) : null}
+        </>
       )}
     </SettingsPageContainer>
   );

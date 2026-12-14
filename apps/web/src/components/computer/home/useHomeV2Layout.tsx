@@ -1,18 +1,32 @@
 /**
  * Work 2.0 Home's customizable part from the account's `ui.home`
  * (uno2/homeBlocksSync.ts): which sections show, the widget grid (built-in
- * widgets, this computer's app widgets, bots' pinned docs) and what
+ * widgets, this computer's app widgets, bots' pinned docs, and Home's own
+ * Message and Resources blocks) and what
  * Customize → Add widget offers. The classic Home keeps its per-device
  * layout and never calls this.
  */
-import { FileTextIcon, ListChecksIcon, MessageCircleQuestionIcon, PinIcon } from "lucide-react";
+import {
+  CpuIcon,
+  FileTextIcon,
+  ListChecksIcon,
+  MessageCircleQuestionIcon,
+  MessageSquareIcon,
+  PinIcon,
+} from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 
 import { BotDocKindIcon } from "../../uno2/BotDynamicBlocks";
 import { HomeBotDocOpen, HomeBotDocWidget } from "../../../blocks/BotDocBlocks";
 import { botDocWorkspaceBlock, useCatalogBotDocs } from "../../../blocks/catalog";
 import { HomePinnedAction, HomePinnedWidget } from "../../../blocks/PinnedBlock";
-import { HOME_PINNED_BLOCK_ID, useHomeBlocks, type HomeEntry } from "../../../uno2/homeBlocksSync";
+import {
+  HOME_PINNED_BLOCK_ID,
+  homeCoreWorkspaceBlock,
+  useHomeBlocks,
+  type HomeCoreBlock,
+  type HomeEntry,
+} from "../../../uno2/homeBlocksSync";
 import {
   appIdOfBlock,
   isAppWidgetBlockId,
@@ -22,7 +36,20 @@ import {
 } from "./homeLayout";
 import type { AddWidgetExtraRow, HomeGridAction, WidgetMeta } from "./HomeWidgets";
 
-type GridEntry = Extract<HomeEntry, { kind: "widget" | "bot-doc" | "pinned" }>;
+type GridEntry = Extract<HomeEntry, { kind: "widget" | "bot-doc" | "pinned" | "core" }>;
+
+/** Home's own blocks as the page draws them: the message box and the computers. */
+const CORE_AS_BLOCK: Readonly<Record<HomeCoreBlock, HomeBlockId>> = {
+  message: "composer",
+  resources: "computer",
+};
+
+const CORE_ADD_ROW: Readonly<
+  Record<HomeCoreBlock, { readonly title: string; readonly description: string }>
+> = {
+  message: { title: "Message", description: "Write to your bots or start a thread" },
+  resources: { title: "Resources", description: "Your computers: ready, asleep, how busy" },
+};
 
 export function useHomeV2Layout(input: {
   /** Work 2.0 on: the bot service is read (docs for Add widget). */
@@ -43,7 +70,9 @@ export function useHomeV2Layout(input: {
   const grid = useMemo(() => {
     const byId = new Map<string, GridEntry>();
     for (const entry of home.entries) {
-      if (entry.kind === "bot-doc" || entry.kind === "pinned") byId.set(entry.block.id, entry);
+      if (entry.kind === "bot-doc" || entry.kind === "pinned" || entry.kind === "core") {
+        byId.set(entry.block.id, entry);
+      }
       if (entry.kind !== "widget") continue;
       const shown = isAppWidgetBlockId(entry.widget)
         ? widgetAppIds.has(appIdOfBlock(entry.widget))
@@ -58,6 +87,7 @@ export function useHomeV2Layout(input: {
   const gridMetaOf = (id: string): WidgetMeta => {
     const entry = grid.get(id);
     if (entry?.kind === "widget") return metaOf(entry.widget);
+    if (entry?.kind === "core") return metaOf(CORE_AS_BLOCK[entry.core]);
     if (entry?.kind === "pinned") {
       return {
         title: entry.block.label ?? "Pinned",
@@ -78,6 +108,7 @@ export function useHomeV2Layout(input: {
     const entry = grid.get(id);
     if (!entry) return { body: null };
     if (entry.kind === "widget") return render(entry.widget);
+    if (entry.kind === "core") return render(CORE_AS_BLOCK[entry.core]);
     if (entry.kind === "pinned")
       return { body: <HomePinnedWidget />, action: <HomePinnedAction /> };
     return {
@@ -88,6 +119,8 @@ export function useHomeV2Layout(input: {
 
   const gridDispatch = (action: HomeGridAction<string>) => {
     if (action.type === "move") home.move(action.from, action.to);
+    // Home's own blocks are hidden, not removed: removed, they'd come back on top.
+    else if (grid.get(action.id)?.kind === "core") home.hide(action.id);
     else home.remove(action.id);
   };
 
@@ -111,7 +144,20 @@ export function useHomeV2Layout(input: {
     ),
   );
   const pinnedShown = home.entries.some((entry) => entry.kind === "pinned");
+  const coreShown = new Set(
+    home.entries.flatMap((entry) => (entry.kind === "core" ? [entry.core] : [])),
+  );
   const extraRows: AddWidgetExtraRow[] = [
+    ...(["message", "resources"] as const)
+      .filter((core) => !coreShown.has(core))
+      .map((core) => ({
+        key: `core-${core}`,
+        icon: core === "message" ? <MessageSquareIcon /> : <CpuIcon />,
+        title: CORE_ADD_ROW[core].title,
+        description: CORE_ADD_ROW[core].description,
+        onAdd: () => home.add(homeCoreWorkspaceBlock(core)),
+        testId: `add-home-${core}`,
+      })),
     ...(pinnedShown
       ? []
       : [

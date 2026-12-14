@@ -143,6 +143,7 @@ function renderSidebar(queryClient: QueryClient): string {
       <Uno2SidebarNav
         workbenchSlot={<div data-testid="workbench-slot-stub" />}
         onNewThread={vi.fn()}
+        threadsControls={<span data-testid="threads-controls-marker" />}
       />
     </QueryClientProvider>,
   );
@@ -181,6 +182,8 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
         ...state.ui,
         preset: "founder",
         sidebar: founder.sidebar,
+        // Home without its own Needs you: the sidebar's is the only one.
+        home: founder.home.filter((block) => block.type !== "needs-you"),
       },
     }));
     const html = renderSidebar(await seededClient());
@@ -192,6 +195,25 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
     expect(html).toContain('data-testid="sidebar-needs-you-bot-task_cooper_rollout"');
     expect(html).not.toContain('data-testid="uno2-workbench-section"');
     expect(html).not.toMatch(SIDE_STRIPE);
+  });
+
+  it("on Home, leaves Needs you to Home's own block: one copy on the page", async () => {
+    const founder = workspacePresetTemplate("founder");
+    setWorkspaceState((state) => ({
+      ui: { ...state.ui, preset: "founder", sidebar: founder.sidebar, home: founder.home },
+    }));
+    const html = renderSidebar(await seededClient());
+    expect(html).not.toContain('data-testid="block-needs-you"');
+    expect(html).toContain('data-testid="uno2-nav-bots"');
+  });
+
+  it("shows Home, Apps and Files as one row of icons, sort and filter only with Threads open", async () => {
+    const html = renderSidebar(await seededClient());
+    const row = html.slice(html.indexOf('data-testid="uno2-places"'));
+    for (const id of ["home", "apps", "files"]) {
+      expect(row).toContain(`data-testid="uno2-nav-${id}"`);
+    }
+    expect(html).not.toContain('data-testid="threads-controls-marker"');
   });
 
   it("shows the instant 'Updated by Cooper · Undo' banner when a bot changed the workspace", async () => {

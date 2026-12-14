@@ -18,6 +18,7 @@ import {
   connectionOverrides,
   connectionViaWords,
   defaultConnectionRow,
+  directExitLabel,
   describeConnectionExit,
   driverOfHarness,
   driverOfSource,
@@ -43,6 +44,9 @@ function provider(input: {
     auth: { status: input.auth ?? "authenticated" },
   } as unknown as ServerProvider;
 }
+
+/** Without a known computer: never "this computer" (a browser has none). */
+const DIRECT_LABEL = "Its computer's own internet";
 
 const network = (patch: Partial<NetworkState> = {}): NetworkState =>
   ({
@@ -102,7 +106,7 @@ describe("connectionExitOptions", () => {
       { value: CONNECTION_AUTOMATIC, label: "Automatic" },
       { value: "uno-de", label: "Germany" },
       { value: "config-office", label: "Office VPN" },
-      { value: "direct", label: "This computer's internet" },
+      { value: "direct", label: DIRECT_LABEL },
     ]);
   });
 
@@ -121,7 +125,7 @@ describe("describeConnectionExit", () => {
       state: "automatic",
     });
     expect(describeConnectionExit("inherit", network()).state).toBe("automatic");
-    expect(describeConnectionExit("direct", network()).label).toBe("This computer's internet");
+    expect(describeConnectionExit("direct", network()).label).toBe(DIRECT_LABEL);
     expect(describeConnectionExit("uno-de", network())).toEqual({
       label: "Germany",
       state: "pinned",
@@ -346,5 +350,16 @@ describe("a bot's own AI connection on its computer", () => {
     expect(
       botConnectionValue({ instanceId: id("claude_work"), driver: "claudeAgent" as never }),
     ).toBe("claude_work");
+  });
+});
+
+describe("directExitLabel", () => {
+  it("names the computer, never 'this computer'", () => {
+    const named = network({
+      computers: [{ id: "env-1", name: "uno-work", current: true }] as never,
+    });
+    expect(directExitLabel(named)).toBe("uno-work's own internet");
+    expect(directExitLabel(network())).toBe(DIRECT_LABEL);
+    expect(directExitLabel(null)).toBe(DIRECT_LABEL);
   });
 });

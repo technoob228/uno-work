@@ -81,7 +81,7 @@ function failWords(exit: NetworkExitView): string {
     return `If ${exit.label} is turned off, computers on it go offline instead of using another address.`;
   }
   if (exit.onlyOn) {
-    return "If this exit stops, this computer goes offline instead of using its own connection.";
+    return `If this exit stops, ${exit.onlyOn} goes offline instead of using its own connection.`;
   }
   return "If this exit stops, computers on it go offline instead of using another address.";
 }
@@ -148,7 +148,7 @@ export function NetworkExitPanel(props: {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="flex-1 text-sm">
                         Remove {exit.label}?
-                        {props.inUseHere ? " This computer goes back to Automatic." : ""}
+                        {props.inUseHere ? ` ${exit.onlyOn ?? "It"} goes back to Automatic.` : ""}
                       </span>
                       <QuietButton onClick={() => setConfirmRemove(false)}>Cancel</QuietButton>
                       <PrimaryButton
@@ -268,7 +268,9 @@ function PanelBody(props: {
         </div>
       ) : exit.kind === "own_tunnel" ? (
         <p className="text-xs text-muted-foreground" data-testid="network-exit-check">
-          {exit.check ? checkWords(exit.check) : "Uno checks it while this computer uses it."}
+          {exit.check
+            ? checkWords(exit.check)
+            : `Uno checks it while ${exit.onlyOn ?? "a computer"} uses it.`}
         </p>
       ) : null}
 
@@ -303,7 +305,7 @@ function PanelBody(props: {
               onClick={() => props.onUseHere(exit, true)}
               data-testid="network-exit-use"
             >
-              Use on this computer
+              Use on {exit.onlyOn ?? "this computer"}
             </PrimaryButton>
           )}
         </div>

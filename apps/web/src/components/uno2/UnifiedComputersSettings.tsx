@@ -4,7 +4,8 @@
  * - All computers: the person's real computers (sandboxes and archived boxes
  *   as one quiet line), each with its real controls — Use, Wake / Sleep
  *   (confirmed), Terminal, Settings for THAT computer, copy ID, disconnect.
- * - Selected computer: the computer named in `?machine=` (else the active
+ * - One computer (the tab carries its name — never "this" or "selected"
+ *   computer, a browser has none): the one in `?machine=` (else the active
  *   one): live load, Boost, Memory / cores, power, sleep and economy, the Uno
  *   account on it, and its deeper pages with the same `?machine=`.
  *
@@ -139,10 +140,8 @@ export function resolveSelectedComputer(
   return ids[0] ?? null;
 }
 
-const TABS = [
-  { id: "all", label: "All computers" },
-  { id: "selected", label: "Selected computer" },
-] as const;
+/** The second tab is named after the computer it shows; this before one is known. */
+const ONE_COMPUTER_TAB_FALLBACK = "Computer settings";
 
 export function UnifiedComputersSettings(props: {
   readonly tab: ComputersSettingsTab;
@@ -210,21 +209,17 @@ export function UnifiedComputersSettings(props: {
           testId="settings-computers-tabs"
           value={props.tab}
           onChange={(tab) => go(tab)}
-          tabs={TABS.map((tab) =>
-            tab.id === "selected" && props.tab === "selected" && selected
-              ? {
-                  id: tab.id,
-                  label: (
-                    <>
-                      {tab.label}
-                      <span className="max-w-32 truncate font-normal text-muted-foreground">
-                        {selected.row.label}
-                      </span>
-                    </>
-                  ),
-                }
-              : tab,
-          )}
+          tabs={[
+            { id: "all", label: "All computers" },
+            {
+              id: "selected",
+              label: (
+                <span className="max-w-40 truncate">
+                  {selected?.row.label ?? ONE_COMPUTER_TAB_FALLBACK}
+                </span>
+              ),
+            },
+          ]}
         />
         {props.tab === "selected" ? (
           <ComputerPicker
@@ -255,7 +250,7 @@ export function UnifiedComputersSettings(props: {
           row={selected.row}
         />
       ) : (
-        <SettingsSection title="Selected computer">
+        <SettingsSection title={ONE_COMPUTER_TAB_FALLBACK}>
           <SettingsRow
             title="No computer to configure yet"
             description="Connect a computer or create a cloud computer, and its settings show here."
@@ -573,7 +568,7 @@ function ComputerListRowView(
                   onClick={() => props.onUse(environmentId)}
                 >
                   <MousePointerClickIcon />
-                  Use this computer
+                  Work on {computer.name}
                 </MenuItem>
               ) : null}
               {environmentId ? (
@@ -671,7 +666,7 @@ function SelectedComputer(props: {
             title="Sleep and economy"
             description={
               isCloud
-                ? "Not offered on this computer's plan."
+                ? `Not offered on ${label}'s plan.`
                 : "Sleep and economy are for Uno cloud computers. This one is yours to switch off."
             }
           />

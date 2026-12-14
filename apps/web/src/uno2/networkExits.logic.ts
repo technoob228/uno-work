@@ -198,9 +198,9 @@ export function isLocalDaemonExit(id: string | null | undefined): boolean {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** "This computer" / "2 computers": who is offline. */
-function offlineWords(users: ReadonlyArray<ExitUser>, thisComputer: string): string {
-  if (users.length === 1 && users[0]!.name === thisComputer) return "This computer";
+/** "uno-work" / "2 computers": who is offline — by name, never "this computer" (a browser has none). */
+function offlineWords(users: ReadonlyArray<ExitUser>): string {
+  if (users.length === 1) return users[0]!.name;
   return plural(users.length, "computer", "computers");
 }
 
@@ -470,7 +470,7 @@ const EXIT_ORDER: Record<ExitKind, number> = {
 
 function thisComputerOf(daemon: NetworkState | null): ExitUser {
   const current = daemon?.computers.find((c) => c.current);
-  return { id: current?.id ?? "this", name: current?.name ?? "this computer" };
+  return { id: current?.id ?? "this", name: current?.name ?? "your computer" };
 }
 
 /** The sentence on top of the screen. */
@@ -480,29 +480,31 @@ export function automaticHeadline(
 ): string {
   const uno = exits.filter((exit) => exit.kind === "uno_clean");
   let base: string;
+  // Says whose way online it is from the first words (Misha 14.12: "Exit — exit of what?").
+  const who = "Your computers, bots and AI go online through";
   if (uno.length === 0) {
-    base = "Everything goes out through the Uno data center.";
+    base = `${who} the Uno data center.`;
   } else if (uno.length === 1) {
-    base = `Everything goes out through ${uno[0]!.label}.`;
+    base = `${who} ${uno[0]!.label}.`;
   } else {
     const busiest = uno
       .filter((exit) => (exit.usedBy?.length ?? 0) > 0)
       .toSorted((a, b) => (b.usedBy?.length ?? 0) - (a.usedBy?.length ?? 0))[0];
     base = busiest
-      ? `Everything goes out through Uno addresses. Most of it via ${busiest.label}.`
-      : "Everything goes out through Uno addresses.";
+      ? `${who} Uno addresses, mostly ${busiest.label}.`
+      : `${who} Uno addresses.`;
   }
   if (overrides === 0) return base;
   return `${base} ${overrides === 1 ? "1 thing uses another exit." : `${overrides} things use other exits.`}`;
 }
 
 /** The exit that stopped with something on it, worst first. */
-function alertOf(exits: ReadonlyArray<NetworkExitView>, thisComputer: string): NetworkAlert | null {
+function alertOf(exits: ReadonlyArray<NetworkExitView>): NetworkAlert | null {
   const down = exits
     .filter((exit) => exit.state === "down" && exit.offline.length > 0)
     .toSorted((a, b) => b.offline.length - a.offline.length)[0];
   if (!down) return null;
-  const who = offlineWords(down.offline, thisComputer);
+  const who = offlineWords(down.offline);
   const one = down.offline.length === 1;
   const other = exits.find(
     (exit) => exit.kind === "uno_clean" && exit.id !== down.id && exit.state === "ready",
@@ -512,11 +514,11 @@ function alertOf(exits: ReadonlyArray<NetworkExitView>, thisComputer: string): N
     label: down.label,
     offline: down.offline.length,
     headline:
-      `${down.label} isn't answering. ${who === "This computer" ? "This computer is" : one ? "The computer on it is" : "Computers on it are"} offline until it's back.` +
+      `${down.label} isn't answering. ${one ? `${who} is` : "Computers on it are"} offline until it's back.` +
       (other && down.ref.source === "account-address"
         ? ` You can move them to ${other.label}.`
         : ""),
-    widgetLine: `${down.label} exit is down · ${who === "This computer" ? "this computer" : who} offline`,
+    widgetLine: `${down.label} exit is down · ${who} offline`,
   };
 }
 
@@ -535,14 +537,11 @@ export function exitStatusWords(exit: NetworkExitView): string {
   }
 }
 
-/** "3 computers" / "This computer" / "Not used"; "" when not known yet. */
-export function usageWords(exit: NetworkExitView, thisComputer?: string): string {
+/** "3 computers" / "uno-work" / "Not used"; "" when not known yet. Names, never "this computer". */
+export function usageWords(exit: NetworkExitView): string {
   if (exit.usedByEverything) return "Used by everything";
   if (exit.usedBy === null) return "";
   if (exit.usedBy.length === 0) return "Not used";
-  if (exit.usedBy.length === 1 && exit.usedBy[0]!.name === (thisComputer ?? exit.onlyOn)) {
-    return "This computer";
-  }
   if (exit.usedBy.length === 1) return exit.usedBy[0]!.name;
   return plural(exit.usedBy.length, "computer", "computers");
 }
@@ -818,7 +817,7 @@ export function buildNetworkModel(input: {
   );
   const assignments = assignmentsOf(daemon, input.account, exits, thisComputer);
   const overrides = assignments.filter(isOverride).length;
-  const alert = alertOf(exits, thisComputer.name);
+  const alert = alertOf(exits);
   const loadIssue =
     accountLoad !== "failed" && !input.account?.proxiesFailed
       ? null

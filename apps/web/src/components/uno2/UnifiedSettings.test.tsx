@@ -14,6 +14,11 @@ const machineRows = vi.hoisted(() => ({ rows: [] as unknown[] }));
 const createSource = vi.hoisted(() => vi.fn());
 const primary = vi.hoisted(() => ({ id: "env-mac" as string | null }));
 const unoKey = vi.hoisted(() => ({ value: "" }));
+const turnOnAgent = vi.hoisted(() => ({
+  ready: true,
+  turningOn: null as string | null,
+  turnOn: vi.fn(async () => {}),
+}));
 const myComputers = vi.hoisted(() => ({ enabled: false }));
 const boxFlow = vi.hoisted(() => ({
   stage: null as string | null,
@@ -78,6 +83,11 @@ vi.mock("../settings/AiProvidersSignIn", () => ({
   useAgentRows: () => agentRows.rows,
   useRecheckWhileSigningIn: () => {},
   useUnoAiKey: () => unoKey.value,
+  useTurnOnAgent: (environmentId: string | null) => ({
+    turnOn: turnOnAgent.turnOn,
+    turningOn: turnOnAgent.turningOn,
+    ready: environmentId !== null && turnOnAgent.ready,
+  }),
   AiProvidersSignInSection: (props: { showBalance?: boolean }) => (
     <div data-testid="per-computer-agents-stub" data-balance={String(props.showBalance)} />
   ),
@@ -150,6 +160,9 @@ vi.mock("../myuno/myUnoQueries", () => ({
   }),
 }));
 vi.mock("../settings/SettingsPanels", () => ({
+  GeneralSettingsPanel: (props: { part?: string }) => (
+    <div data-testid="general-panel-stub" data-part={props.part ?? "all"} />
+  ),
   UnoGatewayBalance: () => null,
   ComputerSidebarSettingsRows: () => <div data-testid="computer-sidebar-rows-stub" />,
 }));
@@ -224,6 +237,10 @@ const { AccountSettings } = await import("../settings/AccountSettings");
 const { AddAISourceBody, aiSourceKindPostsRecord, SignInProviderPanel } =
   await import("./AISourcesView");
 const {
+  API_PROVIDERS,
+  canSubmitConnect,
+  signInCapableHosts,
+  signInPanelState,
   buildApiSourceInput,
   buildSubscriptionSourceInput,
   describeSubscriptionHost,
@@ -231,7 +248,7 @@ const {
   subscriptionHostsFrom,
   subscriptionPlaceLine,
 } = await import("./AddAISourceDialog");
-const { UnifiedAiSettings } = await import("./UnifiedAiSettings");
+const { aiComputerLabel, UnifiedAiSettings } = await import("./UnifiedAiSettings");
 const { createDemoAISourcesStore } = await import("../../uno2/aiSourcesClient");
 const { uno2QueryKeys } = await import("../../uno2/useUno2Data");
 const {
@@ -305,6 +322,9 @@ beforeEach(() => {
   myComputers.enabled = false;
   boxFlow.stage = null;
   boxFlow.submit.mockReset();
+  turnOnAgent.ready = true;
+  turnOnAgent.turningOn = null;
+  turnOnAgent.turnOn.mockClear();
 });
 
 describe("Settings → Account (Work 2.0)", () => {
@@ -337,7 +357,7 @@ describe("Add source → Sign-in (no fake OAuth record)", () => {
     agentRows.rows = [
       {
         agent: { driver: "claudeAgent", label: "Claude" },
-        entry: { driverKind: "claudeAgent" },
+        entry: { driverKind: "claudeAgent", enabled: true },
         row: { state: "setup", paneKind: "signin", detail: null, canSignOut: false },
       },
     ];
@@ -354,7 +374,7 @@ describe("Add source → Sign-in (no fake OAuth record)", () => {
     agentRows.rows = [
       {
         agent: { driver: "claudeAgent", label: "Claude" },
-        entry: { driverKind: "claudeAgent" },
+        entry: { driverKind: "claudeAgent", enabled: true },
         row: { state: "connected", paneKind: null, detail: "Claude Max", canSignOut: true },
       },
     ];
@@ -368,6 +388,107 @@ describe("Add source → Sign-in (no fake OAuth record)", () => {
     const html = render(<SignInProviderPanel environmentId={null} />);
     expect(html).toContain('data-testid="ai-source-signin-unavailable"');
     expect(html).toContain("Settings → Computers");
+  });
+
+  it("offers Turn on where the agent is off, naming the place (no 'Agents below')", () => {
+    const html = render(
+      <SignInProviderPanel
+        environmentId={"env-mac" as never}
+        drivers={["claudeAgent"]}
+        driver="claudeAgent"
+        placeName="MacBook"
+      />,
+    );
+    expect(html).toContain('data-testid="ai-source-signin-off"');
+    expect(html).toContain("Claude is off on MacBook.");
+    expect(html).toContain('data-testid="ai-source-signin-turn-on"');
+    expect(html).toContain(">Turn on<");
+    expect(html).not.toMatch(/Agents below|this computer/);
+  });
+
+  it("says Turning on while the agent is being switched on", () => {
+    turnOnAgent.turningOn = "claudeAgent";
+    const html = render(
+      <SignInProviderPanel
+        environmentId={"env-mac" as never}
+        drivers={["claudeAgent"]}
+        driver="claudeAgent"
+        placeName="MacBook"
+      />,
+    );
+    expect(html).toContain("Turning on…");
+  });
+
+  it("waits for a place that hasn't answered, and offers another one when it is asleep", () => {
+    turnOnAgent.ready = false;
+    const connecting = render(
+      <SignInProviderPanel
+        environmentId={"env-box" as never}
+        drivers={["claudeAgent"]}
+        driver="claudeAgent"
+        placeName="Uno cloud"
+      />,
+    );
+    expect(connecting).toContain("Connecting to Uno cloud…");
+    const asleep = render(
+      <SignInProviderPanel
+        environmentId={"env-box" as never}
+        drivers={["claudeAgent"]}
+        driver="claudeAgent"
+        placeName="Office box"
+        placeOnline={false}
+        onChangePlace={vi.fn()}
+      />,
+    );
+    expect(asleep).toContain("Office box is asleep or offline.");
+    expect(asleep).toContain('data-testid="ai-source-signin-elsewhere"');
+    expect(asleep).toContain("Choose another place");
+  });
+
+  it("ends every sign-in state in a sign-in or one sentence with an action", () => {
+    const row = (state: string, paneKind: "install" | "signin" | null) =>
+      ({ state, paneKind, detail: "Claude Max" }) as never;
+    expect(
+      signInPanelState({ environmentId: null, reachable: true, entry: null, row: null }).kind,
+    ).toBe("no-computer");
+    expect(
+      signInPanelState({ environmentId: "e", reachable: false, entry: null, row: null }).kind,
+    ).toBe("waiting");
+    expect(
+      signInPanelState({ environmentId: "e", reachable: true, entry: null, row: null }).kind,
+    ).toBe("off");
+    expect(
+      signInPanelState({
+        environmentId: "e",
+        reachable: true,
+        entry: { enabled: false },
+        row: row("none", null),
+      }).kind,
+    ).toBe("off");
+    expect(
+      signInPanelState({
+        environmentId: "e",
+        reachable: true,
+        entry: { enabled: true },
+        row: row("none", null),
+      }).kind,
+    ).toBe("blocked");
+    expect(
+      signInPanelState({
+        environmentId: "e",
+        reachable: true,
+        entry: { enabled: true },
+        row: row("setup", "signin"),
+      }),
+    ).toEqual({ kind: "pane", paneKind: "signin" });
+    expect(
+      signInPanelState({
+        environmentId: "e",
+        reachable: true,
+        entry: { enabled: true },
+        row: row("connected", null),
+      }),
+    ).toEqual({ kind: "connected", detail: "Claude Max" });
   });
 });
 
@@ -410,23 +531,52 @@ describe("Settings → AI: one list (Work 2.0)", () => {
     expect(html).not.toMatch(/border-l-\d|inset 2px 0 0/);
   });
 
-  it("keeps sign-ins per computer, default routing and models & skills in Advanced", async () => {
+  it("shows only the default model up front in Advanced, the rest in named folded groups", async () => {
     const html = render(<UnifiedAiSettings initialAdvancedOpen />, await demoSourcesClient());
     const advanced = indexOf(html, 'data-testid="settings-ai-advanced-body"');
     expect(indexOf(html, 'data-testid="your-ai-section"')).toBeLessThan(advanced);
     const body = html.slice(advanced);
-    // Sign-in and sign-out per CLI, with this computer's Uno AI balance.
+    expect(body).toContain('data-testid="default-model-roles-stub"');
+    for (const [group, title] of [
+      ["settings-ai-signins", "Sign-ins on your computer"],
+      ["settings-ai-routing", "Default routing"],
+      ["settings-ai-plans", "Chat access and plan limits"],
+      ["settings-ai-skills", "Skills, agents and keys"],
+    ] as const) {
+      expect(body).toMatch(new RegExp(`aria-expanded="false"[^>]*data-testid="${group}-toggle"`));
+      expect(body).toContain(title);
+    }
+    // Nothing inside a closed group is mounted.
+    for (const marker of [
+      "per-computer-agents-stub",
+      "ai-sources-policy-section",
+      "new-chat-access-stub",
+      "ai-plans-stub",
+      "skills-stub",
+      "harnesses-stub",
+      "provider-keys-stub",
+    ]) {
+      expect(body).not.toContain(`data-testid="${marker}"`);
+    }
+    expect(body).not.toContain("this computer");
+  });
+
+  it("keeps sign-ins per computer, default routing, plans and skills inside the groups", async () => {
+    const html = render(
+      <UnifiedAiSettings initialAdvancedOpen initialGroupsOpen />,
+      await demoSourcesClient(),
+    );
+    const body = html.slice(indexOf(html, 'data-testid="settings-ai-advanced-body"'));
+    // Sign-in and sign-out per CLI, with the computer's Uno AI balance.
     expect(body).toContain('data-testid="per-computer-agents-stub" data-balance="true"');
-    // No computer picker up top: another computer is a quiet link at the bottom.
+    // No computer picker up top: another computer is a quiet link in its group.
     expect(body).not.toContain('data-testid="settings-ai-computer"');
     // The account's default routing with its Think levels.
     expect(body).toContain('data-testid="ai-sources-policy-section"');
-    expect(body).toContain("Default routing");
     for (const role of ["Quick replies", "Coding", "Deep thinking", "Memory"]) {
       expect(body).toContain(role);
     }
     expect(body).toContain("Think");
-    // Models & skills, as on the old second tab.
     for (const marker of [
       "default-model-roles-stub",
       "new-chat-access-stub",
@@ -437,6 +587,21 @@ describe("Settings → AI: one list (Work 2.0)", () => {
     ]) {
       expect(body).toContain(`data-testid="${marker}"`);
     }
+  });
+
+  it("names the computer, never 'this computer' in the browser", () => {
+    expect(aiComputerLabel({ fromSettings: "Office box", fromMachines: "x", desktop: false })).toBe(
+      "Office box",
+    );
+    expect(
+      aiComputerLabel({ fromSettings: undefined, fromMachines: "MacBook", desktop: false }),
+    ).toBe("MacBook");
+    expect(
+      aiComputerLabel({ fromSettings: undefined, fromMachines: undefined, desktop: false }),
+    ).toBe("your computer");
+    expect(
+      aiComputerLabel({ fromSettings: undefined, fromMachines: undefined, desktop: true }),
+    ).toBe("this computer");
   });
 
   it("says one sentence and offers Connect with nothing connected", () => {
@@ -450,42 +615,49 @@ describe("Settings → AI: one list (Work 2.0)", () => {
   });
 });
 
+const TOKEN_VM_ROW = {
+  ...BOX_ROW,
+  key: "env-token-vm",
+  environmentId: "env-token-vm",
+  label: "token-vm",
+  status: "online",
+  box: { id: 99, name: "token-vm", status: "running", workMachine: true },
+};
+const SIGN_IN_ROW = {
+  agent: { driver: "claudeAgent", label: "Claude" },
+  entry: { driverKind: "claudeAgent", enabled: true },
+  row: { state: "setup", paneKind: "signin", detail: null, canSignOut: false },
+};
+const SIGNED_IN_ROW = {
+  ...SIGN_IN_ROW,
+  row: { state: "connected", paneKind: null, detail: "Claude Max", canSignOut: true },
+};
+const SUBMIT_DISABLED = /data-testid="add-ai-source-submit"[^>]*disabled=""/;
+
 describe("Connect: Claude · ChatGPT · Gemini · API key", () => {
   it("opens on Claude and offers a one-click Set up when there is nowhere to keep it", () => {
     const html = render(<AddAISourceBody onClose={vi.fn()} />);
     for (const id of ["claude", "chatgpt", "gemini", "api"]) {
       expect(html).toContain(`data-testid="connect-choice-${id}"`);
     }
-    expect(html).toMatch(/aria-checked="true"[^>]*data-testid="connect-choice-claude"/);
-    expect(html).toContain("Uno keeps this sign-in in Uno cloud once it is set up.");
-    expect(html).toMatch(/aria-pressed="true"[^>]*data-testid="subscription-host-create"/);
-    expect(html).toContain("Set up in Uno cloud");
+    expect(html).toMatch(/aria-selected="true"[^>]*data-testid="connect-choice-claude"/);
+    // No picker with one choice in it: just the Set up.
+    expect(html).not.toContain('data-testid="subscription-host-picker"');
     expect(html).toContain('data-testid="token-vm-creator"');
+    expect(html).toContain("First, Uno sets up a private place for it in Uno cloud.");
     expect(html).toContain(">Set up<");
     // The name is picked for the person: no field for it.
     expect(html).not.toContain('aria-label="Token VM name"');
+    // Nothing signed in yet: Connect can't save an empty plan.
     expect(html).toContain(">Connect<");
+    expect(html).toMatch(SUBMIT_DISABLED);
     expect(html).not.toMatch(SYSTEM_WORDS);
-    expect(html).not.toMatch(/border-l-\d|[А-Яа-яЁё]/);
+    expect(html).not.toMatch(/Options|Personal|own IP|border-l-\d|[А-Яа-яЁё]/);
   });
 
   it("picks where to keep a plan itself and says it in one line with Change", () => {
-    const TOKEN_VM_ROW = {
-      ...BOX_ROW,
-      key: "env-token-vm",
-      environmentId: "env-token-vm",
-      label: "token-vm",
-      status: "online",
-      box: { id: 99, name: "token-vm", status: "running", workMachine: true },
-    };
     machineRows.rows = [BOX_ROW, MAC_ROW, TOKEN_VM_ROW];
-    agentRows.rows = [
-      {
-        agent: { driver: "claudeAgent", label: "Claude" },
-        entry: { driverKind: "claudeAgent" },
-        row: { state: "setup", paneKind: "signin", detail: null, canSignOut: false },
-      },
-    ];
+    agentRows.rows = [SIGN_IN_ROW];
     const html = render(<AddAISourceBody initialChoice="claude" onClose={vi.fn()} />);
     expect(html).toContain("Uno keeps this sign-in in Uno cloud.");
     expect(html).toContain('data-testid="subscription-place-change"');
@@ -493,35 +665,92 @@ describe("Connect: Claude · ChatGPT · Gemini · API key", () => {
     expect(html).not.toContain('data-testid="subscription-host-picker"');
     // Real sign-in for the chosen plan only.
     expect(html).toContain('data-testid="provider-setup-pane-stub" data-kind="signin"');
-    expect(html).toContain('data-testid="signin-provider-claudeAgent"');
     expect(html).not.toContain('data-testid="signin-provider-codex"');
-    // Whose account, the plan and its jobs wait under Options.
-    expect(html).toContain('data-testid="add-source-options"');
-    expect(html).toContain("Plan (optional)");
+    // Not signed in yet: Connect waits.
+    expect(html).toMatch(SUBMIT_DISABLED);
+    // The account's name, the plan and its jobs are folded under "Name and use".
+    expect(html).toMatch(/aria-expanded="false"[^>]*data-testid="add-source-options-toggle"/);
+    expect(html).toContain("Name and use");
+    expect(html).not.toContain("Plan (optional)");
+    expect(html).not.toContain("Personal");
     expect(createSource).not.toHaveBeenCalled();
     expect(html).not.toMatch(SYSTEM_WORDS);
+  });
+
+  it("turns Connect on once the plan is signed in", () => {
+    machineRows.rows = [MAC_ROW];
+    agentRows.rows = [SIGNED_IN_ROW];
+    const html = render(<AddAISourceBody initialChoice="claude" onClose={vi.fn()} />);
+    expect(html).toContain("Signed in · Claude Max");
+    expect(html).not.toMatch(SUBMIT_DISABLED);
+  });
+
+  it("offers Turn on in the dialog when the agent is off on the place", () => {
+    machineRows.rows = [MAC_ROW];
+    const html = render(<AddAISourceBody initialChoice="claude" onClose={vi.fn()} />);
+    expect(html).toContain("Claude is off on MacBook.");
+    expect(html).toContain('data-testid="ai-source-signin-turn-on"');
+    expect(html).toMatch(SUBMIT_DISABLED);
+    expect(html).not.toMatch(/Agents below|this computer/);
   });
 
   it("signs Gemini in with its own plan", () => {
     machineRows.rows = [MAC_ROW];
     const html = render(<AddAISourceBody initialChoice="gemini" onClose={vi.fn()} />);
-    expect(html).toMatch(/aria-checked="true"[^>]*data-testid="connect-choice-gemini"/);
-    expect(html).toContain('data-testid="signin-provider-antigravity"');
+    expect(html).toMatch(/aria-selected="true"[^>]*data-testid="connect-choice-gemini"/);
+    expect(html).toContain("Antigravity (Gemini) is off on MacBook.");
     expect(html).toContain("Uno keeps this sign-in on MacBook.");
   });
 
   it("takes an API key with provider, model and key", () => {
     const html = render(<AddAISourceBody initialChoice="api" onClose={vi.fn()} />);
-    for (const label of ["Anthropic", "OpenAI", "Gemini", "OpenRouter", "Uno AI", "Custom"]) {
-      expect(html).toContain(`>${label}</option>`);
-    }
+    expect(API_PROVIDERS.map((option) => option.label)).toEqual([
+      "Anthropic",
+      "OpenAI",
+      "Gemini",
+      "OpenRouter",
+      "Uno AI",
+      "Custom",
+    ]);
+    // One shared Select, not the browser's own.
+    expect(html).not.toContain("<select");
+    expect(html).toContain('data-testid="aisrc-provider"');
+    expect(html).toContain("Anthropic");
     expect(html).toContain('value="claude-opus-5.5"');
     expect(html).not.toMatch(/sonnet/i);
     expect(html).toContain('placeholder="sk-… (stored encrypted)"');
     expect(html).toContain('type="password"');
-    expect(html).toContain("Quick replies");
     expect(html).toContain(">Add key<");
+    // No key typed yet.
+    expect(html).toMatch(SUBMIT_DISABLED);
     expect(html).not.toContain('data-testid="subscription-host-picker"');
+  });
+
+  it("saves only what works: a typed key, or a plan that is signed in", () => {
+    const base = { apiKey: "", signedIn: false, busy: false };
+    expect(canSubmitConnect({ ...base, isApiKey: true })).toBe(false);
+    expect(canSubmitConnect({ ...base, isApiKey: true, apiKey: " sk-1 " })).toBe(true);
+    expect(canSubmitConnect({ ...base, isApiKey: false })).toBe(false);
+    expect(canSubmitConnect({ ...base, isApiKey: false, signedIn: true })).toBe(true);
+    expect(canSubmitConnect({ ...base, isApiKey: false, signedIn: true, busy: true })).toBe(false);
+  });
+
+  it("offers only places a sign-in can open on", () => {
+    const place = (id: string, environmentId: string | null) => ({
+      id,
+      name: id,
+      kind: "mac" as const,
+      environmentId: environmentId as never,
+      boxId: null,
+    });
+    const hosts = signInCapableHosts(
+      [place("a", "env-a"), place("helper-mac", null), place("env-active", null)],
+      "env-active" as never,
+    );
+    expect(hosts.map((host) => [host.id, host.environmentId])).toEqual([
+      ["a", "env-a"],
+      ["env-active", "env-active"],
+    ]);
   });
 
   it("shows live progress while the place is set up", () => {
@@ -530,17 +759,16 @@ describe("Connect: Claude · ChatGPT · Gemini · API key", () => {
     expect(html).toContain("Starting…");
   });
 
-  it("says how to set up when signed out", () => {
+  it("says how to set up when signed out, with an API key as the way out", () => {
     primary.id = null;
     const html = render(<AddAISourceBody onClose={vi.fn()} />);
     expect(html).toContain('data-testid="token-vm-creator-signed-out"');
-    expect(html).toContain(
-      "Sign in to your Uno account to set this up, or pick one of your computers above.",
-    );
+    expect(html).toContain("Sign in to your Uno account to keep a plan in Uno cloud.");
+    expect(html).toContain('data-testid="token-vm-creator-use-key"');
   });
 
   it("names places in plain words", () => {
-    expect(describeSubscriptionHost("token_vm")).toBe("Uno cloud · own IP");
+    expect(describeSubscriptionHost("token_vm")).toBe("Uno cloud");
     expect(describeSubscriptionHost("mac")).toBe("Your Mac");
     expect(subscriptionPlaceLine(null)).toBe(
       "Uno keeps this sign-in in Uno cloud once it is set up.",
@@ -718,10 +946,12 @@ describe("Settings → Computers (Work 2.0)", () => {
     expect(html).toContain("Disk almost full");
   });
 
-  it("shows the computer named in ?machine= on Selected computer", () => {
+  it("shows the computer named in ?machine= on its own tab, by name", () => {
     machineRows.rows = [MAC_ROW, BOX_ROW];
     const html = render(<UnifiedComputersSettings tab="selected" machine="env-box" />);
     expect(html).toContain('data-testid="settings-selected-computer"');
+    // A browser has no "this" or "selected" computer: the tab is the computer's name.
+    expect(html).not.toMatch(/selected computer|this computer|this machine/i);
     expect(html).toContain("More for Office box");
     expect(html).toContain('data-testid="selected-computer-cloud-permissions"');
   });
@@ -777,6 +1007,16 @@ describe("Settings → Connectors and App (Work 2.0)", () => {
       "Keyboard",
       "Extensions",
     ]);
+  });
+
+  it("shows only what everyone needs on General, the sidebar and chats folded", () => {
+    const html = render(<UnifiedAppSettings tab="general" />);
+    expect(html).toContain('data-testid="general-panel-stub" data-part="essentials"');
+    expect(html).toMatch(/aria-expanded="false"[^>]*data-testid="settings-app-chats-toggle"/);
+    expect(html).toContain("Sidebar and chats");
+    expect(html).not.toContain('data-part="chats"');
+    // Layout and legacy only in dev mode.
+    expect(html).not.toContain('data-testid="settings-app-legacy"');
   });
 
   it("shows the look on the Appearance tab", () => {

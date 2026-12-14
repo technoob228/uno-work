@@ -4852,7 +4852,12 @@ export default function Sidebar() {
             <ul role="list" className="flex flex-col gap-px">
               <SidebarDComputerHeader
                 computer={computer}
-                isThis={computer.environmentId !== null && computer.environmentId === dThisComputer}
+                // 2.0 in a browser has no "this computer": the name alone says which one.
+                isThis={
+                  (isElectron || !unoWorkV2) &&
+                  computer.environmentId !== null &&
+                  computer.environmentId === dThisComputer
+                }
                 dimmed={isComputerDimmed(computer)}
                 folded={folded}
                 onToggle={() => toggleProjectFolded(node.path)}
@@ -5318,7 +5323,12 @@ export default function Sidebar() {
     return (
       <MachineIdentityProvider identities={machineIdentities}>
         <SidebarDComputersProvider computers={dComputers}>
-          <SidebarDHeader isElectron={isElectron} compactNetwork={unoWorkV2} />
+          <SidebarDHeader
+            isElectron={isElectron}
+            compactNetwork={unoWorkV2}
+            // 2.0 in a browser: the network lives in Settings → Network only (Misha 14.12).
+            hideNetwork={unoWorkV2 && !isElectron}
+          />
           {unoWorkV2 ? (
             <>
               <SidebarGroup className="shrink-0 px-[var(--sidebar-content-inset)] pt-0.5 pb-0 empty:hidden">

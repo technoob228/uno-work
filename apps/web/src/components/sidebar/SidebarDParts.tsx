@@ -305,6 +305,8 @@ export const SidebarDHeader = memo(function SidebarDHeader(props: {
   isElectron: boolean;
   /** Work 2.0: the network shield as an icon only, so the account name isn't cut. */
   compactNetwork?: boolean;
+  /** Work 2.0 in a browser: no network button (it is Settings → Network there). */
+  hideNetwork?: boolean;
 }) {
   const computerName = useSidebarDComputerName();
   const openPalette = useCommandPaletteStore((store) => store.setOpen);
@@ -312,7 +314,9 @@ export const SidebarDHeader = memo(function SidebarDHeader(props: {
   const row = (
     <>
       <SidebarDAccountMenu computerName={computerName} variant="header" />
-      <SidebarDNetworkButton iconOnly={props.compactNetwork === true} />
+      {props.hideNetwork ? null : (
+        <SidebarDNetworkButton iconOnly={props.compactNetwork === true} />
+      )}
       <SidebarDHeaderIcon
         label="Search"
         hint={`Search commands, projects and chats · ${searchShortcut()}`}
@@ -353,7 +357,7 @@ export const SidebarDHeader = memo(function SidebarDHeader(props: {
  * (Automations, Dev mode beside Needs you), a tooltip names it instead of a
  * cut "Fil…".
  */
-function PlaceIcon(props: {
+export function PlaceIcon(props: {
   icon: ReactNode;
   /** For the screen reader and the tooltip, and shown when `name` isn't given. */
   label: string;
@@ -415,7 +419,7 @@ function PlaceIcon(props: {
  * (`items`) or the font arrives — known before the pointer gets there, so the
  * tooltip of a name that doesn't fit is ready on the first hover.
  */
-function usePlaceNamesFit(
+export function usePlaceNamesFit(
   row: RefObject<HTMLElement | null>,
   items: string,
 ): (testId: string) => boolean {

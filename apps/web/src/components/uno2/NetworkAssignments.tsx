@@ -9,14 +9,15 @@
  * takes those requests (stage 1b) — before that they're shown, not picked.
  * Desktops other than this one are shown only. AI connections of this
  * computer and bots come in `extra` (`NetworkConnectionRows`): each AI
- * connection keeps its own exit (Uno Work 0.0.207+), a bot goes out through
- * the connection it uses on its computer.
+ * connection keeps its own exit (Uno Work 0.0.207+); a bot goes out the way
+ * the computer it works on does (in Uno cloud — through Uno).
  *
  * @module components/uno2/NetworkAssignments
  */
 import { ChevronDownIcon, ChevronRightIcon, CloudIcon, LaptopIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
+import { useComputersLifecycleDesktop } from "../../computersLifecycle/desktop";
 import { cn } from "../../lib/utils";
 import type { NetworkAssignment } from "../../uno2/networkExits.logic";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
@@ -68,6 +69,8 @@ export function NetworkAssignments(props: {
   readonly extraOverrides?: number;
 }) {
   const [open, setOpen] = useState(props.initialOpen === true);
+  // "This computer" only means something in the desktop app; a browser has none.
+  const desktop = useComputersLifecycleDesktop();
   if (props.assignments.length === 0 && !props.extra) return null;
   const overrides = props.overrides + (props.extraOverrides ?? 0);
   return (
@@ -81,7 +84,7 @@ export function NetworkAssignments(props: {
       >
         <span className="inline-flex items-center gap-1">
           <ChevronRightIcon className={cn("size-3.5 transition-transform", open && "rotate-90")} />
-          Who uses what
+          Who goes out where
         </span>
         <span className="font-normal">
           {overrides === 0 ? "Automatic" : overrides === 1 ? "1 change" : `${overrides} changes`}
@@ -101,7 +104,7 @@ export function NetworkAssignments(props: {
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm text-foreground">
                   {assignment.name}
-                  {assignment.current ? (
+                  {assignment.current && desktop ? (
                     <span className="text-muted-foreground"> · this computer</span>
                   ) : null}
                 </span>
@@ -122,7 +125,8 @@ export function NetworkAssignments(props: {
           ))}
           {props.extra}
           <p className="px-5 py-2.5 text-xs text-muted-foreground">
-            On Automatic, AI and bots go out the way their computer does.
+            On Automatic, AI goes out the way its computer does. Bots go out the way the computer
+            they work on does; in Uno cloud, through Uno.
           </p>
         </div>
       ) : null}

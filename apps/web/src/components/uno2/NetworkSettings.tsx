@@ -135,7 +135,7 @@ export function NetworkSettingsView(props: {
         <>
           <section className="flex flex-col gap-2.5" data-testid="network-exits">
             <h2 className="px-1 text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
-              Exits
+              Exits to the internet
             </h2>
             <div className="overflow-hidden rounded-xl border border-border bg-card divide-y divide-border">
               {model.exits.map((exit) => (
@@ -180,7 +180,7 @@ export function NetworkSettingsView(props: {
             </div>
             {!model.available ? (
               <p className="px-1 text-xs text-muted-foreground" data-testid="network-unavailable">
-                Uno Work on this computer can't add exits yet. Update it to add your own.
+                Uno Work on {model.thisComputer} can't add exits yet. Update it to add your own.
               </p>
             ) : null}
           </section>
@@ -255,7 +255,7 @@ export function NetworkSettings() {
             <>
               <AiConnectionExitRows
                 exits={connections}
-                computerName={model?.thisComputer ?? "this computer"}
+                computerName={model?.thisComputer ?? "your computer"}
               />
               <BotExitRows bots={bots} computers={computers} />
             </>
@@ -268,7 +268,7 @@ export function NetworkSettings() {
         onOpenChange={setAdding}
         canAddProxy={model?.canAddProxy ?? false}
         canAddConfig={model?.canAddConfig ?? false}
-        thisComputer={model?.thisComputer ?? "this computer"}
+        thisComputer={model?.thisComputer ?? "your computer"}
         savedProxy={model?.savedProxy ?? null}
         accountOpen={model?.accountOpen ?? false}
         busy={network.addProxy.isPending || network.addConfig.isPending}
