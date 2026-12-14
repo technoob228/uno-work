@@ -35,6 +35,7 @@ import {
 } from "node:fs/promises";
 import { constants as fsConstants, createWriteStream } from "node:fs";
 import { once } from "node:events";
+import { createProxiedFetch } from "../network/proxiedFetch.ts";
 import os from "node:os";
 import nodePath from "node:path";
 
@@ -211,7 +212,7 @@ export async function defaultAntigravityInstallDeps(
 ): Promise<AntigravityInstallDeps> {
   const platform = process.platform;
   return {
-    fetch: globalThis.fetch,
+    fetch: createProxiedFetch(() => env),
     platform,
     arch: process.arch,
     musl: await isMusl(platform),

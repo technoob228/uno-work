@@ -167,6 +167,48 @@ describe("Antigravity setup", () => {
     expect(h.refreshed).toEqual(["antigravity"]);
   });
 
+  it("passes the resolved per-driver proxy environment into Antigravity install and cleans it up", async () => {
+    const seenEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
+    let cleanedUp = 0;
+    const runner = makeHarnessSetupRunner({
+      spawn: () => {
+        throw new Error("should not spawn");
+      },
+      platform: "linux",
+      homeDir: "/home/unowork",
+      baseEnv: () => ({ PATH: "/usr/bin" }),
+      locateNpm: async () => null,
+      probeUvAvailable: async () => false,
+      resolveInstallEnvironment: async () => ({
+        env: { HTTPS_PROXY: "http://uno:agy@127.0.0.1:33333" },
+        cleanup: async () => {
+          cleanedUp += 1;
+        },
+      }),
+      resolveCliEnvironment: async () => ({ binaryPath: "agy", env: {} }),
+      storeClaudeApiKey: async () => {},
+      removeClaudeApiKey: async () => false,
+      antigravity: {
+        install: async (_log, env) => {
+          seenEnvs.push(env);
+          return { version: "1.5.16" };
+        },
+        auth: async () => ({ status: "unauthenticated" }),
+        storeApiKey: async () => {},
+        removeApiKey: async () => false,
+        clearFileSignIn: async () => false,
+      },
+      refreshProvider: async () => {},
+    });
+
+    const { jobId } = runner.installStart({ driver: ProviderDriverKind.make("antigravity") });
+    await runner.drain();
+    expect(runner.installStatus({ jobId }).state).toBe("succeeded");
+    expect(seenEnvs).toHaveLength(1);
+    expect(seenEnvs[0]?.HTTPS_PROXY).toBe("http://uno:agy@127.0.0.1:33333");
+    expect(cleanedUp).toBe(1);
+  });
+
   it("stores a Gemini API key without running anything, and never logs it", async () => {
     const h = makeAntigravity();
     const { jobId } = h.runner.authStart({

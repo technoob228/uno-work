@@ -19,7 +19,9 @@
  * bridge-token route. The POSTs want a JSON body, so a page on another origin
  * cannot send them without a CORS preflight (which only our origins pass).
  */
-import { Effect } from "effect";
+import { defaultInstanceIdForDriver, ProviderDriverKind } from "@t3tools/contracts";
+import { UPDATABLE_AGENTS } from "@t3tools/shared/agentVersions";
+import { Effect, Option } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 
 import { agentUpdateStatuses, findInstalledBin, latestNpmVersion } from "./agentUpdates.ts";
@@ -27,6 +29,10 @@ import { respondToAuthError } from "./auth/http.ts";
 import { AuthError, ServerAuth } from "./auth/Services/ServerAuth.ts";
 import { ServerConfig } from "./config.ts";
 import { readWorkMachineIdentity } from "./manager/workConsole.ts";
+import { NetworkService } from "./network/NetworkService.ts";
+import { createProxiedFetch } from "./network/proxiedFetch.ts";
+import { deriveProviderInstanceConfigMap } from "./provider/Layers/ProviderInstanceRegistryHydration.ts";
+import { mergeProviderInstanceEnvironment } from "./provider/ProviderInstanceEnvironment.ts";
 import { ProviderRegistry } from "./provider/Services/ProviderRegistry.ts";
 import { SelfUpdateUnavailableError, type SelfUpdateStatus } from "./selfUpdate.ts";
 import { selfUpdateController } from "./selfUpdateController.ts";
@@ -124,9 +130,41 @@ export const selfUpdateAgentsRouteLayer = HttpRouter.add(
     const serverAuth = yield* ServerAuth;
     yield* serverAuth.authenticateHttpRequest(request);
     const registry = yield* ProviderRegistry;
+    const serverSettings = yield* ServerSettingsService;
+    const networkService = Option.getOrUndefined(yield* Effect.serviceOption(NetworkService));
+    const runtimeContext = yield* Effect.context<never>();
+    const runPromise = Effect.runPromiseWith(runtimeContext);
     const providers = yield* registry.getProviders;
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+    const instances = settings ? deriveProviderInstanceConfigMap(settings) : null;
+    const latest = async (npmPackage: string): Promise<string | null> => {
+      const agent = UPDATABLE_AGENTS.find((entry) => entry.npmPackage === npmPackage);
+      const instance = agent
+        ? instances?.[defaultInstanceIdForDriver(ProviderDriverKind.make(agent.driver))]
+        : undefined;
+      if (!networkService || !instance?.networkExitId) {
+        return latestNpmVersion(npmPackage);
+      }
+      return runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const networkEnvironment = yield* networkService.acquireExitEnvironment(
+              instance.networkExitId,
+            );
+            const env = mergeProviderInstanceEnvironment(
+              instance.environment,
+              process.env,
+              networkEnvironment,
+            );
+            return yield* Effect.promise(() =>
+              latestNpmVersion(npmPackage, { fetch: createProxiedFetch(() => env) }),
+            );
+          }),
+        ),
+      );
+    };
     const agents = yield* Effect.promise(() =>
-      agentUpdateStatuses(providers, { latest: latestNpmVersion, binPath: findInstalledBin }),
+      agentUpdateStatuses(providers, { latest, binPath: findInstalledBin }),
     );
     return HttpServerResponse.jsonUnsafe({ agents }, { headers: NO_STORE });
   }).pipe(Effect.catchTag("AuthError", respondToAuthError)),

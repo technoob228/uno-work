@@ -76,6 +76,7 @@ import {
 import { Context, Effect, Exit, Layer, Option, Path, Schema, Scope } from "effect";
 
 import { NetworkService } from "../../network/NetworkService.ts";
+import { createProxiedFetch } from "../../network/proxiedFetch.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { makeClaudeEnvironment } from "../Drivers/ClaudeHome.ts";
 import { resolveCodexHomeLayout } from "../Drivers/CodexHomeLayout.ts";
@@ -220,18 +221,43 @@ export interface HarnessAuthProbe {
   readonly signature: string;
 }
 
+export interface InstallEnvironment {
+  readonly env: NodeJS.ProcessEnv;
+  /** Env var names explicitly removed (e.g. proxy vars when networkExitId === "direct"). */
+  readonly unsetEnv?: ReadonlyArray<string>;
+  /** Release any scoped per-exit network resources acquired for this install. */
+  readonly cleanup?: () => Promise<void>;
+}
+
+function applyInstallEnv(
+  baseEnv: NodeJS.ProcessEnv,
+  install: InstallEnvironment | undefined,
+): NodeJS.ProcessEnv {
+  if (!install) return baseEnv;
+  const merged: NodeJS.ProcessEnv = { ...baseEnv, ...install.env };
+  for (const name of install.unsetEnv ?? []) {
+    delete merged[name];
+  }
+  return merged;
+}
+
 export interface HarnessSetupRunnerDeps {
   readonly spawn: HarnessProcessSpawner;
   readonly platform: NodeJS.Platform;
   readonly homeDir: string;
-  readonly baseEnv: NodeJS.ProcessEnv;
+  readonly baseEnv: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv);
   /** A working npm on this machine (PATH, then the usual Node folders, then ~/.uno/node). */
   readonly locateNpm: () => Promise<NpmRuntime | null>;
   /**
    * Brings Node.js into ~/.uno/node when the machine has none. Absent where
    * Uno Work brings no Node (Windows): the card tells what to install.
    */
-  readonly installManagedNode?: (log: (line: string) => void) => Promise<void>;
+  readonly installManagedNode?: (
+    log: (line: string) => void,
+    env?: NodeJS.ProcessEnv,
+  ) => Promise<void>;
+  /** Per-driver install environment (includes dynamic proxy / per-connection networkExitId). */
+  readonly resolveInstallEnvironment?: (driver: ProviderDriverKind) => Promise<InstallEnvironment>;
   /** Homebrew is there (the card then offers a brew command). */
   readonly brewAvailable?: () => Promise<boolean>;
   readonly probeUvAvailable: () => Promise<boolean>;
@@ -311,7 +337,10 @@ export interface GrokSignInStore {
  */
 export interface AntigravitySetupStore {
   /** Downloads, verifies and activates Google's current CLI; logs progress. */
-  readonly install: (log: (line: string) => void) => Promise<{ readonly version: string }>;
+  readonly install: (
+    log: (line: string) => void,
+    env?: NodeJS.ProcessEnv,
+  ) => Promise<{ readonly version: string }>;
   /** The sign-in a chat would use (API key, Agent Platform, file or this computer's keyring). */
   readonly auth: (instanceId?: ProviderInstanceId) => Promise<AntigravityAuthState>;
   /** ANTIGRAVITY_GEMINI_API_KEY into the target (or default) Antigravity instance's environment. */
@@ -460,87 +489,102 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
       }
     });
 
+  const readBaseEnv = (): NodeJS.ProcessEnv =>
+    typeof deps.baseEnv === "function" ? deps.baseEnv() : deps.baseEnv;
+
   /* ---------------------------- install ---------------------------- */
 
   const runInstall = async (job: SetupJobRecord<InstallExtra>) => {
     const driver = job.driver as ProviderDriverKind;
-    const needsNpm = isNpmInstalledDriver(driver);
-    const [located, uvAvailable] = await Promise.all([
-      needsNpm ? deps.locateNpm().catch(() => null) : Promise.resolve(null),
-      driver === "hermes" ? deps.probeUvAvailable().catch(() => false) : Promise.resolve(true),
-    ]);
-    let npm = located;
-    if (needsNpm && !npm) {
-      // No Node.js here (T64): bring Uno Work's own, or say what to do by hand.
-      installs.markRunning(job.jobId);
-      let managedError: ManagedNodeError | undefined;
-      if (deps.installManagedNode) {
-        installs.updateExtra(job.jobId, { command: "Get Node.js for Uno Work" });
-        try {
-          await deps.installManagedNode((line) => installs.appendLog(job.jobId, line));
-          npm = await deps.locateNpm().catch(() => null);
-        } catch (error) {
-          managedError =
-            error instanceof ManagedNodeError
-              ? error
-              : new ManagedNodeError(describeError(error), "unpack");
-          installs.appendLog(job.jobId, `${managedError.message}\n`);
+    const installEnv = deps.resolveInstallEnvironment
+      ? await deps.resolveInstallEnvironment(driver)
+      : undefined;
+    try {
+      const effectiveBaseEnv = applyInstallEnv(readBaseEnv(), installEnv);
+      const needsNpm = isNpmInstalledDriver(driver);
+      const [located, uvAvailable] = await Promise.all([
+        needsNpm ? deps.locateNpm().catch(() => null) : Promise.resolve(null),
+        driver === "hermes" ? deps.probeUvAvailable().catch(() => false) : Promise.resolve(true),
+      ]);
+      let npm = located;
+      if (needsNpm && !npm) {
+        // No Node.js here (T64): bring Uno Work's own, or say what to do by hand.
+        installs.markRunning(job.jobId);
+        let managedError: ManagedNodeError | undefined;
+        if (deps.installManagedNode) {
+          installs.updateExtra(job.jobId, { command: "Get Node.js for Uno Work" });
+          try {
+            await deps.installManagedNode(
+              (line) => installs.appendLog(job.jobId, line),
+              effectiveBaseEnv,
+            );
+            npm = await deps.locateNpm().catch(() => null);
+          } catch (error) {
+            managedError =
+              error instanceof ManagedNodeError
+                ? error
+                : new ManagedNodeError(describeError(error), "unpack");
+            installs.appendLog(job.jobId, `${managedError.message}\n`);
+          }
+        }
+        if (!npm) {
+          const help = npmMissingHelp({
+            driver,
+            platform: deps.platform,
+            brewAvailable: await (deps.brewAvailable?.() ?? Promise.resolve(false)).catch(
+              () => false,
+            ),
+            ...(managedError ? { managedNodeError: managedError } : {}),
+          });
+          installs.updateExtra(job.jobId, { help });
+          installs.finish(job.jobId, { state: "failed", error: help.title });
+          return;
         }
       }
-      if (!npm) {
-        const help = npmMissingHelp({
-          driver,
-          platform: deps.platform,
-          brewAvailable: await (deps.brewAvailable?.() ?? Promise.resolve(false)).catch(
-            () => false,
-          ),
-          ...(managedError ? { managedNodeError: managedError } : {}),
-        });
-        installs.updateExtra(job.jobId, { help });
-        installs.finish(job.jobId, { state: "failed", error: help.title });
+      const plan = resolveInstallPlan(driver, {
+        platform: deps.platform,
+        homeDir: deps.homeDir,
+        npmGlobalWritable: npm?.globalWritable ?? true,
+        uvAvailable,
+        ...(npm ? { npmBin: npm.npm } : {}),
+      });
+      if (plan.kind === "unsupported") {
+        installs.finish(job.jobId, { state: "failed", error: plan.reason });
         return;
       }
-    }
-    const plan = resolveInstallPlan(driver, {
-      platform: deps.platform,
-      homeDir: deps.homeDir,
-      npmGlobalWritable: npm?.globalWritable ?? true,
-      uvAvailable,
-      ...(npm ? { npmBin: npm.npm } : {}),
-    });
-    if (plan.kind === "unsupported") {
-      installs.finish(job.jobId, { state: "failed", error: plan.reason });
-      return;
-    }
 
-    installs.updateExtra(job.jobId, { command: plan.display });
-    installs.markRunning(job.jobId);
-    installs.appendLog(job.jobId, `$ ${plan.display}\n`);
-    const result = await runProcess({
-      store: installs,
-      jobId: job.jobId,
-      command: plan.command,
-      args: plan.args,
-      env: {
-        ...(npm?.binDir
-          ? withDirFirstOnPath(withUserLocalBinOnPath(deps.baseEnv, deps.homeDir), npm.binDir)
-          : withUserLocalBinOnPath(deps.baseEnv, deps.homeDir)),
-        ...plan.env,
-      },
-      timeoutMs: installTimeoutMs,
-    });
+      installs.updateExtra(job.jobId, { command: plan.display });
+      installs.markRunning(job.jobId);
+      installs.appendLog(job.jobId, `$ ${plan.display}\n`);
+      const result = await runProcess({
+        store: installs,
+        jobId: job.jobId,
+        command: plan.command,
+        args: plan.args,
+        env: {
+          ...(npm?.binDir
+            ? withDirFirstOnPath(withUserLocalBinOnPath(effectiveBaseEnv, deps.homeDir), npm.binDir)
+            : withUserLocalBinOnPath(effectiveBaseEnv, deps.homeDir)),
+          ...plan.env,
+        },
+        timeoutMs: installTimeoutMs,
+      });
 
-    if (result.code === 0) {
-      installs.finish(job.jobId, { state: "succeeded" });
-      await refreshAfterSuccess(driver);
-      return;
+      if (result.code === 0) {
+        installs.finish(job.jobId, { state: "succeeded" });
+        await refreshAfterSuccess(driver);
+        return;
+      }
+      const current = installs.get(job.jobId);
+      installs.finish(job.jobId, {
+        state: "failed",
+        error:
+          result.reason ??
+          `Installer exited with code ${result.code}.${summarizeTail(current?.log)}`,
+      });
+    } finally {
+      await installEnv?.cleanup?.();
     }
-    const current = installs.get(job.jobId);
-    installs.finish(job.jobId, {
-      state: "failed",
-      error:
-        result.reason ?? `Installer exited with code ${result.code}.${summarizeTail(current?.log)}`,
-    });
   };
 
   /** Google's CLI straight from Google's release manifest: no npm, no sudo, no shell. */
@@ -553,14 +597,23 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
       });
       return;
     }
-    installs.updateExtra(job.jobId, { command: "Antigravity CLI from Google" });
-    installs.markRunning(job.jobId);
-    const { version } = await store.install((line) => {
-      installs.appendLog(job.jobId, `${line}\n`);
-    });
-    installs.finish(job.jobId, { state: "succeeded" });
-    log("antigravity installed", { version });
-    await refreshAfterSuccess(ProviderDriverKind.make("antigravity"));
+    const driver = ProviderDriverKind.make("antigravity");
+    const installEnv = deps.resolveInstallEnvironment
+      ? await deps.resolveInstallEnvironment(driver)
+      : undefined;
+    try {
+      const effectiveEnv = applyInstallEnv(readBaseEnv(), installEnv);
+      installs.updateExtra(job.jobId, { command: "Antigravity CLI from Google" });
+      installs.markRunning(job.jobId);
+      const { version } = await store.install((line) => {
+        installs.appendLog(job.jobId, `${line}\n`);
+      }, effectiveEnv);
+      installs.finish(job.jobId, { state: "succeeded" });
+      log("antigravity installed", { version });
+      await refreshAfterSuccess(driver);
+    } finally {
+      await installEnv?.cleanup?.();
+    }
   };
 
   const installStart = (input: ProviderInstallStartInput): ProviderInstallStartResult => {
@@ -704,7 +757,7 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
         jobId: job.jobId,
         command: cli.binaryPath,
         args: resolvedArgs,
-        env: applyCliEnv(deps.baseEnv, cli, deps.homeDir),
+        env: applyCliEnv(readBaseEnv(), cli, deps.homeDir),
         timeoutMs: authTimeoutMs,
         ...(input.stdin ? { stdin: input.stdin } : {}),
         ...(input.parsePrompt
@@ -1111,7 +1164,7 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
             ? await runQuick(
                 cli.binaryPath,
                 ["logout"],
-                applyCliEnv(deps.baseEnv, cli, deps.homeDir),
+                applyCliEnv(readBaseEnv(), cli, deps.homeDir),
               )
             : { code: 0, output: "" };
         } finally {
@@ -1135,7 +1188,7 @@ export function makeHarnessSetupRunner(deps: HarnessSetupRunnerDeps): HarnessSet
     const args = driver === "codex" ? ["logout"] : ["auth", "logout"];
     const result = await (async () => {
       try {
-        return await runQuick(cli.binaryPath, args, applyCliEnv(deps.baseEnv, cli, deps.homeDir));
+        return await runQuick(cli.binaryPath, args, applyCliEnv(readBaseEnv(), cli, deps.homeDir));
       } finally {
         await cli.cleanup?.();
       }
@@ -1281,12 +1334,51 @@ export const HarnessSetupLive = Layer.effect(
     const runPromise = Effect.runPromiseWith(runtimeContext);
     const runFork = Effect.runForkWith(runtimeContext);
     const homeDir = NodeOS.homedir();
-    const baseEnv = withManagedNodeOnPath(withUserLocalBinOnPath(process.env, homeDir), homeDir);
-    // Two agents installed at once share one Node.js download.
-    let managedNodeInstall: Promise<void> | null = null;
+    // Read `process.env` dynamically on every operation so proxy variables
+    // updated by NetworkService after daemon start are never stale.
+    const currentBaseEnv = (): NodeJS.ProcessEnv =>
+      withManagedNodeOnPath(withUserLocalBinOnPath(process.env, homeDir), homeDir);
+    // Two agents installed at once on the same network exit share one Node.js download.
+    const managedNodeInstalls = new Map<string, Promise<void>>();
     const managedNodeAvailable = managedNodeDownload(process.platform, process.arch) !== null;
 
     const networkService = Option.getOrUndefined(yield* Effect.serviceOption(NetworkService));
+    const resolveInstallEnvironment = (driver: ProviderDriverKind) =>
+      Effect.gen(function* () {
+        const settings = yield* serverSettings.getSettings;
+        const instance =
+          deriveProviderInstanceConfigMap(settings)[defaultInstanceIdForDriver(driver)];
+        let networkScope: Scope.Closeable | undefined;
+        let networkEnvironment:
+          | {
+              readonly set: Readonly<Record<string, string>>;
+              readonly unset: ReadonlyArray<string>;
+            }
+          | undefined;
+        if (networkService && instance?.networkExitId) {
+          networkScope = yield* Scope.make();
+          networkEnvironment = yield* networkService
+            .acquireExitEnvironment(instance.networkExitId)
+            .pipe(Effect.provideService(Scope.Scope, networkScope));
+        }
+        const cleanup = networkScope
+          ? () => runPromise(Scope.close(networkScope, Exit.void).pipe(Effect.ignore))
+          : undefined;
+        const unsetEnv =
+          networkEnvironment && networkEnvironment.unset.length > 0
+            ? networkEnvironment.unset
+            : undefined;
+        const env = mergeProviderInstanceEnvironment(
+          instance?.environment,
+          currentBaseEnv(),
+          networkEnvironment,
+        );
+        return {
+          env,
+          ...(unsetEnv ? { unsetEnv } : {}),
+          ...(cleanup ? { cleanup } : {}),
+        } satisfies InstallEnvironment;
+      });
     const resolveCliEnvironment = (
       driver: ProviderAuthDriver,
       instanceId?: ProviderInstanceId,
@@ -1323,7 +1415,7 @@ export const HarnessSetupLive = Layer.effect(
             : undefined;
         const instanceEnv = mergeProviderInstanceEnvironment(
           instance?.environment,
-          baseEnv,
+          currentBaseEnv(),
           networkEnvironment,
         );
         const withNetworkMeta = (cli: CliEnvironment): CliEnvironment => {
@@ -1495,13 +1587,15 @@ export const HarnessSetupLive = Layer.effect(
             const targetId =
               instanceId ?? defaultInstanceIdForDriver(ProviderDriverKind.make("antigravity"));
             const instance = deriveProviderInstanceConfigMap(settings)[targetId];
-            return mergeProviderInstanceEnvironment(instance?.environment, baseEnv);
+            return mergeProviderInstanceEnvironment(instance?.environment, currentBaseEnv());
           }),
         ),
       );
     const antigravity: AntigravitySetupStore = {
-      install: async (logLine) =>
-        installAntigravityCli(await defaultAntigravityInstallDeps(logLine, baseEnv)),
+      install: async (logLine, env) =>
+        installAntigravityCli(
+          await defaultAntigravityInstallDeps(logLine, env ?? currentBaseEnv()),
+        ),
       auth: (instanceId) => antigravityEnv(instanceId).then((env) => probeAntigravityAuth(env)),
       storeApiKey: (apiKey, instanceId) =>
         runPromise(storeApiKey("antigravity", ANTIGRAVITY_API_KEY_ENV, apiKey, instanceId)),
@@ -1523,18 +1617,35 @@ export const HarnessSetupLive = Layer.effect(
       spawn: spawnHarnessProcess,
       platform: process.platform,
       homeDir,
-      baseEnv,
-      locateNpm: () => locateNpm({ env: baseEnv, homeDir, platform: process.platform }),
+      baseEnv: currentBaseEnv,
+      locateNpm: () => locateNpm({ env: currentBaseEnv(), homeDir, platform: process.platform }),
+      resolveInstallEnvironment: (driver) => runPromise(resolveInstallEnvironment(driver)),
       ...(managedNodeAvailable
         ? {
-            installManagedNode: (log: (line: string) => void) => {
-              managedNodeInstall ??= installManagedNode(
-                { homeDir, platform: process.platform, arch: process.arch },
-                log,
-              ).finally(() => {
-                managedNodeInstall = null;
-              });
-              return managedNodeInstall;
+            installManagedNode: (log: (line: string) => void, env?: NodeJS.ProcessEnv) => {
+              const effectiveEnv = env ?? currentBaseEnv();
+              const key =
+                effectiveEnv.HTTPS_PROXY ??
+                effectiveEnv.https_proxy ??
+                effectiveEnv.ALL_PROXY ??
+                effectiveEnv.all_proxy ??
+                "";
+              let pending = managedNodeInstalls.get(key);
+              if (!pending) {
+                pending = installManagedNode(
+                  {
+                    homeDir,
+                    platform: process.platform,
+                    arch: process.arch,
+                    fetch: createProxiedFetch(() => effectiveEnv),
+                  },
+                  log,
+                ).finally(() => {
+                  managedNodeInstalls.delete(key);
+                });
+                managedNodeInstalls.set(key, pending);
+              }
+              return pending;
             },
           }
         : {}),
@@ -1550,7 +1661,7 @@ export const HarnessSetupLive = Layer.effect(
         }
         return false;
       },
-      probeUvAvailable: () => probeCommandAvailable("uv", baseEnv),
+      probeUvAvailable: () => probeCommandAvailable("uv", currentBaseEnv()),
       resolveCliEnvironment: (driver, instanceId) =>
         runPromise(resolveCliEnvironment(driver, instanceId)),
       storeClaudeApiKey: (apiKey, instanceId) =>

@@ -1021,3 +1021,74 @@ describe("Grok sign-in", () => {
     expect(harness.latest().input.env.npm_config_allow_scripts).toBe("@xai-official/grok");
   });
 });
+
+describe("install network proxy environment", () => {
+  it("reads baseEnv dynamically so proxy vars enabled after startup reach npm install and managed Node", async () => {
+    const liveEnv: NodeJS.ProcessEnv = { PATH: "/usr/bin" };
+    const nodeEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
+    let hasNpm = false;
+    const harness = makeHarness({
+      baseEnv: () => ({ ...liveEnv }),
+      locateNpm: async () =>
+        hasNpm ? { npm: "npm", binDir: undefined, globalWritable: false, managed: true } : null,
+      installManagedNode: async (_log, env) => {
+        nodeEnvs.push(env);
+        hasNpm = true;
+      },
+    });
+
+    // Network turned on AFTER the runner was constructed.
+    liveEnv.HTTP_PROXY = "http://uno:tok@127.0.0.1:41234";
+    liveEnv.HTTPS_PROXY = "http://uno:tok@127.0.0.1:41234";
+    liveEnv.NODE_USE_ENV_PROXY = "1";
+
+    harness.runner.installStart({ driver: ProviderDriverKind.make("claudeAgent") });
+    await tick(8);
+
+    expect(nodeEnvs).toHaveLength(1);
+    expect(nodeEnvs[0]?.HTTPS_PROXY).toBe("http://uno:tok@127.0.0.1:41234");
+    expect(harness.latest().input.env.HTTPS_PROXY).toBe("http://uno:tok@127.0.0.1:41234");
+    expect(harness.latest().input.env.NODE_USE_ENV_PROXY).toBe("1");
+  });
+
+  it("applies per-driver resolveInstallEnvironment (including unsetEnv) and cleans up on exit", async () => {
+    let cleanedUp = 0;
+    const harness = makeHarness({
+      baseEnv: () => ({
+        PATH: "/usr/bin",
+        HTTP_PROXY: "http://uno:global@127.0.0.1:11111",
+        HTTPS_PROXY: "http://uno:global@127.0.0.1:11111",
+      }),
+      resolveInstallEnvironment: async (driver) => ({
+        env:
+          driver === "codex"
+            ? {
+                HTTP_PROXY: "http://uno:codex@127.0.0.1:22222",
+                HTTPS_PROXY: "http://uno:codex@127.0.0.1:22222",
+                NODE_USE_ENV_PROXY: "1",
+              }
+            : {},
+        ...(driver === "claudeAgent" ? { unsetEnv: ["HTTP_PROXY", "HTTPS_PROXY"] } : {}),
+        cleanup: async () => {
+          cleanedUp += 1;
+        },
+      }),
+    });
+
+    harness.runner.installStart({ driver: ProviderDriverKind.make("codex") });
+    await tick(8);
+    expect(harness.latest().input.env.HTTPS_PROXY).toBe("http://uno:codex@127.0.0.1:22222");
+    expect(cleanedUp).toBe(0);
+    harness.latest().input.onExit({ code: 1, signal: null });
+    await harness.runner.drain();
+    expect(cleanedUp).toBe(1);
+
+    harness.runner.installStart({ driver: ProviderDriverKind.make("claudeAgent") });
+    await tick(8);
+    expect(harness.latest().input.env.HTTPS_PROXY).toBeUndefined();
+    expect(harness.latest().input.env.HTTP_PROXY).toBeUndefined();
+    harness.latest().input.onExit({ code: 0, signal: null });
+    await harness.runner.drain();
+    expect(cleanedUp).toBe(2);
+  });
+});

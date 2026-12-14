@@ -34,6 +34,8 @@ import * as nodePath from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
+import { createProxiedFetch } from "../../network/proxiedFetch.ts";
+
 import type { ProviderInstallHelp } from "@t3tools/contracts";
 
 /* ------------------------------------------------------------------ *
@@ -370,7 +372,7 @@ export async function installManagedNode(
       "unsupported",
     );
   }
-  const fetchImpl = deps.fetch ?? globalThis.fetch;
+  const fetchImpl = deps.fetch ?? createProxiedFetch();
   const target = managedNodeDir(deps.homeDir);
   const parent = nodePath.dirname(target);
   await mkdir(parent, { recursive: true });

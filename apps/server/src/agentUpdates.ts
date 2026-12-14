@@ -22,6 +22,8 @@ import {
   type AgentUpdateStatus,
 } from "@t3tools/shared/agentVersions";
 
+import { createProxiedFetch } from "./network/proxiedFetch.ts";
+
 const LATEST_TTL_MS = 30 * 60_000;
 const LATEST_RETRY_MS = 5 * 60_000;
 const LATEST_FETCH_TIMEOUT_MS = 10_000;
@@ -46,7 +48,7 @@ export async function latestNpmVersion(
   if (cached && cached.until > now()) return cached.version;
   let version: string | null = null;
   try {
-    const response = await (options.fetch ?? fetch)(
+    const response = await (options.fetch ?? createProxiedFetch())(
       `${REGISTRY}/${npmPackage.replace("/", "%2F")}/latest`,
       { signal: AbortSignal.timeout(LATEST_FETCH_TIMEOUT_MS) },
     );
