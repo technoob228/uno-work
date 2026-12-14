@@ -17,6 +17,8 @@ import {
   routingRowSourceOf,
   routingSourceOf,
   routingSummary,
+  ruleHarness,
+  withBotConnection,
 } from "./botRouting.logic";
 import type { AISource, BotRoutingRule } from "./types";
 
@@ -256,5 +258,62 @@ describe("extra rules in Advanced", () => {
       line: "Runs on mystery-1",
       outsideChoices: true,
     });
+  });
+});
+
+describe("a bot's own AI connection (one per bot, all three rows)", () => {
+  it("is put on every rule of its harness, and back to the default drops it", () => {
+    const rules = buildRoutingRules({ ...DEFAULT_ROUTING, work: "neon" }, COOPER_RULES, BOTH_PLANS);
+    const own = withBotConnection(rules, "claude", "claude_work", BOTH_PLANS);
+    expect(own.map((rule) => [rule.task_type, rule.connection ?? null])).toEqual([
+      ["chat", "claude_work"],
+      ["work", null], // Neon runs on Gemini
+      ["hard", "claude_work"],
+      ["UI work", "claude_work"],
+      ["Small fixes", null], // GPT runs on Codex
+      ["Reading code, summaries", "claude_work"],
+    ]);
+    const back = withBotConnection(own, "claude", null, BOTH_PLANS);
+    expect(back.some((rule) => "connection" in rule)).toBe(false);
+  });
+
+  it("a bot without rules gets the default rows to carry it", () => {
+    const rules = withBotConnection(undefined, "claude", "claude_work", CLAUDE_PLAN);
+    expect(rules.map((rule) => [rule.task_type, rule.connection])).toEqual([
+      ["chat", "claude_work"],
+      ["work", "claude_work"],
+      ["hard", "claude_work"],
+    ]);
+  });
+
+  it("survives a model change in How it works", () => {
+    const own = withBotConnection(
+      defaultRoutingRules(CLAUDE_PLAN),
+      "claude",
+      "claude_work",
+      CLAUDE_PLAN,
+    );
+    const parsed = parseBotRouting(own);
+    expect(parsed.connections).toEqual({ claude: "claude_work" });
+    const changed = buildRoutingRules(
+      { ...parsed.choice, hard: "opus" },
+      parsed.extras,
+      CLAUDE_PLAN,
+      parsed.connections,
+    );
+    expect(changed.every((rule) => rule.connection === "claude_work")).toBe(true);
+    // Old callers that don't pass connections build exactly what they used to.
+    expect(buildRoutingRules(parsed.choice, parsed.extras, CLAUDE_PLAN)).toEqual(
+      defaultRoutingRules(CLAUDE_PLAN),
+    );
+  });
+
+  it("reads a rule's harness the way the bot service does", () => {
+    expect(ruleHarness({})).toBe("claude");
+    expect(ruleHarness({ model: "gpt-6-luna" })).toBe("codex");
+    expect(ruleHarness({ model: "gemini-2.5-pro" })).toBe("gemini");
+    expect(ruleHarness({ model: "claude-opus-5-5" })).toBe("claude");
+    expect(ruleHarness({ model: "something-else" })).toBe("claude");
+    expect(ruleHarness({ harness: "gemini", model: NEON_MODEL_ID })).toBe("gemini");
   });
 });

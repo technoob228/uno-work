@@ -7,9 +7,11 @@
  * `networkExitId` — `inherit` (or nothing) follows the computer, `direct`
  * skips its exits, any other id pins one of the exits the daemon lists in
  * `GET /api/manager/network` (fail-closed). Bots use it too: a bot's task on a
- * computer runs through that computer's connection for its AI (App API
- * `harness` → the default connection of that driver), so the connection's
- * exit is the bot's exit there.
+ * computer is meant to run on that computer's connection for its AI — the
+ * default one for its harness, or the bot's own (`routing_rules[].connection`,
+ * one per bot and harness), so the connection's exit is the bot's exit there.
+ * The bot service sends `connection` next to `harness` with each task; the
+ * host that runs it has to honour it (see the bot service's `nativeHarness.ts`).
  *
  * Pure: rows, options, labels and the settings patch. The hook is
  * `useConnectionExits`.
@@ -30,7 +32,8 @@ import {
 } from "@t3tools/contracts";
 
 import { buildProviderInstanceUpdatePatch } from "../components/settings/SettingsPanels.logic";
-import type { AISourceProvider, BotHarnessKind } from "./types";
+import { parseBotRouting, ruleHarness } from "./botRouting.logic";
+import type { AISourceProvider, BotHarnessKind, BotRoutingRule } from "./types";
 
 /** The value the pickers use for "follow the computer". */
 export const CONNECTION_AUTOMATIC = "automatic";
@@ -286,4 +289,50 @@ export function botHarnesses(
     if (harness && !out.includes(harness)) out.push(harness);
   }
   return out;
+}
+
+/** Which AI connection a bot uses for one harness on its computer, and what else it could use. */
+export interface BotConnectionChoice {
+  readonly harness: BotHarnessKind;
+  /** The connections of that harness on the computer (default first). */
+  readonly candidates: ReadonlyArray<ConnectionExitRow>;
+  /** The one the bot uses there; null — its own one is gone, or none is signed in. */
+  readonly selected: ConnectionExitRow | null;
+  /** The bot names a connection the computer no longer has. */
+  readonly missing: boolean;
+  /** A pick has somewhere to live: a rule on this harness, or no rules yet (Claude). */
+  readonly pickable: boolean;
+}
+
+/**
+ * Per harness the bot works with, the connection it runs on: its own
+ * (`connection` on its rules) when that is still on the computer, else the
+ * default connection of the harness there.
+ */
+export function botConnectionChoices(
+  rules: ReadonlyArray<BotRoutingRule> | undefined,
+  rows: ReadonlyArray<ConnectionExitRow>,
+): ReadonlyArray<BotConnectionChoice> {
+  const { connections } = parseBotRouting(rules);
+  const list = rules ?? [];
+  return botHarnesses(list).flatMap((harness) => {
+    const driver = driverOfHarness(harness);
+    const candidates = rows.filter((row) => row.driver === driver);
+    if (candidates.length === 0) return [];
+    const own = connections[harness];
+    const ownRow = own ? (candidates.find((row) => row.instanceId === own) ?? null) : null;
+    const selected = own ? ownRow : defaultConnectionRow(rows, driver);
+    const pickable =
+      list.length === 0 ? harness === "claude" : list.some((rule) => ruleHarness(rule) === harness);
+    return [
+      { harness, candidates, selected, missing: own !== undefined && ownRow === null, pickable },
+    ];
+  });
+}
+
+/** What a bot stores for a picked connection: nothing for the harness's default one. */
+export function botConnectionValue(
+  row: Pick<ConnectionExitRow, "instanceId" | "driver">,
+): string | null {
+  return row.instanceId === (row.driver as string) ? null : row.instanceId;
 }

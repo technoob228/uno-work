@@ -569,6 +569,115 @@ export function useSettingsRestore(onRestored?: () => void) {
  * leaves out what only developers change: diff defaults, the task panel,
  * the layout options, the update track, Uno Code and the Office source link.
  */
+/** "Chats from all computers" and "Group by computer" (with Labs "Sidebar view menu"). */
+function ComputerChatsRows() {
+  const settings = useSettings();
+  const sidebarLevels = resolveGroupLevels(settings.sidebarGroupLevels);
+  const { updateSettings } = useUpdateSettings();
+  return (
+    <>
+      {/* A space per computer shows one computer's chats only — these two don't apply. */}
+      {settings.computerSpaces ? null : (
+        <SettingsRow
+          title="Chats from all computers"
+          description="Show the chats of every computer you use in one sidebar. A project on another computer gets its computer's badge."
+          resetAction={
+            settings.sidebarEnvironmentScope !==
+            DEFAULT_UNIFIED_SETTINGS.sidebarEnvironmentScope ? (
+              <SettingResetButton
+                label="computers in the sidebar"
+                onClick={() =>
+                  updateSettings({
+                    sidebarEnvironmentScope: DEFAULT_UNIFIED_SETTINGS.sidebarEnvironmentScope,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.sidebarEnvironmentScope === "all"}
+              onCheckedChange={(checked) =>
+                updateSettings({ sidebarEnvironmentScope: checked ? "all" : "active" })
+              }
+              aria-label="Chats from all computers"
+              data-testid="settings-sidebar-all-computers"
+            />
+          }
+        />
+      )}
+
+      {!settings.computerSpaces && settings.sidebarEnvironmentScope === "all" ? (
+        <SettingsRow
+          title="Group by computer"
+          description="Each computer gets its own heading in the sidebar, with its chats inside."
+          control={
+            <Switch
+              checked={sidebarLevels[0] === "computer"}
+              onCheckedChange={(checked) =>
+                updateSettings({
+                  sidebarGroupLevels: checked
+                    ? ["computer", ...sidebarLevels.filter((level) => level !== "computer")]
+                    : sidebarLevels.filter((level) => level !== "computer"),
+                })
+              }
+              aria-label="Group by computer"
+              data-testid="settings-sidebar-group-by-computer"
+            />
+          }
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** "A separate space for each computer". */
+function ComputerSpacesRow() {
+  const settings = useSettings();
+  const { updateSettings } = useUpdateSettings();
+  return (
+    <>
+      {/* Several computers (Misha 28.10): a space per computer, off by default. */}
+      <SettingsRow
+        title="A separate space for each computer"
+        description="On: each computer is its own space — its chats, apps, Home and Inbox, nothing from the others. Switch spaces in the strip on the left or the computers chip at the top right. Off: everything together, every computer at a glance at the top right."
+        resetAction={
+          settings.computerSpaces !== DEFAULT_UNIFIED_SETTINGS.computerSpaces ? (
+            <SettingResetButton
+              label="computer spaces"
+              onClick={() =>
+                updateSettings({ computerSpaces: DEFAULT_UNIFIED_SETTINGS.computerSpaces })
+              }
+            />
+          ) : null
+        }
+        control={
+          <Switch
+            checked={settings.computerSpaces}
+            onCheckedChange={(checked) => updateSettings({ computerSpaces: Boolean(checked) })}
+            aria-label="A separate space for each computer"
+            data-testid="settings-computer-spaces"
+          />
+        }
+      />
+    </>
+  );
+}
+
+/**
+ * How several computers show up in the sidebar. Work 2.0 keeps these with the
+ * computers (Settings → Computers, folded) rather than in App → General.
+ */
+export function ComputerSidebarSettingsRows() {
+  const sidebarViewMenu = useFeatureFlag("sidebarViewMenu");
+  return (
+    <>
+      {sidebarViewMenu ? <ComputerChatsRows /> : null}
+      <ComputerSpacesRow />
+    </>
+  );
+}
+
 export function GeneralSettingsPanel({
   simple = false,
   before,
@@ -711,57 +820,7 @@ export function GeneralSettingsPanel({
               }
             />
 
-            {/* A space per computer shows one computer's chats only — these two don't apply. */}
-            {settings.computerSpaces ? null : (
-              <SettingsRow
-                title="Chats from all computers"
-                description="Show the chats of every computer you use in one sidebar. A project on another computer gets its computer's badge."
-                resetAction={
-                  settings.sidebarEnvironmentScope !==
-                  DEFAULT_UNIFIED_SETTINGS.sidebarEnvironmentScope ? (
-                    <SettingResetButton
-                      label="computers in the sidebar"
-                      onClick={() =>
-                        updateSettings({
-                          sidebarEnvironmentScope: DEFAULT_UNIFIED_SETTINGS.sidebarEnvironmentScope,
-                        })
-                      }
-                    />
-                  ) : null
-                }
-                control={
-                  <Switch
-                    checked={settings.sidebarEnvironmentScope === "all"}
-                    onCheckedChange={(checked) =>
-                      updateSettings({ sidebarEnvironmentScope: checked ? "all" : "active" })
-                    }
-                    aria-label="Chats from all computers"
-                    data-testid="settings-sidebar-all-computers"
-                  />
-                }
-              />
-            )}
-
-            {!settings.computerSpaces && settings.sidebarEnvironmentScope === "all" ? (
-              <SettingsRow
-                title="Group by computer"
-                description="Each computer gets its own heading in the sidebar, with its chats inside."
-                control={
-                  <Switch
-                    checked={sidebarLevels[0] === "computer"}
-                    onCheckedChange={(checked) =>
-                      updateSettings({
-                        sidebarGroupLevels: checked
-                          ? ["computer", ...sidebarLevels.filter((level) => level !== "computer")]
-                          : sidebarLevels.filter((level) => level !== "computer"),
-                      })
-                    }
-                    aria-label="Group by computer"
-                    data-testid="settings-sidebar-group-by-computer"
-                  />
-                }
-              />
-            ) : null}
+            {unoWorkV2 ? null : <ComputerChatsRows />}
           </>
         ) : (
           // Labs "Sidebar view menu" off — the 0.0.137 switch.
@@ -791,29 +850,8 @@ export function GeneralSettingsPanel({
           />
         )}
 
-        {/* Several computers (Misha 28.10): a space per computer, off by default. */}
-        <SettingsRow
-          title="A separate space for each computer"
-          description="On: each computer is its own space — its chats, apps, Home and Inbox, nothing from the others. Switch spaces in the strip on the left or the computers chip at the top right. Off: everything together, every computer at a glance at the top right."
-          resetAction={
-            settings.computerSpaces !== DEFAULT_UNIFIED_SETTINGS.computerSpaces ? (
-              <SettingResetButton
-                label="computer spaces"
-                onClick={() =>
-                  updateSettings({ computerSpaces: DEFAULT_UNIFIED_SETTINGS.computerSpaces })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Switch
-              checked={settings.computerSpaces}
-              onCheckedChange={(checked) => updateSettings({ computerSpaces: Boolean(checked) })}
-              aria-label="A separate space for each computer"
-              data-testid="settings-computer-spaces"
-            />
-          }
-        />
+        {/* Work 2.0: these live in Settings → Computers (`ComputerSidebarSettingsRows`). */}
+        {unoWorkV2 ? null : <ComputerSpacesRow />}
 
         <SettingsRow
           title="Hide working chats"

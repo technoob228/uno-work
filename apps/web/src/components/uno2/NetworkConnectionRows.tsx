@@ -5,23 +5,23 @@
  *
  * What is real: an AI connection on a computer keeps its own exit in Uno
  * Work (`networkExitId`, 0.0.207+), the daemon pins it fail-closed. A bot's
- * AI on a computer runs through that computer's connection for it, so a
- * bot's exit is that connection's exit — changing it from a bot's row
- * changes it for the connection, and the row says so.
+ * AI on a computer runs on a connection there — the default one for its
+ * harness, or the bot's own pick (`routing_rules[].connection`) — so a bot's
+ * exit is that connection's exit: changing it from a bot's row changes it for
+ * the connection, and the row says so.
  *
  * @module components/uno2/NetworkConnectionRows
  */
 import type { EnvironmentId } from "@t3tools/contracts";
 import { BotIcon, ChevronDownIcon, SparklesIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useMemo } from "react";
 
 import { cn } from "../../lib/utils";
 import {
-  botHarnesses,
+  type BotConnectionChoice,
+  botConnectionChoices,
   type ConnectionExitOption,
   type ConnectionExitRow,
-  defaultConnectionRow,
-  driverOfHarness,
 } from "../../uno2/connectionExits.logic";
 import type { BotProfile, ConnectedComputer } from "../../uno2/types";
 import { type ConnectionExits, useConnectionExits } from "../../uno2/useConnectionExits";
@@ -152,8 +152,9 @@ export function botComputer(
 }
 
 /**
- * A bot's AI exit on its computer: the connection it runs through there.
- * `row` null — the bot works in Uno cloud, or the computer isn't connected.
+ * A bot's AI exit on its computer: the connection it runs on there (its own
+ * pick, else the default one for its harness). `rows` empty — the bot works
+ * in Uno cloud, or the computer isn't connected.
  */
 export function useBotConnectionExit(
   bot: Pick<BotProfile, "default_hand" | "routing_rules">,
@@ -161,16 +162,21 @@ export function useBotConnectionExit(
 ): {
   readonly computer: ConnectedComputer | null;
   readonly exits: ConnectionExits;
+  readonly choices: ReadonlyArray<BotConnectionChoice>;
   readonly rows: ReadonlyArray<ConnectionExitRow>;
 } {
   const computer = botComputer(bot, computers);
   const environmentId = (computer?.environmentId ?? null) as EnvironmentId | null;
   const exits = useConnectionExits(environmentId);
-  const rows = botHarnesses(bot.routing_rules).flatMap((harness) => {
-    const row = defaultConnectionRow(exits.rows, driverOfHarness(harness));
-    return row ? [row] : [];
-  });
-  return { computer, exits, rows };
+  const choices = useMemo(
+    () => (computer ? botConnectionChoices(bot.routing_rules, exits.rows) : []),
+    [computer, bot.routing_rules, exits.rows],
+  );
+  const rows = useMemo(
+    () => choices.flatMap((choice) => (choice.selected ? [choice.selected] : [])),
+    [choices],
+  );
+  return { computer, exits, choices, rows };
 }
 
 function BotExitRow(props: {
@@ -178,9 +184,21 @@ function BotExitRow(props: {
   readonly computers: ReadonlyArray<ConnectedComputer>;
 }) {
   const { bot } = props;
-  const { computer, exits, rows } = useBotConnectionExit(bot, props.computers);
+  const { computer, exits, choices, rows } = useBotConnectionExit(bot, props.computers);
   const main = rows[0] ?? null;
   const name = `${bot.emoji ? `${bot.emoji} ` : ""}${bot.name}`;
+  if (computer && choices.some((choice) => choice.missing)) {
+    return (
+      <Row
+        icon={<BotIcon />}
+        name={name}
+        note={`Its AI plan is gone from ${computer.name}. Pick another in its settings.`}
+        testId={`network-bot-${bot.id}`}
+      >
+        <span className="shrink-0 text-xs text-warning-foreground">Plan removed</span>
+      </Row>
+    );
+  }
   if (!computer || !main) {
     return (
       <Row icon={<BotIcon />} name={name} note={null} testId={`network-bot-${bot.id}`}>

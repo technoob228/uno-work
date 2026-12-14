@@ -5,8 +5,9 @@
  * of "How it works" ("Extra rules": kept as they are, they win for matching
  * tasks; effort can be changed or a rule removed; a model outside the three
  * choices is shown as it is, flagged), the exit its AI goes out through on its
- * computer (that computer's connection for it — shared, and said so), Import
- * and Delete (asks first).
+ * computer (that computer's connection for it — shared, and said so; with two
+ * plans of a kind signed in there, the bot picks its own), Import and Delete
+ * (asks first).
  *
  * @module components/uno2/BotSettingsAdvanced
  */
@@ -19,7 +20,9 @@ import {
   describeExtraRule,
   EFFORT_WORDS,
   parseBotRouting,
+  withBotConnection,
 } from "../../uno2/botRouting.logic";
+import { type BotConnectionChoice, botConnectionValue } from "../../uno2/connectionExits.logic";
 import type { BotProfile, BotRoutingEffort, BotRoutingRule } from "../../uno2/types";
 import { useBotMutations, useConnectedComputers } from "../../uno2/useUno2Data";
 import {
@@ -267,7 +270,9 @@ function CustomRules(props: { readonly bot: BotProfile }) {
     try {
       await updateBot.mutateAsync({
         botId: bot.id,
-        patch: { routing_rules: buildRoutingRules(parsed.choice, extras, plans) },
+        patch: {
+          routing_rules: buildRoutingRules(parsed.choice, extras, plans, parsed.connections),
+        },
       });
     } catch (error) {
       toastManager.add({ type: "error", title: "Not saved", description: errorText(error) });
@@ -335,12 +340,17 @@ function CustomRules(props: { readonly bot: BotProfile }) {
 
 /**
  * The exit the bot's AI goes out through on the computer it works on: the
- * connection it uses there. Nothing to pick when it works in Uno cloud or the
- * computer isn't connected to this app.
+ * connection it uses there. With more than one plan of the same kind signed
+ * in there, the bot can take its own (one per bot, for all three rows of "How
+ * it works"), so two bots on one computer can go out differently. Nothing to
+ * pick when it works in Uno cloud or the computer isn't connected to this app.
  */
 function BotNetwork(props: { readonly bot: BotProfile }) {
+  const { bot } = props;
   const computers = useConnectedComputers();
-  const { computer, exits, rows } = useBotConnectionExit(props.bot, computers);
+  const { computer, exits, choices } = useBotConnectionExit(bot, computers);
+  const { updateBot } = useBotMutations();
+  const plans = useAiPlans();
   if (!computer) {
     return (
       <Uno2Row
@@ -350,7 +360,7 @@ function BotNetwork(props: { readonly bot: BotProfile }) {
       />
     );
   }
-  if (rows.length === 0) {
+  if (choices.length === 0) {
     return (
       <Uno2Row
         title={`Same as ${computer.name}`}
@@ -363,28 +373,78 @@ function BotNetwork(props: { readonly bot: BotProfile }) {
       />
     );
   }
+
+  const pickPlan = (choice: BotConnectionChoice, instanceId: string) => {
+    const row = choice.candidates.find((item) => item.instanceId === instanceId);
+    if (!row || row.instanceId === choice.selected?.instanceId) return;
+    void updateBot
+      .mutateAsync({
+        botId: bot.id,
+        patch: {
+          routing_rules: withBotConnection(
+            bot.routing_rules,
+            choice.harness,
+            botConnectionValue(row),
+            plans,
+          ),
+        },
+      })
+      .catch((error: unknown) =>
+        toastManager.add({ type: "error", title: "Not saved", description: errorText(error) }),
+      );
+  };
+
   return (
     <>
-      {rows.map((row) => (
-        <Uno2Row
-          key={row.instanceId}
-          title={`${row.name} on ${computer.name}`}
-          description="Shared with everything that uses it there."
-          testId={`bot-network-${row.instanceId}`}
-          trailing={
-            <ExitPicker
-              value={row.value}
-              valueLabel={row.valueLabel}
-              options={exits.options}
-              disabled={!exits.canChange || exits.pending}
-              warn={row.state === "missing"}
-              label={`Exit for ${row.name} on ${computer.name}`}
-              testId={`bot-network-pick-${row.instanceId}`}
-              onPick={(value) => pickConnectionExit(exits, row, value)}
-            />
-          }
-        />
-      ))}
+      {choices.map((choice) => {
+        const row = choice.selected;
+        const canPick = choice.pickable && (choice.candidates.length > 1 || choice.missing);
+        return (
+          <Uno2Row
+            key={choice.harness}
+            title={row ? `${row.name} on ${computer.name}` : `AI on ${computer.name}`}
+            description={
+              choice.missing
+                ? "Its plan is gone from there. Pick another one."
+                : canPick
+                  ? "The exit goes with the plan and is shared with all that use it."
+                  : "Shared with everything that uses it there."
+            }
+            testId={`bot-network-${choice.harness}`}
+            trailing={
+              <>
+                {canPick ? (
+                  <ExitPicker
+                    value={row?.instanceId ?? ""}
+                    valueLabel={row ? row.name : choice.missing ? "Plan removed" : "Pick a plan"}
+                    options={choice.candidates.map((item) => ({
+                      value: item.instanceId,
+                      label: item.name,
+                    }))}
+                    disabled={updateBot.isPending}
+                    warn={choice.missing}
+                    label={`AI plan for ${bot.name} on ${computer.name}`}
+                    testId={`bot-network-plan-${choice.harness}`}
+                    onPick={(value) => pickPlan(choice, value)}
+                  />
+                ) : null}
+                {row ? (
+                  <ExitPicker
+                    value={row.value}
+                    valueLabel={row.valueLabel}
+                    options={exits.options}
+                    disabled={!exits.canChange || exits.pending}
+                    warn={row.state === "missing"}
+                    label={`Exit for ${row.name} on ${computer.name}`}
+                    testId={`bot-network-pick-${row.instanceId}`}
+                    onPick={(value) => pickConnectionExit(exits, row, value)}
+                  />
+                ) : null}
+              </>
+            }
+          />
+        );
+      })}
     </>
   );
 }

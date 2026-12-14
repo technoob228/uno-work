@@ -18,6 +18,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArchiveIcon,
+  ChevronRightIcon,
   CloudIcon,
   CopyIcon,
   ExternalLinkIcon,
@@ -37,6 +38,7 @@ import { useMyComputersHostId } from "../../computersLifecycle/useComputers";
 import { readEnvironmentApi } from "../../environmentApi";
 import { usePrimaryEnvironmentId } from "../../environments/primary";
 import { useMachineRows } from "../../hooks/useMachineRows";
+import { cn } from "../../lib/utils";
 import { useSwitchEnvironment } from "../../hooks/useSwitchEnvironment";
 import { unoCloudBoxPowerMutationOptions, workspaceQueryKeys } from "../../lib/workspaceReactQuery";
 import { localComputer } from "../../localComputer/localComputerStore";
@@ -60,6 +62,7 @@ import { useHomeLaunchers } from "../computer/useHomeLaunchers";
 import { WhereAgentsRunSection } from "../computersLifecycle/WhereAgentsRun";
 import { boxSleepConfirmCopy } from "../machines/boxSleepCopy";
 import { ChatRequestsSettingsSection } from "../settings/ChatRequestsSettings";
+import { ComputerSidebarSettingsRows } from "../settings/SettingsPanels";
 import type { MachineRow } from "../settings/machineRows";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "../settings/settingsLayout";
 import { UnoAgentAccessRow } from "../settings/UnoAgentAccessRow";
@@ -237,11 +240,14 @@ export function UnifiedComputersSettings(props: {
       </div>
 
       {props.tab === "all" ? (
-        <AllComputers
-          rows={rows}
-          activeEnvironmentId={activeEnvironmentId}
-          onOpenSettings={(environmentId) => go("selected", environmentId)}
-        />
+        <>
+          <AllComputers
+            rows={rows}
+            activeEnvironmentId={activeEnvironmentId}
+            onOpenSettings={(environmentId) => go("selected", environmentId)}
+          />
+          <SidebarOptions />
+        </>
       ) : selected ? (
         <SelectedComputer
           key={selected.environmentId}
@@ -260,6 +266,34 @@ export function UnifiedComputersSettings(props: {
       <ConnectComputerDialog open={connectOpen} onOpenChange={setConnectOpen} />
       <AddEnvModal open={createOpen} initialStep="uno" onOpenChange={setCreateOpen} />
     </SettingsPageContainer>
+  );
+}
+
+/**
+ * How several computers show up in the sidebar (a space each, chats from all,
+ * group by computer) — folded: moved here from App → General, where the
+ * account's look shouldn't start with computers.
+ */
+function SidebarOptions() {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="flex flex-col gap-4" data-testid="settings-computers-sidebar">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        data-testid="settings-computers-sidebar-toggle"
+        className="inline-flex w-fit cursor-pointer items-center gap-1 px-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+      >
+        <ChevronRightIcon className={cn("size-3.5 transition-transform", open && "rotate-90")} />
+        Sidebar options
+      </button>
+      {open ? (
+        <SettingsSection title="Several computers in the sidebar">
+          <ComputerSidebarSettingsRows />
+        </SettingsSection>
+      ) : null}
+    </section>
   );
 }
 

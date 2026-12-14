@@ -7,7 +7,8 @@
  *   ⋯ for priority and Remove. One "Connect" on top: Claude / ChatGPT /
  *   Gemini / API key; where a plan's sign-in lives, Uno decides.
  * - Advanced, folded: everything that used to be on the first level and is
- *   still needed — sign-ins per computer (with its computer picker), the
+ *   still needed — sign-ins per computer (another computer: a quiet link at
+ *   the bottom), the
  *   account's default routing (roles and Think), and models & skills (default
  *   models, new-chat access, AI plans, skills, other agents, provider keys).
  *   Nothing is mounted until Advanced is opened.
@@ -37,6 +38,7 @@ import {
   useConnectDialog,
   YourAISection,
 } from "./AISourcesView";
+import { TextAction } from "./uno2Layout";
 import { ComputerPicker, UnifiedSettingsHeader } from "./unifiedSettingsLayout";
 
 export function UnifiedAiSettings(props: { readonly initialAdvancedOpen?: boolean } = {}) {
@@ -76,38 +78,51 @@ export function UnifiedAiSettings(props: { readonly initialAdvancedOpen?: boolea
 }
 
 /**
- * What used to be the page's first level: sign-ins on each computer (the
- * picker chooses which), the account's default routing, models and skills.
+ * What used to be the page's first level: sign-ins on each computer, the
+ * account's default routing, models and skills. They follow the active
+ * computer; picking another one is a quiet link at the bottom, not the first
+ * thing on the page (the web app is the account's place, not a computer's).
  */
 function AdvancedAiSettings() {
   const { allEnvironments, selectScope } = useSettingsScope();
   const { environmentId, isCloud } = useSettingsTargetMachine();
+  const [pickComputer, setPickComputer] = useState(false);
   const computerLabel =
     allEnvironments.find((entry) => entry.environmentId === environmentId)?.label ??
     "this computer";
   return (
     <div className="flex flex-col gap-8" data-testid="settings-ai-advanced-body">
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-          <p className="text-xs text-muted-foreground">
-            Sign-ins and models below belong to one computer.
-          </p>
-          <ComputerPicker
-            computers={allEnvironments}
-            value={environmentId}
-            prefix="On"
-            onChange={(machine) => selectScope({ machine })}
-            testId="settings-ai-computer"
-          />
-        </div>
-        <AiProvidersSignInSection
-          environmentId={environmentId}
-          computerLabel={computerLabel}
-          showBalance
-        />
-      </div>
+      <AiProvidersSignInSection
+        environmentId={environmentId}
+        computerLabel={computerLabel}
+        showBalance
+      />
       <AISourcesRoutingSection inSettings />
       <ModelsAndSkills environmentId={environmentId} isCloud={isCloud} />
+      {allEnvironments.length > 1 ? (
+        <div
+          className="flex flex-wrap items-center gap-2 px-1 text-xs text-muted-foreground"
+          data-testid="settings-ai-computer-line"
+        >
+          <span>Sign-ins and models above are on {computerLabel}.</span>
+          {pickComputer ? (
+            <ComputerPicker
+              computers={allEnvironments}
+              value={environmentId}
+              prefix="On"
+              onChange={(machine) => selectScope({ machine })}
+              testId="settings-ai-computer"
+            />
+          ) : (
+            <TextAction
+              onClick={() => setPickComputer(true)}
+              data-testid="settings-ai-computer-change"
+            >
+              Another computer
+            </TextAction>
+          )}
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -149,7 +149,10 @@ vi.mock("../myuno/myUnoQueries", () => ({
     queryFn: async () => null,
   }),
 }));
-vi.mock("../settings/SettingsPanels", () => ({ UnoGatewayBalance: () => null }));
+vi.mock("../settings/SettingsPanels", () => ({
+  UnoGatewayBalance: () => null,
+  ComputerSidebarSettingsRows: () => <div data-testid="computer-sidebar-rows-stub" />,
+}));
 // Settings → AI → Advanced: the v1 sections it keeps, stubbed to markers.
 vi.mock("../settings/DefaultModelRoles", () => ({
   DefaultModelRoles: () => <div data-testid="default-model-roles-stub" />,
@@ -414,6 +417,8 @@ describe("Settings → AI: one list (Work 2.0)", () => {
     const body = html.slice(advanced);
     // Sign-in and sign-out per CLI, with this computer's Uno AI balance.
     expect(body).toContain('data-testid="per-computer-agents-stub" data-balance="true"');
+    // No computer picker up top: another computer is a quiet link at the bottom.
+    expect(body).not.toContain('data-testid="settings-ai-computer"');
     // The account's default routing with its Think levels.
     expect(body).toContain('data-testid="ai-sources-policy-section"');
     expect(body).toContain("Default routing");
@@ -696,6 +701,15 @@ describe("Settings → Computers (Work 2.0)", () => {
     const html = render(<UnifiedComputersSettings tab="all" machine={undefined} />);
     expect(html).toContain('data-testid="settings-connect-own-computer"');
     expect(html).toContain("Connect your own Mac or PC");
+  });
+
+  it("keeps the sidebar's computer options here, folded (not in App → General)", () => {
+    machineRows.rows = [MAC_ROW, BOX_ROW];
+    const html = render(<UnifiedComputersSettings tab="all" machine={undefined} />);
+    expect(html).toMatch(
+      /aria-expanded="false"[^>]*data-testid="settings-computers-sidebar-toggle"/,
+    );
+    expect(html).not.toContain('data-testid="computer-sidebar-rows-stub"');
   });
 
   it("says Disk almost full for a computer whose disk is near full, as Home does", () => {

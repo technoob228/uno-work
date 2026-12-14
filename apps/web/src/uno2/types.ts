@@ -141,6 +141,12 @@ export interface BotRoutingRule {
   readonly executor?: BotTaskExecutor;
   readonly harness?: BotHarnessKind;
   readonly effort?: BotRoutingEffort;
+  /**
+   * The AI connection on the bot's computer this rule runs on (an Uno Work
+   * provider instance id, e.g. `claude_work`); unset — that harness's default
+   * connection there. One per bot and harness: see `withBotConnection`.
+   */
+  readonly connection?: string;
 }
 
 export interface BotProfile {

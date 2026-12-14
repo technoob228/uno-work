@@ -320,7 +320,7 @@ export function BotRoutingSection(props: { readonly bot: BotProfile }) {
     if (parsed.choice[row] === model) return;
     const next: RoutingChoice = { ...parsed.choice, [row]: model };
     void save({
-      routing_rules: buildRoutingRules(next, parsed.extras, plans),
+      routing_rules: buildRoutingRules(next, parsed.extras, plans, parsed.connections),
       // The old Fast | Thorough switch is gone: "Doing the work" is what runs.
       ...(bot.model_roles.worker === "deep" ? { worker_tier: "coder" as const } : {}),
     });

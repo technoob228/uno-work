@@ -121,6 +121,21 @@ export function routingModelOf(model: string | undefined): RoutingModelId | null
   return null;
 }
 
+const CLAUDE_MODEL = /^claude|opus|fable|neon|sonnet|haiku/;
+const CODEX_MODEL = /^(?:gpt|o3|o4|codex)|codex/;
+
+/**
+ * The harness a rule runs on in the bot service — its own, else what its
+ * model implies, else Claude (`nativeHarness.ts` `inferHarnessFromModel`).
+ */
+export function ruleHarness(rule: Pick<BotRoutingRule, "harness" | "model">): BotHarnessKind {
+  if (rule.harness) return rule.harness;
+  const m = rule.model?.trim().toLowerCase() ?? "";
+  if (!m || CLAUDE_MODEL.test(m)) return "claude";
+  if (CODEX_MODEL.test(m)) return "codex";
+  return m.includes("gemini") ? "gemini" : "claude";
+}
+
 const SONNET = /sonnet/i;
 
 /** Sonnet is never used: a rule that names it runs on Opus. */
@@ -139,13 +154,19 @@ export interface ParsedRouting {
   readonly stored: ReadonlySet<RoutingRowId>;
   /** Every other rule, in its order, Sonnet raised to Opus. */
   readonly extras: readonly BotRoutingRule[];
+  /** The bot's own AI connection per harness, as the three rows carry it. */
+  readonly connections: BotConnections;
 }
+
+/** A bot's AI connection on its computer, per harness (none — the default one there). */
+export type BotConnections = Readonly<Partial<Record<BotHarnessKind, string>>>;
 
 /** A bot's rules → the three rows (stored or default) + the rules kept for Advanced. */
 export function parseBotRouting(rules: readonly BotRoutingRule[] | undefined): ParsedRouting {
   const choice: Record<RoutingRowId, RoutingModelId> = { ...DEFAULT_ROUTING };
   const stored = new Set<RoutingRowId>();
   const extras: BotRoutingRule[] = [];
+  const connections: Partial<Record<BotHarnessKind, string>> = {};
   for (const rule of rules ?? []) {
     const id = canonicalId(rule.task_type ?? "");
     if (id === null) {
@@ -158,8 +179,19 @@ export function parseBotRouting(rules: readonly BotRoutingRule[] | undefined): P
     const row = ROUTING_ROWS.find((item) => item.id === id)!;
     const picked = routingModelOf(rule.model);
     choice[id] = picked !== null && row.options.includes(picked) ? picked : row.defaultModel;
+    const harness = rule.harness ?? ROUTING_MODELS[choice[id]].harness;
+    if (rule.connection && connections[harness] === undefined) {
+      connections[harness] = rule.connection;
+    }
   }
-  return { choice, stored, extras };
+  // A bot with only older rules still says which connection it uses.
+  for (const rule of extras) {
+    const harness = ruleHarness(rule);
+    if (rule.connection && connections[harness] === undefined) {
+      connections[harness] = rule.connection;
+    }
+  }
+  return { choice, stored, extras, connections };
 }
 
 /** Where a model runs for this account: a personal plan first, else Uno AI. */
@@ -203,31 +235,39 @@ export function routingOptions(
 const executorFor = (source: RoutingSource): BotTaskExecutor =>
   source === "uno" ? "spark" : "native_harness";
 
-/** One row as the rule the bot service matches. */
+/** One row as the rule the bot service matches (on the bot's own connection for its harness). */
 export function routingRuleFor(
   rowId: RoutingRowId,
   model: RoutingModelId,
   plans: AiPlans,
+  connections: BotConnections = {},
 ): BotRoutingRule {
   const row = ROUTING_ROWS.find((item) => item.id === rowId)!;
   const picked = ROUTING_MODELS[model];
+  const connection = connections[picked.harness];
   return {
     task_type: rowId,
     tier: row.tier,
     model: picked.model,
     harness: picked.harness,
     executor: executorFor(routingSourceOf(model, plans)),
+    ...(connection ? { connection } : {}),
   };
 }
 
-/** The three rows first (they win ties in the service), then every kept rule. */
+/**
+ * The three rows first (they win ties in the service), then every kept rule.
+ * `connections` — pass `parsed.connections` so a model change keeps the bot's
+ * own AI connection.
+ */
 export function buildRoutingRules(
   choice: RoutingChoice,
   extras: readonly BotRoutingRule[],
   plans: AiPlans,
+  connections: BotConnections = {},
 ): BotRoutingRule[] {
   return [
-    ...ROUTING_ROWS.map((row) => routingRuleFor(row.id, choice[row.id], plans)),
+    ...ROUTING_ROWS.map((row) => routingRuleFor(row.id, choice[row.id], plans, connections)),
     ...extras.map(liftSonnet),
   ];
 }
@@ -235,6 +275,26 @@ export function buildRoutingRules(
 /** A new bot's rules: Opus chats and works, Fable takes the hard problems. */
 export function defaultRoutingRules(plans: AiPlans): BotRoutingRule[] {
   return buildRoutingRules(DEFAULT_ROUTING, [], plans);
+}
+
+/**
+ * Put a bot on its own AI connection for one harness (null — back to the
+ * default one on its computer): every rule on that harness gets it, so the
+ * three rows and any older rule agree. A bot without rules gets the three
+ * default rows to carry it.
+ */
+export function withBotConnection(
+  rules: readonly BotRoutingRule[] | undefined,
+  harness: BotHarnessKind,
+  connection: string | null,
+  plans: AiPlans,
+): BotRoutingRule[] {
+  const base = rules && rules.length > 0 ? rules : defaultRoutingRules(plans);
+  return base.map((rule) => {
+    if (ruleHarness(rule) !== harness) return rule;
+    const { connection: _drop, ...rest } = rule;
+    return connection ? { ...rest, connection } : rest;
+  });
 }
 
 const WHERE_WORK_RUNS: Readonly<Record<RoutingSource, string>> = {

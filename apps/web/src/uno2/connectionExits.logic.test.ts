@@ -8,6 +8,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   aiConnectionRows,
+  botConnectionChoices,
+  botConnectionValue,
   botHarnesses,
   CONNECTION_AUTOMATIC,
   connectionExitKept,
@@ -286,5 +288,63 @@ describe("bots and subscriptions map to drivers", () => {
     expect(
       botHarnesses([{ harness: "gemini" }, { model: "gpt-6-luna" }, { model: "claude-opus" }]),
     ).toEqual(["claude", "gemini", "codex"]);
+  });
+});
+
+describe("a bot's own AI connection on its computer", () => {
+  const rows = aiConnectionRows({
+    providers: [
+      provider({ instanceId: "claudeAgent", driver: "claudeAgent" }),
+      provider({ instanceId: "claude_work", driver: "claudeAgent", displayName: "Work" }),
+      provider({ instanceId: "codex", driver: "codex" }),
+    ],
+    settings: {
+      providerInstances: { claude_work: { driver: "claudeAgent", networkExitId: "uno-de" } },
+    } as unknown as ServerSettings,
+    network: network(),
+  });
+  const work = {
+    task_type: "work",
+    tier: "coder",
+    model: "claude-opus-5-5",
+    harness: "claude",
+  } as const;
+
+  it("old rules use the default connection; two Claude plans can be picked between", () => {
+    const [claude] = botConnectionChoices([work], rows);
+    expect(claude?.harness).toBe("claude");
+    expect(claude?.selected?.instanceId).toBe("claudeAgent");
+    expect(claude?.candidates.map((row) => row.instanceId)).toEqual(["claudeAgent", "claude_work"]);
+    expect(claude?.missing).toBe(false);
+    expect(claude?.pickable).toBe(true);
+  });
+
+  it("a bot on its own connection gets that connection and its exit", () => {
+    const [claude] = botConnectionChoices([{ ...work, connection: "claude_work" }], rows);
+    expect(claude?.selected?.instanceId).toBe("claude_work");
+    expect(claude?.selected?.valueLabel).toBe("Germany");
+  });
+
+  it("a connection gone from the computer is said, not swapped for another", () => {
+    const [claude] = botConnectionChoices([{ ...work, connection: "claude_old" }], rows);
+    expect(claude?.selected).toBeNull();
+    expect(claude?.missing).toBe(true);
+  });
+
+  it("no pick is offered for a harness none of the rules use", () => {
+    const codexOnly = [{ task_type: "x", tier: "coder", model: "gpt-6-luna" } as const];
+    const choices = botConnectionChoices(codexOnly, rows);
+    expect(choices.find((choice) => choice.harness === "claude")?.pickable).toBe(false);
+    expect(choices.find((choice) => choice.harness === "codex")?.pickable).toBe(true);
+    expect(botConnectionChoices(undefined, rows)[0]?.pickable).toBe(true);
+  });
+
+  it("the default connection is stored as nothing", () => {
+    expect(
+      botConnectionValue({ instanceId: id("claudeAgent"), driver: "claudeAgent" as never }),
+    ).toBe(null);
+    expect(
+      botConnectionValue({ instanceId: id("claude_work"), driver: "claudeAgent" as never }),
+    ).toBe("claude_work");
   });
 });
