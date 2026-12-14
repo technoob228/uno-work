@@ -254,7 +254,7 @@ export function BotInProgressCards(props: {
             data-testid={`home-bot-task-${task.id}`}
           >
             <span className="flex min-h-4 items-center gap-1.5 text-[11px] text-muted-foreground">
-              <BotMonogram name={bot.name} />
+              <BotMonogram name={bot.name} bot={bot} />
               <span className="truncate font-medium text-foreground/80">{bot.name}</span>
               {ago ? <span className="ml-auto shrink-0 tabular-nums">{ago}</span> : null}
             </span>

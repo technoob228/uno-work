@@ -78,6 +78,12 @@ export function AppsGrid(
     readonly onOpenDetails?: (tile: ProgramTile) => void;
     /** The App Store in place. Left out — Home with `?store=1`. */
     readonly onOpenStore?: () => void;
+    /** Work 2.0: an app's ⋯ on its tile (Open · Stop / Start · Details… · Remove…). */
+    readonly tileMenu?: (tile: ProgramTile) => ReactNode;
+    /** Work 2.0 with more than one computer: this computer's name, small under each app. */
+    readonly where?: string | null;
+    /** Work 2.0: the other computers' apps, after this one's (they filter by the same search). */
+    readonly moreTiles?: (query: string) => ReactNode;
   } = {},
 ) {
   const { tiles, loading, hasStore, computer } = useProgramTiles();
@@ -110,7 +116,8 @@ export function AppsGrid(
   const [query, setQuery] = useState("");
   const [terminalBusy, setTerminalBusy] = useState(false);
 
-  const { onOpenDetails, onOpenStore } = props;
+  const { onOpenDetails, onOpenStore, tileMenu, moreTiles } = props;
+  const where = props.where ?? null;
   const openSettings = (tile: ProgramTile) =>
     onOpenDetails
       ? onOpenDetails(tile)
@@ -217,7 +224,9 @@ export function AppsGrid(
   const shownBuiltIns = filterAppsBySearch(builtIns, query);
   const shownTiles = filterAppsBySearch(ownTiles, query);
   const searching = query.trim() !== "";
-  const nothingFound = searching && shownBuiltIns.length === 0 && shownTiles.length === 0;
+  // Other computers' apps may still match: then the grid stays.
+  const nothingFound =
+    searching && !moreTiles && shownBuiltIns.length === 0 && shownTiles.length === 0;
 
   const openFirst = () => {
     const first = firstToOpen(shownBuiltIns, shownTiles, (tile) =>
@@ -293,8 +302,9 @@ export function AppsGrid(
                 key={tile.key}
                 label={tile.name}
                 // Only a word when it isn't simply there to use ("Stopped"):
-                // TileShell shows the status note over the caption.
-                caption={null}
+                // TileShell shows the status note over the caption. With several
+                // computers, where it lives.
+                caption={where}
                 status={tile.status}
                 title={[
                   primaryActionTitle(tile, action),
@@ -319,9 +329,11 @@ export function AppsGrid(
                 onClick={() => runTile(tile)}
                 onDetails={() => openSettings(tile)}
                 {...(url ? { pin: pinOf(tile, url) } : {})}
+                {...(tileMenu ? { menu: tileMenu(tile) } : {})}
               />
             );
           })}
+          {moreTiles ? moreTiles(query) : null}
           {loading && ownTiles.length === 0 && !searching
             ? [0, 1, 2].map((i) => (
                 <li key={`skeleton-${i}`} className="flex flex-col items-center gap-2 pt-3">

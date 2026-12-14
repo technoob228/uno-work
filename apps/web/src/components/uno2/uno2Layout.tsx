@@ -9,14 +9,19 @@
  *
  * @module components/uno2/uno2Layout
  */
+import { QueryClientContext } from "@tanstack/react-query";
 import { MoreHorizontalIcon } from "lucide-react";
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { type ButtonHTMLAttributes, type ReactNode, useContext } from "react";
 
 import { isElectron } from "../../env";
 import { cn } from "../../lib/utils";
+import type { BotProfile } from "../../uno2/types";
+import { uno2QueryKeys } from "../../uno2/useUno2Data";
+import { AssistantAvatar } from "../assistants/AssistantAvatar";
 import { SidebarShowButton } from "../sidebar/SidebarShowButton";
 import { MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
+import { botFace } from "./botProfile.logic";
 
 /** Thin 48px top strip: window drag area + the "show sidebar" affordance. */
 export function Uno2TopBar(props: {
@@ -171,12 +176,42 @@ function botPaletteFor(name: string): string {
   return BOT_AVATAR_PALETTES[hash % BOT_AVATAR_PALETTES.length]!;
 }
 
-/** Tasteful color-coded rounded monogram for bots (zero side stripes, zero emoji). */
+const FACE_SIZE = { sm: "size-5", md: "size-7", lg: "size-12" } as const;
+const FACE_EMOJI_SIZE = { sm: "text-[11px]", md: "text-sm", lg: "text-2xl" } as const;
+
+/**
+ * A bot's face (Misha 14.12): its persona emoji on a soft tone, drawn by the
+ * v1 `AssistantAvatar`. A bot that still has the service's default face gets
+ * one that stays the same for its id (`botFace`). Callers that only know the
+ * name get the face of the loaded bot with that name; anything that is not a
+ * bot (an assistant being imported) keeps the color-coded letter.
+ */
 export function BotMonogram(props: {
   readonly name: string;
-  readonly size?: "sm" | "md";
+  /** `lg` is the big face on top of the bot's Settings. */
+  readonly size?: "sm" | "md" | "lg";
   readonly className?: string;
+  /** The bot itself, when the caller has it; else it is looked up by name. */
+  readonly bot?: { readonly id: string; readonly emoji?: string | null } | null;
 }) {
+  const queryClient = useContext(QueryClientContext);
+  const bot =
+    props.bot ??
+    queryClient
+      ?.getQueryData<readonly BotProfile[]>(uno2QueryKeys.bots)
+      ?.find((item) => item.name === props.name) ??
+    null;
+  if (bot && queryClient) {
+    const face = botFace(bot);
+    return (
+      <AssistantAvatar
+        emoji={face.emoji}
+        tone={face.tone}
+        className={cn(FACE_SIZE[props.size ?? "sm"], props.className)}
+        emojiClassName={FACE_EMOJI_SIZE[props.size ?? "sm"]}
+      />
+    );
+  }
   const letter = props.name.trim().charAt(0).toUpperCase() || "B";
   return (
     <span
@@ -184,7 +219,11 @@ export function BotMonogram(props: {
       className={cn(
         "grid shrink-0 place-items-center rounded-full font-semibold ring-1 ring-inset",
         botPaletteFor(props.name),
-        props.size === "md" ? "size-7 text-xs" : "size-5 text-[10px]",
+        props.size === "lg"
+          ? "size-12 text-lg"
+          : props.size === "md"
+            ? "size-7 text-xs"
+            : "size-5 text-[10px]",
         props.className,
       )}
     >

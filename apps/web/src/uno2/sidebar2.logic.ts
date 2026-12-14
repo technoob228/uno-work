@@ -32,19 +32,19 @@ export const UNO2_TOP_ENTITIES: readonly Uno2TopEntityDescriptor[] = [
     id: "home",
     label: "Home",
     to: "/",
-    description: "What needs you, what is in progress, and your computer",
+    description: "What needs you, what is in progress, and your resources",
   },
   {
     id: "apps",
     label: "Apps",
     to: "/apps",
-    description: "Apps on your computers and your sites",
+    description: "Your apps and sites",
   },
   {
     id: "files",
     label: "Files",
     to: "/files",
-    description: "Files on your computers and Uno Drive",
+    description: "Your files and Uno Drive",
   },
 ] as const;
 

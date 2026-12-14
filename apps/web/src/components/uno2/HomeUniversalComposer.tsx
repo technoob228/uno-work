@@ -41,6 +41,7 @@ import {
 } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { BotComposer } from "./BotComposer";
+import { botRoleLine } from "./botProfile.logic";
 import { BotMonogram } from "./uno2Layout";
 
 /** The menu's value for the v1 composer. */
@@ -91,7 +92,7 @@ function BotTargetStrip(props: {
             onClick={() => props.onChange(entry.id)}
             data-testid="home-target-bot"
             data-bot-id={entry.id}
-            title={entry.role || entry.name}
+            title={botRoleLine(entry) || entry.name}
             className={cn(
               "inline-flex h-8 cursor-pointer items-center gap-2 rounded-full border px-2.5 pe-3 text-[13px] font-medium transition-all",
               active
@@ -99,7 +100,7 @@ function BotTargetStrip(props: {
                 : "border-border/80 bg-card/70 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground",
             )}
           >
-            <BotMonogram name={entry.name} />
+            <BotMonogram name={entry.name} bot={entry} />
             <span className="max-w-32 truncate">{entry.name}</span>
           </button>
         );
@@ -116,7 +117,7 @@ function BotTargetStrip(props: {
           >
             {overflowSelected ? (
               <>
-                <BotMonogram name={overflowSelected.name} />
+                <BotMonogram name={overflowSelected.name} bot={overflowSelected} />
                 <span className="max-w-28 truncate">{overflowSelected.name}</span>
               </>
             ) : (
@@ -130,7 +131,7 @@ function BotTargetStrip(props: {
               <MenuRadioGroup value={props.value} onValueChange={props.onChange}>
                 {overflowBots.map((entry) => (
                   <MenuRadioItem key={entry.id} value={entry.id} data-testid="home-target-bot">
-                    <BotMonogram name={entry.name} />
+                    <BotMonogram name={entry.name} bot={entry} />
                     <span className="truncate">{entry.name}</span>
                   </MenuRadioItem>
                 ))}

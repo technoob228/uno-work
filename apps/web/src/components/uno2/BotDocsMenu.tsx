@@ -1,12 +1,12 @@
 /**
- * Two quiet controls of the bot's top bar: `Docs` — the bot's documents, one
- * click opens one on the right (stays visible even at 0 docs, offering
- * `+ New doc`); and the right-panel toggle with a small count of what is open
- * there (a dot when the bot opened something while it was closed).
+ * The right panel's control in the bot's top bar (Misha 14.12: no separate
+ * Docs button): the toggle with a small count of what is open there (a dot
+ * when the bot opened something while it was closed), and next to it the
+ * bot's documents — the list of what opens in that panel, with `+ New doc`.
  *
  * @module components/uno2/BotDocsMenu
  */
-import { FileTextIcon, PanelRightIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, PanelRightIcon, PlusIcon } from "lucide-react";
 
 import { cn } from "../../lib/utils";
 import { useBotDocs } from "../../uno2/useUno2Data";
@@ -24,7 +24,8 @@ import { BotDocKindIcon } from "./BotDynamicBlocks";
 const TOP_BAR_BUTTON =
   "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[13px] transition-colors";
 
-export function BotDocsMenu(props: {
+/** The bot's docs, listed from the panel control: one click opens a doc on the right. */
+export function BotPanelDocs(props: {
   readonly botId: string;
   readonly openDocId: string | null;
   readonly onOpenDoc: (docId: string) => void;
@@ -35,17 +36,15 @@ export function BotDocsMenu(props: {
   return (
     <Menu>
       <MenuTrigger
-        data-testid="bot-docs-menu"
+        aria-label="Docs in the panel"
+        title="Docs"
+        data-testid="bot-panel-docs"
         className={cn(
           TOP_BAR_BUTTON,
-          "text-muted-foreground hover:bg-muted hover:text-foreground data-[popup-open]:bg-muted",
+          "px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground data-[popup-open]:bg-muted",
         )}
       >
-        <FileTextIcon className="size-4" />
-        <span className="hidden sm:inline">Docs</span>
-        {docs.length > 0 ? (
-          <span className="text-xs text-muted-foreground/70 tabular-nums">{docs.length}</span>
-        ) : null}
+        <ChevronDownIcon className="size-3.5" />
       </MenuTrigger>
       <MenuPopup align="end" side="bottom" className="w-72">
         <MenuGroup>

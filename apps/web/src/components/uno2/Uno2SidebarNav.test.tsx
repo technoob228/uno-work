@@ -90,6 +90,7 @@ vi.mock("./Uno2SidebarDialogs", () => ({
 }));
 
 const { Uno2SidebarNav } = await import("./Uno2SidebarNav");
+const { sidebarAppItems } = await import("../../blocks/SidebarBlocks");
 const { QuickPinPanel } = await import("../../blocks/QuickPinPopover");
 const { detectPinKind, pinFromInput, pinInputDefaultLabel } = await import("../../blocks/pinInput");
 
@@ -161,7 +162,7 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
   it("renders the calm default sidebar with zero edit chrome or side stripes", async () => {
     const html = renderSidebar(await seededClient());
     expect(html).toContain('data-testid="uno2-nav-home"');
-    expect(html).not.toContain('data-testid="uno2-nav-apps"');
+    expect(html).toContain('data-testid="uno2-nav-apps"');
     expect(html).toContain('data-testid="uno2-nav-files"');
     expect(html).toContain('data-testid="uno2-bot-row-cooper"');
     expect(html).toContain('data-testid="uno2-workbench-section"');
@@ -440,5 +441,30 @@ describe("pinInput (quick pin: link or path)", () => {
     expect(pinFromInput("/" + "a".repeat(600), "auto").ok).toBe(false);
     expect(pinInputDefaultLabel("https://uno.place/changelog", "auto")).toBe("uno.place/changelog");
     expect(pinInputDefaultLabel("~/projects/app/", "auto")).toBe("app");
+  });
+});
+
+describe("the sidebar's apps", () => {
+  const item = (id: string, app: Record<string, unknown>) =>
+    ({
+      blockId: id,
+      environmentId: "env-a",
+      computer: "Office",
+      cloud: true,
+      app: { id, name: id, status: "running", url: null, canStart: false, canStop: true, ...app },
+    }) as never;
+
+  it("lists running apps with an address and stopped ones that can start again", () => {
+    const shown = sidebarAppItems([
+      item("notes", { url: "https://notes.example" }),
+      item("hidden", { url: "https://h.example", hidden: true }),
+      item("no-address", {}),
+      item("paused", { status: "stopped", canStart: true }),
+      item("port", { status: "stopped", canStart: false }),
+    ]);
+    expect(shown.map((entry) => [(entry.item as { blockId: string }).blockId, entry.url])).toEqual([
+      ["notes", "https://notes.example"],
+      ["paused", null],
+    ]);
   });
 });

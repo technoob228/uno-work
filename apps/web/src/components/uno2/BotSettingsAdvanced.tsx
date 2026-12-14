@@ -1,0 +1,363 @@
+/**
+ * Advanced (folded) of a bot's Settings: everything typed by hand rather than
+ * picked — its instructions as text (role, character, duties), the folders of
+ * its projects on a computer, the routing rules it had before the three rows
+ * of "How it works" (kept as they are, effort can be changed or a rule
+ * removed), Import and Delete.
+ *
+ * @module components/uno2/BotSettingsAdvanced
+ */
+import { useNavigate } from "@tanstack/react-router";
+import { ChevronDownIcon, ChevronRightIcon, PlusIcon, XIcon } from "lucide-react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
+
+import { buildRoutingRules, parseBotRouting } from "../../uno2/botRouting.logic";
+import type { BotProfile, BotRoutingEffort, BotRoutingRule } from "../../uno2/types";
+import { useBotMutations } from "../../uno2/useUno2Data";
+import { Input } from "../ui/input";
+import { Textarea } from "../ui/textarea";
+import { toastManager } from "../ui/toast";
+import { friendlyModelLabel } from "./BotTaskTrace";
+import { ImportHermesDialog } from "./BotDialogs";
+import { useAiPlans } from "./BotSettingsChoices";
+import { PrimaryButton, TextAction, Uno2Row, Uno2Section } from "./uno2Layout";
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const splitLines = (text: string) =>
+  text
+    .split("\n")
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+const TIER_LABEL: Readonly<Record<string, string>> = {
+  voice: "Quick reply",
+  coder: "Work",
+  deep: "Careful",
+};
+
+const EFFORTS: readonly BotRoutingEffort[] = ["low", "medium", "high", "max"];
+
+function InstructionsForm(props: { readonly bot: BotProfile }) {
+  const { bot } = props;
+  const { updateBot } = useBotMutations();
+  const [role, setRole] = useState(bot.role);
+  const [character, setCharacter] = useState(bot.character ?? "");
+  const [duties, setDuties] = useState((bot.duties ?? []).join("\n"));
+
+  const savedDuties = (bot.duties ?? []).join("\n");
+  // Only a change on the service resets the fields (not every refetch).
+  useEffect(() => {
+    setRole(bot.role);
+    setCharacter(bot.character ?? "");
+    setDuties(savedDuties);
+  }, [bot.role, bot.character, savedDuties]);
+
+  const dirty = role !== bot.role || character !== (bot.character ?? "") || duties !== savedDuties;
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!role.trim()) return;
+    try {
+      await updateBot.mutateAsync({
+        botId: bot.id,
+        patch: { role: role.trim(), character: character.trim(), duties: splitLines(duties) },
+      });
+      toastManager.add({ type: "success", title: "Saved" });
+    } catch (error) {
+      toastManager.add({ type: "error", title: "Not saved", description: errorText(error) });
+    }
+  };
+
+  return (
+    <form
+      onSubmit={(event) => void save(event)}
+      className="flex flex-col gap-4 p-5"
+      data-testid="bot-advanced-instructions"
+    >
+      <label className="flex flex-col gap-1.5 text-xs font-medium text-foreground">
+        What it does
+        <Textarea value={role} onChange={(event) => setRole(event.target.value)} rows={3} />
+      </label>
+      <label className="flex flex-col gap-1.5 text-xs font-medium text-foreground">
+        <span>
+          Character <span className="font-normal text-muted-foreground">how it talks</span>
+        </span>
+        <Input
+          value={character}
+          onChange={(event) => setCharacter(event.target.value)}
+          placeholder="Direct · Brief"
+        />
+      </label>
+      <label className="flex flex-col gap-1.5 text-xs font-medium text-foreground">
+        <span>
+          Duties <span className="font-normal text-muted-foreground">one per line</span>
+        </span>
+        <Textarea value={duties} onChange={(event) => setDuties(event.target.value)} rows={3} />
+      </label>
+      <div className="flex justify-end">
+        <PrimaryButton type="submit" disabled={updateBot.isPending || !dirty || !role.trim()}>
+          {updateBot.isPending ? "Saving…" : "Save"}
+        </PrimaryButton>
+      </div>
+    </form>
+  );
+}
+
+type FolderRow = { readonly key: number; readonly project: string; readonly path: string };
+
+const foldersOf = (paths: BotProfile["workspace_paths"]): FolderRow[] =>
+  Object.entries(paths ?? {}).map(([project, path], index) => ({ key: index, project, path }));
+
+function FoldersForm(props: { readonly bot: BotProfile }) {
+  const { bot } = props;
+  const { updateBot } = useBotMutations();
+  const [rows, setRows] = useState<FolderRow[]>(() => foldersOf(bot.workspace_paths));
+  const [nextKey, setNextKey] = useState(() => rows.length);
+
+  const savedFolders = JSON.stringify(bot.workspace_paths ?? {});
+  useEffect(() => {
+    setRows(foldersOf(JSON.parse(savedFolders) as BotProfile["workspace_paths"]));
+  }, [savedFolders]);
+
+  const edit = (key: number, change: Partial<Omit<FolderRow, "key">>) =>
+    setRows((prev) => prev.map((row) => (row.key === key ? { ...row, ...change } : row)));
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    const workspace_paths = Object.fromEntries(
+      rows
+        .map((row) => [row.project.trim(), row.path.trim()] as const)
+        .filter(([project, path]) => project && path),
+    );
+    try {
+      await updateBot.mutateAsync({ botId: bot.id, patch: { workspace_paths } });
+      toastManager.add({ type: "success", title: "Saved" });
+    } catch (error) {
+      toastManager.add({ type: "error", title: "Not saved", description: errorText(error) });
+    }
+  };
+
+  return (
+    <form
+      onSubmit={(event) => void save(event)}
+      className="flex flex-col gap-2.5 p-5"
+      data-testid="bot-advanced-folders"
+    >
+      {rows.length === 0 ? (
+        <p className="text-[13px] text-muted-foreground">
+          No folders. The bot finds a project's folder by itself.
+        </p>
+      ) : null}
+      {rows.map((row) => (
+        <div key={row.key} className="flex items-center gap-2">
+          <Input
+            aria-label="Project"
+            value={row.project}
+            onChange={(event) => edit(row.key, { project: event.target.value })}
+            placeholder="Project"
+            className="w-36 shrink-0"
+          />
+          <Input
+            aria-label="Folder"
+            value={row.path}
+            onChange={(event) => edit(row.key, { path: event.target.value })}
+            placeholder="~/projects/…"
+            className="min-w-0 flex-1 font-mono"
+          />
+          <TextAction
+            aria-label="Remove folder"
+            onClick={() => setRows((prev) => prev.filter((item) => item.key !== row.key))}
+          >
+            <XIcon />
+          </TextAction>
+        </div>
+      ))}
+      <div className="flex items-center justify-between gap-3">
+        <TextAction
+          onClick={() => {
+            setRows((prev) => [...prev, { key: nextKey, project: "", path: "" }]);
+            setNextKey((key) => key + 1);
+          }}
+        >
+          <PlusIcon />
+          Add folder
+        </TextAction>
+        <PrimaryButton type="submit" disabled={updateBot.isPending}>
+          {updateBot.isPending ? "Saving…" : "Save folders"}
+        </PrimaryButton>
+      </div>
+    </form>
+  );
+}
+
+function CustomRules(props: { readonly bot: BotProfile }) {
+  const { bot } = props;
+  const { updateBot } = useBotMutations();
+  const plans = useAiPlans();
+  const parsed = useMemo(() => parseBotRouting(bot.routing_rules), [bot.routing_rules]);
+
+  const saveExtras = async (extras: readonly BotRoutingRule[]) => {
+    try {
+      await updateBot.mutateAsync({
+        botId: bot.id,
+        patch: { routing_rules: buildRoutingRules(parsed.choice, extras, plans) },
+      });
+    } catch (error) {
+      toastManager.add({ type: "error", title: "Not saved", description: errorText(error) });
+    }
+  };
+
+  if (parsed.extras.length === 0) {
+    return (
+      <p className="px-5 py-3.5 text-[13px] text-muted-foreground" data-testid="bot-custom-rules">
+        No other rules. "How it works" decides.
+      </p>
+    );
+  }
+  return (
+    <div className="divide-y divide-border" data-testid="bot-custom-rules">
+      {parsed.extras.map((rule, index) => {
+        const model = friendlyModelLabel(rule.model);
+        const tier = TIER_LABEL[rule.tier] ?? rule.tier;
+        return (
+          <Uno2Row
+            key={`${rule.task_type}|${rule.tier}|${rule.model ?? ""}|${rule.note ?? ""}`}
+            title={rule.task_type}
+            description={[model ?? tier, rule.note].filter(Boolean).join(" · ")}
+            trailing={
+              <>
+                <select
+                  aria-label={`Effort for ${rule.task_type}`}
+                  value={rule.effort ?? ""}
+                  disabled={updateBot.isPending}
+                  onChange={(event) => {
+                    const value = event.target.value as BotRoutingEffort | "";
+                    const { effort: _drop, ...rest } = rule;
+                    const changed: BotRoutingRule = value ? { ...rest, effort: value } : rest;
+                    void saveExtras(
+                      parsed.extras.map((item, at) => (at === index ? changed : item)),
+                    );
+                  }}
+                  className="h-8 rounded-lg border border-border bg-background px-2 text-[13px] text-foreground outline-none"
+                >
+                  <option value="">Effort: auto</option>
+                  {EFFORTS.map((effort) => (
+                    <option key={effort} value={effort}>
+                      Effort: {effort}
+                    </option>
+                  ))}
+                </select>
+                <TextAction
+                  aria-label={`Remove rule ${rule.task_type}`}
+                  disabled={updateBot.isPending}
+                  onClick={() => void saveExtras(parsed.extras.filter((_, at) => at !== index))}
+                >
+                  <XIcon />
+                </TextAction>
+              </>
+            }
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+function DeleteBot(props: { readonly bot: BotProfile }) {
+  const { bot } = props;
+  const navigate = useNavigate();
+  const { deleteBot } = useBotMutations();
+  const [confirm, setConfirm] = useState(false);
+
+  const remove = async () => {
+    if (!confirm) {
+      setConfirm(true);
+      return;
+    }
+    try {
+      await deleteBot.mutateAsync(bot.id);
+      toastManager.add({ type: "success", title: `${bot.name} deleted` });
+      void navigate({ to: "/bots" });
+    } catch (error) {
+      toastManager.add({ type: "error", title: "Not deleted", description: errorText(error) });
+    }
+  };
+
+  return (
+    <div className="flex items-center justify-between gap-4 px-5 py-3.5">
+      <p className="text-[13px] text-muted-foreground">
+        {confirm
+          ? `Delete ${bot.name} with its conversation and memory?`
+          : "Deleting removes the conversation and memory."}
+      </p>
+      <div className="flex items-center gap-3">
+        {confirm ? <TextAction onClick={() => setConfirm(false)}>Cancel</TextAction> : null}
+        <TextAction
+          disabled={deleteBot.isPending}
+          onClick={() => void remove()}
+          data-testid="bot-settings-delete"
+          className={confirm ? "text-destructive hover:text-destructive" : undefined}
+        >
+          {confirm ? "Delete" : "Delete bot"}
+        </TextAction>
+      </div>
+    </div>
+  );
+}
+
+export function BotAdvancedSection(props: { readonly bot: BotProfile }) {
+  const { bot } = props;
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+
+  return (
+    <div className="flex flex-col gap-9" data-testid="bot-settings-advanced">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        data-testid="bot-settings-advanced-toggle"
+        className="inline-flex w-fit cursor-pointer items-center gap-1 px-1 text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+      >
+        {open ? (
+          <ChevronDownIcon className="size-3.5" />
+        ) : (
+          <ChevronRightIcon className="size-3.5" />
+        )}
+        Advanced
+      </button>
+      {open ? (
+        <>
+          <Uno2Section label="Instructions">
+            <InstructionsForm bot={bot} />
+          </Uno2Section>
+          <Uno2Section label="Folders">
+            <FoldersForm bot={bot} />
+          </Uno2Section>
+          <Uno2Section label="Custom routing rules">
+            <CustomRules bot={bot} />
+          </Uno2Section>
+          <Uno2Section label="More">
+            <Uno2Row
+              title="Import an assistant"
+              description="Bring another assistant over as a new bot, with its role and memory."
+              trailing={
+                <TextAction onClick={() => setImportOpen(true)} data-testid="bot-advanced-import">
+                  Import
+                </TextAction>
+              }
+            />
+            <DeleteBot bot={bot} />
+          </Uno2Section>
+        </>
+      ) : null}
+      <ImportHermesDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        onImported={(botId) => void navigate({ to: "/bots/$botId", params: { botId } })}
+      />
+    </div>
+  );
+}

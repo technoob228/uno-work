@@ -117,7 +117,7 @@ import { HomePinnedWidget } from "../../../blocks/PinnedBlock";
 import { selectPinnedItems, useWorkspaceUiStore } from "../../../uno2/workspaceUiStore";
 import { BotInProgressCards, useActiveBotTasks } from "../../uno2/HomeBotSections";
 import { HomeUniversalComposer } from "../../uno2/HomeUniversalComposer";
-import { ResourcesSubscriptionsWidget } from "../../uno2/ResourcesSubscriptionsWidget";
+import { AccountResourcesWidget } from "../../uno2/AccountResourcesWidget";
 import { useHomeV2Layout } from "./useHomeV2Layout";
 
 const LAYOUT_SCHEMA = Schema.Array(Schema.String);
@@ -455,11 +455,12 @@ export function HomeStart({
     if (id === "files" && setupHome.fresh && setupHome.project && !goalFirst) {
       return { ...HOME_WIDGETS.files, title: setupHome.project.name };
     }
-    // Work 2.0 replaces the single-VM "This computer" card with account-wide Resources & Subscriptions.
+    // Work 2.0 replaces the single-VM "This computer" card with the account's Resources
+    // (AI plans stay in their own "AI plan limits" widget).
     if (v2 && id === "computer") {
       return {
-        title: "Resources & subscriptions",
-        description: "Connected computers and AI subscriptions",
+        title: "Resources",
+        description: "Your computers and plan: what is free and what is busy",
         icon: <CpuIcon />,
         span: 4,
       };
@@ -497,7 +498,7 @@ export function HomeStart({
       case "computer":
         return {
           body: v2 ? (
-            <ResourcesSubscriptionsWidget environmentId={environmentId} />
+            <AccountResourcesWidget />
           ) : computer ? (
             <ComputerDetails computer={computer} compact />
           ) : null,
@@ -612,18 +613,23 @@ export function HomeStart({
   };
 
   // Work 2.0: sections and widgets follow the account's `ui.home` (synced, undoable).
+  // Resources sits above the grid in Work 2.0: "Add widget" doesn't offer it a second time.
+  const homeV2Available = useMemo(
+    () => (v2 ? available.filter((id) => id !== "computer") : available),
+    [available, v2],
+  );
   const homeV2 = useHomeV2Layout({
     enabled: v2,
     deviceBlocks: layout.blocks,
-    available,
+    available: homeV2Available,
     widgetAppIds: widgetAppIdSet,
     metaOf,
     render,
   });
 
   if (!devMode || v2) {
-    // Work 2.0 renders account-wide Resources & Subscriptions directly above the
-    // project widgets grid, so exclude the legacy single-VM "computer" block from the grid.
+    // Work 2.0 renders the account's Resources directly above the project widgets
+    // grid, so exclude the legacy single-VM "computer" block from the grid.
     const homeV2GridIds = v2 ? homeV2.grid.ids.filter((id) => id !== "computer") : homeV2.grid.ids;
     const widgetBlocks = shown.filter(
       (id) => !isHomeFixedBlockId(id) && !(v2 && id === "needs-you"),
@@ -916,7 +922,7 @@ export function HomeStart({
                 Edit widgets
               </button>
             </div>
-            <ResourcesSubscriptionsWidget environmentId={environmentId} />
+            <AccountResourcesWidget />
           </div>
         ) : null}
         {v2 ? (

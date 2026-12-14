@@ -1,9 +1,13 @@
 /**
  * Apps (`/apps`, Work 2.0 — WORK_V2_SIMPLIFICATION.md §2): the Launchpad grid
  * Misha approved (`AppsGrid`: Uno Drive, Uno Notetaker, Terminal, App Store,
- * then every real app on the computer) and, on the second tab, the sites on
- * Uno Hosting (`SitesList`). Only real apps — nothing is listed that isn't
- * there.
+ * then every real app) and, on the second tab, the sites on Uno Hosting
+ * (`SitesList`). Only real apps — nothing is listed that isn't there.
+ *
+ * Every connected computer's apps are here (Misha 14.12: the account, not one
+ * computer): this computer's first, then the others'; with more than one
+ * computer each tile says, small, where it lives. Every tile has the same ⋯
+ * as the sidebar (Open · Stop / Start · Details… · Remove…).
  *
  * The App Store and an app's settings (⚙) open right here as dialogs
  * (`useComputerProgramsDialogs`, the same ones Home opens), also from a link:
@@ -12,22 +16,49 @@
  *
  * @module components/uno2/FluidAppsView
  */
-import { useQuery } from "@tanstack/react-query";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { useActiveMachine } from "../../hooks/useActiveMachine";
 import { cn } from "../../lib/utils";
-import { computerPowerState } from "../computer/computerFormat";
-import { computerStateQueryOptions } from "../computer/computerQueries";
-import { useComputerProgramsDialogs } from "../computer/useComputerProgramsDialogs";
+import { isInvisibleBaseHost, useConnectedComputersSummary } from "../../uno2/useUno2Computers";
+import type { ConnectedComputer } from "../../uno2/types";
+import { HiddenPrograms, ProgramIcon, TileShell } from "../computer/ComputerPrograms";
+import { appPrimaryAction } from "../computer/appPrimaryAction";
+import { hiddenMachineApps, type ProgramTile } from "../computer/programModel";
 import { AppsGrid } from "../sites/AppsGrid";
+import { filterAppsBySearch } from "../sites/appsGridModel";
 import { SitesList } from "../sites/SitesListView";
 import type { AppsRouteSearch, AppsSitesTab } from "../sites/sitesModel";
 import { useWorkSites } from "../sites/useWorkSites";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
+import {
+  AppActionsMenu,
+  AppDialogsHost,
+  type AppDialogRequest,
+  programTileActions,
+  useComputerPrograms,
+} from "./AppActions";
 import { Uno2TopBar } from "./uno2Layout";
+
+/**
+ * The account's computers whose apps the Launchpad lists besides this one:
+ * connected and on, not the machines that only keep AI sign-ins.
+ */
+export function otherAppComputers(
+  computers: readonly ConnectedComputer[],
+  activeEnvironmentId: string | null,
+): readonly (ConnectedComputer & { readonly environmentId: string })[] {
+  return computers.flatMap((computer) => {
+    const environmentId = computer.environmentId ?? null;
+    if (environmentId === null || environmentId === activeEnvironmentId) return [];
+    if (isInvisibleBaseHost(computer) || computer.source !== "daemon") return [];
+    if (computer.status !== "online") return [];
+    return [{ ...computer, environmentId }];
+  });
+}
 
 const TABS: ReadonlyArray<{ readonly id: AppsSitesTab; readonly label: string }> = [
   { id: "apps", label: "Apps" },
@@ -75,6 +106,61 @@ function AppsTabs(props: {
   );
 }
 
+/** Another computer's apps, as tiles in the same grid: its name under each. */
+function OtherComputerTiles(props: {
+  readonly environmentId: EnvironmentId;
+  readonly name: string;
+  readonly query: string;
+  readonly onDialog: (request: AppDialogRequest) => void;
+}) {
+  const { environmentId, onDialog } = props;
+  const programs = useComputerPrograms(environmentId);
+  const shown = filterAppsBySearch(programs.tiles, props.query);
+  const power = (appId: string, action: "start" | "stop") =>
+    programs.appAction.mutate({ appId, action });
+  return (
+    <>
+      {shown.map((tile) => {
+        const action = appPrimaryAction(tile);
+        return (
+          <TileShell
+            key={`${environmentId}:${tile.key}`}
+            label={tile.name}
+            caption={props.name}
+            status={tile.status}
+            title={[tile.name, props.name, tile.openUrl].filter(Boolean).join("\n")}
+            action={action}
+            icon={
+              <ProgramIcon
+                name={tile.name}
+                icon={tile.icon}
+                iconImage={tile.iconImage}
+                templateId={tile.templateId}
+              />
+            }
+            onClick={() => programs.openTile(tile)}
+            onDetails={() => onDialog({ environmentId, appId: tile.key, intent: "details" })}
+            menu={
+              <AppActionsMenu
+                name={tile.name}
+                actions={programTileActions(tile, {
+                  open: (target) => programs.primary.run(target),
+                  power,
+                  busy: programs.appAction.isPending,
+                  details: (target) =>
+                    onDialog({ environmentId, appId: target.key, intent: "details" }),
+                  remove: (target) =>
+                    onDialog({ environmentId, appId: target.key, intent: "remove" }),
+                })}
+              />
+            }
+          />
+        );
+      })}
+    </>
+  );
+}
+
 export function FluidAppsView() {
   const search = useSearch({ strict: false }) as AppsRouteSearch;
   const tab: AppsSitesTab = search.tab ?? "apps";
@@ -83,19 +169,25 @@ export function FluidAppsView() {
   const machine = useActiveMachine();
   const environmentId = machine.environmentId;
 
-  const stateQuery = useQuery(computerStateQueryOptions(environmentId, null));
-  const box = stateQuery.data?.box ?? null;
-  const hasBox = box !== null;
-  const linked = stateQuery.data?.linked === true;
   const hasDriveApp = "/drive" in (router.routesByPath as unknown as Record<string, unknown>);
-  const programs = useComputerProgramsDialogs({
-    environmentId,
-    hasBox,
-    computerOn: box ? computerPowerState(box.status) === "on" : true,
-    memTotalMb: box?.ramMb || null,
-    onOpenDrive: hasDriveApp && linked ? () => void navigate({ to: "/drive" }) : null,
-  });
-  const { openDetails, setStoreOpen, storeAvailable } = programs;
+  const openDrive = useCallback(() => void navigate({ to: "/drive" }), [navigate]);
+  const programs = useComputerPrograms(environmentId, hasDriveApp ? openDrive : null);
+  const { openDetails, setStoreOpen, storeAvailable, stateQuery, hasBox } = programs;
+
+  // Every connected computer of the account, not only this one (Misha 14.12).
+  const { computers } = useConnectedComputersSummary();
+  const others = useMemo(
+    () => otherAppComputers(computers, environmentId),
+    [computers, environmentId],
+  );
+  const visibleCount = computers.filter((computer) => !isInvisibleBaseHost(computer)).length;
+  const where =
+    visibleCount > 1
+      ? (computers.find((computer) => computer.environmentId === environmentId)?.name ?? null)
+      : null;
+  const [dialog, setDialog] = useState<AppDialogRequest | null>(null);
+  const closeDialog = useCallback(() => setDialog(null), []);
+  const [unhidingId, setUnhidingId] = useState<string | null>(null);
 
   const sites = useWorkSites(environmentId);
   const siteCount = sites.data?.availability === "ok" ? sites.data.sites.length : null;
@@ -114,6 +206,32 @@ export function FluidAppsView() {
         ? "The App Store isn't answering right now"
         : "The App Store is on Uno computers",
     });
+  };
+
+  // This computer's tiles: Details in place; Remove through v1's dialog.
+  const tileMenu = (tile: ProgramTile): ReactNode => (
+    <AppActionsMenu
+      name={tile.name}
+      actions={programTileActions(tile, {
+        open: (target) => programs.primary.run(target),
+        power: (appId, action) => programs.appAction.mutate({ appId, action }),
+        busy: programs.appAction.isPending,
+        details: (target) => openDetails(target.key),
+        remove: (target) =>
+          environmentId
+            ? setDialog({ environmentId, appId: target.key, intent: "remove" })
+            : openDetails(target.key),
+      })}
+    />
+  );
+
+  const hidden = hiddenMachineApps(programs.machineAppsQuery.data?.apps ?? []);
+  const unhide = (appId: string) => {
+    setUnhidingId(appId);
+    programs.appAction.mutate(
+      { appId, action: "unhide" },
+      { onSettled: () => setUnhidingId(null) },
+    );
   };
 
   // `?app=<tile key>`: an app's settings, in place. The dialog opens once its tile is known.
@@ -149,8 +267,33 @@ export function FluidAppsView() {
             )}
           >
             {tab === "apps" ? (
-              <div data-testid="apps-list">
-                <AppsGrid onOpenStore={openStore} onOpenDetails={(tile) => openDetails(tile.key)} />
+              <div data-testid="apps-list" className="flex flex-col gap-4">
+                <AppsGrid
+                  onOpenStore={openStore}
+                  onOpenDetails={(tile) => openDetails(tile.key)}
+                  tileMenu={tileMenu}
+                  where={where}
+                  {...(others.length > 0
+                    ? {
+                        moreTiles: (query: string) =>
+                          others.map((computer) => (
+                            <OtherComputerTiles
+                              key={computer.environmentId}
+                              environmentId={computer.environmentId as EnvironmentId}
+                              name={computer.name}
+                              query={query}
+                              onDialog={setDialog}
+                            />
+                          )),
+                      }
+                    : {})}
+                />
+                <HiddenPrograms
+                  hidden={hidden}
+                  unhidingId={unhidingId}
+                  onUnhide={unhide}
+                  className="px-1 text-xs text-muted-foreground"
+                />
               </div>
             ) : (
               <div data-testid="sites-tab">
@@ -161,6 +304,7 @@ export function FluidAppsView() {
         </div>
       </div>
       {programs.dialogs}
+      <AppDialogsHost request={dialog} onDone={closeDialog} />
     </SidebarInset>
   );
 }

@@ -1,28 +1,19 @@
 /**
- * Bot Settings tabs that read from other services: Schedules (cloud timers),
- * Connectors (the account's Gmail / Drive / Notion / GitHub, switched on per
- * bot), Telegram (connect a BotFather token, test, disconnect — next to the
- * old bot that keeps running in parallel) and Memory.
+ * Parts of a bot's Settings that read from other services, opened by the
+ * quiet links under the five choices: Schedules (cloud timers), Telegram
+ * (connect a BotFather token, test, disconnect — next to the old bot that
+ * keeps running in parallel) and Memory.
  *
  * @module components/uno2/BotSettingsSections
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { ArrowUpRightIcon, PlusIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
 import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
 import type { BotProfile } from "../../uno2/types";
-import {
-  connectorName,
-  KNOWN_CONNECTORS,
-  uno2QueryKeys,
-  useBotMutations,
-  useBotSchedules,
-  useWorkConnectors,
-} from "../../uno2/useUno2Data";
+import { uno2QueryKeys, useBotMutations, useBotSchedules } from "../../uno2/useUno2Data";
 import { Input } from "../ui/input";
-import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { BotMemoryList } from "./BotMemoryDrawer";
 import { NewScheduleDialog, ScheduleRow } from "./BotSchedules";
@@ -38,7 +29,6 @@ import {
   telegramStatusText,
 } from "./botTelegram.logic";
 import {
-  CALM_SWITCH_CLASS,
   PrimaryButton,
   QUIET_BUTTON_CLASS,
   QuietButton,
@@ -80,65 +70,6 @@ export function BotSchedulesSection(props: { readonly bot: BotProfile }) {
       </Uno2Section>
       {open ? <NewScheduleDialog open onOpenChange={setOpen} bot={props.bot} /> : null}
     </>
-  );
-}
-
-export function BotConnectorsSection(props: { readonly bot: BotProfile }) {
-  const { connectors, isLoading } = useWorkConnectors();
-  const { updateBot } = useBotMutations();
-  const enabled = new Set(props.bot.connectors ?? []);
-  const providers = [...new Set([...KNOWN_CONNECTORS, ...connectors.map((item) => item.provider)])];
-
-  const toggle = async (provider: string, on: boolean) => {
-    const next = on ? [...enabled, provider] : [...enabled].filter((item) => item !== provider);
-    try {
-      await updateBot.mutateAsync({ botId: props.bot.id, patch: { connectors: next } });
-    } catch (error) {
-      toastManager.add({ type: "error", title: "Not saved", description: errorText(error) });
-    }
-  };
-
-  return (
-    <Uno2Section
-      label="Connectors"
-      testId="bot-settings-connectors"
-      aside={
-        <Link
-          to="/settings/connectors"
-          className="text-xs text-muted-foreground transition-colors hover:text-foreground"
-        >
-          Manage accounts
-        </Link>
-      }
-    >
-      {providers.map((provider) => {
-        const account = connectors.find((item) => item.provider === provider);
-        const linked = account?.connected ?? false;
-        return (
-          <Uno2Row
-            key={provider}
-            testId={`bot-connector-${provider}`}
-            title={account?.name ?? connectorName(provider)}
-            description={
-              isLoading
-                ? "Checking…"
-                : linked
-                  ? (account?.account ?? "Connected to your account")
-                  : "Not connected to your account yet"
-            }
-            trailing={
-              <Switch
-                checked={enabled.has(provider)}
-                aria-label={`${props.bot.name} may use ${connectorName(provider)}`}
-                disabled={updateBot.isPending}
-                onCheckedChange={(checked) => void toggle(provider, Boolean(checked))}
-                className={CALM_SWITCH_CLASS}
-              />
-            }
-          />
-        );
-      })}
-    </Uno2Section>
   );
 }
 

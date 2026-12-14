@@ -105,7 +105,8 @@ import { BotAccessKeyCard, BotAccessKeyDialog, botServiceHost } from "./BotAcces
 import { BotCards, type BotPromptSender, choiceAnswer } from "./BotCards";
 import { BotComposer, StarterPrompts } from "./BotComposer";
 import { CreateBotDialog, ImportHermesDialog } from "./BotDialogs";
-import { BotDocsMenu, BotPanelToggle } from "./BotDocsMenu";
+import { BotPanelDocs, BotPanelToggle } from "./BotDocsMenu";
+import { botRoleLine } from "./botProfile.logic";
 import { BotDynamicBlocks } from "./BotDynamicBlocks";
 import { BotMemoryDrawer } from "./BotMemoryDrawer";
 import { BotMessageContent, withContentKeys } from "./BotMessageContent";
@@ -143,6 +144,11 @@ function formatElapsedSeconds(elapsedSeconds: number): string {
   const minutes = Math.floor(elapsedSeconds / 60);
   const seconds = elapsedSeconds % 60;
   return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+}
+
+/** The quiet line next to the bot's name while it has background work. */
+export function workingStatusText(count: number): string {
+  return count === 1 ? "Working on 1 task" : `Working on ${count} tasks`;
 }
 
 /** `Claude · 10:42` — the provider in plain words, never raw model ids or gateway slugs. */
@@ -687,6 +693,9 @@ export function FluidBotView(props: {
     [streamQuery.data?.active_tasks, tasksQuery.data],
   );
   const activeTasks = useMemo(() => allTasks.filter(isActiveBotTask), [allTasks]);
+  const workingCount = activeTasks.filter(
+    (task) => task.status === "running" || task.status === "queued",
+  ).length;
   const finishedTasks = useMemo(
     () => allTasks.filter((task) => !isActiveBotTask(task)),
     [allTasks],
@@ -1038,51 +1047,41 @@ export function FluidBotView(props: {
           bordered
           actions={
             <>
-              {ready && activeBot ? (
-                <>
-                  <BotDocsMenu
+              {ready && activeBot && panel.available ? (
+                <div className="flex items-center">
+                  <BotPanelToggle
+                    open={panel.open}
+                    tabCount={panel.tabCount}
+                    unseenCount={panel.unseenCount}
+                    onToggle={panel.toggle}
+                  />
+                  <BotPanelDocs
                     botId={activeBot.id}
                     openDocId={panel.openDocId}
                     onOpenDoc={openDoc}
-                    onNewDoc={panel.available ? () => void panel.createAndOpenDoc() : undefined}
+                    onNewDoc={() => void panel.createAndOpenDoc()}
                   />
-                  <button
-                    type="button"
-                    onClick={openSettings}
-                    data-testid="open-bot-settings"
-                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  >
-                    <Settings2Icon className="size-4" />
-                    <span className="hidden sm:inline">Settings</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMemoryOpen((prev) => !prev)}
-                    aria-pressed={memoryOpen}
-                    data-testid="toggle-bot-memory"
-                    className={cn(
-                      "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[13px] transition-colors",
-                      memoryOpen
-                        ? "bg-secondary text-foreground"
-                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                    )}
-                  >
-                    <BookOpenIcon className="size-4" />
-                    <span className="hidden sm:inline">Memory</span>
-                  </button>
-                  {panel.available ? (
-                    <BotPanelToggle
-                      open={panel.open}
-                      tabCount={panel.tabCount}
-                      unseenCount={panel.unseenCount}
-                      onToggle={panel.toggle}
-                    />
-                  ) : null}
-                </>
+                </div>
               ) : null}
               <Menu>
                 <MoreMenuTrigger label="Bot options" testId="bot-options-menu" />
                 <MenuPopup align="end" side="bottom" className="min-w-52">
+                  {ready && activeBot ? (
+                    <>
+                      <MenuItem onClick={openSettings} data-testid="open-bot-settings">
+                        <Settings2Icon />
+                        Settings
+                      </MenuItem>
+                      <MenuItem
+                        onClick={() => setMemoryOpen((prev) => !prev)}
+                        data-testid="toggle-bot-memory"
+                      >
+                        <BookOpenIcon />
+                        {memoryOpen ? "Hide memory" : "Memory"}
+                      </MenuItem>
+                      <MenuSeparator />
+                    </>
+                  ) : null}
                   <MenuItem onClick={() => setCreateOpen(true)} data-testid="open-create-bot">
                     <PlusIcon />
                     New bot
@@ -1116,7 +1115,7 @@ export function FluidBotView(props: {
                     data-testid="bot-header-switcher"
                     className="no-drag inline-flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 pe-2 transition-colors hover:bg-muted data-[popup-open]:bg-muted"
                   >
-                    <BotMonogram name={activeBot.name} size="md" />
+                    <BotMonogram name={activeBot.name} bot={activeBot} size="md" />
                     <span className="whitespace-nowrap text-sm font-semibold text-foreground">
                       {activeBot.name}
                     </span>
@@ -1132,19 +1131,16 @@ export function FluidBotView(props: {
                             writeLastBotId(entry.id);
                             void navigate({ to: "/bots/$botId", params: { botId: entry.id } });
                           }}
-                          className={cn(
-                            "items-start gap-2.5 py-2",
-                            isCurrent && "bg-accent/70",
-                          )}
+                          className={cn("items-start gap-2.5 py-2", isCurrent && "bg-accent/70")}
                         >
-                          <BotMonogram name={entry.name} size="md" className="mt-0.5" />
+                          <BotMonogram name={entry.name} bot={entry} size="md" className="mt-0.5" />
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-[13px] font-semibold text-foreground">
                               {entry.name}
                             </div>
-                            {entry.role ? (
-                              <div className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-muted-foreground">
-                                {entry.role}
+                            {botRoleLine(entry) ? (
+                              <div className="mt-0.5 truncate text-[11.5px] leading-snug text-muted-foreground">
+                                {botRoleLine(entry)}
                               </div>
                             ) : null}
                           </div>
@@ -1163,16 +1159,16 @@ export function FluidBotView(props: {
                 </Menu>
               ) : (
                 <div className="flex shrink-0 items-center gap-2">
-                  <BotMonogram name={activeBot.name} size="md" />
+                  <BotMonogram name={activeBot.name} bot={activeBot} size="md" />
                   <h1 className="whitespace-nowrap text-sm font-semibold">{activeBot.name}</h1>
                 </div>
               )}
-              {activeBot.role ? (
+              {workingCount > 0 ? (
                 <p
-                  title={activeBot.role}
-                  className="hidden min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground/85 lg:block"
+                  className="hidden min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground/85 sm:block"
+                  data-testid="bot-working-status"
                 >
-                  {activeBot.role}
+                  {workingStatusText(workingCount)}
                 </p>
               ) : null}
             </div>
@@ -1238,13 +1234,16 @@ export function FluidBotView(props: {
                   </PrimaryButton>
                 </div>
               ) : streamQuery.isLoading ? (
-                <div className="flex flex-col gap-5 pt-4" aria-busy="true" data-testid="bot-stream-loading">
+                <div
+                  className="flex flex-col gap-5 pt-4"
+                  aria-busy="true"
+                  data-testid="bot-stream-loading"
+                >
                   <div className="ms-auto h-10 w-56 animate-pulse rounded-2xl bg-muted/60" />
                   <div className="h-24 w-3/4 animate-pulse rounded-xl bg-muted/40" />
                   <div className="h-14 w-1/2 animate-pulse rounded-xl bg-muted/30" />
                 </div>
-              ) : streamQuery.isError &&
-                displayMessages.length === 0 ? (
+              ) : streamQuery.isError && displayMessages.length === 0 ? (
                 <StreamErrorCard
                   error={streamQuery.error}
                   retrying={streamQuery.isFetching}

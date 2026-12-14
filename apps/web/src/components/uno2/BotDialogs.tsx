@@ -3,18 +3,19 @@
  * (from this computer in one click, or by pasting `SOUL.md` / memory files)
  * into the cloud bot service.
  *
- * Kept deliberately short: a name, what the bot does, its projects and how
- * thorough its background tasks should be. Every bot may use every connected
- * computer by default; narrower access lives in the bot's settings.
+ * New bot is three picks (Misha 14.12): a name (one is suggested), a role and
+ * its projects. Its face and how it works come by default — a persona face,
+ * Opus to chat and work, Fable for hard problems — and every connected
+ * computer is open to it; all of that changes in the bot's Settings.
  *
  * @module components/uno2/BotDialogs
  */
-import { CheckIcon, SparklesIcon } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 
 import { cn } from "../../lib/utils";
+import { defaultRoutingRules } from "../../uno2/botRouting.logic";
 import type { ImportHermesInput } from "../../uno2/types";
-import { useBotMutations, useKnowledgeProjects } from "../../uno2/useUno2Data";
+import { useBotMutations, useFluidBots } from "../../uno2/useUno2Data";
 import {
   Dialog,
   DialogDescription,
@@ -26,16 +27,18 @@ import {
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { ProjectChips, RoleChips, useAiPlans } from "./BotSettingsChoices";
+import {
+  type BotRoleChoice,
+  type BotRoleId,
+  botRolePatch,
+  botFace,
+  DEFAULT_BOT_ROLE,
+  newBotEmoji,
+  suggestBotName,
+} from "./botProfile.logic";
 import { ImportFromComputer } from "./ImportFromComputer";
 import { PrimaryButton, QuietButton } from "./uno2Layout";
-
-/** The API still stores an icon; the UI shows a monogram instead. */
-const DEFAULT_BOT_EMOJI = "🤖";
-
-const WORKER_TIERS = [
-  { id: "coder", title: "Fast", desc: "Quick, focused changes" },
-  { id: "deep", title: "Thorough", desc: "Careful analysis and planning" },
-] as const;
 
 function Field(props: {
   readonly id: string;
@@ -66,44 +69,44 @@ export function CreateBotDialog(props: {
   readonly onCreated?: (botId: string) => void;
 }) {
   const { createBot } = useBotMutations();
-  const knowledgeProjects = useKnowledgeProjects(true);
-  const [name, setName] = useState("");
-  const [role, setRole] = useState("");
-  const [selectedProjects, setSelectedProjects] = useState<readonly string[]>([]);
-  const [customProjectsText, setCustomProjectsText] = useState("");
-  const [workerTier, setWorkerTier] = useState<"coder" | "deep">("coder");
+  const { bots } = useFluidBots({ enabled: props.open });
+  const plans = useAiPlans();
+  const [role, setRole] = useState<BotRoleId>(DEFAULT_BOT_ROLE);
+  // null: the suggested name for the picked role is filled in until the person types.
+  const [name, setName] = useState<string | null>(null);
+  const [projects, setProjects] = useState<readonly string[]>([]);
 
-  const discoveredProjects = (knowledgeProjects.data?.projects ?? []).slice(0, 10);
+  const suggested = suggestBotName(
+    role,
+    bots.map((bot) => bot.name),
+  );
+  const finalName = (name ?? suggested).trim();
 
-  const toggleProject = (slug: string) => {
-    setSelectedProjects((prev) =>
-      prev.includes(slug) ? prev.filter((item) => item !== slug) : [...prev, slug],
-    );
+  const reset = () => {
+    setName(null);
+    setRole(DEFAULT_BOT_ROLE);
+    setProjects([]);
   };
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!name.trim() || !role.trim()) return;
+    if (!finalName) return;
     try {
-      const custom = customProjectsText
-        .split(",")
-        .map((item) => item.trim())
-        .filter(Boolean);
-      const projects = [...new Set([...selectedProjects, ...custom])];
       const created = await createBot.mutateAsync({
-        name: name.trim(),
-        emoji: DEFAULT_BOT_EMOJI,
-        role: role.trim(),
+        name: finalName,
+        emoji: newBotEmoji(
+          Math.random,
+          bots.map((bot) => botFace(bot).emoji),
+        ),
+        ...botRolePatch(role),
         projects,
         allowed_computers: ["*"],
-        worker_tier: workerTier,
+        worker_tier: "coder",
+        routing_rules: defaultRoutingRules(plans),
       });
       toastManager.add({ type: "success", title: `${created.name} is ready` });
       props.onOpenChange(false);
-      setName("");
-      setRole("");
-      setSelectedProjects([]);
-      setCustomProjectsText("");
+      reset();
       props.onCreated?.(created.id);
     } catch (error) {
       toastManager.add({
@@ -120,8 +123,7 @@ export function CreateBotDialog(props: {
         <DialogHeader>
           <DialogTitle>New bot</DialogTitle>
           <DialogDescription>
-            Give it a role and project — it immediately knows your history from Claude, Codex,
-            Gemini &amp; git.
+            It knows your projects' history from day one. Everything else can change later.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -132,111 +134,32 @@ export function CreateBotDialog(props: {
           <Field id="uno2-bot-name" label="Name">
             <Input
               id="uno2-bot-name"
-              value={name}
+              value={name ?? suggested}
               onChange={(event) => setName(event.target.value)}
-              placeholder="Backend Lead, Growth Analyst..."
-              required
-            />
-          </Field>
-
-          <Field id="uno2-bot-role" label="Role & autonomy">
-            <Textarea
-              id="uno2-bot-role"
-              value={role}
-              onChange={(event) => setRole(event.target.value)}
-              placeholder="What it owns, what it can decide on its own, and when to check with you"
-              rows={3}
-              className="resize-none"
-              required
+              placeholder="Name"
+              data-testid="create-bot-name"
             />
           </Field>
 
           <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-foreground">Projects &amp; memory</span>
-              <span className="inline-flex items-center gap-1 text-[11px] text-primary">
-                <SparklesIcon className="size-3" />
-                Auto-synced 365d
-              </span>
-            </div>
-            {discoveredProjects.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5" data-testid="create-bot-project-chips">
-                <button
-                  type="button"
-                  onClick={() => setSelectedProjects([])}
-                  aria-pressed={selectedProjects.length === 0}
-                  className={cn(
-                    "inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition-colors",
-                    selectedProjects.length === 0
-                      ? "border-primary bg-primary/12 text-primary"
-                      : "border-border bg-background text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  All projects
-                </button>
-                {discoveredProjects.map((project) => {
-                  const picked = selectedProjects.includes(project.slug);
-                  return (
-                    <button
-                      key={project.slug}
-                      type="button"
-                      onClick={() => toggleProject(project.slug)}
-                      aria-pressed={picked}
-                      title={project.summary || project.label}
-                      data-testid={`create-bot-project-${project.slug}`}
-                      className={cn(
-                        "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors",
-                        picked
-                          ? "border-primary bg-primary/12 text-primary"
-                          : "border-border bg-background text-foreground/85 hover:bg-muted/60",
-                      )}
-                    >
-                      {picked ? <CheckIcon className="size-3" /> : null}
-                      <span>{project.slug}</span>
-                      {project.session_count > 0 ? (
-                        <span className="text-[10.5px] opacity-65">
-                          {project.session_count} chats
-                        </span>
-                      ) : project.commit_count > 0 ? (
-                        <span className="text-[10.5px] opacity-65">
-                          {project.commit_count} commits
-                        </span>
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <Input
-                id="uno2-bot-projects"
-                value={customProjectsText}
-                onChange={(event) => setCustomProjectsText(event.target.value)}
-                placeholder="Leave empty for all projects, or comma-separated names"
-              />
-            )}
+            <span className="text-xs font-medium text-foreground">Role</span>
+            <RoleChips
+              value={role}
+              onPick={(next: BotRoleChoice) => {
+                if (next !== "custom") setRole(next);
+              }}
+              showCustom={false}
+              testIdPrefix="create-bot-role"
+            />
           </div>
 
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-foreground">Background tasks</span>
-            <div className="grid grid-cols-2 gap-2">
-              {WORKER_TIERS.map((option) => (
-                <button
-                  key={option.id}
-                  type="button"
-                  aria-pressed={workerTier === option.id}
-                  onClick={() => setWorkerTier(option.id)}
-                  className={cn(
-                    "flex cursor-pointer flex-col rounded-lg border px-3 py-2 text-left transition-colors",
-                    workerTier === option.id
-                      ? "border-primary/45 bg-primary/8"
-                      : "border-border bg-background hover:bg-muted/40",
-                  )}
-                >
-                  <span className="text-[13px] font-medium text-foreground">{option.title}</span>
-                  <span className="text-xs text-muted-foreground">{option.desc}</span>
-                </button>
-              ))}
-            </div>
+          <div className="flex flex-col gap-2">
+            <span className="text-xs font-medium text-foreground">Projects</span>
+            <ProjectChips
+              selected={projects}
+              onChange={setProjects}
+              testIdPrefix="create-bot-project"
+            />
           </div>
         </form>
         <DialogFooter>
@@ -246,7 +169,7 @@ export function CreateBotDialog(props: {
           <PrimaryButton
             type="submit"
             form="uno2-create-bot-form"
-            disabled={createBot.isPending || !name.trim() || !role.trim()}
+            disabled={createBot.isPending || !finalName}
           >
             {createBot.isPending ? "Creating…" : "Create bot"}
           </PrimaryButton>

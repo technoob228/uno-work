@@ -121,12 +121,26 @@ export interface BotTelegramBinding {
 
 export type BotRoutingTier = "voice" | "coder" | "deep";
 
-/** `UI work → deep`: which worker tier a kind of task goes to (WORK_V2_OVERHAUL §2.1). */
+/** Where a background task runs: a personal AI plan's own tool, or Uno's cloud. */
+export type BotTaskExecutor = "spark" | "native_harness";
+
+export type BotHarnessKind = "claude" | "codex" | "gemini";
+
+export type BotRoutingEffort = "low" | "medium" | "high" | "max";
+
+/**
+ * `UI work → deep`: which worker tier a kind of task goes to (WORK_V2_OVERHAUL §2.1).
+ * The settings screen keeps three fixed rows as `task_type` `chat` / `work` / `hard`
+ * (`botRouting.logic.ts`); any other rule is kept as it is and shown in Advanced.
+ */
 export interface BotRoutingRule {
   readonly task_type: string;
   readonly tier: BotRoutingTier;
   readonly model?: string;
   readonly note?: string;
+  readonly executor?: BotTaskExecutor;
+  readonly harness?: BotHarnessKind;
+  readonly effort?: BotRoutingEffort;
 }
 
 export interface BotProfile {
@@ -532,6 +546,9 @@ export interface CreateBotInput {
   readonly projects?: readonly string[];
   readonly allowed_computers?: readonly string[];
   readonly worker_tier?: "coder" | "deep";
+  readonly character?: string;
+  readonly duties?: readonly string[];
+  readonly routing_rules?: readonly BotRoutingRule[];
 }
 
 export interface UpdateBotInput {

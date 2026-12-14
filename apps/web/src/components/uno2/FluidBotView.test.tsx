@@ -23,7 +23,7 @@ vi.mock("../ui/sidebar", () => ({
 
 vi.mock("./WorkspaceComputerControls", () => ({ useWorkspaceEnvironmentId: () => null }));
 
-const { BotThinkingIndicator, FluidBotView } = await import("./FluidBotView");
+const { BotThinkingIndicator, FluidBotView, workingStatusText } = await import("./FluidBotView");
 const { clearAllAwaitingRepliesForTests, markBotAwaitingReply } =
   await import("../../uno2/botStreamState");
 const { PreviewPaneProvider } = await import("../preview/PreviewPaneContext");
@@ -65,9 +65,15 @@ describe("FluidBotView", () => {
     expect(html).toContain("Recommended");
     expect(html).toContain('data-testid="bot-report-card-');
     expect(html).toContain("Gemini · ");
-    expect(html).toContain('data-testid="open-bot-settings"');
-    expect(html).toContain('data-testid="toggle-bot-memory"');
+    // Settings and Memory live in ⋯ now; no Docs / Settings / Memory buttons in the header.
+    expect(html).not.toContain('data-testid="open-bot-settings"');
+    expect(html).not.toContain('data-testid="toggle-bot-memory"');
+    expect(html).not.toContain('data-testid="bot-docs-menu"');
     expect(html).toContain('aria-label="Bot options"');
+    // No role text in the header: a quiet status only while there is work.
+    expect(html).not.toContain("Main Uno orchestrator");
+    expect(html).toContain('data-testid="bot-working-status"');
+    expect(html).toMatch(/Working on \d+ tasks?/);
     expect(html).toContain('placeholder="Message Cooper"');
     // ProjectScopeMenu ("All projects" dropdown) is removed from BotComposer.
     expect(html).not.toContain('data-testid="bot-project-picker"');
@@ -197,7 +203,7 @@ describe("FluidBotView", () => {
     expect(html).not.toContain("Cooper");
   });
 
-  it("is a co-working canvas: Docs, the panel toggle, a board and the doc it made", async () => {
+  it("is a co-working canvas: the panel toggle with its docs, a board and the doc it made", async () => {
     const { queryClient } = await cooperClient();
     const html = renderToStaticMarkup(
       <QueryClientProvider client={queryClient}>
@@ -206,7 +212,7 @@ describe("FluidBotView", () => {
         </PreviewPaneProvider>
       </QueryClientProvider>,
     );
-    expect(html).toContain('data-testid="bot-docs-menu"');
+    expect(html).toContain('data-testid="bot-panel-docs"');
     expect(html).toContain('data-testid="toggle-bot-panel"');
     expect(html).toMatch(
       /data-testid="toggle-bot-panel"[^>]*aria-pressed="false"|aria-pressed="false"[^>]*data-testid="toggle-bot-panel"/,
@@ -225,7 +231,7 @@ describe("FluidBotView", () => {
     expect(html).not.toMatch(/border-l-[2-9]|border-s-[2-9]|shadow-\[inset/);
   });
 
-  it("hides the panel toggle outside Work's panel, while keeping Docs visible even with 0 docs", async () => {
+  it("hides the panel and its docs outside Work's panel (docs only open there)", async () => {
     const { queryClient } = await cooperClient();
     queryClient.setQueryData(uno2QueryKeys.botDocs("cooper"), []);
     const html = renderToStaticMarkup(
@@ -234,7 +240,24 @@ describe("FluidBotView", () => {
       </QueryClientProvider>,
     );
     expect(html).not.toContain('data-testid="toggle-bot-panel"');
-    expect(html).toContain('data-testid="bot-docs-menu"');
+    expect(html).not.toContain('data-testid="bot-panel-docs"');
+    expect(html).not.toContain('data-testid="bot-docs-menu"');
+  });
+
+  it("says how many tasks it works on, in plain words", () => {
+    expect(workingStatusText(1)).toBe("Working on 1 task");
+    expect(workingStatusText(2)).toBe("Working on 2 tasks");
+  });
+
+  it("shows the bot's face, not a letter, in the header", async () => {
+    const { queryClient } = await cooperClient();
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <FluidBotView botId="cooper" />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('data-testid="assistant-avatar"');
+    expect(html).toContain("🧭");
   });
 
   it("shows a calm stream error card with Retry (never StarterPrompts) when streamQuery fails", async () => {

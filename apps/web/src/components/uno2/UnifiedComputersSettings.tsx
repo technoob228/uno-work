@@ -39,6 +39,7 @@ import { isBoxDead } from "../../unoBoxConnect";
 import { summarizeComputersForSidebar } from "../../uno2/sidebar2.logic";
 import type { ConnectedComputer } from "../../uno2/types";
 import {
+  isInvisibleBaseHost,
   partitionAccountComputers,
   useConnectedComputersSummary,
   useThinHandsStore,
@@ -265,11 +266,7 @@ function AllComputers(props: {
   const { computers, ephemeralRunningCount, archivedCount } = useConnectedComputersSummary();
   const background = describeBackgroundBoxes({ ephemeralRunningCount, archivedCount });
   const visibleComputers = useMemo(
-    () =>
-      computers.filter((entry) => {
-        const lower = entry.name.toLowerCase();
-        return !lower.includes("token-vm") && !lower.includes("sterile-token");
-      }),
+    () => computers.filter((entry) => !isInvisibleBaseHost(entry)),
     [computers],
   );
   const hiddenTokenVmCount = computers.length - visibleComputers.length;
@@ -384,8 +381,7 @@ function AllComputers(props: {
 
       {hiddenTokenVmCount > 0 ? (
         <p className="px-1 text-xs text-muted-foreground">
-          Authorized subscription harness runs automatically in the background (managed under
-          Settings → AI).
+          Your AI sign-ins are kept in Uno cloud on their own (Settings → AI).
         </p>
       ) : null}
 

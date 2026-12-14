@@ -564,7 +564,8 @@ function LiveRow(props: {
   );
 }
 
-function MiniBar({ label, pct }: { label: string; pct: number | null }) {
+/** `CPU ▬ 12%`: one micro bar with its word and number (also Work 2.0 Home's Resources). */
+export function MiniBar({ label, pct }: { label: string; pct: number | null }) {
   return (
     <span className="flex items-center gap-1">
       {label}

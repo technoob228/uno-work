@@ -264,7 +264,10 @@ export function TileShell({
   chip = null,
   problem = false,
   pin,
+  menu,
 }: {
+  /** An app's ⋯ (Work 2.0's Launchpad), on hover in place of the ⚙. */
+  menu?: ReactNode;
   /** Pin to the sidebar's icon row, on hover like Settings. */
   pin?: { readonly pinned: boolean; readonly onToggle: () => void };
   /** The app's one primary action: a chip under the name (except "Open"). */
@@ -357,7 +360,14 @@ export function TileShell({
         {action ? <ActionChip action={action} busy={actionBusy} className="-mt-0.5" /> : null}
         {chip ? <TileChip label={chip.label} busy={chip.busy} className="-mt-0.5" /> : null}
       </button>
-      {onDetails ? (
+      {menu ? (
+        <span
+          className="absolute top-1 right-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 has-[[data-popup-open]]:opacity-100 max-md:opacity-100"
+          data-testid="program-menu"
+        >
+          {menu}
+        </span>
+      ) : onDetails ? (
         <Button
           size="icon-xs"
           variant="ghost"

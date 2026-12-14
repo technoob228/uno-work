@@ -1,43 +1,37 @@
 /**
- * Bot Settings (`/bots/$botId/settings?tab=…`) — one calm page per bot with a
- * quiet five-tab strip: General, Telegram, Schedules, Connectors & Computers,
- * Memory. Every change saves to the bot service at once or with one Save.
- * Old links (`?tab=computers`, `?tab=connectors`) land on Connectors & Computers.
+ * Bot Settings (`/bots/$botId/settings`) — one screen, no tabs (Misha 14.12:
+ * "not a developer form"). On top its face (click to change) and its name
+ * (edited in place); then five choices, each a pick from what is there and
+ * saved at once: Role, Projects, How it works, Can run things on, Can use
+ * (`BotSettingsChoices.tsx`). Below, quiet links open Telegram, Schedules
+ * or Memory on this same screen; everything typed by hand is in Advanced
+ * (`BotSettingsAdvanced.tsx`).
+ *
+ * `?tab=` is still read so old links land well: `telegram`, `schedules` and
+ * `memory` open that part; `access` (and the older `computers`,
+ * `connectors`) is the main screen, where computers and connectors now are.
  *
  * @module components/uno2/BotSettingsView
  */
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeftIcon } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type KeyboardEvent, useEffect, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import type { BotProfile } from "../../uno2/types";
-import {
-  BUILTIN_HANDS,
-  handIdForComputer,
-  useBotMutations,
-  useConnectedComputers,
-  useFluidBots,
-} from "../../uno2/useUno2Data";
-import { Input } from "../ui/input";
-import { Switch } from "../ui/switch";
-import { Textarea } from "../ui/textarea";
+import { useBotMutations, useFluidBots } from "../../uno2/useUno2Data";
 import { toastManager } from "../ui/toast";
-import { friendlyModelLabel } from "./BotTaskTrace";
+import { BotAdvancedSection } from "./BotSettingsAdvanced";
 import {
-  BotConnectorsSection,
-  BotMemorySection,
-  BotSchedulesSection,
-  BotTelegramSection,
-} from "./BotSettingsSections";
-import {
-  CALM_SWITCH_CLASS,
-  PrimaryButton,
-  TextAction,
-  Uno2Page,
-  Uno2Row,
-  Uno2Section,
-} from "./uno2Layout";
+  BotCanUseSection,
+  BotProjectsSection,
+  BotRoleSection,
+  BotRoutingSection,
+  BotRunOnSection,
+} from "./BotSettingsChoices";
+import { BotFacePicker } from "./BotFacePicker";
+import { BotMemorySection, BotSchedulesSection, BotTelegramSection } from "./BotSettingsSections";
+import { BotMonogram, Uno2Page } from "./uno2Layout";
 
 export const BOT_SETTINGS_TABS = [
   { id: "general", label: "General" },
@@ -62,278 +56,117 @@ export function parseBotSettingsTab(value: unknown): BotSettingsTab {
   return BOT_SETTINGS_TABS.some((tab) => tab.id === value) ? (value as BotSettingsTab) : "general";
 }
 
+/** The parts the quiet links open on the same screen. */
+type BotSettingsExtra = "telegram" | "schedules" | "memory";
+
+const EXTRAS: readonly { readonly id: BotSettingsExtra; readonly label: string }[] = [
+  { id: "telegram", label: "Telegram" },
+  { id: "schedules", label: "Schedules" },
+  { id: "memory", label: "Memory" },
+];
+
+const extraOf = (tab: BotSettingsTab): BotSettingsExtra | null =>
+  tab === "telegram" || tab === "schedules" || tab === "memory" ? tab : null;
+
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-const TIER_LABEL: Readonly<Record<string, string>> = {
-  voice: "Quick reply",
-  coder: "Fast",
-  deep: "Thorough",
-};
-
-const splitList = (text: string, separator: RegExp) =>
-  text
-    .split(separator)
-    .map((item) => item.trim())
-    .filter(Boolean);
-
-function GeneralTab(props: { readonly bot: BotProfile }) {
+function BotIdentity(props: { readonly bot: BotProfile }) {
   const { bot } = props;
-  const navigate = useNavigate();
-  const { updateBot, deleteBot } = useBotMutations();
+  const { updateBot } = useBotMutations();
   const [name, setName] = useState(bot.name);
-  const [role, setRole] = useState(bot.role);
-  const [character, setCharacter] = useState(bot.character ?? "");
-  const [duties, setDuties] = useState((bot.duties ?? []).join("\n"));
-  const [projects, setProjects] = useState(bot.projects.join(", "));
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [faceOpen, setFaceOpen] = useState(false);
 
-  useEffect(() => {
-    setName(bot.name);
-    setRole(bot.role);
-    setCharacter(bot.character ?? "");
-    setDuties((bot.duties ?? []).join("\n"));
-    setProjects(bot.projects.join(", "));
-  }, [bot]);
+  useEffect(() => setName(bot.name), [bot.name]);
 
-  const save = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!name.trim()) return;
+  const saveName = async () => {
+    const next = name.trim();
+    if (!next) {
+      setName(bot.name);
+      return;
+    }
+    if (next === bot.name) return;
     try {
-      await updateBot.mutateAsync({
-        botId: bot.id,
-        patch: {
-          name: name.trim(),
-          role: role.trim(),
-          character: character.trim(),
-          duties: splitList(duties, /\n/),
-          projects: splitList(projects, /,/),
-        },
-      });
-      toastManager.add({ type: "success", title: "Saved" });
+      await updateBot.mutateAsync({ botId: bot.id, patch: { name: next } });
     } catch (error) {
-      toastManager.add({ type: "error", title: "Not saved", description: errorText(error) });
+      setName(bot.name);
+      toastManager.add({ type: "error", title: "Name not saved", description: errorText(error) });
     }
   };
 
-  const remove = async () => {
-    if (!confirmDelete) {
-      setConfirmDelete(true);
-      return;
-    }
-    try {
-      await deleteBot.mutateAsync(bot.id);
-      toastManager.add({ type: "success", title: `${bot.name} deleted` });
-      void navigate({ to: "/bots" });
-    } catch (error) {
-      toastManager.add({ type: "error", title: "Not deleted", description: errorText(error) });
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") event.currentTarget.blur();
+    if (event.key === "Escape") {
+      setName(bot.name);
+      event.currentTarget.blur();
     }
   };
 
   return (
-    <>
-      <form
-        onSubmit={(event) => void save(event)}
-        className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5"
-        data-testid="bot-settings-general"
+    <div className="flex items-center gap-3.5" data-testid="bot-settings-identity">
+      <button
+        type="button"
+        onClick={() => setFaceOpen(true)}
+        aria-label={`Change ${bot.name}'s face`}
+        title="Change face"
+        data-testid="bot-settings-face"
+        className="cursor-pointer rounded-full transition-opacity hover:opacity-80"
       >
-        <label className="flex flex-col gap-1.5 text-xs font-medium text-foreground">
-          Name
-          <Input value={name} onChange={(event) => setName(event.target.value)} />
-        </label>
-        <label className="flex flex-col gap-1.5 text-xs font-medium text-foreground">
-          What it does
-          <Textarea value={role} onChange={(event) => setRole(event.target.value)} rows={3} />
-        </label>
-        <label className="flex flex-col gap-1.5 text-xs font-medium text-foreground">
-          <span>
-            Character <span className="font-normal text-muted-foreground">how it talks</span>
-          </span>
-          <Input
-            value={character}
-            onChange={(event) => setCharacter(event.target.value)}
-            placeholder="Direct · Brief · Nerdy"
-          />
-        </label>
-        <label className="flex flex-col gap-1.5 text-xs font-medium text-foreground">
-          <span>
-            Duties <span className="font-normal text-muted-foreground">one per line</span>
-          </span>
-          <Textarea value={duties} onChange={(event) => setDuties(event.target.value)} rows={3} />
-        </label>
-        <label className="flex flex-col gap-1.5 text-xs font-medium text-foreground">
-          <span>
-            Projects <span className="font-normal text-muted-foreground">comma-separated</span>
-          </span>
-          <Input value={projects} onChange={(event) => setProjects(event.target.value)} />
-        </label>
-        <div className="flex justify-end">
-          <PrimaryButton type="submit" disabled={updateBot.isPending || !name.trim()}>
-            {updateBot.isPending ? "Saving…" : "Save"}
-          </PrimaryButton>
-        </div>
-      </form>
-      <div className="flex items-center justify-between gap-4 px-1">
-        <p className="text-[13px] text-muted-foreground">
-          {confirmDelete
-            ? `Delete ${bot.name} with its conversation and memory?`
-            : "Deleting removes the conversation and memory."}
-        </p>
-        <div className="flex items-center gap-3">
-          {confirmDelete ? (
-            <TextAction onClick={() => setConfirmDelete(false)}>Cancel</TextAction>
-          ) : null}
-          <TextAction
-            disabled={deleteBot.isPending}
-            onClick={() => void remove()}
-            data-testid="bot-settings-delete"
-            className={confirmDelete ? "text-destructive hover:text-destructive" : undefined}
-          >
-            {confirmDelete ? "Delete" : "Delete bot"}
-          </TextAction>
-        </div>
-      </div>
-    </>
+        <BotMonogram name={bot.name} bot={bot} size="lg" />
+      </button>
+      <input
+        value={name}
+        onChange={(event) => setName(event.target.value)}
+        onBlur={() => void saveName()}
+        onKeyDown={onKeyDown}
+        aria-label="Name"
+        spellCheck={false}
+        data-testid="bot-settings-name"
+        className="min-w-0 flex-1 rounded-md bg-transparent px-1 text-xl font-semibold tracking-[-0.01em] text-foreground outline-none hover:bg-muted/40 focus:bg-muted/40"
+      />
+      <BotFacePicker bot={bot} open={faceOpen} onOpenChange={setFaceOpen} />
+    </div>
   );
 }
 
-function AccessTab(props: { readonly bot: BotProfile }) {
+function BotSettingsScreen(props: { readonly bot: BotProfile; readonly tab: BotSettingsTab }) {
   const { bot } = props;
-  const computers = useConnectedComputers();
-  const { updateBot } = useBotMutations();
-  const allowAll = bot.allowed_computers.includes("*");
-  const hands = useMemo(
-    () => [
-      ...BUILTIN_HANDS,
-      ...computers.map((comp) => ({ id: handIdForComputer(comp), label: comp.name })),
-    ],
-    [computers],
-  );
-  const defaultHand = bot.default_hand ?? "ephemeral";
-
-  const save = async (patch: Parameters<typeof updateBot.mutateAsync>[0]["patch"]) => {
-    try {
-      await updateBot.mutateAsync({ botId: bot.id, patch });
-    } catch (error) {
-      toastManager.add({ type: "error", title: "Not saved", description: errorText(error) });
-    }
-  };
-
-  const toggleComputer = (handId: string, on: boolean) => {
-    const current = allowAll ? [] : bot.allowed_computers;
-    const next = on ? [...new Set([...current, handId])] : current.filter((id) => id !== handId);
-    void save({ allowed_computers: next });
-  };
+  const [extra, setExtra] = useState<BotSettingsExtra | null>(() => extraOf(props.tab));
+  useEffect(() => setExtra(extraOf(props.tab)), [props.tab]);
 
   return (
     <>
-      <BotConnectorsSection bot={bot} />
-      <Uno2Section label="Where tasks run" testId="bot-settings-computers">
-        <Uno2Row
-          title="By default"
-          description="Unless a task needs a specific computer."
-          trailing={
-            <select
-              aria-label="Default place for tasks"
-              value={hands.some((hand) => hand.id === defaultHand) ? defaultHand : "ephemeral"}
-              onChange={(event) => void save({ default_hand: event.target.value })}
-              className="h-8 max-w-48 rounded-lg border border-border bg-background px-2 text-[13px] text-foreground outline-none"
-              data-testid="bot-default-hand"
-            >
-              {hands.map((hand) => (
-                <option key={hand.id} value={hand.id}>
-                  {hand.label}
-                </option>
-              ))}
-            </select>
-          }
-        />
-        <Uno2Row
-          title="Any connected computer"
-          description="Turn off to pick computers one by one."
-          trailing={
-            <Switch
-              checked={allowAll}
-              aria-label="Any connected computer"
-              onCheckedChange={(checked) =>
-                void save({
-                  allowed_computers: checked ? ["*"] : computers.map(handIdForComputer),
-                })
-              }
-              className={CALM_SWITCH_CLASS}
-            />
-          }
-        />
-        {!allowAll
-          ? computers.map((comp) => {
-              const handId = handIdForComputer(comp);
-              return (
-                <Uno2Row
-                  key={comp.id}
-                  title={comp.name}
-                  description={comp.detail}
-                  trailing={
-                    <Switch
-                      checked={bot.allowed_computers.includes(handId)}
-                      aria-label={`${bot.name} may use ${comp.name}`}
-                      onCheckedChange={(checked) => toggleComputer(handId, Boolean(checked))}
-                      className={CALM_SWITCH_CLASS}
-                    />
-                  }
-                />
-              );
-            })
-          : null}
-      </Uno2Section>
+      <BotRoleSection bot={bot} />
+      <BotProjectsSection bot={bot} />
+      <BotRoutingSection bot={bot} />
+      <BotRunOnSection bot={bot} />
+      <BotCanUseSection bot={bot} />
 
-      <Uno2Section
-        label="AI"
-        aside={
-          <Link to="/settings/ai" className="transition-colors hover:text-foreground">
-            Your AI accounts
-          </Link>
-        }
-      >
-        <Uno2Row
-          title="Background tasks"
-          description="Fast for quick changes, Thorough for careful work."
-          trailing={
-            <div className="flex rounded-lg border border-border p-0.5">
-              {(["coder", "deep"] as const).map((tier) => (
-                <button
-                  key={tier}
-                  type="button"
-                  aria-pressed={bot.model_roles.worker === tier}
-                  onClick={() => void save({ worker_tier: tier })}
-                  className={cn(
-                    "h-7 cursor-pointer rounded-md px-2.5 text-[13px] transition-colors",
-                    bot.model_roles.worker === tier
-                      ? "bg-muted font-medium text-foreground"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {TIER_LABEL[tier]}
-                </button>
-              ))}
-            </div>
-          }
-        />
-        {(bot.routing_rules ?? []).map((rule) => {
-          const modelName = friendlyModelLabel(rule.model);
-          const tierName = TIER_LABEL[rule.tier] ?? rule.tier;
-          return (
-            <Uno2Row
-              key={rule.task_type}
-              title={rule.task_type}
-              description={rule.note}
-              trailing={
-                <span className="text-[13px] text-muted-foreground">
-                  {modelName ? `${modelName} · ${tierName}` : tierName}
-                </span>
-              }
-            />
-          );
-        })}
-      </Uno2Section>
+      <nav className="flex items-center gap-1 px-1 text-[13px]" aria-label="More settings">
+        {EXTRAS.map((item, index) => (
+          <span key={item.id} className="flex items-center gap-1">
+            {index > 0 ? <span className="text-muted-foreground/50">·</span> : null}
+            <button
+              type="button"
+              aria-expanded={extra === item.id}
+              onClick={() => setExtra((prev) => (prev === item.id ? null : item.id))}
+              data-testid={`bot-settings-link-${item.id}`}
+              className={cn(
+                "cursor-pointer rounded-md px-1 transition-colors",
+                extra === item.id
+                  ? "font-medium text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {item.label}
+            </button>
+          </span>
+        ))}
+      </nav>
+      {extra === "telegram" ? <BotTelegramSection bot={bot} /> : null}
+      {extra === "schedules" ? <BotSchedulesSection bot={bot} /> : null}
+      {extra === "memory" ? <BotMemorySection bot={bot} /> : null}
+
+      <BotAdvancedSection bot={bot} />
     </>
   );
 }
@@ -342,14 +175,6 @@ export function BotSettingsView(props: { readonly botId: string; readonly tab: B
   const navigate = useNavigate();
   const { bots, isLoading } = useFluidBots();
   const bot = bots.find((item) => item.id === props.botId) ?? null;
-
-  const selectTab = (tab: BotSettingsTab) =>
-    void navigate({
-      to: "/bots/$botId/settings",
-      params: { botId: props.botId },
-      search: { tab },
-      replace: true,
-    });
 
   return (
     <Uno2Page testId="bot-settings-view" width="wide">
@@ -363,47 +188,25 @@ export function BotSettingsView(props: { readonly botId: string; readonly tab: B
           <ArrowLeftIcon className="size-3.5" />
           Back to {bot?.name ?? "the bot"}
         </Link>
-        <h1 className="text-xl font-semibold tracking-[-0.01em] text-foreground">
-          {bot ? `${bot.name} settings` : "Bot settings"}
-        </h1>
-        <div
-          role="tablist"
-          aria-label="Bot settings"
-          className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-border [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
-          {BOT_SETTINGS_TABS.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={props.tab === tab.id}
-              onClick={() => selectTab(tab.id)}
-              data-testid={`bot-settings-tab-${tab.id}`}
-              className={cn(
-                "shrink-0 cursor-pointer border-b-2 px-2.5 pb-2 text-[13px] transition-colors",
-                props.tab === tab.id
-                  ? "border-foreground font-medium text-foreground"
-                  : "border-transparent text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        {bot ? (
+          <BotIdentity bot={bot} />
+        ) : (
+          <h1 className="text-xl font-semibold tracking-[-0.01em] text-foreground">Bot settings</h1>
+        )}
       </div>
-
       {isLoading ? null : !bot ? (
-        <p className="text-[15px] text-muted-foreground">This bot doesn't exist anymore.</p>
-      ) : props.tab === "access" ? (
-        <AccessTab bot={bot} />
-      ) : props.tab === "schedules" ? (
-        <BotSchedulesSection bot={bot} />
-      ) : props.tab === "telegram" ? (
-        <BotTelegramSection bot={bot} />
-      ) : props.tab === "memory" ? (
-        <BotMemorySection bot={bot} />
+        <>
+          <p className="text-[15px] text-muted-foreground">This bot doesn't exist anymore.</p>
+          <button
+            type="button"
+            onClick={() => void navigate({ to: "/bots" })}
+            className="w-fit cursor-pointer text-[13px] text-muted-foreground hover:text-foreground"
+          >
+            All bots
+          </button>
+        </>
       ) : (
-        <GeneralTab bot={bot} />
+        <BotSettingsScreen bot={bot} tab={props.tab} />
       )}
     </Uno2Page>
   );

@@ -29,6 +29,7 @@ import {
   ChevronRightIcon,
   FolderIcon,
   HouseIcon,
+  LayoutGridIcon,
   PlusIcon,
   RotateCwIcon,
   SettingsIcon,
@@ -78,10 +79,12 @@ import { BotDialogsHost } from "./Uno2SidebarDialogs";
 const NAV_ITEMS: readonly {
   readonly id: Exclude<Uno2TopEntityId, "bots">;
   readonly label: string;
-  readonly to: "/" | "/files";
+  readonly to: "/" | "/apps" | "/files";
   readonly icon: typeof HouseIcon;
 }[] = [
   { id: "home", label: "Home", to: "/", icon: HouseIcon },
+  // Apps opens the Launchpad: every app on every connected computer, each with its ⋯.
+  { id: "apps", label: "Apps", to: "/apps", icon: LayoutGridIcon },
   { id: "files", label: "Files", to: "/files", icon: FolderIcon },
 ];
 

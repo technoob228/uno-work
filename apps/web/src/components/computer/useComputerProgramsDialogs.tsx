@@ -353,6 +353,10 @@ export function useComputerProgramsDialogs(input: ComputerProgramsInput) {
     setStoreOpen,
     openDetails,
     openTile,
+    /** The tile whose settings are open; null — closed. */
+    detailsKey,
+    /** Remove's controls, for a "Remove…" outside the settings (an app's ⋯ menu). */
+    remove,
     dialogs,
   };
 }

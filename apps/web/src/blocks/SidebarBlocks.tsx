@@ -48,13 +48,23 @@ import {
   SparklesIcon,
   XIcon,
 } from "lucide-react";
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { cn } from "../lib/utils";
 import { useOpenApp } from "../navigation/useOpenApp";
 import { useSpaceScope } from "../spaces";
 import { HomeAppWidget } from "../components/computer/home/HomeAppWidget";
+import { ProgramIcon } from "../components/computer/ComputerPrograms";
+import { machineAppActionMutationOptions } from "../components/computer/computerQueries";
+import { toastManager } from "../components/ui/toast";
+import {
+  AppActionsMenu,
+  AppDialogsHost,
+  type AppDialogRequest,
+  type AppMenuActions,
+} from "../components/uno2/AppActions";
 import {
   useHomeThreads,
   useOpenThread,
@@ -89,6 +99,7 @@ import {
   useWidgetApps,
   widgetAppOf,
   widgetWorkspaceBlock,
+  type WidgetApp,
 } from "./catalog";
 import { QuickPinPopover } from "./QuickPinPopover";
 import { SIDEBAR_ROW_CLASS, SIDEBAR_SECTION_LABEL_CLASS, sidebarRowStateClass } from "./sidebarRow";
@@ -234,55 +245,145 @@ export const NeedsYouSidebarBlock = memo(function NeedsYouSidebarBlock() {
   );
 });
 
-// ── Running apps ─────────────────────────────────────────────────────────────
+// ── Apps ─────────────────────────────────────────────────────────────────────
 
 const appOpenUrl = liveAppUrl;
+
+/**
+ * The sidebar's apps: the ones running, plus the person's stopped ones that
+ * can start again — each with its real icon and a ⋯ on hover (Open · Stop /
+ * Start · Remove from sidebar · Details… · Remove…). "Remove from sidebar"
+ * hides the app (it keeps running; Apps lists it under hidden programs).
+ */
+export function sidebarAppItems(apps: ReadonlyArray<WidgetApp>): ReadonlyArray<{
+  readonly item: WidgetApp;
+  readonly url: string | null;
+}> {
+  return apps.flatMap<{ readonly item: WidgetApp; readonly url: string | null }>((item) => {
+    if (item.app.hidden === true) return [];
+    const running = item.app.status === "running";
+    const url = running ? appOpenUrl(item) : null;
+    if (running && url) return [{ item, url }];
+    if (!running && item.app.status === "stopped" && item.app.canStart)
+      return [{ item, url: null }];
+    return [];
+  });
+}
 
 export const RunningAppsSidebarBlock = memo(function RunningAppsSidebarBlock() {
   const apps = useConnectedMachineApps();
   const editing = useWorkspaceUiStore((state) => state.editingSidebar);
-  const { openHere } = useOpenApp();
-  const running = useMemo(
-    () =>
-      apps.flatMap((item) => {
-        if (item.app.status !== "running" || item.app.hidden === true) return [];
-        const url = appOpenUrl(item);
-        return url ? [{ item, url }] : [];
-      }),
-    [apps],
-  );
-  if (running.length === 0 && !editing) return null;
+  const shown = useMemo(() => sidebarAppItems(apps), [apps]);
+  const [dialog, setDialog] = useState<AppDialogRequest | null>(null);
+  const closeDialog = useCallback(() => setDialog(null), []);
+  if (shown.length === 0 && !editing) return null;
   return (
     <section className="flex flex-col gap-0.5" data-testid="block-apps" aria-label="Apps">
       <BlockHeader label="Apps" />
-      {running.length === 0 ? (
+      {shown.length === 0 ? (
         <p className="flex h-[var(--uno-row-h,2rem)] items-center px-2 text-[13px] text-muted-foreground">
           No running apps
         </p>
       ) : (
         <ul role="list" className="flex flex-col gap-px">
-          {running.map(({ item, url }) => (
-            <li key={item.blockId} className="list-none">
-              <button
-                type="button"
-                onClick={() => openHere({ url, name: item.app.name })}
-                title={`${item.app.name} · ${item.computer}`}
-                className={cn(SIDEBAR_ROW_CLASS, sidebarRowStateClass(false))}
-              >
-                <LayoutGridIcon className="size-4 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate">{item.app.name}</span>
-                <span
-                  aria-label="Running"
-                  className="me-1 size-1.5 shrink-0 rounded-full bg-emerald-500"
-                />
-              </button>
-            </li>
+          {shown.map(({ item, url }) => (
+            <SidebarAppRow key={item.blockId} item={item} url={url} onDialog={setDialog} />
           ))}
         </ul>
       )}
+      <AppDialogsHost request={dialog} onDone={closeDialog} />
     </section>
   );
 });
+
+function SidebarAppRow(props: {
+  readonly item: WidgetApp;
+  readonly url: string | null;
+  readonly onDialog: (request: AppDialogRequest) => void;
+}) {
+  const { item, url, onDialog } = props;
+  const { app, environmentId } = item;
+  const { openHere } = useOpenApp();
+  const queryClient = useQueryClient();
+  const action = useMutation(machineAppActionMutationOptions(environmentId, queryClient));
+  const running = app.status === "running";
+  const fail = (title: string) => (error: unknown) =>
+    toastManager.add({
+      type: "error",
+      title,
+      description: error instanceof Error ? error.message : String(error),
+    });
+  const open = url ? () => openHere({ url, name: app.name }) : null;
+  const actions: AppMenuActions = {
+    onOpen: open,
+    power:
+      (running && app.canStop) || (!running && app.canStart)
+        ? {
+            running,
+            busy: action.isPending,
+            onToggle: () =>
+              action.mutate(
+                { appId: app.id, action: running ? "stop" : "start" },
+                {
+                  onError: fail(
+                    running ? `Couldn't stop ${app.name}` : `Couldn't start ${app.name}`,
+                  ),
+                },
+              ),
+          }
+        : null,
+    onHide: () =>
+      action.mutate(
+        { appId: app.id, action: "hide" },
+        {
+          onSuccess: () =>
+            toastManager.add({
+              type: "info",
+              title: `${app.name} is off the sidebar`,
+              description: "It keeps running. Apps shows it again under hidden programs.",
+            }),
+          onError: fail(`Couldn't hide ${app.name}`),
+        },
+      ),
+    onDetails: () => onDialog({ environmentId, appId: app.id, intent: "details" }),
+    onRemove:
+      app.canRemove === true
+        ? () => onDialog({ environmentId, appId: app.id, intent: "remove" })
+        : null,
+  };
+  return (
+    <li className="group/app relative list-none">
+      <button
+        type="button"
+        onClick={() => (open ? open() : actions.onDetails())}
+        title={`${app.name} · ${item.computer}`}
+        className={cn(SIDEBAR_ROW_CLASS, sidebarRowStateClass(false), "pe-8")}
+      >
+        <ProgramIcon
+          name={app.name}
+          icon={app.icon}
+          iconImage={app.iconImage}
+          className="size-4 rounded-[5px] text-[11px] shadow-none ring-0"
+        />
+        <span className={cn("min-w-0 flex-1 truncate", running ? null : "text-muted-foreground")}>
+          {app.name}
+        </span>
+        {running ? (
+          <span
+            aria-label="Running"
+            className="me-1 size-1.5 shrink-0 rounded-full bg-emerald-500 group-hover/app:opacity-0"
+          />
+        ) : null}
+      </button>
+      <AppActionsMenu
+        name={app.name}
+        actions={actions}
+        testId={`sidebar-app-menu-${app.id}`}
+        className="absolute top-1/2 right-1 -translate-y-1/2 opacity-0 group-hover/app:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
+      />
+    </li>
+  );
+}
 
 // ── Pinned (PinnedBlock.tsx) ─────────────────────────────────────────────────
 

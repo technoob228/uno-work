@@ -2,7 +2,7 @@
  * The pieces every Work 2.0 Settings page shares (Pass 4, five pages in one
  * shell): a page header (title, one muted line, actions on the right), a calm
  * segmented pill bar for the page's tabs, and a compact computer picker for
- * pages whose content belongs to one computer.
+ * the parts that belong to one computer (Settings → AI → Advanced, Computers).
  *
  * @module components/uno2/unifiedSettingsLayout
  */
@@ -36,7 +36,7 @@ export interface SegmentedTab<T extends string> {
   readonly label: ReactNode;
 }
 
-/** `Providers & routing | Models & skills`: one quiet pill bar, the active tab raised. */
+/** `General | Appearance | Keyboard`: one quiet pill bar, the active tab raised. */
 export function SegmentedTabs<T extends string>(props: {
   readonly tabs: ReadonlyArray<SegmentedTab<T>>;
   readonly value: T;

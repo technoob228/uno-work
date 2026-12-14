@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  AI_SOURCE_DEFAULT_MODELS,
   classifyAISourceRail,
   createAISourcesClient,
   createDemoAISourcesStore,
@@ -10,9 +11,15 @@ import {
   formatCooldownRemaining,
   groupSourcesByProvider,
   normalizeAISourcesSnapshot,
+  orderSourcesForList,
   partitionSourcesByRail,
+  planLimitsProviderOf,
+  planUsedPercent,
   selectSourcesForRole,
   sourceHostKind,
+  sourcePlaceLine,
+  sourceRowTitle,
+  sourceStateWords,
   validateCreateAISourceInput,
 } from "./aiSourcesClient";
 import type { AISource, ConnectedComputer } from "./types";
@@ -29,7 +36,7 @@ function makeSource(overrides: Partial<AISource>): AISource {
     priority: 10,
     enabled: true,
     roles: ["coder", "deep"],
-    default_model: "claude-sonnet-4.5",
+    default_model: "claude-opus-5.5",
     base_url: "",
     harness_host_box_id: null,
     status: "ready",
@@ -158,7 +165,7 @@ describe("AI Sources routing policy & multi-account spillover", () => {
         account_tag: "work",
         priority: 10,
         roles: ["coder"],
-        default_model: "claude-sonnet-4.5",
+        default_model: "claude-opus-5.5",
       }),
     ).toContain("computer");
 
@@ -170,7 +177,7 @@ describe("AI Sources routing policy & multi-account spillover", () => {
         account_tag: "work",
         priority: 10,
         roles: ["coder"],
-        default_model: "claude-sonnet-4.5",
+        default_model: "claude-opus-5.5",
         harness_host_box_id: 101,
       }),
     ).toBeNull();
@@ -468,5 +475,89 @@ describe("describeTokenVmStatus", () => {
       BASE_TIME,
     );
     expect(line).not.toMatch(/remote_cow|harness_host|token_vm|oauth_gateway/);
+  });
+});
+
+describe("Your AI: one list, a row per account", () => {
+  it("never defaults to Sonnet", async () => {
+    expect(AI_SOURCE_DEFAULT_MODELS.anthropic).toBe("claude-opus-5.5");
+    const { sources } = await createDemoAISourcesStore().getSnapshot();
+    expect(JSON.stringify(sources)).not.toMatch(/sonnet/i);
+  });
+
+  it("titles a row by provider and plan", () => {
+    expect(sourceRowTitle(makeSource({ label: "Claude · Work Max" }))).toBe("Claude · Work Max");
+    expect(sourceRowTitle(makeSource({ label: "Claude", account_tag: "work" }))).toBe(
+      "Claude · Work",
+    );
+    expect(sourceRowTitle(makeSource({ label: "", account_tag: "" }))).toBe("Claude");
+  });
+
+  it("says Resting with the minutes left, Paused, or Sign in again; nothing when ready", () => {
+    const resting = makeSource({
+      status: "cooldown",
+      cooldown_until: new Date(BASE_TIME + 14 * 60_000 + 5_000).toISOString(),
+    });
+    expect(sourceStateWords(resting, BASE_TIME)).toBe("Resting · 14m");
+    expect(sourceStateWords(makeSource({ enabled: false }), BASE_TIME)).toBe("Paused");
+    expect(sourceStateWords(makeSource({ status: "auth_required" }), BASE_TIME)).toBe(
+      "Sign in again",
+    );
+    expect(sourceStateWords(makeSource({}), BASE_TIME)).toBeNull();
+  });
+
+  it("says where Uno keeps a sign-in without the system's words", () => {
+    const tokenVm = makeSource({
+      kind: "harness_host",
+      harness_host_box_id: 101,
+      harness_host_label: "harness-box",
+      host_kind: "token_vm",
+    });
+    expect(sourcePlaceLine(tokenVm)).toBe("Kept in Uno cloud");
+    expect(
+      sourcePlaceLine(
+        makeSource({ kind: "harness_host", harness_host_label: "token-vm-2", host_kind: null }),
+      ),
+    ).toBe("Kept in Uno cloud");
+    expect(
+      sourcePlaceLine(
+        makeSource({ kind: "harness_host", harness_host_label: "MacBook Pro", host_kind: "mac" }),
+      ),
+    ).toBe("On MacBook Pro");
+    expect(sourcePlaceLine(makeSource({ secret_hint: "...k9a2" }))).toBe("API key ···k9a2");
+    expect(sourcePlaceLine(makeSource({ kind: "oauth_gateway" }))).toBe("Signed in");
+    const lines = [tokenVm, makeSource({ kind: "harness_host", host_kind: "mac" })].map((source) =>
+      sourcePlaceLine(source),
+    );
+    expect(lines.join(" ")).not.toMatch(/VM|Sterile|sandbox|harness|Dedicated/i);
+  });
+
+  it("reads plan limits only for Claude and ChatGPT sign-ins, short window first", () => {
+    expect(planLimitsProviderOf({ provider: "anthropic", kind: "harness_host" })).toBe("claude");
+    expect(planLimitsProviderOf({ provider: "openai", kind: "harness_host" })).toBe("chatgpt");
+    expect(planLimitsProviderOf({ provider: "anthropic", kind: "api_key" })).toBeNull();
+    expect(planLimitsProviderOf({ provider: "gemini", kind: "harness_host" })).toBeNull();
+    expect(
+      planUsedPercent([
+        { kind: "weekly", usedPercent: 80 },
+        { kind: "session", usedPercent: 37.6 },
+      ]),
+    ).toBe(38);
+    expect(
+      planUsedPercent([
+        { kind: "weekly", usedPercent: 12 },
+        { kind: "other", usedPercent: 40 },
+      ]),
+    ).toBe(40);
+    expect(planUsedPercent([])).toBeNull();
+  });
+
+  it("lists what Uno tries first on top", () => {
+    const list = orderSourcesForList([
+      makeSource({ id: "b", label: "B", priority: 20 }),
+      makeSource({ id: "a2", label: "Z", priority: 10 }),
+      makeSource({ id: "a1", label: "A", priority: 10 }),
+    ]);
+    expect(list.map((source) => source.id)).toEqual(["a1", "a2", "b"]);
   });
 });

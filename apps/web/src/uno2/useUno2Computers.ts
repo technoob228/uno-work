@@ -92,10 +92,7 @@ export const useThinHandsStore = create<ThinHandsState>((set) => ({
 
 // ── Persistent computers vs. background boxes ──────────────────────────────
 
-type PartitionRow = Pick<
-  MachineRow,
-  "kind" | "status" | "isSavedConnection" | "isPrimary"
-> & {
+type PartitionRow = Pick<MachineRow, "kind" | "status" | "isSavedConnection" | "isPrimary"> & {
   readonly label?: string | undefined;
   readonly box: { readonly status: string; readonly workMachine?: boolean | undefined } | null;
 };
@@ -244,22 +241,41 @@ export function useConnectedComputersSummary(): ConnectedComputersSummary {
   }, [allMachineRows, myComputers.computers, primaryDescriptor, runtimeById, thinHands]);
 }
 
-/** Built-in places a task can run that aren't one of the person's computers. */
+/**
+ * The machines that keep the account's AI sign-ins (`isHarnessHost`, or a
+ * `token-vm` / `sterile-token` name) are part of the account's base, not one
+ * of the person's computers: Home, Settings and pickers never list them.
+ */
+export function isInvisibleBaseHost(computer: {
+  readonly name: string;
+  readonly isHarnessHost?: boolean | undefined;
+}): boolean {
+  if (computer.isHarnessHost) return true;
+  const lower = computer.name.toLowerCase();
+  return lower.includes("token-vm") || lower.includes("sterile-token");
+}
+
+/**
+ * Built-in places a task can run that aren't one of the person's computers.
+ * To the person both are the account's own cloud: "Uno cloud".
+ */
+export const UNO_CLOUD_LABEL = "Uno cloud";
+
 export const BUILTIN_HANDS: readonly { readonly id: string; readonly label: string }[] = [
-  { id: "ephemeral", label: "Cloud sandbox" },
-  { id: "spark", label: "Spark" },
+  { id: "ephemeral", label: UNO_CLOUD_LABEL },
+  { id: "spark", label: UNO_CLOUD_LABEL },
 ];
 
 /**
- * `ephemeral` → Cloud sandbox, `spark` → Spark, `computer:<id>` → the
- * computer's name when known (by id, environment or box number), else
- * `Computer <id>`. Never the raw `computer:` prefix.
+ * `ephemeral` / `spark` → Uno cloud, `computer:<id>` → the computer's name
+ * when known (by id, environment or box number), else `Computer <id>`. Never
+ * the raw `computer:` prefix.
  */
 export function handLabel(
   hand: string | null | undefined,
   computers: readonly Pick<ConnectedComputer, "id" | "name" | "environmentId" | "boxId">[] = [],
 ): string {
-  if (!hand) return "Cloud sandbox";
+  if (!hand) return UNO_CLOUD_LABEL;
   if (hand === "*") return "Any computer";
   const builtin = BUILTIN_HANDS.find((item) => item.id === hand);
   if (builtin) return builtin.label;

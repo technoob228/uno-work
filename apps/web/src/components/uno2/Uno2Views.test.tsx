@@ -31,11 +31,16 @@ vi.mock("../ui/sidebar", () => ({
 // Apps (`/apps`): the real Launchpad grid and sites list, with the App Store
 // and an app's settings mounted in place — each stubbed to a marker here.
 vi.mock("../sites/AppsGrid", () => ({
-  AppsGrid: (props: { onOpenStore?: () => void; onOpenDetails?: () => void }) => (
+  AppsGrid: (props: {
+    onOpenStore?: () => void;
+    onOpenDetails?: () => void;
+    tileMenu?: unknown;
+  }) => (
     <div
       data-testid="apps-grid-stub"
       data-inline-store={String(typeof props.onOpenStore === "function")}
       data-inline-details={String(typeof props.onOpenDetails === "function")}
+      data-tile-menu={String(typeof props.tileMenu === "function")}
     />
   ),
 }));
@@ -54,10 +59,17 @@ vi.mock("../sites/useWorkSites", () => ({
 
 vi.mock("../computer/useComputerProgramsDialogs", () => ({
   useComputerProgramsDialogs: () => ({
+    tiles: [],
     openDetails: vi.fn(),
+    openTile: vi.fn(),
+    detailsKey: null,
     setStoreOpen: vi.fn(),
     storeAvailable: true,
     appsQuery: { isFetched: true },
+    machineAppsQuery: { isFetched: true, data: { apps: [] } },
+    appAction: { mutate: vi.fn(), isPending: false },
+    primary: { run: vi.fn() },
+    remove: { pending: false, error: null, onReset: vi.fn(), onRemove: vi.fn() },
     dialogs: <div data-testid="program-dialogs-stub" />,
   }),
 }));
@@ -93,10 +105,10 @@ vi.mock("../../localComputer/useMyComputers", () => ({
 
 const { AISourcesView } = await import("./AISourcesView");
 const { ComputersView, describeBackgroundBoxes } = await import("./ComputersView");
-const { FluidAppsView } = await import("./FluidAppsView");
+const { FluidAppsView, otherAppComputers } = await import("./FluidAppsView");
 
 describe("Uno Work 2.0 screens", () => {
-  it("renders AISourcesView with accounts and four routing rows", async () => {
+  it("renders AISourcesView as one Your AI list with one Connect", async () => {
     const demo = createDemoAISourcesStore();
     const snapshot = await demo.getSnapshot();
     const queryClient = new QueryClient({
@@ -110,49 +122,17 @@ describe("Uno Work 2.0 screens", () => {
       </QueryClientProvider>,
     );
 
-    expect(html).toContain(
-      "Connect your accounts once and use them across every bot and computer.",
-    );
-    expect(html).toContain("Add source");
-    expect(html).toContain("Work Max");
-    expect(html).toContain("Cooling down");
-    expect(html).toContain("Quick replies");
-    expect(html).toContain("Coding");
-    expect(html).toContain("Deep thinking");
-    expect(html).toContain("Memory");
-    expect(html).not.toMatch(/[А-Яа-яЁё]/);
-  });
-
-  it("splits AISourcesView into the API rail and the subscription rail", async () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    queryClient.setQueryData(
-      uno2QueryKeys.aiSources,
-      await createDemoAISourcesStore().getSnapshot(),
-    );
-
-    const html = renderToStaticMarkup(
-      <QueryClientProvider client={queryClient}>
-        <AISourcesView />
-      </QueryClientProvider>,
-    );
-
-    const api = html.indexOf('data-testid="ai-rail-api"');
-    const subscription = html.indexOf('data-testid="ai-rail-subscription"');
-    const routing = html.indexOf('data-testid="ai-sources-policy-section"');
-    expect(html.indexOf('data-testid="ai-sources-list-section"')).toBeGreaterThan(-1);
-    expect(api).toBeGreaterThan(-1);
-    expect(subscription).toBeGreaterThan(api);
-    expect(routing).toBeGreaterThan(subscription);
-    expect(html.slice(api, subscription)).toContain("OpenAI");
-    expect(html.slice(subscription, routing)).toContain(
-      "Work Max · harness-box · Dedicated IP · Sterile · Remote sandbox",
-    );
-    expect(html.slice(subscription, routing)).toContain(
-      "Personal Pro · MacBook Pro · Cooling down",
-    );
-    expect(html).toContain("Add API key");
-    expect(html).toContain("Connect subscription");
+    expect(html).toContain("Connect your AI once. Every bot on your account can use it.");
+    expect(html).toContain('data-testid="connect-ai-btn"');
+    expect(html).toContain('data-testid="your-ai-section"');
+    expect(html).toContain("Claude · Work Max");
+    expect(html).toContain("Resting · 14m");
+    // Routing is per bot now; the account default lives in Settings → AI → Advanced.
+    expect(html).not.toContain('data-testid="ai-sources-policy-section"');
+    expect(html).not.toContain('data-testid="ai-rail-api"');
+    expect(html).not.toMatch(/Token VM|Sterile|sandbox|0 VMs|Personal subscription/);
     expect(html).not.toMatch(/remote_cow|harness_host|oauth_gateway|token_vm/);
+    expect(html).not.toMatch(/[А-Яа-яЁё]/);
   });
 
   it("renders ComputersView as one list without protocol jargon", () => {
@@ -186,6 +166,8 @@ describe("Uno Work 2.0 screens", () => {
     expect(html).toContain('data-testid="apps-grid-stub"');
     expect(html).toContain('data-inline-store="true"');
     expect(html).toContain('data-inline-details="true"');
+    // Every tile has the same ⋯ as the sidebar's apps.
+    expect(html).toContain('data-tile-menu="true"');
     expect(html).toContain('data-testid="program-dialogs-stub"');
     // A clean header: the computer lives in Settings, Terminal in ⌘K.
     expect(html).not.toContain("workspace-computer-controls");
@@ -201,6 +183,30 @@ describe("Uno Work 2.0 screens", () => {
     expect(html).not.toMatch(/Uno Cut|Uno Docs|Device Deck/);
     expect(html).not.toContain("bg-gradient-to-br");
     expect(html).not.toMatch(/[А-Яа-яЁё]/);
+  });
+
+  it("lists the apps of every other connected computer, not the base machines", () => {
+    const base = {
+      kind: "cloud_vm",
+      status: "online",
+      protocol: null,
+      serverVersion: null,
+      detail: "",
+      capabilities: [],
+      boxId: null,
+      source: "daemon",
+    } as const;
+    const others = otherAppComputers(
+      [
+        { ...base, id: "a", name: "this", environmentId: "env-a" },
+        { ...base, id: "b", name: "office", environmentId: "env-b" },
+        { ...base, id: "c", name: "token-vm", environmentId: "env-c" },
+        { ...base, id: "d", name: "asleep", environmentId: "env-d", status: "idle" },
+        { ...base, id: "e", name: "thin", environmentId: null, source: "thin-connect" },
+      ],
+      "env-a",
+    );
+    expect(others.map((computer) => computer.name)).toEqual(["office"]);
   });
 
   it("shows the sites on ?tab=sites, inside Apps", () => {

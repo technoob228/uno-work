@@ -58,7 +58,7 @@ export const AI_SOURCE_PROVIDER_SHORT: Readonly<Record<AISourceProvider, string>
 
 export const AI_SOURCE_DEFAULT_MODELS: Readonly<Record<AISourceProvider, string>> = {
   gemini: "gemini-3-flash",
-  anthropic: "claude-sonnet-4.5",
+  anthropic: "claude-opus-5.5",
   openai: "gpt-5.3-codex",
   openrouter: "google/gemini-3-flash",
   uno: "uno-smart",
@@ -365,6 +365,92 @@ export function describeTokenVmStatus(
   return `Runs on ${host}`;
 }
 
+// ── "Your AI": one list, a row per account (Settings → AI, Misha 14.12) ──────
+
+/** `Claude · Work Max`: the provider, then the plan or whose account it is. */
+export function sourceRowTitle(
+  source: Pick<AISource, "label" | "provider" | "account_tag">,
+): string {
+  const [head, ...rest] = source.label.split(" · ");
+  const title = head?.trim() || AI_SOURCE_PROVIDER_SHORT[source.provider];
+  const detail =
+    rest.join(" · ").trim() ||
+    (source.account_tag
+      ? source.account_tag.charAt(0).toUpperCase() + source.account_tag.slice(1)
+      : "");
+  return detail ? `${title} · ${detail}` : title;
+}
+
+/**
+ * The words on the right of a row when the account isn't simply working:
+ * `Resting · 14m` (its limit ran out, back in 14 minutes), `Paused`,
+ * `Sign in again`. Null when it is ready.
+ */
+export function sourceStateWords(source: AISource, nowMs: number = Date.now()): string | null {
+  const status = effectiveSourceStatus(source, nowMs);
+  if (status === "disabled") return "Paused";
+  if (status === "auth_required") return "Sign in again";
+  if (status === "cooldown") {
+    const left = formatCooldownRemaining(source.cooldown_until, nowMs);
+    return left ? `Resting · ${left.split(" ")[0]}` : "Resting";
+  }
+  return null;
+}
+
+/** A host name that is one of the account's base machines, not a computer of the person. */
+const BASE_HOST_NAME = /(token[-_\s]?vm|sterile-token|harness)/i;
+
+/**
+ * The small line under a row: where Uno keeps the sign-in (the person never
+ * picks it here) or what the account is. `Kept in Uno cloud`, `On MacBook Pro`,
+ * `API key ···k9a2`, `Signed in`.
+ */
+export function sourcePlaceLine(source: AISource, computers: readonly HostComputer[] = []): string {
+  if (source.kind === "api_key") {
+    return source.secret_hint ? `API key ${source.secret_hint.replace(/^\.+/, "···")}` : "API key";
+  }
+  if (source.kind !== "harness_host") return "Signed in";
+  const kind = sourceHostKind(source, computers);
+  const computer = findSourceHostComputer(source, computers);
+  const name = source.harness_host_label?.trim() || computer?.name || null;
+  if (
+    kind === "token_vm" ||
+    computer?.isHarnessHost === true ||
+    (name && BASE_HOST_NAME.test(name))
+  ) {
+    return "Kept in Uno cloud";
+  }
+  if (kind === "mac") return `On ${name ?? "your Mac"}`;
+  return `On ${name ?? "your computer"}`;
+}
+
+/** Which plan's limits a row can show (Claude Code / Codex sign-ins report them). */
+export function planLimitsProviderOf(
+  source: Pick<AISource, "provider" | "kind">,
+): "claude" | "chatgpt" | null {
+  if (source.kind !== "harness_host") return null;
+  if (source.provider === "anthropic") return "claude";
+  if (source.provider === "openai") return "chatgpt";
+  return null;
+}
+
+/** How much of the plan is used now: the short window first (it is what runs out), else the most used. */
+export function planUsedPercent(
+  windows: ReadonlyArray<{ readonly kind: string; readonly usedPercent: number }>,
+): number | null {
+  if (windows.length === 0) return null;
+  const session = windows.find((window) => window.kind === "session");
+  const value = session
+    ? session.usedPercent
+    : Math.max(...windows.map((window) => window.usedPercent));
+  return Math.round(value);
+}
+
+/** The list order: what Uno tries first on top (lower priority number), then by name. */
+export function orderSourcesForList(sources: readonly AISource[]): readonly AISource[] {
+  return sources.toSorted((a, b) => a.priority - b.priority || a.label.localeCompare(b.label));
+}
+
 export function validateCreateAISourceInput(input: CreateAISourceInput): string | null {
   if (!input.label.trim()) return "Give this account a name.";
   if (!input.account_tag.trim()) return "Say whose account this is, for example personal or work.";
@@ -419,7 +505,7 @@ function seedDemoAISources(): AISourcesSnapshot {
         priority: 10,
         enabled: true,
         roles: ["coder", "deep"],
-        default_model: "claude-sonnet-4.5",
+        default_model: "claude-opus-5.5",
         base_url: "",
         harness_host_box_id: 101,
         computer_id: "harness-box",
@@ -443,7 +529,7 @@ function seedDemoAISources(): AISourcesSnapshot {
         priority: 20,
         enabled: true,
         roles: ["coder", "deep"],
-        default_model: "claude-sonnet-4.5",
+        default_model: "claude-opus-5.5",
         base_url: "",
         harness_host_box_id: null,
         computer_id: "macbook-pro",

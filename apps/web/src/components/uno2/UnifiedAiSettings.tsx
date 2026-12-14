@@ -1,125 +1,114 @@
 /**
- * Work 2.0 Settings → AI (Pass 4): ONE page for every way AI reaches Uno.
+ * Work 2.0 Settings → AI (Misha 14.12: "опять усложнил, понатыкал лишних
+ * групп сверху"): ONE page, one list.
  *
- * - Providers & routing: first the two rails, in one screen — "API & Uno AI"
- *   (keys and Uno AI, no always-on computer; the picked computer's Uno AI
- *   balance on top) and "Personal subscription" (Claude / ChatGPT on a Sterile
- *   Token VM or a Mac) — then the four routing roles, then the real per-computer
- *   sign-in rows (Claude, ChatGPT, Antigravity, Grok, OpenCode, Cursor — the
- *   same code as v1 Settings → AI).
- * - Models & skills: default models, new-chat access, AI plans, skills, other
- *   harnesses and provider keys.
+ * - Your AI: a row per account (Claude · Max, ChatGPT, Gemini, API keys, Uno
+ *   AI with the account's balance) — usage or "Resting · 14m" on the right,
+ *   ⋯ for priority and Remove. One "Connect" on top: Claude / ChatGPT /
+ *   Gemini / API key; where a plan's sign-in lives, Uno decides.
+ * - Advanced, folded: everything that used to be on the first level and is
+ *   still needed — sign-ins per computer (with its computer picker), the
+ *   account's default routing (roles and Think), and models & skills (default
+ *   models, new-chat access, AI plans, skills, other agents, provider keys).
+ *   Nothing is mounted until Advanced is opened.
  *
- * Sign-in and models belong to one computer: the picker in the tab bar picks
- * it (the Settings scope `?machine=`), so every block below follows it.
+ * Routing is set per bot (the bot's "How it works"); the account's default
+ * stays here, in Advanced.
  *
  * @module components/uno2/UnifiedAiSettings
  */
 import type { EnvironmentId } from "@t3tools/contracts";
-import { PlusIcon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
 
+import { cn } from "../../lib/utils";
 import { AiProviderKeysSection } from "../settings/AiProviderKeysSection";
 import { AiPlansSection } from "../settings/AiPlansSection";
-import { AiProvidersSignInSection, useUnoAiKey } from "../settings/AiProvidersSignIn";
+import { AiProvidersSignInSection } from "../settings/AiProvidersSignIn";
 import { DefaultModelRoles } from "../settings/DefaultModelRoles";
 import { HarnessesSettingsPanel } from "../settings/HarnessesSettingsPanel";
 import { NewChatAccessRow, NewChatModelRow } from "../settings/NewChatDefaultsRows";
 import { useSettingsScope, useSettingsTargetMachine } from "../settings/SettingsScopeContext";
-import { UnoGatewayBalance } from "../settings/SettingsPanels";
 import { SkillsSettings } from "../settings/SkillsSettings";
 import { SettingsPageContainer, SettingsSection } from "../settings/settingsLayout";
 import {
-  AddAISourceDialog,
-  AISourcesAccountsSection,
   AISourcesRoutingSection,
+  ConnectAIMenu,
+  useConnectDialog,
+  YourAISection,
 } from "./AISourcesView";
-import type { AISourceRail } from "../../uno2/aiSourcesClient";
-import { QuietButton, Uno2Row } from "./uno2Layout";
-import { ComputerPicker, SegmentedTabs, UnifiedSettingsHeader } from "./unifiedSettingsLayout";
+import { ComputerPicker, UnifiedSettingsHeader } from "./unifiedSettingsLayout";
 
-export type UnifiedAiTab = "providers" | "models";
-
-const AI_TABS = [
-  { id: "providers", label: "Providers & routing" },
-  { id: "models", label: "Models & skills" },
-] as const;
-
-export function UnifiedAiSettings() {
-  const [tab, setTab] = useState<UnifiedAiTab>("providers");
-  const [addOpen, setAddOpen] = useState(false);
-  const [addRail, setAddRail] = useState<AISourceRail>("api");
-  const openAdd = (rail: AISourceRail) => {
-    setAddRail(rail);
-    setAddOpen(true);
-  };
-  const { allEnvironments, selectScope } = useSettingsScope();
-  const { environmentId, isCloud } = useSettingsTargetMachine();
-  const unoAiKey = useUnoAiKey(environmentId);
-  const computerLabel =
-    allEnvironments.find((entry) => entry.environmentId === environmentId)?.label ??
-    "this computer";
+export function UnifiedAiSettings(props: { readonly initialAdvancedOpen?: boolean } = {}) {
+  const connect = useConnectDialog();
+  const [advancedOpen, setAdvancedOpen] = useState(props.initialAdvancedOpen === true);
 
   return (
     <SettingsPageContainer>
       <UnifiedSettingsHeader
         testId="settings-ai"
         title="AI"
-        description="Sign in with your AI plans, add API keys, and set routing across bots and computers."
-        actions={
-          <QuietButton onClick={() => openAdd("api")} data-testid="add-ai-source-btn">
-            <PlusIcon />
-            Add source
-          </QuietButton>
-        }
+        description="Connect your AI once. Every bot on your account can use it."
+        actions={<ConnectAIMenu onPick={connect.open} />}
       />
 
-      <div className="-mt-2 flex flex-wrap items-center justify-between gap-2">
-        <SegmentedTabs
-          label="AI settings"
-          tabs={AI_TABS}
-          value={tab}
-          onChange={setTab}
-          testId="settings-ai-tabs"
-        />
-        <ComputerPicker
-          computers={allEnvironments}
-          value={environmentId}
-          prefix="On"
-          onChange={(machine) => selectScope({ machine })}
-          testId="settings-ai-computer"
+      <YourAISection inSettings onConnect={connect.open} />
+
+      <section className="flex flex-col gap-4" data-testid="settings-ai-advanced">
+        <button
+          type="button"
+          aria-expanded={advancedOpen}
+          onClick={() => setAdvancedOpen((open) => !open)}
+          data-testid="settings-ai-advanced-toggle"
+          className="inline-flex w-fit cursor-pointer items-center gap-1 px-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <ChevronRightIcon
+            className={cn("size-3.5 transition-transform", advancedOpen && "rotate-90")}
+          />
+          Advanced
+        </button>
+        {advancedOpen ? <AdvancedAiSettings /> : null}
+      </section>
+
+      {connect.dialog}
+    </SettingsPageContainer>
+  );
+}
+
+/**
+ * What used to be the page's first level: sign-ins on each computer (the
+ * picker chooses which), the account's default routing, models and skills.
+ */
+function AdvancedAiSettings() {
+  const { allEnvironments, selectScope } = useSettingsScope();
+  const { environmentId, isCloud } = useSettingsTargetMachine();
+  const computerLabel =
+    allEnvironments.find((entry) => entry.environmentId === environmentId)?.label ??
+    "this computer";
+  return (
+    <div className="flex flex-col gap-8" data-testid="settings-ai-advanced-body">
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <p className="text-xs text-muted-foreground">
+            Sign-ins and models below belong to one computer.
+          </p>
+          <ComputerPicker
+            computers={allEnvironments}
+            value={environmentId}
+            prefix="On"
+            onChange={(machine) => selectScope({ machine })}
+            testId="settings-ai-computer"
+          />
+        </div>
+        <AiProvidersSignInSection
+          environmentId={environmentId}
+          computerLabel={computerLabel}
+          showBalance
         />
       </div>
-
-      {tab === "providers" ? (
-        <>
-          <AISourcesAccountsSection
-            inSettings
-            onAdd={openAdd}
-            unoAiRow={
-              unoAiKey ? (
-                <Uno2Row
-                  testId="ai-rail-uno-balance"
-                  title="Uno AI"
-                  description={`AI time, premium credit and balance on ${computerLabel}`}
-                  trailing={<UnoGatewayBalance apiKey={unoAiKey} />}
-                />
-              ) : null
-            }
-          />
-          <AISourcesRoutingSection inSettings />
-          <AiProvidersSignInSection
-            environmentId={environmentId}
-            computerLabel={computerLabel}
-            showBalance={false}
-          />
-        </>
-      ) : (
-        <ModelsAndSkills environmentId={environmentId} isCloud={isCloud} />
-      )}
-
-      <AddAISourceDialog open={addOpen} initialRail={addRail} onOpenChange={setAddOpen} />
-    </SettingsPageContainer>
+      <AISourcesRoutingSection inSettings />
+      <ModelsAndSkills environmentId={environmentId} isCloud={isCloud} />
+    </div>
   );
 }
 

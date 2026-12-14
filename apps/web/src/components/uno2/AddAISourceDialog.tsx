@@ -1,12 +1,15 @@
 /**
- * "Add source": one fork between the two rails (STERILE_TOKEN_VM_SPEC §0).
+ * "Connect" (Settings → AI, Misha 14.12): Claude · ChatGPT · Gemini · API key.
  *
- * - API key / Uno AI: provider, account, key, model, roles — saved as an
- *   `api_key` source. Tasks run in disposable cloud sandboxes; no computer.
- * - Personal subscription: pick (or create in one click) the host the plan
- *   lives on — a Sterile Token VM with its own IP, or the person's Mac — sign
- *   in for real there (`ProviderSetupPane`), then save it as a `harness_host`
- *   source so routing can use and spill over between accounts.
+ * - A plan (Claude, ChatGPT, Gemini): sign in for real (`ProviderSetupPane`)
+ *   where Uno keeps the sign-in — Uno picks the place itself (the account's
+ *   own cloud machine first, then the person's Mac, then another computer)
+ *   and says it in one small line with "Change"; with nowhere yet, one "Set up"
+ *   makes it. Saved as a `harness_host` source so bots can use it.
+ * - An API key: provider, key, model — saved as an `api_key` source.
+ *
+ * Whose account it is, the plan's name and what it is used for are under
+ * "Options", with defaults. The words never show the system's insides.
  *
  * @module components/uno2/AddAISourceDialog
  */
@@ -19,13 +22,12 @@ import { useActiveMachine } from "../../hooks/useActiveMachine";
 import { cn } from "../../lib/utils";
 import { describeMachineError } from "../../machineErrors";
 import type { CreateUnoBoxResult } from "../../unoBoxCreation";
-import { normalizeUnoBoxName, UNO_BOX_NAME_MAX_LENGTH } from "../../unoBoxCreation";
+import { normalizeUnoBoxName } from "../../unoBoxCreation";
 import {
   AI_SOURCE_DEFAULT_MODELS,
   AI_SOURCE_PROVIDER_SHORT,
   AI_SOURCE_ROLE_META,
   AI_SOURCES_ROLES,
-  type AISourceRail,
   hostKindForComputer,
   validateCreateAISourceInput,
 } from "../../uno2/aiSourcesClient";
@@ -73,15 +75,6 @@ function Field(props: {
       </label>
       {props.children}
     </div>
-  );
-}
-
-function StepLabel(props: { readonly step: number; readonly children: ReactNode }) {
-  return (
-    <p className="text-xs font-medium text-foreground">
-      <span className="text-muted-foreground">{props.step} · </span>
-      {props.children}
-    </p>
   );
 }
 
@@ -152,7 +145,7 @@ export const SIGN_IN_PROVIDERS: readonly {
 ];
 
 const NO_COMPUTER_NOTE =
-  "Connect a computer in Settings → Computers to sign in with an AI subscription, or add an API key instead.";
+  "Connect a computer in Settings → Computers to sign in with an AI plan, or add an API key instead.";
 
 /**
  * Whether a kind of source saves an account record. A gateway sign-in does
@@ -191,7 +184,7 @@ export function SignInProviderPanel(props: {
 
   return (
     <div className="flex flex-col gap-3" data-testid="ai-source-signin-panel">
-      <div className="flex flex-wrap gap-1.5">
+      <div className={cn("flex flex-wrap gap-1.5", offered.length < 2 && "hidden")}>
         {offered.map((provider) => (
           <button
             key={provider.driver}
@@ -280,18 +273,32 @@ export function buildApiSourceInput(input: {
   };
 }
 
-// ── Rail B: personal subscription ────────────────────────────────────────────
+// ── A plan: Claude, ChatGPT, Gemini ──────────────────────────────────────────
 
-type SubscriptionDriver = "claudeAgent" | "codex";
-
-const SUBSCRIPTION_DRIVERS: readonly SubscriptionDriver[] = ["claudeAgent", "codex"];
+type SubscriptionDriver = "claudeAgent" | "codex" | "antigravity";
 
 const SUBSCRIPTION_PROVIDER: Readonly<
   Record<SubscriptionDriver, { readonly provider: AISourceProvider; readonly label: string }>
 > = {
   claudeAgent: { provider: "anthropic", label: "Claude" },
   codex: { provider: "openai", label: "ChatGPT" },
+  antigravity: { provider: "gemini", label: "Gemini" },
 };
+
+/** What "Connect" offers, in its order. */
+export type ConnectChoice = "claude" | "chatgpt" | "gemini" | "api";
+
+export const CONNECT_CHOICES: readonly {
+  readonly id: ConnectChoice;
+  readonly label: string;
+  /** The plan's sign-in; null — an API key. */
+  readonly driver: SubscriptionDriver | null;
+}[] = [
+  { id: "claude", label: "Claude", driver: "claudeAgent" },
+  { id: "chatgpt", label: "ChatGPT", driver: "codex" },
+  { id: "gemini", label: "Gemini", driver: "antigravity" },
+  { id: "api", label: "API key", driver: null },
+];
 
 export interface SubscriptionHost {
   readonly id: string;
@@ -313,12 +320,19 @@ function isDedicatedTokenVm(
   );
 }
 
-/** `Sterile Token VM · Dedicated IP`, `Your Mac · Residential IP`, `Cloud computer`, `Server`. */
+/** `Uno cloud · own IP`, `Your Mac`, `Cloud computer`, `Server`. */
 export function describeSubscriptionHost(kind: SubscriptionHost["kind"]): string {
-  if (kind === "token_vm") return "Sterile Token VM · Dedicated IP";
-  if (kind === "mac") return "Your Mac · Residential IP";
+  if (kind === "token_vm") return "Uno cloud · own IP";
+  if (kind === "mac") return "Your Mac";
   if (kind === "cloud_vm") return "Cloud computer";
   return "Server";
+}
+
+/** The one small line under the sign-in: where Uno keeps it. */
+export function subscriptionPlaceLine(host: SubscriptionHost | null): string {
+  if (!host) return "Uno keeps this sign-in in Uno cloud once it is set up.";
+  if (host.kind === "token_vm") return "Uno keeps this sign-in in Uno cloud.";
+  return `Uno keeps this sign-in on ${host.name}.`;
 }
 
 const HOST_ORDER: Readonly<Record<SubscriptionHost["kind"], number>> = {
@@ -328,7 +342,7 @@ const HOST_ORDER: Readonly<Record<SubscriptionHost["kind"], number>> = {
   other: 3,
 };
 
-/** Sterile Token VMs first, then Macs, then general cloud computers and servers. */
+/** The account's own sign-in machines first, then Macs, then other cloud computers and servers. */
 export function subscriptionHostsFrom(
   computers: readonly ConnectedComputer[],
 ): readonly SubscriptionHost[] {
@@ -398,8 +412,9 @@ const CREATE_STAGE_LABEL: Readonly<Record<string, string>> = {
 };
 
 /**
- * One click makes the Token VM (the same billed flow as every Create button):
- * a medium Uno computer with its own IP that only holds AI sign-ins.
+ * One "Set up" makes the place for the sign-in (the same billed flow as every
+ * Create button): a medium Uno computer with its own IP that only keeps AI
+ * sign-ins. Its name is picked for the person.
  */
 function TokenVmCreator(props: {
   readonly environmentId: EnvironmentId | null;
@@ -408,7 +423,6 @@ function TokenVmCreator(props: {
   readonly onBusyChange: (busy: boolean) => void;
 }) {
   const { onCreated, onBusyChange } = props;
-  const [name, setName] = useState(props.defaultName);
   const handleCreated = useCallback(
     ({ status, record }: CreateUnoBoxResult) => {
       onCreated({
@@ -424,49 +438,38 @@ function TokenVmCreator(props: {
   const flow = useCreateUnoBoxFlow(props.environmentId, handleCreated);
   useEffect(() => onBusyChange(flow.isPending), [flow.isPending, onBusyChange]);
   useEffect(() => () => onBusyChange(false), [onBusyChange]);
-  const normalized = normalizeUnoBoxName(name);
+  const name = normalizeUnoBoxName(props.defaultName);
   const canCreate =
-    props.environmentId !== null &&
-    !flow.isPending &&
-    flow.stillStarting === null &&
-    normalized.length > 0;
+    props.environmentId !== null && !flow.isPending && flow.stillStarting === null && name !== "";
 
   if (props.environmentId === null) {
     return (
       <p className="px-1 text-xs text-muted-foreground" data-testid="token-vm-creator-signed-out">
-        Sign in to your Uno account to create a Sterile Token VM, or pick an existing host above.
+        Sign in to your Uno account to set this up, or pick one of your computers above.
       </p>
     );
   }
 
   return (
     <div className="flex flex-col gap-2 px-1" data-testid="token-vm-creator">
-      <div className="flex items-center gap-2">
-        <input
-          aria-label="Token VM name"
-          value={name}
-          maxLength={UNO_BOX_NAME_MAX_LENGTH}
-          disabled={flow.isPending}
-          onChange={(event) => setName(event.target.value)}
-          className={cn(FIELD_CLASS, "h-8 flex-1")}
-        />
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-xs text-muted-foreground">
+          A small always-on place in Uno cloud, with its own IP, that only keeps your sign-in.
+        </p>
         <QuietButton
           data-testid="create-token-vm-btn"
           disabled={!canCreate}
           onClick={() => {
             flow.clearError();
-            void flow.submit({ name: normalized, preset: "medium" });
+            void flow.submit({ name, preset: "medium" });
           }}
         >
-          {flow.stage ? CREATE_STAGE_LABEL[flow.stage] : "Create Sterile Token VM"}
+          {flow.stage ? CREATE_STAGE_LABEL[flow.stage] : "Set up"}
         </QuietButton>
       </div>
-      <p className="text-xs text-muted-foreground">
-        Dedicated clean IP · always-on · runs AI auth only
-      </p>
       {flow.stillStarting ? (
         <p className="text-xs text-muted-foreground">
-          {flow.stillStarting.name} is created and still starting.{" "}
+          It is made and still starting.{" "}
           <TextAction onClick={flow.retryNow} disabled={flow.retrying}>
             Try again now
           </TextAction>
@@ -532,7 +535,7 @@ function HostPicker(props: {
         )}
       >
         <PlusIcon className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="text-[13px] font-medium text-foreground">Create Sterile Token VM</span>
+        <span className="text-[13px] font-medium text-foreground">Set up in Uno cloud</span>
       </button>
       {props.selected === CREATE_HOST ? props.creator : null}
     </div>
@@ -541,27 +544,14 @@ function HostPicker(props: {
 
 // ── The form ─────────────────────────────────────────────────────────────────
 
-const RAILS: readonly {
-  readonly rail: AISourceRail;
-  readonly title: string;
-  readonly subtitle: string;
-}[] = [
-  { rail: "api", title: "API key / Uno AI", subtitle: "0 VMs · disposable sandboxes" },
-  {
-    rail: "subscription",
-    title: "Personal subscription",
-    subtitle: "Sterile Token VM · dedicated IP, or your Mac",
-  },
-];
-
 const FORM_ID = "uno2-add-ai-source-form";
 
 /**
- * Everything inside the dialog below its title: the rail fork, the rail's
- * form and the footer. Rendered on its own in tests (no portal).
+ * Everything inside the dialog below its title: the four choices, the
+ * choice's form and the footer. Rendered on its own in tests (no portal).
  */
 export function AddAISourceBody(props: {
-  readonly initialRail?: AISourceRail;
+  readonly initialChoice?: ConnectChoice;
   readonly onClose: () => void;
 }) {
   const { environmentId: activeEnvironmentId } = useActiveMachine();
@@ -569,22 +559,23 @@ export function AddAISourceBody(props: {
   const { createSource } = useAISourcesMutations();
   const computers = useConnectedComputers();
 
-  const [rail, setRail] = useState<AISourceRail>(props.initialRail ?? "api");
+  const [choice, setChoice] = useState<ConnectChoice>(props.initialChoice ?? "claude");
+  const driver = CONNECT_CHOICES.find((option) => option.id === choice)?.driver ?? null;
   const [roles, setRoles] = useState<readonly AISourceRole[]>(["voice", "coder", "deep"]);
   const [accountTag, setAccountTag] = useState("Personal");
   const [error, setError] = useState<string | null>(null);
 
-  // Rail A.
+  // An API key.
   const [provider, setProvider] = useState<AISourceProvider>("anthropic");
   const [defaultModel, setDefaultModel] = useState(AI_SOURCE_DEFAULT_MODELS.anthropic);
   const [apiKey, setApiKey] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
 
-  // Rail B.
-  const [driver, setDriver] = useState<SubscriptionDriver>("claudeAgent");
+  // A plan: where Uno keeps the sign-in is picked for the person ("Change" to pick another).
   const [plan, setPlan] = useState("");
   const [createdHost, setCreatedHost] = useState<SubscriptionHost | null>(null);
   const [creating, setCreating] = useState(false);
+  const [changingHost, setChangingHost] = useState(false);
   const hosts = useMemo(() => {
     const listed = subscriptionHostsFrom(computers);
     if (!createdHost || listed.some((host) => host.id === createdHost.id)) return listed;
@@ -602,7 +593,9 @@ export function AddAISourceBody(props: {
   const handleCreated = useCallback((created: SubscriptionHost) => {
     setCreatedHost(created);
     setHostChoice(created.id);
+    setChangingHost(false);
   }, []);
+  const showHostPicker = changingHost || hosts.length === 0;
 
   const toggleRole = (role: AISourceRole) =>
     setRoles((prev) => (prev.includes(role) ? prev.filter((r) => r !== role) : [...prev, role]));
@@ -610,7 +603,7 @@ export function AddAISourceBody(props: {
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     let payload: CreateAISourceInput;
-    if (rail === "api") {
+    if (driver === null) {
       payload = buildApiSourceInput({
         provider,
         accountTag,
@@ -621,7 +614,7 @@ export function AddAISourceBody(props: {
       });
     } else {
       if (!host) {
-        setError("Pick the computer your subscription lives on, or create a Token VM.");
+        setError("Pick where to keep this sign-in, or set it up in Uno cloud.");
         return;
       }
       payload = buildSubscriptionSourceInput({ driver, accountTag, plan, roles, host });
@@ -634,7 +627,7 @@ export function AddAISourceBody(props: {
     setError(null);
     try {
       const created = await createSource.mutateAsync(payload);
-      toastManager.add({ type: "success", title: `${created.label} added` });
+      toastManager.add({ type: "success", title: `${created.label} connected` });
       props.onClose();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -649,34 +642,33 @@ export function AddAISourceBody(props: {
         data-testid="add-ai-source-form"
         onSubmit={(event) => void handleSubmit(event)}
       >
-        <div className="grid grid-cols-2 gap-2.5" role="radiogroup" aria-label="Kind of source">
-          {RAILS.map((option) => {
-            const active = rail === option.rail;
+        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="What to connect">
+          {CONNECT_CHOICES.map((option) => {
+            const active = choice === option.id;
             return (
               <button
-                key={option.rail}
+                key={option.id}
                 type="button"
                 role="radio"
                 aria-checked={active}
-                data-testid={`source-rail-${option.rail}`}
+                data-testid={`connect-choice-${option.id}`}
                 onClick={() => {
-                  setRail(option.rail);
+                  setChoice(option.id);
                   setError(null);
                 }}
                 className={cn(
                   CHOICE_CLASS,
-                  "flex flex-col gap-0.5 px-3.5 py-3",
+                  "h-8 rounded-lg px-3 text-[13px] font-medium",
                   active ? CHOICE_ACTIVE : CHOICE_IDLE,
                 )}
               >
-                <span className="text-[13px] font-medium text-foreground">{option.title}</span>
-                <span className="text-xs text-muted-foreground">{option.subtitle}</span>
+                {option.label}
               </button>
             );
           })}
         </div>
 
-        {rail === "api" ? (
+        {driver === null ? (
           <div className="flex flex-col gap-4" data-testid="add-source-api">
             <div className="grid grid-cols-2 gap-3">
               <Field label="Provider" htmlFor="aisrc-provider">
@@ -697,12 +689,11 @@ export function AddAISourceBody(props: {
                   ))}
                 </select>
               </Field>
-              <Field label="Account label" htmlFor="aisrc-tag">
+              <Field label="Model" htmlFor="aisrc-model">
                 <input
-                  id="aisrc-tag"
-                  value={accountTag}
-                  onChange={(event) => setAccountTag(event.target.value)}
-                  placeholder="Personal or Work"
+                  id="aisrc-model"
+                  value={defaultModel}
+                  onChange={(event) => setDefaultModel(event.target.value)}
                   className={FIELD_CLASS}
                 />
               </Field>
@@ -718,40 +709,43 @@ export function AddAISourceBody(props: {
                 className={FIELD_CLASS}
               />
             </Field>
-            <div
-              className={cn("grid gap-3", provider === "custom" ? "grid-cols-2" : "grid-cols-1")}
-            >
-              <Field label="Default model" htmlFor="aisrc-model">
+            {provider === "custom" ? (
+              <Field label="Base URL" htmlFor="aisrc-base-url">
                 <input
-                  id="aisrc-model"
-                  value={defaultModel}
-                  onChange={(event) => setDefaultModel(event.target.value)}
+                  id="aisrc-base-url"
+                  value={baseUrl}
+                  onChange={(event) => setBaseUrl(event.target.value)}
+                  placeholder="https://…/v1"
                   className={FIELD_CLASS}
                 />
               </Field>
-              {provider === "custom" ? (
-                <Field label="Base URL" htmlFor="aisrc-base-url">
-                  <input
-                    id="aisrc-base-url"
-                    value={baseUrl}
-                    onChange={(event) => setBaseUrl(event.target.value)}
-                    placeholder="https://…/v1"
-                    className={FIELD_CLASS}
-                  />
-                </Field>
-              ) : null}
-            </div>
-            <RolesPicker roles={roles} onToggle={toggleRole} idPrefix="api" />
+            ) : null}
           </div>
         ) : (
-          <div className="flex flex-col gap-4" data-testid="add-source-subscription">
-            <p className="-mt-1 text-xs text-muted-foreground">
-              Zero user code runs on your Token VM — bash, builds, and files run in isolated cloud
-              sandboxes.
+          <div className="flex flex-col gap-3" data-testid="add-source-subscription">
+            {host ? (
+              <SignInProviderPanel
+                environmentId={signInEnvironmentId}
+                drivers={[driver]}
+                driver={driver}
+                unavailableNote={`Sign-in opens here once ${host.name} is connected to Uno Work.`}
+              />
+            ) : null}
+            <p
+              className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground"
+              data-testid="subscription-place"
+            >
+              {subscriptionPlaceLine(host)}
+              {hosts.length > 0 && !changingHost ? (
+                <TextAction
+                  onClick={() => setChangingHost(true)}
+                  data-testid="subscription-place-change"
+                >
+                  Change
+                </TextAction>
+              ) : null}
             </p>
-
-            <div className="flex flex-col gap-2">
-              <StepLabel step={1}>Where it runs</StepLabel>
+            {showHostPicker ? (
               <HostPicker
                 hosts={hosts}
                 selected={selectedHostId}
@@ -769,39 +763,26 @@ export function AddAISourceBody(props: {
                   />
                 }
               />
-            </div>
+            ) : null}
+          </div>
+        )}
 
-            <div className="flex flex-col gap-2">
-              <StepLabel step={2}>Sign in</StepLabel>
-              {host ? (
-                <SignInProviderPanel
-                  environmentId={signInEnvironmentId}
-                  drivers={SUBSCRIPTION_DRIVERS}
-                  driver={driver}
-                  onDriverChange={(next) => {
-                    if (next === "claudeAgent" || next === "codex") setDriver(next);
-                  }}
-                  unavailableNote={`Sign-in opens here once ${host.name} is connected to Uno Work.`}
+        <details className="group/options" data-testid="add-source-options">
+          <summary className="cursor-pointer text-xs text-muted-foreground select-none hover:text-foreground">
+            Options
+          </summary>
+          <div className="mt-3 flex flex-col gap-3">
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Whose account" htmlFor="aisrc-tag">
+                <input
+                  id="aisrc-tag"
+                  value={accountTag}
+                  onChange={(event) => setAccountTag(event.target.value)}
+                  placeholder="Personal or Work"
+                  className={FIELD_CLASS}
                 />
-              ) : (
-                <p className="text-xs text-muted-foreground">
-                  Pick a host or create a Token VM first.
-                </p>
-              )}
-            </div>
-
-            <div className="flex flex-col gap-3">
-              <StepLabel step={3}>Save for routing</StepLabel>
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="Account label" htmlFor="aisrc-sub-tag">
-                  <input
-                    id="aisrc-sub-tag"
-                    value={accountTag}
-                    onChange={(event) => setAccountTag(event.target.value)}
-                    placeholder="Personal or Work"
-                    className={FIELD_CLASS}
-                  />
-                </Field>
+              </Field>
+              {driver !== null ? (
                 <Field label="Plan (optional)" htmlFor="aisrc-plan">
                   <input
                     id="aisrc-plan"
@@ -811,11 +792,11 @@ export function AddAISourceBody(props: {
                     className={FIELD_CLASS}
                   />
                 </Field>
-              </div>
-              <RolesPicker roles={roles} onToggle={toggleRole} idPrefix="subscription" />
+              ) : null}
             </div>
+            <RolesPicker roles={roles} onToggle={toggleRole} idPrefix={choice} />
           </div>
-        )}
+        </details>
 
         {error ? <p className="text-xs text-destructive-foreground">{error}</p> : null}
       </form>
@@ -828,13 +809,9 @@ export function AddAISourceBody(props: {
           type="submit"
           form={FORM_ID}
           data-testid="add-ai-source-submit"
-          disabled={createSource.isPending || (rail === "subscription" && (!host || creating))}
+          disabled={createSource.isPending || (driver !== null && (!host || creating))}
         >
-          {createSource.isPending
-            ? "Saving…"
-            : rail === "api"
-              ? "Add source"
-              : "Save subscription source"}
+          {createSource.isPending ? "Saving…" : driver === null ? "Add key" : "Connect"}
         </PrimaryButton>
       </DialogFooter>
     </>
@@ -844,10 +821,10 @@ export function AddAISourceBody(props: {
 export function AddAISourceDialog(props: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  /** Which rail the fork opens on (`+ Add API key` vs `+ Connect subscription`). */
-  readonly initialRail?: AISourceRail;
+  /** Which of Claude · ChatGPT · Gemini · API key the dialog opens on. */
+  readonly initialChoice?: ConnectChoice;
 }) {
-  const initialRail = props.initialRail ?? "api";
+  const initialChoice = props.initialChoice ?? "claude";
   // A fresh form on every open (not on close, so the fade-out shows no reset).
   const [openCount, setOpenCount] = useState(0);
   const [wasOpen, setWasOpen] = useState(props.open);
@@ -862,14 +839,12 @@ export function AddAISourceDialog(props: {
         data-testid="add-ai-source-dialog"
       >
         <DialogHeader>
-          <DialogTitle>Add an AI source</DialogTitle>
-          <DialogDescription>
-            Every bot and computer on your Uno account can use it.
-          </DialogDescription>
+          <DialogTitle>Connect AI</DialogTitle>
+          <DialogDescription>Every bot on your Uno account can use it.</DialogDescription>
         </DialogHeader>
         <AddAISourceBody
-          key={`${openCount}-${initialRail}`}
-          initialRail={initialRail}
+          key={`${openCount}-${initialChoice}`}
+          initialChoice={initialChoice}
           onClose={() => props.onOpenChange(false)}
         />
       </DialogPopup>
