@@ -622,8 +622,9 @@ export function HomeStart({
   });
 
   if (!devMode || v2) {
-    // Work 2.0: Needs you is a section of its own, always there when something
-    // waits — not a second copy among the widgets.
+    // Work 2.0 renders account-wide Resources & Subscriptions directly above the
+    // project widgets grid, so exclude the legacy single-VM "computer" block from the grid.
+    const homeV2GridIds = v2 ? homeV2.grid.ids.filter((id) => id !== "computer") : homeV2.grid.ids;
     const widgetBlocks = shown.filter(
       (id) => !isHomeFixedBlockId(id) && !(v2 && id === "needs-you"),
     );
@@ -902,30 +903,31 @@ export function HomeStart({
           </button>
         )}
         {v2 && !layout.editing && !widgetsWaiting ? (
-          <div className="flex items-center justify-between gap-2">
-            <HomeSectionTitle>Workspace</HomeSectionTitle>
-            <button
-              type="button"
-              onClick={() => layout.setEditing(true)}
-              data-testid="home-customize"
-              className="flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-muted-foreground/75 transition-colors hover:bg-accent hover:text-foreground"
-            >
-              <PencilIcon className="size-3" />
-              Edit widgets
-            </button>
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <HomeSectionTitle>Workspace</HomeSectionTitle>
+              <button
+                type="button"
+                onClick={() => layout.setEditing(true)}
+                data-testid="home-customize"
+                className="flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-muted-foreground/75 transition-colors hover:bg-accent hover:text-foreground"
+              >
+                <PencilIcon className="size-3" />
+                Edit widgets
+              </button>
+            </div>
+            <ResourcesSubscriptionsWidget environmentId={environmentId} />
           </div>
         ) : null}
         {v2 ? (
-          homeV2.grid.ids.length > 0 && (layout.editing || !widgetsWaiting) ? (
+          homeV2GridIds.length > 0 && (layout.editing || !widgetsWaiting) ? (
             <HomeWidgetGrid
-              blocks={homeV2.grid.ids}
+              blocks={homeV2GridIds}
               editing={layout.editing}
               dispatch={homeV2.grid.dispatch}
               metaOf={homeV2.grid.metaOf}
               render={homeV2.grid.render}
             />
-          ) : !widgetsWaiting ? (
-            <ResourcesSubscriptionsWidget environmentId={environmentId} />
           ) : null
         ) : widgetBlocks.length > 0 && (layout.editing || !widgetsWaiting) ? (
           <HomeWidgetGrid

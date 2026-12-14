@@ -42,6 +42,14 @@ function computerStatusLabel(status: string): string {
   return "Offline";
 }
 
+function computerDetailLabel(detail: string | null | undefined, status: string): string {
+  const clean = detail?.trim() ?? "";
+  if (!clean || clean.toLowerCase().includes("the machine this app is running on")) {
+    return computerStatusLabel(status);
+  }
+  return clean;
+}
+
 export function ResourcesSubscriptionsWidget(props: {
   readonly environmentId: EnvironmentId | null;
 }) {
@@ -106,7 +114,7 @@ export function ResourcesSubscriptionsWidget(props: {
                   <span className="truncate font-medium text-foreground">{entry.name}</span>
                 </span>
                 <span className="shrink-0 text-[11px] text-muted-foreground">
-                  {entry.detail?.trim() || computerStatusLabel(entry.status)}
+                  {computerDetailLabel(entry.detail, entry.status)}
                 </span>
               </div>
             ))}
