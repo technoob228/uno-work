@@ -17,6 +17,7 @@ import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
 import type { BotActivePanelContext, BotMessage, BotPanelAction } from "../../uno2/types";
 import { uno2QueryKeys } from "../../uno2/useUno2Data";
 import {
+  botDocTabId,
   makeAppFile,
   makeBotDocFile,
   type PanelOpenSource,
@@ -50,6 +51,12 @@ export interface BotWorkspacePanel {
   readonly openDocId: string | null;
   /** Fetch the newest version of a doc and show it on the right. */
   readonly openDoc: (docId: string, source?: PanelOpenSource) => Promise<void>;
+  /** Create a fresh blank markdown doc and open it for editing in the right panel. */
+  readonly createAndOpenDoc: () => Promise<void>;
+  /** Whether the right panel is maximized over the full screen ("focus") or side-by-side ("sidebar"). */
+  readonly previewLayoutMode: "sidebar" | "focus";
+  /** Leave focus mode and return to chat beside panel. */
+  readonly exitFocusMode: () => void;
   /** What goes along with the next message; null — nothing, or detached. */
   readonly activePanel: BotActivePanelContext | null;
   /** Stop sending the tab on screen with messages (until another tab shows). */
@@ -120,6 +127,34 @@ export function useBotWorkspacePanel(input: {
     [botId, openDocFor],
   );
 
+  const createAndOpenDoc = useCallback(async () => {
+    if (!botId) return;
+    try {
+      const doc = await getSharedFluidBotsClient().createDoc(botId, {
+        title: "Untitled.md",
+        kind: "markdown",
+        content: "# Untitled\n\n",
+        updated_by: "user",
+      });
+      queryClient.setQueryData(uno2QueryKeys.botDoc(botId, doc.id), doc);
+      await queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botDocs(botId) });
+      if (pane) {
+        const docTarget = {
+          projectKey: botPanelThreadId(botId),
+          threadId: botPanelThreadId(botId),
+        };
+        pane.openFileForTarget(docTarget, "chat", makeBotDocFile(doc), "person");
+        pane.startEditing(botDocTabId(doc.bot_id, doc.id));
+      }
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: "Couldn't create doc",
+        description: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }, [botId, pane, queryClient]);
+
   const onPanelAction = useCallback(
     (actionBotId: string, action: BotPanelAction) => {
       if (!pane) return;
@@ -177,8 +212,10 @@ export function useBotWorkspacePanel(input: {
   );
 
   const toggle = useCallback(() => pane?.toggleOpen(), [pane]);
+  const exitFocusMode = useCallback(() => pane?.setPreviewLayoutMode("sidebar"), [pane]);
   const detach = useCallback(() => setDetachedTabId(activeTabId), [activeTabId]);
   const resetDetach = useCallback(() => setDetachedTabId(null), []);
+  const previewLayoutMode = inBotView && pane ? pane.previewLayoutMode : "sidebar";
 
   return {
     available: pane !== null && botId !== null,
@@ -189,6 +226,9 @@ export function useBotWorkspacePanel(input: {
     activeTab,
     openDocId,
     openDoc,
+    createAndOpenDoc,
+    previewLayoutMode,
+    exitFocusMode,
     activePanel,
     detach,
     resetDetach,

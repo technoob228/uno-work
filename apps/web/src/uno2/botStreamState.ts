@@ -1,0 +1,339 @@
+/**
+ * Pure state helpers for Fluid Bot conversations:
+ * - Optimistic user message merging & deduplication against server stream
+ * - Per-bot awaiting-reply tracker (survives Home → Bot navigation; 45s cap)
+ * - Choice card question deduplication against `message.text`
+ * - Attached fenced-file parsing for compact chips inside user bubbles
+ * - Per-bot sessionStorage draft persistence
+ *
+ * @module uno2/botStreamState
+ */
+import type { BotCard, BotMessage, BotStreamResponse, BotTask } from "./types";
+
+// ── Optimistic user messages ─────────────────────────────────────────────────
+
+export interface OptimisticUserMessage {
+  readonly id: string;
+  readonly text: string;
+  readonly created_at: string;
+  /** Highest server `seq` before this message was sent. */
+  readonly baselineMaxSeq: number;
+}
+
+/** Highest `seq` in a list of messages, or 0 if empty. */
+export function maxMessageSeq(messages: readonly Pick<BotMessage, "seq">[]): number {
+  let max = 0;
+  for (const msg of messages) {
+    if (msg.seq > max) max = msg.seq;
+  }
+  return max;
+}
+
+/** Highest `seq` of a bot message (`sender === "bot"`), or 0 if none. */
+export function maxBotMessageSeq(messages: readonly Pick<BotMessage, "seq" | "sender">[]): number {
+  let max = 0;
+  for (const msg of messages) {
+    if (msg.sender === "bot" && msg.seq > max) max = msg.seq;
+  }
+  return max;
+}
+
+/**
+ * Merges paginated/older messages with the live stream, deduplicating by `id`
+ * and sorting ascending by `seq`. Newer entries from `live` win on same `id`.
+ */
+export function mergeMessagePages(
+  older: readonly BotMessage[],
+  live: readonly BotMessage[],
+): readonly BotMessage[] {
+  if (older.length === 0) return live;
+  const byId = new Map<string, BotMessage>();
+  for (const msg of older) byId.set(msg.id, msg);
+  for (const msg of live) byId.set(msg.id, msg);
+  return [...byId.values()].toSorted((a, b) => a.seq - b.seq);
+}
+
+/**
+ * Appends pending optimistic user messages that have not yet appeared in
+ * `serverMessages` (1-to-1 matched by trimmed text with `seq > baselineMaxSeq`).
+ */
+export function mergeStreamWithOptimistic(
+  serverMessages: readonly BotMessage[],
+  optimistic: readonly OptimisticUserMessage[],
+): {
+  readonly messages: readonly BotMessage[];
+  readonly unresolved: readonly OptimisticUserMessage[];
+} {
+  if (optimistic.length === 0) {
+    return { messages: serverMessages, unresolved: [] };
+  }
+  const claimedServerIds = new Set<string>();
+  const unresolved: OptimisticUserMessage[] = [];
+
+  for (const opt of optimistic) {
+    const target = opt.text.trim();
+    const match = serverMessages.find(
+      (msg) =>
+        msg.sender === "user" &&
+        msg.seq > opt.baselineMaxSeq &&
+        !claimedServerIds.has(msg.id) &&
+        msg.text.trim() === target,
+    );
+    if (match) {
+      claimedServerIds.add(match.id);
+    } else {
+      unresolved.push(opt);
+    }
+  }
+
+  if (unresolved.length === 0) {
+    return { messages: serverMessages, unresolved: [] };
+  }
+
+  let seq = maxMessageSeq(serverMessages);
+  const appended: BotMessage[] = unresolved.map((opt) => {
+    seq += 1;
+    return {
+      seq,
+      id: opt.id,
+      sender: "user",
+      text: opt.text,
+      created_at: opt.created_at,
+    };
+  });
+
+  return {
+    messages: [...serverMessages, ...appended],
+    unresolved,
+  };
+}
+
+/**
+ * Immediately patches a cached `BotStreamResponse` with `user_message`, `reply`,
+ * `spawned_tasks`, and an answered `card_id` so the UI never flashes waiting for
+ * the background refetch.
+ */
+export function patchBotStreamCache(
+  previous: BotStreamResponse | undefined,
+  patch: {
+    readonly userMessage?: BotMessage | undefined;
+    readonly reply?: BotMessage | null | undefined;
+    readonly spawnedTasks?: readonly BotTask[] | undefined;
+    readonly answeredCardId?: string | undefined;
+    readonly answeredText?: string | undefined;
+  },
+): BotStreamResponse | undefined {
+  if (!previous) return previous;
+  let messages = previous.messages;
+
+  if (patch.answeredCardId && patch.answeredText) {
+    const answer = patch.answeredText;
+    const cardId = patch.answeredCardId;
+    messages = messages.map((msg) => {
+      if (!msg.cards?.some((card) => card.kind === "choice" && card.id === cardId)) return msg;
+      return {
+        ...msg,
+        cards: msg.cards.map((card) =>
+          card.kind === "choice" && card.id === cardId ? { ...card, selected: answer } : card,
+        ),
+      };
+    });
+  }
+
+  const additions = [patch.userMessage, patch.reply].filter(
+    (item): item is BotMessage => item !== null && item !== undefined,
+  );
+  if (additions.length > 0) {
+    const byId = new Map<string, BotMessage>();
+    for (const msg of messages) byId.set(msg.id, msg);
+    for (const msg of additions) byId.set(msg.id, msg);
+    messages = [...byId.values()].toSorted((a, b) => a.seq - b.seq);
+  }
+
+  let activeTasks = previous.active_tasks;
+  if (patch.spawnedTasks && patch.spawnedTasks.length > 0) {
+    const byTaskId = new Map<string, BotTask>();
+    for (const task of activeTasks) byTaskId.set(task.id, task);
+    for (const task of patch.spawnedTasks) byTaskId.set(task.id, task);
+    activeTasks = [...byTaskId.values()];
+  }
+
+  return {
+    messages,
+    active_tasks: activeTasks,
+  };
+}
+
+// ── Awaiting queued reply across routes (45s window) ─────────────────────────
+
+export const AWAITING_REPLY_TIMEOUT_MS = 45_000;
+
+export interface AwaitingBotReply {
+  readonly startedAt: string;
+  readonly expiresAtMs: number;
+  readonly baselineBotSeq: number;
+}
+
+const awaitingByBot = new Map<string, AwaitingBotReply>();
+const awaitingListeners = new Set<() => void>();
+
+function notifyAwaiting(): void {
+  for (const listener of awaitingListeners) listener();
+}
+
+export function markBotAwaitingReply(
+  botId: string,
+  input: { readonly baselineBotSeq: number; readonly startedAt?: string; readonly nowMs?: number },
+): void {
+  const nowMs = input.nowMs ?? Date.now();
+  const existing = awaitingByBot.get(botId);
+  awaitingByBot.set(botId, {
+    startedAt: existing?.startedAt ?? input.startedAt ?? new Date(nowMs).toISOString(),
+    expiresAtMs: nowMs + AWAITING_REPLY_TIMEOUT_MS,
+    baselineBotSeq: Math.max(existing?.baselineBotSeq ?? 0, input.baselineBotSeq),
+  });
+  notifyAwaiting();
+}
+
+export function clearBotAwaitingReply(botId: string): void {
+  if (awaitingByBot.delete(botId)) {
+    notifyAwaiting();
+  }
+}
+
+export function getBotAwaitingReply(
+  botId: string | null,
+  nowMs = Date.now(),
+): AwaitingBotReply | null {
+  if (!botId) return null;
+  const entry = awaitingByBot.get(botId);
+  if (!entry) return null;
+  if (nowMs >= entry.expiresAtMs) {
+    awaitingByBot.delete(botId);
+    return null;
+  }
+  return entry;
+}
+
+export function subscribeBotAwaitingReply(listener: () => void): () => void {
+  awaitingListeners.add(listener);
+  return () => awaitingListeners.delete(listener);
+}
+
+export function clearAllAwaitingRepliesForTests(): void {
+  awaitingByBot.clear();
+  notifyAwaiting();
+}
+
+// ── Choice card text deduplication ───────────────────────────────────────────
+
+const BRACKET_TITLE_ONLY = /^\[[^\]]+\]$/;
+
+/**
+ * Prevents a choice card's question from rendering twice (once in `message.text`
+ * and again inside `<ChoiceCardView>`).
+ * - Exact match (`text === question`) → returns `""`
+ * - Ends with `question`: if the prefix is empty or just `[Title]`, returns `""`;
+ *   otherwise keeps the non-duplicate prefix prose.
+ */
+export function dedupeChoiceCardText(text: string, cards: readonly BotCard[] | undefined): string {
+  const trimmed = text.trim();
+  if (!trimmed || !cards || cards.length === 0) return trimmed;
+  for (const card of cards) {
+    if (card.kind !== "choice") continue;
+    const question = card.question.trim();
+    if (!question) continue;
+    if (trimmed === question) return "";
+    if (trimmed.endsWith(question)) {
+      const prefix = trimmed.slice(0, trimmed.length - question.length).trim();
+      if (!prefix || BRACKET_TITLE_ONLY.test(prefix)) return "";
+      // Strip a trailing separator line if the question sat on its own paragraph.
+      return prefix.replace(/[\s—–:-]+$/, "").trim();
+    }
+  }
+  return trimmed;
+}
+
+// ── Attached fenced-file parsing in user messages ────────────────────────────
+
+export interface ParsedUserAttachment {
+  readonly name: string;
+  readonly lang: string;
+  readonly content: string;
+  readonly lines: number;
+  readonly bytes: number;
+}
+
+const FENCED_ATTACHMENT_REGEX =
+  /(?:^|\n\n)\*\*([^\n*]{1,200})\*\*\n(```|~~~)([\w+#.-]*)\n([\s\S]*?)\n\2(?=$|\n\n)/g;
+
+/**
+ * Extracts fenced file blocks generated by `composeMessageWithAttachments`
+ * (`**filename**\n```lang\n...\n````) so user bubbles render compact file chips
+ * instead of dumping megabytes of raw code text.
+ */
+export function parseUserMessageAttachments(raw: string): {
+  readonly text: string;
+  readonly attachments: readonly ParsedUserAttachment[];
+} {
+  if (!raw.includes("**") || (!raw.includes("```") && !raw.includes("~~~"))) {
+    return { text: raw, attachments: [] };
+  }
+  const attachments: ParsedUserAttachment[] = [];
+  const textParts: string[] = [];
+  let cursor = 0;
+
+  for (const match of raw.matchAll(FENCED_ATTACHMENT_REGEX)) {
+    const matchStart = match.index ?? 0;
+    const name = match[1]?.trim() ?? "";
+    const lang = match[3] ?? "";
+    const content = match[4] ?? "";
+    if (!name) continue;
+    if (matchStart > cursor) {
+      textParts.push(raw.slice(cursor, matchStart));
+    }
+    attachments.push({
+      name,
+      lang,
+      content,
+      lines: content.length === 0 ? 0 : content.split("\n").length,
+      bytes: new TextEncoder().encode(content).byteLength,
+    });
+    cursor = matchStart + match[0].length;
+  }
+
+  if (attachments.length === 0) {
+    return { text: raw, attachments: [] };
+  }
+  if (cursor < raw.length) {
+    textParts.push(raw.slice(cursor));
+  }
+  return {
+    text: textParts.join("\n\n").trim(),
+    attachments,
+  };
+}
+
+// ── Per-bot sessionStorage draft persistence ─────────────────────────────────
+
+const BOT_DRAFT_KEY_PREFIX = "uno2:bot-draft:";
+
+export function readBotDraft(botId: string | null): string {
+  if (!botId || typeof window === "undefined") return "";
+  try {
+    return window.sessionStorage?.getItem(`${BOT_DRAFT_KEY_PREFIX}${botId}`) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function writeBotDraft(botId: string | null, draft: string): void {
+  if (!botId || typeof window === "undefined") return;
+  try {
+    const key = `${BOT_DRAFT_KEY_PREFIX}${botId}`;
+    if (draft) window.sessionStorage?.setItem(key, draft);
+    else window.sessionStorage?.removeItem(key);
+  } catch {
+    // ignore storage errors
+  }
+}

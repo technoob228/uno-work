@@ -26,9 +26,10 @@ import {
   PinIcon,
   TableIcon,
 } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useCallback, useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
+import { isBotArtifactImagePath } from "../../uno2/botArtifactImage";
 import { safeImageSrc } from "../../uno2/botMarkdown";
 import type {
   BotArtifactBlock,
@@ -46,8 +47,9 @@ import { useWorkspaceUiStore } from "../../uno2/workspaceUiStore";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
 import { HtmlRenderDocument } from "../chat/HtmlRenderDocument";
+import { BotArtifactImage, BotImagePreview } from "./BotArtifactImage";
 import type { BotPromptSender } from "./BotCards";
-import { BotImagePreview } from "./BotMessageContent";
+import { withContentKeys } from "./BotMessageContent";
 import { PrimaryButton } from "./uno2Layout";
 
 export const HTML_BLOCK_MIN_HEIGHT = 120;
@@ -62,7 +64,7 @@ export function clampHtmlBlockHeight(height: number | undefined): number {
 }
 
 const QUIET_ACTION =
-  "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground [&_svg]:size-3.5";
+  "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground [&_svg]:size-3.5";
 
 // ── html ─────────────────────────────────────────────────────────────────────
 
@@ -71,10 +73,30 @@ function HtmlBlockView(props: {
   readonly onSendPrompt?: BotPromptSender | undefined;
   readonly onOpenDoc?: ((docId: string) => void) | undefined;
 }) {
-  const { block } = props;
+  const { block, onSendPrompt } = props;
   const [height, setHeight] = useState(() => clampHtmlBlockHeight(block.height));
   const [expanded, setExpanded] = useState(false);
+  const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
   const panelDocId = block.open_in_panel_doc_id;
+
+  const handleSend = useCallback(
+    async (text: string) => {
+      if (!onSendPrompt || sendingRef.current) return;
+      sendingRef.current = true;
+      setSending(true);
+      try {
+        await onSendPrompt(text);
+      } catch {
+        // Error toast is already surfaced by onSendPrompt.
+      } finally {
+        sendingRef.current = false;
+        setSending(false);
+      }
+    },
+    [onSendPrompt],
+  );
+
   return (
     <section
       className="overflow-hidden rounded-xl border border-border bg-card"
@@ -84,6 +106,11 @@ function HtmlBlockView(props: {
         <p className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
           {block.title}
         </p>
+        {sending ? (
+          <span className="shrink-0 text-xs text-muted-foreground" role="status">
+            Sending…
+          </span>
+        ) : null}
         {panelDocId && props.onOpenDoc ? (
           <button
             type="button"
@@ -110,7 +137,7 @@ function HtmlBlockView(props: {
           title={block.title}
           className="block size-full"
           onContentHeight={(next) => setHeight(clampHtmlBlockHeight(next))}
-          {...(props.onSendPrompt ? { onSend: props.onSendPrompt } : {})}
+          {...(onSendPrompt ? { onSend: handleSend } : {})}
         />
       </div>
       {expanded ? (
@@ -118,7 +145,7 @@ function HtmlBlockView(props: {
           html={block.html}
           title={block.title}
           onClose={() => setExpanded(false)}
-          {...(props.onSendPrompt ? { onSend: props.onSendPrompt } : {})}
+          {...(onSendPrompt ? { onSend: handleSend } : {})}
         />
       ) : null}
     </section>
@@ -359,7 +386,7 @@ function BoardBlockView(props: { readonly block: BotBoardBlock }) {
         {block.columns.map((column) => (
           <div
             key={column.id}
-            className="flex min-w-0 flex-col gap-2 rounded-lg bg-muted/30 p-2"
+            className="flex min-w-0 flex-col gap-2 rounded-lg bg-muted p-2"
             data-testid={`bot-board-column-${column.id}`}
           >
             <p className="flex items-baseline justify-between gap-2 px-1 pt-0.5 text-xs">
@@ -387,16 +414,20 @@ function BoardBlockView(props: { readonly block: BotBoardBlock }) {
 // ── gallery ──────────────────────────────────────────────────────────────────
 
 function GalleryBlockView(props: { readonly block: BotGalleryBlock }) {
-  const images = props.block.images.flatMap((image) => {
-    const src = safeImageSrc(image.url);
-    return src ? [{ ...image, src }] : [];
-  });
+  const images = withContentKeys(
+    props.block.images.flatMap((image) => {
+      const src = isBotArtifactImagePath(image.url) ? image.url.trim() : safeImageSrc(image.url);
+      return src ? [{ ...image, src }] : [];
+    }),
+    (image) => `${image.src}|${image.alt ?? ""}|${image.caption ?? ""}`,
+  );
+  const resolvedByRawRef = useRef<Map<string, string>>(new Map());
   const [preview, setPreview] = useState<ExpandedImagePreview | null>(null);
   if (images.length === 0) return null;
   const open = (index: number) =>
     setPreview({
-      images: images.map((image) => ({
-        src: image.src,
+      images: images.map(({ item: image }) => ({
+        src: resolvedByRawRef.current.get(image.src) ?? image.src,
         name: image.caption ?? image.alt ?? "Image",
       })),
       index,
@@ -407,20 +438,22 @@ function GalleryBlockView(props: { readonly block: BotGalleryBlock }) {
         <p className="text-[13px] font-medium text-foreground">{props.block.title}</p>
       ) : null}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-        {images.map((image, index) => (
-          <figure key={image.src} className="m-0 flex min-w-0 flex-col gap-1">
+        {images.map(({ key, item: image }, index) => (
+          <figure key={key} className="m-0 flex min-w-0 flex-col gap-1">
             <button
               type="button"
               onClick={() => open(index)}
               aria-label={image.alt ? `Open image: ${image.alt}` : "Open image"}
-              className="aspect-[4/3] cursor-zoom-in overflow-hidden rounded-xl border border-border bg-muted/20"
+              className="aspect-[4/3] cursor-zoom-in overflow-hidden rounded-xl border border-border bg-muted"
             >
-              <img
+              <BotArtifactImage
                 src={image.src}
                 alt={image.alt ?? ""}
-                loading="lazy"
-                referrerPolicy="no-referrer"
                 className="size-full object-cover transition-opacity hover:opacity-90"
+                loadingClassName="size-full rounded-none"
+                onResolvedSrc={(resolved) => {
+                  resolvedByRawRef.current.set(image.src, resolved);
+                }}
               />
             </button>
             {image.caption ? (
@@ -493,7 +526,7 @@ function ArtifactPinButton(props: { readonly botId: string; readonly block: BotA
         "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors [&_svg]:size-3.5",
         pinned
           ? "bg-accent text-foreground"
-          : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+          : "text-muted-foreground hover:bg-muted hover:text-foreground",
       )}
     >
       <PinIcon className={cn(pinned && "fill-current")} />
@@ -544,7 +577,7 @@ function ArtifactBlockView(props: {
         <button
           type="button"
           onClick={open}
-          className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-[13px] font-medium text-foreground transition-colors hover:bg-muted/50 [&_svg]:size-3.5"
+          className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-[13px] font-medium text-foreground transition-colors hover:bg-muted [&_svg]:size-3.5"
           data-testid="bot-artifact-open"
         >
           <PanelRightIcon />
@@ -575,7 +608,7 @@ function WorkspaceChangeBlockView(props: {
       setState("idle");
     }
   };
-  const changes = block.changes.slice(0, 4);
+  const changes = withContentKeys(block.changes.slice(0, 4), (line) => line);
   return (
     <section
       className="rounded-xl border border-border bg-card px-4 py-3.5"
@@ -608,8 +641,8 @@ function WorkspaceChangeBlockView(props: {
       </div>
       {changes.length > 0 ? (
         <ul className="mt-2 flex flex-col gap-0.5 ps-[26px] text-xs text-muted-foreground">
-          {changes.map((line) => (
-            <li key={line} className="list-disc">
+          {changes.map(({ key, item: line }) => (
+            <li key={key} className="list-disc">
               {line}
             </li>
           ))}

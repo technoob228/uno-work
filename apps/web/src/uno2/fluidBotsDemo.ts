@@ -249,12 +249,20 @@ function demoTelegramBinding(
   };
 }
 
-/** Marks the choice card of `taskId` as answered with `answer`. */
-function markChoiceAnswered(messages: BotMessage[], taskId: string, answer: string): BotMessage[] {
+/** Marks a choice card (by taskId or cardId) as answered with `answer`. */
+function markChoiceAnswered(
+  messages: BotMessage[],
+  match: { readonly taskId?: string; readonly cardId?: string },
+  answer: string,
+): BotMessage[] {
+  const matches = (card: BotCard) =>
+    card.kind === "choice" &&
+    ((match.taskId !== undefined && card.task_id === match.taskId) ||
+      (match.cardId !== undefined && card.id === match.cardId));
   return messages.map((msg) => {
-    if (!msg.cards?.some((card) => card.kind === "choice" && card.task_id === taskId)) return msg;
+    if (!msg.cards?.some(matches)) return msg;
     const cards: BotCard[] = msg.cards.map((card) =>
-      card.kind === "choice" && card.task_id === taskId ? { ...card, selected: answer } : card,
+      matches(card) ? { ...card, selected: answer } : card,
     );
     return { ...msg, cards };
   });
@@ -606,16 +614,33 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
       const rec = requireBot(botId);
       const now = new Date().toISOString();
       const text = input.text.trim();
-      appendMessage(rec, { sender: "user", text, created_at: now });
+      if (input.card_id) {
+        rec.messages = markChoiceAnswered(rec.messages, { cardId: input.card_id }, text);
+      }
+      const userMessage = appendMessage(rec, { sender: "user", text, created_at: now });
       const aboutWorkspace = workspaceReply(rec, input, now);
       if (aboutWorkspace) {
         const reply = appendMessage(rec, aboutWorkspace);
-        return { reply, spawned_tasks: [], steered_tasks: [], memory_updates: [] };
+        return {
+          reply,
+          user_message: userMessage,
+          mode: "reply",
+          spawned_tasks: [],
+          steered_tasks: [],
+          memory_updates: [],
+        };
       }
       const aboutDocs = docReply(rec, input, now);
       if (aboutDocs) {
         const reply = appendMessage(rec, aboutDocs);
-        return { reply, spawned_tasks: [], steered_tasks: [], memory_updates: [] };
+        return {
+          reply,
+          user_message: userMessage,
+          mode: "reply",
+          spawned_tasks: [],
+          steered_tasks: [],
+          memory_updates: [],
+        };
       }
       const spawned = shouldSpawnDemoTask(text)
         ? [startTask(rec, { title: text, project: input.project_hint || rec.profile.projects[0] })]
@@ -630,7 +655,14 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
         route: DEMO_VOICE_ROUTE,
         created_at: now,
       });
-      return { reply, spawned_tasks: spawned, steered_tasks: [], memory_updates: [] };
+      return {
+        reply,
+        user_message: userMessage,
+        mode: "reply",
+        spawned_tasks: spawned,
+        steered_tasks: [],
+        memory_updates: [],
+      };
     },
     async listTasks(botId) {
       return [...requireBot(botId).tasks];
@@ -663,7 +695,7 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
       if (wasWaiting && !input.cancel) {
         const { waiting_question: _q, waiting_options: _o, ...rest } = next;
         rec.tasks[index] = rest;
-        rec.messages = markChoiceAnswered(rec.messages, taskId, text);
+        rec.messages = markChoiceAnswered(rec.messages, { taskId }, text);
         dismissed.add(inboxItemIdFor(botId, taskId));
         return rest;
       }

@@ -1,34 +1,54 @@
 /**
  * The bot composer: an auto-growing textarea (Enter sends, Shift+Enter adds a
- * line) with a quiet footer — project scope, attach a text file, Send.
- * Attached files show as removable chips above the text and travel with the
- * message as fenced blocks. While a doc, file or page is open in the right
- * panel, one quiet line says the bot sees it ("Working on: …", × detaches). Also the starter prompts shown only while a
- * conversation is empty.
+ * line, ↑/↓ recalls prompt history) with a quiet footer — attach a text file
+ * (click, paste, or drag-and-drop), voice dictation with failed-clip retry,
+ * and Send (with spinner while in flight while still allowing follow-up sends
+ * for Single-Flight 202 queuing).
+ *
+ * While a doc, file or page is open in the right panel, one quiet line says
+ * the bot sees it ("Working on: …", × detaches).
  *
  * @module components/uno2/BotComposer
  */
 import {
   ArrowUpIcon,
-  ChevronDownIcon,
   FileTextIcon,
-  FolderIcon,
+  LoaderCircleIcon,
+  MicIcon,
   PanelRightIcon,
   PaperclipIcon,
+  QuoteIcon,
+  SquareIcon,
   XIcon,
 } from "lucide-react";
 import {
   type ChangeEvent,
+  type ClipboardEvent,
+  type DragEvent,
   type FormEvent,
+  type KeyboardEvent,
   type ReactNode,
+  useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 
+import { type DictationDraft, resolveDictationInsert } from "../../hooks/dictationDraft";
+import { isDictationSupported, useDictation } from "../../hooks/useDictation";
+import { appendQuotesToPrompt, type ChatQuote, quoteSummary } from "../../lib/chatQuotes";
+import { cn } from "../../lib/utils";
 import type { BotProfile } from "../../uno2/types";
-import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
+import {
+  buildComposerPromptHistoryEntries,
+  type ComposerPromptHistoryMessage,
+  type ComposerPromptHistoryPosition,
+  isCaretOnPromptEdge,
+  stepComposerPromptHistory,
+} from "../chat/composerPromptHistory";
+import { DictationRetryChip, showDictationError } from "../chat/DictationRetry";
 import { toastManager } from "../ui/toast";
 
 export interface ComposerAttachment {
@@ -54,6 +74,7 @@ const TEXT_EXTENSIONS = new Set([
   "xml",
   "html",
   "css",
+  "scss",
   "js",
   "jsx",
   "ts",
@@ -70,25 +91,83 @@ const TEXT_EXTENSIONS = new Set([
   "c",
   "h",
   "cpp",
+  "hpp",
   "sh",
+  "bash",
   "zsh",
+  "fish",
   "sql",
   "ini",
   "conf",
+  "cfg",
+  "env",
   "svelte",
   "vue",
+  "graphql",
+  "proto",
+  "tf",
+  "hcl",
+  "nix",
+  "lua",
+  "zig",
 ]);
 
-/** Text, code and Markdown files only — never binaries. */
+const TEXT_FILENAMES = new Set([
+  "dockerfile",
+  "makefile",
+  "gnumakefile",
+  "readme",
+  "license",
+  "licence",
+  "procfile",
+  "gemfile",
+  "rakefile",
+  "vagrantfile",
+  "jenkinsfile",
+  "brewfile",
+  "justfile",
+  "caddyfile",
+  ".env",
+  ".gitignore",
+  ".gitattributes",
+  ".dockerignore",
+  ".editorconfig",
+  ".npmrc",
+  ".prettierrc",
+  ".eslintrc",
+  ".bashrc",
+  ".zshrc",
+  ".profile",
+]);
+
+const TEXT_MIME_TYPES = new Set([
+  "application/json",
+  "application/xml",
+  "application/javascript",
+  "application/typescript",
+  "application/x-yaml",
+  "application/yaml",
+  "application/toml",
+  "application/sql",
+  "application/x-sh",
+]);
+
+/** Text, code and Markdown files only — never binaries (even extensionless ones named `ts` or `go`). */
 export function isAttachableTextFile(file: {
   readonly name: string;
   readonly type: string;
 }): boolean {
-  if (file.type.startsWith("text/")) return true;
-  if (file.type === "application/json" || file.type === "application/xml") return true;
-  const ext = file.name.toLowerCase().split(".").slice(1).join(".");
-  const last = file.name.toLowerCase().split(".").at(-1) ?? "";
-  return TEXT_EXTENSIONS.has(ext) || TEXT_EXTENSIONS.has(last);
+  const mime = file.type.toLowerCase().split(";")[0]?.trim() ?? "";
+  if (mime.startsWith("text/") || TEXT_MIME_TYPES.has(mime)) return true;
+
+  const base = (file.name.split(/[\\/]/).at(-1) ?? "").trim().toLowerCase();
+  if (!base) return false;
+  if (TEXT_FILENAMES.has(base) || base.startsWith(".env.")) return true;
+
+  const dot = base.lastIndexOf(".");
+  if (dot <= 0 || dot === base.length - 1) return false;
+  const ext = base.slice(dot + 1);
+  return TEXT_EXTENSIONS.has(ext);
 }
 
 /** The message as sent: the text, then each file as a fenced block under its name. */
@@ -97,7 +176,8 @@ export function composeMessageWithAttachments(
   attachments: readonly ComposerAttachment[],
 ): string {
   const blocks = attachments.map((file) => {
-    const lang = file.name.split(".").at(-1) ?? "";
+    const dot = file.name.lastIndexOf(".");
+    const lang = dot > 0 && dot < file.name.length - 1 ? file.name.slice(dot + 1) : "";
     const fence = file.content.includes("```") ? "~~~" : "```";
     return `**${file.name}**\n${fence}${lang}\n${file.content.replace(/\n+$/, "")}\n${fence}`;
   });
@@ -144,7 +224,7 @@ function ActivePanelStrip(props: { readonly panel: ComposerActivePanel }) {
         aria-label="Detach panel context"
         title="Send without it"
         data-testid="bot-panel-context-detach"
-        className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+        className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       >
         <XIcon className="size-3" />
       </button>
@@ -152,81 +232,143 @@ function ActivePanelStrip(props: { readonly panel: ComposerActivePanel }) {
   );
 }
 
-function ProjectScopeMenu(props: {
-  readonly projects: readonly string[];
-  readonly value: string;
-  readonly onChange: (value: string) => void;
-}) {
-  return (
-    <Menu>
-      <MenuTrigger
-        data-testid="bot-project-picker"
-        className="inline-flex h-7 max-w-56 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground data-[popup-open]:bg-muted/60"
-      >
-        <FolderIcon className="size-3.5 shrink-0" />
-        <span className="truncate">{props.value || "All projects"}</span>
-        <ChevronDownIcon className="size-3 shrink-0 opacity-60" />
-      </MenuTrigger>
-      <MenuPopup align="start" side="top" className="min-w-48">
-        <MenuRadioGroup value={props.value} onValueChange={(value) => props.onChange(value)}>
-          <MenuRadioItem value="">All projects</MenuRadioItem>
-          {props.projects.map((slug) => (
-            <MenuRadioItem key={slug} value={slug}>
-              {slug}
-            </MenuRadioItem>
-          ))}
-        </MenuRadioGroup>
-      </MenuPopup>
-    </Menu>
-  );
-}
-
 export function BotComposer(props: {
+  readonly botId?: string | undefined;
   readonly botName: string;
-  readonly projects: readonly string[];
   readonly draft: string;
   readonly onDraftChange: (draft: string) => void;
   readonly busy: boolean;
-  readonly onSend: (text: string, projectHint: string) => Promise<boolean>;
+  readonly onSend: (text: string) => Promise<boolean>;
   /** First in the footer: Home's "who gets this" pill. */
   readonly toolbarStart?: ReactNode;
   readonly placeholder?: string;
-  /** Focus the box when it appears (Home's composer). */
+  /** Focus the box when it appears or switches bots. */
   readonly autoFocus?: boolean;
+  /** Increment to imperatively focus the textarea (e.g. picking a starter or quote). */
+  readonly focusNonce?: number;
   /** The doc / file / page open in the right panel that goes with the message. */
   readonly activePanel?: ComposerActivePanel | null;
+  /** Recent conversation messages for ↑ / ↓ prompt history recall. */
+  readonly promptHistoryMessages?: readonly ComposerPromptHistoryMessage[];
+  /** Quoted reply passages waiting to travel with the next message. */
+  readonly quotes?: readonly ChatQuote[];
+  readonly onRemoveQuote?: ((id: string) => void) | undefined;
+  /** When embedded inside `FullscreenChatDock`, omit the outer card border/radius. */
+  readonly docked?: boolean;
 }) {
-  const [projectHint, setProjectHint] = useState("");
   const [attachments, setAttachments] = useState<readonly ComposerAttachment[]>([]);
+  const [draggingFiles, setDraggingFiles] = useState(false);
+  const [dictationSupported, setDictationSupported] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const draftRef = useRef(props.draft);
+  draftRef.current = props.draft;
+  const onDraftChangeRef = useRef(props.onDraftChange);
+  onDraftChangeRef.current = props.onDraftChange;
+  const historyPosRef = useRef<ComposerPromptHistoryPosition | null>(null);
 
-  // Grow with the text up to ~10 lines, then scroll.
-  useLayoutEffect(() => {
+  const historyEntries = useMemo(
+    () => buildComposerPromptHistoryEntries(props.promptHistoryMessages ?? []),
+    [props.promptHistoryMessages],
+  );
+
+  useEffect(() => {
+    setDictationSupported(isDictationSupported());
+  }, []);
+
+  const syncTextareaHeight = useCallback(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
-  }, [props.draft]);
+  }, []);
 
-  const { autoFocus } = props;
+  // Grow with the text up to ~10 lines, then scroll.
+  useLayoutEffect(() => {
+    syncTextareaHeight();
+  }, [props.draft, syncTextareaHeight]);
+
+  // Recalculate height whenever width changes (e.g. right panel opens or resizes).
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => syncTextareaHeight());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [syncTextareaHeight]);
+
+  const { autoFocus, focusNonce } = props;
   useEffect(() => {
     if (autoFocus) textareaRef.current?.focus();
   }, [autoFocus]);
 
-  const canSend = !props.busy && (props.draft.trim().length > 0 || attachments.length > 0);
+  useEffect(() => {
+    if (focusNonce !== undefined && focusNonce > 0) {
+      textareaRef.current?.focus();
+    }
+  }, [focusNonce]);
+
+  const dictationOwner = props.botId ?? props.botName;
+  const captureDictationDraft = useCallback((): DictationDraft => {
+    const text = draftRef.current;
+    return {
+      owner: dictationOwner,
+      text,
+      cursor: textareaRef.current?.selectionStart ?? text.length,
+    };
+  }, [dictationOwner]);
+
+  const dictation = useDictation({
+    captureDraft: captureDictationDraft,
+    onTranscript: (words, captured) => {
+      const result = resolveDictationInsert(captured, captureDictationDraft(), words);
+      if (result.kind !== "insert") return;
+      const current = draftRef.current;
+      const next = current.slice(0, result.at) + result.insertion + current.slice(result.at);
+      historyPosRef.current = null;
+      onDraftChangeRef.current(next);
+      const caret = result.at + result.insertion.length;
+      requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+        textareaRef.current?.setSelectionRange(caret, caret);
+      });
+    },
+    onError: showDictationError,
+  });
+
+  const cancelDictationRef = useRef(dictation.cancel);
+  cancelDictationRef.current = dictation.cancel;
+  useEffect(() => () => cancelDictationRef.current(), []);
+
+  const dictationLabel =
+    dictation.state === "recording"
+      ? "Stop and transcribe"
+      : dictation.state === "transcribing"
+        ? "Transcribing…"
+        : "Dictate";
+
+  const quotes = props.quotes ?? [];
+  const hasContent = props.draft.trim().length > 0 || attachments.length > 0 || quotes.length > 0;
+  // Never block Enter / follow-up sends while a previous turn is in flight: the
+  // backend queues concurrent sends via Single-Flight 202.
+  const canSend = hasContent;
 
   const send = async (event?: FormEvent) => {
     event?.preventDefault();
     if (!canSend) return;
-    const text = composeMessageWithAttachments(props.draft, attachments);
-    const sent = await props.onSend(text, projectHint);
-    if (sent) setAttachments([]);
+    historyPosRef.current = null;
+    const withFiles = composeMessageWithAttachments(props.draft, attachments);
+    const finalPayload = appendQuotesToPrompt(withFiles, quotes);
+    const currentAttachments = attachments;
+    setAttachments([]);
+    const sent = await props.onSend(finalPayload);
+    if (!sent) {
+      setAttachments((prev) => (prev.length === 0 ? currentAttachments : prev));
+    }
   };
 
-  const attach = async (event: ChangeEvent<HTMLInputElement>) => {
-    const files = [...(event.target.files ?? [])];
-    event.target.value = "";
+  const attachFiles = async (files: readonly File[]) => {
+    if (files.length === 0) return;
     const accepted: ComposerAttachment[] = [];
     for (const file of files) {
       if (!isAttachableTextFile(file)) {
@@ -237,12 +379,21 @@ export function BotComposer(props: {
         toastManager.add({ type: "error", title: `${file.name} is larger than 200 KB` });
         continue;
       }
-      accepted.push({
-        id: `${file.name}-${file.size}-${file.lastModified}`,
-        name: file.name,
-        size: file.size,
-        content: await file.text(),
-      });
+      try {
+        const content = await file.text();
+        accepted.push({
+          id: `${file.name}-${file.size}-${file.lastModified}`,
+          name: file.name,
+          size: file.size,
+          content,
+        });
+      } catch (error) {
+        toastManager.add({
+          type: "error",
+          title: `Couldn't read ${file.name}`,
+          description: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
     if (accepted.length > 0) {
       setAttachments((prev) => [
@@ -253,15 +404,111 @@ export function BotComposer(props: {
     textareaRef.current?.focus();
   };
 
+  const onFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = [...(event.target.files ?? [])];
+    event.target.value = "";
+    void attachFiles(files);
+  };
+
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(event.clipboardData?.files ?? []);
+    if (files.length === 0) return;
+    event.preventDefault();
+    void attachFiles(files);
+  };
+
+  const onDragOver = (event: DragEvent<HTMLFormElement>) => {
+    if (!event.dataTransfer?.types?.includes("Files")) return;
+    event.preventDefault();
+    if (!draggingFiles) setDraggingFiles(true);
+  };
+
+  const onDragLeave = (event: DragEvent<HTMLFormElement>) => {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+    setDraggingFiles(false);
+  };
+
+  const onDrop = (event: DragEvent<HTMLFormElement>) => {
+    setDraggingFiles(false);
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (files.length === 0) return;
+    event.preventDefault();
+    void attachFiles(files);
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      void send();
+      return;
+    }
+    if (
+      (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      historyEntries.length > 0
+    ) {
+      const el = event.currentTarget;
+      if (el.selectionStart !== el.selectionEnd) return;
+      const edge = event.key === "ArrowUp" ? "start" : "end";
+      if (!isCaretOnPromptEdge(props.draft, el.selectionStart, edge)) return;
+      const step = stepComposerPromptHistory({
+        direction: event.key === "ArrowUp" ? "backward" : "forward",
+        entries: historyEntries,
+        position: historyPosRef.current,
+        currentPrompt: props.draft,
+      });
+      if (!step) return;
+      event.preventDefault();
+      historyPosRef.current = step.position;
+      props.onDraftChange(step.prompt);
+      const nextCaret = step.prompt.length;
+      requestAnimationFrame(() => {
+        textareaRef.current?.setSelectionRange(nextCaret, nextCaret);
+      });
+    }
+  };
+
   return (
     <form
       onSubmit={(event) => void send(event)}
-      className="rounded-2xl border border-border bg-card shadow-xs transition-colors focus-within:border-foreground/20"
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+      className={cn(
+        props.docked
+          ? "bg-transparent"
+          : "rounded-2xl border border-border bg-card shadow-xs transition-colors focus-within:border-foreground/20",
+        draggingFiles && "border-foreground/45 bg-secondary/40",
+      )}
       data-testid="bot-composer"
     >
       {props.activePanel ? <ActivePanelStrip panel={props.activePanel} /> : null}
-      {attachments.length > 0 ? (
+      {quotes.length > 0 || attachments.length > 0 ? (
         <div className="flex flex-wrap gap-1.5 px-3 pt-3" data-testid="bot-composer-attachments">
+          {quotes.map((quote) => (
+            <span
+              key={quote.id}
+              data-testid="bot-composer-quote"
+              className="inline-flex h-7 max-w-72 items-center gap-1.5 rounded-lg border border-border bg-background ps-2 pe-1 text-xs text-foreground"
+            >
+              <QuoteIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate">{quoteSummary(quote)}</span>
+              {props.onRemoveQuote ? (
+                <button
+                  type="button"
+                  aria-label="Remove quote"
+                  onClick={() => props.onRemoveQuote?.(quote.id)}
+                  className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  <XIcon className="size-3" />
+                </button>
+              ) : null}
+            </span>
+          ))}
           {attachments.map((file) => (
             <span
               key={file.id}
@@ -274,7 +521,7 @@ export function BotComposer(props: {
                 type="button"
                 aria-label={`Remove ${file.name}`}
                 onClick={() => setAttachments((prev) => prev.filter((item) => item.id !== file.id))}
-                className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+                className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <XIcon className="size-3" />
               </button>
@@ -285,34 +532,27 @@ export function BotComposer(props: {
       <textarea
         ref={textareaRef}
         value={props.draft}
-        onChange={(event) => props.onDraftChange(event.target.value)}
+        onChange={(event) => {
+          historyPosRef.current = null;
+          props.onDraftChange(event.target.value);
+        }}
+        onPaste={onPaste}
+        onKeyDown={onKeyDown}
         placeholder={props.placeholder ?? `Message ${props.botName}`}
         rows={1}
         aria-label={`Message ${props.botName}`}
         data-testid="bot-message-input"
         className="block max-h-60 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/70"
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            void send();
-          }
-        }}
       />
       <div className="flex items-center gap-1 px-2.5 pb-2.5">
         {props.toolbarStart}
-        {props.projects.length > 0 ? (
-          <ProjectScopeMenu
-            projects={props.projects}
-            value={projectHint}
-            onChange={setProjectHint}
-          />
-        ) : null}
         <button
           type="button"
           aria-label="Attach a text file"
+          title="Attach a text file (or drop / paste)"
           onClick={() => fileInputRef.current?.click()}
           data-testid="bot-attach-file"
-          className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+          className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         >
           <PaperclipIcon className="size-3.5" />
         </button>
@@ -322,16 +562,49 @@ export function BotComposer(props: {
           multiple
           hidden
           accept="text/*,.md,.json,.yaml,.yml,.toml,.csv,.log,.ts,.tsx,.js,.jsx,.py,.go,.rs,.sh,.sql"
-          onChange={(event) => void attach(event)}
+          onChange={onFileInputChange}
         />
+        {dictationSupported ? (
+          <button
+            type="button"
+            onClick={() => {
+              if (dictation.state === "recording") dictation.stop();
+              else if (dictation.state === "idle") void dictation.start();
+            }}
+            disabled={dictation.state === "transcribing"}
+            aria-label={dictationLabel}
+            title={dictationLabel}
+            data-testid="bot-dictate"
+            className={cn(
+              "inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-default disabled:opacity-60",
+              dictation.state === "recording" &&
+                "animate-pulse text-destructive hover:text-destructive",
+            )}
+          >
+            {dictation.state === "transcribing" ? (
+              <LoaderCircleIcon className="size-3.5 animate-spin" />
+            ) : dictation.state === "recording" ? (
+              <SquareIcon className="size-3 fill-current" />
+            ) : (
+              <MicIcon className="size-3.5" />
+            )}
+          </button>
+        ) : null}
+        {dictationSupported && dictation.canRetry && dictation.state === "idle" ? (
+          <DictationRetryChip onRetry={dictation.retry} onDiscard={dictation.discardRetry} />
+        ) : null}
         <button
           type="submit"
-          aria-label="Send"
+          aria-label={props.busy && !canSend ? "Sending" : "Send"}
           disabled={!canSend}
           data-testid="bot-message-send"
           className="ms-auto grid size-8 shrink-0 cursor-pointer place-items-center rounded-full bg-foreground text-background transition-colors hover:bg-foreground/90 disabled:cursor-default disabled:bg-foreground/15 disabled:text-background"
         >
-          <ArrowUpIcon className="size-4" />
+          {props.busy && !canSend ? (
+            <LoaderCircleIcon className="size-4 animate-spin" data-testid="bot-send-spinner" />
+          ) : (
+            <ArrowUpIcon className="size-4" />
+          )}
         </button>
       </div>
     </form>
@@ -347,16 +620,14 @@ export function StarterPrompts(props: {
       className="flex flex-col items-center gap-5 pt-[16vh] text-center"
       data-testid="bot-starters"
     >
-      <p className="text-[15px] text-muted-foreground">
-        Write to {props.bot.name} — no threads to pick, just talk.
-      </p>
+      <p className="text-[15px] text-muted-foreground">Ask {props.bot.name} anything</p>
       <div className="flex w-full max-w-[440px] flex-col divide-y divide-border overflow-hidden rounded-xl border border-border bg-card text-left">
         {starterPromptsFor(props.bot).map((prompt) => (
           <button
             key={prompt}
             type="button"
             onClick={() => props.onPick(prompt)}
-            className="cursor-pointer px-4 py-2.5 text-[13.5px] text-foreground/85 transition-colors hover:bg-muted/40 hover:text-foreground"
+            className="cursor-pointer px-4 py-2.5 text-[13.5px] text-foreground/85 transition-colors hover:bg-muted hover:text-foreground"
           >
             {prompt}
           </button>

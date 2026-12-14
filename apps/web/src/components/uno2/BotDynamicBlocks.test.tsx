@@ -82,9 +82,9 @@ describe("bot Markdown: tables and images", () => {
     expect(out).toContain('data-testid="bot-markdown-table"');
     expect(out).toContain('data-testid="bot-inline-image"');
     expect(out).toContain('src="https://x.dev/c.png"');
-    // Code shows right away (plain until Shiki is ready), with its language and Copy.
+    // Code renders via v1 ChatMarkdown with language class and Copy button.
     expect(out).toContain("const a = 1;");
-    expect(out).toContain(">ts<");
+    expect(out).toContain("language-ts");
     expect(out).toContain("Copy");
     expect(out).toContain('data-testid="bot-code-mermaid"');
     expect(out).toContain('data-testid="bot-open-in-panel"');
@@ -127,6 +127,7 @@ describe("BotDynamicBlocks", () => {
       title: "Screens",
       images: [
         { url: "https://x.dev/1.png", alt: "One" },
+        { url: "/v1/artifacts/gen_img.png", alt: "Generated" },
         { url: "javascript:alert(1)", alt: "Bad" },
       ],
     },
@@ -160,6 +161,7 @@ describe("BotDynamicBlocks", () => {
     expect(out).toContain("Document · v2 · Updated");
     expect(out).toContain("Waits for you");
     expect(out).toContain('src="https://x.dev/1.png"');
+    expect(out).toContain('aria-label="Open image: Generated"');
     expect(out).not.toContain("javascript:");
     expect(out).not.toMatch(/bot_doc|remote_cow|computer:395|doc_launch_plan</);
     expect(out).not.toMatch(SIDE_STRIPE);
@@ -197,14 +199,12 @@ describe("BotDynamicBlocks", () => {
     expect(out).toContain('aria-pressed="false"');
     expect(out).toContain('aria-label="Pin Launch Plan.md"');
 
-    useWorkspaceUiStore
-      .getState()
-      .pinItem({
-        kind: "doc",
-        bot_id: "cooper",
-        doc_id: "doc_launch_plan",
-        label: "Launch Plan.md",
-      });
+    useWorkspaceUiStore.getState().pinItem({
+      kind: "doc",
+      bot_id: "cooper",
+      doc_id: "doc_launch_plan",
+      label: "Launch Plan.md",
+    });
     const pin = useWorkspaceUiStore.getState().ui.pinned_items?.[0];
     expect(pin).toMatchObject({ kind: "doc", bot_id: "cooper", doc_id: "doc_launch_plan" });
     sync();
@@ -298,7 +298,6 @@ describe("Composer: what's open on the right", () => {
   it("shows Working on with a detach button, and nothing when detached", () => {
     const base = {
       botName: "Cooper",
-      projects: [],
       draft: "",
       onDraftChange: () => {},
       busy: false,
@@ -311,8 +310,17 @@ describe("Composer: what's open on the right", () => {
     expect(attached).toContain("Working on:");
     expect(attached).toContain("Launch Plan.md");
     expect(attached).toContain('data-testid="bot-panel-context-detach"');
+    expect(attached).not.toContain('data-testid="bot-project-picker"');
     const detached = html(<BotComposer {...base} activePanel={null} />);
     expect(detached).not.toContain("Working on:");
+    // Busy with empty draft shows spinner; busy with follow-up draft keeps Send enabled.
+    const sending = html(<BotComposer {...base} busy />);
+    expect(sending).toContain('data-testid="bot-send-spinner"');
+    const queuedFollowUp = html(<BotComposer {...base} draft="One more thing" busy />);
+    expect(queuedFollowUp).not.toContain('data-testid="bot-send-spinner"');
+    expect(queuedFollowUp).not.toMatch(
+      /disabled=""[^>]*data-testid="bot-message-send"|data-testid="bot-message-send"[^>]*disabled=""/,
+    );
   });
 });
 

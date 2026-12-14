@@ -21,6 +21,7 @@ import { isActiveBotTask } from "../../uno2/fluidBotsApi";
 import type { BotChoiceOption, BotTask, ConnectedComputer, TaskTraceEntry } from "../../uno2/types";
 import { handLabel, useTaskTrace } from "../../uno2/useUno2Data";
 import { ChoiceOptions, choiceAnswer } from "./BotCards";
+import { withContentKeys } from "./BotMessageContent";
 import { StatusDot, TextAction } from "./uno2Layout";
 
 export const TASK_STATUS_LABEL: Readonly<Record<BotTask["status"], string>> = {
@@ -94,6 +95,87 @@ export function traceStepMeta(
   return parts.join(" · ");
 }
 
+function TraceStepRow(props: {
+  readonly entry: TaskTraceEntry;
+  readonly computers?: readonly ConnectedComputer[] | undefined;
+}) {
+  const { entry } = props;
+  const [commandExpanded, setCommandExpanded] = useState(false);
+  const [outputExpanded, setOutputExpanded] = useState(false);
+  const meta = traceStepMeta(entry, props.computers);
+  const failed = entry.kind === "error" || (entry.exit_code ?? 0) !== 0;
+  const longCommand = Boolean(
+    entry.command && (entry.command.length > 80 || entry.command.includes("\n")),
+  );
+  const longOutput = Boolean(
+    entry.output && (entry.output.length > 180 || entry.output.split("\n").length > 3),
+  );
+  return (
+    <li className="flex gap-3">
+      <span className="mt-px grid size-5 shrink-0 place-items-center rounded-full border border-border text-[10px] tabular-nums text-muted-foreground">
+        {entry.step}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-[13px] font-medium text-foreground">{traceStepTitle(entry)}</p>
+        {meta || entry.exit_code !== undefined ? (
+          <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+            {meta}
+            {entry.exit_code !== undefined ? (
+              <>
+                {meta ? <span aria-hidden>·</span> : null}
+                {failed ? <StatusDot tone="attention" /> : null}
+                <span className="tabular-nums">exit {entry.exit_code}</span>
+              </>
+            ) : null}
+          </p>
+        ) : null}
+        {entry.command ? (
+          <div className="mt-1.5">
+            <code
+              className={cn(
+                "block rounded-md bg-muted px-2 py-1 font-mono text-[11.5px] text-foreground/85",
+                commandExpanded ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "truncate",
+              )}
+            >
+              {entry.command}
+            </code>
+            {longCommand ? (
+              <button
+                type="button"
+                onClick={() => setCommandExpanded((prev) => !prev)}
+                className="mt-1 cursor-pointer text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+              >
+                {commandExpanded ? "Collapse command" : "Show full command"}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {entry.output ? (
+          <div className="mt-1">
+            <p
+              className={cn(
+                "whitespace-pre-wrap font-mono text-[11.5px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]",
+                !outputExpanded && "line-clamp-3",
+              )}
+            >
+              {entry.output}
+            </p>
+            {longOutput ? (
+              <button
+                type="button"
+                onClick={() => setOutputExpanded((prev) => !prev)}
+                className="mt-1 cursor-pointer text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+              >
+                {outputExpanded ? "Show less" : "Show full output"}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </li>
+  );
+}
+
 /** Pure step list — rendered by the live timeline and by tests. */
 export function TraceSteps(props: {
   readonly entries: readonly TaskTraceEntry[];
@@ -102,44 +184,15 @@ export function TraceSteps(props: {
   if (props.entries.length === 0) {
     return <p className="text-xs text-muted-foreground">No steps yet.</p>;
   }
+  const keyed = withContentKeys(
+    props.entries,
+    (entry) => `${entry.step}-${entry.kind}-${entry.at ?? ""}-${entry.label ?? ""}`,
+  );
   return (
     <ol className="flex flex-col gap-3" data-testid="bot-task-trace">
-      {props.entries.map((entry) => {
-        const meta = traceStepMeta(entry, props.computers);
-        const failed = entry.kind === "error" || (entry.exit_code ?? 0) !== 0;
-        return (
-          <li key={`${entry.step}-${entry.at ?? ""}`} className="flex gap-3">
-            <span className="mt-px grid size-5 shrink-0 place-items-center rounded-full border border-border text-[10px] tabular-nums text-muted-foreground">
-              {entry.step}
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="text-[13px] font-medium text-foreground">{traceStepTitle(entry)}</p>
-              {meta || entry.exit_code !== undefined ? (
-                <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-                  {meta}
-                  {entry.exit_code !== undefined ? (
-                    <>
-                      {meta ? <span aria-hidden>·</span> : null}
-                      {failed ? <StatusDot tone="attention" /> : null}
-                      <span className="tabular-nums">exit {entry.exit_code}</span>
-                    </>
-                  ) : null}
-                </p>
-              ) : null}
-              {entry.command ? (
-                <code className="mt-1.5 block truncate rounded-md bg-muted/50 px-2 py-1 font-mono text-[11.5px] text-foreground/85">
-                  {entry.command}
-                </code>
-              ) : null}
-              {entry.output ? (
-                <p className="mt-1 line-clamp-3 whitespace-pre-wrap font-mono text-[11.5px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-                  {entry.output}
-                </p>
-              ) : null}
-            </div>
-          </li>
-        );
-      })}
+      {keyed.map(({ key, item: entry }) => (
+        <TraceStepRow key={key} entry={entry} computers={props.computers} />
+      ))}
     </ol>
   );
 }
@@ -147,9 +200,10 @@ export function TraceSteps(props: {
 function TaskTraceTimeline(props: {
   readonly botId: string;
   readonly taskId: string;
+  readonly active: boolean;
   readonly computers: readonly ConnectedComputer[];
 }) {
-  const trace = useTaskTrace(props.botId, props.taskId, true);
+  const trace = useTaskTrace(props.botId, props.taskId, true, { active: props.active });
   if (trace.isLoading) return <p className="text-xs text-muted-foreground">Loading steps…</p>;
   if (trace.isError)
     return <p className="text-xs text-muted-foreground">Couldn't load the steps.</p>;
@@ -167,8 +221,12 @@ function InlineReply(props: {
     event.preventDefault();
     const value = text.trim();
     if (!value) return;
-    await props.onSend(value);
-    setText("");
+    try {
+      await props.onSend(value);
+      setText("");
+    } catch {
+      // Keep the draft in the input when sending fails.
+    }
   };
   return (
     <form className="flex items-center gap-2" onSubmit={(event) => void submit(event)}>
@@ -182,7 +240,7 @@ function InlineReply(props: {
       <button
         type="submit"
         disabled={props.busy || !text.trim()}
-        className="h-8 shrink-0 cursor-pointer rounded-lg border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted/50 disabled:cursor-default disabled:opacity-50"
+        className="h-8 shrink-0 cursor-pointer rounded-lg border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:cursor-default disabled:opacity-50"
       >
         Send
       </button>
@@ -197,15 +255,19 @@ function TaskRow(props: {
   readonly task: BotTask;
   readonly computers: readonly ConnectedComputer[];
   readonly initialPanel: Panel;
+  readonly suppressAutoAnswer: boolean;
   readonly busy: boolean;
   readonly onSteer: (text: string) => Promise<void>;
   readonly onStop: () => Promise<void>;
 }) {
   const { task } = props;
   const waiting = task.status === "waiting_user";
-  const [panel, setPanel] = useState<Panel>(props.initialPanel ?? (waiting ? "answer" : null));
+  const [panel, setPanel] = useState<Panel>(
+    props.initialPanel ?? (waiting && !props.suppressAutoAnswer ? "answer" : null),
+  );
   const toggle = (next: Exclude<Panel, null>) => setPanel((prev) => (prev === next ? null : next));
   const active = isActiveBotTask(task);
+  const steeringQueue = withContentKeys(task.steering_queue ?? [], (item) => item);
   const meta = [
     TASK_STATUS_LABEL[task.status],
     task.target_hand ? handLabel(task.target_hand, props.computers) : null,
@@ -295,14 +357,19 @@ function TaskRow(props: {
 
       {panel === "trace" ? (
         <div className="mt-3">
-          {(task.steering_queue ?? []).length > 0 ? (
+          {steeringQueue.length > 0 ? (
             <div className="mb-3 space-y-1 text-xs text-muted-foreground">
-              {(task.steering_queue ?? []).map((item) => (
-                <p key={item}>You: {item}</p>
+              {steeringQueue.map(({ key, item }) => (
+                <p key={key}>You: {item}</p>
               ))}
             </div>
           ) : null}
-          <TaskTraceTimeline botId={props.botId} taskId={task.id} computers={props.computers} />
+          <TaskTraceTimeline
+            botId={props.botId}
+            taskId={task.id}
+            active={active}
+            computers={props.computers}
+          />
         </div>
       ) : null}
     </div>
@@ -317,6 +384,9 @@ export function ActiveTasksBar(props: {
   readonly expanded: boolean;
   readonly onExpandedChange: (expanded: boolean) => void;
   readonly focusTaskId: string | null;
+  readonly focusNonce?: number | undefined;
+  /** Tasks whose unanswered choice card is already shown in the latest chat message. */
+  readonly inlineChoiceTaskIds?: ReadonlySet<string> | undefined;
   readonly busy: boolean;
   readonly onSteer: (task: BotTask, text: string) => Promise<void>;
   readonly onStop: (task: BotTask) => Promise<void>;
@@ -327,6 +397,19 @@ export function ActiveTasksBar(props: {
   if (props.activeTasks.length === 0 && !focusedFinished) return null;
 
   const summary = summarizeTaskBar(props.activeTasks);
+  const focusedFinishedTask = focusedFinished
+    ? props.finishedTasks.find((task) => task.id === props.focusTaskId)
+    : undefined;
+  const barDotTone: "ok" | "attention" | "off" =
+    props.activeTasks.length > 0
+      ? summary.needsInput
+        ? "attention"
+        : "ok"
+      : focusedFinishedTask?.status === "failed"
+        ? "attention"
+        : focusedFinishedTask?.status === "cancelled"
+          ? "off"
+          : "ok";
   const finishedShown = showFinished || focusedFinished;
   const visible = finishedShown
     ? [...props.activeTasks, ...props.finishedTasks]
@@ -341,9 +424,9 @@ export function ActiveTasksBar(props: {
         type="button"
         onClick={() => props.onExpandedChange(!props.expanded)}
         aria-expanded={props.expanded}
-        className="flex h-10 w-full cursor-pointer items-center gap-2.5 px-4 text-left text-[13px] transition-colors hover:bg-muted/30"
+        className="flex h-10 w-full cursor-pointer items-center gap-2.5 px-4 text-left text-[13px] transition-colors hover:bg-muted"
       >
-        <StatusDot tone={summary.needsInput ? "attention" : "ok"} />
+        <StatusDot tone={barDotTone} />
         <span className="shrink-0 font-medium text-foreground">
           {summary.lead || "Recent tasks"}
         </span>
@@ -359,12 +442,17 @@ export function ActiveTasksBar(props: {
         <div className="max-h-[46vh] divide-y divide-border overflow-y-auto border-t border-border">
           {visible.map((task) => (
             <TaskRow
-              // Remount when a message focuses this task, so its trace opens.
-              key={props.focusTaskId === task.id ? `${task.id}:focus` : task.id}
+              // Remount when a message focuses this task (including re-clicks), so its trace opens.
+              key={
+                props.focusTaskId === task.id
+                  ? `${task.id}:focus:${props.focusNonce ?? 0}`
+                  : task.id
+              }
               botId={props.botId}
               task={task}
               computers={props.computers}
               initialPanel={props.focusTaskId === task.id ? "trace" : null}
+              suppressAutoAnswer={props.inlineChoiceTaskIds?.has(task.id) ?? false}
               busy={props.busy}
               onSteer={(text) => props.onSteer(task, text)}
               onStop={() => props.onStop(task)}

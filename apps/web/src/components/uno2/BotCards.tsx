@@ -3,8 +3,9 @@
  *
  * - `choice` — a crisp question with clickable options. The recommended one
  *   is quietly emphasised; a click answers at once (resuming the waiting task)
- *   and the card shows what was chosen.
- * - `report` — title, one-line summary, a hairline metrics strip, optional
+ *   and the card shows what was chosen. Historical cards whose task is no
+ *   longer waiting (or marked `closed`) are locked and labeled "Closed".
+ * - `report` — title, one-line summary, a wrapping metrics strip, optional
  *   sections (Markdown and small tables), links (`open_in: "panel"` opens in
  *   Uno Work's right panel) and follow-up actions that send a prompt.
  *
@@ -23,6 +24,7 @@ import type {
   BotReportAction,
   BotReportCard,
   BotReportSection,
+  BotTask,
 } from "../../uno2/types";
 import { BotMarkdownTable, BotMessageContent, withContentKeys } from "./BotMessageContent";
 import { openExternal, usePanelOpener } from "./usePanelOpener";
@@ -43,6 +45,17 @@ export function orderedOptions(options: readonly BotChoiceOption[]): readonly Bo
   );
 }
 
+/** True when a choice card can no longer be answered (explicitly closed or its task moved on). */
+export function isChoiceCardClosed(
+  card: Pick<BotChoiceCard, "closed" | "task_id">,
+  taskById?: ReadonlyMap<string, BotTask>,
+): boolean {
+  if (card.closed === true) return true;
+  if (!card.task_id || !taskById) return false;
+  const task = taskById.get(card.task_id);
+  return task !== undefined && task.status !== "waiting_user";
+}
+
 /**
  * The option buttons, shared by the chat card, the Inbox and the task bar.
  * Options with descriptions stack as rows; short ones sit in one line.
@@ -50,37 +63,42 @@ export function orderedOptions(options: readonly BotChoiceOption[]): readonly Bo
 export function ChoiceOptions(props: {
   readonly options: readonly BotChoiceOption[];
   readonly selected: string | null;
+  readonly closed?: boolean;
   readonly busy?: boolean;
   readonly onChoose: (option: BotChoiceOption) => void;
   readonly testId?: string;
 }) {
-  const options = orderedOptions(props.options);
+  const options = withContentKeys(
+    orderedOptions(props.options),
+    (option) => `${option.label}|${option.value ?? ""}`,
+  );
   const answered = props.selected !== null;
+  const locked = answered || props.closed === true;
   const isChosen = (option: BotChoiceOption) =>
     answered && (props.selected === choiceAnswer(option) || props.selected === option.label);
-  const stacked = options.some((option) => option.description);
+  const stacked = props.options.some((option) => option.description);
 
   if (stacked) {
     return (
       <div className="flex flex-col gap-1.5" data-testid={props.testId}>
-        {options.map((option) => {
+        {options.map(({ key, item: option }) => {
           const chosen = isChosen(option);
           return (
             <button
-              key={option.label}
+              key={key}
               type="button"
-              disabled={props.busy || answered}
+              disabled={props.busy || locked}
               onClick={() => props.onChoose(option)}
               aria-pressed={chosen}
               className={cn(
                 "flex w-full items-start gap-3 rounded-lg border px-3.5 py-2.5 text-left transition-colors",
                 chosen
-                  ? "border-foreground/35 bg-muted/60"
-                  : option.recommended && !answered
-                    ? "border-foreground/25 bg-muted/30 hover:bg-muted/60"
-                    : "border-border bg-background hover:bg-muted/40",
-                answered && !chosen && "opacity-45",
-                !answered && !props.busy ? "cursor-pointer" : "cursor-default",
+                  ? "border-foreground/35 bg-secondary"
+                  : option.recommended && !locked
+                    ? "border-foreground/25 bg-secondary/60 hover:bg-muted"
+                    : "border-border bg-background hover:bg-muted",
+                locked && !chosen && "opacity-50",
+                !locked && !props.busy ? "cursor-pointer" : "cursor-default",
               )}
             >
               <span className="min-w-0 flex-1">
@@ -95,7 +113,7 @@ export function ChoiceOptions(props: {
               </span>
               {chosen ? (
                 <CheckIcon className="mt-0.5 size-4 shrink-0 text-foreground" />
-              ) : option.recommended && !answered ? (
+              ) : option.recommended && !locked ? (
                 <span className="mt-0.5 shrink-0 text-[11px] text-muted-foreground">
                   Recommended
                 </span>
@@ -109,23 +127,23 @@ export function ChoiceOptions(props: {
 
   return (
     <div className="flex flex-wrap gap-2" data-testid={props.testId}>
-      {options.map((option) => {
+      {options.map(({ key, item: option }) => {
         const chosen = isChosen(option);
-        const solid = chosen || (option.recommended && !answered);
+        const solid = chosen || (option.recommended && !locked);
         return (
           <button
-            key={option.label}
+            key={key}
             type="button"
-            disabled={props.busy || answered}
+            disabled={props.busy || locked}
             onClick={() => props.onChoose(option)}
             aria-pressed={chosen}
             className={cn(
               "inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-colors [&_svg]:size-3.5",
               solid
                 ? "bg-foreground text-background hover:bg-foreground/90"
-                : "border border-border bg-background text-foreground hover:bg-muted/50",
-              answered && !chosen && "opacity-45",
-              !answered && !props.busy ? "cursor-pointer" : "cursor-default",
+                : "border border-border bg-background text-foreground hover:bg-muted",
+              locked && !chosen && "opacity-50",
+              !locked && !props.busy ? "cursor-pointer" : "cursor-default",
             )}
           >
             {chosen ? <CheckIcon /> : null}
@@ -139,14 +157,17 @@ export function ChoiceOptions(props: {
 
 function ChoiceCardView(props: {
   readonly card: BotChoiceCard;
+  readonly taskById?: ReadonlyMap<string, BotTask> | undefined;
   readonly onChoose: (card: BotChoiceCard, option: BotChoiceOption) => Promise<void>;
 }) {
   const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const selected = props.card.selected ?? picked;
+  const closed = isChoiceCardClosed(props.card, props.taskById);
+  const locked = selected !== null || closed;
 
   const choose = async (option: BotChoiceOption) => {
-    if (busy || selected) return;
+    if (busy || locked) return;
     setBusy(true);
     setPicked(choiceAnswer(option));
     try {
@@ -168,6 +189,7 @@ function ChoiceCardView(props: {
         <ChoiceOptions
           options={props.card.options}
           selected={selected}
+          closed={closed}
           busy={busy}
           onChoose={(option) => void choose(option)}
         />
@@ -175,6 +197,10 @@ function ChoiceCardView(props: {
       {selected && !busy ? (
         <p className="mt-2.5 text-xs text-muted-foreground">
           {props.card.task_id ? "Answered · the task picked up from here." : "Answered."}
+        </p>
+      ) : closed && !selected ? (
+        <p className="mt-2.5 text-xs text-muted-foreground" data-testid="bot-choice-closed">
+          Closed
         </p>
       ) : null}
     </section>
@@ -189,9 +215,10 @@ function ReportSectionView(props: { readonly section: BotReportSection }) {
         <p className="text-[13px] font-medium text-foreground">{section.heading}</p>
       ) : null}
       {section.markdown?.trim() ? (
-        <div className="text-[13.5px] [&>div]:gap-2 [&>div]:text-[13.5px] [&>div]:leading-6">
-          <BotMessageContent text={section.markdown} />
-        </div>
+        <BotMessageContent
+          text={section.markdown}
+          className="text-[13.5px] leading-6 text-foreground/90"
+        />
       ) : null}
       {section.table && section.table.columns.length > 0 ? (
         <BotMarkdownTable headers={section.table.columns} rows={section.table.rows} />
@@ -204,40 +231,53 @@ function ReportActions(props: {
   readonly actions: readonly BotReportAction[];
   readonly onSendPrompt: BotPromptSender;
 }) {
-  const [sent, setSent] = useState<string | null>(null);
-  const send = async (action: BotReportAction) => {
-    if (sent) return;
-    setSent(action.label);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [clickedKeys, setClickedKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const actions = withContentKeys(
+    props.actions,
+    (action) => `${action.label}|${action.prompt ?? ""}`,
+  );
+
+  const send = async (key: string, action: BotReportAction) => {
+    if (busyKey !== null) return;
+    setBusyKey(key);
     try {
       await props.onSendPrompt(action.prompt?.trim() || action.label);
+      setClickedKeys((prev) => new Set(prev).add(key));
     } catch {
-      setSent(null);
+      // Error toast is already surfaced by onSendPrompt.
+    } finally {
+      setBusyKey(null);
     }
   };
+
   return (
     <div
       className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3"
       data-testid="bot-report-actions"
     >
-      {props.actions.map((action) => (
-        <button
-          key={action.label}
-          type="button"
-          disabled={sent !== null}
-          onClick={() => void send(action)}
-          aria-pressed={sent === action.label}
-          className={cn(
-            "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-colors disabled:cursor-default [&_svg]:size-3.5",
-            action.recommended
-              ? "bg-foreground text-background hover:bg-foreground/90"
-              : "border border-border bg-background text-foreground hover:bg-muted/50",
-            sent !== null && sent !== action.label && "opacity-45",
-          )}
-        >
-          {sent === action.label ? <CheckIcon /> : null}
-          {action.label}
-        </button>
-      ))}
+      {actions.map(({ key, item: action }) => {
+        const clicked = clickedKeys.has(key);
+        const isSending = busyKey === key;
+        return (
+          <button
+            key={key}
+            type="button"
+            disabled={busyKey !== null}
+            onClick={() => void send(key, action)}
+            aria-pressed={clicked}
+            className={cn(
+              "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-colors disabled:cursor-default disabled:opacity-60 [&_svg]:size-3.5",
+              action.recommended && !clicked
+                ? "bg-foreground text-background hover:bg-foreground/90"
+                : "border border-border bg-background text-foreground hover:bg-muted",
+            )}
+          >
+            {clicked ? <CheckIcon /> : null}
+            {isSending ? "Sending…" : action.label}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -247,8 +287,11 @@ function ReportCardView(props: {
   readonly onSendPrompt?: BotPromptSender | undefined;
 }) {
   const openInPanel = usePanelOpener();
-  const metrics = props.card.metrics ?? [];
-  const links = props.card.links ?? [];
+  const metrics = withContentKeys(
+    props.card.metrics ?? [],
+    (metric) => `${metric.label}|${metric.value}`,
+  );
+  const links = withContentKeys(props.card.links ?? [], (link) => `${link.url}|${link.label}`);
   const sections = withContentKeys(props.card.sections ?? [], (section) => JSON.stringify(section));
   const actions = props.card.actions ?? [];
   return (
@@ -263,9 +306,21 @@ function ReportCardView(props: {
         </p>
       </div>
       {metrics.length > 0 ? (
-        <dl className="grid auto-cols-fr grid-flow-col divide-x divide-border border-t border-border">
-          {metrics.map((metric) => (
-            <div key={metric.label} className="min-w-0 px-4 py-2.5">
+        <dl
+          className={cn(
+            "grid border-t border-border",
+            metrics.length === 1
+              ? "grid-cols-1"
+              : metrics.length === 2
+                ? "grid-cols-2"
+                : "grid-cols-2 sm:grid-cols-3",
+          )}
+        >
+          {metrics.map(({ key, item: metric }) => (
+            <div
+              key={key}
+              className="min-w-0 border-b border-border/50 px-4 py-2.5 last:border-b-0"
+            >
               <dd className="truncate text-[15px] font-semibold tabular-nums text-foreground">
                 {metric.value}
               </dd>
@@ -284,11 +339,11 @@ function ReportCardView(props: {
       ))}
       {links.length > 0 ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border px-4 py-2.5">
-          {links.map((link) => {
+          {links.map(({ key, item: link }) => {
             const inPanel = link.open_in === "panel";
             return (
               <button
-                key={link.url}
+                key={key}
                 type="button"
                 onClick={() =>
                   inPanel
@@ -313,6 +368,7 @@ function ReportCardView(props: {
 
 export function BotCards(props: {
   readonly cards: readonly BotCard[];
+  readonly taskById?: ReadonlyMap<string, BotTask> | undefined;
   readonly onChoose: (card: BotChoiceCard, option: BotChoiceOption) => Promise<void>;
   readonly onSendPrompt?: BotPromptSender;
 }) {
@@ -321,7 +377,12 @@ export function BotCards(props: {
     <div className="mt-4 flex flex-col gap-3">
       {props.cards.map((card) =>
         card.kind === "choice" ? (
-          <ChoiceCardView key={card.id} card={card} onChoose={props.onChoose} />
+          <ChoiceCardView
+            key={card.id}
+            card={card}
+            taskById={props.taskById}
+            onChoose={props.onChoose}
+          />
         ) : (
           <ReportCardView key={card.id} card={card} onSendPrompt={props.onSendPrompt} />
         ),

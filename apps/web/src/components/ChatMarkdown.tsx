@@ -11,11 +11,14 @@ import React, {
   useState,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import type { Components } from "react-markdown";
 import ReactMarkdown from "react-markdown";
 import { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
+import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { fileLinkParentSuffixes } from "./chat/fileLinkLabel";
 import { FileMention, FileMentionContext } from "./chat/MarkdownFileLink";
 import { extractCodeBlock } from "./chat/markdownCodeBlock";
@@ -25,11 +28,13 @@ import { resolveDiffThemeName, type DiffThemeName } from "../lib/diffRendering";
 import { fnv1a32 } from "../lib/diffRendering";
 import { getCodeHighlighterPromise } from "../lib/codeHighlighter";
 import { LRUCache } from "../lib/lruCache";
+import { cn } from "../lib/utils";
 import { useTheme } from "../hooks/useTheme";
 import { fileMentionInHref, type FileMention as FileMentionValue } from "../fileMentions";
 import { resolveMarkdownFileLinkTarget, rewriteMarkdownFileUriHref } from "../markdown-links";
 import { chatLinkTarget, openUntrustedLinkExternally } from "../lib/externalLinks";
-import { usePreviewPane } from "./preview/PreviewPaneContext";
+import { isBotArtifactImagePath } from "../uno2/botArtifactImage";
+import { useOptionalPreviewPane } from "./preview/PreviewPaneContext";
 
 class CodeHighlightErrorBoundary extends React.Component<
   { fallback: ReactNode; children: ReactNode },
@@ -57,6 +62,15 @@ interface ChatMarkdownProps {
   cwd: string | undefined;
   isStreaming?: boolean;
   environmentId?: EnvironmentId | undefined;
+  className?: string | undefined;
+  /** Allow authenticated relative bot artifact paths (`/v1/artifacts/...`, `/_bots/v1/artifacts/...`). */
+  allowRelativeArtifactImages?: boolean | undefined;
+  /** Custom image renderer (e.g. authenticated bot artifact loader + zoom lightbox). */
+  renderImage?: ((props: { readonly src: string; readonly alt: string }) => ReactNode) | undefined;
+  /** Extra inline element after links (e.g. "Open in panel" button for Uno apps). */
+  renderLinkExtra?: ((href: string) => ReactNode) | undefined;
+  /** Optional `data-testid` on scrollable table wrappers. */
+  tableTestId?: string | undefined;
 }
 
 const CODE_FENCE_LANGUAGE_REGEX = /(?:^|\s)language-([^\s]+)/;
@@ -237,9 +251,40 @@ function normalizeMarkdownLinkHrefKey(href: string): string {
  */
 export const RemoteImagesOffContext = createContext(false);
 
-function isSafeMarkdownImageSrc(src: string | undefined): src is string {
+function isSafeMarkdownImageSrc(
+  src: string | undefined,
+  allowRelativeArtifacts = false,
+): src is string {
   if (!src) return false;
-  return MARKDOWN_SAFE_IMAGE_DATA_URL_REGEX.test(src) || /^https?:\/\//i.test(src);
+  if (MARKDOWN_SAFE_IMAGE_DATA_URL_REGEX.test(src) || /^https?:\/\//i.test(src)) return true;
+  return allowRelativeArtifacts && isBotArtifactImagePath(src);
+}
+
+function ZoomableMarkdownImage({ src, alt }: { readonly src: string; readonly alt: string }) {
+  const [preview, setPreview] = useState<ExpandedImagePreview | null>(null);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setPreview({ images: [{ src, name: alt || "Image" }], index: 0 })}
+        aria-label={alt ? `Open image: ${alt}` : "Open image"}
+        className="my-3 inline-block max-w-full cursor-zoom-in overflow-hidden rounded-lg border border-border bg-muted align-top shadow-sm"
+      >
+        <img
+          src={src}
+          alt={alt}
+          loading="lazy"
+          className="block max-h-[640px] max-w-full object-contain"
+        />
+      </button>
+      {preview !== null && typeof document !== "undefined"
+        ? createPortal(
+            <ExpandedImageDialog preview={preview} onClose={() => setPreview(null)} />,
+            document.body,
+          )
+        : null}
+    </>
+  );
 }
 
 const MARKDOWN_REMARK_PLUGINS = [remarkGfm, remarkFileMentions];
@@ -249,13 +294,25 @@ function fileMentionBasename(path: string): string {
   return trimmed.slice(trimmed.lastIndexOf("/") + 1) || trimmed;
 }
 
-function ChatMarkdown({ text, cwd, isStreaming = false, environmentId }: ChatMarkdownProps) {
+function ChatMarkdown({
+  text,
+  cwd,
+  isStreaming = false,
+  environmentId,
+  className,
+  allowRelativeArtifactImages = false,
+  renderImage,
+  renderLinkExtra,
+  tableTestId,
+}: ChatMarkdownProps) {
   const { resolvedTheme } = useTheme();
-  const { openUrl } = usePreviewPane();
+  const previewPane = useOptionalPreviewPane();
+  const openUrl = previewPane?.openUrl;
   const diffThemeName = resolveDiffThemeName(resolvedTheme);
   // Links the agent wrote itself to a file: `[report](reports/q3.md)`, `file://…`.
   const fileLinkByHref = useMemo(() => {
     const byHref = new Map<string, FileMentionValue>();
+    if (!cwd && !environmentId) return byHref;
     for (const href of extractMarkdownLinkHrefs(text)) {
       const normalizedHref = normalizeMarkdownLinkHrefKey(href);
       if (byHref.has(normalizedHref)) continue;
@@ -265,7 +322,7 @@ function ChatMarkdown({ text, cwd, isStreaming = false, environmentId }: ChatMar
       if (mention) byHref.set(normalizedHref, mention);
     }
     return byHref;
-  }, [cwd, text]);
+  }, [cwd, environmentId, text]);
   const fileLinkParentSuffixByPath = useMemo(
     () => fileLinkParentSuffixes([...fileLinkByHref.values()].map((mention) => mention.path)),
     [fileLinkByHref],
@@ -274,17 +331,23 @@ function ChatMarkdown({ text, cwd, isStreaming = false, environmentId }: ChatMar
     () => ({ environmentId, cwd, isStreaming, theme: resolvedTheme }),
     [cwd, environmentId, isStreaming, resolvedTheme],
   );
-  const markdownUrlTransform = useCallback((href: string) => {
-    if (MARKDOWN_SAFE_IMAGE_DATA_URL_REGEX.test(href)) {
-      return href;
-    }
-    return rewriteMarkdownFileUriHref(href) ?? defaultUrlTransform(href);
-  }, []);
+  const markdownUrlTransform = useCallback(
+    (href: string) => {
+      if (MARKDOWN_SAFE_IMAGE_DATA_URL_REGEX.test(href)) {
+        return href;
+      }
+      if (allowRelativeArtifactImages && isBotArtifactImagePath(href)) {
+        return href;
+      }
+      return rewriteMarkdownFileUriHref(href) ?? defaultUrlTransform(href);
+    },
+    [allowRelativeArtifactImages],
+  );
   const remoteImagesOff = use(RemoteImagesOffContext);
   const markdownComponents = useMemo<Components>(
     () => ({
       img({ node: _node, src, alt }) {
-        if (!isSafeMarkdownImageSrc(src)) {
+        if (!isSafeMarkdownImageSrc(src, allowRelativeArtifactImages)) {
           return alt ? <span>{alt}</span> : null;
         }
         if (remoteImagesOff && /^https?:/i.test(src)) {
@@ -294,13 +357,16 @@ function ChatMarkdown({ text, cwd, isStreaming = false, environmentId }: ChatMar
             </a>
           );
         }
+        if (renderImage) {
+          return renderImage({ src, alt: alt ?? "" });
+        }
+        return <ZoomableMarkdownImage src={src} alt={alt ?? ""} />;
+      },
+      table({ node: _node, children, ...props }) {
         return (
-          <img
-            src={src}
-            alt={alt ?? ""}
-            loading="lazy"
-            className="my-3 max-h-[640px] max-w-full rounded-lg border border-border bg-muted/20 object-contain shadow-sm"
-          />
+          <div className="my-2.5 overflow-x-auto" data-testid={tableTestId}>
+            <table {...props}>{children}</table>
+          </div>
         );
       },
       a({ node: _node, href, ...props }) {
@@ -308,7 +374,8 @@ function ChatMarkdown({ text, cwd, isStreaming = false, environmentId }: ChatMar
         const fileLink = normalizedHref ? fileLinkByHref.get(normalizedHref) : null;
         if (!fileLink) {
           const linkTarget = chatLinkTarget(href);
-          return (
+          const extra = href && renderLinkExtra ? renderLinkExtra(href) : null;
+          const anchor = (
             <a
               {...props}
               href={href}
@@ -332,10 +399,18 @@ function ChatMarkdown({ text, cwd, isStreaming = false, environmentId }: ChatMar
                 // Own site / app / preview — the right panel at once; the
                 // console and the rest of the web — a new tab (system browser
                 // on desktop). Rule of 07.10 (flows v2, section 1).
-                if (linkTarget === "own") openUrl(href);
+                if (linkTarget === "own" && openUrl) openUrl(href);
                 else openUntrustedLinkExternally(href);
               }}
             />
+          );
+          return extra ? (
+            <span className="whitespace-normal">
+              {anchor}
+              {extra}
+            </span>
+          ) : (
+            anchor
           );
         }
 
@@ -392,13 +467,15 @@ function ChatMarkdown({ text, cwd, isStreaming = false, environmentId }: ChatMar
         return (
           <MarkdownCodeBlock code={codeBlock.code}>
             {extractFenceLanguage(codeBlock.className) === "mermaid" ? (
-              <MarkdownMermaidCodeBlock
-                code={codeBlock.code}
-                isStreaming={isStreaming}
-                className="right-9"
-              >
-                {highlighted}
-              </MarkdownMermaidCodeBlock>
+              <div data-testid="bot-code-mermaid">
+                <MarkdownMermaidCodeBlock
+                  code={codeBlock.code}
+                  isStreaming={isStreaming}
+                  className="right-9"
+                >
+                  {highlighted}
+                </MarkdownMermaidCodeBlock>
+              </div>
             ) : (
               highlighted
             )}
@@ -407,18 +484,25 @@ function ChatMarkdown({ text, cwd, isStreaming = false, environmentId }: ChatMar
       },
     }),
     [
+      allowRelativeArtifactImages,
       diffThemeName,
       fileLinkByHref,
       fileLinkParentSuffixByPath,
       isStreaming,
       openUrl,
       remoteImagesOff,
+      renderImage,
+      renderLinkExtra,
+      tableTestId,
     ],
   );
 
   return (
     <div
-      className="chat-markdown w-full min-w-0 text-sm leading-relaxed text-foreground/90"
+      className={cn(
+        "chat-markdown w-full min-w-0 text-sm leading-relaxed text-foreground/90",
+        className,
+      )}
       // Gates the fade-in of blocks that arrive while the answer streams.
       data-streaming={isStreaming ? "" : undefined}
     >

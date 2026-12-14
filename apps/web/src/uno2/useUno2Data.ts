@@ -17,6 +17,7 @@ import { useCallback } from "react";
 
 import { accountRequest, accountTransport } from "../account/unoAccount";
 import { getSharedAISourcesClient } from "./aiSourcesClient";
+import { patchBotStreamCache } from "./botStreamState";
 import {
   clearFluidBotsApiKey,
   getSharedFluidBotsClient,
@@ -182,19 +183,21 @@ export function useAllBotTasksMap(bots: readonly BotProfile[]) {
   });
 }
 
-/** Poll faster while something runs, so replies and task outcomes land on their own. */
-function streamRefetchMs(data: BotStreamResponse | undefined): number {
+/** Poll faster while waiting for a queued reply (2s) or while tasks run (5s). */
+function streamRefetchMs(data: BotStreamResponse | undefined, fastPoll: boolean): number {
+  if (fastPoll) return 2_000;
   return data && data.active_tasks.length > 0 ? 5_000 : 30_000;
 }
 
-export function useBotStream(botId: string | null) {
+export function useBotStream(botId: string | null, options?: { readonly fastPoll?: boolean }) {
+  const fastPoll = options?.fastPoll === true;
   return useQuery({
     queryKey: uno2QueryKeys.botStream(botId ?? ""),
     queryFn: () => getSharedFluidBotsClient().getStream(botId!, { limit: 50 }),
     enabled: Boolean(botId),
-    staleTime: 3_000,
+    staleTime: fastPoll ? 0 : 3_000,
     retry: retryUnlessAuth,
-    refetchInterval: (query) => streamRefetchMs(query.state.data),
+    refetchInterval: (query) => streamRefetchMs(query.state.data, fastPoll),
   });
 }
 
@@ -212,14 +215,21 @@ export function useBotTasks(botId: string | null) {
   });
 }
 
-/** Step-by-step log of one task; fetched only while its timeline is open. */
-export function useTaskTrace(botId: string | null, taskId: string | null, enabled: boolean) {
+/** Step-by-step log of one task; fetched only while its timeline is open (polls every 4s while active). */
+export function useTaskTrace(
+  botId: string | null,
+  taskId: string | null,
+  enabled: boolean,
+  options?: { readonly active?: boolean },
+) {
+  const active = options?.active === true;
   return useQuery({
     queryKey: uno2QueryKeys.taskTrace(botId ?? "", taskId ?? ""),
     queryFn: () => getSharedFluidBotsClient().getTaskTrace(botId!, taskId!),
     enabled: enabled && Boolean(botId) && Boolean(taskId),
-    staleTime: 4_000,
+    staleTime: active ? 2_000 : 4_000,
     retry: retryUnlessAuth,
+    refetchInterval: active ? 4_000 : false,
   });
 }
 
@@ -302,11 +312,43 @@ export function useBotMutations() {
       readonly input: SendBotMessageInput;
     }) => client.sendMessage(botId, input),
     onSuccess: async (res, vars) => {
+      // Patch stream cache immediately so user_message + reply show with 0ms flash.
+      queryClient.setQueryData<BotStreamResponse>(uno2QueryKeys.botStream(vars.botId), (prev) =>
+        patchBotStreamCache(prev, {
+          userMessage: res.user_message,
+          reply: res.reply,
+          spawnedTasks: res.spawned_tasks,
+          answeredCardId: vars.input.card_id,
+          answeredText: vars.input.text,
+        }),
+      );
       // The bot changed the sidebar / Home / look: morph right away, not on the next poll.
-      if (res.reply.blocks?.some((block) => block.kind === "workspace_change")) {
+      if (res.reply?.blocks?.some((block) => block.kind === "workspace_change")) {
         void refreshWorkspaceUI();
       }
-      await invalidateBot(vars.botId);
+      // Narrow invalidation: don't storm-refetch allBotDocs / allBotTasks / bots across every bot.
+      const invalidations: Array<Promise<void>> = [
+        queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(vars.botId) }),
+        queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botTasks(vars.botId) }),
+      ];
+      if (res.memory_updates && res.memory_updates.length > 0) {
+        invalidations.push(
+          queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botMemory(vars.botId) }),
+        );
+      }
+      if (res.reply?.blocks?.some((block) => block.kind === "artifact")) {
+        invalidations.push(
+          queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botDocs(vars.botId) }),
+          queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotDocs }),
+        );
+      }
+      if ((res.spawned_tasks?.length ?? 0) > 0 || (res.steered_tasks?.length ?? 0) > 0) {
+        invalidations.push(
+          queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotTasks }),
+          queryClient.invalidateQueries({ queryKey: uno2QueryKeys.inbox }),
+        );
+      }
+      await Promise.all(invalidations);
     },
   });
 
@@ -321,7 +363,12 @@ export function useBotMutations() {
       readonly input: SteerTaskInput;
     }) => client.steerTask(botId, taskId, input),
     onSuccess: async (_res, vars) => {
-      await invalidateBot(vars.botId);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(vars.botId) }),
+        queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botTasks(vars.botId) }),
+        queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotTasks }),
+        queryClient.invalidateQueries({ queryKey: uno2QueryKeys.inbox }),
+      ]);
     },
   });
 

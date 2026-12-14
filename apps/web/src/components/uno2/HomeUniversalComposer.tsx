@@ -12,14 +12,17 @@
  * @module components/uno2/HomeUniversalComposer
  */
 import type { EnvironmentId } from "@t3tools/contracts";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronDownIcon, SquareTerminalIcon } from "lucide-react";
 import { useState } from "react";
 
+import { markBotAwaitingReply, maxBotMessageSeq } from "../../uno2/botStreamState";
 import { resolveDefaultBotId } from "../../uno2/sidebar2.logic";
-import type { BotProfile } from "../../uno2/types";
+import type { BotProfile, BotStreamResponse } from "../../uno2/types";
 import {
   readLastBotId,
+  uno2QueryKeys,
   useBotMutations,
   useFluidBots,
   writeLastBotId,
@@ -109,6 +112,7 @@ export function HomeUniversalComposer(props: {
   readonly onDropProject: (data: DataTransfer) => void;
 }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { bots, isLoading, isError, authRequired } = useFluidBots();
   const { sendMessage } = useBotMutations();
   const liveBots = isError || authRequired ? [] : bots;
@@ -163,13 +167,20 @@ export function HomeUniversalComposer(props: {
     );
   }
 
-  const send = async (text: string, projectHint: string): Promise<boolean> => {
-    if (!text.trim() || sendMessage.isPending) return false;
+  const send = async (text: string): Promise<boolean> => {
+    if (!text.trim()) return false;
+    const cachedStream = queryClient.getQueryData<BotStreamResponse>(
+      uno2QueryKeys.botStream(bot.id),
+    );
+    const baselineBotSeq = maxBotMessageSeq(cachedStream?.messages ?? []);
     try {
-      await sendMessage.mutateAsync({
+      const res = await sendMessage.mutateAsync({
         botId: bot.id,
-        input: { text, ...(projectHint ? { project_hint: projectHint } : {}) },
+        input: { text },
       });
+      if ((res.queued === true || res.reply === null) && res.mode !== "no_reply") {
+        markBotAwaitingReply(bot.id, { baselineBotSeq });
+      }
       setDraft("");
       writeLastBotId(bot.id);
       void navigate({ to: "/bots/$botId", params: { botId: bot.id } });
@@ -188,8 +199,8 @@ export function HomeUniversalComposer(props: {
     <div data-testid="home-universal-composer">
       <BotComposer
         key={bot.id}
+        botId={bot.id}
         botName={bot.name}
-        projects={bot.projects}
         draft={draft}
         onDraftChange={setDraft}
         busy={sendMessage.isPending}

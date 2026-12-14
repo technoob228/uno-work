@@ -21,7 +21,7 @@ import { resolvePathLinkTarget } from "../../terminal-links";
 import { computerFileTab } from "../../navigation/useOpenComputerFile";
 import { dirname } from "../files/fileTypes";
 import { usePanelFilesStore } from "../files/filesPanelTab";
-import { makeFilesTabFile, usePreviewPane } from "../preview/PreviewPaneContext";
+import { makeFilesTabFile, useOptionalPreviewPane } from "../preview/PreviewPaneContext";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useFileMention } from "./fileMentionStore";
@@ -75,9 +75,10 @@ function copyPath(value: string, title: string) {
 
 /** Opens what a chip names in the right panel, beside the chat. */
 function useOpenInPanel(environmentId: EnvironmentId | undefined) {
-  const preview = usePreviewPane();
+  const preview = useOptionalPreviewPane();
   return useCallback(
     (path: string, kind: FilesEntryKind) => {
+      if (!preview) return;
       const environment = environmentId ?? preview.currentChatEnvironmentId ?? undefined;
       if (!environment) return;
       if (kind === "file") {
@@ -110,7 +111,8 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   className,
 }: MarkdownFileLinkProps) {
   const { environmentId, theme } = useContext(FileMentionContext);
-  const { currentChatEnvironmentId } = usePreviewPane();
+  const preview = useOptionalPreviewPane();
+  const currentChatEnvironmentId = preview?.currentChatEnvironmentId ?? null;
   const openInPanel = useOpenInPanel(environmentId);
   const cloudCopy = useCopyFileToCloud(environmentId ?? currentChatEnvironmentId ?? null);
   const openCloudCopy = cloudCopy.open;

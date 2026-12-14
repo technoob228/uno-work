@@ -44,15 +44,19 @@ vi.mock("../environmentApi", () => {
 
 // Only the panel hook is faked: ChatMarkdown also imports the module's pure
 // helpers (detectFileKind), which a bare mock would drop.
-vi.mock("./preview/PreviewPaneContext", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./preview/PreviewPaneContext")>()),
-  usePreviewPane: () => ({
+vi.mock("./preview/PreviewPaneContext", async (importOriginal) => {
+  const mockPane = () => ({
     openUrl: openUrlMock,
     openFile: openFileMock,
     currentChatEnvironmentId: "env-open-chat",
     currentChatThreadId: "thread-1",
-  }),
-}));
+  });
+  return {
+    ...(await importOriginal<typeof import("./preview/PreviewPaneContext")>()),
+    usePreviewPane: mockPane,
+    useOptionalPreviewPane: mockPane,
+  };
+});
 
 import type { EnvironmentId } from "@t3tools/contracts";
 

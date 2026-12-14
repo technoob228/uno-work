@@ -7,7 +7,7 @@
  * @module components/uno2/BotMemoryDrawer
  */
 import { PlusIcon, SparklesIcon, XIcon } from "lucide-react";
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 
 import type { MemoryFact, MemoryFactKind } from "../../uno2/types";
 import { useBotMemory, useBotMemoryMutations } from "../../uno2/useUno2Data";
@@ -128,7 +128,7 @@ function FactRow(props: {
         aria-label="Forget this note"
         disabled={props.busy}
         onClick={props.onDelete}
-        className="-me-1 mt-0.5 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition hover:bg-muted/60 hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 disabled:cursor-default"
+        className="-me-1 mt-0.5 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 disabled:cursor-default"
       >
         <XIcon className="size-3.5" />
       </button>
@@ -232,7 +232,15 @@ export function BotMemoryList(props: {
                     key={fact.id}
                     fact={fact}
                     busy={remove.isPending}
-                    onDelete={() => void remove.mutateAsync({ factId: fact.id, scope })}
+                    onDelete={() => {
+                      void remove.mutateAsync({ factId: fact.id, scope }).catch((error) => {
+                        toastManager.add({
+                          type: "error",
+                          title: "Couldn't forget note",
+                          description: error instanceof Error ? error.message : String(error),
+                        });
+                      });
+                    }}
                   />
                 ))
               )}
@@ -244,47 +252,68 @@ export function BotMemoryList(props: {
   );
 }
 
-/** Slide-over on the right of the bot screen. */
+/** Slide-over on the right of the bot screen; Escape or backdrop click closes it. */
 export function BotMemoryDrawer(props: {
   readonly botId: string;
   readonly botName: string;
   readonly projects: readonly string[];
   readonly onClose: () => void;
 }) {
+  const { onClose } = props;
   const { distill } = useBotMemoryMutations(props.botId);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
   return (
-    <aside
-      data-testid="bot-memory-panel"
-      aria-label="Memory"
-      className="absolute inset-y-0 right-0 z-20 flex w-full max-w-[380px] flex-col border-s border-border bg-background shadow-float"
-    >
-      <div className="flex h-12 shrink-0 items-center gap-2 px-5">
-        <h2 className="min-w-0 flex-1 text-sm font-medium">Memory</h2>
-        <TextAction
-          disabled={distill.isPending}
-          onClick={() =>
-            void distill.mutateAsync().then(
-              () => toastManager.add({ type: "success", title: "Memory tidied" }),
-              () => toastManager.add({ type: "error", title: "Couldn't tidy memory" }),
-            )
-          }
-          data-testid="bot-memory-distill"
-        >
-          <SparklesIcon />
-          Distill
-        </TextAction>
-        <button
-          type="button"
-          aria-label="Close memory"
-          onClick={props.onClose}
-          className="ms-1 inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
-        >
-          <XIcon className="size-4" />
-        </button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-1 pb-8">
-        <BotMemoryList botId={props.botId} botName={props.botName} projects={props.projects} />
-      </div>
-    </aside>
+    <>
+      <div
+        aria-hidden
+        data-testid="bot-memory-backdrop"
+        onClick={onClose}
+        className="absolute inset-0 z-10 bg-background/40 backdrop-blur-[1px]"
+      />
+      <aside
+        data-testid="bot-memory-panel"
+        aria-label="Memory"
+        className="absolute inset-y-0 right-0 z-20 flex w-full max-w-[min(380px,100%)] flex-col border-s border-border bg-background shadow-float"
+      >
+        <div className="flex h-12 shrink-0 items-center gap-2 px-5">
+          <h2 className="min-w-0 flex-1 text-sm font-medium">Memory</h2>
+          <TextAction
+            disabled={distill.isPending}
+            onClick={() =>
+              void distill.mutateAsync().then(
+                () => toastManager.add({ type: "success", title: "Memory tidied" }),
+                () => toastManager.add({ type: "error", title: "Couldn't tidy memory" }),
+              )
+            }
+            data-testid="bot-memory-distill"
+          >
+            <SparklesIcon />
+            Distill
+          </TextAction>
+          <button
+            type="button"
+            aria-label="Close memory"
+            onClick={onClose}
+            className="ms-1 inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <XIcon className="size-4" />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-1 pb-8">
+          <BotMemoryList botId={props.botId} botName={props.botName} projects={props.projects} />
+        </div>
+      </aside>
+    </>
   );
 }

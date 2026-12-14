@@ -18,11 +18,14 @@ vi.mock("../ui/sidebar", () => ({
   SidebarInset: ({ children, className }: { children?: ReactNode; className?: string }) => (
     <div className={className}>{children}</div>
   ),
+  useOptionalSidebar: () => null,
 }));
 
 vi.mock("./WorkspaceComputerControls", () => ({ useWorkspaceEnvironmentId: () => null }));
 
-const { FluidBotView } = await import("./FluidBotView");
+const { BotThinkingIndicator, FluidBotView } = await import("./FluidBotView");
+const { clearAllAwaitingRepliesForTests, markBotAwaitingReply } =
+  await import("../../uno2/botStreamState");
 const { PreviewPaneProvider } = await import("../preview/PreviewPaneContext");
 
 async function cooperClient() {
@@ -66,8 +69,14 @@ describe("FluidBotView", () => {
     expect(html).toContain('data-testid="toggle-bot-memory"');
     expect(html).toContain('aria-label="Bot options"');
     expect(html).toContain('placeholder="Message Cooper"');
-    expect(html).toContain('data-testid="bot-project-picker"');
+    // ProjectScopeMenu ("All projects" dropdown) is removed from BotComposer.
+    expect(html).not.toContain('data-testid="bot-project-picker"');
     expect(html).toContain('data-testid="bot-attach-file"');
+    // Desktop Tabs compatibility: SidebarInset uses h-full min-h-0, not h-dvh.
+    expect(html).toContain("h-full min-h-0");
+    expect(html).not.toContain("h-dvh");
+    // User bubble contrast uses bg-secondary + border, never invisible bg-muted/60.
+    expect(html).toContain("bg-secondary");
     // No jargon or decoration in the chrome.
     expect(html).not.toMatch(/engine: fluid|MEMORY:INDEX|hand_protocol|computer:395/);
     expect(html).not.toMatch(/border-l-[2-9]|border-s-[2-9]|shadow-\[inset/);
@@ -102,6 +111,8 @@ describe("FluidBotView", () => {
       </QueryClientProvider>,
     );
     expect(html).toContain('data-testid="bot-starters"');
+    expect(html).toContain("Ask Seersite anything");
+    expect(html).not.toContain("no threads to pick");
     expect(html).toContain("Summarize what changed in seersite this week");
   });
 
@@ -214,7 +225,7 @@ describe("FluidBotView", () => {
     expect(html).not.toMatch(/border-l-[2-9]|border-s-[2-9]|shadow-\[inset/);
   });
 
-  it("hides the panel toggle outside Work's panel, and Docs when the bot has none", async () => {
+  it("hides the panel toggle outside Work's panel, while keeping Docs visible even with 0 docs", async () => {
     const { queryClient } = await cooperClient();
     queryClient.setQueryData(uno2QueryKeys.botDocs("cooper"), []);
     const html = renderToStaticMarkup(
@@ -223,7 +234,140 @@ describe("FluidBotView", () => {
       </QueryClientProvider>,
     );
     expect(html).not.toContain('data-testid="toggle-bot-panel"');
-    expect(html).not.toContain('data-testid="bot-docs-menu"');
+    expect(html).toContain('data-testid="bot-docs-menu"');
+  });
+
+  it("shows a calm stream error card with Retry (never StarterPrompts) when streamQuery fails", async () => {
+    const demo = createDemoFluidBotsStore();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, retryOnMount: false } },
+    });
+    queryClient.setQueryData(uno2QueryKeys.bots, await demo.listBots());
+    queryClient.setQueryData(uno2QueryKeys.botTasks("cooper"), []);
+    queryClient.setQueryData(uno2QueryKeys.botDocs("cooper"), []);
+    queryClient
+      .getQueryCache()
+      .build(queryClient, { queryKey: uno2QueryKeys.botStream("cooper") })
+      .setState({
+        status: "error",
+        fetchStatus: "idle",
+        error: new Error("HTTP 502: bad gateway"),
+        data: undefined,
+      });
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <FluidBotView botId="cooper" />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('data-testid="bot-stream-error"');
+    expect(html).toContain('data-testid="bot-stream-retry"');
+    expect(html).not.toContain('data-testid="bot-starters"');
+  });
+
+  it("shows the live Thinking indicator when awaiting a queued reply (reply: null)", async () => {
+    const { queryClient } = await cooperClient();
+    markBotAwaitingReply("cooper", { baselineBotSeq: 99 });
+    try {
+      const html = renderToStaticMarkup(
+        <QueryClientProvider client={queryClient}>
+          <FluidBotView botId="cooper" />
+        </QueryClientProvider>,
+      );
+      expect(html).toContain('data-testid="bot-thinking-indicator"');
+      expect(html).toContain("Thinking · ");
+    } finally {
+      clearAllAwaitingRepliesForTests();
+    }
+    // Standalone indicator shows "still working" past 15 seconds.
+    const old = new Date(Date.now() - 20_000).toISOString();
+    const reassuring = renderToStaticMarkup(<BotThinkingIndicator startedAt={old} />);
+    expect(reassuring).toContain("still working");
+  });
+
+  it("offers Load earlier messages pagination when >= 50 messages are loaded", async () => {
+    const { queryClient } = await cooperClient();
+    const fifty = Array.from({ length: 50 }, (_, index) => ({
+      id: `m_${index + 1}`,
+      seq: index + 1,
+      sender: index % 2 === 0 ? ("user" as const) : ("bot" as const),
+      text: `Message ${index + 1}`,
+      created_at: "2026-12-13T09:00:00Z",
+    }));
+    queryClient.setQueryData(uno2QueryKeys.botStream("cooper"), {
+      messages: fifty,
+      active_tasks: [],
+    });
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <FluidBotView botId="cooper" />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('data-testid="bot-load-earlier"');
+    expect(html).toContain("Load earlier messages");
+  });
+
+  it("renders system task completion messages with TaskLinks and deduplicates choice card text", async () => {
+    const { demo, queryClient } = await cooperClient();
+    const stream = await demo.getStream("cooper");
+    const tasks = await demo.listTasks("cooper");
+    const now = "2026-12-13T09:00:00Z";
+    queryClient.setQueryData(uno2QueryKeys.botTasks("cooper"), [
+      ...tasks,
+      {
+        id: "task_finished_1",
+        bot_id: "cooper",
+        title: "Verify backups",
+        mode: "focused",
+        status: "done",
+        role_tier: "coder",
+        rules: [],
+        summary: "All good",
+        created_at: now,
+        updated_at: now,
+      },
+    ]);
+    queryClient.setQueryData(uno2QueryKeys.botStream("cooper"), {
+      ...stream,
+      messages: [
+        {
+          id: "sys_task_done",
+          seq: 100,
+          sender: "system",
+          text: "Finished **Verify backups**.",
+          task_ids: ["task_finished_1"],
+          created_at: now,
+        },
+        {
+          id: "bot_choice_dup",
+          seq: 101,
+          sender: "bot",
+          text: "[Verify backups] Proceed with cleanup?",
+          cards: [
+            {
+              kind: "choice",
+              id: "c_done",
+              question: "Proceed with cleanup?",
+              task_id: "task_finished_1",
+              options: [{ label: "Yes" }, { label: "No" }],
+            },
+          ],
+          created_at: now,
+        },
+      ],
+    });
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <FluidBotView botId="cooper" />
+      </QueryClientProvider>,
+    );
+    // System message keeps TaskLinks and parses markdown!
+    expect(html).toContain('data-testid="bot-message-sys_task_done"');
+    expect(html).toContain("<strong>Verify backups</strong>");
+    expect(html).toContain("· Done");
+    // Duplicate question is rendered ONCE (inside the card), and terminal task locks card as Closed.
+    expect(html.match(/Proceed with cleanup\?/g)?.length).toBe(1);
+    expect(html).toContain('data-testid="bot-choice-closed"');
+    expect(html).toContain("Closed");
   });
 
   it("renders a system message with cards and blocks like a report, a bare one as a caption", async () => {
@@ -273,5 +417,31 @@ describe("FluidBotView", () => {
     expect(html).toContain("Scheduled: morning check");
     expect(html).toContain('data-testid="bot-report-card-rep_sys"');
     expect(html).toContain('data-testid="bot-block-artifact-art_sys"');
+  });
+
+  it("renders user attached fenced files as compact file chips instead of dumping raw code", async () => {
+    const { demo, queryClient } = await cooperClient();
+    const stream = await demo.getStream("cooper");
+    queryClient.setQueryData(uno2QueryKeys.botStream("cooper"), {
+      ...stream,
+      messages: [
+        {
+          id: "u_with_file",
+          seq: 50,
+          sender: "user",
+          text: "Review this config\n\n**config.yaml**\n```yaml\nport: 8080\nhost: 127.0.0.1\n```",
+          created_at: "2026-12-13T09:00:00Z",
+        },
+      ],
+    });
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <FluidBotView botId="cooper" />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain("Review this config");
+    expect(html).toContain('data-testid="bot-user-attachment-chip"');
+    expect(html).toContain("config.yaml");
+    expect(html).not.toContain("host: 127.0.0.1");
   });
 });

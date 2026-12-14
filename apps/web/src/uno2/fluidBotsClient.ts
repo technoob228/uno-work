@@ -53,6 +53,40 @@ export { createDemoFluidBotsStore } from "./fluidBotsDemo";
 export const FLUID_BOTS_URL_STORAGE_KEY = "uno2:fluid-bots-url";
 export const FLUID_BOTS_KEY_STORAGE_KEY = "uno2:fluid-bots-key";
 export const FLUID_BOTS_PROXY_PATH = "/_bots";
+export const FLUID_BOTS_REQUEST_TIMEOUT_MS = 95_000;
+
+/** Auth headers shared by JSON requests and authenticated artifact fetches. */
+export function buildFluidBotsAuthHeaders(input: {
+  readonly viaProxy: boolean;
+  readonly apiKey?: string | null | undefined;
+  readonly authToken?: string | null | undefined;
+  readonly initial?: HeadersInit | undefined;
+}): Headers {
+  const headers = new Headers(input.initial);
+  if (input.viaProxy) {
+    headers.set("X-Uno-Account", "1");
+  } else {
+    if (input.authToken) headers.set("Authorization", `Bearer ${input.authToken}`);
+    if (input.apiKey) headers.set("X-Bot-Api-Key", input.apiKey);
+  }
+  return headers;
+}
+
+function buildRequestSignal(callerSignal: AbortSignal | null | undefined): AbortSignal | undefined {
+  if (typeof AbortSignal === "undefined" || typeof AbortSignal.timeout !== "function") {
+    return callerSignal ?? undefined;
+  }
+  const timeout = AbortSignal.timeout(FLUID_BOTS_REQUEST_TIMEOUT_MS);
+  if (!callerSignal) return timeout;
+  if (typeof AbortSignal.any === "function") {
+    return AbortSignal.any([callerSignal, timeout]);
+  }
+  return callerSignal;
+}
+
+function isTimeoutError(error: unknown): boolean {
+  return error instanceof Error && error.name === "TimeoutError";
+}
 
 /** The live bot service refused the request: no access key, or a wrong one. */
 export class FluidBotsAuthRequiredError extends Error {
@@ -359,25 +393,30 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
       mode = "demo";
       return fallback();
     }
-    const headers = new Headers(init.headers);
+    const headers = buildFluidBotsAuthHeaders({
+      viaProxy,
+      apiKey,
+      authToken: options.authToken,
+      initial: init.headers,
+    });
     if (init.body !== undefined && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
-    if (viaProxy) {
-      headers.set("X-Uno-Account", "1");
-    } else {
-      if (options.authToken) headers.set("Authorization", `Bearer ${options.authToken}`);
-      if (apiKey) headers.set("X-Bot-Api-Key", apiKey);
-    }
 
+    const signal = buildRequestSignal(init.signal);
     let response: Response;
     try {
       response = await fetchImpl(`${baseUrl}${path}`, {
         ...init,
         headers,
+        ...(signal ? { signal } : {}),
         ...(viaProxy ? { credentials: "same-origin" as const } : {}),
       });
     } catch (error) {
+      if (isTimeoutError(error)) {
+        mode = "live";
+        throw new Error("Bot service timed out", { cause: error });
+      }
       // Offline / unreachable (a CORS refusal looks the same to the page).
       if (fallbackToDemo) {
         mode = "demo";
@@ -398,13 +437,24 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         return fallback();
       }
       mode = "live";
-      const detail = await response.text().catch(() => "");
+      const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+      const rawDetail = await response.text().catch(() => "");
+      const detail = contentType.includes("text/html") ? "" : rawDetail.trim();
       throw new Error(detail ? `HTTP ${response.status}: ${detail}` : `HTTP ${response.status}`);
     }
     mode = "live";
     if (response.status === 204) return undefined as T;
+    const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
     const text = await response.text();
-    return (text ? JSON.parse(text) : undefined) as T;
+    if (!text.trim()) return undefined as T;
+    if (contentType.includes("text/html") || /^\s*<(?:!doctype|html)\b/i.test(text)) {
+      throw new Error("Bot service returned an unexpected HTML response");
+    }
+    try {
+      return JSON.parse(text) as T;
+    } catch (error) {
+      throw new Error("Bot service returned an invalid response", { cause: error });
+    }
   };
 
   const workerRoles = (tier: "coder" | "deep" | undefined) =>

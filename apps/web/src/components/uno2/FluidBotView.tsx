@@ -1,38 +1,69 @@
 /**
  * Bot workspace (`/bots`, `/bots/$botId`) — the conversation is the screen.
  *
- * - 48px top bar: monogram, name and one quiet line of role; `Settings`,
- *   `Memory` and a `···` menu (New bot, Import existing assistant, Bot
- *   settings, and Access key only when not behind the `/_bots` proxy).
- * - A calm centered reading column: the person's messages in a soft bubble,
- *   the bot's replies as safe Markdown on the canvas with inline choice and
- *   report cards; the model and time appear only on hover.
- * - Active tasks fold into ONE line above the composer; it expands into a list
- *   with Answer / Steer / Stop and a step-by-step Trace.
- * - Memory is an editable slide-over.
- * - The right panel is the bot's co-working canvas: `Docs` opens the bot's
- *   documents there (editable), the bot opens what it made there as it
- *   replies, and what is open goes along with the next message (`Working on`).
+ * Modular hybrid shell: keeps Fluid Bots' calm top bar, single-column canvas,
+ * interactive cards/blocks, active tasks shelf and co-working right panel,
+ * while reusing Uno Work v1's battle-tested chat primitives (`ChatMarkdown`,
+ * `timelineFollow`, `MessageCopyButton`, `ReplySelectionToolbar`,
+ * `useDictation` + `DictationRetry`, `composerPromptHistory`,
+ * `FullscreenChatDock` + `ChatMiniWindow`, `workingReassurance`).
  *
  * Zero colored side stripes, zero pills, zero emoji in the chrome.
  *
  * @module components/uno2/FluidBotView
  */
+import { MessageId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
   BookOpenIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  FileTextIcon,
   KeyRoundIcon,
   ListChecksIcon,
   PlusIcon,
   Settings2Icon,
   UploadIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
+import {
+  appendQuotesToPrompt,
+  type ChatQuote,
+  extractQuotes,
+  quotesAsText,
+} from "../../lib/chatQuotes";
 import { cn } from "../../lib/utils";
-import { isActiveBotTask, isProxyBotsBaseUrl } from "../../uno2/fluidBotsClient";
+import {
+  clearBotAwaitingReply,
+  dedupeChoiceCardText,
+  getBotAwaitingReply,
+  markBotAwaitingReply,
+  maxBotMessageSeq,
+  maxMessageSeq,
+  mergeMessagePages,
+  mergeStreamWithOptimistic,
+  type OptimisticUserMessage,
+  type ParsedUserAttachment,
+  parseUserMessageAttachments,
+  readBotDraft,
+  subscribeBotAwaitingReply,
+  writeBotDraft,
+} from "../../uno2/botStreamState";
+import {
+  getSharedFluidBotsClient,
+  isActiveBotTask,
+  isProxyBotsBaseUrl,
+} from "../../uno2/fluidBotsClient";
 import { resolveDefaultBotId } from "../../uno2/sidebar2.logic";
-import { refreshWorkspaceUI } from "../../uno2/workspaceUiStore";
 import type {
   BotChoiceCard,
   BotChoiceOption,
@@ -50,16 +81,35 @@ import {
   useFluidBotsAccessKey,
   writeLastBotId,
 } from "../../uno2/useUno2Data";
+import { refreshWorkspaceUI } from "../../uno2/workspaceUiStore";
+import { chatDockStatus, type ChatDockMode } from "../chat/chatDock.logic";
+import { ChatMiniWindow } from "../chat/ChatMiniWindow";
+import { SentQuotes } from "../chat/ComposerQuoteChips";
+import type { ComposerPromptHistoryMessage } from "../chat/composerPromptHistory";
+import { FullscreenChatDockHeader } from "../chat/FullscreenChatDock";
+import { MessageCopyButton } from "../chat/MessageCopyButton";
+import { workingReassurance } from "../chat/MessagesTimeline.logic";
+import { REPLY_QUOTE_SOURCE_ATTRIBUTE, ReplySelectionToolbar } from "../chat/ReplySelectionToolbar";
+import {
+  createTimelineFollowController,
+  isNearEnd,
+  listenTimelineNavigation,
+  navigationReleasesFollow,
+} from "../chat/timelineFollow";
+import { useChatDockInset } from "../chat/useChatDockInset";
 import { Menu, MenuItem, MenuPopup, MenuSeparator } from "../ui/menu";
-import { SidebarInset } from "../ui/sidebar";
+import { SidebarInset, useOptionalSidebar } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
 import { BotAccessKeyCard, BotAccessKeyDialog, botServiceHost } from "./BotAccessKey";
 import { BotCards, type BotPromptSender, choiceAnswer } from "./BotCards";
 import { BotComposer, StarterPrompts } from "./BotComposer";
 import { CreateBotDialog, ImportHermesDialog } from "./BotDialogs";
+import { BotDocsMenu, BotPanelToggle } from "./BotDocsMenu";
+import { BotDynamicBlocks } from "./BotDynamicBlocks";
 import { BotMemoryDrawer } from "./BotMemoryDrawer";
-import { BotMessageContent } from "./BotMessageContent";
+import { BotMessageContent, withContentKeys } from "./BotMessageContent";
 import { ActiveTasksBar, providerLabel, TASK_STATUS_LABEL } from "./BotTaskTrace";
+import { useBotWorkspaceChangeSync } from "./botPanelAutoOpen";
 import {
   BotMonogram,
   MoreMenuTrigger,
@@ -68,9 +118,6 @@ import {
   TextAction,
   Uno2TopBar,
 } from "./uno2Layout";
-import { BotDocsMenu, BotPanelToggle } from "./BotDocsMenu";
-import { BotDynamicBlocks } from "./BotDynamicBlocks";
-import { useBotWorkspaceChangeSync } from "./botPanelAutoOpen";
 import { useBotWorkspacePanel } from "./useBotWorkspacePanel";
 import { useWorkspaceEnvironmentId } from "./WorkspaceComputerControls";
 
@@ -78,10 +125,23 @@ export { TASK_STATUS_LABEL } from "./BotTaskTrace";
 export { memoryScopeLabel } from "./BotMemoryDrawer";
 export { summarizeTaskBar as summarizeActiveTasks } from "./BotTaskTrace";
 
+const STREAM_PAGE_SIZE = 50;
+
 function formatTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function formatBytes(bytes: number): string {
+  return bytes < 1_024 ? `${bytes} B` : `${Math.round(bytes / 1_024)} KB`;
+}
+
+function formatElapsedSeconds(elapsedSeconds: number): string {
+  if (elapsedSeconds < 60) return `${elapsedSeconds}s`;
+  const minutes = Math.floor(elapsedSeconds / 60);
+  const seconds = elapsedSeconds % 60;
+  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
 }
 
 /** `Gemini · 10:42` — the provider in plain words, never model ids or roles. */
@@ -94,7 +154,119 @@ export function formatMessageFootnote(msg: BotMessage): string {
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+// ── Live thinking indicator (v1 WorkingTimer cadence + reassurance) ──────────
+
+function BotWorkingTimer(props: { readonly startedAt: string }) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1_000);
+    return () => window.clearInterval(id);
+  }, [props.startedAt]);
+  const startedMs = Date.parse(props.startedAt);
+  const elapsedSeconds = Number.isFinite(startedMs)
+    ? Math.max(0, Math.floor((nowMs - startedMs) / 1_000))
+    : 0;
+  const reassurance = workingReassurance(elapsedSeconds);
+  return (
+    <>
+      {formatElapsedSeconds(elapsedSeconds)}
+      {reassurance ? ` · ${reassurance}` : null}
+    </>
+  );
+}
+
+export function BotThinkingIndicator(props: { readonly startedAt: string }) {
+  return (
+    <div
+      className="flex min-w-0 items-center gap-2 pt-1 text-xs text-muted-foreground"
+      data-testid="bot-thinking-indicator"
+      role="status"
+    >
+      <span className="inline-flex shrink-0 items-center gap-[3px]" aria-hidden>
+        <span className="size-1.5 rounded-full bg-muted-foreground/45 animate-pulse" />
+        <span className="size-1.5 rounded-full bg-muted-foreground/45 animate-pulse [animation-delay:200ms]" />
+        <span className="size-1.5 rounded-full bg-muted-foreground/45 animate-pulse [animation-delay:400ms]" />
+      </span>
+      <span className="tabular-nums">
+        Thinking · <BotWorkingTimer startedAt={props.startedAt} />
+      </span>
+    </div>
+  );
+}
+
 // ── Messages ─────────────────────────────────────────────────────────────────
+
+function UserAttachmentChip(props: { readonly file: ParsedUserAttachment }) {
+  const [open, setOpen] = useState(false);
+  const { file } = props;
+  return (
+    <div
+      className="overflow-hidden rounded-lg border border-border bg-background text-left"
+      data-testid="bot-user-attachment-chip"
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
+        className="flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-xs text-foreground transition-colors hover:bg-muted"
+      >
+        <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate font-medium">{file.name}</span>
+        <span className="shrink-0 tabular-nums text-muted-foreground">
+          {formatBytes(file.bytes)}
+        </span>
+        {open ? (
+          <ChevronUpIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        ) : (
+          <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        )}
+      </button>
+      {open ? (
+        <pre className="max-h-64 overflow-auto border-t border-border bg-muted px-3 py-2 font-mono text-[11.5px] leading-relaxed text-foreground">
+          <code>{file.content}</code>
+        </pre>
+      ) : null}
+    </div>
+  );
+}
+
+function UserMessageBubble(props: { readonly message: BotMessage }) {
+  const { message } = props;
+  const { text: withoutQuotes, quotes } = useMemo(
+    () => extractQuotes(message.text),
+    [message.text],
+  );
+  const parsed = useMemo(() => parseUserMessageAttachments(withoutQuotes), [withoutQuotes]);
+  const keyedAttachments = useMemo(
+    () => withContentKeys(parsed.attachments, (file) => `${file.name}|${file.bytes}|${file.lines}`),
+    [parsed.attachments],
+  );
+  const copyText = useMemo(
+    () => (quotes.length > 0 ? quotesAsText(withoutQuotes, quotes) : message.text),
+    [message.text, quotes, withoutQuotes],
+  );
+  const time = formatTime(message.created_at);
+
+  return (
+    <div className="group flex flex-col items-end" data-testid={`user-message-${message.id}`}>
+      <div className="max-w-[82%] rounded-2xl border border-border/60 bg-secondary px-4 py-2.5 text-[15px] leading-relaxed text-foreground [overflow-wrap:anywhere]">
+        {quotes.length > 0 ? <SentQuotes quotes={quotes} /> : null}
+        {parsed.text ? <div className="whitespace-pre-wrap">{parsed.text}</div> : null}
+        {keyedAttachments.length > 0 ? (
+          <div className={cn("flex flex-col gap-1.5", parsed.text && "mt-2.5")}>
+            {keyedAttachments.map(({ key, item: file }) => (
+              <UserAttachmentChip key={key} file={file} />
+            ))}
+          </div>
+        ) : null}
+      </div>
+      <div className="mt-1 flex items-center gap-1.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+        {time ? <span className="text-xs text-muted-foreground">{time}</span> : null}
+        <MessageCopyButton text={copyText} size="icon-xs" variant="ghost" />
+      </div>
+    </div>
+  );
+}
 
 function TaskLinks(props: {
   readonly message: BotMessage;
@@ -112,7 +284,7 @@ function TaskLinks(props: {
             key={taskId}
             type="button"
             onClick={() => props.onOpenTask(taskId)}
-            className="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+            className="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
             <ListChecksIcon className="size-3.5 shrink-0" />
             <span className="truncate text-foreground/85">{task?.title ?? "Task"}</span>
@@ -137,29 +309,29 @@ function MessageItem(props: {
   const { message } = props;
   const hasCards = Boolean(message.cards && message.cards.length > 0);
   const hasBlocks = Boolean(message.blocks && message.blocks.length > 0);
+  const hasTaskLinks = Boolean(message.task_ids && message.task_ids.length > 0);
+
   if (message.sender === "user") {
+    return <UserMessageBubble message={message} />;
+  }
+
+  const displayText = dedupeChoiceCardText(message.text, message.cards);
+
+  // Bare system caption with no cards, blocks, or task links stays a quiet centered line.
+  if (message.sender === "system" && !hasCards && !hasBlocks && !hasTaskLinks) {
     return (
-      <div className="flex justify-end">
-        <div className="max-w-[82%] whitespace-pre-wrap rounded-2xl bg-muted/60 px-4 py-2.5 text-[15px] leading-relaxed text-foreground [overflow-wrap:anywhere]">
-          {message.text}
-        </div>
+      <div className="text-center text-xs text-muted-foreground">
+        <BotMessageContent
+          text={message.text}
+          className="text-xs leading-5 text-muted-foreground [&>p]:my-0"
+        />
       </div>
     );
   }
-  // A system note is one quiet caption — unless it brings cards or blocks
-  // (a scheduled report, a reminder with choices): those render like a bot's.
-  if (message.sender === "system" && !hasCards && !hasBlocks) {
-    return <p className="text-center text-xs text-muted-foreground">{message.text}</p>;
-  }
+
+  // Blocks render before cards (BOT_WORKSPACE_CANVAS_SPEC §2.2).
   const extras = (
     <>
-      {hasCards ? (
-        <BotCards
-          cards={message.cards ?? []}
-          onChoose={props.onChoose}
-          onSendPrompt={props.onSendPrompt}
-        />
-      ) : null}
       {hasBlocks ? (
         <BotDynamicBlocks
           blocks={message.blocks ?? []}
@@ -169,32 +341,55 @@ function MessageItem(props: {
           openDocId={props.openDocId}
         />
       ) : null}
+      {hasCards ? (
+        <BotCards
+          cards={message.cards ?? []}
+          taskById={props.taskById}
+          onChoose={props.onChoose}
+          onSendPrompt={props.onSendPrompt}
+        />
+      ) : null}
     </>
   );
+
   if (message.sender === "system") {
     return (
       <div data-testid={`bot-message-${message.id}`}>
-        {message.text.trim() ? (
-          <p className="mb-3 text-center text-xs text-muted-foreground">{message.text}</p>
+        {displayText ? (
+          <div className="mb-2 text-xs text-muted-foreground">
+            <BotMessageContent
+              text={displayText}
+              className="text-[13px] leading-6 text-muted-foreground"
+            />
+          </div>
         ) : null}
         {extras}
         <TaskLinks message={message} taskById={props.taskById} onOpenTask={props.onOpenTask} />
       </div>
     );
   }
+
   const footnote = formatMessageFootnote(message);
   return (
     <div className="group" data-testid={`bot-message-${message.id}`}>
-      {message.text.trim() ? <BotMessageContent text={message.text} /> : null}
+      {displayText ? (
+        <div {...{ [REPLY_QUOTE_SOURCE_ATTRIBUTE]: "true" }}>
+          <BotMessageContent text={displayText} />
+        </div>
+      ) : null}
       {extras}
       <TaskLinks message={message} taskById={props.taskById} onOpenTask={props.onOpenTask} />
-      {footnote ? (
-        <p
-          data-testid="bot-message-route"
-          className="mt-1.5 text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
-        >
-          {footnote}
-        </p>
+      {footnote || message.text.trim() ? (
+        <div className="mt-1.5 flex items-center gap-1.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+          {footnote ? (
+            <p data-testid="bot-message-route" className="text-xs text-muted-foreground">
+              {footnote}
+            </p>
+          ) : null}
+          {message.text.trim() ? (
+            <MessageCopyButton text={message.text} size="icon-xs" variant="ghost" />
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
@@ -220,6 +415,32 @@ function BotsUnreachableCard(props: {
         </p>
       ) : null}
       <QuietButton disabled={props.retrying} onClick={props.onRetry} data-testid="bot-retry">
+        {props.retrying ? "Trying…" : "Try again"}
+      </QuietButton>
+    </div>
+  );
+}
+
+/** Stream failed to load: calm error with Retry (never masked behind StarterPrompts). */
+function StreamErrorCard(props: {
+  readonly error: unknown;
+  readonly retrying: boolean;
+  readonly onRetry: () => void;
+}) {
+  const detail = errorText(props.error).trim();
+  return (
+    <div
+      className="mx-auto mt-[14vh] flex w-full max-w-[420px] flex-col items-center gap-3 rounded-xl border border-border bg-card px-6 py-7 text-center"
+      data-testid="bot-stream-error"
+      role="alert"
+    >
+      <p className="text-[15px] font-medium text-foreground">Couldn't load this conversation.</p>
+      {detail ? (
+        <p className="line-clamp-2 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">
+          {detail}
+        </p>
+      ) : null}
+      <QuietButton disabled={props.retrying} onClick={props.onRetry} data-testid="bot-stream-retry">
         {props.retrying ? "Trying…" : "Try again"}
       </QuietButton>
     </div>
@@ -252,6 +473,9 @@ export function FluidBotView(props: {
   readonly onInitialSearchConsumed?: (() => void) | undefined;
 }) {
   const navigate = useNavigate();
+  const sidebar = useOptionalSidebar();
+  const sidebarVisible = sidebar ? (sidebar.isMobile ? sidebar.openMobile : sidebar.open) : false;
+
   const {
     bots,
     isLoading,
@@ -266,8 +490,6 @@ export function FluidBotView(props: {
   } = useFluidBots();
   const { reload } = useFluidBotsAccessKey();
   const viaProxy = isProxyBotsBaseUrl(baseUrl);
-  // Sample bots asked for with `?demo=1` while the live service is down. A live
-  // service that fails shows the error card instead — never samples.
   const showingSamples = Boolean(baseUrl) && mode === "demo" && !isLoading && !isError;
 
   const activeBot: BotProfile | null = useMemo(() => {
@@ -282,32 +504,122 @@ export function FluidBotView(props: {
     if (botId) writeLastBotId(botId);
   }, [botId]);
 
-  const streamQuery = useBotStream(botId);
+  // Subscribe to queued-reply waiting state (survives Home → Bot navigation, 45s cap).
+  const awaitingReply = useSyncExternalStore(
+    subscribeBotAwaitingReply,
+    () => getBotAwaitingReply(botId),
+    () => getBotAwaitingReply(botId),
+  );
+
+  const [inFlightCount, setInFlightCount] = useState(0);
+  const [inFlightStartedAt, setInFlightStartedAt] = useState<string | null>(null);
+  const [optimisticMessages, setOptimisticMessages] = useState<readonly OptimisticUserMessage[]>(
+    [],
+  );
+  const optimisticNonceRef = useRef(0);
+  const [olderMessages, setOlderMessages] = useState<readonly BotMessage[]>([]);
+  const [hasMoreEarlier, setHasMoreEarlier] = useState(true);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+
+  const isThinking = inFlightCount > 0 || awaitingReply !== null;
+  const thinkingStartedAt = awaitingReply?.startedAt ?? inFlightStartedAt;
+
+  const streamQuery = useBotStream(botId, { fastPoll: isThinking });
   const tasksQuery = useBotTasks(botId);
   const computers = useConnectedComputers();
   const { sendMessage, steerTask } = useBotMutations();
   const workspaceEnvironmentId = useWorkspaceEnvironmentId();
+
+  const liveStreamMessages = useMemo(
+    () => streamQuery.data?.messages ?? [],
+    [streamQuery.data?.messages],
+  );
+  const serverMessages = useMemo(
+    () => mergeMessagePages(olderMessages, liveStreamMessages),
+    [olderMessages, liveStreamMessages],
+  );
+  const { messages: displayMessages, unresolved: unresolvedOptimistic } = useMemo(
+    () => mergeStreamWithOptimistic(serverMessages, optimisticMessages),
+    [serverMessages, optimisticMessages],
+  );
+
   const panel = useBotWorkspacePanel({
     botId,
     environmentId: workspaceEnvironmentId,
     messages: streamQuery.data?.messages,
   });
 
-  const [draft, setDraft] = useState("");
+  const [draft, setDraftState] = useState(() => readBotDraft(botId));
+  const [quotes, setQuotes] = useState<readonly ChatQuote[]>([]);
+  const [composerFocusNonce, setComposerFocusNonce] = useState(0);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [tasksExpanded, setTasksExpanded] = useState(false);
-  const [focusTaskId, setFocusTaskId] = useState<string | null>(null);
+  const [focusTask, setFocusTask] = useState<{
+    readonly taskId: string;
+    readonly nonce: number;
+  } | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [accessKeyOpen, setAccessKeyOpen] = useState(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const [focusChatMode, setFocusChatMode] = useState<ChatDockMode>("peek");
+  const [focusDockEl, setFocusDockEl] = useState<HTMLDivElement | null>(null);
 
-  // A different bot starts clean.
+  const [timelineFollow] = useState(createTimelineFollowController);
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  const streamInnerRef = useRef<HTMLDivElement | null>(null);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+
+  const setDraft = useCallback(
+    (next: string) => {
+      setDraftState(next);
+      writeBotDraft(botId, next);
+    },
+    [botId],
+  );
+
+  // Switch bot cleanly: restore per-bot draft, reset transient UI & pagination state.
   useEffect(() => {
-    setDraft("");
-    setFocusTaskId(null);
+    setDraftState(readBotDraft(botId));
+    setQuotes([]);
+    setMemoryOpen(false);
+    setFocusTask(null);
     setTasksExpanded(false);
-  }, [botId]);
+    setOptimisticMessages([]);
+    setOlderMessages([]);
+    setHasMoreEarlier(true);
+    setLoadingEarlier(false);
+    setInFlightCount(0);
+    setInFlightStartedAt(null);
+    setFocusChatMode("peek");
+    timelineFollow.followEnd();
+  }, [botId, timelineFollow]);
+
+  // Expire awaiting-reply indicator automatically after the 45s timeout window.
+  useEffect(() => {
+    if (!botId || !awaitingReply) return;
+    const remaining = awaitingReply.expiresAtMs - Date.now();
+    if (remaining <= 0) {
+      clearBotAwaitingReply(botId);
+      return;
+    }
+    const timer = window.setTimeout(() => clearBotAwaitingReply(botId), remaining);
+    return () => window.clearTimeout(timer);
+  }, [botId, awaitingReply]);
+
+  // Clear awaiting-reply as soon as a newer bot reply arrives in the stream.
+  useEffect(() => {
+    if (!botId || !awaitingReply) return;
+    if (maxBotMessageSeq(liveStreamMessages) > awaitingReply.baselineBotSeq) {
+      clearBotAwaitingReply(botId);
+    }
+  }, [botId, awaitingReply, liveStreamMessages]);
+
+  // Prune optimistic entries that have landed in the server stream.
+  useEffect(() => {
+    if (unresolvedOptimistic.length < optimisticMessages.length) {
+      setOptimisticMessages(unresolvedOptimistic);
+    }
+  }, [optimisticMessages.length, unresolvedOptimistic]);
 
   // The bot changed the sidebar, Home or look: morph them live.
   useBotWorkspaceChangeSync({
@@ -316,12 +628,13 @@ export function FluidBotView(props: {
     onWorkspaceChange: () => void refreshWorkspaceUI(),
   });
 
-  // `?draft=` / `?doc=`: after the reset above, so the draft survives it.
+  // `?draft=` / `?doc=`: after the bot switch reset above, so the draft survives it.
   const { initialDraft, initialDocId, onInitialSearchConsumed } = props;
   const consumeInitialSearch = useEffectEvent(() => onInitialSearchConsumed?.());
   useEffect(() => {
     if (!botId || !initialDraft) return;
-    setDraft(initialDraft);
+    setDraftState(initialDraft);
+    writeBotDraft(botId, initialDraft);
     consumeInitialSearch();
   }, [botId, initialDraft]);
   const openInitialDoc = useEffectEvent((docId: string) => void panel.openDoc(docId, "person"));
@@ -331,7 +644,6 @@ export function FluidBotView(props: {
     consumeInitialSearch();
   }, [botId, initialDocId, panel.available]);
 
-  const messages = useMemo(() => streamQuery.data?.messages ?? [], [streamQuery.data?.messages]);
   const allTasks = useMemo(
     () => tasksQuery.data ?? streamQuery.data?.active_tasks ?? [],
     [streamQuery.data?.active_tasks, tasksQuery.data],
@@ -346,32 +658,203 @@ export function FluidBotView(props: {
     [allTasks],
   );
 
-  // Keep the newest message in view.
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages.length, botId]);
+  // Tasks whose unanswered choice card is already shown in the latest non-user message:
+  // keep ActiveTasksBar calm instead of auto-expanding a duplicate question/buttons box.
+  const inlineChoiceTaskIds = useMemo(() => {
+    const ids = new Set<string>();
+    const latestNonUser = displayMessages.findLast((msg) => msg.sender !== "user");
+    if (!latestNonUser?.cards) return ids;
+    for (const card of latestNonUser.cards) {
+      if (card.kind === "choice" && card.task_id && !card.selected && !card.closed) {
+        ids.add(card.task_id);
+      }
+    }
+    return ids;
+  }, [displayMessages]);
 
-  const send = async (text: string, projectHint: string): Promise<boolean> => {
-    if (!botId || !text.trim() || sendMessage.isPending) return false;
-    const previous = draft;
-    setDraft("");
+  // ── Timeline follow (v1 timelineFollow + ResizeObserver) ───────────────────
+
+  const scrollToEnd = useCallback(
+    (smooth = false) => {
+      timelineFollow.followEnd();
+      setShowScrollToBottom(false);
+      if (!scrollEl) return;
+      if (smooth && typeof scrollEl.scrollTo === "function") {
+        scrollEl.scrollTo({ top: scrollEl.scrollHeight, behavior: "smooth" });
+      } else {
+        scrollEl.scrollTop = scrollEl.scrollHeight;
+      }
+    },
+    [scrollEl, timelineFollow],
+  );
+
+  // Reader navigation (wheel, touch, scrollbar, keyboard) lets go of follow.
+  useEffect(() => {
+    if (!scrollEl) return;
+    return listenTimelineNavigation(scrollEl, (navigation) => {
+      if (timelineFollow.get().mode !== "following") return;
+      const releases = navigationReleasesFollow(navigation, {
+        contentScrollsUp: scrollEl.scrollHeight - scrollEl.clientHeight > 1,
+        awayFromEnd: !isNearEnd(scrollEl),
+      });
+      if (releases) timelineFollow.dispatch({ type: "navigated" });
+    });
+  }, [scrollEl, timelineFollow]);
+
+  const handleStreamScroll = useCallback(() => {
+    if (!scrollEl) return;
+    const atEnd = isNearEnd(scrollEl);
+    timelineFollow.dispatch({ type: atEnd ? "reachedEnd" : "leftEnd" });
+    setShowScrollToBottom(!atEnd && scrollEl.scrollHeight - scrollEl.clientHeight > 80);
+  }, [scrollEl, timelineFollow]);
+
+  const lastMessage = displayMessages.at(-1);
+  const tailKey = `${botId ?? ""}:${lastMessage?.id ?? ""}:${lastMessage?.seq ?? 0}:${unresolvedOptimistic.length}:${isThinking ? 1 : 0}`;
+
+  useEffect(() => {
+    if (!scrollEl) return;
+    if (timelineFollow.get().mode !== "following") return;
+    scrollEl.scrollTop = scrollEl.scrollHeight;
+  }, [scrollEl, tailKey, timelineFollow]);
+
+  // Keep bottom pinned as Shiki, Mermaid, images or HtmlRenderDocument resize while following.
+  useEffect(() => {
+    const inner = streamInnerRef.current;
+    if (!scrollEl || !inner || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (timelineFollow.get().mode === "following") {
+        scrollEl.scrollTop = scrollEl.scrollHeight;
+      } else {
+        const atEnd = isNearEnd(scrollEl);
+        setShowScrollToBottom(!atEnd && scrollEl.scrollHeight - scrollEl.clientHeight > 80);
+      }
+    });
+    observer.observe(inner);
+    return () => observer.disconnect();
+  }, [scrollEl, timelineFollow]);
+
+  // ── Pagination: load earlier messages preserving scroll position ───────────
+
+  const loadEarlier = async () => {
+    if (!botId || loadingEarlier || serverMessages.length === 0) return;
+    const firstSeq = serverMessages[0]?.seq;
+    if (firstSeq === undefined) return;
+    setLoadingEarlier(true);
+    timelineFollow.release();
+    const prevScrollHeight = scrollEl?.scrollHeight ?? 0;
+    const prevScrollTop = scrollEl?.scrollTop ?? 0;
     try {
-      await sendMessage.mutateAsync({
-        botId,
+      const page = await getSharedFluidBotsClient().getStream(botId, {
+        limit: STREAM_PAGE_SIZE,
+        before: firstSeq,
+      });
+      if (page.messages.length < STREAM_PAGE_SIZE) {
+        setHasMoreEarlier(false);
+      }
+      if (page.messages.length > 0) {
+        setOlderMessages((prev) => mergeMessagePages(page.messages, prev));
+        requestAnimationFrame(() => {
+          if (!scrollEl) return;
+          const delta = scrollEl.scrollHeight - prevScrollHeight;
+          if (delta > 0) scrollEl.scrollTop = prevScrollTop + delta;
+        });
+      }
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: "Couldn't load earlier messages",
+        description: errorText(error),
+      });
+    } finally {
+      setLoadingEarlier(false);
+    }
+  };
+
+  // ── Sending, steering, quoting ─────────────────────────────────────────────
+
+  const addOptimisticUserMessage = (text: string): string => {
+    optimisticNonceRef.current += 1;
+    const id = `optimistic_${Date.now()}_${optimisticNonceRef.current}`;
+    const entry: OptimisticUserMessage = {
+      id,
+      text,
+      created_at: new Date().toISOString(),
+      baselineMaxSeq: maxMessageSeq(serverMessages),
+    };
+    setOptimisticMessages((prev) => [...prev, entry]);
+    return id;
+  };
+
+  const removeOptimisticUserMessage = (id: string) => {
+    setOptimisticMessages((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const dispatchMessage = async (
+    text: string,
+    options?: {
+      readonly cardId?: string | undefined;
+      readonly restoreDraftOnError?: string | undefined;
+      readonly restoreQuotesOnError?: readonly ChatQuote[] | undefined;
+    },
+  ): Promise<boolean> => {
+    const trimmed = text.trim();
+    if (!botId || !trimmed) return false;
+    const targetBotId = botId;
+    const baselineBotSeq = maxBotMessageSeq(liveStreamMessages);
+    const optimisticId = addOptimisticUserMessage(trimmed);
+    const startedAt = new Date().toISOString();
+    setInFlightCount((count) => count + 1);
+    setInFlightStartedAt((prev) => prev ?? startedAt);
+    timelineFollow.followEnd();
+    if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+
+    try {
+      const res = await sendMessage.mutateAsync({
+        botId: targetBotId,
         input: {
-          text,
-          ...(projectHint ? { project_hint: projectHint } : {}),
+          text: trimmed,
+          ...(options?.cardId ? { card_id: options.cardId } : {}),
           ...(panel.activePanel ? { active_panel: panel.activePanel } : {}),
         },
       });
-      panel.resetDetach();
+      if ((res.queued === true || res.reply === null) && res.mode !== "no_reply") {
+        markBotAwaitingReply(targetBotId, { baselineBotSeq, startedAt });
+      } else {
+        clearBotAwaitingReply(targetBotId);
+      }
       return true;
     } catch (error) {
-      setDraft(previous);
+      removeOptimisticUserMessage(optimisticId);
+      if (options?.restoreDraftOnError) {
+        setDraftState((current) => {
+          if (current.trim().length > 0) return current;
+          writeBotDraft(targetBotId, options.restoreDraftOnError!);
+          return options.restoreDraftOnError!;
+        });
+      }
+      if (options?.restoreQuotesOnError && options.restoreQuotesOnError.length > 0) {
+        setQuotes((current) => (current.length === 0 ? options.restoreQuotesOnError! : current));
+      }
       toastManager.add({ type: "error", title: "Message not sent", description: errorText(error) });
       return false;
+    } finally {
+      setInFlightCount((count) => {
+        const next = Math.max(0, count - 1);
+        if (next === 0) setInFlightStartedAt(null);
+        return next;
+      });
     }
+  };
+
+  const send = async (text: string): Promise<boolean> => {
+    const previousDraft = draft;
+    const previousQuotes = quotes;
+    setDraft("");
+    setQuotes([]);
+    return dispatchMessage(text, {
+      restoreDraftOnError: previousDraft,
+      restoreQuotesOnError: previousQuotes,
+    });
   };
 
   const steer = async (taskId: string, text: string) => {
@@ -381,44 +864,125 @@ export function FluidBotView(props: {
 
   const choose = async (card: BotChoiceCard, option: BotChoiceOption) => {
     const answer = choiceAnswer(option);
-    try {
-      if (card.task_id) await steer(card.task_id, answer);
-      else if (botId) await sendMessage.mutateAsync({ botId, input: { text: answer } });
-    } catch (error) {
-      toastManager.add({ type: "error", title: "Answer not sent", description: errorText(error) });
-      throw error;
+    if (card.task_id) {
+      const optimisticId = addOptimisticUserMessage(answer);
+      timelineFollow.followEnd();
+      if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+      try {
+        await steer(card.task_id, answer);
+      } catch (error) {
+        removeOptimisticUserMessage(optimisticId);
+        toastManager.add({
+          type: "error",
+          title: "Answer not sent",
+          description: errorText(error),
+        });
+        throw error;
+      }
+      return;
+    }
+    const ok = await dispatchMessage(answer, { cardId: card.id });
+    if (!ok) {
+      throw new Error("Answer not sent");
     }
   };
 
   /** A button in a card or block answers for the person: the prompt goes as their message. */
   const sendPrompt: BotPromptSender = async (text) => {
-    if (!botId || !text.trim()) return;
-    try {
-      await sendMessage.mutateAsync({
-        botId,
-        input: { text, ...(panel.activePanel ? { active_panel: panel.activePanel } : {}) },
-      });
-    } catch (error) {
-      toastManager.add({ type: "error", title: "Message not sent", description: errorText(error) });
-      throw error;
-    }
+    const ok = await dispatchMessage(text);
+    if (!ok) throw new Error("Message not sent");
+  };
+
+  const handleQuote = (quote: { text: string; comment: string }) => {
+    const next: ChatQuote = {
+      id: `quote_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      text: quote.text,
+      comment: quote.comment,
+      page: null,
+    };
+    setQuotes((prev) => [...prev, next]);
+    setComposerFocusNonce((n) => n + 1);
+  };
+
+  const handleQuoteAndSend = (quote: { text: string; comment: string }) => {
+    const payload = appendQuotesToPrompt("", [
+      { id: "quote_immediate", text: quote.text, comment: quote.comment, page: null },
+    ]);
+    void dispatchMessage(payload);
   };
 
   const openDoc = (docId: string) => void panel.openDoc(docId, "person");
 
   const openTask = (taskId: string) => {
     setTasksExpanded(true);
-    setFocusTaskId(taskId);
+    setFocusTask((prev) => ({ taskId, nonce: (prev?.nonce ?? 0) + 1 }));
   };
 
   const openSettings = () => {
     if (botId) void navigate({ to: "/bots/$botId/settings", params: { botId } });
   };
 
+  const pickStarter = (prompt: string) => {
+    setDraft(prompt);
+    setComposerFocusNonce((n) => n + 1);
+  };
+
+  // ── Prompt history & FullscreenChatDock state ──────────────────────────────
+
+  const promptHistoryMessages = useMemo<readonly ComposerPromptHistoryMessage[]>(
+    () =>
+      displayMessages.map((msg) => ({
+        id: msg.id,
+        role: msg.sender === "user" ? "user" : "assistant",
+        text: msg.text,
+      })),
+    [displayMessages],
+  );
+
   const ready = Boolean(activeBot) && !authRequired;
+  const isFocusMode = ready && panel.previewLayoutMode === "focus";
+  const isFocusMinimized = isFocusMode && focusChatMode === "minimized";
+
+  useEffect(() => {
+    if (!isFocusMode) setFocusChatMode("peek");
+  }, [isFocusMode]);
+
+  useChatDockInset(focusDockEl, { active: isFocusMode, mode: focusChatMode });
+
+  const dockMessages = useMemo(
+    () =>
+      displayMessages.slice(-8).map((msg) => ({
+        id: MessageId.make(msg.id),
+        role: msg.sender === "user" ? ("user" as const) : ("assistant" as const),
+        text: msg.text,
+        streaming: false,
+      })),
+    [displayMessages],
+  );
+
+  const dockStatus = chatDockStatus({
+    isWorking:
+      isThinking || activeTasks.some((t) => t.status === "running" || t.status === "queued"),
+    hasPendingApproval: false,
+    hasPendingUserInput: activeTasks.some((t) => t.status === "waiting_user"),
+  });
+
+  const latestDockStep = useMemo(() => {
+    if (isThinking) return "Thinking…";
+    const last = displayMessages.at(-1);
+    return last?.text ?? "";
+  }, [displayMessages, isThinking]);
+
+  const activePanelProp = panel.activePanel
+    ? {
+        title: panel.activePanel.title,
+        ...(panel.activePanel.kind ? { kind: panel.activePanel.kind } : {}),
+        onDetach: panel.detach,
+      }
+    : null;
 
   return (
-    <SidebarInset className="relative h-dvh min-h-0 overflow-hidden bg-background text-foreground">
+    <SidebarInset className="relative h-full min-h-0 overflow-hidden bg-background text-foreground">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="fluid-bot-view">
         <Uno2TopBar
           actions={
@@ -429,12 +993,13 @@ export function FluidBotView(props: {
                     botId={activeBot.id}
                     openDocId={panel.openDocId}
                     onOpenDoc={openDoc}
+                    onNewDoc={panel.available ? () => void panel.createAndOpenDoc() : undefined}
                   />
                   <button
                     type="button"
                     onClick={openSettings}
                     data-testid="open-bot-settings"
-                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                   >
                     <Settings2Icon className="size-4" />
                     <span className="hidden sm:inline">Settings</span>
@@ -447,8 +1012,8 @@ export function FluidBotView(props: {
                     className={cn(
                       "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[13px] transition-colors",
                       memoryOpen
-                        ? "bg-muted/70 text-foreground"
-                        : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                        ? "bg-secondary text-foreground"
+                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
                     )}
                   >
                     <BookOpenIcon className="size-4" />
@@ -475,12 +1040,6 @@ export function FluidBotView(props: {
                     <UploadIcon />
                     Import existing assistant
                   </MenuItem>
-                  {ready ? (
-                    <MenuItem onClick={openSettings}>
-                      <Settings2Icon />
-                      Bot settings
-                    </MenuItem>
-                  ) : null}
                   {baseUrl && !viaProxy ? (
                     <>
                       <MenuSeparator />
@@ -513,114 +1072,247 @@ export function FluidBotView(props: {
           )}
         </Uno2TopBar>
 
-        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto" data-testid="bot-stream">
-          <div className="mx-auto flex w-full max-w-[720px] flex-col gap-8 px-6 pt-6 pb-10">
-            {showingSamples ? (
-              <p
-                className="text-center text-xs text-muted-foreground"
-                data-testid="bot-service-unreachable"
-              >
-                Can't reach {viaProxy ? "your bots" : botServiceHost(baseUrl)} — showing sample
-                bots.{" "}
-                <TextAction className="inline" disabled={isFetching} onClick={() => void reload()}>
-                  Try again
-                </TextAction>
-              </p>
-            ) : null}
-            {isLoading ? null : authRequired ? (
-              viaProxy ? (
-                <SessionEndedCard />
-              ) : (
-                <BotAccessKeyCard baseUrl={baseUrl} rejected={keyRejected} />
-              )
-            ) : isError && !activeBot ? (
-              <BotsUnreachableCard
-                error={botsError}
-                retrying={isFetching}
-                onRetry={() => void reload()}
-              />
-            ) : !activeBot ? (
-              <div className="flex flex-col items-center gap-4 pt-[18vh] text-center">
-                <p className="text-[15px] text-muted-foreground">
-                  A bot answers right away and works in the background.
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {ready ? (
+            <ReplySelectionToolbar
+              viewport={scrollEl}
+              onQuote={handleQuote}
+              onQuoteAndSend={handleQuoteAndSend}
+            />
+          ) : null}
+          <div
+            ref={setScrollEl}
+            onScroll={handleStreamScroll}
+            className="min-h-0 flex-1 overflow-y-auto"
+            data-testid="bot-stream"
+          >
+            <div
+              ref={streamInnerRef}
+              className="mx-auto flex w-full max-w-[720px] flex-col gap-8 px-6 pt-6 pb-10"
+            >
+              {showingSamples ? (
+                <p
+                  className="text-center text-xs text-muted-foreground"
+                  data-testid="bot-service-unreachable"
+                >
+                  Can't reach {viaProxy ? "your bots" : botServiceHost(baseUrl)} — showing sample
+                  bots.{" "}
+                  <TextAction
+                    className="inline"
+                    disabled={isFetching}
+                    onClick={() => void reload()}
+                  >
+                    Try again
+                  </TextAction>
                 </p>
-                <PrimaryButton onClick={() => setCreateOpen(true)}>
-                  <PlusIcon />
-                  New bot
-                </PrimaryButton>
-              </div>
-            ) : streamQuery.isLoading ? null : messages.length === 0 ? (
-              <StarterPrompts bot={activeBot} onPick={setDraft} />
-            ) : (
-              messages.map((message) => (
-                <MessageItem
-                  key={message.id}
-                  message={message}
-                  taskById={taskById}
-                  onOpenTask={openTask}
-                  onChoose={choose}
-                  onSendPrompt={sendPrompt}
-                  onOpenDoc={openDoc}
-                  openDocId={panel.openDocId}
-                  botId={activeBot.id}
+              ) : null}
+              {isLoading ? null : authRequired ? (
+                viaProxy ? (
+                  <SessionEndedCard />
+                ) : (
+                  <BotAccessKeyCard baseUrl={baseUrl} rejected={keyRejected} />
+                )
+              ) : isError && !activeBot ? (
+                <BotsUnreachableCard
+                  error={botsError}
+                  retrying={isFetching}
+                  onRetry={() => void reload()}
                 />
-              ))
-            )}
+              ) : !activeBot ? (
+                <div className="flex flex-col items-center gap-4 pt-[18vh] text-center">
+                  <p className="text-[15px] text-muted-foreground">
+                    A bot answers right away and works in the background.
+                  </p>
+                  <PrimaryButton onClick={() => setCreateOpen(true)}>
+                    <PlusIcon />
+                    New bot
+                  </PrimaryButton>
+                </div>
+              ) : streamQuery.isLoading ? null : streamQuery.isError &&
+                displayMessages.length === 0 ? (
+                <StreamErrorCard
+                  error={streamQuery.error}
+                  retrying={streamQuery.isFetching}
+                  onRetry={() => void streamQuery.refetch()}
+                />
+              ) : displayMessages.length === 0 ? (
+                <StarterPrompts bot={activeBot} onPick={pickStarter} />
+              ) : (
+                <>
+                  {streamQuery.isError ? (
+                    <p
+                      className="text-center text-xs text-muted-foreground"
+                      data-testid="bot-stream-refresh-error"
+                    >
+                      Couldn't refresh messages.{" "}
+                      <TextAction
+                        className="inline"
+                        disabled={streamQuery.isFetching}
+                        onClick={() => void streamQuery.refetch()}
+                      >
+                        Retry
+                      </TextAction>
+                    </p>
+                  ) : null}
+                  {hasMoreEarlier && serverMessages.length >= STREAM_PAGE_SIZE ? (
+                    <div className="flex justify-center">
+                      <QuietButton
+                        disabled={loadingEarlier}
+                        onClick={() => void loadEarlier()}
+                        data-testid="bot-load-earlier"
+                      >
+                        {loadingEarlier ? "Loading…" : "Load earlier messages"}
+                      </QuietButton>
+                    </div>
+                  ) : null}
+                  {displayMessages.map((message) => (
+                    <MessageItem
+                      key={message.id}
+                      message={message}
+                      taskById={taskById}
+                      onOpenTask={openTask}
+                      onChoose={choose}
+                      onSendPrompt={sendPrompt}
+                      onOpenDoc={openDoc}
+                      openDocId={panel.openDocId}
+                      botId={activeBot.id}
+                    />
+                  ))}
+                  {isThinking && thinkingStartedAt ? (
+                    <BotThinkingIndicator startedAt={thinkingStartedAt} />
+                  ) : null}
+                </>
+              )}
+            </div>
           </div>
+
+          {showScrollToBottom ? (
+            <button
+              type="button"
+              aria-label="Scroll to bottom"
+              title="Scroll to bottom"
+              data-testid="bot-scroll-to-bottom"
+              onClick={() => scrollToEnd(true)}
+              className="absolute right-4 bottom-3 z-20 flex size-8 cursor-pointer items-center justify-center rounded-full border border-border bg-card/95 text-foreground/80 shadow-sm backdrop-blur-md transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <ChevronDownIcon className="size-4" />
+            </button>
+          ) : null}
         </div>
 
+        {isFocusMinimized && activeBot ? (
+          <ChatMiniWindow
+            key={activeBot.id}
+            variant="mini"
+            title={activeBot.name}
+            status={dockStatus}
+            messages={dockMessages}
+            pendingApproval={null}
+            approvalResponding={false}
+            onRespondToApproval={async () => undefined}
+            onRestore={() => setFocusChatMode("peek")}
+            onReply={() => {
+              setFocusChatMode("peek");
+              setComposerFocusNonce((n) => n + 1);
+            }}
+            onOpenChat={panel.exitFocusMode}
+          />
+        ) : null}
+
         {ready && activeBot ? (
-          <div className="shrink-0 px-6 pb-5">
-            <div className="mx-auto w-full max-w-[720px]">
-              <ActiveTasksBar
-                botId={activeBot.id}
-                activeTasks={activeTasks}
-                finishedTasks={finishedTasks}
-                computers={computers}
-                expanded={tasksExpanded}
-                onExpandedChange={setTasksExpanded}
-                focusTaskId={focusTaskId}
-                busy={steerTask.isPending}
-                onSteer={async (task, text) => {
-                  try {
-                    await steer(task.id, text);
-                    toastManager.add({
-                      type: "success",
-                      title: task.status === "waiting_user" ? "Answer sent" : "Sent to the task",
-                    });
-                  } catch (error) {
-                    toastManager.add({
-                      type: "error",
-                      title: "Not sent",
-                      description: errorText(error),
-                    });
+          <div
+            ref={isFocusMode ? setFocusDockEl : undefined}
+            className={cn(
+              "shrink-0 px-6 pb-5",
+              isFocusMode &&
+                "pointer-events-none fixed right-0 bottom-2 z-[70] px-4 pb-0 sm:bottom-3 sm:px-6",
+              isFocusMinimized && "hidden",
+            )}
+            style={
+              isFocusMode ? { left: sidebarVisible ? "var(--sidebar-width)" : "0px" } : undefined
+            }
+          >
+            <div
+              className={cn(
+                "mx-auto w-full",
+                isFocusMode
+                  ? "pointer-events-auto max-w-208 rounded-2xl border border-border/70 bg-card/95 shadow-xl shadow-black/10 backdrop-blur-xl"
+                  : "max-w-[720px]",
+              )}
+              data-chat-dock={isFocusMode ? "true" : undefined}
+            >
+              {isFocusMode ? (
+                <FullscreenChatDockHeader
+                  status={dockStatus}
+                  latestStep={latestDockStep}
+                  expanded={focusChatMode === "expanded"}
+                  messages={dockMessages}
+                  onToggleExpanded={() =>
+                    setFocusChatMode((prev) => (prev === "expanded" ? "peek" : "expanded"))
                   }
-                }}
-                onStop={async (task) => {
-                  await steerTask.mutateAsync({
-                    botId: activeBot.id,
-                    taskId: task.id,
-                    input: { text: "Stopped by you", cancel: true },
-                  });
-                  toastManager.add({ type: "info", title: `Stopped “${task.title}”` });
-                }}
-              />
+                  onMinimize={() => setFocusChatMode("minimized")}
+                />
+              ) : (
+                <ActiveTasksBar
+                  botId={activeBot.id}
+                  activeTasks={activeTasks}
+                  finishedTasks={finishedTasks}
+                  computers={computers}
+                  expanded={tasksExpanded}
+                  onExpandedChange={setTasksExpanded}
+                  focusTaskId={focusTask?.taskId ?? null}
+                  focusNonce={focusTask?.nonce}
+                  inlineChoiceTaskIds={inlineChoiceTaskIds}
+                  busy={steerTask.isPending}
+                  onSteer={async (task, text) => {
+                    try {
+                      await steer(task.id, text);
+                      toastManager.add({
+                        type: "success",
+                        title: task.status === "waiting_user" ? "Answer sent" : "Sent to the task",
+                      });
+                    } catch (error) {
+                      toastManager.add({
+                        type: "error",
+                        title: "Not sent",
+                        description: errorText(error),
+                      });
+                      throw error;
+                    }
+                  }}
+                  onStop={async (task) => {
+                    try {
+                      await steerTask.mutateAsync({
+                        botId: activeBot.id,
+                        taskId: task.id,
+                        input: { text: "Stopped by you", cancel: true },
+                      });
+                      toastManager.add({ type: "info", title: `Stopped “${task.title}”` });
+                    } catch (error) {
+                      toastManager.add({
+                        type: "error",
+                        title: "Couldn't stop task",
+                        description: errorText(error),
+                      });
+                    }
+                  }}
+                />
+              )}
               <BotComposer
+                key={activeBot.id}
+                botId={activeBot.id}
                 botName={activeBot.name}
-                projects={activeBot.projects}
                 draft={draft}
                 onDraftChange={setDraft}
-                busy={sendMessage.isPending}
+                busy={inFlightCount > 0}
                 onSend={send}
-                activePanel={
-                  panel.activePanel
-                    ? {
-                        title: panel.activePanel.title,
-                        ...(panel.activePanel.kind ? { kind: panel.activePanel.kind } : {}),
-                        onDetach: panel.detach,
-                      }
-                    : null
-                }
+                autoFocus
+                focusNonce={composerFocusNonce}
+                activePanel={activePanelProp}
+                promptHistoryMessages={promptHistoryMessages}
+                quotes={quotes}
+                onRemoveQuote={(id) => setQuotes((prev) => prev.filter((item) => item.id !== id))}
+                docked={isFocusMode}
               />
             </div>
           </div>

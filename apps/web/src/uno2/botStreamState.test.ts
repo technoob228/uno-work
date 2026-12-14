@@ -1,0 +1,188 @@
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  AWAITING_REPLY_TIMEOUT_MS,
+  clearAllAwaitingRepliesForTests,
+  clearBotAwaitingReply,
+  dedupeChoiceCardText,
+  getBotAwaitingReply,
+  markBotAwaitingReply,
+  mergeMessagePages,
+  mergeStreamWithOptimistic,
+  parseUserMessageAttachments,
+  patchBotStreamCache,
+  readBotDraft,
+  writeBotDraft,
+} from "./botStreamState";
+import type { BotChoiceCard, BotMessage, BotStreamResponse } from "./types";
+
+const msg = (
+  patch: Partial<BotMessage> & Pick<BotMessage, "id" | "seq" | "sender">,
+): BotMessage => ({
+  text: "",
+  created_at: "2026-12-14T00:00:00Z",
+  ...patch,
+});
+
+describe("botStreamState", () => {
+  afterEach(() => {
+    clearAllAwaitingRepliesForTests();
+  });
+
+  it("appends optimistic user messages and deduplicates 1-to-1 when the server message lands", () => {
+    const server: BotMessage[] = [
+      msg({ id: "m1", seq: 1, sender: "bot", text: "Hi" }),
+      msg({ id: "m2", seq: 2, sender: "user", text: "Ping" }),
+    ];
+    const pending = [
+      { id: "opt_1", text: "Ping", created_at: "2026-12-14T00:01:00Z", baselineMaxSeq: 2 },
+      { id: "opt_2", text: "Ping", created_at: "2026-12-14T00:01:02Z", baselineMaxSeq: 2 },
+    ];
+
+    // Before server delivers either follow-up, both optimistic bubbles stay visible.
+    const before = mergeStreamWithOptimistic(server, pending);
+    expect(before.unresolved).toHaveLength(2);
+    expect(before.messages.map((m) => m.id)).toEqual(["m1", "m2", "opt_1", "opt_2"]);
+
+    // Once the first "Ping" lands on server (seq 3), only the second optimistic bubble remains.
+    const afterOne = mergeStreamWithOptimistic(
+      [...server, msg({ id: "m3", seq: 3, sender: "user", text: "Ping" })],
+      pending,
+    );
+    expect(afterOne.unresolved.map((u) => u.id)).toEqual(["opt_2"]);
+    expect(afterOne.messages.map((m) => m.id)).toEqual(["m1", "m2", "m3", "opt_2"]);
+
+    // Once both land, zero optimistic items remain.
+    const afterBoth = mergeStreamWithOptimistic(
+      [
+        ...server,
+        msg({ id: "m3", seq: 3, sender: "user", text: "Ping" }),
+        msg({ id: "m4", seq: 4, sender: "user", text: "Ping" }),
+      ],
+      pending,
+    );
+    expect(afterBoth.unresolved).toHaveLength(0);
+    expect(afterBoth.messages.map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4"]);
+  });
+
+  it("patches botStream cache immediately for both reply: BotMessage and reply: null (queued)", () => {
+    const initial: BotStreamResponse = {
+      messages: [
+        msg({
+          id: "m1",
+          seq: 1,
+          sender: "bot",
+          text: "Pick one",
+          cards: [
+            {
+              kind: "choice",
+              id: "c1",
+              question: "Pick one",
+              options: [{ label: "A" }, { label: "B" }],
+            },
+          ],
+        }),
+      ],
+      active_tasks: [],
+    };
+
+    const queuedPatched = patchBotStreamCache(initial, {
+      userMessage: msg({ id: "m2", seq: 2, sender: "user", text: "A" }),
+      reply: null,
+      answeredCardId: "c1",
+      answeredText: "A",
+    });
+
+    expect(queuedPatched?.messages.map((m) => m.id)).toEqual(["m1", "m2"]);
+    const card = queuedPatched?.messages[0]?.cards?.[0];
+    expect(card && card.kind === "choice" ? card.selected : null).toBe("A");
+  });
+
+  it("merges paginated earlier pages cleanly in seq order without duplicates", () => {
+    const older = [
+      msg({ id: "m1", seq: 1, sender: "user", text: "First" }),
+      msg({ id: "m2", seq: 2, sender: "bot", text: "Old copy" }),
+    ];
+    const live = [
+      msg({ id: "m2", seq: 2, sender: "bot", text: "Updated copy" }),
+      msg({ id: "m3", seq: 3, sender: "user", text: "Latest" }),
+    ];
+    const merged = mergeMessagePages(older, live);
+    expect(merged.map((m) => `${m.seq}:${m.text}`)).toEqual([
+      "1:First",
+      "2:Updated copy",
+      "3:Latest",
+    ]);
+  });
+
+  it("tracks awaiting queued replies with a 45s timeout and clears cleanly", () => {
+    const t0 = 1_700_000_000_000;
+    markBotAwaitingReply("cooper", { baselineBotSeq: 5, nowMs: t0 });
+    expect(getBotAwaitingReply("cooper", t0 + 1_000)?.baselineBotSeq).toBe(5);
+    expect(getBotAwaitingReply("cooper", t0 + AWAITING_REPLY_TIMEOUT_MS + 1)).toBeNull();
+
+    markBotAwaitingReply("cooper", { baselineBotSeq: 8, nowMs: t0 });
+    clearBotAwaitingReply("cooper");
+    expect(getBotAwaitingReply("cooper", t0 + 100)).toBeNull();
+  });
+
+  it("deduplicates choice card question against message.text (exact, [Title] prefix, or trailing)", () => {
+    const choice: BotChoiceCard = {
+      kind: "choice",
+      id: "c1",
+      question: "How should we roll out?",
+      options: [{ label: "Canary" }, { label: "All" }],
+    };
+
+    expect(dedupeChoiceCardText("How should we roll out?", [choice])).toBe("");
+    expect(dedupeChoiceCardText("[Rollout] How should we roll out?", [choice])).toBe("");
+    expect(dedupeChoiceCardText("Checks are green.\n\nHow should we roll out?", [choice])).toBe(
+      "Checks are green.",
+    );
+    expect(dedupeChoiceCardText("Unrelated note", [choice])).toBe("Unrelated note");
+  });
+
+  it("extracts fenced file attachments from user messages into compact attachment metadata", () => {
+    const composed =
+      "Please review\n\n**plan.md**\n```md\n# Plan\nStep 1\n```\n\n**Dockerfile**\n```\nFROM node:22\n```";
+    const parsed = parseUserMessageAttachments(composed);
+    expect(parsed.text).toBe("Please review");
+    expect(parsed.attachments).toHaveLength(2);
+    expect(parsed.attachments[0]).toMatchObject({ name: "plan.md", lang: "md", lines: 2 });
+    expect(parsed.attachments[1]).toMatchObject({ name: "Dockerfile", lang: "", lines: 1 });
+
+    // Ordinary message with a normal code snippet stays untouched.
+    const plain = "Here is a snippet:\n```ts\nconst x = 1;\n```";
+    expect(parseUserMessageAttachments(plain)).toEqual({ text: plain, attachments: [] });
+  });
+
+  it("persists drafts per botId in sessionStorage cleanly", () => {
+    const storage = new Map<string, string>();
+    const originalWindow = globalThis.window;
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        sessionStorage: {
+          getItem: (key: string) => storage.get(key) ?? null,
+          setItem: (key: string, value: string) => void storage.set(key, value),
+          removeItem: (key: string) => void storage.delete(key),
+        },
+      },
+      configurable: true,
+      writable: true,
+    });
+    try {
+      writeBotDraft("cooper", "Check DNS");
+      writeBotDraft("uno", "Schedule digest");
+      expect(readBotDraft("cooper")).toBe("Check DNS");
+      expect(readBotDraft("uno")).toBe("Schedule digest");
+      writeBotDraft("cooper", "");
+      expect(readBotDraft("cooper")).toBe("");
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        value: originalWindow,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+});

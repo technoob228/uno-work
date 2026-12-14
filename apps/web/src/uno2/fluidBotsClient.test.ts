@@ -98,8 +98,8 @@ describe("fluidBotsClient (demo fallback)", () => {
       text: "Запусти проверку сборки Uno Work 2.0",
       project_hint: "uno-work-app",
     });
-    expect(sent.reply.sender).toBe("bot");
-    expect(sent.reply.route?.role).toBe("voice");
+    expect(sent.reply?.sender).toBe("bot");
+    expect(sent.reply?.route?.role).toBe("voice");
     expect(sent.spawned_tasks).toHaveLength(1);
 
     const task = sent.spawned_tasks[0]!;
@@ -575,6 +575,59 @@ describe("fluidBotsClient (/_bots proxy on *.uno4.work)", () => {
     expect(isFluidBotsAuthRequiredError(error)).toBe(true);
     expect(client.getMode()).toBe("auth_required");
   });
+
+  it("handles v0.7.0 queued reply: null responses and card_id without crashing", async () => {
+    let sentBody: Record<string, unknown> | null = null;
+    const fetchImpl = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sentBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      return jsonResponse(
+        {
+          reply: null,
+          user_message: {
+            id: "u_queued",
+            seq: 12,
+            sender: "user",
+            text: "Canary",
+            created_at: "2026-12-14T00:00:00Z",
+          },
+          queued: true,
+          mode: "hold",
+          spawned_tasks: [],
+          steered_tasks: [],
+          memory_updates: [],
+        },
+        202,
+      );
+    }) as unknown as typeof fetch;
+
+    const client = createFluidBotsClient({
+      baseUrl: "/_bots",
+      fetchImpl,
+      fallbackToDemo: false,
+    });
+
+    const res = await client.sendMessage("cooper", { text: "Canary", card_id: "card_1" });
+    expect(res.reply).toBeNull();
+    expect(res.queued).toBe(true);
+    expect(res.mode).toBe("hold");
+    expect(res.user_message?.id).toBe("u_queued");
+    expect(sentBody).toEqual({ text: "Canary", card_id: "card_1" });
+  });
+
+  it("rejects HTML proxy error pages cleanly instead of leaking raw JSON.parse SyntaxError", async () => {
+    const client = createFluidBotsClient({
+      baseUrl: "/_bots",
+      fetchImpl: vi.fn(
+        async () =>
+          new Response("<!doctype html><html><body>502 Bad Gateway</body></html>", {
+            status: 200,
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          }),
+      ) as unknown as typeof fetch,
+      fallbackToDemo: false,
+    });
+    await expect(client.listBots()).rejects.toThrow("unexpected HTML response");
+  });
 });
 
 afterEach(() => {
@@ -620,17 +673,17 @@ describe("fluidBotsClient (bot docs)", () => {
   it("opens, drafts and edits docs from a message with a panel action", async () => {
     const demo = createDemoFluidBotsStore();
     const opened = await demo.sendMessage("cooper", { text: "Open the launch plan" });
-    expect(opened.reply.panel_action).toMatchObject({ action: "open", doc_id: "doc_launch_plan" });
+    expect(opened.reply?.panel_action).toMatchObject({ action: "open", doc_id: "doc_launch_plan" });
 
     const drafted = await demo.sendMessage("cooper", { text: "Draft a rollout note for Friday" });
-    expect(drafted.reply.panel_action?.doc_id).toBeTruthy();
-    expect(drafted.reply.blocks?.[0]).toMatchObject({ kind: "artifact", action: "created" });
+    expect(drafted.reply?.panel_action?.doc_id).toBeTruthy();
+    expect(drafted.reply?.blocks?.[0]).toMatchObject({ kind: "artifact", action: "created" });
 
     const updated = await demo.sendMessage("cooper", {
       text: "Add a step for the DNS check",
       active_panel: { source: "bot_doc", doc_id: "doc_launch_plan", title: "Launch Plan.md" },
     });
-    expect(updated.reply.blocks?.[0]).toMatchObject({
+    expect(updated.reply?.blocks?.[0]).toMatchObject({
       kind: "artifact",
       doc_id: "doc_launch_plan",
       action: "updated",
@@ -763,7 +816,7 @@ describe("fluidBotsClient (workspace UI)", () => {
     const res = await demo.sendMessage("cooper", {
       text: "Switch my sidebar to the founder layout and make it tinted",
     });
-    const block = res.reply.blocks?.find((item) => item.kind === "workspace_change");
+    const block = res.reply?.blocks?.find((item) => item.kind === "workspace_change");
     expect(block).toMatchObject({ kind: "workspace_change" });
     const ui = await demo.getWorkspaceUI();
     expect(ui.preset).toBe("founder");
@@ -772,7 +825,7 @@ describe("fluidBotsClient (workspace UI)", () => {
     expect(block && block.kind === "workspace_change" ? block.version : 0).toBe(ui.version);
 
     const ru = await demo.sendMessage("cooper", { text: "Настрой интерфейс: акцент #10B981" });
-    expect(ru.reply.blocks?.[0]?.kind).toBe("workspace_change");
+    expect(ru.reply?.blocks?.[0]?.kind).toBe("workspace_change");
     expect((await demo.getWorkspaceUI()).look.accent).toBe("#10B981");
 
     const before = (await demo.getWorkspaceUI()).version;
@@ -783,7 +836,7 @@ describe("fluidBotsClient (workspace UI)", () => {
       "Ask the developer about the minimal fix",
     ]) {
       const reply = await demo.sendMessage("cooper", { text });
-      expect(reply.reply.blocks?.some((item) => item.kind === "workspace_change") ?? false).toBe(
+      expect(reply.reply?.blocks?.some((item) => item.kind === "workspace_change") ?? false).toBe(
         false,
       );
     }

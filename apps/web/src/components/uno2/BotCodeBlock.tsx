@@ -106,7 +106,7 @@ export function BotCodeBlock(props: { readonly code: string; readonly lang: stri
   if (language === "mermaid") {
     return (
       <div
-        className="relative overflow-hidden rounded-xl border border-border bg-muted/40"
+        className="relative overflow-hidden rounded-xl border border-border bg-muted"
         data-testid="bot-code-mermaid"
       >
         <div className="flex h-8 items-center justify-between px-3 text-[11px] text-muted-foreground">
@@ -127,7 +127,7 @@ export function BotCodeBlock(props: { readonly code: string; readonly lang: stri
   }
 
   return (
-    <div className="relative overflow-hidden rounded-xl border border-border bg-muted/40">
+    <div className="relative overflow-hidden rounded-xl border border-border bg-muted">
       <div className="flex h-8 items-center justify-between px-3 text-[11px] text-muted-foreground">
         <span className="font-mono">{props.lang || "text"}</span>
         <CopyButton text={props.code} />

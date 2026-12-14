@@ -36,7 +36,8 @@ vi.mock("./WorkspaceComputerControls", () => ({ useWorkspaceEnvironmentId: () =>
 const { Uno2SchedulesView } = await import("./Uno2SchedulesView");
 const { BotSettingsView, parseBotSettingsTab } = await import("./BotSettingsView");
 const { BotCards, choiceAnswer, orderedOptions } = await import("./BotCards");
-const { TraceSteps, summarizeTaskBar, traceStepTitle } = await import("./BotTaskTrace");
+const { ActiveTasksBar, TraceSteps, summarizeTaskBar, traceStepTitle } =
+  await import("./BotTaskTrace");
 const { BotMemoryList, memoryScopeLabel, sortMemoryScopes } = await import("./BotMemoryDrawer");
 const { BotMessageContent } = await import("./BotMessageContent");
 const { composeMessageWithAttachments, isAttachableTextFile, starterPromptsFor } =
@@ -273,7 +274,55 @@ describe("Message cards", () => {
     ).toEqual(["b", "a"]);
   });
 
-  it("renders Markdown safely and offers Open in panel for Uno apps", () => {
+  it("locks a choice card as Closed when closed=true or its linked task is no longer waiting", () => {
+    const doneTask: BotTask = {
+      id: "t_done",
+      bot_id: "cooper",
+      title: "Rollout",
+      mode: "focused",
+      status: "done",
+      role_tier: "coder",
+      rules: [],
+      summary: "Done",
+      created_at: "2026-12-10T00:00:00Z",
+      updated_at: "2026-12-10T00:00:00Z",
+    };
+    const byTask = renderToStaticMarkup(
+      <BotCards
+        cards={[
+          {
+            kind: "choice",
+            id: "c_done",
+            question: "Which env?",
+            task_id: "t_done",
+            options: [{ label: "Stage" }, { label: "Prod" }],
+          },
+        ]}
+        taskById={new Map([[doneTask.id, doneTask]])}
+        onChoose={async () => undefined}
+      />,
+    );
+    expect(byTask).toContain('data-testid="bot-choice-closed"');
+    expect(byTask).toContain("Closed");
+
+    const explicitClosed = renderToStaticMarkup(
+      <BotCards
+        cards={[
+          {
+            kind: "choice",
+            id: "c_closed",
+            question: "Continue?",
+            closed: true,
+            options: [{ label: "Yes" }, { label: "No" }],
+          },
+        ]}
+        onChoose={async () => undefined}
+      />,
+    );
+    expect(explicitClosed).toContain('data-testid="bot-choice-closed"');
+  });
+
+  it("renders Markdown safely via v1 ChatMarkdown and offers Open in panel for Uno apps", () => {
     const html = renderToStaticMarkup(
       <BotMessageContent
         text={
@@ -281,7 +330,7 @@ describe("Message cards", () => {
         }
       />,
     );
-    expect(html).toContain('role="heading"');
+    expect(html).toContain("<h2>Done</h2>");
     expect(html).toContain('data-testid="bot-open-in-panel"');
     expect(html.match(/bot-open-in-panel/g)?.length).toBe(1);
     expect(html).toContain("Copy");
@@ -336,12 +385,75 @@ describe("Task bar and trace", () => {
     expect(html).toContain("exit 1");
     expect(html).not.toContain("computer:395");
   });
+
+  it("uses attention/off dot on finished failed/cancelled tasks and avoids duplicating inline choice cards", () => {
+    const failedHtml = renderToStaticMarkup(
+      <ActiveTasksBar
+        botId="cooper"
+        activeTasks={[]}
+        finishedTasks={[task("Deploy", "failed")]}
+        computers={[]}
+        expanded={false}
+        onExpandedChange={() => undefined}
+        focusTaskId="Deploy"
+        busy={false}
+        onSteer={async () => undefined}
+        onStop={async () => undefined}
+      />,
+    );
+    expect(failedHtml).toContain("bg-warning");
+    expect(failedHtml).not.toContain("bg-success");
+
+    const cancelledHtml = renderToStaticMarkup(
+      <ActiveTasksBar
+        botId="cooper"
+        activeTasks={[]}
+        finishedTasks={[task("Build", "cancelled")]}
+        computers={[]}
+        expanded={false}
+        onExpandedChange={() => undefined}
+        focusTaskId="Build"
+        busy={false}
+        onSteer={async () => undefined}
+        onStop={async () => undefined}
+      />,
+    );
+    expect(cancelledHtml).not.toContain("bg-success");
+
+    // When the waiting task already has an inline choice card in chat, expanding does not duplicate its Answer panel.
+    const waitingTask: BotTask = {
+      ...task("Rollout", "waiting_user"),
+      waiting_question: "Which env?",
+      waiting_options: [{ label: "Stage" }],
+    };
+    const suppressedHtml = renderToStaticMarkup(
+      <ActiveTasksBar
+        botId="cooper"
+        activeTasks={[waitingTask]}
+        finishedTasks={[]}
+        computers={[]}
+        expanded
+        onExpandedChange={() => undefined}
+        focusTaskId={null}
+        inlineChoiceTaskIds={new Set(["Rollout"])}
+        busy={false}
+        onSteer={async () => undefined}
+        onStop={async () => undefined}
+      />,
+    );
+    expect(suppressedHtml).not.toContain('data-testid="task-answer-Rollout"');
+  });
 });
 
 describe("Composer and import", () => {
-  it("attaches only text files and sends them as fenced blocks", () => {
+  it("attaches only text files (including Dockerfile/Makefile, rejecting extensionless binaries) and sends them as fenced blocks", () => {
     expect(isAttachableTextFile({ name: "notes.md", type: "" })).toBe(true);
     expect(isAttachableTextFile({ name: "data.json", type: "application/json" })).toBe(true);
+    expect(isAttachableTextFile({ name: "Dockerfile", type: "" })).toBe(true);
+    expect(isAttachableTextFile({ name: "Makefile", type: "" })).toBe(true);
+    expect(isAttachableTextFile({ name: "README", type: "" })).toBe(true);
+    expect(isAttachableTextFile({ name: "go", type: "" })).toBe(false);
+    expect(isAttachableTextFile({ name: "ts", type: "" })).toBe(false);
     expect(isAttachableTextFile({ name: "photo.png", type: "image/png" })).toBe(false);
     expect(
       composeMessageWithAttachments("Review this", [

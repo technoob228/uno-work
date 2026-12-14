@@ -169,6 +169,7 @@ export interface BotChoiceCard {
   readonly task_id?: string;
   readonly options: readonly BotChoiceOption[];
   readonly selected?: string;
+  readonly closed?: boolean;
 }
 
 export interface BotReportMetric {
@@ -467,10 +468,22 @@ export interface SendBotMessageInput {
   readonly text: string;
   readonly project_hint?: string;
   readonly active_panel?: BotActivePanelContext;
+  readonly card_id?: string;
+}
+
+/** A text file attached in the bot composer (kept per bot until sent). */
+export interface BotComposerAttachment {
+  readonly id: string;
+  readonly name: string;
+  readonly size: number;
+  readonly content: string;
 }
 
 export interface SendBotMessageResponse {
-  readonly reply: BotMessage;
+  readonly reply: BotMessage | null;
+  readonly user_message?: BotMessage;
+  readonly queued?: boolean;
+  readonly mode?: "reply" | "hold" | "no_reply";
   readonly spawned_tasks: readonly BotTask[];
   readonly steered_tasks: readonly string[];
   readonly memory_updates: readonly MemoryFact[];
