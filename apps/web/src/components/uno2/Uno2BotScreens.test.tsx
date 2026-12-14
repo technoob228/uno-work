@@ -231,7 +231,7 @@ describe("Bot settings", () => {
 });
 
 describe("Memory", () => {
-  it("lists notes by scope with Add note, delete and Distill", async () => {
+  it("lists notes by scope with Add note, delete and Tidy up", async () => {
     const { demo, queryClient } = await seededClient();
     queryClient.setQueryData(uno2QueryKeys.botMemory("cooper"), await demo.getMemory("cooper"));
     const html = render(
@@ -240,7 +240,7 @@ describe("Memory", () => {
     );
     expect(html).toContain("What Cooper remembers.");
     expect(html).toContain('data-testid="bot-memory-add"');
-    expect(html).toContain("Distill");
+    expect(html).toContain("Tidy up");
     expect(html).toContain('aria-label="Forget this note"');
     expect(html.indexOf(">General<")).toBeLessThan(html.indexOf(">uno-project<"));
   });

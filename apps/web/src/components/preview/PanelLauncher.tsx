@@ -50,6 +50,7 @@ import { useOpenFilesInPanel } from "../files/filesPanelTab";
 import { siteRows } from "../sites/sitesModel";
 import { useWorkSites } from "../sites/useWorkSites";
 import { Skeleton } from "../ui/skeleton";
+import { BotPanelDocsSection } from "../uno2/BotDocsMenu";
 import { useChatPanelActions } from "./chatPanelActions";
 import { LegacyPanelLauncher } from "./LegacyPanelLauncher";
 import {
@@ -330,6 +331,8 @@ function PanelLauncherV2({
               );
             })}
           </ul>
+          {/* A bot's conversation: its docs live here, in the panel (QA 14.12). */}
+          <BotPanelDocsSection panelThreadId={currentChatThreadId} onOpened={onOpenedTab} />
         </>
       ) : view === "automations" && chatAutomations ? (
         <>

@@ -9,7 +9,8 @@
  *   (C) Cooper           •      ← dot = waiting for you; muted count = running
  *   (U) Uno
  *
- *   › Threads            +      ← manual threads, collapsed by default
+ *   › Threads          ⫶ +      ← manual threads, collapsed by default;
+ *                                 ⫶ = sort, group, filter (the old chats bar's menu)
  *   ─────────────────────
  *   Settings
  *
@@ -91,6 +92,8 @@ const NAV_ITEMS: readonly {
 export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   readonly workbenchSlot: ReactNode;
   readonly onNewThread: () => void;
+  /** The threads' sort / group / filter menu (the old chats bar as one quiet icon). */
+  readonly threadsControls?: ReactNode;
 }) {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
@@ -314,6 +317,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
           />
           <span className="min-w-0 flex-1 truncate">Threads</span>
         </button>
+        {props.threadsControls ?? null}
         <button
           type="button"
           onClick={() => {

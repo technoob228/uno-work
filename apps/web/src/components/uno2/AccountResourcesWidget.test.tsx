@@ -194,7 +194,7 @@ describe("an app's ⋯", () => {
     expect(appMenuItems(programTileActions(stopped, handlers))).toEqual(["Start", "Details…"]);
   });
 
-  it("adds Remove from sidebar only where the menu has it", () => {
+  it("adds Hide only where the menu has it", () => {
     expect(
       appMenuItems({
         onOpen: vi.fn(),
@@ -203,7 +203,7 @@ describe("an app's ⋯", () => {
         onDetails: vi.fn(),
         onRemove: null,
       }),
-    ).toEqual(["Open", "Stop", "Remove from sidebar", "Details…"]);
+    ).toEqual(["Open", "Stop", "Hide", "Details…"]);
   });
 
   it("finds a computer's app by its tile key or its id on the computer", () => {

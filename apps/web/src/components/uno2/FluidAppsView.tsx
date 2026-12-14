@@ -28,7 +28,8 @@ import { HiddenPrograms, ProgramIcon, TileShell } from "../computer/ComputerProg
 import { appPrimaryAction } from "../computer/appPrimaryAction";
 import { hiddenMachineApps, type ProgramTile } from "../computer/programModel";
 import { AppsGrid } from "../sites/AppsGrid";
-import { filterAppsBySearch } from "../sites/appsGridModel";
+import { isNotetakerTile } from "../computer/notetakerApp";
+import { filterAppsBySearch, isTerminalApp } from "../sites/appsGridModel";
 import { SitesList } from "../sites/SitesListView";
 import type { AppsRouteSearch, AppsSitesTab } from "../sites/sitesModel";
 import { useWorkSites } from "../sites/useWorkSites";
@@ -112,10 +113,20 @@ function OtherComputerTiles(props: {
   readonly name: string;
   readonly query: string;
   readonly onDialog: (request: AppDialogRequest) => void;
+  /** What is installed here that a built-in tile would repeat (Notetaker, a terminal). */
+  readonly onInstalled: (
+    environmentId: string,
+    installed: { readonly notetaker: boolean; readonly terminal: boolean },
+  ) => void;
 }) {
-  const { environmentId, onDialog } = props;
+  const { environmentId, onDialog, onInstalled } = props;
   const programs = useComputerPrograms(environmentId);
   const shown = filterAppsBySearch(programs.tiles, props.query);
+  const notetaker = programs.tiles.some((tile) => isNotetakerTile(tile));
+  const terminal = programs.tiles.some((tile) => isTerminalApp(tile));
+  useEffect(() => {
+    onInstalled(environmentId, { notetaker, terminal });
+  }, [environmentId, notetaker, onInstalled, terminal]);
   const power = (appId: string, action: "start" | "stop") =>
     programs.appAction.mutate({ appId, action });
   return (
@@ -127,6 +138,7 @@ function OtherComputerTiles(props: {
             key={`${environmentId}:${tile.key}`}
             label={tile.name}
             caption={props.name}
+            captionWithStatus
             status={tile.status}
             title={[tile.name, props.name, tile.openUrl].filter(Boolean).join("\n")}
             action={action}
@@ -188,6 +200,31 @@ export function FluidAppsView() {
   const [dialog, setDialog] = useState<AppDialogRequest | null>(null);
   const closeDialog = useCallback(() => setDialog(null), []);
   const [unhidingId, setUnhidingId] = useState<string | null>(null);
+  const [installedByComputer, setInstalledByComputer] = useState<
+    Readonly<Record<string, { readonly notetaker: boolean; readonly terminal: boolean }>>
+  >({});
+  const onInstalled = useCallback(
+    (id: string, installed: { readonly notetaker: boolean; readonly terminal: boolean }) =>
+      setInstalledByComputer((prev) => {
+        const was = prev[id];
+        if (was && was.notetaker === installed.notetaker && was.terminal === installed.terminal) {
+          return prev;
+        }
+        return { ...prev, [id]: installed };
+      }),
+    [],
+  );
+  const shownOthers = new Set(others.map((computer) => computer.environmentId));
+  const installedElsewhere = Object.entries(installedByComputer).reduce(
+    (acc, [id, installed]) =>
+      shownOthers.has(id)
+        ? {
+            notetaker: acc.notetaker || installed.notetaker,
+            terminal: acc.terminal || installed.terminal,
+          }
+        : acc,
+    { notetaker: false, terminal: false },
+  );
 
   const sites = useWorkSites(environmentId);
   const siteCount = sites.data?.availability === "ok" ? sites.data.sites.length : null;
@@ -273,6 +310,7 @@ export function FluidAppsView() {
                   onOpenDetails={(tile) => openDetails(tile.key)}
                   tileMenu={tileMenu}
                   where={where}
+                  installedElsewhere={installedElsewhere}
                   {...(others.length > 0
                     ? {
                         moreTiles: (query: string) =>
@@ -283,6 +321,7 @@ export function FluidAppsView() {
                               name={computer.name}
                               query={query}
                               onDialog={setDialog}
+                              onInstalled={onInstalled}
                             />
                           )),
                       }
@@ -292,6 +331,7 @@ export function FluidAppsView() {
                   hidden={hidden}
                   unhidingId={unhidingId}
                   onUnhide={unhide}
+                  appWords
                   className="px-1 text-xs text-muted-foreground"
                 />
               </div>

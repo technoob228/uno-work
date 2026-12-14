@@ -2,8 +2,9 @@
  * Advanced (folded) of a bot's Settings: everything typed by hand rather than
  * picked — its instructions as text (role, character, duties), the folders of
  * its projects on a computer, the routing rules it had before the three rows
- * of "How it works" (kept as they are, effort can be changed or a rule
- * removed), Import and Delete.
+ * of "How it works" ("Extra rules": kept as they are, they win for matching
+ * tasks; effort can be changed or a rule removed; a model outside the three
+ * choices is shown as it is, flagged), Import and Delete (asks first).
  *
  * @module components/uno2/BotSettingsAdvanced
  */
@@ -11,16 +12,32 @@ import { useNavigate } from "@tanstack/react-router";
 import { ChevronDownIcon, ChevronRightIcon, PlusIcon, XIcon } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 
-import { buildRoutingRules, parseBotRouting } from "../../uno2/botRouting.logic";
+import {
+  buildRoutingRules,
+  describeExtraRule,
+  EFFORT_WORDS,
+  parseBotRouting,
+} from "../../uno2/botRouting.logic";
 import type { BotProfile, BotRoutingEffort, BotRoutingRule } from "../../uno2/types";
 import { useBotMutations } from "../../uno2/useUno2Data";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
+import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { friendlyModelLabel } from "./BotTaskTrace";
 import { ImportHermesDialog } from "./BotDialogs";
 import { useAiPlans } from "./BotSettingsChoices";
-import { PrimaryButton, TextAction, Uno2Row, Uno2Section } from "./uno2Layout";
+import { PrimaryButton, QuietButton, TextAction, Uno2Row, Uno2Section } from "./uno2Layout";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -29,12 +46,6 @@ const splitLines = (text: string) =>
     .split("\n")
     .map((item) => item.trim())
     .filter(Boolean);
-
-const TIER_LABEL: Readonly<Record<string, string>> = {
-  voice: "Quick reply",
-  coder: "Work",
-  deep: "Careful",
-};
 
 const EFFORTS: readonly BotRoutingEffort[] = ["low", "medium", "high", "max"];
 
@@ -120,6 +131,17 @@ function FoldersForm(props: { readonly bot: BotProfile }) {
     setRows(foldersOf(JSON.parse(savedFolders) as BotProfile["workspace_paths"]));
   }, [savedFolders]);
 
+  const typedFolders = (list: readonly FolderRow[]) =>
+    JSON.stringify(
+      Object.fromEntries(
+        list
+          .map((row) => [row.project.trim(), row.path.trim()] as const)
+          .filter(([project, path]) => project && path),
+      ),
+    );
+  // Bright only with something to save: an untouched list is not a call to action.
+  const dirty = typedFolders(rows) !== savedFolders;
+
   const edit = (key: number, change: Partial<Omit<FolderRow, "key">>) =>
     setRows((prev) => prev.map((row) => (row.key === key ? { ...row, ...change } : row)));
 
@@ -183,11 +205,52 @@ function FoldersForm(props: { readonly bot: BotProfile }) {
           <PlusIcon />
           Add folder
         </TextAction>
-        <PrimaryButton type="submit" disabled={updateBot.isPending}>
-          {updateBot.isPending ? "Saving…" : "Save folders"}
-        </PrimaryButton>
+        {dirty ? (
+          <PrimaryButton
+            type="submit"
+            disabled={updateBot.isPending}
+            data-testid="bot-folders-save"
+          >
+            {updateBot.isPending ? "Saving…" : "Save folders"}
+          </PrimaryButton>
+        ) : (
+          <QuietButton type="submit" disabled data-testid="bot-folders-save">
+            Save folders
+          </QuietButton>
+        )}
       </div>
     </form>
+  );
+}
+
+const EFFORT_VALUES = ["", ...EFFORTS] as const;
+
+function EffortSelect(props: {
+  readonly rule: BotRoutingRule;
+  readonly disabled: boolean;
+  readonly onChange: (effort: BotRoutingEffort | "") => void;
+}) {
+  return (
+    <Select
+      value={props.rule.effort ?? ""}
+      disabled={props.disabled}
+      onValueChange={(value) => {
+        if (value !== null) props.onChange(value as BotRoutingEffort | "");
+      }}
+    >
+      <SelectTrigger size="sm" aria-label={`Effort for ${props.rule.task_type}`} className="w-36">
+        <SelectValue>
+          {(value: BotRoutingEffort | "") => `Effort · ${EFFORT_WORDS[value ?? ""]}`}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectPopup align="end" alignItemWithTrigger={false}>
+        {EFFORT_VALUES.map((effort) => (
+          <SelectItem key={effort || "auto"} value={effort}>
+            {EFFORT_WORDS[effort]}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
   );
 }
 
@@ -211,49 +274,52 @@ function CustomRules(props: { readonly bot: BotProfile }) {
   if (parsed.extras.length === 0) {
     return (
       <p className="px-5 py-3.5 text-[13px] text-muted-foreground" data-testid="bot-custom-rules">
-        No other rules. "How it works" decides.
+        No extra rules. The three choices in "How it works" decide.
       </p>
     );
   }
   return (
     <div className="divide-y divide-border" data-testid="bot-custom-rules">
+      <p className="px-5 py-3 text-xs text-muted-foreground">
+        These win over the three choices above for matching tasks.
+      </p>
       {parsed.extras.map((rule, index) => {
-        const model = friendlyModelLabel(rule.model);
-        const tier = TIER_LABEL[rule.tier] ?? rule.tier;
+        const described = describeExtraRule(rule, friendlyModelLabel);
         return (
           <Uno2Row
             key={`${rule.task_type}|${rule.tier}|${rule.model ?? ""}|${rule.note ?? ""}`}
+            testId={`bot-custom-rule-${index}`}
             title={rule.task_type}
-            description={[model ?? tier, rule.note].filter(Boolean).join(" · ")}
+            description={
+              <>
+                {described.line}
+                {described.outsideChoices ? (
+                  <span className="text-muted-foreground/70" data-testid="bot-rule-outside">
+                    {" "}
+                    · Not in your three choices
+                  </span>
+                ) : null}
+              </>
+            }
             trailing={
               <>
-                <select
-                  aria-label={`Effort for ${rule.task_type}`}
-                  value={rule.effort ?? ""}
+                <EffortSelect
+                  rule={rule}
                   disabled={updateBot.isPending}
-                  onChange={(event) => {
-                    const value = event.target.value as BotRoutingEffort | "";
+                  onChange={(value) => {
                     const { effort: _drop, ...rest } = rule;
                     const changed: BotRoutingRule = value ? { ...rest, effort: value } : rest;
                     void saveExtras(
                       parsed.extras.map((item, at) => (at === index ? changed : item)),
                     );
                   }}
-                  className="h-8 rounded-lg border border-border bg-background px-2 text-[13px] text-foreground outline-none"
-                >
-                  <option value="">Effort: auto</option>
-                  {EFFORTS.map((effort) => (
-                    <option key={effort} value={effort}>
-                      Effort: {effort}
-                    </option>
-                  ))}
-                </select>
+                />
                 <TextAction
                   aria-label={`Remove rule ${rule.task_type}`}
                   disabled={updateBot.isPending}
                   onClick={() => void saveExtras(parsed.extras.filter((_, at) => at !== index))}
                 >
-                  <XIcon />
+                  Remove
                 </TextAction>
               </>
             }
@@ -271,12 +337,9 @@ function DeleteBot(props: { readonly bot: BotProfile }) {
   const [confirm, setConfirm] = useState(false);
 
   const remove = async () => {
-    if (!confirm) {
-      setConfirm(true);
-      return;
-    }
     try {
       await deleteBot.mutateAsync(bot.id);
+      setConfirm(false);
       toastManager.add({ type: "success", title: `${bot.name} deleted` });
       void navigate({ to: "/bots" });
     } catch (error) {
@@ -287,21 +350,36 @@ function DeleteBot(props: { readonly bot: BotProfile }) {
   return (
     <div className="flex items-center justify-between gap-4 px-5 py-3.5">
       <p className="text-[13px] text-muted-foreground">
-        {confirm
-          ? `Delete ${bot.name} with its conversation and memory?`
-          : "Deleting removes the conversation and memory."}
+        Deleting removes the conversation and memory.
       </p>
-      <div className="flex items-center gap-3">
-        {confirm ? <TextAction onClick={() => setConfirm(false)}>Cancel</TextAction> : null}
-        <TextAction
-          disabled={deleteBot.isPending}
-          onClick={() => void remove()}
-          data-testid="bot-settings-delete"
-          className={confirm ? "text-destructive hover:text-destructive" : undefined}
-        >
-          {confirm ? "Delete" : "Delete bot"}
-        </TextAction>
-      </div>
+      <TextAction
+        disabled={deleteBot.isPending}
+        onClick={() => setConfirm(true)}
+        data-testid="bot-settings-delete"
+      >
+        Delete bot
+      </TextAction>
+      <AlertDialog open={confirm} onOpenChange={setConfirm}>
+        <AlertDialogPopup data-testid="bot-delete-confirm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {bot.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Its conversation and memory are deleted too. This can't be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>Cancel</AlertDialogClose>
+            <Button
+              variant="destructive"
+              disabled={deleteBot.isPending}
+              data-testid="bot-delete-confirm-btn"
+              onClick={() => void remove()}
+            >
+              {deleteBot.isPending ? "Deleting…" : "Delete bot"}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
     </div>
   );
 }
@@ -336,7 +414,7 @@ export function BotAdvancedSection(props: { readonly bot: BotProfile }) {
           <Uno2Section label="Folders">
             <FoldersForm bot={bot} />
           </Uno2Section>
-          <Uno2Section label="Custom routing rules">
+          <Uno2Section label="Extra rules">
             <CustomRules bot={bot} />
           </Uno2Section>
           <Uno2Section label="More">

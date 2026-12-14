@@ -252,8 +252,8 @@ const appOpenUrl = liveAppUrl;
 /**
  * The sidebar's apps: the ones running, plus the person's stopped ones that
  * can start again — each with its real icon and a ⋯ on hover (Open · Stop /
- * Start · Remove from sidebar · Details… · Remove…). "Remove from sidebar"
- * hides the app (it keeps running; Apps lists it under hidden programs).
+ * Start · Hide · Details… · Remove…). Hide keeps the app running; Apps lists
+ * it under Hidden apps with Show again.
  */
 export function sidebarAppItems(apps: ReadonlyArray<WidgetApp>): ReadonlyArray<{
   readonly item: WidgetApp;
@@ -339,8 +339,8 @@ function SidebarAppRow(props: {
           onSuccess: () =>
             toastManager.add({
               type: "info",
-              title: `${app.name} is off the sidebar`,
-              description: "It keeps running. Apps shows it again under hidden programs.",
+              title: `${app.name} is hidden`,
+              description: "It keeps running. Find it on Apps under Hidden apps.",
             }),
           onError: fail(`Couldn't hide ${app.name}`),
         },

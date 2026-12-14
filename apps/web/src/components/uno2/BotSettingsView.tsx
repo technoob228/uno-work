@@ -15,7 +15,7 @@
  */
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeftIcon } from "lucide-react";
-import { type KeyboardEvent, useEffect, useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import type { BotProfile } from "../../uno2/types";
@@ -132,6 +132,15 @@ function BotSettingsScreen(props: { readonly bot: BotProfile; readonly tab: BotS
   const { bot } = props;
   const [extra, setExtra] = useState<BotSettingsExtra | null>(() => extraOf(props.tab));
   useEffect(() => setExtra(extraOf(props.tab)), [props.tab]);
+  const extraRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (extra === null) return;
+    // After the part has rendered (and its data may still be loading): bring its top in.
+    const frame = requestAnimationFrame(() =>
+      extraRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [extra]);
 
   return (
     <>
@@ -162,9 +171,12 @@ function BotSettingsScreen(props: { readonly bot: BotProfile; readonly tab: BotS
           </span>
         ))}
       </nav>
-      {extra === "telegram" ? <BotTelegramSection bot={bot} /> : null}
-      {extra === "schedules" ? <BotSchedulesSection bot={bot} /> : null}
-      {extra === "memory" ? <BotMemorySection bot={bot} /> : null}
+      {/* The opened part comes into view: it sits below the fold on most screens. */}
+      <div ref={extraRef} className="flex flex-col gap-9 empty:hidden scroll-mt-4">
+        {extra === "telegram" ? <BotTelegramSection bot={bot} /> : null}
+        {extra === "schedules" ? <BotSchedulesSection bot={bot} /> : null}
+        {extra === "memory" ? <BotMemorySection bot={bot} /> : null}
+      </div>
 
       <BotAdvancedSection bot={bot} />
     </>

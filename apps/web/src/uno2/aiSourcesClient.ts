@@ -403,13 +403,14 @@ const BASE_HOST_NAME = /(token[-_\s]?vm|sterile-token|harness)/i;
 /**
  * The small line under a row: where Uno keeps the sign-in (the person never
  * picks it here) or what the account is. `Kept in Uno cloud`, `On MacBook Pro`,
- * `API key ···k9a2`, `Signed in`.
+ * `API key ···k9a2`. A sign-in Uno's AI gateway holds (`oauth_gateway`) is kept
+ * in Uno cloud — never a bare "Signed in" (QA 14.12).
  */
 export function sourcePlaceLine(source: AISource, computers: readonly HostComputer[] = []): string {
   if (source.kind === "api_key") {
     return source.secret_hint ? `API key ${source.secret_hint.replace(/^\.+/, "···")}` : "API key";
   }
-  if (source.kind !== "harness_host") return "Signed in";
+  if (source.kind !== "harness_host") return "Kept in Uno cloud";
   const kind = sourceHostKind(source, computers);
   const computer = findSourceHostComputer(source, computers);
   const name = source.harness_host_label?.trim() || computer?.name || null;
@@ -424,14 +425,53 @@ export function sourcePlaceLine(source: AISource, computers: readonly HostComput
   return `On ${name ?? "your computer"}`;
 }
 
-/** Which plan's limits a row can show (Claude Code / Codex sign-ins report them). */
+/**
+ * Which plan's limits a row can show: a Claude or ChatGPT plan, however it is
+ * signed in (an API key has no plan limits).
+ */
 export function planLimitsProviderOf(
   source: Pick<AISource, "provider" | "kind">,
 ): "claude" | "chatgpt" | null {
-  if (source.kind !== "harness_host") return null;
+  if (source.kind === "api_key") return null;
   if (source.provider === "anthropic") return "claude";
   if (source.provider === "openai") return "chatgpt";
   return null;
+}
+
+/** One plan as Home's "AI plan limits" pools it (`poolPlans`), only what matching needs. */
+export interface PooledPlanForMatch {
+  readonly account: { readonly id: string; readonly provider: string };
+  readonly computers: ReadonlyArray<{ readonly environmentId: string }>;
+}
+
+/**
+ * The plan numbers that belong to a row of "Your AI" — the same data as
+ * Home's "AI plan limits" widget: same provider, and (in this order) read on
+ * the computer that keeps the sign-in, or the account's email named in the
+ * row, or the only plan of that provider. Null when it can't be told.
+ */
+export function matchPlanForSource<E extends PooledPlanForMatch>(
+  source: Pick<AISource, "provider" | "kind" | "label" | "account_tag">,
+  hostEnvironmentId: string | null,
+  pooled: ReadonlyArray<E>,
+): E | null {
+  const provider = planLimitsProviderOf(source);
+  if (!provider) return null;
+  const same = pooled.filter((entry) => entry.account.provider === provider);
+  if (same.length === 0) return null;
+  if (hostEnvironmentId) {
+    const onHost = same.find((entry) =>
+      entry.computers.some((computer) => computer.environmentId === hostEnvironmentId),
+    );
+    if (onHost) return onHost;
+  }
+  const named = `${source.label} ${source.account_tag}`.toLowerCase();
+  const byEmail = same.find((entry) => {
+    const email = entry.account.id.split(":").slice(1).join(":").toLowerCase();
+    return email.includes("@") && named.includes(email);
+  });
+  if (byEmail) return byEmail;
+  return same.length === 1 ? (same[0] ?? null) : null;
 }
 
 /** How much of the plan is used now: the short window first (it is what runs out), else the most used. */

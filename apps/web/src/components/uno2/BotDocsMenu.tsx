@@ -1,95 +1,143 @@
 /**
  * The right panel's control in the bot's top bar (Misha 14.12: no separate
  * Docs button): the toggle with a small count of what is open there (a dot
- * when the bot opened something while it was closed), and next to it the
- * bot's documents — the list of what opens in that panel, with `+ New doc`.
+ * when the bot opened something while it was closed). The bot's documents
+ * live inside the panel itself (QA 14.12: the ⌄ beside the toggle read as
+ * nothing): a Docs section with `+ New doc` on the panel's launcher, shown
+ * while that bot's conversation is on screen.
+ *
+ * The launcher is mounted by the panel, outside the bot's view, so the bot
+ * view registers its doc actions here (`useRegisterBotPanelDocs`) and the
+ * launcher reads them (`BotPanelDocsSection`).
  *
  * @module components/uno2/BotDocsMenu
  */
-import { ChevronDownIcon, PanelRightIcon, PlusIcon } from "lucide-react";
+import { PanelRightIcon, PlusIcon } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { create } from "zustand";
 
 import { cn } from "../../lib/utils";
 import { useBotDocs } from "../../uno2/useUno2Data";
-import {
-  Menu,
-  MenuGroup,
-  MenuGroupLabel,
-  MenuItem,
-  MenuPopup,
-  MenuSeparator,
-  MenuTrigger,
-} from "../ui/menu";
 import { BotDocKindIcon } from "./BotDynamicBlocks";
 
 const TOP_BAR_BUTTON =
   "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[13px] transition-colors";
 
-/** The bot's docs, listed from the panel control: one click opens a doc on the right. */
-export function BotPanelDocs(props: {
+interface BotPanelDocsEntry {
   readonly botId: string;
   readonly openDocId: string | null;
-  readonly onOpenDoc: (docId: string) => void;
-  readonly onNewDoc?: (() => void) | undefined;
+  readonly openDoc: (docId: string) => void;
+  readonly newDoc: () => void;
+}
+
+/** The bot whose conversation is on screen, and what its panel's Docs can do. */
+export const useBotPanelDocsRegistry = create<{
+  readonly entry: BotPanelDocsEntry | null;
+  readonly set: (entry: BotPanelDocsEntry | null) => void;
+}>((set) => ({ entry: null, set: (entry) => set({ entry }) }));
+
+/** Called by the bot view: its docs show up in the panel while it is mounted. */
+export function useRegisterBotPanelDocs(input: {
+  readonly botId: string | null;
+  readonly openDocId: string | null;
+  readonly openDoc: (docId: string) => void;
+  readonly newDoc: () => void;
 }) {
-  const docsQuery = useBotDocs(props.botId);
+  const handlers = useRef(input);
+  handlers.current = input;
+  const setEntry = useBotPanelDocsRegistry((state) => state.set);
+  const { botId, openDocId } = input;
+  useEffect(() => {
+    if (!botId) return;
+    setEntry({
+      botId,
+      openDocId,
+      openDoc: (docId) => handlers.current.openDoc(docId),
+      newDoc: () => handlers.current.newDoc(),
+    });
+  }, [botId, openDocId, setEntry]);
+  useEffect(() => {
+    if (!botId) return;
+    return () => {
+      if (useBotPanelDocsRegistry.getState().entry?.botId === botId) setEntry(null);
+    };
+  }, [botId, setEntry]);
+}
+
+/** The registered bot, when the panel on screen is that bot's (`bot:<id>`). */
+export function botIdForPanel(botId: string | null, panelThreadId: string | null): string | null {
+  return botId !== null && panelThreadId === `bot:${botId}` ? botId : null;
+}
+
+/**
+ * The bot's docs inside the right panel (its launcher): one click opens a
+ * doc as a tab, `New doc` makes a blank one. Nothing outside a bot's panel.
+ */
+export function BotPanelDocsSection(props: {
+  /** The panel's current scope (`bot:<id>` for a bot's conversation). */
+  readonly panelThreadId: string | null;
+  readonly onOpened?: () => void;
+}) {
+  const entry = useBotPanelDocsRegistry((state) => state.entry);
+  const botId = botIdForPanel(entry?.botId ?? null, props.panelThreadId);
+  const docsQuery = useBotDocs(botId);
+  if (!entry || !botId) return null;
   const docs = docsQuery.data ?? [];
+  const rowClass =
+    "flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring";
   return (
-    <Menu>
-      <MenuTrigger
-        aria-label="Docs in the panel"
-        title="Docs"
-        data-testid="bot-panel-docs"
-        className={cn(
-          TOP_BAR_BUTTON,
-          "px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground data-[popup-open]:bg-muted",
-        )}
-      >
-        <ChevronDownIcon className="size-3.5" />
-      </MenuTrigger>
-      <MenuPopup align="end" side="bottom" className="w-72">
-        <MenuGroup>
-          <MenuGroupLabel>Docs</MenuGroupLabel>
-          {docs.length === 0 ? (
-            <MenuItem disabled className="text-xs text-muted-foreground">
-              No docs yet
-            </MenuItem>
-          ) : (
-            docs.map((doc) => (
-              <MenuItem
-                key={doc.id}
-                onClick={() => props.onOpenDoc(doc.id)}
-                data-testid={`bot-doc-item-${doc.id}`}
-                className="items-start"
-              >
-                <BotDocKindIcon kind={doc.kind} className="mt-0.5" />
-                <span className="flex min-w-0 flex-col">
-                  <span
-                    className={cn(
-                      "truncate",
-                      props.openDocId === doc.id ? "font-medium" : undefined,
-                    )}
-                  >
-                    {doc.title}
-                  </span>
-                  {doc.excerpt ? (
-                    <span className="truncate text-xs text-muted-foreground">{doc.excerpt}</span>
-                  ) : null}
+    <section className="mt-4" data-testid="bot-panel-docs">
+      <h4 className="mb-1 px-2 text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
+        Docs
+      </h4>
+      <ul className="flex flex-col gap-px">
+        {docs.length === 0 && !docsQuery.isLoading ? (
+          <li className="list-none px-2 py-1 text-xs text-muted-foreground">No docs yet</li>
+        ) : null}
+        {docs.map((doc) => (
+          <li key={doc.id} className="list-none">
+            <button
+              type="button"
+              onClick={() => {
+                entry.openDoc(doc.id);
+                props.onOpened?.();
+              }}
+              data-testid={`bot-doc-item-${doc.id}`}
+              className={rowClass}
+            >
+              <BotDocKindIcon kind={doc.kind} className="shrink-0 text-muted-foreground" />
+              <span className="flex min-w-0 flex-1 flex-col leading-tight">
+                <span
+                  className={cn(
+                    "truncate text-[13px] text-foreground",
+                    entry.openDocId === doc.id ? "font-medium" : undefined,
+                  )}
+                >
+                  {doc.title}
                 </span>
-              </MenuItem>
-            ))
-          )}
-          {props.onNewDoc ? (
-            <>
-              <MenuSeparator />
-              <MenuItem onClick={props.onNewDoc} data-testid="bot-doc-new">
-                <PlusIcon />
-                New doc
-              </MenuItem>
-            </>
-          ) : null}
-        </MenuGroup>
-      </MenuPopup>
-    </Menu>
+                {doc.excerpt ? (
+                  <span className="truncate text-xs text-muted-foreground">{doc.excerpt}</span>
+                ) : null}
+              </span>
+            </button>
+          </li>
+        ))}
+        <li className="list-none">
+          <button
+            type="button"
+            onClick={() => {
+              entry.newDoc();
+              props.onOpened?.();
+            }}
+            data-testid="bot-doc-new"
+            className={cn(rowClass, "text-[13px] text-muted-foreground hover:text-foreground")}
+          >
+            <PlusIcon className="size-3.5 shrink-0" />
+            New doc
+          </button>
+        </li>
+      </ul>
+    </section>
   );
 }
 

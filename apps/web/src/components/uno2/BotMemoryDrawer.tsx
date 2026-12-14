@@ -140,7 +140,7 @@ function WorkspacePulseSection(props: { readonly pulse: BotWorkspacePulse }) {
     <section className="flex flex-col gap-2" data-testid="memory-workspace-pulse">
       <div className="flex items-center justify-between px-1">
         <h3 className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
-          Live workspace context
+          What it knows right now
         </h3>
         <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
           <span aria-hidden className="size-1.5 rounded-full bg-emerald-500" />
@@ -196,7 +196,7 @@ function RecentDiarySection(props: { readonly days: readonly BotDiaryDay[] }) {
           <ChevronRightIcon className="size-3 text-muted-foreground" />
         )}
         <h3 className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
-          Recent diary ({props.days.length}d · {totalEntries})
+          {props.days.length === 1 ? "Last day" : `Last ${props.days.length} days`}
         </h3>
       </button>
       {expanded ? (
@@ -298,7 +298,7 @@ export function BotMemoryList(props: {
         {props.showDistill ? (
           <TextAction disabled={distill.isPending} onClick={() => void runDistill()}>
             <SparklesIcon />
-            {distill.isPending ? "Tidying…" : "Distill"}
+            {distill.isPending ? "Tidying…" : "Tidy up"}
           </TextAction>
         ) : null}
         {!adding ? (
@@ -421,7 +421,7 @@ export function BotMemoryDrawer(props: {
             data-testid="bot-memory-distill"
           >
             <SparklesIcon />
-            Distill
+            Tidy up
           </TextAction>
           <button
             type="button"

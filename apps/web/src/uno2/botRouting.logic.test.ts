@@ -13,6 +13,8 @@ import {
   parseBotRouting,
   routingModelOf,
   routingOptions,
+  describeExtraRule,
+  routingRowSourceOf,
   routingSourceOf,
   routingSummary,
 } from "./botRouting.logic";
@@ -204,6 +206,14 @@ describe("options, sources and the summary", () => {
     expect(routingSourceOf("neon", BOTH_PLANS)).toBe("gemini_plan");
   });
 
+  it("says Chatting runs on Uno AI even with a personal plan (the bot service's Voice goes through the Uno AI router)", () => {
+    expect(routingRowSourceOf("chat", "opus", CLAUDE_PLAN)).toBe("uno");
+    expect(routingRowSourceOf("chat", "neon", BOTH_PLANS)).toBe("uno");
+    expect(routingRowSourceOf("work", "opus", CLAUDE_PLAN)).toBe("claude_plan");
+    expect(routingRowSourceOf("hard", "fable", NO_AI_PLANS)).toBe("uno");
+    expect(routingRowSourceOf("work", "neon", BOTH_PLANS)).toBe("gemini_plan");
+  });
+
   it("sums the rows up in one sentence", () => {
     expect(routingSummary(DEFAULT_ROUTING, CLAUDE_PLAN)).toBe(
       "Chats on Opus, hands work to Opus on your Claude plan, hard problems go to Fable.",
@@ -219,5 +229,32 @@ describe("options, sources and the summary", () => {
   it("leaves a rule without Sonnet as it is", () => {
     const rule: BotRoutingRule = { task_type: "UI work", tier: "deep" };
     expect(liftSonnet(rule)).toBe(rule);
+  });
+});
+
+describe("extra rules in Advanced", () => {
+  const label = (model: string | undefined) =>
+    model?.includes("opus") ? "Opus 5.5" : model?.includes("gpt") ? "GPT-6 Luna" : null;
+
+  it("says where matching tasks go, in plain words", () => {
+    expect(describeExtraRule({ model: "claude-opus-5-5", tier: "coder" }, label)).toEqual({
+      line: "Runs on Opus 5.5",
+      outsideChoices: false,
+    });
+    expect(describeExtraRule({ tier: "voice" }, label)).toEqual({
+      line: "Quick reply in the chat",
+      outsideChoices: false,
+    });
+  });
+
+  it("keeps a model outside Opus / Fable / Neon as it is, flagged", () => {
+    expect(describeExtraRule({ model: "gpt-6-luna", tier: "coder" }, label)).toEqual({
+      line: "Runs on GPT-6 Luna",
+      outsideChoices: true,
+    });
+    expect(describeExtraRule({ model: "mystery-1", tier: "coder" }, label)).toEqual({
+      line: "Runs on mystery-1",
+      outsideChoices: true,
+    });
   });
 });

@@ -20,6 +20,7 @@ import { ChevronRightIcon } from "lucide-react";
 
 import { usageLines, type UsageLine } from "../../account/billingModel";
 import { cn } from "../../lib/utils";
+import { computerState } from "../../uno2/computerState.logic";
 import { isInvisibleBaseHost, useConnectedComputersSummary } from "../../uno2/useUno2Computers";
 import type { ConnectedComputer } from "../../uno2/types";
 import { dotClass, MiniBar, statusWords, useLive } from "../computer/home/ComputersOverview";
@@ -98,15 +99,11 @@ function LiveComputerRow(props: { readonly computer: ConnectedComputer }) {
 
 /** Asleep, or one Uno Work can't read: the dot and one word, no bars. */
 function QuietComputerRow(props: { readonly computer: ConnectedComputer }) {
-  // `idle` is how the unified list says a computer sleeps.
-  const asleep = props.computer.status === "idle";
+  // The same word and dot as Settings → Computers and the bot's chips.
+  const state = computerState({ status: props.computer.status });
   return (
     <span className={ROW_CLASS} data-testid={`resources-computer-${props.computer.id}`}>
-      <Name
-        dot={dotClass(null, asleep)}
-        name={props.computer.name}
-        words={asleep ? "Asleep" : props.computer.status === "offline" ? "Offline" : null}
-      />
+      <Name dot={state.dot} name={props.computer.name} words={state.quiet ? null : state.word} />
     </span>
   );
 }

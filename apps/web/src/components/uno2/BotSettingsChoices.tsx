@@ -30,10 +30,12 @@ import {
   type RoutingModelId,
   type RoutingRowId,
   routingOptions,
-  routingSourceOf,
+  routingRowSourceOf,
   routingSummary,
 } from "../../uno2/botRouting.logic";
+import { computerState } from "../../uno2/computerState.logic";
 import type { BotProfile, UpdateBotInput } from "../../uno2/types";
+import { isInvisibleBaseHost } from "../../uno2/useUno2Computers";
 import {
   connectorName,
   handIdForComputer,
@@ -55,7 +57,7 @@ import {
   computerAllowed,
   toggleComputerAccess,
 } from "./botProfile.logic";
-import { StatusDot, TextAction, Uno2Row, Uno2Section } from "./uno2Layout";
+import { TextAction, Uno2Row, Uno2Section } from "./uno2Layout";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -348,7 +350,9 @@ export function BotRoutingSection(props: { readonly bot: BotProfile }) {
             testId={`bot-routing-row-${row.id}`}
             title={row.label}
             description={
-              <span className="text-xs">{ROUTING_SOURCE_LABEL[routingSourceOf(value, plans)]}</span>
+              <span className="text-xs">
+                {ROUTING_SOURCE_LABEL[routingRowSourceOf(row.id, value, plans)]}
+              </span>
             }
             trailing={
               <ModelPicker
@@ -368,32 +372,33 @@ export function BotRoutingSection(props: { readonly bot: BotProfile }) {
 
 // ── 4. Can run things on ─────────────────────────────────────────────────────
 
-const STATUS_TONE = { online: "ok", idle: "attention", offline: "off" } as const;
-
 export function BotRunOnSection(props: { readonly bot: BotProfile }) {
   const { bot } = props;
   const { save, pending } = useSaveBot(bot.id);
-  const computers = useConnectedComputers();
+  // The machines that only keep AI sign-ins are the account's base, not a choice.
+  const computers = useConnectedComputers().filter((computer) => !isInvisibleBaseHost(computer));
   const handIds = computers.map(handIdForComputer);
 
   return (
     <Uno2Section label="Can run things on" testId="bot-settings-run-on">
-      <div className="flex flex-wrap gap-1.5 px-5 py-3.5">
+      <div className="flex flex-wrap items-center gap-1.5 px-5 py-3.5">
+        {/* Not a choice: a plain line, not a chip that looks switchable. */}
         <span
-          className={cn(CHIP_CLASS, CHIP_ON_CLASS, "cursor-default")}
+          className="me-1 inline-flex h-7 items-center text-xs text-muted-foreground"
           data-testid="bot-run-on-cloud"
         >
-          <CheckIcon className="size-3" />
-          Uno cloud
+          Uno cloud · always on
         </span>
         {computers.map((computer) => {
           const handId = handIdForComputer(computer);
           const on = computerAllowed(bot.allowed_computers, handId);
+          const state = computerState({ status: computer.status });
           return (
             <Chip
               key={computer.id}
               on={on}
               disabled={pending}
+              title={state.word}
               onClick={() =>
                 void save({
                   allowed_computers: toggleComputerAccess(
@@ -406,7 +411,10 @@ export function BotRunOnSection(props: { readonly bot: BotProfile }) {
               }
               testId={`bot-run-on-${computer.id}`}
             >
-              <StatusDot tone={STATUS_TONE[computer.status]} />
+              <span
+                aria-hidden
+                className={cn("inline-block size-1.5 shrink-0 rounded-full", state.dot)}
+              />
               {computer.name}
             </Chip>
           );

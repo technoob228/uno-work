@@ -1987,6 +1987,7 @@ export async function startDemo(): Promise<void> {
     // Anything else of a daemon: an empty answer, never the network.
     http.all("*/api/*", () => HttpResponse.json({}, { status: 404 })),
   );
+  if (window.origin === "null") return; // A sandboxed Home widget frame: reading navigator.serviceWorker throws.
   await worker.start({
     onUnhandledRequest(request) {
       const url = new URL(request.url);

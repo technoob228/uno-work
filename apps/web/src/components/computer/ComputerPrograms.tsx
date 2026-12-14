@@ -265,7 +265,10 @@ export function TileShell({
   problem = false,
   pin,
   menu,
+  captionWithStatus = false,
 }: {
+  /** Work 2.0: a status word ("Stopped") keeps the caption beside it ("Stopped · MacBook Pro"). */
+  captionWithStatus?: boolean;
   /** An app's ⋯ (Work 2.0's Launchpad), on hover in place of the ⚙. */
   menu?: ReactNode;
   /** Pin to the sidebar's icon row, on hover like Settings. */
@@ -354,7 +357,13 @@ export function TileShell({
             data-testid={online ? "program-online-badge" : undefined}
           >
             {online ? <GlobeIcon className="size-3 shrink-0" aria-label="On the internet" /> : null}
-            <span className="truncate">{note ? note.text : caption}</span>
+            <span className="truncate">
+              {note
+                ? captionWithStatus && caption
+                  ? `${note.text} · ${caption}`
+                  : note.text
+                : caption}
+            </span>
           </span>
         ) : null}
         {action ? <ActionChip action={action} busy={actionBusy} className="-mt-0.5" /> : null}
@@ -716,19 +725,24 @@ export function HiddenPrograms({
   unhidingId,
   onUnhide,
   className,
+  appWords = false,
 }: {
   hidden: ReadonlyArray<UnoMachineApp>;
   unhidingId: string | null;
   onUnhide: (appId: string) => void;
   className?: string;
+  /** Work 2.0: "Hidden apps" / "Show again", the same words as the sidebar's Hide. */
+  appWords?: boolean;
 }) {
   if (hidden.length === 0) return null;
   return (
     <details className={className} data-testid="hidden-programs">
       <summary className="cursor-pointer select-none">
-        {hidden.length === 1
-          ? "1 program is hidden from Home"
-          : `${hidden.length} programs are hidden from Home`}
+        {appWords
+          ? `Hidden apps · ${hidden.length}`
+          : hidden.length === 1
+            ? "1 program is hidden from Home"
+            : `${hidden.length} programs are hidden from Home`}
       </summary>
       <ul className="mt-1.5 flex flex-col gap-1" aria-label="Hidden programs">
         {hidden.map((app) => (
@@ -748,7 +762,7 @@ export function HiddenPrograms({
               onClick={() => onUnhide(app.id)}
             >
               {unhidingId === app.id ? <Spinner className="size-3" /> : null}
-              Show on Home
+              {appWords ? "Show again" : "Show on Home"}
             </Button>
           </li>
         ))}

@@ -19,6 +19,10 @@ const boxFlow = vi.hoisted(() => ({
   submit: vi.fn(),
 }));
 
+// Settings → AI reads plan limits from every computer (Home's "AI plan limits").
+vi.mock("../../planRoom/usePlanComputers", () => ({
+  usePlanComputers: () => ({ computers: [], pending: false }),
+}));
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => vi.fn(),
   useSearch: () => ({}),
@@ -651,8 +655,9 @@ describe("Settings → Computers (Work 2.0)", () => {
     expect(html).toContain("Your Mac, servers and cloud computers.");
     expect(html).toContain('data-testid="open-connect-computer-btn"');
     expect(html).toContain('data-testid="settings-create-cloud-computer"');
-    expect(html).toContain('data-testid="computer-settings-env-box"');
-    expect(html).toContain('data-testid="computer-settings-env-mac"');
+    // Use and Settings live in each row's ··· (closed here): at most two buttons in sight.
+    expect(html).not.toContain('data-testid="computer-settings-env-box"');
+    expect(html).toContain('aria-label="Office box options"');
     // A sleeping cloud computer wakes; the active Mac has no "Use" and opens a Terminal.
     expect(html).toContain('data-testid="computer-wake-env-box"');
     expect(html).not.toContain('data-testid="computer-use-env-mac"');

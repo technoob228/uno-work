@@ -1,8 +1,8 @@
 /**
  * An app's ⋯ in Work 2.0 (Misha 14.12 about the sidebar's apps: "с ними
  * ничего нельзя сделать, их нельзя ни удалить, ничего"): Open · Stop / Start
- * · Remove from sidebar · Details… · Remove…, the same on the sidebar's Apps
- * and on the Launchpad tiles.
+ * · Hide · Details… · Remove…, the same on the sidebar's Apps and on the
+ * Launchpad tiles. Hide / Hidden apps / Show again are the same words on both.
  *
  * Details and Remove are v1's own dialogs (`ProgramDialog`,
  * `RemoveProgramDialog`) through `useComputerProgramsDialogs` — for the app's
@@ -44,7 +44,7 @@ export interface AppMenuActions {
     readonly busy: boolean;
     readonly onToggle: () => void;
   } | null;
-  /** The sidebar only: take it off the sidebar (it keeps running). */
+  /** The sidebar only: hide it (it keeps running; Apps lists it under Hidden apps). */
   readonly onHide: (() => void) | null;
   /** v1 `ProgramDialog`: address, sign-in, AI limit, internet, Remove. */
   readonly onDetails: () => void;
@@ -57,7 +57,7 @@ export function appMenuItems(actions: AppMenuActions): ReadonlyArray<string> {
   return [
     actions.onOpen ? "Open" : null,
     actions.power ? (actions.power.running ? "Stop" : "Start") : null,
-    actions.onHide ? "Remove from sidebar" : null,
+    actions.onHide ? "Hide" : null,
     "Details…",
     actions.onRemove ? "Remove…" : null,
   ].filter((item): item is string => item !== null);
@@ -100,7 +100,7 @@ export function AppActionsMenu(props: {
         {actions.onHide ? (
           <MenuItem onClick={actions.onHide}>
             <EyeOffIcon />
-            Remove from sidebar
+            Hide
           </MenuItem>
         ) : null}
         <MenuItem onClick={actions.onDetails}>
@@ -222,9 +222,17 @@ function AppDialogsFor(props: { readonly request: AppDialogRequest; readonly onD
   const removal = tile ? programRemoval(tile) : null;
   const cantRemove = request.intent === "remove" && tile !== null && removal === null;
 
+  // Once the app was found, its going away is the removal itself (or another
+  // window's): close quietly — never a second, alarming "isn't there" toast.
+  const seenTile = useRef(false);
+  if (tile) seenTile.current = true;
   // The app isn't there (anymore), or has no Remove: say so instead of a dialog that never opens.
   useEffect(() => {
     if (!loaded || (tile && !cantRemove)) return;
+    if (!tile && seenTile.current) {
+      onDone();
+      return;
+    }
     toastManager.add({
       type: "info",
       title: tile

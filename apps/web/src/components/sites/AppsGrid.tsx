@@ -53,7 +53,7 @@ import { useProgramTiles } from "../computer/useProgramTiles";
 import { SidebarAppServers } from "../sidebar/SidebarAppServers";
 import { useSidebar } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
-import { filterAppsBySearch, firstToOpen } from "./appsGridModel";
+import { builtInsToHide, filterAppsBySearch, firstToOpen, isTerminalApp } from "./appsGridModel";
 
 interface BuiltIn {
   readonly key: string;
@@ -84,6 +84,8 @@ export function AppsGrid(
     readonly where?: string | null;
     /** Work 2.0: the other computers' apps, after this one's (they filter by the same search). */
     readonly moreTiles?: (query: string) => ReactNode;
+    /** Work 2.0: what the other computers have installed, so a built-in isn't shown twice. */
+    readonly installedElsewhere?: { readonly notetaker: boolean; readonly terminal: boolean };
   } = {},
 ) {
   const { tiles, loading, hasStore, computer } = useProgramTiles();
@@ -114,6 +116,8 @@ export function AppsGrid(
     };
   };
   const [query, setQuery] = useState("");
+  // Focused by the page itself on arrival: no ring until the person uses the field.
+  const [autoFocused, setAutoFocused] = useState(true);
   const [terminalBusy, setTerminalBusy] = useState(false);
 
   const { onOpenDetails, onOpenStore, tileMenu, moreTiles } = props;
@@ -149,7 +153,13 @@ export function AppsGrid(
   const ownTiles = tiles.filter((tile) => !isNotetakerTile(tile));
 
   const notetakerInstalled = notetaker.state.kind === "installed" ? notetaker.state.tile : null;
-  const builtIns: BuiltIn[] = [
+  const hideBuiltIns = builtInsToHide({
+    notetakerInstalledHere: notetakerInstalled !== null,
+    notetakerElsewhere: props.installedElsewhere?.notetaker === true,
+    terminalInstalled:
+      ownTiles.some((tile) => isTerminalApp(tile)) || props.installedElsewhere?.terminal === true,
+  });
+  const allBuiltIns: BuiltIn[] = [
     {
       key: "drive",
       name: "Uno Drive",
@@ -220,6 +230,9 @@ export function AppsGrid(
         ]
       : []),
   ];
+  const builtIns = allBuiltIns.filter(
+    (entry) => !hideBuiltIns.has(entry.key as "notetaker" | "terminal"),
+  );
 
   const shownBuiltIns = filterAppsBySearch(builtIns, query);
   const shownTiles = filterAppsBySearch(ownTiles, query);
@@ -245,10 +258,15 @@ export function AppsGrid(
           type="search"
           value={query}
           // Like Launchpad: open the page and type. Not on a phone — the
-          // keyboard would cover the icons.
+          // keyboard would cover the icons. The focus ring only for the
+          // keyboard's own focus, not this one on arrival (QA 14.12).
           autoFocus={!isMobile}
+          data-autofocused={autoFocused ? "" : undefined}
+          onPointerDown={() => setAutoFocused(false)}
+          onBlur={() => setAutoFocused(false)}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
+            if (event.key === "Tab") setAutoFocused(false);
             if (event.key === "Enter") {
               event.preventDefault();
               openFirst();
@@ -260,7 +278,7 @@ export function AppsGrid(
           placeholder="Search apps"
           aria-label="Search apps"
           data-testid="apps-search"
-          className="h-9 w-full rounded-full border border-border bg-muted/40 pr-9 pl-9 text-sm outline-none placeholder:text-muted-foreground/80 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 [&::-webkit-search-cancel-button]:appearance-none"
+          className="h-9 w-full rounded-full border border-border bg-muted/40 pr-9 pl-9 text-sm outline-none placeholder:text-muted-foreground/80 [&:focus-visible:not([data-autofocused])]:border-ring [&:focus-visible:not([data-autofocused])]:ring-2 [&:focus-visible:not([data-autofocused])]:ring-ring/30 [&::-webkit-search-cancel-button]:appearance-none"
         />
         {query !== "" ? (
           <button
@@ -305,6 +323,7 @@ export function AppsGrid(
                 // TileShell shows the status note over the caption. With several
                 // computers, where it lives.
                 caption={where}
+                captionWithStatus
                 status={tile.status}
                 title={[
                   primaryActionTitle(tile, action),

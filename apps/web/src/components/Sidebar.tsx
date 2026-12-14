@@ -4518,6 +4518,60 @@ export default function Sidebar() {
     loading: chatsLoading,
     projectBeingSetUp: setupPreviewName !== null,
   });
+  // The chats' view menu: the line over the list, or (2.0) an icon on Threads.
+  const dChatsBar = (variant: "bar" | "icon") => (
+    <SidebarDChatsBar
+      variant={variant}
+      threadSortOrder={sidebarThreadSortOrder}
+      onThreadSortOrderChange={(order) =>
+        void updateSidebarSettings({ sidebarThreadSortOrder: order })
+      }
+      title={sidebarDTitle({
+        projectNames: dPickedProjectNames,
+        computerNames: dPickedComputerNames,
+        onlyMine: dListIsMine,
+      })}
+      groupInHeader={dGroupInHeader}
+      levels={dLevelsChosen}
+      // Inside a space there is one computer: no computer filter or grouping.
+      multiComputer={dMultiComputer && dSpace === null}
+      onLevelsChange={(levels) => void updateSidebarSettings({ sidebarGroupLevels: [...levels] })}
+      onResetStatusOrder={dStoredStatusOrder === null ? null : () => setDStoredStatusOrder(null)}
+      projects={dProjectOptions}
+      filterProjects={dProjectOptions.filter((option) => dFilterProjectKeys.includes(option.key))}
+      pickedProjects={dProjectPicks}
+      onProjectsChange={setDProjectPicks}
+      computers={dComputerOptions}
+      asleepComputers={dAsleepComputerOptions}
+      pickedComputers={dComputerPicks}
+      onComputersChange={setDComputerPicks}
+      onlyMine={dListIsMine}
+      inlineAgentThreads={dInlineAgentThreadsChoice}
+      onInlineAgentThreadsChange={setDInlineAgentThreads}
+      inlineSubagents={dInlineSubagentsChoice}
+      onInlineSubagentsChange={setDInlineSubagents}
+      onOpenSettings={() => {
+        if (isMobile) setOpenMobile(false);
+        void router.navigate({ to: "/settings" });
+      }}
+      snoozedCount={snoozedThreads.length}
+      onShowSnoozed={() => {
+        setSnoozedShelfExpanded(true);
+        // The shelf sits under the whole list, often below the fold.
+        requestAnimationFrame(() =>
+          document
+            .querySelector('[data-testid="sidebar-snoozed-shelf-toggle"]')
+            ?.scrollIntoView({ block: "start" }),
+        );
+      }}
+      onOpenArchive={() => void router.navigate({ to: "/settings/archived" })}
+      onClearFilters={() => {
+        setDProjectPicks(null);
+        setDComputerPicks(null);
+      }}
+      onAddProject={handleAddProject}
+    />
+  );
   // What a chat row still says about its place: the project unless grouped by it.
   const dPlace = placeShown(dLevels, dMultiComputer);
   const dRowChips = (computers: ReadonlyArray<string>, underComputer: boolean) => {
@@ -5037,63 +5091,12 @@ export default function Sidebar() {
                 <SidebarPinned hasPinnedChats={false} pinnedChats={null} emptyHint={false} />
               </li>
             ) : null}
-            {/* 2.0's Threads stays a plain list: no filter bar, and New thread
-                is the + on the Threads header (Uno2SidebarNav). */}
+            {/* 2.0's Threads: no bar over the list — the same menu sits as a
+                quiet icon beside the + on the Threads header (Uno2SidebarNav). */}
             {unoWorkV2 ? null : !sidebarViewMenu ? (
               <LegacySidebarDChatsBar onAddProject={handleAddProject} />
             ) : (
-              <SidebarDChatsBar
-                title={sidebarDTitle({
-                  projectNames: dPickedProjectNames,
-                  computerNames: dPickedComputerNames,
-                  onlyMine: dListIsMine,
-                })}
-                groupInHeader={dGroupInHeader}
-                levels={dLevelsChosen}
-                // Inside a space there is one computer: no computer filter or grouping.
-                multiComputer={dMultiComputer && dSpace === null}
-                onLevelsChange={(levels) =>
-                  void updateSidebarSettings({ sidebarGroupLevels: [...levels] })
-                }
-                onResetStatusOrder={
-                  dStoredStatusOrder === null ? null : () => setDStoredStatusOrder(null)
-                }
-                projects={dProjectOptions}
-                filterProjects={dProjectOptions.filter((option) =>
-                  dFilterProjectKeys.includes(option.key),
-                )}
-                pickedProjects={dProjectPicks}
-                onProjectsChange={setDProjectPicks}
-                computers={dComputerOptions}
-                asleepComputers={dAsleepComputerOptions}
-                pickedComputers={dComputerPicks}
-                onComputersChange={setDComputerPicks}
-                onlyMine={dListIsMine}
-                inlineAgentThreads={dInlineAgentThreadsChoice}
-                onInlineAgentThreadsChange={setDInlineAgentThreads}
-                inlineSubagents={dInlineSubagentsChoice}
-                onInlineSubagentsChange={setDInlineSubagents}
-                onOpenSettings={() => {
-                  if (isMobile) setOpenMobile(false);
-                  void router.navigate({ to: "/settings" });
-                }}
-                snoozedCount={snoozedThreads.length}
-                onShowSnoozed={() => {
-                  setSnoozedShelfExpanded(true);
-                  // The shelf sits under the whole list, often below the fold.
-                  requestAnimationFrame(() =>
-                    document
-                      .querySelector('[data-testid="sidebar-snoozed-shelf-toggle"]')
-                      ?.scrollIntoView({ block: "start" }),
-                  );
-                }}
-                onOpenArchive={() => void router.navigate({ to: "/settings/archived" })}
-                onClearFilters={() => {
-                  setDProjectPicks(null);
-                  setDComputerPicks(null);
-                }}
-                onAddProject={handleAddProject}
-              />
+              dChatsBar("bar")
             )}
             {unoWorkV2 ? null : (
               <SidebarDNewChatButton
@@ -5233,6 +5236,7 @@ export default function Sidebar() {
               </SidebarGroup>
               <Uno2SidebarNav
                 workbenchSlot={dChatList(false)}
+                threadsControls={sidebarViewMenu ? dChatsBar("icon") : null}
                 onNewThread={() => handleNewThreadClick()}
               />
             </>

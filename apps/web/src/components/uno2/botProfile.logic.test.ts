@@ -36,16 +36,23 @@ describe("roles", () => {
     expect(patch.duties.length).toBeGreaterThan(0);
   });
 
-  it("shows one short line: the template's name or the first clause of a custom role", () => {
+  it("shows one short line: the template's name or the first few words of a custom role", () => {
     expect(botRoleLine({ role: botRolePatch("accounts").role })).toBe("Accounts manager");
-    expect(botRoleLine({ role: COOPER_ROLE })).toBe(
-      "Main Uno orchestrator and dev/ops partner for…",
-    );
+    // At most five words, never ending on "and"/"for".
+    expect(botRoleLine({ role: COOPER_ROLE })).toBe("Main Uno orchestrator and dev/ops");
     expect(botRoleLine({ role: "Seersite project lead: UX reviews, the design system" })).toBe(
       "Seersite project lead",
     );
+    // A path in brackets or on its own never shows.
+    expect(
+      botRoleLine({ role: "Seersite project lead (~/seersite) — owns UX, design and releases" }),
+    ).toBe("Seersite project lead");
+    expect(botRoleLine({ role: "Works in ~/projects/uno and /srv/app daily" })).toBe("Works");
     expect(botRoleLine({ role: "Short role" })).toBe("Short role");
-    expect(botRoleLine({ role: COOPER_ROLE }).length).toBeLessThanOrEqual(48);
+    expect(botRoleLine({ role: "One two three four five six seven" })).toBe(
+      "One two three four five",
+    );
+    expect(botRoleLine({ role: "   " })).toBe("");
   });
 
   it("suggests a free name", () => {

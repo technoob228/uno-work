@@ -212,7 +212,8 @@ describe("FluidBotView", () => {
         </PreviewPaneProvider>
       </QueryClientProvider>,
     );
-    expect(html).toContain('data-testid="bot-panel-docs"');
+    // Docs moved into the panel itself: no ⌄ beside the toggle.
+    expect(html).not.toContain('data-testid="bot-panel-docs"');
     expect(html).toContain('data-testid="toggle-bot-panel"');
     expect(html).toMatch(
       /data-testid="toggle-bot-panel"[^>]*aria-pressed="false"|aria-pressed="false"[^>]*data-testid="toggle-bot-panel"/,

@@ -195,7 +195,11 @@ export function useComputerProgramsDialogs(input: ComputerProgramsInput) {
         const cloudFiles = deleteCloudFiles
           ? removalCloudFiles(removal, appAiQuery.data?.apps)
           : null;
-        const name = detailsTile?.name ?? removal.manifestId;
+        // Removed from a ⋯ menu there is no Details open: name it by its tile, never its id.
+        const name =
+          detailsTile?.name ??
+          tiles.find((tile) => tile.machineApp?.id === removal.appId)?.name ??
+          removal.manifestId;
         appAction.mutate(
           { appId: removal.appId, action: "remove", ...(deleteCode ? { deleteCode: true } : {}) },
           {

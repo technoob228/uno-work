@@ -2,8 +2,8 @@
  * Computers screen (CONTRACTS.md §3): every connected computer in ONE list —
  * your Mac, outside servers and cloud computers.
  *
- * Each row: name, a small status dot, one muted line (`Always-On · AI host`,
- * `Mac · Connected`, `External VPS · Idle`) and a quiet `···` menu. Protocol
+ * Each row: name, a small status dot, one muted line (`Cloud computer · Connected`,
+ * `Mac · Asleep`, the same words as Home — computerState) and a quiet `···` menu. Protocol
  * versions stay out of sight; a computer says "Needs an update" only when its
  * connection protocol is genuinely incompatible.
  *
@@ -24,6 +24,8 @@ import {
 import { useMemo, useState } from "react";
 
 import { APP_VERSION } from "../../branding";
+import { cn } from "../../lib/utils";
+import { computerState, type ComputerState } from "../../uno2/computerState.logic";
 import { evaluateHandProtocolCompatibility } from "../../uno2/handProtocol";
 import { summarizeComputersForSidebar } from "../../uno2/sidebar2.logic";
 import type { ComputerHandKind, ConnectedComputer } from "../../uno2/types";
@@ -34,7 +36,6 @@ import { ConnectComputerDialog } from "./ConnectComputerDialog";
 import {
   MoreMenuTrigger,
   PrimaryButton,
-  StatusDot,
   Uno2IconTile,
   Uno2Page,
   Uno2PageHeader,
@@ -49,7 +50,7 @@ export function KindIcon({ kind }: { readonly kind: ComputerHandKind }) {
   return <CpuIcon />;
 }
 
-/** `Always-On · AI host`, `Mac · Connected`, `External VPS · Idle`. */
+/** `Cloud computer · Connected`, `Mac · Asleep`, `External VPS · Needs an update`. */
 export function describeComputer(computer: ConnectedComputer, needsUpdate: boolean): string {
   const place =
     computer.kind === "cloud_vm"
@@ -61,19 +62,11 @@ export function describeComputer(computer: ConnectedComputer, needsUpdate: boole
         : computer.kind === "mac"
           ? "Mac"
           : "Device";
-  const state = needsUpdate
-    ? "Needs an update"
-    : computer.status === "offline"
-      ? "Offline"
-      : computer.isHarnessHost
-        ? "AI host"
-        : computer.status === "idle"
-          ? "Idle"
-          : "Connected";
-  return `${place} · ${state}`;
+  // The same word as Home and the bot's chips (computerState).
+  return `${place} · ${computerState({ status: computer.status, needsUpdate }).word}`;
 }
 
-/** `5 sandboxes running · 15 archived`, or null when there is nothing in the background. */
+/** `5 tasks running in Uno cloud · 15 archived`, or null when there is nothing in the background. */
 export function describeBackgroundBoxes(input: {
   readonly ephemeralRunningCount: number;
   readonly archivedCount: number;
@@ -81,7 +74,7 @@ export function describeBackgroundBoxes(input: {
   const parts: string[] = [];
   if (input.ephemeralRunningCount > 0) {
     parts.push(
-      `${input.ephemeralRunningCount} temporary ${input.ephemeralRunningCount === 1 ? "sandbox" : "sandboxes"} running`,
+      `${input.ephemeralRunningCount} ${input.ephemeralRunningCount === 1 ? "task" : "tasks"} running in Uno cloud`,
     );
   }
   if (input.archivedCount > 0) parts.push(`${input.archivedCount} archived`);
@@ -90,9 +83,9 @@ export function describeBackgroundBoxes(input: {
 
 export const UNO_CONSOLE_URL = "https://console.uno.place/";
 
-/** The row's dot and whether the computer's connection protocol needs an update. */
+/** The row's state (word + dot, as everywhere) and whether the connection protocol needs an update. */
 export function computerHealth(computer: ConnectedComputer): {
-  readonly tone: "ok" | "attention" | "off";
+  readonly state: ComputerState;
   readonly needsUpdate: boolean;
 } {
   const compat = evaluateHandProtocolCompatibility({
@@ -101,13 +94,21 @@ export function computerHealth(computer: ConnectedComputer): {
     clientVersion: APP_VERSION,
     cloudBotMode: true,
   });
-  const tone =
-    compat.requiresUpdate || computer.status === "idle"
-      ? "attention"
-      : computer.status === "online"
-        ? "ok"
-        : "off";
-  return { tone, needsUpdate: compat.requiresUpdate };
+  return {
+    state: computerState({ status: computer.status, needsUpdate: compat.requiresUpdate }),
+    needsUpdate: compat.requiresUpdate,
+  };
+}
+
+/** The status dot, coloured as on Home (computerState). */
+export function ComputerStateDot(props: { readonly state: ComputerState }) {
+  return (
+    <span
+      aria-hidden
+      title={props.state.word}
+      className={cn("inline-block size-1.5 shrink-0 rounded-full", props.state.dot)}
+    />
+  );
 }
 
 /** `computer:<id>` on the clipboard: how a bot's settings name a computer. */
@@ -127,7 +128,7 @@ function ComputerRow(props: {
   readonly onOpenSettings: () => void;
 }) {
   const { computer } = props;
-  const { tone, needsUpdate } = computerHealth(computer);
+  const { state, needsUpdate } = computerHealth(computer);
 
   return (
     <Uno2Row
@@ -140,7 +141,7 @@ function ComputerRow(props: {
       title={
         <span className="inline-flex items-center gap-2">
           {computer.name}
-          <StatusDot tone={tone} />
+          <ComputerStateDot state={state} />
         </span>
       }
       description={describeComputer(computer, needsUpdate)}

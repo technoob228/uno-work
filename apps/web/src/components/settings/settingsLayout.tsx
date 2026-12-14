@@ -9,6 +9,7 @@ import { Explain } from "../Explain";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { Uno2Row, Uno2Section } from "../uno2/uno2Layout";
 import {
   SettingInheritance,
   type SettingInheritanceState,
@@ -76,24 +77,21 @@ export function SettingsSection({
   headerAction?: ReactNode;
   children: ReactNode;
 }) {
+  // Drawn by the one section of Work 2.0 (no own card, shadow or label style).
   return (
-    <section className="space-y-2.5">
-      <div className="flex h-5 items-center justify-between px-1">
-        <h2 className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-foreground/50">
-          <span className="inline-block h-px w-3 bg-border" aria-hidden />
-          {icon}
-          {title}
-          {titleAddon}
-        </h2>
-        <div className="flex h-5 min-w-5 items-center justify-end gap-2">
+    <Uno2Section
+      label={title}
+      icon={icon}
+      labelAddon={titleAddon}
+      aside={
+        <>
           <SettingsScopeBadge />
           {headerAction}
-        </div>
-      </div>
-      <div className="relative overflow-hidden rounded-2xl border bg-card text-card-foreground shadow-sm/4 not-dark:bg-clip-padding before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-2xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:shadow-none dark:before:shadow-[0_-1px_--theme(--color-white/6%)]">
-        {children}
-      </div>
-    </section>
+        </>
+      }
+    >
+      {children}
+    </Uno2Section>
   );
 }
 
@@ -207,43 +205,40 @@ export function SettingsRow({
   mixed?: boolean;
   children?: ReactNode;
 }) {
+  // Drawn by the one row of Work 2.0 in its Settings form. The own top
+  // hairline keeps rows apart outside a section card (a dialog's plain
+  // border box); inside `Uno2Section` it lands on the section's own line.
   return (
-    <div
-      className={cn(
-        "border-t border-border/60 px-4 first:border-t-0 sm:px-5",
-        children ? "pt-4 pb-0" : "py-4",
-      )}
+    <Uno2Row
+      variant="setting"
+      className={cn("border-t border-border first:border-t-0", children ? "pb-0" : null)}
+      title={title}
+      titleAddon={
+        <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center gap-0.5">
+          {settingKeys ? (
+            <ScopedRowMarks
+              settingKeys={settingKeys}
+              title={title}
+              mixed={mixed}
+              resetAction={resetAction}
+            />
+          ) : (
+            resetAction
+          )}
+        </span>
+      }
+      description={
+        description || status ? (
+          <>
+            {description}
+            {status ? <div className="pt-1 text-xs text-muted-foreground">{status}</div> : null}
+          </>
+        ) : null
+      }
+      trailing={control}
     >
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex min-h-5 items-center gap-1.5">
-            <h3 className="text-[13px] font-semibold tracking-[-0.01em] text-foreground">
-              {title}
-            </h3>
-            <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center gap-0.5">
-              {settingKeys ? (
-                <ScopedRowMarks
-                  settingKeys={settingKeys}
-                  title={title}
-                  mixed={mixed}
-                  resetAction={resetAction}
-                />
-              ) : (
-                resetAction
-              )}
-            </span>
-          </div>
-          <p className="text-xs leading-relaxed text-muted-foreground/80">{description}</p>
-          {status ? <div className="pt-0.5 text-[11px] text-muted-foreground">{status}</div> : null}
-        </div>
-        {control ? (
-          <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
-            {control}
-          </div>
-        ) : null}
-      </div>
       {children}
-    </div>
+    </Uno2Row>
   );
 }
 

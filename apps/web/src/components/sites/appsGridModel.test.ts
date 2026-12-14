@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { filterAppsBySearch, firstToOpen, matchesAppSearch } from "./appsGridModel";
+import {
+  builtInsToHide,
+  filterAppsBySearch,
+  firstToOpen,
+  isTerminalApp,
+  matchesAppSearch,
+} from "./appsGridModel";
 
 describe("matchesAppSearch", () => {
   it("keeps everything for an empty query", () => {
@@ -70,5 +76,34 @@ describe("firstToOpen", () => {
   it("is nothing when every match is busy or nothing matched", () => {
     expect(firstToOpen([], [{ name: "Installing", off: true }], disabled)).toBeNull();
     expect(firstToOpen([], [], disabled)).toBeNull();
+  });
+});
+
+describe("built-ins that step aside for the installed app", () => {
+  it("knows a terminal app by its id or name", () => {
+    expect(isTerminalApp({ key: "web-terminal", name: "Web terminal" })).toBe(true);
+    expect(isTerminalApp({ key: "manifest:web-terminal", name: "Shell" })).toBe(true);
+    expect(isTerminalApp({ key: "x", name: "Terminal", templateId: null })).toBe(true);
+    expect(isTerminalApp({ key: "store:42", name: "Console", templateId: "terminal" })).toBe(true);
+    expect(isTerminalApp({ key: "terminally-ill-blog", name: "Blog" })).toBe(false);
+    expect(isTerminalApp({ key: "grafana", name: "Grafana" })).toBe(false);
+  });
+
+  it("hides Notetaker's Coming soon when another computer has it, and Terminal once installed", () => {
+    expect([
+      ...builtInsToHide({
+        notetakerInstalledHere: false,
+        notetakerElsewhere: true,
+        terminalInstalled: true,
+      }),
+    ]).toEqual(["notetaker", "terminal"]);
+    // Installed here: its own built-in tile is the installed one; keep it.
+    expect(
+      builtInsToHide({
+        notetakerInstalledHere: true,
+        notetakerElsewhere: true,
+        terminalInstalled: false,
+      }).size,
+    ).toBe(0);
   });
 });

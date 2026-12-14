@@ -12,6 +12,10 @@ import {
 
 const routeSearch = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 
+// Settings → AI reads plan limits from every computer (Home's "AI plan limits").
+vi.mock("../../planRoom/usePlanComputers", () => ({
+  usePlanComputers: () => ({ computers: [], pending: false }),
+}));
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => vi.fn(),
   useSearch: () => routeSearch.value,
@@ -325,10 +329,10 @@ describe("account computers", () => {
 
   it("says what is in the background in one quiet line, or nothing", () => {
     expect(describeBackgroundBoxes({ ephemeralRunningCount: 5, archivedCount: 15 })).toBe(
-      "5 temporary sandboxes running · 15 archived",
+      "5 tasks running in Uno cloud · 15 archived",
     );
     expect(describeBackgroundBoxes({ ephemeralRunningCount: 1, archivedCount: 0 })).toBe(
-      "1 temporary sandbox running",
+      "1 task running in Uno cloud",
     );
     expect(describeBackgroundBoxes({ ephemeralRunningCount: 0, archivedCount: 0 })).toBeNull();
   });
@@ -345,7 +349,7 @@ describe("account computers", () => {
       expect(html).toContain("uno-work");
       expect(html).not.toContain("box-100");
       expect(html).not.toContain("box-300");
-      expect(html).toContain("5 temporary sandboxes running · 15 archived");
+      expect(html).toContain("5 tasks running in Uno cloud · 15 archived");
       expect(html).toContain("https://console.uno.place/");
       expect(html).not.toContain("MacBook Pro");
     } finally {

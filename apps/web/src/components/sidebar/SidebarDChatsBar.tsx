@@ -58,6 +58,7 @@ import {
   type ReactNode,
 } from "react";
 import { create } from "zustand";
+import type { SidebarThreadSortOrder } from "@t3tools/contracts/settings";
 
 import { cn } from "../../lib/utils";
 import { NewChatPickerButton } from "./NewChatPicker";
@@ -94,6 +95,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   SIDEBAR_D_HEADER_PRESETS,
   SIDEBAR_GROUP_LEVELS,
+  SIDEBAR_THREAD_SORT_LABELS,
   headerPresetOf,
   levelsLabel,
   moveLevel,
@@ -658,7 +660,20 @@ export function SidebarDChatsBar(props: {
   onInlineSubagentsChange?: (inline: boolean) => void;
   onClearFilters: () => void;
   onAddProject: () => void;
+  /**
+   * Order of chats inside each group (the setting the legacy sidebar's
+   * "Sort threads" menu edits). Absent: no sort section.
+   */
+  threadSortOrder?: SidebarThreadSortOrder;
+  onThreadSortOrderChange?: (order: SidebarThreadSortOrder) => void;
+  /**
+   * "bar" — the full line over the chats (title + funnel + Add a project).
+   * "icon" — Work 2.0's Threads header: one quiet icon beside its "+", the
+   * same menu behind it, with Add a project inside the menu.
+   */
+  variant?: "bar" | "icon";
 }) {
+  const iconVariant = props.variant === "icon";
   const open = useSidebarDViewMenu((state) => state.open);
   const setOpen = useSidebarDViewMenu((state) => state.setOpen);
   const showComputers = props.multiComputer && props.computers.length > 1;
@@ -669,140 +684,219 @@ export function SidebarDChatsBar(props: {
     ? props.levels
     : props.levels.filter((level) => level !== "computer");
   const preset = headerPresetOf(levels);
+  const clearButton = filtered ? (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            onClick={props.onClearFilters}
+            aria-label={clearLabel}
+            data-testid="sidebar-d-clear-filter"
+            className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-row-hover hover:text-foreground"
+          />
+        }
+      >
+        <XIcon className="size-3" />
+      </TooltipTrigger>
+      <TooltipPopup side="top">{clearLabel}</TooltipPopup>
+    </Tooltip>
+  ) : null;
+  const menu = (
+    <Menu open={open} onOpenChange={setOpen}>
+      {iconVariant ? (
+        <MenuTrigger
+          render={
+            <button
+              type="button"
+              data-testid="sidebar-d-view-trigger"
+              aria-label={`${props.title} — sort, group and filter threads`}
+              title="Sort, group and filter"
+              className={cn(BAR_BUTTON_CLASS, filtered && "text-foreground")}
+            />
+          }
+        >
+          <ListFilterIcon aria-hidden className="size-3.5" />
+        </MenuTrigger>
+      ) : (
+        <MenuTrigger
+          render={
+            <button
+              type="button"
+              data-testid="sidebar-d-view-trigger"
+              aria-label={`${props.title} — show and group chats`}
+              className="group/view flex h-6 min-w-0 cursor-pointer items-center gap-1 rounded-md border border-transparent px-1.5 outline-hidden hover:border-border hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-ring data-popup-open:border-border data-popup-open:bg-sidebar-row-hover"
+            />
+          }
+        >
+          <span className="min-w-0 truncate text-xs font-medium text-sidebar-foreground/90">
+            {props.title}
+          </span>
+          <ChevronDownIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+        </MenuTrigger>
+      )}
+      <MenuPopup
+        align="start"
+        side="bottom"
+        sideOffset={4}
+        className="w-56"
+        data-testid="sidebar-d-view-menu"
+      >
+        {props.groupInHeader ? (
+          <>
+            <MenuRadioGroup
+              value={preset ?? "custom"}
+              onValueChange={(value) => {
+                const chosen = SIDEBAR_D_HEADER_PRESETS.find((item) => item.id === value);
+                if (chosen) props.onLevelsChange(chosen.levels);
+              }}
+            >
+              {SIDEBAR_D_HEADER_PRESETS.filter(
+                (item) => item.id !== "computer" || props.multiComputer,
+              ).map((item) => (
+                <MenuRadioItem
+                  key={item.id}
+                  value={item.id}
+                  closeOnClick
+                  data-testid={`sidebar-d-preset-${item.id}`}
+                >
+                  {item.label}
+                </MenuRadioItem>
+              ))}
+              {preset === null ? (
+                <MenuRadioItem value="custom" data-testid="sidebar-d-preset-custom">
+                  <span className="truncate">{levelsLabel(levels)}</span>
+                </MenuRadioItem>
+              ) : null}
+            </MenuRadioGroup>
+            <MenuSub>
+              <MenuSubTrigger inset data-testid="sidebar-d-customize">
+                Customize…
+              </MenuSubTrigger>
+              <MenuSubPopup className="w-60">
+                <GroupLevels
+                  levels={levels}
+                  computerAvailable={props.multiComputer}
+                  onChange={props.onLevelsChange}
+                />
+              </MenuSubPopup>
+            </MenuSub>
+          </>
+        ) : (
+          <MenuItem onClick={props.onOpenSettings} data-testid="sidebar-d-grouping-settings">
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="truncate">{levelsLabel(levels)}</span>
+              <span className="text-xs text-muted-foreground">Change in Settings</span>
+            </span>
+          </MenuItem>
+        )}
+        {props.onResetStatusOrder && levels.includes("status") ? (
+          <MenuItem
+            inset={props.groupInHeader}
+            onClick={props.onResetStatusOrder}
+            data-testid="sidebar-d-reset-status-order"
+          >
+            Reset status order
+          </MenuItem>
+        ) : null}
+        {props.threadSortOrder && props.onThreadSortOrderChange ? (
+          <>
+            <MenuSeparator />
+            <MenuRadioGroup
+              value={props.threadSortOrder}
+              onValueChange={(value) => {
+                if (value === "updated_at" || value === "created_at") {
+                  props.onThreadSortOrderChange?.(value);
+                }
+              }}
+            >
+              {(
+                Object.entries(SIDEBAR_THREAD_SORT_LABELS) as Array<
+                  [SidebarThreadSortOrder, string]
+                >
+              ).map(([value, label]) => (
+                <MenuRadioItem
+                  key={value}
+                  value={value}
+                  closeOnClick
+                  data-testid={`sidebar-d-sort-${value}`}
+                >
+                  {`Sort by ${label.toLowerCase()}`}
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+          </>
+        ) : null}
+        <MenuSeparator />
+        {props.onInlineAgentThreadsChange ? (
+          <MenuCheckboxItem
+            checked={props.inlineAgentThreads === true}
+            onCheckedChange={(checked) => props.onInlineAgentThreadsChange?.(checked)}
+            data-testid="sidebar-d-inline-agent-threads"
+          >
+            Agents' threads
+          </MenuCheckboxItem>
+        ) : null}
+        {props.onInlineSubagentsChange ? (
+          <MenuCheckboxItem
+            checked={props.inlineSubagents === true}
+            onCheckedChange={(checked) => props.onInlineSubagentsChange?.(checked)}
+            data-testid="sidebar-d-inline-subagents"
+          >
+            Subagents
+          </MenuCheckboxItem>
+        ) : null}
+        <PickSubmenu
+          label="Projects"
+          allLabel="All projects"
+          testId="sidebar-d-pick-project"
+          options={props.projects}
+          picked={props.pickedProjects}
+          onChange={props.onProjectsChange}
+        />
+        {showComputers ? (
+          <PickSubmenu
+            label="Computers"
+            allLabel="All computers"
+            testId="sidebar-d-pick-computer"
+            options={props.computers}
+            picked={props.pickedComputers}
+            onChange={props.onComputersChange}
+          />
+        ) : null}
+        <MenuSeparator />
+        {props.snoozedCount > 0 ? (
+          <MenuItem onClick={props.onShowSnoozed} data-testid="sidebar-d-show-snoozed">
+            Snoozed ({props.snoozedCount})
+          </MenuItem>
+        ) : null}
+        <MenuItem onClick={props.onOpenArchive} data-testid="sidebar-d-archived">
+          Archived chats
+        </MenuItem>
+        {iconVariant ? (
+          <MenuItem onClick={() => props.onAddProject()} data-testid="sidebar-d-add-project">
+            <FolderPlusIcon />
+            Add a project
+          </MenuItem>
+        ) : null}
+      </MenuPopup>
+    </Menu>
+  );
+  if (iconVariant) {
+    return (
+      <span className="inline-flex shrink-0 items-center" data-testid="sidebar-d-chats-bar">
+        {clearButton}
+        {menu}
+      </span>
+    );
+  }
   return (
     <li
       className="mt-2 flex h-7 list-none items-center gap-0.5 pr-1 pl-1"
       data-testid="sidebar-d-chats-bar"
     >
       <div className="flex min-w-0 flex-1 items-center gap-0.5">
-        <Menu open={open} onOpenChange={setOpen}>
-          <MenuTrigger
-            render={
-              <button
-                type="button"
-                data-testid="sidebar-d-view-trigger"
-                aria-label={`${props.title} — show and group chats`}
-                className="group/view flex h-6 min-w-0 cursor-pointer items-center gap-1 rounded-md border border-transparent px-1.5 outline-hidden hover:border-border hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-ring data-popup-open:border-border data-popup-open:bg-sidebar-row-hover"
-              />
-            }
-          >
-            <span className="min-w-0 truncate text-xs font-medium text-sidebar-foreground/90">
-              {props.title}
-            </span>
-            <ChevronDownIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-          </MenuTrigger>
-          <MenuPopup
-            align="start"
-            side="bottom"
-            sideOffset={4}
-            className="w-56"
-            data-testid="sidebar-d-view-menu"
-          >
-            {props.groupInHeader ? (
-              <>
-                <MenuRadioGroup
-                  value={preset ?? "custom"}
-                  onValueChange={(value) => {
-                    const chosen = SIDEBAR_D_HEADER_PRESETS.find((item) => item.id === value);
-                    if (chosen) props.onLevelsChange(chosen.levels);
-                  }}
-                >
-                  {SIDEBAR_D_HEADER_PRESETS.filter(
-                    (item) => item.id !== "computer" || props.multiComputer,
-                  ).map((item) => (
-                    <MenuRadioItem
-                      key={item.id}
-                      value={item.id}
-                      closeOnClick
-                      data-testid={`sidebar-d-preset-${item.id}`}
-                    >
-                      {item.label}
-                    </MenuRadioItem>
-                  ))}
-                  {preset === null ? (
-                    <MenuRadioItem value="custom" data-testid="sidebar-d-preset-custom">
-                      <span className="truncate">{levelsLabel(levels)}</span>
-                    </MenuRadioItem>
-                  ) : null}
-                </MenuRadioGroup>
-                <MenuSub>
-                  <MenuSubTrigger inset data-testid="sidebar-d-customize">
-                    Customize…
-                  </MenuSubTrigger>
-                  <MenuSubPopup className="w-60">
-                    <GroupLevels
-                      levels={levels}
-                      computerAvailable={props.multiComputer}
-                      onChange={props.onLevelsChange}
-                    />
-                  </MenuSubPopup>
-                </MenuSub>
-              </>
-            ) : (
-              <MenuItem onClick={props.onOpenSettings} data-testid="sidebar-d-grouping-settings">
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate">{levelsLabel(levels)}</span>
-                  <span className="text-xs text-muted-foreground">Change in Settings</span>
-                </span>
-              </MenuItem>
-            )}
-            {props.onResetStatusOrder && levels.includes("status") ? (
-              <MenuItem
-                inset={props.groupInHeader}
-                onClick={props.onResetStatusOrder}
-                data-testid="sidebar-d-reset-status-order"
-              >
-                Reset status order
-              </MenuItem>
-            ) : null}
-            <MenuSeparator />
-            {props.onInlineAgentThreadsChange ? (
-              <MenuCheckboxItem
-                checked={props.inlineAgentThreads === true}
-                onCheckedChange={(checked) => props.onInlineAgentThreadsChange?.(checked)}
-                data-testid="sidebar-d-inline-agent-threads"
-              >
-                Agents' threads
-              </MenuCheckboxItem>
-            ) : null}
-            {props.onInlineSubagentsChange ? (
-              <MenuCheckboxItem
-                checked={props.inlineSubagents === true}
-                onCheckedChange={(checked) => props.onInlineSubagentsChange?.(checked)}
-                data-testid="sidebar-d-inline-subagents"
-              >
-                Subagents
-              </MenuCheckboxItem>
-            ) : null}
-            <PickSubmenu
-              label="Projects"
-              allLabel="All projects"
-              testId="sidebar-d-pick-project"
-              options={props.projects}
-              picked={props.pickedProjects}
-              onChange={props.onProjectsChange}
-            />
-            {showComputers ? (
-              <PickSubmenu
-                label="Computers"
-                allLabel="All computers"
-                testId="sidebar-d-pick-computer"
-                options={props.computers}
-                picked={props.pickedComputers}
-                onChange={props.onComputersChange}
-              />
-            ) : null}
-            <MenuSeparator />
-            {props.snoozedCount > 0 ? (
-              <MenuItem onClick={props.onShowSnoozed} data-testid="sidebar-d-show-snoozed">
-                Snoozed ({props.snoozedCount})
-              </MenuItem>
-            ) : null}
-            <MenuItem onClick={props.onOpenArchive} data-testid="sidebar-d-archived">
-              Archived chats
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
+        {menu}
         {props.filterProjects.length > 1 || showComputers ? (
           <ProjectFilter
             options={props.filterProjects}
@@ -814,24 +908,7 @@ export function SidebarDChatsBar(props: {
             onComputersChange={props.onComputersChange}
           />
         ) : null}
-        {filtered ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  onClick={props.onClearFilters}
-                  aria-label={clearLabel}
-                  data-testid="sidebar-d-clear-filter"
-                  className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-row-hover hover:text-foreground"
-                />
-              }
-            >
-              <XIcon className="size-3" />
-            </TooltipTrigger>
-            <TooltipPopup side="top">{clearLabel}</TooltipPopup>
-          </Tooltip>
-        ) : null}
+        {clearButton}
       </div>
       <BarButton
         label="Add a project"

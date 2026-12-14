@@ -239,6 +239,7 @@ import {
   type SidebarProjectGroupMember,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
+import { SIDEBAR_THREAD_SORT_LABELS } from "./sidebar/sidebarDView.logic";
 const THREAD_PREVIEW_LIMIT = 6;
 
 function sidebarThreadKey(thread: Pick<SidebarThreadSummary, "environmentId" | "id">): string {
@@ -248,10 +249,6 @@ const SIDEBAR_SORT_LABELS: Record<SidebarProjectSortOrder, string> = {
   updated_at: "Last user message",
   created_at: "Created at",
   manual: "Manual",
-};
-const SIDEBAR_THREAD_SORT_LABELS: Record<SidebarThreadSortOrder, string> = {
-  updated_at: "Last user message",
-  created_at: "Created at",
 };
 const SIDEBAR_LIST_ANIMATION_OPTIONS = {
   duration: 180,

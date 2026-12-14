@@ -16,12 +16,13 @@
  *
  * @module components/uno2/AISourcesView
  */
-import type { EnvironmentId } from "@t3tools/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDownIcon, KeyRoundIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { formatUsd } from "../../account/billingModel";
+import { planUntilText, poolPlans, type PooledPlanAccount } from "../../planRoom/planRoom.logic";
+import { usePlanComputers } from "../../planRoom/usePlanComputers";
 import { cn } from "../../lib/utils";
 import {
   AI_SOURCE_PROVIDER_SHORT,
@@ -31,9 +32,8 @@ import {
   DEFAULT_ROUTING_POLICY,
   effectiveSourceStatus,
   findSourceHostComputer,
+  matchPlanForSource,
   orderSourcesForList,
-  planLimitsProviderOf,
-  planUsedPercent,
   selectSourcesForRole,
   sourcePlaceLine,
   sourceRowTitle,
@@ -51,7 +51,6 @@ import { useAISources, useAISourcesMutations } from "../../uno2/useUno2Data";
 import { useConnectedComputers } from "../../uno2/useUno2Computers";
 import { ClaudeAI, Gemini, OpenAI, UnoIcon } from "../Icons";
 import { Meter } from "../computer/computerUi";
-import { planLimitsQueryOptions } from "../computer/home/useHomeInfo";
 import { accountReachable, balanceQuery } from "../myuno/myUnoQueries";
 import { SettingsSection } from "../settings/settingsLayout";
 import {
@@ -167,25 +166,32 @@ export function ConnectAIMenu(props: { readonly onPick: (choice: ConnectChoice) 
   );
 }
 
-/** How much of a Claude or ChatGPT plan is used, read on the computer that keeps its sign-in. */
+/** A Claude or ChatGPT plan's numbers, from the same source as Home's "AI plan limits". */
+type PooledAccount = PooledPlanAccount;
+
+/** How much of a Claude or ChatGPT plan is used (Home's "AI plan limits" numbers, matched to the row). */
 function PlanUsage(props: {
   readonly source: AISource;
   readonly computers: readonly ConnectedComputer[];
+  readonly pooled: readonly PooledAccount[];
+  readonly nowMs: number;
 }) {
-  const provider = planLimitsProviderOf(props.source);
-  const environmentId = provider
-    ? ((findSourceHostComputer(props.source, props.computers)?.environmentId ??
-        null) as EnvironmentId | null)
-    : null;
-  const limits = useQuery(
-    planLimitsQueryOptions(environmentId, {
-      signInsOnly: false,
-      enabled: environmentId !== null,
-    }),
-  ).data;
-  const account = limits?.accounts.find((entry) => entry.provider === provider) ?? null;
-  const used = account ? planUsedPercent(account.windows) : null;
-  if (used === null) return null;
+  const host = findSourceHostComputer(props.source, props.computers);
+  const entry = matchPlanForSource(props.source, host?.environmentId ?? null, props.pooled);
+  if (!entry) return null;
+  if (entry.hit) {
+    const until = planUntilText(entry.hit.resetsAt, props.nowMs);
+    return (
+      <span
+        className="text-xs font-medium text-warning-foreground"
+        data-testid={`ai-source-usage-${props.source.id}`}
+      >
+        {until ? `Full until ${until}` : "Full"}
+      </span>
+    );
+  }
+  if (entry.roomPercent === null) return null;
+  const used = 100 - entry.roomPercent;
   return (
     <span
       className="flex w-24 items-center gap-2 text-[11px] text-muted-foreground tabular-nums"
@@ -202,6 +208,7 @@ function AccountRow(props: {
   readonly source: AISource;
   readonly nowMs: number;
   readonly computers: readonly ConnectedComputer[];
+  readonly pooled: readonly PooledAccount[];
   readonly busy: boolean;
   readonly canMoveUp: boolean;
   readonly onToggleEnabled: (enabled: boolean) => void;
@@ -231,7 +238,12 @@ function AccountRow(props: {
               {words}
             </span>
           ) : (
-            <PlanUsage source={source} computers={props.computers} />
+            <PlanUsage
+              source={source}
+              computers={props.computers}
+              pooled={props.pooled}
+              nowMs={props.nowMs}
+            />
           )}
           <Menu>
             <MoreMenuTrigger label={`${source.label} options`} />
@@ -333,6 +345,9 @@ export function YourAISection(props: YourAIProps = {}) {
   const { updateSource, deleteSource, reportQuota } = useAISourcesMutations();
   const computers = useConnectedComputers();
   const nowMs = useNowTick();
+  // The numbers Home's "AI plan limits" shows, read from every computer that has them.
+  const planComputers = usePlanComputers().computers;
+  const pooled = poolPlans(planComputers, nowMs).flatMap((plan) => plan.accounts);
   const busy = updateSource.isPending || deleteSource.isPending || reportQuota.isPending;
   const inSettings = props.inSettings === true;
   const label = props.label ?? "Your AI";
@@ -369,6 +384,7 @@ export function YourAISection(props: YourAIProps = {}) {
           source={source}
           nowMs={nowMs}
           computers={computers}
+          pooled={pooled}
           busy={busy}
           canMoveUp={index > 0 && source.priority > 1}
           onToggleEnabled={(enabled) =>

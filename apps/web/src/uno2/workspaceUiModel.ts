@@ -13,6 +13,7 @@
  *
  * @module uno2/workspaceUiModel
  */
+import { MAX_CUSTOM_CSS_BYTES, sanitizeCustomCss } from "./customCss";
 import type {
   PinnedItem,
   PinnedItemKind,
@@ -246,26 +247,15 @@ export const WORKSPACE_ACCENTS: readonly WorkspaceAccent[] = [
 ];
 
 export const DEFAULT_ACCENT: WorkspaceAccentPreset = "indigo";
-export const MAX_CUSTOM_CSS_BYTES = 8192;
+export { MAX_CUSTOM_CSS_BYTES };
 
 /**
- * Sanitizes agent/user custom CSS overrides (mirrors uno-fluid-bot/src/workspaceUi.ts):
- * allows standard CSS rules & variables while blocking </style escape, @import,
- * javascript:/expression/behavior, and remote/data url() loads.
+ * Agent/user custom CSS overrides, parsed and whitelisted (`customCss.ts`):
+ * no `@import`, no `url()` outside the page, no `expression()`, `behavior`,
+ * `-moz-binding`, `javascript:` — escapes, comments and case included.
  */
 export function normalizeCustomCss(raw: unknown): string | undefined {
-  if (typeof raw !== "string") return undefined;
-  const cleaned = raw
-    .replaceAll("\x00", "")
-    .replaceAll(/<\/style/gi, "")
-    .replaceAll(/@import\b[^;]*;?/gi, "")
-    .replaceAll(/expression\s*\(/gi, "")
-    .replaceAll(/behavior\s*:/gi, "")
-    .replaceAll(/javascript\s*:/gi, "")
-    .replaceAll(/url\s*\(\s*["']?\s*(?:https?:|\/\/|data:)/gi, "url(")
-    .trim();
-  if (!cleaned) return undefined;
-  return cleaned.length > MAX_CUSTOM_CSS_BYTES ? cleaned.slice(0, MAX_CUSTOM_CSS_BYTES) : cleaned;
+  return sanitizeCustomCss(raw);
 }
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
@@ -648,7 +638,9 @@ export function normalizeWorkspaceLook(
   const rec = raw as Record<string, unknown>;
   const textSize = rec["text_size"];
   const hasCustomCss = "custom_css" in rec;
-  const customCss = hasCustomCss ? normalizeCustomCss(rec["custom_css"]) : normalizeCustomCss(fallback.custom_css);
+  const customCss = hasCustomCss
+    ? normalizeCustomCss(rec["custom_css"])
+    : normalizeCustomCss(fallback.custom_css);
   return {
     accent: normalizeAccent(rec["accent"]) ?? fallback.accent,
     sidebar:

@@ -74,25 +74,46 @@ export function botRolePatch(id: BotRoleId): {
   return { role: template.role, character: template.character, duties: [...template.duties] };
 }
 
-const ROLE_LINE_MAX = 48;
+const ROLE_LINE_MAX_WORDS = 5;
+/** Words a short line should not end on ("Main Uno orchestrator and…"). */
+const DANGLING_WORDS = new Set([
+  "a",
+  "an",
+  "and",
+  "as",
+  "at",
+  "for",
+  "in",
+  "of",
+  "on",
+  "or",
+  "the",
+  "to",
+  "with",
+]);
 
 /**
  * One short line under a bot's name: the template's name, or for a Custom
- * bot the first clause of its own role (`Main Uno orchestrator and dev/ops
- * partner…`) — never a wall of text.
+ * bot its first few words — up to the first punctuation mark or bracket,
+ * at most five words, never a path (`~/seersite`) or a wall of text. An
+ * empty role says nothing.
  */
 export function botRoleLine(bot: { readonly role: string }): string {
   const choice = botRoleOf(bot);
   if (choice !== "custom") return botRoleTemplate(choice).label;
-  const first =
-    bot.role
-      .trim()
-      .split(/[.:;\n—]/)[0]
-      ?.trim() ?? "";
-  if (first.length <= ROLE_LINE_MAX) return first;
-  const cut = first.slice(0, ROLE_LINE_MAX - 1);
-  const space = cut.lastIndexOf(" ");
-  return `${(space > 0 ? cut.slice(0, space) : cut).trimEnd()}…`;
+  const clause = bot.role.trim().split(/[.,:;!?()[\]{}<>—–\n]|\s-\s/)[0] ?? "";
+  const kept: string[] = [];
+  for (const word of clause.split(/\s+/)) {
+    if (word.length === 0) continue;
+    // A path or a link ends the line: what follows is about where, not who.
+    if (/^(~|\.{0,2}\/|[a-z]+:\/\/)/i.test(word)) break;
+    kept.push(word);
+    if (kept.length === ROLE_LINE_MAX_WORDS) break;
+  }
+  while (kept.length > 1 && DANGLING_WORDS.has((kept[kept.length - 1] ?? "").toLowerCase())) {
+    kept.pop();
+  }
+  return kept.join(" ");
 }
 
 /** A free name for a new bot: `Dev`, else `Dev 2`, `Dev 3`… */

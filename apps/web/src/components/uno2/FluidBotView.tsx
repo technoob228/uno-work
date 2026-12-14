@@ -105,7 +105,7 @@ import { BotAccessKeyCard, BotAccessKeyDialog, botServiceHost } from "./BotAcces
 import { BotCards, type BotPromptSender, choiceAnswer } from "./BotCards";
 import { BotComposer, StarterPrompts } from "./BotComposer";
 import { CreateBotDialog, ImportHermesDialog } from "./BotDialogs";
-import { BotPanelDocs, BotPanelToggle } from "./BotDocsMenu";
+import { BotPanelToggle, useRegisterBotPanelDocs } from "./BotDocsMenu";
 import { botRoleLine } from "./botProfile.logic";
 import { BotDynamicBlocks } from "./BotDynamicBlocks";
 import { BotMemoryDrawer } from "./BotMemoryDrawer";
@@ -999,6 +999,13 @@ export function FluidBotView(props: {
   }, [displayMessages]);
 
   const ready = Boolean(activeBot) && !authRequired;
+  // The bot's docs are listed inside the right panel (its launcher), not in the top bar.
+  useRegisterBotPanelDocs({
+    botId: ready && activeBot && panel.available ? activeBot.id : null,
+    openDocId: panel.openDocId,
+    openDoc,
+    newDoc: () => void panel.createAndOpenDoc(),
+  });
   const isFocusMode = ready && panel.previewLayoutMode === "focus";
   const isFocusMinimized = isFocusMode && focusChatMode === "minimized";
 
@@ -1048,20 +1055,12 @@ export function FluidBotView(props: {
           actions={
             <>
               {ready && activeBot && panel.available ? (
-                <div className="flex items-center">
-                  <BotPanelToggle
-                    open={panel.open}
-                    tabCount={panel.tabCount}
-                    unseenCount={panel.unseenCount}
-                    onToggle={panel.toggle}
-                  />
-                  <BotPanelDocs
-                    botId={activeBot.id}
-                    openDocId={panel.openDocId}
-                    onOpenDoc={openDoc}
-                    onNewDoc={() => void panel.createAndOpenDoc()}
-                  />
-                </div>
+                <BotPanelToggle
+                  open={panel.open}
+                  tabCount={panel.tabCount}
+                  unseenCount={panel.unseenCount}
+                  onToggle={panel.toggle}
+                />
               ) : null}
               <Menu>
                 <MoreMenuTrigger label="Bot options" testId="bot-options-menu" />

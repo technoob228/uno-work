@@ -23,7 +23,9 @@ import {
   ExternalLinkIcon,
   FolderKanbanIcon,
   LockIcon,
+  MousePointerClickIcon,
   PlusIcon,
+  SettingsIcon,
   ShieldCheckIcon,
   TerminalSquareIcon,
   UnplugIcon,
@@ -68,6 +70,7 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import {
   computerHealth,
+  ComputerStateDot,
   copyComputerId,
   describeBackgroundBoxes,
   describeComputer,
@@ -75,14 +78,7 @@ import {
   UNO_CONSOLE_URL,
 } from "./ComputersView";
 import { ConnectComputerDialog } from "./ConnectComputerDialog";
-import {
-  MoreMenuTrigger,
-  PrimaryButton,
-  QuietButton,
-  StatusDot,
-  Uno2IconTile,
-  Uno2Row,
-} from "./uno2Layout";
+import { MoreMenuTrigger, PrimaryButton, QuietButton, Uno2IconTile, Uno2Row } from "./uno2Layout";
 import { ComputerPicker, SegmentedTabs, UnifiedSettingsHeader } from "./unifiedSettingsLayout";
 import { useWorkspaceEnvironmentId } from "./WorkspaceComputerControls";
 
@@ -438,7 +434,7 @@ function ComputerListRow(props: {
   readonly onDisconnect: (() => void) | undefined;
 }) {
   const { computer, row } = props;
-  const { tone, needsUpdate } = computerHealth(computer);
+  const { state, needsUpdate } = computerHealth(computer);
   const environmentId = (computer.environmentId ?? null) as EnvironmentId | null;
   const online = computer.status === "online";
   const box = row?.box && !isBoxDead(row.box.status) ? row : null;
@@ -456,7 +452,7 @@ function ComputerListRow(props: {
       title={
         <span className="inline-flex items-center gap-2">
           {computer.name}
-          <StatusDot tone={tone} />
+          <ComputerStateDot state={state} />
         </span>
       }
       description={
@@ -467,14 +463,6 @@ function ComputerListRow(props: {
       }
       trailing={
         <>
-          {environmentId && online && !props.active ? (
-            <QuietButton
-              data-testid={`computer-use-${computer.id}`}
-              onClick={() => props.onUse(environmentId)}
-            >
-              Use
-            </QuietButton>
-          ) : null}
           {box && boxAsleep ? (
             <QuietButton
               data-testid={`computer-wake-${computer.id}`}
@@ -495,17 +483,28 @@ function ComputerListRow(props: {
           {environmentId && online ? (
             <TerminalIconButton environmentId={environmentId} computerName={computer.name} />
           ) : null}
-          {environmentId ? (
-            <QuietButton
-              data-testid={`computer-settings-${computer.id}`}
-              onClick={() => props.onOpenSettings(environmentId)}
-            >
-              Settings
-            </QuietButton>
-          ) : null}
+          {/* At most two buttons in sight (Wake/Sleep, Terminal); the rest in ···. */}
           <Menu>
             <MoreMenuTrigger label={`${computer.name} options`} />
             <MenuPopup align="end" side="bottom" className="min-w-48">
+              {environmentId && online && !props.active ? (
+                <MenuItem
+                  data-testid={`computer-use-${computer.id}`}
+                  onClick={() => props.onUse(environmentId)}
+                >
+                  <MousePointerClickIcon />
+                  Use this computer
+                </MenuItem>
+              ) : null}
+              {environmentId ? (
+                <MenuItem
+                  data-testid={`computer-settings-${computer.id}`}
+                  onClick={() => props.onOpenSettings(environmentId)}
+                >
+                  <SettingsIcon />
+                  Settings
+                </MenuItem>
+              ) : null}
               <MenuItem onClick={() => void copyComputerId(computer)}>
                 <CopyIcon />
                 Copy computer ID

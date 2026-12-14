@@ -45,3 +45,32 @@ export function firstToOpen<B extends { readonly disabled?: boolean }, T>(
   const tile = tiles.find((entry) => !isTileDisabled(entry));
   return tile === undefined ? null : { tile };
 }
+
+/**
+ * An installed terminal app (the store's web terminal, a "Terminal" of the
+ * person's): with one there, the built-in Terminal tile is not shown twice.
+ */
+export function isTerminalApp(tile: {
+  readonly key: string;
+  readonly name: string;
+  readonly templateId?: string | null | undefined;
+}): boolean {
+  const ids = [tile.key, tile.templateId ?? ""].map((id) => id.toLowerCase());
+  return (
+    ids.some((id) => /(^|[:/_-])(web-)?terminal($|[:/_-])/.test(id)) ||
+    tile.name.trim().toLowerCase() === "terminal"
+  );
+}
+
+/** Which built-in tiles step aside because the real app is installed (here or elsewhere). */
+export function builtInsToHide(input: {
+  readonly notetakerInstalledHere: boolean;
+  readonly notetakerElsewhere: boolean;
+  readonly terminalInstalled: boolean;
+}): ReadonlySet<"notetaker" | "terminal"> {
+  const hide = new Set<"notetaker" | "terminal">();
+  // Installed on another computer: its own tile is there; no "Coming soon" beside it.
+  if (input.notetakerElsewhere && !input.notetakerInstalledHere) hide.add("notetaker");
+  if (input.terminalInstalled) hide.add("terminal");
+  return hide;
+}

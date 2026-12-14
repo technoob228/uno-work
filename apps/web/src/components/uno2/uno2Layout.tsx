@@ -2,10 +2,13 @@
  * Calm layout primitives shared by the Uno Work 2.0 screens (Bots, Apps, AI,
  * Computers). Modeled on the native Settings pages: one centered column, a
  * quiet uppercase section label, and ONE bordered card per section with
- * `divide-y` rows — never cards inside cards, never colored side stripes.
+ * a hairline between rows — never cards inside cards, never colored side stripes.
+ * The old Settings primitives (`SettingsSection`, `SettingsRow`) draw through
+ * `Uno2Section` and `Uno2Row`, so every Settings page shares this look.
  *
- * Buttons: one solid `PrimaryButton` per view at most (foreground on
- * background, never the indigo brand fill); everything else is `QuietButton`.
+ * Buttons: one solid `PrimaryButton` per view at most, filled with the
+ * account's accent (`bg-primary`, follows Look → Accent; never a hardcoded
+ * indigo and never black-on-white); everything else is `QuietButton`.
  *
  * @module components/uno2/uno2Layout
  */
@@ -13,6 +16,7 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { MoreHorizontalIcon } from "lucide-react";
 import { type ButtonHTMLAttributes, type ReactNode, useContext } from "react";
 
+import { SIDEBAR_SECTION_LABEL_CLASS } from "../../blocks/sidebarRow";
 import { isElectron } from "../../env";
 import { cn } from "../../lib/utils";
 import type { BotProfile } from "../../uno2/types";
@@ -86,7 +90,7 @@ export function Uno2PageHeader(props: {
   return (
     <div className="flex items-end justify-between gap-6">
       <div className="min-w-0">
-        <h1 className="text-xl font-semibold tracking-[-0.01em] text-foreground">{props.title}</h1>
+        <h1 className="text-lg font-semibold tracking-[-0.01em] text-foreground">{props.title}</h1>
         <p className="mt-1 text-sm text-muted-foreground">{props.description}</p>
       </div>
       {props.action ? <div className="shrink-0">{props.action}</div> : null}
@@ -94,43 +98,98 @@ export function Uno2PageHeader(props: {
   );
 }
 
-/** Quiet uppercase label + ONE `rounded-xl border bg-card divide-y` container. */
+/**
+ * The section card body. Rows are split by a hairline on top of every row but
+ * the first (not `divide-y`, which draws under the previous row): a row that
+ * already draws its own top border (`SettingsRow`, older custom rows) then
+ * lands on the same line instead of doubling it.
+ */
+const UNO2_SECTION_BODY_CLASS =
+  "overflow-hidden rounded-xl border border-border bg-card text-card-foreground [&>*+*]:border-t [&>*+*]:border-border";
+
+/**
+ * Quiet uppercase label + ONE `rounded-xl border bg-card` container with a
+ * hairline between rows. `SettingsSection` draws through this, so a Settings
+ * page and a 2.0 screen show the same section.
+ */
 export function Uno2Section(props: {
   readonly label: string;
   readonly aside?: ReactNode;
   readonly testId?: string;
+  /** Small muted icon before the label (kept for the old Settings sections). */
+  readonly icon?: ReactNode;
+  /** Right after the label, usually an `<Explain />`. */
+  readonly labelAddon?: ReactNode;
   readonly children: ReactNode;
 }) {
   return (
     <section className="flex flex-col gap-2.5" data-testid={props.testId}>
-      <div className="flex h-5 items-center justify-between px-1">
-        <h2 className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
-          {props.label}
+      <div className="flex h-5 items-center justify-between gap-3 px-1">
+        <h2
+          className={cn(
+            SIDEBAR_SECTION_LABEL_CLASS,
+            "flex min-w-0 items-center gap-1.5 [&_svg]:shrink-0",
+          )}
+        >
+          {props.icon}
+          <span className="truncate">{props.label}</span>
+          {props.labelAddon}
         </h2>
-        {props.aside ? <div className="text-xs text-muted-foreground">{props.aside}</div> : null}
+        {props.aside ? (
+          <div className="flex min-w-0 shrink-0 items-center gap-2 text-xs text-muted-foreground">
+            {props.aside}
+          </div>
+        ) : null}
       </div>
-      <div className="overflow-hidden rounded-xl border border-border bg-card divide-y divide-border">
+      <div data-slot="uno2-section-body" className={UNO2_SECTION_BODY_CLASS}>
         {props.children}
       </div>
     </section>
   );
 }
 
-/** One row inside a section card: leading slot, title, one muted line, trailing controls. */
+/**
+ * One row inside a section card: leading slot, title, one muted line, trailing controls.
+ *
+ * `variant="setting"` is the Settings form row (what `SettingsRow` draws): the
+ * title is an `h3` that wraps instead of truncating, and on a narrow screen
+ * the control drops under the text so a wide select or input keeps its width.
+ */
 export function Uno2Row(props: {
   readonly leading?: ReactNode;
   readonly title: ReactNode;
   readonly description?: ReactNode;
   readonly trailing?: ReactNode;
   readonly testId?: string;
+  /** Right after the title, outside its truncation (reset, source icon). */
+  readonly titleAddon?: ReactNode;
+  readonly variant?: "list" | "setting";
+  readonly className?: string;
   readonly children?: ReactNode;
 }) {
+  const setting = props.variant === "setting";
+  const TitleTag = setting ? "h3" : "div";
   return (
-    <div data-testid={props.testId} className="px-5 py-3.5">
-      <div className="flex items-center gap-3.5">
+    <div data-testid={props.testId} className={cn("px-5 py-3.5", props.className)}>
+      <div
+        className={cn(
+          "flex gap-3.5",
+          setting ? "flex-col gap-3 sm:flex-row sm:items-center sm:gap-3.5" : "items-center",
+        )}
+      >
         {props.leading}
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium text-foreground">{props.title}</div>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <TitleTag
+              className={cn(
+                "text-sm font-medium text-foreground",
+                setting ? "min-w-0" : "truncate",
+              )}
+            >
+              {props.title}
+            </TitleTag>
+            {props.titleAddon}
+          </div>
           {props.description ? (
             <div className="mt-0.5 text-[13px] leading-snug text-muted-foreground">
               {props.description}
@@ -138,7 +197,14 @@ export function Uno2Row(props: {
           ) : null}
         </div>
         {props.trailing ? (
-          <div className="flex shrink-0 items-center gap-2">{props.trailing}</div>
+          <div
+            className={cn(
+              "flex shrink-0 items-center gap-2",
+              setting && "w-full sm:w-auto sm:justify-end",
+            )}
+          >
+            {props.trailing}
+          </div>
         ) : null}
       </div>
       {props.children}
@@ -155,12 +221,16 @@ export function Uno2IconTile(props: { readonly children: ReactNode }) {
   );
 }
 
+// Color-coded letter faces: a category color per bot, not the accent.
 const BOT_AVATAR_PALETTES = [
+  // palette-ok: bot face category color
   "bg-indigo-500/15 text-indigo-700 ring-indigo-500/30 dark:bg-indigo-500/28 dark:text-indigo-200 dark:ring-indigo-400/45",
   "bg-emerald-500/15 text-emerald-700 ring-emerald-500/30 dark:bg-emerald-500/28 dark:text-emerald-200 dark:ring-emerald-400/45",
   "bg-amber-500/15 text-amber-800 ring-amber-500/30 dark:bg-amber-500/26 dark:text-amber-200 dark:ring-amber-400/45",
+  // palette-ok: bot face category color
   "bg-sky-500/15 text-sky-700 ring-sky-500/30 dark:bg-sky-500/28 dark:text-sky-200 dark:ring-sky-400/45",
   "bg-rose-500/15 text-rose-700 ring-rose-500/30 dark:bg-rose-500/28 dark:text-rose-200 dark:ring-rose-400/45",
+  // palette-ok: bot face category color
   "bg-violet-500/15 text-violet-700 ring-violet-500/30 dark:bg-violet-500/28 dark:text-violet-200 dark:ring-violet-400/45",
 ] as const;
 
@@ -232,7 +302,11 @@ export function BotMonogram(props: {
   );
 }
 
-/** Switch override: respects the active accent (indigo by default). */
+/**
+ * @deprecated Adds nothing: `ui/switch` already fills with the accent
+ * (`data-checked:bg-primary`). Pass no class to `Switch`; this export goes
+ * once its last callers (BotSchedules, BotAccessKey, ConnectComputerDialog) drop it.
+ */
 export const CALM_SWITCH_CLASS = "data-checked:bg-primary";
 
 const PRIMARY_CLASS =

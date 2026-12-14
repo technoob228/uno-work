@@ -69,6 +69,7 @@ import { cn } from "../../lib/utils";
 import { useStore } from "../../store";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { Block } from "./AssistantBits";
 import {
@@ -1116,21 +1117,24 @@ function RuleRow({
         </td>
         <td className="py-1.5 pr-2">
           {canThink ? (
-            <select
+            <Select
               value={thinking ?? ""}
-              aria-label="Thinking"
-              className="rounded-md border border-border bg-background px-1.5 py-1 text-xs"
-              onChange={(event) =>
-                onChange({ effort: (event.target.value as RoutingThinking | "") || "" })
-              }
+              onValueChange={(value) => {
+                if (value !== null) onChange({ effort: (value as RoutingThinking | "") || "" });
+              }}
             >
-              <option value="">default</option>
-              {ROUTING_THINKING.map((level) => (
-                <option key={level} value={level}>
-                  {level}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger size="sm" aria-label="Thinking" className="min-w-24">
+                <SelectValue>{(value: string) => (value ? value : "default")}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value="">default</SelectItem>
+                {ROUTING_THINKING.map((level) => (
+                  <SelectItem key={level} value={level}>
+                    {level}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
           ) : (
             <span className="text-xs text-muted-foreground">—</span>
           )}

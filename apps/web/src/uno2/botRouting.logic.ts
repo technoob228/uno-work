@@ -168,6 +168,22 @@ export function routingSourceOf(model: RoutingModelId, plans: AiPlans): RoutingS
   return plans.claude ? "claude_plan" : "uno";
 }
 
+/**
+ * What a row's small print says. Chatting always goes through Uno AI: the bot
+ * service sends the conversation to the Uno AI router with the picked model
+ * (`voice.ts` → `ai.chat({ role: "voice", model_override })`), never through
+ * a personal sign-in. Doing the work and Hard problems run on the personal
+ * plan's harness when there is one, and on Uno AI when it can't
+ * (`nativeHarness.ts` falls back to `spark`) — hence "then Uno AI".
+ */
+export function routingRowSourceOf(
+  rowId: RoutingRowId,
+  model: RoutingModelId,
+  plans: AiPlans,
+): RoutingSource {
+  return rowId === "chat" ? "uno" : routingSourceOf(model, plans);
+}
+
 export const ROUTING_SOURCE_LABEL: Readonly<Record<RoutingSource, string>> = {
   claude_plan: "your Claude plan, then Uno AI",
   gemini_plan: "your Gemini plan",
@@ -235,4 +251,39 @@ export function routingSummary(choice: RoutingChoice, plans: AiPlans): string {
     `hands work to ${ROUTING_MODELS[choice.work].short}${work}, ` +
     `hard problems go to ${ROUTING_MODELS[choice.hard].short}.`
   );
+}
+
+// ── Extra rules (Advanced) ───────────────────────────────────────────────────
+
+/** Effort in plain words; "" is the service's own choice. */
+export const EFFORT_WORDS: Readonly<Record<"" | "low" | "medium" | "high" | "max", string>> = {
+  "": "Auto",
+  low: "Light",
+  medium: "Normal",
+  high: "Thorough",
+  max: "Maximum",
+};
+
+const TIER_WORDS: Readonly<Record<string, string>> = {
+  voice: "Quick reply in the chat",
+  coder: "Regular work",
+  deep: "Careful work",
+};
+
+/**
+ * How an extra rule reads in Advanced: where it sends matching tasks, in
+ * plain words. A model outside Opus / Fable / Neon (an old bot's GPT rule)
+ * is shown as it is and flagged, never changed or dropped.
+ */
+export function describeExtraRule(
+  rule: Pick<BotRoutingRule, "model" | "tier">,
+  modelLabel: (model: string | undefined) => string | null,
+): { readonly line: string; readonly outsideChoices: boolean } {
+  const label = modelLabel(rule.model);
+  if (label) {
+    const outsideChoices = routingModelOf(rule.model) === null;
+    return { line: `Runs on ${label}`, outsideChoices };
+  }
+  if (rule.model?.trim()) return { line: `Runs on ${rule.model.trim()}`, outsideChoices: true };
+  return { line: TIER_WORDS[rule.tier] ?? "Regular work", outsideChoices: false };
 }

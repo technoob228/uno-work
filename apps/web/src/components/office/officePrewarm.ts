@@ -14,6 +14,7 @@
  * Nothing here is required for Office to work: every step fails quietly and
  * the editor then loads the old way.
  */
+import { serviceWorkerContainer } from "../../lib/serviceWorkerAccess";
 import type { OfficeDocumentType } from "./officeFormats";
 import { OFFICE_ENGINE_API_PATH, officeEngineBase, probeOfficeEngine } from "./officeEngine";
 
@@ -98,12 +99,7 @@ function onSlowOrMeteredLink(): boolean {
 }
 
 function canUseServiceWorker(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    window.isSecureContext &&
-    "serviceWorker" in navigator &&
-    typeof caches !== "undefined"
-  );
+  return serviceWorkerContainer() !== null && typeof caches !== "undefined";
 }
 
 let registered: Promise<void> | null = null;
@@ -111,7 +107,7 @@ let registered: Promise<void> | null = null;
 /** Registers the engine's service worker for this engine version (once per page). */
 export function registerOfficeEngineWorker(version: string): Promise<void> {
   if (!canUseServiceWorker()) return Promise.resolve();
-  registered ??= navigator.serviceWorker
+  registered ??= serviceWorkerContainer()!
     .register(`${officeEngineBase(version)}vendor/document_editor_service_worker.js`, {
       scope: `${officeEngineBase(version)}vendor/`,
     })

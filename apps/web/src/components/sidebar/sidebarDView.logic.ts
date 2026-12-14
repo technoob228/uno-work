@@ -14,6 +14,8 @@
  * computers carry a small chip; a sleeping computer is grey.
  */
 
+import type { SidebarThreadSortOrder } from "@t3tools/contracts/settings";
+
 // ── Group levels ─────────────────────────────────────────────────────────
 
 export type SidebarGroupLevel = "computer" | "project" | "status";
@@ -234,6 +236,12 @@ export function sidebarDTitle(input: {
   }
   return parts.length === 0 ? "All chats" : `Chats · ${parts.join(" · ")}`;
 }
+
+/** How chats are ordered inside each group (shared with the legacy sidebar's sort menu). */
+export const SIDEBAR_THREAD_SORT_LABELS: Record<SidebarThreadSortOrder, string> = {
+  updated_at: "Last user message",
+  created_at: "Created at",
+};
 
 /**
  * The four ready ways the title menu offers (critics 16.10); any other order

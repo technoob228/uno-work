@@ -13,6 +13,7 @@ import {
   normalizeAISourcesSnapshot,
   orderSourcesForList,
   partitionSourcesByRail,
+  matchPlanForSource,
   planLimitsProviderOf,
   planUsedPercent,
   selectSourcesForRole,
@@ -525,7 +526,7 @@ describe("Your AI: one list, a row per account", () => {
       ),
     ).toBe("On MacBook Pro");
     expect(sourcePlaceLine(makeSource({ secret_hint: "...k9a2" }))).toBe("API key ···k9a2");
-    expect(sourcePlaceLine(makeSource({ kind: "oauth_gateway" }))).toBe("Signed in");
+    expect(sourcePlaceLine(makeSource({ kind: "oauth_gateway" }))).toBe("Kept in Uno cloud");
     const lines = [tokenVm, makeSource({ kind: "harness_host", host_kind: "mac" })].map((source) =>
       sourcePlaceLine(source),
     );
@@ -559,5 +560,46 @@ describe("Your AI: one list, a row per account", () => {
       makeSource({ id: "a1", label: "A", priority: 10 }),
     ]);
     expect(list.map((source) => source.id)).toEqual(["a1", "a2", "b"]);
+  });
+});
+
+describe("matchPlanForSource (Settings → AI rows read Home's plan limits)", () => {
+  const plan = (id: string, provider: string, environmentIds: string[]) => ({
+    account: { id, provider },
+    computers: environmentIds.map((environmentId) => ({ environmentId })),
+  });
+  const claudeMac = plan("claude:misha@example.com", "claude", ["env-mac"]);
+  const claudeWork = plan("claude:work@example.com", "claude", ["env-cloud"]);
+  const chatgpt = plan("chatgpt:default", "chatgpt", ["env-mac"]);
+
+  it("matches by the computer that keeps the sign-in first", () => {
+    const source = makeSource({ provider: "anthropic", kind: "harness_host" });
+    expect(matchPlanForSource(source, "env-cloud", [claudeMac, claudeWork, chatgpt])).toBe(
+      claudeWork,
+    );
+  });
+
+  it("then by the email in the row, then the only plan of that provider", () => {
+    const named = makeSource({
+      provider: "anthropic",
+      kind: "oauth_gateway",
+      account_tag: "misha@example.com",
+    });
+    expect(matchPlanForSource(named, null, [claudeWork, claudeMac])).toBe(claudeMac);
+    const openai = makeSource({ provider: "openai", kind: "oauth_gateway" });
+    expect(matchPlanForSource(openai, null, [claudeMac, chatgpt])).toBe(chatgpt);
+  });
+
+  it("says nothing when it can't tell, or for an API key", () => {
+    const unnamed = makeSource({ provider: "anthropic", kind: "oauth_gateway", account_tag: "x" });
+    expect(matchPlanForSource(unnamed, null, [claudeMac, claudeWork])).toBeNull();
+    expect(
+      matchPlanForSource(makeSource({ provider: "anthropic", kind: "api_key" }), null, [claudeMac]),
+    ).toBeNull();
+    expect(
+      matchPlanForSource(makeSource({ provider: "gemini", kind: "oauth_gateway" }), null, [
+        claudeMac,
+      ]),
+    ).toBeNull();
   });
 });

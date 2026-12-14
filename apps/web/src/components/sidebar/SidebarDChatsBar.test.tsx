@@ -118,3 +118,25 @@ describe("SidebarDNewChatButton (T65, Misha 24.11)", () => {
     expect(html).not.toContain("<kbd");
   });
 });
+
+describe("SidebarDChatsBar as Work 2.0's Threads icon", () => {
+  it("is one quiet icon (no title, no funnel), with × only while filtered", () => {
+    const html = renderToStaticMarkup(
+      <SidebarDChatsBar
+        {...base}
+        variant="icon"
+        threadSortOrder="updated_at"
+        onThreadSortOrderChange={() => {}}
+      />,
+    );
+    expect(html).toContain('data-testid="sidebar-d-view-trigger"');
+    expect(html).toContain("sort, group and filter threads");
+    expect(html).not.toContain("<li");
+    expect(html).not.toContain("All chats</span>");
+    expect(html.match(/<button/g)?.length).toBe(1);
+    const filtered = renderToStaticMarkup(
+      <SidebarDChatsBar {...base} variant="icon" pickedProjects={["landing"]} />,
+    );
+    expect(filtered).toContain("sidebar-d-clear-filter");
+  });
+});
