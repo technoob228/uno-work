@@ -17,9 +17,18 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const isDevelopment = Boolean(process.env.VITE_DEV_SERVER_URL);
-const APP_DISPLAY_NAME = isDevelopment ? "Uno Work (Dev)" : "Uno Work";
-const APP_BUNDLE_ID = isDevelopment ? "xyz.getuno.work.dev" : "xyz.getuno.work";
-const LAUNCHER_VERSION = 2;
+const isStageFlavor = process.env.UNO_WORK_DESKTOP_FLAVOR?.trim().toLowerCase() === "stage";
+const APP_DISPLAY_NAME = isStageFlavor
+  ? "Uno Work (Stage)"
+  : isDevelopment
+    ? "Uno Work (Dev)"
+    : "Uno Work";
+const APP_BUNDLE_ID = isStageFlavor
+  ? "xyz.getuno.work.stage"
+  : isDevelopment
+    ? "xyz.getuno.work.dev"
+    : "xyz.getuno.work";
+const LAUNCHER_VERSION = 3;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const desktopDir = resolve(__dirname, "..");
@@ -133,13 +142,16 @@ function buildMacLauncher(electronBinaryPath) {
   const runtimeDir = join(desktopDir, ".electron-runtime");
   const targetAppBundlePath = join(runtimeDir, `${APP_DISPLAY_NAME}.app`);
   const targetBinaryPath = join(targetAppBundlePath, "Contents", "MacOS", "Electron");
-  const iconPath = isDevelopment ? ensureDevelopmentIconIcns(runtimeDir) : defaultIconPath;
+  const iconPath =
+    isDevelopment || isStageFlavor ? ensureDevelopmentIconIcns(runtimeDir) : defaultIconPath;
   const metadataPath = join(runtimeDir, "metadata.json");
 
   mkdirSync(runtimeDir, { recursive: true });
 
   const expectedMetadata = {
     launcherVersion: LAUNCHER_VERSION,
+    appDisplayName: APP_DISPLAY_NAME,
+    appBundleId: APP_BUNDLE_ID,
     sourceAppBundlePath,
     sourceAppMtimeMs: statSync(sourceAppBundlePath).mtimeMs,
     iconMtimeMs: statSync(iconPath).mtimeMs,
