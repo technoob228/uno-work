@@ -182,9 +182,9 @@ export function resolveElectronPath() {
     return electronBinaryPath;
   }
 
-  // Dev launches do not need a renamed app bundle badly enough to risk breaking
-  // Electron helper resource lookup on macOS.
-  if (isDevelopment) {
+  // Dev and stage launches from the repo use the stock Electron bundle directly
+  // so macOS Electron Framework symlinks (icudtl.dat, helpers) stay intact.
+  if (isDevelopment || isStageFlavor) {
     return electronBinaryPath;
   }
 
