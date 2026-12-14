@@ -507,7 +507,9 @@ export interface SendBotMessageResponse {
   readonly reply: BotMessage | null;
   readonly user_message?: BotMessage;
   readonly queued?: boolean;
+  readonly coalesced_into_turn?: string;
   readonly mode?: "reply" | "hold" | "no_reply";
+  readonly drain_scheduled?: { readonly scheduled?: boolean };
   readonly spawned_tasks: readonly BotTask[];
   readonly steered_tasks: readonly string[];
   readonly memory_updates: readonly MemoryFact[];

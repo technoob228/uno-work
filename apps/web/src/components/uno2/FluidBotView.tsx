@@ -515,7 +515,7 @@ export function FluidBotView(props: {
     if (botId) writeLastBotId(botId);
   }, [botId]);
 
-  // Subscribe to queued-reply waiting state (survives Home → Bot navigation, 45s cap).
+  // Subscribe to queued-reply waiting state (survives Home → Bot navigation, 120s cap).
   const awaitingReply = useSyncExternalStore(
     subscribeBotAwaitingReply,
     () => getBotAwaitingReply(botId),
@@ -523,6 +523,7 @@ export function FluidBotView(props: {
   );
 
   const [inFlightCount, setInFlightCount] = useState(0);
+  const inFlightCountRef = useRef(0);
   const [inFlightStartedAt, setInFlightStartedAt] = useState<string | null>(null);
   const [optimisticMessages, setOptimisticMessages] = useState<readonly OptimisticUserMessage[]>(
     [],
@@ -600,12 +601,13 @@ export function FluidBotView(props: {
     setHasMoreEarlier(true);
     setLoadingEarlier(false);
     setInFlightCount(0);
+    inFlightCountRef.current = 0;
     setInFlightStartedAt(null);
     setFocusChatMode("peek");
     timelineFollow.followEnd();
   }, [botId, timelineFollow]);
 
-  // Expire awaiting-reply indicator automatically after the 45s timeout window.
+  // Expire awaiting-reply indicator automatically after the 120s timeout window.
   useEffect(() => {
     if (!botId || !awaitingReply) return;
     const remaining = awaitingReply.expiresAtMs - Date.now();
@@ -814,7 +816,8 @@ export function FluidBotView(props: {
     const baselineBotSeq = maxBotMessageSeq(liveStreamMessages);
     const optimisticId = addOptimisticUserMessage(trimmed);
     const startedAt = new Date().toISOString();
-    setInFlightCount((count) => count + 1);
+    inFlightCountRef.current += 1;
+    setInFlightCount(inFlightCountRef.current);
     setInFlightStartedAt((prev) => prev ?? startedAt);
     timelineFollow.followEnd();
     if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
@@ -828,9 +831,14 @@ export function FluidBotView(props: {
           ...(panel.activePanel ? { active_panel: panel.activePanel } : {}),
         },
       });
-      if ((res.queued === true || res.reply === null) && res.mode !== "no_reply") {
+      if (res.drain_scheduled?.scheduled === true) {
+        markBotAwaitingReply(targetBotId, {
+          baselineBotSeq: Math.max(baselineBotSeq, res.reply?.seq ?? 0),
+          startedAt,
+        });
+      } else if ((res.queued === true || res.reply === null) && res.mode !== "no_reply") {
         markBotAwaitingReply(targetBotId, { baselineBotSeq, startedAt });
-      } else {
+      } else if (res.mode === "no_reply" || inFlightCountRef.current <= 1) {
         clearBotAwaitingReply(targetBotId);
       }
       return true;
@@ -849,11 +857,9 @@ export function FluidBotView(props: {
       toastManager.add({ type: "error", title: "Message not sent", description: errorText(error) });
       return false;
     } finally {
-      setInFlightCount((count) => {
-        const next = Math.max(0, count - 1);
-        if (next === 0) setInFlightStartedAt(null);
-        return next;
-      });
+      inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
+      setInFlightCount(inFlightCountRef.current);
+      if (inFlightCountRef.current === 0) setInFlightStartedAt(null);
     }
   };
 

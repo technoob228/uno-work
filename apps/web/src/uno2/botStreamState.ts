@@ -1,7 +1,7 @@
 /**
  * Pure state helpers for Fluid Bot conversations:
  * - Optimistic user message merging & deduplication against server stream
- * - Per-bot awaiting-reply tracker (survives Home → Bot navigation; 45s cap)
+ * - Per-bot awaiting-reply tracker (survives Home → Bot navigation; 120s cap)
  * - Choice card question deduplication against `message.text`
  * - Attached fenced-file parsing for compact chips inside user bubbles
  * - Per-bot sessionStorage draft persistence
@@ -164,9 +164,9 @@ export function patchBotStreamCache(
   };
 }
 
-// ── Awaiting queued reply across routes (45s window) ─────────────────────────
+// ── Awaiting queued reply across routes (120s window) ────────────────────────
 
-export const AWAITING_REPLY_TIMEOUT_MS = 45_000;
+export const AWAITING_REPLY_TIMEOUT_MS = 120_000;
 
 export interface AwaitingBotReply {
   readonly startedAt: string;

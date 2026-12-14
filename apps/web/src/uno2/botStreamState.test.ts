@@ -115,7 +115,7 @@ describe("botStreamState", () => {
     ]);
   });
 
-  it("tracks awaiting queued replies with a 45s timeout and clears cleanly", () => {
+  it("tracks awaiting queued replies with a 120s timeout and clears cleanly", () => {
     const t0 = 1_700_000_000_000;
     markBotAwaitingReply("cooper", { baselineBotSeq: 5, nowMs: t0 });
     expect(getBotAwaitingReply("cooper", t0 + 1_000)?.baselineBotSeq).toBe(5);
