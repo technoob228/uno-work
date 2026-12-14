@@ -221,7 +221,7 @@ const MAIN_NAV: ReadonlyArray<{
 ];
 
 /**
- * Uno Work 2.0 Settings (Pass 4): five flat pages, never leaving `/settings/*`.
+ * Uno Work 2.0 Settings (Pass 4): six flat pages, never leaving `/settings/*`.
  * Everything the 38 old routes did folds into one of them; Dev mode adds one
  * `Advanced` entry (the Developer page lists the raw pages), not 26 rows.
  */
@@ -229,6 +229,7 @@ export const V2_SETTINGS_PATHS = {
   account: "/settings/account",
   ai: "/settings/ai",
   computers: "/settings/computers",
+  network: "/settings/network",
   connectors: "/settings/connectors",
   app: "/settings/app/general",
   advanced: "/settings/developer",
@@ -238,6 +239,8 @@ export const V2_SETTINGS_NAV_ENTRIES: ReadonlyArray<SettingsNavEntry> = [
   { label: "Account", to: V2_SETTINGS_PATHS.account, icon: CircleUserIcon },
   { label: "AI", to: V2_SETTINGS_PATHS.ai, icon: SparklesIcon },
   { label: "Computers", to: V2_SETTINGS_PATHS.computers, icon: MonitorIcon },
+  // Network spec 14.12: the account's exits, its own page — not "under the machines".
+  { label: "Network", to: V2_SETTINGS_PATHS.network, icon: GlobeIcon },
   { label: "Connectors", to: V2_SETTINGS_PATHS.connectors, icon: BlocksIcon },
   { label: "App", to: V2_SETTINGS_PATHS.app, icon: Settings2Icon },
 ];
@@ -248,7 +251,7 @@ const V2_ADVANCED_ENTRY: SettingsNavEntry = {
   icon: CodeIcon,
 };
 
-/** The five unified pages: they carry their own header, no scope line above it. */
+/** The six unified pages: they carry their own header, no scope line above it. */
 export function isV2UnifiedSettingsPath(pathname: string): boolean {
   return V2_SETTINGS_NAV_ENTRIES.some((entry) => entry.to === pathname);
 }
@@ -281,7 +284,7 @@ const V2_ADVANCED_PATHS: ReadonlySet<string> = new Set([
   "/settings/vault",
 ]);
 
-/** Which of the five pages (or Advanced) a Work 2.0 Settings path belongs to. */
+/** Which of the six pages (or Advanced) a Work 2.0 Settings path belongs to. */
 function v2ActiveSettingsNavPath(pathname: string): string {
   const section = /^\/settings\/environment\/[^/]+\/([^/]+)/.exec(pathname)?.[1];
   if (section !== undefined) {
@@ -298,6 +301,7 @@ function v2ActiveSettingsNavPath(pathname: string): string {
     }
   }
   if (pathname === V2_SETTINGS_PATHS.account) return V2_SETTINGS_PATHS.account;
+  if (pathname === V2_SETTINGS_PATHS.network) return V2_SETTINGS_PATHS.network;
   if (pathname === V2_SETTINGS_PATHS.connectors) return V2_SETTINGS_PATHS.connectors;
   if (V2_AI_PATHS.has(pathname)) return V2_SETTINGS_PATHS.ai;
   if (V2_COMPUTER_PATHS.has(pathname)) return V2_SETTINGS_PATHS.computers;
@@ -369,7 +373,7 @@ export function buildSettingsNavGroups(input: {
   readonly mode?: "classic" | "simple" | "developer";
 }): ReadonlyArray<SettingsNavGroup> {
   const unoWorkV2 = input.isFlagEnabled("unoWorkV2");
-  // Work 2.0: one flat list of five pages; Dev mode adds Advanced, nothing more.
+  // Work 2.0: one flat list of six pages; Dev mode adds Advanced, nothing more.
   // "classic" (the Developer page's own list of raw pages) is unchanged below.
   if (unoWorkV2 && input.mode !== "classic") {
     return [

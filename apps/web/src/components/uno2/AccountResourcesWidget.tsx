@@ -24,6 +24,7 @@ import { isInvisibleBaseHost, useConnectedComputersSummary } from "../../uno2/us
 import type { ConnectedComputer } from "../../uno2/types";
 import { dotClass, MiniBar, statusWords, useLive } from "../computer/home/ComputersOverview";
 import { accountReachable, subscriptionQuery } from "../myuno/myUnoQueries";
+import { NetworkDownLine } from "./NetworkDownLine";
 
 /** At most this many computer rows; the rest is one "+N more" line. */
 export const RESOURCES_MAX_ROWS = 4;
@@ -154,30 +155,38 @@ export function AccountResourcesWidget() {
   const rows = shown.slice(0, RESOURCES_MAX_ROWS);
   const more = shown.length - rows.length;
 
+  // A card with two targets: the computers (Settings → Computers) and, only
+  // when an exit stopped, the network line (Settings → Network).
   return (
-    <button
-      type="button"
-      onClick={() => void navigate({ to: "/settings/computers" })}
+    <div
       data-testid="account-resources-widget"
-      className="group flex w-full cursor-pointer flex-col rounded-xl border border-border bg-card/70 px-4 pt-3 pb-1.5 text-left transition-colors hover:border-foreground/20 hover:bg-card"
+      className="flex w-full flex-col rounded-xl border border-border bg-card/70 px-4 pt-3 pb-1.5 transition-colors hover:border-foreground/20 hover:bg-card"
     >
-      <span className="flex items-center justify-between gap-2 pb-1">
-        <span className="text-[13px] font-medium text-foreground">Resources</span>
-        <ChevronRightIcon className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
-      </span>
-      <span className="flex flex-col divide-y divide-border/60">
-        {rows.length === 0 ? (
-          <span className="py-2 text-xs text-muted-foreground" data-testid="resources-empty">
-            No computers connected
-          </span>
-        ) : (
-          rows.map((computer) => <ComputerRow key={computer.id} computer={computer} />)
-        )}
-        {more > 0 ? (
-          <span className="py-2 text-[11px] text-muted-foreground">+{more} more</span>
-        ) : null}
-        <PlanRow computerCount={shown.length} />
-      </span>
-    </button>
+      <button
+        type="button"
+        onClick={() => void navigate({ to: "/settings/computers" })}
+        data-testid="account-resources-computers"
+        className="group flex w-full cursor-pointer flex-col text-left"
+      >
+        <span className="flex items-center justify-between gap-2 pb-1">
+          <span className="text-[13px] font-medium text-foreground">Resources</span>
+          <ChevronRightIcon className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
+        </span>
+        <span className="flex flex-col divide-y divide-border/60">
+          {rows.length === 0 ? (
+            <span className="py-2 text-xs text-muted-foreground" data-testid="resources-empty">
+              No computers connected
+            </span>
+          ) : (
+            rows.map((computer) => <ComputerRow key={computer.id} computer={computer} />)
+          )}
+          {more > 0 ? (
+            <span className="py-2 text-[11px] text-muted-foreground">+{more} more</span>
+          ) : null}
+          <PlanRow computerCount={shown.length} />
+        </span>
+      </button>
+      <NetworkDownLine />
+    </div>
   );
 }

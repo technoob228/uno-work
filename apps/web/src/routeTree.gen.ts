@@ -20,6 +20,7 @@ import { Route as SettingsSourceControlRouteImport } from './routes/settings.sou
 import { Route as SettingsSkillsRouteImport } from './routes/settings.skills'
 import { Route as SettingsSecurityRouteImport } from './routes/settings.security'
 import { Route as SettingsProjectsRouteImport } from './routes/settings.projects'
+import { Route as SettingsNetworkRouteImport } from './routes/settings.network'
 import { Route as SettingsMyComputerRouteImport } from './routes/settings.my-computer'
 import { Route as SettingsKeyboardRouteImport } from './routes/settings.keyboard'
 import { Route as SettingsGeneralRouteImport } from './routes/settings.general'
@@ -133,6 +134,11 @@ const SettingsSecurityRoute = SettingsSecurityRouteImport.update({
 const SettingsProjectsRoute = SettingsProjectsRouteImport.update({
   id: '/projects',
   path: '/projects',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsNetworkRoute = SettingsNetworkRouteImport.update({
+  id: '/network',
+  path: '/network',
   getParentRoute: () => SettingsRoute,
 } as any)
 const SettingsMyComputerRoute = SettingsMyComputerRouteImport.update({
@@ -489,6 +495,7 @@ export interface FileRoutesByFullPath {
   '/settings/general': typeof SettingsGeneralRoute
   '/settings/keyboard': typeof SettingsKeyboardRoute
   '/settings/my-computer': typeof SettingsMyComputerRoute
+  '/settings/network': typeof SettingsNetworkRoute
   '/settings/projects': typeof SettingsProjectsRoute
   '/settings/security': typeof SettingsSecurityRoute
   '/settings/skills': typeof SettingsSkillsRoute
@@ -558,6 +565,7 @@ export interface FileRoutesByTo {
   '/settings/general': typeof SettingsGeneralRoute
   '/settings/keyboard': typeof SettingsKeyboardRoute
   '/settings/my-computer': typeof SettingsMyComputerRoute
+  '/settings/network': typeof SettingsNetworkRoute
   '/settings/projects': typeof SettingsProjectsRoute
   '/settings/security': typeof SettingsSecurityRoute
   '/settings/skills': typeof SettingsSkillsRoute
@@ -631,6 +639,7 @@ export interface FileRoutesById {
   '/settings/general': typeof SettingsGeneralRoute
   '/settings/keyboard': typeof SettingsKeyboardRoute
   '/settings/my-computer': typeof SettingsMyComputerRoute
+  '/settings/network': typeof SettingsNetworkRoute
   '/settings/projects': typeof SettingsProjectsRoute
   '/settings/security': typeof SettingsSecurityRoute
   '/settings/skills': typeof SettingsSkillsRoute
@@ -706,6 +715,7 @@ export interface FileRouteTypes {
     | '/settings/general'
     | '/settings/keyboard'
     | '/settings/my-computer'
+    | '/settings/network'
     | '/settings/projects'
     | '/settings/security'
     | '/settings/skills'
@@ -775,6 +785,7 @@ export interface FileRouteTypes {
     | '/settings/general'
     | '/settings/keyboard'
     | '/settings/my-computer'
+    | '/settings/network'
     | '/settings/projects'
     | '/settings/security'
     | '/settings/skills'
@@ -847,6 +858,7 @@ export interface FileRouteTypes {
     | '/settings/general'
     | '/settings/keyboard'
     | '/settings/my-computer'
+    | '/settings/network'
     | '/settings/projects'
     | '/settings/security'
     | '/settings/skills'
@@ -965,6 +977,13 @@ declare module '@tanstack/react-router' {
       path: '/projects'
       fullPath: '/settings/projects'
       preLoaderRoute: typeof SettingsProjectsRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/network': {
+      id: '/settings/network'
+      path: '/network'
+      fullPath: '/settings/network'
+      preLoaderRoute: typeof SettingsNetworkRouteImport
       parentRoute: typeof SettingsRoute
     }
     '/settings/my-computer': {
@@ -1546,6 +1565,7 @@ interface SettingsRouteChildren {
   SettingsGeneralRoute: typeof SettingsGeneralRoute
   SettingsKeyboardRoute: typeof SettingsKeyboardRoute
   SettingsMyComputerRoute: typeof SettingsMyComputerRoute
+  SettingsNetworkRoute: typeof SettingsNetworkRoute
   SettingsProjectsRoute: typeof SettingsProjectsRoute
   SettingsSecurityRoute: typeof SettingsSecurityRoute
   SettingsSkillsRoute: typeof SettingsSkillsRoute
@@ -1577,6 +1597,7 @@ const SettingsRouteChildren: SettingsRouteChildren = {
   SettingsGeneralRoute: SettingsGeneralRoute,
   SettingsKeyboardRoute: SettingsKeyboardRoute,
   SettingsMyComputerRoute: SettingsMyComputerRoute,
+  SettingsNetworkRoute: SettingsNetworkRoute,
   SettingsProjectsRoute: SettingsProjectsRoute,
   SettingsSecurityRoute: SettingsSecurityRoute,
   SettingsSkillsRoute: SettingsSkillsRoute,

@@ -1,0 +1,192 @@
+/**
+ * Settings → Network (spec 14.12): one list of exits, one Add exit, Who uses
+ * what folded, the Home line only when an exit stopped — and none of the
+ * words that scare people on the first level.
+ */
+import type { NetworkState } from "@t3tools/contracts";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("../../environments/primary", () => ({ usePrimaryEnvironmentId: () => "env-1" }));
+
+const { NetworkSettingsView } = await import("./NetworkSettings");
+const { NetworkDownLine } = await import("./NetworkDownLine");
+const { addExitVerdict } = await import("./NetworkAddExitDialog");
+const { buildNetworkModel, recognizeExit } = await import("../../uno2/networkExits.logic");
+
+const BASE: NetworkState = {
+  available: true,
+  tunnel: true,
+  enabled: false,
+  status: "off",
+  exitId: null,
+  exits: [
+    {
+      id: "uno-7",
+      kind: "uno",
+      label: "Germany",
+      country: "DE",
+      city: "Frankfurt",
+      address: "185.0.0.12",
+      latencyMs: null,
+      online: false,
+      addressType: "clean",
+      protocols: [],
+      note: "Coming soon",
+    },
+    {
+      id: "config-1",
+      kind: "config",
+      label: "Office VPN",
+      country: null,
+      city: null,
+      address: null,
+      latencyMs: null,
+      online: true,
+      addressType: "unknown",
+      protocols: ["wireguard"],
+      removable: true,
+    },
+  ],
+  protocol: "auto",
+  activeProtocol: null,
+  computers: [{ id: "env-1", name: "uno-work", current: true, kind: "cloud", status: "off" }],
+  permission: "granted",
+  otherVpn: null,
+  since: null,
+  proxy: null,
+  canImport: true,
+};
+
+const DOWN: NetworkState = {
+  ...BASE,
+  enabled: true,
+  status: "down",
+  exitId: "config-1",
+  computers: [{ id: "env-1", name: "uno-work", current: true, kind: "cloud", status: "down" }],
+};
+
+const noop = () => {};
+
+function view(state: NetworkState, assignmentsOpen = false) {
+  return renderToStaticMarkup(
+    <NetworkSettingsView
+      model={buildNetworkModel({ daemon: state, account: null })}
+      loading={false}
+      busy={false}
+      onAdd={noop}
+      onOpenExit={noop}
+      onAssign={noop}
+      assignmentsOpen={assignmentsOpen}
+    />,
+  );
+}
+
+const withQuery = (node: ReactNode, client: QueryClient) =>
+  renderToStaticMarkup(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
+
+describe("Settings → Network", () => {
+  it("shows one sentence, the exits as one list and Add exit — nothing scary, no 'soon'", () => {
+    const html = view(BASE);
+    expect(html).toContain("Everything goes out through Germany.");
+    expect(html).toContain('data-testid="network-exit-uno-7"');
+    expect(html).toContain('data-testid="network-exit-config-1"');
+    expect(html).toContain(">Clean<");
+    expect(html).toContain(">Not checked<");
+    expect(html).toContain("On uno-work");
+    expect(html).toContain("Add exit");
+    expect(html).not.toMatch(/soon|egress|gateway|peer|protocol|proxy/i);
+    expect(html).not.toMatch(/border-l-\d|inset 2px 0 0/);
+    // No inputs on the first level.
+    expect(html).not.toMatch(/<input|<textarea/);
+    // Who uses what is folded and says Automatic.
+    expect(html).toContain("Who uses what");
+    expect(html).not.toContain('data-testid="network-assignment-env-1"');
+  });
+
+  it("opens Who uses what with this computer on Automatic", () => {
+    const html = view(BASE, true);
+    expect(html).toContain('data-testid="network-assignment-env-1"');
+    expect(html).toContain("Automatic");
+    expect(html).toContain("· this computer");
+  });
+
+  it("says when an exit stopped, in the headline and on the row", () => {
+    const html = view(DOWN);
+    expect(html).toContain(
+      "Office VPN isn&#x27;t answering. This computer is offline until it&#x27;s back.",
+    );
+    expect(html).toContain("Not answering · 1 computer offline");
+    expect(html).toContain('data-state="down"');
+  });
+
+  it("with no Uno addresses: the data center and one line about clean ones", () => {
+    const html = view({ ...BASE, exits: [] });
+    expect(html).toContain("Uno data center");
+    expect(html).toContain(">Datacenter<");
+    expect(html).toContain("Clean addresses come with paid plans.");
+  });
+});
+
+describe("Home → Resources' network line", () => {
+  it("is there only while an exit with computers on it is down", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(["uno-network", "env-1"], BASE);
+    expect(withQuery(<NetworkDownLine />, client)).toBe("");
+    client.setQueryData(["uno-network", "env-1"], DOWN);
+    const html = withQuery(<NetworkDownLine />, client);
+    expect(html).toContain("Office VPN exit is down · this computer offline");
+    expect(html).not.toMatch(/border-l-\d|inset 2px 0 0/);
+  });
+});
+
+describe("Add exit's verdict", () => {
+  const context = {
+    canAddProxy: true,
+    canAddConfig: true,
+    thisComputer: "uno-work",
+    savedProxy: null,
+    accountOpen: false,
+  };
+
+  it("a proxy: what it is and where it works; replacing the saved one is said", () => {
+    const pasted = recognizeExit("socks5://a:b@1.2.3.4:1080");
+    expect(addExitVerdict(pasted, context)).toEqual({
+      lines: ["SOCKS5 · 1.2.3.4:1080 · with login", "Works on uno-work only."],
+      tone: "muted",
+      ok: true,
+    });
+    expect(addExitVerdict(pasted, { ...context, savedProxy: "old:1" }).lines).toContain(
+      "Replaces your proxy old:1.",
+    );
+  });
+
+  it("1b: a SOCKS5 / HTTP proxy goes to the account; HTTPS stays on this computer", () => {
+    const open = { ...context, accountOpen: true, savedProxy: "old:1" };
+    expect(addExitVerdict(recognizeExit("socks5://1.2.3.4:1080"), open).lines).toEqual([
+      "SOCKS5 · 1.2.3.4:1080",
+      "Any computer of your account can use it.",
+    ]);
+    expect(addExitVerdict(recognizeExit("https://1.2.3.4:8443"), open).lines).toContain(
+      "Works on uno-work only.",
+    );
+  });
+
+  it("says 'coming soon' calmly, and refuses configs this computer can't run", () => {
+    expect(addExitVerdict(recognizeExit("vless://x@h:443"), context)).toEqual({
+      lines: ["VLESS Reality is coming soon. Nothing was saved."],
+      tone: "error",
+      ok: false,
+    });
+    const wg = recognizeExit("[Interface]\nPrivateKey = k\n[Peer]\nPublicKey = p");
+    expect(addExitVerdict(wg, { ...context, canAddConfig: false })).toMatchObject({
+      ok: false,
+      lines: [
+        "Uno Work on uno-work can't use WireGuard configs yet. Update it. Nothing was saved.",
+      ],
+    });
+  });
+});

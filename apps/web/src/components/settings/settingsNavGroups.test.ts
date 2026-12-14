@@ -165,7 +165,7 @@ describe("settings nav with Uno Work 2.0 (five flat pages)", () => {
   const build = (mode: "simple" | "developer" | "classic", machine = BOX) =>
     buildSettingsNavGroups({ isWebApp: false, isFlagEnabled: allFlagsOn, machine, mode });
 
-  it("is exactly five flat items, in one group without a heading", () => {
+  it("is exactly six flat items, in one group without a heading", () => {
     const groups = build("simple");
     expect(groups).toHaveLength(1);
     expect(groups[0]!.heading).toBe("");
@@ -173,10 +173,11 @@ describe("settings nav with Uno Work 2.0 (five flat pages)", () => {
       ["Account", "/settings/account"],
       ["AI", "/settings/ai"],
       ["Computers", "/settings/computers"],
+      ["Network", "/settings/network"],
       ["Connectors", "/settings/connectors"],
       ["App", "/settings/app/general"],
     ]);
-    expect(V2_SETTINGS_NAV_ENTRIES).toHaveLength(5);
+    expect(V2_SETTINGS_NAV_ENTRIES).toHaveLength(6);
   });
 
   it("never leaves Settings", () => {
@@ -190,7 +191,7 @@ describe("settings nav with Uno Work 2.0 (five flat pages)", () => {
     const groups = build("developer");
     expect(groups).toHaveLength(1);
     const entries = groups[0]!.entries;
-    expect(entries).toHaveLength(6);
+    expect(entries).toHaveLength(7);
     expect(entries.at(-1)).toMatchObject({ label: "Advanced", to: "/settings/developer" });
     expect(entries.some((entry) => entry.to.startsWith("/settings/environment/"))).toBe(false);
   });
@@ -222,6 +223,7 @@ describe("settings nav with Uno Work 2.0 (five flat pages)", () => {
       ["/settings/environment/e/archived", "/settings/computers"],
       ["/settings/environment/e/general", "/settings/computers"],
       ["/settings/environment/e/projects", "/settings/computers"],
+      ["/settings/network", "/settings/network"],
       ["/settings/connectors", "/settings/connectors"],
       ["/settings/app/general", "/settings/app/general"],
       ["/settings/general", "/settings/app/general"],

@@ -1,0 +1,596 @@
+import type { NetworkExit, NetworkState } from "@t3tools/contracts";
+import { describe, expect, it } from "vitest";
+
+import type { AccountNetworkSnapshot } from "./accountNetworkClient";
+import {
+  AUTOMATIC,
+  buildNetworkModel,
+  daemonChangeFor,
+  exitStatusWords,
+  planAssignment,
+  recognizeExit,
+  restoreAfterImport,
+  usageWords,
+} from "./networkExits.logic";
+
+const OFF: NetworkState = {
+  available: true,
+  tunnel: true,
+  enabled: false,
+  status: "off",
+  exitId: null,
+  exits: [],
+  protocol: "auto",
+  activeProtocol: null,
+  computers: [{ id: "env-1", name: "uno-work", current: true, kind: "cloud", status: "off" }],
+  permission: "granted",
+  otherVpn: null,
+  since: null,
+  proxy: null,
+  canImport: true,
+};
+
+function exit(partial: Partial<NetworkExit> & Pick<NetworkExit, "id" | "kind">): NetworkExit {
+  return {
+    label: partial.id,
+    country: null,
+    city: null,
+    address: null,
+    latencyMs: null,
+    online: true,
+    addressType: "unknown",
+    protocols: [],
+    ...partial,
+  };
+}
+
+const GERMANY = exit({
+  id: "uno-7",
+  kind: "uno",
+  label: "Germany",
+  country: "DE",
+  city: "Frankfurt",
+  address: "185.0.0.12",
+  addressType: "clean",
+  online: false,
+  note: "Coming soon",
+});
+const FRANCE = exit({
+  id: "uno-8",
+  kind: "uno",
+  label: "France",
+  country: "FR",
+  address: "91.0.0.40",
+  addressType: "clean",
+  online: false,
+  note: "Coming soon",
+});
+const PROXY = exit({ id: "proxy", kind: "proxy", label: "proxy.example.com" });
+const OFFICE = exit({
+  id: "config-ab12",
+  kind: "config",
+  label: "Office VPN",
+  protocols: ["amneziawg"],
+  removable: true,
+});
+const NOT_SET_UP_BOX = exit({
+  id: "box-12",
+  kind: "computer",
+  label: "build-box",
+  online: true,
+  note: "Uno sets it up when you pick it",
+});
+
+const PROXY_INFO = {
+  scheme: "socks5" as const,
+  host: "proxy.example.com",
+  port: 1080,
+  username: "me",
+  hasPassword: true,
+  skip: [],
+  alwaysDirect: [],
+  check: null,
+};
+
+describe("one list of the account's exits", () => {
+  it("with nothing at all: the Uno data center and the clean-address offer", () => {
+    const model = buildNetworkModel({ daemon: OFF, account: null });
+    expect(model.exits.map((e) => e.id)).toEqual(["dc"]);
+    expect(model.headline).toBe("Everything goes out through the Uno data center.");
+    expect(model.offerClean).toBe(true);
+    expect(model.alert).toBeNull();
+  });
+
+  it("one Uno address: shown as ready (never 'soon'), the sentence names it", () => {
+    const model = buildNetworkModel({ daemon: { ...OFF, exits: [GERMANY] }, account: null });
+    expect(model.exits.map((e) => [e.id, e.kind, e.state])).toEqual([
+      ["uno-7", "uno_clean", "ready"],
+    ]);
+    expect(model.exits[0]!.note).toBeNull();
+    expect(model.exits[0]!.usedBy).toBeNull();
+    expect(model.headline).toBe("Everything goes out through Germany.");
+    expect(model.offerClean).toBe(false);
+  });
+
+  it("several addresses: the general sentence", () => {
+    const model = buildNetworkModel({
+      daemon: { ...OFF, exits: [GERMANY, FRANCE] },
+      account: null,
+    });
+    expect(model.headline).toBe("Everything goes out through Uno addresses.");
+  });
+
+  it("hides cloud computers that aren't set up as exits", () => {
+    const model = buildNetworkModel({
+      daemon: { ...OFF, exits: [GERMANY, NOT_SET_UP_BOX] },
+      account: null,
+    });
+    expect(model.exits.some((e) => e.id === "box-12")).toBe(false);
+    const ready = buildNetworkModel({
+      daemon: { ...OFF, exits: [GERMANY, { ...NOT_SET_UP_BOX, address: "5.6.7.8", note: null }] },
+      account: null,
+    });
+    expect(ready.exits.find((e) => e.id === "box-12")?.kind).toBe("computer");
+  });
+
+  it("own proxy and config live on this computer only; a proxy that failed its check is down but takes nobody offline", () => {
+    const model = buildNetworkModel({
+      daemon: {
+        ...OFF,
+        exits: [GERMANY, OFFICE, PROXY],
+        proxy: { ...PROXY_INFO, check: { status: "failed", reason: "No answer", at: "x" } },
+      },
+      account: null,
+    });
+    const proxy = model.exits.find((e) => e.id === "proxy")!;
+    const office = model.exits.find((e) => e.id === "config-ab12")!;
+    expect(proxy).toMatchObject({
+      kind: "own_proxy",
+      onlyOn: "uno-work",
+      type: "socks5",
+      state: "down",
+    });
+    expect(office).toMatchObject({ kind: "own_tunnel", onlyOn: "uno-work", type: "amneziawg" });
+    expect(usageWords(office)).toBe("Not used");
+    expect(exitStatusWords(proxy)).toBe("Not answering");
+    expect(model.alert).toBeNull();
+    expect(model.savedProxy).toBe("proxy.example.com:1080");
+    // Order: Uno first, then own tunnels, then proxies.
+    expect(model.exits.map((e) => e.id)).toEqual(["uno-7", "config-ab12", "proxy"]);
+  });
+
+  it("this computer on its own config that stopped: alert, headline, the Home line", () => {
+    const model = buildNetworkModel({
+      daemon: {
+        ...OFF,
+        enabled: true,
+        status: "down",
+        exitId: "config-ab12",
+        exits: [GERMANY, OFFICE],
+        computers: [
+          { id: "env-1", name: "uno-work", current: true, kind: "cloud", status: "down" },
+        ],
+      },
+      account: null,
+    });
+    const office = model.exits.find((e) => e.id === "config-ab12")!;
+    expect(office.state).toBe("down");
+    expect(exitStatusWords(office)).toBe("Not answering · 1 computer offline");
+    expect(model.alert?.headline).toBe(
+      "Office VPN isn't answering. This computer is offline until it's back.",
+    );
+    expect(model.alert?.widgetLine).toBe("Office VPN exit is down · this computer offline");
+    expect(model.headline).toBe(model.alert?.headline);
+  });
+
+  it("counts what doesn't use Automatic", () => {
+    const model = buildNetworkModel({
+      daemon: {
+        ...OFF,
+        enabled: true,
+        status: "on",
+        exitId: "proxy",
+        exits: [GERMANY, PROXY],
+        proxy: PROXY_INFO,
+      },
+      account: null,
+    });
+    expect(model.overrides).toBe(1);
+    expect(model.headline).toBe("Everything goes out through Germany. 1 thing uses another exit.");
+    expect(usageWords(model.exits.find((e) => e.id === "proxy")!)).toBe("This computer");
+  });
+
+  it("a daemon without Network: nothing to add, the data center only", () => {
+    const model = buildNetworkModel({ daemon: { ...OFF, available: false }, account: null });
+    expect(model.available).toBe(false);
+    expect(model.canAddProxy).toBe(false);
+    expect(model.canAddConfig).toBe(false);
+    expect(model.assignments).toEqual([]);
+  });
+
+  it("1b: the console's addresses replace the daemon's, with who is on them", () => {
+    const account: AccountNetworkSnapshot = {
+      exitIp: {
+        enabled: true,
+        available: true,
+        model: "account",
+        failMode: "offline",
+        included: 2,
+        held: 2,
+        addresses: [
+          {
+            id: 7,
+            country: "DE",
+            countryName: "Germany",
+            city: "Frankfurt",
+            ip: "185.0.0.12",
+            network: "AS3320 Telekom",
+            state: "on",
+            changeAllowed: false,
+            nextChangeAt: "2027-01-12T00:00:00Z",
+            pendingCountry: "",
+            computers: [
+              { id: 1, name: "a" },
+              { id: 2, name: "b" },
+              { id: 3, name: "c" },
+            ],
+          },
+          {
+            id: 8,
+            country: "FR",
+            countryName: "France",
+            city: "",
+            ip: "91.0.0.40",
+            network: "",
+            state: "down",
+            changeAllowed: true,
+            nextChangeAt: null,
+            pendingCountry: "",
+            computers: [{ id: 4, name: "d" }],
+          },
+        ],
+        computers: [
+          {
+            id: 1,
+            name: "a",
+            addressId: 7,
+            currentExit: "clean",
+            country: "DE",
+            ip: "185.0.0.12",
+            proxyId: null,
+          },
+          {
+            id: 5,
+            name: "e",
+            addressId: 0,
+            currentExit: "datacenter",
+            country: "",
+            ip: "",
+            proxyId: null,
+          },
+          {
+            id: 6,
+            name: "f",
+            addressId: 0,
+            currentExit: "custom",
+            country: "",
+            ip: "",
+            proxyId: 3,
+          },
+        ],
+        countries: [],
+      },
+      proxies: [
+        {
+          id: 3,
+          name: "Shop",
+          kind: "socks5",
+          host: "h",
+          port: 1,
+          country: "US",
+          exitIp: "1.2.3.4",
+          checkOk: true,
+          checkError: "",
+          checkedAt: null,
+        },
+      ],
+    };
+    const model = buildNetworkModel({ daemon: { ...OFF, exits: [GERMANY, FRANCE] }, account });
+    expect(model.exits.map((e) => e.id)).toEqual(["uno-7", "uno-8", "dc", "proxy:3"]);
+    expect(usageWords(model.exits[0]!)).toBe("3 computers");
+    expect(model.exits[0]!.change).toEqual({ allowed: false, nextAt: "2027-01-12T00:00:00Z" });
+    expect(model.exits.find((e) => e.id === "dc")!.usedBy).toEqual([{ id: "box-5", name: "e" }]);
+    expect(model.exits.find((e) => e.id === "proxy:3")!.usedBy).toEqual([
+      { id: "box-6", name: "f" },
+    ]);
+    expect(model.accountOpen).toBe(true);
+    // Cloud computers can be switched: addresses, the data center, the account's proxies.
+    const f = model.assignments.find((a) => a.boxId === 6)!;
+    expect(f).toMatchObject({ value: "proxy:3", valueLabel: "Shop" });
+    expect(f.options?.map((o) => o.value)).toEqual(["uno-7", "uno-8", "dc", "proxy:3"]);
+    expect(model.overrides).toBe(1);
+    expect(model.alert?.headline).toBe(
+      "France isn't answering. The computer on it is offline until it's back. You can move them to Germany.",
+    );
+  });
+});
+
+describe("who uses what", () => {
+  it("this computer: Automatic plus its own exits; the others are shown, not picked", () => {
+    const model = buildNetworkModel({
+      daemon: {
+        ...OFF,
+        exits: [GERMANY, OFFICE, PROXY],
+        proxy: PROXY_INFO,
+        computers: [
+          ...OFF.computers,
+          { id: "dev-mac", name: "MacBook", current: false, kind: "desktop", status: "asleep" },
+        ],
+      },
+      account: null,
+    });
+    const [self, mac] = model.assignments;
+    expect(self).toMatchObject({ current: true, value: AUTOMATIC, valueLabel: "Automatic" });
+    expect(self!.options?.map((o) => o.value)).toEqual([AUTOMATIC, "config-ab12", "proxy"]);
+    expect(mac).toMatchObject({ current: false, options: null, note: "Asleep" });
+  });
+
+  it("only this computer's own exit is switched off; the account's is left alone", () => {
+    const onProxy = {
+      ...OFF,
+      enabled: true,
+      status: "on" as const,
+      exitId: "proxy",
+      proxy: PROXY_INFO,
+    };
+    expect(daemonChangeFor(onProxy, AUTOMATIC)).toEqual({ enabled: false });
+    expect(daemonChangeFor(onProxy, "config-ab12")).toEqual({ exitId: "config-ab12" });
+    expect(daemonChangeFor(onProxy, "proxy")).toBeNull();
+    const onAccount = { ...OFF, enabled: true, status: "on" as const, exitId: "box-12" };
+    expect(daemonChangeFor(onAccount, AUTOMATIC)).toBeNull();
+    expect(daemonChangeFor(onAccount, "uno-7")).toBeNull();
+  });
+
+  it("an import doesn't move this computer: back to what it was on", () => {
+    expect(restoreAfterImport(OFF)).toEqual({ enabled: false });
+    expect(restoreAfterImport({ ...OFF, enabled: true, exitId: "proxy" })).toEqual({
+      exitId: "proxy",
+    });
+    expect(restoreAfterImport({ ...OFF, enabled: true, exitId: "box-12" })).toEqual({
+      enabled: false,
+    });
+  });
+});
+
+describe("Add exit recognises what was pasted", () => {
+  it("proxies in every usual shape", () => {
+    expect(recognizeExit("socks5://me:p%40ss@203.0.113.9:1080")).toEqual({
+      kind: "proxy",
+      guessed: false,
+      proxy: {
+        scheme: "socks5",
+        host: "203.0.113.9",
+        port: 1080,
+        username: "me",
+        password: "p@ss",
+      },
+    });
+    expect(recognizeExit("socks5h://proxy.example.com:9050")).toMatchObject({
+      kind: "proxy",
+      proxy: { scheme: "socks5", host: "proxy.example.com", port: 9050 },
+    });
+    expect(recognizeExit("http://proxy.example.com")).toMatchObject({
+      proxy: { scheme: "http", port: 80 },
+    });
+    expect(recognizeExit("https://proxy.example.com:8443/")).toMatchObject({
+      proxy: { scheme: "https", port: 8443 },
+    });
+    expect(recognizeExit("1.2.3.4:8000:user:secret")).toEqual({
+      kind: "proxy",
+      guessed: true,
+      proxy: { scheme: "http", host: "1.2.3.4", port: 8000, username: "user", password: "secret" },
+    });
+    expect(recognizeExit("  proxy.example.com:3128 ")).toMatchObject({
+      kind: "proxy",
+      guessed: true,
+      proxy: { host: "proxy.example.com", port: 3128 },
+    });
+    expect(recognizeExit("user:pw@10.0.0.1:3128")).toMatchObject({
+      proxy: { host: "10.0.0.1", username: "user", password: "pw" },
+    });
+    expect(recognizeExit("socks5://[2001:db8::1]:1080")).toMatchObject({
+      proxy: { host: "2001:db8::1", port: 1080 },
+    });
+  });
+
+  it("refuses broken proxies and lists", () => {
+    expect(recognizeExit("socks5://host:70000")).toMatchObject({ kind: "invalid" });
+    expect(recognizeExit("1.2.3.4:80\n5.6.7.8:80")).toMatchObject({
+      kind: "invalid",
+      message: expect.stringContaining("one proxy at a time"),
+    });
+  });
+
+  it("WireGuard and AmneziaWG configs", () => {
+    const wg =
+      "[Interface]\nPrivateKey = abc\nAddress = 10.0.0.2/32\n\n[Peer]\nPublicKey = x\nEndpoint = vpn.example.com:51820";
+    expect(recognizeExit(wg, "office.conf")).toEqual({
+      kind: "config",
+      type: "wireguard",
+      conf: wg,
+      label: "office",
+    });
+    expect(recognizeExit(`${wg}\n`.replace("Address", "Jc = 4\nJmin = 40\nAddress"))).toMatchObject(
+      {
+        kind: "config",
+        type: "amneziawg",
+        label: null,
+      },
+    );
+    expect(recognizeExit("[Interface]\nPrivateKey = abc")).toMatchObject({
+      kind: "invalid",
+      message: expect.stringContaining("[Peer]"),
+    });
+  });
+
+  it("says calmly what's coming soon, and saves nothing", () => {
+    const cases: Array<[string, string, string?]> = [
+      ["vless://uuid@host:443?security=reality#name", "VLESS Reality"],
+      ["vmess://eyJ2IjoiMiJ9", "VMess"],
+      ["hysteria2://pass@host:443", "Hysteria2"],
+      ["hy2://pass@host:443", "Hysteria2"],
+      ["ss://YWVzOnBhc3M@host:8388#x", "Shadowsocks"],
+      ["trojan://pw@host:443", "Trojan"],
+      ["vpn://AAAA", "An Amnezia link"],
+      ["client\ndev tun\nremote vpn.example.com 1194\n<ca>\n</ca>", "OpenVPN"],
+      ["anything", "OpenVPN", "work.ovpn"],
+      ['{"outbounds":[{"type":"vless"}]}', "A sing-box or Xray config"],
+      ["proxies:\n  - name: a", "A Clash config"],
+      ["https://provider.example.com/sub/abc123", "A subscription link"],
+    ];
+    for (const [text, what, file] of cases) {
+      expect(recognizeExit(text, file)).toEqual({
+        kind: "unsupported",
+        message: `${what} is coming soon. Nothing was saved.`,
+      });
+    }
+  });
+
+  it("nothing, or something unknown", () => {
+    expect(recognizeExit("   ")).toEqual({ kind: "empty" });
+    expect(recognizeExit("hello world")).toMatchObject({
+      kind: "invalid",
+      message: expect.stringContaining("doesn't recognise"),
+    });
+  });
+});
+
+describe("switching a cloud computer (1b)", () => {
+  const account: AccountNetworkSnapshot = {
+    exitIp: {
+      enabled: true,
+      available: true,
+      model: "account",
+      failMode: "offline",
+      included: 2,
+      held: 2,
+      addresses: [
+        {
+          id: 7,
+          country: "DE",
+          countryName: "Germany",
+          city: "",
+          ip: "1.1.1.1",
+          network: "",
+          state: "on",
+          computers: [{ id: 1, name: "uno-work" }],
+          changeAllowed: true,
+          nextChangeAt: null,
+          pendingCountry: "",
+        },
+        {
+          id: 8,
+          country: "FR",
+          countryName: "France",
+          city: "",
+          ip: "2.2.2.2",
+          network: "",
+          state: "on",
+          computers: [],
+          changeAllowed: true,
+          nextChangeAt: null,
+          pendingCountry: "",
+        },
+      ],
+      computers: [
+        {
+          id: 1,
+          name: "uno-work",
+          addressId: 7,
+          currentExit: "clean",
+          country: "DE",
+          ip: "1.1.1.1",
+          proxyId: null,
+        },
+        {
+          id: 2,
+          name: "build",
+          addressId: 0,
+          currentExit: "custom",
+          country: "",
+          ip: "",
+          proxyId: 3,
+        },
+      ],
+      countries: [
+        { code: "FR", name: "France", available: true },
+        { code: "JP", name: "Japan", available: false },
+      ],
+    },
+    proxies: [
+      {
+        id: 3,
+        name: "Shop",
+        kind: "socks5",
+        host: "h",
+        port: 1,
+        country: "",
+        exitIp: "",
+        checkOk: true,
+        checkError: "",
+        checkedAt: null,
+      },
+    ],
+  };
+  const daemon: NetworkState = { ...OFF, exits: [OFFICE] };
+  const model = buildNetworkModel({ daemon, account });
+  const self = model.assignments.find((a) => a.current)!;
+  const build = model.assignments.find((a) => a.boxId === 2)!;
+  const context = { daemon, exits: model.exits };
+
+  it("this cloud computer gets the console's exits and its own", () => {
+    expect(model.assignments).toHaveLength(2);
+    expect(self).toMatchObject({ boxId: 1, value: "uno-7", valueLabel: "Germany" });
+    expect(self.options?.map((o) => o.value)).toEqual([
+      "uno-7",
+      "uno-8",
+      "dc",
+      "proxy:3",
+      "config-ab12",
+    ]);
+    expect(model.countries).toEqual([{ code: "FR", name: "France" }]);
+  });
+
+  it("plans the steps in the console's order", () => {
+    expect(planAssignment(self, "uno-8", context)).toEqual([
+      { kind: "box-address", boxId: 1, country: "FR" },
+    ]);
+    expect(planAssignment(self, "proxy:3", context)).toEqual([
+      { kind: "box-address", boxId: 1, country: null },
+      { kind: "box-proxy", boxId: 1, proxyId: 3 },
+    ]);
+    expect(planAssignment(build, "uno-7", context)).toEqual([
+      { kind: "box-proxy", boxId: 2, proxyId: null },
+      { kind: "box-address", boxId: 2, country: "DE" },
+    ]);
+    expect(planAssignment(build, "dc", context)).toEqual([
+      { kind: "box-proxy", boxId: 2, proxyId: null },
+      { kind: "box-address", boxId: 2, country: null },
+    ]);
+    expect(planAssignment(self, "config-ab12", context)).toEqual([
+      { kind: "daemon", change: { exitId: "config-ab12" } },
+    ]);
+    expect(planAssignment(build, "config-ab12", context)).toEqual([]);
+  });
+
+  it("this computer on its own config: turned off first, then the console", () => {
+    const onConfig = { ...daemon, enabled: true, status: "on" as const, exitId: "config-ab12" };
+    const m = buildNetworkModel({ daemon: onConfig, account });
+    const me = m.assignments.find((a) => a.current)!;
+    expect(me.value).toBe("config-ab12");
+    expect(planAssignment(me, "uno-8", { daemon: onConfig, exits: m.exits })).toEqual([
+      { kind: "daemon", change: { enabled: false } },
+      { kind: "box-address", boxId: 1, country: "FR" },
+    ]);
+  });
+});
