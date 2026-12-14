@@ -510,6 +510,7 @@ function SortableBlock(props: {
       <div
         className={cn(
           !interactive && "pointer-events-none select-none",
+          (block.type === "bots" || block.type === "apps") && "[&>section>div:first-child]:hidden",
           // A long list: a glimpse is enough to place it, and dragging stays light.
           longList &&
             "max-h-32 overflow-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)]",

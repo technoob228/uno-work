@@ -12,6 +12,7 @@ import { type FormEvent, useEffect, useMemo, useState } from "react";
 import type { BotDiaryDay, BotWorkspacePulse, MemoryFact, MemoryFactKind } from "../../uno2/types";
 import { useBotMemory, useBotMemoryMutations } from "../../uno2/useUno2Data";
 import { toastManager } from "../ui/toast";
+import { BotMessageContent } from "./BotMessageContent";
 import { QuietButton, TextAction } from "./uno2Layout";
 
 /** `bot` → General, `project:uno-2.0` → uno-2.0. */
@@ -164,10 +165,11 @@ function WorkspacePulseSection(props: { readonly pulse: BotWorkspacePulse }) {
           </span>
         </button>
         {expanded ? (
-          <div className="border-t border-border px-4 py-3">
-            <pre className="whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-muted-foreground">
-              {props.pulse.summary}
-            </pre>
+          <div className="max-h-72 overflow-y-auto border-t border-border px-4 py-3">
+            <BotMessageContent
+              text={props.pulse.summary}
+              className="text-xs leading-relaxed text-muted-foreground"
+            />
           </div>
         ) : null}
       </div>

@@ -778,7 +778,10 @@ export function HomeStart({
               onStart={onStartTask}
               onDropProject={dropProject}
             />
-            <HomeV2QuickShelf />
+            <HomeV2QuickShelf
+              editingWidgets={layout.editing}
+              onToggleWidgets={() => layout.setEditing(!layout.editing)}
+            />
           </div>
         ) : (
           <div className="flex flex-col gap-3">
@@ -874,8 +877,9 @@ export function HomeStart({
             </Button>
           </div>
         ) : null}
-        {/* Above the widgets it changes (Misha 11.10), not under them. */}
-        {layout.editing || widgetsWaiting ? null : (
+        {/* Above the widgets it changes (Misha 11.10), not under them. In Work 2.0,
+            Widgets lives inside HomeV2QuickShelf so there are not two separate Customize rows. */}
+        {v2 || layout.editing || widgetsWaiting ? null : (
           <button
             type="button"
             onClick={() => layout.setEditing(true)}
@@ -1065,7 +1069,10 @@ function HomeAlsoHere({ goalButtons, assistant }: { goalButtons: boolean; assist
   );
 }
 
-function HomeV2QuickShelf() {
+function HomeV2QuickShelf(props: {
+  readonly editingWidgets: boolean;
+  readonly onToggleWidgets: () => void;
+}) {
   const navigate = useNavigate();
   const pinnedItems = useWorkspaceUiStore(selectPinnedItems);
   const setEditingSidebar = useWorkspaceUiStore((state) => state.setEditingSidebar);
@@ -1098,6 +1105,15 @@ function HomeV2QuickShelf() {
         >
           <SlidersHorizontalIcon className="size-3" />
           Customize sidebar
+        </button>
+        <button
+          type="button"
+          onClick={props.onToggleWidgets}
+          data-testid="home-customize"
+          className="inline-flex cursor-pointer items-center gap-1.5 transition-colors hover:text-foreground"
+        >
+          <PencilIcon className="size-3" />
+          {props.editingWidgets ? "Done widgets" : "Widgets"}
         </button>
         <button
           type="button"

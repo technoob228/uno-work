@@ -447,14 +447,21 @@ function GalleryBlockView(props: { readonly block: BotGalleryBlock }) {
       {props.block.title ? (
         <p className="text-[13px] font-medium text-foreground">{props.block.title}</p>
       ) : null}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+      <div
+        className={
+          images.length === 1 ? "max-w-[460px]" : "grid grid-cols-2 gap-2.5 sm:grid-cols-3"
+        }
+      >
         {images.map(({ key, item: image }, index) => (
           <figure key={key} className="m-0 flex min-w-0 flex-col gap-1">
             <button
               type="button"
               onClick={() => open(index)}
               aria-label={image.alt ? `Open image: ${image.alt}` : "Open image"}
-              className="aspect-[4/3] cursor-zoom-in overflow-hidden rounded-xl border border-border bg-muted"
+              className={cn(
+                "cursor-zoom-in overflow-hidden rounded-xl border border-border bg-muted",
+                images.length === 1 ? "aspect-[16/10] w-full" : "aspect-[4/3]",
+              )}
             >
               <BotArtifactImage
                 src={image.src}
@@ -618,7 +625,8 @@ function WorkspaceChangeBlockView(props: {
       setState("idle");
     }
   };
-  const changes = withContentKeys(block.changes.slice(0, 4), (line) => line);
+  const distinctChanges = block.changes.filter((line) => line.trim() !== block.summary.trim());
+  const changes = withContentKeys(distinctChanges.slice(0, 4), (line) => line);
   return (
     <section
       className="rounded-xl border border-border bg-card px-4 py-3.5"

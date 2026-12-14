@@ -14,7 +14,13 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { cn } from "../../lib/utils";
-import { useBotArtifactImageSrc } from "../../uno2/botArtifactImage";
+import {
+  fetchBotArtifactImageUrl,
+  getCachedBotArtifactImageUrl,
+  resolveBotArtifactFetchUrl,
+  useBotArtifactImageSrc,
+} from "../../uno2/botArtifactImage";
+import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
 import { ExpandedImageDialog } from "../chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 
@@ -23,9 +29,48 @@ export function BotImagePreview(props: {
   readonly preview: ExpandedImagePreview | null;
   readonly onClose: () => void;
 }) {
-  if (props.preview === null || typeof document === "undefined") return null;
+  const { preview, onClose } = props;
+  const [resolvedPreview, setResolvedPreview] = useState<ExpandedImagePreview | null>(null);
+
+  useEffect(() => {
+    if (!preview) {
+      setResolvedPreview(null);
+      return;
+    }
+    let cancelled = false;
+    const baseUrl = getSharedFluidBotsClient().getBaseUrl();
+    const initialImages = preview.images.map((img) => ({
+      ...img,
+      src: getCachedBotArtifactImageUrl(img.src) ?? img.src,
+    }));
+    const needsFetch = initialImages.some((img) =>
+      Boolean(resolveBotArtifactFetchUrl(img.src, baseUrl)),
+    );
+    if (!needsFetch) {
+      setResolvedPreview({ ...preview, images: initialImages });
+      return;
+    }
+    void Promise.all(
+      initialImages.map(async (img) => {
+        if (!resolveBotArtifactFetchUrl(img.src, baseUrl)) return img;
+        try {
+          const url = await fetchBotArtifactImageUrl(img.src);
+          return { ...img, src: url };
+        } catch {
+          return img;
+        }
+      }),
+    ).then((images) => {
+      if (!cancelled) setResolvedPreview({ ...preview, images });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [preview]);
+
+  if (preview === null || resolvedPreview === null || typeof document === "undefined") return null;
   return createPortal(
-    <ExpandedImageDialog preview={props.preview} onClose={props.onClose} />,
+    <ExpandedImageDialog preview={resolvedPreview} onClose={onClose} />,
     document.body,
   );
 }

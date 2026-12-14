@@ -261,7 +261,10 @@ export function QuickPinPanel(props: {
   readonly initialTab?: QuickPinTab;
   readonly onPinned?: () => void;
 }) {
-  const [tab, setTab] = useState<QuickPinTab>(props.initialTab ?? "pick");
+  const quickPickRows = useQuickPickRows();
+  const [tab, setTab] = useState<QuickPinTab>(
+    () => props.initialTab ?? (quickPickRows.length > 0 ? "pick" : "link"),
+  );
   const tabs: ReadonlyArray<{ readonly id: QuickPinTab; readonly label: string }> = [
     { id: "pick", label: "Quick pick" },
     { id: "link", label: "Link or path" },

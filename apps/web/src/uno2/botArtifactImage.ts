@@ -44,6 +44,9 @@ export function resolveBotArtifactFetchUrl(rawSrc: string, baseUrl: string | nul
     if (parsed.pathname.startsWith(`${FLUID_BOTS_PROXY_PATH}/v1/artifacts/`)) {
       return `${parsed.pathname}${parsed.search}`;
     }
+    if (parsed.pathname.startsWith("/v1/artifacts/") && baseUrl) {
+      return `${baseUrl}${parsed.pathname}${parsed.search}`;
+    }
   } catch {
     // relative or invalid URL: not a bot artifact
   }
