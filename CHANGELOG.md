@@ -8,6 +8,13 @@
 
 ---
 
+## v0.0.209 — 2026-12-14
+
+- **Clean IP / Network proxy leak fixes for CLI installs & update checks**:
+  - Read `process.env` dynamically in `HarnessSetupLive` instead of freezing it at daemon startup so `npm install -g` (Claude Code, Codex, Grok) and OAuth sign-ins always pick up Network proxies enabled or switched after startup.
+  - Added a fail-closed `createProxiedFetch` helper using `proxyDial.ts` and wired it into `installAntigravityCli`, `installManagedNode`, and `latestNpmVersion` so daemon-side downloads from Google, `nodejs.org`, and `registry.npmjs.org` tunnel through the active Network proxy instead of leaking the server's datacenter IP.
+  - Wired per-connection `networkExitId` (`acquireExitEnvironment`) into `installStart` and `/api/self-update/agents`, matching `authStart` and live sessions.
+
 ## v0.0.208 — 2026-12-10
 
 - **Cloud harness + local execution across all harnesses**: extended `computerWorkspace` (cloud-hosted AI harness with all shell commands and file edits running locally on the user's computer via `uno-connect` `workspace_*` MCP tools) from Claude Code & Hermes to **Codex** (`read-only` sandbox + `features.shell_tool=false` / `features.unified_exec=false` + local approval blocking), **OpenCode & Uno Code** (local tool permission deny + `uno-work_*` allow), **Antigravity (Google/Gemini)**, and **Gemini CLI** (ACP local-tool blocking + `uno-work` MCP auto-approve).
