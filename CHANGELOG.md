@@ -8,6 +8,10 @@
 
 ---
 
+## v0.0.210 — 2026-12-14
+
+- **Network: open connections survive Network re-syncs** (hotfix): the local proxy bridge cut every open stream (HTTPS CONNECT) whenever Network re-synced — the console refresh every minute, every read of the Network panel — even when the exit had not changed, and the child's side then hung until its own timeout. Long agent requests, model streams and `git clone` through a chosen exit (Clean IP, own proxy, WireGuard/AmneziaWG, a pinned AI connection) were dropped about once a minute. Streams are now cut only when the exit really changes (keyed by exit), and a cut closes the child's side at once.
+
 ## v0.0.209 — 2026-12-14
 
 - **Clean IP / Network proxy leak fixes for CLI installs & update checks**:
