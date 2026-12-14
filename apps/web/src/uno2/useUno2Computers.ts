@@ -15,6 +15,7 @@ import { useMachineRows } from "../hooks/useMachineRows";
 import type { MachineRow } from "../components/settings/machineRows";
 import { useMyComputers } from "../localComputer/useMyComputers";
 import { useMyComputersHostId } from "../computersLifecycle/useComputers";
+import { useHiddenCloudSessionEnvironmentIds } from "./cloudSessionSignIns";
 import { HAND_PROTOCOL_V1, normalizeComputerHandStatus } from "./handProtocol";
 import type { ConnectedComputer } from "./types";
 
@@ -171,13 +172,14 @@ export function useConnectedComputersSummary(): ConnectedComputersSummary {
   const myComputersHostId = useMyComputersHostId();
   const myComputers = useMyComputers(myComputersHostId);
   const thinHands = useThinHandsStore((state) => state.hands);
+  const signInConnections = useHiddenCloudSessionEnvironmentIds();
 
   return useMemo(() => {
     const {
       computers: machineRows,
       ephemeralRunningCount,
       archivedCount,
-    } = partitionAccountComputers(allMachineRows);
+    } = partitionAccountComputers(withoutSignInConnections(allMachineRows, signInConnections));
     const out: ConnectedComputer[] = [];
     const seenIds = new Set<string>();
 
@@ -238,13 +240,34 @@ export function useConnectedComputersSummary(): ConnectedComputersSummary {
     }
 
     return { computers: out, ephemeralRunningCount, archivedCount };
-  }, [allMachineRows, myComputers.computers, primaryDescriptor, runtimeById, thinHands]);
+  }, [
+    allMachineRows,
+    myComputers.computers,
+    primaryDescriptor,
+    runtimeById,
+    signInConnections,
+    thinHands,
+  ]);
 }
 
 /**
- * The machines that keep the account's AI sign-ins (`isHarnessHost`, or a
- * `token-vm` / `sterile-token` name) are part of the account's base, not one
- * of the person's computers: Home, Settings and pickers never list them.
+ * The short-lived connections a plan's sign-in opens through at the personal
+ * cloud session (`useCloudSession.ts`) are never computers of the person.
+ */
+export function withoutSignInConnections<Row extends { readonly environmentId?: string | null }>(
+  rows: readonly Row[],
+  signInConnections: readonly string[],
+): readonly Row[] {
+  if (signInConnections.length === 0) return rows;
+  return rows.filter((row) => !row.environmentId || !signInConnections.includes(row.environmentId));
+}
+
+/**
+ * The old way (`cloudSession.logic.ts`, `legacy`): the machines that keep the
+ * account's AI sign-ins (`isHarnessHost`, or a `token-vm` / `sterile-token`
+ * name) are part of the account's base, not one of the person's computers:
+ * Home, Settings and pickers never list them. Components use
+ * `useInvisibleBaseHost`, which drops the name rule on the new way.
  */
 export function isInvisibleBaseHost(computer: {
   readonly name: string;
@@ -257,13 +280,15 @@ export function isInvisibleBaseHost(computer: {
 
 /**
  * Built-in places a task can run that aren't one of the person's computers.
- * To the person both are the account's own cloud: "Uno cloud".
+ * To the person all are the account's own cloud: "Uno cloud" — including
+ * `token-vm`, the personal cloud session an AI plan's tasks go to.
  */
 export const UNO_CLOUD_LABEL = "Uno cloud";
 
 export const BUILTIN_HANDS: readonly { readonly id: string; readonly label: string }[] = [
   { id: "ephemeral", label: UNO_CLOUD_LABEL },
   { id: "spark", label: UNO_CLOUD_LABEL },
+  { id: "token-vm", label: UNO_CLOUD_LABEL },
 ];
 
 /**
@@ -277,7 +302,7 @@ export function handLabel(
 ): string {
   if (!hand) return UNO_CLOUD_LABEL;
   if (hand === "*") return "Any computer";
-  const builtin = BUILTIN_HANDS.find((item) => item.id === hand);
+  const builtin = BUILTIN_HANDS.find((item) => item.id === hand || `computer:${item.id}` === hand);
   if (builtin) return builtin.label;
   const ref = hand.startsWith("computer:") ? hand.slice("computer:".length) : hand;
   const match = computers.find(

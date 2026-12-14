@@ -48,8 +48,8 @@ import { isBoxDead } from "../../unoBoxConnect";
 import { summarizeComputersForSidebar } from "../../uno2/sidebar2.logic";
 import type { ConnectedComputer } from "../../uno2/types";
 import { canReadLive } from "../../uno2/computerState.logic";
+import { useCloudSessionOn, useInvisibleBaseHost } from "../../uno2/useCloudSession";
 import {
-  isInvisibleBaseHost,
   partitionAccountComputers,
   useConnectedComputersSummary,
   useThinHandsStore,
@@ -303,11 +303,14 @@ function AllComputers(props: {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { computers, ephemeralRunningCount, archivedCount } = useConnectedComputersSummary();
   const background = describeBackgroundBoxes({ ephemeralRunningCount, archivedCount });
+  const isBaseHost = useInvisibleBaseHost();
+  // On the new way the AI sign-in place is never a computer: nothing to explain.
+  const cloudSessionOn = useCloudSessionOn();
   const visibleComputers = useMemo(
-    () => computers.filter((entry) => !isInvisibleBaseHost(entry)),
-    [computers],
+    () => computers.filter((entry) => !isBaseHost(entry)),
+    [computers, isBaseHost],
   );
-  const hiddenTokenVmCount = computers.length - visibleComputers.length;
+  const hiddenBaseHostCount = cloudSessionOn ? 0 : computers.length - visibleComputers.length;
   const ordered = useMemo(
     () => summarizeComputersForSidebar(visibleComputers).ordered,
     [visibleComputers],
@@ -432,7 +435,7 @@ function AllComputers(props: {
         </p>
       ) : null}
 
-      {hiddenTokenVmCount > 0 ? (
+      {hiddenBaseHostCount > 0 ? (
         <p className="px-1 text-xs text-muted-foreground">
           Your AI sign-ins are kept in Uno cloud on their own (Settings → AI).
         </p>

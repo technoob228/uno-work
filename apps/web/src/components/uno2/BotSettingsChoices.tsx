@@ -35,7 +35,7 @@ import {
 } from "../../uno2/botRouting.logic";
 import { computerState } from "../../uno2/computerState.logic";
 import type { BotProfile, UpdateBotInput } from "../../uno2/types";
-import { isInvisibleBaseHost } from "../../uno2/useUno2Computers";
+import { useInvisibleBaseHost } from "../../uno2/useCloudSession";
 import {
   connectorName,
   handIdForComputer,
@@ -376,7 +376,8 @@ export function BotRunOnSection(props: { readonly bot: BotProfile }) {
   const { bot } = props;
   const { save, pending } = useSaveBot(bot.id);
   // The machines that only keep AI sign-ins are the account's base, not a choice.
-  const computers = useConnectedComputers().filter((computer) => !isInvisibleBaseHost(computer));
+  const isBaseHost = useInvisibleBaseHost();
+  const computers = useConnectedComputers().filter((computer) => !isBaseHost(computer));
   const handIds = computers.map(handIdForComputer);
 
   return (

@@ -396,7 +396,7 @@ function SpendBars({ days }: { days: ReadonlyArray<SpendDay> }) {
           <div
             key={day.start}
             className="flex h-full flex-1 flex-col items-center justify-end"
-            title={`${label}: ${day.usd === null ? "not seen by this computer" : formatUsdShort(day.usd)}`}
+            title={`${label}: ${day.usd === null ? "not counted yet" : formatUsdShort(day.usd)}`}
           >
             {day.usd === null ? (
               <div className="h-0.5 w-full rounded-full bg-muted-foreground/20" />
@@ -472,9 +472,7 @@ export function AiSpendWidget({ environmentId }: { environmentId: EnvironmentId 
   const status = spend.data?.status ?? "unknown";
   if (status === "no-key") {
     return (
-      <p className="text-xs text-muted-foreground">
-        This computer has no Uno AI. Chats here use your own agent subscriptions.
-      </p>
+      <p className="text-xs text-muted-foreground">No Uno AI here. Chats use your own AI plans.</p>
     );
   }
   const days = aiSpendDays(spend.data?.samples ?? [], Math.max(Date.parse(clock), Date.now()));
@@ -500,7 +498,7 @@ export function AiSpendWidget({ environmentId }: { environmentId: EnvironmentId 
         {status !== "ok" ? (
           <span className="block">Can't read Uno AI spend just now.</span>
         ) : seenDays <= 1 ? (
-          <span className="block">Days fill in as this computer keeps count.</span>
+          <span className="block">Days fill in as Uno keeps count.</span>
         ) : null}
       </div>
     </div>
@@ -523,7 +521,7 @@ export function PlanLimitsWidget({ environmentId }: { environmentId: Environment
       <p className="text-xs text-muted-foreground">
         {query.isError
           ? "Couldn't read limits just now."
-          : "Sign in to Claude or Codex on this computer to see your plan's limits here."}
+          : "Sign in to Claude or Codex to see your plan's limits here."}
       </p>
     );
   }

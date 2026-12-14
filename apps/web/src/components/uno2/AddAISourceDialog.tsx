@@ -12,6 +12,11 @@
  *   bots can use it.
  * - An API key: provider, key, model — saved as an `api_key` source.
  *
+ * Uno cloud works one of two ways (`uno2/cloudSession.logic.ts`, one switch):
+ * the old way the place is an ordinary Uno computer made with "Set up"; the
+ * new way it is the account's personal cloud session, which the console makes
+ * and which is never a computer — "Personal cloud session with clean IP".
+ *
  * The account's name (blank = Personal), the plan's name and what it is used
  * for are folded under "Name and use", with defaults. The words never show
  * the system's insides, and never "this computer": always the place's name.
@@ -20,8 +25,18 @@
  */
 import type { EnvironmentId } from "@t3tools/contracts";
 import { CheckCircle2Icon, ChevronRightIcon } from "lucide-react";
-import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  type FormEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
+import { consoleLinks } from "../../account/accountOverview";
 import { usePrimaryEnvironmentId } from "../../environments/primary";
 import { useActiveMachine } from "../../hooks/useActiveMachine";
 import { cn } from "../../lib/utils";
@@ -36,6 +51,16 @@ import {
   hostKindForComputer,
   validateCreateAISourceInput,
 } from "../../uno2/aiSourcesClient";
+import {
+  CLOUD_SESSION_PROBLEM_TEXT,
+  type CloudSession,
+  type CloudSessionProblem,
+  type CloudSessionSourceBody,
+  cloudSessionLabel,
+  cloudSessionProblem,
+  cloudSessionStateLine,
+  ensureCloudSession,
+} from "../../uno2/cloudSession.logic";
 import type {
   AISourceKind,
   AISourceProvider,
@@ -43,7 +68,18 @@ import type {
   ConnectedComputer,
   CreateAISourceInput,
 } from "../../uno2/types";
-import { useAISourcesMutations, useConnectedComputers } from "../../uno2/useUno2Data";
+import {
+  accountCloudSessionRequest,
+  closeCloudSessionSignIn,
+  closeLeftoverCloudSessionSignIns,
+  openCloudSessionSignIn,
+  useCloudSessionPath,
+} from "../../uno2/useCloudSession";
+import {
+  uno2QueryKeys,
+  useAISourcesMutations,
+  useConnectedComputers,
+} from "../../uno2/useUno2Data";
 import { ProviderSetupPane } from "../chat/ProviderSetupPane";
 import { useHarnessSetup } from "../harness/useHarnessSetup";
 import {
@@ -67,8 +103,10 @@ import { Radio, RadioGroup } from "../ui/radio-group";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { useCreateUnoBoxFlow } from "../useCreateUnoBoxFlow";
+import { ConnectComputerDialog } from "./ConnectComputerDialog";
 import { SegmentedTabs } from "./unifiedSettingsLayout";
 import { PrimaryButton, QuietButton, TextAction } from "./uno2Layout";
+import { openExternal } from "./usePanelOpener";
 
 // ── Shared bits ──────────────────────────────────────────────────────────────
 
@@ -389,11 +427,12 @@ const TOKEN_VM_NAME_PATTERN = /(^|[^a-z])(token[-_\s]?vm|harness)([^a-z]|$)/i;
 
 function isDedicatedTokenVm(
   computer: Pick<ConnectedComputer, "name" | "isHarnessHost" | "capabilities">,
+  byName: boolean,
 ): boolean {
   return (
     computer.isHarnessHost === true ||
     computer.capabilities.includes("harness-host") ||
-    TOKEN_VM_NAME_PATTERN.test(computer.name)
+    (byName && TOKEN_VM_NAME_PATTERN.test(computer.name))
   );
 }
 
@@ -411,7 +450,11 @@ export function subscriptionPlaceName(host: SubscriptionHost): string {
 }
 
 /** The one small line under the sign-in: where Uno keeps it. */
-export function subscriptionPlaceLine(host: SubscriptionHost | null): string {
+export function subscriptionPlaceLine(
+  host: SubscriptionHost | null,
+  cloudSession: CloudSession | null = null,
+): string {
+  if (host?.id === CLOUD_SESSION_HOST_ID) return cloudSessionLabel(cloudSession);
   if (!host) return "Uno keeps this sign-in in Uno cloud once it is set up.";
   if (host.kind === "token_vm") return "Uno keeps this sign-in in Uno cloud.";
   return `Uno keeps this sign-in on ${host.name}.`;
@@ -443,16 +486,23 @@ const HOST_ORDER: Readonly<Record<SubscriptionHost["kind"], number>> = {
   other: 3,
 };
 
-/** The account's own sign-in machines first, then Macs, then other cloud computers and servers. */
+/**
+ * The account's own sign-in machines first, then Macs, then other cloud
+ * computers and servers. `byName` (the old way): a machine named `token-vm`
+ * is the account's sign-in place; on the new way that place is never a
+ * computer, so a name means nothing (`cloudSessionHost` adds it instead).
+ */
 export function subscriptionHostsFrom(
   computers: readonly ConnectedComputer[],
+  options: { readonly byName?: boolean } = {},
 ): readonly SubscriptionHost[] {
+  const byName = options.byName ?? true;
   return computers
     .map((computer): SubscriptionHost => {
       let kind: SubscriptionHost["kind"];
       if (computer.kind === "mac") {
         kind = "mac";
-      } else if (isDedicatedTokenVm(computer)) {
+      } else if (isDedicatedTokenVm(computer, byName)) {
         kind = "token_vm";
       } else if (computer.kind === "cloud_vm") {
         kind = "cloud_vm";
@@ -471,6 +521,46 @@ export function subscriptionHostsFrom(
     .toSorted((a, b) => HOST_ORDER[a.kind] - HOST_ORDER[b.kind]);
 }
 
+/** The id of the personal cloud session among the places (never a computer id). */
+export const CLOUD_SESSION_HOST_ID = "__cloud_session__";
+
+/**
+ * The personal cloud session as a place to keep the sign-in. Its
+ * `environmentId` is the short-lived sign-in connection, once opened.
+ */
+export function cloudSessionHost(
+  session: CloudSession,
+  signInEnvironmentId: EnvironmentId | null,
+): SubscriptionHost {
+  return {
+    id: CLOUD_SESSION_HOST_ID,
+    name: "Uno cloud",
+    kind: "token_vm",
+    environmentId: signInEnvironmentId,
+    boxId: null,
+    online: session.state !== "error",
+  };
+}
+
+/** A plan's name, provider, owner, jobs and model — the same on every place. */
+function subscriptionSourceBasics(input: {
+  readonly driver: SubscriptionDriver;
+  readonly accountTag: string;
+  readonly plan: string;
+  readonly roles: readonly AISourceRole[];
+}): CloudSessionSourceBody {
+  const { provider, label } = SUBSCRIPTION_PROVIDER[input.driver];
+  const who = accountWho(input.accountTag);
+  const detail = [who, input.plan.trim()].filter(Boolean).join(" ");
+  return {
+    label: `${label} · ${detail}`,
+    provider,
+    account_tag: who.toLowerCase(),
+    roles: input.roles,
+    default_model: AI_SOURCE_DEFAULT_MODELS[provider],
+  };
+}
+
 export function buildSubscriptionSourceInput(input: {
   readonly driver: SubscriptionDriver;
   readonly accountTag: string;
@@ -478,21 +568,27 @@ export function buildSubscriptionSourceInput(input: {
   readonly roles: readonly AISourceRole[];
   readonly host: SubscriptionHost;
 }): CreateAISourceInput {
-  const { provider, label } = SUBSCRIPTION_PROVIDER[input.driver];
-  const who = accountWho(input.accountTag);
-  const detail = [who, input.plan.trim()].filter(Boolean).join(" ");
   return {
-    label: `${label} · ${detail}`,
-    provider,
+    ...subscriptionSourceBasics(input),
     kind: "harness_host",
-    account_tag: who.toLowerCase(),
     priority: 10,
-    roles: input.roles,
-    default_model: AI_SOURCE_DEFAULT_MODELS[provider],
     harness_host_box_id: input.host.boxId,
     computer_id: input.host.id,
     harness_host_label: input.host.name,
   };
+}
+
+/**
+ * The plan saved on the personal cloud session (`POST …/token-vm` with
+ * `provider`): no machine id, no computer — the console binds it itself.
+ */
+export function buildCloudSessionSourceBody(input: {
+  readonly driver: SubscriptionDriver;
+  readonly accountTag: string;
+  readonly plan: string;
+  readonly roles: readonly AISourceRole[];
+}): CloudSessionSourceBody {
+  return subscriptionSourceBasics(input);
 }
 
 /** `token-vm`, or `token-vm-2` when that name is taken. */
@@ -594,6 +690,195 @@ function TokenVmCreator(props: {
   );
 }
 
+/** A quiet line with its actions after it (`not in plan`: two ways out). */
+function NoteLine(props: {
+  readonly testId: string;
+  readonly text: string;
+  readonly tone?: "muted" | "problem";
+  readonly children?: ReactNode;
+}) {
+  return (
+    <p
+      className={cn(
+        "flex flex-wrap items-center gap-x-2 gap-y-1 text-xs",
+        props.tone === "problem" ? "text-foreground" : "text-muted-foreground",
+      )}
+      data-testid={props.testId}
+    >
+      <span>{props.text}</span>
+      {props.children}
+    </p>
+  );
+}
+
+/**
+ * What a refusal from the console leaves the person with: one sentence and
+ * the ways out. Free and Small (`not_in_plan`): their own computer, or Plus.
+ */
+function CloudSessionProblemLine(props: {
+  readonly problem: CloudSessionProblem;
+  readonly onUseComputer: () => void;
+}) {
+  const { problem } = props;
+  return (
+    <NoteLine
+      testId={`cloud-session-problem-${problem}`}
+      text={CLOUD_SESSION_PROBLEM_TEXT[problem]}
+      tone="problem"
+    >
+      {problem === "not_in_plan" ? (
+        <>
+          <TextAction onClick={props.onUseComputer} data-testid="cloud-session-use-computer">
+            Use my computer
+          </TextAction>
+          <TextAction
+            onClick={() => openExternal(consoleLinks.plan("plus"))}
+            data-testid="cloud-session-upgrade"
+          >
+            Move to Plus
+          </TextAction>
+        </>
+      ) : problem === "plan_paused" ? (
+        <TextAction
+          onClick={() => openExternal(consoleLinks.plans)}
+          data-testid="cloud-session-renew"
+        >
+          Renew plan
+        </TextAction>
+      ) : null}
+    </NoteLine>
+  );
+}
+
+/**
+ * The new way's "Set up": the console makes the account's personal cloud
+ * session itself (`POST …/token-vm`) — no computer, no size, nothing billed
+ * on the person's computers.
+ */
+function CloudSessionCreator(props: {
+  readonly onCreated: () => void;
+  readonly onBusyChange: (busy: boolean) => void;
+  readonly onUseComputer: () => void;
+  /** `404 NOT_ENABLED` after all: ask again which way (the old one, then). */
+  readonly onPathChanged: () => void;
+}) {
+  const { onBusyChange } = props;
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<CloudSessionProblem | null>(null);
+  useEffect(() => onBusyChange(busy), [busy, onBusyChange]);
+  useEffect(() => () => onBusyChange(false), [onBusyChange]);
+
+  const setUp = async () => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await ensureCloudSession(accountCloudSessionRequest);
+      props.onCreated();
+    } catch (cause) {
+      const next = cloudSessionProblem(cause);
+      if (next === "not_enabled") props.onPathChanged();
+      else setProblem(next);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-2" data-testid="cloud-session-creator">
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-xs text-muted-foreground">
+          Uno sets up a personal cloud session with clean IP for it.
+        </p>
+        {problem === "not_in_plan" ? null : (
+          <QuietButton
+            data-testid="cloud-session-set-up"
+            disabled={busy}
+            onClick={() => void setUp()}
+          >
+            {busy ? "Setting up…" : problem ? "Try again" : "Set up"}
+          </QuietButton>
+        )}
+      </div>
+      {problem ? (
+        <CloudSessionProblemLine problem={problem} onUseComputer={props.onUseComputer} />
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * The session is there, the sign-in isn't open yet: a calm line while it
+ * starts, then "Sign in" — a one-time link from the console, traded at once
+ * for the real sign-in below. Asked for on a click only: every opening is a
+ * visit Uno records in the person's Security journal.
+ */
+function CloudSessionSignInStarter(props: {
+  readonly session: CloudSession;
+  readonly planLabel: string;
+  readonly onOpened: (environmentId: EnvironmentId) => void;
+  readonly onMissing: () => void;
+  readonly onUseComputer: () => void;
+}) {
+  const [opening, setOpening] = useState(false);
+  const [problem, setProblem] = useState<CloudSessionProblem | null>(null);
+  const stateLine = cloudSessionStateLine(props.session.state);
+  if (stateLine) {
+    return <NoteLine testId={`cloud-session-${props.session.state}`} text={stateLine} />;
+  }
+  const open = async () => {
+    setOpening(true);
+    setProblem(null);
+    try {
+      props.onOpened(await openCloudSessionSignIn());
+    } catch (cause) {
+      const next = cloudSessionProblem(cause);
+      if (next === "missing" || next === "not_enabled") props.onMissing();
+      else setProblem(next);
+    } finally {
+      setOpening(false);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-2" data-testid="cloud-session-sign-in">
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-xs text-muted-foreground">
+          {opening
+            ? "Opening the sign-in…"
+            : `Sign in to ${props.planLabel} in your personal cloud session.`}
+        </p>
+        <QuietButton
+          data-testid="cloud-session-open-sign-in"
+          disabled={opening}
+          onClick={() => void open()}
+        >
+          {problem ? "Try again" : "Sign in"}
+        </QuietButton>
+      </div>
+      {problem ? (
+        <CloudSessionProblemLine problem={problem} onUseComputer={props.onUseComputer} />
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * The sign-in connection to the personal cloud session lives only as long as
+ * the dialog: dropped when it closes (the plan stays signed in there), and
+ * any left over from a reload is dropped when the dialog opens.
+ */
+function useCloudSessionSignInCleanup(environmentId: EnvironmentId | null) {
+  const current = useRef<EnvironmentId | null>(null);
+  useEffect(() => {
+    void closeLeftoverCloudSessionSignIns(null);
+    return () => {
+      if (current.current) void closeCloudSessionSignIn(current.current).catch(() => undefined);
+    };
+  }, []);
+  useEffect(() => {
+    current.current = environmentId;
+  }, [environmentId]);
+}
+
 const CREATE_HOST = "__create_token_vm__";
 
 /** Where to keep the sign-in: the places that can take it, then "Set up in Uno cloud". */
@@ -627,10 +912,12 @@ function HostPicker(props: {
             </span>
           </label>
         ))}
-        <label className="flex cursor-pointer items-center gap-2 text-sm">
-          <Radio value={CREATE_HOST} data-testid="subscription-host-create" />
-          <span className="font-medium text-foreground">Set up in Uno cloud</span>
-        </label>
+        {props.creator === null ? null : (
+          <label className="flex cursor-pointer items-center gap-2 text-sm">
+            <Radio value={CREATE_HOST} data-testid="subscription-host-create" />
+            <span className="font-medium text-foreground">Set up in Uno cloud</span>
+          </label>
+        )}
       </RadioGroup>
       {props.selected === CREATE_HOST ? props.creator : null}
     </div>
@@ -688,11 +975,39 @@ export function AddAISourceBody(props: {
   const [createdHost, setCreatedHost] = useState<SubscriptionHost | null>(null);
   const [creating, setCreating] = useState(false);
   const [changingHost, setChangingHost] = useState(false);
+  const [connectComputerOpen, setConnectComputerOpen] = useState(false);
+
+  // Which way Uno cloud works for this account — the one switch (cloudSession.logic.ts).
+  const queryClient = useQueryClient();
+  const cloud = useCloudSessionPath();
+  const sessionWay = cloud.path?.kind === "session" ? cloud.path : null;
+  const cloudSession = sessionWay?.session ?? null;
+  const [cloudSignInEnvironmentId, setCloudSignInEnvironmentId] = useState<EnvironmentId | null>(
+    null,
+  );
+  const [savingOnSession, setSavingOnSession] = useState(false);
+  useCloudSessionSignInCleanup(cloudSignInEnvironmentId);
+
   const hosts = useMemo(() => {
-    const listed = signInCapableHosts(subscriptionHostsFrom(computers), activeEnvironmentId);
+    const listed = signInCapableHosts(
+      subscriptionHostsFrom(computers, { byName: sessionWay === null }),
+      activeEnvironmentId,
+    );
+    if (sessionWay !== null) {
+      return cloudSession
+        ? [cloudSessionHost(cloudSession, cloudSignInEnvironmentId), ...listed]
+        : listed;
+    }
     if (!createdHost || listed.some((host) => host.id === createdHost.id)) return listed;
     return [createdHost, ...listed];
-  }, [activeEnvironmentId, computers, createdHost]);
+  }, [
+    activeEnvironmentId,
+    cloudSession,
+    cloudSignInEnvironmentId,
+    computers,
+    createdHost,
+    sessionWay,
+  ]);
   const [hostChoice, setHostChoice] = useState<string | null>(null);
   const selectedHostId = hostChoice ?? hosts[0]?.id ?? CREATE_HOST;
   const host = hosts.find((item) => item.id === selectedHostId) ?? null;
@@ -711,6 +1026,22 @@ export function AddAISourceBody(props: {
     setHostChoice(created.id);
     setChangingHost(false);
   }, []);
+  const { refresh: refreshCloud } = cloud;
+  const handleSessionCreated = useCallback(() => {
+    void refreshCloud();
+    setHostChoice(CLOUD_SESSION_HOST_ID);
+    setChangingHost(false);
+  }, [refreshCloud]);
+  /** Free and Small: keep the sign-in on one of the person's computers instead. */
+  const useComputerInstead = useCallback(() => {
+    const other = hosts.find((item) => item.id !== CLOUD_SESSION_HOST_ID);
+    if (other) {
+      setHostChoice(other.id);
+      setChangingHost(true);
+    } else {
+      setConnectComputerOpen(true);
+    }
+  }, [hosts]);
 
   const toggleRole = (role: AISourceRole) =>
     setRoles((prev) => (prev.includes(role) ? prev.filter((r) => r !== role) : [...prev, role]));
@@ -736,6 +1067,10 @@ export function AddAISourceBody(props: {
         setError("Sign in above first.");
         return;
       }
+      if (host.id === CLOUD_SESSION_HOST_ID) {
+        await saveOnCloudSession(driver);
+        return;
+      }
       payload = buildSubscriptionSourceInput({ driver, accountTag, plan, roles, host });
     }
     const validationError = validateCreateAISourceInput(payload);
@@ -753,21 +1088,60 @@ export function AddAISourceBody(props: {
     }
   };
 
-  const tokenVmCreator = (
-    <TokenVmCreator
-      environmentId={accountEnvironmentId}
-      defaultName={tokenVmName}
-      onCreated={handleCreated}
-      onBusyChange={setCreating}
-      onUseApiKey={() => pickChoice("api")}
-    />
-  );
+  /** The new way: the plan is saved bound to the session, with no machine id. */
+  const saveOnCloudSession = async (planDriver: SubscriptionDriver) => {
+    if (roles.length === 0) {
+      setError("Pick at least one job for this account.");
+      return;
+    }
+    setError(null);
+    setSavingOnSession(true);
+    try {
+      const body = buildCloudSessionSourceBody({ driver: planDriver, accountTag, plan, roles });
+      const saved = await ensureCloudSession(accountCloudSessionRequest, body);
+      await queryClient.invalidateQueries({ queryKey: uno2QueryKeys.aiSources });
+      toastManager.add({
+        type: "success",
+        title: `${saved.source?.label ?? body.label} connected`,
+      });
+      props.onClose();
+    } catch (cause) {
+      const problem = cloudSessionProblem(cause);
+      if (problem === "not_enabled" || problem === "missing") void refreshCloud();
+      setError(CLOUD_SESSION_PROBLEM_TEXT[problem]);
+    } finally {
+      setSavingOnSession(false);
+    }
+  };
+
+  const tokenVmCreator =
+    cloud.path === null ? (
+      <NoteLine testId="cloud-session-checking" text="Checking Uno cloud…" />
+    ) : sessionWay !== null ? (
+      cloudSession ? null : (
+        <CloudSessionCreator
+          onCreated={handleSessionCreated}
+          onBusyChange={setCreating}
+          onUseComputer={useComputerInstead}
+          onPathChanged={() => void refreshCloud()}
+        />
+      )
+    ) : (
+      <TokenVmCreator
+        environmentId={accountEnvironmentId}
+        defaultName={tokenVmName}
+        onCreated={handleCreated}
+        onBusyChange={setCreating}
+        onUseApiKey={() => pickChoice("api")}
+      />
+    );
+  const planLabel = driver === null ? "your plan" : SUBSCRIPTION_PROVIDER[driver].label;
 
   const canSubmit = canSubmitConnect({
     isApiKey: driver === null,
     apiKey,
     signedIn,
-    busy: createSource.isPending || creating,
+    busy: createSource.isPending || creating || savingOnSession,
   });
 
   return (
@@ -844,7 +1218,15 @@ export function AddAISourceBody(props: {
           </div>
         ) : (
           <div className="flex flex-col gap-3" data-testid="add-source-subscription">
-            {host ? (
+            {host?.id === CLOUD_SESSION_HOST_ID && cloudSession && host.environmentId === null ? (
+              <CloudSessionSignInStarter
+                session={cloudSession}
+                planLabel={planLabel}
+                onOpened={setCloudSignInEnvironmentId}
+                onMissing={() => void refreshCloud()}
+                onUseComputer={useComputerInstead}
+              />
+            ) : host ? (
               <SignInProviderPanel
                 environmentId={signInEnvironmentId}
                 drivers={[driver]}
@@ -859,7 +1241,7 @@ export function AddAISourceBody(props: {
                 className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground"
                 data-testid="subscription-place"
               >
-                {subscriptionPlaceLine(host)}
+                {subscriptionPlaceLine(host, cloudSession)}
                 {changingHost ? null : (
                   <TextAction
                     onClick={() => setChangingHost(true)}
@@ -884,6 +1266,10 @@ export function AddAISourceBody(props: {
                 creator={tokenVmCreator}
               />
             ) : null}
+            <ConnectComputerDialog
+              open={connectComputerOpen}
+              onOpenChange={setConnectComputerOpen}
+            />
           </div>
         )}
 

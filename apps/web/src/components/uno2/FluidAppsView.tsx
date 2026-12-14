@@ -22,6 +22,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 
 import { useActiveMachine } from "../../hooks/useActiveMachine";
 import { cn } from "../../lib/utils";
+import { useInvisibleBaseHost } from "../../uno2/useCloudSession";
 import { isInvisibleBaseHost, useConnectedComputersSummary } from "../../uno2/useUno2Computers";
 import type { ConnectedComputer } from "../../uno2/types";
 import { HiddenPrograms, ProgramIcon, TileShell } from "../computer/ComputerPrograms";
@@ -51,11 +52,12 @@ import { Uno2TopBar } from "./uno2Layout";
 export function otherAppComputers(
   computers: readonly ConnectedComputer[],
   activeEnvironmentId: string | null,
+  isBaseHost: (computer: ConnectedComputer) => boolean = isInvisibleBaseHost,
 ): readonly (ConnectedComputer & { readonly environmentId: string })[] {
   return computers.flatMap((computer) => {
     const environmentId = computer.environmentId ?? null;
     if (environmentId === null || environmentId === activeEnvironmentId) return [];
-    if (isInvisibleBaseHost(computer) || computer.source !== "daemon") return [];
+    if (isBaseHost(computer) || computer.source !== "daemon") return [];
     if (computer.status !== "online") return [];
     return [{ ...computer, environmentId }];
   });
@@ -190,11 +192,12 @@ export function FluidAppsView() {
 
   // Every connected computer of the account, not only this one (Misha 14.12).
   const { computers } = useConnectedComputersSummary();
+  const isBaseHost = useInvisibleBaseHost();
   const others = useMemo(
-    () => otherAppComputers(computers, environmentId),
-    [computers, environmentId],
+    () => otherAppComputers(computers, environmentId, isBaseHost),
+    [computers, environmentId, isBaseHost],
   );
-  const visibleCount = computers.filter((computer) => !isInvisibleBaseHost(computer)).length;
+  const visibleCount = computers.filter((computer) => !isBaseHost(computer)).length;
   const where =
     visibleCount > 1
       ? (computers.find((computer) => computer.environmentId === environmentId)?.name ?? null)

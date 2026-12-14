@@ -20,6 +20,17 @@ const turnOnAgent = vi.hoisted(() => ({
   turnOn: vi.fn(async () => {}),
 }));
 const myComputers = vi.hoisted(() => ({ enabled: false }));
+/** The one switch (uno2/cloudSession.logic.ts): the old way unless a test says otherwise. */
+const cloudWay = vi.hoisted(() => ({
+  path: { kind: "legacy" } as
+    | { kind: "legacy" }
+    | {
+        kind: "session";
+        session: { state: string; cleanIp: boolean; includedInPlan: boolean; plan: string } | null;
+      }
+    | null,
+  signInEnvironmentId: null as string | null,
+}));
 const boxFlow = vi.hoisted(() => ({
   stage: null as string | null,
   submit: vi.fn(),
@@ -93,6 +104,23 @@ vi.mock("../settings/AiProvidersSignIn", () => ({
   ),
 }));
 
+vi.mock("../../uno2/useCloudSession", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../uno2/useCloudSession")>();
+  const { isInvisibleBaseHost } = await import("../../uno2/useUno2Computers");
+  return {
+    ...actual,
+    useCloudSessionPath: () => ({ path: cloudWay.path, refresh: vi.fn(async () => {}) }),
+    useCloudSessionOn: () => cloudWay.path?.kind === "session",
+    useInvisibleBaseHost:
+      () => (computer: { readonly name: string; readonly isHarnessHost?: boolean | undefined }) =>
+        cloudWay.path?.kind === "session"
+          ? computer.isHarnessHost === true
+          : isInvisibleBaseHost(computer),
+    openCloudSessionSignIn: vi.fn(async () => "env-session"),
+    closeCloudSessionSignIn: vi.fn(async () => {}),
+    closeLeftoverCloudSessionSignIns: vi.fn(async () => {}),
+  };
+});
 vi.mock("../useCreateUnoBoxFlow", () => ({
   useCreateUnoBoxFlow: () => ({
     stage: boxFlow.stage,
@@ -242,6 +270,7 @@ const {
   signInCapableHosts,
   signInPanelState,
   buildApiSourceInput,
+  buildCloudSessionSourceBody,
   buildSubscriptionSourceInput,
   describeSubscriptionHost,
   nextTokenVmName,
@@ -320,6 +349,7 @@ beforeEach(() => {
   primary.id = "env-mac";
   unoKey.value = "";
   myComputers.enabled = false;
+  cloudWay.path = { kind: "legacy" };
   boxFlow.stage = null;
   boxFlow.submit.mockReset();
   turnOnAgent.ready = true;
@@ -765,6 +795,104 @@ describe("Connect: Claude · ChatGPT · Gemini · API key", () => {
     expect(html).toContain('data-testid="token-vm-creator-signed-out"');
     expect(html).toContain("Sign in to your Uno account to keep a plan in Uno cloud.");
     expect(html).toContain('data-testid="token-vm-creator-use-key"');
+  });
+
+  describe("the account's personal cloud session (new way)", () => {
+    const READY = { state: "ready", cleanIp: true, includedInPlan: true, plan: "Plus" };
+    const NO_SYSTEM_WORDS = /\bVM\b|\bmachine\b|\bbox\b|token-vm|this computer/i;
+
+    it("says nothing about a place until the console says which way", () => {
+      cloudWay.path = null;
+      const html = render(<AddAISourceBody onClose={vi.fn()} />);
+      expect(html).toContain('data-testid="cloud-session-checking"');
+      expect(html).not.toContain('data-testid="token-vm-creator"');
+      expect(html).not.toContain('data-testid="cloud-session-creator"');
+      expect(html).toMatch(SUBMIT_DISABLED);
+    });
+
+    it("sets up the session through the console, never as a computer", () => {
+      cloudWay.path = { kind: "session", session: null };
+      const html = render(<AddAISourceBody onClose={vi.fn()} />);
+      expect(html).toContain('data-testid="cloud-session-creator"');
+      expect(html).toContain("Uno sets up a personal cloud session with clean IP for it.");
+      expect(html).toContain(">Set up<");
+      expect(html).not.toContain('data-testid="token-vm-creator"');
+      expect(boxFlow.submit).not.toHaveBeenCalled();
+      expect(html).not.toMatch(SYSTEM_WORDS);
+      expect(html).not.toMatch(NO_SYSTEM_WORDS);
+    });
+
+    it("keeps the plan in the session first, in the agreed words, with a Sign in", () => {
+      cloudWay.path = { kind: "session", session: READY };
+      machineRows.rows = [MAC_ROW];
+      agentRows.rows = [SIGN_IN_ROW];
+      const html = render(<AddAISourceBody onClose={vi.fn()} />);
+      expect(html).toContain(
+        "Personal cloud session with clean IP (included in Plus) — auth only, your code never runs here",
+      );
+      expect(html).toContain('data-testid="cloud-session-sign-in"');
+      expect(html).toContain("Sign in to Claude in your personal cloud session.");
+      // Nothing signed in yet: Connect waits.
+      expect(html).toMatch(SUBMIT_DISABLED);
+      expect(html).not.toContain('data-testid="provider-setup-pane-stub"');
+      expect(html).not.toMatch(NO_SYSTEM_WORDS);
+    });
+
+    it("says it is starting in a calm line, with nothing to press", () => {
+      cloudWay.path = { kind: "session", session: { ...READY, state: "starting" } };
+      const html = render(<AddAISourceBody onClose={vi.fn()} />);
+      expect(html).toContain("Starting your cloud session…");
+      expect(html).not.toContain('data-testid="cloud-session-open-sign-in"');
+    });
+
+    it("on the new way a computer named token-vm is just a computer", () => {
+      cloudWay.path = { kind: "session", session: READY };
+      const named = [
+        {
+          id: "env-token-vm",
+          name: "token-vm",
+          kind: "cloud_vm",
+          status: "online",
+          protocol: "hand_protocol_v1",
+          serverVersion: null,
+          detail: "",
+          capabilities: ["exec"],
+          environmentId: "env-token-vm",
+          boxId: 99,
+          source: "daemon",
+        },
+      ] as never;
+      expect(subscriptionHostsFrom(named, { byName: false })[0]?.kind).toBe("cloud_vm");
+      // The old way keeps reading the name, as before.
+      expect(subscriptionHostsFrom(named)[0]?.kind).toBe("token_vm");
+    });
+
+    it("saves the plan with no machine id", () => {
+      const body = buildCloudSessionSourceBody({
+        driver: "claudeAgent",
+        accountTag: "",
+        plan: "Max",
+        roles: ["coder"],
+      });
+      expect(body).toEqual({
+        label: "Claude · Personal Max",
+        provider: "anthropic",
+        account_tag: "personal",
+        roles: ["coder"],
+        default_model: "claude-opus-5.5",
+      });
+      expect(JSON.stringify(body)).not.toMatch(/box|computer_id|harness/);
+    });
+
+    it("Settings → Computers lists every computer by name and drops the sign-in note", () => {
+      machineRows.rows = [MAC_ROW, TOKEN_VM_ROW];
+      const legacy = render(<UnifiedComputersSettings tab="all" machine={undefined} />);
+      expect(legacy).toContain("Your AI sign-ins are kept in Uno cloud on their own");
+      expect(legacy).not.toContain('aria-label="token-vm options"');
+      cloudWay.path = { kind: "session", session: READY };
+      const html = render(<UnifiedComputersSettings tab="all" machine={undefined} />);
+      expect(html).not.toContain("Your AI sign-ins are kept in Uno cloud on their own");
+    });
   });
 
   it("names places in plain words", () => {

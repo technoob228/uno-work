@@ -45,6 +45,11 @@ export interface AISource {
   readonly sterile_mode?: boolean | null;
   readonly execution_sandbox_mode?: "remote_cow" | "local" | (string & {}) | null;
   readonly host_kind?: "token_vm" | "mac" | "vps" | (string & {}) | null;
+  /**
+   * The account's personal cloud session behind this plan (`host_kind:
+   * "token_vm"`, newer console only): it never comes with a machine id.
+   */
+  readonly host_state?: "ready" | "starting" | "error" | (string & {}) | null;
   readonly created_at: string;
   readonly updated_at: string;
 }

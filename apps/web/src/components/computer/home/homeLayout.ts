@@ -262,7 +262,7 @@ export function customWidgetIdeas(appNames: ReadonlyArray<string>): string[] {
   const generic = [
     "Make a Home widget that shows today's orders from my shop site",
     "Make a Home widget with my to-do list that I can tick off",
-    "Make a Home widget that shows how much disk and memory this computer uses",
+    "Make a Home widget that shows how much disk and memory my computer uses",
   ];
   for (const idea of generic) {
     if (ideas.length >= 3) break;

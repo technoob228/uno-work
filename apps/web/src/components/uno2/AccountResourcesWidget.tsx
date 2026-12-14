@@ -10,8 +10,9 @@
  *
  * Everything here is v1: `useLive`, `dotClass`, `statusWords` and `MiniBar`
  * from the computers chip, `usageLines` from Plan & billing. The machines
- * that only keep AI sign-ins are not computers of the person and stay hidden
- * (`isInvisibleBaseHost`). AI plans have their own widget ("AI plan limits").
+ * that only keep AI sign-ins are not computers of the person: on the old way
+ * they are hidden by name (`useInvisibleBaseHost`); on the new way the
+ * console never lists them, so nothing is filtered by name. AI plans have their own widget ("AI plan limits").
  * A click opens Settings → Computers.
  *
  * @module components/uno2/AccountResourcesWidget
@@ -24,6 +25,7 @@ import { ChevronRightIcon } from "lucide-react";
 import { usageLines, type UsageLine } from "../../account/billingModel";
 import { cn } from "../../lib/utils";
 import { canReadLive, computerState } from "../../uno2/computerState.logic";
+import { useInvisibleBaseHost } from "../../uno2/useCloudSession";
 import { isInvisibleBaseHost, useConnectedComputersSummary } from "../../uno2/useUno2Computers";
 import type { ConnectedComputer } from "../../uno2/types";
 import { dotClass, MiniBar, statusWords, useLive } from "../computer/home/ComputersOverview";
@@ -36,11 +38,12 @@ export const RESOURCES_MAX_ROWS = 4;
 /** The person's computers, the base machines left out, those that can work first. */
 export function resourceComputers(
   computers: readonly ConnectedComputer[],
+  isBaseHost: (computer: ConnectedComputer) => boolean = isInvisibleBaseHost,
 ): readonly ConnectedComputer[] {
   const rank = (computer: ConnectedComputer) =>
     computer.status === "online" ? 0 : computer.status === "idle" ? 1 : 2;
   return computers
-    .filter((computer) => !isInvisibleBaseHost(computer))
+    .filter((computer) => !isBaseHost(computer))
     .toSorted((a, b) => rank(a) - rank(b));
 }
 
@@ -186,7 +189,8 @@ export function AccountResourcesWidget(
   const inFrame = props.inFrame === true;
   const navigate = useNavigate();
   const { computers } = useConnectedComputersSummary();
-  const shown = resourceComputers(computers);
+  const isBaseHost = useInvisibleBaseHost();
+  const shown = resourceComputers(computers, isBaseHost);
   const rows = shown.slice(0, RESOURCES_MAX_ROWS);
   const more = shown.length - rows.length;
 

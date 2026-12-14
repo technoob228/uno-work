@@ -120,7 +120,7 @@ export const HOME_WIDGETS: Record<HomeWidgetId, WidgetMeta> = {
   },
   apps: {
     title: "Apps",
-    description: "Uno, Files, Terminal, the App Store and this computer's apps",
+    description: "Uno, Files, Terminal, the App Store and your apps",
     icon: <LayoutGridIcon />,
     span: 2,
   },

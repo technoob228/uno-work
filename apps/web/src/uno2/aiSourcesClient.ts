@@ -24,6 +24,7 @@ import type {
   RoutingPolicy,
   UpdateAISourceInput,
 } from "./types";
+import { isCloudSessionSource } from "./cloudSession.logic";
 import type { ClientTransportMode } from "./fluidBotsClient";
 
 export const AI_SOURCES_ROLES: readonly AISourceRole[] = ["voice", "coder", "deep", "distill"];
@@ -271,10 +272,17 @@ export function hostKindForComputer(computer: Pick<HostComputer, "kind" | "isHar
   return "other" as const;
 }
 
+/**
+ * The computer a plan is signed in on. A plan on the personal cloud session
+ * has none: that session is never one of the person's computers, and the
+ * console sends no machine id for it (`isCloudSessionSource`).
+ */
 export function findSourceHostComputer<C extends HostComputer>(
-  source: Pick<AISource, "computer_id" | "harness_host_box_id">,
+  source: Pick<AISource, "computer_id" | "harness_host_box_id"> &
+    Partial<Pick<AISource, "kind" | "host_kind" | "host_state">>,
   computers: readonly C[],
 ): C | null {
+  if (isCloudSessionSource(source)) return null;
   const ref = source.computer_id?.trim() || null;
   return (
     computers.find(
@@ -337,7 +345,7 @@ export function describeTokenVmStatus(
     source.harness_host_label?.trim() ||
     computer?.name ||
     source.computer_id?.trim() ||
-    (kind === "mac" ? "Your Mac" : kind === "token_vm" ? "Token VM" : "your computer");
+    (kind === "mac" ? "Your Mac" : kind === "token_vm" ? "Uno cloud" : "your computer");
 
   const attention = describeSourceAttention(source, nowMs);
   if (attention) return `${host} · ${attention}`;
@@ -384,7 +392,8 @@ export function sourceRowTitle(
 /**
  * The words on the right of a row when the account isn't simply working:
  * `Resting · 14m` (its limit ran out, back in 14 minutes), `Paused`,
- * `Sign in again`. Null when it is ready.
+ * `Sign in again`, and for a plan on the personal cloud session `Starting`
+ * or `Not answering`. Null when it is ready.
  */
 export function sourceStateWords(source: AISource, nowMs: number = Date.now()): string | null {
   const status = effectiveSourceStatus(source, nowMs);
@@ -393,6 +402,10 @@ export function sourceStateWords(source: AISource, nowMs: number = Date.now()): 
   if (status === "cooldown") {
     const left = formatCooldownRemaining(source.cooldown_until, nowMs);
     return left ? `Resting · ${left.split(" ")[0]}` : "Resting";
+  }
+  if (isCloudSessionSource(source)) {
+    if (source.host_state === "starting") return "Starting";
+    if (source.host_state === "error") return "Not answering";
   }
   return null;
 }
@@ -411,6 +424,7 @@ export function sourcePlaceLine(source: AISource, computers: readonly HostComput
     return source.secret_hint ? `API key ${source.secret_hint.replace(/^\.+/, "···")}` : "API key";
   }
   if (source.kind !== "harness_host") return "Kept in Uno cloud";
+  if (isCloudSessionSource(source)) return "Personal cloud session";
   const kind = sourceHostKind(source, computers);
   const computer = findSourceHostComputer(source, computers);
   const name = source.harness_host_label?.trim() || computer?.name || null;

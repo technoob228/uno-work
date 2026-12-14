@@ -8,6 +8,7 @@ import {
   DEFAULT_ROUTING_POLICY,
   describeTokenVmStatus,
   effectiveSourceStatus,
+  findSourceHostComputer,
   formatCooldownRemaining,
   groupSourcesByProvider,
   normalizeAISourcesSnapshot,
@@ -601,5 +602,46 @@ describe("matchPlanForSource (Settings → AI rows read Home's plan limits)", ()
         claudeMac,
       ]),
     ).toBeNull();
+  });
+});
+
+describe("a plan on the personal cloud session (new way)", () => {
+  const onSession = (overrides: Partial<AISource> = {}) =>
+    makeSource({
+      kind: "harness_host",
+      provider: "anthropic",
+      harness_host_box_id: null,
+      host_kind: "token_vm",
+      host_state: "ready",
+      ...overrides,
+    });
+  const box = {
+    id: "env-box",
+    name: "token-vm",
+    kind: "cloud_vm",
+    isHarnessHost: false,
+    environmentId: "env-box",
+    boxId: 0,
+  } as const;
+
+  it("is never matched to a computer", () => {
+    expect(findSourceHostComputer(onSession(), [box])).toBeNull();
+    // The old way still matches by the computer's box number.
+    expect(
+      findSourceHostComputer(makeSource({ kind: "harness_host", harness_host_box_id: 7 }), [
+        { ...box, boxId: 7 },
+      ])?.id,
+    ).toBe("env-box");
+  });
+
+  it("says where it is kept and how it is, in plain words", () => {
+    expect(sourcePlaceLine(onSession())).toBe("Personal cloud session");
+    expect(sourceStateWords(onSession(), BASE_TIME)).toBeNull();
+    expect(sourceStateWords(onSession({ host_state: "starting" }), BASE_TIME)).toBe("Starting");
+    expect(sourceStateWords(onSession({ host_state: "error" }), BASE_TIME)).toBe("Not answering");
+    // The person's own state wins over the session's.
+    expect(sourceStateWords(onSession({ host_state: "starting", enabled: false }), BASE_TIME)).toBe(
+      "Paused",
+    );
   });
 });

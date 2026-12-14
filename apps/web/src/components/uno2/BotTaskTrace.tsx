@@ -25,7 +25,8 @@ import { withContentKeys } from "./BotMessageContent";
 import { StatusDot, TextAction } from "./uno2Layout";
 
 export const TASK_STATUS_LABEL: Readonly<Record<BotTask["status"], string>> = {
-  queued: "Queued",
+  // Waiting for room in Uno cloud (up to 10 minutes): a calm line, not a problem.
+  queued: "Waiting in line",
   running: "Running",
   waiting_user: "Needs input",
   done: "Done",
