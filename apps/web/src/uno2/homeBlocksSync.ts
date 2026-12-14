@@ -9,7 +9,8 @@
  *   writes those widgets into the account as blocks of their own;
  * - `home:<widget>` (`apps`) → a built-in widget (Files, Apps, Cloud…);
  * - `app:<id>` (`widget`) → this computer's app widget;
- * - `bot-doc` → a bot's doc pinned on Home (a live page or an excerpt).
+ * - `bot-doc` → a bot's doc pinned on Home (a live page or an excerpt);
+ * - `pinned` (`home-pinned`) → the account's pins as a shelf.
  *
  * The composer is not a block: it stays on top. Pure rules here; the hook at
  * the end writes through `workspaceUiStore`.
@@ -39,6 +40,7 @@ import { useWorkspaceUiStore } from "./workspaceUiStore";
 export const HOME_NEEDS_YOU_BLOCK_ID = "home-needs-you";
 export const HOME_IN_PROGRESS_BLOCK_ID = "home-in-progress";
 export const HOME_DEVICE_WIDGETS_BLOCK_ID = "home-widgets";
+export const HOME_PINNED_BLOCK_ID = "home-pinned";
 const HOME_WIDGET_PREFIX = "home:";
 
 export type HomeSection = "needs-you" | "in-progress";
@@ -51,7 +53,8 @@ export type HomeEntry =
   | { readonly kind: "in-progress"; readonly block: WorkspaceBlock }
   | { readonly kind: "device-widgets"; readonly block: WorkspaceBlock }
   | { readonly kind: "widget"; readonly block: WorkspaceBlock; readonly widget: HomeGridWidgetId }
-  | { readonly kind: "bot-doc"; readonly block: WorkspaceBlock };
+  | { readonly kind: "bot-doc"; readonly block: WorkspaceBlock }
+  | { readonly kind: "pinned"; readonly block: WorkspaceBlock };
 
 export function isHomeGridWidgetId(id: unknown): id is HomeGridWidgetId {
   return (isHomeWidgetId(id) && id !== "needs-you") || isAppWidgetBlockId(id);
@@ -75,6 +78,8 @@ export function homeEntryOf(block: WorkspaceBlock): HomeEntry | null {
       return { kind: "in-progress", block };
     case "bot-doc":
       return block.doc_id || block.id.startsWith("doc:") ? { kind: "bot-doc", block } : null;
+    case "pinned":
+      return { kind: "pinned", block };
     case "apps": {
       if (block.id === HOME_DEVICE_WIDGETS_BLOCK_ID) return { kind: "device-widgets", block };
       const widget = block.id.startsWith(HOME_WIDGET_PREFIX)

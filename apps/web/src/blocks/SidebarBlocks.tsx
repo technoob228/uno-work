@@ -41,6 +41,7 @@ import {
   LayoutGridIcon,
   MessageCircleQuestionIcon,
   PanelRightIcon,
+  PinIcon,
   PlusIcon,
   RotateCcwIcon,
   SlidersHorizontalIcon,
@@ -60,8 +61,6 @@ import {
   useSkippedQuestionThreads,
 } from "../components/computer/home/HomeThreads";
 import { attentionThreads } from "../components/computer/home/homeModel";
-import { isBrowserOnMachine, machineAppOpenUrl } from "../components/computer/programModel";
-import { SidebarPinned } from "../components/sidebar/SidebarPinned";
 import { BotDocKindIcon } from "../components/uno2/BotDynamicBlocks";
 import { useBotNeedsYouItems } from "../components/uno2/HomeBotSections";
 import { BotMonogram } from "../components/uno2/uno2Layout";
@@ -86,13 +85,14 @@ import {
   botDocWorkspaceBlock,
   builtInSidebarBlock,
   isBuiltInSidebarType,
+  liveAppUrl,
   useCatalogBotDocs,
   useConnectedMachineApps,
   useWidgetApps,
   widgetAppOf,
   widgetWorkspaceBlock,
-  type WidgetApp,
 } from "./catalog";
+import { QuickPinPopover } from "./QuickPinPopover";
 import { SIDEBAR_ROW_CLASS, SIDEBAR_SECTION_LABEL_CLASS, sidebarRowStateClass } from "./sidebarRow";
 
 const MODIFIERS = [restrictToVerticalAxis, restrictToFirstScrollableAncestor];
@@ -238,9 +238,7 @@ export const NeedsYouSidebarBlock = memo(function NeedsYouSidebarBlock() {
 
 // ── Running apps ─────────────────────────────────────────────────────────────
 
-function appOpenUrl(item: WidgetApp): string | null {
-  return machineAppOpenUrl(item.app, isBrowserOnMachine(window.location.hostname) && !item.cloud);
-}
+const appOpenUrl = liveAppUrl;
 
 export const RunningAppsSidebarBlock = memo(function RunningAppsSidebarBlock() {
   const apps = useConnectedMachineApps();
@@ -286,15 +284,9 @@ export const RunningAppsSidebarBlock = memo(function RunningAppsSidebarBlock() {
   );
 });
 
-// ── Pinned ───────────────────────────────────────────────────────────────────
+// ── Pinned (PinnedBlock.tsx) ─────────────────────────────────────────────────
 
-export function PinnedSidebarBlock() {
-  return (
-    <div data-testid="block-pinned">
-      <SidebarPinned pinnedChats={null} hasPinnedChats={false} emptyHint={false} />
-    </div>
-  );
-}
+export { PinnedSidebarBlock } from "./PinnedBlock";
 
 // ── An app's widget ──────────────────────────────────────────────────────────
 
@@ -426,6 +418,8 @@ function SortableBlock(props: {
   } = useSortable({ id: block.id });
   const pinned = isPinnedWorkspaceBlock(block, "sidebar");
   const longList = block.type === "threads" || block.type === "bots";
+  // "Pinned" stays live in edit mode: its rows drag to reorder and unpin by their own handles.
+  const interactive = block.type === "pinned";
   return (
     <li
       ref={setNodeRef}
@@ -513,12 +507,12 @@ function SortableBlock(props: {
       </div>
       <div
         className={cn(
-          "pointer-events-none select-none",
+          !interactive && "pointer-events-none select-none",
           // A long list: a glimpse is enough to place it, and dragging stays light.
           longList &&
             "max-h-32 overflow-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)]",
         )}
-        aria-hidden
+        aria-hidden={interactive ? undefined : true}
       >
         {props.children}
       </div>
@@ -668,6 +662,8 @@ function CatalogRow(props: {
   readonly state: CatalogState;
   readonly onAdd: () => void;
   readonly testId: string;
+  /** A quiet extra control beside Add / Added (Pinned's quick pin). */
+  readonly extra?: ReactNode;
 }) {
   return (
     <div
@@ -688,6 +684,7 @@ function CatalogRow(props: {
         </div>
         <p className="truncate text-xs text-muted-foreground">{props.hint}</p>
       </div>
+      {props.extra}
       {props.state === "added" ? (
         <span className="inline-flex h-7 shrink-0 items-center gap-1 px-2 text-xs text-muted-foreground">
           <CheckIcon className="size-3.5" />
@@ -817,6 +814,17 @@ function BlockCatalogPanel(props: { readonly left?: string | undefined }) {
                   existing ? toggleHidden(existing.id) : addBlock(builtInSidebarBlock(type), at)
                 }
                 testId={`catalog-${type}`}
+                extra={
+                  type === "pinned" ? (
+                    <QuickPinPopover
+                      testId="catalog-pinned-quick-pin"
+                      side="right"
+                      className="size-7 border border-border bg-background hover:bg-accent"
+                    >
+                      <PinIcon className="size-3.5" />
+                    </QuickPinPopover>
+                  ) : undefined
+                }
               />
             );
           })}

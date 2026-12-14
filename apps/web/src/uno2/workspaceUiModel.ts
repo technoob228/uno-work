@@ -14,12 +14,15 @@
  * @module uno2/workspaceUiModel
  */
 import type {
+  PinnedItem,
+  PinnedItemKind,
   WorkspaceAccentPreset,
   WorkspaceBlock,
   WorkspaceBlockSize,
   WorkspaceBlockType,
   WorkspaceChangeMeta,
   WorkspaceLook,
+  WorkspacePinItemOp,
   WorkspacePreset,
   WorkspaceUIPatch,
   WorkspaceUISettings,
@@ -27,6 +30,7 @@ import type {
 
 export const MAX_WORKSPACE_BLOCKS = 60;
 export const MAX_WORKSPACE_UI_HISTORY = 10;
+export const MAX_PINNED_ITEMS = 50;
 
 export type WorkspaceSurface = "sidebar" | "home";
 
@@ -664,6 +668,7 @@ export function normalizeWorkspaceUI(raw: unknown): WorkspaceUISettings {
   const preset = isWorkspacePreset(rec["preset"]) ? rec["preset"] : undefined;
   const changedBy = normalizeChangeMeta(rec["changed_by"]);
   const updatedAt = shortField(rec["updated_at"], 64) ?? base.updated_at;
+  const pinnedItems = normalizePinnedItems(rec["pinned_items"], updatedAt);
   return {
     version,
     ...(preset ? { preset } : {}),
@@ -672,6 +677,7 @@ export function normalizeWorkspaceUI(raw: unknown): WorkspaceUISettings {
       : base.sidebar,
     home: Array.isArray(rec["home"]) ? normalizeWorkspaceBlocks(rec["home"]) : base.home,
     look: normalizeWorkspaceLook(rec["look"], base.look),
+    ...(pinnedItems.length > 0 ? { pinned_items: pinnedItems } : {}),
     ...(changedBy ? { changed_by: changedBy } : {}),
     can_undo: rec["can_undo"] === true,
     updated_at: updatedAt,
@@ -751,6 +757,278 @@ export function resizeBlock(
   return list.map((item) => (item.id === id ? { ...item, size } : item));
 }
 
+// ── Pinned items (`pinned_items`, the service's `pin_item` / `unpin_item_id`) ─
+
+const PINNED_KINDS: ReadonlySet<string> = new Set(["file", "folder", "site", "doc", "app"]);
+
+/** The fields that say what a pin opens (two pins with the same target are one pin). */
+export type PinnedItemTarget = Pick<
+  PinnedItem,
+  "kind" | "path" | "url" | "bot_id" | "doc_id" | "app_id"
+>;
+
+function hasControlChar(s: string): boolean {
+  for (const ch of s) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/** A pinned site's or app's address: `https://`, `http://` or an app path `/…` (never `//`). */
+export function isSafePinnedUrl(raw: string): boolean {
+  const s = String(raw || "").trim();
+  if (!s || s.length > 2048 || s.includes("\\") || hasControlChar(s) || /\s/.test(s)) return false;
+  if (s.startsWith("/")) return !s.startsWith("//");
+  if (!/^https?:\/\//i.test(s)) return false;
+  try {
+    const protocol = new URL(s).protocol;
+    return protocol === "https:" || protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+/** A pinned file's or folder's path: no control characters, at most 500 chars. */
+function cleanPinnedPath(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || hasControlChar(raw)) return undefined;
+  const s = raw.trim();
+  return s && s.length <= 500 ? s : undefined;
+}
+
+const trimFolderPath = (path: string): string =>
+  path.length > 1 ? path.replace(/\/+$/, "") : path;
+
+/** `file:<path>`, `folder:<path>`, `site:<url>`, `doc:[<bot>:]<doc>`, `app:<app or url>`. */
+export function pinnedItemTargetKey(item: PinnedItemTarget): string {
+  if (item.kind === "folder") return `folder:${trimFolderPath(item.path || "")}`;
+  if (item.kind === "file") return `file:${item.path || ""}`;
+  if (item.kind === "site") return `site:${item.url || ""}`;
+  if (item.kind === "doc") return `doc:${item.bot_id ? `${item.bot_id}:` : ""}${item.doc_id || ""}`;
+  return `app:${item.app_id || item.url || ""}`;
+}
+
+/** Like the service's `clampText`: cut with an ellipsis. */
+function clampLabel(text: string, max: number): string {
+  const s = text.trim();
+  return s.length <= max ? s : `${s.slice(0, Math.max(0, max - 1)).trimEnd()}…`;
+}
+
+function clampField(raw: unknown, max: number): string | undefined {
+  return typeof raw === "string" && raw.trim() ? clampLabel(raw, max) : undefined;
+}
+
+/** A label from the target: the path's last segment, the host and path, or the id. */
+export function derivePinnedLabel(
+  kind: PinnedItemKind,
+  fields: {
+    readonly path?: string | undefined;
+    readonly url?: string | undefined;
+    readonly doc_id?: string | undefined;
+    readonly app_id?: string | undefined;
+  },
+): string {
+  if (fields.path) {
+    const segments = fields.path.split("/").filter(Boolean);
+    return segments.at(-1) || fields.path;
+  }
+  if (fields.url) {
+    if (/^https?:\/\//i.test(fields.url)) {
+      try {
+        const u = new URL(fields.url);
+        return u.pathname && u.pathname !== "/" ? `${u.hostname}${u.pathname}` : u.hostname;
+      } catch {
+        // falls through to the raw url
+      }
+    }
+    return fields.url;
+  }
+  return fields.doc_id || fields.app_id || kind;
+}
+
+let generatedPinIds = 0;
+function generatePinId(): string {
+  generatedPinIds += 1;
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `pin_${Date.now().toString(36)}${generatedPinIds}${rand}`;
+}
+
+/** One pin from anywhere → a valid pin, or null (unknown kind, no target, unsafe url or path). */
+export function normalizePinnedItem(
+  raw: unknown,
+  now = new Date().toISOString(),
+): PinnedItem | null {
+  if (!raw || typeof raw !== "object") return null;
+  const rec = raw as Record<string, unknown>;
+  const rawKind = typeof rec["kind"] === "string" ? rec["kind"].trim() : "";
+  if (!PINNED_KINDS.has(rawKind)) return null;
+  const kind = rawKind as PinnedItemKind;
+
+  const rawPathValue = rec["path"];
+  const rawPath = rawPathValue !== undefined ? cleanPinnedPath(rawPathValue) : undefined;
+  if (
+    rawPathValue !== undefined &&
+    rawPathValue !== null &&
+    String(rawPathValue) !== "" &&
+    !rawPath
+  ) {
+    return null;
+  }
+
+  let url: string | undefined;
+  const rawUrl = rec["url"];
+  if (rawUrl !== undefined && rawUrl !== null && String(rawUrl).trim() !== "") {
+    const candidate = typeof rawUrl === "string" ? rawUrl.trim() : "";
+    if (!isSafePinnedUrl(candidate)) return null;
+    url = candidate;
+  }
+
+  const botId = clampField(rec["bot_id"], 80);
+  const docId = clampField(rec["doc_id"], 100);
+  const appId = clampField(rec["app_id"], 80);
+  const envId = clampField(rec["env_id"], 80);
+  const subtitle = clampField(rec["subtitle"], 140);
+  const pinnedBy =
+    rec["pinned_by"] === "user" || rec["pinned_by"] === "bot" ? rec["pinned_by"] : undefined;
+  const createdAt = clampField(rec["created_at"], 64) ?? now;
+
+  if ((kind === "file" || kind === "folder") && !rawPath) return null;
+  if (kind === "site" && !url) return null;
+  if (kind === "doc" && !docId) return null;
+  if (kind === "app" && !appId && !url) return null;
+
+  const path = kind === "folder" && rawPath ? trimFolderPath(rawPath) : rawPath;
+  const label =
+    clampField(rec["label"], 80) ??
+    clampLabel(derivePinnedLabel(kind, { path, url, doc_id: docId, app_id: appId }), 80);
+  const id = (typeof rec["id"] === "string" ? cleanBlockId(rec["id"]) : "") || generatePinId();
+  const onComputer = kind === "file" || kind === "folder";
+
+  return {
+    id,
+    kind,
+    label,
+    created_at: createdAt,
+    ...(subtitle ? { subtitle } : {}),
+    ...(onComputer && path ? { path } : {}),
+    ...((kind === "site" || kind === "app") && url ? { url } : {}),
+    ...(kind === "doc" && botId ? { bot_id: botId } : {}),
+    ...(kind === "doc" && docId ? { doc_id: docId } : {}),
+    ...(kind === "app" && appId ? { app_id: appId } : {}),
+    ...((onComputer || kind === "app") && envId ? { env_id: envId } : {}),
+    ...(pinnedBy ? { pinned_by: pinnedBy } : {}),
+  };
+}
+
+/** Valid pins once each (by id and by target), in order, up to 50. */
+export function normalizePinnedItems(raw: unknown, now = new Date().toISOString()): PinnedItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PinnedItem[] = [];
+  const seenIds = new Set<string>();
+  const seenTargets = new Set<string>();
+  for (const entry of raw) {
+    if (out.length >= MAX_PINNED_ITEMS) break;
+    const item = normalizePinnedItem(entry, now);
+    if (!item) continue;
+    const target = pinnedItemTargetKey(item);
+    if (seenIds.has(item.id) || seenTargets.has(target)) continue;
+    seenIds.add(item.id);
+    seenTargets.add(target);
+    out.push(item);
+  }
+  return out;
+}
+
+/** The pin for this target (path, url, doc or app), if there is one. */
+export function findPinnedItem(
+  items: readonly PinnedItem[] | undefined,
+  target: PinnedItemTarget,
+): PinnedItem | undefined {
+  if (!items || items.length === 0) return undefined;
+  const key = pinnedItemTargetKey({
+    kind: target.kind,
+    ...(target.path ? { path: target.path.trim() } : {}),
+    ...(target.url ? { url: target.url.trim() } : {}),
+    ...(target.bot_id ? { bot_id: target.bot_id.trim() } : {}),
+    ...(target.doc_id ? { doc_id: target.doc_id.trim() } : {}),
+    ...(target.app_id ? { app_id: target.app_id.trim() } : {}),
+  });
+  return items.find((item) => pinnedItemTargetKey(item) === key);
+}
+
+/** Pins in the order of `ids`; pins not listed keep their order at the end. */
+export function reorderPinned(
+  items: readonly PinnedItem[],
+  ids: readonly string[],
+): readonly PinnedItem[] {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const listed: PinnedItem[] = [];
+  for (const id of ids) {
+    const item = byId.get(id);
+    if (item && !listed.includes(item)) listed.push(item);
+  }
+  const rest = items.filter((item) => !listed.includes(item));
+  const next = [...listed, ...rest];
+  return next.every((item, index) => item === items[index]) ? items : next;
+}
+
+/**
+ * Makes the sidebar's "Pinned" block visible: unhides it, or adds it right
+ * after `places` (else before `threads`, else at the end). Same list when it already shows.
+ */
+export function ensurePinnedSidebarBlock(
+  sidebar: readonly WorkspaceBlock[],
+): readonly WorkspaceBlock[] {
+  const existing = sidebar.findIndex((item) => item.type === "pinned" || item.id === "pinned");
+  if (existing !== -1) {
+    if (!sidebar[existing]!.hidden) return sidebar;
+    return sidebar.map((item, index) => {
+      if (index !== existing) return item;
+      const { hidden: _hidden, ...shown } = item;
+      return shown;
+    });
+  }
+  if (sidebar.length >= MAX_WORKSPACE_BLOCKS) return sidebar;
+  const placesIdx = sidebar.findIndex((item) => item.type === "places");
+  const threadsIdx = sidebar.findIndex((item) => item.type === "threads");
+  const at = placesIdx !== -1 ? placesIdx + 1 : threadsIdx !== -1 ? threadsIdx : sidebar.length;
+  const next = [...sidebar];
+  next.splice(at, 0, { id: "pinned", type: "pinned", label: "Pinned" });
+  return next;
+}
+
+/** `pin_item`: upsert by explicit id or by target; null when the pin is invalid or the list is full. */
+function upsertPinnedItem(
+  items: readonly PinnedItem[],
+  op: WorkspacePinItemOp,
+  now: string,
+): { readonly items: readonly PinnedItem[]; readonly change: string } | null {
+  const item = normalizePinnedItem(op, now);
+  if (!item) return null;
+  const target = pinnedItemTargetKey(item);
+  const hasExplicitId = typeof op.id === "string" && cleanBlockId(op.id) !== "";
+  const existing = items.findIndex(
+    (pin) => (hasExplicitId && pin.id === item.id) || pinnedItemTargetKey(pin) === target,
+  );
+  if (existing !== -1) {
+    const prev = items[existing]!;
+    const merged: PinnedItem = {
+      ...item,
+      id: hasExplicitId ? item.id : prev.id,
+      created_at:
+        typeof op.created_at === "string" && op.created_at.trim()
+          ? item.created_at
+          : prev.created_at,
+    };
+    return {
+      items: items.map((pin, index) => (index === existing ? merged : pin)),
+      change: `Updated pinned "${merged.label}"`,
+    };
+  }
+  if (items.length >= MAX_PINNED_ITEMS) return null;
+  return { items: [...items, item], change: `Pinned "${item.label}"` };
+}
+
 // ── Patch (the service's PATCH rules, for the demo and optimistic updates) ───
 
 export interface ApplyWorkspaceUIPatchResult {
@@ -760,12 +1038,15 @@ export interface ApplyWorkspaceUIPatchResult {
   readonly summary: string;
 }
 
-function core(ui: Pick<WorkspaceUISettings, "preset" | "sidebar" | "home" | "look">): string {
+function core(
+  ui: Pick<WorkspaceUISettings, "preset" | "sidebar" | "home" | "look" | "pinned_items">,
+): string {
   return JSON.stringify({
     preset: ui.preset ?? null,
     sidebar: ui.sidebar,
     home: ui.home,
     look: ui.look,
+    pinned_items: ui.pinned_items ?? [],
   });
 }
 
@@ -792,6 +1073,7 @@ export function applyWorkspaceUIPatch(
   let sidebar = base.sidebar;
   let home = base.home;
   let look = base.look;
+  let pinned: readonly PinnedItem[] = base.pinned_items ?? [];
   const changes: string[] = [];
   let customEdit = false;
 
@@ -827,11 +1109,45 @@ export function applyWorkspaceUIPatch(
     if (next.text_size !== look.text_size) changes.push(`Text size → ${next.text_size}`);
     look = next;
   }
+  if (patch.pinned_items !== undefined && Array.isArray(patch.pinned_items)) {
+    const next = normalizePinnedItems(patch.pinned_items, now);
+    if (!same(next, pinned)) {
+      pinned = next;
+      changes.push(`Updated Pinned (${next.length} items)`);
+    }
+  }
+  if (patch.pin_item && typeof patch.pin_item === "object") {
+    const upserted = upsertPinnedItem(pinned, patch.pin_item, now);
+    if (upserted) {
+      pinned = upserted.items;
+      changes.push(upserted.change);
+      const nextSidebar = ensurePinnedSidebarBlock(sidebar);
+      if (nextSidebar !== sidebar) {
+        const wasHidden = sidebar.some((item) => item.type === "pinned" || item.id === "pinned");
+        changes.push(wasHidden ? "Showed Pinned in sidebar" : "Added Pinned to sidebar");
+        sidebar = nextSidebar;
+      }
+    }
+  }
+  if (typeof patch.unpin_item_id === "string" && patch.unpin_item_id.trim()) {
+    const targetId = patch.unpin_item_id.trim();
+    const removed = pinned.find((item) => item.id === targetId);
+    if (removed) {
+      pinned = pinned.filter((item) => item !== removed);
+      changes.push(`Unpinned "${removed.label}"`);
+    }
+  }
 
   if (patch.preset === undefined && (!same(sidebar, base.sidebar) || !same(home, base.home))) {
     preset = undefined;
   }
-  const candidate = { ...(preset ? { preset } : {}), sidebar, home, look };
+  const candidate = {
+    ...(preset ? { preset } : {}),
+    sidebar,
+    home,
+    look,
+    ...(pinned.length > 0 ? { pinned_items: pinned } : {}),
+  };
   if (core(base) === core(candidate)) {
     return { ui: base, mutated: false, changes: [], summary: "No workspace changes" };
   }
@@ -882,6 +1198,9 @@ export function restoreWorkspaceUI(
     sidebar: previous.sidebar.map((item) => ({ ...item })),
     home: previous.home.map((item) => ({ ...item })),
     look: { ...previous.look },
+    ...(previous.pinned_items && previous.pinned_items.length > 0
+      ? { pinned_items: previous.pinned_items.map((item) => ({ ...item })) }
+      : {}),
     changed_by: {
       kind: "undo",
       label: options.label ?? "You",

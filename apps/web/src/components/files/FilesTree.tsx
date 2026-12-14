@@ -30,6 +30,7 @@ import {
 import * as Schema from "effect/Schema";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { pickFilesForProjectUpload, pickFolderForProjectUpload } from "../../projectUploadPickers";
@@ -50,6 +51,7 @@ import {
 } from "./FilesSearch";
 import { FilesNavButtons, type FilesHistory } from "./filesHistory";
 import { RecentFilesList } from "./RecentFilesList";
+import { TreeRowPinButton } from "./TreeRowPinButton";
 import type { useFilesUploads } from "./FilesUploads";
 
 type UploadFiles = Parameters<ReturnType<typeof useFilesUploads>["start"]>[0]["files"];
@@ -190,6 +192,8 @@ interface TreeContext {
   readonly onSelectFolder: (path: string) => void;
   /** A press on a file row, before the click: start reading it. */
   readonly onPressFile?: (entry: FilesEntry) => void;
+  /** Work 2.0: rows get a hover Pin to the account's "Pinned". */
+  readonly pinToWorkspace?: boolean;
 }
 
 export const FilesTree = memo(function FilesTree(props: {
@@ -256,6 +260,7 @@ export const FilesTree = memo(function FilesTree(props: {
     (entry: FilesEntry) => prefetchFileForView(queryClient, environmentId, entry),
     [queryClient, environmentId],
   );
+  const pinToWorkspace = useFeatureFlag("unoWorkV2");
   // Stable between renders, so a folder of thousands of rows (memo) doesn't
   // re-render every row when something else in Files changes.
   const context: TreeContext = useMemo(
@@ -269,6 +274,7 @@ export const FilesTree = memo(function FilesTree(props: {
       onOpenFile: props.onOpenFile,
       onSelectFolder: props.onSelectFolder,
       onPressFile,
+      pinToWorkspace,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
@@ -280,6 +286,7 @@ export const FilesTree = memo(function FilesTree(props: {
       props.onOpenFile,
       props.onSelectFolder,
       onPressFile,
+      pinToWorkspace,
     ],
   );
 
@@ -505,7 +512,7 @@ const TreeRow = memo(function TreeRow({
     >
       <div
         className={cn(
-          "flex h-7 items-center rounded-md pr-1.5 text-sm transition-colors",
+          "group/row flex h-7 items-center rounded-md pr-1.5 text-sm transition-colors",
           active
             ? "bg-primary/10 text-foreground"
             : current
@@ -552,6 +559,14 @@ const TreeRow = memo(function TreeRow({
             {entry.name}
           </span>
         </button>
+        {context.pinToWorkspace ? (
+          <TreeRowPinButton
+            kind={isFolder ? "folder" : "file"}
+            path={entry.path}
+            name={entry.name}
+            environmentId={context.environmentId}
+          />
+        ) : null}
       </div>
       {expanded ? <TreeChildren entry={entry} depth={depth} context={context} /> : null}
     </li>

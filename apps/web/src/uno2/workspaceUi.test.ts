@@ -9,17 +9,27 @@ import {
   botDocBlockId,
   contrastForegroundForHex,
   createDefaultWorkspaceUI,
+  ensurePinnedSidebarBlock,
+  findPinnedItem,
+  isSafePinnedUrl,
+  isSafeWorkspaceUrl,
   isValidHexColor,
   lookCss,
   matchingSidebarPreset,
+  MAX_PINNED_ITEMS,
   MAX_WORKSPACE_BLOCKS,
   moveBlock,
   normalizeAccent,
   normalizeHexColor,
+  normalizePinnedItem,
+  normalizePinnedItems,
   normalizeWorkspaceUI,
   parseBotDocBlockId,
   parseWidgetBlockId,
+  pinnedItemTargetKey,
   removeBlock,
+  reorderPinned,
+  restoreWorkspaceUI,
   resizeBlock,
   resolveAccentHex,
   setBlockHidden,
@@ -309,5 +319,299 @@ describe("workspaceUiStore", () => {
     expect(banner).toMatchObject({ kind: "bot", label: "Cooper" });
     useWorkspaceUiStore.getState().dismissChangeBanner();
     expect(selectWorkspaceChangeBanner(useWorkspaceUiStore.getState())).toBeNull();
+  });
+});
+
+// ── Pinned items ─────────────────────────────────────────────────────────────
+
+const AT = "2026-12-13T10:00:00Z";
+
+describe("pinned items (model)", () => {
+  it("allows https, http and app paths for pins, but keeps custom-view urls strict", () => {
+    expect(isSafePinnedUrl("https://uno.place/docs")).toBe(true);
+    expect(isSafePinnedUrl("http://localhost:3000")).toBe(true);
+    expect(isSafePinnedUrl("/apps/notes")).toBe(true);
+    for (const bad of [
+      "javascript:alert(1)",
+      "data:text/html,x",
+      "file:///etc/passwd",
+      "//evil.example",
+      "https://a b",
+      "https://a\\b",
+      "",
+    ]) {
+      expect(isSafePinnedUrl(bad)).toBe(false);
+    }
+    expect(isSafeWorkspaceUrl("http://localhost:3000")).toBe(false);
+  });
+
+  it("normalizes each kind and rejects pins without a safe target", () => {
+    expect(
+      normalizePinnedItem({ kind: "folder", path: "~/projects/app///", id: "p1" }, AT),
+    ).toEqual({ id: "p1", kind: "folder", label: "app", path: "~/projects/app", created_at: AT });
+    expect(normalizePinnedItem({ kind: "folder", path: "/", id: "root" }, AT)?.path).toBe("/");
+    expect(
+      normalizePinnedItem({ kind: "site", url: "https://uno.place/changelog", id: "s" }, AT),
+    ).toMatchObject({ label: "uno.place/changelog", url: "https://uno.place/changelog" });
+    expect(
+      normalizePinnedItem(
+        { kind: "doc", bot_id: "cooper", doc_id: "doc_plan", env_id: "e", id: "d" },
+        AT,
+      ),
+    ).toEqual({
+      id: "d",
+      kind: "doc",
+      label: "doc_plan",
+      bot_id: "cooper",
+      doc_id: "doc_plan",
+      created_at: AT,
+    });
+    expect(
+      normalizePinnedItem({ kind: "app", app_id: "notes", env_id: "env-1" }, AT),
+    ).toMatchObject({ kind: "app", app_id: "notes", env_id: "env-1" });
+    expect(normalizePinnedItem({ kind: "file", path: "/a\u0000b" })).toBeNull();
+    expect(normalizePinnedItem({ kind: "file", path: "/" + "a".repeat(600) })).toBeNull();
+    expect(normalizePinnedItem({ kind: "site", url: "javascript:alert(1)" })).toBeNull();
+    expect(normalizePinnedItem({ kind: "site" })).toBeNull();
+    expect(normalizePinnedItem({ kind: "doc", bot_id: "cooper" })).toBeNull();
+    expect(normalizePinnedItem({ kind: "app" })).toBeNull();
+    expect(normalizePinnedItem({ kind: "widget", path: "/x" })).toBeNull();
+    expect(normalizePinnedItem({ kind: "file", path: "/x", pinned_by: "admin" })?.pinned_by).toBe(
+      undefined,
+    );
+  });
+
+  it("keys targets like the service and dedupes by id and by target", () => {
+    expect(pinnedItemTargetKey({ kind: "folder", path: "/srv/app/" })).toBe("folder:/srv/app");
+    expect(pinnedItemTargetKey({ kind: "doc", bot_id: "cooper", doc_id: "d1" })).toBe(
+      "doc:cooper:d1",
+    );
+    expect(pinnedItemTargetKey({ kind: "doc", doc_id: "d1" })).toBe("doc:d1");
+    expect(pinnedItemTargetKey({ kind: "app", url: "/apps/x" })).toBe("app:/apps/x");
+    const items = normalizePinnedItems(
+      [
+        { id: "a", kind: "folder", path: "/srv/app" },
+        { id: "b", kind: "folder", path: "/srv/app/" },
+        { id: "a", kind: "site", url: "https://uno.place" },
+        { id: "c", kind: "site", url: "https://uno.place" },
+        { kind: "site", url: "javascript:void 0" },
+      ],
+      AT,
+    );
+    expect(items.map((item) => item.id)).toEqual(["a", "c"]);
+    const many = Array.from({ length: 60 }, (_, i) => ({ kind: "file", path: `/f${i}.md` }));
+    expect(normalizePinnedItems(many)).toHaveLength(MAX_PINNED_ITEMS);
+    expect(findPinnedItem(items, { kind: "folder", path: "/srv/app/" })?.id).toBe("a");
+    expect(findPinnedItem(items, { kind: "file", path: "/srv/app" })).toBeUndefined();
+  });
+
+  it("surfaces the Pinned block: after places, else before threads, unhiding it", () => {
+    const ids = (list: readonly WorkspaceBlock[]) =>
+      list.map((block) => (block.hidden ? `${block.id}(hidden)` : block.id));
+    const tpl = workspacePresetTemplate("default").sidebar;
+    expect(ids(ensurePinnedSidebarBlock(tpl))).toEqual(["places", "pinned", "bots", "threads"]);
+    const noPlaces = tpl.filter((block) => block.type !== "places");
+    expect(ids(ensurePinnedSidebarBlock(noPlaces))).toEqual(["bots", "pinned", "threads"]);
+    expect(ids(ensurePinnedSidebarBlock([{ id: "bots", type: "bots" }]))).toEqual([
+      "bots",
+      "pinned",
+    ]);
+    const hidden: WorkspaceBlock[] = [...tpl, { id: "pinned", type: "pinned", hidden: true }];
+    expect(ids(ensurePinnedSidebarBlock(hidden)).at(-1)).toBe("pinned");
+    const shown = ensurePinnedSidebarBlock(tpl);
+    expect(ensurePinnedSidebarBlock(shown)).toBe(shown);
+  });
+
+  it("applies pin_item / unpin_item_id / pinned_items like the service", () => {
+    const base = createDefaultWorkspaceUI(AT);
+    const pinned = applyWorkspaceUIPatch(
+      base,
+      { pin_item: { kind: "site", url: "https://uno.place", id: "s1", pinned_by: "user" } },
+      AT,
+    );
+    expect(pinned.mutated).toBe(true);
+    expect(pinned.ui.pinned_items).toEqual([
+      {
+        id: "s1",
+        kind: "site",
+        label: "uno.place",
+        url: "https://uno.place",
+        pinned_by: "user",
+        created_at: AT,
+      },
+    ]);
+    expect(pinned.ui.sidebar.map((block) => block.id)).toEqual([
+      "places",
+      "pinned",
+      "bots",
+      "threads",
+    ]);
+    expect(pinned.ui.preset).toBeUndefined();
+    expect(pinned.changes).toEqual(['Pinned "uno.place"', "Added Pinned to sidebar"]);
+
+    // Same target again: an update, the id and created_at kept.
+    const relabeled = applyWorkspaceUIPatch(
+      pinned.ui,
+      { pin_item: { kind: "site", url: "https://uno.place", label: "Uno" } },
+      "2026-12-14T00:00:00Z",
+    );
+    expect(relabeled.ui.pinned_items).toMatchObject([{ id: "s1", label: "Uno", created_at: AT }]);
+
+    const second = applyWorkspaceUIPatch(relabeled.ui, {
+      pin_item: { kind: "folder", path: "/srv/app", id: "f1" },
+    });
+    const reordered = applyWorkspaceUIPatch(second.ui, {
+      pinned_items: reorderPinned(second.ui.pinned_items ?? [], ["f1"]),
+    });
+    expect(reordered.ui.pinned_items?.map((item) => item.id)).toEqual(["f1", "s1"]);
+
+    const unpinned = applyWorkspaceUIPatch(reordered.ui, { unpin_item_id: "f1" });
+    expect(unpinned.ui.pinned_items?.map((item) => item.id)).toEqual(["s1"]);
+    expect(applyWorkspaceUIPatch(unpinned.ui, { unpin_item_id: "missing" }).mutated).toBe(false);
+    const empty = applyWorkspaceUIPatch(unpinned.ui, { unpin_item_id: "s1" });
+    expect(empty.ui.pinned_items).toBeUndefined();
+
+    // Invalid pins change nothing; a full list stays full.
+    expect(applyWorkspaceUIPatch(base, { pin_item: { kind: "site", url: "data:x" } }).mutated).toBe(
+      false,
+    );
+    const full = normalizeWorkspaceUI({
+      ...base,
+      pinned_items: Array.from({ length: 50 }, (_, i) => ({ kind: "file", path: `/f${i}.md` })),
+    });
+    expect(
+      applyWorkspaceUIPatch(full, { pin_item: { kind: "file", path: "/one-more.md" } }).mutated,
+    ).toBe(false);
+  });
+
+  it("restores pins with an undo snapshot and keeps them in the normalized cache", () => {
+    const base = createDefaultWorkspaceUI(AT);
+    const pinned = applyWorkspaceUIPatch(base, {
+      pin_item: { kind: "doc", bot_id: "cooper", doc_id: "doc_plan", id: "d1" },
+    }).ui;
+    const cleared = applyWorkspaceUIPatch(pinned, { unpin_item_id: "d1" }).ui;
+    const restored = restoreWorkspaceUI(cleared, pinned, { canUndo: false, now: AT });
+    expect(restored.pinned_items?.map((item) => item.id)).toEqual(["d1"]);
+    expect(normalizeWorkspaceUI(JSON.parse(JSON.stringify(restored))).pinned_items).toHaveLength(1);
+    expect(reorderPinned(pinned.pinned_items ?? [], ["d1"])).toBe(pinned.pinned_items);
+  });
+});
+
+describe("pinned items (store)", () => {
+  /** Waits for the queued PATCHes (a refresh runs after them on the same chain). */
+  const flush = () => useWorkspaceUiStore.getState().refreshWorkspaceUI();
+  const local = new Map<string, string>();
+  const originalWindow = globalThis.window;
+
+  beforeEach(() => {
+    local.clear();
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        location: { search: "", hostname: "localhost" },
+        localStorage: fakeStorage(local),
+        sessionStorage: fakeStorage(new Map()),
+      },
+      configurable: true,
+      writable: true,
+    });
+    resetSharedFluidBotsClient();
+    resetWorkspaceUiStoreForTests();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetSharedFluidBotsClient();
+    Object.defineProperty(globalThis, "window", {
+      value: originalWindow,
+      configurable: true,
+      writable: true,
+    });
+  });
+
+  it("pins optimistically, surfaces Pinned, and sends pin_item with the same id", async () => {
+    const store = useWorkspaceUiStore.getState();
+    await store.hydrate();
+    const patch = vi.spyOn(getSharedFluidBotsClient(), "patchWorkspaceUI");
+    store.pinItem({ kind: "folder", path: "~/projects/app/", label: "app" });
+    const local = useWorkspaceUiStore.getState().ui;
+    const pin = local.pinned_items?.[0];
+    expect(pin).toMatchObject({ kind: "folder", path: "~/projects/app", pinned_by: "user" });
+    expect(local.sidebar.map((block) => block.id)).toEqual(["places", "pinned", "bots", "threads"]);
+    expect(
+      useWorkspaceUiStore.getState().isPinned({ kind: "folder", path: "~/projects/app" }),
+    ).toBe(true);
+    await flush();
+    expect(patch).toHaveBeenCalledWith({
+      pin_item: {
+        kind: "folder",
+        path: "~/projects/app/",
+        label: "app",
+        pinned_by: "user",
+        id: pin!.id,
+      },
+    });
+    const server = await getSharedFluidBotsClient().getWorkspaceUI();
+    expect(server.pinned_items?.map((item) => item.id)).toEqual([pin!.id]);
+
+    // Pinning the same target again reuses the pin.
+    useWorkspaceUiStore.getState().pinItem({ kind: "folder", path: "~/projects/app" });
+    expect(useWorkspaceUiStore.getState().ui.pinned_items).toHaveLength(1);
+  });
+
+  it("unpins, reorders (unlisted pins stay at the end) and undoes", async () => {
+    const store = useWorkspaceUiStore.getState();
+    await store.hydrate();
+    store.pinItem({ kind: "site", url: "https://uno.place", id: "s1" });
+    store.pinItem({ kind: "file", path: "/srv/notes.md", id: "f1" });
+    store.pinItem({ kind: "app", app_id: "notes", id: "a1" });
+    await flush();
+    const patch = vi.spyOn(getSharedFluidBotsClient(), "patchWorkspaceUI");
+    useWorkspaceUiStore.getState().reorderPinnedItems(["a1", "missing", "s1"]);
+    const order = () => useWorkspaceUiStore.getState().ui.pinned_items?.map((item) => item.id);
+    expect(order()).toEqual(["a1", "s1", "f1"]);
+    await flush();
+    expect(patch.mock.calls.at(-1)?.[0].pinned_items?.map((item) => item.id)).toEqual([
+      "a1",
+      "s1",
+      "f1",
+    ]);
+    useWorkspaceUiStore.getState().reorderPinnedItems(["a1", "s1", "f1"]);
+    await flush();
+    expect(patch).toHaveBeenCalledTimes(1);
+
+    useWorkspaceUiStore.getState().unpinItem("s1");
+    expect(order()).toEqual(["a1", "f1"]);
+    await flush();
+    expect(patch.mock.calls.at(-1)?.[0]).toEqual({ unpin_item_id: "s1" });
+    expect(
+      useWorkspaceUiStore.getState().isPinned({ kind: "site", url: "https://uno.place" }),
+    ).toBe(false);
+
+    await useWorkspaceUiStore.getState().undo();
+    expect(order()).toEqual(["a1", "s1", "f1"]);
+    expect((await getSharedFluidBotsClient().getWorkspaceUI()).pinned_items).toHaveLength(3);
+  });
+
+  it("pushes offline pins with the whole layout when the service is back", async () => {
+    await useWorkspaceUiStore.getState().hydrate();
+    const client = getSharedFluidBotsClient();
+    const patch = vi.spyOn(client, "patchWorkspaceUI").mockRejectedValueOnce(new Error("offline"));
+    useWorkspaceUiStore.getState().pinItem({ kind: "site", url: "https://uno.place", id: "s1" });
+    expect(useWorkspaceUiStore.getState().ui.pinned_items).toHaveLength(1);
+    await useWorkspaceUiStore.getState().refreshWorkspaceUI();
+    expect(patch).toHaveBeenCalledTimes(2);
+    expect(patch.mock.calls[1]?.[0].pinned_items?.map((item) => item.id)).toEqual(["s1"]);
+    expect((await client.getWorkspaceUI()).pinned_items?.map((item) => item.id)).toEqual(["s1"]);
+  });
+
+  it("lets the demo bot pin on request", async () => {
+    await getSharedFluidBotsClient().sendMessage("cooper", { text: "pin https://uno.place/docs" });
+    await useWorkspaceUiStore.getState().refreshWorkspaceUI();
+    expect(useWorkspaceUiStore.getState().ui.pinned_items).toMatchObject([
+      { kind: "site", url: "https://uno.place/docs", pinned_by: "bot" },
+    ]);
+    expect(selectWorkspaceChangeBanner(useWorkspaceUiStore.getState())).toMatchObject({
+      kind: "bot",
+    });
   });
 });

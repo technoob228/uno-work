@@ -15,6 +15,8 @@ import {
   HTML_BLOCK_MIN_HEIGHT,
 } from "./BotDynamicBlocks";
 import { BotMessageContent } from "./BotMessageContent";
+import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
+import { resetWorkspaceUiStoreForTests, useWorkspaceUiStore } from "../../uno2/workspaceUiStore";
 
 // The sandboxed page reads the app's theme colors from the live DOM.
 vi.mock("../../hooks/useHtmlRenderTheme", async () => {
@@ -169,6 +171,63 @@ describe("BotDynamicBlocks", () => {
     );
     expect(out).toContain('data-testid="bot-artifact-open-on-right"');
     expect(out).not.toContain('data-testid="bot-artifact-open"');
+  });
+
+  it("pins the artifact's doc for the person, and shows when it is pinned", async () => {
+    resetWorkspaceUiStoreForTests();
+    const initialUi = useWorkspaceUiStore.getInitialState().ui;
+    // Server rendering reads the store's initial state: mirror the live one into it.
+    const sync = () =>
+      Object.assign(useWorkspaceUiStore.getInitialState(), {
+        ui: useWorkspaceUiStore.getState().ui,
+      });
+    const client = getSharedFluidBotsClient();
+    const patch = vi
+      .spyOn(client, "patchWorkspaceUI")
+      .mockImplementation(async () => useWorkspaceUiStore.getState().ui);
+    const artifact = blocks.filter((block) => block.kind === "artifact");
+    const render = () =>
+      html(<BotDynamicBlocks blocks={artifact} botId="cooper" openDocId={null} />);
+
+    expect(html(<BotDynamicBlocks blocks={artifact} openDocId={null} />)).not.toContain(
+      'data-testid="bot-artifact-pin"',
+    );
+    let out = render();
+    expect(out).toContain('data-testid="bot-artifact-pin"');
+    expect(out).toContain('aria-pressed="false"');
+    expect(out).toContain('aria-label="Pin Launch Plan.md"');
+
+    useWorkspaceUiStore
+      .getState()
+      .pinItem({
+        kind: "doc",
+        bot_id: "cooper",
+        doc_id: "doc_launch_plan",
+        label: "Launch Plan.md",
+      });
+    const pin = useWorkspaceUiStore.getState().ui.pinned_items?.[0];
+    expect(pin).toMatchObject({ kind: "doc", bot_id: "cooper", doc_id: "doc_launch_plan" });
+    sync();
+    out = render();
+    expect(out).toContain('aria-pressed="true"');
+    expect(out).toContain('aria-label="Unpin Launch Plan.md"');
+    expect(out).toContain("fill-current");
+    // Another bot's doc with the same id is a different pin.
+    expect(html(<BotDynamicBlocks blocks={artifact} botId="lena" openDocId={null} />)).toContain(
+      'aria-pressed="false"',
+    );
+
+    useWorkspaceUiStore.getState().unpinItem(pin!.id);
+    sync();
+    expect(render()).toContain('aria-pressed="false"');
+    await useWorkspaceUiStore
+      .getState()
+      .refreshWorkspaceUI()
+      .catch(() => undefined);
+    expect(patch).toHaveBeenCalled();
+    patch.mockRestore();
+    Object.assign(useWorkspaceUiStore.getInitialState(), { ui: initialUi });
+    resetWorkspaceUiStoreForTests();
   });
 
   it("shows a submitted form as a quiet summary", () => {

@@ -132,6 +132,7 @@ function MessageItem(props: {
   readonly onSendPrompt: BotPromptSender;
   readonly onOpenDoc: (docId: string) => void;
   readonly openDocId: string | null;
+  readonly botId: string;
 }) {
   const { message } = props;
   const hasCards = Boolean(message.cards && message.cards.length > 0);
@@ -162,6 +163,7 @@ function MessageItem(props: {
       {hasBlocks ? (
         <BotDynamicBlocks
           blocks={message.blocks ?? []}
+          botId={props.botId}
           onSendPrompt={props.onSendPrompt}
           onOpenDoc={props.onOpenDoc}
           openDocId={props.openDocId}
@@ -560,6 +562,7 @@ export function FluidBotView(props: {
                   onSendPrompt={sendPrompt}
                   onOpenDoc={openDoc}
                   openDocId={panel.openDocId}
+                  botId={activeBot.id}
                 />
               ))
             )}

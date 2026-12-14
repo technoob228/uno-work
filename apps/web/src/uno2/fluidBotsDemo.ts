@@ -190,6 +190,32 @@ export function workspacePatchFor(
   };
 }
 
+/** "Pin <url | path | doc title>" / "Закрепи …": the service's `pin_item`; null when it isn't one. */
+export function pinRequestFor(
+  text: string,
+  botId: string,
+  docs: readonly Pick<BotDoc, "id" | "title">[],
+): WorkspaceUIPatch | null {
+  const match = /^(?:please\s+)?(?:pin|закрепи|запинь)\s+(.+)$/i.exec(text.trim());
+  const rawTarget = match?.[1]?.trim().replace(/[.!]+$/, "");
+  if (!rawTarget) return null;
+  const target = rawTarget.replace(/\s+(?:to|in) (?:the )?sidebar$|\s+в сайдбар\S*$/i, "").trim();
+  if (/^https?:\/\//i.test(target)) {
+    return { pin_item: { kind: "site", url: target, pinned_by: "bot" } };
+  }
+  if (/^(?:~|\/)\S*$/.test(target)) {
+    const last = target.split("/").findLast(Boolean) ?? "";
+    const kind = !target.endsWith("/") && /\.[A-Za-z0-9]{1,8}$/.test(last) ? "file" : "folder";
+    return { pin_item: { kind, path: target, pinned_by: "bot" } };
+  }
+  const wanted = target.replace(/^(?:the|my)\s+/i, "").toLowerCase();
+  const doc = docs.find((item) => item.title.toLowerCase().includes(wanted));
+  if (!doc) return null;
+  return {
+    pin_item: { kind: "doc", bot_id: botId, doc_id: doc.id, label: doc.title, pinned_by: "bot" },
+  };
+}
+
 function parseHermesMemoryFacts(memoryMd: string | undefined, now: string): MemoryFact[] {
   if (!memoryMd?.trim()) return [];
   return memoryMd
@@ -310,7 +336,9 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
     input: SendBotMessageInput,
     now: string,
   ): Omit<BotMessage, "seq" | "id"> | null => {
-    const patch = workspacePatchFor(input.text.trim(), workspaceUI);
+    const patch =
+      pinRequestFor(input.text, rec.profile.id, rec.docs) ??
+      workspacePatchFor(input.text.trim(), workspaceUI);
     if (!patch) return null;
     const result = patchWorkspace({
       ...patch,

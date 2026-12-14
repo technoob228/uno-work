@@ -26,7 +26,10 @@ import {
 import { type ReactNode, useMemo, useState } from "react";
 
 import { useActiveMachine } from "../../hooks/useActiveMachine";
+import { useWorkspacePins } from "../../blocks/useWorkspacePins";
+import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { usePins } from "../../navigation/usePins";
+import type { WorkspacePinItemOp } from "../../uno2/types";
 import { appPrimaryAction } from "../computer/appPrimaryAction";
 import {
   BuiltInIcon,
@@ -85,6 +88,25 @@ export function AppsGrid(
   const navigate = useNavigate();
   const { isMobile } = useSidebar();
   const { isPinned, toggle } = usePins();
+  // Work 2.0 pins to the account's "Pinned" (every device); the classic app keeps its own pins.
+  const unoWorkV2 = useFeatureFlag("unoWorkV2");
+  const workspacePins = useWorkspacePins();
+  const pinOf = (tile: ProgramTile, url: string) => {
+    if (unoWorkV2) {
+      const op: WorkspacePinItemOp = {
+        kind: "app",
+        app_id: tile.machineApp?.id ?? tile.key,
+        url,
+        label: tile.name,
+        ...(machine.environmentId ? { env_id: machine.environmentId } : {}),
+      };
+      return { pinned: workspacePins.isPinned(op), onToggle: () => workspacePins.toggle(op) };
+    }
+    return {
+      pinned: isPinned("app", url),
+      onToggle: () => toggle({ kind: "app", title: tile.name, target: url, icon: tile.icon }),
+    };
+  };
   const [query, setQuery] = useState("");
   const [terminalBusy, setTerminalBusy] = useState(false);
 
@@ -296,15 +318,7 @@ export function AppsGrid(
                 }
                 onClick={() => runTile(tile)}
                 onDetails={() => openSettings(tile)}
-                {...(url
-                  ? {
-                      pin: {
-                        pinned: isPinned("app", url),
-                        onToggle: () =>
-                          toggle({ kind: "app", title: tile.name, target: url, icon: tile.icon }),
-                      },
-                    }
-                  : {})}
+                {...(url ? { pin: pinOf(tile, url) } : {})}
               />
             );
           })}

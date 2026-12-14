@@ -5,6 +5,7 @@ import {
   HOME_DEVICE_WIDGETS_BLOCK_ID,
   HOME_IN_PROGRESS_BLOCK_ID,
   HOME_NEEDS_YOU_BLOCK_ID,
+  HOME_PINNED_BLOCK_ID,
   hideHomeSection,
   homeEntries,
   homeEntryOf,
@@ -104,5 +105,16 @@ describe("homeBlocksSync", () => {
       addOrShowHomeBlock(hidden, doc).find((block) => block.id === doc.id)?.hidden,
     ).toBeFalsy();
     expect(homeEntries(once).at(-1)).toMatchObject({ kind: "bot-doc" });
+  });
+
+  it("reads a Pinned block as Home's pinned shelf", () => {
+    const pinned: WorkspaceBlock = { id: HOME_PINNED_BLOCK_ID, type: "pinned", label: "Pinned" };
+    expect(homeEntryOf(pinned)).toEqual({ kind: "pinned", block: pinned });
+    const home = addOrShowHomeBlock(defaultHome(), pinned);
+    expect(homeEntries(home).map((entry) => entry.kind)).toContain("pinned");
+    const hidden = home.map((block) =>
+      block.type === "pinned" ? { ...block, hidden: true } : block,
+    );
+    expect(homeEntries(hidden).map((entry) => entry.kind)).not.toContain("pinned");
   });
 });

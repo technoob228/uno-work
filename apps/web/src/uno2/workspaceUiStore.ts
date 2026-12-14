@@ -20,10 +20,12 @@ import { create } from "zustand";
 
 import { getSharedFluidBotsClient } from "./fluidBotsClient";
 import type {
+  PinnedItem,
   WorkspaceBlock,
   WorkspaceBlockSize,
   WorkspaceChangeMeta,
   WorkspaceLook,
+  WorkspacePinItemOp,
   WorkspacePreset,
   WorkspaceUIPatch,
   WorkspaceUISettings,
@@ -33,10 +35,14 @@ import {
   applyWorkspaceUIPatch,
   createDefaultWorkspaceUI,
   DEFAULT_WORKSPACE_LOOK,
+  findPinnedItem,
   MAX_WORKSPACE_UI_HISTORY,
   moveBlock,
+  normalizePinnedItem,
   normalizeWorkspaceUI,
+  type PinnedItemTarget,
   removeBlock,
+  reorderPinned,
   resizeBlock,
   restoreWorkspaceUI,
   setBlockHidden,
@@ -85,6 +91,12 @@ export interface WorkspaceUiState extends Persisted {
   moveHomeBlock: (id: string, to: string | number) => void;
   toggleHomeBlockHidden: (id: string) => void;
   resizeHomeBlock: (id: string, size: WorkspaceBlockSize) => void;
+  /** Pins a file, folder, site, bot doc or app (and shows the sidebar's "Pinned" block). */
+  pinItem: (item: WorkspacePinItemOp) => void;
+  unpinItem: (id: string) => void;
+  /** Pins in this order; pins not listed stay at the end. */
+  reorderPinnedItems: (ids: readonly string[]) => void;
+  isPinned: (target: PinnedItemTarget) => boolean;
   undo: () => Promise<void>;
   reset: () => Promise<void>;
   setEditingSidebar: (editing: boolean) => void;
@@ -141,6 +153,16 @@ function readDismissedBanner(): string | null {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** The whole layout as a PATCH: what the service gets when earlier changes never arrived. */
+function wholeLayout(ui: WorkspaceUISettings): WorkspaceUIPatch {
+  return {
+    sidebar: ui.sidebar,
+    home: ui.home,
+    look: ui.look,
+    pinned_items: ui.pinned_items ?? [],
+  };
 }
 
 // ── Store ────────────────────────────────────────────────────────────────────
@@ -207,7 +229,7 @@ export const useWorkspaceUiStore = create<WorkspaceUiState>((set, get) => {
   const serverPatch = (patch: WorkspaceUIPatch, wasUnsynced: boolean): WorkspaceUIPatch => {
     if (!wasUnsynced || patch.preset !== undefined) return patch;
     const { ui } = get();
-    return { ...patch, sidebar: ui.sidebar, home: ui.home, look: ui.look };
+    return { ...patch, ...wholeLayout(ui) };
   };
 
   const commit = (patch: WorkspaceUIPatch) => {
@@ -260,9 +282,7 @@ export const useWorkspaceUiStore = create<WorkspaceUiState>((set, get) => {
           adopt(
             await getSharedFluidBotsClient().patchWorkspaceUI({
               ...(local.preset ? { preset: local.preset } : {}),
-              sidebar: local.sidebar,
-              home: local.home,
-              look: local.look,
+              ...wholeLayout(local),
             }),
             seq,
           );
@@ -311,6 +331,23 @@ export const useWorkspaceUiStore = create<WorkspaceUiState>((set, get) => {
     toggleHomeBlockHidden: (id) => toggleHidden("home", id),
     resizeHomeBlock: (id, size) => listOp("home", (list) => resizeBlock(list, id, size)),
 
+    pinItem: (item) => {
+      const pin: WorkspacePinItemOp = { ...item, pinned_by: item.pinned_by ?? "user" };
+      const normalized = normalizePinnedItem(pin);
+      if (!normalized) return;
+      // The same id here and on the service, so an Unpin right after a Pin finds it.
+      const existing = findPinnedItem(get().ui.pinned_items, normalized);
+      const id = pin.id ?? existing?.id ?? normalized.id;
+      commit({ pin_item: { ...pin, id } });
+    },
+    unpinItem: (id) => commit({ unpin_item_id: id }),
+    reorderPinnedItems: (ids) => {
+      const items = get().ui.pinned_items ?? [];
+      const next = reorderPinned(items, ids);
+      if (next !== items) commit({ pinned_items: next });
+    },
+    isPinned: (target) => findPinnedItem(get().ui.pinned_items, target) !== undefined,
+
     undo: () => {
       const state = get();
       const seq = ++opSeq;
@@ -331,10 +368,7 @@ export const useWorkspaceUiStore = create<WorkspaceUiState>((set, get) => {
           if (wasUnsynced && previous) {
             // The service never saw the change being undone: send the local result instead.
             const { ui } = get();
-            adopt(
-              await client.patchWorkspaceUI({ sidebar: ui.sidebar, home: ui.home, look: ui.look }),
-              seq,
-            );
+            adopt(await client.patchWorkspaceUI(wholeLayout(ui)), seq);
             return;
           }
           adopt((await client.undoWorkspaceUI()).ui, seq);
@@ -399,6 +433,13 @@ export function selectWorkspaceChangeBanner(state: WorkspaceUiState): WorkspaceC
     return null;
   }
   return change.at === state.dismissedBannerAt ? null : change;
+}
+
+const NO_PINS: readonly PinnedItem[] = [];
+
+/** The account's pins (a stable empty list when there are none). */
+export function selectPinnedItems(state: WorkspaceUiState): readonly PinnedItem[] {
+  return state.ui.pinned_items ?? NO_PINS;
 }
 
 /** Tests: a fresh store with no pending requests (and no cache unless `keepCache`). */

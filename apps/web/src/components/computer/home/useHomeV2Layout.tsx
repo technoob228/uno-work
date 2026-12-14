@@ -5,13 +5,14 @@
  * Customize → Add widget offers. The classic Home keeps its per-device
  * layout and never calls this.
  */
-import { FileTextIcon, ListChecksIcon, MessageCircleQuestionIcon } from "lucide-react";
+import { FileTextIcon, ListChecksIcon, MessageCircleQuestionIcon, PinIcon } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 
 import { BotDocKindIcon } from "../../uno2/BotDynamicBlocks";
 import { HomeBotDocOpen, HomeBotDocWidget } from "../../../blocks/BotDocBlocks";
 import { botDocWorkspaceBlock, useCatalogBotDocs } from "../../../blocks/catalog";
-import { useHomeBlocks, type HomeEntry } from "../../../uno2/homeBlocksSync";
+import { HomePinnedAction, HomePinnedWidget } from "../../../blocks/PinnedBlock";
+import { HOME_PINNED_BLOCK_ID, useHomeBlocks, type HomeEntry } from "../../../uno2/homeBlocksSync";
 import {
   appIdOfBlock,
   isAppWidgetBlockId,
@@ -21,7 +22,7 @@ import {
 } from "./homeLayout";
 import type { AddWidgetExtraRow, HomeGridAction, WidgetMeta } from "./HomeWidgets";
 
-type GridEntry = Extract<HomeEntry, { kind: "widget" | "bot-doc" }>;
+type GridEntry = Extract<HomeEntry, { kind: "widget" | "bot-doc" | "pinned" }>;
 
 export function useHomeV2Layout(input: {
   /** Work 2.0 on: the bot service is read (docs for Add widget). */
@@ -42,7 +43,7 @@ export function useHomeV2Layout(input: {
   const grid = useMemo(() => {
     const byId = new Map<string, GridEntry>();
     for (const entry of home.entries) {
-      if (entry.kind === "bot-doc") byId.set(entry.block.id, entry);
+      if (entry.kind === "bot-doc" || entry.kind === "pinned") byId.set(entry.block.id, entry);
       if (entry.kind !== "widget") continue;
       const shown = isAppWidgetBlockId(entry.widget)
         ? widgetAppIds.has(appIdOfBlock(entry.widget))
@@ -57,6 +58,14 @@ export function useHomeV2Layout(input: {
   const gridMetaOf = (id: string): WidgetMeta => {
     const entry = grid.get(id);
     if (entry?.kind === "widget") return metaOf(entry.widget);
+    if (entry?.kind === "pinned") {
+      return {
+        title: entry.block.label ?? "Pinned",
+        description: "Files, folders, sites, bot docs and apps",
+        icon: <PinIcon />,
+        span: 4,
+      };
+    }
     return {
       title: entry?.block.label ?? "Doc",
       description: "A bot's doc",
@@ -69,6 +78,8 @@ export function useHomeV2Layout(input: {
     const entry = grid.get(id);
     if (!entry) return { body: null };
     if (entry.kind === "widget") return render(entry.widget);
+    if (entry.kind === "pinned")
+      return { body: <HomePinnedWidget />, action: <HomePinnedAction /> };
     return {
       body: <HomeBotDocWidget block={entry.block} />,
       action: <HomeBotDocOpen block={entry.block} />,
@@ -99,7 +110,20 @@ export function useHomeV2Layout(input: {
       block.type === "bot-doc" && !block.hidden ? [block.id, block.doc_id ?? ""] : [],
     ),
   );
+  const pinnedShown = home.entries.some((entry) => entry.kind === "pinned");
   const extraRows: AddWidgetExtraRow[] = [
+    ...(pinnedShown
+      ? []
+      : [
+          {
+            key: "pinned",
+            icon: <PinIcon />,
+            title: "Pinned",
+            description: "Files, folders, sites, bot docs and apps, one click away",
+            onAdd: () => home.add({ id: HOME_PINNED_BLOCK_ID, type: "pinned", label: "Pinned" }),
+            testId: "add-home-pinned",
+          },
+        ]),
     ...(home.needsYouShown
       ? []
       : [

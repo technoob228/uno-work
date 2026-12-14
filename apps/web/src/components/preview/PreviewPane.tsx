@@ -111,6 +111,7 @@ import { PanelFilesTab } from "../files/PanelFilesTab";
 import { usePanelFilesStore } from "../files/filesPanelTab";
 import { PanelLauncher } from "./PanelLauncher";
 import { PanelTabStrip } from "./PanelTabStrip";
+import { PreviewPinButton } from "./PreviewPinButton";
 import { FileOpenShareButton } from "./FileShareMenu";
 import { useCurrentProjectName } from "./usePanelChats";
 import { CHAT_DOCK_INSET_VAR } from "../chat/chatDock.logic";
@@ -1812,6 +1813,7 @@ function PathBar({
           />
           <TooltipPopup side="bottom">{copied ? "Copied!" : "Copy path"}</TooltipPopup>
         </Tooltip>
+        <PreviewPinButton file={file} />
         {downloadSource ? (
           <Tooltip>
             <TooltipTrigger
@@ -2332,6 +2334,11 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
             </button>
           ) : null}
         </div>
+        {paneVisible &&
+        active &&
+        (isAppTab(active) || isBrowserTab(active) || isLiveBrowserTab(active)) ? (
+          <PreviewPinButton file={active} className="relative me-1" />
+        ) : null}
         {sheet ? (
           // "Back to chat" closes; only "leave the chat for the app / Files" stays.
           fullScreenTarget ? (

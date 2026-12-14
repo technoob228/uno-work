@@ -46,6 +46,7 @@ import {
   type PreviewFile,
   usePreviewPane,
 } from "./PreviewPaneContext";
+import { PreviewPinButton } from "./PreviewPinButton";
 
 // ── Save status per tab (the bar and the editor are siblings) ────────────────
 
@@ -244,6 +245,7 @@ export function BotDocPathBar({ file }: { file: PreviewFile }) {
           {sourceView ? <EyeIcon className="size-3.5" /> : <CodeXmlIcon className="size-3.5" />}
         </button>
       ) : null}
+      <PreviewPinButton file={file} />
       {!editing ? (
         <button
           type="button"

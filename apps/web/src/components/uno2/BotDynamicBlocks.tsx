@@ -23,6 +23,7 @@ import {
   LayoutPanelLeftIcon,
   Maximize2Icon,
   PanelRightIcon,
+  PinIcon,
   TableIcon,
 } from "lucide-react";
 import { type FormEvent, useState } from "react";
@@ -40,6 +41,7 @@ import type {
   BotHtmlBlock,
   BotWorkspaceChangeBlock,
 } from "../../uno2/types";
+import { findPinnedItem } from "../../uno2/workspaceUiModel";
 import { useWorkspaceUiStore } from "../../uno2/workspaceUiStore";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
@@ -468,8 +470,40 @@ export function artifactMetaLine(
     .join(" · ");
 }
 
+/** Pin / Unpin a bot's doc in the account's "Pinned" (sidebar, Home). */
+function ArtifactPinButton(props: { readonly botId: string; readonly block: BotArtifactBlock }) {
+  const { botId, block } = props;
+  const pinnedItems = useWorkspaceUiStore((state) => state.ui.pinned_items);
+  const pinItem = useWorkspaceUiStore((state) => state.pinItem);
+  const unpinItem = useWorkspaceUiStore((state) => state.unpinItem);
+  const pinned = findPinnedItem(pinnedItems, { kind: "doc", bot_id: botId, doc_id: block.doc_id });
+  return (
+    <button
+      type="button"
+      onClick={() =>
+        pinned
+          ? unpinItem(pinned.id)
+          : pinItem({ kind: "doc", bot_id: botId, doc_id: block.doc_id, label: block.title })
+      }
+      aria-pressed={Boolean(pinned)}
+      aria-label={pinned ? `Unpin ${block.title}` : `Pin ${block.title}`}
+      title={pinned ? "Unpin from sidebar" : "Pin to sidebar"}
+      data-testid="bot-artifact-pin"
+      className={cn(
+        "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors [&_svg]:size-3.5",
+        pinned
+          ? "bg-accent text-foreground"
+          : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+      )}
+    >
+      <PinIcon className={cn(pinned && "fill-current")} />
+    </button>
+  );
+}
+
 function ArtifactBlockView(props: {
   readonly block: BotArtifactBlock;
+  readonly botId?: string | undefined;
   readonly openDocId?: string | null | undefined;
   readonly onOpenDoc?: ((docId: string) => void) | undefined;
 }) {
@@ -517,6 +551,7 @@ function ArtifactBlockView(props: {
           Open in panel
         </button>
       ) : null}
+      {props.botId ? <ArtifactPinButton botId={props.botId} block={block} /> : null}
     </section>
   );
 }
@@ -588,6 +623,8 @@ function WorkspaceChangeBlockView(props: {
 
 export function BotDynamicBlocks(props: {
   readonly blocks: readonly BotBlock[];
+  /** The bot whose message this is: its docs can be pinned. */
+  readonly botId?: string | undefined;
   readonly onSendPrompt?: BotPromptSender | undefined;
   readonly onOpenDoc?: ((docId: string) => void) | undefined;
   /** The doc shown in the right panel now: its card says so instead of offering to open. */
@@ -620,6 +657,7 @@ export function BotDynamicBlocks(props: {
               <ArtifactBlockView
                 key={block.id}
                 block={block}
+                botId={props.botId}
                 openDocId={props.openDocId}
                 onOpenDoc={props.onOpenDoc}
               />

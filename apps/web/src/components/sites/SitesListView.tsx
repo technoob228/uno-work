@@ -55,6 +55,7 @@ import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SitePinButton } from "./SitePinButton";
 import { SiteStatusPill } from "./SiteStatusPill";
 import { unpublishSite } from "./unpublishSite";
 import { useWorkSites } from "./useWorkSites";
@@ -389,6 +390,7 @@ function SiteItem({
         <SparklesIcon />
         <span className="max-sm:hidden">Change with Uno</span>
       </Button>
+      <SitePinButton row={row} />
       <Button
         size="icon-xs"
         variant="ghost"

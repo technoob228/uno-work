@@ -734,12 +734,43 @@ export interface WorkspaceChangeMeta {
   readonly at: string;
 }
 
+/** What a "Pinned" row opens: a computer's file or folder, a site, a bot's doc, an app. */
+export type PinnedItemKind = "file" | "folder" | "site" | "doc" | "app";
+
+/** One account-synced pin (`WorkspaceUISettings.pinned_items`), set by the person or a bot. */
+export interface PinnedItem {
+  readonly id: string;
+  readonly kind: PinnedItemKind;
+  readonly label: string;
+  readonly subtitle?: string;
+  /** For `file` / `folder`. */
+  readonly path?: string;
+  /** For `site` / `app`: `https://`, `http://` or an app path `/…`. */
+  readonly url?: string;
+  /** For `doc`. */
+  readonly bot_id?: string;
+  /** For `doc`. */
+  readonly doc_id?: string;
+  /** For `app`. */
+  readonly app_id?: string;
+  /** For `file` / `folder` / `app`: the computer it lives on. */
+  readonly env_id?: string;
+  readonly pinned_by?: "user" | "bot";
+  readonly created_at: string;
+}
+
+/** `pin_item`: upserts by `id` or by target (same path, url, doc or app). */
+export type WorkspacePinItemOp = Partial<Omit<PinnedItem, "kind">> & {
+  readonly kind: PinnedItemKind;
+};
+
 export interface WorkspaceUISettings {
   readonly version: number;
   readonly preset?: WorkspacePreset;
   readonly sidebar: readonly WorkspaceBlock[];
   readonly home: readonly WorkspaceBlock[];
   readonly look: WorkspaceLook;
+  readonly pinned_items?: readonly PinnedItem[];
   readonly changed_by?: WorkspaceChangeMeta;
   readonly can_undo?: boolean;
   readonly updated_at: string;
@@ -751,6 +782,11 @@ export interface WorkspaceUIPatch {
   readonly sidebar?: readonly WorkspaceBlock[];
   readonly home?: readonly WorkspaceBlock[];
   readonly look?: Partial<WorkspaceLook>;
+  /** The whole list (drag-reorder, offline flush). */
+  readonly pinned_items?: readonly PinnedItem[];
+  /** Upserts one pin and surfaces the sidebar's "Pinned" block. */
+  readonly pin_item?: WorkspacePinItemOp;
+  readonly unpin_item_id?: string;
   readonly summary?: string;
   readonly changed_by?: Partial<WorkspaceChangeMeta>;
 }

@@ -90,6 +90,8 @@ vi.mock("./Uno2SidebarDialogs", () => ({
 }));
 
 const { Uno2SidebarNav } = await import("./Uno2SidebarNav");
+const { QuickPinPanel } = await import("../../blocks/QuickPinPopover");
+const { detectPinKind, pinFromInput, pinInputDefaultLabel } = await import("../../blocks/pinInput");
 
 const SIDE_STRIPE = /border-l-[2-9]|border-s-[2-9]|shadow-\[inset/;
 
@@ -281,5 +283,177 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
     expect(html).toContain('data-testid="block-toggle-hidden-threads"');
     expect(html).toContain('data-testid="block-remove-doc:doc_status_widget"');
     expect(html).not.toMatch(SIDE_STRIPE);
+  });
+
+  it("hides Pinned while empty, outside edit mode", async () => {
+    const html = renderSidebar(await seededClient());
+    expect(html).not.toContain('data-testid="block-pinned"');
+    expect(html).not.toContain('data-testid="pinned-quick-add"');
+  });
+
+  it("renders mixed pins as calm rows with monochrome kind icons and unpin controls", async () => {
+    setWorkspaceState((state) => ({
+      ui: {
+        ...state.ui,
+        sidebar: [
+          { id: "places", type: "places", label: "Places" },
+          { id: "pinned", type: "pinned", label: "Pinned" },
+          { id: "bots", type: "bots", label: "Bots" },
+        ],
+        pinned_items: [
+          { id: "f1", kind: "file", label: "notes.md", path: "/srv/notes.md", created_at: "x" },
+          { id: "d1", kind: "folder", label: "app", path: "~/projects/app", created_at: "x" },
+          { id: "s1", kind: "site", label: "uno.place", url: "https://uno.place", created_at: "x" },
+          {
+            id: "b1",
+            kind: "doc",
+            label: "Launch Plan.md",
+            bot_id: "cooper",
+            doc_id: "doc_launch_plan",
+            created_at: "x",
+          },
+          { id: "a1", kind: "app", label: "Notes", app_id: "notes", created_at: "x" },
+        ],
+      },
+    }));
+    const html = renderSidebar(await seededClient());
+    expect(html).toContain('data-testid="block-pinned"');
+    expect(html).toContain('data-testid="pinned-quick-add"');
+    for (const id of ["f1", "d1", "s1", "b1", "a1"]) {
+      expect(html).toContain(`data-testid="pinned-row-${id}"`);
+    }
+    for (const kind of ["file", "folder", "site", "doc", "app"]) {
+      expect(html).toContain(`data-pin-kind="${kind}"`);
+    }
+    for (const label of ["notes.md", "app", "uno.place", "Launch Plan.md", "Notes"]) {
+      expect(html).toContain(`aria-label="Unpin ${label}"`);
+    }
+    expect(html).toContain('aria-label="Open uno.place in a new tab"');
+    expect(html).not.toContain('aria-label="Open notes.md in a new tab"');
+    expect(html).not.toContain('data-testid="pinned-sortable-list"');
+    // Pinned sits right under Places, above Bots.
+    const placesIdx = html.indexOf('data-testid="uno2-nav-files"');
+    const pinnedIdx = html.indexOf('data-testid="block-pinned"');
+    expect(pinnedIdx).toBeGreaterThan(placesIdx);
+    expect(html.indexOf('data-testid="uno2-nav-bots"')).toBeGreaterThan(pinnedIdx);
+    expect(html).not.toMatch(SIDE_STRIPE);
+  });
+
+  it("shows the empty hint and + in edit mode, and drag handles once there are pins", async () => {
+    setWorkspaceState((state) => ({
+      editingSidebar: true,
+      ui: {
+        ...state.ui,
+        sidebar: [
+          { id: "places", type: "places", label: "Places" },
+          { id: "pinned", type: "pinned", label: "Pinned" },
+        ],
+      },
+    }));
+    let html = renderSidebar(await seededClient());
+    expect(html).toContain('data-testid="pinned-empty-hint"');
+    expect(html).toContain('data-testid="pinned-quick-add"');
+    expect(html).not.toContain('data-testid="pinned-sortable-list"');
+
+    setWorkspaceState((state) => ({
+      ui: {
+        ...state.ui,
+        pinned_items: [
+          { id: "s1", kind: "site", label: "uno.place", url: "https://uno.place", created_at: "x" },
+          { id: "f1", kind: "file", label: "notes.md", path: "/srv/notes.md", created_at: "x" },
+        ],
+      },
+    }));
+    html = renderSidebar(await seededClient());
+    expect(html).toContain('data-testid="pinned-sortable-list"');
+    expect(html).toContain('aria-label="Move uno.place"');
+    expect(html).toContain('aria-label="Unpin notes.md"');
+    expect(html).not.toContain('data-testid="pinned-empty-hint"');
+    expect(html).not.toMatch(SIDE_STRIPE);
+  });
+
+  it("renders the quick-pin popover body: quick pick of bot docs, and the link-or-path form", async () => {
+    const queryClient = await seededClient();
+    const bots = queryClient.getQueryData<readonly { id: string }[]>(uno2QueryKeys.bots) ?? [];
+    const demo = createDemoFluidBotsStore();
+    queryClient.setQueryData(
+      [...uno2QueryKeys.allBotDocs, bots.map((bot) => bot.id).join(",")],
+      await Promise.all(bots.map(async (bot) => ({ bot, docs: await demo.listDocs(bot.id) }))),
+    );
+    setWorkspaceState((state) => ({
+      ui: {
+        ...state.ui,
+        pinned_items: [
+          {
+            id: "b1",
+            kind: "doc",
+            label: "Launch Plan.md",
+            bot_id: "cooper",
+            doc_id: "doc_launch_plan",
+            created_at: "x",
+          },
+        ],
+      },
+    }));
+    const render = (tab: "pick" | "link") =>
+      renderToStaticMarkup(
+        <QueryClientProvider client={queryClient}>
+          <QuickPinPanel initialTab={tab} />
+        </QueryClientProvider>,
+      );
+    const pick = render("pick");
+    expect(pick).toContain('data-testid="quick-pin-tab-pick"');
+    expect(pick).toContain('data-testid="quick-pin-tab-link"');
+    expect(pick).toContain('data-testid="quick-pin-row-doc:cooper:doc_launch_plan"');
+    expect(pick).toContain('aria-pressed="true"');
+    expect(pick).toContain('aria-label="Pinned"');
+    expect(pick).not.toContain('data-testid="quick-pin-empty"');
+    const link = render("link");
+    for (const id of [
+      "form",
+      "input",
+      "label",
+      "submit",
+      "kind-auto",
+      "kind-site",
+      "kind-folder",
+      "kind-file",
+    ]) {
+      expect(link).toContain(`data-testid="quick-pin-${id}"`);
+    }
+    expect(link).not.toMatch(SIDE_STRIPE);
+  });
+});
+
+describe("pinInput (quick pin: link or path)", () => {
+  it("guesses the kind from what was typed", () => {
+    expect(detectPinKind("https://uno.place")).toBe("site");
+    expect(detectPinKind("uno.place/docs")).toBe("site");
+    expect(detectPinKind("~/projects/app")).toBe("folder");
+    expect(detectPinKind("/srv/app/")).toBe("folder");
+    expect(detectPinKind("/srv/app/README.md")).toBe("file");
+    expect(detectPinKind("~/.config")).toBe("folder");
+    expect(detectPinKind("hello there")).toBeNull();
+    expect(detectPinKind("  ")).toBeNull();
+  });
+
+  it("builds a safe pin, or says why it can't", () => {
+    expect(pinFromInput("uno.place", "auto")).toEqual({
+      ok: true,
+      kind: "site",
+      op: { kind: "site", url: "https://uno.place" },
+    });
+    expect(pinFromInput("~/projects/app", "auto", " App ")).toMatchObject({
+      ok: true,
+      op: { kind: "folder", path: "~/projects/app", label: "App" },
+    });
+    expect(pinFromInput("~/notes", "file")).toMatchObject({ ok: true, kind: "file" });
+    expect(pinFromInput("", "auto")).toEqual({ ok: false, error: null });
+    expect(pinFromInput("javascript:alert(1)", "site").ok).toBe(false);
+    expect(pinFromInput("~/x", "site").ok).toBe(false);
+    expect(pinFromInput("file:///etc", "folder").ok).toBe(false);
+    expect(pinFromInput("/" + "a".repeat(600), "auto").ok).toBe(false);
+    expect(pinInputDefaultLabel("https://uno.place/changelog", "auto")).toBe("uno.place/changelog");
+    expect(pinInputDefaultLabel("~/projects/app/", "auto")).toBe("app");
   });
 });

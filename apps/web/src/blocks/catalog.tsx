@@ -20,6 +20,8 @@ import {
 import { useMemo, type ReactNode } from "react";
 
 import { machineAppsQueryOptions } from "../components/computer/computerQueries";
+import { isBrowserOnMachine, machineAppOpenUrl } from "../components/computer/programModel";
+import type { PinnableApp } from "../components/preview/previewPinTarget";
 import { useConnectedSidebarDComputers } from "../components/sidebar/SidebarDComputers";
 import type { BotDocSummary, WorkspaceBlock, WorkspaceBlockType } from "../uno2/types";
 import { useAllBotDocs, useFluidBots } from "../uno2/useUno2Data";
@@ -51,7 +53,11 @@ export const BUILT_IN_SIDEBAR_INFO: Readonly<Record<BuiltInSidebarBlockType, Bui
     icon: <MessagesSquareIcon />,
   },
   apps: { title: "Apps", hint: "Quick shortcuts to running apps", icon: <LayoutGridIcon /> },
-  pinned: { title: "Pinned", hint: "Links, files and apps you pinned", icon: <PinIcon /> },
+  pinned: {
+    title: "Pinned",
+    hint: "Files, folders, sites, bot docs and apps",
+    icon: <PinIcon />,
+  },
 };
 
 /** In the catalog's order. */
@@ -116,6 +122,27 @@ export function useConnectedMachineApps(): ReadonlyArray<WidgetApp> {
       return out;
     },
   });
+}
+
+/** The address an app opens at here (a cloud computer's localhost is never this device's). */
+export function liveAppUrl(item: WidgetApp): string | null {
+  const onMachine =
+    typeof window !== "undefined" && isBrowserOnMachine(window.location.hostname) && !item.cloud;
+  return machineAppOpenUrl(item.app, onMachine);
+}
+
+/** Connected apps as the panel's Pin button matches a tab's address against them. */
+export function usePinnableApps(): ReadonlyArray<PinnableApp> {
+  const apps = useConnectedMachineApps();
+  return useMemo(
+    () =>
+      apps.map((item) => ({
+        appId: item.app.id,
+        environmentId: item.environmentId,
+        url: liveAppUrl(item),
+      })),
+    [apps],
+  );
 }
 
 /** Every app with a widget (manifest `widget`) on every connected computer. */
