@@ -144,11 +144,11 @@ function formatElapsedSeconds(elapsedSeconds: number): string {
   return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
 }
 
-/** `Gemini · 10:42` — the provider in plain words, never model ids or roles. */
+/** `Claude · 10:42` — the provider in plain words, never raw model ids or gateway slugs. */
 export function formatMessageFootnote(msg: BotMessage): string {
   const time = formatTime(msg.created_at);
   if (!msg.route) return time;
-  const provider = providerLabel(msg.route.provider);
+  const provider = providerLabel(msg.route.provider, msg.route.model);
   return time ? `${provider} · ${time}` : provider;
 }
 

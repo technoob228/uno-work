@@ -39,10 +39,17 @@ const PROVIDER_NAMES: Readonly<Record<string, string>> = {
   openai: "OpenAI",
   openrouter: "OpenRouter",
   uno: "Uno AI",
+  "uno-spark-ai": "Uno AI",
+  "uno-ai-sources": "Uno AI",
 };
 
-/** `gemini` → Gemini, `anthropic` → Claude; unknown names capitalised. */
-export function providerLabel(provider: string): string {
+/** `gemini` → Gemini, `anthropic` → Claude; prefers the real model family over generic gateway names. */
+export function providerLabel(provider: string, model?: string): string {
+  const m = model?.trim().toLowerCase() ?? "";
+  if (m.includes("claude")) return "Claude";
+  if (m.includes("gemini")) return "Gemini";
+  if (m.includes("gpt") || m.startsWith("openai/")) return "OpenAI";
+  if (m.includes("grok")) return "Grok";
   return PROVIDER_NAMES[provider] ?? provider.charAt(0).toUpperCase() + provider.slice(1);
 }
 
