@@ -41,6 +41,15 @@ export interface JarvisContextTask {
 export interface JarvisContextTurn {
   readonly role: "user" | "assistant";
   readonly text: string;
+  readonly botId?: string;
+}
+
+const INTERNAL_ERROR_LEAK_RE =
+  /\b(?:UNO_API_NOT_CONFIGURED|UNO_CONNECT_URL|UNO_CONNECT_KEY|computer:\d+|tsk_[A-Za-z0-9_-]+)\b/g;
+
+/** Removes raw backend error codes/env names before feeding history into Quick Bar context. */
+export function sanitizeClientFacingContextText(raw: string): string {
+  return raw.replace(INTERNAL_ERROR_LEAK_RE, "").replace(/\s{2,}/g, " ").trim();
 }
 
 export interface JarvisWorkspaceContext {
@@ -197,17 +206,19 @@ export function buildQuickBarRecordItems(
 export function mergeBotAndSessionTurns(
   botMessages: readonly BotMessage[],
   sessionTurns: readonly JarvisContextTurn[],
+  activeBotId?: string | null,
 ): readonly JarvisContextTurn[] {
   const fromBot: JarvisContextTurn[] = [];
   for (const msg of botMessages.slice(-10)) {
-    const text = msg.text.trim();
+    const text = sanitizeClientFacingContextText(msg.text);
     if (!text) continue;
     const role: "user" | "assistant" = msg.sender === "user" ? "user" : "assistant";
     fromBot.push({ role, text: text.slice(0, 1400) });
   }
   const merged: JarvisContextTurn[] = [...fromBot];
   for (const turn of sessionTurns.slice(-MAX_PERSISTED_TURNS)) {
-    const clean = turn.text.trim();
+    if (activeBotId && turn.botId && turn.botId !== activeBotId) continue;
+    const clean = sanitizeClientFacingContextText(turn.text);
     if (!clean) continue;
     const duplicate = merged.some(
       (existing) => existing.role === turn.role && existing.text.trim() === clean,

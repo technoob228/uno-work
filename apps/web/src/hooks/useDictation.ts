@@ -75,6 +75,8 @@ export function useDictation(callbacks: {
 } {
   const [state, setState] = useState<DictationState>("idle");
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const startingRef = useRef(false);
+  const startSeqRef = useRef(0);
   const discardRef = useRef(false);
   const callbacksRef = useRef(callbacks);
   callbacksRef.current = callbacks;
@@ -127,7 +129,7 @@ export function useDictation(callbacks: {
   );
 
   const start = useCallback(async () => {
-    if (recorderRef.current || busyRef.current) {
+    if (recorderRef.current || startingRef.current || busyRef.current) {
       return;
     }
     if (!isDictationSupported()) {
@@ -139,6 +141,9 @@ export function useDictation(callbacks: {
       );
       return;
     }
+    const mySeq = ++startSeqRef.current;
+    startingRef.current = true;
+    discardRef.current = false;
     // If running in desktop app and macOS explicitly reports microphone denied/restricted,
     // fail immediately instead of pretending to start listening.
     const desktopSummon =
@@ -146,7 +151,12 @@ export function useDictation(callbacks: {
     if (desktopSummon?.getState) {
       try {
         const st = await desktopSummon.getState();
+        if (startSeqRef.current !== mySeq) {
+          startingRef.current = false;
+          return;
+        }
         if (st.permissions.microphone === "denied" || st.permissions.microphone === "restricted") {
+          startingRef.current = false;
           callbacksRef.current.onError("Microphone access was denied.", null);
           return;
         }
@@ -160,10 +170,12 @@ export function useDictation(callbacks: {
     } catch (firstErr) {
       const name = firstErr instanceof Error ? firstErr.name : "";
       if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+        startingRef.current = false;
         callbacksRef.current.onError("Microphone access was denied.", null);
         return;
       }
       if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+        startingRef.current = false;
         callbacksRef.current.onError(
           "Микрофон не найден — проверь устройство ввода в настройках macOS.",
           null,
@@ -176,6 +188,7 @@ export function useDictation(callbacks: {
           audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
         });
       } catch (retryErr) {
+        startingRef.current = false;
         const retryName = retryErr instanceof Error ? retryErr.name : "";
         if (retryName === "NotAllowedError" || retryName === "PermissionDeniedError") {
           callbacksRef.current.onError("Microphone access was denied.", null);
@@ -187,6 +200,14 @@ export function useDictation(callbacks: {
         }
         return;
       }
+    }
+    startingRef.current = false;
+    // If Esc or key-up arrived while getUserMedia was opening, drop the stream immediately!
+    if (startSeqRef.current !== mySeq || discardRef.current) {
+      for (const track of stream.getTracks()) {
+        track.stop();
+      }
+      return;
     }
     const mimeType = pickRecorderMimeType();
     const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
@@ -202,7 +223,7 @@ export function useDictation(callbacks: {
         track.stop();
       }
       recorderRef.current = null;
-      if (discardRef.current) {
+      if (discardRef.current || startSeqRef.current !== mySeq) {
         setState("idle");
         return;
       }
@@ -232,10 +253,16 @@ export function useDictation(callbacks: {
         } catch (error) {
           busyRef.current = false;
           setState("idle");
+          if (discardRef.current || startSeqRef.current !== mySeq) return;
           callbacksRef.current.onError(
             dictationErrorMessage(error instanceof Error ? error.message : String(error)),
             null,
           );
+          return;
+        }
+        if (discardRef.current || startSeqRef.current !== mySeq) {
+          busyRef.current = false;
+          setState("idle");
           return;
         }
         if (callbacksRef.current.onAudioClip) {
@@ -254,6 +281,11 @@ export function useDictation(callbacks: {
             // Fall through to standard STT fallback.
           }
         }
+        if (discardRef.current || startSeqRef.current !== mySeq) {
+          busyRef.current = false;
+          setState("idle");
+          return;
+        }
         await transcribe(clip);
       })();
     };
@@ -263,14 +295,26 @@ export function useDictation(callbacks: {
   }, [transcribe]);
 
   const stop = useCallback(() => {
+    // If key-up / stop arrives before getUserMedia even opened, abort cleanly
+    // instead of starting a background recording after release!
+    if (startingRef.current && !recorderRef.current) {
+      startSeqRef.current += 1;
+      startingRef.current = false;
+      discardRef.current = true;
+      setState("idle");
+      return;
+    }
     recorderRef.current?.stop();
   }, []);
 
   const cancel = useCallback(() => {
+    startSeqRef.current += 1;
+    startingRef.current = false;
+    discardRef.current = true;
     if (!recorderRef.current) {
+      setState("idle");
       return;
     }
-    discardRef.current = true;
     recorderRef.current.stop();
   }, []);
 

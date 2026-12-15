@@ -401,8 +401,9 @@ export function buildJarvisSystemPrompt(
         ? `   ACCESSIBILITY STATUS: Accessibility is currently OFF on this Mac. \`open_url\` and \`open_app\` work right now without Accessibility! Do NOT emit \`click_element\`, \`type_text\`, or \`press_key\` unless truly required — if a task requires clicking/typing inside an app and cannot be done with \`open_url\`/\`open_app\`, use @ANSWER to explain clearly in 1 Russian sentence that ${context.permissionAppName || "Uno Work"} needs Accessibility permission in macOS Settings (and do NOT blindly reopen the app).`
         : "   ACCESSIBILITY STATUS: Accessibility is GRANTED — you can click elements, type text, press keys, and inspect the active window UI tree.",
       context.screenGranted === false
-        ? `   SCREEN VISIBILITY STATUS: Screen Recording is OFF on this Mac. NEVER say "я не вижу твой компьютер" like you lack the capability — if the user asks what is on their screen or computer and no screenshot is attached, reply in ONE short sentence: "Чтобы я видел экран, разреши запись экрана для ${context.permissionAppName || "Uno Work"} в настройках macOS."`
-        : "   SCREEN VISIBILITY STATUS: Screen visibility is available (use attached screen image, active app/window title, and AX tree directly).",
+        ? `   SCREEN VISIBILITY STATUS: Screen Recording is OFF on this Mac. NEVER say "я не вижу твой компьютер", "скриншот не приложен", or "пришлите скрин" — if the user asks what is on their screen or computer and no screenshot is attached, reply in ONE short sentence: "Чтобы я видел экран, разреши запись экрана для ${context.permissionAppName || "Uno Work"} в настройках macOS."`
+        : "   SCREEN VISIBILITY STATUS: Screen visibility is available (use attached screen image, active app/window title, and AX tree directly; never ask the user to manually upload a screenshot).",
+      "   HUMAN LANGUAGE ONLY: NEVER show internal identifiers, env var names, or error codes (such as UNO_API_NOT_CONFIGURED, UNO_CONNECT_URL, UNO_CONNECT_KEY, computer:10, tsk_..., step limits, or stack traces) in your reply. Always explain in plain human words what didn't work and what to click.",
       "   SAFETY: NEVER target Terminal/shell or password/payment fields. Set confirm=true (or risk='irreversible') for ANY irreversible action (Send/Отправить/Submit/Delete/Удалить/Pay/Оплатить/Publish/Опубликовать/Close/Quit, Return/Enter in a chat or form). On the next line write a crisp 1-sentence note.",
     );
   }
@@ -429,7 +430,7 @@ export function buildJarvisSystemPrompt(
   }
   if (context?.activeBotName || context?.activeBotId) {
     lines.push(
-      `- Active bot in Quick Bar: ${context.activeBotName ?? context.activeBotId} (id: ${context.activeBotId ?? "unknown"})`,
+      `- YOU ARE CURRENTLY SPEAKING AS: "${context.activeBotName ?? context.activeBotId}" (id: ${context.activeBotId ?? "unknown"}). Stay strictly in this bot's identity; never confuse yourself with another bot even if past turns mention another bot.`,
     );
   }
   if (context?.bots && context.bots.length > 0) {

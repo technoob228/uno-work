@@ -108,4 +108,27 @@ describe("buildJarvisWorkspaceContext", () => {
     expect(merged[0]).toEqual({ role: "user", text: "Проверь деплой" });
     expect(merged[3]?.text).toContain("https://mail.google.com");
   });
+
+  it("isolates per-bot turns and strips internal backend error codes from Quick Bar context", () => {
+    const merged = mergeBotAndSessionTurns(
+      [
+        {
+          id: "m1",
+          seq: 1,
+          sender: "bot",
+          text: "Ошибка подключения computer:10 (UNO_API_NOT_CONFIGURED, tsk_abc123).",
+        } as never,
+      ],
+      [
+        { role: "user", text: "Чужой контекст Беты", botId: "beta-test" },
+        { role: "user", text: "Контекст Альфы", botId: "alpha-test" },
+      ],
+      "alpha-test",
+    );
+    expect(merged.some((t) => t.text.includes("Чужой контекст Беты"))).toBe(false);
+    expect(merged.some((t) => t.text.includes("Контекст Альфы"))).toBe(true);
+    expect(merged[0]?.text).not.toContain("computer:10");
+    expect(merged[0]?.text).not.toContain("UNO_API_NOT_CONFIGURED");
+    expect(merged[0]?.text).not.toContain("tsk_abc123");
+  });
 });

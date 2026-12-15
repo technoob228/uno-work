@@ -319,7 +319,8 @@ export function useSummonShortcuts() {
     queryKey: SUMMON_STATE_QUERY_KEY,
     queryFn: async () => (bridge ? bridge.getState() : null),
     enabled: available,
-    staleTime: 10_000,
+    staleTime: 3_000,
+    refetchOnWindowFocus: true,
   });
 
   const saveMutation = useMutation({

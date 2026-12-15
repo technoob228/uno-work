@@ -330,7 +330,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     if (!activeGesture || activeGesture.shortcut !== shortcut) return;
     const cancelled = activeGesture;
     clearActiveGesture();
-    if (!cancelled.wasVisibleSameTarget && !cancelled.holdStarted) {
+    if (cancelled.holdStarted || !cancelled.wasVisibleSameTarget) {
       hide();
     }
   }
@@ -574,7 +574,13 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
 
     // Forward key-up events (including modifier releases like Alt/Control on macOS)
     // so push-to-talk works cleanly even when the key was initially pressed in another app.
+    // Also clear any active hotkey gesture immediately on Escape so releasing a held key
+    // after pressing Esc can never trigger `ptt-release` and send a cancelled recording!
     win.webContents.on("before-input-event", (_event, input) => {
+      if (input.type === "keyDown" && input.key === "Escape") {
+        clearActiveGesture();
+        return;
+      }
       if (input.type !== "keyUp") return;
       const keyToken =
         input.code && input.code.startsWith("Numpad")
@@ -664,6 +670,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   }
 
   function hide(): void {
+    clearActiveGesture();
     isPinned = false;
     stopSpeaking();
     if (!summonWindow || summonWindow.isDestroyed()) return;
