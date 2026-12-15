@@ -714,6 +714,14 @@ export interface DesktopConnectHelperBridge {
 }
 
 export type DesktopSummonShortcutGesture = "smart" | "listen" | "open";
+export type DesktopTtsProviderId = "auto" | "elevenlabs" | "system";
+
+export interface DesktopTtsAudioChunkEvent {
+  readonly sessionId: string;
+  readonly pcmBase64: string;
+  readonly sampleRate: number;
+  readonly isFinal: boolean;
+}
 
 /** Global Quick Bar (summon overlay) shortcut configuration persisted by the desktop shell. */
 export interface DesktopSummonShortcutsConfig {
@@ -728,6 +736,8 @@ export interface DesktopSummonShortcutsConfig {
   readonly botShortcuts: Readonly<Record<string, string | readonly string[]>>;
   /** Optional per-shortcut gesture override (`normalizedShortcut` → "smart" | "listen" | "open"). Default is "smart". */
   readonly shortcutGestures?: Readonly<Record<string, DesktopSummonShortcutGesture>>;
+  /** Preferred voice reply provider ("auto" uses ElevenLabs when key configured, else macOS system voice). */
+  readonly ttsProvider?: DesktopTtsProviderId;
 }
 
 export type DesktopSummonShortcutTarget =
@@ -872,6 +882,12 @@ export interface DesktopSummonState {
   readonly permissions: DesktopSummonPermissions;
   /** Status of the native macOS low-level key monitor (enables Right Option, Fn, any single key, and true hold-to-talk). */
   readonly nativeHotkeyStatus?: "active-tap" | "global-monitor" | "fallback";
+  /** Active voice reply provider diagnostics (never contains secrets). */
+  readonly ttsStatus?: {
+    readonly preferredProvider: DesktopTtsProviderId;
+    readonly activeProvider: "elevenlabs" | "system";
+    readonly elevenLabsConfigured: boolean;
+  };
 }
 
 export type DesktopSummonOpenMode = "type" | "voice" | "screen";
@@ -890,7 +906,9 @@ export type DesktopSummonEvent =
   | { readonly type: "hide" }
   | { readonly type: "ptt-key-up"; readonly key: string }
   | { readonly type: "ptt-start"; readonly triggeredAtMs: number; readonly botId?: string | null }
-  | { readonly type: "ptt-release" };
+  | { readonly type: "ptt-release" }
+  | { readonly type: "tts-audio"; readonly chunk: DesktopTtsAudioChunkEvent }
+  | { readonly type: "tts-stop" };
 
 export type DesktopSummonCaptureMode = "window" | "screen";
 
@@ -929,6 +947,9 @@ export interface DesktopSummonBridge {
   executeComputerAction?: (action: DesktopComputerAction) => Promise<DesktopComputerActionResult>;
   cancelComputerAction?: () => Promise<void>;
   speak?: (text: string) => Promise<boolean>;
+  speakStreamStart?: () => Promise<string>;
+  speakStreamDelta?: (input: { readonly sessionId: string; readonly delta: string }) => Promise<void>;
+  speakStreamFinish?: (sessionId: string) => Promise<void>;
   stopSpeaking?: () => Promise<void>;
   logTelemetry?: (entry: DesktopJarvisTelemetryEntry) => Promise<void>;
   reportReadyMetric: (openMs: number) => Promise<void>;

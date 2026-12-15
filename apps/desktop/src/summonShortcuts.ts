@@ -192,6 +192,12 @@ export function normalizeSummonShortcutsConfig(raw: unknown): DesktopSummonShort
       shortcutGestures[cleanKey] = val;
     }
   }
+  const ttsProvider =
+    record.ttsProvider === "auto" ||
+    record.ttsProvider === "elevenlabs" ||
+    record.ttsProvider === "system"
+      ? record.ttsProvider
+      : undefined;
   return {
     enabled:
       typeof record.enabled === "boolean" ? record.enabled : DEFAULT_SUMMON_SHORTCUTS.enabled,
@@ -209,6 +215,7 @@ export function normalizeSummonShortcutsConfig(raw: unknown): DesktopSummonShort
         : DEFAULT_SUMMON_SHORTCUTS.screenShortcut,
     botShortcuts,
     shortcutGestures,
+    ...(ttsProvider ? { ttsProvider } : {}),
   };
 }
 

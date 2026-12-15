@@ -9,6 +9,7 @@
  */
 import type {
   DesktopSummonShortcutsConfig,
+  DesktopTtsProviderId,
 } from "@t3tools/contracts";
 import { SparklesIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -400,6 +401,47 @@ export function SummonShortcutsSection(props: {
               </div>
             </div>
           ))}
+        </SettingsSection>
+      ) : null}
+
+      {state?.ttsStatus ? (
+        <SettingsSection title="Voice replies">
+          <SettingsRow
+            title="Voice provider"
+            description={
+              state.ttsStatus.elevenLabsConfigured
+                ? "ElevenLabs streaming WebSocket ready; falls back to macOS voice offline."
+                : "Using macOS system voice until an ElevenLabs key is configured."
+            }
+            control={
+              <div className="flex items-center gap-1" data-testid="summon-tts-provider-picker">
+                {(
+                  [
+                    { id: "auto", label: "Auto" },
+                    { id: "elevenlabs", label: "ElevenLabs" },
+                    { id: "system", label: "macOS" },
+                  ] as const satisfies ReadonlyArray<{
+                    readonly id: DesktopTtsProviderId;
+                    readonly label: string;
+                  }>
+                ).map((option) => {
+                  const selected = (shortcuts.ttsProvider ?? "auto") === option.id;
+                  return (
+                    <Button
+                      key={option.id}
+                      type="button"
+                      size="xs"
+                      variant={selected ? "secondary" : "ghost"}
+                      disabled={saving}
+                      onClick={() => updateConfig({ ttsProvider: option.id })}
+                    >
+                      {option.label}
+                    </Button>
+                  );
+                })}
+              </div>
+            }
+          />
         </SettingsSection>
       ) : null}
 

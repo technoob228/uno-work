@@ -41,6 +41,7 @@ import {
   isAccessibilityGranted,
 } from "./macosComputerActions.ts";
 import { createMacosHotkeyHelper, type NativeHotkeyMode } from "./macosHotkeyHelper.ts";
+import { createTtsVoiceService } from "./ttsVoiceService.ts";
 
 import {
   computeSummonBounds,
@@ -95,6 +96,9 @@ export interface SummonController {
   executeComputerAction: (action: DesktopComputerAction) => Promise<DesktopComputerActionResult>;
   cancelComputerAction: () => void;
   speak: (text: string) => boolean;
+  speakStreamStart: () => string;
+  speakStreamDelta: (sessionId: string, delta: string) => void;
+  speakStreamFinish: (sessionId: string) => void;
   stopSpeaking: () => void;
   logTelemetry: (entry: DesktopJarvisTelemetryEntry) => void;
   reportReadyMetric: (openMs: number) => void;
@@ -155,6 +159,15 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   let lastExternalApp: DesktopFrontmostAppInfo | null = null;
   const computerActions = createMacosComputerActionsController({ log: deps.log });
   const latencySamples: number[] = [];
+
+  const ttsVoice = createTtsVoiceService({
+    userDataDir: resolveUserDataDir(),
+    getPreferredProvider: () => config.ttsProvider ?? "auto",
+    emitAudioChunk: (chunk) => {
+      sendSummonEvent({ type: "tts-audio", chunk });
+    },
+    log: deps.log,
+  });
 
   const UNIFIED_HOLD_MS = 220;
   const shortcutTargetMap = new Map<string, DesktopSummonShortcutTarget>();
@@ -342,6 +355,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       metrics: metrics(),
       permissions: permissions(),
       nativeHotkeyStatus: nativeHotkeyMode,
+      ttsStatus: ttsVoice.getStatus(),
     };
   }
 
@@ -596,7 +610,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
 
   function hide(): void {
     isPinned = false;
-    computerActions.stopSpeaking();
+    stopSpeaking();
     if (!summonWindow || summonWindow.isDestroyed()) return;
     if (summonWindow.isVisible()) {
       summonWindow.webContents.send(SUMMON_EVENT_CHANNEL, {
@@ -891,15 +905,29 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
 
   function cancelComputerAction(): void {
     computerActions.cancel();
-    computerActions.stopSpeaking();
+    stopSpeaking();
   }
 
   function speak(text: string): boolean {
-    return computerActions.speak(text);
+    return ttsVoice.speakOnce(text);
+  }
+
+  function speakStreamStart(): string {
+    return ttsVoice.startStream();
+  }
+
+  function speakStreamDelta(sessionId: string, delta: string): void {
+    ttsVoice.pushDelta(sessionId, delta);
+  }
+
+  function speakStreamFinish(sessionId: string): void {
+    ttsVoice.finishStream(sessionId);
   }
 
   function stopSpeaking(): void {
+    ttsVoice.stop();
     computerActions.stopSpeaking();
+    sendSummonEvent({ type: "tts-stop" });
   }
 
   function logTelemetry(entry: DesktopJarvisTelemetryEntry): void {
@@ -949,6 +977,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   function dispose(): void {
     clearActiveGesture();
     nativeHotkeyHelper.dispose();
+    ttsVoice.dispose();
     computerActions.dispose();
     unregisterOwnShortcuts();
     if (summonWindow && !summonWindow.isDestroyed()) {
@@ -973,6 +1002,9 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     executeComputerAction,
     cancelComputerAction,
     speak,
+    speakStreamStart,
+    speakStreamDelta,
+    speakStreamFinish,
     stopSpeaking,
     logTelemetry,
     reportReadyMetric,

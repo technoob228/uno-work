@@ -94,6 +94,7 @@ import {
   type ScreenPermissionBanner,
   SummonTopChrome,
 } from "./SummonChrome";
+import { createSummonPcmAudioPlayer, type SummonPcmAudioPlayer } from "./summonAudioPlayer";
 import { type DirectReplyState, SummonReplyPane } from "./SummonReplyPane";
 import { SummonActionStatusLine } from "./SummonRichCards";
 import { PrimaryButton, QuietButton } from "./uno2Layout";
@@ -186,6 +187,17 @@ export function SummonBar() {
   const lastKeydownAtRef = useRef<number | null>(null);
   const lastKeyupAtRef = useRef<number | null>(null);
   const planAbortRef = useRef<boolean>(false);
+  const audioPlayerRef = useRef<SummonPcmAudioPlayer | null>(null);
+  const onFirstTtsAudioRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    const player = createSummonPcmAudioPlayer();
+    audioPlayerRef.current = player;
+    return () => {
+      player.dispose();
+      audioPlayerRef.current = null;
+    };
+  }, []);
 
   // Push-to-talk coordination refs
   const pttStartedAtRef = useRef<number | null>(null);
@@ -570,11 +582,34 @@ export function SummonBar() {
       let planReceivedMs: number | null = null;
       const stepDoneMs: number[] = [];
       let loopRounds = 1;
-      let spokenBuffer = "";
-      let spokeOnce = false;
       let paintPromise: Promise<void> | null = null;
+      let ttsSessionId: string | null = null;
+      let ttsStreamPendingDeltas: string[] = [];
+      let ttsStreamEnded = false;
 
+      audioPlayerRef.current?.stop();
       void summonBridge?.stopSpeaking?.();
+      onFirstTtsAudioRef.current = () => {
+        if (firstAudioMs === null) {
+          firstAudioMs = Date.now() - originAt;
+        }
+      };
+
+      if (voiceReplyEnabled && summonBridge?.speakStreamStart) {
+        void summonBridge
+          .speakStreamStart()
+          .then((id) => {
+            ttsSessionId = id;
+            for (const queued of ttsStreamPendingDeltas) {
+              void summonBridge.speakStreamDelta?.({ sessionId: id, delta: queued });
+            }
+            ttsStreamPendingDeltas = [];
+            if (ttsStreamEnded) {
+              void summonBridge.speakStreamFinish?.(id);
+            }
+          })
+          .catch(() => undefined);
+      }
 
       try {
         const result = await streamJarvisRequest(
@@ -698,11 +733,15 @@ export function SummonBar() {
                   window.setTimeout(mark, 24);
                 });
               }
-              spokenBuffer += delta;
-              if (voiceReplyEnabled && !spokeOnce && /[.!?]\s|\n/.test(spokenBuffer) && spokenBuffer.trim().length >= 12) {
-                spokeOnce = true;
-                firstAudioMs = Date.now() - originAt;
-                void summonBridge?.speak?.(spokenBuffer.trim());
+              if (voiceReplyEnabled) {
+                if (firstAudioMs === null && summonState?.ttsStatus?.activeProvider === "system") {
+                  firstAudioMs = Date.now() - originAt;
+                }
+                if (ttsSessionId) {
+                  void summonBridge?.speakStreamDelta?.({ sessionId: ttsSessionId, delta });
+                } else if (summonBridge?.speakStreamStart) {
+                  ttsStreamPendingDeltas.push(delta);
+                }
               }
               setDirectReply((prev) => ({
                 text: (prev?.text ?? "") + delta,
@@ -728,10 +767,14 @@ export function SummonBar() {
         let finalAssistantText = result.text;
         const allExecutedSteps: JarvisExecutedStepSummary[] = [];
 
-        if (voiceReplyEnabled && !spokeOnce && result.text) {
-          spokeOnce = true;
-          firstAudioMs = Date.now() - originAt;
-          void summonBridge?.speak?.(result.text);
+        if (voiceReplyEnabled) {
+          ttsStreamEnded = true;
+          if (ttsSessionId) {
+            void summonBridge?.speakStreamFinish?.(ttsSessionId);
+          } else if (!summonBridge?.speakStreamStart && result.text) {
+            if (firstAudioMs === null) firstAudioMs = Date.now() - originAt;
+            void summonBridge?.speak?.(result.text);
+          }
         }
 
         setDirectReply((prev) => ({
@@ -990,6 +1033,7 @@ export function SummonBar() {
       summonBridge,
       summonState?.permissions.accessibility,
       summonState?.permissions.screen,
+      summonState?.ttsStatus?.activeProvider,
       voiceReplyEnabled,
     ],
   );
@@ -1113,8 +1157,21 @@ export function SummonBar() {
   useEffect(() => {
     if (!summonBridge) return;
     return summonBridge.onEvent((event: DesktopSummonEvent) => {
+      if (event.type === "tts-audio") {
+        audioPlayerRef.current?.pushChunk(event.chunk, () => {
+          onFirstTtsAudioRef.current?.();
+        });
+        return;
+      }
+
+      if (event.type === "tts-stop") {
+        audioPlayerRef.current?.stop();
+        return;
+      }
+
       if (event.type === "hide") {
         planAbortRef.current = true;
+        audioPlayerRef.current?.stop();
         void summonBridge.stopSpeaking?.();
         setPickerOpen(false);
         if (botHoldTimerRef.current !== null) {

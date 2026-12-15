@@ -230,6 +230,9 @@ const SUMMON_GET_FRONTMOST_APP_CHANNEL = "desktop:summon-get-frontmost-app";
 const SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL = "desktop:summon-execute-computer-action";
 const SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL = "desktop:summon-cancel-computer-action";
 const SUMMON_SPEAK_CHANNEL = "desktop:summon-speak";
+const SUMMON_SPEAK_STREAM_START_CHANNEL = "desktop:summon-speak-stream-start";
+const SUMMON_SPEAK_STREAM_DELTA_CHANNEL = "desktop:summon-speak-stream-delta";
+const SUMMON_SPEAK_STREAM_FINISH_CHANNEL = "desktop:summon-speak-stream-finish";
 const SUMMON_STOP_SPEAKING_CHANNEL = "desktop:summon-stop-speaking";
 const SUMMON_LOG_TELEMETRY_CHANNEL = "desktop:summon-log-telemetry";
 const SUMMON_REPORT_READY_METRIC_CHANNEL = "desktop:summon-report-ready-metric";
@@ -2673,6 +2676,27 @@ function registerIpcHandlers(): void {
   ipcMain.removeHandler(SUMMON_SPEAK_CHANNEL);
   handleTrustedIpc(SUMMON_SPEAK_CHANNEL, async (_event, rawText: unknown) => {
     return typeof rawText === "string" ? getSummonController().speak(rawText) : false;
+  });
+
+  ipcMain.removeHandler(SUMMON_SPEAK_STREAM_START_CHANNEL);
+  handleTrustedIpc(SUMMON_SPEAK_STREAM_START_CHANNEL, async () => {
+    return getSummonController().speakStreamStart();
+  });
+
+  ipcMain.removeHandler(SUMMON_SPEAK_STREAM_DELTA_CHANNEL);
+  handleTrustedIpc(SUMMON_SPEAK_STREAM_DELTA_CHANNEL, async (_event, rawInput: unknown) => {
+    if (typeof rawInput !== "object" || rawInput === null) return;
+    const rec = rawInput as { sessionId?: unknown; delta?: unknown };
+    if (typeof rec.sessionId === "string" && typeof rec.delta === "string") {
+      getSummonController().speakStreamDelta(rec.sessionId, rec.delta);
+    }
+  });
+
+  ipcMain.removeHandler(SUMMON_SPEAK_STREAM_FINISH_CHANNEL);
+  handleTrustedIpc(SUMMON_SPEAK_STREAM_FINISH_CHANNEL, async (_event, rawSessionId: unknown) => {
+    if (typeof rawSessionId === "string") {
+      getSummonController().speakStreamFinish(rawSessionId);
+    }
   });
 
   ipcMain.removeHandler(SUMMON_STOP_SPEAKING_CHANNEL);
