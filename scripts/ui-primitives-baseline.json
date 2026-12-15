@@ -44,7 +44,6 @@
     "blocks/BotDocBlocks.tsx": 4,
     "blocks/LookSettings.tsx": 10,
     "blocks/PinnedBlock.tsx": 4,
-    "blocks/QuickPinPopover.tsx": 3,
     "blocks/SidebarBlocks.tsx": 13,
     "blocks/sidebarRow.ts": 2,
     "components/AddEnvModal.tsx": 6,
