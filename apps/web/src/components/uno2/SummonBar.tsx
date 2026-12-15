@@ -120,10 +120,19 @@ interface DirectReplyState {
 
 const SPACE_PTT_ARM_DELAY_MS = 180;
 const VOICE_REPLY_STORAGE_KEY = "uno-work:summon:voice-reply";
+const PERM_SETUP_DISMISSED_KEY = "uno-work:summon:perm-setup-dismissed";
 
 function readVoiceReplyPref(): boolean {
   try {
     return window.localStorage.getItem(VOICE_REPLY_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function readPermSetupDismissed(): boolean {
+  try {
+    return window.localStorage.getItem(PERM_SETUP_DISMISSED_KEY) === "1";
   } catch {
     return false;
   }
@@ -170,6 +179,9 @@ export function SummonBar() {
   } | null>(null);
   const [runningAction, setRunningAction] = useState(false);
   const [voiceReplyEnabled, setVoiceReplyEnabled] = useState<boolean>(() => readVoiceReplyPref());
+  const [permSetupDismissed, setPermSetupDismissed] = useState<boolean>(() =>
+    readPermSetupDismissed(),
+  );
   const [frontmostApp, setFrontmostApp] = useState<DesktopFrontmostAppInfo | null>(null);
   const [recentTurns, setRecentTurns] = useState<readonly JarvisContextTurn[]>([]);
   const [summonState, setSummonState] = useState<DesktopSummonState | null>(null);
@@ -1277,6 +1289,17 @@ export function SummonBar() {
   const isListening = dictation.state === "recording";
   const isTranscribing = dictation.state === "transcribing";
   const botShortcutsMap = summonState?.shortcuts.botShortcuts ?? {};
+  const missingSetupPermissions = useMemo(() => {
+    const perms = summonState?.permissions;
+    if (!perms) return [] as ReadonlyArray<{ readonly kind: "microphone" | "screen" | "accessibility"; readonly label: string }>;
+    const list: Array<{ readonly kind: "microphone" | "screen" | "accessibility"; readonly label: string }> = [];
+    if (perms.microphone !== "granted") list.push({ kind: "microphone", label: "Microphone" });
+    if (perms.screen !== "granted") list.push({ kind: "screen", label: "Screen Recording" });
+    if (perms.accessibility !== undefined && perms.accessibility !== "granted") {
+      list.push({ kind: "accessibility", label: "Accessibility" });
+    }
+    return list;
+  }, [summonState?.permissions]);
 
   if (needsUnoSignIn) {
     return (
@@ -1572,6 +1595,52 @@ export function SummonBar() {
                 onClick={() => setCapturedScreen(null)}
               >
                 <XIcon className="size-3.5" />
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        {/* First-use non-blocking permissions setup strip for screen & desktop actions */}
+        {!permissionBanner &&
+        !permSetupDismissed &&
+        !hasExchange &&
+        missingSetupPermissions.length > 0 ? (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/35 px-3.5 py-2 text-xs"
+            data-testid="summon-permissions-setup"
+          >
+            <span className="text-muted-foreground">
+              {missingSetupPermissions.length === 1
+                ? "Enable 1 permission for full desktop mode:"
+                : `Enable ${missingSetupPermissions.length} permissions for screen & Mac actions:`}
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {missingSetupPermissions.map((perm) => (
+                <QuietButton
+                  key={perm.kind}
+                  type="button"
+                  data-testid={`summon-setup-perm-${perm.kind}`}
+                  onClick={() => void summonBridge?.openPermissionSettings(perm.kind)}
+                >
+                  <Settings2Icon className="size-3" />
+                  {perm.label}
+                </QuietButton>
+              ))}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Hide permissions setup"
+                onClick={() => {
+                  setPermSetupDismissed(true);
+                  try {
+                    window.localStorage.setItem(PERM_SETUP_DISMISSED_KEY, "1");
+                  } catch {
+                    // ignore storage errors
+                  }
+                }}
+              >
+                <XIcon className="size-3" />
               </Button>
             </div>
           </div>

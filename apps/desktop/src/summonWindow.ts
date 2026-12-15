@@ -698,7 +698,10 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   function logTelemetry(entry: DesktopJarvisTelemetryEntry): void {
     deps.log("[desktop] jarvis command telemetry", entry as unknown as Record<string, unknown>);
     try {
-      const telemetryFile = Path.join(app.getPath("userData"), "jarvis-metrics.jsonl");
+      const t3Home = process.env["T3CODE_HOME"]?.trim();
+      const baseDir = t3Home ? Path.join(t3Home, "userdata") : app.getPath("userData");
+      FS.mkdirSync(baseDir, { recursive: true });
+      const telemetryFile = Path.join(baseDir, "jarvis-metrics.jsonl");
       FS.appendFileSync(telemetryFile, `${JSON.stringify(entry)}\n`, "utf8");
     } catch {
       // telemetry persistence is best-effort
