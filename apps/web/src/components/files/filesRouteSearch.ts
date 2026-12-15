@@ -15,6 +15,33 @@ export interface FilesRouteSearch {
   readonly prefix?: string;
   /** Environment id of the computer picked in Files. */
   readonly computer?: string;
+  /** Work 2.0 Files: the place in the left column (files2/finderModel). */
+  readonly place?: "projects" | "drive" | "docs" | "recents" | "shared" | "computer";
+  /** Work 2.0 Files: the open project (its logical key). */
+  readonly project?: string;
+  /** Work 2.0 Files: the bot whose docs are open. */
+  readonly bot?: string;
+}
+
+const PLACES = new Set(["projects", "drive", "docs", "recents", "shared", "computer"]);
+
+function shortString(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 && value.length < 1024 ? value : undefined;
+}
+
+/** The Work 2.0 parts of the search: where in Files 2.0 the link points. */
+function placeParams(
+  search: Record<string, unknown>,
+): Pick<FilesRouteSearch, "place" | "project" | "bot"> {
+  const place = search["place"];
+  if (typeof place !== "string" || !PLACES.has(place)) return {};
+  const project = shortString(search["project"]);
+  const bot = shortString(search["bot"]);
+  return {
+    place: place as NonNullable<FilesRouteSearch["place"]>,
+    ...(project ? { project } : {}),
+    ...(bot ? { bot } : {}),
+  };
 }
 
 function pathParam(value: unknown): string | undefined {
@@ -28,6 +55,14 @@ export function parseFilesRouteSearch(search: Record<string, unknown>): FilesRou
     typeof search["computer"] === "string" && search["computer"]
       ? { computer: search["computer"] }
       : {};
+  const v2 = placeParams(search);
+  if (v2.place === "drive") {
+    const prefix = typeof search["prefix"] === "string" ? search["prefix"] : "";
+    return {
+      ...v2,
+      ...(prefix && prefix.endsWith("/") && !prefix.includes("..") ? { prefix } : {}),
+    };
+  }
   if (search["cloud"] === "1" || search["cloud"] === 1 || search["cloud"] === true) {
     const bucket = Number(search["bucket"]);
     const prefix = typeof search["prefix"] === "string" ? search["prefix"] : "";
@@ -40,5 +75,5 @@ export function parseFilesRouteSearch(search: Record<string, unknown>): FilesRou
   }
   const path = pathParam(search["path"]);
   const file = pathParam(search["file"]);
-  return { ...computer, ...(path ? { path } : {}), ...(file ? { file } : {}) };
+  return { ...v2, ...computer, ...(path ? { path } : {}), ...(file ? { file } : {}) };
 }

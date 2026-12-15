@@ -1,0 +1,387 @@
+/**
+ * Files 2.0 — the frame around the files: widths that the person drags and
+ * that are remembered, the icon of anything in the browser, and the left
+ * column of places with the All files / My projects switch on top.
+ *
+ * @module components/files2/FinderChrome
+ */
+import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  BotIcon,
+  ClockIcon,
+  CloudIcon,
+  FileTextIcon,
+  FolderKanbanIcon,
+  HardDriveIcon,
+  LaptopIcon,
+  Link2Icon,
+  NotebookTextIcon,
+} from "lucide-react";
+import {
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+
+import {
+  SIDEBAR_ROW_CLASS,
+  SIDEBAR_SECTION_LABEL_CLASS,
+  sidebarRowStateClass,
+} from "../../blocks/sidebarRow";
+import { cn } from "../../lib/utils";
+import { ProjectFavicon } from "../ProjectFavicon";
+import { FILE_KIND_ICON, FILE_KIND_TINT } from "../files/fileTypes";
+import { SegmentedTabs } from "../uno2/unifiedSettingsLayout";
+import type { FinderFilter, PlaceEntry } from "./finderModel";
+import type { FinderItem, FinderProject } from "./useFinderData";
+
+// ── Remembered values ────────────────────────────────────────────────────────
+
+function readStored(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Private mode: the choice lasts for this visit.
+  }
+}
+
+/** A string choice kept across visits (the view, the filter). */
+export function useStoredChoice<T extends string>(
+  key: string,
+  allowed: ReadonlyArray<T>,
+  fallback: T,
+): [T, (next: T) => void] {
+  const [value, setValue] = useState<T>(() => {
+    const stored = readStored(key);
+    return stored && (allowed as ReadonlyArray<string>).includes(stored) ? (stored as T) : fallback;
+  });
+  const set = useCallback(
+    (next: T) => {
+      setValue(next);
+      writeStored(key, next);
+    },
+    [key],
+  );
+  return [value, set];
+}
+
+/** A width the person dragged, kept across visits. */
+export function useStoredWidth(key: string, fallback: number): [number, (next: number) => void] {
+  const [value, setValue] = useState<number>(() => {
+    const stored = Number(readStored(key));
+    return Number.isFinite(stored) && stored > 0 ? stored : fallback;
+  });
+  const set = useCallback(
+    (next: number) => {
+      const rounded = Math.round(next);
+      setValue(rounded);
+      writeStored(key, String(rounded));
+    },
+    [key],
+  );
+  return [value, set];
+}
+
+export const readStoredJson = (key: string): unknown => {
+  const raw = readStored(key);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+};
+
+export const writeStoredJson = (key: string, value: unknown) =>
+  writeStored(key, JSON.stringify(value));
+
+/** The element's width, kept current. */
+export function useElementWidth<T extends HTMLElement>(): [
+  React.RefObject<T | null>,
+  number | null,
+] {
+  const ref = useRef<T | null>(null);
+  const [width, setWidth] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    setWidth(element.getBoundingClientRect().width);
+    const observer = new ResizeObserver((entries) => {
+      const next = entries[0]?.contentRect.width;
+      if (next !== undefined) setWidth(next);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width];
+}
+
+export function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(Math.max(min, max), value));
+}
+
+// ── The drag handle between two panes ────────────────────────────────────────
+
+/**
+ * A thin line the pointer can drag: `side` says which side the pane it sizes
+ * is on (a pane on the left grows to the right). Double-click restores the
+ * default width.
+ */
+export function ResizeHandle(props: {
+  readonly width: number;
+  readonly min: number;
+  readonly max: number;
+  readonly side: "left" | "right";
+  readonly onChange: (next: number) => void;
+  readonly onReset?: () => void;
+  readonly label: string;
+  readonly className?: string;
+}) {
+  const [dragging, setDragging] = useState(false);
+  const start = useRef<{ x: number; width: number } | null>(null);
+  const { onChange, min, max, side } = props;
+  useEffect(() => {
+    if (!dragging) return;
+    const move = (event: PointerEvent) => {
+      if (!start.current) return;
+      const delta = event.clientX - start.current.x;
+      onChange(clamp(start.current.width + (side === "left" ? delta : -delta), min, max));
+    };
+    const up = () => {
+      setDragging(false);
+      start.current = null;
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+  }, [dragging, max, min, onChange, side]);
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={props.label}
+      aria-valuenow={props.width}
+      aria-valuemin={props.min}
+      aria-valuemax={props.max}
+      tabIndex={-1}
+      onPointerDown={(event: ReactPointerEvent) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        start.current = { x: event.clientX, width: props.width };
+        setDragging(true);
+      }}
+      onDoubleClick={props.onReset}
+      className={cn(
+        "group/resize relative z-10 w-px shrink-0 cursor-col-resize bg-border",
+        // A wider grab area than the 1px line.
+        "before:absolute before:inset-y-0 before:-left-1.5 before:w-3 before:content-['']",
+        props.className,
+      )}
+    >
+      <span
+        className={cn(
+          "pointer-events-none absolute inset-y-0 -left-px w-[3px] bg-primary/50 opacity-0 transition-opacity group-hover/resize:opacity-100",
+          dragging && "opacity-100",
+        )}
+      />
+    </div>
+  );
+}
+
+// ── Icons ────────────────────────────────────────────────────────────────────
+
+export function ProjectIcon(props: {
+  readonly project: FinderProject;
+  readonly className?: string;
+}) {
+  const member = props.project.members[0];
+  if (!member) {
+    return <FolderKanbanIcon className={cn("text-muted-foreground", props.className)} />;
+  }
+  return (
+    <ProjectFavicon
+      environmentId={member.environmentId as EnvironmentId}
+      cwd={member.root}
+      name={props.project.name}
+      {...(props.className ? { className: props.className } : {})}
+    />
+  );
+}
+
+const ICON_SIZE = { sm: "size-4", md: "size-10", lg: "size-20" } as const;
+const EMOJI_SIZE = { sm: "text-sm", md: "text-3xl", lg: "text-6xl" } as const;
+
+/** The icon of one thing in the browser: a project's own, a bot's face, a file's kind. */
+export function FinderItemIcon(props: {
+  readonly item: FinderItem;
+  readonly size?: keyof typeof ICON_SIZE;
+}) {
+  const { item } = props;
+  const size = props.size ?? "sm";
+  const className = cn("shrink-0", ICON_SIZE[size]);
+  if (item.target.type === "project") {
+    return <ProjectIcon project={item.target.project} className={className} />;
+  }
+  if (item.target.type === "bot") {
+    return item.target.bot.emoji ? (
+      <span
+        aria-hidden
+        className={cn(
+          "inline-flex items-center justify-center leading-none",
+          className,
+          EMOJI_SIZE[size],
+        )}
+      >
+        {item.target.bot.emoji}
+      </span>
+    ) : (
+      <BotIcon className={cn("text-muted-foreground", className)} />
+    );
+  }
+  if (item.kind === "doc") {
+    return <NotebookTextIcon className={cn("text-amber-500", className)} />;
+  }
+  const kind = item.kind === "project" || item.kind === "bot" ? "folder" : item.kind;
+  const Icon = FILE_KIND_ICON[kind] ?? FileTextIcon;
+  return (
+    <Icon
+      strokeWidth={size === "sm" ? 2 : 1.25}
+      className={cn(
+        FILE_KIND_TINT[kind],
+        kind === "folder" && "fill-current/15",
+        item.hidden && "opacity-60",
+        className,
+      )}
+    />
+  );
+}
+
+// ── Places ───────────────────────────────────────────────────────────────────
+
+function PlaceIcon(props: { readonly place: PlaceEntry; readonly project?: FinderProject }) {
+  const className = "size-4 shrink-0";
+  switch (props.place.kind) {
+    case "projects":
+      return <FolderKanbanIcon className={cn(className, "text-muted-foreground")} />;
+    case "project":
+      return props.project ? (
+        <ProjectIcon project={props.project} className={className} />
+      ) : (
+        <FolderKanbanIcon className={className} />
+      );
+    case "drive":
+      return <HardDriveIcon className={cn(className, "text-muted-foreground")} />;
+    case "docs":
+      return <NotebookTextIcon className={cn(className, "text-muted-foreground")} />;
+    case "recents":
+      return <ClockIcon className={cn(className, "text-muted-foreground")} />;
+    case "shared":
+      return <Link2Icon className={cn(className, "text-muted-foreground")} />;
+    case "computer":
+      return props.place.cloud ? (
+        <CloudIcon className={cn(className, "text-muted-foreground")} />
+      ) : (
+        <LaptopIcon className={cn(className, "text-muted-foreground")} />
+      );
+  }
+}
+
+const FILTER_TABS = [
+  { id: "all" as const, label: "All files" },
+  { id: "projects" as const, label: "My projects" },
+];
+
+export function PlacesSidebar(props: {
+  readonly places: ReadonlyArray<PlaceEntry>;
+  readonly activeKey: string;
+  readonly filter: FinderFilter;
+  readonly onFilter: (next: FinderFilter) => void;
+  readonly onPick: (place: PlaceEntry) => void;
+  readonly projectsByKey: ReadonlyMap<string, FinderProject>;
+  readonly footer?: ReactNode;
+}) {
+  const sections: Array<{ id: PlaceEntry["section"]; label: string | null }> = [
+    { id: "main", label: null },
+    { id: "projects", label: "Projects" },
+    { id: "computers", label: "Computers" },
+  ];
+  return (
+    <nav
+      aria-label="Places"
+      className="flex h-full min-h-0 flex-col bg-sidebar/40"
+      data-testid="files2-places"
+    >
+      <div className="shrink-0 px-2.5 pt-2.5 pb-2">
+        <SegmentedTabs
+          tabs={FILTER_TABS}
+          value={props.filter}
+          onChange={props.onFilter}
+          label="Show"
+          testId="files2-filter"
+        />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        {sections.map((section) => {
+          const rows = props.places.filter((place) => place.section === section.id);
+          if (rows.length === 0) return null;
+          return (
+            <div key={section.id} className={cn(section.label && "mt-4")}>
+              {section.label ? (
+                <div className={cn(SIDEBAR_SECTION_LABEL_CLASS, "px-2 pb-1")}>{section.label}</div>
+              ) : null}
+              {rows.map((place) => {
+                const active = place.key === props.activeKey;
+                const project =
+                  place.kind === "project" && place.location.projectKey
+                    ? props.projectsByKey.get(place.location.projectKey)
+                    : undefined;
+                return (
+                  <button
+                    key={place.key}
+                    type="button"
+                    aria-current={active ? "location" : undefined}
+                    disabled={place.unavailable}
+                    title={place.unavailable ? `${place.label} is offline` : place.label}
+                    onClick={() => props.onPick(place)}
+                    data-testid={`files2-place-${place.kind}`}
+                    className={cn(
+                      SIDEBAR_ROW_CLASS,
+                      sidebarRowStateClass(active),
+                      place.unavailable && "cursor-default opacity-50 hover:bg-transparent",
+                    )}
+                  >
+                    <PlaceIcon place={place} {...(project ? { project } : {})} />
+                    <span className="min-w-0 flex-1 truncate">{place.label}</span>
+                    {place.unavailable ? (
+                      <span className="shrink-0 text-2xs text-muted-foreground">Offline</span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+      {props.footer}
+    </nav>
+  );
+}

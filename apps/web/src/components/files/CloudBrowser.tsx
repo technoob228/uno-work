@@ -104,6 +104,133 @@ export function CloudUsageBar({ used, quota }: { used: number; quota: number }) 
   );
 }
 
+/**
+ * Upload into a bucket folder: big files straight from the browser, the rest
+ * through the computer (a hidden staging folder in its home, then copied).
+ * Shared by Cloud storage here and Uno Drive in Files 2.0.
+ */
+export function useCloudUpload({
+  environmentId,
+  bucketId,
+  bucketName,
+  prefix,
+  uploads,
+}: {
+  environmentId: EnvironmentId | null;
+  bucketId: number | null;
+  bucketName: string | null;
+  prefix: string;
+  uploads: ReturnType<typeof useFilesUploads>;
+}): (files: ProjectUploadFile[]) => Promise<void> {
+  const queryClient = useQueryClient();
+  const home = useQuery(filesListQueryOptions(environmentId, null, false));
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: ["files", "cloud"] });
+  /**
+   * Browser → hidden folder on this computer → the bucket, then clean up.
+   * Null when it didn't work out (the person has been told).
+   */
+  const sendThroughComputer = async (
+    rootPath: string,
+    targetBucketId: number,
+    files: ReadonlyArray<ProjectUploadFile>,
+  ) => {
+    const staging = joinPath(rootPath, `.uno-cloud-upload-${Date.now().toString(36)}`);
+    const ok = await uploads.start({
+      targetDir: staging,
+      files: [...files],
+      label: `Uploading to ${bucketName ?? "Cloud storage"}`,
+    });
+    if (!ok) return null;
+    const topLevel = [...new Set(files.map((file) => file.relativePath.split("/")[0]!))];
+    const toastId = toastManager.add({
+      type: "loading",
+      title: "Sending to Cloud storage…",
+      timeout: 0,
+    });
+    try {
+      const result = await filesApi(environmentId).cloudCopyToCloud({
+        paths: topLevel.map((name) => joinPath(staging, name)),
+        bucketId: targetBucketId,
+        prefix,
+        removeSource: true,
+      });
+      toastManager.close(toastId);
+      return result;
+    } catch (error) {
+      toastManager.close(toastId);
+      toastManager.add({
+        type: "error",
+        title: "Couldn't upload to Cloud storage",
+        description: errorText(error),
+      });
+      return null;
+    } finally {
+      await filesApi(environmentId)
+        .delete({ paths: [staging] })
+        .catch(() => undefined);
+    }
+  };
+
+  /** Big files straight from the browser, the rest through the computer. */
+  return async (files: ProjectUploadFile[]) => {
+    const rootPath = home.data?.rootPath;
+    if (!rootPath || bucketId === null || files.length === 0 || !environmentId) return;
+    const { direct, staged, leftOut } = splitCloudUpload(files);
+    let sent = 0;
+    let fallback: ReadonlyArray<ProjectUploadFile> = [];
+    if (direct.length > 0) {
+      const outcome = await uploads.enqueue({
+        label: `Uploading to ${bucketName ?? "Cloud storage"}`,
+        totalFiles: direct.length,
+        totalBytes: direct.reduce((sum, file) => sum + file.size, 0),
+        run: (signal, onProgress) =>
+          uploadFilesDirect({
+            step: (input) => filesApi(environmentId).cloudUploadStep(input),
+            bucketId,
+            prefix,
+            files: direct,
+            signal,
+            onProgress,
+          }),
+      });
+      if (outcome.status !== "done") {
+        if (outcome.status === "failed") {
+          toastManager.add({
+            type: "error",
+            title: "Couldn't upload to Cloud storage",
+            description: outcome.error,
+          });
+        }
+        refresh();
+        return;
+      }
+      sent = outcome.value.uploaded;
+      fallback = outcome.value.fallback;
+    }
+    const throughComputer = [...staged, ...fallback];
+    const result =
+      throughComputer.length > 0
+        ? await sendThroughComputer(rootPath, bucketId, throughComputer)
+        : null;
+    refresh();
+    if (throughComputer.length > 0 && result === null) return;
+    const count = sent + (result?.files ?? 0);
+    const skipped = [
+      ...leftOut.map((file) => ({ name: file.relativePath, reason: "hidden file" })),
+      ...(result?.skipped ?? []),
+    ];
+    toastManager.add({
+      type: skipped.length > 0 ? "warning" : "success",
+      title: `${count} ${count === 1 ? "file" : "files"} in ${bucketName ?? "Cloud storage"}`,
+      ...(skipped.length > 0
+        ? {
+            description: `Left out: ${skipped.map((item) => `${item.name} (${item.reason})`).join(", ")}`,
+          }
+        : {}),
+    });
+  };
+}
+
 type CloudTarget = { key: string; name: string; isFolder: boolean };
 
 export function CloudBrowser({
@@ -156,110 +283,13 @@ export function CloudBrowser({
   const bucket =
     state.data?.buckets.find((candidate) => candidate.id === bucketId) ?? listing.data?.bucket;
 
-  /**
-   * Browser → hidden folder on this computer → the bucket, then clean up.
-   * Null when it didn't work out (the person has been told).
-   */
-  const sendThroughComputer = async (
-    rootPath: string,
-    targetBucketId: number,
-    files: ReadonlyArray<ProjectUploadFile>,
-  ) => {
-    const staging = joinPath(rootPath, `.uno-cloud-upload-${Date.now().toString(36)}`);
-    const ok = await uploads.start({
-      targetDir: staging,
-      files: [...files],
-      label: `Uploading to ${bucket?.name ?? "Cloud storage"}`,
-    });
-    if (!ok) return null;
-    const topLevel = [...new Set(files.map((file) => file.relativePath.split("/")[0]!))];
-    const toastId = toastManager.add({
-      type: "loading",
-      title: "Sending to Cloud storage…",
-      timeout: 0,
-    });
-    try {
-      const result = await filesApi(environmentId).cloudCopyToCloud({
-        paths: topLevel.map((name) => joinPath(staging, name)),
-        bucketId: targetBucketId,
-        prefix,
-        removeSource: true,
-      });
-      toastManager.close(toastId);
-      return result;
-    } catch (error) {
-      toastManager.close(toastId);
-      toastManager.add({
-        type: "error",
-        title: "Couldn't upload to Cloud storage",
-        description: errorText(error),
-      });
-      return null;
-    } finally {
-      await filesApi(environmentId)
-        .delete({ paths: [staging] })
-        .catch(() => undefined);
-    }
-  };
-
-  /** Big files straight from the browser, the rest through the computer. */
-  const uploadToCloud = async (files: ProjectUploadFile[]) => {
-    const rootPath = home.data?.rootPath;
-    if (!rootPath || bucketId === null || files.length === 0 || !environmentId) return;
-    const { direct, staged, leftOut } = splitCloudUpload(files);
-    let sent = 0;
-    let fallback: ReadonlyArray<ProjectUploadFile> = [];
-    if (direct.length > 0) {
-      const outcome = await uploads.enqueue({
-        label: `Uploading to ${bucket?.name ?? "Cloud storage"}`,
-        totalFiles: direct.length,
-        totalBytes: direct.reduce((sum, file) => sum + file.size, 0),
-        run: (signal, onProgress) =>
-          uploadFilesDirect({
-            step: (input) => filesApi(environmentId).cloudUploadStep(input),
-            bucketId,
-            prefix,
-            files: direct,
-            signal,
-            onProgress,
-          }),
-      });
-      if (outcome.status !== "done") {
-        if (outcome.status === "failed") {
-          toastManager.add({
-            type: "error",
-            title: "Couldn't upload to Cloud storage",
-            description: outcome.error,
-          });
-        }
-        refresh();
-        return;
-      }
-      sent = outcome.value.uploaded;
-      fallback = outcome.value.fallback;
-    }
-    const throughComputer = [...staged, ...fallback];
-    const result =
-      throughComputer.length > 0
-        ? await sendThroughComputer(rootPath, bucketId, throughComputer)
-        : null;
-    refresh();
-    if (throughComputer.length > 0 && result === null) return;
-    const count = sent + (result?.files ?? 0);
-    const skipped = [
-      ...leftOut.map((file) => ({ name: file.relativePath, reason: "hidden file" })),
-      ...(result?.skipped ?? []),
-    ];
-    toastManager.add({
-      type: skipped.length > 0 ? "warning" : "success",
-      title: `${count} ${count === 1 ? "file" : "files"} in ${bucket?.name ?? "Cloud storage"}`,
-      ...(skipped.length > 0
-        ? {
-            description: `Left out: ${skipped.map((item) => `${item.name} (${item.reason})`).join(", ")}`,
-          }
-        : {}),
-    });
-  };
+  const uploadToCloud = useCloudUpload({
+    environmentId,
+    bucketId,
+    bucketName: bucket?.name ?? null,
+    prefix,
+    uploads,
+  });
 
   const navigate = useNavigate();
   // Word/Excel/PowerPoint open in Office and save back into the bucket. Office

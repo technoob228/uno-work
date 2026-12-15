@@ -161,7 +161,7 @@ function sortEntries(
  * created at once under a free name — "Untitled 1.docx", … (untitledName.ts,
  * Misha 16.10 p.9) — and opens for editing; it can be renamed any time.
  */
-const NEW_FILE_TEMPLATES = {
+export const NEW_FILE_TEMPLATES = {
   word: {
     name: "Untitled.docx",
     contents: (): Promise<string | Uint8Array> => blankOfficeFile("docx"),
@@ -185,7 +185,7 @@ const NEW_FILE_TEMPLATES = {
   },
 } as const;
 
-type NewFileKind = keyof typeof NEW_FILE_TEMPLATES;
+export type NewFileKind = keyof typeof NEW_FILE_TEMPLATES;
 
 /** "Copy path" in a file's actions (Misha 16.10 p.10): the full path, a short "Path copied". */
 function copyPath(path: string) {
