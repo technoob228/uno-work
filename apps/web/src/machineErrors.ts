@@ -90,7 +90,7 @@ const RULES: ReadonlyArray<Rule> = [
   {
     test: /insufficient|not enough (balance|funds)|\b402\b|payment required|no active (plan|subscription)/i,
     title: "Not enough balance",
-    message: "Your Uno balance or plan doesn't cover this computer. Top up in the Uno console.",
+    message: "Your Uno balance or plan doesn't cover the computer. Top up in the Uno console.",
     transient: false,
   },
   {
@@ -104,14 +104,14 @@ const RULES: ReadonlyArray<Rule> = [
     test: /install\.sh|daemon is not installed|not installed on it|daemonInstallRequired/i,
     title: "Uno Work isn't installed there",
     message:
-      "This computer doesn't have Uno Work on it yet, so it can't be connected with one click.",
+      "The computer doesn't have Uno Work on it yet, so it can't be connected with one click.",
     transient: false,
   },
   {
     test: /entered status "(error|failed)"|status[":\s]+(error|failed)\b|image artifact unavailable|provision(ing)? failed/i,
-    title: "This computer is broken",
+    title: "The computer is broken",
     message:
-      "Uno reports this computer as broken, so it can't start. You can delete it in the Uno console and create a new one.",
+      "Uno reports the computer as broken, so it can't start. You can delete it in the Uno console and create a new one.",
     transient: false,
   },
   {
@@ -166,7 +166,7 @@ export function describeMachineError(error: unknown): HumanMachineError {
     return {
       title: "The sign-in link expired",
       message:
-        "The one-time link to this computer ran out before it was used. Try again for a fresh one.",
+        "The one-time link to the computer ran out before it was used. Try again for a fresh one.",
       details: raw || null,
       transient: false,
     };

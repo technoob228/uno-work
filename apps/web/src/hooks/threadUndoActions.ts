@@ -42,7 +42,7 @@ async function dispatchUndoStep(
   step: ThreadUndo.ThreadUndoStep,
 ): Promise<void> {
   const api = readEnvironmentApi(threadRef.environmentId);
-  if (!api) throw new Error("This computer is not connected right now.");
+  if (!api) throw new Error("The computer is not connected right now.");
   const base = { commandId: newCommandId(), threadId: threadRef.threadId } as const;
   switch (step.action) {
     case "unsettle":
@@ -108,10 +108,10 @@ export async function toggleOpenThreadDone(
   const summary = selectSidebarThreadSummaryByRef(useStore.getState(), threadRef);
   if (!summary) return { ok: false, reason: "This chat isn't loaded yet." };
   if (!readEnvironmentSupportsThreadSettlement(threadRef.environmentId)) {
-    return { ok: false, reason: "This computer's Work is too old for Done. Update it first." };
+    return { ok: false, reason: "The computer's Work is too old for Done. Update it first." };
   }
   const api = readEnvironmentApi(threadRef.environmentId);
-  if (!api) return { ok: false, reason: "This computer is not connected right now." };
+  if (!api) return { ok: false, reason: "The computer is not connected right now." };
   const base = { commandId: newCommandId(), threadId: threadRef.threadId } as const;
   if (summary.settledOverride === "settled") {
     withdrawThreadUndo("settle", threadRef);
@@ -138,7 +138,7 @@ export async function toggleOpenThreadPin(
   const summary = selectSidebarThreadSummaryByRef(useStore.getState(), threadRef);
   if (!summary) return { ok: false, reason: "This chat isn't loaded yet." };
   const api = readEnvironmentApi(threadRef.environmentId);
-  if (!api) return { ok: false, reason: "This computer is not connected right now." };
+  if (!api) return { ok: false, reason: "The computer is not connected right now." };
   const before = snapshotThreadForUndo(threadRef);
   const pinned = summary.pinnedAt != null;
   await api.orchestration.dispatchCommand({

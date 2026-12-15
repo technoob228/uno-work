@@ -104,7 +104,7 @@ const num = (body: unknown, key: string): number | null => {
 
 /** A line for the card: how a laptop answers in Slack. */
 export function deviceSlackDeliveryLine(queueTtlHours: number): string {
-  return `Answers while Uno Work is open on this computer; messages wait up to ${queueTtlHours} hours.`;
+  return `Answers while Uno Work is open on the computer; messages wait up to ${queueTtlHours} hours.`;
 }
 
 /** Read this desktop's installation and bring the local server in line with it. */
@@ -143,7 +143,7 @@ export async function readDeviceSlack(
   if (synced.needsRelay) {
     const minted = await deps.account("POST", `${DEVICE_PATH}/relay`, {});
     const relayToken = str(minted, "relay_token");
-    if (relayToken === null) throw new Error("Uno didn't hand this computer its Slack connection.");
+    if (relayToken === null) throw new Error("Uno didn't hand the computer its Slack connection.");
     synced = await deps.sync({ ...body, relayToken });
   }
   return {

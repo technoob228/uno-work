@@ -145,7 +145,7 @@ describe("FluidBotView", () => {
     expect(html).toContain('data-testid="bot-access-key-card"');
     expect(html).toContain("Enter bot access key");
     expect(html).toContain('type="password"');
-    expect(html).toContain("Remember on this device");
+    expect(html).toContain("Remember in this browser");
     expect(html).not.toContain("Cooper");
     expect(html).not.toContain("Message ");
     expect(html).not.toContain("That key didn&#x27;t work");

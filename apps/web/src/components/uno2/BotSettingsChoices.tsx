@@ -5,8 +5,8 @@
  * 1. Role — Developer · Helper · Accounts manager, or Custom for a bot with
  *    its own text (switching a Custom bot to a template asks first);
  * 2. Projects — chips of the projects Uno knows, "All projects" by default;
- * 3. How it works — the model for chatting, doing the work and hard problems,
- *    with where it runs in small print (from the account's AI, not a choice);
+ * 3. How it works — who talks and who does the work: the account's setup by
+ *    default ("Same as account"), the same three-row editor as Settings → AI;
  * 4. Can run things on — Uno cloud (always) and the connected computers;
  * 5. Can use — Gmail, Drive, Notion, GitHub.
  *
@@ -19,34 +19,23 @@ import { CheckIcon } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 
 import { cn } from "../../lib/utils";
-import {
-  aiPlansFromSources,
-  buildRoutingRules,
-  parseBotRouting,
-  ROUTING_MODELS,
-  ROUTING_ROWS,
-  ROUTING_SOURCE_LABEL,
-  type RoutingChoice,
-  type RoutingModelId,
-  type RoutingRowId,
-  routingOptions,
-  routingRowSourceOf,
-  routingSummary,
-} from "../../uno2/botRouting.logic";
+import { AI_ROLE_LABEL, type AiRole, modelGroupsForRole, slotLine } from "../../uno2/aiSetup.logic";
+import type { AiPlans } from "../../uno2/botRouting.logic";
 import { computerState } from "../../uno2/computerState.logic";
 import type { BotProfile, UpdateBotInput } from "../../uno2/types";
+import { useBotAiSetup, useKeepBotsOnAccountSetup, useYourAi } from "../../uno2/useAiSetup";
 import { useInvisibleBaseHost } from "../../uno2/useCloudSession";
 import {
   connectorName,
   handIdForComputer,
   KNOWN_CONNECTORS,
-  useAISources,
   useBotMutations,
   useConnectedComputers,
   useKnowledgeProjects,
   useWorkConnectors,
 } from "../../uno2/useUno2Data";
 import { toastManager } from "../ui/toast";
+import { AiSetupRows } from "./AiModelPicker";
 import {
   BOT_ROLE_TEMPLATES,
   type BotRoleChoice,
@@ -268,104 +257,90 @@ export function BotProjectsSection(props: { readonly bot: BotProfile }) {
 
 // ── 3. How it works ──────────────────────────────────────────────────────────
 
-/** The account's AI plans, read from the connected AI sources. */
-export function useAiPlans() {
-  const { sources } = useAISources();
-  return useMemo(() => aiPlansFromSources(sources), [sources]);
-}
-
-function ModelPicker(props: {
-  readonly row: RoutingRowId;
-  readonly value: RoutingModelId;
-  readonly options: readonly RoutingModelId[];
-  readonly disabled: boolean;
-  readonly onPick: (model: RoutingModelId) => void;
-}) {
-  return (
-    <div
-      className="flex rounded-lg border border-border p-0.5"
-      role="radiogroup"
-      aria-label={ROUTING_ROWS.find((item) => item.id === props.row)?.label}
-    >
-      {props.options.map((model) => (
-        <button
-          key={model}
-          type="button"
-          role="radio"
-          aria-checked={props.value === model}
-          disabled={props.disabled}
-          onClick={() => props.onPick(model)}
-          data-testid={`bot-routing-${props.row}-${model}`}
-          className={cn(
-            "h-7 cursor-pointer rounded-md px-2.5 text-[13px] whitespace-nowrap transition-colors disabled:cursor-default",
-            props.value === model
-              ? "bg-muted font-medium text-foreground"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {ROUTING_MODELS[model].label}
-        </button>
-      ))}
-    </div>
+/** Which personal plans the account has (saved or signed in on a computer). */
+export function useAiPlans(): AiPlans {
+  const { plans } = useYourAi();
+  return useMemo(
+    () => ({
+      claude: plans.some((plan) => plan.family === "claude" && plan.state !== "paused"),
+      gemini: plans.some((plan) => plan.family === "gemini" && plan.state !== "paused"),
+    }),
+    [plans],
   );
 }
 
+/**
+ * The bot's three rows with the same editor as Settings → AI. By default the
+ * bot follows the account ("Same as account"); a pick here — or under its
+ * message box — gives it its own setup, saved at once.
+ */
 export function BotRoutingSection(props: { readonly bot: BotProfile }) {
   const { bot } = props;
-  const { save, pending } = useSaveBot(bot.id);
-  const plans = useAiPlans();
-  const parsed = useMemo(() => parseBotRouting(bot.routing_rules), [bot.routing_rules]);
-
-  const pick = (row: RoutingRowId, model: RoutingModelId) => {
-    if (parsed.choice[row] === model) return;
-    const next: RoutingChoice = { ...parsed.choice, [row]: model };
-    void save({
-      routing_rules: buildRoutingRules(next, parsed.extras, plans, parsed.connections),
-      // The old Fast | Thorough switch is gone: "Doing the work" is what runs.
-      ...(bot.model_roles.worker === "deep" ? { worker_tier: "coder" as const } : {}),
-    });
-  };
+  const ai = useBotAiSetup(bot);
+  useKeepBotsOnAccountSetup([bot]);
+  const [editing, setEditing] = useState(false);
+  const groupsFor = (role: AiRole) => modelGroupsForRole(role, ai.account.plans);
+  const run = (task: Promise<void>) =>
+    void task.catch((error: unknown) =>
+      toastManager.add({ type: "error", title: "Not saved", description: errorText(error) }),
+    );
 
   return (
     <Uno2Section
       label="How it works"
       testId="bot-settings-routing"
       aside={
-        <Link to="/settings/ai" className="transition-colors hover:text-foreground">
-          Your AI
-        </Link>
+        <TextAction
+          onClick={() => setEditing((open) => !open)}
+          aria-expanded={editing}
+          data-testid="bot-routing-change"
+        >
+          {editing ? "Done" : "Change"}
+        </TextAction>
       }
     >
-      <p
-        className="px-5 py-3.5 text-[13px] leading-snug text-foreground"
-        data-testid="bot-routing-summary"
-      >
-        {routingSummary(parsed.choice, plans)}
-      </p>
-      {ROUTING_ROWS.map((row) => {
-        const value = parsed.choice[row.id];
-        return (
-          <Uno2Row
-            key={row.id}
-            testId={`bot-routing-row-${row.id}`}
-            title={row.label}
-            description={
-              <span className="text-xs">
-                {ROUTING_SOURCE_LABEL[routingRowSourceOf(row.id, value, plans)]}
-              </span>
-            }
-            trailing={
-              <ModelPicker
-                row={row.id}
-                value={value}
-                options={routingOptions(row.id, plans, value)}
-                disabled={pending}
-                onPick={(model) => pick(row.id, model)}
-              />
-            }
-          />
-        );
-      })}
+      <Uno2Row
+        testId="bot-routing-follows"
+        title={ai.follows ? "Same as account" : "Its own setup"}
+        description={
+          ai.follows ? (
+            <Link to="/settings/ai" className="transition-colors hover:text-foreground">
+              Uno picks from your AI plans
+            </Link>
+          ) : (
+            "Set for this bot"
+          )
+        }
+        trailing={
+          ai.follows ? null : (
+            <TextAction
+              disabled={ai.pending}
+              onClick={() => run(ai.followAccount())}
+              data-testid="bot-routing-same-as-account"
+            >
+              Same as account
+            </TextAction>
+          )
+        }
+      />
+      {editing ? (
+        <AiSetupRows
+          setup={ai.setup}
+          groupsFor={groupsFor}
+          onPick={(role, pick) => run(ai.pick(role, pick))}
+          disabled={ai.pending}
+          testIdPrefix="bot-routing"
+        />
+      ) : (
+        <div className="flex flex-col gap-1 px-5 py-3.5" data-testid="bot-routing-summary">
+          {(["chat", "work"] as const).map((role) => (
+            <p key={role} className="text-sm text-foreground">
+              <span className="text-muted-foreground">{AI_ROLE_LABEL[role]}: </span>
+              {slotLine(ai.setup[role])}
+            </p>
+          ))}
+        </div>
+      )}
     </Uno2Section>
   );
 }

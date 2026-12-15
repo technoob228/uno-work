@@ -38,7 +38,7 @@ function rememberHeight(attachmentId: string, height: number) {
 
 async function readPage(environmentId: EnvironmentId, path: string): Promise<string> {
   const api = readEnvironmentApi(environmentId);
-  if (!api) throw new Error("This computer isn't connected.");
+  if (!api) throw new Error("The computer isn't connected.");
   const file = await api.filesystem.readFile({
     path,
     maxBytes: FILESYSTEM_READ_FILE_HARD_MAX_BYTES,

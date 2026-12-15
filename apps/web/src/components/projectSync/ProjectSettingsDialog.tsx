@@ -289,10 +289,10 @@ function ProjectSettingsBody(props: { target: ProjectSettingsTarget; onClose: ()
           </div>
           <p className="text-xs text-muted-foreground">
             {entry?.team
-              ? `${entry.team.owner} chooses which keys you get. They land in this project's .env on this computer. A key you add here stays here.`
+              ? `${entry.team.owner} chooses which keys you get. They land in this project's .env on the computer. A key you add here stays here.`
               : keys.data?.synced
                 ? PROJECT_KEYS_LINE
-                : "API keys and tokens of this project, in its .env on this computer. Turn on On all my computers and they travel with the project, never in its files."}
+                : "API keys and tokens of this project, in its .env on the computer. Turn on On all my computers and they travel with the project, never in its files."}
           </p>
           {keys.data?.vaultError ? (
             <p className="text-xs text-amber-600">{keys.data.vaultError}</p>
@@ -311,7 +311,7 @@ function ProjectSettingsBody(props: { target: ProjectSettingsTarget; onClose: ()
                       ? entry?.team
                         ? `from ${entry.team.owner}`
                         : "all computers"
-                      : "this computer"}
+                      : "the computer"}
                   </span>
                   {entry?.team && secret.inVault ? null : (
                     <button

@@ -110,7 +110,7 @@ function SettingsScopeLine({ pathname }: { readonly pathname: string }) {
       : activeEnvironmentId;
   const ownerComputerLabel =
     allEnvironments.find((entry) => entry.environmentId === ownerComputerId)?.label ??
-    "this computer";
+    "the computer";
   return (
     <div className="px-6 pt-5 sm:px-8">
       <div className="mx-auto w-full max-w-3xl px-1">

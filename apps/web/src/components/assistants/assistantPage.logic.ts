@@ -152,7 +152,7 @@ export function worksOnOptions(input: {
   const options: WorksOnOption[] = [
     {
       kind: "here",
-      label: input.hereLabel || here?.label || "This computer",
+      label: input.hereLabel || here?.label || "The computer",
       line: hereIsLaptop ? WORKS_ON_LINE.laptop : WORKS_ON_LINE.cloudHere,
     },
   ];

@@ -74,7 +74,7 @@ export const ChatShareButton = memo(function ChatShareButton(props: {
   const chat = myChatFor(chats.data?.mine ?? [], props.environmentId, props.threadId);
   const shared = others.filter((person) => shareOf(chat, person.userId) !== null);
   const anyWrite = chat?.shares.some((share) => share.level === "write") ?? false;
-  const computer = props.computerName ?? labelOf(props.environmentId) ?? "this computer";
+  const computer = props.computerName ?? labelOf(props.environmentId) ?? "the computer";
   const mirrorError = mirrorErrorFor(daemon.data, props.threadId);
 
   const pick = async (person: TeamPersonRef, level: ShareChoice) => {

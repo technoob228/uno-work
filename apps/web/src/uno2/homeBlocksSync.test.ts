@@ -23,10 +23,17 @@ import { setBlockHidden } from "./workspaceUiModel";
 import type { WorkspaceBlock } from "./types";
 import { workspacePresetTemplate } from "./workspaceUiModel";
 
-const defaultHome = () => workspacePresetTemplate("default").home;
+/**
+ * A Home with Needs you on top (the default before 14.12; now only when the
+ * person added it back) — the shape these rules are checked on.
+ */
+const defaultHome = (): WorkspaceBlock[] => [
+  { id: "home-needs-you", type: "needs-you", label: "Needs you" },
+  ...workspacePresetTemplate("default").home,
+];
 
 describe("homeBlocksSync", () => {
-  it("reads the default Home as Needs you, In progress and the device's widgets", () => {
+  it("reads a Home with Needs you, In progress and the device's widgets", () => {
     const kinds = defaultHome().map((block) => homeEntryOf(block)?.kind);
     expect(kinds).toEqual(["needs-you", "in-progress", "device-widgets"]);
     expect(homeSectionShown(defaultHome(), "needs-you")).toBe(true);

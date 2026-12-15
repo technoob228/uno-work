@@ -246,7 +246,7 @@ export function SkillsFound({
         rows={project.map(row)}
       />
       <Group
-        title="On this computer"
+        title="On the computer"
         icon={MonitorIcon}
         count={computer.length}
         rows={computer.map(row)}

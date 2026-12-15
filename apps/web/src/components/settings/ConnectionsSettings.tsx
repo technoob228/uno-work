@@ -605,7 +605,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
           kind === "hosted-link"
             ? "Open it in the browser on the device you want to connect."
             : kind === "link"
-              ? "Open it in the app you want to connect to this machine."
+              ? "Open it in the app you want to connect to the computer."
               : "Paste it into another client to finish pairing.",
       });
     },
@@ -945,7 +945,7 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
             <h3 className="text-sm font-medium text-foreground">{primaryLabel}</h3>
             {clientSession.current ? (
               <span className="text-[10px] text-muted-foreground/80 rounded-md border border-border/50 bg-muted/50 px-1 py-0.5">
-                This device
+                This session
               </span>
             ) : null}
           </div>
@@ -1100,7 +1100,7 @@ const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHeaderActio
             <DialogTitle>Open Work on another device (browser)</DialogTitle>
             <DialogDescription>
               Makes a one-time link, with a QR code, that signs another browser — a laptop, a
-              tablet, your phone's browser — into this computer. For the T3 Code phone app, use{" "}
+              tablet, your phone's browser — into the computer. For the T3 Code phone app, use{" "}
               <Link to="/settings/app/phone" className="font-medium text-foreground underline">
                 Settings → Phone
               </Link>{" "}
@@ -2510,7 +2510,7 @@ export function ConnectionsSettings() {
             }
           />
         ) : desktopServerExposureState ? (
-          "Limited to this machine."
+          "Local only."
         ) : (
           "Loading…"
         )
@@ -2529,7 +2529,7 @@ export function ConnectionsSettings() {
       description={
         currentAuthPolicy === "remote-reachable"
           ? "This backend is already configured for remote access. Network exposure changes must be made where the server is launched."
-          : "This backend is only reachable on this machine. Restart it with a non-loopback host to enable remote pairing."
+          : "This backend is local only. Restart it with a non-loopback host to enable remote pairing."
       }
       control={
         <Tooltip>
@@ -2619,8 +2619,8 @@ export function ConnectionsSettings() {
                 </AlertDialogTitle>
                 <AlertDialogDescription>
                   {pendingDesktopServerExposureMode === "network-accessible"
-                    ? `${APP_BASE_NAME} will restart to make this machine reachable over the network.`
-                    : `${APP_BASE_NAME} will restart and limit access back to this computer only.`}
+                    ? `${APP_BASE_NAME} will restart to make its backend reachable over the network.`
+                    : `${APP_BASE_NAME} will restart and limit access back to the computer only.`}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>

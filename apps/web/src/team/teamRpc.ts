@@ -79,7 +79,7 @@ export async function teamLetAgentAnswer(
   requestId: number,
 ): Promise<string | null> {
   const team = teamRpcOf(environmentId);
-  if (!team) return "Uno Work on this computer can't do that yet. Answer it yourself.";
+  if (!team) return "Uno Work on the computer can't do that yet. Answer it yourself.";
   try {
     await team.letAgentAnswer({ requestId });
     return null;

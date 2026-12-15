@@ -1,197 +1,296 @@
 /**
- * Work 2.0 Settings → AI (Misha 14.12: "опять усложнил, понатыкал лишних
- * групп сверху"): ONE page, one list.
+ * Work 2.0 Settings → AI, redone from scratch (Misha 14.12: "Половину из
+ * этого нахер… роутинг — настройка, которую человек, если не хочет, не
+ * должен настраивать"). One screen, three parts, nothing else:
  *
- * - Your AI: a row per account (Claude · Max, ChatGPT, Gemini, API keys, Uno
- *   AI with the account's balance) — usage or "Resting · 14m" on the right,
- *   ⋯ for priority and Remove. One "Connect" on top: Claude / ChatGPT /
- *   Gemini / API key; where a plan's sign-in lives, Uno decides.
- * - Advanced, folded. Up front inside it only the default model; the rest
- *   in folded groups with plain names (Misha 14.12: "Advanced — дохуя всего"):
- *   "Sign-ins on <computer>" (per-agent sign-in and out, the Uno AI balance,
- *   another computer), "Default routing", "Chat access and plan limits",
- *   "Skills, agents and keys". Nothing is mounted until opened.
+ * A. **Your AI** — Uno AI and every plan the person has, with its account,
+ *    limits and state; one "Add AI plan" (`AISourcesView`).
+ * B. **How Uno uses them** — who talks to you and who does the work, picked
+ *    by Uno from those plans, in two lines. With two plans or more, one
+ *    question: how to juggle them. "Change" opens the three rows — the only
+ *    routing editor in the product (a bot's settings use the same one).
+ * C. **Usage**, folded — threads and bot tasks by model, plan, bot and
+ *    project, from what is really stored.
  *
- * Routing is set per bot (the bot's "How it works"); the account's default
- * stays here, in Advanced.
+ * What used to sit here moved or went away: sign-ins per computer (one way
+ * in now — "Add AI plan", in the personal cloud session), default routing
+ * and the default model rows (B), plan limits and switching (A and B), keys
+ * (a quiet link inside "Add AI plan"), skills and other agents (their own
+ * pages). The account's juggle choice is kept in this browser
+ * (`uno2/useAiSetup.ts`); bots carry what they run on themselves.
  *
  * @module components/uno2/UnifiedAiSettings
  */
-import type { EnvironmentId } from "@t3tools/contracts";
-import { useState } from "react";
+import { PlusIcon } from "lucide-react";
+import { useMemo, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 
-import { useComputersLifecycleDesktop } from "../../computersLifecycle/desktop";
-import { useMachineLabels } from "../../hooks/useMachineRows";
-import { AiProviderKeysSection } from "../settings/AiProviderKeysSection";
-import { AiPlansSection } from "../settings/AiPlansSection";
-import { AiProvidersSignInSection } from "../settings/AiProvidersSignIn";
-import { DefaultModelRoles } from "../settings/DefaultModelRoles";
-import { HarnessesSettingsPanel } from "../settings/HarnessesSettingsPanel";
-import { NewChatAccessRow, NewChatModelRow } from "../settings/NewChatDefaultsRows";
-import { useSettingsScope, useSettingsTargetMachine } from "../settings/SettingsScopeContext";
-import { SkillsSettings } from "../settings/SkillsSettings";
-import { SettingsPageContainer, SettingsSection } from "../settings/settingsLayout";
 import {
-  AISourcesRoutingSection,
-  ConnectAIMenu,
-  useConnectDialog,
-  YourAISection,
-} from "./AISourcesView";
+  AI_ROLE_LABEL,
+  type AiRole,
+  JUGGLE_LABEL,
+  type JuggleMode,
+  modelGroupsForRole,
+  plansInOrder,
+  planSourceLabel,
+  slotLine,
+  summarizeUsage,
+  type UsageCount,
+} from "../../uno2/aiSetup.logic";
+import {
+  useAccountAiSetup,
+  useComputerSignIns,
+  useKeepBotsOnAccountSetup,
+} from "../../uno2/useAiSetup";
+import { useAllBotTasksMap, useFluidBots } from "../../uno2/useUno2Data";
+import {
+  selectProjectsAcrossEnvironments,
+  selectThreadShellsAcrossEnvironments,
+  useStore,
+} from "../../store";
+import { SettingsPageContainer, SettingsSection } from "../settings/settingsLayout";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { AiSetupRows } from "./AiModelPicker";
+import { useAddAiPlanDialog, YourAISection } from "./AISourcesView";
 import { SettingsFold } from "./UnifiedAppSettings";
-import { TextAction } from "./uno2Layout";
-import { ComputerPicker, UnifiedSettingsHeader } from "./unifiedSettingsLayout";
+import { QuietButton, TextAction, Uno2Row } from "./uno2Layout";
+import { SegmentedTabs, UnifiedSettingsHeader } from "./unifiedSettingsLayout";
 
-export function UnifiedAiSettings(
-  props: {
-    readonly initialAdvancedOpen?: boolean;
-    /** Advanced's folded groups open too (tests, links to a group). */
-    readonly initialGroupsOpen?: boolean;
-  } = {},
-) {
-  const connect = useConnectDialog();
-
+export function UnifiedAiSettings(props: { readonly initialUsageOpen?: boolean } = {}) {
+  const add = useAddAiPlanDialog();
   return (
     <SettingsPageContainer>
       <UnifiedSettingsHeader
         testId="settings-ai"
         title="AI"
-        description="Connect your AI once. Every bot on your account can use it."
-        actions={<ConnectAIMenu onPick={connect.open} />}
+        description="Your AI plans and how Uno uses them."
+        actions={
+          <QuietButton onClick={() => add.open()} data-testid="add-ai-plan-btn">
+            <PlusIcon />
+            Add AI plan
+          </QuietButton>
+        }
       />
-
-      <YourAISection inSettings onConnect={connect.open} />
-
+      <YourAISection onAdd={add.open} />
+      <HowUnoUsesThem />
       <SettingsFold
-        title="Advanced"
-        testId="settings-ai-advanced"
-        defaultOpen={props.initialAdvancedOpen === true}
+        title="Usage"
+        testId="settings-ai-usage"
+        defaultOpen={props.initialUsageOpen === true}
       >
-        <AdvancedAiSettings groupsOpen={props.initialGroupsOpen === true} />
+        <UsageSection />
       </SettingsFold>
-
-      {connect.dialog}
+      {add.dialog}
     </SettingsPageContainer>
   );
 }
 
-/**
- * The computer's name for sentences. In the browser never "this computer"
- * (the web app is the account's place): the Settings list, then the machine
- * rows, then "your computer"; only the desktop app may say "this computer".
- */
-export function aiComputerLabel(input: {
-  readonly fromSettings: string | undefined;
-  readonly fromMachines: string | undefined;
-  readonly desktop: boolean;
-}): string {
-  return (
-    input.fromSettings ?? input.fromMachines ?? (input.desktop ? "this computer" : "your computer")
-  );
-}
+// ── B. How Uno uses them ─────────────────────────────────────────────────────
 
-/**
- * What used to be the page's first level. Up front only the default model;
- * sign-ins on a computer, the account's default routing, chat access and plan
- * limits, skills, other agents and keys wait in folded groups. Sign-ins follow
- * the active computer; picking another one is a quiet link inside that group.
- */
-function AdvancedAiSettings(props: { readonly groupsOpen: boolean }) {
-  const { allEnvironments, selectScope } = useSettingsScope();
-  const { environmentId, isCloud } = useSettingsTargetMachine();
-  const machineLabels = useMachineLabels();
-  const desktop = useComputersLifecycleDesktop();
-  const [pickComputer, setPickComputer] = useState(false);
-  const computerLabel = aiComputerLabel({
-    fromSettings: allEnvironments.find((entry) => entry.environmentId === environmentId)?.label,
-    fromMachines: environmentId ? machineLabels.get(environmentId) : undefined,
-    desktop,
-  });
-  return (
-    <div className="flex flex-col gap-6" data-testid="settings-ai-advanced-body">
-      <SettingsSection title="Model">
-        {environmentId ? (
-          <DefaultModelRoles environmentId={environmentId} />
-        ) : (
-          <NewChatModelRow environmentId={environmentId} />
-        )}
-      </SettingsSection>
+const JUGGLE_HINT: Readonly<Record<JuggleMode, string>> = {
+  best: "The strongest plan does each job. When its limit runs out, the next one steps in.",
+  spread: "The plan with the most room left goes first, so no limit runs out early.",
+  prefer: "One plan goes first. The others step in only when it runs out.",
+};
 
-      <SettingsFold
-        title={`Sign-ins on ${computerLabel}`}
-        testId="settings-ai-signins"
-        defaultOpen={props.groupsOpen}
-      >
-        <AiProvidersSignInSection
-          environmentId={environmentId}
-          computerLabel={computerLabel}
-          showBalance
-        />
-        {allEnvironments.length > 1 ? (
-          <div
-            className="flex flex-wrap items-center gap-2 px-1 text-xs text-muted-foreground"
-            data-testid="settings-ai-computer-line"
+/** Two lines, a juggle question with two plans or more, and "Change". */
+export function HowUnoUsesThem() {
+  const account = useAccountAiSetup();
+  // Bots that follow the account take what this says now (only on the AI screens).
+  const { bots } = useFluidBots();
+  useKeepBotsOnAccountSetup(bots);
+  const [editing, setEditing] = useState(false);
+  const usable = plansInOrder(account.plans, { mode: "best", prefer: null });
+  const handSet = Object.keys(account.prefs.overrides).length > 0;
+  const groupsFor = (role: AiRole) => modelGroupsForRole(role, account.plans);
+
+  return (
+    <div data-testid="ai-how-uno-uses">
+      <SettingsSection
+        title="How Uno uses them"
+        headerAction={
+          <TextAction
+            onClick={() => setEditing((open) => !open)}
+            aria-expanded={editing}
+            data-testid="ai-setup-change"
           >
-            {pickComputer ? (
-              <ComputerPicker
-                computers={allEnvironments}
-                value={environmentId}
-                prefix="On"
-                onChange={(machine) => selectScope({ machine })}
-                testId="settings-ai-computer"
-              />
-            ) : (
-              <TextAction
-                onClick={() => setPickComputer(true)}
-                data-testid="settings-ai-computer-change"
-              >
-                Another computer
-              </TextAction>
-            )}
-          </div>
-        ) : null}
-      </SettingsFold>
-
-      <SettingsFold
-        title="Default routing"
-        testId="settings-ai-routing"
-        defaultOpen={props.groupsOpen}
+            {editing ? "Done" : "Change"}
+          </TextAction>
+        }
       >
-        <AISourcesRoutingSection inSettings />
-      </SettingsFold>
-
-      <SettingsFold
-        title="Chat access and plan limits"
-        testId="settings-ai-plans"
-        defaultOpen={props.groupsOpen}
-      >
-        <SettingsSection title="New chats">
-          <NewChatAccessRow />
-        </SettingsSection>
-        <AiPlansSection environmentId={environmentId} isCloud={isCloud} />
-      </SettingsFold>
-
-      <SettingsFold
-        title="Skills, agents and keys"
-        testId="settings-ai-skills"
-        defaultOpen={props.groupsOpen}
-      >
-        <SkillsAgentsKeys environmentId={environmentId} />
-      </SettingsFold>
+        <div className="divide-y divide-border/60">
+          {editing ? (
+            <AiSetupRows
+              setup={account.setup}
+              groupsFor={groupsFor}
+              onPick={account.pick}
+              testIdPrefix="ai-setup"
+            />
+          ) : (
+            <div className="flex flex-col gap-1 px-5 py-3.5" data-testid="ai-setup-summary">
+              {(["chat", "work"] as const).map((role) => (
+                <p
+                  key={role}
+                  className="text-sm text-foreground"
+                  data-testid={`ai-setup-line-${role}`}
+                >
+                  <span className="text-muted-foreground">{AI_ROLE_LABEL[role]}: </span>
+                  {slotLine(account.setup[role])}
+                </p>
+              ))}
+            </div>
+          )}
+          {usable.length >= 2 ? (
+            <Uno2Row
+              testId="ai-juggle"
+              variant="setting"
+              title="With more than one plan"
+              description={JUGGLE_HINT[account.prefs.mode]}
+              trailing={
+                <div className="flex flex-wrap items-center gap-2">
+                  <SegmentedTabs
+                    label="With more than one plan"
+                    testId="ai-juggle-mode"
+                    tabs={(["best", "spread", "prefer"] as const).map((mode) => ({
+                      id: mode,
+                      label: JUGGLE_LABEL[mode],
+                    }))}
+                    value={account.prefs.mode}
+                    onChange={(mode) =>
+                      account.setMode(mode, account.prefs.prefer ?? usable[0]?.key ?? null)
+                    }
+                  />
+                  {account.prefs.mode === "prefer" ? (
+                    <Select
+                      value={account.prefs.prefer ?? usable[0]?.key ?? ""}
+                      onValueChange={(value) => {
+                        if (typeof value === "string") account.setMode("prefer", value);
+                      }}
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        aria-label="Plan to use first"
+                        data-testid="ai-juggle-prefer"
+                      >
+                        <SelectValue>
+                          {(value: string) =>
+                            planSourceLabel(
+                              usable.find((plan) => plan.key === value) ??
+                                usable[0] ?? { title: "", account: null },
+                            )
+                          }
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup align="end" alignItemWithTrigger={false}>
+                        {usable.map((plan) => (
+                          <SelectItem key={plan.key} value={plan.key}>
+                            {planSourceLabel(plan)}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  ) : null}
+                </div>
+              }
+            />
+          ) : null}
+          {editing && handSet ? (
+            <Uno2Row
+              title="Set by you"
+              description="Uno picks again for a row whose plan is out."
+              trailing={
+                <TextAction onClick={account.resetPicks} data-testid="ai-setup-reset">
+                  Let Uno pick
+                </TextAction>
+              }
+            />
+          ) : null}
+        </div>
+      </SettingsSection>
     </div>
   );
 }
 
-function SkillsAgentsKeys(props: { readonly environmentId: EnvironmentId | null }) {
-  const { environmentId } = props;
+// ── C. Usage ─────────────────────────────────────────────────────────────────
+
+type UsagePeriod = "7" | "30";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function CountRows(props: { readonly title: string; readonly rows: readonly UsageCount[] }) {
+  if (props.rows.length === 0) return null;
   return (
-    <>
-      <SkillsSettings embedded />
-      {environmentId ? (
-        <>
-          <HarnessesSettingsPanel environmentId={environmentId} embedded />
-          <AiProviderKeysSection environmentId={environmentId} />
-        </>
-      ) : null}
-    </>
+    <Uno2Row
+      title={props.title}
+      description={
+        <span className="flex flex-col gap-0.5">
+          {props.rows.slice(0, 6).map((row) => (
+            <span key={row.label} className="flex justify-between gap-4 tabular-nums">
+              <span className="truncate">{row.label}</span>
+              <span>{row.count}</span>
+            </span>
+          ))}
+        </span>
+      }
+    />
+  );
+}
+
+/** Threads and bot tasks by model, plan, bot and project — only stored facts. */
+export function UsageSection() {
+  const [period, setPeriod] = useState<UsagePeriod>("7");
+  const signIns = useComputerSignIns();
+  const threads = useStore(useShallow(selectThreadShellsAcrossEnvironments));
+  const projects = useStore(useShallow(selectProjectsAcrossEnvironments));
+  const { bots } = useFluidBots();
+  const tasksByBot = useAllBotTasksMap(bots).data;
+  const [nowMs] = useState(() => Date.now());
+
+  const summary = useMemo(() => {
+    const projectName = new Map(projects.map((project) => [String(project.id), project.name]));
+    return summarizeUsage({
+      sinceMs: nowMs - Number(period) * DAY_MS,
+      signIns,
+      threads: threads.map((thread) => ({
+        createdAt: thread.createdAt,
+        environmentId: String(thread.environmentId),
+        instanceId: String(thread.modelSelection.instanceId),
+        model: thread.modelSelection.model,
+        project: projectName.get(String(thread.projectId)) ?? null,
+      })),
+      tasks: bots.flatMap((bot) =>
+        (tasksByBot?.[bot.id] ?? []).map((task) => ({
+          createdAt: task.created_at,
+          bot: bot.name,
+          project: task.project ?? null,
+        })),
+      ),
+    });
+  }, [bots, nowMs, period, projects, signIns, tasksByBot, threads]);
+
+  return (
+    <div className="flex flex-col gap-3" data-testid="ai-usage">
+      <SegmentedTabs
+        label="Period"
+        testId="ai-usage-period"
+        tabs={[
+          { id: "7", label: "7 days" },
+          { id: "30", label: "30 days" },
+        ]}
+        value={period}
+        onChange={setPeriod}
+      />
+      <SettingsSection title={`${summary.threads} threads · ${summary.tasks} bot tasks`}>
+        <div className="divide-y divide-border/60">
+          <CountRows title="Threads by model and plan" rows={summary.threadsByModel} />
+          <CountRows title="Threads by project" rows={summary.threadsByProject} />
+          <CountRows title="Bot tasks by bot" rows={summary.tasksByBot} />
+          <CountRows title="Bot tasks by project" rows={summary.tasksByProject} />
+          {summary.threads + summary.tasks === 0 ? (
+            <Uno2Row title="Nothing in this period yet." />
+          ) : null}
+        </div>
+      </SettingsSection>
+    </div>
   );
 }

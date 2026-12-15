@@ -45,7 +45,7 @@ export function FileOpenShareButton({
       ?.label ?? "your editor";
   const machineLabels = useMachineLabels();
   const computerLabel = envId ? (machineLabels.get(envId) ?? null) : null;
-  const computerName = onThisLaptop && desktop ? "This Mac" : (computerLabel ?? "This computer");
+  const computerName = onThisLaptop && desktop ? "Your Mac" : (computerLabel ?? "Your computer");
 
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const [shareOpen, setShareOpen] = useState(false);

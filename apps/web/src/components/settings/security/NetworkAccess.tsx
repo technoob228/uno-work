@@ -68,7 +68,7 @@ export function NetworkAccess({ box }: { readonly box: UnoBox }) {
     onError: (error) =>
       toastManager.add({
         type: "error",
-        title: "Couldn't change who can reach this computer",
+        title: "Couldn't change who can reach the computer",
         description: networkErrorText(error),
       }),
   });
@@ -86,7 +86,7 @@ export function NetworkAccess({ box }: { readonly box: UnoBox }) {
     return (
       <SettingsSection title="Who can reach it">
         <SettingsRow
-          title="Couldn't load this computer's network"
+          title="Couldn't load the computer's network"
           description={networkErrorText(query.error)}
           control={
             <Button size="xs" variant="outline" onClick={() => void query.refetch()}>
@@ -101,7 +101,7 @@ export function NetworkAccess({ box }: { readonly box: UnoBox }) {
   if (!data) {
     return (
       <SettingsSection title="Who can reach it">
-        <SettingsRow title="Loading…" description="Checking where this computer answers from." />
+        <SettingsRow title="Loading…" description="Checking where the computer answers from." />
       </SettingsSection>
     );
   }
@@ -206,7 +206,7 @@ export function NetworkAccess({ box }: { readonly box: UnoBox }) {
                     <div className="ml-7 flex flex-col gap-2">
                       {ports.length === 0 ? (
                         <p className="text-xs text-muted-foreground">
-                          No apps or ports are open on this computer yet. Uno Work and SSH are set
+                          No apps or ports are open on the computer yet. Uno Work and SSH are set
                           above.
                         </p>
                       ) : (
@@ -238,7 +238,7 @@ export function NetworkAccess({ box }: { readonly box: UnoBox }) {
                     <div className="ml-7 flex flex-col gap-2">
                       {addresses.length === 0 ? (
                         <p className="text-xs text-muted-foreground">
-                          Add the addresses that may reach this computer, then press Save.
+                          Add the addresses that may reach the computer, then press Save.
                         </p>
                       ) : (
                         <ul className="flex flex-wrap gap-1.5">
@@ -352,7 +352,7 @@ export function NetworkAccess({ box }: { readonly box: UnoBox }) {
                       ) : isThisComputer ? (
                         <>
                           <p className="text-xs text-muted-foreground">
-                            You need the VPN app on this computer first. Install WireGuard from the
+                            You need the VPN app on the computer first. Install WireGuard from the
                             App Store.
                           </p>
                           <Button
@@ -369,7 +369,7 @@ export function NetworkAccess({ box }: { readonly box: UnoBox }) {
                         </>
                       ) : (
                         <p className="text-xs text-muted-foreground">
-                          You need the VPN app on this computer first. Open Uno Work on {box.name}{" "}
+                          You need the VPN app on the computer first. Open Uno Work on {box.name}{" "}
                           and install WireGuard from the App Store.
                         </p>
                       )}
@@ -385,8 +385,8 @@ export function NetworkAccess({ box }: { readonly box: UnoBox }) {
         title="Reachable from the internet right now"
         description={
           rows.length === 0
-            ? "Nothing on this computer is open to the internet."
-            : "Every way into this computer from outside, and who it answers to."
+            ? "Nothing on the computer is open to the internet."
+            : "Every way into the computer from outside, and who it answers to."
         }
       >
         {rows.length > 0 ? (
@@ -417,7 +417,7 @@ export function NetworkAccess({ box }: { readonly box: UnoBox }) {
           <AlertDialogHeader>
             <AlertDialogTitle>Close {box.name} to the internet?</AlertDialogTitle>
             <AlertDialogDescription>
-              Apps and ports on this computer will stop answering from the internet. Uno Work keeps
+              Apps and ports on the computer will stop answering from the internet. Uno Work keeps
               working, and your apps still open for you inside Uno Work.
             </AlertDialogDescription>
           </AlertDialogHeader>

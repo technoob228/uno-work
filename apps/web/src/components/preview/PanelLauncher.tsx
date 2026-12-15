@@ -164,8 +164,8 @@ function PanelLauncherV2({
       : null;
   const deviceName = desktop
     ? primaryDescriptor?.platform.os === "darwin"
-      ? "this Mac"
-      : "this computer"
+      ? "your Mac"
+      : "your computer"
     : "your browser";
   const tiles = visibleLauncherTiles({
     agentBrowserOn: agentComputer,

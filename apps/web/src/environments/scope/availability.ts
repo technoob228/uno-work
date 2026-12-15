@@ -93,7 +93,7 @@ function describeConnectionAvailability(
 const MUTATION_BLOCK_MESSAGE: Record<EnvironmentMutationBlock, string> = {
   "not-connected": "Reconnect this environment to change its settings.",
   "client-session":
-    "This device holds a view-only session on this environment. Reconnect it to manage its settings.",
+    "This app holds a view-only session on this environment. Reconnect it to manage its settings.",
 };
 
 /** What to tell the user instead of letting them press a doomed save button. */

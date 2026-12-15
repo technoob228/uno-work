@@ -94,8 +94,8 @@ export function connectorItems(input: {
         name: server.name,
         connected: true,
         account: null,
-        plain: "A tool server you added on this computer.",
-        tech: `MCP · ${maskServerUrl(server.url)} · every chat on this computer`,
+        plain: "A tool server you added on the computer.",
+        tech: `MCP · ${maskServerUrl(server.url)} · every chat on the computer`,
       })),
   ];
 }

@@ -137,7 +137,7 @@ export function DefaultModelFolds({ environmentId }: { readonly environmentId: E
             </p>
             <AssistantPowerPicker
               environmentId={environmentId}
-              note={`One choice for every assistant on ${v2 ? "the computer" : "this computer"}. Uno AI is in your plan; with your own plan or key Uno doesn't charge.`}
+              note={`One choice for every assistant on ${v2 ? "the computer" : "the computer"}. Uno AI is in your plan; with your own plan or key Uno doesn't charge.`}
             />
           </div>
         </Fold>

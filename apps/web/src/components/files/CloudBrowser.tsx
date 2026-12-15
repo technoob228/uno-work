@@ -491,7 +491,7 @@ export function CloudBrowser({
     body = (
       <CloudEmpty
         title="This folder is empty"
-        detail="Drop files here, use Upload, or send files from This computer with “Copy to Cloud storage”."
+        detail="Drop files here, use Upload, or send files from the computer with “Copy to Cloud storage”."
       />
     );
   } else {
@@ -616,7 +616,7 @@ export function CloudBrowser({
                         ) : null}
                         <MenuItem onClick={() => setCopyTarget(row)}>
                           <FolderDownIcon />
-                          Copy to this computer
+                          Copy to the computer
                         </MenuItem>
                         <MenuItem variant="destructive" onClick={() => setDeleteTarget(row)}>
                           <Trash2Icon />
@@ -686,7 +686,7 @@ export function CloudBrowser({
           rootPath={home.data.rootPath}
           startPath={home.data.rootPath}
           entries={[]}
-          title={`Copy “${copyTarget?.name ?? ""}” to this computer`}
+          title={`Copy “${copyTarget?.name ?? ""}” to the computer`}
           description="Pick the folder to put it in. Anything with the same name is kept."
           confirmLabel="Copy here"
           onOpenChange={(open) => !open && setCopyTarget(null)}
@@ -701,7 +701,7 @@ export function CloudBrowser({
               });
               toastManager.add({
                 type: "success",
-                title: `Copied ${result.files} ${result.files === 1 ? "file" : "files"} to this computer`,
+                title: `Copied ${result.files} ${result.files === 1 ? "file" : "files"} to the computer`,
                 description: formatFileSize(result.bytes),
               });
               await queryClient.invalidateQueries({ queryKey: ["files", "list"] });

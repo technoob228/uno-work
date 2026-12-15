@@ -35,7 +35,7 @@ const SAMPLE_COMPUTERS: readonly ConnectedComputer[] = [
     status: "online",
     protocol: HAND_PROTOCOL_V1,
     serverVersion: "uno-connect 1.0.0",
-    detail: "This Mac",
+    detail: "Laptop",
     capabilities: ["exec", "files", "local-gpu"],
     source: "thin-connect",
     lastSeenAt: "2026-12-10T14:00:00Z",

@@ -411,7 +411,7 @@ export function verdictFor(summary: AccessSummary, days = 30): Verdict {
   if (m > 0) {
     return {
       tone: "notice",
-      title: `Uno did maintenance on this computer (${m} entr${m === 1 ? "y" : "ies"})`,
+      title: `Uno did maintenance on the computer (${m} entr${m === 1 ? "y" : "ies"})`,
       description: `The reason is on each entry below. ${UNO_ACCESS_POLICY}`,
     };
   }
@@ -419,7 +419,7 @@ export function verdictFor(summary: AccessSummary, days = 30): Verdict {
     tone: "good",
     title: `No unexplained logins with Uno's key in the last ${days} days.`,
     description:
-      "Every time Uno's key signed in to this computer, it matches an operation listed below. Any access, including ours, is visible to you.",
+      "Every time Uno's key signed in to the computer, it matches an operation listed below. Any access, including ours, is visible to you.",
   };
 }
 
@@ -435,7 +435,7 @@ export function scanNote(status: string): string | null {
     case "asleep":
       return "The computer is asleep — SSH logins will be read from it when it wakes up.";
     case "unavailable":
-      return "SSH logins can't be read from this computer, so only Uno's own records are listed.";
+      return "SSH logins can't be read from the computer, so only Uno's own records are listed.";
     case "failed":
       return "Couldn't read the computer's login history just now — showing what's already known. Try Refresh in a minute.";
     default:

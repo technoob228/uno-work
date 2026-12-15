@@ -75,7 +75,7 @@ export function resolveClient(environmentId: EnvironmentId | null): WsRpcClient 
   }
   const connection = readEnvironmentConnection(environmentId);
   if (!connection) {
-    throw new Error("Reconnect this machine before installing or signing in to a harness.");
+    throw new Error("Reconnect the computer before installing or signing in to a harness.");
   }
   return connection.client;
 }

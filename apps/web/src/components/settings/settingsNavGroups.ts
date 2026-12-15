@@ -163,6 +163,17 @@ interface MainNavItem extends SettingsNavEntry {
   readonly flag?: FeatureFlagKey;
 }
 
+/**
+ * Uno Work 2.0 in the browser: the web is only a front end, not "on" a
+ * computer, so pages that are all about the backend serving this window
+ * (pairing other devices to it) are not listed. The desktop app keeps them.
+ */
+const V2_WEB_HIDDEN_APP_SECTIONS: ReadonlySet<AppSettingsSection> = new Set(["connections"]);
+
+export function isV2WebHiddenAppSection(section: AppSettingsSection): boolean {
+  return V2_WEB_HIDDEN_APP_SECTIONS.has(section);
+}
+
 /** Uno Work 2.0: assistants are bots, so no machine lists its Assistant page. */
 const V2_HIDDEN_ENVIRONMENT_SECTIONS: ReadonlySet<EnvironmentSettingsSection> = new Set([
   "assistants",
@@ -396,7 +407,11 @@ export function buildSettingsNavGroups(input: {
   }));
   if (input.mode === "simple") return mainGroups;
   const appEntries: SettingsNavEntry[] = [
-    ...APP_NAV_ITEMS.filter((item) => input.isFlagEnabled(item.flag)).map((item) => ({
+    ...APP_NAV_ITEMS.filter(
+      (item) =>
+        input.isFlagEnabled(item.flag) &&
+        !(unoWorkV2 && input.isWebApp && isV2WebHiddenAppSection(item.section)),
+    ).map((item) => ({
       label: item.label,
       icon: item.icon,
       to: appSettingsPath(item.section),

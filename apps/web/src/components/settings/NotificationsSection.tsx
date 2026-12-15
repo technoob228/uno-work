@@ -32,7 +32,7 @@ export function NotificationsSection() {
   return (
     <SettingsSection title="Notifications">
       <SettingsRow
-        title="Notify me on this device"
+        title="Notify me here"
         description={description}
         resetAction={
           mode !== "smart" ? (
@@ -51,7 +51,7 @@ export function NotificationsSection() {
           >
             <SelectTrigger
               className="w-full sm:w-52"
-              aria-label="Notify me on this device"
+              aria-label="Notify me here"
               data-testid="settings-notifications"
             >
               <SelectValue>{current.label}</SelectValue>

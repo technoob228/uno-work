@@ -62,7 +62,7 @@ export function StaleBundleNotice() {
   });
   if (!notice || laterKey === notice.key || isStaleBundleNoticeDismissed(notice.key)) return null;
 
-  const label = runtime?.descriptor?.label ?? record?.label ?? primary?.label ?? "This computer";
+  const label = runtime?.descriptor?.label ?? record?.label ?? primary?.label ?? "The computer";
   const reload = () => {
     if (notice.reload.kind === "open") window.location.assign(notice.reload.url);
     else window.location.reload();

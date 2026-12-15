@@ -49,7 +49,7 @@ export function EnvironmentScopeBanner({
           className,
         )}
       >
-        This page is bound to an environment this device no longer has saved. Add it again from
+        This page is bound to an environment this app no longer has saved. Add it again from
         Settings → Connections; nothing here will be read from or written to another machine.
       </div>
     );

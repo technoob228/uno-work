@@ -170,7 +170,7 @@ export function AssistantPresetPicker({
         </div>
         {value.scope.mode === "only" ? (
           listed.length === 0 ? (
-            <span className="text-xs text-muted-foreground">No projects on this computer yet.</span>
+            <span className="text-xs text-muted-foreground">No projects on the computer yet.</span>
           ) : (
             <ul className="flex max-h-48 flex-col gap-1.5 overflow-y-auto">
               {listed.map((project) => {

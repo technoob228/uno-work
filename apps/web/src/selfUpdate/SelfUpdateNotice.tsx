@@ -282,7 +282,7 @@ function noticeParts(update: SelfUpdateController, size: "xs" | "sm"): NoticePar
       return {
         variant: "warning",
         icon: <TriangleAlertIcon />,
-        title: `This computer can't connect (${view.protocol})`,
+        title: `The computer can't connect (${view.protocol})`,
         description: view.message,
         actions: view.canUpdate ? (
           <Button size={size} variant="outline" onClick={update.askToUpdate}>

@@ -317,7 +317,7 @@ export function VaultSettings() {
               <h3 className="text-sm font-medium text-foreground">Sync through your Uno account</h3>
               <p className="text-xs text-muted-foreground/70">
                 Logins are stored where Uno Work runs: on your computer in the cloud for the web
-                version, on this device for the desktop app. Turn on sync to keep them in your Uno
+                version, on your computer for the desktop app. Turn on sync to keep them in your Uno
                 account and see the same list everywhere. Sync swaps the whole list: Send replaces
                 the list in your account, Get replaces the list here. A new computer with no saved
                 logins gets them on start.

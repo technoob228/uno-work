@@ -219,8 +219,8 @@ function AddressNote({ base }: { base: ShareBase }) {
       <TriangleAlertIcon className="mt-px size-3.5 shrink-0 text-warning" />
       <span>
         {base.origin
-          ? "This computer has no public address, so links only open on networks that can reach it. Links from an Uno computer work anywhere."
-          : "This computer's public address isn't known yet, so links can't be copied from here. Open Files on the computer's own address to share."}
+          ? "The computer has no public address, so links only open on networks that can reach it. Links from an Uno computer work anywhere."
+          : "The computer's public address isn't known yet, so links can't be copied from here. Open Files on the computer's own address to share."}
       </span>
     </div>
   );
@@ -249,8 +249,8 @@ function PublishSection({
       </div>
       <p className="text-xs text-muted-foreground">
         {entry.kind === "directory"
-          ? "Puts this folder on Uno Hosting at its own address. It stays up even when this computer sleeps. The folder needs an index.html."
-          : "Puts this page on Uno Hosting at its own address. It stays up even when this computer sleeps. Pictures or styles in other files aren't included — publish the folder for that."}
+          ? "Puts this folder on Uno Hosting at its own address. It stays up even when the computer sleeps. The folder needs an index.html."
+          : "Puts this page on Uno Hosting at its own address. It stays up even when the computer sleeps. Pictures or styles in other files aren't included — publish the folder for that."}
       </p>
       {publish.data ? (
         <div className="flex items-center gap-2 rounded-lg bg-success/10 px-3 py-2 text-sm">
@@ -311,7 +311,7 @@ function PublishedLeftOut({ result }: { result: FilesPublishSiteResult }) {
     const shown = result.skipped.slice(0, 5);
     const rest = (result.skippedCount ?? result.skipped.length) - shown.length;
     lines.push(
-      `Not uploaded: ${shown.join(", ")}${rest > 0 ? ` and ${rest} more` : ""}. They stay on this computer.`,
+      `Not uploaded: ${shown.join(", ")}${rest > 0 ? ` and ${rest} more` : ""}. They stay on the computer.`,
     );
   }
   if (lines.length === 0) return null;
@@ -566,7 +566,7 @@ export function SharedLinksDialog({
         <DialogHeader>
           <DialogTitle>Shared links</DialogTitle>
           <DialogDescription>
-            Everything on this computer that opens from a link right now. Turn a link off and it
+            Everything on the computer that opens from a link right now. Turn a link off and it
             stops working at once.
           </DialogDescription>
         </DialogHeader>

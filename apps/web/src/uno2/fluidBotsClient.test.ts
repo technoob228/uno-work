@@ -782,7 +782,6 @@ describe("fluidBotsClient (workspace UI)", () => {
     const founder = await demo.patchWorkspaceUI({ preset: "founder" });
     expect(founder.version).toBe(initial.version + 1);
     expect(founder.sidebar.map((block) => block.type)).toEqual([
-      "needs-you",
       "bots",
       "places",
       "apps",

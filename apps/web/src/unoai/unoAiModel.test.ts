@@ -301,7 +301,7 @@ describe("hand-off", () => {
     expect(p).toContain("- Group classes or private? → Both");
     expect(p).toContain("The plan: Booking site for Maya Yoga");
     expect(p).toContain("https://maya-yoga.sites.uno4.dev/");
-    expect(p).toContain("Why I need this computer: A real bot lives on your computer.");
+    expect(p).toContain("Why I need the computer: A real bot lives on your computer.");
     expect(p).not.toContain("THINK-SECRET"); // the model's think never leaves
   });
   it("reads the goal and the live sites back for the chat's card", () => {

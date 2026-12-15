@@ -56,7 +56,7 @@ export function ComputerAppPage({
     asked.current = true;
     const api = readEnvironmentApi(environmentId);
     if (!api) {
-      setError("This computer isn't connected right now.");
+      setError("The computer isn't connected right now.");
       return;
     }
     void api.browserLive

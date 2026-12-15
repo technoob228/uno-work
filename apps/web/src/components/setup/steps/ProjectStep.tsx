@@ -313,7 +313,7 @@ export function ProjectStep() {
                 className="font-mono"
                 value={customFolder ?? folder}
                 onChange={(event) => setCustomFolder(event.target.value)}
-                aria-label="Folder on this computer"
+                aria-label="Folder on the computer"
                 spellCheck={false}
               />
             ) : (

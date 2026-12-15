@@ -171,7 +171,7 @@ export function TeamRunsOn(props: { readonly member: TeamMember; readonly changi
   const { member } = props;
   const llm = useAssistantLlm(member.environmentId as EnvironmentId);
   const card = cardOf(llm.status?.provider ?? "uno");
-  const computer = member.computerLabel || "this computer";
+  const computer = member.computerLabel || "the computer";
   if (props.changing) {
     return (
       <AssistantAiChoice

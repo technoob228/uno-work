@@ -137,7 +137,7 @@ export function AssistantModelPicker(props: {
     status?.subscriptions?.find((subscription) => subscription.provider === entry);
   const byokNote =
     provider === "uno"
-      ? "Counts against this computer's AI limit and your Uno balance."
+      ? "Counts against the computer's AI limit and your Uno balance."
       : isSubscriptionLlmProvider(provider)
         ? `Runs on your ${AI_PROVIDER_LABELS[provider]} plan — Uno doesn't charge; your plan's limits apply.`
         : `Billed by ${AI_PROVIDER_LABELS[provider]} on your key — Uno spend limits don't apply.`;
@@ -250,7 +250,7 @@ export function AssistantModelPicker(props: {
                       {subscription.state === "ready"
                         ? (subscription.plan ?? "signed in")
                         : subscription.state === "needs-hermes"
-                          ? "not on this computer yet"
+                          ? "not on the computer yet"
                           : "Sign in"}
                     </span>
                   ) : available ? (

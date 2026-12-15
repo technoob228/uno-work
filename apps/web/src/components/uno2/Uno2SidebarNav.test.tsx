@@ -175,13 +175,17 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
     expect(html).not.toMatch(SIDE_STRIPE);
   });
 
-  it("renders Founder preset with movable Needs you at top and Threads hidden", async () => {
+  it("renders Needs you on top where the person put it, Threads hidden", async () => {
     const founder = workspacePresetTemplate("founder");
+    // Not there by default any more (Misha 14.12): the person added it on top.
+    const sidebar = [
+      { id: "needs-you", type: "needs-you" as const, label: "Needs you" },
+      ...founder.sidebar,
+    ];
     setWorkspaceState((state) => ({
       ui: {
         ...state.ui,
-        preset: "founder",
-        sidebar: founder.sidebar,
+        sidebar,
         // Home without its own Needs you: the sidebar's is the only one.
         home: founder.home.filter((block) => block.type !== "needs-you"),
       },
@@ -199,8 +203,13 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
 
   it("on Home, leaves Needs you to Home's own block: one copy on the page", async () => {
     const founder = workspacePresetTemplate("founder");
+    const needsYou = { type: "needs-you" as const, label: "Needs you" };
     setWorkspaceState((state) => ({
-      ui: { ...state.ui, preset: "founder", sidebar: founder.sidebar, home: founder.home },
+      ui: {
+        ...state.ui,
+        sidebar: [{ id: "needs-you", ...needsYou }, ...founder.sidebar],
+        home: [{ id: "home-needs-you", ...needsYou }, ...founder.home],
+      },
     }));
     const html = renderSidebar(await seededClient());
     expect(html).not.toContain('data-testid="block-needs-you"');

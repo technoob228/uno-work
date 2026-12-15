@@ -34,6 +34,10 @@ import {
   MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
+  MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
   MenuTrigger,
 } from "../ui/menu";
 import { Switch } from "../ui/switch";
@@ -122,24 +126,31 @@ function columnControls(
  * default `effortDisplay: "label"`), a bolt for Fast, a workflow icon for an
  * Ultracode switch, and the context window.
  */
-function describeModelEffort(traits: ModelEffortTraits) {
+/** The reasoning level as a word ("High", "Ultrathink", "Thinking On"); null when the model has none. */
+export function modelEffortWord(traits: ModelEffortTraits | null): string | null {
+  if (!traits) return null;
   const visibility = getTraitsSectionVisibility(traits);
-  if (!visibility.hasAnyControls) return { suffix: null, detail: null };
+  if (!visibility.hasAnyControls) return null;
   const reasoning =
     columnControls(visibility.selectDescriptors, visibility.booleanDescriptors).effort
       ?.descriptor ?? null;
-  const ultrathink =
+  if (!reasoning) return null;
+  if (
     visibility.ultrathinkPromptControlled &&
-    reasoning?.id === visibility.primarySelectDescriptor?.id;
-  const word = !reasoning
-    ? null
-    : ultrathink
-      ? "Ultrathink"
-      : reasoning.type === "boolean"
-        ? reasoning.currentValue === true
-          ? `${reasoning.label} On`
-          : `${reasoning.label} Off`
-        : (getProviderOptionCurrentLabel(reasoning) ?? null);
+    reasoning.id === visibility.primarySelectDescriptor?.id
+  ) {
+    return "Ultrathink";
+  }
+  if (reasoning.type === "boolean") {
+    return reasoning.currentValue === true ? `${reasoning.label} On` : `${reasoning.label} Off`;
+  }
+  return getProviderOptionCurrentLabel(reasoning) ?? null;
+}
+
+function describeModelEffort(traits: ModelEffortTraits) {
+  const visibility = getTraitsSectionVisibility(traits);
+  if (!visibility.hasAnyControls) return { suffix: null, detail: null };
+  const word = modelEffortWord(traits);
   const { fastToggle, speedSelect, ultracodeToggle } = splitSpeed(
     visibility.selectDescriptors,
     visibility.booleanDescriptors,
@@ -618,9 +629,11 @@ function UltracodeControl({ traits: input }: { traits: ModelEffortTraits }) {
 }
 
 /** Permissions change rarely, so the footer names the mode and nests the choice in a menu. */
-function PermissionsMenu(props: {
+/** Access mode (ask first, edit freely, full access): the footer's control, also beside 2.0's model menu. */
+export function PermissionsMenu(props: {
   runtimeMode: RuntimeMode;
   onRuntimeModeChange: (mode: RuntimeMode) => void;
+  className?: string;
 }) {
   const Current = RUNTIME_MODE_ICON[props.runtimeMode];
   return (
@@ -628,7 +641,10 @@ function PermissionsMenu(props: {
       <MenuTrigger
         aria-label={`${plainLabel("permissions")}: ${PERMISSION_MODES[props.runtimeMode].label}`}
         data-testid="model-picker-permissions"
-        className="ms-auto flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground text-xs outline-none hover:bg-foreground/[0.09] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-popup-open:bg-foreground/[0.09] data-popup-open:text-foreground"
+        className={cn(
+          "flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground text-xs outline-none hover:bg-foreground/[0.09] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-popup-open:bg-foreground/[0.09] data-popup-open:text-foreground",
+          props.className,
+        )}
       >
         <Current aria-hidden="true" className="size-3.5" />
         {PERMISSION_MODES[props.runtimeMode].label}
@@ -670,6 +686,79 @@ function PermissionsMenu(props: {
 }
 
 /**
+ * The model's reasoning levels as one row of a model menu (Work 2.0's thread
+ * picker): the same levels the docked column offers, read from the model. A
+ * model with no levels gets no row.
+ */
+export function ModelEffortSubmenu({ traits }: { traits: ModelEffortTraits | null }) {
+  if (!traits || !modelEffortWord(traits)) return null;
+  return <EffortSubmenu traits={traits} />;
+}
+
+function EffortSubmenu({ traits: input }: { traits: ModelEffortTraits }) {
+  const traits = useTraitsControls(input);
+  const { effort } = columnControls(traits.selectDescriptors, traits.booleanDescriptors);
+  if (!effort) return null;
+  const { descriptor } = effort;
+  const locked =
+    descriptor.id === traits.primarySelectDescriptor?.id && traits.ultrathinkInBodyText;
+  const current = modelEffortWord(input);
+  return (
+    <>
+      <MenuSeparator />
+      <MenuSub>
+        <MenuSubTrigger data-testid="model-effort-row">
+          <span className="text-muted-foreground">{descriptor.label}</span>
+          <span className="ms-auto max-w-32 truncate ps-3">{current}</span>
+        </MenuSubTrigger>
+        <MenuSubPopup className="min-w-44">
+          {locked ? (
+            <div className="max-w-56 px-2 py-1.5 text-muted-foreground text-xs">
+              Your prompt contains &quot;ultrathink&quot;. Remove it to change this.
+            </div>
+          ) : null}
+          {effort.kind === "boolean" ? (
+            <MenuRadioGroup
+              value={effort.descriptor.currentValue === true ? "on" : "off"}
+              onValueChange={(value) =>
+                traits.handleBooleanChange(effort.descriptor.id, value === "on")
+              }
+            >
+              <MenuRadioItem value="on" data-testid={`model-effort-${descriptor.id}-on`}>
+                On
+              </MenuRadioItem>
+              <MenuRadioItem value="off" data-testid={`model-effort-${descriptor.id}-off`}>
+                Off
+              </MenuRadioItem>
+            </MenuRadioGroup>
+          ) : (
+            <MenuRadioGroup
+              value={
+                traits.ultrathinkPromptControlled
+                  ? ""
+                  : (getDescriptorStringValue(effort.descriptor) ?? "")
+              }
+              onValueChange={(value) => traits.handleSelectChange(effort.descriptor, value)}
+            >
+              {selectableChoices(effort.descriptor).map((option) => (
+                <MenuRadioItem
+                  key={option.id}
+                  value={option.id}
+                  disabled={locked}
+                  data-testid={`model-effort-${descriptor.id}-${option.id}`}
+                >
+                  {option.label}
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+          )}
+        </MenuSubPopup>
+      </MenuSub>
+    </>
+  );
+}
+
+/**
  * Everything `ProviderModelPicker` needs to carry the model's options, as T3's
  * composer passes them: the column is always docked (a model with no options
  * says "No effort levels"), the footer holds speed and, for a box with no
@@ -707,7 +796,7 @@ export function modelEffortPickerProps(
       >
         {traits ? <SpeedControl traits={traits} /> : null}
         {traits ? <UltracodeControl traits={traits} /> : null}
-        {permissions ? <PermissionsMenu {...permissions} /> : null}
+        {permissions ? <PermissionsMenu {...permissions} className="ms-auto" /> : null}
       </div>
     ) : null,
   };

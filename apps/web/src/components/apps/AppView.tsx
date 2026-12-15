@@ -217,7 +217,7 @@ export function AppView() {
             ? "It stopped with an error. Its settings have the details and Fix with Uno."
             : running
               ? "It runs without a window — a script or a bot. Its settings show what it does."
-              : "This computer can't start it by itself. Its settings have Start and Fix with Uno.")}
+              : "The computer can't start it by itself. Its settings have Start and Fix with Uno.")}
         {openSettings ? (
           <div className="mt-4">
             <Button variant="outline" onClick={openSettings}>
@@ -243,8 +243,8 @@ export function AppView() {
         <Spinner className="size-5 text-muted-foreground" />
       </div>
     ) : !known ? (
-      <Notice title="This address isn't one of this computer's apps">
-        Uno Work only shows this computer's own apps inside it. You can still open{" "}
+      <Notice title="This address isn't one of the computer's apps">
+        Uno Work only shows the computer's own apps inside it. You can still open{" "}
         <span className="font-mono text-foreground">{appHost(url)}</span> in a new browser tab.
         <div className="mt-4">
           <Button variant="outline" onClick={() => openInNewTab(url)}>

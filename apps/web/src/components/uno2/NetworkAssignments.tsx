@@ -105,6 +105,7 @@ export function NetworkAssignments(props: {
                 <span className="block truncate text-sm text-foreground">
                   {assignment.name}
                   {assignment.current && desktop ? (
+                    // this-computer-ok: desktop only — shown only when `desktop` (the app runs on it)
                     <span className="text-muted-foreground"> · this computer</span>
                   ) : null}
                 </span>

@@ -378,7 +378,7 @@ function NewChatPickerPanel({
             );
           })
         ) : (
-          <span className="truncate text-xs font-medium">{current?.name ?? "This computer"}</span>
+          <span className="truncate text-xs font-medium">{current?.name ?? "The computer"}</span>
         )}
       </div>
       <div className="flex items-center gap-2 border-y border-border/60 px-2.5">

@@ -117,7 +117,7 @@ export function planProblemText(account: PlanLimitsAccount): string | null {
         ? `They update the next time you chat with ${AGENT_NAME[account.provider]} here.`
         : `Limits show after your next chat with ${AGENT_NAME[account.provider]} here.`;
     case "rejected":
-      return `${name} didn't accept this computer's sign-in. Sign in again in Settings → Agents.`;
+      return `${name} didn't accept the computer's sign-in. Sign in again in Settings → Agents.`;
     case "busy":
       return `${name} asked to wait. Trying again in a few minutes.`;
     case "locked":

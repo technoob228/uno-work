@@ -83,7 +83,7 @@ function MachineAccessCard({ box }: { readonly box: UnoBox }) {
     <SettingsSection title={`${box.name} can…`}>
       {query.isError ? (
         <SettingsRow
-          title="Couldn't load this computer's access"
+          title="Couldn't load the computer's access"
           description={query.error instanceof Error ? query.error.message : String(query.error)}
         />
       ) : null}
@@ -113,7 +113,7 @@ function MachineAccessCard({ box }: { readonly box: UnoBox }) {
         title={revoked ? "Access is revoked" : "Its own things always work"}
         description={
           revoked
-            ? "This computer can't act in your Uno account at all. Chats and files on it keep working."
+            ? "The computer can't act in your Uno account at all. Chats and files on it keep working."
             : "Apps, publishing sites, cloud storage, AI and its own size and power. It can never pay, change your account, see your keys or delete other computers."
         }
         control={

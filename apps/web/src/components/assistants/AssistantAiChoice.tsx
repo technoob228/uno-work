@@ -18,7 +18,7 @@ export function aiChoiceHeading(name: string): string {
 
 /** The line under the cards: what the choice covers, and what it costs. */
 export function aiChoiceNote(computer: string): string {
-  return `One choice for every assistant on ${computer.trim() || "this computer"}. Uno AI is in your plan; with your own plan or key Uno doesn't charge.`;
+  return `One choice for every assistant on ${computer.trim() || "the computer"}. Uno AI is in your plan; with your own plan or key Uno doesn't charge.`;
 }
 
 export function AssistantAiChoice(props: {

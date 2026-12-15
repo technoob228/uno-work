@@ -96,7 +96,7 @@ describe("resolveEnvironmentOptionLabel", () => {
     ).toBe("Julius's Mac mini");
   });
 
-  it("falls back to 'This device' for generic primary labels", () => {
+  it("falls back to 'Computer' for generic primary labels", () => {
     expect(
       resolveEnvironmentOptionLabel({
         isPrimary: true,
@@ -104,7 +104,7 @@ describe("resolveEnvironmentOptionLabel", () => {
         runtimeLabel: "Local environment",
         savedLabel: "Local",
       }),
-    ).toBe("This device");
+    ).toBe("Computer");
   });
 
   it("keeps configured labels for non-primary environments", () => {

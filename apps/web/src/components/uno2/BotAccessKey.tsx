@@ -25,12 +25,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
-import {
-  PrimaryButton,
-  QuietButton,
-  TextAction,
-  Uno2IconTile,
-} from "./uno2Layout";
+import { PrimaryButton, QuietButton, TextAction, Uno2IconTile } from "./uno2Layout";
 
 /** `https://uno-fluid-bot.spark.uno4.me/` → `uno-fluid-bot.spark.uno4.me`. */
 export function botServiceHost(baseUrl: string | null): string {
@@ -79,7 +74,7 @@ function KeyFields(props: {
       </div>
       <div className="flex items-center justify-between gap-3">
         <label htmlFor={rememberId} className="flex flex-col text-[13px] text-foreground">
-          Remember on this device
+          Remember in this browser
           <span className="text-xs text-muted-foreground">
             {props.remember
               ? "Kept in this browser until you forget it."

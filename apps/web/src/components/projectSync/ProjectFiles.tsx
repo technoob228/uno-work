@@ -80,7 +80,7 @@ export function ProjectFiles(props: { target: ProjectSettingsTarget; keyCount: n
               onClick={() => setOpen((value) => !value)}
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left enabled:cursor-pointer"
             >
-              <span className="flex-1 text-foreground">Only on this computer</span>
+              <span className="flex-1 text-foreground">Only on the computer</span>
               <span className="text-muted-foreground">{data ? localCount : "…"}</span>
               {localCount > 0 ? (
                 <ChevronRightIcon
@@ -133,7 +133,7 @@ export function ProjectFiles(props: { target: ProjectSettingsTarget; keyCount: n
           }}
         >
           <Input
-            aria-label="File or folder to keep only on this computer"
+            aria-label="File or folder to keep only on the computer"
             placeholder="videos/ or notes.md"
             value={path}
             onChange={(event) => setPath(event.target.value)}

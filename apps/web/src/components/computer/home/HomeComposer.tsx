@@ -79,7 +79,10 @@ import {
   useEnvironmentSettings,
   useEnvironmentServerConfig,
 } from "../../../environments/settings/serverSettings";
+import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
 import { useSettings } from "../../../hooks/useSettings";
+import { threadModelGroups, threadPickLine } from "../../../uno2/aiSetup.logic";
+import { ModelSourcePicker } from "../../uno2/AiModelPicker";
 import {
   getAppModelOptionsForInstance,
   resolveAppModelSelectionForInstance,
@@ -124,7 +127,13 @@ import { useStore } from "../../../store";
 import { HomePlanRoomLine } from "../../chat/PlanRoomNotice";
 import { NewChatFolderPicker } from "../../chat/NewChatFolderPicker";
 import { ProviderModelPicker } from "../../chat/ProviderModelPicker";
-import { modelEffortPickerProps } from "../../chat/ModelEffort";
+import {
+  type ModelEffortTraits,
+  ModelEffortSubmenu,
+  PermissionsMenu,
+  modelEffortPickerProps,
+  modelEffortWord,
+} from "../../chat/ModelEffort";
 import { Skeleton } from "../../ui/skeleton";
 import { FIRST_SNAPSHOT_MAX_WAIT_MS } from "../../../lib/firstSnapshot";
 import { Spinner } from "../../ui/spinner";
@@ -396,6 +405,65 @@ export function HomeComposer({
   const selectedEntry = picker.selection
     ? picker.instanceEntries.find((entry) => entry.instanceId === picker.selection?.instanceId)
     : undefined;
+  // Work 2.0: the model comes first, by where it comes from (the one picker of
+  // 2.0, `AiModelPicker`); the folder and the computer are second.
+  const v2 = useFeatureFlag("unoWorkV2");
+  const modelGroups = useMemo(
+    () =>
+      threadModelGroups(
+        picker.instanceEntries.map((entry) => ({
+          instanceId: String(entry.instanceId),
+          driver: String(entry.driverKind),
+          displayName: entry.displayName,
+          enabled: entry.enabled,
+          installed: entry.installed,
+          signedIn: entry.snapshot.auth.status === "authenticated",
+          email: entry.snapshot.auth.email ?? null,
+          models: entry.models,
+        })),
+      ),
+    [picker.instanceEntries],
+  );
+  const modelPick = picker.selection
+    ? { source: String(picker.selection.instanceId), model: picker.selection.model }
+    : null;
+  // The model's own levels and options, as the v1 picker reads them.
+  const modelTraits: ModelEffortTraits | null =
+    selectedEntry && picker.selection
+      ? {
+          provider: selectedEntry.driverKind,
+          models: selectedEntry.models,
+          model: picker.selection.model,
+          modelOptions: picker.selection.options,
+          prompt: text,
+          onPromptChange: setText,
+          onModelOptionsChange: picker.setOptions,
+        }
+      : null;
+  const v2ModelPicker =
+    v2 && modelPick && !assistant ? (
+      <ModelSourcePicker
+        groups={modelGroups}
+        value={modelPick}
+        line={threadPickLine(modelGroups, modelPick) ?? picker.selection?.model ?? "Model"}
+        onPick={(pick) => {
+          const entry = picker.instanceEntries.find(
+            (item) => String(item.instanceId) === pick.source,
+          );
+          if (entry) picker.pick(entry.instanceId, pick.model);
+          ref.current?.focus();
+        }}
+        testId="home-thread-model"
+        effortWord={modelEffortWord(modelTraits)}
+      >
+        <ModelEffortSubmenu traits={modelTraits} />
+      </ModelSourcePicker>
+    ) : null;
+  // Access mode sits beside the model, as the v1 picker's footer had it.
+  const v2Permissions =
+    v2ModelPicker && !minimal ? (
+      <PermissionsMenu runtimeMode={runtimeMode} onRuntimeModeChange={setRuntimeMode} />
+    ) : null;
 
   const attachFiles = (picked: ReadonlyArray<File>) => {
     if (picked.length === 0) return;
@@ -687,6 +755,8 @@ export function HomeComposer({
               data-testid="home-composer-chips"
             >
               {toolbarStart}
+              {v2ModelPicker}
+              {v2Permissions}
               {assistant ? (
                 // An assistant's chat runs on its own computer, nothing to pick.
                 assistantComputer ? (
@@ -744,7 +814,7 @@ export function HomeComposer({
                   testId="home-folder-chip"
                 />
               )}
-              {picker.selection && !assistant ? (
+              {v2 ? null : picker.selection && !assistant ? (
                 <ProviderModelPicker
                   compact
                   activeInstanceId={picker.selection.instanceId}
@@ -761,17 +831,7 @@ export function HomeComposer({
                   }}
                   onInstanceModelChange={picker.pick}
                   {...modelEffortPickerProps(
-                    selectedEntry
-                      ? {
-                          provider: selectedEntry.driverKind,
-                          models: selectedEntry.models,
-                          model: picker.selection.model,
-                          modelOptions: picker.selection.options,
-                          prompt: text,
-                          onPromptChange: setText,
-                          onModelOptionsChange: picker.setOptions,
-                        }
-                      : null,
+                    modelTraits,
                     minimal ? undefined : { runtimeMode, onRuntimeModeChange: setRuntimeMode },
                   )}
                   triggerVariant="ghost"

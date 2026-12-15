@@ -142,7 +142,7 @@ export function DefaultModelRoles({ environmentId }: { readonly environmentId: E
       : simpleHere && simpleNow
         ? `Now the table's starting point, ${modelSelectionLabel(providers, simpleNow)}.`
         : simpleNow && roles.simple
-          ? "The table's starting point isn't on this computer: Use these, or pick one."
+          ? "The table's starting point isn't on the computer: Use these, or pick one."
           : null,
   ]
     .filter(Boolean)
@@ -216,7 +216,7 @@ export function DefaultModelRoles({ environmentId }: { readonly environmentId: E
                 triggerVariant="outline"
               />
             ) : (
-              <span className="text-xs text-muted-foreground">No AI on this computer yet</span>
+              <span className="text-xs text-muted-foreground">No AI on the computer yet</span>
             )
           }
         />

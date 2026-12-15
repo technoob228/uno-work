@@ -419,7 +419,7 @@ export function chatPlanLimit(input: {
   // stop line, and still look for a computer with room.
   return {
     provider,
-    computerName: here?.name ?? "this computer",
+    computerName: here?.name ?? "the computer",
     resetsAt: textReset,
     alternative: findAlternative({
       currentEnvironmentId: input.currentEnvironmentId,

@@ -122,10 +122,10 @@ export function BellPanel({ onClose }: { onClose: () => void }) {
                   type="button"
                   aria-label={
                     system === "on"
-                      ? "Notifications on this device: on"
+                      ? "Notifications here: on"
                       : system === "blocked"
                         ? "Notifications are blocked in this browser's settings"
-                        : "Notify me on this device"
+                        : "Notify me here"
                   }
                   disabled={system === "blocked"}
                   onClick={() => void setSystemNotifications(system !== "on")}
@@ -140,7 +140,7 @@ export function BellPanel({ onClose }: { onClose: () => void }) {
               )}
             </TooltipTrigger>
             <TooltipPopup side="bottom">
-              {system === "on" ? "Device notifications on" : "Notify me on this device"}
+              {system === "on" ? "Device notifications on" : "Notify me here"}
             </TooltipPopup>
           </Tooltip>
         ) : null}

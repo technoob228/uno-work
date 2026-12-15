@@ -105,7 +105,7 @@ describe("planScopedSettingsPatch", () => {
       defaultRuntimeMode: "full-access",
     });
     expect(plan.serverWrites).toEqual([]);
-    expect(plan.unavailableReason).toBe("This computer is no longer available.");
+    expect(plan.unavailableReason).toBe("The computer is no longer available.");
   });
 
   it("says so when the only computer is off", () => {

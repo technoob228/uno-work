@@ -149,7 +149,7 @@ export function goalFirstPrompt(
     return `Make me a one-page website: ${what || "ask me 3 short questions about it first"}. Publish it on Uno Hosting and send me the link.`;
   }
   if (goal === "bot") {
-    return `Make my Telegram bot: ${what || "ask me what it should do"}. The bot token is already in .env as TELEGRAM_BOT_TOKEN. Keep the bot running 24/7 on this computer, test it, then tell me to write to it.`;
+    return `Make my Telegram bot: ${what || "ask me what it should do"}. The bot token is already in .env as TELEGRAM_BOT_TOKEN. Keep the bot running 24/7 on the computer, test it, then tell me to write to it.`;
   }
   return what ?? "";
 }
@@ -174,7 +174,7 @@ export const NEXT_STEP: Readonly<Record<GoalId, NextStepIdea>> = {
   bot: {
     title: "Save every order the bot takes to a table you own.",
     prompt:
-      "Make my bot save every order to a table on this computer that I can open and download, and send me a short summary every evening.",
+      "Make my bot save every order to a table on the computer that I can open and download, and send me a short summary every evening.",
   },
   own_agent: {
     title: "Let your agent keep working here when your laptop is closed.",

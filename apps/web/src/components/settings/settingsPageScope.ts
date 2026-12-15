@@ -61,7 +61,7 @@ export function settingsPageScope(pathname: string): SettingsPageScope | null {
 export function settingsOwnerLine(owner: SettingsPageOwner, computerLabel: string): string {
   switch (owner) {
     case "account":
-      return "Your plan is the same on every computer. General settings here belong to this device.";
+      return "Your plan is the same on every computer. General settings here belong to this app.";
     case "connectors":
       return `Apps connect through your Uno account, so every computer gets them. Servers of your own stay on ${computerLabel}.`;
     case "this-computer":
@@ -73,7 +73,7 @@ export function settingsOwnerLine(owner: SettingsPageOwner, computerLabel: strin
     case "dev-mode":
       return "Dev mode follows you to every computer.";
     case "device":
-      return "These belong to this app on this device.";
+      return "These belong to this app.";
     case "credentials":
       return "One store for all your computers.";
   }

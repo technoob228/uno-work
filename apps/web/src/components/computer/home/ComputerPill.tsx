@@ -264,7 +264,7 @@ function ComputerPillView({
       />
     );
   }
-  const name = computer?.name ?? switcher.current?.name ?? "This computer";
+  const name = computer?.name ?? switcher.current?.name ?? "The computer";
   // The connection, when it has something to say (null — it's fine).
   const talking = connection && connection.status.kind !== "connected" ? connection.status : null;
   const said = talking?.chip ?? null;

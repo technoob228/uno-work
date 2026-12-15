@@ -52,7 +52,7 @@ export const BROWSER_SOURCE_LABEL_V2: Record<BrowserSource, string> = {
 };
 
 export const BROWSER_SOURCE_DESCRIPTION_V2: Record<BrowserSource, string> = {
-  app: "On this device: you click, the agent sees. Comment and debug",
+  app: "In this app: you click, the agent sees. Comment and debug",
   computer: "On the computer: the agent works, you watch live. Take control any time",
 };
 

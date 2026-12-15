@@ -87,7 +87,7 @@ describe("appPrimaryAction", () => {
       }),
     );
     expect(action).toMatchObject({ kind: "start", label: "Start", machineAppId: null });
-    expect(action.prompt).toContain("Start my-bot on this computer");
+    expect(action.prompt).toContain("Start my-bot on the computer");
   });
 
   it("offers Fix with Uno for an app that failed, by its task name", () => {

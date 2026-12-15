@@ -75,7 +75,7 @@ export function takeHandoff(now = Date.now(), s: Store | null = store()): Pendin
 
 /** The first line of a hand-off message — how the chat recognises one. */
 export const UNO_AI_HANDOFF_OPENING =
-  "Continue my conversation with Uno AI from before this computer existed. Don't ask again what's already settled below.";
+  "Continue my conversation with Uno AI from before the computer existed. Don't ask again what's already settled below.";
 const UNO_AI_HANDOFF_SITES_HEADER = "Already live (published by Uno AI on Uno Hosting):";
 
 export function isUnoAiHandoff(text: string): boolean {
@@ -163,7 +163,7 @@ export function handoffPrompt(input: {
 
   const suggest = items.findLast((i) => i.kind === "suggest");
   if (suggest && suggest.kind === "suggest" && suggest.reason) {
-    lines.push("", `Why I need this computer: ${clip(suggest.reason, 300)}`);
+    lines.push("", `Why I need the computer: ${clip(suggest.reason, 300)}`);
   }
 
   const recent = items
@@ -180,7 +180,7 @@ export function handoffPrompt(input: {
 
   lines.push(
     "",
-    "Now: tell me in 1–2 sentences what you'll set up on this computer for this goal (in my language), then do it step by step. Ask only what you truly can't decide yourself — one question at a time.",
+    "Now: tell me in 1–2 sentences what you'll set up on the computer for this goal (in my language), then do it step by step. Ask only what you truly can't decide yourself — one question at a time.",
   );
   return lines.join("\n");
 }

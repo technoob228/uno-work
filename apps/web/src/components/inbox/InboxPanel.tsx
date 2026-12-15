@@ -235,10 +235,10 @@ function InboxHeaderActions({ unread, hasRead }: { unread: boolean; hasRead: boo
         <HeaderButton
           label={
             system === "on"
-              ? "Notifications on this device: on"
+              ? "Notifications here: on"
               : system === "blocked"
                 ? "Notifications are blocked in this browser's settings"
-                : "Notify me on this device"
+                : "Notify me here"
           }
           disabled={busy || system === "blocked"}
           onClick={() => {

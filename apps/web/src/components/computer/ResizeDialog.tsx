@@ -187,7 +187,7 @@ export function ResizeDialog({
                 </div>
               ) : options.data?.availability !== "ok" || !current || !max || !shape ? (
                 <p className="text-sm text-muted-foreground">
-                  {options.data?.message ?? "Can't read this computer's size right now."}
+                  {options.data?.message ?? "Can't read the computer's size right now."}
                 </p>
               ) : (
                 <>

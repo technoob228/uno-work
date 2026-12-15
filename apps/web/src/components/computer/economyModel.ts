@@ -71,7 +71,7 @@ export function economyShortExplain(
 ): string | null {
   if (!economy) return null;
   if (!economy.enabled) {
-    return "Off: this computer never sleeps by itself. Turn it on and it sleeps when nothing is happening, wakes in about a second, and you don't pay while it sleeps.";
+    return "Off: the computer never sleeps by itself. Turn it on and it sleeps when nothing is happening, wakes in about a second, and you don't pay while it sleeps.";
   }
   const tail = economy.locked ? " The free computer always works this way." : "";
   return `Sleeps after ${idleLabel(economy.idleTimeoutS)} with nothing to do and wakes in about a second. ${ECONOMY_NEVER_MID_WORK} You don't pay while it sleeps.${tail}`;

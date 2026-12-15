@@ -155,7 +155,7 @@ function ScopedRowMarks({
     ) : (
       resetAction
     );
-  const computerLabel = context.target?.label ?? "this computer";
+  const computerLabel = context.target?.label ?? "the computer";
   const inheritance: { state: SettingInheritanceState; summary: string } = mixed
     ? { state: "mixed", summary: "Different across these computers" }
     : source === "project"

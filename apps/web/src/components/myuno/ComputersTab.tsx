@@ -210,7 +210,7 @@ function ComputerRow({
       size="xs"
       variant="ghost"
       className={HOVER_ONLY}
-      title="Open this computer's page in the console"
+      title="Open the computer's page in the console"
       aria-label={`Open ${entry.name} in the console`}
       data-testid="my-uno-open-console"
       onClick={(event) => {

@@ -52,6 +52,7 @@ export function ThisMacPrompt() {
       lifecycle.setThisMacPrompt("ask");
       toastManager.add({
         type: "error",
+        /* this-computer-ok: desktop only — the prompt shows only in the desktop app */
         title: errorText(cause, "Couldn’t set up this Mac. Try again."),
       });
     }
@@ -62,6 +63,7 @@ export function ThisMacPrompt() {
       className="fixed right-6 bottom-6 z-40 flex w-80 flex-col gap-3 rounded-2xl border bg-popover p-4 text-popover-foreground shadow-lg/5"
       data-testid="lc-this-mac-prompt"
       role="dialog"
+      /* this-computer-ok: desktop only — the prompt shows only in the desktop app */
       aria-label="Make this Mac one of your computers?"
     >
       <div className="flex items-start gap-3">
@@ -74,6 +76,7 @@ export function ThisMacPrompt() {
         </span>
         <div className="flex min-w-0 flex-col gap-0.5">
           <span className="text-sm font-medium">
+            {/* this-computer-ok: desktop only — the prompt shows only in the desktop app */}
             {installing ? "Setting up this Mac…" : "Make this Mac one of your computers?"}
           </span>
           <span className="text-xs text-muted-foreground">

@@ -31,7 +31,7 @@ export function HarnessGuideDialog({
               {guidePath ? (
                 <>
                   {" "}
-                  On this machine it is also at <code>{guidePath}</code> — tell your AI to read it
+                  On the computer it is also at <code>{guidePath}</code> — tell your AI to read it
                   and add a harness for you.
                 </>
               ) : null}

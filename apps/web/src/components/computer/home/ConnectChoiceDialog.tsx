@@ -67,7 +67,7 @@ export function ConnectChoiceDialog({
           <div className="flex flex-col gap-2">
             <Choice
               icon={<BotIcon />}
-              title="Use this computer from your AI"
+              title="Use the computer from your AI"
               detail="Claude, ChatGPT, Cursor or Codex work on it over MCP."
               testId="connect-choice-ai"
               onClick={() => pick(onUseFromAi)}

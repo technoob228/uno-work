@@ -58,7 +58,7 @@ export async function blankPptx(fetchImpl: typeof fetch = fetch): Promise<Uint8A
   const response = await fetchImpl(`${officeEngineBase()}${BLANK_PPTX_PATH}`);
   const bytes = response.ok ? new Uint8Array(await response.arrayBuffer()) : null;
   if (!bytes || !isZipArchive(bytes)) {
-    throw new Error("Install Office on this computer first to make presentations.");
+    throw new Error("Install Office on the computer first to make presentations.");
   }
   return bytes;
 }

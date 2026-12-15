@@ -288,7 +288,7 @@ describe("a shared project coming here by itself", () => {
     for (const afterAccept of [true, false]) {
       expect(arrivalWords("notes", "here", afterAccept)).toEqual({
         type: "success",
-        title: "notes is on this computer",
+        title: "notes is on the computer",
         description: SHARED_PROJECT_HERE,
       });
     }

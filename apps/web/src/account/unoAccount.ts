@@ -284,7 +284,7 @@ export const interfaceUnoCloud = {
       accountRequest("POST", `/api/v1/boxes/${input.boxId}/work/session`, {}),
     );
     const connection = parseUnoBoxConnection(raw, input.boxId);
-    if (!connection) throw new Error("Uno did not return a link to this computer.");
+    if (!connection) throw new Error("Uno did not return a link to the computer.");
     return connection;
   },
   createBox: async (input: UnoCloudCreateBoxInput): Promise<UnoCloudCreateBoxResult> => {
@@ -328,7 +328,7 @@ export const interfaceUnoCloud = {
   },
   createBoxStatus: async (input: UnoCloudCreateBoxStatusInput): Promise<UnoBoxCreateJobStatus> => {
     const record = createJobs.get(input.jobId);
-    if (!record) throw new Error("This computer is no longer being created here. Check the list.");
+    if (!record) throw new Error("The computer is no longer being created here. Check the list.");
     return record.status;
   },
 };

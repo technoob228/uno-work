@@ -63,7 +63,7 @@ describe("PLAIN_TERMS", () => {
       "A note the agent reads before every task in this project.",
     );
     expect(plainLabel("projectFolder")).toBe("Project folder");
-    expect(plainExplanation("projectFolder")).toBe("The agent's workspace on this machine.");
+    expect(plainExplanation("projectFolder")).toBe("The agent's workspace on the computer.");
     expect(plainLabel("snapshot")).toBe("Snapshot");
     expect(plainLabel("myMachines")).toBe("All computers");
     expect(plainLabel("agentSetup")).toBe("Agent setup");

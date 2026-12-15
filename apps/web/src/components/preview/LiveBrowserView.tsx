@@ -190,7 +190,7 @@ export function LiveBrowserView({ file, mine = false }: { file: PreviewFile; min
   );
 
   if (!environmentId || !pageId) {
-    return <Placeholder text="This computer isn't connected." />;
+    return <Placeholder text="The computer isn't connected." />;
   }
   if (!state || !api) {
     return <Placeholder text="Connecting to the computer's browser…" />;
@@ -295,7 +295,7 @@ export function browserMachineName(
   environmentLabel: string | null | undefined,
   daemonMachine: string | null | undefined,
 ): string {
-  return personMachineName(environmentLabel) ?? personMachineName(daemonMachine) ?? "this computer";
+  return personMachineName(environmentLabel) ?? personMachineName(daemonMachine) ?? "the computer";
 }
 
 function hostOf(server: string): string {
@@ -500,7 +500,7 @@ function BrowserSetupView({
       <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm">
         <MonitorIcon className="size-6 text-muted-foreground" />
         <div className="max-w-sm text-muted-foreground">
-          This computer's browser isn't set up yet. It takes about a minute, once.
+          The computer's browser isn't set up yet. It takes about a minute, once.
         </div>
         <Button size="sm" disabled={retrying} onClick={() => void retry()}>
           Set up the browser
@@ -515,7 +515,7 @@ function BrowserSetupView({
         Setting up the browser… {formatWait(setup.secondsLeft ?? 45)}
       </div>
       <div className="max-w-sm text-muted-foreground">
-        {setup.step ? `${setup.step}. ` : ""}This happens once on this computer. The page opens by
+        {setup.step ? `${setup.step}. ` : ""}This happens once on the computer. The page opens by
         itself when it's ready — you can keep working.
       </div>
     </div>

@@ -181,7 +181,7 @@ function OwnComputerLine(props: { readonly member: TeamMember; readonly onMove: 
   }
   return (
     <span className="text-sm">
-      Next to you on {props.member.computerLabel || "this computer"}
+      Next to you on {props.member.computerLabel || "the computer"}
       <span className="ml-2 text-xs text-muted-foreground">full access can run anywhere</span>
     </span>
   );
@@ -558,7 +558,7 @@ function AssistantProfileMock(props: {
                   Takes tasks only from you · lives on{" "}
                   {profile.ownComputer
                     ? `${profile.ownComputer}, its own computer`
-                    : member.computerLabel || "this computer"}
+                    : member.computerLabel || "the computer"}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">

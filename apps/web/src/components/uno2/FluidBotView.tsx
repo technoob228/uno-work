@@ -103,6 +103,7 @@ import { SidebarInset, useOptionalSidebar } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
 import { BotAccessKeyCard, BotAccessKeyDialog, botServiceHost } from "./BotAccessKey";
 import { BotCards, type BotPromptSender, choiceAnswer } from "./BotCards";
+import { BotModelLine } from "./AiModelPicker";
 import { BotComposer, StarterPrompts } from "./BotComposer";
 import { CreateBotDialog, ImportHermesDialog } from "./BotDialogs";
 import { BotPanelToggle, useRegisterBotPanelDocs } from "./BotDocsMenu";
@@ -1428,6 +1429,7 @@ export function FluidBotView(props: {
                 onRemoveQuote={(id) => setQuotes((prev) => prev.filter((item) => item.id !== id))}
                 docked={isFocusMode}
               />
+              {isFocusMode ? null : <BotModelLine bot={activeBot} />}
             </div>
           </div>
         ) : null}

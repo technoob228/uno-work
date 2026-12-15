@@ -96,7 +96,7 @@ export function resolveSettingsScope(
 
   const environment = environments.find((candidate) => candidate.environmentId === search.machine);
   if (search.machine && !environment) {
-    return unavailable("environment-missing", "This computer is no longer available.");
+    return unavailable("environment-missing", "The computer is no longer available.");
   }
 
   if (search.project) {
@@ -106,7 +106,7 @@ export function resolveSettingsScope(
       (member) => search.machine === undefined || member.environmentId === search.machine,
     );
     if (members.length === 0) {
-      return unavailable("checkout-missing", "This project isn't on this computer.");
+      return unavailable("checkout-missing", "This project isn't on the computer.");
     }
     return {
       kind: "project",

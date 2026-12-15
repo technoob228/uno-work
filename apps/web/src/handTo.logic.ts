@@ -323,5 +323,5 @@ export const HAND_TO_COPY = {
   asleep: "asleep, wakes up to take it",
   handledBy: (title: string, computer: string | null | undefined) =>
     computer ? `Handled by “${title}” on ${computer}` : `Handled by “${title}”`,
-  handlesChatsNote: "It handles chats itself, so it stays on this computer",
+  handlesChatsNote: "It handles chats itself, so it stays on the computer",
 } as const;

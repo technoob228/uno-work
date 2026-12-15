@@ -223,7 +223,7 @@ export function matchesQuery(entry: ComputerEntry, query: string): boolean {
     entry.name,
     entry.box?.note ?? "",
     entry.work ? "uno work" : ROLE_LABEL[entry.role],
-    entry.local ? "this mac this computer" : "",
+    entry.local ? "my mac my computer your mac your computer local" : "",
     ...entry.apps.map((app) => app.name),
     ...entry.addresses,
   ]

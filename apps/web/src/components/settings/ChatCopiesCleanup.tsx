@@ -214,7 +214,7 @@ function ChatCopiesCleanup({ environmentId }: { readonly environmentId: Environm
             title="Clean up now"
             description={
               report === null
-                ? "No cleanup has run since this computer started."
+                ? "No cleanup has run since the computer started."
                 : reportHeadline(report)
             }
             control={

@@ -87,7 +87,7 @@ export function fixPrompt(tile: ProgramTile): string {
 }
 
 export function startPrompt(tile: ProgramTile): string {
-  return `Start ${spokenName(tile)} on this computer and make sure it starts again after a restart.`;
+  return `Start ${spokenName(tile)} on the computer and make sure it starts again after a restart.`;
 }
 
 export function tokenPrompt(tile: ProgramTile): string {

@@ -119,7 +119,7 @@ export function KeyboardSettings({ embedded = false }: { readonly embedded?: boo
       toastManager.add({
         type: "error",
         title: "Couldn't save the keys",
-        description: "Update Uno Work on this computer and try again.",
+        description: "Update Uno Work on the computer and try again.",
       });
     }
   }, []);

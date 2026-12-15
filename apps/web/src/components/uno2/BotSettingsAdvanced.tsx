@@ -1,29 +1,21 @@
 /**
  * Advanced (folded) of a bot's Settings: everything typed by hand rather than
  * picked — its instructions as text (role, character, duties), the folders of
- * its projects on a computer, the routing rules it had before the three rows
- * of "How it works" ("Extra rules": kept as they are, they win for matching
- * tasks; effort can be changed or a rule removed; a model outside the three
- * choices is shown as it is, flagged), the way it goes online (its computer's
+ * its projects on a computer, the way it goes online (its computer's
  * own way, or Uno's in Uno cloud — the bot's own AI plan pick waits behind
- * `BOT_OWN_AI_CONNECTION`), Import and Delete (asks first).
+ * `BOT_OWN_AI_CONNECTION`), Import and Delete (asks first). Which model does
+ * what is only in "How it works" — the bot's older extra rules stay on the
+ * bot untouched but are no second routing screen (Misha 14.12).
  *
  * @module components/uno2/BotSettingsAdvanced
  */
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronDownIcon, ChevronRightIcon, PlusIcon, XIcon } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
-import {
-  BOT_OWN_AI_CONNECTION,
-  buildRoutingRules,
-  describeExtraRule,
-  EFFORT_WORDS,
-  parseBotRouting,
-  withBotConnection,
-} from "../../uno2/botRouting.logic";
+import { BOT_OWN_AI_CONNECTION, withBotConnection } from "../../uno2/botRouting.logic";
 import { type BotConnectionChoice, botConnectionValue } from "../../uno2/connectionExits.logic";
-import type { BotProfile, BotRoutingEffort, BotRoutingRule } from "../../uno2/types";
+import type { BotProfile } from "../../uno2/types";
 import { useBotMutations, useConnectedComputers } from "../../uno2/useUno2Data";
 import {
   AlertDialog,
@@ -36,10 +28,8 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
-import { friendlyModelLabel } from "./BotTaskTrace";
 import { ImportHermesDialog } from "./BotDialogs";
 import {
   botComputer,
@@ -57,8 +47,6 @@ const splitLines = (text: string) =>
     .split("\n")
     .map((item) => item.trim())
     .filter(Boolean);
-
-const EFFORTS: readonly BotRoutingEffort[] = ["low", "medium", "high", "max"];
 
 function InstructionsForm(props: { readonly bot: BotProfile }) {
   const { bot } = props;
@@ -231,115 +219,6 @@ function FoldersForm(props: { readonly bot: BotProfile }) {
         )}
       </div>
     </form>
-  );
-}
-
-const EFFORT_VALUES = ["", ...EFFORTS] as const;
-
-function EffortSelect(props: {
-  readonly rule: BotRoutingRule;
-  readonly disabled: boolean;
-  readonly onChange: (effort: BotRoutingEffort | "") => void;
-}) {
-  return (
-    <Select
-      value={props.rule.effort ?? ""}
-      disabled={props.disabled}
-      onValueChange={(value) => {
-        if (value !== null) props.onChange(value as BotRoutingEffort | "");
-      }}
-    >
-      <SelectTrigger size="sm" aria-label={`Effort for ${props.rule.task_type}`} className="w-36">
-        <SelectValue>
-          {(value: BotRoutingEffort | "") => `Effort · ${EFFORT_WORDS[value ?? ""]}`}
-        </SelectValue>
-      </SelectTrigger>
-      <SelectPopup align="end" alignItemWithTrigger={false}>
-        {EFFORT_VALUES.map((effort) => (
-          <SelectItem key={effort || "auto"} value={effort}>
-            {EFFORT_WORDS[effort]}
-          </SelectItem>
-        ))}
-      </SelectPopup>
-    </Select>
-  );
-}
-
-function CustomRules(props: { readonly bot: BotProfile }) {
-  const { bot } = props;
-  const { updateBot } = useBotMutations();
-  const plans = useAiPlans();
-  const parsed = useMemo(() => parseBotRouting(bot.routing_rules), [bot.routing_rules]);
-
-  const saveExtras = async (extras: readonly BotRoutingRule[]) => {
-    try {
-      await updateBot.mutateAsync({
-        botId: bot.id,
-        patch: {
-          routing_rules: buildRoutingRules(parsed.choice, extras, plans, parsed.connections),
-        },
-      });
-    } catch (error) {
-      toastManager.add({ type: "error", title: "Not saved", description: errorText(error) });
-    }
-  };
-
-  if (parsed.extras.length === 0) {
-    return (
-      <p className="px-5 py-3.5 text-[13px] text-muted-foreground" data-testid="bot-custom-rules">
-        No extra rules. The three choices in "How it works" decide.
-      </p>
-    );
-  }
-  return (
-    <div className="divide-y divide-border" data-testid="bot-custom-rules">
-      <p className="px-5 py-3 text-xs text-muted-foreground">
-        Extra rules for specific kinds of tasks. The three choices above cover everything else.
-      </p>
-      {parsed.extras.map((rule, index) => {
-        const described = describeExtraRule(rule, friendlyModelLabel);
-        return (
-          <Uno2Row
-            key={`${rule.task_type}|${rule.tier}|${rule.model ?? ""}|${rule.note ?? ""}`}
-            testId={`bot-custom-rule-${index}`}
-            title={rule.task_type}
-            description={
-              <>
-                {described.line}
-                {described.outsideChoices ? (
-                  <span className="text-muted-foreground/70" data-testid="bot-rule-outside">
-                    {" "}
-                    · Not in your three choices
-                  </span>
-                ) : null}
-              </>
-            }
-            trailing={
-              <>
-                <EffortSelect
-                  rule={rule}
-                  disabled={updateBot.isPending}
-                  onChange={(value) => {
-                    const { effort: _drop, ...rest } = rule;
-                    const changed: BotRoutingRule = value ? { ...rest, effort: value } : rest;
-                    void saveExtras(
-                      parsed.extras.map((item, at) => (at === index ? changed : item)),
-                    );
-                  }}
-                />
-                <TextAction
-                  aria-label={`Remove rule ${rule.task_type}`}
-                  disabled={updateBot.isPending}
-                  onClick={() => void saveExtras(parsed.extras.filter((_, at) => at !== index))}
-                >
-                  Remove
-                </TextAction>
-              </>
-            }
-          />
-        );
-      })}
-    </div>
   );
 }
 
@@ -580,9 +459,6 @@ export function BotAdvancedSection(props: { readonly bot: BotProfile }) {
           </Uno2Section>
           <Uno2Section label="Folders">
             <FoldersForm bot={bot} />
-          </Uno2Section>
-          <Uno2Section label="Extra rules">
-            <CustomRules bot={bot} />
           </Uno2Section>
           <Uno2Section label="Goes online through" testId="bot-settings-network">
             <BotNetwork bot={bot} />

@@ -978,7 +978,7 @@ function OpenCommandPaletteDialog() {
           value: `action:add-project:${environmentId}:upload`,
           searchTerms: ["upload", "folder", "computer", "files", "copy"],
           title: "Upload a folder",
-          description: "Copy a folder from this computer to the machine",
+          description: "Copy a folder from your device to the computer",
           icon: <FolderUpIcon className={ITEM_ICON_CLASS} />,
           run: async () => {
             pickFolderForUpload((files) => {
@@ -1106,9 +1106,9 @@ function OpenCommandPaletteDialog() {
     (option) => ({
       kind: "action",
       value: `action:add-project:environment:${option.environmentId}`,
-      searchTerms: [option.label, option.environmentId, option.isPrimary ? "this device" : ""],
+      searchTerms: [option.label, option.environmentId, option.isPrimary ? "main" : ""],
       title: option.label,
-      description: option.isPrimary ? "This device" : option.environmentId,
+      description: option.isPrimary ? "Main" : option.environmentId,
       icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
       keepOpen: true,
       run: async () => {
@@ -1421,7 +1421,7 @@ function OpenCommandPaletteDialog() {
       value: "action:upload-into-project",
       searchTerms: ["upload", "files", "folder", "copy", "загрузить", "файлы", "папку"],
       title: "Upload files into project",
-      description: "Open the file browser to upload from this computer",
+      description: "Open the file browser to upload from your device",
       icon: <FolderUpIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         openEnvironmentFileBrowser({

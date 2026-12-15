@@ -486,8 +486,8 @@ export function TeamMail(props: {
         </div>
         <p className="mt-0.5 text-xs text-muted-foreground">
           {member.isUno
-            ? "This computer's mailbox. Every assistant here has its own address in it."
-            : `Its own address in this computer's mailbox — letters to it reach only ${name}. Its letters go out from ${view.computerAddress} with its name.`}
+            ? "The computer's mailbox. Every assistant here has its own address in it."
+            : `Its own address in the computer's mailbox — letters to it reach only ${name}. Its letters go out from ${view.computerAddress} with its name.`}
         </p>
       </FieldRow>
       <FieldRow label="On">
@@ -701,7 +701,7 @@ export function TeamWorksOn(props: { readonly member: TeamMember }) {
   });
   const wish = worksOnWishLine(member.summary?.team?.team.worksOnWish ?? null);
   const name = member.profile.name;
-  const hereLabel = member.computerLabel || here?.box?.name || here?.label || "this computer";
+  const hereLabel = member.computerLabel || here?.box?.name || here?.label || "the computer";
 
   /** The whole assistant (folder, settings, bot, reminders, automations) — 10.11. */
   const moveWhole = async (environmentId: string, label: string) => {
@@ -944,7 +944,7 @@ export function TeamWorksOn(props: { readonly member: TeamMember }) {
         <p className="border-t border-border/70 px-3 py-2 text-xs text-muted-foreground">
           {canMove(member.environmentId)
             ? "Connect another cloud computer to Uno Work to move Uno there."
-            : "Uno moves once this computer's Uno Work updates (it updates itself on restart)."}
+            : "Uno moves once the computer's Uno Work updates (it updates itself on restart)."}
         </p>
       ) : wish ? (
         <p className="border-t border-border/70 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">

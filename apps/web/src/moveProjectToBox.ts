@@ -139,6 +139,6 @@ export function describeMoveProjectResult(result: MoveProjectToBoxResult): strin
   ];
   if (result.envCopied) parts.push(".env copied");
   else if (result.envSkippedReason) parts.push(`.env not copied (${result.envSkippedReason})`);
-  if (result.mode === "clone") parts.push("uncommitted changes stayed on this machine");
+  if (result.mode === "clone") parts.push("uncommitted changes stayed on the computer");
   return `${parts.join(" · ")}.`;
 }

@@ -385,7 +385,7 @@ describe("computerStatusLine", () => {
 
 describe("disconnectNote", () => {
   it("says when the helper leaves", () => {
-    expect(disconnectNote({ online: true })).toMatch(/removes itself from this computer/);
+    expect(disconnectNote({ online: true })).toMatch(/removes itself from your computer/);
     expect(disconnectNote({ online: false })).toMatch(/next online/);
   });
 });

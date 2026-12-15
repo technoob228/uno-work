@@ -62,9 +62,7 @@ const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
 /** Shown where an action can only ever act on the machine running the app. */
 function LocalOnlyNote({ what }: { readonly what: string }) {
   return (
-    <span className="mt-1 block text-muted-foreground">
-      {what} is available on this device only.
-    </span>
+    <span className="mt-1 block text-muted-foreground">{what} works only in the desktop app.</span>
   );
 }
 
@@ -206,7 +204,7 @@ export function EnvironmentGeneralSettings({
 
         <SettingsRow
           title="API key"
-          description="Used by Uno Code on this machine to call the Uno LLM Gateway. Stored in plain text on that machine's disk."
+          description="Used by Uno Code on the computer to call the Uno LLM Gateway. Stored in plain text on that machine's disk."
           resetAction={
             unoApiKey.length > 0 ? (
               <SettingResetButton
@@ -318,7 +316,7 @@ export function EnvironmentGeneralSettings({
         {supportsAgentThreads ? (
           <SettingsRow
             title="Chats can create chats in other projects"
-            description="An agent in a chat can start new chats and hand work to them. Off: only in its own project. On: in any project on this machine."
+            description="An agent in a chat can start new chats and hand work to them. Off: only in its own project. On: in any project on the computer."
             resetAction={
               settings.agentThreadsScope !== DEFAULT_UNIFIED_SETTINGS.agentThreadsScope ? (
                 <SettingResetButton
@@ -380,7 +378,7 @@ export function EnvironmentGeneralSettings({
 
         <SettingsRow
           title="Text generation model"
-          description="Model this machine uses for generated commit messages, PR titles, and similar Git text."
+          description="Model the computer uses for generated commit messages, PR titles, and similar Git text."
           resetAction={
             isTextGenerationDirty ? (
               <SettingResetButton
@@ -456,10 +454,10 @@ export function EnvironmentGeneralSettings({
         />
       </SettingsSection>
 
-      <SettingsSection title="Files on this machine">
+      <SettingsSection title="Files on the computer">
         <SettingsRow
           title="Keybindings"
-          description="The persisted `keybindings.json` this machine reads."
+          description="The persisted `keybindings.json` the computer reads."
           status={
             <>
               <span className="block break-all font-mono text-[11px] text-foreground">

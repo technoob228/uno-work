@@ -13,8 +13,9 @@
 import { type FormEvent, type ReactNode, useState } from "react";
 
 import { cn } from "../../lib/utils";
-import { defaultRoutingRules } from "../../uno2/botRouting.logic";
+import { botRulesFromSetup } from "../../uno2/aiSetup.logic";
 import type { ImportHermesInput } from "../../uno2/types";
+import { useAccountAiSetup } from "../../uno2/useAiSetup";
 import { useBotMutations, useFluidBots } from "../../uno2/useUno2Data";
 import {
   Dialog,
@@ -27,7 +28,7 @@ import {
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
-import { ProjectChips, RoleChips, useAiPlans } from "./BotSettingsChoices";
+import { ProjectChips, RoleChips } from "./BotSettingsChoices";
 import {
   type BotRoleChoice,
   type BotRoleId,
@@ -70,7 +71,7 @@ export function CreateBotDialog(props: {
 }) {
   const { createBot } = useBotMutations();
   const { bots } = useFluidBots({ enabled: props.open });
-  const plans = useAiPlans();
+  const ai = useAccountAiSetup();
   const [role, setRole] = useState<BotRoleId>(DEFAULT_BOT_ROLE);
   // null: the suggested name for the picked role is filled in until the person types.
   const [name, setName] = useState<string | null>(null);
@@ -102,7 +103,8 @@ export function CreateBotDialog(props: {
         projects,
         allowed_computers: ["*"],
         worker_tier: "coder",
-        routing_rules: defaultRoutingRules(plans),
+        // A new bot follows the account's setup (Settings → AI).
+        routing_rules: botRulesFromSetup(ai.setup, ai.plans, { followsAccount: true }),
       });
       toastManager.add({ type: "success", title: `${created.name} is ready` });
       props.onOpenChange(false);

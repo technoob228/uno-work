@@ -166,7 +166,7 @@ function useAssistantModel(environmentId: EnvironmentId | null) {
 
 function useMachineLabel(environmentId: EnvironmentId | null): string {
   const rows = useMachineRows();
-  return rows.find((row) => row.environmentId === environmentId)?.label ?? "this computer";
+  return rows.find((row) => row.environmentId === environmentId)?.label ?? "the computer";
 }
 
 /**
@@ -431,7 +431,7 @@ function AssistantsViewMvp() {
                 <p className="text-sm text-muted-foreground">
                   {localAssistants.isLoading
                     ? "Loading…"
-                    : "This assistant isn't on this computer any more."}
+                    : "This assistant isn't on the computer any more."}
                 </p>
               )
             ) : search.view === "assistant" ? (
@@ -459,7 +459,7 @@ function AssistantsViewMvp() {
                   <div className="min-w-0 flex-1">
                     <h1 className="text-xl font-semibold tracking-tight">Assistants</h1>
                     <p className="text-sm text-muted-foreground">
-                      They live on this computer and open only the apps you allow. Give one its own
+                      They live on the computer and open only the apps you allow. Give one its own
                       computer when it reads other people's emails or sites.
                     </p>
                   </div>
@@ -528,8 +528,8 @@ function EmptyAssistants({ loading, onCreate }: { loading: boolean; onCreate: ()
         </h1>
         <p className="text-sm text-muted-foreground">
           Describe it in one sentence: it keeps your inbox in order, tracks your invoices or
-          prepares your next video. It lives on this computer, or on its own, and opens only the
-          apps you allow.
+          prepares your next video. It lives on the computer, or on its own, and opens only the apps
+          you allow.
         </p>
       </div>
       <Button onClick={onCreate} disabled={loading} data-testid="assistants-empty-create">
@@ -561,7 +561,7 @@ function DeletedAssistants({
       toastManager.add({
         type: "error",
         title: `Couldn't restore ${assistant.title}`,
-        description: errorText(cause, "This computer didn't answer."),
+        description: errorText(cause, "The computer didn't answer."),
       });
     } finally {
       setRestoring(null);
@@ -679,7 +679,7 @@ function LocalAssistantRow({
           ) : null}
         </span>
         <span className="block truncate text-xs text-muted-foreground">
-          {channels.length > 0 ? `${channels.join(" · ")} · ` : ""}On this computer · {machineLabel}
+          {channels.length > 0 ? `${channels.join(" · ")} · ` : ""}On the computer · {machineLabel}
         </span>
       </span>
       <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
@@ -856,7 +856,7 @@ function CreateAssistant({
       toastManager.add({
         type: "error",
         title: "Couldn't create the assistant",
-        description: errorText(cause, "This computer didn't answer."),
+        description: errorText(cause, "The computer didn't answer."),
       });
     } finally {
       setSaving(false);
@@ -1102,7 +1102,7 @@ function AssistantCard({
       toastManager.add({
         type: "error",
         title: paused ? "Couldn't pause" : "Couldn't turn it back on",
-        description: errorText(cause, "This computer didn't answer."),
+        description: errorText(cause, "The computer didn't answer."),
       });
     } finally {
       setBusy(false);
@@ -1158,7 +1158,7 @@ function AssistantCard({
       toastManager.add({
         type: "error",
         title: "Couldn't delete the assistant",
-        description: errorText(cause, "This computer didn't answer."),
+        description: errorText(cause, "The computer didn't answer."),
       });
     } finally {
       setBusy(false);

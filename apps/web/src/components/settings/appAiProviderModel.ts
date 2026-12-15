@@ -34,14 +34,14 @@ export function storeAiLine(ai: UnoAppAiUse): string {
 export function installAiLines(ai: UnoAppAiUse): string[] {
   const limit = formatLimit(ai.limitUsd ?? APP_SDK_DEFAULT_LIMIT_USD);
   const lines = [
-    `Uses this computer's AI for ${aiUsesWords(ai)} — through Uno AI, no key of its own.`,
+    `Uses the computer's AI for ${aiUsesWords(ai)} — through Uno AI, no key of its own.`,
     `It may spend up to ${limit} of your Uno AI credits a month; past that it waits for the 1st or for you to raise the limit.`,
   ];
   if (ai.tasks) {
     lines.push("Its jobs appear as chats you can watch and stop.");
   }
   lines.push(
-    "Change the limit, switch it to AI on this computer or your own key, or turn it off in Settings → Apps.",
+    "Change the limit, switch it to AI on the computer or your own key, or turn it off in Settings → Apps.",
   );
   return lines;
 }
@@ -113,7 +113,7 @@ export function providerOptions(
     seen.add(value);
     out.push({
       value,
-      label: `${endpoint.label} on this computer`,
+      label: `${endpoint.label} on the computer`,
       hint: endpoint.reachable
         ? `${endpoint.models.length} model${endpoint.models.length === 1 ? "" : "s"} · free, no limit`
         : "Not answering right now",
@@ -195,7 +195,7 @@ export function providersSummary(providers: AppAiProviders | undefined): string 
   const parts: string[] = [providers.unoConnected ? "Uno AI" : "Uno AI (not connected)"];
   for (const endpoint of providers.local.filter((e) => e.reachable && e.detected)) {
     parts.push(
-      `${endpoint.label} on this computer${endpoint.models.length > 0 ? ` (${endpoint.models.slice(0, 3).join(", ")}${endpoint.models.length > 3 ? "…" : ""})` : ""}`,
+      `${endpoint.label} on the computer${endpoint.models.length > 0 ? ` (${endpoint.models.slice(0, 3).join(", ")}${endpoint.models.length > 3 ? "…" : ""})` : ""}`,
     );
   }
   if (providers.personal.length > 0) parts.push("Personal AI");
@@ -255,7 +255,7 @@ export function addAiPrompt(target: AddAiTarget): string {
     target.hasAi
       ? `It already has an "ai" block in ${manifest}; keep it.`
       : `Add "ai": {"chat": true} to ${manifest} so it gets its own AI token and shows "Uses AI" to me.`,
-    'Use the Uno App SDK (not an API key): put a chat into the app\'s main page with the <uno-chat> component and its backend helper (chatHandler in Node, chat_sse in Python), with a short system prompt that knows what this app is about and the data it shows. Keep "model": "default" so I can switch the app between Uno AI, AI on this computer and my own key in Settings → Apps.',
-    "Check ~/.uno/ai-providers.md for what AI this computer has. Restart the app when done, and tell me in two sentences what it can do now.",
+    'Use the Uno App SDK (not an API key): put a chat into the app\'s main page with the <uno-chat> component and its backend helper (chatHandler in Node, chat_sse in Python), with a short system prompt that knows what this app is about and the data it shows. Keep "model": "default" so I can switch the app between Uno AI, AI on the computer and my own key in Settings → Apps.',
+    "Check ~/.uno/ai-providers.md for what AI the computer has. Restart the app when done, and tell me in two sentences what it can do now.",
   ].join("\n");
 }

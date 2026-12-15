@@ -52,7 +52,7 @@ export function SkillsAddOwn({
 
   const run = async (kind: Exclude<Busy, null>, stage: () => Promise<SkillsStageResult | null>) => {
     if (!environmentId) {
-      setError("Couldn't reach this computer. Give it a moment and try again.");
+      setError("Couldn't reach the computer. Give it a moment and try again.");
       return;
     }
     setBusy(kind);
@@ -170,7 +170,7 @@ export function SkillsAddOwn({
               data-testid="setup-add-skill-laptop"
             >
               {busy === "laptop" ? <Loader2Icon className="size-3 animate-spin" /> : null}
-              Import from this computer
+              Import from the computer
             </Button>
           </>
         ) : (

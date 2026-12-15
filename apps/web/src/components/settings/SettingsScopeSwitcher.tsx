@@ -43,10 +43,8 @@ export const MACHINE_STATUS_DOT: Readonly<Record<MachineStatus, string>> = {
 const APP_CHOICE_VALUE = "app";
 
 /** What this copy of the app is called in the scope list. */
-export function appScopeLabel(platform: string | undefined = navigator.platform): string {
-  if (platform.startsWith("Mac")) return "Uno Work on this Mac";
-  if (platform.startsWith("Win")) return "Uno Work on this PC";
-  return "Uno Work on this device";
+export function appScopeLabel(): string {
+  return "How Uno Work looks and works";
 }
 
 export function MachineStatusDot({

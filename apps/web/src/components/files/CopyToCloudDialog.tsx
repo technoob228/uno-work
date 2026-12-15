@@ -60,7 +60,7 @@ export function CopyToCloudDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            A copy goes to your account's Cloud storage; the original stays on this computer. Hidden
+            A copy goes to your account's Cloud storage; the original stays on the computer. Hidden
             files (like .env) are never copied.
           </DialogDescription>
         </DialogHeader>

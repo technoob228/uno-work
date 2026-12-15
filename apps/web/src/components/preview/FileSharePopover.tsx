@@ -54,7 +54,7 @@ async function uploadSharedCopy(environmentId: EnvironmentId, path: string) {
   const api = filesApi(environmentId);
   const drive = await api.driveState();
   if (!drive.available || drive.bucketId === null) {
-    throw new Error(drive.message ?? "Cloud storage isn't available on this computer.");
+    throw new Error(drive.message ?? "Cloud storage isn't available on the computer.");
   }
   const result = await api.cloudCopyToCloud({
     paths: [path],
@@ -124,7 +124,7 @@ export function FileSharePopover({
 
   const create = useMutation({
     mutationFn: async (linkPassword: string | null): Promise<string> => {
-      if (!environmentId) throw new Error("This computer isn't connected.");
+      if (!environmentId) throw new Error("The computer isn't connected.");
       const api = filesApi(environmentId);
       if (route === "cloud-copy") {
         setPhase("uploading");
@@ -157,7 +157,7 @@ export function FileSharePopover({
         ...(editable ? { access: canEdit ? "edit" : "view" } : {}),
       });
       const url = shareUrl(base, share.urlPath);
-      if (!url) throw new Error("This computer's public address isn't known yet.");
+      if (!url) throw new Error("The computer's public address isn't known yet.");
       return url;
     },
     onSettled: () => setPhase("idle"),
@@ -165,7 +165,7 @@ export function FileSharePopover({
 
   const update = useMutation({
     mutationFn: async () => {
-      if (!environmentId) throw new Error("This computer isn't connected.");
+      if (!environmentId) throw new Error("The computer isn't connected.");
       await uploadSharedCopy(environmentId, path);
     },
   });

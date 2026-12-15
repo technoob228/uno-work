@@ -126,7 +126,7 @@ export type UseThisComputerPhase =
   | { readonly kind: "linking" };
 
 export function localDaemonEnvironmentLabel(daemon: Pick<LocalDaemonDescriptor, "label">) {
-  return `This computer (${daemon.label})`;
+  return `Your computer (${daemon.label})`;
 }
 
 export function useUseThisComputer() {
@@ -171,7 +171,7 @@ export function useUseThisComputer() {
               stackedThreadToast({
                 type: "error",
                 title: "Denied on the computer",
-                description: "Uno Work on this computer did not allow the browser to use it.",
+                description: "Uno Work on your computer did not allow the browser to use it.",
               }),
             );
             return;
@@ -179,7 +179,7 @@ export function useUseThisComputer() {
             toastManager.add(
               stackedThreadToast({
                 type: "error",
-                title: "No answer — is Uno Work open on this computer?",
+                title: "No answer — is Uno Work open on your computer?",
                 description: "Open the Uno Work app, then try again.",
               }),
             );
@@ -188,7 +188,7 @@ export function useUseThisComputer() {
             toastManager.add(
               stackedThreadToast({
                 type: "error",
-                title: "Could not ask this computer",
+                title: "Could not ask your computer",
                 description: outcome.message,
               }),
             );
@@ -206,7 +206,7 @@ export function useUseThisComputer() {
         toastManager.add(
           stackedThreadToast({
             type: "success",
-            title: "This computer is ready",
+            title: "Your computer is ready",
             description: `${record.label} is now one of your machines.`,
           }),
         );
@@ -215,7 +215,7 @@ export function useUseThisComputer() {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Could not connect this computer",
+            title: "Could not connect your computer",
             description: error instanceof Error ? error.message : String(error),
           }),
         );

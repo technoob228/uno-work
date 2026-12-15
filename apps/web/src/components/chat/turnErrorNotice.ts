@@ -32,6 +32,6 @@ export const TURN_ERROR_COPY = {
   restart: "Stopped by a restart. Send a message to continue.",
   /** The agent itself didn't start: Fix Work can't help then, a person can. */
   agentDown:
-    "The agent didn't start on this computer. Your message is safe. Write to us and we'll fix it.",
+    "The agent didn't start on the computer. Your message is safe. Write to us and we'll fix it.",
   retry: "Try again",
 } as const;

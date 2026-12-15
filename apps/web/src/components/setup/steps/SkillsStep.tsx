@@ -171,7 +171,7 @@ function SkillRow({
         )}
         onClick={() => void toggle()}
         disabled={pending || status.isPending || !available}
-        title={available ? undefined : "Update Uno Work on this computer to add it"}
+        title={available ? undefined : "Update Uno Work on the computer to add it"}
       >
         {pending ? (
           <Loader2Icon className="size-3.5 animate-spin" />

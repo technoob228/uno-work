@@ -138,7 +138,7 @@ function ConnectorsSettingsV1() {
   const myComputers = useMyComputers(primaryEnvironmentId);
   const primaryLabel =
     useMachineRows().find((row) => row.environmentId === primaryEnvironmentId)?.label ??
-    "this computer";
+    "the computer";
   const [details, setDetails] = useState(false);
   const connected = items.filter((item) => item.connected);
   const names = connected
@@ -190,7 +190,7 @@ function ConnectorsSettingsV1() {
             </p>
             <p className="text-muted-foreground">
               Servers you add here (<code className="font-mono">settings.mcpServers</code>) live on
-              this computer only and reach every chat on it, except an assistant held to its
+              the computer only and reach every chat on it, except an assistant held to its
               projects. A server for one assistant only is added on that assistant’s page: its chats
               get it, in its sandbox too. Addresses show the host only: one may carry a token.
             </p>

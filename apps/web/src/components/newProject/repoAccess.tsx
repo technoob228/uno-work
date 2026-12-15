@@ -312,11 +312,11 @@ export function RepoAccessNotice(props: {
   return shell(
     <>
       <p>
-        <b className="font-medium">This repository is private</b> (or the address has a typo). This
+        <b className="font-medium">This repository is private</b> (or the address has a typo). The
         computer isn’t signed in to GitHub yet.
       </p>
       <p className="text-xs text-muted-foreground">
-        Uno makes a key for this computer and shows you where to add it on GitHub — one paste, no
+        Uno makes a key for the computer and shows you where to add it on GitHub — one paste, no
         tokens. Then it clones the repository here.
       </p>
       <div>

@@ -104,7 +104,7 @@ export function DefaultModelControl({ state }: { readonly state: DefaultModelSta
   const { mixed, setHere, shown, inheritLabel, effective, picker, pickerEnvironmentId, save } =
     state;
   if (!shown) {
-    return <span className="text-xs text-muted-foreground">No AI on this computer yet</span>;
+    return <span className="text-xs text-muted-foreground">No AI on the computer yet</span>;
   }
   return (
     <div className="flex flex-wrap items-center gap-2 sm:justify-end">
@@ -156,7 +156,7 @@ export function DefaultModelControl({ state }: { readonly state: DefaultModelSta
 /** "Not available on this computer now…" when the chosen model can't run here. */
 export function defaultModelStatus(state: DefaultModelState): string | null {
   return state.effective && !state.usable
-    ? "Not available on this computer now, so Auto is used here until it is."
+    ? "Not available on the computer now, so Auto is used here until it is."
     : null;
 }
 

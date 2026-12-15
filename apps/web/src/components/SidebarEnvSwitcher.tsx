@@ -74,7 +74,7 @@ export function SidebarEnvSwitcher({
                     <div className="truncate text-[11px] text-muted-foreground">
                       {current
                         ? current.isPrimary && isElectron
-                          ? "On this computer"
+                          ? "On the computer"
                           : MACHINE_KIND_LABELS[current.kind]
                         : "Connect a computer"}
                     </div>

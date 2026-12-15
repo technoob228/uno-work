@@ -317,7 +317,7 @@ describe("ComputerPill — the one computer menu", () => {
       );
       await page.getByTestId("home-computer-pill").click();
       const line = page.getByTestId("computer-connection-line");
-      await expect.element(line).toHaveTextContent("Can't reach this computer · synced 5 min ago");
+      await expect.element(line).toHaveTextContent("Can't reach the computer · synced 5 min ago");
       if (shotDir) await page.screenshot({ path: `${shotDir}/after-2-menu-no-connection.png` });
       await line.getByRole("button", { name: "Retry" }).click();
       expect(retry).toHaveBeenCalled();

@@ -80,6 +80,7 @@ export function WhereAgentsRunSection() {
   const where = useLifecycle((state) => state.whereAgentsRun);
   if (!shown) return null;
   return (
+    /* this-computer-ok: desktop only — useThisComputerSettingShown is desktop + this Mac */
     <SettingsSection title="This computer">
       <div className="flex flex-col gap-3 px-4 py-4 sm:px-5" data-testid="lc-where-agents-run">
         <div className="text-sm font-medium">Where agents run</div>
@@ -93,12 +94,15 @@ export function WhereAgentsRunSection() {
           <Choice
             value="cloud"
             title="In your cloud (recommended)"
+            /* this-computer-ok: desktop only — useThisComputerSettingShown is desktop + this Mac */
             detail="Chats keep going when this Mac sleeps. Commands and files stay here."
             on={where === "cloud"}
           />
           <Choice
             value="here"
+            /* this-computer-ok: desktop only — useThisComputerSettingShown is desktop + this Mac */
             title="On this Mac"
+            /* this-computer-ok: desktop only — useThisComputerSettingShown is desktop + this Mac */
             detail="Works offline and with this Mac’s own AI plans."
             on={where === "here"}
           />

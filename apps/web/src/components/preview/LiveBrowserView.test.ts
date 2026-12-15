@@ -12,7 +12,7 @@ describe('"Runs on …" in the browser panel', () => {
   });
 
   it("never shows an image's service name", () => {
-    expect(browserMachineName(null, "img-208-warm")).toBe("this computer");
-    expect(browserMachineName("img-208-warm", "img-208-warm")).toBe("this computer");
+    expect(browserMachineName(null, "img-208-warm")).toBe("the computer");
+    expect(browserMachineName("img-208-warm", "img-208-warm")).toBe("the computer");
   });
 });

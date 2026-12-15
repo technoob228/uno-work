@@ -250,7 +250,7 @@ export function diagnoseInstall(input: {
       id: "smart-app-control",
       tone: "warning",
       title: "Windows blocked Uno",
-      body: "Smart App Control stopped the helper, and Uno can’t work around it on this computer. You can still upload files to a chat.",
+      body: "Smart App Control stopped the helper, and Uno can’t work around it on your computer. You can still upload files to a chat.",
     });
   }
   if (ANTIVIRUS.test(text)) {
@@ -278,7 +278,7 @@ export function diagnoseInstall(input: {
     return stop({
       id: "organization-policy",
       tone: "warning",
-      title: "This computer’s rules block the install",
+      title: "Your computer’s rules block the install",
       body: "Your organization controls what can run here. Ask your IT admin, or connect another computer.",
     });
   }
@@ -295,13 +295,13 @@ export function diagnoseInstall(input: {
       os === "linux"
         ? {
             id: "no-curl",
-            title: "This computer can’t download yet",
+            title: "Your computer can’t download yet",
             body: "Paste this. It installs curl and connects, and asks for your password. On Fedora, use dnf instead of apt.",
             command: `sudo apt install -y curl && ${commands.linux}`,
           }
         : {
             id: "no-curl",
-            title: "This computer can’t download yet",
+            title: "Your computer can’t download yet",
             body: "Install curl, then paste the command again.",
           },
     );
@@ -323,7 +323,7 @@ export function diagnoseInstall(input: {
     return stop({
       id: "unsupported",
       tone: "warning",
-      title: "This computer isn’t supported yet",
+      title: "Your computer isn’t supported yet",
       body: "The helper can’t run here.",
       showMessage: true,
     });
@@ -331,14 +331,14 @@ export function diagnoseInstall(input: {
   if (step === "download" || NO_NETWORK.test(text)) {
     return runAgain({
       id: "no-network",
-      title: "This computer can’t reach Uno",
+      title: "Your computer can’t reach Uno",
       body: "Check the internet connection. Try without a VPN or company proxy, then paste the command again.",
     });
   }
   if (step === "claim") {
     return runAgain({
       id: "not-linked",
-      title: "Uno couldn’t link this computer",
+      title: "Uno couldn’t link your computer",
       body: "Wait a minute, then paste the command again.",
       showMessage: true,
     });
@@ -397,8 +397,8 @@ export function computerStatusLine(
 
 export function disconnectNote(computer: Pick<MyComputer, "online">): string {
   return computer.online
-    ? "Agents lose access now, and the helper removes itself from this computer."
-    : "Agents lose access now. The helper removes itself when this computer is next online.";
+    ? "Agents lose access now, and the helper removes itself from your computer."
+    : "Agents lose access now. The helper removes itself when your computer is next online.";
 }
 
 const ACTIVITY_VERB: Readonly<Record<MyComputerActivityEntry["kind"], string>> = {
@@ -435,6 +435,7 @@ export function activityTimeLabel(
 
 /** The line under "Settings → Computer" when the helper isn't on the signed-in account. */
 export const MAC_LINK_MISMATCH_LINE =
+  /* this-computer-ok: desktop only — MacLinkMismatch renders only with useComputersLifecycleDesktop */
   "This Mac is connected to another Uno account, not the one you're signed in to here, so the cloud can't see it.";
 
 /**

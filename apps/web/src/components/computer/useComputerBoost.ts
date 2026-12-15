@@ -80,7 +80,7 @@ export function useComputerBoost({
     putBoost(result.boost);
     if (result.outcome === "refused") {
       setPending(null);
-      setError(result.message ?? "Uno didn't boost this computer.");
+      setError(result.message ?? "Uno didn't boost the computer.");
     }
     refresh();
   };

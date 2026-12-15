@@ -1105,7 +1105,7 @@ function RuleRow({
             }}
           >
             {current ? null : (
-              <option value={value}>{rule.model || rule.harness} (not on this computer)</option>
+              <option value={value}>{rule.model || rule.harness} (not on the computer)</option>
             )}
             {choices.map((choice) => (
               <option key={choice.value} value={choice.value} disabled={choice.reason !== null}>

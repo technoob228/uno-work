@@ -33,6 +33,6 @@ describe("restart only Uno Work", () => {
       describeWorkRestartError(
         new AccountHttpError(404, "404: 404 page not found", "404 page not found"),
       ),
-    ).toBe("Uno can't restart Uno Work on this computer yet.");
+    ).toBe("Uno can't restart Uno Work on the computer yet.");
   });
 });

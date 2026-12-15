@@ -302,7 +302,7 @@ export function ComputerView() {
 function UnlinkedNote() {
   return (
     <p className="text-xs text-muted-foreground">
-      This computer has no access to your Uno account right now, so it can't turn itself on and off
+      The computer has no access to your Uno account right now, so it can't turn itself on and off
       or add apps. Give it access in{" "}
       <Link
         to="/settings/computer-access"

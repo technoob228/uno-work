@@ -199,6 +199,7 @@ export function LifecyclePanel(props: {
               switchWorld({ platform: "desktop" });
             }}
           >
+            {/* this-computer-ok: desktop only — demo script names a desktop app prompt */}
             Приложение на Mac: «Make this Mac…»
           </Chip>
           <Chip testId="lc-open-home" active={false} onClick={() => go("/computer")}>
@@ -223,6 +224,7 @@ export function LifecyclePanel(props: {
             computer.
           </li>
           <li>
+            {/* this-computer-ok: desktop only — demo script names a desktop app screen */}
             Запасной путь (б): «приложение на Mac», MacBook подключён → Settings → This computer →
             Where agents run.
           </li>

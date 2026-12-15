@@ -15,7 +15,7 @@ export const FIX_WORK_COPY = {
   menu: "Fix Work…",
   title: "Fix Work",
   description:
-    "Tell Uno what went wrong. It reads this computer's logs, tries safe fixes and writes a letter to support if a person needs to look.",
+    "Tell Uno what went wrong. It reads the computer's logs, tries safe fixes and writes a letter to support if a person needs to look.",
   placeholder: "The chat stopped answering after I…",
   promises: [
     "You approve every command.",
@@ -25,8 +25,8 @@ export const FIX_WORK_COPY = {
   start: "Start fixing",
   starting: "Getting ready…",
   cancel: "Cancel",
-  needsUpdate: "Update Uno Work on this computer first, then try again.",
-  failed: "Couldn't read this computer's logs. Try again in a minute.",
+  needsUpdate: "Update Uno Work on the computer first, then try again.",
+  failed: "Couldn't read the computer's logs. Try again in a minute.",
 } as const;
 
 export function fixWorkPrompt(problem: string, playbookPath: string): string {

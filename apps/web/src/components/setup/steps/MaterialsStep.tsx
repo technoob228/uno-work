@@ -101,7 +101,7 @@ export function MaterialsStep() {
   const upload = async (list: FileList | null) => {
     if (!list || list.length === 0) return;
     if (!environmentId || !target) {
-      setError("Couldn't reach this computer. Give it a moment and try again.");
+      setError("Couldn't reach the computer. Give it a moment and try again.");
       return;
     }
     setError(null);
@@ -364,7 +364,7 @@ export function MaterialsStep() {
         <div className="mt-3 flex items-center justify-end gap-3">
           {!reading && target ? (
             <span className="mr-auto text-xs text-muted-foreground">
-              In <span className="font-mono">{tildePath(target, home)}</span> on this computer
+              In <span className="font-mono">{tildePath(target, home)}</span> on the computer
             </span>
           ) : null}
           <Button
@@ -403,7 +403,7 @@ export function MaterialsStep() {
             <CloudIcon className="size-3.5" />
             {job.savedToCloud
               ? `Saved to Cloud storage → ${job.savedToCloud}. Safe even when the computer sleeps.`
-              : `Saved in ${projectName}/materials on this computer.`}
+              : `Saved in ${projectName}/materials on the computer.`}
           </div>
         </div>
       ) : null}

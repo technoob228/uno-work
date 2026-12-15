@@ -85,14 +85,14 @@ export const ONBOARDING_STARTERS: ReadonlyArray<HomeStarter> = [
     id: "onboarding:learn",
     label: "Learn Uno Work",
     prompt:
-      "Show me around Uno Work: what I can do here and how, in a few short steps. Then suggest one thing to try first on this computer.",
+      "Show me around Uno Work: what I can do here and how, in a few short steps. Then suggest one thing to try first on the computer.",
     source: "onboarding",
   },
   {
     id: "onboarding:cloud",
     label: "Uno cloud services",
     prompt:
-      "What comes with my Uno account besides this computer — sites, Cloud storage, databases, apps on the internet, AI? Explain each in a line and show me how to use one from here.",
+      "What comes with my Uno account besides the computer — sites, Cloud storage, databases, apps on the internet, AI? Explain each in a line and show me how to use one from here.",
     source: "onboarding",
   },
 ];
@@ -108,7 +108,7 @@ export const GENERIC_STARTERS: ReadonlyArray<HomeStarter> = [
   {
     id: "generic:site",
     label: "Publish a site from a folder",
-    prompt: "Publish a site from a folder on this computer. Ask me which folder first.",
+    prompt: "Publish a site from a folder on the computer. Ask me which folder first.",
     source: "generic",
   },
 ];
@@ -161,7 +161,7 @@ function notificationStarters(items: ReadonlyArray<StarterNotification>): HomeSt
         : {
             id: `notification:${item.id}`,
             label: `Look at ${shortName(item.source, 20)} alert`,
-            prompt: `${item.source} on this computer says: “${title}”${body} Look into it and tell me what to do.`,
+            prompt: `${item.source} on the computer says: “${title}”${body} Look into it and tell me what to do.`,
             source: "notification" as const,
           };
     });

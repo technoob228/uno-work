@@ -28,7 +28,7 @@ describe("describeMachineError", () => {
       "Uno Work isn't installed there",
       false,
     ],
-    ['Box #1792 entered status "error" while booting.', "This computer is broken", false],
+    ['Box #1792 entered status "error" while booting.', "The computer is broken", false],
   ])("%s → %s", (raw, title, transient) => {
     const human = describeMachineError(new Error(raw));
     expect(human.title).toBe(title);

@@ -401,12 +401,12 @@ export function buildAgentsMd(input: {
       body: answered(answers.never)
         ? [
             `- ${sentence(answers.never.replace(/^never\s+/i, "").replace(/^\w/, (c) => c.toUpperCase()))}`,
-            "- Share my files outside this computer.",
+            "- Share my files outside the computer.",
           ].join("\n")
         : waiting,
     },
     {
-      title: "On this computer",
+      title: "On the computer",
       body: [
         "- The working disk is small: big files and finished documents belong in Cloud storage. Ask before filling it.",
         "- Ask before installing apps or opening ports.",
@@ -484,7 +484,7 @@ export const FIRST_TASKS: Readonly<Record<WorkKind, ReadonlyArray<string>>> = {
   other: [
     "Read my files and suggest where to start",
     "Make a to-do list from my notes",
-    "Tell me what you can do on this computer",
+    "Tell me what you can do on the computer",
   ],
 };
 

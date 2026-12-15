@@ -89,7 +89,7 @@ const AI_ROWS: ReadonlyArray<AiRow> = [
     name: "Antigravity",
     icon: AntigravityIcon,
     description: () =>
-      "Gemini, the recommended way. Use the Antigravity on this computer, your Google account, or a Gemini API key.",
+      "Gemini, the recommended way. Use the Antigravity on the computer, your Google account, or a Gemini API key.",
   },
   {
     id: "gemini",
@@ -248,7 +248,7 @@ export function AiStep() {
       }}
     >
       <SetupHeading
-        title="Pick the AI for this computer"
+        title="Pick the AI for the computer"
         lead="It does the work in your chats. Use ours, or bring the subscription you already pay for."
       />
       <div

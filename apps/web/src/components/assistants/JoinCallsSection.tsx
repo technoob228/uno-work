@@ -148,7 +148,7 @@ export function JoinCallsSection(props: {
                 Teams. You get the notes and action items here and in Telegram, and {props.name}{" "}
                 offers the follow-up.
                 {other
-                  ? ` Now ${other} does this on this computer; turning it on here moves it.`
+                  ? ` Now ${other} does this on the computer; turning it on here moves it.`
                   : ""}
               </span>
             )}

@@ -46,7 +46,7 @@ export function syncMarkOf(
 export function syncLabel(entry: ProjectSyncEntry, now = Date.now()): string {
   switch (entry.state) {
     case "off":
-      return "Only on this computer.";
+      return "Only on the computer.";
     case "syncing":
       return "Syncing…";
     case "synced":
@@ -88,7 +88,7 @@ export function conflictLine(entry: ProjectSyncEntry): string {
   const where = conflict.from ? `here and on ${conflict.from}` : "on two computers";
   const keptTheirs = Object.values(conflict.kept).every((side) => side === "theirs");
   const kept = keptOnlyMine
-    ? "This computer's version is kept"
+    ? "The computer's version is kept"
     : keptTheirs
       ? `The version from ${conflict.from ?? "the other computer"} is kept`
       : "The newer version of each is kept";
@@ -237,7 +237,7 @@ export function arrivalWords(
   if (outcome === "here") {
     return {
       type: "success",
-      title: `${name} is on this computer`,
+      title: `${name} is on the computer`,
       description: SHARED_PROJECT_HERE,
     };
   }

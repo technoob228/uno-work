@@ -188,7 +188,7 @@ describe("describeMoveProjectResult", () => {
         envSkippedReason: null,
       }),
     ).toBe(
-      "Cloned into ~/projects/app · .env copied · uncommitted changes stayed on this machine.",
+      "Cloned into ~/projects/app · .env copied · uncommitted changes stayed on the computer.",
     );
 
     expect(

@@ -200,7 +200,7 @@ export function ownComputerHandlers(): HttpHandler[] {
           ...wireOwn(made),
           ...(overflow
             ? {
-                class_notice: "Performance was full; this machine is standard.",
+                class_notice: "Performance was full; the computer is standard.",
                 requested_class: "performance",
               }
             : {}),

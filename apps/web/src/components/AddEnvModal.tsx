@@ -879,7 +879,7 @@ const UnoBoxRow = memo(function UnoBoxRow({
             {connecting
               ? describeUnoBoxConnectProgress(progress)
               : dead
-                ? "Uno reports this computer as broken. Delete it in the Uno console."
+                ? "Uno reports the computer as broken. Delete it in the Uno console."
                 : specs}
           </p>
         </div>

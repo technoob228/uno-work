@@ -103,8 +103,8 @@ export function RemoveProgramDialog({
               </>
             ) : registered ? (
               <>
-                {name} was made on this computer. Uno will stop it, take it off this computer and
-                turn off its access to AI and to the cloud.{" "}
+                {name} was made on the computer. Uno will stop it, take it off the computer and turn
+                off its access to AI and to the cloud.{" "}
                 {codeDir ? (
                   <>
                     Its code stays in <span className="font-mono text-foreground">{codeDir}</span>{" "}
@@ -116,7 +116,7 @@ export function RemoveProgramDialog({
               </>
             ) : (
               <>
-                {name} will stop and disappear from this computer. Its data (notes, files, accounts)
+                {name} will stop and disappear from the computer. Its data (notes, files, accounts)
                 stays on the computer, so if you install {name} again, everything will be back.
               </>
             )}
@@ -162,7 +162,7 @@ export function RemoveProgramDialog({
                 <span className="text-xs text-muted-foreground">
                   {cloudFiles.scope === "account"
                     ? `Careful: this folder is shared. ${name} on your other computers uses the same files.`
-                    : "Only this computer's folder. This can't be undone."}
+                    : "Only the computer's folder. This can't be undone."}
                 </span>
               </Label>
             </div>

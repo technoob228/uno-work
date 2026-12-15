@@ -539,7 +539,7 @@ describe("GeneralSettingsPanel observability", () => {
     await expect
       .element(
         page.getByText(
-          "This backend is only reachable on this machine. Restart it with a non-loopback host to enable remote pairing.",
+          "This backend is local only. Restart it with a non-loopback host to enable remote pairing.",
         ),
       )
       .toBeInTheDocument();
@@ -615,7 +615,7 @@ describe("GeneralSettingsPanel observability", () => {
       </QueryClientProvider>,
     );
 
-    await expect.element(page.getByText("Limited to this machine.")).toBeInTheDocument();
+    await expect.element(page.getByText("Local only.")).toBeInTheDocument();
     await expect
       .element(page.getByRole("heading", { name: "This machine", exact: true }))
       .not.toBeInTheDocument();
@@ -737,7 +737,7 @@ describe("GeneralSettingsPanel observability", () => {
       </QueryClientProvider>,
     );
 
-    await expect.element(page.getByText("Files on this machine")).toBeInTheDocument();
+    await expect.element(page.getByText("Files on the computer")).toBeInTheDocument();
     await expect.element(page.getByText("Diagnostics")).toBeInTheDocument();
     await expect.element(page.getByText("Open logs folder")).toBeInTheDocument();
     await expect
@@ -983,7 +983,7 @@ describe("GeneralSettingsPanel observability", () => {
     await expect.element(page.getByText("Enable network access?")).toBeInTheDocument();
     await expect
       .element(
-        page.getByText("Uno Work will restart to make this machine reachable over the network."),
+        page.getByText("Uno Work will restart to make its backend reachable over the network."),
       )
       .toBeInTheDocument();
     await page.getByRole("button", { name: "Restart and enable", exact: true }).click();
@@ -1168,7 +1168,7 @@ describe("SourceControlSettingsPanel discovery states", () => {
 
     await expect.element(page.getByText("Version Control")).toBeInTheDocument();
     await expect.element(page.getByText("Source Control Providers")).toBeInTheDocument();
-    await expect.element(page.getByRole("button", { name: "Rescan this machine" })).toBeDisabled();
+    await expect.element(page.getByRole("button", { name: "Rescan the computer" })).toBeDisabled();
     await expect.element(page.getByText("Nothing detected yet")).not.toBeInTheDocument();
   });
 

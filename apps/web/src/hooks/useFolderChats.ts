@@ -211,7 +211,7 @@ export function useFolderChats(environmentId: EnvironmentId | null) {
       title?: string,
       options?: EnsureFolderProjectOptions,
     ): Promise<ScopedProjectRef> => {
-      if (environmentId === null) throw new Error("No connection to this computer.");
+      if (environmentId === null) throw new Error("No connection to the computer.");
       return ensureFolderProjectOn(environmentId, folder, title, { ...options, providers });
     },
     [environmentId, providers],
@@ -263,7 +263,7 @@ export function useFolderChats(environmentId: EnvironmentId | null) {
     ): Promise<void> => {
       if (environmentId === null) return;
       const target = folder ?? (await resolveHomeFolder(environmentId));
-      if (!target) throw new Error("Couldn't find the home folder on this computer.");
+      if (!target) throw new Error("Couldn't find the home folder on the computer.");
       const carry = readDraftCarry(draftId, composer);
       if (projectRef) await handleNewThread(projectRef, { envMode: "local" });
       else await chatInFolder(target, folder ? undefined : HOME_FOLDER_TITLE);

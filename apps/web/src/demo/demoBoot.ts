@@ -527,7 +527,7 @@ function demoSourceControlHosts() {
     label: kind === "github" ? "GitHub" : "GitLab",
     status: "available",
     version: { _tag: "None" },
-    installHint: "Sign in on this computer.",
+    installHint: "Sign in on the computer.",
     detail: { _tag: "None" },
     auth: {
       status: "authenticated",

@@ -84,8 +84,8 @@ function ResumeAutomaticallyRow({
       title="Resume automatically"
       description={
         isCloud
-          ? "A chat stopped by the limit goes on by itself once, right after the reset. If this computer is asleep then, it goes on when the computer wakes."
-          : "A chat stopped by the limit goes on by itself once, right after the reset, if Uno Work is running on this computer then."
+          ? "A chat stopped by the limit goes on by itself once, right after the reset. If the computer is asleep then, it goes on when the computer wakes."
+          : "A chat stopped by the limit goes on by itself once, right after the reset, if Uno Work is running on the computer then."
       }
       control={
         <Switch

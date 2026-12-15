@@ -119,7 +119,7 @@ export function boostConfirmCopy(
     const left = Math.max(0, Math.floor(boost.hoursLeft));
     const after = Math.max(0, left - boost.hours);
     return {
-      title: `Boost ${computerName?.trim() || "this computer"} for ${forHours(boost.hours)}?`,
+      title: `Boost ${computerName?.trim() || "the computer"} for ${forHours(boost.hours)}?`,
       body:
         `${formatMemory(boost.baseRamMb)} → ${formatMemory(boost.ramMb)}. ` +
         `Uses ${boostsCount(boost.hours)} · ${left} → ${after} left.`,
@@ -128,7 +128,7 @@ export function boostConfirmCopy(
     };
   }
   return {
-    title: `Boost this computer ×2 for ${forHours(boost.hours)}?`,
+    title: `Boost the computer ×2 for ${forHours(boost.hours)}?`,
     body:
       `${formatMemory(boost.baseRamMb)} → ${formatMemory(boost.ramMb)} memory and ` +
       `${boost.baseVcpu} → ${cores(boost.vcpu)}. ${BOOST_START_RESTART_WARNING}`,
@@ -230,13 +230,13 @@ export function boostDisabledReason(
         ? `No boosts left until ${day}. Every hour a computer sleeps earns one.`
         : "No boosts left this month. Every hour a computer sleeps earns one.";
     }
-    return boost.reason ?? "Boost isn't available for this computer right now.";
+    return boost.reason ?? "Boost isn't available for the computer right now.";
   }
   if (boost.hoursPerMonth <= 0) return BOOST_NO_HOURS_REASON;
   if (boost.hoursLeft < 1) {
     return day ? `Boost hours are used up until ${day}.` : "This month's boost hours are used up.";
   }
-  return boost.reason ?? "Boost isn't available for this computer right now.";
+  return boost.reason ?? "Boost isn't available for the computer right now.";
 }
 
 /** Read the computer's state more often while a boost is switching or about to end. */

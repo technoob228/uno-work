@@ -195,7 +195,7 @@ export function appliedPersonRules(
           rule.harness === ROUTING_SELF_HARNESS
             ? null
             : choice === undefined
-              ? "not on this computer"
+              ? "not on the computer"
               : choice.reason,
       };
     });

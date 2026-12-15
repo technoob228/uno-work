@@ -189,7 +189,7 @@ export function InstructionsStep() {
       return;
     }
     if (!environmentId || !folder) {
-      setError("Couldn't reach this computer. Give it a moment and try again.");
+      setError("Couldn't reach the computer. Give it a moment and try again.");
       return;
     }
     setPending(true);

@@ -56,7 +56,7 @@ export function LiveBrowserOpenOutside({
                 toastManager.add({
                   type: "success",
                   title: `${target.name} is on the internet`,
-                  description: "Press “Open in new tab” to open it on this device.",
+                  description: "Press “Open in new tab” to open it.",
                 }),
               onError: (error) =>
                 toastManager.add({

@@ -511,7 +511,7 @@ function HowPicker({ goal }: { goal: GoalId }) {
         <BigChoice
           icon={TerminalIcon}
           title="My agent on my laptop"
-          sub="Claude Code, Codex or Cursor gets this computer. One line to paste."
+          sub="Claude Code, Codex or Cursor gets the computer. One line to paste."
           testId="how-own-agent"
           onClick={() => void pickPath(goal, "own_agent")}
         />
@@ -893,16 +893,16 @@ function OwnAgentResult({ goal }: { goal: GoalId }) {
   const navigate = useNavigate();
   const followUp =
     goal === "site"
-      ? "Then ask it: “Publish my website on this computer and send me the link.”"
+      ? "Then ask it: “Publish my website on the computer and send me the link.”"
       : goal === "bot"
-        ? "Then ask it: “Make my Telegram bot on this computer and keep it running.”"
+        ? "Then ask it: “Make my Telegram bot on the computer and keep it running.”"
         : goal === "assistant"
-          ? "Then ask it: “Set up an always-on assistant on this computer.”"
+          ? "Then ask it: “Set up an always-on assistant on the computer.”"
           : "Then give it any task. It works here even when your laptop is closed.";
   return (
     <Page
-      title="Give this computer to your agent"
-      lead="Claude Code, Codex or Cursor keeps working on this computer when your laptop is closed."
+      title="Give the computer to your agent"
+      lead="Claude Code, Codex or Cursor keeps working on the computer when your laptop is closed."
       onBack={
         goal === "own_agent"
           ? () => void navigate({ to: "/setup", search: { step: "welcome" } })

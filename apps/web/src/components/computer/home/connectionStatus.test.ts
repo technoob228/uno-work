@@ -70,7 +70,7 @@ describe("describeConnection — said quietly in the computer chip", () => {
     expect(lost).toMatchObject({
       kind: "lost",
       chip: "No connection",
-      line: "Can't reach this computer · synced 4 min ago",
+      line: "Can't reach the computer · synced 4 min ago",
       attention: true,
       action: "retry",
     });

@@ -189,7 +189,7 @@ export function WorkWelcomeStep({
           className="text-primary underline-offset-4 hover:underline"
           onClick={() => onOwnTools("agent")}
         >
-          Give this computer to your AI agent
+          Give the computer to your AI agent
         </button>{" "}
         or{" "}
         <button

@@ -99,7 +99,7 @@ export async function resolveEnvironmentHttpTarget(
   if (!record) {
     throw new EnvironmentUnavailableError(
       environmentId,
-      "This environment is not saved on this device.",
+      "This environment is not saved in this app.",
     );
   }
 
@@ -220,7 +220,7 @@ async function fetchOrThrow(
 
 /** What a person sees when a proxy in front of the computer answered instead of it. */
 export const ENVIRONMENT_PROXY_ERROR_MESSAGE =
-  "Couldn't reach this computer just now. Try again in a minute.";
+  "Couldn't reach the computer just now. Try again in a minute.";
 
 async function readErrorMessage(response: Response): Promise<string> {
   const text = await response.text().catch(() => "");

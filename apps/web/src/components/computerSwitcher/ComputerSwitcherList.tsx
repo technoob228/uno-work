@@ -168,10 +168,10 @@ export function ComputerSwitcherList({ switcher }: { switcher: ComputerSwitcher 
           <div className="min-w-0 flex-1">
             <div className="truncate font-medium">
               {useThisComputer.phase.kind === "waiting-for-approval"
-                ? "Waiting for Allow on this computer…"
+                ? "Waiting for Allow on the computer…"
                 : useThisComputer.phase.kind === "linking"
-                  ? "Connecting this computer…"
-                  : "Use this computer"}
+                  ? "Connecting the computer…"
+                  : "Use the computer"}
             </div>
             <div className="truncate text-[10px] text-muted-foreground">
               {unlinkedLocalDaemon.label} · Uno Work is running here
@@ -211,7 +211,7 @@ export function ComputerSwitcherList({ switcher }: { switcher: ComputerSwitcher 
               switcher.isReconnectingCurrent && "animate-spin",
             )}
           />
-          <span>Reconnect this computer</span>
+          <span>Reconnect the computer</span>
         </button>
       ) : null}
     </div>

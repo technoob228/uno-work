@@ -199,7 +199,7 @@ export function ResourcesView({
 
       {resourcesQuery.isError && !resources ? (
         <p className="rounded-2xl bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
-          Couldn't read this computer just now. It will try again by itself.
+          Couldn't read the computer just now. It will try again by itself.
         </p>
       ) : !resources ? (
         <div className="flex flex-col gap-3">
@@ -597,7 +597,7 @@ function NetworkPanel({ resources }: { resources: UnoComputerResources }) {
     return (
       <Card>
         <p className="text-sm text-muted-foreground">
-          Network use is shown on Uno computers (Linux). This machine doesn't report it here.
+          Network use is shown on Uno computers (Linux). The computer doesn't report it here.
         </p>
       </Card>
     );
@@ -857,7 +857,7 @@ function confirmBody(c: Confirm | null): string {
     case "app":
     case "docker":
     case "service":
-      return `${c.group.name} stops until you start it again from This computer. Its files and data stay.`;
+      return `${c.group.name} stops until you start it again from the computer. Its files and data stay.`;
     case "terminal":
       return "Everything running in this terminal is closed.";
     default:
@@ -1303,7 +1303,7 @@ function DiskPanel({
             </p>
           ) : disk && disk.docker.access === "no-access" ? (
             <p className="text-xs text-muted-foreground">
-              Docker runs on this computer, but Uno Work isn't allowed to look inside it, so its
+              Docker runs on the computer, but Uno Work isn't allowed to look inside it, so its
               images and data are counted in "the system" above.
             </p>
           ) : null}

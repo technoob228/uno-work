@@ -47,7 +47,7 @@ export function SlackChannelsPicker({
       toastManager.add({
         type: "error",
         title: "Couldn't change the channels",
-        description: cause instanceof Error ? cause.message : "This computer didn't answer.",
+        description: cause instanceof Error ? cause.message : "The computer didn't answer.",
       });
     } finally {
       setSaving(null);

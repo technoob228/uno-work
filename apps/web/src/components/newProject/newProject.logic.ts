@@ -375,7 +375,7 @@ export function cloneFailureMessage(message: string): string {
     return "Cloning took too long. Try again — a very large repository is easier to clone from a chat: ask Uno to do it.";
   }
   if (/No space left on device|Disk quota exceeded/i.test(message)) {
-    return "There is no free space on this computer for the repository.";
+    return "There is no free space on the computer for the repository.";
   }
   if (
     /does not appear to be a git repository|not found|not a valid repository name/i.test(message)
@@ -437,7 +437,7 @@ export function connectGithubPrompt(remoteUrl: string): string {
   const repo = slug ?? remoteUrl;
   const sshUrl = slug ? `git@github.com:${slug}.git` : remoteUrl;
   return [
-    `This folder is for ${repo} — a private repository. This computer isn't signed in to GitHub yet.`,
+    `This folder is for ${repo} — a private repository. The computer isn't signed in to GitHub yet.`,
     "Connect it with an SSH key, no tokens: make a key if there is none (ssh-keygen -t ed25519), show me the public key and the page to add it — https://github.com/settings/ssh/new — and wait until I say it's added.",
     `Then check with ssh -T git@github.com and clone ${sshUrl} into this folder (it is empty).`,
   ].join("\n\n");

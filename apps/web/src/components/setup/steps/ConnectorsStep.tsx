@@ -373,7 +373,7 @@ function GitHubMachineRow({
   const navigate = useNavigate();
   const line = accountLevel
     ? GITHUB_FOR_GIT_LINE
-    : `${GITHUB_FOR_GIT_LINE} With this computer’s GitHub sign-in.`;
+    : `${GITHUB_FOR_GIT_LINE} With the computer’s GitHub sign-in.`;
   const github = discovery.data?.sourceControlProviders.find((item) => item.kind === "github");
   const signedIn = github?.auth.status === "authenticated";
   const account = github?.auth.account._tag === "Some" ? github.auth.account.value : null;
@@ -668,7 +668,7 @@ function ProviderRow({
           accountLevel ? (
             "Comes with the next Uno update."
           ) : (
-            "Connecting from this computer comes with the next Uno update. It works from your cloud computers today."
+            "Connecting from the computer comes with the next Uno update. It works from your cloud computers today."
           )
         ) : connected ? (
           <ConnectedBadge>
@@ -895,7 +895,7 @@ function McpServers({
         lead={
           accountLevel
             ? "Paste its address. New chats get its tools."
-            : "Paste its address. Every chat on this computer gets its tools — not an assistant held to its projects; give one a server on its own page."
+            : "Paste its address. Every chat on the computer gets its tools — not an assistant held to its projects; give one a server on its own page."
         }
         exists={(url) => servers.some((server) => server.url === url)}
         save={async (url) => {

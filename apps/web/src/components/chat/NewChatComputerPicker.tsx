@@ -52,7 +52,7 @@ const NOT_CONNECTED_LABEL = {
 /** The name of the computer a new chat would run on ("This Mac" when unknown yet). */
 export function useNewChatComputerName(environmentId: EnvironmentId | null): string {
   const machines = useSwitcherMachines();
-  return machines.find((machine) => machine.id === environmentId)?.name ?? "This computer";
+  return machines.find((machine) => machine.id === environmentId)?.name ?? "The computer";
 }
 
 export function NewChatComputerPicker({
@@ -100,7 +100,7 @@ export function NewChatComputerPicker({
   const current = ownCurrent
     ? null
     : (machines.find((machine) => machine.id === environmentId) ?? null);
-  const name = ownCurrent?.name ?? current?.name ?? "This computer";
+  const name = ownCurrent?.name ?? current?.name ?? "The computer";
   const CurrentIcon = ownCurrent ? LaptopIcon : current ? MACHINE_KIND_ICON[current.kind] : null;
   const [open, setOpen] = useState(false);
   const shortcutLabel = usePickerShortcut("composer.host", shortcut, () =>

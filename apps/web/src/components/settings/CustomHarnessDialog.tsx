@@ -206,7 +206,7 @@ export function CustomHarnessDialog({
           <DialogHeader className="border-b border-border/70">
             <DialogTitle>{editing ? "Edit custom harness" : "Add custom harness"}</DialogTitle>
             <DialogDescription>
-              Any agent installed on this machine that speaks the Agent Client Protocol (ACP) — your
+              Any agent installed on the computer that speaks the Agent Client Protocol (ACP) — your
               own, Goose, Kimi Code, Qwen Code… It gets its own chats, the Approve / Deny cards and
               the model picker, like the built-in agents.
             </DialogDescription>
@@ -329,8 +329,8 @@ export function CustomHarnessDialog({
                 <span className="text-[11px] text-destructive">{errors.env}</span>
               ) : (
                 <span className="text-[11px] text-muted-foreground">
-                  API keys the agent reads from its environment. Secret ones never leave this
-                  machine's secret store.
+                  API keys the agent reads from its environment. Secret ones never leave the
+                  computer's secret store.
                 </span>
               )}
             </div>
@@ -431,7 +431,7 @@ export function CustomHarnessDialog({
                   />
                   <ToggleRow
                     title="Let it manage Uno computers"
-                    description="Passes this computer's Uno identity (UNO_AGENT_API_KEY), with the rights set in Computer access."
+                    description="Passes the computer's Uno identity (UNO_AGENT_API_KEY), with the rights set in Computer access."
                     checked={draft.shareUnoAccount}
                     onChange={(shareUnoAccount) => update({ shareUnoAccount })}
                   />

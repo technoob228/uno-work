@@ -142,7 +142,7 @@ function CopiesSection(props: { readonly environmentId: EnvironmentId }) {
     [threads],
   );
   return (
-    <SettingsSection title="Chat copies on this computer">
+    <SettingsSection title="Chat copies on the computer">
       {copies.length === 0 ? (
         <SettingsRow title="No copies" description="Chats that work in a copy show up here." />
       ) : (

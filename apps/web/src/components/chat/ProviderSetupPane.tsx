@@ -41,7 +41,7 @@ import {
 function useMachineLabel(environmentId: EnvironmentId | null): string {
   const scope = useEnvironmentScope(environmentId);
   const primary = usePrimaryEnvironmentDescriptor();
-  return scope?.label ?? primary?.label ?? "this computer";
+  return scope?.label ?? primary?.label ?? "the computer";
 }
 
 function PaneHeader(props: { entry: ProviderInstanceEntry; badge: string | null }) {

@@ -52,7 +52,7 @@ export const MACHINE_CLASS_OPTIONS: ReadonlyArray<{
 
 export const PERFORMANCE_LOCKED_TEXT = "Comes with Max";
 export const SEE_MAX_TEXT = "See Max";
-export const CLASS_NOTICE_TEXT = "Performance servers were busy, so this computer is Standard.";
+export const CLASS_NOTICE_TEXT = "Performance servers were busy, so the computer is Standard.";
 export const PERFORMANCE_REQUIRES_MAX_TEXT =
   "Performance computers come with the Max plan. Create a Standard one or switch to Max.";
 export const PERFORMANCE_NO_CAPACITY_TEXT =

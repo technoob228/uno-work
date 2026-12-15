@@ -90,7 +90,7 @@ export function WorkspaceInstructionsSection({
                 </option>
               ))}
               {(state?.machines ?? []).length === 0 ? (
-                <option value={registryEnvironmentId}>This machine</option>
+                <option value={registryEnvironmentId}>The computer</option>
               ) : null}
             </select>
             <Input
@@ -148,7 +148,7 @@ export function WorkspaceInstructionsSection({
 
         <div className="rounded-lg border border-border">
           <div className="flex items-center justify-between border-b border-border px-3 py-2">
-            <span className="text-sm font-medium">3 · This machine</span>
+            <span className="text-sm font-medium">3 · The computer</span>
             <div className="flex items-center gap-2">
               <span className="text-xs text-muted-foreground">overrides the all-machines note</span>
               <Button
@@ -172,7 +172,7 @@ export function WorkspaceInstructionsSection({
             className="min-h-24 rounded-none border-0 text-xs"
             value={machineDraft ?? machineLayer?.text ?? ""}
             onChange={(event) => setMachineDraft(event.target.value)}
-            placeholder="Facts about this machine — no AVX2, run e2e headless, restart the systemd unit after server changes."
+            placeholder="Facts about the computer — no AVX2, run e2e headless, restart the systemd unit after server changes."
           />
         </div>
 

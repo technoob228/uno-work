@@ -207,7 +207,7 @@ function UnoIntroDialog() {
   const name = member?.profile.name ?? target.name;
   const computer =
     machines.find((machine) => machine.environmentId === target.environmentId)?.label ??
-    "this computer";
+    "the computer";
 
   // Asked once: "Later" and "Start" both remember it (the profile may not be stored yet).
   const markSetUp = () => {
@@ -332,7 +332,7 @@ function TeamOnboardingDialog() {
     target.kind === "existing" ? target.environmentId : (activeEnvironmentId ?? null);
   const homeLabel =
     useMachineRows().find((machine) => machine.environmentId === homeEnvironmentId)?.label ??
-    "this computer";
+    "the computer";
   const existing =
     target.kind === "existing"
       ? team.find(

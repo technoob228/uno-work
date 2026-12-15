@@ -108,7 +108,7 @@ export function describeConnection(facts: ConnectionFacts): ConnectionStatus {
     return {
       kind: "sign-in",
       chip: "Sign in",
-      line: "Sign in again to reach this computer",
+      line: "Sign in again to reach the computer",
       attention: true,
       action: "sign-in",
     };
@@ -181,7 +181,7 @@ export function describeConnection(facts: ConnectionFacts): ConnectionStatus {
     return {
       kind: "lost",
       chip: "No connection",
-      line: `Can't reach this computer${synced}`,
+      line: `Can't reach the computer${synced}`,
       attention: true,
       action: "retry",
     };

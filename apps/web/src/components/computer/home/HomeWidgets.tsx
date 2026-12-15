@@ -125,7 +125,7 @@ export const HOME_WIDGETS: Record<HomeWidgetId, WidgetMeta> = {
     span: 2,
   },
   computer: {
-    title: "This computer",
+    title: "Computer",
     description: "On or asleep, how busy, Boost",
     icon: <MonitorIcon />,
     span: 2,

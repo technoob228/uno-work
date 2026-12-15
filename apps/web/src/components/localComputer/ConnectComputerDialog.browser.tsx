@@ -138,7 +138,7 @@ describe("connecting", () => {
     await show();
     await page.getByTestId("connector-connect").click();
     const warning = page.getByTestId("connect-warning");
-    await expect.element(warning).toHaveTextContent("Agent gets full access to this computer");
+    await expect.element(warning).toHaveTextContent("Agent gets full access to your computer");
     await expect.element(warning).toHaveTextContent("anything you can’t afford to lose");
     expect(api.pair).not.toHaveBeenCalled();
   });
@@ -247,7 +247,7 @@ describe("a failed install", () => {
     const fix = page.getByTestId("connect-fix");
     await expect
       .element(fix, { timeout: 6_000 })
-      .toHaveTextContent("This computer can’t reach Uno");
+      .toHaveTextContent("Your computer can’t reach Uno");
     await expect
       .element(page.getByTestId("connect-failed-step"))
       .toHaveTextContent("Stopped at: Downloading the helper");

@@ -41,7 +41,7 @@ const at = (minutes: number) => new Date(NOW + minutes * 60_000).toISOString();
 describe("boost copy", () => {
   it("says the sizes, the restart and this month's hours", () => {
     const copy = boostConfirmCopy(OFF);
-    expect(copy.title).toBe("Boost this computer ×2 for 1 hour?");
+    expect(copy.title).toBe("Boost the computer ×2 for 1 hour?");
     expect(copy.body).toBe(
       "4 GB → 8 GB memory and 2 → 4 cores. Your computer restarts for about 15 seconds now and again when the hour ends. A reply the AI is writing at that moment will stop; chats, files and apps come back on their own.",
     );
@@ -157,7 +157,7 @@ describe("boost copy on plans always on", () => {
     expect(copy.body).toBe("4 GB → 8 GB. Uses 1 boost · 23 → 22 left.");
     expect(copy.allowance).toMatch(/^Your computer restarts for about 15 seconds/);
     expect(copy.confirm).toBe("Boost for 1 hour");
-    expect(boostConfirmCopy(plus, "boosts").title).toBe("Boost this computer for 1 hour?");
+    expect(boostConfirmCopy(plus, "boosts").title).toBe("Boost the computer for 1 hour?");
   });
 
   it("the menu line counts boosts, not hours", () => {

@@ -144,7 +144,7 @@ export async function moveAssistantToComputer(
 ): Promise<MoveAssistantResult> {
   const { from, toEnvironmentId } = input;
   if (from.environmentId === toEnvironmentId) {
-    throw new Error(`${from.name} already works on this computer.`);
+    throw new Error(`${from.name} already works on the computer.`);
   }
   const files = await Promise.all(
     MOVED_FILES.map(async (name) => {

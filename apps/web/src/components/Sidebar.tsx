@@ -3303,7 +3303,7 @@ export default function Sidebar() {
       >[0],
     ) => {
       const api = readEnvironmentApi(threadRef.environmentId);
-      if (!api) throw new Error("This machine is not connected.");
+      if (!api) throw new Error("The computer is not connected.");
       await api.orchestration.dispatchCommand(command);
     },
     [],

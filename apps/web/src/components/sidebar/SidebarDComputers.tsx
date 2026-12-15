@@ -174,7 +174,7 @@ export function SidebarDComputerHeader(props: {
       : computer.status === "offline"
         ? "Not reachable"
         : props.isThis
-          ? "This computer"
+          ? "The computer"
           : computer.environmentId === null
             ? "Not connected"
             : null;

@@ -168,7 +168,7 @@ describe("startDeviceSlack / removeDeviceSlack", () => {
 
   it("says how a laptop answers", () => {
     expect(deviceSlackDeliveryLine(24)).toBe(
-      "Answers while Uno Work is open on this computer; messages wait up to 24 hours.",
+      "Answers while Uno Work is open on the computer; messages wait up to 24 hours.",
     );
   });
 });

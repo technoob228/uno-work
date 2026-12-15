@@ -88,14 +88,18 @@ const machineRows = vi.hoisted(() => ({ rows: [] as unknown[] }));
 
 vi.mock("../../hooks/useMachineRows", () => ({
   useMachineRows: () => machineRows.rows,
+  useMachineLabels: () => new Map(),
 }));
 
 vi.mock("../../environments/primary", () => ({
   usePrimaryEnvironmentDescriptor: () => null,
+  usePrimaryEnvironmentId: () => null,
 }));
 
 vi.mock("../../environments/runtime", () => ({
   useSavedEnvironmentRuntimeStore: (selector: (s: { byId: Record<string, never> }) => unknown) =>
+    selector({ byId: {} }),
+  useSavedEnvironmentRegistryStore: (selector: (s: { byId: Record<string, never> }) => unknown) =>
     selector({ byId: {} }),
 }));
 
@@ -112,7 +116,7 @@ const { ComputersView, describeBackgroundBoxes } = await import("./ComputersView
 const { FluidAppsView, otherAppComputers } = await import("./FluidAppsView");
 
 describe("Uno Work 2.0 screens", () => {
-  it("renders AISourcesView as one Your AI list with one Connect", async () => {
+  it("renders AISourcesView as one Your AI list: Uno AI, plans by account, keys — no routing", async () => {
     const demo = createDemoAISourcesStore();
     const snapshot = await demo.getSnapshot();
     const queryClient = new QueryClient({
@@ -126,16 +130,16 @@ describe("Uno Work 2.0 screens", () => {
       </QueryClientProvider>,
     );
 
-    expect(html).toContain("Connect your AI once. Every bot on your account can use it.");
-    expect(html).toContain('data-testid="connect-ai-btn"');
+    expect(html).toContain("Your AI plans and how Uno uses them.");
     expect(html).toContain('data-testid="your-ai-section"');
-    expect(html).toContain("Claude · Work Max");
-    expect(html).toContain("Resting · 14m");
-    // Routing is per bot now; the account default lives in Settings → AI → Advanced.
-    expect(html).not.toContain('data-testid="ai-sources-policy-section"');
-    expect(html).not.toContain('data-testid="ai-rail-api"');
+    expect(html).toContain('data-testid="your-ai-uno"');
+    expect(html).toContain("Claude Max");
+    expect(html).toContain("Resting");
+    // Routing is "How Uno uses them" on Settings → AI only.
+    expect(html).not.toMatch(/Use first|Use later|Default routing|Think/);
     expect(html).not.toMatch(/Token VM|Sterile|sandbox|0 VMs|Personal subscription/);
     expect(html).not.toMatch(/remote_cow|harness_host|oauth_gateway|token_vm/);
+    expect(html).not.toMatch(/this (machine|computer|mac|device)/i);
     expect(html).not.toMatch(/[А-Яа-яЁё]/);
   });
 
@@ -156,6 +160,9 @@ describe("Uno Work 2.0 screens", () => {
     expect(html).not.toMatch(/[А-Яа-яЁё]/);
     expect(html).toContain("MacBook Pro");
     expect(html).toContain("contabo-eu");
+    expect(html).not.toMatch(
+      /this (machine|computer|mac|device)('s)?|selected (computer|machine)/i,
+    );
   });
 
   it("renders Apps as the real Launchpad grid with the store and settings in place", () => {

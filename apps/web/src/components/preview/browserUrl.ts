@@ -155,7 +155,7 @@ export function normalizeAgentBrowserUrl(rawUrl: string | undefined): string | n
 }
 
 export const AGENT_PRIVATE_URL_MESSAGE =
-  "Opening an address on this computer or its local network needs the user's confirmation; they were asked in the app.";
+  "Opening an address on the computer or its local network needs the user's confirmation; they were asked in the app.";
 
 /**
  * An address only the computer itself can open: localhost (and *.localhost),

@@ -152,6 +152,13 @@ export interface BotRoutingRule {
    * connection there. One per bot and harness: see `withBotConnection`.
    */
   readonly connection?: string;
+  /**
+   * The saved AI plan (console AI source id) this row runs on, when the
+   * person has more than one of a kind (work and personal Claude). Written
+   * by Work 2.0; a bot service that doesn't read it yet runs the harness's
+   * default sign-in.
+   */
+  readonly source_id?: string;
 }
 
 export interface BotProfile {

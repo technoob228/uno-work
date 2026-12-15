@@ -350,7 +350,7 @@ export async function createLocalAssistant(
   if (plan.schedule) {
     if (deps.createSchedule === null) {
       notes.push(
-        `This computer can't wake ${plan.name} on a schedule. Ask ${plan.name} for reminders in the chat, or give it its own computer.`,
+        `The computer can't wake ${plan.name} on a schedule. Ask ${plan.name} for reminders in the chat, or give it its own computer.`,
       );
     } else {
       scheduleCreated = await deps

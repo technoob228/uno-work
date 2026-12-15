@@ -315,7 +315,7 @@ describe("buildMachineRows — primary machine", () => {
       now: Date.now(),
     });
     // Not "This computer": the daemon serving the page may well be a box.
-    expect(rows[0]?.label).toBe("This machine");
+    expect(rows[0]?.label).toBe("Computer");
   });
 });
 

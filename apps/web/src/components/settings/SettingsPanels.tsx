@@ -547,7 +547,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     const api = readLocalApi();
     const confirmed = await (api ?? ensureLocalApi()).dialogs.confirm(
       [
-        "Restore default settings on this device?",
+        "Restore default settings for this app?",
         `This will reset: ${changedSettingLabels.join(", ")}.`,
       ].join("\n"),
     );

@@ -125,15 +125,18 @@ export function LinkRequestPromptDialog() {
     >
       <DialogPopup className="max-w-md" showCloseButton={false}>
         <DialogHeader>
+          {/* this-computer-ok: desktop only — rendered only under isElectron in __root */}
           <DialogTitle>{origin} wants to use this computer</DialogTitle>
           <DialogDescription>
             The {APP_BASE_NAME} website open in {current?.label ?? "a browser"} is asking to run
+            {/* this-computer-ok: desktop only — rendered only under isElectron in __root */}
             projects and agents on this computer through {APP_BASE_NAME}. Allow only if that is you.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="space-y-2" scrollFade={false}>
           <div className="flex items-center justify-between gap-3">
             <p className="text-sm text-muted-foreground">
+              {/* this-computer-ok: desktop only — rendered only under isElectron in __root */}
               Allowing gives that browser the same access to this computer as this app.
             </p>
             {remainingLabel ? (

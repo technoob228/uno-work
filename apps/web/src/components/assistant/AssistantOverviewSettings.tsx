@@ -142,7 +142,7 @@ export function AssistantOverviewSettings({
           title="Projects Uno works in"
           description={
             token === null && !summary.isLoading
-              ? "Uno isn't set up on this computer yet."
+              ? "Uno isn't set up on the computer yet."
               : describeScope(form)
           }
         >
@@ -169,7 +169,7 @@ export function AssistantOverviewSettings({
               <ul className="ml-6 flex max-h-64 flex-col gap-1.5 overflow-y-auto">
                 {listed.length === 0 ? (
                   <li className="text-xs text-muted-foreground">
-                    No projects on this computer yet.
+                    No projects on the computer yet.
                   </li>
                 ) : (
                   listed.map((project) => {

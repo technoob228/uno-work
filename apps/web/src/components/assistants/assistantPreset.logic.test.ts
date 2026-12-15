@@ -96,7 +96,7 @@ describe("only selected projects", () => {
   it("on this computer without a sandbox: sees everything, the limit needs its own computer", () => {
     expect(projectsChoice({ sandbox: false, ownComputer: false, scope: all })).toEqual({
       canPickSome: false,
-      note: "Sees everything on this computer. Only selected projects needs its own computer.",
+      note: "Sees everything on the computer. Only selected projects needs its own computer.",
     });
   });
 

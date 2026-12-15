@@ -374,7 +374,7 @@ function LoadStrip({
   );
   return (
     <div className="mt-5 flex flex-col gap-1.5">
-      <div className="grid grid-cols-3 gap-3 sm:gap-5" aria-label="How busy this computer is">
+      <div className="grid grid-cols-3 gap-3 sm:gap-5" aria-label="How busy the computer is">
         {items.map((item) =>
           onOpenLook ? (
             <button

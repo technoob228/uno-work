@@ -18,7 +18,7 @@ export const FIRST_CHAT_SUGGESTIONS: ReadonlyArray<FirstChatSuggestion> = [
     id: "tour",
     label: "Show me what you can do",
     prompt:
-      "Show me what you can do on this computer. Pick two or three quick demonstrations, walk me through them, and suggest what we could build first.",
+      "Show me what you can do on the computer. Pick two or three quick demonstrations, walk me through them, and suggest what we could build first.",
   },
   {
     id: "website",
@@ -36,7 +36,7 @@ export const FIRST_CHAT_SUGGESTIONS: ReadonlyArray<FirstChatSuggestion> = [
     id: "telegram",
     label: "Set up a Telegram bot",
     prompt:
-      "Set up a Telegram bot on this computer and walk me through connecting it to my Telegram account, step by step.",
+      "Set up a Telegram bot on the computer and walk me through connecting it to my Telegram account, step by step.",
   },
 ];
 

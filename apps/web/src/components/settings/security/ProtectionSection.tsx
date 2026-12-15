@@ -177,7 +177,7 @@ export function ProtectionSection() {
               key={computer.id}
               title={computer.name}
               description={`${statusWord(computer.status)} · ${modeTitle(effective)}${
-                computer.mode === "inherit" ? "" : ", only this computer"
+                computer.mode === "inherit" ? "" : ", only the computer"
               }`}
               control={
                 <ComputerModeSelect

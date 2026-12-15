@@ -58,10 +58,19 @@ export const DEFAULT_WORKSPACE_LOOK: WorkspaceLook = {
   text_size: "m",
 };
 
+/**
+ * Needs you is not on Home or in the sidebar by default (Misha 14.12: "по
+ * умолчанию её лучше не показывай. Нафиг не нужна"); "Add widget" brings it.
+ */
 const DEFAULT_HOME: readonly WorkspaceBlock[] = [
-  { id: "home-needs-you", type: "needs-you", label: "Needs you" },
   { id: "home-in-progress", type: "threads", label: "In progress" },
   { id: "home-widgets", type: "apps", label: "Widgets" },
+];
+
+/** Home as every account got it before 14.12, Needs you on top. */
+const OLD_DEFAULT_HOME: readonly WorkspaceBlock[] = [
+  { id: "home-needs-you", type: "needs-you", label: "Needs you" },
+  ...DEFAULT_HOME,
 ];
 
 const block = (type: WorkspaceBlockType, label: string, hidden = false): WorkspaceBlock => ({
@@ -92,9 +101,8 @@ export const WORKSPACE_PRESETS: readonly WorkspacePresetSpec[] = [
   {
     id: "founder",
     title: "Founder",
-    hint: "What waits for you and your bots on top",
+    hint: "Your bots and apps on top",
     sidebar: [
-      block("needs-you", "Needs you"),
       block("bots", "Bots"),
       block("places", "Places"),
       block("apps", "Apps"),
@@ -107,12 +115,7 @@ export const WORKSPACE_PRESETS: readonly WorkspacePresetSpec[] = [
     id: "developer",
     title: "Developer",
     hint: "Threads in reach, compact rows",
-    sidebar: [
-      block("places", "Places"),
-      block("bots", "Bots"),
-      block("threads", "Threads"),
-      block("needs-you", "Needs you"),
-    ],
+    sidebar: [block("places", "Places"), block("threads", "Threads"), block("bots", "Bots")],
     home: DEFAULT_HOME,
     look: { ...DEFAULT_WORKSPACE_LOOK, density: "compact" },
   },
@@ -125,6 +128,46 @@ export const WORKSPACE_PRESETS: readonly WorkspacePresetSpec[] = [
     look: DEFAULT_WORKSPACE_LOOK,
   },
 ];
+
+/** The preset sidebars before 14.12 that put Needs you there without the person asking. */
+const OLD_PRESET_SIDEBARS: readonly (readonly WorkspaceBlock[])[] = [
+  [
+    block("needs-you", "Needs you"),
+    block("bots", "Bots"),
+    block("places", "Places"),
+    block("apps", "Apps"),
+    block("threads", "Threads", true),
+  ],
+  [
+    block("places", "Places"),
+    block("bots", "Bots"),
+    block("threads", "Threads"),
+    block("needs-you", "Needs you"),
+  ],
+];
+
+const sameBlocks = (a: readonly WorkspaceBlock[], b: readonly WorkspaceBlock[]) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * A layout nobody touched still carries the old defaults' Needs you: drop it
+ * there. Any layout the person changed (or a Needs you they added back) stays.
+ */
+export function withoutDefaultNeedsYou(ui: {
+  readonly sidebar: readonly WorkspaceBlock[];
+  readonly home: readonly WorkspaceBlock[];
+}): { sidebar: WorkspaceBlock[]; home: WorkspaceBlock[] } {
+  const strip = (list: readonly WorkspaceBlock[]) =>
+    list.filter((item) => item.type !== "needs-you").map((item) => ({ ...item }));
+  return {
+    sidebar: OLD_PRESET_SIDEBARS.some((old) => sameBlocks(old, ui.sidebar))
+      ? strip(ui.sidebar)
+      : ui.sidebar.map((item) => ({ ...item })),
+    home: sameBlocks(OLD_DEFAULT_HOME, ui.home)
+      ? strip(ui.home)
+      : ui.home.map((item) => ({ ...item })),
+  };
+}
 
 export function isWorkspacePreset(value: unknown): value is WorkspacePreset {
   return WORKSPACE_PRESETS.some((preset) => preset.id === value);
@@ -685,13 +728,17 @@ export function normalizeWorkspaceUI(raw: unknown): WorkspaceUISettings {
   const changedBy = normalizeChangeMeta(rec["changed_by"]);
   const updatedAt = shortField(rec["updated_at"], 64) ?? base.updated_at;
   const pinnedItems = normalizePinnedItems(rec["pinned_items"], updatedAt);
-  return {
-    version,
-    ...(preset ? { preset } : {}),
+  const { sidebar, home } = withoutDefaultNeedsYou({
     sidebar: Array.isArray(rec["sidebar"])
       ? normalizeWorkspaceBlocks(rec["sidebar"])
       : base.sidebar,
     home: Array.isArray(rec["home"]) ? normalizeWorkspaceBlocks(rec["home"]) : base.home,
+  });
+  return {
+    version,
+    ...(preset ? { preset } : {}),
+    sidebar,
+    home,
     look: normalizeWorkspaceLook(rec["look"], base.look),
     ...(pinnedItems.length > 0 ? { pinned_items: pinnedItems } : {}),
     ...(changedBy ? { changed_by: changedBy } : {}),

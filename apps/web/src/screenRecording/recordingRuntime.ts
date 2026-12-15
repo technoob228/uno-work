@@ -50,7 +50,7 @@ export function realPipelineDeps(environmentId: string): PipelineDeps {
     },
     describe: async (input) => {
       const media = ensureEnvironmentApi(id).media;
-      if (!media) throw new Error("This computer can't watch recordings yet — update Uno Work.");
+      if (!media) throw new Error("The computer can't watch recordings yet — update Uno Work.");
       return media.describeVideo(input);
     },
     grabFrames: grabFramesFromBlob,

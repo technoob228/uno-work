@@ -224,7 +224,7 @@ export function OfficeView({
     gcTime: 0,
     queryFn: async () => {
       const api = environmentId ? readEnvironmentApi(environmentId) : undefined;
-      if (!api) throw new Error("This computer is not connected right now.");
+      if (!api) throw new Error("The computer is not connected right now.");
       if (cloud) {
         const opened = await openCloudDocument(api, cloud);
         cloudSessionRef.current = {
@@ -383,7 +383,7 @@ export function OfficeView({
   const replaceWithBlank = useMutation({
     mutationFn: async () => {
       const api = environmentId ? readEnvironmentApi(environmentId) : undefined;
-      if (!api || !blankKind) throw new Error("This computer is not connected right now.");
+      if (!api || !blankKind) throw new Error("The computer is not connected right now.");
       const blank = await blankOfficeFile(blankKind);
       await writeOfficeBytes((input) => api.projects.writeFile(input), path, blank);
     },
@@ -599,7 +599,7 @@ export function OfficeView({
             body: "In the desktop app, open this file with Word, Pages or Numbers on your Mac. To edit it in the browser, switch to a cloud computer and open it in Files there.",
           }
         : {
-            title: "Office isn't installed on this computer yet",
+            title: "Office isn't installed on the computer yet",
             body:
               installStatus?.state === "error" && installStatus.error
                 ? `The last install failed: ${installStatus.error}`

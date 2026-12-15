@@ -306,7 +306,7 @@ export function TelegramWizard(props: {
               </span>
             ) : (
               <span className="text-xs text-muted-foreground">
-                Paste it only here, never in a chat. It stays on this computer; Uno checks it with
+                Paste it only here, never in a chat. It stays on the computer; Uno checks it with
                 Telegram first.
               </span>
             )}

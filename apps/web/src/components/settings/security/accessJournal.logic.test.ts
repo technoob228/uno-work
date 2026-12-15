@@ -125,7 +125,7 @@ describe("verdict and notes", () => {
     expect(v.tone).toBe("good");
     expect(v.title).toBe("No unexplained logins with Uno's key in the last 30 days.");
     expect(v.description).toContain(
-      "Every time Uno's key signed in to this computer, it matches an operation",
+      "Every time Uno's key signed in to the computer, it matches an operation",
     );
     expect(v.description).not.toMatch(/cannot access/i);
   });
@@ -143,7 +143,7 @@ describe("verdict and notes", () => {
   it("is amber for maintenance and states Uno's access policy", () => {
     const v = verdictFor(summary({ uno_maintenance: 46 }));
     expect(v.tone).toBe("notice");
-    expect(v.title).toBe("Uno did maintenance on this computer (46 entries)");
+    expect(v.title).toBe("Uno did maintenance on the computer (46 entries)");
     expect(v.description).toContain("without asking first, and always tells you right away");
   });
 

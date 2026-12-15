@@ -95,7 +95,7 @@ export function useSidebarDComputerName(): string {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const resolve = useSidebarEnvironmentLabelResolver();
   const environmentId = activeEnvironmentId ?? primaryEnvironmentId;
-  return (environmentId ? resolve(environmentId) : null) ?? "This computer";
+  return (environmentId ? resolve(environmentId) : null) ?? "The computer";
 }
 
 /** Uno's face: a calm smile on the brand colour, with an online dot when asked. */

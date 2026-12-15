@@ -336,7 +336,7 @@ export function buildMachineRows(sources: MachineRowSources): ReadonlyArray<Mach
   // machine the person certainly has. Never let the list say "no machines"
   // while the UI is literally being served by one.
   if (!seenEnvironmentIds.has(sources.primaryEnvironmentId)) {
-    const rawLabel = sources.primaryLabel?.trim() || "This machine";
+    const rawLabel = sources.primaryLabel?.trim() || "Computer";
     const descriptor = descriptorFor(sources.primaryEnvironmentId);
     const box = matchBox({ descriptor, registryBoxId: null, label: rawLabel });
     if (box) claimedBoxIds.add(box.id);

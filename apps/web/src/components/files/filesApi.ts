@@ -71,7 +71,7 @@ export function cloudListQueryOptions(
 }
 
 export function filesApi(environmentId: EnvironmentId | null) {
-  if (environmentId === null) throw new Error("This computer isn't connected.");
+  if (environmentId === null) throw new Error("The computer isn't connected.");
   return ensureEnvironmentApi(environmentId).files;
 }
 

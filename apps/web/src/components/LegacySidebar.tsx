@@ -3435,7 +3435,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
               <FolderPlusIcon className="size-4" />
             </div>
             <div className="text-xs text-muted-foreground/80">
-              {environmentScope === "all" ? "No projects yet" : "No projects on this machine yet"}
+              {environmentScope === "all" ? "No projects yet" : "No projects on the computer yet"}
             </div>
             <div className="text-[11px] leading-relaxed text-muted-foreground/60">
               A project is {plainExplanation("project").replace(/\.$/u, "").toLowerCase()}.

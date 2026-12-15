@@ -191,7 +191,7 @@ function ModePicker() {
     <div className="px-4 py-4 sm:px-5" data-testid="look-modes">
       <div className="flex items-baseline justify-between gap-3">
         <h3 className="text-[13px] font-semibold tracking-[-0.01em] text-foreground">Mode</h3>
-        <span className="text-[11px] text-muted-foreground">This device only</span>
+        <span className="text-[11px] text-muted-foreground">Only here</span>
       </div>
       <div className="mt-2.5 grid grid-cols-3 gap-3" role="radiogroup" aria-label="Mode">
         {MODES.map((option) => (
@@ -602,11 +602,14 @@ export function LookSection() {
             </button>
           }
         />
-        <CustomCssRow customCss={look.custom_css ?? ""} onSave={(css) => setLook({ custom_css: css })} />
+        <CustomCssRow
+          customCss={look.custom_css ?? ""}
+          onSave={(css) => setLook({ custom_css: css })}
+        />
       </SettingsSection>
       <p className="px-1 text-[11px] text-muted-foreground">
-        Accent, sidebar surface, density, text size and custom CSS sync across your devices — and any
-        bot can restyle or rebuild your workspace via API.
+        Accent, sidebar surface, density, text size and custom CSS sync across your devices — and
+        any bot can restyle or rebuild your workspace via API.
       </p>
     </div>
   );

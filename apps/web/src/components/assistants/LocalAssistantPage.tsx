@@ -159,7 +159,7 @@ export function LocalAssistantPage({
       toastManager.add({
         type: "error",
         title: `Couldn't open the chat with ${name}`,
-        description: errorText(cause, "This computer didn't answer."),
+        description: errorText(cause, "The computer didn't answer."),
       });
     } finally {
       setBusy(null);
@@ -186,7 +186,7 @@ export function LocalAssistantPage({
       toastManager.add({
         type: "error",
         title: `Couldn't delete ${name}`,
-        description: errorText(cause, "This computer didn't answer."),
+        description: errorText(cause, "The computer didn't answer."),
       });
     } finally {
       setBusy(null);
@@ -285,7 +285,7 @@ export function LocalAssistantPage({
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-xl font-semibold tracking-tight">{name}</h1>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            {template ? template.title : "Assistant"} · on this computer, {machineLabel}
+            {template ? template.title : "Assistant"} · on the computer, {machineLabel}
           </p>
         </div>
         <Button size="sm" onClick={() => void talk()} disabled={busy !== null}>
@@ -389,7 +389,7 @@ export function LocalAssistantPage({
         name={name}
         environmentId={environmentId}
         projectId={projectId}
-        whereLabel="This computer"
+        whereLabel="The computer"
         waking={false}
         onWake={() => undefined}
       />
@@ -482,7 +482,7 @@ function LocalAppsBlock({
       toastManager.add({
         type: "error",
         title: "Couldn't change the access",
-        description: errorText(cause, "This computer didn't answer."),
+        description: errorText(cause, "The computer didn't answer."),
       });
     } finally {
       setSaving(null);
@@ -511,7 +511,7 @@ function LocalAppsBlock({
         <p className="py-1 text-sm text-muted-foreground">Loading…</p>
       ) : access.isError ? (
         <p className="py-1 text-sm text-muted-foreground">
-          This needs Uno Work 0.0.106 on this computer. Until then, {name} reaches every app you
+          This needs Uno Work 0.0.106 on the computer. Until then, {name} reaches every app you
           connected.
         </p>
       ) : (
@@ -570,9 +570,9 @@ function LocalAppsBlock({
           >
             <ShieldIcon className="mt-0.5 size-3.5 shrink-0" />
             <span>
-              Work on this computer checks this on every request. It stops mistakes, not a
-              determined attack: assistants on one computer share it. For a wall Uno's servers
-              enforce, give {name} its own computer.
+              Work on the computer checks this on every request. It stops mistakes, not a determined
+              attack: assistants on one computer share it. For a wall Uno's servers enforce, give{" "}
+              {name} its own computer.
             </span>
           </p>
         </>
@@ -625,7 +625,7 @@ function LocalPresetBlock({
       toastManager.add({
         type: "error",
         title: "Couldn't change what it may do",
-        description: errorText(cause, "This computer didn't answer."),
+        description: errorText(cause, "The computer didn't answer."),
       });
     } finally {
       setSaving(false);

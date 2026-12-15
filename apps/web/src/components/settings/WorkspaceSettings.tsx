@@ -289,7 +289,7 @@ export function WorkspaceSettings() {
       machines: [
         {
           environmentId: registryEnvironmentId,
-          label: primaryDescriptor?.label ?? "This machine",
+          label: primaryDescriptor?.label ?? "Computer",
           kind: primaryKind,
           ...(primaryKind === "uno_box" && primaryDescriptor?.unoBoxId != null
             ? { unoBoxId: primaryDescriptor.unoBoxId }
@@ -502,7 +502,7 @@ export function WorkspaceSettings() {
           <div className="border-t border-border/60 px-4 py-3 sm:px-5">
             <StatusPill tone="bad">machine list unreachable</StatusPill>
             <span className="ml-2 text-xs text-muted-foreground">
-              The list could not be read from this computer. What you see below may be incomplete,
+              The list could not be read from the computer. What you see below may be incomplete,
               not empty.
             </span>
           </div>
@@ -568,21 +568,21 @@ export function WorkspaceSettings() {
               <LaptopIcon className="size-5 shrink-0 text-primary" />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <span className="truncate text-sm font-medium">This computer</span>
+                  <span className="truncate text-sm font-medium">The computer</span>
                   <span className="text-[11px] text-muted-foreground">
                     {MACHINE_KIND_LABELS.computer}
                   </span>
                 </div>
                 <p className="truncate text-xs text-muted-foreground">
                   Uno Work is running here ({unlinkedLocalDaemon.label}). Use it and this browser
-                  can run projects and agents on this computer — after you press Allow in the app.
+                  can run projects and agents on the computer — after you press Allow in the app.
                 </p>
               </div>
               {useThisComputer.isBusy ? (
                 <>
                   <span className="text-xs text-muted-foreground">
                     {useThisComputer.phase.kind === "waiting-for-approval"
-                      ? "Waiting for Allow in Uno Work on this computer…"
+                      ? "Waiting for Allow in Uno Work on the computer…"
                       : "Connecting…"}
                   </span>
                   <Button size="xs" variant="ghost" onClick={useThisComputer.cancel}>
@@ -592,7 +592,7 @@ export function WorkspaceSettings() {
               ) : (
                 <Button size="xs" onClick={() => void useThisComputer.run(unlinkedLocalDaemon)}>
                   <LaptopIcon className="size-3.5" />
-                  Use this computer
+                  Use the computer
                 </Button>
               )}
             </div>
@@ -605,10 +605,10 @@ export function WorkspaceSettings() {
             >
               <LaptopIcon className="size-5 shrink-0 text-muted-foreground" />
               <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium">Uno Work app on this computer?</div>
+                <div className="text-sm font-medium">Uno Work app on the computer?</div>
                 <p className="text-xs text-muted-foreground">
                   This browser can use it to run projects and agents here. To find it, the page
-                  needs to reach apps on this computer — your browser will ask you to allow that.
+                  needs to reach apps on the computer — your browser will ask you to allow that.
                 </p>
               </div>
               <Button
@@ -713,7 +713,7 @@ export function WorkspaceSettings() {
                     }
                   >
                     <MonitorIcon className="size-3.5" />
-                    Switch to this machine
+                    Switch to the computer
                   </Button>
                 ) : null}
 
@@ -910,8 +910,8 @@ export function WorkspaceSettings() {
             />
 
             <SettingsRow
-              title="Share this computer's connections"
-              description="Machines this computer knows about can be added to the shared list, so every machine reads the same rules."
+              title="Share the computer's connections"
+              description="Machines the computer knows about can be added to the shared list, so every machine reads the same rules."
               control={
                 <Button
                   size="xs"

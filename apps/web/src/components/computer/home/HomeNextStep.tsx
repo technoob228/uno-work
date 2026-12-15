@@ -130,7 +130,7 @@ const WORK_COPY: Readonly<Record<string, { title: string; hint: string; button: 
   },
   connect_agent: {
     title: "Connect your Claude Code or Codex",
-    hint: "One line to paste. Your agent then works on this computer, even when your laptop is closed.",
+    hint: "One line to paste. Your agent then works on the computer, even when your laptop is closed.",
     button: "Connect my agent",
   },
   agent_publish_site: {
@@ -175,7 +175,7 @@ const WORK_COPY: Readonly<Record<string, { title: string; hint: string; button: 
   },
   talk_to_uno: {
     title: "Talk to Uno",
-    hint: "Ask for anything: a site, a table, a bot. It works on this computer.",
+    hint: "Ask for anything: a site, a table, a bot. It works on the computer.",
     button: "Talk to Uno",
   },
   connect_telegram: {
@@ -195,7 +195,7 @@ const WORK_COPY: Readonly<Record<string, { title: string; hint: string; button: 
   },
   connect_ssh: {
     title: "Connect with SSH or your agent",
-    hint: "Add your SSH key, or give your agent a key to this computer.",
+    hint: "Add your SSH key, or give your agent a key to the computer.",
     button: "Connect",
   },
   install_app: {
@@ -221,12 +221,12 @@ const WORK_COPY: Readonly<Record<string, { title: string; hint: string; button: 
   },
   connect_channel: {
     title: "Answer in Telegram or Slack",
-    hint: "Message this computer from your phone or your team's Slack. It does the work here and answers there.",
+    hint: "Message the computer from your phone or your team's Slack. It does the work here and answers there.",
     button: "Connect",
   },
   first_task: {
     title: "Give it a first task",
-    hint: "Say what to do. It keeps working on this computer when you close the laptop.",
+    hint: "Say what to do. It keeps working on the computer when you close the laptop.",
     button: "Write the task",
   },
 };
@@ -235,7 +235,7 @@ const WORK_COPY: Readonly<Record<string, { title: string; hint: string; button: 
 function agentSignInCopy(label: string) {
   return {
     title: `Sign in to ${label}`,
-    hint: `${label} is already on this computer. Sign in with your own subscription — the link comes from ${label} itself — and it keeps working when your laptop is closed.`,
+    hint: `${label} is already on the computer. Sign in with your own subscription — the link comes from ${label} itself — and it keeps working when your laptop is closed.`,
     button: `Sign in to ${label}`,
   };
 }
@@ -411,7 +411,7 @@ export function HomeNextStepCard({
             onClick={() => setup("own_agent", "own_agent")}
             className="underline underline-offset-2 hover:text-foreground"
           >
-            Connect it to this computer instead
+            Connect it to the computer instead
           </button>
         </p>
       ) : null}

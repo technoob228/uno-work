@@ -110,7 +110,7 @@ export function useChatBrowser(): {
         toastManager.add({
           type: "error",
           title: "Couldn't open the computer's browser",
-          description: "This computer isn't connected right now.",
+          description: "The computer isn't connected right now.",
         });
         return;
       }

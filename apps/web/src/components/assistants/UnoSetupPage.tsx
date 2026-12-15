@@ -67,7 +67,7 @@ export function UnoSetupPage(props: { readonly environmentId?: string | undefine
   const environmentId = (props.environmentId ?? home ?? null) as EnvironmentId | null;
   const rows = useMachineRows();
   const row = rows.find((item) => item.environmentId === environmentId);
-  const computer = row?.label ?? "this computer";
+  const computer = row?.label ?? "the computer";
   const team = useAssistantTeam();
   const uno = team.find((member) => member.isUno && member.environmentId === environmentId) ?? null;
   const [picked, setPicked] = useState<AssistantMode | null>(null);

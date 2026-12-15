@@ -41,7 +41,7 @@ export const APP_TASKS: Readonly<Record<string, AppTask>> = {
   ghost: { task: "Blog & newsletter", line: "Blog, website and newsletter" },
   espocrm: { task: "Clients & deals", line: "Clients and deals in one place" },
   "static-site": { task: "Website", line: "A simple website with its own address" },
-  "filebrowser-quantum": { task: "File browser", line: "Browse and share this computer's files" },
+  "filebrowser-quantum": { task: "File browser", line: "Browse and share the computer's files" },
   // Not in the catalog yet.
   onlyoffice: { task: "Office documents", line: "Edit documents, sheets and slides together" },
   plausible: { task: "Site analytics", line: "Who visits your site, without cookies" },

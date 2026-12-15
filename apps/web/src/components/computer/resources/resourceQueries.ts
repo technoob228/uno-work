@@ -29,7 +29,7 @@ export const resourceQueryKeys = {
 };
 
 function api(environmentId: EnvironmentId | null) {
-  if (environmentId === null) throw new Error("No connection to this computer.");
+  if (environmentId === null) throw new Error("No connection to the computer.");
   return ensureEnvironmentApi(environmentId).unoComputer;
 }
 

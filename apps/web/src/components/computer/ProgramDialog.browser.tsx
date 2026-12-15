@@ -111,7 +111,7 @@ describe("ProgramDialog — Remove and AI limit", () => {
       await page.getByRole("button", { name: "Remove" }).click();
       await expect.element(page.getByText("Remove Quick notes?")).toBeInTheDocument();
       await expect
-        .element(page.getByText(/Quick notes will stop and disappear from this computer/))
+        .element(page.getByText(/Quick notes will stop and disappear from the computer/))
         .toBeInTheDocument();
 
       await page.getByRole("checkbox", { name: /Also delete Quick notes's data/ }).click();
@@ -200,7 +200,7 @@ describe("ProgramDialog — Remove and AI limit", () => {
         .element(page.getByRole("button", { name: "Hide from Home" }))
         .not.toBeInTheDocument();
       await page.getByRole("button", { name: "Remove" }).click();
-      await expect.element(page.getByText(/Notes was made on this computer/)).toBeInTheDocument();
+      await expect.element(page.getByText(/Notes was made on the computer/)).toBeInTheDocument();
       await expect
         .element(page.getByText(/the code stays in ~\/projects\/notes/))
         .toBeInTheDocument();

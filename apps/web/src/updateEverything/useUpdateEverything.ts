@@ -185,7 +185,7 @@ export function useUpdateEverything() {
   } = {
     wake: async (row) => {
       if (row.boxId === null || primaryEnvironmentId === null) {
-        throw new Error("Couldn't reach this computer.");
+        throw new Error("Couldn't reach the computer.");
       }
       const record = await connectUnoBoxById(primaryEnvironmentId, row.boxId, row.label);
       const environmentId = record.environmentId;

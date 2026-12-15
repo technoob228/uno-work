@@ -3,9 +3,9 @@
  * it; Customize → Add widget brings it back). The box writes to the main bot
  * (the last one opened, else Cooper); a bot's chip opens its conversation
  * with the history (what was typed goes along); "Direct thread" turns the box
- * into the v1 Home composer, with its computer, folder and model. Under the
- * box, quietly: the model doing the bot's work and its plan — a click opens
- * the bot's "How it works".
+ * into the thread composer, model first. Under the box, quietly: the model
+ * doing the bot's work and where it comes from — a click changes it right
+ * there (`BotModelLine`), kept for the bot.
  *
  * A message to a bot is sent and Home opens that bot's conversation. No bots
  * (the bot service is down or there are none yet): the box is a direct thread
@@ -20,7 +20,6 @@ import { ChevronDownIcon, SquareTerminalIcon } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
-import { botWorkCaption } from "../../uno2/botRouting.logic";
 import { markBotAwaitingReply, maxBotMessageSeq } from "../../uno2/botStreamState";
 import { resolveDefaultBotId } from "../../uno2/sidebar2.logic";
 import type { BotProfile, BotStreamResponse } from "../../uno2/types";
@@ -36,8 +35,8 @@ import { HomeComposer, type HomeStartOptions } from "../computer/home/HomeCompos
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { BotComposer } from "./BotComposer";
-import { useAiPlans } from "./BotSettingsChoices";
-import { BotMonogram, TextAction } from "./uno2Layout";
+import { BotModelLine } from "./AiModelPicker";
+import { BotMonogram } from "./uno2Layout";
 
 /** The menu's value for the v1 composer. */
 export const DIRECT_THREAD = "direct";
@@ -144,30 +143,6 @@ function BotTargetStrip(props: {
       {props.botsUnavailable ? (
         <span className="text-xs text-muted-foreground">Bots unreachable</span>
       ) : null}
-    </div>
-  );
-}
-
-/**
- * The quiet line under the box (Misha 14.12): which model does this bot's
- * work and on which plan — a click opens the bot's "How it works", where it
- * changes. No new screen.
- */
-function BotModelCaption(props: { readonly bot: BotProfile }) {
-  const navigate = useNavigate();
-  const plans = useAiPlans();
-  return (
-    <div className="flex px-1">
-      <TextAction
-        onClick={() =>
-          void navigate({ to: "/bots/$botId/settings", params: { botId: props.bot.id } })
-        }
-        title={`Change what ${props.bot.name} runs on`}
-        data-testid="home-bot-model"
-        className="font-normal"
-      >
-        {botWorkCaption(props.bot.routing_rules, plans)}
-      </TextAction>
     </div>
   );
 }
@@ -280,7 +255,7 @@ export function HomeUniversalComposer(props: {
         onSend={send}
         autoFocus
       />
-      <BotModelCaption bot={bot} />
+      <BotModelLine bot={bot} />
     </div>
   );
 }

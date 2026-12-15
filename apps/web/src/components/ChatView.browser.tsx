@@ -5478,9 +5478,7 @@ describe("ChatView timeline estimator parity (full app)", () => {
       await expect.element(palette).toBeInTheDocument();
       useCommandPaletteStore.getState().openLegacyAddProject();
       await expect.element(palette.getByText("Environments", { exact: true })).toBeInTheDocument();
-      await expect
-        .element(palette.getByText("This device", { exact: true }).first())
-        .toBeInTheDocument();
+      await expect.element(palette.getByText("Main", { exact: true }).first()).toBeInTheDocument();
       await palette.getByText("Staging", { exact: true }).click();
       await palette.getByText("Local folder", { exact: true }).click();
 

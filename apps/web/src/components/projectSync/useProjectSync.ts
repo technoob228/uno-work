@@ -33,7 +33,7 @@ export function useProjectSyncStatuses(environmentIds: ReadonlyArray<Environment
       queryKey: projectSyncQueryKey(environmentId),
       queryFn: async (): Promise<ProjectSyncSnapshot> => {
         const api = readEnvironmentApi(environmentId);
-        if (!api) throw new Error("This computer isn't connected.");
+        if (!api) throw new Error("The computer isn't connected.");
         return api.projectSync.status();
       },
       retry: false,

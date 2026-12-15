@@ -100,20 +100,20 @@ export const HARNESS_REAUTH_COPY = {
     `${label} can't answer until you sign in again. This chat is kept.`,
   notSignedInTitle: (label: string) => `Sign in to ${label}`,
   notSignedInMessage: (label: string) =>
-    `${label} on this computer isn't signed in yet. Sign in with your own account to start. This chat is kept.`,
+    `${label} on the computer isn't signed in yet. Sign in with your own account to start. This chat is kept.`,
   signInFirstAction: "Sign in",
   openCodeMessage: "The API key OpenCode uses stopped working. Paste a new one to continue.",
   cursorMessage:
-    "Cursor signs in from a terminal on this computer. Run this command there, then retry.",
+    "Cursor signs in from a terminal on the computer. Run this command there, then retry.",
   unoMessage:
-    "The Uno account key on this computer stopped working. Sign in again in Settings to continue.",
+    "The Uno account key on the computer stopped working. Sign in again in Settings to continue.",
   assistantKeyTitle: (provider: string) => `Your ${provider} key stopped working`,
   assistantKeyMessage: (provider: string) =>
     `${provider} rejected the key Uno uses. Add a new key in Settings, or switch Uno back to the Uno gateway.`,
   signInAction: "Sign in again",
   updateKeyAction: "Update key",
   openSettingsAction: "Open Settings",
-  copyCommandDone: "Copied. Paste it in a terminal on this computer.",
+  copyCommandDone: "Copied. Paste it in a terminal on the computer.",
   signedInTitle: (label: string) => `Signed in to ${label}`,
   signedInMessage: "Send your last message again?",
   retryAction: "Retry",

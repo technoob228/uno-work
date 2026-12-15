@@ -58,16 +58,16 @@ describe("workspaceUiModel", () => {
         block.hidden ? `${block.type}(hidden)` : block.type,
       );
     expect(types("default")).toEqual(["places", "bots", "threads"]);
-    expect(types("founder")).toEqual(["needs-you", "bots", "places", "apps", "threads(hidden)"]);
-    expect(types("developer")).toEqual(["places", "bots", "threads", "needs-you"]);
+    // Needs you is never there by default (Misha 14.12); "Add widget" brings it.
+    expect(types("founder")).toEqual(["bots", "places", "apps", "threads(hidden)"]);
+    expect(types("developer")).toEqual(["places", "threads", "bots"]);
     expect(types("minimal")).toEqual(["bots", "places"]);
     expect(workspacePresetTemplate("default").home.map((block) => block.id)).toEqual([
-      "home-needs-you",
       "home-in-progress",
       "home-widgets",
     ]);
     expect(workspacePresetTemplate("minimal").home.map((block) => block.id)).toEqual([
-      "home-needs-you",
+      "home-in-progress",
     ]);
     expect(workspacePresetTemplate("developer").look.density).toBe("compact");
     expect(workspacePresetTemplate("default").look).toEqual({
@@ -159,11 +159,8 @@ describe("workspaceUiModel", () => {
       density: "normal",
       text_size: "m",
     });
-    expect(ui.home.map((block) => block.id)).toEqual([
-      "home-needs-you",
-      "home-in-progress",
-      "home-widgets",
-    ]);
+    // An untouched old default Home loses its Needs you.
+    expect(ui.home.map((block) => block.id)).toEqual(["home-in-progress", "home-widgets"]);
   });
 
   it("keeps places in the sidebar and resizes only widgets and docs", () => {
@@ -200,7 +197,7 @@ describe("workspaceUiModel", () => {
     expect(preset.changes).toEqual(["Applied developer preset", "Accent → sky"]);
 
     const edited = applyWorkspaceUIPatch(preset.ui, {
-      sidebar: removeBlock(preset.ui.sidebar, "needs-you", "sidebar"),
+      sidebar: removeBlock(preset.ui.sidebar, "bots", "sidebar"),
     });
     expect(edited.ui.preset).toBeUndefined();
     expect(edited.ui.changed_by?.kind).toBe("user");

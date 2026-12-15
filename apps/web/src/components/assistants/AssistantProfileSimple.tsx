@@ -628,7 +628,7 @@ export function AssistantProfileSimple(props: {
                       className="flex flex-wrap items-center gap-1"
                       data-testid="assistant-profile-computer"
                     >
-                      <span>{member.computerLabel || homeMachine?.label || "This computer"}</span>
+                      <span>{member.computerLabel || homeMachine?.label || "The computer"}</span>
                       {member.revoked ? null : (
                         <button
                           type="button"

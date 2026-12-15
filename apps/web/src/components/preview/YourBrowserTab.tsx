@@ -88,7 +88,7 @@ export function YourBrowserTab({
   const ask = useCallback(() => {
     const api = readEnvironmentApi(environmentId);
     if (!api) {
-      setError("This computer isn't connected right now.");
+      setError("The computer isn't connected right now.");
       return;
     }
     if (opensRef.current >= MAX_REOPENS + 1) {

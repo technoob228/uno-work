@@ -195,7 +195,7 @@ export function describeWorkRestartError(error: unknown): string {
   if (detail) return detail;
   const raw = error instanceof Error ? error.message : String(error);
   if (/^403\b/.test(raw)) return "Only the account owner can restart it.";
-  if (/^404\b/.test(raw)) return "Uno can't restart Uno Work on this computer yet.";
+  if (/^404\b/.test(raw)) return "Uno can't restart Uno Work on the computer yet.";
   return `Uno couldn't restart Uno Work: ${raw.replace(/^\d{3}:\s*/, "").slice(0, 200)}`;
 }
 

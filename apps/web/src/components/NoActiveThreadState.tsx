@@ -81,7 +81,7 @@ export function NoActiveThreadState() {
     (selectedEnvId ? machineLabels.get(selectedEnvId) : undefined) ??
     runtime?.descriptor?.label ??
     registryRecord?.label ??
-    "this machine";
+    "the computer";
   const cachedChatStatus = runtime?.lastSynchronizedAt
     ? `Cached chats were last synchronized ${formatElapsedAgoLabel(runtime.lastSynchronizedAt)}.`
     : "No fresh chat snapshot has been received yet.";

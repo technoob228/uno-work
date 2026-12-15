@@ -98,7 +98,7 @@ export const PLAIN_TERMS: Readonly<Record<PlainTerm, PlainTermEntry>> = {
   projectFolder: {
     label: "Project folder",
     plural: "Project folders",
-    explanation: "The agent's workspace on this machine.",
+    explanation: "The agent's workspace on the computer.",
     technical: "cwd",
   },
   snapshot: {
@@ -127,8 +127,8 @@ export const PLAIN_TERMS: Readonly<Record<PlainTerm, PlainTermEntry>> = {
     technical: "app scope",
   },
   settingsScopeMachine: {
-    label: "On this machine",
-    plural: "On this machine",
+    label: "On the computer",
+    plural: "On the computer",
     explanation:
       "Stored on that one machine. Pick another machine at the top of Settings to change it there.",
     technical: "environment scope",

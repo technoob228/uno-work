@@ -114,7 +114,7 @@ export function OpenCodeKeyForm({
         </Button>
       </div>
       <span className="text-xs text-muted-foreground">
-        Anthropic, OpenAI or OpenRouter. Stored on this computer only, as a secret.
+        Anthropic, OpenAI or OpenRouter. Stored on the computer only, as a secret.
       </span>
       {error ? <span className="text-xs text-destructive-foreground">{error}</span> : null}
     </div>

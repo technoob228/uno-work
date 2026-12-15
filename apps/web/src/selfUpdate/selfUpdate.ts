@@ -237,7 +237,7 @@ export function resolveSelfUpdateView(input: {
         protocol: normalizedProtocol,
         message:
           compat.warning ??
-          `This computer uses an incompatible connection (${normalizedProtocol}). Update its Uno connector.`,
+          `The computer uses an incompatible connection (${normalizedProtocol}). Update its Uno connector.`,
         canUpdate: Boolean(input.status?.canUpdate),
         key: `protocol:${normalizedProtocol}`,
       };
@@ -313,11 +313,11 @@ export const SELF_UPDATE_COPY = {
   availableTitle: "A new version of Uno Work is ready",
   availableBody: (version: string) =>
     `Version ${version}. Updating takes about two minutes; your chats and files stay as they are.`,
-  notOwner: "The owner of this computer can update it from Uno Work.",
+  notOwner: "The owner of the computer can update it from Uno Work.",
   update: "Update",
   later: "Later",
   confirmSafety:
-    "If the new version doesn't start, this computer goes back to the current one by itself.",
+    "If the new version doesn't start, the computer goes back to the current one by itself.",
   confirm: "Update now",
   agentsWorking: (agents: number) =>
     agents === 1 ? "1 agent is working right now." : `${agents} agents are working right now.`,

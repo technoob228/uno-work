@@ -71,7 +71,7 @@ function Warning({ environmentId }: { environmentId: EnvironmentId | null }) {
     <Shell testId="connect-warning">
       <Heading
         icon={<ShieldAlertIcon className="size-4" />}
-        title="Agent gets full access to this computer"
+        title="Agent gets full access to your computer"
         tone="warning"
       />
       <p className="text-sm text-muted-foreground">
@@ -209,7 +209,7 @@ function Command({ finishing, unreachable }: { finishing: boolean; unreachable: 
       <CommandBox command={pairing.commands[os]} />
       {phone ? (
         <p className="text-sm text-muted-foreground" data-testid="connect-phone-note">
-          Run it on the computer you want to connect, not on this device.
+          Run it on the computer you want to connect, not on this phone.
         </p>
       ) : os === "mac" ? (
         <p className="text-sm text-muted-foreground" data-testid="connect-mac-note">

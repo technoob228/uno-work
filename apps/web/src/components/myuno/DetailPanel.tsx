@@ -193,7 +193,7 @@ export function ComputerDetail({
                       <button
                         type="button"
                         className="inline-flex items-center gap-0.5 rounded-full hover:opacity-80 disabled:opacity-60"
-                        aria-label="Change what this computer is for"
+                        aria-label="Change what the computer is for"
                         disabled={pending === "role"}
                       />
                     }
@@ -207,7 +207,7 @@ export function ComputerDetail({
                   </MenuTrigger>
                   <MenuPopup align="start" className="w-[19rem]">
                     <MenuGroup>
-                      <MenuGroupLabel>What is this computer for?</MenuGroupLabel>
+                      <MenuGroupLabel>What is the computer for?</MenuGroupLabel>
                       {ASSIGNABLE_ROLES.map((option) => (
                         <MenuItem key={option} onClick={() => actions.setRole(box, option)}>
                           <span className="flex w-full items-start gap-2">
@@ -464,7 +464,7 @@ function ComputerLive({
           </div>
         ) : metrics.isError || !m ? (
           <p className="text-xs text-muted-foreground">
-            Couldn't read this computer just now. It will try again in a moment.
+            Couldn't read the computer just now. It will try again in a moment.
           </p>
         ) : (
           <div className="flex flex-col gap-2.5" data-testid="my-uno-monitor">
@@ -497,7 +497,7 @@ function ComputerLive({
           <p className="text-xs text-muted-foreground">Couldn't read the apps just now.</p>
         ) : appList.length === 0 ? (
           <p className="text-xs text-muted-foreground">
-            Nothing from the App Store on this computer yet.
+            Nothing from the App Store on the computer yet.
             {entry.work
               ? " Open the computer and use the App Store on its Home."
               : " Ask Uno in a chat to set something up here."}

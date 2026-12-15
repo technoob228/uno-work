@@ -79,7 +79,7 @@ export type NetworkChange = NetworkChangeInput;
 /** A refusal of the daemon, as a sentence for the person ("Enter the proxy's host name or IP."). */
 export function networkErrorMessage(error: unknown): string {
   if (error instanceof EnvironmentHttpError && error.status === 400) return error.message;
-  return "Uno Work on this computer didn't answer. Try again.";
+  return "Uno Work on the computer didn't answer. Try again.";
 }
 
 const ROOT = "/api/manager/network";

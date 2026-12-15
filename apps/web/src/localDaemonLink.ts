@@ -25,7 +25,7 @@ import type { LocalDaemonDescriptor } from "./localDaemonDiscovery";
  * on that computer, so say so instead of quoting a status code.
  */
 export const OUTDATED_DAEMON_MESSAGE =
-  "Uno Work on this computer is too old to accept links from the browser. Update it to version 0.0.52 or newer, then try again.";
+  "Uno Work on your computer is too old to accept links from the browser. Update it to version 0.0.52 or newer, then try again.";
 
 export const LOCAL_DAEMON_LINK_POLL_INTERVAL_MS = 1_000;
 /** Matches the daemon's request TTL, plus a little for the last poll. */
@@ -134,7 +134,7 @@ export async function requestLocalDaemonLink(
   } catch (error) {
     return {
       status: "unavailable",
-      message: `Could not reach Uno Work on this computer (${(error as Error).message}).`,
+      message: `Could not reach Uno Work on your computer (${(error as Error).message}).`,
     };
   }
   if (!created.ok) {

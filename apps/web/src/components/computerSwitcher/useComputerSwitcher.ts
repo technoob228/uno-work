@@ -29,7 +29,7 @@ import { groupSwitcherMachines, type SwitcherMachine } from "../SidebarEnvSwitch
 import { toastManager } from "../ui/toast";
 
 const FALLBACK_ENV = {
-  name: "This machine",
+  name: "Your computer",
   meta: "Starting...",
   kind: "server",
   connectionState: "connecting",
@@ -92,7 +92,7 @@ function formatSavedEnvironmentStatusMeta(input: {
 
 /** What the desktop app calls the computer it runs on. */
 function localComputerName(os: string): string {
-  return os === "darwin" ? "This Mac" : "This computer";
+  return os === "darwin" ? "Your Mac" : "Your computer";
 }
 
 /**

@@ -51,7 +51,7 @@ export function assistantEngineNotice(
         variant: "info",
         title: "Setting up Uno's engine…",
         description:
-          "The first time on this computer takes a minute or two — Uno answers as soon as it's done.",
+          "The first time on the computer takes a minute or two — Uno answers as soon as it's done.",
         detail: harness.logTail,
         action: null,
         busy: true,
@@ -61,7 +61,7 @@ export function assistantEngineNotice(
         id: "missing",
         variant: "warning",
         title: "Uno's engine isn't installed yet",
-        description: "Set it up on this computer to start chatting — a minute or two.",
+        description: "Set it up on the computer to start chatting — a minute or two.",
         detail: null,
         action: "install",
         busy: false,
@@ -102,7 +102,7 @@ export function assistantEngineNotice(
       return {
         id: "key-missing",
         variant: "warning",
-        title: `Your ${AI_PROVIDER_LABELS[status.provider]} key is not on this computer`,
+        title: `Your ${AI_PROVIDER_LABELS[status.provider]} key is not on the computer`,
         description: "Add it in Settings → Agents, or switch Uno back to the Uno gateway.",
         detail: null,
         action: "settings",
@@ -119,7 +119,7 @@ export function assistantEngineNotice(
           id: "byok-use-key",
           variant: "info",
           title: `Run Uno on your ${AI_PROVIDER_LABELS[stored]} key?`,
-          description: "You chose your own AI key when you set up Uno. It's on this computer now.",
+          description: "You chose your own AI key when you set up Uno. It's on the computer now.",
           detail: null,
           action: "use-key",
           busy: false,
@@ -153,7 +153,7 @@ export function assistantEngineNotice(
     return {
       id: "gateway-missing",
       variant: "warning",
-      title: "This computer has no Uno AI key yet",
+      title: "The computer has no Uno AI key yet",
       description: "Sign in to your Uno account, or use your own provider key.",
       detail: null,
       action: "settings",
@@ -172,7 +172,7 @@ export function assistantEngineSendBlock(status: AssistantLlmStatus | null): str
     case "missing":
     case "failed":
     case "unsupported":
-      return "Uno's engine isn't installed on this computer. Use Retry above the message box.";
+      return "Uno's engine isn't installed on the computer. Use Retry above the message box.";
     default:
       return null;
   }

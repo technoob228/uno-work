@@ -295,7 +295,7 @@ export async function stageFromLaptop(
     size: file.data.byteLength,
     blob: new Blob([file.data as Uint8Array<ArrayBuffer>]),
   }));
-  return stageDropped(environmentId, files, `${name} on this computer`);
+  return stageDropped(environmentId, files, `${name} on the computer`);
 }
 
 export type SkillPlace = "computer" | "project";

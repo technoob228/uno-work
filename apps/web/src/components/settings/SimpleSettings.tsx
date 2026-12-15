@@ -98,8 +98,7 @@ export function AiSettings() {
   // The computer picked in the menu above, not always this one.
   const { environmentId, isCloud } = useSettingsTargetMachine();
   const activeComputerLabel =
-    allEnvironments.find((entry) => entry.environmentId === environmentId)?.label ??
-    "this computer";
+    allEnvironments.find((entry) => entry.environmentId === environmentId)?.label ?? "the computer";
 
   return (
     <SettingsPageContainer>
@@ -272,7 +271,7 @@ export function ComputerSettings() {
   // A browser has no "this computer" (2.0): the name, or "Your computer" until it's known.
   const label =
     rows.find((row) => row.environmentId === environmentId)?.label ??
-    (unoWorkV2 ? "Your computer" : "This computer");
+    (unoWorkV2 ? "Your computer" : "The computer");
   const { economy } = useComputerEconomy(environmentId, null);
   const protection = useProtectionStatus();
   return (
@@ -356,7 +355,7 @@ export function DeveloperSettings() {
   const rows = useMachineRows();
   const flagOverrides = useFeatureFlagOverrides();
   const groups = useMemo(() => {
-    const label = rows.find((row) => row.environmentId === environmentId)?.label ?? "This computer";
+    const label = rows.find((row) => row.environmentId === environmentId)?.label ?? "The computer";
     return buildSettingsNavGroups({
       isWebApp,
       isFlagEnabled: (flag) => flag === undefined || resolveFeatureFlag(flagOverrides, flag),

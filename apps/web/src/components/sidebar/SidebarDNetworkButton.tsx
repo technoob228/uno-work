@@ -454,9 +454,7 @@ function ComputerRow(props: { computer: NetworkComputer; strict: boolean }) {
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm text-foreground">
           {computer.name}
-          {computer.current ? (
-            <span className="text-muted-foreground"> · this computer</span>
-          ) : null}
+          {computer.current ? <span className="text-muted-foreground"> · the computer</span> : null}
         </span>
         <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
           <span className={cn("size-1.5 shrink-0 rounded-full", COMPUTER_DOT[computer.status])} />
@@ -644,7 +642,7 @@ function ImportView(props: {
       <SubHeader title="WireGuard config" onBack={props.onBack} />
       <form className="flex flex-col gap-2 border-t border-border px-3 pt-2.5" onSubmit={submit}>
         <p className="text-[11px] leading-snug text-muted-foreground">
-          Paste the text of a .conf file: [Interface] and [Peer]. Its key stays on this computer.
+          Paste the text of a .conf file: [Interface] and [Peer]. Its key stays on the computer.
           AmneziaWG configs work too.
         </p>
         <Textarea
@@ -737,6 +735,7 @@ function MainView(props: {
           data-testid="network-permission"
         >
           <p>
+            {/* this-computer-ok: desktop only — the macOS permission step exists only in the desktop app */}
             macOS asks once to let Uno Work hold its connection. Until then Uno Work on this Mac
             stays offline, so nothing goes around the tunnel.
           </p>
@@ -868,16 +867,16 @@ function MainView(props: {
       <div className="mt-1.5 border-t border-border px-3 pt-2.5 text-[11px] leading-snug text-muted-foreground">
         {viaProxy || !state.tunnel ? (
           <>
-            Agents, terminals, git, downloads and the apps Uno Work starts on this computer go
+            Agents, terminals, git, downloads and the apps Uno Work starts on the computer go
             through the proxy. Running ones switch after a restart. Uno itself stays direct, so it
             can help if the proxy breaks.
           </>
         ) : state.strict ? (
-          "Everything Uno Work does goes through the tunnel: agents, terminals, git, ssh, downloads, and Docker on this computer. Nothing goes around it. Other apps keep their own connection."
+          "Everything Uno Work does goes through the tunnel: agents, terminals, git, ssh, downloads, and Docker on the computer. Nothing goes around it. Other apps keep their own connection."
         ) : (
           <span data-testid="network-app-level">
             Agents, terminals, git, downloads, the built-in browser and the apps Uno Work starts on
-            this computer go through the tunnel. Running ones switch after a restart.{" "}
+            the computer go through the tunnel. Running ones switch after a restart.{" "}
             {onCloud(state)
               ? "Apps that ignore proxy settings go direct. Strict mode (the whole computer or offline, incl. Docker) comes with Uno's gateway."
               : "Apps that ignore proxy settings go direct. Strict mode (everything or offline, incl. Docker) comes with the macOS extension."}
@@ -1020,7 +1019,7 @@ export const SidebarDNetworkButton = memo(function SidebarDNetworkButton(props: 
         </TooltipTrigger>
         <TooltipPopup side={props.side ?? "bottom"}>
           {state.status === "off"
-            ? "Network is off · Uno Work uses this computer's own connection"
+            ? "Network is off · Uno Work uses the computer's own connection"
             : `Network · ${tooltipFlag}${networkHeadline(state)}`}
         </TooltipPopup>
       </Tooltip>

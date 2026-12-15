@@ -339,7 +339,7 @@ function PinLinkDialog({
         <DialogHeader>
           <DialogTitle>Pin a link</DialogTitle>
           <DialogDescription>
-            It stays in the sidebar on this computer and opens in a new tab.
+            It stays in the sidebar on the computer and opens in a new tab.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="space-y-2">

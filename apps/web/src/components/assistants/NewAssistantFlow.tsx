@@ -197,9 +197,7 @@ export function NewAssistantFlow({
         setStep({
           kind: "failed",
           message:
-            cause instanceof Error && cause.message
-              ? cause.message
-              : "This computer didn't answer.",
+            cause instanceof Error && cause.message ? cause.message : "The computer didn't answer.",
         });
       } finally {
         creating.current = false;
@@ -619,7 +617,7 @@ function ReviewCard({
         </div>
         <p className="pt-1 text-xs text-muted-foreground">
           {home === "here"
-            ? `Work on this computer checks this on every request: it stops mistakes, not a determined attack. For a wall Uno's servers enforce, give ${name} its own computer.`
+            ? `Work on the computer checks this on every request: it stops mistakes, not a determined attack. For a wall Uno's servers enforce, give ${name} its own computer.`
             : `Uno checks this on every request, so a tricky email can't talk ${name} past it.`}{" "}
           Connect the apps themselves later, when {name} needs them.
         </p>
@@ -633,7 +631,7 @@ function ReviewCard({
           selected={home === "here"}
           onSelect={() => onHome("here")}
           icon={<HouseIcon className="size-4" />}
-          title="On this computer"
+          title="On the computer"
           body={`Next to your other assistants on ${machineLabel}. Works while it is on.`}
           testId="assistant-home-here"
         />
@@ -669,7 +667,7 @@ function ReviewCard({
           <h2 className="pb-2 text-[11px] font-semibold tracking-[0.08em] text-muted-foreground uppercase">
             {aiChoiceHeading(name)}
           </h2>
-          <AssistantAiChoice environmentId={environmentId} computer="this computer" />
+          <AssistantAiChoice environmentId={environmentId} computer="the computer" />
         </div>
       ) : (
         <p className="text-xs text-muted-foreground" data-testid="assistant-review-power-own">
@@ -691,15 +689,15 @@ function ReviewCard({
           >
             app.uno4.work
           </button>
-          . Or keep it on this computer.
+          . Or keep it on the computer.
         </div>
       ) : availability === "not-yet" ? (
         <div
           className="rounded-xl bg-warning/8 px-4 py-3 text-sm"
           data-testid="assistant-review-not-yet"
         >
-          Assistants with their own computer aren't on your account yet. Keep {name} on this
-          computer for now: you can move it later from its page.
+          Assistants with their own computer aren't on your account yet. Keep {name} where it is for
+          now: you can move it later from its page.
         </div>
       ) : null}
 

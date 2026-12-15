@@ -149,7 +149,7 @@ export function ProxyForm(props: {
       data-testid="network-proxy"
     >
       <p className="text-[11px] leading-snug text-muted-foreground">
-        Agents, terminals and the apps Uno Work starts on this computer go online through it.
+        Agents, terminals and the apps Uno Work starts on the computer go online through it.
       </p>
       <div>
         <span className={FIELD_LABEL}>Type</span>
@@ -234,7 +234,7 @@ export function ProxyForm(props: {
           data-testid="network-proxy-skip"
         />
         <span className="mt-1 block text-[11px] leading-snug text-muted-foreground">
-          Always direct: this computer, your local network and Uno, so Uno can help if the proxy
+          Always direct: the computer, your local network and Uno, so Uno can help if the proxy
           breaks.
         </span>
       </label>

@@ -136,7 +136,7 @@ export function ImportOfferBody({
 export function ImportSearching({
   done,
   total,
-  label = "Looking for chats on this computer",
+  label = "Looking for chats on your computer",
 }: {
   done: number;
   total: number;
@@ -183,7 +183,7 @@ export function ImportDialog() {
       </p>
     ) : state === "ready" ? (
       <p className="text-sm text-muted-foreground" data-testid="import-nothing-new">
-        No new chats on this computer.
+        No new chats on your computer.
       </p>
     ) : state === "done" && status?.result != null ? (
       <p className="text-sm text-muted-foreground" data-testid="import-result">

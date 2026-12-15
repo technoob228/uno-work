@@ -161,8 +161,8 @@ export function MyUnoView() {
   const localName =
     isElectron && primary
       ? primary.platform.os === "darwin"
-        ? "This Mac"
-        : "This computer"
+        ? "Your Mac"
+        : "Your computer"
       : null;
   const primaryEnvironmentId = primary?.environmentId ?? null;
   const localHere = localName !== null && currentEnvironmentId === primaryEnvironmentId;
@@ -517,7 +517,7 @@ function UpdateSiteDialog({ site, onClose }: { site: HostedSite | null; onClose:
       open={site !== null}
       onOpenChange={(open) => (open ? null : onClose())}
       title={site ? `Update ${site.slug}` : "Update a site"}
-      description="Pick the folder with the new version on this computer. Its files replace what the site shows now, at the same address."
+      description="Pick the folder with the new version on your device. Its files replace what the site shows now, at the same address."
       actionLabel={(folder) => `Publish ${folder}`}
       actionIcon={<UploadIcon />}
       errorFallback="Couldn't publish the site."

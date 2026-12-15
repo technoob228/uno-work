@@ -52,7 +52,7 @@ export function FilesLocationSwitch({
   location: "computer" | "cloud";
   /** The computer Files is on. */
   environmentId?: EnvironmentId | null | undefined;
-  /** Without it the first disk stays "This computer", whatever is connected. */
+  /** Without it the first disk keeps its own name, whatever is connected. */
   onPickComputer?: ((environmentId: EnvironmentId) => void) | undefined;
   onComputer: () => void;
   onCloud: () => void;
@@ -60,6 +60,10 @@ export function FilesLocationSwitch({
   narrow?: boolean | undefined;
 }) {
   const computers = useFilesComputers();
+  const singleName =
+    computers.find((computer) => computer.environmentId === environmentId)?.label ??
+    computers[0]?.label ??
+    "Computer";
   const item = (active: boolean) =>
     cn(
       "flex h-7 items-center gap-1.5 rounded-md px-2 text-sm transition-colors",
@@ -96,11 +100,11 @@ export function FilesLocationSwitch({
           role="tab"
           aria-selected={location === "computer"}
           className={item(location === "computer")}
-          title="This computer"
+          title={singleName}
           onClick={onComputer}
         >
           <HardDriveIcon className="size-3.5" />
-          <span className={label(location === "computer")}>This computer</span>
+          <span className={label(location === "computer")}>{singleName}</span>
         </button>
       )}
       <button
@@ -134,8 +138,7 @@ function ComputerMenu({
   selected: boolean;
 }) {
   const name =
-    computers.find((computer) => computer.environmentId === environmentId)?.label ??
-    "This computer";
+    computers.find((computer) => computer.environmentId === environmentId)?.label ?? "Computer";
   return (
     <Menu>
       <MenuTrigger

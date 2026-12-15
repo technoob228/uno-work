@@ -126,7 +126,7 @@ export function ProjectsElsewhere(props: {
       refresh(props.environmentId, result.entry);
       toastManager.add({
         type: "success",
-        title: `${name} is on this computer`,
+        title: `${name} is on the computer`,
         description: team
           ? SHARED_PROJECT_HERE
           : "It stays the same on all your computers. Its keys came with it.",

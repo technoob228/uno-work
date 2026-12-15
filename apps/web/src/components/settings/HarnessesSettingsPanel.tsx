@@ -146,7 +146,7 @@ function HarnessRow({
       toastManager.add({
         type: "success",
         title: `${name} saved`,
-        description: "Kept in this machine's secret store.",
+        description: "Kept in the computer's secret store.",
       });
       onChanged();
     } catch (error) {
@@ -257,7 +257,7 @@ function HarnessRow({
       {harness.source === "file" && harness.secrets.length > 0 ? (
         <div className="space-y-1.5 rounded-lg border border-border/70 bg-muted/20 px-3 py-2.5">
           <p className="text-[11px] text-muted-foreground">
-            Secrets this harness needs (the file lists the names; values stay in this machine's
+            Secrets this harness needs (the file lists the names; values stay in the computer's
             secret store):
           </p>
           {harness.secrets.map((secret) => (
@@ -426,7 +426,7 @@ export function HarnessesSettingsPanel({
       >
         <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
           <p className="max-w-xl text-xs leading-relaxed text-muted-foreground">
-            Bring your own agent: anything on this machine that speaks the Agent Client Protocol
+            Bring your own agent: anything on the computer that speaks the Agent Client Protocol
             (ACP) — your own agent, Goose, Kimi Code, Qwen Code… It appears in the model picker with
             its own chats, Approve / Deny cards and stop/resume.
           </p>
@@ -469,7 +469,7 @@ export function HarnessesSettingsPanel({
       <SettingsSection title="Let an AI add one">
         <div className="space-y-2 px-4 py-4 text-xs leading-relaxed text-muted-foreground sm:px-5">
           <p>
-            An agent on this machine can register a harness for you by writing one file:{" "}
+            An agent on the computer can register a harness for you by writing one file:{" "}
             <code className="text-foreground">
               {list?.directory ?? "~/.uno/harnesses"}/&lt;id&gt;.json
             </code>

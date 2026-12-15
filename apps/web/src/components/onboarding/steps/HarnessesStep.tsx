@@ -53,7 +53,7 @@ export function HarnessesStep() {
       </StepTitle>
       <StepLead>
         An agent is {plainExplanation("agent").replace(/\.$/u, "").toLowerCase()} — Claude, Codex,
-        Uno and others. Uno Work finds the ones already installed and signed in on this computer.
+        Uno and others. Uno Work finds the ones already installed and signed in on the computer.
         Anything missing you can install right here, no terminal, and sign in with your own account
         or an API key.
       </StepLead>

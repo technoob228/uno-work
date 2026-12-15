@@ -22,7 +22,7 @@ const COPY = {
   title: "Get help",
   description: "Something's off, or you have a question? We read everything.",
   fixWork: "Fix Work",
-  fixWorkLine: "Uno finds what's wrong on this computer and tries safe fixes.",
+  fixWorkLine: "Uno finds what's wrong on the computer and tries safe fixes.",
   developers: "API docs for developers",
 } as const;
 

@@ -114,11 +114,11 @@ export function projectsChoice(input: {
   if (input.scope.mode === "only") {
     return {
       canPickSome: true,
-      note: "This computer can't hold it to these projects (no sandbox here), so its chats won't run until it sees everything or gets its own computer.",
+      note: "The computer can't hold it to these projects (no sandbox here), so its chats won't run until it sees everything or gets its own computer.",
     };
   }
   return {
     canPickSome: false,
-    note: "Sees everything on this computer. Only selected projects needs its own computer.",
+    note: "Sees everything on the computer. Only selected projects needs its own computer.",
   };
 }

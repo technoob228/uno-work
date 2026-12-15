@@ -207,7 +207,7 @@ export function askUnoPrompt(
         : look === "network"
           ? "what is using the network"
           : "what is keeping the processor busy";
-  lines.push(`Please look at ${topic} on this computer and help me sort it out.`);
+  lines.push(`Please look at ${topic} on the computer and help me sort it out.`);
   if (resources) {
     const m = resources.memory;
     lines.push(

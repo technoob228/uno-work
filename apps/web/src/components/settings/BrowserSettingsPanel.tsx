@@ -154,7 +154,7 @@ export function BrowserSettingsPanel({ embedded = false }: { readonly embedded?:
         {legacyCredentials.length > 0 ? (
           <SettingsRow
             title={`Move ${legacyCredentials.length} ${legacyCredentials.length === 1 ? "login" : "logins"} from old local storage`}
-            description="Desktop passwords used to be stored apart and were visible only on this Mac. Moving copies them to Credentials and removes them from the old file."
+            description="Desktop passwords used to be stored apart and were visible only in the desktop app. Moving copies them to Credentials and removes them from the old file."
             control={
               <Button
                 size="xs"

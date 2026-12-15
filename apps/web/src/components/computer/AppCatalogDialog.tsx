@@ -641,8 +641,8 @@ export function AppCatalogDialog({
               Needs {formatMemory(viewing.minRamMb)} of memory
               {memTotalMb !== null
                 ? fitsMemory(viewing, memTotalMb)
-                  ? ` — this computer has ${formatMemory(memTotalMb)}, it fits.`
-                  : ` — this computer has ${formatMemory(memTotalMb)}. It may be slow; add memory first.`
+                  ? ` — the computer has ${formatMemory(memTotalMb)}, it fits.`
+                  : ` — the computer has ${formatMemory(memTotalMb)}. It may be slow; add memory first.`
                 : "."}
             </span>
           </li>
@@ -664,8 +664,8 @@ export function AppCatalogDialog({
           <li className="flex gap-2" data-testid="store-detail-ai">
             <WandSparklesIcon className="mt-0.5 size-3.5 shrink-0 text-primary" />
             <span>
-              {storeAiLine(viewing.ai)} (starts over on the 1st). You can switch it to AI on this
-              computer or your own key, change the limit or turn it off in Settings → Apps.
+              {storeAiLine(viewing.ai)} (starts over on the 1st). You can switch it to the
+              computer's AI or your own key, change the limit or turn it off in Settings → Apps.
             </span>
           </li>
         ) : null}
@@ -741,7 +741,7 @@ export function AppCatalogDialog({
                 active={filters.fitsComputer}
                 onClick={() => setFilters((f) => ({ ...f, fitsComputer: !f.fitsComputer }))}
               >
-                <CpuIcon className="size-3" /> Fits this computer ({formatMemory(memTotalMb)})
+                <CpuIcon className="size-3" /> Fits the computer ({formatMemory(memTotalMb)})
               </Chip>
             ) : null}
             {hasPhoneApps ? (

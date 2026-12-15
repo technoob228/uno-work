@@ -177,7 +177,7 @@ export function DiagnosticsSettingsPanel(props: { readonly environmentId: Enviro
     queryKey: ["trace-diagnostics", environmentId],
     queryFn: async () => {
       const connection = readEnvironmentConnection(environmentId);
-      if (!connection) throw new Error("This computer isn't connected.");
+      if (!connection) throw new Error("The computer isn't connected.");
       return connection.client.server.getTraceDiagnostics();
     },
     staleTime: 30_000,
@@ -205,13 +205,13 @@ export function DiagnosticsSettingsPanel(props: { readonly environmentId: Enviro
       <SettingsSection title="Journal" headerAction={refresh}>
         <p className="px-4 py-3 text-xs text-muted-foreground sm:px-5">
           {query.isError
-            ? "Couldn't read the journal. This computer may need an update."
+            ? "Couldn't read the journal. The computer may need an update."
             : query.isPending
               ? "Reading the journal…"
               : fileError && data?.recordCount === 0
                 ? "The journal is empty so far."
                 : data
-                  ? `Read ${formatTime(data.readAt)}. Stays on this computer.`
+                  ? `Read ${formatTime(data.readAt)}. Stays on the computer.`
                   : ""}
         </p>
       </SettingsSection>

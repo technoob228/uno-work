@@ -91,7 +91,7 @@ export function useEnsureOwnMachineRegistered(): void {
       machines: [
         {
           environmentId: primaryEnvironmentId,
-          label: savedLabel?.trim() || primaryDescriptor?.label || "This machine",
+          label: savedLabel?.trim() || primaryDescriptor?.label || "Computer",
           kind,
           ...(kind === "uno_box" && primaryDescriptor?.unoBoxId != null
             ? { unoBoxId: primaryDescriptor.unoBoxId }

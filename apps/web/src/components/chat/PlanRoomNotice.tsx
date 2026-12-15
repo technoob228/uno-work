@@ -332,8 +332,8 @@ export const PlanResumeLine = memo(function PlanResumeLine({
       </NoticeLine>
       <p className="text-center text-[11px] text-muted-foreground/80">
         {isCloud
-          ? "If this computer is asleep then, the chat goes on when it wakes."
-          : "Uno Work has to be running on this computer then."}
+          ? "If the computer is asleep then, the chat goes on when it wakes."
+          : "Uno Work has to be running on the computer then."}
       </p>
     </div>
   );

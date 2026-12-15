@@ -76,14 +76,14 @@ describe("LookSection", () => {
   it("shows mode, the seven accents with a custom #HEX, sidebar, density, text size and the sidebar link", () => {
     const html = renderToStaticMarkup(<LookSection />);
 
-    // Mode: three picture cards, this device only.
+    // Mode: three picture cards, only here.
     for (const mode of ["light", "dark", "system"]) {
       expect(html).toContain(`data-testid="look-mode-${mode}"`);
     }
     expect(html).toContain(">Light<");
     expect(html).toContain(">Dark<");
     expect(html).toContain(">System<");
-    expect(html).toContain("This device only");
+    expect(html).toContain("Only here");
 
     // Accent: the seven calm presets, indigo chosen by default, plus a custom colour.
     expect(WORKSPACE_ACCENTS.map((accent) => accent.label)).toEqual([

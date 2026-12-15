@@ -92,7 +92,7 @@ export function useHomeComputer({
   const lowResource = useLowResource(load);
 
   const local = localMetricsQuery.data;
-  const name = box?.name ?? local?.hostname ?? "This computer";
+  const name = box?.name ?? local?.hostname ?? "The computer";
   // The header chip waits for the name too: "This computer" for a moment and
   // then the hostname read as the chip changing twice on every start (S6 29.10).
   const nameLoading = box === null && thisMachine && localMetricsQuery.isLoading;

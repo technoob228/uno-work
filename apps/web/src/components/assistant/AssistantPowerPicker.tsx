@@ -79,7 +79,7 @@ export function cardOf(provider: AssistantLlmProvider): PowerCard {
 }
 
 function subscriptionLine(subscription: SubscriptionLlmStatus, settingUp: boolean): string {
-  if (settingUp) return "Setting it up on this computer — about a minute.";
+  if (settingUp) return "Setting it up on the computer — about a minute.";
   // A note from this computer (a set-up that didn't finish last time).
   if (subscription.message && subscription.state === "ready") return subscription.message;
   if (subscription.state === "ready") {
@@ -87,7 +87,7 @@ function subscriptionLine(subscription: SubscriptionLlmStatus, settingUp: boolea
     return who.length > 0 ? `${who} · Uno doesn't charge` : "Signed in · Uno doesn't charge";
   }
   if (subscription.state === "needs-hermes" || subscription.state === "unavailable") {
-    return subscription.message ?? "Not available on this computer yet.";
+    return subscription.message ?? "Not available on the computer yet.";
   }
   return subscription.provider === "claude"
     ? "Sign in once with your Claude Pro or Max — your plan's limits apply."
@@ -213,7 +213,7 @@ function ChatgptSignInDialog(props: {
         <DialogHeader>
           <DialogTitle>Sign in to ChatGPT for Uno</DialogTitle>
           <DialogDescription>
-            Uno gets its own sign-in to your ChatGPT plan on this computer. Your Codex sign-in, if
+            Uno gets its own sign-in to your ChatGPT plan on the computer. Your Codex sign-in, if
             you have one, stays as it is.
           </DialogDescription>
         </DialogHeader>
@@ -426,7 +426,7 @@ export function AssistantPowerPicker(props: {
           title="Your own key"
           line={
             firstKey
-              ? `${AI_PROVIDER_LABELS[firstKey]} key on this computer · billed by ${AI_PROVIDER_LABELS[firstKey]}`
+              ? `${AI_PROVIDER_LABELS[firstKey]} key on the computer · billed by ${AI_PROVIDER_LABELS[firstKey]}`
               : controlled
                 ? "Not added yet · xAI, OpenRouter, OpenAI or any OpenAI-compatible API"
                 : "xAI, OpenRouter, OpenAI or any OpenAI-compatible API"
@@ -451,7 +451,7 @@ export function AssistantPowerPicker(props: {
         {props.note ??
           (controlled
             ? ""
-            : "One choice for every assistant chat on this computer. Change the model with the chip in Uno's chat.")}
+            : "One choice for every assistant chat on the computer. Change the model with the chip in Uno's chat.")}
       </p>
 
       {claudeSignInOpen ? (

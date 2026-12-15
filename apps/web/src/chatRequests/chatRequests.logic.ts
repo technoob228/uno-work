@@ -191,7 +191,7 @@ export function failureMessage(cause: unknown): string {
     const message = (cause as { message: unknown }).message;
     if (typeof message === "string" && message.trim() !== "") return message.trim();
   }
-  return "Uno Work on this computer didn't answer. Try again.";
+  return "Uno Work on the computer didn't answer. Try again.";
 }
 
 /** Settings → Computer → Cloud agents: how many of their last commands show. */

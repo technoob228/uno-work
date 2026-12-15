@@ -26,7 +26,7 @@ export function boxSleepConfirmCopy(input: {
       title: `Put ${input.label} to sleep?`,
       body: base,
       warning:
-        "This screen runs on this computer, so it will disconnect. To come back, wake it from the Uno console.",
+        "This screen runs on the computer, so it will disconnect. To come back, wake it from the Uno console.",
       confirm: "Sleep and disconnect",
     };
   }

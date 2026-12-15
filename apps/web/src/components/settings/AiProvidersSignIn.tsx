@@ -62,7 +62,7 @@ export const AGENTS = [
     label: "Antigravity",
     plans: "a Google account or a Gemini API key",
     description:
-      "Gemini, the recommended way: Google's Antigravity agent. Uses the Antigravity already signed in on this computer, or your Google account (free tier, Google AI Pro or Ultra), or a Gemini API key",
+      "Gemini, the recommended way: Google's Antigravity agent. Uses the Antigravity already signed in on the computer, or your Google account (free tier, Google AI Pro or Ultra), or a Gemini API key",
   },
   {
     driver: "gemini",
@@ -232,7 +232,7 @@ export function AiAgentsSection({
   const { updateSettings: updateEnvironmentSettings } = useUpdateEnvironmentSettings(environmentId);
   const { turnOn, turningOn } = useTurnOnAgent(environmentId);
   // Work 2.0 names the computer; v1 keeps "this computer".
-  const here = nameComputer ? computerLabel : "this computer";
+  const here = nameComputer ? computerLabel : "the computer";
 
   const agents = useAgentRows(environmentId);
 
@@ -314,7 +314,7 @@ export function AiAgentsSection({
           <SettingsRow
             key={agent.driver}
             title={agent.label}
-            description={nameComputer ? description.replaceAll("this computer", here) : description}
+            description={nameComputer ? description.replaceAll("the computer", here) : description}
             control={
               row.state === "connected" ? (
                 <span className="inline-flex items-center gap-2">

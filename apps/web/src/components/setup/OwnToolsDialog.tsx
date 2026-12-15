@@ -181,12 +181,12 @@ export function AgentTab() {
     onSuccess: (_, client) => setOff((current) => ({ ...current, [client]: true })),
   });
   const key = target === "web" ? undefined : keys[target];
-  const boxName = box?.name ?? "this computer";
+  const boxName = box?.name ?? "the computer";
 
   return (
     <div className="flex flex-col gap-4 text-sm">
       <p className="text-muted-foreground">
-        Your agent gets this computer as a tool: it runs commands, installs anything, publishes
+        Your agent gets the computer as a tool: it runs commands, installs anything, publishes
         sites. Paste one line where your agent lives.
       </p>
       <div className="flex flex-col gap-2">
@@ -387,7 +387,7 @@ export function SshTab() {
           <Code value={command} label="SSH command" />
         ) : info.data && !info.data.available ? (
           <p className="text-muted-foreground">
-            {info.data.reason ?? "SSH is off for this computer."}
+            {info.data.reason ?? "SSH is off for the computer."}
           </p>
         ) : (
           <p className="text-muted-foreground">
@@ -488,7 +488,7 @@ export function OwnToolsDialog({
       <DialogPopup className="max-w-xl">
         <DialogHeader>
           <DialogTitle>Use your own tools</DialogTitle>
-          <DialogDescription>Use this computer with your own tools instead.</DialogDescription>
+          <DialogDescription>Use the computer with your own tools instead.</DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <div role="tablist" className="mb-4 grid grid-cols-2 gap-1 rounded-lg bg-muted/60 p-1">
@@ -539,13 +539,13 @@ export function OwnToolsRow({ title }: { title: string }) {
       <div className="min-w-0 flex-1 text-sm">
         <div className="font-medium">{title}</div>
         <div className="text-xs text-muted-foreground">
-          Use this computer with your own tools instead.
+          Use the computer with your own tools instead.
         </div>
       </div>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="outline" onClick={() => show("agent")}>
           <BotIcon className="size-3.5" />
-          Give this computer to my AI agent
+          Give the computer to my AI agent
         </Button>
         <Button size="sm" variant="outline" onClick={() => show("ssh")}>
           <TerminalSquareIcon className="size-3.5" />

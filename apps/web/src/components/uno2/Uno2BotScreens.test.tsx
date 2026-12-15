@@ -21,10 +21,18 @@ vi.mock("../ui/sidebar", () => ({
 }));
 vi.mock("../assistants/useAssistantTeam", () => ({ useAssistantTeam: () => [] }));
 vi.mock("../automations/useAutomations", () => ({ useAutomationsAcross: () => [] }));
-vi.mock("../../hooks/useMachineRows", () => ({ useMachineRows: () => [] }));
-vi.mock("../../environments/primary", () => ({ usePrimaryEnvironmentDescriptor: () => null }));
+vi.mock("../../hooks/useMachineRows", () => ({
+  useMachineRows: () => [],
+  useMachineLabels: () => new Map(),
+}));
+vi.mock("../../environments/primary", () => ({
+  usePrimaryEnvironmentDescriptor: () => null,
+  usePrimaryEnvironmentId: () => null,
+}));
 vi.mock("../../environments/runtime", () => ({
   useSavedEnvironmentRuntimeStore: (selector: (s: { byId: Record<string, never> }) => unknown) =>
+    selector({ byId: {} }),
+  useSavedEnvironmentRegistryStore: (selector: (s: { byId: Record<string, never> }) => unknown) =>
     selector({ byId: {} }),
 }));
 vi.mock("../../computersLifecycle/useComputers", () => ({ useMyComputersHostId: () => null }));
@@ -125,37 +133,47 @@ describe("Bot settings", () => {
     const html = render(queryClient, <BotSettingsView botId="cooper" tab="general" />);
     expect(html).toMatch(/aria-pressed="true"[^>]*data-testid="bot-role-custom"/);
     expect(html).toContain("Its own instructions. Edit them in Advanced.");
+    // Same as account by default, two lines: who talks, who works.
+    expect(html).toContain('data-testid="bot-routing-follows"');
+    expect(html).toContain("Same as account");
     expect(html).toContain('data-testid="bot-routing-summary"');
-    expect(html).toContain(
-      "Chats on Opus, hands work to Opus on Uno AI, hard problems go to Fable.",
+    expect(html).toContain("Talks to you: </span>Opus 5.5 · Uno AI");
+    expect(html).toContain("Does the work: </span>Opus 5.5 · Uno AI");
+    expect(html).toContain('data-testid="bot-routing-change"');
+    // One routing editor: no Extra rules in Advanced, no Sonnet.
+    expect(html).not.toContain("Extra rules");
+    // The browser 2.0 is on no computer (Misha 14.12).
+    expect(html).not.toMatch(
+      /this (machine|computer|mac|device)('s)?|selected (computer|machine)/i,
     );
-    for (const row of ["chat", "work", "hard"]) {
-      expect(html).toContain(`data-testid="bot-routing-row-${row}"`);
-    }
-    expect(html).toMatch(/aria-checked="true"[^>]*data-testid="bot-routing-hard-fable"/);
-    // No Gemini plan: no Neon to pick.
-    expect(html).not.toContain("bot-routing-work-neon");
+    expect(html).not.toMatch(/sonnet/i);
     expect(html).toContain('data-testid="bot-run-on-cloud"');
     expect(html).toContain("Uno cloud");
   });
 
-  it("names the Claude plan when the account has one, and offers Neon with a Gemini plan", async () => {
+  it("names the plan doing the work, by account, when the account has one", async () => {
     const { queryClient } = await seededClient();
     queryClient.setQueryData(uno2QueryKeys.aiSources, {
       sources: [
-        { id: "s1", provider: "anthropic", kind: "harness_host", enabled: true, status: "ready" },
-        { id: "s2", provider: "gemini", kind: "oauth_gateway", enabled: true, status: "ready" },
+        {
+          id: "s1",
+          label: "Claude · Work Max",
+          account_tag: "work",
+          provider: "anthropic",
+          kind: "harness_host",
+          host_kind: "token_vm",
+          host_state: "ready",
+          harness_host_box_id: null,
+          priority: 10,
+          enabled: true,
+          status: "ready",
+        },
       ],
       policy: null,
     });
     const html = render(queryClient, <BotSettingsView botId="cooper" tab="general" />);
-    expect(html).toContain(
-      "Chats on Opus, hands work to Opus on your Claude plan, hard problems go to Fable.",
-    );
-    expect(html).toContain("your Claude plan, then Uno AI");
-    expect(html).toContain('data-testid="bot-routing-chat-neon"');
-    expect(html).toContain('data-testid="bot-routing-work-neon"');
-    expect(html).not.toContain('data-testid="bot-routing-hard-neon"');
+    expect(html).toContain("Does the work: </span>Opus 5.5 · Claude Max (work)");
+    expect(html).toContain("Talks to you: </span>Opus 5.5 · Uno AI");
   });
 
   it("shows connectors as chips: linked ones switch, others offer Connect", async () => {

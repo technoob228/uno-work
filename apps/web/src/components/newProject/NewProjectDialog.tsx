@@ -166,7 +166,7 @@ const SOURCE_COPY: Record<
     Icon: FolderUpIcon,
   },
   folder: {
-    title: "A folder on this computer",
+    title: "A folder on the computer",
     body: "Something you already have in your home folder",
     Icon: FolderOpenIcon,
   },
@@ -240,8 +240,8 @@ export function NewProjectDialog() {
               )}
             </div>
             <p className="mt-3 text-xs text-muted-foreground" data-testid="new-project-where">
-              New folders go to <span className="font-mono text-foreground">~/projects</span> on
-              this computer.
+              New folders go to <span className="font-mono text-foreground">~/projects</span> on the
+              computer.
             </p>
           </DialogPanel>
         ) : environmentId === null || home === null ? (
@@ -393,7 +393,7 @@ function useProjectsEntryNames(
 
 function useMachineLabel(environmentId: ReturnType<typeof useActiveMachine>["environmentId"]) {
   const rows = useMachineRows();
-  return rows.find((row) => row.environmentId === environmentId)?.label ?? "this computer";
+  return rows.find((row) => row.environmentId === environmentId)?.label ?? "the computer";
 }
 
 function SourceCard({
@@ -1504,7 +1504,7 @@ function CloudStep({
             </div>
           ) : state.isError || state.data?.available === false ? (
             <p className="p-3 text-xs text-muted-foreground">
-              {state.data?.message ?? "Cloud storage isn't available on this computer right now."}
+              {state.data?.message ?? "Cloud storage isn't available on the computer right now."}
             </p>
           ) : place === null ? (
             buckets.length === 0 ? (
@@ -1622,7 +1622,7 @@ function destinationCopy(
       };
     case "here":
       return {
-        title: "Only on this computer",
+        title: "Only on the computer",
         body: "Nothing leaves it.",
         detail: "no remote · turn sync on later in the project's settings",
       };
@@ -1769,7 +1769,7 @@ function connectProjectHost(input: {
           stackedThreadToast({
             type: "error",
             title: `Couldn't put ${input.name} on ${destination.label}`,
-            description: `${errorMessage(cause, "Try again.")} The project is safe on this computer.`,
+            description: `${errorMessage(cause, "Try again.")} The project is safe on the computer.`,
             actionProps: { children: "Try again", onClick: () => connectProjectHost(input) },
           }),
         );

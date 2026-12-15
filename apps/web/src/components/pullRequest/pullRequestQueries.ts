@@ -20,7 +20,7 @@ export function pullRequestsApi(environmentId: string) {
   const api: EnvironmentApi["pullRequests"] = readEnvironmentApi(
     environmentId as EnvironmentId,
   )?.pullRequests;
-  if (!api) throw new Error("This computer isn't connected.");
+  if (!api) throw new Error("The computer isn't connected.");
   return api;
 }
 

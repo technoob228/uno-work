@@ -290,13 +290,13 @@ export function ContinueOnMachineDialog({
   const selectedTarget = targets.find((target) => target.environmentId === targetEnvironmentId);
 
   const sourceLabel = useMemo(() => {
-    if (!threadRef) return "this machine";
+    if (!threadRef) return "the computer";
     if (primaryDescriptor?.environmentId === threadRef.environmentId) {
       return primaryDescriptor.label;
     }
     const runtime = savedRuntime[threadRef.environmentId];
     return (
-      runtime?.descriptor?.label ?? savedRegistry[threadRef.environmentId]?.label ?? "this machine"
+      runtime?.descriptor?.label ?? savedRegistry[threadRef.environmentId]?.label ?? "the computer"
     );
   }, [primaryDescriptor, savedRegistry, savedRuntime, threadRef]);
 

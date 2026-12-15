@@ -149,7 +149,7 @@ export function createFileMentionStore(resolve: Resolve, now: () => number = Dat
 
 const store = createFileMentionStore(async (environmentId, input) => {
   const api = readEnvironmentApi(environmentId);
-  if (!api) throw new Error("This computer isn't connected.");
+  if (!api) throw new Error("The computer isn't connected.");
   return api.files.resolveMentions(input);
 });
 

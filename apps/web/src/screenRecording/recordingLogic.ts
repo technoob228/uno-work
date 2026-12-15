@@ -218,7 +218,7 @@ export function driveSpaceProblem(
   size: number,
 ): string | null {
   if (!drive.available) {
-    return drive.message || "Uno Drive isn't connected on this computer.";
+    return drive.message || "Uno Drive isn't connected on the computer.";
   }
   if (drive.quotaBytes > 0 && drive.usedBytes + size > drive.quotaBytes) {
     const free = Math.max(0, drive.quotaBytes - drive.usedBytes);

@@ -112,7 +112,7 @@ const requests: DemoRequest[] = [
     cwd: null,
     provider: "claudeAgent",
     title: "Export last week's orders",
-    gist: "Export last week's orders from the Numbers file on this Mac as CSV",
+    gist: "Export last week's orders from the Numbers file on my Mac as CSV",
     brief: SALES_BRIEF,
     reason: null,
     threadId: null,

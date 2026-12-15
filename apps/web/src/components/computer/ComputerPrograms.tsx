@@ -682,7 +682,7 @@ function ProgramsFootnote({
         <span>
           {empty && hidden.length === 0
             ? "Nothing else runs here yet. "
-            : "Everything that runs on this computer shows up here by itself — a VPN, a bot, a site. "}
+            : "Everything that runs on the computer shows up here by itself — a VPN, a bot, a site. "}
           Ask Uno to make you an app and it appears here too; apps can also be registered in{" "}
           <code className="rounded bg-muted px-1 font-mono text-[11px]">
             {machineApps.manifestDir}

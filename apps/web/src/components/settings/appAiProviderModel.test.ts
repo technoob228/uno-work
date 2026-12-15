@@ -85,7 +85,7 @@ describe("Answers from", () => {
       MANUAL_LOCAL_VALUE,
     ]);
     expect(options[1]).toMatchObject({
-      label: "Ollama on this computer",
+      label: "Ollama on the computer",
       hint: "2 models · free, no limit",
     });
   });
@@ -115,7 +115,7 @@ describe("Answers from", () => {
 
   it("sums up what is here", () => {
     expect(providersSummary(providers)).toBe(
-      "Available here: Uno AI · Ollama on this computer (qwen3:4b, qwen2.5:7b) · your Custom key",
+      "Available here: Uno AI · Ollama on the computer (qwen3:4b, qwen2.5:7b) · your Custom key",
     );
   });
 });

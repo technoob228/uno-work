@@ -333,7 +333,7 @@ export function TeammateAccess(props: {
         <div className="min-w-0 flex-1">
           {props.projects === "all" ? (
             <>
-              <div className="text-sm font-medium">Full access to this computer</div>
+              <div className="text-sm font-medium">Full access to the computer</div>
               <div className="text-xs text-muted-foreground">
                 Every project, connected app, browser login, key and skill here — like you.
               </div>
@@ -378,7 +378,7 @@ export function TeammateAccess(props: {
   const mode = connectorMode(access.connectors);
   const vaultWhere = place.own
     ? `${place.label}'s own Uno Work`
-    : `the Uno Work on ${place.label || "this computer"}`;
+    : `the Uno Work on ${place.label || "the computer"}`;
 
   const picksList = (input: {
     readonly picks: Picks;
@@ -412,7 +412,7 @@ export function TeammateAccess(props: {
       {props.foldWhenFull && limiting ? (
         <div className="flex items-start justify-between gap-2 border-b border-border/70 px-3 py-1.5 text-xs text-muted-foreground">
           <span>
-            Limit what {name} uses. It lives on this computer, so it can still read any file here —
+            Limit what {name} uses. It lives on the computer, so it can still read any file here —
             these lists say what it uses, not a wall.
           </span>
           <Button
@@ -537,7 +537,7 @@ export function TeammateAccess(props: {
               {servers.length > 0 ? (
                 <Note>
                   Servers you added ({servers.map((item) => item.name).join(", ")}) reach every chat
-                  on this computer — they can’t be limited per assistant yet.
+                  on the computer — they can’t be limited per assistant yet.
                 </Note>
               ) : null}
               <button
@@ -558,7 +558,7 @@ export function TeammateAccess(props: {
           data-testid="teammate-access-shared-line"
         >
           Browser, saved logins, keys and skills are the same for every assistant on{" "}
-          {place.label || "this computer"} for now — limits per assistant come later.
+          {place.label || "the computer"} for now — limits per assistant come later.
         </p>
       ) : (
         <TeammateAccessMore
@@ -629,7 +629,7 @@ function TeammateAccessMore(props: {
         title="Browser & logins"
         line={
           computerBrowser === "off" ? (
-            "The browser is off for agents on this computer (Settings → Browser)."
+            "The browser is off for agents on the computer (Settings → Browser)."
           ) : (
             <>
               {BROWSER_USE.find((option) => option.id === access.browser)?.line}
@@ -719,14 +719,14 @@ function TeammateAccessMore(props: {
             <Note>
               {place.mac
                 ? "On your Mac it doesn’t type passwords: it asks you to sign in. "
-                : `Uno Work on ${place.label || "this computer"} types the saved password into the page itself; the AI only learns “signed in” or not. `}
+                : `Uno Work on ${place.label || "the computer"} types the saved password into the page itself; the AI only learns “signed in” or not. `}
               2FA codes and captchas come to you in Needs you. “Fill” in the panel is yours only.
             </Note>
             <Note>
               Browser profile:{" "}
               {place.own
                 ? `its own on ${place.label} — none of your cookies.`
-                : "shared with you on this computer (Settings → Browser) — your sign-ins included."}
+                : "shared with you on the computer (Settings → Browser) — your sign-ins included."}
             </Note>
           </>
         }
@@ -739,7 +739,7 @@ function TeammateAccessMore(props: {
         title="Keys & tokens"
         line={
           !vault.enabled ? (
-            "Credentials are off on this computer."
+            "Credentials are off on the computer."
           ) : vault.secrets.length === 0 ? (
             "No keys saved yet — keys are passwords for programs (API keys, tokens)."
           ) : (
@@ -867,7 +867,7 @@ function TeammateAccessMore(props: {
         details={
           <>
             <span className="px-1.5 text-[11px] font-medium text-muted-foreground">
-              In its projects on {place.label || "this computer"}
+              In its projects on {place.label || "the computer"}
             </span>
             {skills.length === 0 ? (
               <span className="px-1.5 text-xs text-muted-foreground">
@@ -880,7 +880,7 @@ function TeammateAccessMore(props: {
                     {skill.name} <span className="text-muted-foreground">· {skill.project}</span>
                   </span>
                   <span className="block truncate font-mono text-[11px] text-muted-foreground">
-                    {place.label || "this computer"}:{skill.project}/{skill.path}
+                    {place.label || "the computer"}:{skill.project}/{skill.path}
                   </span>
                 </div>
               ))

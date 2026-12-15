@@ -296,7 +296,7 @@ async function runRow(row: PlanRow, deps: RunDeps, limits: RunLimits): Promise<v
       };
     }
     const environmentId = current.environmentId;
-    if (environmentId === null) throw new Error("Couldn't connect to this computer.");
+    if (environmentId === null) throw new Error("Couldn't connect to the computer.");
     const failures: string[] = [];
     for (const agent of current.agents) {
       deps.onProgress(row.key, { kind: "working", step: `Updating ${agent.name}` });

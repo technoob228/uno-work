@@ -11,7 +11,7 @@ import { useUpdateSetupProgress } from "../useSetupProgress";
 
 const STOPS: ReadonlyArray<{ step: TourStepId; label: string; value: string }> = [
   { step: "home", label: "Home", value: "Tasks, recent files, apps" },
-  { step: "files", label: "Files", value: "Cloud storage + this computer, Office built in" },
+  { step: "files", label: "Files", value: "Cloud storage + the computer, Office built in" },
   { step: "apps", label: "App Store", value: "Apps in one click" },
 ];
 

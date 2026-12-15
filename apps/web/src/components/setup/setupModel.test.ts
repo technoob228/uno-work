@@ -65,7 +65,7 @@ describe("AGENTS.md", () => {
     expect(live).toContain("## How to answer\n_Waiting for your answer_");
     const final = buildAgentsMd({ ...base, answers: { who: "I run a shop" }, final: true });
     expect(final).not.toContain("Waiting");
-    expect(final).toContain("## On this computer");
+    expect(final).toContain("## On the computer");
   });
 
   it("writes every answer in its section", () => {

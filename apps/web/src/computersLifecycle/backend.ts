@@ -84,6 +84,7 @@ export const lifecycleBackend = {
       if (status?.state === "failed" || status?.state === "expired") break;
       await wait(PAIR_POLL_MS);
     }
+    /* this-computer-ok: desktop only — installHere needs the desktop helper */
     throw new Error(status?.message ?? "This Mac didn’t connect. Try again.");
   },
   deleteBox: async (boxId: number) => {

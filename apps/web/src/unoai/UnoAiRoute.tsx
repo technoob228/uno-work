@@ -60,10 +60,10 @@ function ContinueHere({ chatId }: { chatId: string }) {
           }
         }}
         data-testid="uno-ai-continue-here"
-        title={err ?? "Uno on this computer takes the conversation over"}
+        title={err ?? "Uno on the computer takes the conversation over"}
       >
         {busy || !ready ? <LoaderIcon className="animate-spin" /> : <MonitorUpIcon />}
-        Continue on this computer
+        Continue on the computer
       </Button>
     </>
   );

@@ -217,7 +217,7 @@ describe("its page", () => {
       .toBeDisabled();
     await expect
       .element(screen.getByTestId("assistant-profile-preset-projects-note"))
-      .toHaveTextContent("Sees everything on this computer");
+      .toHaveTextContent("Sees everything on the computer");
   });
 
   it("the permission level is changed in one place: Environment", async () => {

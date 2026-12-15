@@ -1451,7 +1451,7 @@ describe("ProviderModelPicker", () => {
       await vi.waitFor(() => {
         const pane = document.querySelector<HTMLElement>('[data-model-picker-pane="install"]');
         expect(pane).not.toBeNull();
-        expect(pane?.textContent).toContain("Install Claude on this computer");
+        expect(pane?.textContent).toContain("Install Claude on the computer");
         expect(pane?.textContent).toContain("no terminal");
         expect(document.body.textContent).not.toContain("No models found");
       });

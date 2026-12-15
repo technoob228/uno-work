@@ -38,7 +38,7 @@ const NEW_PROJECT_ITEMS: ReadonlyArray<{
   label: string;
   Icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { step: "folder", label: "From a folder on this computer", Icon: FolderOpenIcon },
+  { step: "folder", label: "From a folder on the computer", Icon: FolderOpenIcon },
   { step: "empty", label: "Empty project", Icon: PlusIcon },
   { step: "github", label: "From GitHub", Icon: GitHubIcon },
 ];

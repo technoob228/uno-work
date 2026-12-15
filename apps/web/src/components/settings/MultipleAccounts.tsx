@@ -220,7 +220,7 @@ function SecondAccountRow({
   const [removing, setRemoving] = useState(false);
   const remove = async () => {
     const confirmed = window.confirm(
-      `Remove ${name} from this computer? It signs out here. Chats on it stop until you pick another model.`,
+      `Remove ${name} from the computer? It signs out here. Chats on it stop until you pick another model.`,
     );
     if (!confirmed) return;
     setRemoving(true);
@@ -317,7 +317,7 @@ export function MultipleAccountsRows({ environmentId }: { readonly environmentId
       description={
         on
           ? MULTIPLE_ACCOUNTS_WARNING
-          : "Sign in to a second Claude or ChatGPT account on this computer. Each keeps its own limits."
+          : "Sign in to a second Claude or ChatGPT account on the computer. Each keeps its own limits."
       }
       control={
         <Switch

@@ -159,7 +159,7 @@ describe("Your rules from ROUTING.md · applied (14.11)", () => {
     expect(applied).toEqual([
       { taskType: "UI and hard bugs", model: "Claude · Claude Opus 5.5 · high", notReady: null },
       { taskType: "Simple tasks", model: "Codex · GPT-5.6 Luna", notReady: "not signed in" },
-      { taskType: "Docs", model: "OpenCode · x · high", notReady: "not on this computer" },
+      { taskType: "Docs", model: "OpenCode · x · high", notReady: "not on the computer" },
     ]);
   });
 });

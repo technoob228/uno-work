@@ -81,7 +81,7 @@ export function classifyPermanentFailure(error: unknown): PermanentFailure | nul
     return {
       kind: "access-expired",
       message:
-        "Uno Work's saved access to this computer expired and could not be renewed automatically. Press Reconnect to try again. If that does not help, remove the computer and add it again.",
+        "Uno Work's saved access to the computer expired and could not be renewed automatically. Press Reconnect to try again. If that does not help, remove the computer and add it again.",
       confirmAfter: 1,
       minStreakMs: 0,
     };
@@ -91,7 +91,7 @@ export function classifyPermanentFailure(error: unknown): PermanentFailure | nul
     return {
       kind: "host-key-changed",
       message:
-        "This computer's security key has changed, so Uno Work stopped connecting to it automatically. If you expected this (for example, it was reinstalled), press Reconnect.",
+        "The computer's security key has changed, so Uno Work stopped connecting to it automatically. If you expected this (for example, it was reinstalled), press Reconnect.",
       confirmAfter: 1,
       minStreakMs: 0,
     };
@@ -100,7 +100,7 @@ export function classifyPermanentFailure(error: unknown): PermanentFailure | nul
     return {
       kind: "address-not-found",
       message:
-        "Uno Work can't find this computer's address anymore, so it stopped trying automatically. Check that the computer still exists, then press Reconnect.",
+        "Uno Work can't find the computer's address anymore, so it stopped trying automatically. Check that the computer still exists, then press Reconnect.",
       confirmAfter: 5,
       minStreakMs: 10 * 60_000,
     };
@@ -112,7 +112,7 @@ export function classifyPermanentFailure(error: unknown): PermanentFailure | nul
     return {
       kind: "endpoint-missing",
       message:
-        "This computer no longer answers like an Uno Work computer, so Uno Work stopped trying automatically. Press Reconnect to try again.",
+        "The computer no longer answers like an Uno Work computer, so Uno Work stopped trying automatically. Press Reconnect to try again.",
       confirmAfter: 3,
       minStreakMs: 2 * 60_000,
     };

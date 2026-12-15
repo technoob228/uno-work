@@ -203,6 +203,6 @@ export function networkErrorText(error: unknown): string {
   if (text.includes("INVALID_ALLOWLIST")) return "Add at least one valid address first.";
   if (text.includes("INVALID_PORTS"))
     return "One of those ports no longer exists. Refresh and try again.";
-  if (text.includes("NETWORK_POLICY_UNSUPPORTED")) return "This computer can't be set up this way.";
+  if (text.includes("NETWORK_POLICY_UNSUPPORTED")) return "The computer can't be set up this way.";
   return text;
 }

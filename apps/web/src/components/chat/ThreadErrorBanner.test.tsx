@@ -53,7 +53,7 @@ describe("ThreadErrorBanner", () => {
       <ThreadErrorBanner placement="feed" error={RAW} onRetry={() => undefined} />,
     );
     expect(markup).toContain('data-kind="agent-down"');
-    expect(markup).toContain("The agent didn&#x27;t start on this computer.");
+    expect(markup).toContain("The agent didn&#x27;t start on the computer.");
     expect(markup).toContain("Write to us on Telegram");
     expect(markup).toContain("Email us");
     expect(markup).toContain('data-testid="turn-error-retry"');

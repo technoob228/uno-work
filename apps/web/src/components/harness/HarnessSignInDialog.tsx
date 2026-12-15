@@ -63,14 +63,14 @@ export interface HarnessSignInDialogProps extends HarnessSignInPanelProps {
  */
 const ACCOUNT_HINT: Readonly<Record<ProviderAuthDriver, string>> = {
   claudeAgent:
-    "Uses your Claude Pro or Max plan. The link comes from Claude Code on this computer: you sign in on claude.ai yourself and paste the code back here.",
+    "Uses your Claude Pro or Max plan. The link comes from Claude Code: you sign in on claude.ai yourself and paste the code back here.",
   codex:
-    "Uses your ChatGPT plan. The link comes from Codex on this computer: you sign in on the ChatGPT site yourself and enter the code there.",
+    "Uses your ChatGPT plan. The link comes from Codex: you sign in on the ChatGPT site yourself and enter the code there.",
   gemini:
-    "Uses your Google account (free Gemini Code Assist, Google AI Pro or Ultra). The link comes from Gemini CLI on this computer: you sign in with Google yourself and paste the code back here.",
-  grok: "Uses your grok.com account. The link comes from Grok on this computer: you sign in on the xAI site yourself and confirm the code shown here.",
+    "Uses your Google account (free Gemini Code Assist, Google AI Pro or Ultra). The link comes from Gemini CLI: you sign in with Google yourself and paste the code back here.",
+  grok: "Uses your grok.com account. The link comes from Grok: you sign in on the xAI site yourself and confirm the code shown here.",
   antigravity:
-    "Uses your Google account (Google AI Pro or Ultra, or the free tier). The link comes from Antigravity on this computer: you sign in with Google yourself and paste the code the page shows back here.",
+    "Uses your Google account (Google AI Pro or Ultra, or the free tier). The link comes from Antigravity: you sign in with Google yourself and paste the code the page shows back here.",
 };
 
 const API_KEY_HINT: Readonly<Record<ProviderAuthDriver, string>> = {
@@ -110,7 +110,7 @@ export function describeSignInState(
   job: AuthJobView | undefined,
   accountOnly = false,
 ): string {
-  if (job?.state === "succeeded") return `${label} is signed in on this machine.`;
+  if (job?.state === "succeeded") return `${label} is signed in.`;
   return accountOnly
     ? "Sign in with the account you want to add."
     : `Use your own ${label} account, or an API key.`;

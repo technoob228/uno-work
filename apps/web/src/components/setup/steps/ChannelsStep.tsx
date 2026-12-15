@@ -353,9 +353,9 @@ function TelegramCard({
       </div>
       {summary.projectId !== ASSISTANT_PROJECT_ID ? (
         <p className="text-xs text-muted-foreground" data-testid="setup-telegram-shared-several">
-          Uno’s bot is one chat in your Telegram. If another assistant of this computer already
-          talks to you there, that chat moves to this one; send /assistant and a name to switch. For
-          a chat of its own, use your own bot.
+          Uno’s bot is one chat in your Telegram. If another assistant of the computer already talks
+          to you there, that chat moves to this one; send /assistant and a name to switch. For a
+          chat of its own, use your own bot.
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
@@ -488,7 +488,7 @@ export function AssistantSlackPanel({
  * for it (only Uno's app goes through the console, which wakes the computer).
  */
 export const OWN_SLACK_BOT_LINE =
-  "Your own bot is for your own name and picture. It answers only while this computer is awake.";
+  "Your own bot is for your own name and picture. It answers only while the computer is awake.";
 
 /** Slack opened in the system browser (desktop app): how long to keep checking. */
 const EXTERNAL_INSTALL_WAIT_MS = 3 * 60_000;
@@ -761,8 +761,8 @@ export function ChannelsStep() {
         </div>
       ) : !data ? (
         <p className="text-sm text-muted-foreground">
-          Couldn&apos;t reach Uno on this computer. You can connect Telegram and Slack later from
-          the Uno chat.
+          Couldn&apos;t reach Uno on the computer. You can connect Telegram and Slack later from the
+          Uno chat.
         </p>
       ) : (
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">

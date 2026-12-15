@@ -27,7 +27,7 @@ export type WelcomeMode = SetupFlow;
 function reportSaveFailure(error: unknown) {
   toastManager.add({
     type: "error",
-    title: "Couldn't save your choice on this computer",
+    title: "Couldn't save your choice on the computer",
     description: error instanceof Error ? error.message : String(error),
   });
 }

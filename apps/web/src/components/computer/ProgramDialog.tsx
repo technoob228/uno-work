@@ -714,10 +714,10 @@ export function ProgramDialog({
                 </div>
               ) : null}
               {app?.localUrl && browserOnMachine && app.status === "running" ? (
-                <AddressRow label="On this computer" url={app.localUrl} />
+                <AddressRow label="On the computer" url={app.localUrl} />
               ) : app && app.port !== null && app.status === "running" && !publication ? (
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  It answers on port {app.port} inside this computer. A click on the app opens it
+                  It answers on port {app.port} inside the computer. A click on the app opens it
                   right here, in Uno Work — nothing else is needed to use it yourself.
                 </p>
               ) : null}
