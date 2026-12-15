@@ -33,6 +33,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   CheckIcon,
+  ChevronRightIcon,
   ExternalLinkIcon,
   EyeIcon,
   EyeOffIcon,
@@ -52,9 +53,11 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-import { cn } from "../lib/utils";
+import { cn, isMacPlatform } from "../lib/utils";
+import { isElectron } from "../env";
 import { useOpenApp } from "../navigation/useOpenApp";
 import { useSpaceScope } from "../spaces";
+import { useWorkspacePins } from "./useWorkspacePins";
 import { HomeAppWidget } from "../components/computer/home/HomeAppWidget";
 import { ProgramIcon } from "../components/computer/ComputerPrograms";
 import { machineAppActionMutationOptions } from "../components/computer/computerQueries";
@@ -75,7 +78,7 @@ import { BotDocKindIcon } from "../components/uno2/BotDynamicBlocks";
 import { useBotNeedsYouItems } from "../components/uno2/HomeBotSections";
 import { BotMonogram, PrimaryButton } from "../components/uno2/uno2Layout";
 import { resolveDefaultBotId } from "../uno2/sidebar2.logic";
-import type { WorkspaceBlock, WorkspaceBlockSize } from "../uno2/types";
+import type { WorkspaceBlock, WorkspaceBlockSize, WorkspacePinItemOp } from "../uno2/types";
 import { useUnifiedNeedsYouSummary } from "../uno2/useUnifiedNeedsYou";
 import { DEFAULT_BOT_ID, readLastBotId, useFluidBots } from "../uno2/useUno2Data";
 import {
@@ -249,47 +252,123 @@ export const NeedsYouSidebarBlock = memo(function NeedsYouSidebarBlock() {
 
 const appOpenUrl = liveAppUrl;
 
-/**
- * The sidebar's apps: the ones running, plus the person's stopped ones that
- * can start again — each with its real icon and a ⋯ on hover (Open · Stop /
- * Start · Hide · Details… · Remove…). Hide keeps the app running; Apps lists
- * it under Hidden apps with Show again.
- */
-export function sidebarAppItems(apps: ReadonlyArray<WidgetApp>): ReadonlyArray<{
+const PORT_NOISE_NAME_RE =
+  /^(?:content shell remote debugging|directory listing for\b|uno-net$|uno work$)/i;
+
+export interface SidebarAppEntry {
   readonly item: WidgetApp;
   readonly url: string | null;
-}> {
-  return apps.flatMap<{ readonly item: WidgetApp; readonly url: string | null }>((item) => {
-    if (item.app.hidden === true) return [];
+}
+
+export interface PartitionedSidebarApps {
+  readonly cloudApps: ReadonlyArray<SidebarAppEntry>;
+  readonly localApps: ReadonlyArray<SidebarAppEntry>;
+}
+
+/**
+ * Separates Uno cloud apps (shown first) from local desktop apps (shown below
+ * in a collapsed group). On local desktop machines, only explicit Uno manifest
+ * apps belong in the sidebar — raw discovered ports, Docker containers and
+ * system processes are excluded so the Mac's background processes never flood
+ * the list.
+ */
+export function partitionSidebarApps(apps: ReadonlyArray<WidgetApp>): PartitionedSidebarApps {
+  const cloudApps: SidebarAppEntry[] = [];
+  const localApps: SidebarAppEntry[] = [];
+
+  for (const item of apps) {
+    if (item.app.hidden === true) continue;
+    if (!item.cloud && item.app.source !== "manifest") continue;
+    if (item.app.source === "port" && PORT_NOISE_NAME_RE.test(item.app.name.trim())) continue;
+
     const running = item.app.status === "running";
     const url = running ? appOpenUrl(item) : null;
-    if (running && url) return [{ item, url }];
-    if (!running && item.app.status === "stopped" && item.app.canStart)
-      return [{ item, url: null }];
-    return [];
-  });
+    let entry: SidebarAppEntry | null = null;
+    if (running && url) {
+      entry = { item, url };
+    } else if (!running && item.app.status === "stopped" && item.app.canStart) {
+      entry = { item, url: null };
+    }
+    if (!entry) continue;
+
+    if (item.cloud) {
+      cloudApps.push(entry);
+    } else {
+      localApps.push(entry);
+    }
+  }
+
+  return { cloudApps, localApps };
+}
+
+/**
+ * The sidebar's apps: cloud Uno apps first, then the person's local Uno apps —
+ * running ones with an address, plus stopped ones that can start again.
+ */
+export function sidebarAppItems(apps: ReadonlyArray<WidgetApp>): ReadonlyArray<SidebarAppEntry> {
+  const { cloudApps, localApps } = partitionSidebarApps(apps);
+  return [...cloudApps, ...localApps];
 }
 
 export const RunningAppsSidebarBlock = memo(function RunningAppsSidebarBlock() {
   const apps = useConnectedMachineApps();
   const editing = useWorkspaceUiStore((state) => state.editingSidebar);
-  const shown = useMemo(() => sidebarAppItems(apps), [apps]);
+  const { cloudApps, localApps } = useMemo(() => partitionSidebarApps(apps), [apps]);
+  const totalCount = cloudApps.length + localApps.length;
+  const [localOpen, setLocalOpen] = useState(false);
   const [dialog, setDialog] = useState<AppDialogRequest | null>(null);
   const closeDialog = useCallback(() => setDialog(null), []);
-  if (shown.length === 0 && !editing) return null;
+  const localLabel =
+    isElectron && typeof navigator !== "undefined" && isMacPlatform(navigator.platform)
+      ? "Mac apps"
+      : "Local apps";
+
+  if (totalCount === 0 && !editing) return null;
   return (
     <section className="flex flex-col gap-0.5" data-testid="block-apps" aria-label="Apps">
       <BlockHeader label="Apps" />
-      {shown.length === 0 ? (
-        <p className="flex h-[var(--uno-row-h,2rem)] items-center px-2 text-[13px] text-muted-foreground">
+      {totalCount === 0 ? (
+        <p className="flex h-[var(--uno-row-h,2rem)] items-center px-2 text-[0.8125rem] text-muted-foreground">
           No running apps
         </p>
       ) : (
-        <ul role="list" className="flex flex-col gap-px">
-          {shown.map(({ item, url }) => (
-            <SidebarAppRow key={item.blockId} item={item} url={url} onDialog={setDialog} />
-          ))}
-        </ul>
+        <>
+          {cloudApps.length > 0 ? (
+            <ul role="list" className="flex flex-col gap-px" data-testid="sidebar-apps-cloud">
+              {cloudApps.map(({ item, url }) => (
+                <SidebarAppRow key={item.blockId} item={item} url={url} onDialog={setDialog} />
+              ))}
+            </ul>
+          ) : null}
+          {localApps.length > 0 ? (
+            <div className={cn("flex flex-col gap-px", cloudApps.length > 0 && "mt-1")}>
+              <button
+                type="button"
+                aria-expanded={localOpen}
+                onClick={() => setLocalOpen((open) => !open)}
+                data-testid="sidebar-apps-local-toggle"
+                className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-foreground"
+              >
+                <ChevronRightIcon
+                  aria-hidden
+                  className={cn(
+                    "size-3 shrink-0 transition-transform",
+                    localOpen && "rotate-90",
+                  )}
+                />
+                <span className="min-w-0 flex-1 truncate">{localLabel}</span>
+                <span className="tabular-nums text-muted-foreground/70">{localApps.length}</span>
+              </button>
+              {localOpen ? (
+                <ul role="list" className="flex flex-col gap-px" data-testid="sidebar-apps-local">
+                  {localApps.map(({ item, url }) => (
+                    <SidebarAppRow key={item.blockId} item={item} url={url} onDialog={setDialog} />
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
+        </>
       )}
       <AppDialogsHost request={dialog} onDone={closeDialog} />
     </section>
@@ -304,6 +383,7 @@ function SidebarAppRow(props: {
   const { item, url, onDialog } = props;
   const { app, environmentId } = item;
   const { openHere } = useOpenApp();
+  const workspacePins = useWorkspacePins();
   const queryClient = useQueryClient();
   const action = useMutation(machineAppActionMutationOptions(environmentId, queryClient));
   const running = app.status === "running";
@@ -314,8 +394,23 @@ function SidebarAppRow(props: {
       description: error instanceof Error ? error.message : String(error),
     });
   const open = url ? () => openHere({ url, name: app.name }) : null;
+  const pinOp: WorkspacePinItemOp | null = url
+    ? {
+        kind: "app",
+        app_id: app.id,
+        env_id: environmentId,
+        url,
+        label: app.name,
+      }
+    : null;
   const actions: AppMenuActions = {
     onOpen: open,
+    pin: pinOp
+      ? {
+          pinned: workspacePins.isPinned(pinOp),
+          onToggle: () => workspacePins.toggle(pinOp),
+        }
+      : null,
     power:
       (running && app.canStop) || (!running && app.canStart)
         ? {
@@ -363,7 +458,7 @@ function SidebarAppRow(props: {
           name={app.name}
           icon={app.icon}
           iconImage={app.iconImage}
-          className="size-4 rounded-[5px] text-[11px] shadow-none ring-0"
+          className="size-5 rounded-[6px] text-2xs shadow-none ring-0"
         />
         <span className={cn("min-w-0 flex-1 truncate", running ? null : "text-muted-foreground")}>
           {app.name}

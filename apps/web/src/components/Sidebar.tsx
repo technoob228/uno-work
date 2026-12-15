@@ -4228,7 +4228,15 @@ export default function Sidebar() {
   if (isOnSettings) {
     return (
       <MachineIdentityProvider identities={machineIdentities}>
-        <SidebarChromeHeader isElectron={isElectron} />
+        {unoWorkV2 ? (
+          <SidebarDHeader
+            isElectron={isElectron}
+            compactNetwork
+            hideNetwork={!isElectron}
+          />
+        ) : (
+          <SidebarChromeHeader isElectron={isElectron} />
+        )}
         <SettingsSidebarNav pathname={pathname} />
       </MachineIdentityProvider>
     );

@@ -338,8 +338,14 @@ export const SidebarDHeader = memo(function SidebarDHeader(props: {
     </>
   );
   return props.isElectron ? (
-    <SidebarHeader className="drag-region h-[52px] flex-row items-center gap-0.5 overflow-hidden px-2 py-0 pl-[78px] fullscreen:pl-2 wco:h-[env(titlebar-area-height)] wco:pl-[calc(env(titlebar-area-x)+1em)]">
-      {row}
+    <SidebarHeader className="gap-0 overflow-hidden p-0">
+      <div
+        aria-hidden
+        className="drag-region h-[38px] w-full shrink-0 fullscreen:hidden wco:h-[env(titlebar-area-height)]"
+      />
+      <div className="flex h-9 w-full min-w-0 items-center gap-0.5 px-2 fullscreen:h-11">
+        {row}
+      </div>
     </SidebarHeader>
   ) : (
     <SidebarHeader className="flex-row items-center gap-0.5 px-2 py-2 sm:py-2.5">
@@ -803,6 +809,8 @@ function RailButton(props: {
 }
 
 export const SIDEBAR_D_RAIL_WIDTH = "56px";
+/** Wide enough on macOS desktop to keep all three window traffic lights (x: 16..68) inside the rail. */
+export const SIDEBAR_D_RAIL_WIDTH_ELECTRON = "76px";
 
 /**
  * The collapsed sidebar: a rail of icons that never hides, so the page
@@ -827,10 +835,10 @@ export const SidebarDRail = memo(function SidebarDRail(props: { isElectron: bool
     <aside
       aria-label="Uno Work"
       data-testid="sidebar-rail"
-      style={{ width: SIDEBAR_D_RAIL_WIDTH }}
+      style={{ width: props.isElectron ? SIDEBAR_D_RAIL_WIDTH_ELECTRON : SIDEBAR_D_RAIL_WIDTH }}
       className={cn(
         "relative z-20 flex h-dvh shrink-0 flex-col items-center gap-1 border-r border-border bg-card pb-2",
-        props.isElectron ? "drag-region pt-[52px] fullscreen:pt-2" : "pt-2",
+        props.isElectron ? "drag-region pt-[48px] fullscreen:pt-2" : "pt-2",
       )}
     >
       <div className="no-drag flex flex-col items-center gap-1">

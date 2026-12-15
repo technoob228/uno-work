@@ -92,7 +92,7 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
       style={{ width: props.width }}
       className={cn(
         "relative z-20 flex h-dvh shrink-0 flex-col items-center gap-1 border-r border-border bg-sidebar pb-2",
-        props.isElectron ? "drag-region pt-[52px] fullscreen:pt-2" : "pt-2",
+        props.isElectron ? "drag-region pt-[48px] fullscreen:pt-2" : "pt-2",
       )}
     >
       <div className="no-drag flex flex-col items-center gap-1">

@@ -18,7 +18,11 @@ import { DesktopTabs } from "./DesktopTabs";
 import { NavRail, RAIL_WIDTH } from "./sidebar/NavRail";
 import { SidebarShortcutListener } from "./sidebar/SidebarShowButton";
 import { AppShortcuts } from "./AppShortcuts";
-import { SIDEBAR_D_RAIL_WIDTH, SidebarDRail } from "./sidebar/SidebarDParts";
+import {
+  SIDEBAR_D_RAIL_WIDTH,
+  SIDEBAR_D_RAIL_WIDTH_ELECTRON,
+  SidebarDRail,
+} from "./sidebar/SidebarDParts";
 import { Uno2SidebarRail } from "./uno2/Uno2SidebarRail";
 import { useSidebarDOpenState } from "./sidebar/sidebarDState";
 import { useIsMobile } from "../hooks/useMediaQuery";
@@ -138,7 +142,10 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
         {spacesRail && !rail ? <SpacesRail /> : null}
         {sidebarD && sidebarDState.railShown ? (
           unoWorkV2 ? (
-            <Uno2SidebarRail isElectron={isElectron} width={SIDEBAR_D_RAIL_WIDTH} />
+            <Uno2SidebarRail
+              isElectron={isElectron}
+              width={isElectron ? SIDEBAR_D_RAIL_WIDTH_ELECTRON : SIDEBAR_D_RAIL_WIDTH}
+            />
           ) : (
             <SidebarDRail isElectron={isElectron} />
           )

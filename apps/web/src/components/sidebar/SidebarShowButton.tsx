@@ -41,8 +41,8 @@ export function SidebarShowButton({ className }: { className?: string }) {
             data-testid="sidebar-show"
             className={cn(
               "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
-              // The window's traffic lights sit where the sidebar was.
-              isElectron && !isMobile && "ml-[66px] fullscreen:ml-0",
+              // The window's traffic lights sit where the sidebar was (x: 16..68).
+              isElectron && !isMobile && "ml-[76px] fullscreen:ml-0",
               className,
             )}
           />

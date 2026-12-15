@@ -34,6 +34,8 @@ import { filterAppsBySearch, isTerminalApp, looksLikeNotetakerApp } from "../sit
 import { SitesList } from "../sites/SitesListView";
 import type { AppsRouteSearch, AppsSitesTab } from "../sites/sitesModel";
 import { useWorkSites } from "../sites/useWorkSites";
+import { useWorkspacePins } from "../../blocks/useWorkspacePins";
+import type { WorkspacePinItemOp } from "../../uno2/types";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
 import {
@@ -123,6 +125,7 @@ function OtherComputerTiles(props: {
 }) {
   const { environmentId, onDialog, onInstalled } = props;
   const programs = useComputerPrograms(environmentId);
+  const workspacePins = useWorkspacePins();
   const shown = filterAppsBySearch(programs.tiles, props.query);
   const notetaker = programs.tiles.some(
     (tile) => isNotetakerTile(tile) || looksLikeNotetakerApp(tile),
@@ -137,6 +140,21 @@ function OtherComputerTiles(props: {
     <>
       {shown.map((tile) => {
         const action = appPrimaryAction(tile);
+        const pinOp: WorkspacePinItemOp | null = tile.openUrl
+          ? {
+              kind: "app",
+              app_id: tile.machineApp?.id ?? tile.key,
+              url: tile.openUrl,
+              label: tile.name,
+              env_id: environmentId,
+            }
+          : null;
+        const pin = pinOp
+          ? {
+              pinned: workspacePins.isPinned(pinOp),
+              onToggle: () => workspacePins.toggle(pinOp),
+            }
+          : null;
         return (
           <TileShell
             key={`${environmentId}:${tile.key}`}
@@ -156,11 +174,13 @@ function OtherComputerTiles(props: {
             }
             onClick={() => programs.openTile(tile)}
             onDetails={() => onDialog({ environmentId, appId: tile.key, intent: "details" })}
+            {...(pin ? { pin } : {})}
             menu={
               <AppActionsMenu
                 name={tile.name}
                 actions={programTileActions(tile, {
                   open: (target) => programs.primary.run(target),
+                  pin: () => pin,
                   power,
                   busy: programs.appAction.isPending,
                   details: (target) =>
@@ -188,6 +208,7 @@ export function FluidAppsView() {
   const hasDriveApp = "/drive" in (router.routesByPath as unknown as Record<string, unknown>);
   const openDrive = useCallback(() => void navigate({ to: "/drive" }), [navigate]);
   const programs = useComputerPrograms(environmentId, hasDriveApp ? openDrive : null);
+  const workspacePins = useWorkspacePins();
   const { openDetails, setStoreOpen, storeAvailable, stateQuery, hasBox } = programs;
 
   // Every connected computer of the account, not only this one (Misha 14.12).
@@ -256,6 +277,20 @@ export function FluidAppsView() {
       name={tile.name}
       actions={programTileActions(tile, {
         open: (target) => programs.primary.run(target),
+        pin: (target) => {
+          if (!target.openUrl) return null;
+          const op: WorkspacePinItemOp = {
+            kind: "app",
+            app_id: target.machineApp?.id ?? target.key,
+            url: target.openUrl,
+            label: target.name,
+            ...(environmentId ? { env_id: environmentId } : {}),
+          };
+          return {
+            pinned: workspacePins.isPinned(op),
+            onToggle: () => workspacePins.toggle(op),
+          };
+        },
         power: (appId, action) => programs.appAction.mutate({ appId, action }),
         busy: programs.appAction.isPending,
         details: (target) => openDetails(target.key),

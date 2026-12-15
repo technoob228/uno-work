@@ -33,6 +33,8 @@ import {
   FolderIcon,
   HouseIcon,
   LayoutGridIcon,
+  MoreHorizontalIcon,
+  PinOffIcon,
   PlusIcon,
   RotateCwIcon,
   SettingsIcon,
@@ -59,10 +61,13 @@ import {
   SIDEBAR_SECTION_LABEL_CLASS as SECTION_LABEL_CLASS,
   sidebarRowStateClass as rowStateClass,
 } from "../../blocks/sidebarRow";
+import { liveAppUrl, useConnectedMachineApps, type WidgetApp } from "../../blocks/catalog";
+import { useOpenPinnedItem } from "../../blocks/useOpenPinnedItem";
 import { cn } from "../../lib/utils";
+import { readLocalApi } from "../../localApi";
 import { homeSectionShown } from "../../uno2/homeBlocksSync";
-import type { WorkspaceBlock } from "../../uno2/types";
-import { useWorkspaceUiStore } from "../../uno2/workspaceUiStore";
+import type { PinnedItem, WorkspaceBlock } from "../../uno2/types";
+import { selectPinnedItems, useWorkspaceUiStore } from "../../uno2/workspaceUiStore";
 import {
   activeUno2EntityForPath,
   buildSidebarBotsSummary,
@@ -74,10 +79,13 @@ import { useUnifiedNeedsYouCount } from "../../uno2/useUnifiedNeedsYou";
 import { useSummonShortcuts } from "../../uno2/useSummonShortcuts";
 import { readLastBotId, useAllBotTasksMap, useFluidBots } from "../../uno2/useUno2Data";
 import { formatSummonShortcutLabel } from "./summonBar.logic";
+import { ProgramIcon } from "../computer/ComputerPrograms";
 import { useOpenFilesInPanel } from "../files/filesPanelTab";
 import { PlaceIcon, usePlaceNamesFit } from "../sidebar/SidebarDParts";
 import { sidebarDPanel } from "../sidebar/sidebarDState";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SidebarContent, SidebarGroup, useSidebar } from "../ui/sidebar";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { BotMonogram } from "./uno2Layout";
 import { NewBotPopover } from "./BotDialogs";
 
@@ -92,6 +100,143 @@ const NAV_ITEMS: readonly {
   { id: "apps", label: "Apps", to: "/apps", icon: LayoutGridIcon },
   { id: "files", label: "Files", to: "/files", icon: FolderIcon },
 ];
+
+function matchConnectedApp(
+  pin: PinnedItem,
+  apps: ReadonlyArray<WidgetApp>,
+): WidgetApp | null {
+  if (pin.app_id) {
+    const exact = apps.find(
+      (item) =>
+        item.app.id === pin.app_id && (pin.env_id === undefined || item.environmentId === pin.env_id),
+    );
+    if (exact) return exact;
+    const byId = apps.find((item) => item.app.id === pin.app_id);
+    if (byId) return byId;
+  }
+  if (pin.url) {
+    return (
+      apps.find((item) => liveAppUrl(item) === pin.url || item.app.url === pin.url) ?? null
+    );
+  }
+  return null;
+}
+
+function TopBarPinnedApps(props: {
+  readonly pins: ReadonlyArray<PinnedItem>;
+  readonly apps: ReadonlyArray<WidgetApp>;
+  readonly maxInline: number;
+  readonly onOpen: (pin: PinnedItem) => void;
+  readonly onUnpin: (id: string) => void;
+}) {
+  const { pins, apps, maxInline, onOpen, onUnpin } = props;
+  const [moreOpen, setMoreOpen] = useState(false);
+  if (pins.length === 0) return null;
+
+  const inlineCount = pins.length <= maxInline ? pins.length : Math.max(1, maxInline - 1);
+  const inline = pins.slice(0, inlineCount);
+  const overflow = pins.slice(inlineCount);
+
+  const showContextMenu = async (
+    pin: PinnedItem,
+    position: { x: number; y: number },
+  ) => {
+    const choice = await readLocalApi()?.contextMenu.show(
+      [{ id: "unpin" as const, label: "Unpin from top bar", destructive: true }],
+      position,
+    );
+    if (choice === "unpin") onUnpin(pin.id);
+  };
+
+  return (
+    <>
+      <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-border/80" />
+      {inline.map((pin) => {
+        const matched = matchConnectedApp(pin, apps);
+        return (
+          <Tooltip key={pin.id}>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={pin.label}
+                  data-testid={`uno2-top-app-${pin.id}`}
+                  onClick={() => onOpen(pin)}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    void showContextMenu(pin, { x: event.clientX, y: event.clientY });
+                  }}
+                  className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg outline-hidden ring-ring transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2"
+                />
+              }
+            >
+              <ProgramIcon
+                name={pin.label}
+                icon={matched?.app.icon ?? null}
+                iconImage={matched?.app.iconImage ?? null}
+                className="size-5 rounded-[6px] text-2xs shadow-none ring-0"
+              />
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">{pin.label}</TooltipPopup>
+          </Tooltip>
+        );
+      })}
+      {overflow.length > 0 ? (
+        <Popover open={moreOpen} onOpenChange={setMoreOpen}>
+          <Tooltip disabled={moreOpen}>
+            <TooltipTrigger
+              render={
+                <PopoverTrigger
+                  aria-label="More pinned apps"
+                  data-testid="uno2-top-apps-more"
+                  className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground outline-hidden ring-ring transition-colors hover:bg-sidebar-row-hover hover:text-foreground focus-visible:ring-2 data-[popup-open]:bg-sidebar-row-hover data-[popup-open]:text-foreground"
+                />
+              }
+            >
+              <MoreHorizontalIcon className="size-4" />
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">More pinned apps</TooltipPopup>
+          </Tooltip>
+          <PopoverPopup side="bottom" align="start" className="w-56 p-1.5">
+            <div className="flex flex-col gap-0.5" data-testid="uno2-top-apps-more-list">
+              {overflow.map((pin) => {
+                const matched = matchConnectedApp(pin, apps);
+                return (
+                  <div key={pin.id} className="group/top-pin flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onOpen(pin);
+                      }}
+                      className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-foreground transition-colors hover:bg-accent"
+                    >
+                      <ProgramIcon
+                        name={pin.label}
+                        icon={matched?.app.icon ?? null}
+                        iconImage={matched?.app.iconImage ?? null}
+                        className="size-5 rounded-[6px] text-2xs shadow-none ring-0"
+                      />
+                      <span className="min-w-0 flex-1 truncate">{pin.label}</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Unpin ${pin.label}`}
+                      onClick={() => onUnpin(pin.id)}
+                      className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover/top-pin:opacity-100 focus-visible:opacity-100"
+                    >
+                      <PinOffIcon className="size-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </PopoverPopup>
+        </Popover>
+      ) : null}
+    </>
+  );
+}
 
 export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   readonly workbenchSlot: ReactNode;
@@ -113,12 +258,23 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   const [workbenchChoice, setWorkbenchChoice] = useState<boolean | null>(null);
 
   const sidebarBlocks = useWorkspaceUiStore((state) => state.ui.sidebar);
+  const allPinnedItems = useWorkspaceUiStore(selectPinnedItems);
+  const unpinItem = useWorkspaceUiStore((state) => state.unpinItem);
+  const pinnedAppItems = useMemo(
+    () => allPinnedItems.filter((item) => item.kind === "app"),
+    [allPinnedItems],
+  );
+  const connectedApps = useConnectedMachineApps();
+  const openPinnedItem = useOpenPinnedItem();
   // Needs you on Home already (a Home block): the sidebar's copy steps aside there.
   const homeHasNeedsYou = useWorkspaceUiStore((state) =>
     homeSectionShown(state.ui.home, "needs-you"),
   );
   const placesRow = useRef<HTMLElement>(null);
-  const placeNameFits = usePlaceNamesFit(placesRow, NAV_ITEMS.map((item) => item.id).join(" "));
+  const placeNameFits = usePlaceNamesFit(
+    placesRow,
+    `${NAV_ITEMS.map((item) => item.id).join(" ")}:${pinnedAppItems.length}:${needsYouCount > 0 ? 1 : 0}`,
+  );
   const preset = useWorkspaceUiStore((state) => state.ui.preset);
   const editingSidebar = useWorkspaceUiStore((state) => state.editingSidebar);
   const setEditingSidebar = useWorkspaceUiStore((state) => state.setEditingSidebar);
@@ -184,6 +340,16 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
           />
         );
       })}
+      <TopBarPinnedApps
+        pins={pinnedAppItems}
+        apps={connectedApps}
+        maxInline={needsYouCount > 0 ? 3 : 4}
+        onOpen={(pin) => {
+          closeOverlay();
+          openPinnedItem(pin);
+        }}
+        onUnpin={unpinItem}
+      />
       {needsYouCount > 0 ? (
         <span
           className="ms-auto inline-flex items-center gap-1.5 pe-1.5 text-xs font-medium tabular-nums text-foreground"
