@@ -11,6 +11,7 @@ import {
   CpuIcon,
   FileTextIcon,
   ListChecksIcon,
+  ListTodoIcon,
   MessageCircleQuestionIcon,
   MessageSquareIcon,
   PinIcon,
@@ -18,6 +19,7 @@ import {
 import { useMemo, type ReactNode } from "react";
 
 import { BotDocKindIcon } from "../../uno2/BotDynamicBlocks";
+import { HomeBotTasksWidget } from "../../uno2/HomeBotTasksWidget";
 import { HomeBotDocOpen, HomeBotDocWidget } from "../../../blocks/BotDocBlocks";
 import { botDocWorkspaceBlock, useCatalogBotDocs } from "../../../blocks/catalog";
 import { HomePinnedAction, HomePinnedWidget } from "../../../blocks/PinnedBlock";
@@ -75,9 +77,17 @@ function isSectionEntry(
   return entry?.kind === "needs-you" || entry?.kind === "in-progress";
 }
 /** Home's own blocks as the page draws them: the message box and the computers. */
-const CORE_AS_BLOCK: Readonly<Record<HomeCoreBlock, HomeBlockId>> = {
+const CORE_AS_BLOCK: Readonly<Record<Exclude<HomeCoreBlock, "tasks">, HomeBlockId>> = {
   message: "composer",
   resources: "computer",
+};
+
+/** Tasks is 2.0's own: no classic widget stands behind it. A half beside Resources. */
+const TASKS_META: WidgetMeta = {
+  title: "Tasks",
+  description: "What your bots are doing and what waits for you",
+  icon: <ListTodoIcon />,
+  span: 2,
 };
 
 const CORE_ADD_ROW: Readonly<
@@ -85,6 +95,7 @@ const CORE_ADD_ROW: Readonly<
 > = {
   message: { title: "Message", description: "Write to your bots or start a thread" },
   resources: { title: "Resources", description: "Your computers: ready, asleep, how busy" },
+  tasks: { title: "Tasks", description: TASKS_META.description },
 };
 
 export function useHomeV2Layout(input: {
@@ -131,7 +142,8 @@ export function useHomeV2Layout(input: {
   const gridMetaOf = (id: string): WidgetMeta => {
     const entry = grid.get(id);
     if (entry?.kind === "widget") return metaOf(entry.widget);
-    if (entry?.kind === "core") return metaOf(CORE_AS_BLOCK[entry.core]);
+    if (entry?.kind === "core")
+      return entry.core === "tasks" ? TASKS_META : metaOf(CORE_AS_BLOCK[entry.core]);
     if (isSectionEntry(entry)) return SECTION_META[entry.kind];
     if (entry?.kind === "pinned") {
       return {
@@ -153,7 +165,10 @@ export function useHomeV2Layout(input: {
     const entry = grid.get(id);
     if (!entry) return { body: null };
     if (entry.kind === "widget") return render(entry.widget);
-    if (entry.kind === "core") return render(CORE_AS_BLOCK[entry.core]);
+    if (entry.kind === "core")
+      return entry.core === "tasks"
+        ? { body: <HomeBotTasksWidget /> }
+        : render(CORE_AS_BLOCK[entry.core]);
     if (isSectionEntry(entry)) return { body: renderSection(entry.kind) };
     if (entry.kind === "pinned")
       return { body: <HomePinnedWidget />, action: <HomePinnedAction /> };
@@ -205,11 +220,18 @@ export function useHomeV2Layout(input: {
     home.entries.flatMap((entry) => (entry.kind === "core" ? [entry.core] : [])),
   );
   const extraRows: AddWidgetExtraRow[] = [
-    ...(["message", "resources"] as const)
+    ...(["message", "resources", "tasks"] as const)
       .filter((core) => !coreShown.has(core))
       .map((core) => ({
         key: `core-${core}`,
-        icon: core === "message" ? <MessageSquareIcon /> : <CpuIcon />,
+        icon:
+          core === "message" ? (
+            <MessageSquareIcon />
+          ) : core === "tasks" ? (
+            <ListTodoIcon />
+          ) : (
+            <CpuIcon />
+          ),
         title: CORE_ADD_ROW[core].title,
         description: CORE_ADD_ROW[core].description,
         onAdd: () => home.add(homeCoreWorkspaceBlock(core)),

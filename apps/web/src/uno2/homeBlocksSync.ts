@@ -56,17 +56,20 @@ export const HOME_PINNED_BLOCK_ID = "home-pinned";
 const HOME_WIDGET_PREFIX = "home:";
 
 /** Home's own blocks in 2.0, and the ids they are kept under in the account. */
-export type HomeCoreBlock = "message" | "resources";
+export type HomeCoreBlock = "message" | "resources" | "tasks";
 export const HOME_CORE_BLOCK_IDS: Readonly<Record<HomeCoreBlock, string>> = {
   message: "home:message",
   resources: "home:resources",
+  // Misha 15.12: "добавь виджет по дефолту, который будет показывать таски".
+  tasks: "home:tasks",
 };
 const HOME_CORE_LABEL: Readonly<Record<HomeCoreBlock, string>> = {
   message: "Message",
   resources: "Resources",
+  tasks: "Tasks",
 };
-/** In the order they land on a Home that never had them. */
-const HOME_CORE_ORDER: readonly HomeCoreBlock[] = ["message", "resources"];
+/** In the order they land on a Home that never had them (Tasks right after Resources). */
+const HOME_CORE_ORDER: readonly HomeCoreBlock[] = ["message", "resources", "tasks"];
 
 export function homeCoreWorkspaceBlock(core: HomeCoreBlock): WorkspaceBlock {
   return { id: HOME_CORE_BLOCK_IDS[core], type: "apps", label: HOME_CORE_LABEL[core] };
