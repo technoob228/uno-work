@@ -16,6 +16,7 @@ import {
   TextCursorInputIcon,
   Trash2Icon,
   UploadIcon,
+  XIcon,
 } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -77,6 +78,7 @@ export function FileViewer({
   onUnsavedChange,
   startEditing = false,
   onCopyPath,
+  onClose,
 }: {
   environmentId: EnvironmentId;
   path: string;
@@ -101,6 +103,11 @@ export function FileViewer({
   startEditing?: boolean;
   /** "Copy path" in the file's actions (Misha 16.10 p.10). */
   onCopyPath?: (path: string) => void;
+  /**
+   * Files 2.0: the file is open beside its folder's list — × at the end of the
+   * header closes it (unsaved edits ask first), instead of the back arrow.
+   */
+  onClose?: () => void;
 }) {
   const queryClient = useQueryClient();
   // Start from the folder listing's entry (no round trip before the file
@@ -217,8 +224,8 @@ export function FileViewer({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2 sm:px-4">
-        {embedded ? null : (
+      <header className="@container flex shrink-0 items-center gap-2 border-b border-border px-3 py-2 sm:px-4">
+        {embedded || onClose ? null : (
           <Button
             size="icon-sm"
             variant="ghost"
@@ -262,23 +269,23 @@ export function FileViewer({
                 onClick={() => void navigate({ to: "/office", search: { path } })}
               >
                 <PencilIcon />
-                <span className="hidden sm:inline">Edit in Office</span>
+                <span className="hidden @xl:inline">Edit in Office</span>
               </Button>
             ) : null}
             {Editor && !editing ? (
               <Button size="sm" variant="outline" onClick={() => setEditChoice(true)}>
                 <PencilIcon />
-                <span className="hidden sm:inline">{opener?.editLabel ?? "Edit"}</span>
+                <span className="hidden @xl:inline">{opener?.editLabel ?? "Edit"}</span>
               </Button>
             ) : null}
             <PinPathButton kind="file" path={entry.path} />
             <Button size="sm" variant="outline" onClick={download}>
               <DownloadIcon />
-              <span className="hidden sm:inline">Download</span>
+              <span className="hidden @xl:inline">Download</span>
             </Button>
             <Button size="sm" onClick={() => onShare(entry)}>
               <Share2Icon />
-              <span className="hidden sm:inline">Share</span>
+              <span className="hidden @xl:inline">Share</span>
             </Button>
             <Menu>
               <MenuTrigger
@@ -313,6 +320,18 @@ export function FileViewer({
               </MenuPopup>
             </Menu>
           </div>
+        ) : null}
+        {onClose ? (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Close"
+            title="Close (Esc)"
+            data-testid="file-viewer-close"
+            onClick={() => guard(onClose)}
+          >
+            <XIcon />
+          </Button>
         ) : null}
       </header>
       {entry && !editing && !inOffice && opener?.editOutsideHint ? (

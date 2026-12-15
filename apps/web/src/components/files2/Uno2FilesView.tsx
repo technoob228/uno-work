@@ -4,6 +4,11 @@
  * then the computers by name), back / forward and the path on top, Icons,
  * List or Columns, a preview on the right, Space for Quick Look.
  *
+ * An opened file takes most of the width on the right (the Files viewer:
+ * text and code, markdown, pictures, PDF, tables); the browser steps aside
+ * into one narrow list of the file's folder, where ↑ ↓ switch the file.
+ * × or Esc closes it and the browser comes back as it was (Misha 15.12).
+ *
  * Files belongs to the person, not to a computer (Misha 14.12): it opens on
  * Projects, or where the person was last time; a computer's own folders are
  * one more place. Widths of the panes and columns are dragged and kept.
@@ -33,7 +38,7 @@ import {
   LinkIcon,
   ListIcon,
   MenuIcon,
-  PanelRightIcon,
+  PanelLeftIcon,
   PencilIcon,
   PlusIcon,
   PresentationIcon,
@@ -129,16 +134,13 @@ import {
   columnsKey,
   folderRefKey,
   gridKey,
-  insideProjects,
   isUnder,
   locationFromSearch,
-  locationInFilter,
   locationOfColumn,
   parentOf,
   placeKeyOf,
   searchFromLocation,
   type ChainContext,
-  type FinderFilter,
   type FinderKeyAction,
   type FinderLocation,
   type FinderViewMode,
@@ -164,14 +166,19 @@ import { visitPlace } from "../files/filesHistory";
 
 const LAST_PLACE_KEY = "uno2:files:last";
 const VIEW_MODES = ["icons", "list", "columns"] as const;
-const FILTERS = ["all", "projects"] as const;
-const SIDEBAR_DEFAULT = 208;
-const PREVIEW_DEFAULT = 280;
-const COLUMN_DEFAULT = 224;
+const SIDEBAR_DEFAULT = 176;
+const PREVIEW_DEFAULT = 260;
+const COLUMN_DEFAULT = 196;
+/** The folder's list beside an open file. */
+const OPEN_LIST_DEFAULT = 280;
 /** Under this width the places fold into a menu on the toolbar. */
 const NARROW_PX = 640;
 /** The files keep at least this much room beside the preview. */
 const MIN_FILES_PX = 300;
+/** An open file keeps at least this much room beside the folder's list. */
+const MIN_VIEWER_PX = 420;
+/** A window narrower than this: an open file takes all of it. */
+const NARROW_WINDOW_PX = 900;
 
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : "Something went wrong.";
@@ -207,20 +214,24 @@ export function Uno2FilesView() {
   const queryClient = useQueryClient();
 
   // ── Settings the person picks once ──
-  const [filter, setFilter] = useStoredChoice<FinderFilter>("uno2:files:filter", FILTERS, "all");
   const [viewMode, setViewMode] = useStoredChoice<FinderViewMode>(
     "uno2:files:view",
     VIEW_MODES,
     "columns",
   );
-  const [previewOpen, setPreviewOpen] = useStoredChoice<"1" | "0">(
-    "uno2:files:preview",
+  const [placesShown, setPlacesShown] = useStoredChoice<"1" | "0">(
+    "uno2:files:places",
     ["1", "0"],
     "1",
   );
-  const [sidebarStored, setSidebarWidth] = useStoredWidth("uno2:files:sidebar-w", SIDEBAR_DEFAULT);
+  const [sidebarStored, setSidebarWidth] = useStoredWidth("uno2:files:places-w", SIDEBAR_DEFAULT);
   const [previewStored, setPreviewWidth] = useStoredWidth("uno2:files:preview-w", PREVIEW_DEFAULT);
-  const [columnWidth, setColumnWidth] = useStoredWidth("uno2:files:column-w", COLUMN_DEFAULT);
+  const [columnWidth, setColumnWidth] = useStoredWidth("uno2:files:col-w", COLUMN_DEFAULT);
+  const [openListStored, setOpenListWidth] = useStoredWidth(
+    "uno2:files:open-list-w",
+    OPEN_LIST_DEFAULT,
+  );
+  const [fileUnsaved, setFileUnsaved] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
   const [sort, setSort] = useState<ListSort>({ key: "name", ascending: true });
   const [query, setQuery] = useState("");
@@ -264,7 +275,7 @@ export function Uno2FilesView() {
 
   // ── Where the person is ──
   const [lastLocation] = useState(readLastLocation);
-  const rawLocation = locationInFilter(locationFromSearch(search, lastLocation), filter);
+  const rawLocation = locationFromSearch(search, lastLocation);
   const location: FinderLocation =
     rawLocation.place === "computer" && !rawLocation.environmentId && hand
       ? { ...rawLocation, environmentId: hand }
@@ -303,12 +314,21 @@ export function Uno2FilesView() {
     (next: FilesRouteSearch) => void navigateFiles({ search: next }),
     [navigateFiles],
   );
+  // With a file open, walking its project or computer keeps the file on the right.
+  const keepsFile = useCallback(
+    (next: FinderLocation) =>
+      search.file !== undefined &&
+      next.place === location.place &&
+      next.projectKey === location.projectKey &&
+      next.environmentId === location.environmentId,
+    [location.environmentId, location.place, location.projectKey, search.file],
+  );
   const go = useCallback(
     (next: FinderLocation) => {
       setQuery("");
-      setPlace(searchFromLocation(next));
+      setPlace(searchFromLocation(next, keepsFile(next) ? search.file : undefined));
     },
-    [setPlace],
+    [keepsFile, search.file, setPlace],
   );
   // The place of this visit is where the next one starts.
   useEffect(() => writeStoredJson(LAST_PLACE_KEY, JSON.parse(currentKey)), [currentKey]);
@@ -324,7 +344,8 @@ export function Uno2FilesView() {
     if (target === undefined) return;
     setHistory((stack) => ({ ...stack, index: stack.index + delta }));
     setQuery("");
-    setPlace(JSON.parse(target) as FilesRouteSearch);
+    const next = locationFromSearch(JSON.parse(target) as FilesRouteSearch);
+    setPlace(searchFromLocation(next, keepsFile(next) ? search.file : undefined));
   };
 
   // ── Selection: one item of the open folder ──
@@ -346,13 +367,23 @@ export function Uno2FilesView() {
   const [rootRef, rootWidth] = useElementWidth<HTMLDivElement>();
   const width = rootWidth ?? 1200;
   const narrow = width < NARROW_PX;
-  const sidebarWidth = narrow ? 0 : clamp(sidebarStored, 150, Math.min(320, width * 0.32));
+  // A file open on the right (`?file=`): the browser is one narrow list beside it.
+  const openFile = search.file && fileEnvironment ? search.file : null;
+  const fileFull =
+    openFile !== null &&
+    (narrow || (typeof window !== "undefined" && window.innerWidth < NARROW_WINDOW_PX));
+  const openListWidth = clamp(
+    openListStored,
+    220,
+    Math.min(420, width - MIN_VIEWER_PX, Math.max(220, width * 0.34)),
+  );
+  const showPlaces = !narrow && placesShown === "1" && openFile === null;
+  const sidebarWidth = showPlaces ? clamp(sidebarStored, 140, Math.min(280, width * 0.3)) : 0;
   const mainWidth = width - sidebarWidth;
-  const previewWidth = clamp(previewStored, 220, Math.min(480, mainWidth - MIN_FILES_PX));
+  const previewWidth = clamp(previewStored, 220, Math.min(440, mainWidth - MIN_FILES_PX));
   const flat = location.place === "recents" || location.place === "shared" || query.trim() !== "";
   const effectiveMode: FinderViewMode = flat && viewMode === "columns" ? "list" : viewMode;
   const previewFits = mainWidth - 220 >= MIN_FILES_PX;
-  const showPreview = previewOpen === "1" && effectiveMode !== "columns" && previewFits;
 
   // ── The open folder's listing (Icons, List) ──
   const listingInput = { projects, hand, showHidden, docs };
@@ -371,10 +402,6 @@ export function Uno2FilesView() {
     enabled: fsHere !== null && query.trim().length > 0,
   });
 
-  const projectRootsForFilter = useMemo(
-    () => projectRoots.map(({ environmentId, root }) => ({ environmentId, root })),
-    [projectRoots],
-  );
   const flatListing: FolderListing = useMemo(() => {
     const trimmed = query.trim().toLowerCase();
     if (trimmed) {
@@ -418,32 +445,18 @@ export function Uno2FilesView() {
       };
     }
     if (location.place === "recents") {
-      return filter === "projects"
-        ? {
-            ...recents,
-            items: insideProjects(
-              recents.items,
-              (item) =>
-                item.target.type === "fs"
-                  ? { environmentId: item.target.environmentId, path: item.target.path }
-                  : null,
-              projectRootsForFilter,
-            ),
-          }
-        : recents;
+      return recents;
     }
     if (location.place === "shared") return shared;
     return listing;
   }, [
     deepSearch.data,
     deepSearch.isPending,
-    filter,
     fsHere,
     listing,
     location.place,
     crumbsLabel,
     searchRoot,
-    projectRootsForFilter,
     query,
     recents,
     shared,
@@ -453,8 +466,6 @@ export function Uno2FilesView() {
   const places = useMemo(
     () =>
       buildPlaces({
-        filter,
-        projects: projects.map((entry) => ({ key: entry.key, name: entry.name })),
         computers: computers.map((computer) => ({
           environmentId: computer.environmentId,
           label: computer.label,
@@ -464,17 +475,10 @@ export function Uno2FilesView() {
         hasDocs: docs.groups.length > 0,
         hasShared: shared.count > 0,
       }),
-    [computers, docs.groups.length, filter, projects, shared.count],
+    [computers, docs.groups.length, shared.count],
   );
   const activePlace = placeKeyOf(location);
-  const highlightedPlace =
-    filter === "projects" || location.place !== "projects" ? activePlace : "projects";
   const pickPlace = (place: PlaceEntry) => go(place.location);
-  const changeFilter = (next: FinderFilter) => {
-    setFilter(next);
-    const allowed = locationInFilter(location, next);
-    if (allowed !== location) go(allowed);
-  };
 
   // ── Uploads, new files ──
   const uploadEnvironment = fsHere?.environmentId ?? (current.kind === "drive" ? hand : null);
@@ -536,14 +540,6 @@ export function Uno2FilesView() {
       const ownerMember = owner?.members.find(
         (entry) => entry.environmentId === environmentId && isUnder(folder, entry.root),
       );
-      if (owner && ownerMember && filter === "projects") {
-        return {
-          place: "projects",
-          projectKey: owner.key,
-          environmentId,
-          ...(folder !== ownerMember.root ? { path: folder } : {}),
-        };
-      }
       if (owner && ownerMember && location.place === "projects") {
         return {
           place: "projects",
@@ -554,7 +550,7 @@ export function Uno2FilesView() {
       }
       return { place: "computer", environmentId, path: folder };
     },
-    [filter, location.environmentId, location.place, projects],
+    [location.environmentId, location.place, projects],
   );
 
   const folderLocation = (item: FinderItem): FinderLocation | null => {
@@ -679,15 +675,7 @@ export function Uno2FilesView() {
         icon: <PencilIcon />,
         run: () => setDialog({ type: "projectRename", project: target.project }),
       });
-      const settings = projectSettingsTarget(target.project);
-      if (settings) {
-        actions.push({
-          id: "share",
-          label: "Sharing and settings…",
-          icon: <UsersIcon />,
-          run: () => setDialog({ type: "projectSettings", target: settings }),
-        });
-      }
+      // Sharing and settings: one way — Share on top, inside the project.
     }
     if (target.type === "fs") {
       const env = target.environmentId;
@@ -802,6 +790,44 @@ export function Uno2FilesView() {
     },
   });
 
+  // ── A file open on the right: its folder's list beside it ──
+  const openListItems = useRef<ReadonlyArray<FinderItem>>([]);
+  const openListRef = useRef<HTMLDivElement | null>(null);
+  const openPicked = selectedId ?? openFile;
+  const closeFile = () => {
+    if (!openFile) return;
+    // Back in the browser, the file stays picked: the eye finds where it was.
+    setSelection({ key: currentKey, id: openFile });
+    setFileUnsaved(false);
+    setPlace(searchFromLocation(location));
+  };
+  /** In the list beside a file: a file opens on the right, a folder opens in the list. */
+  const pickInOpenList = (item: FinderItem) => {
+    const into = folderLocation(item);
+    if (into) {
+      go(into);
+      return;
+    }
+    select(item.id);
+    if (item.id !== openFile) openItem(item);
+  };
+  const openListHandlers: ItemHandlers = {
+    onPick: pickInOpenList,
+    onOpen: pickInOpenList,
+    onMenu: (item, event: ReactMouseEvent) => {
+      event.preventDefault();
+      setMenu({ item, x: event.clientX, y: event.clientY });
+    },
+  };
+  // Opened by a double click on a row that is gone now: the keys go to the list.
+  useEffect(() => {
+    if (!openFile) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || !rootRef.current?.contains(active)) {
+      openListRef.current?.focus({ preventScroll: true });
+    }
+  }, [openFile, rootRef]);
+
   // ── Keyboard ──
   const gridLayout = useRef<GridLayout>({ ids: [], perRow: 1 });
   const columnItems = useRef<Map<number, ReadonlyArray<FinderItem>>>(new Map());
@@ -874,6 +900,33 @@ export function Uno2FilesView() {
       event.preventDefault();
       return;
     }
+    if (openFile) {
+      // Esc closes the file (unsaved edits ask first, through ×).
+      if (event.key === "Escape" && !fileUnsaved) {
+        closeFile();
+        event.preventDefault();
+        return;
+      }
+      // Arrows inside the file scroll the file; in the list they switch the file.
+      if (target.closest("[data-files2-viewer]")) return;
+      const ids = openListItems.current.map((item) => item.id);
+      const at = openPicked ? ids.indexOf(openPicked) : -1;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const next =
+          openListItems.current[
+            at < 0 ? 0 : clamp(at + (event.key === "ArrowDown" ? 1 : -1), 0, ids.length - 1)
+          ];
+        if (next && next.id !== openPicked) {
+          if (next.isFolder) select(next.id);
+          else pickInOpenList(next);
+        }
+        event.preventDefault();
+      } else if (event.key === "Enter" && at >= 0) {
+        pickInOpenList(openListItems.current[at]!);
+        event.preventDefault();
+      }
+      return;
+    }
     let action: FinderKeyAction;
     if (effectiveMode === "columns" && !flat) {
       const columns = chain.folders.map((_, index) => {
@@ -943,9 +996,7 @@ export function Uno2FilesView() {
       case "botDocs":
         return "No docs.";
       case "recents":
-        return filter === "projects"
-          ? "Nothing opened in your projects lately."
-          : "Nothing opened lately.";
+        return "Nothing opened lately.";
       case "shared":
         return "Nothing is shared by link.";
       case "fs":
@@ -1109,14 +1160,27 @@ export function Uno2FilesView() {
   const toolbar = (
     <header
       className={cn(
-        "flex h-12 shrink-0 items-center gap-1.5 border-b border-border px-3",
+        "flex h-11 shrink-0 items-center gap-1.5 border-b border-border px-2.5",
         isElectron && "drag-region",
       )}
       data-testid="files2-toolbar"
     >
       <div className="no-drag flex shrink-0 items-center gap-0.5">
         <SidebarShowButton />
-        {narrow ? (
+        {!narrow && openFile === null ? (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={placesShown === "1" ? "Hide places" : "Show places"}
+            title={placesShown === "1" ? "Hide places" : "Show places"}
+            aria-pressed={placesShown === "1"}
+            data-testid="files2-places-toggle"
+            onClick={() => setPlacesShown(placesShown === "1" ? "0" : "1")}
+          >
+            <PanelLeftIcon />
+          </Button>
+        ) : null}
+        {narrow && openFile === null ? (
           <Menu>
             <MenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label="Places" />}>
               <MenuIcon />
@@ -1231,8 +1295,8 @@ export function Uno2FilesView() {
             <span className={cn(width < 900 && "sr-only")}>Share</span>
           </Button>
         ) : null}
-        {viewSwitch}
-        <div className="relative">
+        {openFile ? null : viewSwitch}
+        <div className={cn("relative", openFile && "hidden")}>
           <SearchIcon className="pointer-events-none absolute top-1/2 left-2 z-10 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             type="search"
@@ -1249,37 +1313,88 @@ export function Uno2FilesView() {
           />
         </div>
         {newMenu}
-        {effectiveMode !== "columns" && previewFits ? (
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={previewOpen === "1" ? "Hide preview" : "Show preview"}
-            title={previewOpen === "1" ? "Hide preview" : "Show preview"}
-            aria-pressed={previewOpen === "1"}
-            onClick={() => setPreviewOpen(previewOpen === "1" ? "0" : "1")}
-          >
-            <PanelRightIcon />
-          </Button>
-        ) : null}
       </div>
     </header>
   );
 
-  const content = (() => {
-    if (search.file && fileEnvironment) {
-      return (
-        <FileViewer
-          key={search.file}
-          environmentId={fileEnvironment}
-          path={search.file}
-          uploads={uploads}
-          onBack={() => setPlace(searchFromLocation(location))}
-          onShare={(entry) => setDialog({ type: "share", environmentId: fileEnvironment, entry })}
-          onRename={(entry) => setDialog({ type: "rename", environmentId: fileEnvironment, entry })}
-          onMove={(entry) => setDialog({ type: "move", environmentId: fileEnvironment, entry })}
-          onDelete={(entry) => setDialog({ type: "delete", environmentId: fileEnvironment, entry })}
-          onCopyPath={(path) => void navigator.clipboard?.writeText(path)}
+  const previewPane = (item: FinderItem | null, testId: string) =>
+    previewFits ? (
+      <>
+        <ResizeHandle
+          width={previewWidth}
+          min={220}
+          max={440}
+          side="right"
+          onChange={setPreviewWidth}
+          onReset={() => setPreviewWidth(PREVIEW_DEFAULT)}
+          label="Preview width"
         />
+        <aside
+          className="h-full shrink-0 overflow-y-auto"
+          style={{ width: previewWidth }}
+          aria-label="Preview"
+          data-testid={testId}
+        >
+          {preview(item)}
+        </aside>
+      </>
+    ) : null;
+
+  const fileViewer = (path: string, environmentId: EnvironmentId) => (
+    <FileViewer
+      key={path}
+      environmentId={environmentId}
+      path={path}
+      uploads={uploads}
+      onBack={closeFile}
+      {...(fileFull ? {} : { onClose: closeFile })}
+      onUnsavedChange={setFileUnsaved}
+      onShare={(entry) => setDialog({ type: "share", environmentId, entry })}
+      onRename={(entry) => setDialog({ type: "rename", environmentId, entry })}
+      onMove={(entry) => setDialog({ type: "move", environmentId, entry })}
+      onDelete={(entry) => setDialog({ type: "delete", environmentId, entry })}
+      onCopyPath={(copied) => void navigator.clipboard?.writeText(copied)}
+    />
+  );
+
+  const content = (() => {
+    if (openFile && fileEnvironment) {
+      if (fileFull) {
+        return (
+          <div className="h-full min-w-0" data-files2-viewer data-testid="files2-file">
+            {fileViewer(openFile, fileEnvironment)}
+          </div>
+        );
+      }
+      return (
+        <div className="flex h-full min-h-0">
+          <div
+            ref={openListRef}
+            tabIndex={-1}
+            className="flex h-full min-h-0 shrink-0 outline-none"
+            aria-label="Folder"
+            data-testid="files2-open-list"
+          >
+            <ColumnSlot
+              folder={current}
+              listingInput={listingInput}
+              picked={openPicked}
+              focused
+              width={openListWidth}
+              onWidth={setOpenListWidth}
+              onResetWidth={() => setOpenListWidth(OPEN_LIST_DEFAULT)}
+              handlers={openListHandlers}
+              onItems={(items) => {
+                openListItems.current = items;
+              }}
+              empty={emptyLine(current)}
+              testId="files2-open-list-items"
+            />
+          </div>
+          <div className="h-full min-w-0 flex-1" data-files2-viewer data-testid="files2-file">
+            {fileViewer(openFile, fileEnvironment)}
+          </div>
+        </div>
       );
     }
     if (offlineLine) {
@@ -1296,37 +1411,33 @@ export function Uno2FilesView() {
       const last = chain.folders.length - 1;
       const focusedColumn = selectedId !== null ? last : Math.max(0, last - 1);
       const selectedInLast = selectedId !== null ? findItem(selectedId) : null;
+      const pickedFile = selectedInLast && !selectedInLast.isFolder ? selectedInLast : null;
+      // The picked file's preview stays pinned on the right, out of the sideways scroll.
       return (
-        <ColumnsStrip
-          depth={`${currentKey}|${selectedId ?? ""}|${selectedInLast && !selectedInLast.isFolder ? "preview" : ""}`}
-        >
-          {chain.folders.map((folder, index) => (
-            <ColumnSlot
-              key={folderRefKey(folder)}
-              folder={folder}
-              listingInput={listingInput}
-              picked={index < last ? (chain.links[index] ?? null) : selectedId}
-              focused={index === focusedColumn}
-              width={columnWidth}
-              onWidth={setColumnWidth}
-              onResetWidth={() => setColumnWidth(COLUMN_DEFAULT)}
-              handlers={handlersFor(index)}
-              onItems={(items) => reportColumn(index, items)}
-              empty={emptyLine(folder)}
-              testId={`files2-column-${index}`}
-            />
-          ))}
-          {selectedInLast && !selectedInLast.isFolder ? (
-            <div
-              className="h-full min-w-[260px] flex-1 overflow-y-auto"
-              data-testid="files2-preview-column"
-            >
-              {preview(selectedInLast)}
-            </div>
-          ) : (
-            <div className="min-w-8 flex-1" />
-          )}
-        </ColumnsStrip>
+        <div className="flex h-full min-h-0">
+          <div className="h-full min-w-0 flex-1">
+            <ColumnsStrip depth={`${currentKey}|${selectedId ?? ""}`}>
+              {chain.folders.map((folder, index) => (
+                <ColumnSlot
+                  key={folderRefKey(folder)}
+                  folder={folder}
+                  listingInput={listingInput}
+                  picked={index < last ? (chain.links[index] ?? null) : selectedId}
+                  focused={index === focusedColumn}
+                  width={columnWidth}
+                  onWidth={setColumnWidth}
+                  onResetWidth={() => setColumnWidth(COLUMN_DEFAULT)}
+                  handlers={handlersFor(index)}
+                  onItems={(items) => reportColumn(index, items)}
+                  empty={emptyLine(folder)}
+                  testId={`files2-column-${index}`}
+                />
+              ))}
+              <div className="min-w-8 flex-1" />
+            </ColumnsStrip>
+          </div>
+          {pickedFile ? previewPane(pickedFile, "files2-preview-column") : null}
+        </div>
       );
     }
     const shown = flat ? flatListing : listing;
@@ -1344,7 +1455,7 @@ export function Uno2FilesView() {
         />
       ) : effectiveMode === "icons" ? (
         <IconsView
-          items={flat ? shown.items : shown.items}
+          items={shown.items}
           selected={selectedId}
           handlers={handlersFor(null)}
           onLayout={(layout) => {
@@ -1365,30 +1476,11 @@ export function Uno2FilesView() {
           presorted={location.place === "recents" && !query.trim()}
         />
       );
-    // Icons/List sort the same way the eye reads them.
+    // Icons and List keep the preview pane on: the files don't jump at a click.
     return (
       <div className="flex h-full min-h-0">
         <div className="min-w-0 flex-1">{body}</div>
-        {showPreview ? (
-          <>
-            <ResizeHandle
-              width={previewWidth}
-              min={220}
-              max={480}
-              side="right"
-              onChange={setPreviewWidth}
-              onReset={() => setPreviewWidth(PREVIEW_DEFAULT)}
-              label="Preview width"
-            />
-            <aside
-              className="h-full shrink-0 overflow-y-auto"
-              style={{ width: previewWidth }}
-              aria-label="Preview"
-            >
-              {preview(selectedItem)}
-            </aside>
-          </>
-        ) : null}
+        {previewPane(selectedItem, "files2-preview-pane")}
       </div>
     );
   })();
@@ -1417,29 +1509,22 @@ export function Uno2FilesView() {
       >
         {toolbar}
         <div className="flex min-h-0 flex-1">
-          {narrow ? null : (
+          {showPlaces ? (
             <>
               <div className="h-full shrink-0" style={{ width: sidebarWidth }}>
-                <PlacesSidebar
-                  places={places}
-                  activeKey={highlightedPlace}
-                  filter={filter}
-                  onFilter={changeFilter}
-                  onPick={pickPlace}
-                  projectsByKey={projectsByKey}
-                />
+                <PlacesSidebar places={places} activeKey={activePlace} onPick={pickPlace} />
               </div>
               <ResizeHandle
                 width={sidebarWidth}
-                min={150}
-                max={320}
+                min={140}
+                max={280}
                 side="left"
                 onChange={setSidebarWidth}
                 onReset={() => setSidebarWidth(SIDEBAR_DEFAULT)}
                 label="Sidebar width"
               />
             </>
-          )}
+          ) : null}
           <main
             className="relative flex min-h-0 min-w-0 flex-1 flex-col"
             tabIndex={0}

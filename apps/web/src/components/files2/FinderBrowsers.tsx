@@ -112,7 +112,7 @@ function useScrollIntoView(selected: string | null) {
 
 // ── Icons ────────────────────────────────────────────────────────────────────
 
-const TILE_MIN_PX = 104;
+const TILE_MIN_PX = 96;
 const TILE_GAP_PX = 8;
 
 export function IconsView(props: {
@@ -124,7 +124,7 @@ export function IconsView(props: {
   const [measure, width] = useElementWidth<HTMLDivElement>();
   const perRow = Math.max(
     1,
-    Math.floor(((width ?? 600) - 32 + TILE_GAP_PX) / (TILE_MIN_PX + TILE_GAP_PX)),
+    Math.floor(((width ?? 600) - 24 + TILE_GAP_PX) / (TILE_MIN_PX + TILE_GAP_PX)),
   );
   useReportLayout(props.items, perRow, props.onLayout);
   const scroller = useScrollIntoView(props.selected);
@@ -132,7 +132,7 @@ export function IconsView(props: {
     <div ref={scroller} className="h-full min-h-0 overflow-y-auto" data-testid="files2-icons">
       <div
         ref={measure}
-        className="grid content-start gap-2 p-4"
+        className="grid content-start gap-2 p-3"
         style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${TILE_MIN_PX}px, 1fr))` }}
       >
         {props.items.map((item) => {
@@ -147,12 +147,12 @@ export function IconsView(props: {
               onClick={() => props.handlers.onPick(item)}
               onDoubleClick={() => props.handlers.onOpen(item)}
               onContextMenu={(event) => props.handlers.onMenu(item, event)}
-              className="group/tile flex min-w-0 cursor-default flex-col items-center gap-1.5 rounded-lg p-2 outline-none"
+              className="group/tile flex min-w-0 cursor-default flex-col items-center gap-1 rounded-lg p-1.5 outline-none"
               title={item.where ? `${item.name} — ${item.where}` : item.name}
             >
               <span
                 className={cn(
-                  "flex size-16 items-center justify-center rounded-lg transition-colors",
+                  "flex size-14 items-center justify-center rounded-lg transition-colors",
                   selected ? "bg-muted" : "group-hover/tile:bg-muted/50",
                 )}
               >
@@ -245,14 +245,14 @@ export function ListView(props: {
         <thead className="sticky top-0 z-10 bg-background/95 backdrop-blur">
           <tr className="border-b border-border text-left text-xs text-muted-foreground">
             {props.presorted ? (
-              <th className="py-1.5 pl-4 font-normal">Name</th>
+              <th className="py-1.5 pl-3 font-normal">Name</th>
             ) : (
               <SortHeader
                 label="Name"
                 sortKey="name"
                 sort={props.sort}
                 onSort={props.onSort}
-                className="pl-4"
+                className="pl-3"
               />
             )}
             {props.presorted ? (
@@ -294,13 +294,13 @@ export function ListView(props: {
                 onDoubleClick={() => props.handlers.onOpen(item)}
                 onContextMenu={(event) => props.handlers.onMenu(item, event)}
                 className={cn(
-                  "h-8 cursor-default select-none",
+                  "h-7 cursor-default select-none",
                   selected
                     ? "bg-muted group-focus-within/finder:bg-primary group-focus-within/finder:text-primary-foreground group-focus-within/finder:[&_svg]:text-primary-foreground"
                     : "odd:bg-muted/25 hover:bg-muted/50",
                 )}
               >
-                <td className="overflow-hidden pl-4">
+                <td className="overflow-hidden pl-3">
                   <span className="flex min-w-0 items-center gap-2">
                     <FinderItemIcon item={item} />
                     <span

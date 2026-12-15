@@ -8,9 +8,7 @@ import {
   columnsKey,
   foldersBetween,
   gridKey,
-  insideProjects,
   locationFromSearch,
-  locationInFilter,
   locationOfColumn,
   placeKeyOf,
   prefixesOf,
@@ -73,10 +71,6 @@ describe("where Files opens", () => {
 
 describe("places", () => {
   const input = {
-    projects: [
-      { key: "k1", name: "fishcode" },
-      { key: "k2", name: "uno-work-app" },
-    ],
     computers: [
       { environmentId: "env-work", label: "uno-work", online: true, cloud: true },
       { environmentId: "env-mac", label: "MacBook Pro", online: false, cloud: false },
@@ -85,8 +79,8 @@ describe("places", () => {
     hasShared: false,
   };
 
-  it("All files: Projects first, account places, then computers by name", () => {
-    const places = buildPlaces({ ...input, filter: "all" });
+  it("Projects first, account places, then computers by name; projects only inside Projects", () => {
+    const places = buildPlaces(input);
     expect(places.map((place) => place.label)).toEqual([
       "Projects",
       "Uno Drive",
@@ -100,34 +94,12 @@ describe("places", () => {
   });
 
   it("Shared shows only when something is shared", () => {
-    const places = buildPlaces({ ...input, filter: "all", hasShared: true });
+    const places = buildPlaces({ ...input, hasShared: true });
     expect(places.map((place) => place.key)).toContain("shared");
   });
 
-  it("My projects: projects and Recents, no computers", () => {
-    const places = buildPlaces({ ...input, filter: "projects" });
-    expect(places.map((place) => place.label)).toEqual([
-      "Projects",
-      "Recents",
-      "fishcode",
-      "uno-work-app",
-    ]);
-    expect(places.some((place) => place.kind === "computer")).toBe(false);
-  });
-
-  it("switching to My projects leaves a computer or Drive for Projects", () => {
-    expect(locationInFilter({ place: "drive", prefix: "" }, "projects")).toEqual({
-      place: "projects",
-    });
-    expect(locationInFilter({ place: "computer", environmentId: "e" }, "projects")).toEqual({
-      place: "projects",
-    });
-    const inProject: FinderLocation = { place: "projects", projectKey: "k1" };
-    expect(locationInFilter(inProject, "projects")).toBe(inProject);
-  });
-
   it("highlights the right row", () => {
-    expect(placeKeyOf({ place: "projects", projectKey: "k1" })).toBe("project:k1");
+    expect(placeKeyOf({ place: "projects", projectKey: "k1" })).toBe("projects");
     expect(placeKeyOf({ place: "computer", environmentId: "env-mac" })).toBe("computer:env-mac");
     expect(placeKeyOf({ place: "drive", prefix: "a/" })).toBe("drive");
   });
@@ -313,18 +285,5 @@ describe("lists", () => {
       "file2.txt",
       "file10.txt",
     ]);
-  });
-
-  it("My projects keeps only files inside a project", () => {
-    const items = [
-      { env: "env-work", path: "/home/uno/projects/fishcode/a.md" },
-      { env: "env-work", path: "/home/uno/Downloads/b.pdf" },
-      { env: "env-mac", path: "/home/uno/projects/fishcode/c.md" },
-      { env: "env-work", path: "/home/uno/projects/fishcode-old/d.md" },
-    ];
-    const kept = insideProjects(items, (item) => ({ environmentId: item.env, path: item.path }), [
-      PROJECT,
-    ]);
-    expect(kept.map((item) => item.path)).toEqual(["/home/uno/projects/fishcode/a.md"]);
   });
 });

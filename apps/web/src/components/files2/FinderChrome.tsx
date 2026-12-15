@@ -1,7 +1,7 @@
 /**
  * Files 2.0 — the frame around the files: widths that the person drags and
  * that are remembered, the icon of anything in the browser, and the left
- * column of places with the All files / My projects switch on top.
+ * column of places.
  *
  * @module components/files2/FinderChrome
  */
@@ -35,8 +35,7 @@ import {
 import { cn } from "../../lib/utils";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { FILE_KIND_ICON, FILE_KIND_TINT } from "../files/fileTypes";
-import { SegmentedTabs } from "../uno2/unifiedSettingsLayout";
-import type { FinderFilter, PlaceEntry } from "./finderModel";
+import type { PlaceEntry } from "./finderModel";
 import type { FinderItem, FinderProject } from "./useFinderData";
 
 // ── Remembered values ────────────────────────────────────────────────────────
@@ -277,17 +276,11 @@ export function FinderItemIcon(props: {
 
 // ── Places ───────────────────────────────────────────────────────────────────
 
-function PlaceIcon(props: { readonly place: PlaceEntry; readonly project?: FinderProject }) {
+function PlaceIcon(props: { readonly place: PlaceEntry }) {
   const className = "size-4 shrink-0";
   switch (props.place.kind) {
     case "projects":
       return <FolderKanbanIcon className={cn(className, "text-muted-foreground")} />;
-    case "project":
-      return props.project ? (
-        <ProjectIcon project={props.project} className={className} />
-      ) : (
-        <FolderKanbanIcon className={className} />
-      );
     case "drive":
       return <HardDriveIcon className={cn(className, "text-muted-foreground")} />;
     case "docs":
@@ -305,23 +298,14 @@ function PlaceIcon(props: { readonly place: PlaceEntry; readonly project?: Finde
   }
 }
 
-const FILTER_TABS = [
-  { id: "all" as const, label: "All files" },
-  { id: "projects" as const, label: "My projects" },
-];
-
 export function PlacesSidebar(props: {
   readonly places: ReadonlyArray<PlaceEntry>;
   readonly activeKey: string;
-  readonly filter: FinderFilter;
-  readonly onFilter: (next: FinderFilter) => void;
   readonly onPick: (place: PlaceEntry) => void;
-  readonly projectsByKey: ReadonlyMap<string, FinderProject>;
   readonly footer?: ReactNode;
 }) {
   const sections: Array<{ id: PlaceEntry["section"]; label: string | null }> = [
     { id: "main", label: null },
-    { id: "projects", label: "Projects" },
     { id: "computers", label: "Computers" },
   ];
   return (
@@ -330,30 +314,17 @@ export function PlacesSidebar(props: {
       className="flex h-full min-h-0 flex-col bg-sidebar/40"
       data-testid="files2-places"
     >
-      <div className="shrink-0 px-2.5 pt-2.5 pb-2">
-        <SegmentedTabs
-          tabs={FILTER_TABS}
-          value={props.filter}
-          onChange={props.onFilter}
-          label="Show"
-          testId="files2-filter"
-        />
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+      <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-2">
         {sections.map((section) => {
           const rows = props.places.filter((place) => place.section === section.id);
           if (rows.length === 0) return null;
           return (
-            <div key={section.id} className={cn(section.label && "mt-4")}>
+            <div key={section.id} className={cn(section.label && "mt-3")}>
               {section.label ? (
                 <div className={cn(SIDEBAR_SECTION_LABEL_CLASS, "px-2 pb-1")}>{section.label}</div>
               ) : null}
               {rows.map((place) => {
                 const active = place.key === props.activeKey;
-                const project =
-                  place.kind === "project" && place.location.projectKey
-                    ? props.projectsByKey.get(place.location.projectKey)
-                    : undefined;
                 return (
                   <button
                     key={place.key}
@@ -369,7 +340,7 @@ export function PlacesSidebar(props: {
                       place.unavailable && "cursor-default opacity-50 hover:bg-transparent",
                     )}
                   >
-                    <PlaceIcon place={place} {...(project ? { project } : {})} />
+                    <PlaceIcon place={place} />
                     <span className="min-w-0 flex-1 truncate">{place.label}</span>
                     {place.unavailable ? (
                       <span className="shrink-0 text-2xs text-muted-foreground">Offline</span>

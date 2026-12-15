@@ -14,8 +14,6 @@
 import type { FilesRouteSearch } from "../files/filesRouteSearch";
 
 export type FinderPlace = "projects" | "drive" | "docs" | "recents" | "shared" | "computer";
-/** "All files" or only "My projects" — the switch on top of the places. */
-export type FinderFilter = "all" | "projects";
 export type FinderViewMode = "icons" | "list" | "columns";
 
 export interface FinderLocation {
@@ -112,11 +110,9 @@ export function searchFromLocation(location: FinderLocation, file?: string): Fil
   }
 }
 
-/** The row of the left column this location belongs to. */
+/** The row of the left column this location belongs to (inside a project: Projects). */
 export function placeKeyOf(location: FinderLocation): string {
   switch (location.place) {
-    case "projects":
-      return location.projectKey ? `project:${location.projectKey}` : "projects";
     case "computer":
       return `computer:${location.environmentId ?? ""}`;
     default:
@@ -124,32 +120,17 @@ export function placeKeyOf(location: FinderLocation): string {
   }
 }
 
-/** "My projects" shows projects and Recents only: anything else goes back to Projects. */
-export function locationInFilter(location: FinderLocation, filter: FinderFilter): FinderLocation {
-  if (filter === "all") return location;
-  return location.place === "projects" || location.place === "recents"
-    ? location
-    : PROJECTS_LOCATION;
-}
-
 // ── Places ───────────────────────────────────────────────────────────────────
 
-export type PlaceKind =
-  | "projects"
-  | "project"
-  | "drive"
-  | "docs"
-  | "recents"
-  | "shared"
-  | "computer";
+export type PlaceKind = "projects" | "drive" | "docs" | "recents" | "shared" | "computer";
 
 export interface PlaceEntry {
   readonly key: string;
   readonly kind: PlaceKind;
   readonly label: string;
   readonly location: FinderLocation;
-  /** `main` on top; `projects` and `computers` under their own label. */
-  readonly section: "main" | "projects" | "computers";
+  /** `main` on top; `computers` under their own label. */
+  readonly section: "main" | "computers";
   /** A computer that can't be opened now (asleep, offline): shown, not clickable. */
   readonly unavailable?: boolean;
   /** Cloud computer or the person's own: the icon. */
@@ -157,8 +138,6 @@ export interface PlaceEntry {
 }
 
 export interface PlacesInput {
-  readonly filter: FinderFilter;
-  readonly projects: ReadonlyArray<{ readonly key: string; readonly name: string }>;
   readonly computers: ReadonlyArray<{
     readonly environmentId: string;
     readonly label: string;
@@ -170,10 +149,10 @@ export interface PlacesInput {
 }
 
 /**
- * The left column. All files: Projects first, then Uno Drive, bot docs,
+ * The left column: Projects first — the one way in to the projects (they
+ * are listed inside it, not a second time here) — then Uno Drive, bot docs,
  * Recents, Shared (only when something is shared), and the computers by
- * name under their own label. My projects: Projects, Recents and each
- * project as its own row.
+ * name under their own label.
  */
 export function buildPlaces(input: PlacesInput): PlaceEntry[] {
   const main: PlaceEntry[] = [
@@ -184,24 +163,22 @@ export function buildPlaces(input: PlacesInput): PlaceEntry[] {
       location: PROJECTS_LOCATION,
       section: "main",
     },
-  ];
-  if (input.filter === "all") {
-    main.push({
+    {
       key: "drive",
       kind: "drive",
       label: "Uno Drive",
       location: { place: "drive", prefix: "" },
       section: "main",
+    },
+  ];
+  if (input.hasDocs) {
+    main.push({
+      key: "docs",
+      kind: "docs",
+      label: "Bot docs",
+      location: { place: "docs" },
+      section: "main",
     });
-    if (input.hasDocs) {
-      main.push({
-        key: "docs",
-        kind: "docs",
-        label: "Bot docs",
-        location: { place: "docs" },
-        section: "main",
-      });
-    }
   }
   main.push({
     key: "recents",
@@ -210,7 +187,7 @@ export function buildPlaces(input: PlacesInput): PlaceEntry[] {
     location: { place: "recents" },
     section: "main",
   });
-  if (input.filter === "all" && input.hasShared) {
+  if (input.hasShared) {
     main.push({
       key: "shared",
       kind: "shared",
@@ -218,20 +195,6 @@ export function buildPlaces(input: PlacesInput): PlaceEntry[] {
       location: { place: "shared" },
       section: "main",
     });
-  }
-  if (input.filter === "projects") {
-    return [
-      ...main,
-      ...input.projects.map(
-        (project): PlaceEntry => ({
-          key: `project:${project.key}`,
-          kind: "project",
-          label: project.name,
-          location: { place: "projects", projectKey: project.key },
-          section: "projects",
-        }),
-      ),
-    ];
   }
   return [
     ...main,
@@ -649,20 +612,5 @@ export function sortItems<T extends SortableItem>(
     }
     if (key === "size") return ((left.size ?? 0) - (right.size ?? 0)) * direction || byName;
     return byName * direction;
-  });
-}
-
-/** My projects: only what lies inside one of the projects' folders. */
-export function insideProjects<T>(
-  items: ReadonlyArray<T>,
-  where: (item: T) => { readonly environmentId: string; readonly path: string } | null,
-  roots: ReadonlyArray<{ readonly environmentId: string; readonly root: string }>,
-): T[] {
-  return items.filter((item) => {
-    const at = where(item);
-    return (
-      at !== null &&
-      roots.some((root) => root.environmentId === at.environmentId && isUnder(at.path, root.root))
-    );
   });
 }
