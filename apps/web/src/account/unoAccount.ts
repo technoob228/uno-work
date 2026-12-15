@@ -53,7 +53,7 @@ export function accountTransport(): AccountTransport {
   if (window.desktopBridge?.unoAccount) return "desktop";
   // The mock (?demo=w0138) answers /_account in the page (demo/demoBoot.ts).
   if (DEMO) return "work-proxy";
-  if (isWorkProxyHost(window.location.hostname)) return "work-proxy";
+  if (isWorkProxyHost(window.location?.hostname ?? "")) return "work-proxy";
   // The lite build is only ever served by the Work proxy itself (same origin as
   // /_account: app.uno4.work or the account's own <label>.uno4.work), whatever
   // name the host goes by.

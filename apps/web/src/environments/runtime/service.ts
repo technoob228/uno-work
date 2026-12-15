@@ -28,6 +28,7 @@ import {
   markPromotedDraftThreadsByRef,
   useComposerDraftStore,
 } from "~/composerDraftStore";
+import { accountTransport, interfaceUnoCloud } from "../../account/unoAccount";
 import { ensureLocalApi } from "~/localApi";
 import { collectActiveTerminalThreadIds } from "~/lib/terminalStateCleanup";
 import { deriveOrchestrationBatchEffects } from "~/orchestrationEventEffects";
@@ -2009,11 +2010,16 @@ function renewUnoBoxAccess(record: SavedEnvironmentRecord, unoBoxId: number): Pr
     return pending;
   }
   const run = (async () => {
-    const primary = maybeCreatePrimaryEnvironmentConnection();
-    if (!primary) {
-      throw new Error("No Uno account connection is available to renew the access.");
-    }
-    const link = await primary.client.unoCloud.connectBox({ boxId: unoBoxId });
+    const link =
+      accountTransport() !== "none"
+        ? await interfaceUnoCloud.connectBox({ boxId: unoBoxId })
+        : await (async () => {
+            const primary = maybeCreatePrimaryEnvironmentConnection();
+            if (!primary) {
+              throw new Error("No Uno account connection is available to renew the access.");
+            }
+            return primary.client.unoCloud.connectBox({ boxId: unoBoxId });
+          })();
     // An attempt still in flight holds the refused session; pairing must not
     // join it.
     const stalePending = pendingSavedEnvironmentConnections.get(record.environmentId);

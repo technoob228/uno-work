@@ -52,6 +52,7 @@ import { useHomeLaunchers } from "./useHomeLaunchers";
 import { useUnoAiArrivals } from "../../unoai/useUnoAiArrivals";
 import { SidebarShowButton } from "../sidebar/SidebarShowButton";
 import { useDevMode } from "../../devMode";
+import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 
 /** What `/computer` (and `/` in Work 2.0) accepts: `routes/_chat.computer.tsx`. */
 interface HomeRouteSearch {
@@ -61,6 +62,7 @@ interface HomeRouteSearch {
 }
 
 export function ComputerView() {
+  const unoWorkV2 = useFeatureFlag("unoWorkV2");
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const activeEnvironmentId = useStore((state) => state.activeEnvironmentId);
   const environmentId = activeEnvironmentId ?? primaryEnvironmentId;
@@ -195,7 +197,7 @@ export function ComputerView() {
           itself.
         </Notice>
       ) : null}
-      {stateQuery.isSuccess && !computer?.linked ? <UnlinkedNote /> : null}
+      {stateQuery.isSuccess && !computer?.linked && !unoWorkV2 ? <UnlinkedNote /> : null}
     </>
   );
 

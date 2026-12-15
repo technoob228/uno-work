@@ -2129,10 +2129,9 @@ function registerIpcHandlers(): void {
   ipcMain.removeHandler(UNO_ACCOUNT_SIGN_IN_CHANNEL);
   handleTrustedIpc(UNO_ACCOUNT_SIGN_IN_CHANNEL, async () => {
     const status = await unoAccount.signIn();
-    const window = BrowserWindow.getAllWindows()[0];
+    const window = getNonSummonWindow();
     if (window) {
-      if (window.isMinimized()) window.restore();
-      window.focus();
+      revealWindow(window);
     }
     return status;
   });

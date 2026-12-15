@@ -304,6 +304,7 @@ export class UnoAccountService {
     const { port, code, close } = await waitForCallback(state);
     try {
       if (signal.aborted) return await this.newerSignIn();
+      console.info("[uno-account] loopback sign-in ready", { port });
       const url = new URL(`${this.consoleUrl}/work/desktop`);
       url.searchParams.set("port", String(port));
       url.searchParams.set("state", state);
@@ -311,6 +312,7 @@ export class UnoAccountService {
       await this.deps.openExternal(url.toString());
       const received = await untilAborted(code, signal);
       if (received === SUPERSEDED) return await this.newerSignIn();
+      console.info("[uno-account] loopback callback received, exchanging code", { port });
       const response = await this.deps.fetch(`${this.consoleUrl}/api/v1/work/desktop-token`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -329,6 +331,9 @@ export class UnoAccountService {
       this.write({
         token: body.token,
         email: typeof body.user?.email === "string" ? body.user.email : null,
+      });
+      console.info("[uno-account] sign-in saved", {
+        hasEmail: typeof body.user?.email === "string" && body.user.email.length > 0,
       });
       return this.status();
     } finally {

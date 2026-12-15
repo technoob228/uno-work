@@ -71,6 +71,7 @@ import {
   type Uno2TopEntityId,
 } from "../../uno2/sidebar2.logic";
 import { useUnifiedNeedsYouCount } from "../../uno2/useUnifiedNeedsYou";
+import { isProxyBotsBaseUrl } from "../../uno2/fluidBotsClient";
 import { readLastBotId, useAllBotTasksMap, useFluidBots } from "../../uno2/useUno2Data";
 import { useOpenFilesInPanel } from "../files/filesPanelTab";
 import { PlaceIcon, usePlaceNamesFit } from "../sidebar/SidebarDParts";
@@ -238,7 +239,9 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
           data-testid="uno2-bots-sign-in"
           className={cn(ROW_CLASS, "text-muted-foreground hover:bg-sidebar-row-hover")}
         >
-          <span className="min-w-0 flex-1 truncate">Sign in required</span>
+          <span className="min-w-0 flex-1 truncate">
+            {isProxyBotsBaseUrl(botsQuery.baseUrl) ? "Sign in required" : "Bot access key"}
+          </span>
         </button>
       ) : botsUnavailable ? (
         <div
