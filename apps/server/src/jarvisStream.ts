@@ -287,10 +287,11 @@ export class JarvisDirectiveStreamParser {
     while (!this.directiveResolved) {
       const nlIdx = this.buffer.indexOf("\n");
       if (nlIdx === -1) {
-        // If we already have enough characters and it clearly doesn't start with "@",
-        // start streaming immediately as a plain @ANSWER rather than waiting for a newline.
+        // Only bail out early when we are NOT expecting a voice transcript line;
+        // for audio inputs the model may emit plain spoken text on line 1 followed
+        // by `@ANSWER` / `@DELEGATE` / `@ACTION` on line 2.
         const trimmedStart = this.buffer.trimStart();
-        if (trimmedStart.length >= 2 && !trimmedStart.startsWith("@")) {
+        if (!this.expectTranscript && trimmedStart.length >= 2 && !trimmedStart.startsWith("@")) {
           this.directiveResolved = true;
           events.push({ type: "directive", directive: { kind: "answer" } });
           events.push({ type: "delta", text: this.buffer });
@@ -349,6 +350,17 @@ export class JarvisDirectiveStreamParser {
           this.buffer = "";
         }
         break;
+      }
+
+      // If audio was attached and line 1 didn't start with "@", treat line 1 as the spoken transcript
+      // and continue reading line 2 for @ANSWER / @DELEGATE / @ACTION!
+      if (this.expectTranscript && !this.transcriptEmitted) {
+        const transcript = cleanTranscriptText(rawLine);
+        this.transcriptEmitted = true;
+        if (transcript) {
+          events.push({ type: "transcript", text: transcript });
+        }
+        continue;
       }
 
       // Unexpected first line without @ directive → treat gracefully as direct answer.
