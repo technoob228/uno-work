@@ -103,6 +103,7 @@ import { usePluginPanelSignedUrl } from "./pluginPanelUrl";
 import { PluginPanelChat, PluginPanelSplit, usePluginPanels } from "./PluginPanelChat";
 import { AppFrame } from "../apps/AppFrame";
 import { ComputerAppFrame } from "../apps/ComputerAppFrame";
+import { usePanelCornerSlotStore } from "../../uno2/panelCornerSlot";
 import { useIsNotetakerAddress } from "../apps/appConnectBridge";
 import { isComputerLocalUrl } from "@t3tools/shared/portPreview";
 import { LiveBrowserView } from "./LiveBrowserView";
@@ -2029,6 +2030,15 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
   // header is the one of 0.0.137.
   const tabGroupsOn = useFeatureFlag("panelTabGroups");
   const chatDockOn = useFeatureFlag("fullscreenChatDock");
+  const unoWorkV2 = useFeatureFlag("unoWorkV2");
+  const botCornerClaimed = usePanelCornerSlotStore((state) => state.claimed);
+  const setCornerSlotNode = usePanelCornerSlotStore((state) => state.setNode);
+  const handleCornerSlotRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      setCornerSlotNode(node);
+    },
+    [setCornerSlotNode],
+  );
   // Live-список панелей: агент может создать плагин прямо сейчас, и он должен
   // появиться в лаунчере (Apps) без переоткрытия (хвост фазы B).
   const panels = usePluginPanels();
@@ -2270,6 +2280,9 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
       <header
         className={cn(
           "relative z-40 flex h-9 shrink-0 items-center border-b border-border bg-card pr-2",
+          // Work 2.0 bot screens portal [⋯][Panel] into this corner: match Uno2TopBar's
+          // 48px height and right padding so neither button shifts when the panel opens.
+          unoWorkV2 && botCornerClaimed && !sheet && !isFocusMode && "h-12 pr-4 sm:pr-5",
           // "All tabs" folds to an icon in a narrow panel.
           tabGroupsOn && "@container/panelhead",
           isFocusMode && "h-[52px] fullscreen:h-9 wco:h-[env(titlebar-area-height)]",
@@ -2480,7 +2493,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
             </Button>
           </>
         )}
-        {sheet ? null : (
+        {sheet || (unoWorkV2 && botCornerClaimed && !isFocusMode) ? null : (
           <Button
             size="icon-xs"
             variant="ghost"
@@ -2491,6 +2504,18 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
             <XIcon />
           </Button>
         )}
+        {unoWorkV2 && !sheet && !isFocusMode && paneVisible ? (
+          <>
+            {botCornerClaimed ? (
+              <span aria-hidden className="mx-1.5 h-4 w-px shrink-0 bg-border" />
+            ) : null}
+            <div
+              ref={handleCornerSlotRef}
+              data-testid="panel-corner-slot"
+              className="no-drag flex shrink-0 items-center gap-1 empty:hidden"
+            />
+          </>
+        ) : null}
       </header>
       {paneVisible &&
       active &&

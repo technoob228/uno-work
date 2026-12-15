@@ -29,11 +29,13 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
+import { createPortal } from "react-dom";
 
 import {
   appendQuotesToPrompt,
@@ -59,6 +61,7 @@ import {
   writeBotDraft,
 } from "../../uno2/botStreamState";
 import { appendLiveReply } from "../../uno2/botReplyStream";
+import { usePanelCornerSlotStore } from "../../uno2/panelCornerSlot";
 import {
   getSharedFluidBotsClient,
   isActiveBotTask,
@@ -1210,63 +1213,77 @@ export function FluidBotView(props: {
       }
     : null;
 
+  const cornerNode = usePanelCornerSlotStore((state) => state.node);
+  const portalCornerActions = Boolean(
+    ready && activeBot && panel.available && panel.open && cornerNode,
+  );
+  const useCornerSyncEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+  useCornerSyncEffect(() => {
+    const store = usePanelCornerSlotStore.getState();
+    store.setClaimed(portalCornerActions);
+    return () => {
+      store.setClaimed(false);
+    };
+  }, [portalCornerActions]);
+
+  const topBarCornerActions = (
+    <>
+      <Menu>
+        <MoreMenuTrigger label="Bot options" testId="bot-options-menu" />
+        <MenuPopup align="end" side="bottom" className="min-w-52">
+          {ready && activeBot ? (
+            <>
+              <MenuItem onClick={openSettings} data-testid="open-bot-settings">
+                <Settings2Icon />
+                Settings
+              </MenuItem>
+              <MenuItem
+                onClick={() => setMemoryOpen((prev) => !prev)}
+                data-testid="toggle-bot-memory"
+              >
+                <BookOpenIcon />
+                {memoryOpen ? "Hide memory" : "Memory"}
+              </MenuItem>
+              <MenuSeparator />
+            </>
+          ) : null}
+          <MenuItem onClick={() => setCreateOpen(true)} data-testid="open-create-bot">
+            <PlusIcon />
+            New bot
+          </MenuItem>
+          {baseUrl && !viaProxy ? (
+            <>
+              <MenuSeparator />
+              <MenuItem
+                onClick={() => setAccessKeyOpen(true)}
+                data-testid="open-bot-access-key"
+              >
+                <KeyRoundIcon />
+                Access key
+              </MenuItem>
+            </>
+          ) : null}
+        </MenuPopup>
+      </Menu>
+      {/* Panel toggle stays rightmost in the exact same corner whether the panel is closed or open. */}
+      {ready && activeBot && panel.available ? (
+        <BotPanelToggle
+          open={panel.open}
+          tabCount={panel.tabCount}
+          unseenCount={panel.unseenCount}
+          onToggle={panel.toggle}
+        />
+      ) : null}
+    </>
+  );
+
   return (
     <SidebarInset className="relative h-full min-h-0 overflow-hidden bg-background text-foreground">
+      {portalCornerActions && cornerNode ? createPortal(topBarCornerActions, cornerNode) : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="fluid-bot-view">
         <Uno2TopBar
           bordered
-          actions={
-            <>
-              <Menu>
-                <MoreMenuTrigger label="Bot options" testId="bot-options-menu" />
-                <MenuPopup align="end" side="bottom" className="min-w-52">
-                  {ready && activeBot ? (
-                    <>
-                      <MenuItem onClick={openSettings} data-testid="open-bot-settings">
-                        <Settings2Icon />
-                        Settings
-                      </MenuItem>
-                      <MenuItem
-                        onClick={() => setMemoryOpen((prev) => !prev)}
-                        data-testid="toggle-bot-memory"
-                      >
-                        <BookOpenIcon />
-                        {memoryOpen ? "Hide memory" : "Memory"}
-                      </MenuItem>
-                      <MenuSeparator />
-                    </>
-                  ) : null}
-                  <MenuItem onClick={() => setCreateOpen(true)} data-testid="open-create-bot">
-                    <PlusIcon />
-                    New bot
-                  </MenuItem>
-                  {baseUrl && !viaProxy ? (
-                    <>
-                      <MenuSeparator />
-                      <MenuItem
-                        onClick={() => setAccessKeyOpen(true)}
-                        data-testid="open-bot-access-key"
-                      >
-                        <KeyRoundIcon />
-                        Access key
-                      </MenuItem>
-                    </>
-                  ) : null}
-                </MenuPopup>
-              </Menu>
-              {/* The panel's button is the rightmost (Misha 15.12: "я путаюсь"); while
-                  the panel is open its own × takes that corner, so the button
-                  that closes it is where the one that opened it was. */}
-              {ready && activeBot && panel.available && !panel.open ? (
-                <BotPanelToggle
-                  open={panel.open}
-                  tabCount={panel.tabCount}
-                  unseenCount={panel.unseenCount}
-                  onToggle={panel.toggle}
-                />
-              ) : null}
-            </>
-          }
+          actions={portalCornerActions ? undefined : topBarCornerActions}
         >
           {ready && activeBot ? (
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
