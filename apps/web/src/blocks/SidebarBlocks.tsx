@@ -253,7 +253,7 @@ export const NeedsYouSidebarBlock = memo(function NeedsYouSidebarBlock() {
 const appOpenUrl = liveAppUrl;
 
 const PORT_NOISE_NAME_RE =
-  /^(?:content shell remote debugging|directory listing for\b|uno-net$|uno work$)/i;
+  /^(?:content shell remote debugging|directory listing for\b|uno-net$|uno work$|port\s+\d+$)/i;
 
 export interface SidebarAppEntry {
   readonly item: WidgetApp;
@@ -279,6 +279,7 @@ export function partitionSidebarApps(apps: ReadonlyArray<WidgetApp>): Partitione
   for (const item of apps) {
     if (item.app.hidden === true) continue;
     if (!item.cloud && item.app.source !== "manifest") continue;
+    if (item.app.source === "systemd") continue;
     if (item.app.source === "port" && PORT_NOISE_NAME_RE.test(item.app.name.trim())) continue;
 
     const running = item.app.status === "running";

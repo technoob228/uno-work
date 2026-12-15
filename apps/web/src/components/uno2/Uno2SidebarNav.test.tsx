@@ -524,6 +524,8 @@ describe("the sidebar's apps", () => {
       localItem("docker-bg", { name: "redis", source: "docker" }),
       localItem("my-mac-app", { name: "My Tracker", source: "manifest" }),
       item("cloud-notes", { name: "Notetaker", source: "manifest", url: "https://notes.example" }),
+      item("cloud-daemon", { name: "csdk-probe-daily", source: "systemd", url: "https://d.example" }),
+      item("cloud-port", { name: "Port 35595", source: "port", url: "https://p.example" }),
       item("cloud-junk", {
         name: "Directory listing for /",
         source: "port",

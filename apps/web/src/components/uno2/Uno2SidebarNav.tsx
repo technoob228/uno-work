@@ -174,7 +174,7 @@ function TopBarPinnedApps(props: {
                 name={pin.label}
                 icon={matched?.app.icon ?? null}
                 iconImage={matched?.app.iconImage ?? null}
-                className="size-5 rounded-[6px] text-2xs shadow-none ring-0"
+                className="size-5 rounded-[6px] text-2xs shadow-none"
               />
             </TooltipTrigger>
             <TooltipPopup side="bottom">{pin.label}</TooltipPopup>
