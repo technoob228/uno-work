@@ -226,6 +226,9 @@ const SUMMON_OPEN_IN_MAIN_CHANNEL = "desktop:summon-open-in-main";
 const SUMMON_NOTIFY_BOT_UPDATED_CHANNEL = "desktop:summon-notify-bot-updated";
 const SUMMON_CAPTURE_SCREEN_CHANNEL = "desktop:summon-capture-screen";
 const SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL = "desktop:summon-open-permission-settings";
+const SUMMON_GET_FRONTMOST_APP_CHANNEL = "desktop:summon-get-frontmost-app";
+const SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL = "desktop:summon-execute-computer-action";
+const SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL = "desktop:summon-cancel-computer-action";
 const SUMMON_REPORT_READY_METRIC_CHANNEL = "desktop:summon-report-ready-metric";
 const isDevelopment = Boolean(process.env.VITE_DEV_SERVER_URL);
 // "Uno Work Stage" (16.10) next to the release app: its own data home,
@@ -2635,8 +2638,33 @@ function registerIpcHandlers(): void {
 
   ipcMain.removeHandler(SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL);
   handleTrustedIpc(SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL, async (_event, rawKind: unknown) => {
-    const kind = rawKind === "microphone" ? "microphone" : "screen";
+    const kind =
+      rawKind === "microphone"
+        ? "microphone"
+        : rawKind === "accessibility"
+          ? "accessibility"
+          : "screen";
     return getSummonController().openPermissionSettings(kind);
+  });
+
+  ipcMain.removeHandler(SUMMON_GET_FRONTMOST_APP_CHANNEL);
+  handleTrustedIpc(SUMMON_GET_FRONTMOST_APP_CHANNEL, async () => {
+    return getSummonController().getFrontmostApp();
+  });
+
+  ipcMain.removeHandler(SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL);
+  handleTrustedIpc(SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL, async (_event, rawAction: unknown) => {
+    if (!rawAction || typeof rawAction !== "object") {
+      return { ok: false, reason: "failed", message: "Invalid computer action payload." };
+    }
+    return getSummonController().executeComputerAction(
+      rawAction as Parameters<ReturnType<typeof getSummonController>["executeComputerAction"]>[0],
+    );
+  });
+
+  ipcMain.removeHandler(SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL);
+  handleTrustedIpc(SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL, async () => {
+    getSummonController().cancelComputerAction();
   });
 
   ipcMain.removeHandler(SUMMON_REPORT_READY_METRIC_CHANNEL);

@@ -17,6 +17,9 @@ import {
   systemPreferences,
 } from "electron";
 import type {
+  DesktopComputerAction,
+  DesktopComputerActionResult,
+  DesktopFrontmostAppInfo,
   DesktopSummonCaptureMode,
   DesktopSummonCaptureResult,
   DesktopSummonEvent,
@@ -27,6 +30,11 @@ import type {
   DesktopSummonShortcutsConfig,
   DesktopSummonState,
 } from "@t3tools/contracts";
+
+import {
+  createMacosComputerActionsController,
+  isAccessibilityGranted,
+} from "./macosComputerActions.ts";
 
 import {
   computeSummonBounds,
@@ -75,7 +83,10 @@ export interface SummonController {
   openInMainWindow: (botId: string) => void;
   notifyBotUpdated: (botId: string) => void;
   captureScreen: (mode?: DesktopSummonCaptureMode) => Promise<DesktopSummonCaptureResult>;
-  openPermissionSettings: (kind: "screen" | "microphone") => Promise<boolean>;
+  openPermissionSettings: (kind: "screen" | "microphone" | "accessibility") => Promise<boolean>;
+  getFrontmostApp: () => Promise<DesktopFrontmostAppInfo | null>;
+  executeComputerAction: (action: DesktopComputerAction) => Promise<DesktopComputerActionResult>;
+  cancelComputerAction: () => void;
   reportReadyMetric: (openMs: number) => void;
   isSummonWindow: (window: BrowserWindow) => boolean;
   dispose: () => void;
@@ -131,6 +142,8 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   let isCapturing = false;
   let activeBotId: string | null = null;
   let pendingOpenEvent: DesktopSummonEvent | null = null;
+  let lastExternalApp: DesktopFrontmostAppInfo | null = null;
+  const computerActions = createMacosComputerActionsController({ log: deps.log });
   const latencySamples: number[] = [];
 
   function metrics(): DesktopSummonMetrics {
@@ -149,6 +162,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     return {
       screen: readPermissionStatus("screen"),
       microphone: readPermissionStatus("microphone"),
+      accessibility: isAccessibilityGranted() ? "granted" : "denied",
     };
   }
 
@@ -405,6 +419,20 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       activeBotId = requestedBotId;
     }
 
+    // Capture the external frontmost macOS app in the background right as Quick Bar opens
+    // (never blocks win.show(), so summon latency stays under ~20 ms).
+    if (!win.isVisible()) {
+      void computerActions
+        .readFrontmostApp()
+        .then((info) => {
+          if (!info) return;
+          const lower = info.appName.toLowerCase();
+          if (lower === "electron" || lower.includes("uno work")) return;
+          lastExternalApp = info;
+        })
+        .catch(() => undefined);
+    }
+
     positionAtTopCenter(win, currentHeight);
     if (process.platform === "darwin") {
       win.setVisibleOnAllWorkspaces(true, {
@@ -593,7 +621,9 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     }
   }
 
-  async function openPermissionSettings(kind: "screen" | "microphone"): Promise<boolean> {
+  async function openPermissionSettings(
+    kind: "screen" | "microphone" | "accessibility",
+  ): Promise<boolean> {
     if (process.platform === "darwin") {
       if (kind === "microphone") {
         const status = readPermissionStatus("microphone");
@@ -605,14 +635,46 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
           }
         }
       }
+      if (kind === "accessibility") {
+        try {
+          systemPreferences.isTrustedAccessibilityClient(true);
+        } catch {
+          // fall through to System Settings pane
+        }
+      }
       const pane =
         kind === "screen"
           ? "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
-          : "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
+          : kind === "accessibility"
+            ? "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+            : "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
       await shell.openExternal(pane);
       return true;
     }
     return false;
+  }
+
+  async function getFrontmostApp(): Promise<DesktopFrontmostAppInfo | null> {
+    const live = await computerActions.readFrontmostApp();
+    if (live) {
+      const lower = live.appName.toLowerCase();
+      if (lower !== "electron" && !lower.includes("uno work")) {
+        lastExternalApp = live;
+      }
+    }
+    return lastExternalApp;
+  }
+
+  async function executeComputerAction(
+    action: DesktopComputerAction,
+  ): Promise<DesktopComputerActionResult> {
+    return await computerActions.execute(action, {
+      fallbackAppName: lastExternalApp?.appName,
+    });
+  }
+
+  function cancelComputerAction(): void {
+    computerActions.cancel();
   }
 
   function reportReadyMetric(openMs: number): void {
@@ -646,6 +708,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   }
 
   function dispose(): void {
+    computerActions.dispose();
     unregisterOwnShortcuts();
     if (summonWindow && !summonWindow.isDestroyed()) {
       summonWindow.destroy();
@@ -665,6 +728,9 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     notifyBotUpdated,
     captureScreen,
     openPermissionSettings,
+    getFrontmostApp,
+    executeComputerAction,
+    cancelComputerAction,
     reportReadyMetric,
     isSummonWindow,
     dispose,

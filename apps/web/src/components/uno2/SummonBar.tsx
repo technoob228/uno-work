@@ -11,6 +11,8 @@
  * @module components/uno2/SummonBar
  */
 import type {
+  DesktopComputerAction,
+  DesktopFrontmostAppInfo,
   DesktopSummonCaptureMode,
   DesktopSummonCaptureResult,
   DesktopSummonEvent,
@@ -19,6 +21,7 @@ import type {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpIcon,
+  CheckIcon,
   ChevronDownIcon,
   CloudIcon,
   ExternalLinkIcon,
@@ -26,7 +29,9 @@ import {
   LoaderCircleIcon,
   MicIcon,
   MonitorIcon,
+  MousePointerClickIcon,
   Settings2Icon,
+  ShieldAlertIcon,
   SquareIcon,
   XIcon,
 } from "lucide-react";
@@ -56,6 +61,7 @@ import type { BotChoiceCard, BotChoiceOption, BotTask } from "../../uno2/types";
 import {
   readLastBotId,
   uno2QueryKeys,
+  useAllBotTasksMap,
   useBotStream,
   useFluidBots,
   writeLastBotId,
@@ -68,6 +74,16 @@ import { BotCards, choiceAnswer } from "./BotCards";
 import { BotMessageContent } from "./BotMessageContent";
 import { DESKTOP_ACCOUNT_STATUS_QUERY_KEY } from "./DesktopSignInGate";
 import { BotThinkingIndicator } from "./FluidBotView";
+import { useBotNeedsYouItems } from "./HomeBotSections";
+import {
+  buildJarvisWorkspaceContext,
+  describeComputerAction,
+  getJarvisOrchestratorBridge,
+  requiresActionConfirmation,
+  resolveDelegatedBot,
+  streamJarvisRequest,
+  type JarvisContextTurn,
+} from "./jarvisContract";
 import {
   buildScreenActivePanel,
   cycleSummonBot,
@@ -82,11 +98,25 @@ import { BotMonogram, PrimaryButton, QuietButton } from "./uno2Layout";
 type ScreenCaptureSuccess = Extract<DesktopSummonCaptureResult, { ok: true }>;
 
 interface ScreenPermissionBanner {
-  readonly kind: "screen" | "microphone";
+  readonly kind: "screen" | "microphone" | "accessibility";
   readonly message: string;
 }
 
+interface DirectReplyState {
+  readonly text: string;
+  readonly model: string;
+  readonly transcript?: string;
+  readonly prompt?: string;
+  readonly streaming?: boolean;
+  readonly ttftMs?: number | null;
+  readonly totalMs?: number | null;
+  readonly delegatedBotId?: string;
+  readonly delegatedBotName?: string;
+  readonly actionSummary?: string;
+}
+
 const SPACE_PTT_ARM_DELAY_MS = 180;
+const DOUBLE_ESC_WINDOW_MS = 500;
 
 export function SummonBar() {
   const summonBridge = typeof window !== "undefined" ? window.desktopBridge?.summon : undefined;
@@ -121,12 +151,19 @@ export function SummonBar() {
   const [permissionBanner, setPermissionBanner] = useState<ScreenPermissionBanner | null>(null);
   const [capturedScreen, setCapturedScreen] = useState<ScreenCaptureSuccess | null>(null);
   const [capturingScreen, setCapturingScreen] = useState(false);
-  const [directReply, setDirectReply] = useState<{
-    readonly text: string;
-    readonly model: string;
-    readonly transcript?: string;
+  const [directReply, setDirectReply] = useState<DirectReplyState | null>(null);
+  const [pendingAction, setPendingAction] = useState<{
+    readonly action: DesktopComputerAction;
+    readonly note: string;
   } | null>(null);
+  const [runningAction, setRunningAction] = useState(false);
+  const [frontmostApp, setFrontmostApp] = useState<DesktopFrontmostAppInfo | null>(null);
+  const [recentTurns, setRecentTurns] = useState<readonly JarvisContextTurn[]>([]);
   const [summonState, setSummonState] = useState<DesktopSummonState | null>(null);
+
+  const allBotTasksQuery = useAllBotTasksMap(bots);
+  const needsYouItems = useBotNeedsYouItems(!needsUnoSignIn);
+  const lastEscPressedAtRef = useRef<number>(0);
 
   // Push-to-talk coordination refs
   const pttStartedAtRef = useRef<number | null>(null);
@@ -244,70 +281,136 @@ export function SummonBar() {
     const scroller = replyScrollRef.current;
     if (!scroller) return;
     scroller.scrollTop = scroller.scrollHeight;
-  }, [exchange.botMessages.length, awaitingSince]);
+  }, [exchange.botMessages.length, awaitingSince, directReply?.text]);
 
-  const sendToBot = useCallback(
+  const executeDesktopAction = useCallback(
+    async (action: DesktopComputerAction): Promise<boolean> => {
+      if (!summonBridge?.executeComputerAction) {
+        setStatusError("On-screen actions require the desktop app.");
+        return false;
+      }
+      setPendingAction(null);
+      setRunningAction(true);
+      setStatusError(null);
+      setPermissionBanner(null);
+      try {
+        const result = await summonBridge.executeComputerAction(action);
+        if (result.ok) {
+          setDirectReply((prev) => ({
+            text: prev?.text || result.summary,
+            model: prev?.model ?? "jarvis",
+            ...(prev?.transcript ? { transcript: prev.transcript } : {}),
+            ...(prev?.prompt ? { prompt: prev.prompt } : {}),
+            ...(prev?.ttftMs !== undefined ? { ttftMs: prev.ttftMs } : {}),
+            ...(prev?.totalMs !== undefined ? { totalMs: prev.totalMs } : {}),
+            actionSummary: result.summary,
+          }));
+          return true;
+        }
+        if (result.reason === "permission-denied" && result.permission) {
+          setPermissionBanner({ kind: result.permission, message: result.message });
+        } else if (result.reason === "cancelled") {
+          setDirectReply((prev) =>
+            prev ? { ...prev, actionSummary: "Cancelled." } : { text: "Action cancelled.", model: "jarvis" },
+          );
+        } else {
+          setStatusError(result.message);
+        }
+        return false;
+      } catch (error) {
+        setStatusError(error instanceof Error ? error.message : String(error));
+        return false;
+      } finally {
+        setRunningAction(false);
+      }
+    },
+    [summonBridge],
+  );
+
+  const dispatchToFluidBot = useCallback(
     async (
-      rawText: string,
+      targetBotId: string,
+      finalText: string,
       options?: {
         readonly cardId?: string;
-        readonly includeScreen?: boolean;
+        readonly activePanel?: ReturnType<typeof buildScreenActivePanel>;
+        readonly switchBot?: boolean;
       },
     ): Promise<boolean> => {
-      const text = rawText.trim();
-      const screenToAttach = options?.includeScreen === false ? null : capturedScreen;
-      if ((!text && !screenToAttach) || !activeBotId || sending) {
+      if (options?.switchBot && targetBotId !== activeBotId) {
+        setSelectedBotId(targetBotId);
+        writeLastBotId(targetBotId);
+        setSessionBaselineSeq(null);
+      }
+      const isSameBot = targetBotId === activeBotId;
+      const currentMaxSeq = isSameBot ? maxMessageSeq(streamQuery.data?.messages ?? []) : 0;
+      if (isSameBot) {
+        setSessionBaselineSeq((prev) => (prev === null ? currentMaxSeq : prev));
+        setOptimisticUser({
+          id: `summon-opt-${Date.now()}`,
+          text: finalText,
+          created_at: new Date().toISOString(),
+          baselineMaxSeq: currentMaxSeq,
+        });
+      }
+      setAwaitingSince(new Date().toISOString());
+
+      const client = getSharedFluidBotsClient();
+      const response = await client.sendMessage(targetBotId, {
+        text: finalText,
+        ...(options?.cardId ? { card_id: options.cardId } : {}),
+        ...(options?.activePanel ? { active_panel: options.activePanel } : {}),
+      });
+
+      writeLastBotId(targetBotId);
+      void summonBridge?.notifyBotUpdated(targetBotId);
+      await queryClient.invalidateQueries({
+        queryKey: uno2QueryKeys.botStream(targetBotId),
+      });
+
+      if (!response.queued && response.reply) {
+        setAwaitingSince(null);
+        setOptimisticUser(null);
+      }
+      return true;
+    },
+    [activeBotId, queryClient, streamQuery.data?.messages, summonBridge],
+  );
+
+  const runJarvisTurn = useCallback(
+    async (input: {
+      readonly text?: string;
+      readonly audioBase64?: string;
+      readonly audioMimeType?: string;
+      readonly screen?: ScreenCaptureSuccess | null;
+      readonly forceBotDirect?: boolean;
+      readonly cardId?: string;
+    }): Promise<boolean> => {
+      const text = input.text?.trim() ?? "";
+      const screenToAttach = input.screen ?? null;
+      const hasAudio = Boolean(input.audioBase64);
+      if ((!text && !hasAudio && !screenToAttach) || !activeBotId || sending) {
         return false;
       }
 
-      const finalText = text || "What's on my screen right now?";
       setStatusError(null);
-      setDirectReply(null);
-      setSending(true);
+      setPendingAction(null);
       setPickerOpen(false);
+      setSending(true);
+      if (screenToAttach) setReadingScreen(true);
 
-      const currentMaxSeq = maxMessageSeq(streamQuery.data?.messages ?? []);
-      setSessionBaselineSeq((prev) => (prev === null ? currentMaxSeq : prev));
-      setOptimisticUser({
-        id: `summon-opt-${Date.now()}`,
-        text: finalText,
-        created_at: new Date().toISOString(),
-        baselineMaxSeq: currentMaxSeq,
-      });
-      setAwaitingSince(new Date().toISOString());
-      if (options?.cardId === undefined) {
-        setDraft("");
-      }
-
-      try {
-        let activePanel = undefined;
-        if (screenToAttach) {
-          setReadingScreen(true);
-          let description: string | null = null;
-          let handledDirectly = false;
-          const localApi = readLocalApi();
-          // Primary path: direct multimodal perception when supported on the gateway.
-          if (localApi?.server.perceiveMultimodal && !options?.cardId) {
-            try {
-              const perceived = await localApi.server.perceiveMultimodal({
-                text: finalText,
-                imageBase64: screenToAttach.imageBase64,
-                imageMimeType: screenToAttach.mimeType,
-                sourceTitle: screenToAttach.sourceTitle,
-              });
-              description = perceived.screenSummary || null;
-              if (!perceived.needsBotWork && perceived.reply) {
-                setDirectReply({ text: perceived.reply, model: perceived.model });
-                handledDirectly = true;
-              }
-            } catch {
-              // Fall back cleanly to describeScreen below.
-            }
-          }
-          // Fallback path: summarize screen separately when direct multimodal isn't available.
-          if (!description && !handledDirectly) {
-            try {
-              if (localApi?.server.describeScreen) {
+      // Card clicks or explicit "Send to bot" bypass fast perception and go directly to the bot.
+      if (input.cardId || input.forceBotDirect) {
+        const finalText = text || "What's on my screen right now?";
+        setDirectReply(null);
+        if (!input.cardId) setDraft("");
+        try {
+          let activePanel = undefined;
+          if (screenToAttach) {
+            let description: string | null = null;
+            const localApi = readLocalApi();
+            if (localApi?.server.describeScreen) {
+              try {
                 const described = await localApi.server.describeScreen({
                   imageBase64: screenToAttach.imageBase64,
                   mimeType: screenToAttach.mimeType,
@@ -315,52 +418,266 @@ export function SummonBar() {
                   promptHint: finalText,
                 });
                 description = described.description;
+              } catch {
+                // continue without vision summary
               }
-            } catch (visionError) {
-              const msg = visionError instanceof Error ? visionError.message : String(visionError);
-              setStatusError(msg);
             }
+            activePanel = buildScreenActivePanel(screenToAttach, description);
+            setCapturedScreen(null);
           }
           setReadingScreen(false);
-          activePanel = buildScreenActivePanel(screenToAttach, description);
-          setCapturedScreen(null);
+          return await dispatchToFluidBot(activeBotId, finalText, {
+            ...(input.cardId ? { cardId: input.cardId } : {}),
+            ...(activePanel ? { activePanel } : {}),
+          });
+        } catch (error) {
+          setAwaitingSince(null);
+          setOptimisticUser(null);
+          setStatusError(error instanceof Error ? error.message : String(error));
+          return false;
+        } finally {
+          setSending(false);
+          setReadingScreen(false);
+        }
+      }
 
-          if (handledDirectly) {
-            setAwaitingSince(null);
-            setOptimisticUser(null);
-            return true;
+      if (!hasAudio) {
+        setDraft("");
+      }
+      setDirectReply({
+        text: "",
+        model: "google/gemini-2.5-flash-lite",
+        ...(text ? { prompt: text } : {}),
+        streaming: true,
+      });
+
+      const context = buildJarvisWorkspaceContext({
+        bots,
+        activeBot,
+        tasksByBotId: allBotTasksQuery.data ?? {},
+        needsYouItems,
+        frontmostApp,
+        canControlMac: Boolean(summonBridge?.executeComputerAction),
+        accessibilityGranted: summonState?.permissions.accessibility === "granted",
+        recentTurns,
+      });
+
+      let delegatedOnce = false;
+      let streamedDirective: { kind: "answer" | "delegate" | "action" } = { kind: "answer" };
+      let pendingDirectiveAction: DesktopComputerAction | null = null;
+      let liveTranscript = "";
+      let liveDelegatedBot: { id: string; name: string } | null = null;
+
+      try {
+        const result = await streamJarvisRequest(
+          {
+            ...(text ? { text } : {}),
+            ...(input.audioBase64 ? { audioBase64: input.audioBase64 } : {}),
+            ...(input.audioMimeType ? { audioMimeType: input.audioMimeType } : {}),
+            ...(screenToAttach
+              ? {
+                  imageBase64: screenToAttach.imageBase64,
+                  imageMimeType: screenToAttach.mimeType,
+                  sourceTitle: screenToAttach.sourceTitle,
+                }
+              : {}),
+            context,
+          },
+          {
+            onMeta: ({ model, ttftMs }) => {
+              setReadingScreen(false);
+              setDirectReply((prev) => ({
+                text: prev?.text ?? "",
+                model,
+                ttftMs,
+                ...(prev?.transcript ? { transcript: prev.transcript } : {}),
+                ...(prev?.prompt ? { prompt: prev.prompt } : {}),
+                streaming: true,
+              }));
+            },
+            onTranscript: (spoken) => {
+              liveTranscript = spoken;
+              setDraft("");
+              setDirectReply((prev) => ({
+                text: prev?.text ?? "",
+                model: prev?.model ?? "google/gemini-2.5-flash-lite",
+                transcript: spoken,
+                ...(prev?.ttftMs !== undefined ? { ttftMs: prev.ttftMs } : {}),
+                streaming: true,
+              }));
+            },
+            onDirective: (directive) => {
+              setReadingScreen(false);
+              streamedDirective = { kind: directive.kind };
+              if (directive.kind === "delegate" && !delegatedOnce) {
+                delegatedOnce = true;
+                const bridge = getJarvisOrchestratorBridge();
+                const targetBot = resolveDelegatedBot(bots, directive.botId, activeBotId);
+                const resolvedId = targetBot?.id ?? activeBotId;
+                const resolvedName = targetBot?.name ?? activeBot?.name ?? "Bot";
+                liveDelegatedBot = { id: resolvedId, name: resolvedName };
+                const taskText =
+                  directive.task.trim() ||
+                  [text, liveTranscript].filter(Boolean).join(" ").trim() ||
+                  "Help with my request";
+                const activePanel = screenToAttach
+                  ? buildScreenActivePanel(screenToAttach, directive.screenSummary || null)
+                  : undefined;
+                setCapturedScreen(null);
+                setDirectReply((prev) => ({
+                  text: prev?.text ?? "",
+                  model: prev?.model ?? "google/gemini-2.5-flash-lite",
+                  ...(prev?.transcript ? { transcript: prev.transcript } : {}),
+                  ...(prev?.prompt ? { prompt: prev.prompt } : {}),
+                  ...(prev?.ttftMs !== undefined ? { ttftMs: prev.ttftMs } : {}),
+                  streaming: true,
+                  delegatedBotId: resolvedId,
+                  delegatedBotName: resolvedName,
+                }));
+                void (async () => {
+                  const intercepted = bridge?.handleDirective
+                    ? await bridge.handleDirective(directive, context).catch(() => false)
+                    : false;
+                  if (!intercepted) {
+                    await dispatchToFluidBot(resolvedId, taskText, {
+                      ...(activePanel ? { activePanel } : {}),
+                      switchBot: resolvedId !== activeBotId,
+                    }).catch((err) => {
+                      setStatusError(err instanceof Error ? err.message : String(err));
+                    });
+                  }
+                })();
+              } else if (directive.kind === "action") {
+                pendingDirectiveAction = directive.action;
+              }
+            },
+            onDelta: (delta) => {
+              setDirectReply((prev) => ({
+                text: (prev?.text ?? "") + delta,
+                model: prev?.model ?? "google/gemini-2.5-flash-lite",
+                ...(prev?.transcript ? { transcript: prev.transcript } : {}),
+                ...(prev?.prompt ? { prompt: prev.prompt } : {}),
+                ...(prev?.ttftMs !== undefined ? { ttftMs: prev.ttftMs } : {}),
+                ...(prev?.delegatedBotId ? { delegatedBotId: prev.delegatedBotId } : {}),
+                ...(prev?.delegatedBotName ? { delegatedBotName: prev.delegatedBotName } : {}),
+                streaming: true,
+              }));
+            },
+          },
+        );
+
+        setReadingScreen(false);
+        setCapturedScreen(null);
+
+        const spokenOrTyped = [text, result.transcript].filter(Boolean).join(" ").trim();
+        if (spokenOrTyped && result.text) {
+          setRecentTurns((prev) => [
+            ...prev.slice(-4),
+            { role: "user", text: spokenOrTyped },
+            { role: "assistant", text: result.text },
+          ]);
+        }
+
+        setDirectReply((prev) => ({
+          text: result.text || prev?.text || "",
+          model: result.model,
+          ...(result.transcript ? { transcript: result.transcript } : {}),
+          ...(text && !result.transcript ? { prompt: text } : {}),
+          ttftMs: result.ttftMs,
+          totalMs: result.totalMs,
+          ...(liveDelegatedBot
+            ? {
+                delegatedBotId: liveDelegatedBot.id,
+                delegatedBotName: liveDelegatedBot.name,
+              }
+            : {}),
+          streaming: false,
+        }));
+
+        // Handle desktop action directive after the brief explanation streams in.
+        if (streamedDirective.kind === "action" && pendingDirectiveAction) {
+          const action = pendingDirectiveAction;
+          if (requiresActionConfirmation(action)) {
+            setPendingAction({
+              action,
+              note: result.text || describeComputerAction(action),
+            });
+          } else {
+            void executeDesktopAction(action);
           }
         }
 
-        const client = getSharedFluidBotsClient();
-        const response = await client.sendMessage(activeBotId, {
-          text: finalText,
-          ...(options?.cardId ? { card_id: options.cardId } : {}),
-          ...(activePanel ? { active_panel: activePanel } : {}),
-        });
-
-        writeLastBotId(activeBotId);
-        void summonBridge?.notifyBotUpdated(activeBotId);
-        await queryClient.invalidateQueries({
-          queryKey: uno2QueryKeys.botStream(activeBotId),
-        });
-
-        if (!response.queued && response.reply) {
-          setAwaitingSince(null);
-          setOptimisticUser(null);
-        }
         return true;
       } catch (error) {
-        setAwaitingSince(null);
-        setOptimisticUser(null);
-        setStatusError(error instanceof Error ? error.message : String(error));
-        return false;
+        setReadingScreen(false);
+        // If audio stream failed, let useDictation fall back cleanly to Whisper STT.
+        if (hasAudio) {
+          setDirectReply(null);
+          return false;
+        }
+        // For typed messages, fall back seamlessly straight to the active Fluid Bot!
+        setDirectReply(null);
+        try {
+          const fallbackText = text || "What's on my screen right now?";
+          const activePanel = screenToAttach
+            ? buildScreenActivePanel(screenToAttach, null)
+            : undefined;
+          setCapturedScreen(null);
+          return await dispatchToFluidBot(
+            activeBotId,
+            fallbackText,
+            activePanel ? { activePanel } : undefined,
+          );
+        } catch (fallbackError) {
+          setAwaitingSince(null);
+          setOptimisticUser(null);
+          setStatusError(
+            fallbackError instanceof Error
+              ? fallbackError.message
+              : error instanceof Error
+                ? error.message
+                : String(error),
+          );
+          return false;
+        }
       } finally {
         setSending(false);
         setReadingScreen(false);
       }
     },
-    [activeBotId, capturedScreen, queryClient, sending, streamQuery.data?.messages, summonBridge],
+    [
+      activeBot,
+      activeBotId,
+      allBotTasksQuery.data,
+      bots,
+      dispatchToFluidBot,
+      executeDesktopAction,
+      frontmostApp,
+      needsYouItems,
+      recentTurns,
+      sending,
+      summonBridge?.executeComputerAction,
+      summonState?.permissions.accessibility,
+    ],
+  );
+
+  const sendToBot = useCallback(
+    async (
+      rawText: string,
+      options?: {
+        readonly cardId?: string;
+        readonly includeScreen?: boolean;
+        readonly forceBotDirect?: boolean;
+      },
+    ): Promise<boolean> => {
+      return await runJarvisTurn({
+        text: rawText,
+        screen: options?.includeScreen === false ? null : capturedScreen,
+        ...(options?.cardId ? { cardId: options.cardId } : {}),
+        ...(options?.forceBotDirect ? { forceBotDirect: true } : {}),
+      });
+    },
+    [capturedScreen, runJarvisTurn],
   );
 
   const sendToBotRef = useRef(sendToBot);
@@ -372,80 +689,18 @@ export function SummonBar() {
       if (!autoSendNextTranscriptRef.current || !activeBotId) {
         return false;
       }
-      const localApi = readLocalApi();
-      if (!localApi?.server.perceiveMultimodal) {
-        return false;
-      }
       autoSendNextTranscriptRef.current = false;
-      const screenNow = capturedScreen;
-      setStatusError(null);
-      setDirectReply(null);
-      setSending(true);
-      setReadingScreen(Boolean(screenNow));
-      try {
-        const perceived = await localApi.server.perceiveMultimodal({
-          ...(draft.trim() ? { text: draft.trim() } : {}),
-          audioBase64: clip.audioBase64,
-          audioMimeType: clip.mimeType,
-          ...(screenNow
-            ? {
-                imageBase64: screenNow.imageBase64,
-                imageMimeType: screenNow.mimeType,
-                sourceTitle: screenNow.sourceTitle,
-              }
-            : {}),
-        });
-        setReadingScreen(false);
-        const spokenText = perceived.transcript.trim();
-        const combinedText = [draft.trim(), spokenText].filter(Boolean).join(" ").trim();
-        setDraft("");
-        if (!perceived.needsBotWork && perceived.reply) {
-          setCapturedScreen(null);
-          setDirectReply({
-            text: perceived.reply,
-            model: perceived.model,
-            ...(combinedText ? { transcript: combinedText } : {}),
-          });
-          return true;
-        }
-        // Complex request: hand off straight to the bot with verbatim voice + screen context.
-        const handoffText = combinedText || "Help with what I just said";
-        const activePanel = screenNow
-          ? buildScreenActivePanel(screenNow, perceived.screenSummary || null)
-          : undefined;
-        setCapturedScreen(null);
-        const currentMaxSeq = maxMessageSeq(streamQuery.data?.messages ?? []);
-        setSessionBaselineSeq((prev) => (prev === null ? currentMaxSeq : prev));
-        setOptimisticUser({
-          id: `summon-opt-${Date.now()}`,
-          text: handoffText,
-          created_at: new Date().toISOString(),
-          baselineMaxSeq: currentMaxSeq,
-        });
-        setAwaitingSince(new Date().toISOString());
-        const client = getSharedFluidBotsClient();
-        const response = await client.sendMessage(activeBotId, {
-          text: handoffText,
-          ...(activePanel ? { active_panel: activePanel } : {}),
-        });
-        writeLastBotId(activeBotId);
-        void summonBridge?.notifyBotUpdated(activeBotId);
-        await queryClient.invalidateQueries({
-          queryKey: uno2QueryKeys.botStream(activeBotId),
-        });
-        if (!response.queued && response.reply) {
-          setAwaitingSince(null);
-          setOptimisticUser(null);
-        }
-        return true;
-      } catch {
-        // Native multimodal unavailable on this gateway/tier — fall back to Whisper STT cleanly.
+      const handled = await runJarvisTurn({
+        ...(draft.trim() ? { text: draft.trim() } : {}),
+        audioBase64: clip.audioBase64,
+        audioMimeType: clip.mimeType,
+        screen: capturedScreen,
+      });
+      if (!handled) {
+        // Fall back cleanly to Whisper STT if streaming multimodal wasn't available.
         autoSendNextTranscriptRef.current = true;
-        return false;
-      } finally {
-        setSending(false);
-        setReadingScreen(false);
       }
+      return handled;
     },
     onTranscript: (text) => {
       setStatusError(null);
@@ -463,7 +718,11 @@ export function SummonBar() {
     onError: (message) => {
       autoSendNextTranscriptRef.current = false;
       if (/denied|microphone/i.test(message)) {
-        setPermissionBanner({ kind: "microphone", message });
+        setPermissionBanner({
+          kind: "microphone",
+          message:
+            "Microphone access is off for Uno Work. Allow it in System Settings → Privacy & Security → Microphone.",
+        });
       } else {
         setStatusError(message);
       }
@@ -497,11 +756,13 @@ export function SummonBar() {
     [capturingScreen, summonBridge],
   );
 
-  // Pin window open whenever conversation, draft, recording, or screen preview is active.
+  // Pin window open whenever conversation, draft, recording, action, or screen preview is active.
   const isPinned =
     draft.trim().length > 0 ||
     sending ||
     readingScreen ||
+    runningAction ||
+    pendingAction !== null ||
     awaitingSince !== null ||
     dictation.state !== "idle" ||
     capturedScreen !== null ||
@@ -582,13 +843,19 @@ export function SummonBar() {
         setAwaitingSince(null);
       }
 
-      // Refresh global shortcut labels and desktop sign-in status in background.
+      // Refresh global shortcut labels, frontmost Mac app, and desktop sign-in status in background.
       if (gateDesktopSignIn) {
         void refetchDesktopAccount();
       }
       void summonBridge
         .getState()
         .then((next) => setSummonState(next))
+        .catch(() => undefined);
+      void summonBridge
+        .getFrontmostApp?.()
+        .then((info) => {
+          if (info) setFrontmostApp(info);
+        })
         .catch(() => undefined);
 
       // Focus input synchronously + report exact open-to-focus latency after paint.
@@ -646,6 +913,8 @@ export function SummonBar() {
     setOptimisticUser(null);
     setAwaitingSince(null);
     setDirectReply(null);
+    setPendingAction(null);
+    setRecentTurns([]);
     setStatusError(null);
     setCapturedScreen(null);
     setDraft("");
@@ -660,6 +929,8 @@ export function SummonBar() {
     setOptimisticUser(null);
     setAwaitingSince(null);
     setDirectReply(null);
+    setPendingAction(null);
+    setRecentTurns([]);
     setStatusError(null);
     textareaRef.current?.focus();
   }, []);
@@ -674,6 +945,18 @@ export function SummonBar() {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
+        const now = Date.now();
+        const isDoubleEsc = now - lastEscPressedAtRef.current <= DOUBLE_ESC_WINDOW_MS;
+        lastEscPressedAtRef.current = now;
+        if (runningAction || isDoubleEsc) {
+          void summonBridge?.cancelComputerAction?.();
+          if (runningAction) return;
+        }
+        if (pendingAction) {
+          setPendingAction(null);
+          textareaRef.current?.focus();
+          return;
+        }
         if (dictation.state === "recording") {
           pttStartedAtRef.current = null;
           autoSendNextTranscriptRef.current = false;
@@ -686,6 +969,12 @@ export function SummonBar() {
           return;
         }
         handleClose();
+        return;
+      }
+
+      if (event.key === "Enter" && pendingAction && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault();
+        void executeDesktopAction(pendingAction.action);
         return;
       }
 
@@ -757,10 +1046,14 @@ export function SummonBar() {
     captureScreen,
     capturedScreen?.mode,
     dictation,
+    executeDesktopAction,
     handleClose,
     handleOpenInMain,
+    pendingAction,
     pickerOpen,
+    runningAction,
     selectBot,
+    summonBridge,
   ]);
 
   const onTextareaKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -975,6 +1268,15 @@ export function SummonBar() {
                 <EyeIcon className="size-3" />
                 Reading screen…
               </span>
+            ) : runningAction ? (
+              <span
+                className="inline-flex items-center gap-1.5 rounded-full bg-primary/12 px-2 py-0.5 text-xs font-medium text-primary"
+                role="status"
+                data-testid="summon-acting-badge"
+              >
+                <MousePointerClickIcon className="size-3 animate-pulse" />
+                Acting… Esc×2 to stop
+              </span>
             ) : capturedScreen ? (
               <span
                 className="inline-flex items-center gap-1.5 rounded-full bg-primary/12 px-2 py-0.5 text-xs font-medium text-primary"
@@ -983,12 +1285,29 @@ export function SummonBar() {
                 <EyeIcon className="size-3" />
                 Seeing {capturedScreen.mode === "window" ? "window" : "screen"}
               </span>
+            ) : needsYouItems.length > 0 ? (
+              <span
+                className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
+                data-testid="summon-needs-you-badge"
+              >
+                <span aria-hidden className="size-1.5 rounded-full bg-primary" />
+                {needsYouItems.length === 1
+                  ? "1 waiting for you"
+                  : `${needsYouItems.length} waiting for you`}
+              </span>
             ) : activeTasks.length > 0 ? (
               <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                 <CloudIcon className="size-3" />
                 {activeTasks.length === 1
                   ? "1 task in cloud"
                   : `${activeTasks.length} tasks in cloud`}
+              </span>
+            ) : frontmostApp?.appName ? (
+              <span
+                className="max-w-44 truncate text-xs text-muted-foreground"
+                data-testid="summon-frontmost-app"
+              >
+                Over {frontmostApp.appName}
               </span>
             ) : null}
           </div>
@@ -1271,6 +1590,46 @@ export function SummonBar() {
           </div>
         ) : null}
 
+        {/* Action confirmation card for irreversible desktop actions */}
+        {pendingAction ? (
+          <div
+            className="flex items-center justify-between gap-3 border-t border-border/60 bg-muted/45 px-4 py-2.5 text-xs"
+            role="alertdialog"
+            data-testid="summon-action-confirm"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <ShieldAlertIcon className="size-4 shrink-0 text-primary" />
+              <div className="min-w-0">
+                <div className="truncate font-medium text-foreground">
+                  {describeComputerAction(pendingAction.action)}
+                </div>
+                <div className="truncate text-muted-foreground">
+                  Confirm before running · Enter to run, Esc to cancel
+                </div>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <QuietButton
+                type="button"
+                onClick={() => {
+                  setPendingAction(null);
+                  textareaRef.current?.focus();
+                }}
+              >
+                Cancel
+              </QuietButton>
+              <PrimaryButton
+                type="button"
+                data-testid="summon-action-confirm-run"
+                onClick={() => void executeDesktopAction(pendingAction.action)}
+              >
+                <CheckIcon className="size-3" />
+                Run
+              </PrimaryButton>
+            </div>
+          </div>
+        ) : null}
+
         {/* Live reply + interactive cards right inside the Quick Bar */}
         {hasExchange ? (
           <div
@@ -1280,32 +1639,67 @@ export function SummonBar() {
           >
             {directReply ? (
               <div className="mb-3 last:mb-0" data-testid="summon-direct-reply">
-                {directReply.transcript ? (
+                {directReply.transcript || directReply.prompt ? (
                   <div className="mb-2 flex justify-end">
                     <div className="max-w-[86%] rounded-xl border border-border/60 bg-secondary px-3 py-1.5 text-[0.8125rem] leading-relaxed text-foreground [overflow-wrap:anywhere]">
-                      {directReply.transcript}
+                      {directReply.transcript ?? directReply.prompt}
                     </div>
                   </div>
                 ) : null}
                 <div className="text-sm leading-relaxed text-foreground">
-                  <BotMessageContent text={directReply.text} />
-                </div>
-                <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                  <span>Direct · {directReply.model}</span>
-                  {directReply.transcript ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="xs"
-                      onClick={() => {
-                        const text = directReply.transcript ?? "";
-                        setDirectReply(null);
-                        void sendToBot(text, { includeScreen: false });
-                      }}
-                    >
-                      Send to {activeBot?.name ?? "bot"}
-                    </Button>
+                  {directReply.text ? (
+                    <BotMessageContent text={directReply.text} />
+                  ) : directReply.streaming ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <LoaderCircleIcon className="size-3 animate-spin" />
+                      Thinking…
+                    </span>
                   ) : null}
+                </div>
+                {directReply.actionSummary ? (
+                  <div
+                    className="mt-1.5 inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-primary"
+                    data-testid="summon-action-result"
+                  >
+                    <CheckIcon className="size-3" />
+                    {directReply.actionSummary}
+                  </div>
+                ) : null}
+                <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span>
+                    {directReply.delegatedBotName
+                      ? `Sent to ${directReply.delegatedBotName}`
+                      : "Instant"}
+                    {typeof directReply.ttftMs === "number"
+                      ? ` · ${directReply.ttftMs} ms`
+                      : ""}
+                    {directReply.streaming ? " · streaming…" : ""}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {directReply.delegatedBotId ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => void summonBridge?.openInMainWindow(directReply.delegatedBotId!)}
+                      >
+                        Open {directReply.delegatedBotName ?? "bot"}
+                      </Button>
+                    ) : directReply.transcript || directReply.prompt ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => {
+                          const text = directReply.transcript ?? directReply.prompt ?? "";
+                          setDirectReply(null);
+                          void sendToBot(text, { includeScreen: false, forceBotDirect: true });
+                        }}
+                      >
+                        Continue with {activeBot?.name ?? "bot"}
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
               </div>
             ) : null}

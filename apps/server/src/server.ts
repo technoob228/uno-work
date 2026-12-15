@@ -29,6 +29,7 @@ import { SelfWatchdogLive, takeWatchdogExitFlagAtStart } from "./selfWatchdog.ts
 import { EconomyPresenceLive } from "./economy/EconomyPresence.ts";
 import { ServerBrowserLive } from "./serverBrowser.ts";
 import { homeSuggestionsRouteLayer } from "./homeSuggestionsHttp.ts";
+import { jarvisStreamRouteLayer } from "./jarvisStream.ts";
 import { fixWorkPrepareRouteLayer } from "./fixWork/fixWorkHttp.ts";
 import {
   selfUpdateAgentsRouteLayer,
@@ -763,6 +764,7 @@ export const makeRoutesLayer = Layer.mergeAll(
   selfUpdateCancelRouteLayer,
   fixWorkPrepareRouteLayer,
   homeSuggestionsRouteLayer,
+  jarvisStreamRouteLayer,
   browserBridgeCommandRouteLayer,
   browserBridgeLoginRouteLayer,
   browserBridgeCommandResultRouteLayer,

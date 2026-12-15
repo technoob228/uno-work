@@ -757,7 +757,66 @@ export interface DesktopSummonMetrics {
 export interface DesktopSummonPermissions {
   readonly screen: "granted" | "denied" | "restricted" | "not-determined" | "unknown";
   readonly microphone: "granted" | "denied" | "restricted" | "not-determined" | "unknown";
+  readonly accessibility?: "granted" | "denied" | "unknown";
 }
+
+export interface DesktopFrontmostAppInfo {
+  readonly appName: string;
+  readonly windowTitle: string;
+  readonly capturedAt: string;
+}
+
+export type DesktopComputerAction =
+  | {
+      readonly type: "open_app";
+      readonly app: string;
+      readonly confirm?: boolean;
+      readonly reason?: string;
+    }
+  | {
+      readonly type: "focus_window";
+      readonly app: string;
+      readonly target?: string;
+      readonly confirm?: boolean;
+      readonly reason?: string;
+    }
+  | {
+      readonly type: "type_text";
+      readonly text: string;
+      readonly app?: string;
+      readonly confirm?: boolean;
+      readonly reason?: string;
+    }
+  | {
+      readonly type: "press_key";
+      readonly key: string;
+      readonly modifiers?: readonly ("command" | "shift" | "option" | "control")[];
+      readonly app?: string;
+      readonly confirm?: boolean;
+      readonly reason?: string;
+    }
+  | {
+      readonly type: "click_element";
+      readonly target: string;
+      readonly app?: string;
+      readonly confirm?: boolean;
+      readonly reason?: string;
+    };
+
+export type DesktopComputerActionResult =
+  | {
+      readonly ok: true;
+      readonly summary: string;
+      readonly app?: string;
+      readonly target?: string;
+      readonly durationMs: number;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: "permission-denied" | "cancelled" | "not-found" | "unsupported" | "failed";
+      readonly permission?: "accessibility" | "screen";
+      readonly message: string;
+    };
 
 export interface DesktopSummonState {
   readonly shortcuts: DesktopSummonShortcutsConfig;
@@ -814,7 +873,10 @@ export interface DesktopSummonBridge {
   openInMainWindow: (botId: string) => Promise<void>;
   notifyBotUpdated: (botId: string) => Promise<void>;
   captureScreen: (mode?: DesktopSummonCaptureMode) => Promise<DesktopSummonCaptureResult>;
-  openPermissionSettings: (kind: "screen" | "microphone") => Promise<boolean>;
+  openPermissionSettings: (kind: "screen" | "microphone" | "accessibility") => Promise<boolean>;
+  getFrontmostApp?: () => Promise<DesktopFrontmostAppInfo | null>;
+  executeComputerAction?: (action: DesktopComputerAction) => Promise<DesktopComputerActionResult>;
+  cancelComputerAction?: () => Promise<void>;
   reportReadyMetric: (openMs: number) => Promise<void>;
   onEvent: (listener: (event: DesktopSummonEvent) => void) => () => void;
   /** Main window listener: the Quick Bar asked to focus a bot conversation. */

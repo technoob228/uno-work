@@ -1,0 +1,93 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  buildJarvisWorkspaceContext,
+  describeComputerAction,
+  requiresActionConfirmation,
+  resolveDelegatedBot,
+} from "./jarvisContract";
+import type { BotProfile } from "../../uno2/types";
+
+const BOTS: readonly BotProfile[] = [
+  { id: "cooper", name: "Cooper", role: "Operations & coding" } as BotProfile,
+  { id: "uno", name: "Uno", role: "Personal assistant" } as BotProfile,
+  { id: "seersite", name: "Seersite", role: "Research" } as BotProfile,
+];
+
+describe("resolveDelegatedBot", () => {
+  it("resolves exact ids, English names, and Russian phonetic names", () => {
+    expect(resolveDelegatedBot(BOTS, "cooper", "uno")?.id).toBe("cooper");
+    expect(resolveDelegatedBot(BOTS, "Купер", "uno")?.id).toBe("cooper");
+    expect(resolveDelegatedBot(BOTS, "Уно", "cooper")?.id).toBe("uno");
+    expect(resolveDelegatedBot(BOTS, "Сирсайт", "cooper")?.id).toBe("seersite");
+    expect(resolveDelegatedBot(BOTS, "unknown", "uno")?.id).toBe("uno");
+  });
+});
+
+describe("requiresActionConfirmation", () => {
+  it("allows safe navigation actions without confirmation", () => {
+    expect(requiresActionConfirmation({ type: "open_app", app: "Safari" })).toBe(false);
+    expect(requiresActionConfirmation({ type: "focus_window", app: "Notes" })).toBe(false);
+    expect(requiresActionConfirmation({ type: "type_text", text: "Привет" })).toBe(false);
+    expect(requiresActionConfirmation({ type: "click_element", target: "New Tab" })).toBe(false);
+  });
+
+  it("forces confirmation on irreversible actions even if confirm is omitted", () => {
+    expect(requiresActionConfirmation({ type: "click_element", target: "Send" })).toBe(true);
+    expect(requiresActionConfirmation({ type: "click_element", target: "Удалить" })).toBe(true);
+    expect(requiresActionConfirmation({ type: "press_key", key: "return" })).toBe(true);
+    expect(
+      requiresActionConfirmation({ type: "press_key", key: "q", modifiers: ["command"] }),
+    ).toBe(true);
+    expect(requiresActionConfirmation({ type: "type_text", text: "ls -la\n" })).toBe(true);
+    expect(requiresActionConfirmation({ type: "open_app", app: "Safari", confirm: true })).toBe(
+      true,
+    );
+  });
+});
+
+describe("buildJarvisWorkspaceContext", () => {
+  it("summarizes all bots, running tasks, needs-you items, and frontmost Mac app", () => {
+    const ctx = buildJarvisWorkspaceContext({
+      bots: BOTS,
+      activeBot: BOTS[0]!,
+      tasksByBotId: {
+        cooper: [
+          {
+            id: "t1",
+            bot_id: "cooper",
+            title: "Build release",
+            status: "running",
+            summary: "Compiling web bundle",
+          } as never,
+        ],
+      },
+      needsYouItems: [
+        {
+          id: "n1",
+          bot_id: "uno",
+          bot_name: "Uno",
+          task_id: "t2",
+          title: "Approve invoice",
+          summary: "$49",
+        } as never,
+      ],
+      frontmostApp: {
+        appName: "Safari",
+        windowTitle: "GitHub",
+        capturedAt: "2026-12-15T00:00:00Z",
+      },
+      canControlMac: true,
+      accessibilityGranted: false,
+      recentTurns: [{ role: "user", text: "Hi" }],
+    });
+
+    expect(ctx.frontmostApp).toBe("Safari");
+    expect(ctx.activeTasks).toHaveLength(1);
+    expect(ctx.needsYou).toHaveLength(1);
+    expect(ctx.bots.find((b) => b.id === "cooper")?.runningCount).toBe(1);
+    expect(describeComputerAction({ type: "click_element", target: "Send", app: "Telegram" })).toBe(
+      'Click "Send" in Telegram',
+    );
+  });
+});

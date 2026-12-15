@@ -29,7 +29,7 @@ import { Kbd } from "../ui/kbd";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import type { KeyRow } from "./KeyboardSettings.logic";
-import { SettingResetButton, SettingsSection } from "./settingsLayout";
+import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 
 type RecordingTarget = "toggle" | "voice" | "screen" | `bot:${string}`;
 
@@ -395,6 +395,57 @@ export function SummonShortcutsSection(props: {
                   setBotShortcut(bot.id, key);
                 }}
                 onClear={() => setBotShortcut(bot.id, "")}
+              />
+            );
+          })}
+        </SettingsSection>
+      ) : null}
+
+      {state?.permissions ? (
+        <SettingsSection title="Permissions">
+          {(
+            [
+              {
+                kind: "microphone" as const,
+                label: "Microphone",
+                description: "Voice input and hold-to-talk in Quick Bar",
+                status: state.permissions.microphone,
+              },
+              {
+                kind: "screen" as const,
+                label: "Screen Recording",
+                description: "Attach the active window or screen to a question",
+                status: state.permissions.screen,
+              },
+              {
+                kind: "accessibility" as const,
+                label: "Accessibility",
+                description: "Click buttons and type text in other apps on command",
+                status: state.permissions.accessibility ?? "unknown",
+              },
+            ] as const
+          ).map((perm) => {
+            const granted = perm.status === "granted";
+            return (
+              <SettingsRow
+                key={perm.kind}
+                title={perm.label}
+                description={perm.description}
+                control={
+                  granted ? (
+                    <span className="text-xs font-medium text-muted-foreground">Allowed</span>
+                  ) : (
+                    <QuietButton
+                      type="button"
+                      data-testid={`summon-perm-${perm.kind}`}
+                      onClick={() =>
+                        void window.desktopBridge?.summon?.openPermissionSettings(perm.kind)
+                      }
+                    >
+                      Allow in Settings
+                    </QuietButton>
+                  )
+                }
               />
             );
           })}
