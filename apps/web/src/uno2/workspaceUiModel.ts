@@ -32,6 +32,7 @@ import type {
 export const MAX_WORKSPACE_BLOCKS = 60;
 export const MAX_WORKSPACE_UI_HISTORY = 10;
 export const MAX_PINNED_ITEMS = 50;
+export const MAX_BOT_ORDER = 100;
 
 export type WorkspaceSurface = "sidebar" | "home";
 
@@ -715,6 +716,21 @@ function normalizeChangeMeta(raw: unknown): WorkspaceChangeMeta | undefined {
   };
 }
 
+export function normalizeBotOrder(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (out.length >= MAX_BOT_ORDER) break;
+    if (typeof item !== "string") continue;
+    const id = item.trim();
+    if (!id || id.length > 80 || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 /** Anything from the service or the cache → a whole, valid settings object. */
 export function normalizeWorkspaceUI(raw: unknown): WorkspaceUISettings {
   const base = createDefaultWorkspaceUI();
@@ -728,6 +744,9 @@ export function normalizeWorkspaceUI(raw: unknown): WorkspaceUISettings {
   const changedBy = normalizeChangeMeta(rec["changed_by"]);
   const updatedAt = shortField(rec["updated_at"], 64) ?? base.updated_at;
   const pinnedItems = normalizePinnedItems(rec["pinned_items"], updatedAt);
+  const botOrder = normalizeBotOrder(rec["bot_order"]);
+  const sidebarCollapsed =
+    typeof rec["sidebar_collapsed"] === "boolean" ? rec["sidebar_collapsed"] : undefined;
   const { sidebar, home } = withoutDefaultNeedsYou({
     sidebar: Array.isArray(rec["sidebar"])
       ? normalizeWorkspaceBlocks(rec["sidebar"])
@@ -741,6 +760,8 @@ export function normalizeWorkspaceUI(raw: unknown): WorkspaceUISettings {
     home,
     look: normalizeWorkspaceLook(rec["look"], base.look),
     ...(pinnedItems.length > 0 ? { pinned_items: pinnedItems } : {}),
+    ...(botOrder ? { bot_order: botOrder } : {}),
+    ...(sidebarCollapsed !== undefined ? { sidebar_collapsed: sidebarCollapsed } : {}),
     ...(changedBy ? { changed_by: changedBy } : {}),
     can_undo: rec["can_undo"] === true,
     updated_at: updatedAt,
@@ -1102,7 +1123,10 @@ export interface ApplyWorkspaceUIPatchResult {
 }
 
 function core(
-  ui: Pick<WorkspaceUISettings, "preset" | "sidebar" | "home" | "look" | "pinned_items">,
+  ui: Pick<
+    WorkspaceUISettings,
+    "preset" | "sidebar" | "home" | "look" | "pinned_items" | "bot_order" | "sidebar_collapsed"
+  >,
 ): string {
   return JSON.stringify({
     preset: ui.preset ?? null,
@@ -1110,6 +1134,8 @@ function core(
     home: ui.home,
     look: ui.look,
     pinned_items: ui.pinned_items ?? [],
+    bot_order: ui.bot_order ?? [],
+    sidebar_collapsed: ui.sidebar_collapsed ?? null,
   });
 }
 
@@ -1137,6 +1163,8 @@ export function applyWorkspaceUIPatch(
   let home = base.home;
   let look = base.look;
   let pinned: readonly PinnedItem[] = base.pinned_items ?? [];
+  let botOrder: readonly string[] | undefined = base.bot_order;
+  let sidebarCollapsed: boolean | undefined = base.sidebar_collapsed;
   const changes: string[] = [];
   let customEdit = false;
 
@@ -1200,6 +1228,17 @@ export function applyWorkspaceUIPatch(
       changes.push(`Unpinned "${removed.label}"`);
     }
   }
+  if (patch.bot_order !== undefined && Array.isArray(patch.bot_order)) {
+    const next = normalizeBotOrder(patch.bot_order);
+    if (!same(next ?? [], botOrder ?? [])) {
+      botOrder = next;
+      changes.push("Reordered bots");
+    }
+  }
+  if (typeof patch.sidebar_collapsed === "boolean" && patch.sidebar_collapsed !== sidebarCollapsed) {
+    sidebarCollapsed = patch.sidebar_collapsed;
+    changes.push(sidebarCollapsed ? "Collapsed sidebar" : "Expanded sidebar");
+  }
 
   if (patch.preset === undefined && (!same(sidebar, base.sidebar) || !same(home, base.home))) {
     preset = undefined;
@@ -1210,6 +1249,8 @@ export function applyWorkspaceUIPatch(
     home,
     look,
     ...(pinned.length > 0 ? { pinned_items: pinned } : {}),
+    ...(botOrder && botOrder.length > 0 ? { bot_order: botOrder } : {}),
+    ...(sidebarCollapsed !== undefined ? { sidebar_collapsed: sidebarCollapsed } : {}),
   };
   if (core(base) === core(candidate)) {
     return { ui: base, mutated: false, changes: [], summary: "No workspace changes" };
@@ -1263,6 +1304,12 @@ export function restoreWorkspaceUI(
     look: { ...previous.look },
     ...(previous.pinned_items && previous.pinned_items.length > 0
       ? { pinned_items: previous.pinned_items.map((item) => ({ ...item })) }
+      : {}),
+    ...(previous.bot_order && previous.bot_order.length > 0
+      ? { bot_order: [...previous.bot_order] }
+      : {}),
+    ...(previous.sidebar_collapsed !== undefined
+      ? { sidebar_collapsed: previous.sidebar_collapsed }
       : {}),
     changed_by: {
       kind: "undo",

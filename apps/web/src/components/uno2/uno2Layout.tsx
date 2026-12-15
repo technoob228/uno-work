@@ -22,6 +22,7 @@ import { cn } from "../../lib/utils";
 import type { BotProfile } from "../../uno2/types";
 import { uno2QueryKeys } from "../../uno2/useUno2Data";
 import { AssistantAvatar } from "../assistants/AssistantAvatar";
+import { useSidebarDRailVisible } from "../sidebar/sidebarDState";
 import { SidebarShowButton } from "../sidebar/SidebarShowButton";
 import { MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
@@ -34,12 +35,14 @@ export function Uno2TopBar(props: {
   readonly actions?: ReactNode;
   readonly bordered?: boolean;
 }) {
+  const railVisible = useSidebarDRailVisible();
   return (
     <header
       className={cn(
         "@container/header-actions sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 bg-background/95 px-4 backdrop-blur-sm sm:px-5",
         props.bordered && "border-b border-border/80",
         isElectron && "drag-region",
+        isElectron && railVisible && "pl-[36px] fullscreen:pl-4 sm:pl-[40px] sm:fullscreen:pl-5",
       )}
     >
       <div className="no-drag empty:hidden">

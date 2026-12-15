@@ -97,6 +97,10 @@ export interface WorkspaceUiState extends Persisted {
   /** Pins in this order; pins not listed stay at the end. */
   reorderPinnedItems: (ids: readonly string[]) => void;
   isPinned: (target: PinnedItemTarget) => boolean;
+  /** Reorders bots in the sidebar and collapsed rail (synced via workspace UI). */
+  setBotOrder: (botIds: readonly string[]) => void;
+  /** Persists sidebar collapsed state in workspace UI so agents can read and change it. */
+  setSidebarCollapsed: (collapsed: boolean) => void;
   undo: () => Promise<void>;
   reset: () => Promise<void>;
   setEditingSidebar: (editing: boolean) => void;
@@ -162,6 +166,30 @@ function wholeLayout(ui: WorkspaceUISettings): WorkspaceUIPatch {
     home: ui.home,
     look: ui.look,
     pinned_items: ui.pinned_items ?? [],
+    ...(ui.bot_order && ui.bot_order.length > 0 ? { bot_order: ui.bot_order } : {}),
+    ...(ui.sidebar_collapsed !== undefined ? { sidebar_collapsed: ui.sidebar_collapsed } : {}),
+  };
+}
+
+/**
+ * Forward-compat guard: if an older Fluid Bots backend omits `bot_order` or
+ * `sidebar_collapsed` in its response, preserve the locally set values until
+ * the backend stores them; whenever the server DOES return them, the server wins.
+ */
+function mergeCompatLayoutFields(
+  incoming: WorkspaceUISettings,
+  local: WorkspaceUISettings,
+): WorkspaceUISettings {
+  const botOrder = incoming.bot_order ?? local.bot_order;
+  const sidebarCollapsed =
+    incoming.sidebar_collapsed !== undefined ? incoming.sidebar_collapsed : local.sidebar_collapsed;
+  if (botOrder === incoming.bot_order && sidebarCollapsed === incoming.sidebar_collapsed) {
+    return incoming;
+  }
+  return {
+    ...incoming,
+    ...(botOrder && botOrder.length > 0 ? { bot_order: botOrder } : {}),
+    ...(sidebarCollapsed !== undefined ? { sidebar_collapsed: sidebarCollapsed } : {}),
   };
 }
 
@@ -213,7 +241,7 @@ export const useWorkspaceUiStore = create<WorkspaceUiState>((set, get) => {
 
   /** The service's answer becomes the truth (unless a newer local change is on its way). */
   const adopt = (raw: WorkspaceUISettings, seq: number) => {
-    const ui = normalizeWorkspaceUI(raw);
+    const ui = mergeCompatLayoutFields(normalizeWorkspaceUI(raw), get().ui);
     if (seq !== opSeq) {
       set({ syncedVersion: ui.version, status: "synced", lastError: null });
       return;
@@ -291,7 +319,7 @@ export const useWorkspaceUiStore = create<WorkspaceUiState>((set, get) => {
         // Someone else (another device, a bot) moved on: the local undo steps no longer apply.
         const external = state.syncedVersion !== null && ui.version !== state.syncedVersion;
         persist({
-          ui,
+          ui: mergeCompatLayoutFields(ui, state.ui),
           syncedVersion: ui.version,
           unsynced: false,
           status: "synced",
@@ -347,6 +375,8 @@ export const useWorkspaceUiStore = create<WorkspaceUiState>((set, get) => {
       if (next !== items) commit({ pinned_items: next });
     },
     isPinned: (target) => findPinnedItem(get().ui.pinned_items, target) !== undefined,
+    setBotOrder: (botIds) => commit({ bot_order: botIds }),
+    setSidebarCollapsed: (collapsed) => commit({ sidebar_collapsed: collapsed }),
 
     undo: () => {
       const state = get();
@@ -436,10 +466,16 @@ export function selectWorkspaceChangeBanner(state: WorkspaceUiState): WorkspaceC
 }
 
 const NO_PINS: readonly PinnedItem[] = [];
+const NO_BOT_ORDER: readonly string[] = [];
 
 /** The account's pins (a stable empty list when there are none). */
 export function selectPinnedItems(state: WorkspaceUiState): readonly PinnedItem[] {
   return state.ui.pinned_items ?? NO_PINS;
+}
+
+/** The saved bot order (a stable empty list when unset). */
+export function selectBotOrder(state: WorkspaceUiState): readonly string[] {
+  return state.ui.bot_order ?? NO_BOT_ORDER;
 }
 
 /** Tests: a fresh store with no pending requests (and no cache unless `keepCache`). */

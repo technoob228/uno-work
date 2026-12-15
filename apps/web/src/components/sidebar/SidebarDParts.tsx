@@ -152,7 +152,8 @@ export const SidebarDAccountMenu = memo(function SidebarDAccountMenu(props: {
   const who = useAccountWho();
   const queryClient = useQueryClient();
   const lines = accountMenuLines(accountTransport(), who !== null);
-  const canSignOut = isWebApp && !isLoopbackHostname(window.location.hostname);
+  const canSignOut =
+    isWebApp && typeof window !== "undefined" && !isLoopbackHostname(window.location.hostname);
   const signOutOfDesktop = async () => {
     try {
       await window.desktopBridge?.unoAccount?.signOut();
@@ -338,7 +339,7 @@ export const SidebarDHeader = memo(function SidebarDHeader(props: {
     </>
   );
   return props.isElectron ? (
-    <SidebarHeader className="drag-region h-[52px] flex-row items-center gap-0.5 overflow-hidden px-2 py-0 pl-[78px] fullscreen:pl-2 wco:h-[env(titlebar-area-height)] wco:pl-[calc(env(titlebar-area-x)+1em)]">
+    <SidebarHeader className="drag-region flex-row items-center gap-0.5 overflow-hidden px-2 pt-[46px] pb-1.5 fullscreen:pt-2 wco:h-[env(titlebar-area-height)] wco:py-0 wco:pl-[calc(env(titlebar-area-x)+1em)]">
       {row}
     </SidebarHeader>
   ) : (
@@ -830,7 +831,7 @@ export const SidebarDRail = memo(function SidebarDRail(props: { isElectron: bool
       style={{ width: SIDEBAR_D_RAIL_WIDTH }}
       className={cn(
         "relative z-20 flex h-dvh shrink-0 flex-col items-center gap-1 border-r border-border bg-card pb-2",
-        props.isElectron ? "drag-region pt-[52px] fullscreen:pt-2" : "pt-2",
+        props.isElectron ? "drag-region pt-[60px] fullscreen:pt-2" : "pt-2",
       )}
     >
       <div className="no-drag flex flex-col items-center gap-1">
