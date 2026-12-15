@@ -213,6 +213,8 @@ const UNO_ACCOUNT_STATUS_CHANNEL = "desktop:uno-account-status";
 const UNO_ACCOUNT_SIGN_IN_CHANNEL = "desktop:uno-account-sign-in";
 const UNO_ACCOUNT_SIGN_OUT_CHANNEL = "desktop:uno-account-sign-out";
 const UNO_ACCOUNT_REQUEST_CHANNEL = "desktop:uno-account-request";
+const UNO_ACCOUNT_STREAM_START_CHANNEL = "desktop:uno-account-stream-start";
+const UNO_ACCOUNT_STREAM_EVENT_CHANNEL = "desktop:uno-account-stream-event";
 const UNO_DRIVE_SHARE_FILE_CHANNEL = "desktop:uno-drive-share-file";
 const CONNECT_HELPER_STATE_CHANNEL = "desktop:connect-helper-state";
 const CONNECT_HELPER_INSTALL_CHANNEL = "desktop:connect-helper-install";
@@ -2178,6 +2180,45 @@ function registerIpcHandlers(): void {
       path,
       ...(input?.body === undefined ? {} : { body: input.body }),
     });
+  });
+  ipcMain.removeHandler(UNO_ACCOUNT_STREAM_START_CHANNEL);
+  handleTrustedIpc(UNO_ACCOUNT_STREAM_START_CHANNEL, async (event, raw: unknown) => {
+    const input = raw as { method?: unknown; path?: unknown; body?: unknown } | null;
+    const method = input?.method;
+    const path = input?.path;
+    const streamId = `uas-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    if (
+      (method !== "GET" &&
+        method !== "POST" &&
+        method !== "PUT" &&
+        method !== "PATCH" &&
+        method !== "DELETE") ||
+      typeof path !== "string"
+    ) {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send(UNO_ACCOUNT_STREAM_EVENT_CHANNEL, {
+          streamId,
+          status: 400,
+          error: "INVALID_REQUEST",
+          done: true,
+        });
+      }
+      return { streamId };
+    }
+    const sender = event.sender;
+    void unoAccount.stream(
+      {
+        method,
+        path,
+        ...(input?.body === undefined ? {} : { body: input.body }),
+      },
+      (payload) => {
+        if (!sender.isDestroyed()) {
+          sender.send(UNO_ACCOUNT_STREAM_EVENT_CHANNEL, { streamId, ...payload });
+        }
+      },
+    );
+    return { streamId };
   });
 
   // Computers lifecycle: the app makes this computer one of the person's

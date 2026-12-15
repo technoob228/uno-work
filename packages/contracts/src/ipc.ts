@@ -656,6 +656,15 @@ export interface DesktopUnoAccountResponse {
   readonly body: unknown;
 }
 
+export interface DesktopUnoAccountStreamEvent {
+  readonly streamId: string;
+  readonly chunk?: string;
+  readonly status?: number;
+  readonly contentType?: string;
+  readonly done?: boolean;
+  readonly error?: string;
+}
+
 /**
  * Account calls from the desktop app. The token lives in the OS keychain and
  * stays in the main process; the renderer only sees responses.
@@ -665,6 +674,10 @@ export interface DesktopUnoAccountBridge {
   signIn: () => Promise<DesktopUnoAccountStatus>;
   signOut: () => Promise<DesktopUnoAccountStatus>;
   request: (input: DesktopUnoAccountRequest) => Promise<DesktopUnoAccountResponse>;
+  /** Opens a streaming (SSE) request through the main-process account proxy. */
+  streamStart?: (input: DesktopUnoAccountRequest) => Promise<{ readonly streamId: string }>;
+  /** Receives chunks and completion events for streams opened via `streamStart`. */
+  onStreamEvent?: (listener: (event: DesktopUnoAccountStreamEvent) => void) => () => void;
 }
 
 /** "Share with a link…" for a file on this computer (desktop, w0139). */

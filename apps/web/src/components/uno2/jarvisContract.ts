@@ -174,6 +174,20 @@ export function writePersistedJarvisTurns(
   }
 }
 
+export function buildQuickBarRecordItems(
+  commandId: string,
+  userText: string,
+  assistantText: string,
+): ReadonlyArray<{ readonly id: string; readonly sender: "user" | "bot"; readonly text: string }> {
+  const safeBase = commandId.replace(/[^\w-]/g, "").slice(0, 72) || `q-${Date.now()}`;
+  const items: Array<{ readonly id: string; readonly sender: "user" | "bot"; readonly text: string }> = [];
+  const u = userText.trim().slice(0, 8000);
+  const b = assistantText.trim().slice(0, 8000);
+  if (u) items.push({ id: `${safeBase}-u`, sender: "user", text: u });
+  if (b) items.push({ id: `${safeBase}-b`, sender: "bot", text: b });
+  return items;
+}
+
 /**
  * Merges the bot's real Work conversation history with Quick Bar session turns
  * (including Mac action execution records) while deduplicating adjacent repeats.

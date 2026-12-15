@@ -21,11 +21,9 @@ import type {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpIcon,
-  CheckIcon,
   LoaderCircleIcon,
   MicIcon,
   MonitorIcon,
-  ShieldAlertIcon,
   SquareIcon,
   XIcon,
 } from "lucide-react";
@@ -69,6 +67,7 @@ import { DESKTOP_ACCOUNT_STATUS_QUERY_KEY } from "./DesktopSignInGate";
 import { useBotNeedsYouItems } from "./HomeBotSections";
 import {
   buildJarvisWorkspaceContext,
+  buildQuickBarRecordItems,
   describeComputerAction,
   getJarvisOrchestratorBridge,
   mergeBotAndSessionTurns,
@@ -92,12 +91,13 @@ import {
 import {
   type ScreenCaptureSuccess,
   type ScreenPermissionBanner,
+  SummonActionConfirmBanner,
+  SummonSignInCard,
   SummonTopChrome,
 } from "./SummonChrome";
 import { createSummonPcmAudioPlayer, type SummonPcmAudioPlayer } from "./summonAudioPlayer";
 import { type DirectReplyState, SummonReplyPane } from "./SummonReplyPane";
 import { SummonActionStatusLine } from "./SummonRichCards";
-import { PrimaryButton, QuietButton } from "./uno2Layout";
 
 const MAX_JARVIS_LOOP_ROUNDS = 10;
 const MAX_JARVIS_LOOP_MS = 60_000;
@@ -460,11 +460,43 @@ export function SummonBar() {
       setAwaitingSince(new Date().toISOString());
 
       const client = getSharedFluidBotsClient();
-      const response = await client.sendMessage(targetBotId, {
-        text: finalText,
-        ...(options?.cardId ? { card_id: options.cardId } : {}),
-        ...(options?.activePanel ? { active_panel: options.activePanel } : {}),
-      });
+      const streamStepRef = { step: 0, text: "" };
+      const response = await client.sendMessageStream(
+        targetBotId,
+        {
+          text: finalText,
+          surface: "quick",
+          ...(options?.cardId ? { card_id: options.cardId } : {}),
+          ...(options?.activePanel ? { active_panel: options.activePanel } : {}),
+        },
+        {
+          onDelta: (step, delta) => {
+            if (step !== streamStepRef.step) {
+              streamStepRef.step = step;
+              streamStepRef.text = delta;
+            } else {
+              streamStepRef.text += delta;
+            }
+            const nextText = streamStepRef.text;
+            setDirectReply((prev) => ({
+              text: nextText,
+              model: prev?.model ?? "bot",
+              ...(prev?.prompt ? { prompt: prev.prompt } : { prompt: finalText }),
+              ...(prev?.delegatedBotId ? { delegatedBotId: prev.delegatedBotId } : {}),
+              ...(prev?.delegatedBotName ? { delegatedBotName: prev.delegatedBotName } : {}),
+              streaming: true,
+            }));
+          },
+        },
+      );
+      if (response.reply?.text) {
+        const replyText = response.reply.text;
+        setDirectReply((prev) =>
+          prev
+            ? { ...prev, text: replyText, streaming: false }
+            : { text: replyText, model: "bot", prompt: finalText, streaming: false },
+        );
+      }
 
       writeLastBotId(targetBotId);
       void summonBridge?.notifyBotUpdated(targetBotId);
@@ -980,6 +1012,18 @@ export function SummonBar() {
           turnsToRecord.push({ role: "assistant", text: recordedAssistant });
         }
         appendSessionTurns(memoryKey, turnsToRecord);
+        if (!delegatedOnce && activeBotId && !botsUnavailable) {
+          const recItems = buildQuickBarRecordItems(commandId, spokenOrTyped, recordedAssistant);
+          if (recItems.length > 0) {
+            void getSharedFluidBotsClient()
+              .recordMessages(activeBotId, recItems)
+              .then(() => {
+                void summonBridge?.notifyBotUpdated(activeBotId);
+                void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(activeBotId) });
+              })
+              .catch(() => {});
+          }
+        }
 
         if (paintPromise) {
           await paintPromise;
@@ -1063,6 +1107,7 @@ export function SummonBar() {
       frontmostApp,
       memoryKey,
       needsYouItems,
+      queryClient,
       recentTurns,
       sending,
       streamQuery.data?.messages,
@@ -1658,50 +1703,25 @@ export function SummonBar() {
 
   if (needsUnoSignIn) {
     return (
-      <div ref={containerRef} className="w-full p-3 select-none">
-        <div
-          className="flex items-center justify-between gap-4 rounded-2xl border border-border/90 bg-card/96 px-4 py-3 text-card-foreground shadow-2xl backdrop-blur-xl"
-          data-testid="summon-bar-sign-in"
-        >
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-foreground">Sign in to Uno</p>
-            <p className="text-xs text-muted-foreground">
-              Sign in with your Uno account to use Quick Bar and voice.
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <PrimaryButton
-              type="button"
-              disabled={signingIn}
-              onClick={() => {
-                const bridge = window.desktopBridge?.unoAccount;
-                if (!bridge || signingIn) return;
-                setSigningIn(true);
-                void bridge
-                  .signIn()
-                  .then(async (status) => {
-                    if (status.signedIn) {
-                      await refreshAccountQueries(queryClient, "signed-in");
-                      await desktopAccountQuery.refetch();
-                    }
-                  })
-                  .finally(() => setSigningIn(false));
-              }}
-            >
-              {signingIn ? "Waiting…" : "Sign in to Uno"}
-            </PrimaryButton>
-            <Button
-              type="button"
-              size="icon-xs"
-              variant="ghost"
-              aria-label="Close"
-              onClick={handleClose}
-            >
-              <XIcon className="size-3.5" />
-            </Button>
-          </div>
-        </div>
-      </div>
+      <SummonSignInCard
+        containerRef={containerRef}
+        signingIn={signingIn}
+        onSignIn={() => {
+          const bridge = window.desktopBridge?.unoAccount;
+          if (!bridge || signingIn) return;
+          setSigningIn(true);
+          void bridge
+            .signIn()
+            .then(async (status) => {
+              if (status.signedIn) {
+                await refreshAccountQueries(queryClient, "signed-in");
+                await desktopAccountQuery.refetch();
+              }
+            })
+            .finally(() => setSigningIn(false));
+        }}
+        onClose={handleClose}
+      />
     );
   }
 
@@ -1901,47 +1921,19 @@ export function SummonBar() {
 
         {/* Action confirmation card for irreversible desktop actions */}
         {pendingAction ? (
-          <div
-            className="flex items-center justify-between gap-3 border-t border-border/60 bg-muted/45 px-4 py-2.5 text-xs"
-            role="alertdialog"
-            data-testid="summon-action-confirm"
-          >
-            <div className="flex min-w-0 items-center gap-2">
-              <ShieldAlertIcon className="size-4 shrink-0 text-primary" />
-              <div className="min-w-0">
-                <div className="truncate font-medium text-foreground">
-                  {describeComputerAction(pendingAction.action)}
-                </div>
-                <div className="truncate text-muted-foreground">
-                  Confirm before running · Enter to run, Esc to cancel
-                </div>
-              </div>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <QuietButton
-                type="button"
-                onClick={() => {
-                  setPendingAction(null);
-                  textareaRef.current?.focus();
-                }}
-              >
-                Cancel
-              </QuietButton>
-              <PrimaryButton
-                type="button"
-                data-testid="summon-action-confirm-run"
-                onClick={() =>
-                  void executeActionQueue([pendingAction.action, ...pendingAction.remainingSteps], {
-                    skipFirstConfirm: true,
-                    note: pendingAction.note,
-                  })
-                }
-              >
-                <CheckIcon className="size-3" />
-                Run
-              </PrimaryButton>
-            </div>
-          </div>
+          <SummonActionConfirmBanner
+            title={describeComputerAction(pendingAction.action)}
+            onCancel={() => {
+              setPendingAction(null);
+              textareaRef.current?.focus();
+            }}
+            onRun={() =>
+              void executeActionQueue([pendingAction.action, ...pendingAction.remainingSteps], {
+                skipFirstConfirm: true,
+                note: pendingAction.note,
+              })
+            }
+          />
         ) : null}
 
         <SummonActionStatusLine

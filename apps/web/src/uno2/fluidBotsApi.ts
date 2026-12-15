@@ -23,6 +23,8 @@ import type {
   ImportHermesInput,
   KnowledgeProjectsResponse,
   MemoryFact,
+  RecordBotMessageItem,
+  RecordBotMessagesResponse,
   RunBotScheduleResponse,
   SendBotMessageInput,
   SendBotMessageResponse,
@@ -54,6 +56,17 @@ export interface FluidBotsClient {
     botId: string,
     input: SendBotMessageInput,
   ) => Promise<SendBotMessageResponse>;
+  readonly sendMessageStream: (
+    botId: string,
+    input: SendBotMessageInput,
+    callbacks?: {
+      readonly onDelta?: (step: number, delta: string) => void;
+    },
+  ) => Promise<SendBotMessageResponse>;
+  readonly recordMessages: (
+    botId: string,
+    items: readonly RecordBotMessageItem[],
+  ) => Promise<RecordBotMessagesResponse>;
   readonly listTasks: (botId: string) => Promise<readonly BotTask[]>;
   readonly getTask: (botId: string, taskId: string) => Promise<BotTaskDetailResponse>;
   readonly getTaskTrace: (botId: string, taskId: string) => Promise<TaskTraceResponse>;

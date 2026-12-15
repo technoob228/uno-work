@@ -40,7 +40,10 @@ import type {
   DistillMemoryResponse,
   KnowledgeProjectsResponse,
   MemoryFact,
+  RecordBotMessageItem,
+  RecordBotMessagesResponse,
   RunBotScheduleResponse,
+  SendBotMessageInput,
   SendBotMessageResponse,
   TaskTraceEntry,
   TaskTraceKind,
@@ -584,6 +587,198 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         `${bot(botId)}/messages`,
         { method: "POST", body: JSON.stringify(input) },
         () => demo.sendMessage(botId, input),
+      );
+    },
+    async sendMessageStream(
+      botId: string,
+      input: SendBotMessageInput,
+      callbacks?: { readonly onDelta?: (step: number, delta: string) => void },
+    ): Promise<SendBotMessageResponse> {
+      const payload = { ...input, stream: true };
+      const path = `${bot(botId)}/messages`;
+      if (!baseUrl) {
+        return demo.sendMessageStream(botId, payload, callbacks);
+      }
+
+      const consumeSse = (
+        state: { buf: string; done: SendBotMessageResponse | null; error: string | null },
+        chunk: string,
+      ) => {
+        state.buf += chunk;
+        const lines = state.buf.split(/\r?\n/);
+        state.buf = lines.pop() ?? "";
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith("data:")) continue;
+          const jsonText = line.slice(5).trim();
+          if (!jsonText) continue;
+          try {
+            const ev = JSON.parse(jsonText) as {
+              step?: unknown;
+              delta?: unknown;
+              done?: SendBotMessageResponse;
+              error?: unknown;
+              message?: unknown;
+            };
+            if (typeof ev.delta === "string" && ev.delta.length > 0) {
+              const step = typeof ev.step === "number" ? ev.step : 1;
+              callbacks?.onDelta?.(step, ev.delta);
+            } else if (ev.done && typeof ev.done === "object") {
+              state.done = ev.done;
+            } else if (typeof ev.error === "string") {
+              state.error =
+                typeof ev.message === "string" && ev.message.trim() ? ev.message : ev.error;
+            }
+          } catch {
+            // ignore non-JSON SSE comments/pings
+          }
+        }
+      };
+
+      const desktopBridge =
+        desktopAccountProxy && typeof window !== "undefined"
+          ? window.desktopBridge?.unoAccount
+          : undefined;
+      if (desktopAccountProxy && desktopBridge?.streamStart && desktopBridge.onStreamEvent) {
+        return await new Promise<SendBotMessageResponse>((resolve, reject) => {
+          const sse = {
+            buf: "",
+            done: null as SendBotMessageResponse | null,
+            error: null as string | null,
+          };
+          let rawAll = "";
+          let activeId: string | null = null;
+          let isJsonFallback = false;
+          const early: Array<Parameters<Parameters<NonNullable<typeof desktopBridge.onStreamEvent>>[0]>[0]> = [];
+          const handleEvent = (
+            ev: Parameters<Parameters<NonNullable<typeof desktopBridge.onStreamEvent>>[0]>[0],
+          ) => {
+            if (!activeId) {
+              early.push(ev);
+              return;
+            }
+            if (ev.streamId !== activeId) return;
+            if (ev.contentType && !ev.contentType.includes("text/event-stream")) {
+              isJsonFallback = true;
+            }
+            if (ev.chunk) {
+              rawAll += ev.chunk;
+              if (!isJsonFallback) consumeSse(sse, ev.chunk);
+            }
+            if (ev.done) {
+              unsub();
+              if (ev.error) {
+                reject(new FluidBotsConnectingError(ev.status ?? null));
+                return;
+              }
+              if (sse.error) {
+                reject(new Error(sse.error));
+                return;
+              }
+              if (sse.done) {
+                mode = "live";
+                resolve(sse.done);
+                return;
+              }
+              if (rawAll.trim()) {
+                try {
+                  const parsed = JSON.parse(rawAll) as SendBotMessageResponse;
+                  mode = "live";
+                  resolve(parsed);
+                  return;
+                } catch {
+                  // fall through
+                }
+              }
+              reject(new Error("Bot stream ended without a reply."));
+            }
+          };
+          const unsub = desktopBridge.onStreamEvent!(handleEvent);
+          desktopBridge
+            .streamStart!({
+              method: "POST",
+              path: `${DESKTOP_ACCOUNT_BOTS_BASE_URL}${path}`,
+              body: payload,
+            })
+            .then(({ streamId }) => {
+              activeId = streamId;
+              for (const queued of early.splice(0)) {
+                handleEvent(queued);
+              }
+            })
+            .catch((err) => {
+              unsub();
+              reject(err);
+            });
+        });
+      }
+
+      if (desktopAccountProxy) {
+        return requestJson<SendBotMessageResponse>(
+          path,
+          { method: "POST", body: JSON.stringify(input) },
+          () => demo.sendMessage(botId, input),
+        );
+      }
+
+      const headers = buildFluidBotsAuthHeaders({
+        viaProxy,
+        apiKey,
+        authToken: options.authToken,
+        initial: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream, application/json",
+        },
+      });
+      const response = await fetchImpl(`${baseUrl}${path}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload),
+        signal: buildRequestSignal(undefined),
+      });
+      if (!response.ok) {
+        return requestJson<SendBotMessageResponse>(
+          path,
+          { method: "POST", body: JSON.stringify(input) },
+          () => demo.sendMessage(botId, input),
+        );
+      }
+      const ct = response.headers.get("content-type")?.toLowerCase() ?? "";
+      if (!ct.includes("text/event-stream") || !response.body) {
+        mode = "live";
+        return (await response.json()) as SendBotMessageResponse;
+      }
+      const sse = {
+        buf: "",
+        done: null as SendBotMessageResponse | null,
+        error: null as string | null,
+      };
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength > 0) {
+            consumeSse(sse, decoder.decode(value, { stream: true }));
+          }
+        }
+        const tail = decoder.decode();
+        if (tail) consumeSse(sse, tail);
+      } finally {
+        reader.releaseLock();
+      }
+      if (sse.error) throw new Error(sse.error);
+      if (!sse.done) throw new Error("Bot stream ended without a reply.");
+      mode = "live";
+      return sse.done;
+    },
+    recordMessages(botId: string, items: readonly RecordBotMessageItem[]) {
+      const clean = items.slice(0, 10);
+      return requestJson<RecordBotMessagesResponse>(
+        `${bot(botId)}/messages/record`,
+        { method: "POST", body: JSON.stringify({ items: clean }) },
+        () => demo.recordMessages(botId, clean),
       );
     },
     async listTasks(botId) {

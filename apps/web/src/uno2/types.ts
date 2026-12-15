@@ -525,6 +525,19 @@ export interface SendBotMessageInput {
   readonly project_hint?: string;
   readonly active_panel?: BotActivePanelContext;
   readonly card_id?: string;
+  readonly surface?: "quick" | "chat";
+  readonly stream?: boolean;
+}
+
+export interface RecordBotMessageItem {
+  readonly id?: string;
+  readonly sender: "user" | "bot";
+  readonly text: string;
+  readonly task_ids?: readonly string[];
+}
+
+export interface RecordBotMessagesResponse {
+  readonly messages: readonly BotMessage[];
 }
 
 /** A text file attached in the bot composer (kept per bot until sent). */

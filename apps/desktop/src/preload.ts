@@ -29,6 +29,8 @@ const UNO_ACCOUNT_STATUS_CHANNEL = "desktop:uno-account-status";
 const UNO_ACCOUNT_SIGN_IN_CHANNEL = "desktop:uno-account-sign-in";
 const UNO_ACCOUNT_SIGN_OUT_CHANNEL = "desktop:uno-account-sign-out";
 const UNO_ACCOUNT_REQUEST_CHANNEL = "desktop:uno-account-request";
+const UNO_ACCOUNT_STREAM_START_CHANNEL = "desktop:uno-account-stream-start";
+const UNO_ACCOUNT_STREAM_EVENT_CHANNEL = "desktop:uno-account-stream-event";
 const UNO_DRIVE_SHARE_FILE_CHANNEL = "desktop:uno-drive-share-file";
 const CONNECT_HELPER_STATE_CHANNEL = "desktop:connect-helper-state";
 const CONNECT_HELPER_INSTALL_CHANNEL = "desktop:connect-helper-install";
@@ -161,6 +163,19 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     signIn: () => ipcRenderer.invoke(UNO_ACCOUNT_SIGN_IN_CHANNEL),
     signOut: () => ipcRenderer.invoke(UNO_ACCOUNT_SIGN_OUT_CHANNEL),
     request: (input) => ipcRenderer.invoke(UNO_ACCOUNT_REQUEST_CHANNEL, input),
+    streamStart: (input) => ipcRenderer.invoke(UNO_ACCOUNT_STREAM_START_CHANNEL, input),
+    onStreamEvent: (listener) => {
+      const wrapped = (
+        _event: Electron.IpcRendererEvent,
+        payload: Parameters<typeof listener>[0],
+      ) => {
+        listener(payload);
+      };
+      ipcRenderer.on(UNO_ACCOUNT_STREAM_EVENT_CHANNEL, wrapped);
+      return () => {
+        ipcRenderer.removeListener(UNO_ACCOUNT_STREAM_EVENT_CHANNEL, wrapped);
+      };
+    },
   },
   // Comment / Debug in the panel browser come from our page preload (w0139).
   pageTools: { version: PAGE_TOOLS_PRELOAD_VERSION },

@@ -664,6 +664,31 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
         memory_updates: [],
       };
     },
+    async sendMessageStream(botId, input, callbacks) {
+      const result = await this.sendMessage(botId, input);
+      if (result.reply?.text) {
+        callbacks?.onDelta?.(1, result.reply.text);
+      }
+      return result;
+    },
+    async recordMessages(botId, items) {
+      const rec = requireBot(botId);
+      const now = new Date().toISOString();
+      const recorded = [];
+      for (const item of items.slice(0, 10)) {
+        const clean = item.text.trim().slice(0, 8000);
+        if (!clean) continue;
+        recorded.push(
+          appendMessage(rec, {
+            sender: item.sender,
+            text: clean,
+            ...(item.task_ids && item.task_ids.length > 0 ? { task_ids: item.task_ids } : {}),
+            created_at: now,
+          }),
+        );
+      }
+      return { messages: recorded };
+    },
     async listTasks(botId) {
       return [...requireBot(botId).tasks];
     },

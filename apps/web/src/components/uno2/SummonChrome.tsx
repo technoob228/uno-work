@@ -11,6 +11,7 @@ import type {
   DesktopSummonCaptureResult,
 } from "@t3tools/contracts";
 import {
+  CheckIcon,
   ChevronDownIcon,
   CloudIcon,
   ExternalLinkIcon,
@@ -18,12 +19,13 @@ import {
   LoaderCircleIcon,
   MousePointerClickIcon,
   Settings2Icon,
+  ShieldAlertIcon,
   Volume2Icon,
   VolumeXIcon,
   XIcon,
 } from "lucide-react";
 
-import { useState } from "react";
+import { type RefObject, useState } from "react";
 
 import type { BotProfile } from "../../uno2/types";
 import { useSummonShortcuts } from "../../uno2/useSummonShortcuts";
@@ -34,7 +36,7 @@ import {
   formatSummonShortcutLabel,
   VOICE_PREVIEW_SAMPLE,
 } from "./summonBar.logic";
-import { BotMonogram, QuietButton } from "./uno2Layout";
+import { BotMonogram, PrimaryButton, QuietButton } from "./uno2Layout";
 
 export type ScreenCaptureSuccess = Extract<DesktopSummonCaptureResult, { ok: true }>;
 
@@ -510,5 +512,75 @@ export function SummonTopChrome(props: {
         </div>
       ) : null}
     </>
+  );
+}
+
+export function SummonSignInCard(props: {
+  readonly containerRef: RefObject<HTMLDivElement | null>;
+  readonly signingIn: boolean;
+  readonly onSignIn: () => void;
+  readonly onClose: () => void;
+}) {
+  return (
+    <div ref={props.containerRef} className="w-full p-3 select-none">
+      <div
+        className="flex items-center justify-between gap-4 rounded-2xl border border-border/90 bg-card/96 px-4 py-3 text-card-foreground shadow-2xl backdrop-blur-xl"
+        data-testid="summon-bar-sign-in"
+      >
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-foreground">Sign in to Uno</p>
+          <p className="text-xs text-muted-foreground">
+            Sign in with your Uno account to use Quick Bar and voice.
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <PrimaryButton type="button" disabled={props.signingIn} onClick={props.onSignIn}>
+            {props.signingIn ? "Waiting…" : "Sign in to Uno"}
+          </PrimaryButton>
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost"
+            aria-label="Close"
+            onClick={props.onClose}
+          >
+            <XIcon className="size-3.5" />
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function SummonActionConfirmBanner(props: {
+  readonly title: string;
+  readonly onCancel: () => void;
+  readonly onRun: () => void;
+}) {
+  return (
+    <div
+      className="flex items-center justify-between gap-3 border-t border-border/60 bg-muted/45 px-4 py-2.5 text-xs"
+      role="alertdialog"
+      data-testid="summon-action-confirm"
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <ShieldAlertIcon className="size-4 shrink-0 text-primary" />
+        <div className="min-w-0">
+          <div className="truncate font-medium text-foreground">{props.title}</div>
+          <div className="truncate text-muted-foreground">
+            Confirm before running · Enter to run, Esc to cancel
+          </div>
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        <QuietButton type="button" onClick={props.onCancel}>
+          Cancel
+        </QuietButton>
+        <PrimaryButton type="button" data-testid="summon-action-confirm-run" onClick={props.onRun}>
+          <CheckIcon className="size-3" />
+          Run
+        </PrimaryButton>
+      </div>
+    </div>
   );
 }

@@ -484,6 +484,97 @@ export class UnoAccountService {
     if (response.status === 401 && !input.path.startsWith("/api/v1/work/bots/")) this.write(null);
     return { status: response.status, body };
   }
+
+  /**
+   * Streams an allowlisted SSE/HTTP response chunk-by-chunk back to the caller
+   * without buffering the entire reply (used for word-by-word bot streaming).
+   */
+  async stream(
+    input: DesktopUnoAccountRequest,
+    emit: (event: {
+      readonly chunk?: string;
+      readonly status?: number;
+      readonly contentType?: string;
+      readonly done?: boolean;
+      readonly error?: string;
+    }) => void,
+  ): Promise<void> {
+    if (!isAllowedAccountRequest(input.method, input.path)) {
+      emit({ status: 403, error: "NOT_ALLOWED", done: true });
+      return;
+    }
+    const account = this.read();
+    if (!account) {
+      emit({ status: 401, error: "NOT_SIGNED_IN", done: true });
+      return;
+    }
+    const isBotsRoute = input.path.startsWith("/api/v1/work/bots/");
+    const localBotsUrl = isBotsRoute ? this.resolveLocalBotsUrl() : null;
+    const directBots = isBotsRoute && !localBotsUrl ? this.readDirectBotsConfig() : null;
+    const targetUrl = localBotsUrl
+      ? `${localBotsUrl}${input.path.slice("/api/v1/work/bots".length)}`
+      : directBots
+        ? `${directBots.url}${input.path.slice("/api/v1/work/bots".length)}`
+        : `${this.consoleUrl}${input.path}`;
+    const authToken = localBotsUrl
+      ? (this.deps.localBotsKey?.trim() || "")
+      : directBots
+        ? directBots.key
+        : account.token;
+    const headers: Record<string, string> = {
+      Accept: "text/event-stream, application/json",
+      ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+      ...(input.body === undefined ? {} : { "Content-Type": "application/json" }),
+    };
+    let response: Response;
+    try {
+      const signal =
+        typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+          ? AbortSignal.timeout(120_000)
+          : undefined;
+      response = await this.deps.fetch(targetUrl, {
+        method: input.method,
+        headers,
+        ...(signal ? { signal } : {}),
+        ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),
+      });
+    } catch {
+      emit({ status: 503, error: "BOTS_UNAVAILABLE", done: true });
+      return;
+    }
+    const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+    emit({ status: response.status, contentType });
+    if (!response.ok) {
+      const text = await response.text().catch(() => "");
+      emit({ status: response.status, chunk: text, error: `HTTP_${response.status}`, done: true });
+      return;
+    }
+    if (!response.body) {
+      const text = await response.text().catch(() => "");
+      if (text) emit({ chunk: text });
+      emit({ done: true });
+      return;
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          const text = decoder.decode(value, { stream: true });
+          if (text) emit({ chunk: text });
+        }
+      }
+      const tail = decoder.decode();
+      if (tail) emit({ chunk: tail });
+      emit({ done: true });
+    } catch {
+      emit({ error: "STREAM_ABORTED", done: true });
+    } finally {
+      reader.releaseLock();
+    }
+  }
 }
 
 const SUPERSEDED = Symbol("superseded");
