@@ -253,6 +253,15 @@ export interface BotMessageRoute {
   readonly provider: string;
   readonly model: string;
   readonly role?: AISourceRole;
+  /**
+   * The chosen plan couldn't answer: `auto` — Uno AI answered instead; `ask`
+   * — the reply asks whether to (uno-fluid-bot `voice.ts`).
+   */
+  readonly fallback?: {
+    readonly mode: "auto" | "ask";
+    readonly from_source_id?: string;
+    readonly reason?: string;
+  };
 }
 
 // ── Collaborative cloud docs (BOT_WORKSPACE_CANVAS_SPEC §2.1) ────────────────

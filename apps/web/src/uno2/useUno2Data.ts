@@ -250,8 +250,11 @@ export function useBotMutations() {
     updateBot: (botId: string, patch: UpdateBotInput) =>
       getSharedFluidBotsClient().updateBot(botId, patch),
     deleteBot: (botId: string) => getSharedFluidBotsClient().deleteBot(botId),
-    sendMessage: (botId: string, input: SendBotMessageInput) =>
-      getSharedFluidBotsClient().sendMessage(botId, input),
+    sendMessage: (
+      botId: string,
+      input: SendBotMessageInput,
+      onDelta?: (step: number, delta: string) => void,
+    ) => getSharedFluidBotsClient().sendMessage(botId, input, onDelta ? { onDelta } : undefined),
     steerTask: (botId: string, taskId: string, input: SteerTaskInput) =>
       getSharedFluidBotsClient().steerTask(botId, taskId, input),
   };
@@ -299,11 +302,14 @@ export function useBotMutations() {
     mutationFn: ({
       botId,
       input,
+      onDelta,
     }: {
       readonly botId: string;
       readonly input: SendBotMessageInput;
-    }) => client.sendMessage(botId, input),
-    onSuccess: async (res, vars) => {
+      /** The reply by words, as the bot writes it. */
+      readonly onDelta?: (step: number, delta: string) => void;
+    }) => client.sendMessage(botId, input, onDelta),
+    onSuccess: (res, vars) => {
       // Patch stream cache immediately so user_message + reply show with 0ms flash.
       queryClient.setQueryData<BotStreamResponse>(uno2QueryKeys.botStream(vars.botId), (prev) =>
         patchBotStreamCache(prev, {
@@ -340,7 +346,9 @@ export function useBotMutations() {
           queryClient.invalidateQueries({ queryKey: uno2QueryKeys.inbox }),
         );
       }
-      await Promise.all(invalidations);
+      // Not awaited: the reply is already in the cache, and the conversation
+      // must not keep "Thinking" under it until the refetch comes back.
+      void Promise.all(invalidations);
     },
   });
 

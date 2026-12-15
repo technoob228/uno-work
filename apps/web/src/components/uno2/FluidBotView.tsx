@@ -58,6 +58,7 @@ import {
   subscribeBotAwaitingReply,
   writeBotDraft,
 } from "../../uno2/botStreamState";
+import { appendLiveReply } from "../../uno2/botReplyStream";
 import {
   getSharedFluidBotsClient,
   isActiveBotTask,
@@ -92,6 +93,7 @@ import { workingReassurance } from "../chat/MessagesTimeline.logic";
 import { REPLY_QUOTE_SOURCE_ATTRIBUTE, ReplySelectionToolbar } from "../chat/ReplySelectionToolbar";
 import {
   createTimelineFollowController,
+  distanceFromEnd,
   isNearEnd,
   listenTimelineNavigation,
   navigationReleasesFollow,
@@ -130,6 +132,36 @@ export { summarizeTaskBar as summarizeActiveTasks } from "./BotTaskTrace";
 
 const STREAM_PAGE_SIZE = 50;
 
+/**
+ * The conversation keeps the newest words in view only while the person is
+ * this close to the end (Misha 15.12: "когда я скроллю вверх, стриминг не
+ * отбрасывал меня вниз"). Further up, nothing pulls them down.
+ */
+export const BOT_STICK_TO_END_PX = 80;
+
+/** A reply being written: its words so far, and once it has landed, its id. */
+interface LiveReply {
+  readonly token: number;
+  readonly startedAt: string;
+  readonly step: number;
+  readonly text: string;
+  /** The finished reply's id: the live slot stays until that message is on screen. */
+  readonly replyId: string | null;
+}
+
+/**
+ * The live slot hides in the same render the finished reply appears in — never
+ * a frame with neither (the list would shrink and jump) or both.
+ */
+export function liveReplyVisible(
+  live: Pick<LiveReply, "replyId"> | null,
+  messages: readonly Pick<BotMessage, "id">[],
+): boolean {
+  if (!live) return false;
+  if (!live.replyId) return true;
+  return !messages.some((message) => message.id === live.replyId);
+}
+
 function formatTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
@@ -158,6 +190,19 @@ export function formatMessageFootnote(msg: BotMessage): string {
   if (!msg.route) return time;
   const provider = providerLabel(msg.route.provider, msg.route.model);
   return time ? `${provider} · ${time}` : provider;
+}
+
+/**
+ * Where an answer came from when it was not the chosen plan (Misha 15.12):
+ * "Answered by Uno AI · your plan is resting until 14:20". Null — nothing to say.
+ */
+export function messageFallbackLine(msg: Pick<BotMessage, "route">): string | null {
+  const fallback = msg.route?.fallback;
+  if (!fallback || fallback.mode !== "auto") return null;
+  const until = /until\s+([0-9]{1,2}:[0-9]{2})/i.exec(fallback.reason ?? "")?.[1];
+  return until
+    ? `Answered by Uno AI · your plan is resting until ${until}`
+    : "Answered by Uno AI · your plan couldn't answer";
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -406,12 +451,18 @@ function MessageItem(props: {
   }
 
   const footnote = formatMessageFootnote(message);
+  const fallbackLine = messageFallbackLine(message);
   return (
     <div className="group" data-testid={`bot-message-${message.id}`}>
       {displayText ? (
         <div {...{ [REPLY_QUOTE_SOURCE_ATTRIBUTE]: "true" }}>
           <BotMessageContent text={displayText} />
         </div>
+      ) : null}
+      {fallbackLine ? (
+        <p data-testid="bot-message-fallback" className="mt-1 text-xs text-muted-foreground">
+          {fallbackLine}
+        </p>
       ) : null}
       {extras}
       <TaskLinks
@@ -616,6 +667,11 @@ export function FluidBotView(props: {
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const streamInnerRef = useRef<HTMLDivElement | null>(null);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const lastScrollTopRef = useRef(0);
+  const [liveReply, setLiveReply] = useState<LiveReply | null>(null);
+  const liveTokenRef = useRef(0);
+  const pendingDeltasRef = useRef<{ step: number; delta: string }[]>([]);
+  const deltaFrameRef = useRef<number | null>(null);
 
   const setDraft = useCallback(
     (next: string) => {
@@ -639,6 +695,8 @@ export function FluidBotView(props: {
     setInFlightCount(0);
     inFlightCountRef.current = 0;
     setInFlightStartedAt(null);
+    setLiveReply(null);
+    pendingDeltasRef.current = [];
     setFocusChatMode("peek");
     timelineFollow.followEnd();
   }, [botId, timelineFollow]);
@@ -726,19 +784,15 @@ export function FluidBotView(props: {
 
   // ── Timeline follow (v1 timelineFollow + ResizeObserver) ───────────────────
 
-  const scrollToEnd = useCallback(
-    (smooth = false) => {
-      timelineFollow.followEnd();
-      setShowScrollToBottom(false);
-      if (!scrollEl) return;
-      if (smooth && typeof scrollEl.scrollTo === "function") {
-        scrollEl.scrollTo({ top: scrollEl.scrollHeight, behavior: "smooth" });
-      } else {
-        scrollEl.scrollTop = scrollEl.scrollHeight;
-      }
-    },
-    [scrollEl, timelineFollow],
-  );
+  // Instant, never smooth: a smooth scroll passes "far from the end" on its
+  // way down, which reads as the person scrolling away.
+  const scrollToEnd = useCallback(() => {
+    timelineFollow.followEnd();
+    setShowScrollToBottom(false);
+    if (!scrollEl) return;
+    scrollEl.scrollTop = scrollEl.scrollHeight;
+    lastScrollTopRef.current = scrollEl.scrollTop;
+  }, [scrollEl, timelineFollow]);
 
   // Reader navigation (wheel, touch, scrollbar, keyboard) lets go of follow.
   useEffect(() => {
@@ -753,11 +807,23 @@ export function FluidBotView(props: {
     });
   }, [scrollEl, timelineFollow]);
 
+  // Any way the person moves away (wheel, scrollbar, selecting text, keys)
+  // lets go once they are more than BOT_STICK_TO_END_PX from the end; only
+  // moving back down near it takes follow back. While following, the view is
+  // pinned in the same frame the content grows, so it never reads as "away".
   const handleStreamScroll = useCallback(() => {
     if (!scrollEl) return;
-    const atEnd = isNearEnd(scrollEl);
-    timelineFollow.dispatch({ type: atEnd ? "reachedEnd" : "leftEnd" });
-    setShowScrollToBottom(!atEnd && scrollEl.scrollHeight - scrollEl.clientHeight > 80);
+    const distance = distanceFromEnd(scrollEl);
+    const movedDown = scrollEl.scrollTop > lastScrollTopRef.current + 0.5;
+    lastScrollTopRef.current = scrollEl.scrollTop;
+    if (distance > BOT_STICK_TO_END_PX) {
+      timelineFollow.release();
+    } else if (timelineFollow.get().mode !== "following" && (movedDown || distance <= 1)) {
+      timelineFollow.followEnd();
+    }
+    setShowScrollToBottom(
+      distance > BOT_STICK_TO_END_PX && scrollEl.scrollHeight - scrollEl.clientHeight > 80,
+    );
   }, [scrollEl, timelineFollow]);
 
   const lastMessage = displayMessages.at(-1);
@@ -767,6 +833,7 @@ export function FluidBotView(props: {
     if (!scrollEl) return;
     if (timelineFollow.get().mode !== "following") return;
     scrollEl.scrollTop = scrollEl.scrollHeight;
+    lastScrollTopRef.current = scrollEl.scrollTop;
   }, [scrollEl, tailKey, timelineFollow]);
 
   // Keep bottom pinned as Shiki, Mermaid, images or HtmlRenderDocument resize while following.
@@ -776,9 +843,9 @@ export function FluidBotView(props: {
     const observer = new ResizeObserver(() => {
       if (timelineFollow.get().mode === "following") {
         scrollEl.scrollTop = scrollEl.scrollHeight;
+        lastScrollTopRef.current = scrollEl.scrollTop;
       } else {
-        const atEnd = isNearEnd(scrollEl);
-        setShowScrollToBottom(!atEnd && scrollEl.scrollHeight - scrollEl.clientHeight > 80);
+        setShowScrollToBottom(distanceFromEnd(scrollEl) > BOT_STICK_TO_END_PX);
       }
     });
     observer.observe(inner);
@@ -858,8 +925,44 @@ export function FluidBotView(props: {
     inFlightCountRef.current += 1;
     setInFlightCount(inFlightCountRef.current);
     setInFlightStartedAt((prev) => prev ?? startedAt);
+    // The person's line and "the bot is on it" show at once, in this frame.
+    liveTokenRef.current += 1;
+    const token = liveTokenRef.current;
+    pendingDeltasRef.current = [];
+    setLiveReply({ token, startedAt, step: 0, text: "", replyId: null });
     timelineFollow.followEnd();
     if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+
+    // Words come many per frame: one render per frame.
+    const flushDeltas = () => {
+      deltaFrameRef.current = null;
+      const pending = pendingDeltasRef.current;
+      if (pending.length === 0) return;
+      pendingDeltasRef.current = [];
+      setLiveReply((prev) => {
+        if (!prev || prev.token !== token) return prev;
+        let next: { step: number; text: string } = prev;
+        for (const item of pending) next = appendLiveReply(next, item.step, item.delta);
+        return { ...prev, step: next.step, text: next.text };
+      });
+    };
+    const onDelta = (step: number, delta: string) => {
+      if (liveTokenRef.current !== token) return;
+      pendingDeltasRef.current.push({ step, delta });
+      if (deltaFrameRef.current === null) {
+        deltaFrameRef.current =
+          typeof requestAnimationFrame === "function"
+            ? requestAnimationFrame(flushDeltas)
+            : (setTimeout(flushDeltas, 16) as unknown as number);
+      }
+    };
+    const endLive = (replyId: string | null) => {
+      flushDeltas();
+      setLiveReply((prev) => {
+        if (!prev || prev.token !== token) return prev;
+        return replyId ? { ...prev, replyId } : null;
+      });
+    };
 
     try {
       const res = await sendMessage.mutateAsync({
@@ -869,7 +972,9 @@ export function FluidBotView(props: {
           ...(options?.cardId ? { card_id: options.cardId } : {}),
           ...(panel.activePanel ? { active_panel: panel.activePanel } : {}),
         },
+        onDelta,
       });
+      endLive(res.reply?.id ?? null);
       if (res.drain_scheduled?.scheduled === true) {
         markBotAwaitingReply(targetBotId, {
           baselineBotSeq: Math.max(baselineBotSeq, res.reply?.seq ?? 0),
@@ -882,6 +987,7 @@ export function FluidBotView(props: {
       }
       return true;
     } catch (error) {
+      endLive(null);
       removeOptimisticUserMessage(optimisticId);
       if (options?.restoreDraftOnError) {
         setDraftState((current) => {
@@ -1005,6 +1111,47 @@ export function FluidBotView(props: {
     }
     return map;
   }, [displayMessages]);
+
+  // One slot under the conversation for the reply being written: "Thinking"
+  // until its first words, then the words as they come, laid out exactly as
+  // the finished message, which takes its place in the same render.
+  const showLive = liveReplyVisible(liveReply, displayMessages);
+  const liveStartedAt = showLive ? liveReply!.startedAt : thinkingStartedAt;
+  const liveSlot =
+    (showLive || isThinking) && liveStartedAt && botId ? (
+      <div key="bot-live-reply" data-testid="bot-live-reply">
+        {showLive && liveReply!.text ? (
+          <MessageItem
+            message={{
+              seq: Number.MAX_SAFE_INTEGER,
+              id: "live-reply",
+              sender: "bot",
+              text: liveReply!.text,
+              created_at: liveReply!.startedAt,
+            }}
+            taskById={taskById}
+            onOpenTask={openTask}
+            onChoose={choose}
+            onSendPrompt={sendPrompt}
+            onOpenDoc={openDoc}
+            openDocId={panel.openDocId}
+            botId={botId}
+          />
+        ) : (
+          <BotThinkingIndicator startedAt={liveStartedAt} />
+        )}
+      </div>
+    ) : null;
+
+  // A finished reply that never reached the list (its page was not loaded): let go.
+  useEffect(() => {
+    if (!liveReply?.replyId) return;
+    const timer = window.setTimeout(
+      () => setLiveReply((prev) => (prev?.token === liveReply.token ? null : prev)),
+      5_000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [liveReply?.replyId, liveReply?.token]);
 
   const ready = Boolean(activeBot) && !authRequired;
   // The bot's docs are listed inside the right panel (its launcher), not in the top bar.
@@ -1296,9 +1443,7 @@ export function FluidBotView(props: {
                       botId={activeBot.id}
                     />
                   ))}
-                  {isThinking && thinkingStartedAt ? (
-                    <BotThinkingIndicator startedAt={thinkingStartedAt} />
-                  ) : null}
+                  {liveSlot}
                 </>
               )}
             </div>
@@ -1310,7 +1455,7 @@ export function FluidBotView(props: {
               aria-label="Scroll to bottom"
               title="Scroll to bottom"
               data-testid="bot-scroll-to-bottom"
-              onClick={() => scrollToEnd(true)}
+              onClick={() => scrollToEnd()}
               className="absolute right-4 bottom-3 z-20 flex size-8 cursor-pointer items-center justify-center rounded-full border border-border bg-card/95 text-foreground/80 shadow-sm backdrop-blur-md transition-colors hover:bg-muted hover:text-foreground"
             >
               <ChevronDownIcon className="size-4" />

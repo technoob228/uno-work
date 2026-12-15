@@ -53,6 +53,8 @@ export interface FluidBotsClient {
   readonly sendMessage: (
     botId: string,
     input: SendBotMessageInput,
+    /** `onDelta`: ask for the reply by words (SSE); words of step N as they come. */
+    options?: { readonly onDelta?: (step: number, delta: string) => void },
   ) => Promise<SendBotMessageResponse>;
   readonly listTasks: (botId: string) => Promise<readonly BotTask[]>;
   readonly getTask: (botId: string, taskId: string) => Promise<BotTaskDetailResponse>;

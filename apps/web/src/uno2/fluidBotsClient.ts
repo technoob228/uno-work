@@ -19,6 +19,7 @@
  * @module uno2/fluidBotsClient
  */
 import { isWebApp } from "../webMode";
+import { isEventStream, readBotReplyStream } from "./botReplyStream";
 import type { FluidBotsClient } from "./fluidBotsApi";
 import { createDemoFluidBotsStore } from "./fluidBotsDemo";
 import type {
@@ -389,6 +390,8 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
     path: string,
     init: RequestInit,
     fallback: () => Promise<T>,
+    /** Reads a streamed (`text/event-stream`) answer; anything else is JSON. */
+    readStream?: (response: Response) => Promise<T>,
   ): Promise<T> => {
     if (!baseUrl) {
       mode = "demo";
@@ -444,6 +447,7 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
       throw new Error(detail ? `HTTP ${response.status}: ${detail}` : `HTTP ${response.status}`);
     }
     mode = "live";
+    if (readStream && response.body && isEventStream(response)) return readStream(response);
     if (response.status === 204) return undefined as T;
     const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
     const text = await response.text();
@@ -507,11 +511,14 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         () => demo.getStream(botId, params),
       );
     },
-    sendMessage(botId, input) {
+    sendMessage(botId, input, options) {
+      const onDelta = options?.onDelta;
+      // Words as they come when asked; a service that doesn't stream answers JSON.
       return requestJson<SendBotMessageResponse>(
         `${bot(botId)}/messages`,
-        { method: "POST", body: JSON.stringify(input) },
+        { method: "POST", body: JSON.stringify(onDelta ? { ...input, stream: true } : input) },
         () => demo.sendMessage(botId, input),
+        onDelta ? (response) => readBotReplyStream(response.body!, onDelta) : undefined,
       );
     },
     async listTasks(botId) {
