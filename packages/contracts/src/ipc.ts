@@ -787,6 +787,8 @@ export interface DesktopSummonPermissions {
   readonly screen: "granted" | "denied" | "restricted" | "not-determined" | "unknown";
   readonly microphone: "granted" | "denied" | "restricted" | "not-determined" | "unknown";
   readonly accessibility?: "granted" | "denied" | "unknown";
+  /** Actual app name shown in macOS System Settings Privacy lists ("Electron" in unpackaged dev/test builds, "Uno Work" when packaged). */
+  readonly appNameForPermissions?: string;
 }
 
 export interface DesktopAxNode {

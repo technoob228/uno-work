@@ -113,9 +113,20 @@ const KEY_TO_TOKEN: Readonly<Record<string, string>> = {
 };
 
 export type CapturedSummonShortcut =
-  | { readonly ok: true; readonly shortcut: string; readonly warning?: string }
+  | {
+      readonly ok: true;
+      readonly shortcut: string;
+      readonly warning?: string;
+      readonly needsAccessibility?: boolean;
+    }
   | { readonly ok: false; readonly reason: "cancel" | "modifier-only" }
   | { readonly ok: false; readonly reason: "needs-modifier"; readonly message: string };
+
+/** Human-friendly Russian explanation when a plain letter/digit key is assigned on macOS. */
+export function buildSingleKeyAccessibilityHint(keyToken: string, appName = "Uno Work"): string {
+  const display = keyToken.length === 1 ? keyToken.toUpperCase() : keyToken;
+  return `Чтобы клавиша ${display} вызывала бота и не печаталась в других программах, разреши ${appName} управление в настройках macOS.`;
+}
 
 const CODE_TO_MODIFIER_TOKEN: Readonly<Record<string, string>> = {
   AltRight: "right-option",
@@ -193,6 +204,7 @@ function keyTokenFromEvent(event: Pick<KeyboardEvent, "key" | "code">): string |
 export function captureSummonShortcutFromEvent(
   event: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">,
   platform: string = typeof navigator !== "undefined" ? navigator.platform : "MacIntel",
+  options?: { readonly accessibilityGranted?: boolean; readonly permissionAppName?: string },
 ): CapturedSummonShortcut {
   if (event.key === "Escape" && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
     return { ok: false, reason: "cancel" };
@@ -214,11 +226,16 @@ export function captureSummonShortcutFromEvent(
     // On macOS native key capture supports ANY single key! Allow saving with a quiet hint
     // if it's a normal typing character.
     if (isMacPlatform(platform)) {
+      const needsAccessibility =
+        keyToken !== "section" && keyToken !== "`" && options?.accessibilityGranted !== true;
       return {
         ok: true,
         shortcut: keyToken,
-        ...(keyToken !== "section" && keyToken !== "`"
-          ? { warning: "Single typing key — needs Accessibility to intercept cleanly." }
+        ...(needsAccessibility
+          ? {
+              needsAccessibility: true,
+              warning: buildSingleKeyAccessibilityHint(keyToken, options?.permissionAppName),
+            }
           : {}),
       };
     }

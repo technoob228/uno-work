@@ -551,6 +551,11 @@ export interface Rect {
   readonly height: number;
 }
 
+export interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+
 /** Top-center coordinates on the display under the cursor, clamped to the work area. */
 export function computeSummonBounds(
   workArea: Rect,
@@ -566,6 +571,56 @@ export function computeSummonBounds(
     workArea.y + Math.min(SUMMON_WINDOW_TOP_OFFSET, Math.max(12, workArea.height * 0.08)),
   );
   return { x, y, width, height };
+}
+
+/**
+ * Restores a previously dragged Quick Bar position if it still belongs to any
+ * connected display's work area, clamping cleanly so the bar never lands off-screen
+ * after unplugging a monitor or changing display resolution. Falls back to
+ * top-center on `fallbackWorkArea` when no saved position exists.
+ */
+export function resolveSummonWindowBounds(
+  savedPos: Point | null | undefined,
+  workAreas: readonly Rect[],
+  fallbackWorkArea: Rect,
+  size: { readonly width?: number; readonly height: number },
+): Rect {
+  if (
+    !savedPos ||
+    !Number.isFinite(savedPos.x) ||
+    !Number.isFinite(savedPos.y) ||
+    workAreas.length === 0
+  ) {
+    return computeSummonBounds(fallbackWorkArea, size);
+  }
+  const desiredWidth = size.width ?? SUMMON_WINDOW_WIDTH;
+  const centerX = savedPos.x + desiredWidth / 2;
+  const topY = savedPos.y + 24;
+  const matchedArea = workAreas.find(
+    (area) =>
+      centerX >= area.x &&
+      centerX <= area.x + area.width &&
+      topY >= area.y &&
+      topY <= area.y + area.height,
+  );
+  if (!matchedArea) {
+    return computeSummonBounds(fallbackWorkArea, size);
+  }
+  const width = Math.min(desiredWidth, Math.max(320, matchedArea.width - 24));
+  const height = Math.max(
+    SUMMON_WINDOW_MIN_HEIGHT,
+    Math.min(Math.round(size.height), Math.min(SUMMON_WINDOW_MAX_HEIGHT, matchedArea.height - 48)),
+  );
+  const minX = matchedArea.x + 8;
+  const maxX = Math.max(minX, matchedArea.x + matchedArea.width - width - 8);
+  const minY = matchedArea.y + 8;
+  const maxY = Math.max(minY, matchedArea.y + matchedArea.height - height - 8);
+  return {
+    x: Math.round(Math.min(maxX, Math.max(minX, savedPos.x))),
+    y: Math.round(Math.min(maxY, Math.max(minY, savedPos.y))),
+    width,
+    height,
+  };
 }
 
 export function readSummonShortcutsConfig(filePath: string): DesktopSummonShortcutsConfig {

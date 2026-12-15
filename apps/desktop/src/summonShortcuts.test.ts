@@ -9,6 +9,8 @@ import {
   normalizeSummonShortcutsConfig,
   parseMacSystemShortcutConflicts,
   planSummonRegistrations,
+  resolveSummonWindowBounds,
+  SUMMON_WINDOW_WIDTH,
 } from "./summonShortcuts.ts";
 
 describe("summonShortcuts", () => {
@@ -125,5 +127,27 @@ describe("summonShortcuts", () => {
     const toggle = results.find((entry) => entry.target.kind === "toggle");
     expect(toggle?.issue).toBe("system-conflict");
     expect(toggle?.conflictWith).toBe("macOS Input Sources (language switch)");
+  });
+
+  it("remembers dragged Quick Bar position and falls back safely if display disappears", () => {
+    const primary = { x: 0, y: 25, width: 1440, height: 875 };
+    const secondary = { x: 1440, y: 0, width: 1920, height: 1080 };
+    const restored = resolveSummonWindowBounds(
+      { x: 1620, y: 240 },
+      [primary, secondary],
+      primary,
+      { height: 160 },
+    );
+    expect(restored.x).toBe(1620);
+    expect(restored.y).toBe(240);
+
+    const fallback = resolveSummonWindowBounds(
+      { x: 1620, y: 240 },
+      [primary],
+      primary,
+      { height: 160 },
+    );
+    expect(fallback.x).toBe(Math.round((1440 - SUMMON_WINDOW_WIDTH) / 2));
+    expect(fallback.y).toBeGreaterThanOrEqual(primary.y);
   });
 });

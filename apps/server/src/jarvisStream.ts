@@ -70,6 +70,8 @@ export interface JarvisWorkspaceContextPayload {
   readonly axTree?: readonly DesktopAxNode[] | undefined;
   readonly canControlMac?: boolean | undefined;
   readonly accessibilityGranted?: boolean | undefined;
+  readonly screenGranted?: boolean | undefined;
+  readonly permissionAppName?: string | undefined;
   readonly bots?: readonly JarvisContextBot[] | undefined;
   readonly activeTasks?: readonly JarvisContextTask[] | undefined;
   readonly needsYou?: readonly JarvisContextTask[] | undefined;
@@ -396,8 +398,11 @@ export function buildJarvisSystemPrompt(
       "   SMART SHORTCUTS FIRST: Whenever the user asks to open a browser and go to a web service or website (e.g. 'открой браузер и зайди на почту' → https://mail.google.com, 'Яндекс почта' → https://mail.yandex.ru, 'календарь' → https://calendar.google.com, 'гитхаб' → https://github.com, 'YouTube' → https://youtube.com), use `open_url` directly with `done: true` — NEVER just open an empty browser app and stop!",
       "   MULTI-STEP LOOP: For goals requiring observation between steps (e.g. open an app, inspect its UI, then click/type), emit the first step(s) with `done: false` — the client will execute them, inspect the resulting window (app + AX tree + screen if needed), and call you right back with the observation so you can finish the goal. Set `done: true` once these steps finish the goal.",
       context.accessibilityGranted === false
-        ? "   ACCESSIBILITY STATUS: Accessibility is currently OFF on this Mac. `open_url` and `open_app` work right now without Accessibility! Do NOT emit `click_element`, `type_text`, or `press_key` unless truly required — if a task requires clicking/typing inside an app and cannot be done with `open_url`/`open_app`, use @ANSWER to explain clearly in 1 sentence that Accessibility permission is needed (and do NOT blindly reopen the app)."
+        ? `   ACCESSIBILITY STATUS: Accessibility is currently OFF on this Mac. \`open_url\` and \`open_app\` work right now without Accessibility! Do NOT emit \`click_element\`, \`type_text\`, or \`press_key\` unless truly required — if a task requires clicking/typing inside an app and cannot be done with \`open_url\`/\`open_app\`, use @ANSWER to explain clearly in 1 Russian sentence that ${context.permissionAppName || "Uno Work"} needs Accessibility permission in macOS Settings (and do NOT blindly reopen the app).`
         : "   ACCESSIBILITY STATUS: Accessibility is GRANTED — you can click elements, type text, press keys, and inspect the active window UI tree.",
+      context.screenGranted === false
+        ? `   SCREEN VISIBILITY STATUS: Screen Recording is OFF on this Mac. NEVER say "я не вижу твой компьютер" like you lack the capability — if the user asks what is on their screen or computer and no screenshot is attached, reply in ONE short sentence: "Чтобы я видел экран, разреши запись экрана для ${context.permissionAppName || "Uno Work"} в настройках macOS."`
+        : "   SCREEN VISIBILITY STATUS: Screen visibility is available (use attached screen image, active app/window title, and AX tree directly).",
       "   SAFETY: NEVER target Terminal/shell or password/payment fields. Set confirm=true (or risk='irreversible') for ANY irreversible action (Send/Отправить/Submit/Delete/Удалить/Pay/Оплатить/Publish/Опубликовать/Close/Quit, Return/Enter in a chat or form). On the next line write a crisp 1-sentence note.",
     );
   }

@@ -51,6 +51,8 @@ export interface JarvisWorkspaceContext {
   readonly axTree?: readonly DesktopAxNode[];
   readonly canControlMac: boolean;
   readonly accessibilityGranted: boolean;
+  readonly screenGranted?: boolean;
+  readonly permissionAppName?: string;
   readonly bots: readonly JarvisContextBot[];
   readonly activeTasks: readonly JarvisContextTask[];
   readonly needsYou: readonly JarvisContextTask[];
@@ -297,6 +299,8 @@ export function buildJarvisWorkspaceContext(input: {
   readonly frontmostApp: DesktopFrontmostAppInfo | null;
   readonly canControlMac: boolean;
   readonly accessibilityGranted: boolean;
+  readonly screenGranted?: boolean;
+  readonly permissionAppName?: string;
   readonly recentTurns: readonly JarvisContextTurn[];
 }): JarvisWorkspaceContext {
   const botById = new Map(input.bots.map((bot) => [bot.id, bot]));
@@ -350,6 +354,8 @@ export function buildJarvisWorkspaceContext(input: {
       : {}),
     canControlMac: input.canControlMac,
     accessibilityGranted: input.accessibilityGranted,
+    ...(input.screenGranted !== undefined ? { screenGranted: input.screenGranted } : {}),
+    ...(input.permissionAppName ? { permissionAppName: input.permissionAppName } : {}),
     bots,
     activeTasks: activeTasks.slice(0, 12),
     needsYou: needsYou.slice(0, 10),

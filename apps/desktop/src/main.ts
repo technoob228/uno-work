@@ -2963,6 +2963,40 @@ function isAllowedAppSubframeUrl(rawUrl: string): boolean {
  * pages (guest sessions below) stay denied.
  */
 function configureScreenRecording(): void {
+  const isOwnAppOrigin = (rawUrl: string | undefined): boolean => {
+    if (!rawUrl) return false;
+    try {
+      const u = new URL(rawUrl);
+      return (
+        u.protocol === "file:" ||
+        ((u.protocol === "http:" || u.protocol === "https:") &&
+          (u.hostname === "127.0.0.1" || u.hostname === "localhost"))
+      );
+    } catch {
+      return false;
+    }
+  };
+  const isOwnMediaPermission = (permission: string): boolean =>
+    permission === "media" ||
+    permission === "audioCapture" ||
+    permission === "microphone" ||
+    permission === "mediaKeySystem";
+
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    if (isOwnMediaPermission(permission)) {
+      const origin = details?.requestingUrl || webContents.getURL();
+      callback(isOwnAppOrigin(origin));
+      return;
+    }
+    callback(true);
+  });
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
+    if (isOwnMediaPermission(permission)) {
+      return isOwnAppOrigin(requestingOrigin);
+    }
+    return true;
+  });
+
   session.defaultSession.setDisplayMediaRequestHandler(
     (_request, callback) => {
       void desktopCapturer

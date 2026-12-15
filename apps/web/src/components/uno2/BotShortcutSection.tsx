@@ -47,7 +47,7 @@ export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
   const { bots } = useFluidBots();
   const { available, state, saving, saveShortcuts } = useSummonShortcuts();
   const [recording, setRecording] = useState(false);
-  const [hint, setHint] = useState<string | null>(null);
+  const [hint, setHint] = useState<{ readonly text: string; readonly needsAccessibility?: boolean } | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const sawNonModifierKeyRef = useRef(false);
 
@@ -68,9 +68,9 @@ export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
     sawNonModifierKeyRef.current = false;
     buttonRef.current?.focus();
 
-    const commitShortcut = (shortcut: string, warning?: string) => {
+    const commitShortcut = (shortcut: string, warning?: string, needsAccessibility?: boolean) => {
       setRecording(false);
-      setHint(warning ?? null);
+      setHint(warning ? { text: warning, ...(needsAccessibility ? { needsAccessibility: true } : {}) } : null);
       if (!state) return;
       const existing = listBotShortcutValues(state.shortcuts.botShortcuts[bot.id]);
       if (existing.includes(shortcut)) return;
@@ -95,19 +95,24 @@ export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
     const onKeyDown = (event: KeyboardEvent) => {
       event.preventDefault();
       event.stopPropagation();
-      const captured = captureSummonShortcutFromEvent(event);
+      const captured = captureSummonShortcutFromEvent(event, undefined, {
+        accessibilityGranted: state?.permissions.accessibility === "granted",
+        ...(state?.permissions.appNameForPermissions
+          ? { permissionAppName: state.permissions.appNameForPermissions }
+          : {}),
+      });
       if (!captured.ok) {
         if (captured.reason === "cancel") {
           setRecording(false);
           setHint(null);
         } else if (captured.reason === "needs-modifier") {
           sawNonModifierKeyRef.current = true;
-          setHint(captured.message);
+          setHint({ text: captured.message });
         }
         return;
       }
       sawNonModifierKeyRef.current = true;
-      commitShortcut(captured.shortcut, captured.warning);
+      commitShortcut(captured.shortcut, captured.warning, captured.needsAccessibility);
     };
 
     const onKeyUp = (event: KeyboardEvent) => {
@@ -129,7 +134,9 @@ export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
 
   if (!available) return null;
 
-  const message = hint ?? (!recording ? firstConflict : null);
+  const message = hint?.text ?? (!recording ? firstConflict : null);
+  const showAccessibilityButton =
+    Boolean(hint?.needsAccessibility) && state?.permissions.accessibility !== "granted";
 
   const handleRemove = (shortcutToRemove: string) => {
     if (!state || saving) return;
@@ -231,12 +238,27 @@ export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
 
       {message ? (
         <div
-          className="flex max-w-64 items-center gap-1 text-right text-xs text-warning-foreground"
+          className="flex max-w-80 flex-col items-end gap-1.5 text-right text-xs text-warning-foreground"
           role="status"
           data-testid="bot-shortcut-warning"
         >
-          <TriangleAlertIcon className="size-3 shrink-0" />
-          <span>{message}</span>
+          <div className="flex items-start gap-1">
+            <TriangleAlertIcon className="mt-0.5 size-3 shrink-0" />
+            <span>{message}</span>
+          </div>
+          {showAccessibilityButton ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              data-testid="bot-shortcut-open-accessibility"
+              onClick={() =>
+                void window.desktopBridge?.summon?.openPermissionSettings("accessibility")
+              }
+            >
+              Открыть настройки macOS
+            </Button>
+          ) : null}
         </div>
       ) : null}
     </div>

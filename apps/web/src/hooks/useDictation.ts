@@ -139,12 +139,54 @@ export function useDictation(callbacks: {
       );
       return;
     }
+    // If running in desktop app and macOS explicitly reports microphone denied/restricted,
+    // fail immediately instead of pretending to start listening.
+    const desktopSummon =
+      typeof window !== "undefined" ? window.desktopBridge?.summon : undefined;
+    if (desktopSummon?.getState) {
+      try {
+        const st = await desktopSummon.getState();
+        if (st.permissions.microphone === "denied" || st.permissions.microphone === "restricted") {
+          callbacksRef.current.onError("Microphone access was denied.", null);
+          return;
+        }
+      } catch {
+        // continue to getUserMedia
+      }
+    }
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch {
-      callbacksRef.current.onError("Microphone access was denied.", null);
-      return;
+    } catch (firstErr) {
+      const name = firstErr instanceof Error ? firstErr.name : "";
+      if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+        callbacksRef.current.onError("Microphone access was denied.", null);
+        return;
+      }
+      if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+        callbacksRef.current.onError(
+          "Микрофон не найден — проверь устройство ввода в настройках macOS.",
+          null,
+        );
+        return;
+      }
+      // Retry once without audio DSP constraints (helps when macOS screen recording or Continuity mic is active).
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        });
+      } catch (retryErr) {
+        const retryName = retryErr instanceof Error ? retryErr.name : "";
+        if (retryName === "NotAllowedError" || retryName === "PermissionDeniedError") {
+          callbacksRef.current.onError("Microphone access was denied.", null);
+        } else {
+          callbacksRef.current.onError(
+            "Микрофон сейчас занят другой программой — попробуй ещё раз.",
+            null,
+          );
+        }
+        return;
+      }
     }
     const mimeType = pickRecorderMimeType();
     const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);

@@ -65,6 +65,8 @@ function ShortcutCaptureRow(props: {
   readonly defaultShortcut?: string;
   readonly clearable?: boolean;
   readonly warning: string | null;
+  readonly accessibilityGranted?: boolean;
+  readonly permissionAppName?: string;
   readonly disabled?: boolean;
   readonly recording: boolean;
   readonly onStartRecording: () => void;
@@ -75,7 +77,7 @@ function ShortcutCaptureRow(props: {
 }) {
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const sawNonModRef = useRef(false);
-  const [hint, setHint] = useState<string | null>(null);
+  const [hint, setHint] = useState<{ readonly text: string; readonly needsAccessibility?: boolean } | null>(null);
 
   useEffect(() => {
     if (!props.recording) {
@@ -87,19 +89,29 @@ function ShortcutCaptureRow(props: {
     const onKeyDown = (event: KeyboardEvent) => {
       event.preventDefault();
       event.stopPropagation();
-      const captured = captureSummonShortcutFromEvent(event);
+      const captured = captureSummonShortcutFromEvent(event, undefined, {
+        accessibilityGranted: props.accessibilityGranted === true,
+        ...(props.permissionAppName ? { permissionAppName: props.permissionAppName } : {}),
+      });
       if (!captured.ok) {
         if (captured.reason === "cancel") {
           setHint(null);
           props.onCancelRecording();
         } else if (captured.reason === "needs-modifier") {
           sawNonModRef.current = true;
-          setHint(captured.message);
+          setHint({ text: captured.message });
         }
         return;
       }
       sawNonModRef.current = true;
-      setHint(captured.warning ?? null);
+      setHint(
+        captured.warning
+          ? {
+              text: captured.warning,
+              ...(captured.needsAccessibility ? { needsAccessibility: true } : {}),
+            }
+          : null,
+      );
       props.onChoose(captured.shortcut);
     };
     const onKeyUp = (event: KeyboardEvent) => {
@@ -175,10 +187,22 @@ function ShortcutCaptureRow(props: {
         </div>
       </div>
       {hint ? (
-        <p className="flex items-center gap-1.5 pt-1 text-xs text-muted-foreground">
-          <TriangleAlertIcon aria-hidden className="size-3 shrink-0 text-warning-foreground" />
-          <span>{hint}</span>
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 text-xs text-muted-foreground">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <TriangleAlertIcon aria-hidden className="size-3 shrink-0 text-warning-foreground" />
+            <span>{hint.text}</span>
+          </span>
+          {hint.needsAccessibility && !props.accessibilityGranted ? (
+            <QuietButton
+              type="button"
+              onClick={() =>
+                void window.desktopBridge?.summon?.openPermissionSettings("accessibility")
+              }
+            >
+              Открыть настройки macOS
+            </QuietButton>
+          ) : null}
+        </div>
       ) : !props.recording && props.warning ? (
         <p className="flex items-center gap-1.5 pt-1 text-xs text-muted-foreground">
           <TriangleAlertIcon aria-hidden className="size-3 shrink-0 text-destructive" />
@@ -323,6 +347,10 @@ export function SummonShortcutsSection(props: {
               findSummonRegistration(registrations, { kind: "toggle" }),
               { bots, inAppConflicts: inAppByKey.get(shortcuts.toggleShortcut) ?? [] },
             )}
+            accessibilityGranted={state?.permissions.accessibility === "granted"}
+            {...(state?.permissions.appNameForPermissions
+              ? { permissionAppName: state.permissions.appNameForPermissions }
+              : {})}
             disabled={saving || !shortcuts.enabled}
             recording={recording === "toggle"}
             onStartRecording={() => setRecording("toggle")}
@@ -483,7 +511,14 @@ export function SummonShortcutsSection(props: {
       ) : null}
 
       {state?.permissions ? (
-        <SettingsSection title="Permissions">
+        <SettingsSection
+          title={
+            state.permissions.appNameForPermissions &&
+            state.permissions.appNameForPermissions !== "Uno Work"
+              ? `Permissions (разрешить для «${state.permissions.appNameForPermissions}» в настройках macOS)`
+              : "Permissions"
+          }
+        >
           {(
             [
               {

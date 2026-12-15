@@ -44,12 +44,13 @@ import { createMacosHotkeyHelper, type NativeHotkeyMode } from "./macosHotkeyHel
 import { createTtsVoiceService } from "./ttsVoiceService.ts";
 
 import {
-  computeSummonBounds,
   finalizeSummonRegistrations,
   normalizeSummonShortcut,
   normalizeSummonShortcutsConfig,
   parseMacSystemShortcutConflicts,
+  type Point,
   primaryReleaseKeyForAccelerator,
+  resolveSummonWindowBounds,
   SUMMON_WINDOW_MIN_HEIGHT,
   SUMMON_WINDOW_WIDTH,
 } from "./summonShortcuts.ts";
@@ -144,6 +145,36 @@ function readPermissionStatus(kind: "screen" | "microphone"): DesktopSummonPermi
   }
 }
 
+function resolveMacPermissionAppName(): string {
+  if (process.platform !== "darwin") return "Uno Work";
+  if (!app.isPackaged && process.execPath.includes("Electron.app")) {
+    return "Electron";
+  }
+  return "Uno Work";
+}
+
+function readSavedWindowPosition(filePath: string): Point | null {
+  try {
+    if (!FS.existsSync(filePath)) return null;
+    const raw = JSON.parse(FS.readFileSync(filePath, "utf8")) as { x?: unknown; y?: unknown };
+    if (typeof raw.x === "number" && Number.isFinite(raw.x) && typeof raw.y === "number" && Number.isFinite(raw.y)) {
+      return { x: Math.round(raw.x), y: Math.round(raw.y) };
+    }
+  } catch {
+    // ignore corrupt/missing position file
+  }
+  return null;
+}
+
+function writeSavedWindowPosition(filePath: string, pos: Point): void {
+  try {
+    FS.mkdirSync(Path.dirname(filePath), { recursive: true });
+    FS.writeFileSync(filePath, JSON.stringify({ x: Math.round(pos.x), y: Math.round(pos.y) }), "utf8");
+  } catch {
+    // non-fatal
+  }
+}
+
 export function createSummonController(deps: SummonControllerDeps): SummonController {
   let config: DesktopSummonShortcutsConfig = normalizeSummonShortcutsConfig(
     deps.getInitialConfig(),
@@ -158,6 +189,10 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   let activeBotId: string | null = null;
   let pendingOpenEvent: DesktopSummonEvent | null = null;
   let lastExternalApp: DesktopFrontmostAppInfo | null = null;
+  const positionFilePath = Path.join(resolveUserDataDir(), "summon-window-position.json");
+  let savedWindowPosition: Point | null = readSavedWindowPosition(positionFilePath);
+  let ignoreMoveEventsUntil = 0;
+  let savePosTimer: ReturnType<typeof setTimeout> | null = null;
   const computerActions = createMacosComputerActionsController({ log: deps.log });
   const latencySamples: number[] = [];
 
@@ -347,6 +382,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       screen: readPermissionStatus("screen"),
       microphone: readPermissionStatus("microphone"),
       accessibility: isAccessibilityGranted() ? "granted" : "denied",
+      appNameForPermissions: resolveMacPermissionAppName(),
     };
   }
 
@@ -487,7 +523,8 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
 
     const cursorPoint = screen.getCursorScreenPoint();
     const display = screen.getDisplayNearestPoint(cursorPoint);
-    const bounds = computeSummonBounds(display.workArea, {
+    const allWorkAreas = screen.getAllDisplays().map((d) => d.workArea);
+    const bounds = resolveSummonWindowBounds(savedWindowPosition, allWorkAreas, display.workArea, {
       width: SUMMON_WINDOW_WIDTH,
       height: currentHeight,
     });
@@ -565,6 +602,19 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       }
     });
 
+    win.on("moved", () => {
+      if (Date.now() < ignoreMoveEventsUntil || win.isDestroyed()) return;
+      const b = win.getBounds();
+      savedWindowPosition = { x: b.x, y: b.y };
+      if (savePosTimer) clearTimeout(savePosTimer);
+      savePosTimer = setTimeout(() => {
+        savePosTimer = null;
+        if (savedWindowPosition) {
+          writeSavedWindowPosition(positionFilePath, savedWindowPosition);
+        }
+      }, 150);
+    });
+
     win.on("blur", () => {
       if (isCapturing || isPinned) return;
       hide();
@@ -602,12 +652,14 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     return win;
   }
 
-  function positionAtTopCenter(win: BrowserWindow, height: number): void {
+  function positionForOpen(win: BrowserWindow, height: number): void {
     const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-    const bounds = computeSummonBounds(display.workArea, {
+    const allWorkAreas = screen.getAllDisplays().map((d) => d.workArea);
+    const bounds = resolveSummonWindowBounds(savedWindowPosition, allWorkAreas, display.workArea, {
       width: SUMMON_WINDOW_WIDTH,
       height,
     });
+    ignoreMoveEventsUntil = Date.now() + 250;
     win.setBounds(bounds, false);
   }
 
@@ -666,7 +718,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
         .catch(() => undefined);
     }
 
-    positionAtTopCenter(win, currentHeight);
+    positionForOpen(win, currentHeight);
     if (process.platform === "darwin") {
       win.setVisibleOnAllWorkspaces(true, {
         visibleOnFullScreen: true,
@@ -703,10 +755,13 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     const maxAllowed = Math.min(580, display.workArea.height - 48);
     const nextHeight = Math.max(SUMMON_WINDOW_MIN_HEIGHT, Math.min(clamped, maxAllowed));
     if (Math.abs(current.height - nextHeight) < 2) return;
+    const maxY = Math.max(display.workArea.y + 8, display.workArea.y + display.workArea.height - nextHeight - 8);
+    const nextY = Math.min(current.y, maxY);
+    ignoreMoveEventsUntil = Date.now() + 200;
     summonWindow.setBounds(
       {
         x: current.x,
-        y: current.y,
+        y: nextY,
         width: current.width,
         height: nextHeight,
       },
@@ -740,11 +795,11 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     if (process.platform === "darwin") {
       const status = readPermissionStatus("screen");
       if (status === "denied" || status === "restricted") {
+        const permApp = resolveMacPermissionAppName();
         return {
           ok: false,
           reason: "permission-denied",
-          message:
-            "Screen Recording permission is off for Uno Work. Allow it in System Settings → Privacy & Security → Screen Recording.",
+          message: `Чтобы видеть экран, включи запись экрана для ${permApp} в настройках macOS.`,
         };
       }
     }
@@ -804,11 +859,11 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
 
       const size = chosen.thumbnail.getSize();
       if (size.width === 0 || size.height === 0) {
+        const permApp = resolveMacPermissionAppName();
         return {
           ok: false,
           reason: "permission-denied",
-          message:
-            "macOS blocked the screen image. Enable Screen Recording for Uno Work in System Settings, then try again.",
+          message: `macOS закрыла снимок экрана. Включи запись экрана для ${permApp} в настройках macOS и попробуй снова.`,
         };
       }
 
@@ -978,6 +1033,13 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   }
 
   function dispose(): void {
+    if (savePosTimer) {
+      clearTimeout(savePosTimer);
+      savePosTimer = null;
+      if (savedWindowPosition) {
+        writeSavedWindowPosition(positionFilePath, savedWindowPosition);
+      }
+    }
     clearActiveGesture();
     nativeHotkeyHelper.dispose();
     ttsVoice.dispose();

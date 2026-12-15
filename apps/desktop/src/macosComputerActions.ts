@@ -297,6 +297,30 @@ export function createMacosComputerActionsController(options?: {
     return !token.cancelled;
   }
 
+  async function readFrontmostAppViaWorkspace(): Promise<DesktopFrontmostAppInfo | null> {
+    try {
+      const { stdout } = await execFileAsync(
+        "osascript",
+        [
+          "-l",
+          "JavaScript",
+          "-e",
+          'ObjC.import("AppKit"); var a = $.NSWorkspace.sharedWorkspace.frontmostApplication; a ? ObjC.unwrap(a.localizedName) : "";',
+        ],
+        { timeout: 1200 },
+      );
+      const name = stdout.trim();
+      if (!name) return null;
+      return {
+        appName: name,
+        windowTitle: "",
+        capturedAt: new Date().toISOString(),
+      };
+    } catch {
+      return null;
+    }
+  }
+
   async function readFrontmostApp(): Promise<DesktopFrontmostAppInfo | null> {
     if (process.platform !== "darwin") return null;
     try {
@@ -317,7 +341,7 @@ export function createMacosComputerActionsController(options?: {
         timeout: 1500,
       });
       const [appName = "", windowTitle = ""] = stdout.trim().split("\t");
-      if (!appName.trim()) return null;
+      if (!appName.trim()) return await readFrontmostAppViaWorkspace();
       const cleanApp = appName.trim();
       const lower = cleanApp.toLowerCase();
       let axTree: readonly DesktopAxNode[] | undefined;
@@ -331,7 +355,7 @@ export function createMacosComputerActionsController(options?: {
         capturedAt: new Date().toISOString(),
       };
     } catch {
-      return null;
+      return await readFrontmostAppViaWorkspace();
     }
   }
 
