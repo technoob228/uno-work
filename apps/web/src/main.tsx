@@ -13,6 +13,8 @@ import { handleUncaughtRenderError } from "./fatalRecovery";
 import { installPreloadErrorReload } from "./staleBundle";
 import { syncDocumentWindowControlsOverlayClass } from "./lib/windowControlsOverlay";
 import { syncDocumentFullscreenClass } from "./lib/windowFullscreen";
+import { BotShortcutPickerControl } from "./components/uno2/BotShortcutSection";
+import { registerBotShortcutPicker } from "./components/uno2/BotShortcutSlot";
 import { DEMO, DEMO_ASSIST, DEMO_LOOM } from "./demo/demoFlag";
 import { createDemoHashHistory } from "./demo/demoHistory";
 
@@ -52,6 +54,7 @@ const router = getRouter(history);
 if (isElectron) {
   syncDocumentWindowControlsOverlayClass();
   syncDocumentFullscreenClass();
+  registerBotShortcutPicker(BotShortcutPickerControl);
 }
 
 document.title = APP_DISPLAY_NAME;

@@ -609,12 +609,12 @@ export async function* streamJarvisGateway(input: {
   }
   if (text) {
     promptLines.push(text);
-  } else if (hasAudio) {
-    promptLines.push("Listen to the attached voice audio and follow the output protocol.");
-  } else if (hasImage) {
+  } else if (!hasAudio && hasImage) {
     promptLines.push("Inspect the attached screen and tell me what matters.");
   }
-  userParts.push({ type: "text", text: promptLines.join("\n") });
+  if (promptLines.length > 0) {
+    userParts.push({ type: "text", text: promptLines.join("\n") });
+  }
 
   if (hasAudio && payload.audioBase64) {
     const cleanAudio = payload.audioBase64.replace(/\s+/g, "");

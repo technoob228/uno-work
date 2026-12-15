@@ -24,7 +24,7 @@ import { toastManager } from "../ui/toast";
 import { formatSummonShortcutLabel } from "./summonBar.logic";
 import { Uno2Row, Uno2Section } from "./uno2Layout";
 
-export function BotShortcutSection(props: { readonly bot: BotProfile }) {
+export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
   const { bot } = props;
   const { bots } = useFluidBots();
   const { available, state, saving, saveShortcuts } = useSummonShortcuts();
@@ -95,66 +95,74 @@ export function BotShortcutSection(props: { readonly bot: BotProfile }) {
   };
 
   return (
-    <Uno2Section label="Shortcut" testId="bot-settings-shortcut">
-      <div className="flex flex-col">
-        <Uno2Row
-          title="Shortcut"
-          description={`Tap to open Quick Bar on ${bot.name}; hold to speak.`}
-          testId="bot-shortcut-row"
-          trailing={
-            <div className="flex shrink-0 items-center gap-1.5">
-              {shortcut && !recording ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled={saving}
-                  aria-label={`Remove shortcut for ${bot.name}`}
-                  data-testid="bot-shortcut-clear"
-                  onClick={handleClear}
-                >
-                  <XIcon className="size-3.5" />
-                </Button>
-              ) : null}
-              <Button
-                ref={buttonRef}
-                type="button"
-                variant="outline"
-                size="xs"
-                disabled={saving || !state}
-                data-keybinding-capture
-                data-testid="bot-shortcut-capture"
-                aria-label={`Set shortcut for ${bot.name}`}
-                onClick={() => {
-                  setHint(null);
-                  setRecording((prev) => !prev);
-                }}
-                onBlur={() => {
-                  setRecording(false);
-                }}
-              >
-                {recording ? (
-                  <span className="text-xs text-muted-foreground">Press a key…</span>
-                ) : displayLabel ? (
-                  <Kbd>{displayLabel}</Kbd>
-                ) : (
-                  <span className="text-xs text-muted-foreground">Set shortcut</span>
-                )}
-              </Button>
-            </div>
-          }
-        />
-        {message ? (
-          <div
-            className="flex items-center gap-1.5 px-5 pb-3 text-xs text-warning-foreground"
-            role="status"
-            data-testid="bot-shortcut-warning"
+    <div className="flex flex-col items-end gap-1">
+      <div className="flex shrink-0 items-center gap-1.5">
+        {shortcut && !recording ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            disabled={saving}
+            aria-label={`Remove shortcut for ${bot.name}`}
+            data-testid="bot-shortcut-clear"
+            onClick={handleClear}
           >
-            <TriangleAlertIcon className="size-3.5 shrink-0" />
-            <span>{message}</span>
-          </div>
+            <XIcon className="size-3.5" />
+          </Button>
         ) : null}
+        <Button
+          ref={buttonRef}
+          type="button"
+          variant="outline"
+          size="xs"
+          disabled={saving || !state}
+          data-keybinding-capture
+          data-testid="bot-shortcut-capture"
+          aria-label={`Set shortcut for ${bot.name}`}
+          onClick={() => {
+            setHint(null);
+            setRecording((prev) => !prev);
+          }}
+          onBlur={() => {
+            setRecording(false);
+          }}
+        >
+          {recording ? (
+            <span className="text-xs text-muted-foreground">Press a key…</span>
+          ) : displayLabel ? (
+            <Kbd>{displayLabel}</Kbd>
+          ) : (
+            <span className="text-xs text-muted-foreground">Set shortcut</span>
+          )}
+        </Button>
       </div>
+      {message ? (
+        <div
+          className="flex max-w-60 items-center gap-1 text-right text-xs text-warning-foreground"
+          role="status"
+          data-testid="bot-shortcut-warning"
+        >
+          <TriangleAlertIcon className="size-3 shrink-0" />
+          <span>{message}</span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function BotShortcutSection(props: { readonly bot: BotProfile }) {
+  const { bot } = props;
+  const { available } = useSummonShortcuts();
+  if (!available) return null;
+
+  return (
+    <Uno2Section label="Shortcut" testId="bot-settings-shortcut">
+      <Uno2Row
+        title={`Call ${bot.name} from anywhere`}
+        description={`Tap to open Quick Bar on ${bot.name}; hold to speak.`}
+        testId="bot-shortcut-row"
+        trailing={<BotShortcutPickerControl bot={bot} />}
+      />
     </Uno2Section>
   );
 }
