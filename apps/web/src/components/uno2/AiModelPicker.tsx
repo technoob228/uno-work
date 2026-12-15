@@ -18,12 +18,14 @@
  *
  * @module components/uno2/AiModelPicker
  */
-import { ChevronDownIcon } from "lucide-react";
-import { type ReactNode, useRef } from "react";
+import { ChevronDownIcon, SearchIcon } from "lucide-react";
+import { Fragment, type ReactNode, useRef, useState } from "react";
 
 import {
+  AI_ROLE_FULL_LABEL,
   AI_ROLE_LABEL,
   AI_ROLES,
+  isTalkRole,
   type AiPick,
   type AiRole,
   type AiSetup,
@@ -49,38 +51,17 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "../ui/menu";
+import { Input } from "../ui/input";
 import { toastManager } from "../ui/toast";
+import { cn } from "../../lib/utils";
 import { TextAction, Uno2Row } from "./uno2Layout";
-
-/**
- * "Talks to you" lists Uno AI only for now: talking through a person's plan is
- * ready on the bot service but not shipped yet (Misha 15.12: "why not my
- * plan?"). One quiet line under the list that says so plainly.
- */
-export const CHAT_ROLE_NOTE = "Your plans for talking: coming this week";
-
-/** The quiet line under a role's list, when there is one. */
-function RoleNote(props: { readonly role: AiRole }) {
-  if (props.role !== "chat") return null;
-  return (
-    <>
-      <MenuSeparator />
-      <p
-        className="max-w-56 px-2 pt-1 pb-1.5 text-xs text-balance text-muted-foreground"
-        data-testid="ai-model-chat-note"
-      >
-        {CHAT_ROLE_NOTE}
-      </p>
-    </>
-  );
-}
 
 /**
  * A bot row's first item: the account's model (Settings → AI). Ticked while
  * the row follows the account; a pick below gives the row the bot's own.
  */
 export interface DefaultPick {
-  /** The account's model for the role (`Opus 5.5`). */
+  /** What Default runs on, model and source (`Fable 5.2 · Claude Max 20x`). */
   readonly model: string;
   readonly on: boolean;
   readonly onPick: () => void;
@@ -88,7 +69,32 @@ export interface DefaultPick {
 
 const DEFAULT_VALUE = "default";
 
-/** The grouped list: "Default" first (a bot's row), a radio per model, a label per source. */
+/** More models than this in a list: a search field on top. */
+export const MODEL_SEARCH_FROM = 10;
+
+/** The groups with only the models whose name or source has every word of `query`. */
+export function filterModelGroups(
+  groups: readonly ModelGroup[],
+  query: string,
+): readonly ModelGroup[] {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return groups;
+  return groups
+    .map((group) => ({
+      ...group,
+      models: group.models.filter((model) => {
+        const text = `${model.label} ${model.id} ${group.label}`.toLowerCase();
+        return words.every((word) => text.includes(word));
+      }),
+    }))
+    .filter((group) => group.models.length > 0);
+}
+
+/**
+ * The grouped list: "Default" first (a bot's row), a radio per model, a label
+ * per source; a long one gets a search field and scrolls inside the menu,
+ * so the menu never runs past the window.
+ */
 export function ModelGroupItems(props: {
   readonly groups: readonly ModelGroup[];
   readonly value: AiPick | null;
@@ -97,54 +103,82 @@ export function ModelGroupItems(props: {
   readonly defaultPick?: DefaultPick | null | undefined;
 }) {
   const { defaultPick } = props;
+  const [query, setQuery] = useState("");
+  const total = props.groups.reduce((sum, group) => sum + group.models.length, 0);
+  const searchable = total > MODEL_SEARCH_FROM;
+  const groups = searchable ? filterModelGroups(props.groups, query) : props.groups;
   const value = defaultPick?.on ? DEFAULT_VALUE : props.value ? pickValue(props.value) : "";
   return (
-    <MenuRadioGroup
-      value={value}
-      onValueChange={(next) => {
-        if (String(next) === DEFAULT_VALUE) {
-          defaultPick?.onPick();
-          return;
-        }
-        const pick = parsePickValue(String(next));
-        if (pick) props.onPick(pick);
-      }}
-    >
-      {defaultPick ? (
-        <>
-          <MenuRadioItem
-            value={DEFAULT_VALUE}
-            disabled={props.disabled === true}
-            title="What Settings → AI says"
-            data-testid="ai-model-default"
-          >
-            Default · {defaultPick.model}
-          </MenuRadioItem>
-          <MenuSeparator />
-        </>
+    <>
+      {searchable ? (
+        <div className="px-1 pt-0.5 pb-1.5">
+          <Input
+            size="sm"
+            type="search"
+            value={query}
+            placeholder="Search models"
+            aria-label="Search models"
+            data-testid="ai-model-search"
+            onChange={(event) => setQuery(event.currentTarget.value)}
+            // Typing is for the field, not the menu's type-to-jump.
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" && event.key !== "ArrowDown") event.stopPropagation();
+            }}
+          />
+        </div>
       ) : null}
-      {props.groups.map((group, index) => (
-        <MenuGroup key={group.source}>
-          {index > 0 ? <MenuSeparator /> : null}
-          <MenuGroupLabel>
-            {group.label}
-            {group.unavailable ? (
-              <span className="font-normal text-muted-foreground"> · {group.unavailable}</span>
-            ) : null}
-          </MenuGroupLabel>
-          {group.models.map((model) => (
-            <MenuRadioItem
-              key={`${group.source}|${model.id}`}
-              value={pickValue({ source: group.source, model: model.id })}
-              disabled={props.disabled === true || group.unavailable !== null}
-              data-testid={`ai-model-${group.source}-${model.id || "default"}`}
-            >
-              {model.label}
-            </MenuRadioItem>
+      <div className={cn(searchable && "max-h-[min(22rem,50vh)] overflow-y-auto")}>
+        <MenuRadioGroup
+          value={value}
+          onValueChange={(next) => {
+            if (String(next) === DEFAULT_VALUE) {
+              defaultPick?.onPick();
+              return;
+            }
+            const pick = parsePickValue(String(next));
+            if (pick) props.onPick(pick);
+          }}
+        >
+          {defaultPick ? (
+            <>
+              <MenuRadioItem
+                value={DEFAULT_VALUE}
+                disabled={props.disabled === true}
+                title="What Settings → AI says"
+                data-testid="ai-model-default"
+              >
+                Default · {defaultPick.model}
+              </MenuRadioItem>
+              <MenuSeparator />
+            </>
+          ) : null}
+          {searchable && groups.length === 0 ? (
+            <p className="px-2 py-1.5 text-xs text-muted-foreground">No model matches</p>
+          ) : null}
+          {groups.map((group, index) => (
+            <MenuGroup key={group.source}>
+              {index > 0 ? <MenuSeparator /> : null}
+              <MenuGroupLabel>
+                {group.label}
+                {group.unavailable ? (
+                  <span className="font-normal text-muted-foreground"> · {group.unavailable}</span>
+                ) : null}
+              </MenuGroupLabel>
+              {group.models.map((model) => (
+                <MenuRadioItem
+                  key={`${group.source}|${model.id}`}
+                  value={pickValue({ source: group.source, model: model.id })}
+                  disabled={props.disabled === true || group.unavailable !== null}
+                  data-testid={`ai-model-${group.source}-${model.id || "default"}`}
+                >
+                  {model.label}
+                </MenuRadioItem>
+              ))}
+            </MenuGroup>
           ))}
-        </MenuGroup>
-      ))}
-    </MenuRadioGroup>
+        </MenuRadioGroup>
+      </div>
+    </>
   );
 }
 
@@ -165,7 +199,7 @@ export function AiRolePicker(props: {
       <MenuTrigger
         render={
           <TextAction
-            aria-label={`${AI_ROLE_LABEL[props.role]}: ${slotLine(props.slot)}`}
+            aria-label={`${AI_ROLE_FULL_LABEL[props.role]}: ${slotLine(props.slot)}`}
             className="max-w-72 text-[0.8125rem] text-foreground"
             data-testid={props.testId}
           />
@@ -182,7 +216,6 @@ export function AiRolePicker(props: {
           disabled={props.disabled}
           defaultPick={props.defaultPick}
         />
-        <RoleNote role={props.role} />
       </MenuPopup>
     </Menu>
   );
@@ -204,33 +237,45 @@ export function AiSetupRows(props: {
   readonly testIdPrefix: string;
   readonly caption?: ((role: AiRole) => string | null) | undefined;
   readonly defaultFor?: ((role: AiRole) => DefaultPick) | undefined;
+  /** Which rows (all four by default; the account's Settings → AI: work and hard). */
+  readonly roles?: readonly AiRole[] | undefined;
 }) {
-  const captions = AI_ROLES.map((role) =>
+  const roles = props.roles ?? AI_ROLES;
+  const captions = roles.map((role) =>
     props.caption ? props.caption(role) : accountRowCaption(props.setup[role]),
   );
-  // Some rows with a caption, some without: the same height for all three.
+  // Some rows with a caption, some without: the same height for all.
   const even = captions.some((text) => text) && captions.some((text) => !text);
   return (
     <>
-      {AI_ROLES.map((role, index) => (
-        <Uno2Row
-          key={role}
-          testId={`${props.testIdPrefix}-row-${role}`}
-          title={AI_ROLE_LABEL[role]}
-          description={captions[index]}
-          {...(even ? { className: "flex min-h-18 flex-col justify-center" } : {})}
-          trailing={
-            <AiRolePicker
-              role={role}
-              slot={props.setup[role]}
-              groups={props.groupsFor(role)}
-              onPick={(pick) => props.onPick(role, pick)}
-              disabled={props.disabled}
-              testId={`${props.testIdPrefix}-pick-${role}`}
-              defaultPick={props.defaultFor?.(role)}
-            />
-          }
-        />
+      {roles.map((role, index) => (
+        <Fragment key={role}>
+          {isTalkRole(role) && (index === 0 || !isTalkRole(roles[index - 1]!)) ? (
+            <p
+              className="px-5 pt-3 pb-0.5 text-xs text-muted-foreground"
+              data-testid={`${props.testIdPrefix}-talk-heading`}
+            >
+              Talks to you
+            </p>
+          ) : null}
+          <Uno2Row
+            testId={`${props.testIdPrefix}-row-${role}`}
+            title={AI_ROLE_LABEL[role]}
+            description={captions[index]}
+            {...(even ? { className: "flex min-h-18 flex-col justify-center" } : {})}
+            trailing={
+              <AiRolePicker
+                role={role}
+                slot={props.setup[role]}
+                groups={props.groupsFor(role)}
+                onPick={(pick) => props.onPick(role, pick)}
+                disabled={props.disabled}
+                testId={`${props.testIdPrefix}-pick-${role}`}
+                defaultPick={props.defaultFor?.(role)}
+              />
+            }
+          />
+        </Fragment>
       ))}
     </>
   );
@@ -293,7 +338,7 @@ export function AiSetupMenu(props: {
           <MenuSub key={role}>
             <MenuSubTrigger data-testid={`${props.testId}-${role}`}>
               <span className="flex min-w-0 flex-col">
-                <span className="text-xs text-muted-foreground">{AI_ROLE_LABEL[role]}</span>
+                <span className="text-xs text-muted-foreground">{AI_ROLE_FULL_LABEL[role]}</span>
                 <span className="truncate">{slotLine(props.setup[role])}</span>
               </span>
             </MenuSubTrigger>
@@ -305,7 +350,6 @@ export function AiSetupMenu(props: {
                 disabled={props.disabled}
                 defaultPick={props.defaultFor?.(role)}
               />
-              <RoleNote role={role} />
             </MenuSubPopup>
           </MenuSub>
         ))}
@@ -322,7 +366,7 @@ export function botDefaultPick(
   run: (task: Promise<void>) => void,
 ): DefaultPick {
   return {
-    model: ai.account.setup[role].model.label,
+    model: ai.defaultLine(role),
     on: ai.isDefault(role),
     onPick: () => run(ai.resetToDefault(role)),
   };

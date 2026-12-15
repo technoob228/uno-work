@@ -30,6 +30,7 @@ import {
   JUGGLE_LABEL,
   type JuggleMode,
   modelGroupsForRole,
+  WORK_ROLES,
   plansInOrder,
   planSourceLabel,
   summarizeUsage,
@@ -116,11 +117,13 @@ export function HowUnoUsesThem() {
         }
       >
         <div className="divide-y divide-border/60">
+          {/* Talking is each bot's own (its settings); the account sets the work. */}
           <AiSetupRows
             setup={account.setup}
             groupsFor={groupsFor}
             onPick={account.pick}
             testIdPrefix="ai-setup"
+            roles={WORK_ROLES}
           />
           {usable.length >= 2 ? (
             <Uno2Row

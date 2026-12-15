@@ -38,6 +38,7 @@ import {
   type PlanNumbers,
   sameRoleRules,
   setupFromBotRules,
+  slotLine,
   withPick,
   type YourAi,
   type YourAiPlan,
@@ -249,7 +250,7 @@ export function useBotAiSetup(bot: BotProfile | null) {
     if (!bot) return account.setup;
     const own = setupFromBotRules(rules, account.plans, account.setup);
     const slot = (role: AiRole) => (defaults.includes(role) ? account.setup[role] : own[role]);
-    return { chat: slot("chat"), work: slot("work"), hard: slot("hard") };
+    return { chat: slot("chat"), quick: slot("quick"), work: slot("work"), hard: slot("hard") };
   }, [account.plans, account.setup, bot, defaults, rules]);
   const write = async (role: AiRole, pick: AiPick | null) => {
     if (!bot) return;
@@ -264,6 +265,16 @@ export function useBotAiSetup(bot: BotProfile | null) {
   return {
     account,
     setup,
+    /**
+     * What a row's "Default" runs on: the account's model and plan; for
+     * talking, the plan (in chat) or Uno AI (quick bar) — the service picks the model.
+     */
+    defaultLine: (role: AiRole) =>
+      role === "chat"
+        ? account.setup.chat.sourceLabel
+        : role === "quick"
+          ? "Uno AI"
+          : slotLine(account.setup[role]),
     /** The row follows the account (its menu's "Default" is ticked). */
     isDefault: (role: AiRole) => bot !== null && defaults.includes(role),
     pending: updateBot.isPending,
