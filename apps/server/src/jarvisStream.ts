@@ -327,11 +327,21 @@ export class JarvisDirectiveStreamParser {
   private readonly expectTranscript: boolean;
   private buffer = "";
   private directiveResolved = false;
-  private transcriptEmitted = false;
+  private transcriptParts: string[] = [];
+  private transcriptFlushed = false;
 
   constructor(options: { readonly defaultBotId: string; readonly expectTranscript: boolean }) {
     this.defaultBotId = options.defaultBotId;
     this.expectTranscript = options.expectTranscript;
+  }
+
+  private flushTranscriptIfPending(events: JarvisStreamEvent[]): void {
+    if (this.transcriptFlushed) return;
+    const joined = this.transcriptParts.join(" ").replace(/\s+/g, " ").trim();
+    if (joined) {
+      this.transcriptFlushed = true;
+      events.push({ type: "transcript", text: joined });
+    }
   }
 
   push(chunk: string): JarvisStreamEvent[] {
@@ -369,13 +379,13 @@ export class JarvisDirectiveStreamParser {
       if (rawLine.startsWith("@TRANSCRIPT")) {
         const transcript = cleanTranscriptText(rawLine.slice("@TRANSCRIPT".length));
         if (transcript) {
-          this.transcriptEmitted = true;
-          events.push({ type: "transcript", text: transcript });
+          this.transcriptParts.push(transcript);
         }
         continue;
       }
 
       if (rawLine.startsWith("@ANSWER")) {
+        this.flushTranscriptIfPending(events);
         this.directiveResolved = true;
         events.push({ type: "directive", directive: { kind: "answer" } });
         const inlineRest = rawLine.slice("@ANSWER".length).trim();
@@ -390,6 +400,7 @@ export class JarvisDirectiveStreamParser {
       }
 
       if (rawLine.startsWith("@DELEGATE")) {
+        this.flushTranscriptIfPending(events);
         this.directiveResolved = true;
         const directive = this.parseDelegateLine(rawLine.slice("@DELEGATE".length).trim());
         events.push({ type: "directive", directive });
@@ -401,6 +412,7 @@ export class JarvisDirectiveStreamParser {
       }
 
       if (rawLine.startsWith("@ACTION")) {
+        this.flushTranscriptIfPending(events);
         this.directiveResolved = true;
         const directive = this.parseActionLine(rawLine.slice("@ACTION".length).trim());
         events.push({ type: "directive", directive });
@@ -412,6 +424,7 @@ export class JarvisDirectiveStreamParser {
       }
 
       if (rawLine.startsWith("@PLAN")) {
+        this.flushTranscriptIfPending(events);
         this.directiveResolved = true;
         const directive = this.parsePlanLine(rawLine.slice("@PLAN".length).trim());
         events.push({ type: "directive", directive });
@@ -422,13 +435,13 @@ export class JarvisDirectiveStreamParser {
         break;
       }
 
-      // If audio was attached and line 1 didn't start with "@", treat line 1 as the spoken transcript
-      // and continue reading line 2 for @ANSWER / @DELEGATE / @ACTION!
-      if (this.expectTranscript && !this.transcriptEmitted) {
-        const transcript = cleanTranscriptText(rawLine);
-        this.transcriptEmitted = true;
-        if (transcript) {
-          events.push({ type: "transcript", text: transcript });
+      // If audio was attached and line does not start with a directive, keep accumulating
+      // spoken transcript lines (models sometimes split multi-sentence speech with timestamps
+      // across 2+ lines before emitting @ANSWER / @DELEGATE / @ACTION / @PLAN).
+      if (this.expectTranscript) {
+        const cleaned = cleanTranscriptText(rawLine);
+        if (cleaned) {
+          this.transcriptParts.push(cleaned);
         }
         continue;
       }
@@ -450,14 +463,16 @@ export class JarvisDirectiveStreamParser {
     this.buffer = "";
 
     if (!this.directiveResolved) {
-      if (remaining.startsWith("@TRANSCRIPT") && !this.transcriptEmitted) {
+      if (remaining.startsWith("@TRANSCRIPT")) {
         const text = cleanTranscriptText(remaining.slice("@TRANSCRIPT".length));
-        if (text) events.push({ type: "transcript", text });
+        if (text) this.transcriptParts.push(text);
+        this.flushTranscriptIfPending(events);
         this.directiveResolved = true;
         events.push({ type: "directive", directive: { kind: "answer" } });
         return events;
       }
       if (remaining.startsWith("@DELEGATE")) {
+        this.flushTranscriptIfPending(events);
         this.directiveResolved = true;
         events.push({
           type: "directive",
@@ -466,6 +481,7 @@ export class JarvisDirectiveStreamParser {
         return events;
       }
       if (remaining.startsWith("@ACTION")) {
+        this.flushTranscriptIfPending(events);
         this.directiveResolved = true;
         events.push({
           type: "directive",
@@ -474,6 +490,7 @@ export class JarvisDirectiveStreamParser {
         return events;
       }
       if (remaining.startsWith("@PLAN")) {
+        this.flushTranscriptIfPending(events);
         this.directiveResolved = true;
         events.push({
           type: "directive",
@@ -482,12 +499,14 @@ export class JarvisDirectiveStreamParser {
         return events;
       }
       if (remaining.startsWith("@ANSWER")) {
+        this.flushTranscriptIfPending(events);
         this.directiveResolved = true;
         events.push({ type: "directive", directive: { kind: "answer" } });
         const rest = remaining.slice("@ANSWER".length).trim();
         if (rest) events.push({ type: "delta", text: rest });
         return events;
       }
+      this.flushTranscriptIfPending(events);
       this.directiveResolved = true;
       events.push({ type: "directive", directive: { kind: "answer" } });
       if (remaining) {
@@ -563,7 +582,7 @@ export class JarvisDirectiveStreamParser {
   }
 
   get hasTranscript(): boolean {
-    return this.expectTranscript && this.transcriptEmitted;
+    return this.expectTranscript && this.transcriptFlushed;
   }
 }
 

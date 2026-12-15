@@ -114,6 +114,22 @@ describe("JarvisDirectiveStreamParser", () => {
     });
   });
 
+  it("merges multi-line voice transcript before @ANSWER without leaking into delta", () => {
+    const parser = new JarvisDirectiveStreamParser({
+      defaultBotId: "cooper",
+      expectTranscript: true,
+    });
+    const events: JarvisStreamEvent[] = [
+      ...parser.push("00:00 what is 9 times 6\n00:02 reply with just the number\n\n@ANSWER\n54"),
+      ...parser.flush(),
+    ];
+    expect(events).toEqual([
+      { type: "transcript", text: "what is 9 times 6 reply with just the number" },
+      { type: "directive", directive: { kind: "answer" } },
+      { type: "delta", text: "54" },
+    ]);
+  });
+
   it("handles voice responses where @TRANSCRIPT is on its own line before the text", () => {
     const parser = new JarvisDirectiveStreamParser({
       defaultBotId: "cooper",

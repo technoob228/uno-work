@@ -8,7 +8,7 @@
  *
  * @module components/uno2/BotShortcutSlot
  */
-import type { ComponentType } from "react";
+import { createElement, type ComponentType } from "react";
 
 import { isElectron } from "../../env";
 import type { BotProfile } from "../../uno2/types";
@@ -38,7 +38,7 @@ export function BotShortcutSlot(props: { readonly bot: BotProfile }) {
     <Uno2Section label="Shortcut" testId="bot-settings-shortcut">
       <Uno2Row
         title={`Call ${props.bot.name} from anywhere`}
-        trailing={<Picker bot={props.bot} />}
+        trailing={createElement(Picker, { bot: props.bot })}
       />
     </Uno2Section>
   );
