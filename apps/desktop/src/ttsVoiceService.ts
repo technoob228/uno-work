@@ -17,19 +17,22 @@ import * as FS from "node:fs";
 import * as Path from "node:path";
 import type { DesktopTtsAudioChunkEvent, DesktopTtsProviderId } from "@t3tools/contracts";
 
-import { normalizeTextForSpeech, SpeechPhraseChunker } from "./ttsSpeechNormalizer.ts";
+import { SpeechPhraseChunker } from "./ttsSpeechNormalizer.ts";
 
 const DEFAULT_ELEVENLABS_MODEL_ID = "eleven_flash_v2_5";
 /**
- * Curated default premade ElevenLabs voices (available on every ElevenLabs
- * account out of the box, all multilingual on `eleven_flash_v2_5` so one voice
- * handles both Russian and English seamlessly):
- * - Sarah (`EXAVITQu4vr4xnSDxMaL`) — calm, crisp female voice
+ * Curated default premade ElevenLabs voices (verified in account, all
+ * multilingual on `eleven_flash_v2_5` so one voice handles both Russian and
+ * English seamlessly):
+ * - Sarah (`EXAVITQu4vr4xnSDxMaL`) — crisp, natural female voice (default)
+ * - Eric (`cjVigY5qzO86Huf0OWal`) — smooth conversational male voice
  * - Brian (`nPczCjzI2devNBz1zQrb`) — deep, resonant male assistant voice
- * - George (`JBFqnCBsd6RMkjVDRZzb`) — warm British male baritone
  */
 export const DEFAULT_ELEVENLABS_VOICE_ID = "EXAVITQu4vr4xnSDxMaL";
 const ELEVENLABS_SAMPLE_RATE = 24_000;
+/** Cap spoken audio on long replies to the first 2–3 sentences; the rest stays visible as text. */
+export const MAX_SPOKEN_SENTENCES = 3;
+export const MAX_SPOKEN_CHARS = 320;
 
 interface ResolvedElevenLabsConfig {
   readonly apiKey: string;
@@ -235,8 +238,10 @@ function createElevenLabsSession(input: {
   readonly emitAudioChunk: (event: DesktopTtsAudioChunkEvent) => void;
   readonly log: (message: string, details?: Record<string, unknown>) => void;
   readonly onFallback: (pendingPhrases: readonly string[], inputFinished: boolean) => void;
+  readonly onFirstAudio?: () => void;
+  readonly onFinal?: () => void;
 }): TtsProviderSession {
-  const { sessionId, config, emitAudioChunk, log, onFallback } = input;
+  const { sessionId, config, emitAudioChunk, log, onFallback, onFirstAudio, onFinal } = input;
   const pendingPhrases: string[] = [];
   const sentPhrases: string[] = [];
   let ws: WebSocket | null = null;
@@ -249,7 +254,8 @@ function createElevenLabsSession(input: {
   const triggerFallback = (reason: string) => {
     if (stopped || fellBack || receivedAnyAudio) return;
     fellBack = true;
-    log("[desktop] elevenlabs tts fallback to system voice", { reason });
+    const safeReason = reason.replaceAll(config.apiKey, "[redacted]").slice(0, 120);
+    log("[desktop] elevenlabs tts fallback to system voice", { reason: safeReason });
     try {
       ws?.close();
     } catch {
@@ -333,7 +339,10 @@ function createElevenLabsSession(input: {
           return;
         }
         if (typeof parsed.audio === "string" && parsed.audio.length > 0) {
-          receivedAnyAudio = true;
+          if (!receivedAnyAudio) {
+            receivedAnyAudio = true;
+            onFirstAudio?.();
+          }
           emitAudioChunk({
             sessionId,
             pcmBase64: parsed.audio,
@@ -348,6 +357,7 @@ function createElevenLabsSession(input: {
             sampleRate: ELEVENLABS_SAMPLE_RATE,
             isFinal: true,
           });
+          onFinal?.();
         }
       } catch {
         // ignore non-JSON frame
@@ -392,10 +402,78 @@ function createElevenLabsSession(input: {
   };
 }
 
+interface ActiveSessionStats {
+  readonly sessionId: string;
+  providerId: "elevenlabs" | "system";
+  readonly modelId: string;
+  readonly voiceId: string;
+  charsSpoken: number;
+  sentencesSpoken: number;
+  truncated: boolean;
+  providerFinished: boolean;
+  usageLogged: boolean;
+  firstPhraseSentAtMs: number | null;
+  firstAudioAtMs: number | null;
+}
+
 export function createTtsVoiceService(deps: TtsVoiceServiceDeps): TtsVoiceService {
   let activeSessionId: string | null = null;
   let activeChunker: SpeechPhraseChunker | null = null;
   let activeProviderSession: TtsProviderSession | null = null;
+  let activeStats: ActiveSessionStats | null = null;
+
+  function logSessionUsage(stats: ActiveSessionStats | null): void {
+    if (!stats || stats.usageLogged || stats.charsSpoken <= 0) return;
+    stats.usageLogged = true;
+    const ttfaMs =
+      stats.firstAudioAtMs !== null && stats.firstPhraseSentAtMs !== null
+        ? Math.max(0, stats.firstAudioAtMs - stats.firstPhraseSentAtMs)
+        : null;
+    deps.log("[desktop] tts reply usage", {
+      provider: stats.providerId,
+      modelId: stats.providerId === "elevenlabs" ? stats.modelId : "macos-say",
+      voiceId: stats.providerId === "elevenlabs" ? stats.voiceId : "system",
+      charsSpoken: stats.charsSpoken,
+      sentencesSpoken: stats.sentencesSpoken,
+      truncated: stats.truncated,
+      ttfaMs,
+    });
+  }
+
+  function pushCappedPhrase(phrase: string): void {
+    if (!activeProviderSession || !activeStats || !phrase.trim()) return;
+    const clean = phrase.trim();
+    if (activeStats.providerFinished) {
+      activeStats.truncated = true;
+      return;
+    }
+    const overSentenceCap = activeStats.sentencesSpoken >= MAX_SPOKEN_SENTENCES;
+    const overCharCap =
+      activeStats.sentencesSpoken >= 1 && activeStats.charsSpoken + clean.length > MAX_SPOKEN_CHARS;
+    if (overSentenceCap || overCharCap) {
+      activeStats.truncated = true;
+      activeStats.providerFinished = true;
+      activeProviderSession.finish();
+      return;
+    }
+    const capped =
+      activeStats.sentencesSpoken === 0 && clean.length > MAX_SPOKEN_CHARS
+        ? `${clean.slice(0, MAX_SPOKEN_CHARS).replace(/\s+\S*$/, "")}.`
+        : clean;
+    if (capped.length < clean.length) {
+      activeStats.truncated = true;
+    }
+    if (activeStats.firstPhraseSentAtMs === null) {
+      activeStats.firstPhraseSentAtMs = Date.now();
+    }
+    activeStats.sentencesSpoken += 1;
+    activeStats.charsSpoken += capped.length;
+    activeProviderSession.pushPhrase(capped);
+    if (activeStats.truncated) {
+      activeStats.providerFinished = true;
+      activeProviderSession.finish();
+    }
+  }
 
   function resolveProvider(): {
     readonly preferred: DesktopTtsProviderId;
@@ -413,8 +491,10 @@ export function createTtsVoiceService(deps: TtsVoiceServiceDeps): TtsVoiceServic
   }
 
   function stop(): void {
+    logSessionUsage(activeStats);
     activeSessionId = null;
     activeChunker = null;
+    activeStats = null;
     if (activeProviderSession) {
       activeProviderSession.stop();
       activeProviderSession = null;
@@ -426,7 +506,21 @@ export function createTtsVoiceService(deps: TtsVoiceServiceDeps): TtsVoiceServic
     const sessionId = `tts-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     activeSessionId = sessionId;
     activeChunker = new SpeechPhraseChunker();
-    const { elevenLabs, active } = resolveProvider();
+    const { elevenLabs, active, voiceId } = resolveProvider();
+    const stats: ActiveSessionStats = {
+      sessionId,
+      providerId: active,
+      modelId: elevenLabs?.modelId ?? DEFAULT_ELEVENLABS_MODEL_ID,
+      voiceId,
+      charsSpoken: 0,
+      sentencesSpoken: 0,
+      truncated: false,
+      providerFinished: false,
+      usageLogged: false,
+      firstPhraseSentAtMs: null,
+      firstAudioAtMs: null,
+    };
+    activeStats = stats;
 
     if (active === "elevenlabs" && elevenLabs) {
       activeProviderSession = createElevenLabsSession({
@@ -434,9 +528,18 @@ export function createTtsVoiceService(deps: TtsVoiceServiceDeps): TtsVoiceServic
         config: elevenLabs,
         emitAudioChunk: deps.emitAudioChunk,
         log: deps.log,
+        onFirstAudio: () => {
+          if (stats.firstAudioAtMs === null) {
+            stats.firstAudioAtMs = Date.now();
+          }
+        },
+        onFinal: () => {
+          logSessionUsage(stats);
+        },
         onFallback: (pendingPhrases, wasFinished) => {
           if (activeSessionId !== sessionId) return;
-          const fallback = createSystemVoiceSession();
+          stats.providerId = "system";
+          const fallback = createSystemVoiceSession(() => logSessionUsage(stats));
           activeProviderSession = fallback;
           for (const phrase of pendingPhrases) {
             fallback.pushPhrase(phrase);
@@ -445,7 +548,7 @@ export function createTtsVoiceService(deps: TtsVoiceServiceDeps): TtsVoiceServic
         },
       });
     } else {
-      activeProviderSession = createSystemVoiceSession();
+      activeProviderSession = createSystemVoiceSession(() => logSessionUsage(stats));
     }
     return sessionId;
   }
@@ -455,28 +558,40 @@ export function createTtsVoiceService(deps: TtsVoiceServiceDeps): TtsVoiceServic
       return;
     }
     for (const phrase of activeChunker.push(delta)) {
-      activeProviderSession.pushPhrase(phrase);
+      pushCappedPhrase(phrase);
     }
   }
 
   function finishStream(sessionId: string): void {
-    if (!sessionId || activeSessionId !== sessionId || !activeChunker || !activeProviderSession) {
+    if (
+      !sessionId ||
+      activeSessionId !== sessionId ||
+      !activeChunker ||
+      !activeProviderSession ||
+      !activeStats
+    ) {
       return;
     }
     const tail = activeChunker.flush();
     if (tail) {
-      activeProviderSession.pushPhrase(tail);
+      pushCappedPhrase(tail);
     }
-    activeProviderSession.finish();
+    if (!activeStats.providerFinished) {
+      activeStats.providerFinished = true;
+      activeProviderSession.finish();
+    }
   }
 
   function speakOnce(text: string): boolean {
-    const spoken = normalizeTextForSpeech(text);
-    if (!spoken) return false;
+    if (!text || !text.trim()) return false;
     const sessionId = startStream();
-    activeProviderSession?.pushPhrase(spoken);
-    activeProviderSession?.finish();
-    return Boolean(sessionId);
+    pushDelta(sessionId, text);
+    finishStream(sessionId);
+    if (!activeStats || activeStats.charsSpoken === 0) {
+      stop();
+      return false;
+    }
+    return true;
   }
 
   return {

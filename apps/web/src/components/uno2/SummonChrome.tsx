@@ -23,10 +23,17 @@ import {
   XIcon,
 } from "lucide-react";
 
+import { useState } from "react";
+
 import type { BotProfile } from "../../uno2/types";
+import { useSummonShortcuts } from "../../uno2/useSummonShortcuts";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
-import { formatSummonShortcutLabel } from "./summonBar.logic";
+import {
+  ELEVENLABS_VOICE_PRESETS,
+  formatSummonShortcutLabel,
+  VOICE_PREVIEW_SAMPLE,
+} from "./summonBar.logic";
 import { BotMonogram, QuietButton } from "./uno2Layout";
 
 export type ScreenCaptureSuccess = Extract<DesktopSummonCaptureResult, { ok: true }>;
@@ -111,6 +118,25 @@ export function SummonTopChrome(props: {
     onDismissPermSetup,
     missingSetupPermissions,
   } = props;
+
+  const [voicePickerOpen, setVoicePickerOpen] = useState(false);
+  const { state: summonState, saving: savingVoice, saveShortcuts } = useSummonShortcuts();
+  const activeVoiceId =
+    summonState?.shortcuts.ttsVoiceId ??
+    summonState?.ttsStatus?.voiceId ??
+    ELEVENLABS_VOICE_PRESETS[0].id;
+  const activeVoicePreset =
+    ELEVENLABS_VOICE_PRESETS.find((preset) => preset.id === activeVoiceId) ??
+    ELEVENLABS_VOICE_PRESETS[0];
+  const elevenLabsReady = Boolean(summonState?.ttsStatus?.elevenLabsConfigured);
+
+  const handleSelectVoice = (voiceId: string) => {
+    if (!summonState?.shortcuts) return;
+    void saveShortcuts({
+      ...summonState.shortcuts,
+      ttsVoiceId: voiceId,
+    });
+  };
 
   return (
     <>
@@ -210,23 +236,40 @@ export function SummonTopChrome(props: {
 
         <div className="no-drag flex shrink-0 items-center gap-1">
           {summonBridge?.speak ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-pressed={voiceReplyEnabled}
-              aria-label={voiceReplyEnabled ? "Mute spoken replies" : "Speak replies aloud"}
-              title={voiceReplyEnabled ? "Voice reply on (click to mute)" : "Speak replies aloud"}
-              data-testid="summon-voice-reply-toggle"
-              onClick={onToggleVoiceReply}
-              className={voiceReplyEnabled ? "text-primary" : "text-muted-foreground"}
-            >
-              {voiceReplyEnabled ? (
-                <Volume2Icon className="size-3.5" />
-              ) : (
-                <VolumeXIcon className="size-3.5" />
-              )}
-            </Button>
+            <div className="flex items-center gap-0.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-pressed={voiceReplyEnabled}
+                aria-label={voiceReplyEnabled ? "Mute spoken replies" : "Speak replies aloud"}
+                title={voiceReplyEnabled ? "Voice reply on (click to mute)" : "Speak replies aloud"}
+                data-testid="summon-voice-reply-toggle"
+                onClick={onToggleVoiceReply}
+                className={voiceReplyEnabled ? "text-primary" : "text-muted-foreground"}
+              >
+                {voiceReplyEnabled ? (
+                  <Volume2Icon className="size-3.5" />
+                ) : (
+                  <VolumeXIcon className="size-3.5" />
+                )}
+              </Button>
+              {voiceReplyEnabled && elevenLabsReady ? (
+                <Button
+                  type="button"
+                  variant={voicePickerOpen ? "secondary" : "ghost"}
+                  size="xs"
+                  aria-expanded={voicePickerOpen}
+                  title="Choose voice"
+                  data-testid="summon-voice-picker-toggle"
+                  onClick={() => setVoicePickerOpen((open) => !open)}
+                  className="gap-0.5 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  <span>{activeVoicePreset.label}</span>
+                  <ChevronDownIcon className="size-3" />
+                </Button>
+              ) : null}
+            </div>
           ) : null}
           {hasExchange ? (
             <Button
@@ -266,6 +309,43 @@ export function SummonTopChrome(props: {
           </Button>
         </div>
       </div>
+
+      {/* Inline voice picker strip */}
+      {voicePickerOpen && voiceReplyEnabled && elevenLabsReady ? (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/35 px-3 py-1.5"
+          data-testid="summon-voice-picker"
+        >
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="pr-1 text-xs text-muted-foreground">Voice:</span>
+            {ELEVENLABS_VOICE_PRESETS.map((preset) => {
+              const selected = preset.id === activeVoiceId;
+              return (
+                <Button
+                  key={preset.id}
+                  type="button"
+                  variant={selected ? "secondary" : "ghost"}
+                  size="xs"
+                  disabled={savingVoice}
+                  title={preset.note}
+                  data-testid={`summon-voice-option-${preset.label.toLowerCase()}`}
+                  onClick={() => handleSelectVoice(preset.id)}
+                >
+                  {preset.label}
+                </Button>
+              );
+            })}
+          </div>
+          <QuietButton
+            type="button"
+            data-testid="summon-voice-preview"
+            onClick={() => void summonBridge?.speak?.(VOICE_PREVIEW_SAMPLE)}
+          >
+            <Volume2Icon className="size-3" />
+            Preview
+          </QuietButton>
+        </div>
+      ) : null}
 
       {/* Inline bot picker strip */}
       {pickerOpen && bots.length > 0 ? (

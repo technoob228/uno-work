@@ -157,3 +157,12 @@ export function extractSummonExchange(
   const botMessages = recent.slice(lastUserIndex + 1).filter((msg) => msg.sender === "bot");
   return { userMessage, botMessages };
 }
+
+export const ELEVENLABS_VOICE_PRESETS = [
+  { id: "EXAVITQu4vr4xnSDxMaL", label: "Sarah", note: "Clear female (default)" },
+  { id: "cjVigY5qzO86Huf0OWal", label: "Eric", note: "Conversational male" },
+  { id: "nPczCjzI2devNBz1zQrb", label: "Brian", note: "Deep assistant male" },
+] as const;
+
+export const VOICE_PREVIEW_SAMPLE =
+  "Привет! Запускаю Claude Code, через пару секунд всё будет готово.";

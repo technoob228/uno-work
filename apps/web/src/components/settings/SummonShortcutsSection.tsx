@@ -26,7 +26,11 @@ import {
 } from "../../uno2/useSummonShortcuts";
 import { useFluidBots } from "../../uno2/useUno2Data";
 import { BotShortcutPickerControl } from "../uno2/BotShortcutSection";
-import { formatSummonShortcutLabel } from "../uno2/summonBar.logic";
+import {
+  ELEVENLABS_VOICE_PRESETS,
+  formatSummonShortcutLabel,
+  VOICE_PREVIEW_SAMPLE,
+} from "../uno2/summonBar.logic";
 import { BotMonogram, QuietButton } from "../uno2/uno2Layout";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
@@ -36,15 +40,6 @@ import type { KeyRow } from "./KeyboardSettings.logic";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 
 type RecordingTarget = "toggle" | "voice" | "screen" | `bot:${string}`;
-
-const ELEVENLABS_VOICE_PRESETS = [
-  { id: "EXAVITQu4vr4xnSDxMaL", label: "Sarah", note: "Clear female" },
-  { id: "nPczCjzI2devNBz1zQrb", label: "Brian", note: "Deep male" },
-  { id: "JBFqnCBsd6RMkjVDRZzb", label: "George", note: "Warm baritone" },
-] as const;
-
-const VOICE_PREVIEW_SAMPLE =
-  "Привет! Запускаю Claude Code, через пару секунд всё будет готово.";
 
 function defaultQuickBarShortcuts() {
   if (isMacPlatform(typeof navigator !== "undefined" ? navigator.platform : "")) {
