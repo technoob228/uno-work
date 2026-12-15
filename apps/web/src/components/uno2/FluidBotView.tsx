@@ -529,6 +529,7 @@ export function FluidBotView(props: {
     isError,
     isFetching,
     error: botsError,
+    connecting,
     authRequired,
     keyRejected,
     baseUrl,
@@ -1214,7 +1215,14 @@ export function FluidBotView(props: {
                   </TextAction>
                 </p>
               ) : null}
-              {isLoading ? null : authRequired ? (
+              {isLoading ? null : connecting && !activeBot ? (
+                <div
+                  className="mx-auto mt-[18vh] flex max-w-[360px] flex-col items-center gap-2 text-center"
+                  data-testid="bot-service-connecting"
+                >
+                  <p className="text-sm text-muted-foreground">Connecting your bots…</p>
+                </div>
+              ) : authRequired ? (
                 viaProxy ? (
                   <SessionEndedCard />
                 ) : (

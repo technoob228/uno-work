@@ -12,10 +12,13 @@
  */
 import { useEffect, useState } from "react";
 
+import { accountRequest } from "../account/unoAccount";
 import {
   buildFluidBotsAuthHeaders,
+  DESKTOP_ACCOUNT_BOTS_BASE_URL,
   FLUID_BOTS_PROXY_PATH,
   getSharedFluidBotsClient,
+  isDesktopAccountBotsBaseUrl,
   isProxyBotsBaseUrl,
 } from "./fluidBotsClient";
 
@@ -151,6 +154,17 @@ export async function fetchBotArtifactImageUrl(
   });
 
   const promise = (async () => {
+    if (
+      isDesktopAccountBotsBaseUrl(baseUrl) &&
+      fetchUrl.startsWith(`${DESKTOP_ACCOUNT_BOTS_BASE_URL}/`)
+    ) {
+      const payload = (await accountRequest("GET", fetchUrl)) as { readonly dataUrl?: unknown } | null;
+      if (typeof payload?.dataUrl !== "string" || !payload.dataUrl.startsWith("data:image/")) {
+        throw new Error("Unexpected bot artifact image response");
+      }
+      setCachedObjectUrl(key, payload.dataUrl);
+      return payload.dataUrl;
+    }
     const response = await fetchImpl(fetchUrl, {
       method: "GET",
       headers,

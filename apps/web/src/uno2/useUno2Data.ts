@@ -21,7 +21,9 @@ import { patchBotStreamCache } from "./botStreamState";
 import {
   clearFluidBotsApiKey,
   getSharedFluidBotsClient,
+  isDesktopAccountBotsBaseUrl,
   isFluidBotsAuthRequiredError,
+  isFluidBotsConnectingError,
   saveFluidBotsApiKey,
 } from "./fluidBotsClient";
 import type {
@@ -106,9 +108,9 @@ export function writeLastBotId(botId: string): void {
 
 // ── Fluid Bots hooks ──────────────────────────────────────────────────────────
 
-/** A refused key is not a hiccup: show the key card at once, no retries. */
+/** A refused key or rollout-connecting state should not spam immediate retries. */
 function retryUnlessAuth(failureCount: number, error: unknown): boolean {
-  return !isFluidBotsAuthRequiredError(error) && failureCount < 2;
+  return !isFluidBotsAuthRequiredError(error) && !isFluidBotsConnectingError(error) && failureCount < 2;
 }
 
 // Every queryFn asks for the shared client at call time, so a freshly entered
@@ -121,16 +123,22 @@ export function useFluidBots(options: { readonly enabled?: boolean } = {}) {
     queryFn: () => getSharedFluidBotsClient().listBots(),
     staleTime: 15_000,
     retry: retryUnlessAuth,
+    refetchInterval: (q) => (isFluidBotsConnectingError(q.state.error) ? 5_000 : false),
     enabled: options.enabled ?? true,
   });
   const client = getSharedFluidBotsClient();
-  const authError = isFluidBotsAuthRequiredError(query.error) ? query.error : null;
+  const baseUrl = client.getBaseUrl();
+  const desktopAccountProxy = isDesktopAccountBotsBaseUrl(baseUrl);
+  const connecting = isFluidBotsConnectingError(query.error);
+  const authError =
+    !desktopAccountProxy && isFluidBotsAuthRequiredError(query.error) ? query.error : null;
   return {
     ...query,
     bots: query.data ?? [],
     mode: client.getMode(),
-    baseUrl: client.getBaseUrl(),
+    baseUrl,
     hasApiKey: client.getApiKey() !== null,
+    connecting,
     authRequired: authError !== null,
     keyRejected: authError?.keyRejected ?? false,
   };

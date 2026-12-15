@@ -180,10 +180,43 @@ const ALLOWED: ReadonlyArray<{ method: string; pattern: RegExp; query?: RegExp }
   { method: "PUT", pattern: /^\/api\/v1\/boxes\/\d+\/exit-ip$/ },
   { method: "GET", pattern: /^\/api\/v1\/boxes\/\d+\/egress-proxy$/ },
   { method: "PUT", pattern: /^\/api\/v1\/boxes\/\d+\/egress-proxy$/ },
+  // Uno Work 2.0 Fluid Bots proxy on the console (same server-side bots key
+  // as `/_bots` on web, authenticated by the desktop token).
+  { method: "GET", pattern: /^\/api\/v1\/work\/bots\/health$/ },
+  {
+    method: "GET",
+    pattern: /^\/api\/v1\/work\/bots\/v1\/[A-Za-z0-9_./:%-]{1,256}$/,
+    query: /^[A-Za-z0-9_=&.%+-]{0,512}$/,
+  },
+  {
+    method: "POST",
+    pattern: /^\/api\/v1\/work\/bots\/v1\/[A-Za-z0-9_./:%-]{1,256}$/,
+    query: /^[A-Za-z0-9_=&.%+-]{0,512}$/,
+  },
+  {
+    method: "PATCH",
+    pattern: /^\/api\/v1\/work\/bots\/v1\/[A-Za-z0-9_./:%-]{1,256}$/,
+    query: /^[A-Za-z0-9_=&.%+-]{0,512}$/,
+  },
+  {
+    method: "DELETE",
+    pattern: /^\/api\/v1\/work\/bots\/v1\/[A-Za-z0-9_./:%-]{1,256}$/,
+    query: /^[A-Za-z0-9_=&.%+-]{0,512}$/,
+  },
 ];
 
 export function isAllowedAccountRequest(method: string, path: string): boolean {
-  if (path.includes("#") || path.includes("..")) return false;
+  const lower = path.toLowerCase();
+  if (
+    path.includes("#") ||
+    path.includes("..") ||
+    lower.includes("%2e") ||
+    path.includes("\\") ||
+    lower.includes("%5c") ||
+    lower.includes("%00")
+  ) {
+    return false;
+  }
   const mark = path.indexOf("?");
   const pathname = mark === -1 ? path : path.slice(0, mark);
   const query = mark === -1 ? undefined : path.slice(mark + 1);
@@ -360,15 +393,24 @@ export class UnoAccountService {
       },
       ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),
     });
-    const text = await response.text();
-    let body: unknown = text;
-    try {
-      body = text ? JSON.parse(text) : null;
-    } catch {
-      // not JSON
+    const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+    let body: unknown;
+    if (contentType.startsWith("image/")) {
+      const mime = contentType.split(";")[0]?.trim() || "image/png";
+      const bytes = Buffer.from(await response.arrayBuffer());
+      body = { dataUrl: `data:${mime};base64,${bytes.toString("base64")}` };
+    } else {
+      const text = await response.text();
+      body = text;
+      try {
+        body = text ? JSON.parse(text) : null;
+      } catch {
+        // not JSON
+      }
     }
     // A revoked or deleted token: forget it so the app offers "Sign in" again.
-    if (response.status === 401) this.write(null);
+    // Never wipe the desktop login on a bots upstream 401.
+    if (response.status === 401 && !input.path.startsWith("/api/v1/work/bots/")) this.write(null);
     return { status: response.status, body };
   }
 }

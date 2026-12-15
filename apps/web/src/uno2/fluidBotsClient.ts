@@ -18,8 +18,12 @@
  *
  * @module uno2/fluidBotsClient
  */
-import { isElectron } from "../env";
-import { isStageChannel } from "../unoChannel";
+import {
+  AccountHttpError,
+  AccountSignInRequiredError,
+  accountRequest,
+  accountTransport,
+} from "../account/unoAccount";
 import { isWebApp } from "../webMode";
 import type { FluidBotsClient } from "./fluidBotsApi";
 import { createDemoFluidBotsStore } from "./fluidBotsDemo";
@@ -56,7 +60,7 @@ export { createDemoFluidBotsStore } from "./fluidBotsDemo";
 export const FLUID_BOTS_URL_STORAGE_KEY = "uno2:fluid-bots-url";
 export const FLUID_BOTS_KEY_STORAGE_KEY = "uno2:fluid-bots-key";
 export const FLUID_BOTS_PROXY_PATH = "/_bots";
-export const STAGE_DESKTOP_FLUID_BOTS_URL = "https://uno-fluid-bot.spark.uno4.me";
+export const DESKTOP_ACCOUNT_BOTS_BASE_URL = "/api/v1/work/bots";
 export const FLUID_BOTS_REQUEST_TIMEOUT_MS = 180_000;
 
 /** Auth headers shared by JSON requests and authenticated artifact fetches. */
@@ -107,6 +111,25 @@ export class FluidBotsAuthRequiredError extends Error {
 
 export function isFluidBotsAuthRequiredError(error: unknown): error is FluidBotsAuthRequiredError {
   return error instanceof FluidBotsAuthRequiredError;
+}
+
+/** The desktop bots proxy on the console is still connecting / rolling out. */
+export class FluidBotsConnectingError extends Error {
+  readonly status: number | null;
+  constructor(status: number | null = null) {
+    super("Connecting your bots…");
+    this.name = "FluidBotsConnectingError";
+    this.status = status;
+  }
+}
+
+export function isFluidBotsConnectingError(error: unknown): error is FluidBotsConnectingError {
+  return error instanceof FluidBotsConnectingError;
+}
+
+/** True when desktop routes Fluid Bots through the console with the signed-in desktop token. */
+export function isDesktopAccountBotsBaseUrl(baseUrl: string | null | undefined): boolean {
+  return baseUrl === DESKTOP_ACCOUNT_BOTS_BASE_URL;
 }
 
 export interface FluidBotsClientOptions {
@@ -284,8 +307,8 @@ export function resolveFluidBotsBaseUrl(explicit?: string | null): string | null
   });
   if (proxyBase) return proxyBase;
 
-  if (isElectron && isStageChannel() && !isDemoModeRequested()) {
-    return STAGE_DESKTOP_FLUID_BOTS_URL;
+  if (accountTransport() === "desktop" && !isDemoModeRequested()) {
+    return DESKTOP_ACCOUNT_BOTS_BASE_URL;
   }
 
   return null;
@@ -403,6 +426,45 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
     if (!baseUrl) {
       mode = "demo";
       return fallback();
+    }
+    if (isDesktopAccountBotsBaseUrl(baseUrl)) {
+      const method = ((init.method ?? "GET").toUpperCase() || "GET") as
+        | "GET"
+        | "POST"
+        | "PATCH"
+        | "DELETE";
+      let parsedBody: unknown = undefined;
+      if (typeof init.body === "string" && init.body.length > 0) {
+        try {
+          parsedBody = JSON.parse(init.body);
+        } catch {
+          parsedBody = init.body;
+        }
+      } else if (init.body !== undefined) {
+        parsedBody = init.body;
+      }
+      try {
+        const result = await accountRequest(method, `${DESKTOP_ACCOUNT_BOTS_BASE_URL}${path}`, parsedBody);
+        mode = "live";
+        return result as T;
+      } catch (error) {
+        mode = "live";
+        if (error instanceof AccountSignInRequiredError) {
+          throw new FluidBotsConnectingError(401);
+        }
+        if (error instanceof AccountHttpError) {
+          if (
+            error.status === 404 ||
+            error.status === 502 ||
+            error.status === 503 ||
+            error.status === 504
+          ) {
+            throw new FluidBotsConnectingError(error.status);
+          }
+          throw error;
+        }
+        throw new FluidBotsConnectingError(null);
+      }
     }
     const headers = buildFluidBotsAuthHeaders({
       viaProxy,

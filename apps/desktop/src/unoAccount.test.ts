@@ -173,6 +173,17 @@ describe("UnoAccountService", () => {
     expect(isAllowedAccountRequest("GET", "/api/v1/work/connectors")).toBe(true);
     expect(isAllowedAccountRequest("POST", "/api/v1/work/connectors/gmail/start")).toBe(true);
     expect(isAllowedAccountRequest("GET", "/api/v1/exit-ip")).toBe(true);
+    // Uno Work 2.0 Fluid Bots desktop proxy through the console.
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/bots/health")).toBe(true);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/bots/v1/bots")).toBe(true);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/bots/v1/bots/cooper/stream?limit=50")).toBe(
+      true,
+    );
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/bots/v1/bots/cooper/messages")).toBe(true);
+    expect(isAllowedAccountRequest("PATCH", "/api/v1/work/bots/v1/bots/cooper")).toBe(true);
+    expect(isAllowedAccountRequest("DELETE", "/api/v1/work/bots/v1/bots/cooper")).toBe(true);
+    expect(isAllowedAccountRequest("PUT", "/api/v1/work/bots/v1/bots/cooper")).toBe(false);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/bots/v1/%2e%2e/tokens")).toBe(false);
     expect(isAllowedAccountRequest("DELETE", "/api/v1/account/goal")).toBe(false);
     // Machine class (19.11): read only — the class goes with the launch.
     expect(isAllowedAccountRequest("GET", "/api/v1/account/machine-class")).toBe(true);

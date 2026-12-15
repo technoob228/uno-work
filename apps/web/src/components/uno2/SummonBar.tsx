@@ -106,7 +106,7 @@ export function SummonBar() {
   const {
     bots,
     isLoading: botsLoading,
-    authRequired: botsAuthRequired,
+    connecting: botsConnecting,
   } = useFluidBots({ enabled: !needsUnoSignIn });
 
   const [selectedBotId, setSelectedBotId] = useState<string | null>(() => readLastBotId());
@@ -879,12 +879,9 @@ export function SummonBar() {
         className="flex flex-col overflow-hidden rounded-2xl border border-border/90 bg-card/96 text-card-foreground shadow-2xl backdrop-blur-xl"
         data-testid="summon-bar"
       >
-        {botsAuthRequired ? (
+        {botsConnecting ? (
           <div className="flex items-center justify-between gap-3 border-b border-border/70 px-3.5 py-2 text-xs text-muted-foreground">
-            <span>Connect your bots in Uno Work to send messages here.</span>
-            <QuietButton type="button" onClick={handleOpenInMain}>
-              Open Uno Work
-            </QuietButton>
+            <span>Connecting your bots…</span>
           </div>
         ) : null}
         {/* Top strip: bot selector + live indicators + Open in Uno Work */}

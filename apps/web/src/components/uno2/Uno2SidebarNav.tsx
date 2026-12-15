@@ -71,7 +71,6 @@ import {
   type Uno2TopEntityId,
 } from "../../uno2/sidebar2.logic";
 import { useUnifiedNeedsYouCount } from "../../uno2/useUnifiedNeedsYou";
-import { isProxyBotsBaseUrl } from "../../uno2/fluidBotsClient";
 import { readLastBotId, useAllBotTasksMap, useFluidBots } from "../../uno2/useUno2Data";
 import { useOpenFilesInPanel } from "../files/filesPanelTab";
 import { PlaceIcon, usePlaceNamesFit } from "../sidebar/SidebarDParts";
@@ -149,7 +148,9 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
     void navigate({ to: item.to });
   };
 
-  const botsUnavailable = botsQuery.isError && !botsQuery.authRequired && bots.length === 0;
+  const botsConnecting = botsQuery.connecting && bots.length === 0;
+  const botsUnavailable =
+    botsQuery.isError && !botsQuery.authRequired && !botsQuery.connecting && bots.length === 0;
 
   // Developer preset: Threads in reach (open until the person folds it).
   const workbenchExpanded = resolveWorkbenchExpanded({
@@ -229,7 +230,14 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
         />
       </div>
 
-      {botsQuery.authRequired ? (
+      {botsConnecting ? (
+        <div
+          className="flex h-[var(--uno-row-h,2rem)] items-center gap-2 px-2 text-xs text-muted-foreground"
+          data-testid="uno2-bots-connecting"
+        >
+          <span className="min-w-0 flex-1 truncate">Connecting your bots…</span>
+        </div>
+      ) : botsQuery.authRequired ? (
         <button
           type="button"
           onClick={() => {
@@ -239,9 +247,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
           data-testid="uno2-bots-sign-in"
           className={cn(ROW_CLASS, "text-muted-foreground hover:bg-sidebar-row-hover")}
         >
-          <span className="min-w-0 flex-1 truncate">
-            {isProxyBotsBaseUrl(botsQuery.baseUrl) ? "Sign in required" : "Bot access key"}
-          </span>
+          <span className="min-w-0 flex-1 truncate">Sign in required</span>
         </button>
       ) : botsUnavailable ? (
         <div

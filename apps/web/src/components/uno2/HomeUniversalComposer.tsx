@@ -62,6 +62,7 @@ export function defaultComposerTarget(
 function BotTargetStrip(props: {
   readonly bots: readonly BotProfile[];
   readonly value: string;
+  readonly botsConnecting?: boolean;
   readonly botsUnavailable: boolean;
   readonly onOpenBot: (botId: string) => void;
   readonly onDirect: (direct: boolean) => void;
@@ -140,7 +141,9 @@ function BotTargetStrip(props: {
         <span className="hidden sm:inline">Direct thread</span>
         <span className="sm:hidden">Direct</span>
       </button>
-      {props.botsUnavailable ? (
+      {props.botsConnecting ? (
+        <span className="text-xs text-muted-foreground">Connecting your bots…</span>
+      ) : props.botsUnavailable ? (
         <span className="text-xs text-muted-foreground">Bots unreachable</span>
       ) : null}
     </div>
@@ -155,9 +158,9 @@ export function HomeUniversalComposer(props: {
 }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { bots, isLoading, isError, authRequired } = useFluidBots();
+  const { bots, isLoading, isError, connecting, authRequired } = useFluidBots();
   const { sendMessage } = useBotMutations();
-  const liveBots = isError || authRequired ? [] : bots;
+  const liveBots = isError || authRequired || connecting ? [] : bots;
   const [direct, setDirect] = useState(false);
   const [draft, setDraft] = useState("");
 
@@ -191,7 +194,8 @@ export function HomeUniversalComposer(props: {
     <BotTargetStrip
       bots={liveBots}
       value={bot ? bot.id : DIRECT_THREAD}
-      botsUnavailable={isError || authRequired}
+      botsConnecting={connecting}
+      botsUnavailable={!connecting && (isError || authRequired)}
       onOpenBot={openBot}
       onDirect={setDirect}
     />
