@@ -29,7 +29,8 @@ import { computerState, type ComputerState } from "../../uno2/computerState.logi
 import { evaluateHandProtocolCompatibility } from "../../uno2/handProtocol";
 import { summarizeComputersForSidebar } from "../../uno2/sidebar2.logic";
 import type { ComputerHandKind, ConnectedComputer } from "../../uno2/types";
-import { useConnectedComputersSummary, useThinHandsStore } from "../../uno2/useUno2Data";
+import { useVisibleComputersSummary } from "../../uno2/baseHosts";
+import { useThinHandsStore } from "../../uno2/useUno2Data";
 import { Menu, MenuItem, MenuPopup, MenuSeparator } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { ConnectComputerDialog } from "./ConnectComputerDialog";
@@ -183,7 +184,7 @@ function ComputerRow(props: {
 
 export function ComputersView() {
   const navigate = useNavigate();
-  const { computers, ephemeralRunningCount, archivedCount } = useConnectedComputersSummary();
+  const { computers, ephemeralRunningCount, archivedCount } = useVisibleComputersSummary();
   const background = describeBackgroundBoxes({ ephemeralRunningCount, archivedCount });
   const removeHand = useThinHandsStore((state) => state.removeHand);
   const [connectOpen, setConnectOpen] = useState(false);

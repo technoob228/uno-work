@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   autoSetup,
   botExtraRules,
+  botAiFollow,
   botFollowsAccount,
   botRulesFromSetup,
   buildYourAi,
@@ -393,8 +394,8 @@ describe("A bot's setup: the account's by default, its own after a pick", () => 
   const plans = [plan({ key: "src:w", family: "claude", account: "work", sourceId: "w" })];
   const account = autoSetup(plans, DEFAULT_ACCOUNT_AI_PREFS);
 
-  it("follows the account with no rows, marked rows, or the old Opus/Opus/Fable defaults", () => {
-    expect(botFollowsAccount(undefined)).toBe(true);
+  it("follows the account only with marked rows; no rows or the old Opus/Opus/Fable are its own", () => {
+    expect(botFollowsAccount(undefined)).toBe(false);
     expect(botFollowsAccount(botRulesFromSetup(account, plans, { followsAccount: true }))).toBe(
       true,
     );
@@ -422,7 +423,15 @@ describe("A bot's setup: the account's by default, its own after a pick", () => 
       },
       { task_type: "UI work", tier: "deep" },
     ];
-    expect(botFollowsAccount(old)).toBe(true);
+    expect(botFollowsAccount(old)).toBe(false);
+    expect(botAiFollow(old, account, plans)).toBe("own");
+    expect(
+      botAiFollow(botRulesFromSetup(account, plans, { followsAccount: true }), account, plans),
+    ).toBe("account");
+    // Put on the account's while it had other plans: shown as behind, never rewritten here.
+    expect(
+      botAiFollow(botRulesFromSetup(account, [], { followsAccount: true }), account, plans),
+    ).toBe("behind");
     expect(botExtraRules(old).map((rule) => rule.task_type)).toEqual(["UI work"]);
   });
 

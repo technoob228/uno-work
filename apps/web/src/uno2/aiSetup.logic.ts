@@ -12,8 +12,9 @@
  *   has, the person never has to set it. With two plans or more, one question:
  *   how to juggle them ({@link JuggleMode}). "Change" overrides a row.
  * - **A bot's own setup**: the same three rows stored as the bot service's
- *   `routing_rules` ({@link botRulesFromSetup}); by default a bot follows the
- *   account ({@link botFollowsAccount}).
+ *   `routing_rules` ({@link botRulesFromSetup}); a new bot follows the
+ *   account ({@link botFollowsAccount}). Opening a screen never rewrites a
+ *   bot: it is rewritten only by a person's pick.
  * - **Model groups** ({@link modelGroupsForRole}): a picker shows models by
  *   where they come from — each plan with its account name, and Uno AI.
  * - **Usage** ({@link summarizeUsage}): only what is really stored.
@@ -198,6 +199,8 @@ export interface YourAiPlan {
   readonly title: string;
   /** Whose account: `work`, `personal`, an email; null — not said. */
   readonly account: string | null;
+  /** The signed-in email behind it, when known (to name a thread's sign-in the same way). */
+  readonly email?: string | null;
   readonly state: YourAiState;
   /** While resting: when it is back. */
   readonly restingUntil: string | null;
@@ -256,7 +259,18 @@ function sourcePlace(source: AISource, computers: readonly HostComputer[]): Your
   return { kind: "computer", name, environmentId: computer?.environmentId ?? null };
 }
 
-/** `Claude · Work Max` → `Claude Max`, account `work`. */
+/** Words that name a plan's tier, never whose account it is. */
+const PLAN_TIER_WORD = /^(free|plus|pro|max|ultra|team|business|enterprise|standard|\d+x)$/i;
+
+const capitalize = (word: string) =>
+  /^\d/.test(word) ? word : word.charAt(0).toUpperCase() + word.slice(1);
+
+/**
+ * `Claude · Work Max` → `Claude Max`, account `work`. A tag that only names
+ * the tier (`pro`, `max 20x`, `ultra`) is not an account: it goes into the
+ * title when the title lacks it, and no account is shown — never
+ * "Claude Max 20x (max 20x)" or "ChatGPT Pro pro".
+ */
 function sourceTitle(
   source: AISource,
   family: AiFamily,
@@ -264,14 +278,30 @@ function sourceTitle(
   const [, ...rest] = source.label.split(" · ");
   const detail = rest.join(" · ").trim();
   const tag = source.account_tag.trim().toLowerCase();
-  const plan = detail
+  const tagWords = tag.split(/\s+/).filter(Boolean);
+  const tierTag = tagWords.length > 0 && tagWords.every((word) => PLAN_TIER_WORD.test(word));
+  const words = detail
     .split(/\s+/)
-    .filter((word) => word && word.toLowerCase() !== tag)
-    .join(" ");
-  return {
-    title: plan ? `${AI_FAMILY_NAME[family]} ${plan}` : AI_FAMILY_NAME[family],
-    account: tag || null,
-  };
+    .filter((word) => word && (tierTag || word.toLowerCase() !== tag));
+  const have = new Set(words.map((word) => word.toLowerCase()));
+  if (tierTag) {
+    for (const word of tagWords) if (!have.has(word)) words.push(capitalize(word));
+  }
+  const plan = words.join(" ");
+  const title = plan ? `${AI_FAMILY_NAME[family]} ${plan}` : AI_FAMILY_NAME[family];
+  return { title, account: tierTag ? null : planAccount(title, tag) };
+}
+
+/**
+ * Whose plan, only when it says something the title doesn't: `work`,
+ * `personal`, an email — not the title's own words again.
+ */
+export function planAccount(title: string, account: string | null | undefined): string | null {
+  const text = account?.trim() ?? "";
+  if (!text) return null;
+  const titleWords = new Set(title.toLowerCase().split(/\s+/));
+  const words = text.toLowerCase().split(/\s+/);
+  return words.every((word) => titleWords.has(word) || PLAN_TIER_WORD.test(word)) ? null : text;
 }
 
 const lower = (value: string | null | undefined) => value?.trim().toLowerCase() || null;
@@ -355,6 +385,7 @@ export function buildYourAi(input: {
       family,
       title: plan?.plan && title === AI_FAMILY_NAME[family] ? `${title} ${plan.plan}` : title,
       account,
+      email,
       state: state === "ready" && plan?.fullUntil !== undefined ? "resting" : state,
       restingUntil: state === "resting" ? source.cooldown_until : (plan?.fullUntil ?? null) || null,
       place,
@@ -474,6 +505,7 @@ function foundPlan(input: {
       ? `${AI_FAMILY_NAME[input.family]} ${input.planName}`
       : AI_FAMILY_NAME[input.family],
     account: input.email,
+    email: input.email,
     state: full ? "resting" : "ready",
     restingUntil: full ? (input.numbers?.fullUntil ?? null) : null,
     place: input.place,
@@ -487,7 +519,35 @@ function foundPlan(input: {
 
 /** `Claude Max (work)`: the plan and whose it is, for pickers and lines. */
 export function planSourceLabel(plan: Pick<YourAiPlan, "title" | "account">): string {
-  return plan.account ? `${plan.title} (${plan.account})` : plan.title;
+  const account = planAccount(plan.title, plan.account);
+  return account ? `${plan.title} (${account})` : plan.title;
+}
+
+/**
+ * A sign-in named the way every picker names it (`planSourceLabel`): the
+ * person's plan it belongs to — by its email, else the only plan of that
+ * family — or the family with the email when no plan is known.
+ */
+export function signInSourceLabel(
+  family: AiFamily,
+  email: string | null,
+  plans: readonly YourAiPlan[] = [],
+): string {
+  return planSourceLabel(signInPlan(family, email, plans));
+}
+
+function signInPlan(
+  family: AiFamily,
+  email: string | null,
+  plans: readonly YourAiPlan[],
+): Pick<YourAiPlan, "title" | "account"> {
+  const same = plans.filter((plan) => plan.family === family);
+  const mail = lower(email);
+  const match =
+    (mail
+      ? same.find((plan) => lower(plan.email) === mail || lower(plan.account) === mail)
+      : undefined) ?? (same.length === 1 && (!mail || !same[0]!.email) ? same[0] : undefined);
+  return match ?? { title: AI_FAMILY_NAME[family], account: email };
 }
 
 // ── How Uno uses them ────────────────────────────────────────────────────────
@@ -652,6 +712,8 @@ export interface ModelGroup {
   /** `uno` or a plan's key. */
   readonly source: string;
   readonly label: string;
+  /** The label without whose account (`Claude Max 20x`), for a line short on room. */
+  readonly shortLabel?: string;
   /** Why it can't be picked now (`Resting`, `Sign in needed`); null — it can. */
   readonly unavailable: string | null;
   readonly models: readonly AiModelOption[];
@@ -688,6 +750,7 @@ export function modelGroupsForRole(
       (plan): ModelGroup => ({
         source: plan.key,
         label: planSourceLabel(plan),
+        shortLabel: plan.title,
         unavailable: STATE_WORDS[plan.state],
         models: plan.models,
       }),
@@ -762,22 +825,36 @@ export function botExtraRules(rules: readonly BotRoutingRule[] | undefined): Bot
 }
 
 /**
- * A bot follows the account's setup unless it has its own: no rows at all,
- * rows marked as the account's, or the rows every bot got before (Opus, Opus,
- * Fable — nobody picked those).
+ * A bot follows the account only when the person said so: every one of its
+ * three rows carries the account's mark — set by "Same as account" or when
+ * the bot was made. Rows without the mark (older bots' Opus/Opus/Fable, rows
+ * set by hand) are the bot's own until the person picks "Same as account";
+ * a bot with no rows has nothing of the account's either.
  */
 export function botFollowsAccount(rules: readonly BotRoutingRule[] | undefined): boolean {
   const rows = roleRules(rules);
-  if (rows.length === 0) return true;
-  if (rows.every((rule) => rule.note === FOLLOWS_ACCOUNT_NOTE)) return true;
-  const modelOf = (id: AiRole) =>
-    routingModelOf(rows.find((rule) => rule.task_type.trim().toLowerCase() === id)?.model);
-  return (
-    rows.every((rule) => !rule.note && !rule.source_id) &&
-    modelOf("chat") === "opus" &&
-    modelOf("work") === "opus" &&
-    modelOf("hard") === "fable"
-  );
+  return rows.length > 0 && rows.every((rule) => rule.note === FOLLOWS_ACCOUNT_NOTE);
+}
+
+/**
+ * What a bot's "How it works" line says, without writing anything:
+ * - `account` — it follows the account and runs on what the account says now;
+ * - `behind` — it was put on the account's, but the account's setup has
+ *   changed since (a plan added or resting) and the bot still has the old rows;
+ * - `own` — its own rows (or none): the person never put it on the account's.
+ * Only a person's action rewrites a bot (`useAiSetup.ts`).
+ */
+export type BotAiFollow = "account" | "behind" | "own";
+
+export function botAiFollow(
+  rules: readonly BotRoutingRule[] | undefined,
+  account: AiSetup,
+  plans: readonly YourAiPlan[],
+): BotAiFollow {
+  if (!botFollowsAccount(rules)) return "own";
+  return sameRoleRules(rules, botRulesFromSetup(account, plans, { followsAccount: true }))
+    ? "account"
+    : "behind";
 }
 
 const HARNESS_FAMILY: Readonly<Record<BotHarnessKind, AiFamily>> = {
@@ -838,6 +915,7 @@ export function sameRoleRules(
           rule.model ?? "",
           rule.harness ?? "",
           rule.executor ?? "",
+          rule.source_id ?? "",
           rule.note ?? "",
         ])
         .toSorted(),
@@ -905,6 +983,8 @@ export function summarizeUsage(input: {
   readonly tasks: readonly UsageTask[];
   readonly signIns: readonly ComputerSignIn[];
   readonly sinceMs: number;
+  /** The person's plans: a sign-in is named as in every picker (`signInSourceLabel`). */
+  readonly plans?: readonly YourAiPlan[];
 }): UsageSummary {
   const recent = <T extends { readonly createdAt: string }>(items: readonly T[]) =>
     items.filter((item) => {
@@ -925,7 +1005,7 @@ export function summarizeUsage(input: {
       : (listed?.name ?? (thread.model ? modelLabel(thread.model) : "Default model"));
     const family = signIn ? familyOfDriver(signIn.driver) : null;
     const where = family
-      ? `${AI_FAMILY_NAME[family]}${signIn?.email ? ` (${signIn.email})` : ""}`
+      ? signInSourceLabel(family, signIn?.email ?? null, input.plans)
       : signIn?.driver === "uno" || thread.instanceId === "uno"
         ? "Uno AI"
         : null;
@@ -960,7 +1040,10 @@ export interface ThreadAgent {
  * that is off or not installed isn't offered; one not signed in is shown
  * greyed with why. Sonnet never.
  */
-export function threadModelGroups(agents: readonly ThreadAgent[]): readonly ModelGroup[] {
+export function threadModelGroups(
+  agents: readonly ThreadAgent[],
+  plans: readonly YourAiPlan[] = [],
+): readonly ModelGroup[] {
   return agents
     .filter((agent) => agent.enabled && agent.installed && agent.models.length > 0)
     .map((agent): ModelGroup & { readonly ready: boolean } => {
@@ -972,7 +1055,13 @@ export function threadModelGroups(agents: readonly ThreadAgent[]): readonly Mode
           agent.driver === "uno"
             ? "Uno AI"
             : family
-              ? `${AI_FAMILY_NAME[family]}${agent.email ? ` (${agent.email})` : ""}`
+              ? signInSourceLabel(family, agent.email, plans)
+              : agent.displayName,
+        shortLabel:
+          agent.driver === "uno"
+            ? "Uno AI"
+            : family
+              ? signInPlan(family, agent.email, plans).title
               : agent.displayName,
         unavailable: ready ? null : "Sign in needed",
         models: agent.models
@@ -986,9 +1075,15 @@ export function threadModelGroups(agents: readonly ThreadAgent[]): readonly Mode
 }
 
 /** `Opus 5.5 · Claude (misha@…)` for a thread's pick; null — not in the groups. */
-export function threadPickLine(groups: readonly ModelGroup[], pick: AiPick | null): string | null {
+export function threadPickLine(
+  groups: readonly ModelGroup[],
+  pick: AiPick | null,
+  options: { readonly short?: boolean } = {},
+): string | null {
   if (!pick) return null;
   const group = groups.find((item) => item.source === pick.source);
   const model = group?.models.find((item) => item.id === pick.model);
-  return group && model ? `${model.label} · ${group.label}` : null;
+  if (!group || !model) return null;
+  const source = options.short ? (group.shortLabel ?? group.label) : group.label;
+  return `${model.label} · ${source}`;
 }

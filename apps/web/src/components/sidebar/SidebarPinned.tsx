@@ -338,9 +338,7 @@ function PinLinkDialog({
       <DialogPopup className="max-w-sm">
         <DialogHeader>
           <DialogTitle>Pin a link</DialogTitle>
-          <DialogDescription>
-            It stays in the sidebar on the computer and opens in a new tab.
-          </DialogDescription>
+          <DialogDescription>It stays in the sidebar and opens in a new tab.</DialogDescription>
         </DialogHeader>
         <DialogPanel className="space-y-2">
           <Input

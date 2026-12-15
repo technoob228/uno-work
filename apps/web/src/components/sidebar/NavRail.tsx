@@ -166,7 +166,7 @@ export const NavRail = memo(function NavRail({ isElectron }: { isElectron: boole
           render={
             <button
               type="button"
-              aria-label="The computer"
+              aria-label={machineLabel ?? "Home"}
               onClick={() => choose("home")}
               className="relative mb-1 flex size-10 cursor-pointer items-center justify-center rounded-xl bg-primary/12 text-sm font-semibold text-primary outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
             />

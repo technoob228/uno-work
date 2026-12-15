@@ -47,6 +47,7 @@ import { isWebLite, liteLinks, openCloudWork } from "../../lite/webLite";
 import { SelfUpdateCard } from "../../selfUpdate/SelfUpdateNotice";
 import { openInNewTab } from "../../navigation/useOpenApp";
 import { useStore } from "../../store";
+import { useVisibleBoxes } from "../../uno2/baseHosts";
 import { AccountSignInCta } from "../account/AccountSignInCta";
 import { ChatInFolderDialog } from "../computer/ChatInFolderDialog";
 import { filesApi } from "../files/filesApi";
@@ -120,7 +121,8 @@ export function MyUnoView() {
   const balance = useQuery(balanceQuery());
   const sites = useQuery(sitesQuery());
   const cloud = useQuery(cloudQuery());
-  const boxes = computers.data ?? NO_BOXES;
+  // The account's service machine (token VM) is not one of the person's computers.
+  const boxes = useVisibleBoxes(computers.data ?? NO_BOXES);
   // What runs on each computer (App Store apps) — the row chips, the search
   // and "Worth a look" all read it. `combine` keeps the list stable between
   // renders while no query changes.

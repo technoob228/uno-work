@@ -748,6 +748,12 @@ export interface ConnectedComputer {
   readonly detail: string;
   readonly capabilities: readonly string[];
   readonly isHarnessHost?: boolean;
+  /**
+   * The account's own service machine (token VM, console `role: harness`):
+   * not one of the person's computers. Lists and pickers leave it out
+   * (`baseHosts.ts`); labels call it Uno cloud.
+   */
+  readonly serviceHost?: boolean;
   readonly environmentId?: string | null;
   readonly boxId?: number | null;
   readonly lastSeenAt?: string | null;

@@ -188,6 +188,12 @@ export const UnoBox = Schema.Struct({
    * from older consoles and from accounts without the economy block.
    */
   lastActiveAt: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
+   * The account's own service machine (console `role` `harness` /
+   * `harness_hands`, or `host_kind: "token_vm"`): where AI plans sign in and
+   * tasks run, never one of the person's computers. Absent = a computer.
+   */
+  serviceHost: Schema.optional(Schema.Boolean),
 });
 export type UnoBox = typeof UnoBox.Type;
 

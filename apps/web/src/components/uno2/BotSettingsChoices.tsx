@@ -23,14 +23,13 @@ import { AI_ROLE_LABEL, type AiRole, modelGroupsForRole, slotLine } from "../../
 import type { AiPlans } from "../../uno2/botRouting.logic";
 import { computerState } from "../../uno2/computerState.logic";
 import type { BotProfile, UpdateBotInput } from "../../uno2/types";
-import { useBotAiSetup, useKeepBotsOnAccountSetup, useYourAi } from "../../uno2/useAiSetup";
-import { useInvisibleBaseHost } from "../../uno2/useCloudSession";
+import { useBotAiSetup, useYourAi } from "../../uno2/useAiSetup";
+import { useVisibleComputers } from "../../uno2/baseHosts";
 import {
   connectorName,
   handIdForComputer,
   KNOWN_CONNECTORS,
   useBotMutations,
-  useConnectedComputers,
   useKnowledgeProjects,
   useWorkConnectors,
 } from "../../uno2/useUno2Data";
@@ -270,14 +269,15 @@ export function useAiPlans(): AiPlans {
 }
 
 /**
- * The bot's three rows with the same editor as Settings → AI. By default the
- * bot follows the account ("Same as account"); a pick here — or under its
- * message box — gives it its own setup, saved at once.
+ * The bot's three rows with the same editor as Settings → AI. A new bot
+ * follows the account ("Same as account"); a pick here — or under its
+ * message box — gives it its own setup, saved at once. Opening this writes
+ * nothing: a bot whose rows differ from the account's says so and waits for
+ * the person to press "Same as account".
  */
 export function BotRoutingSection(props: { readonly bot: BotProfile }) {
   const { bot } = props;
   const ai = useBotAiSetup(bot);
-  useKeepBotsOnAccountSetup([bot]);
   const [editing, setEditing] = useState(false);
   const groupsFor = (role: AiRole) => modelGroupsForRole(role, ai.account.plans);
   const run = (task: Promise<void>) =>
@@ -301,12 +301,14 @@ export function BotRoutingSection(props: { readonly bot: BotProfile }) {
     >
       <Uno2Row
         testId="bot-routing-follows"
-        title={ai.follows ? "Same as account" : "Its own setup"}
+        title={ai.follows ? "Same as account" : "Own setup"}
         description={
           ai.follows ? (
             <Link to="/settings/ai" className="transition-colors hover:text-foreground">
               Uno picks from your AI plans
             </Link>
+          ) : ai.state === "behind" ? (
+            "Your account's setup changed since this bot took it"
           ) : (
             "Set for this bot"
           )
@@ -350,9 +352,8 @@ export function BotRoutingSection(props: { readonly bot: BotProfile }) {
 export function BotRunOnSection(props: { readonly bot: BotProfile }) {
   const { bot } = props;
   const { save, pending } = useSaveBot(bot.id);
-  // The machines that only keep AI sign-ins are the account's base, not a choice.
-  const isBaseHost = useInvisibleBaseHost();
-  const computers = useConnectedComputers().filter((computer) => !isBaseHost(computer));
+  // The machine that only keeps AI sign-ins is the account's base, not a choice.
+  const computers = useVisibleComputers();
   const handIds = computers.map(handIdForComputer);
 
   return (

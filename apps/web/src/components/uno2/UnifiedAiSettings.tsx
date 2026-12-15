@@ -40,7 +40,8 @@ import {
 import {
   useAccountAiSetup,
   useComputerSignIns,
-  useKeepBotsOnAccountSetup,
+  useFollowingBotsWriter,
+  useYourAi,
 } from "../../uno2/useAiSetup";
 import { useAllBotTasksMap, useFluidBots } from "../../uno2/useUno2Data";
 import {
@@ -95,10 +96,11 @@ const JUGGLE_HINT: Readonly<Record<JuggleMode, string>> = {
 
 /** Two lines, a juggle question with two plans or more, and "Change". */
 export function HowUnoUsesThem() {
-  const account = useAccountAiSetup();
-  // Bots that follow the account take what this says now (only on the AI screens).
+  // Bots put on the account's setup take a change the person makes here —
+  // only then: opening this screen writes nothing.
   const { bots } = useFluidBots();
-  useKeepBotsOnAccountSetup(bots);
+  const writeFollowingBots = useFollowingBotsWriter(bots);
+  const account = useAccountAiSetup({ onChange: writeFollowingBots });
   const [editing, setEditing] = useState(false);
   const usable = plansInOrder(account.plans, { mode: "best", prefer: null });
   const handSet = Object.keys(account.prefs.overrides).length > 0;
@@ -240,6 +242,7 @@ function CountRows(props: { readonly title: string; readonly rows: readonly Usag
 export function UsageSection() {
   const [period, setPeriod] = useState<UsagePeriod>("7");
   const signIns = useComputerSignIns();
+  const plans = useYourAi().plans;
   const threads = useStore(useShallow(selectThreadShellsAcrossEnvironments));
   const projects = useStore(useShallow(selectProjectsAcrossEnvironments));
   const { bots } = useFluidBots();
@@ -251,6 +254,7 @@ export function UsageSection() {
     return summarizeUsage({
       sinceMs: nowMs - Number(period) * DAY_MS,
       signIns,
+      plans,
       threads: threads.map((thread) => ({
         createdAt: thread.createdAt,
         environmentId: String(thread.environmentId),
@@ -266,7 +270,7 @@ export function UsageSection() {
         })),
       ),
     });
-  }, [bots, nowMs, period, projects, signIns, tasksByBot, threads]);
+  }, [bots, nowMs, period, plans, projects, signIns, tasksByBot, threads]);
 
   return (
     <div className="flex flex-col gap-3" data-testid="ai-usage">

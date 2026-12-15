@@ -121,8 +121,8 @@ function AccountConnectorsSettings() {
               the apps you allow it.
             </p>
             <p>
-              A server you add by address runs on the computer this app is connected to, and chats
-              there get its tools.
+              A server you add by address runs on the computer you add it on, and chats there get
+              its tools.
             </p>
           </div>
         ) : null}
@@ -138,7 +138,7 @@ function ConnectorsSettingsV1() {
   const myComputers = useMyComputers(primaryEnvironmentId);
   const primaryLabel =
     useMachineRows().find((row) => row.environmentId === primaryEnvironmentId)?.label ??
-    "the computer";
+    "your computer";
   const [details, setDetails] = useState(false);
   const connected = items.filter((item) => item.connected);
   const names = connected
@@ -189,8 +189,8 @@ function ConnectorsSettingsV1() {
               computer’s Uno Work checks its level (none / read / read+write) on every call.
             </p>
             <p className="text-muted-foreground">
-              Servers you add here (<code className="font-mono">settings.mcpServers</code>) live on
-              the computer only and reach every chat on it, except an assistant held to its
+              Servers you add here (<code className="font-mono">settings.mcpServers</code>) live on{" "}
+              {primaryLabel} only and reach every chat on it, except an assistant held to its
               projects. A server for one assistant only is added on that assistant’s page: its chats
               get it, in its sandbox too. Addresses show the host only: one may carry a token.
             </p>

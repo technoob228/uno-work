@@ -12,10 +12,11 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDownIcon, CloudIcon } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import { accountTransport, interfaceUnoCloud } from "../../../account/unoAccount";
 import { usePrimaryEnvironmentDescriptor } from "../../../environments/primary";
+import { useVisibleBoxes } from "../../../uno2/baseHosts";
 import { AccountSignInCta } from "../../account/AccountSignInCta";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../ui/collapsible";
 import { SettingsPageContainer } from "../settingsLayout";
@@ -32,8 +33,14 @@ export function SecuritySettings() {
     queryFn: () => interfaceUnoCloud.getState(),
     enabled: transport !== "none",
   });
-  const boxes = (cloud.data?.boxes ?? []).filter(
-    (box) => box.status !== "deleted" && box.workMachine === true,
+  const boxes = useVisibleBoxes(
+    useMemo(
+      () =>
+        (cloud.data?.boxes ?? []).filter(
+          (box) => box.status !== "deleted" && box.workMachine === true,
+        ),
+      [cloud.data],
+    ),
   );
   // ?box=<id> — links from Uno's notifications ("Uno is doing maintenance on …").
   const [picked, setPicked] = useState<number | null>(() => {

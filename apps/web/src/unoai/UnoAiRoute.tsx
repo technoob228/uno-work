@@ -1,7 +1,7 @@
 /**
  * /ai in both builds. Lite: the chat itself (no computer here). Full app: the
- * same chat plus "Continue on this computer" — the Uno on the connected
- * computer takes the conversation over.
+ * same chat plus "Continue on <computer>" — Uno on that computer, by its
+ * name, takes the conversation over.
  */
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -38,7 +38,7 @@ export function UnoAiRoute({ search }: { search: UnoAiSearch }) {
 }
 
 function ContinueHere({ chatId }: { chatId: string }) {
-  const { available, ready, run } = useContinueOnComputer();
+  const { available, ready, run, computerName } = useContinueOnComputer();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   if (!available) return null;
@@ -60,10 +60,15 @@ function ContinueHere({ chatId }: { chatId: string }) {
           }
         }}
         data-testid="uno-ai-continue-here"
-        title={err ?? "Uno on the computer takes the conversation over"}
+        title={
+          err ??
+          (computerName
+            ? `Uno on ${computerName} takes the conversation over`
+            : "Uno in a Work chat takes the conversation over")
+        }
       >
         {busy || !ready ? <LoaderIcon className="animate-spin" /> : <MonitorUpIcon />}
-        Continue on the computer
+        {computerName ? `Continue on ${computerName}` : "Continue in a Work chat"}
       </Button>
     </>
   );

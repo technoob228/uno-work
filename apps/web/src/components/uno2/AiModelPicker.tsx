@@ -259,6 +259,8 @@ export function ModelSourcePicker(props: {
   readonly groups: readonly ModelGroup[];
   readonly value: AiPick | null;
   readonly line: string;
+  /** What the button shows when room is short (`Opus 5.5 · Claude Max 20x`); the full line is its tooltip. */
+  readonly shortLine?: string | null;
   readonly onPick: (pick: AiPick) => void;
   readonly testId: string;
   /** The picked model's level ("High"), shown after its name. */
@@ -271,13 +273,13 @@ export function ModelSourcePicker(props: {
       <MenuTrigger
         render={
           <TextAction
-            className="h-8 px-2 text-[0.8125rem] text-foreground"
-            title="Model and where it comes from"
+            className="h-8 min-w-0 shrink-[8] px-2 text-[0.8125rem] text-foreground"
+            title={props.line}
             data-testid={props.testId}
           />
         }
       >
-        <span className="max-w-64 truncate">{props.line}</span>
+        <span className="min-w-0 max-w-64 truncate">{props.shortLine ?? props.line}</span>
         {props.effortWord ? (
           <span className="max-w-24 shrink-0 truncate text-muted-foreground">
             {props.effortWord}

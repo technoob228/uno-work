@@ -82,6 +82,7 @@ import {
 import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
 import { useSettings } from "../../../hooks/useSettings";
 import { threadModelGroups, threadPickLine } from "../../../uno2/aiSetup.logic";
+import { useYourAi } from "../../../uno2/useAiSetup";
 import { ModelSourcePicker } from "../../uno2/AiModelPicker";
 import {
   getAppModelOptionsForInstance,
@@ -408,6 +409,8 @@ export function HomeComposer({
   // Work 2.0: the model comes first, by where it comes from (the one picker of
   // 2.0, `AiModelPicker`); the folder and the computer are second.
   const v2 = useFeatureFlag("unoWorkV2");
+  // Each sign-in named as every other picker names it: by the person's plan.
+  const yourPlans = useYourAi().plans;
   const modelGroups = useMemo(
     () =>
       threadModelGroups(
@@ -421,8 +424,9 @@ export function HomeComposer({
           email: entry.snapshot.auth.email ?? null,
           models: entry.models,
         })),
+        yourPlans,
       ),
-    [picker.instanceEntries],
+    [picker.instanceEntries, yourPlans],
   );
   const modelPick = picker.selection
     ? { source: String(picker.selection.instanceId), model: picker.selection.model }
@@ -446,6 +450,7 @@ export function HomeComposer({
         groups={modelGroups}
         value={modelPick}
         line={threadPickLine(modelGroups, modelPick) ?? picker.selection?.model ?? "Model"}
+        shortLine={threadPickLine(modelGroups, modelPick, { short: true })}
         onPick={(pick) => {
           const entry = picker.instanceEntries.find(
             (item) => String(item.instanceId) === pick.source,

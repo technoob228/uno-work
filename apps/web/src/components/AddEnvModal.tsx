@@ -40,6 +40,7 @@ import {
 } from "../unoBoxConnect";
 import { MachineErrorNotice } from "./machines/MachineErrorNotice";
 import { getPairingTokenFromUrl } from "../pairingUrl";
+import { useVisibleBoxes } from "../uno2/baseHosts";
 import type { CreateUnoBoxResult } from "../unoBoxCreation";
 import { CreateUnoBoxSection } from "./CreateUnoBoxSection";
 import { PerformanceBadge } from "./machines/MachineClass";
@@ -807,6 +808,8 @@ function CustomEnvironmentStep({ onBack, onClose }: { onBack: () => void; onClos
   );
 }
 
+const NO_UNO_BOXES: ReadonlyArray<UnoBox> = [];
+
 function formatBoxSpecs(box: UnoBox): string {
   const parts: string[] = [];
   if (box.ramMb > 0) parts.push(`${Math.round(box.ramMb / 1024)}GB RAM`);
@@ -983,7 +986,7 @@ function UnoVpsStep({ onBack, onClose }: { onBack: () => void; onClose: () => vo
   );
 
   const cloud = cloudQuery.data;
-  const boxes = cloud?.boxes ?? [];
+  const boxes = useVisibleBoxes(cloud?.boxes ?? NO_UNO_BOXES);
   const isConnecting = connecting !== null;
 
   return (

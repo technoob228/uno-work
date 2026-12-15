@@ -24,7 +24,7 @@ import {
   requestCloudSessionSignInLink,
 } from "./cloudSession.logic";
 import { useCloudSessionSignInsStore } from "./cloudSessionSignIns";
-import { isInvisibleBaseHost } from "./useUno2Computers";
+import { type BaseHostCandidate, isInvisibleBaseHost } from "./baseHost.logic";
 
 export const cloudSessionQueryKey = ["uno2", "cloud-session"] as const;
 
@@ -63,19 +63,13 @@ export function useCloudSessionOn(): boolean {
 }
 
 /**
- * "Not one of the person's computers": on the old way, a machine that only
- * keeps AI sign-ins (by its name, as before); on the new way such a machine
- * never reaches the lists, so nothing is hidden by name.
+ * "Not one of the person's computers" (`baseHost.logic.ts`): the console's
+ * marks always; the old name rule only on the old way (on the new way such a
+ * machine never reaches the lists). Lists use `baseHosts.ts`.
  */
-export function useInvisibleBaseHost(): (computer: {
-  readonly name: string;
-  readonly isHarnessHost?: boolean | undefined;
-}) => boolean {
+export function useInvisibleBaseHost(): (computer: BaseHostCandidate) => boolean {
   const on = useCloudSessionOn();
-  return useCallback(
-    (computer) => (on ? computer.isHarnessHost === true : isInvisibleBaseHost(computer)),
-    [on],
-  );
+  return useCallback((computer) => isInvisibleBaseHost(computer, { byName: !on }), [on]);
 }
 
 // ── The sign-in connection ───────────────────────────────────────────────────

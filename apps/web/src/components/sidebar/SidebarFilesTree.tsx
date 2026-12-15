@@ -69,7 +69,7 @@ export const SidebarFilesTree = memo(function SidebarFilesTree() {
   if (root.isError || !root.data) {
     return (
       <p className="px-2 py-6 text-center text-xs text-muted-foreground/70">
-        The computer's files can't be read right now.
+        Files can't be read right now.
       </p>
     );
   }

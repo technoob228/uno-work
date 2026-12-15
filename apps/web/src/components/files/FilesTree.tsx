@@ -429,7 +429,7 @@ export const FilesTree = memo(function FilesTree(props: {
             </div>
           ) : root.isError || !root.data ? (
             <p className="px-2 py-6 text-center text-xs text-muted-foreground/70">
-              The computer's files can't be read right now.
+              Files can't be read right now.
             </p>
           ) : (
             <TreeLevel entries={root.data.entries} depth={0} context={context} />

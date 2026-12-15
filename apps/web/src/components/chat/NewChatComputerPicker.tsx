@@ -106,7 +106,7 @@ export function NewChatComputerPicker({
   const shortcutLabel = usePickerShortcut("composer.host", shortcut, () =>
     setOpen((value) => !value),
   );
-  const title = withShortcutHint("The computer this chat runs on", shortcutLabel);
+  const title = withShortcutHint(`Runs on ${name}`, shortcutLabel);
 
   return (
     <Menu open={open} onOpenChange={setOpen}>

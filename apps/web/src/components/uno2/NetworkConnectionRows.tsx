@@ -27,7 +27,7 @@ import {
 } from "../../uno2/connectionExits.logic";
 import type { BotProfile, ConnectedComputer } from "../../uno2/types";
 import { type ConnectionExits, useConnectionExits } from "../../uno2/useConnectionExits";
-import { handIdForComputer } from "../../uno2/useUno2Computers";
+import { handIdForComputer, isInvisibleBaseHost } from "../../uno2/useUno2Computers";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 
@@ -150,7 +150,12 @@ export function botComputer(
 ): ConnectedComputer | null {
   const hand = bot.default_hand?.trim();
   if (!hand?.startsWith("computer:")) return null;
-  return computers.find((computer) => handIdForComputer(computer) === hand) ?? null;
+  // The account's service machine is Uno cloud, not a computer to show.
+  return (
+    computers.find(
+      (computer) => handIdForComputer(computer) === hand && !isInvisibleBaseHost(computer),
+    ) ?? null
+  );
 }
 
 /**

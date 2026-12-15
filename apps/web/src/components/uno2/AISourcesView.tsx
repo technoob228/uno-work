@@ -18,7 +18,12 @@ import { useEffect, useState } from "react";
 import { formatUsd } from "../../account/billingModel";
 import { cn } from "../../lib/utils";
 import { planUntilText } from "../../planRoom/planRoom.logic";
-import type { AiFamily, YourAiKey, YourAiPlan } from "../../uno2/aiSetup.logic";
+import {
+  type AiFamily,
+  planAccount,
+  type YourAiKey,
+  type YourAiPlan,
+} from "../../uno2/aiSetup.logic";
 import { useYourAi } from "../../uno2/useAiSetup";
 import { useAISourcesMutations } from "../../uno2/useUno2Data";
 import { ClaudeAI, Gemini, OpenAI, UnoIcon } from "../Icons";
@@ -123,15 +128,14 @@ function PlanRow(props: {
 }) {
   const { plan } = props;
   const attention = plan.state === "signin" || plan.state === "resting";
+  const account = planAccount(plan.title, plan.account);
   return (
     <Uno2Row
       testId={`your-ai-plan-${plan.key}`}
       leading={<ProviderLogo family={plan.family} />}
       title={plan.title}
       titleAddon={
-        plan.account ? (
-          <span className="truncate text-xs text-muted-foreground">{plan.account}</span>
-        ) : null
+        account ? <span className="truncate text-xs text-muted-foreground">{account}</span> : null
       }
       description={
         <span className={cn(attention && "text-warning-foreground")}>

@@ -12,7 +12,7 @@
  * @module uno2/useAiSetup
  */
 import type { ServerProvider } from "@t3tools/contracts";
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useMemo } from "react";
 import { create } from "zustand";
 
 import { usePrimaryEnvironmentId } from "../environments/primary";
@@ -27,6 +27,7 @@ import {
   type AiRole,
   type AiSetup,
   autoSetup,
+  botAiFollow,
   botExtraRules,
   buildYourAi,
   botFollowsAccount,
@@ -40,6 +41,7 @@ import {
   setupFromBotRules,
   withPick,
   type YourAi,
+  type YourAiPlan,
 } from "./aiSetup.logic";
 import { useHiddenCloudSessionEnvironmentIds } from "./cloudSessionSignIns";
 import type { BotProfile } from "./types";
@@ -199,36 +201,52 @@ export const useAccountAiPrefsStore = create<AccountAiPrefsState>((set) => ({
   },
 }));
 
-/** The account's setup: what Uno picks from the person's plans, and how to change it. */
-export function useAccountAiSetup(nowMs?: number) {
-  const yourAi = useYourAi(nowMs);
+/**
+ * The account's setup: what Uno picks from the person's plans, and how to
+ * change it. `onChange` hears only a person's change (a juggle mode, a row
+ * picked, "Let Uno pick"), with the setup it makes — never a plan that loads,
+ * rests or comes back.
+ */
+export function useAccountAiSetup(
+  options: {
+    readonly nowMs?: number | undefined;
+    readonly onChange?: ((setup: AiSetup, plans: readonly YourAiPlan[]) => void) | undefined;
+  } = {},
+) {
+  const yourAi = useYourAi(options.nowMs);
   const prefs = useAccountAiPrefsStore((state) => state.prefs);
   const setPrefs = useAccountAiPrefsStore((state) => state.set);
   const setup = useMemo(() => autoSetup(yourAi.plans, prefs), [prefs, yourAi.plans]);
+  const change = (next: AccountAiPrefs) => {
+    setPrefs(next);
+    options.onChange?.(autoSetup(yourAi.plans, next), yourAi.plans);
+  };
   return {
     yourAi,
     plans: yourAi.plans,
     prefs,
     setup,
     setMode: (mode: JuggleMode, prefer: string | null = prefs.prefer) =>
-      setPrefs({ ...prefs, mode, prefer: mode === "prefer" ? prefer : prefs.prefer }),
+      change({ ...prefs, mode, prefer: mode === "prefer" ? prefer : prefs.prefer }),
     pick: (role: AiRole, pick: AiPick) =>
-      setPrefs({ ...prefs, overrides: { ...prefs.overrides, [role]: pick } }),
-    resetPicks: () => setPrefs({ ...prefs, overrides: {} }),
+      change({ ...prefs, overrides: { ...prefs.overrides, [role]: pick } }),
+    resetPicks: () => change({ ...prefs, overrides: {} }),
   };
 }
 
 // ── A bot's setup ────────────────────────────────────────────────────────────
 
 /**
- * A bot's three rows: the account's while it follows the account (the
- * default), else its own. A pick is saved on the bot at once; "Same as
- * account" puts it back on the account's.
+ * A bot's three rows and where they come from (`botAiFollow`): the account's
+ * while it follows the account and is up to date, else its own stored rows.
+ * Reading never writes: a pick is saved on the bot at once, and "Same as
+ * account" puts it on the account's — both by the person's hand.
  */
 export function useBotAiSetup(bot: BotProfile | null) {
   const account = useAccountAiSetup();
   const { updateBot } = useBotMutations();
-  const follows = botFollowsAccount(bot?.routing_rules);
+  const state = botAiFollow(bot?.routing_rules, account.setup, account.plans);
+  const follows = state === "account";
   const setup: AiSetup = useMemo(
     () =>
       bot && !follows
@@ -250,6 +268,7 @@ export function useBotAiSetup(bot: BotProfile | null) {
   };
   return {
     account,
+    state,
     follows,
     setup,
     pending: updateBot.isPending,
@@ -259,33 +278,31 @@ export function useBotAiSetup(bot: BotProfile | null) {
 }
 
 /**
- * Bots that follow the account run on what the account's setup says now:
- * when the plans change (one added, one resting), their rows are rewritten.
- * Each bot is written at most once per change; nothing is written while the
- * plans are still loading.
+ * Bots the person put on the account's setup ("Same as account") take a
+ * change the person makes to it: the returned function writes the new rows to
+ * each of them. Called only from a person's change in Settings → AI — never
+ * on opening a screen, so a bot's model never moves because someone looked.
+ * Bots with their own rows are never touched.
  */
-export function useKeepBotsOnAccountSetup(bots: readonly BotProfile[]) {
-  const account = useAccountAiSetup();
+export function useFollowingBotsWriter(
+  bots: readonly BotProfile[],
+): (setup: AiSetup, plans: readonly YourAiPlan[]) => void {
   const { updateBot } = useBotMutations();
-  const written = useRef(new Map<string, string>());
-  const ready = !account.yourAi.isLoading && !account.yourAi.isError;
-  useEffect(() => {
-    if (!ready) return;
-    for (const bot of bots) {
-      if (!botFollowsAccount(bot.routing_rules)) continue;
-      const next = botRulesFromSetup(account.setup, account.plans, {
-        followsAccount: true,
-        extras: botExtraRules(bot.routing_rules),
-      });
-      if (sameRoleRules(bot.routing_rules, next)) continue;
-      const signature = JSON.stringify(next);
-      if (written.current.get(bot.id) === signature) continue;
-      written.current.set(bot.id, signature);
-      void updateBot
-        .mutateAsync({ botId: bot.id, patch: { routing_rules: next } })
-        .catch(() => undefined);
-    }
-  }, [account.plans, account.setup, bots, ready, updateBot]);
+  const { mutateAsync } = updateBot;
+  return useCallback(
+    (setup, plans) => {
+      for (const bot of bots) {
+        if (!botFollowsAccount(bot.routing_rules)) continue;
+        const next = botRulesFromSetup(setup, plans, {
+          followsAccount: true,
+          extras: botExtraRules(bot.routing_rules),
+        });
+        if (sameRoleRules(bot.routing_rules, next)) continue;
+        void mutateAsync({ botId: bot.id, patch: { routing_rules: next } }).catch(() => undefined);
+      }
+    },
+    [bots, mutateAsync],
+  );
 }
 
 /** `Full until 9:40 PM` / `Resting · 14m` — the words for a plan that can't work now. */

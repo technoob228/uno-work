@@ -7,8 +7,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { UnoBox } from "@t3tools/contracts";
 import { CloudIcon, ShieldOffIcon } from "lucide-react";
+import { useMemo } from "react";
 
 import { accountRequest, accountTransport, interfaceUnoCloud } from "../../account/unoAccount";
+import { useVisibleBoxes } from "../../uno2/baseHosts";
 import { AccountSignInCta } from "../account/AccountSignInCta";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
@@ -83,7 +85,7 @@ function MachineAccessCard({ box }: { readonly box: UnoBox }) {
     <SettingsSection title={`${box.name} can…`}>
       {query.isError ? (
         <SettingsRow
-          title="Couldn't load the computer's access"
+          title={`Couldn't load what ${box.name} may do`}
           description={query.error instanceof Error ? query.error.message : String(query.error)}
         />
       ) : null}
@@ -113,7 +115,7 @@ function MachineAccessCard({ box }: { readonly box: UnoBox }) {
         title={revoked ? "Access is revoked" : "Its own things always work"}
         description={
           revoked
-            ? "The computer can't act in your Uno account at all. Chats and files on it keep working."
+            ? `${box.name} can't act in your Uno account at all. Chats and files on it keep working.`
             : "Apps, publishing sites, cloud storage, AI and its own size and power. It can never pay, change your account, see your keys or delete other computers."
         }
         control={
@@ -167,8 +169,14 @@ export function MachineAccessSections() {
     queryFn: () => interfaceUnoCloud.getState(),
     enabled: transport !== "none",
   });
-  const boxes = (cloud.data?.boxes ?? []).filter(
-    (box) => box.status !== "deleted" && box.workMachine === true,
+  const boxes = useVisibleBoxes(
+    useMemo(
+      () =>
+        (cloud.data?.boxes ?? []).filter(
+          (box) => box.status !== "deleted" && box.workMachine === true,
+        ),
+      [cloud.data],
+    ),
   );
 
   return (

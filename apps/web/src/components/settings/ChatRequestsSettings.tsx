@@ -89,7 +89,7 @@ export function ChatRequestsSettingsSection(props: {
     <SettingsSection title="Cloud agents">
       <MacLinkMismatch />
       <SettingsRow
-        title="Let cloud agents work on the computer"
+        title="Let cloud agents work here"
         description="Chats on your cloud computers can run commands here through Connect my computer, and ask to start a chat here. Every command shows below before it runs; a push, an install or anything risky waits for your Allow in that chat or in your Telegram. ssh to other machines is never allowed. Off by default."
         status={state ? cloudAgentsStatus(state) : null}
         control={
@@ -99,7 +99,7 @@ export function ChatRequestsSettingsSection(props: {
             onCheckedChange={(checked) =>
               void setChatRequestsAllowed(Boolean(checked)).then(failed("Couldn't save"))
             }
-            aria-label="Let cloud agents work on the computer"
+            aria-label="Let cloud agents work here"
             data-testid="chat-requests-allow"
           />
         }

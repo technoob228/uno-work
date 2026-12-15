@@ -692,6 +692,8 @@ type SignInPlace = "cloud" | "mac";
 export function AddAISourceBody(props: {
   readonly initialChoice?: ConnectChoice;
   readonly onClose: () => void;
+  /** Hears the switch between a plan's sign-in and an API key (the dialog's subtitle). */
+  readonly onApiModeChange?: (apiMode: boolean) => void;
 }) {
   const desktop = useComputersLifecycleDesktop();
   const accountEnvironmentId = usePrimaryEnvironmentId();
@@ -699,7 +701,11 @@ export function AddAISourceBody(props: {
   const computers = useConnectedComputers();
   const queryClient = useQueryClient();
 
-  const [apiMode, setApiMode] = useState(props.initialChoice === "api");
+  const [apiMode, setApiModeState] = useState(props.initialChoice === "api");
+  const setApiMode = (next: boolean) => {
+    setApiModeState(next);
+    props.onApiModeChange?.(next);
+  };
   const [plan, setPlan] = useState<Exclude<ConnectChoice, "api">>(
     props.initialChoice && props.initialChoice !== "api" ? props.initialChoice : "claude",
   );
@@ -1015,9 +1021,15 @@ export function AddAISourceDialog(props: {
   // A fresh form on every open (not on close, so the fade-out shows no reset).
   const [openCount, setOpenCount] = useState(0);
   const [wasOpen, setWasOpen] = useState(props.open);
-  if (props.open !== wasOpen) {
+  // The title follows the form: a plan's sign-in, or an API key.
+  const [apiMode, setApiMode] = useState(initialChoice === "api");
+  const [shownChoice, setShownChoice] = useState(initialChoice);
+  if (props.open !== wasOpen || initialChoice !== shownChoice) {
     setWasOpen(props.open);
-    if (props.open) setOpenCount((count) => count + 1);
+    setShownChoice(initialChoice);
+    const opening = props.open !== wasOpen && props.open;
+    if (opening) setOpenCount((count) => count + 1);
+    if (opening || initialChoice !== shownChoice) setApiMode(initialChoice === "api");
   }
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
@@ -1026,13 +1038,18 @@ export function AddAISourceDialog(props: {
         data-testid="add-ai-source-dialog"
       >
         <DialogHeader>
-          <DialogTitle>Add AI plan</DialogTitle>
-          <DialogDescription>Sign in once. Every bot on your account can use it.</DialogDescription>
+          <DialogTitle>{apiMode ? "Add API key" : "Add AI plan"}</DialogTitle>
+          <DialogDescription>
+            {apiMode
+              ? "Paste a key from the provider. Requests on it are billed there."
+              : "Sign in once. Every bot on your account can use it."}
+          </DialogDescription>
         </DialogHeader>
         <AddAISourceBody
           key={`${openCount}-${initialChoice}`}
           initialChoice={initialChoice}
           onClose={() => props.onOpenChange(false)}
+          onApiModeChange={setApiMode}
         />
       </DialogPopup>
     </Dialog>

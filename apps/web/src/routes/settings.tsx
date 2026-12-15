@@ -203,7 +203,10 @@ function SettingsContentLayout() {
     void navigate({ to: "/" });
   }, [canGoBack, navigate]);
 
+  // v1: a bare Escape leaves Settings. Work 2.0: Escape only closes an open
+  // dialog or menu (they handle it themselves) — never the page.
   useEffect(() => {
+    if (unoWorkV2) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if (event.key === "Escape") {
@@ -216,7 +219,7 @@ function SettingsContentLayout() {
     return () => {
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [navigateBackWithinApp]);
+  }, [navigateBackWithinApp, unoWorkV2]);
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none bg-background text-foreground isolate">

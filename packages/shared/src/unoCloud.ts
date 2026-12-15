@@ -52,7 +52,23 @@ export function parseUnoBox(raw: unknown): UnoBox | null {
     workMachine: record["work_machine"] === true || record["role"] === "work",
     ...withMachineClass(record["class"]),
     ...withLastActive(record),
+    ...(isServiceHostRecord(record) ? { serviceHost: true } : {}),
   };
+}
+
+/** Console box roles of the account's own service machines (token VM and task hands). */
+const SERVICE_HOST_ROLES: ReadonlySet<string> = new Set(["harness", "harness_hands"]);
+
+/**
+ * The account's own service machine — the token VM where AI plans sign in, or
+ * a task's hands — by the console's own marks (`role`, `host_kind`), never by
+ * name. Such a box is not one of the person's computers.
+ */
+export function isServiceHostRecord(record: Record<string, unknown>): boolean {
+  const role = record["role"];
+  return (
+    (typeof role === "string" && SERVICE_HOST_ROLES.has(role)) || record["host_kind"] === "token_vm"
+  );
 }
 
 /** `economy.last_active_at`: when the person last used the box (absent on older consoles). */

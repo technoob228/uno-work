@@ -64,6 +64,7 @@ import {
   publicChatWarning,
   signInPrompt,
 } from "./appAiProviderModel";
+import { useMachineLabels } from "../../hooks/useMachineRows";
 import { useAiStatus } from "../../lib/aiStatusReactQuery";
 import { formatFileSize } from "../files/fileTypes";
 import { Badge } from "../ui/badge";
@@ -87,14 +88,14 @@ const TOOLS_LABELS: Record<AppTaskTools, string> = {
 
 const SCOPE_LABELS: Record<AppStorageScope, string> = {
   account: "Shared across my computers",
-  computer: "Only the computer",
+  computer: "Only where the app runs",
 };
 
 /** What the cloud folder choice means, in one line under the app. */
 export function appStorageScopeHint(scope: AppStorageScope): string {
   return scope === "account"
     ? "Same folder on every computer of yours that has this app"
-    : "The computer's own folder. Files in the shared folder stay there";
+    : "A folder of its own where the app runs. Files in the shared folder stay there";
 }
 
 export function formatUsd(value: number): string {
@@ -295,6 +296,7 @@ function ProviderControl({
 /** "Add AI to an app": pick an app you made here → a new chat with the task typed in. */
 function AddAiToAppButton({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const [open, setOpen] = useState(false);
+  const computerName = useMachineLabels().get(environmentId) ?? "your computer";
   const machineApps = useQuery(machineAppsQueryOptions(environmentId, open));
   const overview = useQuery(appAiQueryOptions(environmentId, open));
   const launchers = useHomeLaunchers(environmentId);
@@ -318,16 +320,18 @@ function AddAiToAppButton({ environmentId }: { readonly environmentId: Environme
           <DialogHeader>
             <DialogTitle>Add AI to an app</DialogTitle>
             <DialogDescription>
-              Pick an app you or Uno made on the computer. A new chat opens with the task typed in —
-              read it, change it, then send.
+              Pick an app you or Uno made on {computerName}. A new chat opens with the task typed in
+              — read it, change it, then send.
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
             {machineApps.isPending ? (
-              <p className="text-sm text-muted-foreground">Looking at the computer's apps…</p>
+              <p className="text-sm text-muted-foreground">
+                Looking at the apps on {computerName}…
+              </p>
             ) : targets.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                No apps made on the computer yet. Ask Uno to build one first — e.g. "a notes app
+                No apps made on {computerName} yet. Ask Uno to build one first — e.g. "a notes app
                 with an AI assistant".
               </p>
             ) : (
@@ -479,7 +483,7 @@ function AppRow({
           {usesAi ? (
             <label
               className="flex items-center gap-1 text-xs text-muted-foreground"
-              title="What the app may spend on Uno AI a month; it starts over on the 1st (UTC). AI on the computer and your own key don't count."
+              title="What the app may spend on Uno AI a month; it starts over on the 1st (UTC). AI on your computers and your own key don't count."
             >
               Limit / month $
               <DraftInput
@@ -743,6 +747,7 @@ export function AppsAiSettingsPanel({ environmentId }: { readonly environmentId:
   // Which registered apps are on the internet (their chat without sign-in is a warning).
   const machineApps = useQuery(machineAppsQueryOptions(environmentId));
   const launchers = useHomeLaunchers(environmentId);
+  const computerName = useMachineLabels().get(environmentId) ?? "your computer";
   const registered = new Map(
     (machineApps.data?.apps ?? [])
       .filter((m) => m.source === "manifest")
@@ -772,15 +777,15 @@ export function AppsAiSettingsPanel({ environmentId }: { readonly environmentId:
 
       <SettingsSection title="AI for apps" icon={<SparklesIcon className="size-3" />}>
         <SettingsRow
-          title="Apps on the computer can use its AI"
-          description="An app you or Uno build here asks the computer's AI for answers or gives it jobs — no API key of its own. Each app gets its answers from Uno AI, from AI running on the computer, or from your own key — you choose per app below. You see what each app spends and can stop it any time."
+          title={`Apps on ${computerName} can use its AI`}
+          description={`An app you or Uno build on ${computerName} asks its AI for answers or gives it jobs — no API key of its own. Each app gets its answers from Uno AI, from AI running on ${computerName}, or from your own key — you choose per app below. You see what each app spends and can stop it any time.`}
           status={
             data
               ? data.gatewayConnected
                 ? data.apiUrl
                   ? (providersSummary(data.providers) ?? "On")
-                  : "The App API couldn't start on the computer (its port is busy)."
-                : "Sign in to Uno on the computer to turn it on."
+                  : `The App API couldn't start on ${computerName} (its port is busy).`
+                : `Sign in to Uno on ${computerName} to turn it on.`
               : null
           }
           control={<AddAiToAppButton environmentId={environmentId} />}
@@ -809,7 +814,7 @@ export function AppsAiSettingsPanel({ environmentId }: { readonly environmentId:
           <SettingsRow title="Loading…" description="" />
         ) : data.apps.length === 0 ? (
           <SettingsRow
-            title="No app uses the computer's AI or your cloud yet"
+            title={`No app uses the AI of ${computerName} or your cloud yet`}
             description={
               'Ask Uno "make me an app that translates text" or "a photo album" — it builds the app and connects it here: AI with a $10 limit, files in your cloud.'
             }

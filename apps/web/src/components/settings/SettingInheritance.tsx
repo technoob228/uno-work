@@ -84,7 +84,7 @@ export function settingInheritanceLayers(
   }
   layers.push({
     key: "environment",
-    label: "The computer",
+    label: "Computer",
     value: computerSet ? formatSettingValue(key, computerValue) : "Inherits",
     effective: !projectSet && computerSet,
     set: computerSet,

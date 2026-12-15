@@ -16,6 +16,7 @@ import type { MachineRow } from "../components/settings/machineRows";
 import { useMyComputers } from "../localComputer/useMyComputers";
 import { useMyComputersHostId } from "../computersLifecycle/useComputers";
 import { useHiddenCloudSessionEnvironmentIds } from "./cloudSessionSignIns";
+import { isInvisibleBaseHost } from "./baseHost.logic";
 import { HAND_PROTOCOL_V1, normalizeComputerHandStatus } from "./handProtocol";
 import type { ConnectedComputer } from "./types";
 
@@ -204,6 +205,7 @@ export function useConnectedComputersSummary(): ConnectedComputersSummary {
         capabilities: ["exec", "files"],
         environmentId: envId,
         boxId: row.box?.id ?? null,
+        ...(row.box?.serviceHost === true ? { serviceHost: true } : {}),
         source: "daemon",
       });
     }
@@ -263,20 +265,11 @@ export function withoutSignInConnections<Row extends { readonly environmentId?: 
 }
 
 /**
- * The old way (`cloudSession.logic.ts`, `legacy`): the machines that keep the
- * account's AI sign-ins (`isHarnessHost`, or a `token-vm` / `sterile-token`
- * name) are part of the account's base, not one of the person's computers:
- * Home, Settings and pickers never list them. Components use
- * `useInvisibleBaseHost`, which drops the name rule on the new way.
+ * The account's own service machine (token VM), never one of the person's
+ * computers — one rule for every list, in `baseHost.logic.ts`. Components
+ * use `useInvisibleBaseHost` / `useVisibleComputers` (`baseHosts.ts`).
  */
-export function isInvisibleBaseHost(computer: {
-  readonly name: string;
-  readonly isHarnessHost?: boolean | undefined;
-}): boolean {
-  if (computer.isHarnessHost) return true;
-  const lower = computer.name.toLowerCase();
-  return lower.includes("token-vm") || lower.includes("sterile-token");
-}
+export { isInvisibleBaseHost };
 
 /**
  * Built-in places a task can run that aren't one of the person's computers.
@@ -294,11 +287,14 @@ export const BUILTIN_HANDS: readonly { readonly id: string; readonly label: stri
 /**
  * `ephemeral` / `spark` → Uno cloud, `computer:<id>` → the computer's name
  * when known (by id, environment or box number), else `Computer <id>`. Never
- * the raw `computer:` prefix.
+ * the raw `computer:` prefix. The account's service machine is Uno cloud too.
  */
 export function handLabel(
   hand: string | null | undefined,
-  computers: readonly Pick<ConnectedComputer, "id" | "name" | "environmentId" | "boxId">[] = [],
+  computers: readonly Pick<
+    ConnectedComputer,
+    "id" | "name" | "environmentId" | "boxId" | "isHarnessHost" | "serviceHost"
+  >[] = [],
 ): string {
   if (!hand) return UNO_CLOUD_LABEL;
   if (hand === "*") return "Any computer";
@@ -311,7 +307,7 @@ export function handLabel(
       comp.environmentId === ref ||
       (comp.boxId !== null && comp.boxId !== undefined && String(comp.boxId) === ref),
   );
-  if (match) return match.name;
+  if (match) return isInvisibleBaseHost(match) ? UNO_CLOUD_LABEL : match.name;
   return /^\d+$/.test(ref) ? `Computer ${ref}` : ref;
 }
 

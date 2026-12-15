@@ -7,6 +7,7 @@ import { useCallback } from "react";
 
 import { useHomeLaunchers } from "../components/computer/useHomeLaunchers";
 import { usePrimaryEnvironmentId } from "../environments/primary";
+import { useMachineLabels } from "../hooks/useMachineRows";
 import { useStore } from "../store";
 import { aiChatLive } from "./unoAiApi";
 import { handoffPrompt } from "./unoAiHandoff";
@@ -18,6 +19,7 @@ export function useContinueOnComputer() {
   const environmentId = active ?? primary;
   const launchers = useHomeLaunchers(environmentId);
   const uno = useUnoDefaultSelection();
+  const computerName = useMachineLabels().get(environmentId ?? "") ?? null;
 
   const run = useCallback(
     async (chatId: string) => {
@@ -33,6 +35,9 @@ export function useContinueOnComputer() {
     [launchers, uno],
   );
 
-  /** ready: Uno's engine has been checked — before that a hand-off would start on no model. */
-  return { available: environmentId !== null, ready: uno.ready, run };
+  /**
+   * ready: Uno's engine has been checked — before that a hand-off would start
+   * on no model. computerName: where the chat goes on, null while unknown.
+   */
+  return { available: environmentId !== null, ready: uno.ready, run, computerName };
 }

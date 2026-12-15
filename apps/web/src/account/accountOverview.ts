@@ -16,6 +16,7 @@ import type { UnoMachineClass } from "@t3tools/contracts";
 import {
   ControlPlaneHttpError,
   controlPlaneErrorStatus,
+  isServiceHostRecord,
   parseUnoMachineClass,
 } from "@t3tools/shared/unoCloud";
 
@@ -87,6 +88,8 @@ export interface AccountComputer {
   readonly runOnBoosts: boolean;
   /** Console `class` (19.11); null on older consoles (read as Standard). */
   readonly machineClass: UnoMachineClass | null;
+  /** The account's own service machine (token VM), never shown as a computer. */
+  readonly serviceHost?: boolean;
 }
 
 export function parseAccountComputer(raw: unknown): AccountComputer | null {
@@ -119,6 +122,7 @@ export function parseAccountComputer(raw: unknown): AccountComputer | null {
     restart: parseComputerRestart(r["restart"]),
     runOnBoosts: r["run_on_boosts"] === true,
     machineClass: parseUnoMachineClass(r["class"]),
+    ...(isServiceHostRecord(r) ? { serviceHost: true } : {}),
   };
 }
 

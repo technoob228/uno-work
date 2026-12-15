@@ -61,7 +61,7 @@ import { useUpdateEverything } from "./useUpdateEverything";
 
 export const UPDATE_COPY = {
   thisTitle: "Update Uno Work",
-  thisDescription: "The computer and this app. Your chats and files stay.",
+  thisDescription: "Uno Work and its app. Your chats and files stay.",
   allTitle: "Update everything",
   allDescription:
     "Ticked computers update, three at a time. The ones not open here stay as they are unless you tick them.",
@@ -69,7 +69,7 @@ export const UPDATE_COPY = {
   stopped: (count: number) =>
     `${count === 1 ? "1 chat is" : `${count} chats are`} working now. They stop once when Uno Work restarts, and you can continue them after.`,
   upToDate: "Everything is up to date.",
-  thisUpToDate: "The computer is up to date.",
+  thisUpToDate: "Uno Work is up to date.",
   otherComputers: "Update other computers…",
   /** The folded line in the full list: not used for two weeks, or never opened. */
   unused: (count: number) => `Other computers (${count})`,

@@ -74,7 +74,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
             ...group,
             entries: group.entries.map((entry) =>
               entry.to === SIMPLE_SETTINGS_PATHS.computer
-                ? { ...entry, label: "The computer" } // the desktop app's own computer
+                ? { ...entry, label: "Your computer" } // the desktop app's own computer
                 : entry,
             ),
           }))

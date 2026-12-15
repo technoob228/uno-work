@@ -454,7 +454,7 @@ function ComputerRow(props: { computer: NetworkComputer; strict: boolean }) {
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm text-foreground">
           {computer.name}
-          {computer.current ? <span className="text-muted-foreground"> · the computer</span> : null}
+          {computer.current ? <span className="text-muted-foreground"> · open now</span> : null}
         </span>
         <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
           <span className={cn("size-1.5 shrink-0 rounded-full", COMPUTER_DOT[computer.status])} />
