@@ -116,7 +116,7 @@ import { useChatRequestsWaitingCount } from "../../../chatRequests/chatRequestsS
 import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
 import { useUnifiedNeedsYouSummary } from "../../../uno2/useUnifiedNeedsYou";
 import type { BotProfile } from "../../../uno2/types";
-import { useAllBotTasksMap, useFluidBots } from "../../../uno2/useUno2Data";
+import { useAllBotSchedules, useAllBotTasksMap, useFluidBots } from "../../../uno2/useUno2Data";
 import { BotInProgressCards, useActiveBotTasks } from "../../uno2/HomeBotSections";
 import { HomeUniversalComposer } from "../../uno2/HomeUniversalComposer";
 import { AccountResourcesWidget } from "../../uno2/AccountResourcesWidget";
@@ -365,13 +365,14 @@ export function HomeStart({
   const v2BotsQuery = useFluidBots({ enabled: v2 });
   const v2LiveBots = v2 && !v2BotsQuery.isError && v2BotsQuery.data ? v2BotsQuery.data : NO_V2_BOTS;
   const v2TasksQuery = useAllBotTasksMap(v2LiveBots);
+  const v2SchedulesQuery = useAllBotSchedules(v2LiveBots);
   const v2WidgetsWaiting =
     v2 &&
     !v2SettleOver &&
     (firstSnapshotPending ||
       planLimitsPending ||
       v2BotsQuery.isLoading ||
-      (v2LiveBots.length > 0 && v2TasksQuery.isLoading));
+      (v2LiveBots.length > 0 && (v2TasksQuery.isLoading || v2SchedulesQuery.isLoading)));
   const widgetsWaiting = v2
     ? v2WidgetsWaiting
     : firstSnapshotPending || (planLimitsPending && !snapshotGraceOver);
