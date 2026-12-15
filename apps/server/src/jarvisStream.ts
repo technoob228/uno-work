@@ -96,6 +96,13 @@ export type JarvisStreamEvent =
   | { readonly type: "done"; readonly totalMs: number; readonly ttftMs: number | null }
   | { readonly type: "error"; readonly message: string };
 
+function cleanTranscriptText(raw: string): string {
+  return raw
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function trimString(value: unknown, maxLen: number): string {
   return typeof value === "string" ? value.trim().slice(0, maxLen) : "";
 }
@@ -178,7 +185,7 @@ export function buildJarvisSystemPrompt(
 
   if (options.hasAudio) {
     lines.push(
-      "Line 1 MUST be: @TRANSCRIPT <exact verbatim words the user spoke>",
+      "Line 1 MUST be: @TRANSCRIPT <exact verbatim words the user spoke, plain text only, NO timestamps like 00:00>",
       "Line 2 MUST be ONE directive line from below, followed on Line 3+ by your concise prose response:",
     );
   } else {
@@ -300,7 +307,7 @@ export class JarvisDirectiveStreamParser {
       }
 
       if (rawLine.startsWith("@TRANSCRIPT")) {
-        const transcript = rawLine.slice("@TRANSCRIPT".length).trim();
+        const transcript = cleanTranscriptText(rawLine.slice("@TRANSCRIPT".length));
         this.transcriptEmitted = true;
         if (transcript) {
           events.push({ type: "transcript", text: transcript });
@@ -362,7 +369,7 @@ export class JarvisDirectiveStreamParser {
 
     if (!this.directiveResolved) {
       if (remaining.startsWith("@TRANSCRIPT") && !this.transcriptEmitted) {
-        const text = remaining.slice("@TRANSCRIPT".length).trim();
+        const text = cleanTranscriptText(remaining.slice("@TRANSCRIPT".length));
         if (text) events.push({ type: "transcript", text });
         this.directiveResolved = true;
         events.push({ type: "directive", directive: { kind: "answer" } });

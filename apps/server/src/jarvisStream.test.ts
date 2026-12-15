@@ -31,7 +31,7 @@ describe("JarvisDirectiveStreamParser", () => {
       expectTranscript: true,
     });
     const events: JarvisStreamEvent[] = [
-      ...parser.push("@TRANSCRIPT Скажи Куперу проверить деплой\n"),
+      ...parser.push("@TRANSCRIPT 00:00 Скажи Куперу проверить деплой 00:02\n"),
       ...parser.push(
         '@DELEGATE {"botId":"cooper","task":"Проверить деплой","screenSummary":"Terminal open"}\nПередал Куперу — уже смотрит.',
       ),
