@@ -9,10 +9,10 @@
  *    by one click (no "Change"); "Same as account" beside them.
  * 3. Can use — the connectors, then the computers it may run things on.
  * 4. Projects — what it works on (short, not the main thing).
- * 5. Telegram · Schedules — open in place.
- * 6. What this bot should know — its instructions, one line until opened.
- * 7. Shortcut — desktop only, when the desktop's picker is there.
- * 8. Delete bot, quietly at the end.
+ * 5. What this bot should know — its instructions, one line until opened.
+ * 6. Shortcut — desktop only, when the desktop's picker is there.
+ * 7. Telegram · Schedules — two quiet links on one line, open in place.
+ * 8. Delete bot, alone at the very end under a rule.
  *
  * Gone from here, the bot's data left as it is: Role (a template over the
  * instructions), Folders (paths on a computer — the web is on none), "Goes
@@ -24,7 +24,8 @@
  *
  * @module components/uno2/BotSettingsSheet
  */
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { CalendarClockIcon, SendIcon } from "lucide-react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import type { BotProfile } from "../../uno2/types";
@@ -41,9 +42,13 @@ import { BotMonogram } from "./uno2Layout";
 /** The parts that open in place under the quiet links. */
 export type BotSettingsPart = "telegram" | "schedules";
 
-const PARTS: readonly { readonly id: BotSettingsPart; readonly label: string }[] = [
-  { id: "telegram", label: "Telegram" },
-  { id: "schedules", label: "Schedules" },
+const PARTS: readonly {
+  readonly id: BotSettingsPart;
+  readonly label: string;
+  readonly icon: ReactNode;
+}[] = [
+  { id: "telegram", label: "Telegram", icon: <SendIcon /> },
+  { id: "schedules", label: "Schedules", icon: <CalendarClockIcon /> },
 ];
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -130,38 +135,39 @@ export function BotSettingsBody(props: {
       <BotModelsSection bot={bot} />
       <BotCanUseSection bot={bot} />
       <BotProjectsSection bot={bot} />
+      <BotKnowledgeField bot={bot} />
+      <BotShortcutSlot bot={bot} />
 
-      <div className="flex flex-col gap-4">
-        <nav className="flex items-center gap-1 px-1 text-[0.8125rem]" aria-label="More settings">
-          {PARTS.map((item, index) => (
-            <span key={item.id} className="flex items-center gap-1">
-              {index > 0 ? <span className="text-muted-foreground/50">·</span> : null}
-              <button
-                type="button"
-                aria-expanded={part === item.id}
-                onClick={() => setPart((prev) => (prev === item.id ? null : item.id))}
-                data-testid={`bot-settings-link-${item.id}`}
-                className={cn(
-                  "cursor-pointer rounded-md px-1 transition-colors",
-                  part === item.id
-                    ? "font-medium text-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {item.label}
-              </button>
-            </span>
+      <div className="flex flex-col gap-6">
+        <nav className="flex items-center gap-5 px-1" aria-label="More settings">
+          {PARTS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              aria-expanded={part === item.id}
+              onClick={() => setPart((prev) => (prev === item.id ? null : item.id))}
+              data-testid={`bot-settings-link-${item.id}`}
+              className={cn(
+                "inline-flex cursor-pointer items-center gap-1.5 rounded-md text-[0.8125rem] transition-colors [&_svg]:size-3.5 [&_svg]:shrink-0",
+                part === item.id
+                  ? "font-medium text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {item.icon}
+              {item.label}
+            </button>
           ))}
         </nav>
-        <div ref={partRef} className="flex flex-col gap-8 empty:hidden scroll-mt-4">
+        <div ref={partRef} className="flex scroll-mt-4 flex-col gap-8 empty:hidden">
           {part === "telegram" ? <BotTelegramSection bot={bot} /> : null}
           {part === "schedules" ? <BotSchedulesSection bot={bot} /> : null}
         </div>
       </div>
 
-      <BotKnowledgeField bot={bot} />
-      <BotShortcutSlot bot={bot} />
-      <BotDeleteRow bot={bot} />
+      <div className="border-t border-border/60 pt-5 pb-2">
+        <BotDeleteRow bot={bot} />
+      </div>
     </div>
   );
 }

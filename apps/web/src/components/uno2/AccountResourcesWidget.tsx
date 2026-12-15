@@ -8,8 +8,8 @@
  * (CPU · Memory; no readings — no bars, never made-up numbers) — and a last
  * "Plan" row with how much of the plan's memory and disk is in use.
  *
- * Everything here is v1: `useLive`, `dotClass`, `statusWords` and `MiniBar`
- * from the computers chip, `usageLines` from Plan & billing. The machines
+ * Everything here is v1: `useLive`, `dotClass` and `statusWords` from the
+ * computers chip, `LoadBars` (bars in shared columns), `usageLines` from Plan & billing. The machines
  * that only keep AI sign-ins are not computers of the person: on the old way
  * they are hidden by name (`useInvisibleBaseHost`); on the new way the
  * console never lists them, so nothing is filtered by name. AI plans have their own widget ("AI plan limits").
@@ -150,7 +150,8 @@ function PlanRow(props: { readonly computerCount: number }) {
   if (!bars) return null;
   return (
     <span className={ROW_CLASS} data-testid="resources-plan">
-      <span className="flex min-w-0 flex-1 items-center gap-2">
+      {/* The same name column as the computers, so its bars fall in their columns. */}
+      <span className="flex min-w-0 grow basis-48 items-center gap-2">
         <span aria-hidden className="size-1.5 shrink-0" />
         <span className="truncate font-medium text-foreground">Plan</span>
       </span>

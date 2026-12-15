@@ -1,8 +1,9 @@
 /**
- * Who a bot is, as choices rather than forms (Misha 14.12): a role picked
- * from three templates — each fills the bot's role, duties and character —
- * or Custom for a bot with its own text (Cooper, Uno, Seersite keep theirs);
- * and its face, a persona emoji that a new bot gets by itself.
+ * Who a bot is: its first instructions and its face. A new bot starts from
+ * the neutral "Helper" text (New bot asks only for a name — Misha 15.12 on
+ * roles: "зачем"); bots made earlier from the Developer or Accounts manager
+ * text keep it and are still named by it in one short line; a bot with its
+ * own text is Custom. Its face is a persona emoji it gets by itself.
  *
  * Pure: no React, no I/O.
  *

@@ -12,7 +12,7 @@
  * @module components/uno2/BotSettingsAdvanced
  */
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, Trash2Icon } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 
 import type { BotProfile } from "../../uno2/types";
@@ -180,9 +180,10 @@ export function BotDeleteRow(props: { readonly bot: BotProfile }) {
       <TextAction
         disabled={deleteBot.isPending}
         onClick={() => setConfirm(true)}
-        className="font-normal hover:text-destructive"
+        className="gap-1.5 text-[0.8125rem] font-normal hover:text-destructive [&_svg]:size-3.5"
         data-testid="bot-settings-delete"
       >
+        <Trash2Icon />
         Delete {bot.name}
       </TextAction>
       <AlertDialog open={confirm} onOpenChange={setConfirm}>

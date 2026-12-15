@@ -6,7 +6,7 @@
  *                                 count is everything that needs you. Files
  *                                 beside a bot or a thread opens in the panel.
  *
- *   BOTS                 +      ← `+` menu: New bot · Import existing assistant
+ *   BOTS                 +      ← `+`: New bot (a name, Create)
  *   (C) Cooper           •      ← dot = waiting for you; muted count = running
  *   (U) Uno
  *
@@ -77,7 +77,7 @@ import { PlaceIcon, usePlaceNamesFit } from "../sidebar/SidebarDParts";
 import { sidebarDPanel } from "../sidebar/sidebarDState";
 import { SidebarContent, SidebarGroup, useSidebar } from "../ui/sidebar";
 import { BotMonogram } from "./uno2Layout";
-import { BotDialogsHost } from "./Uno2SidebarDialogs";
+import { NewBotPopover } from "./BotDialogs";
 
 const NAV_ITEMS: readonly {
   readonly id: Exclude<Uno2TopEntityId, "bots">;
@@ -108,7 +108,6 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   const openFilesInPanel = useOpenFilesInPanel(isMobile);
 
   const [workbenchChoice, setWorkbenchChoice] = useState<boolean | null>(null);
-  const [createBotOpen, setCreateBotOpen] = useState(false);
 
   const sidebarBlocks = useWorkspaceUiStore((state) => state.ui.sidebar);
   // Needs you on Home already (a Home block): the sidebar's copy steps aside there.
@@ -209,17 +208,24 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
         >
           Bots
         </button>
-        {/* Import is gone (Misha 15.12: "не надо нам импорт"): + is New bot, at once. */}
-        <button
-          type="button"
-          aria-label="New bot"
-          title="New bot"
-          onClick={() => setCreateBotOpen(true)}
-          data-testid="uno2-sidebar-new-bot"
-          className={cn(ICON_BUTTON_CLASS, "-me-1")}
-        >
-          <PlusIcon className="size-3.5" />
-        </button>
+        {/* + is New bot at once: a name and Create, then its conversation with its settings. */}
+        <NewBotPopover
+          trigger={
+            <button
+              type="button"
+              aria-label="New bot"
+              title="New bot"
+              data-testid="uno2-sidebar-new-bot"
+              className={cn(ICON_BUTTON_CLASS, "-me-1")}
+            >
+              <PlusIcon className="size-3.5" />
+            </button>
+          }
+          onCreated={(botId) => {
+            closeOverlay();
+            void navigate({ to: "/bots/$botId/settings", params: { botId } });
+          }}
+        />
       </div>
 
       {botsQuery.authRequired ? (
@@ -452,14 +458,6 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
         </button>
       </div>
 
-      <BotDialogsHost
-        createBotOpen={createBotOpen}
-        onCreateBotOpenChange={setCreateBotOpen}
-        onBotOpened={(botId) => {
-          closeOverlay();
-          void navigate({ to: "/bots/$botId", params: { botId } });
-        }}
-      />
     </>
   );
 });

@@ -37,9 +37,6 @@ vi.mock("../computer/home/ComputersOverview", () => ({
   }),
   dotClass: (_live: unknown, asleep: boolean) => (asleep ? "bg-info" : "bg-warning"),
   statusWords: () => "Disk almost full",
-  MiniBar: (props: { label: string; pct: number | null }) => (
-    <span data-testid={`minibar-${props.label}`}>{props.pct}</span>
-  ),
 }));
 
 vi.mock("../myuno/myUnoQueries", () => ({
@@ -125,10 +122,10 @@ describe("Resources on Home", () => {
 
     expect(html).toContain(">Resources<");
     const office = html.slice(html.indexOf('data-testid="resources-computer-office"'));
-    expect(office).toContain('data-testid="minibar-CPU"');
-    expect(office).toContain('data-testid="minibar-Memory"');
+    expect(office).toContain('data-testid="load-reading-CPU"');
+    expect(office).toContain('data-testid="load-reading-Memory"');
     expect(office.slice(0, office.indexOf("resources-computer-laptop"))).not.toContain(
-      "minibar-Disk",
+      "load-reading-Disk",
     );
     expect(html).toContain("Disk almost full");
     // Names only: no "this machine" / "selected computer" in a browser.
@@ -138,13 +135,13 @@ describe("Resources on Home", () => {
       html.indexOf('data-testid="resources-plan"'),
     );
     expect(laptop).toContain("Asleep");
-    expect(laptop).not.toContain("minibar");
+    expect(laptop).not.toContain("load-reading");
     expect(html).not.toContain("token-vm");
     const plan = html.slice(html.indexOf('data-testid="resources-plan"'));
     expect(plan).toContain(">Plan<");
-    expect(plan).toContain('data-testid="minibar-Memory">25<');
-    expect(plan).toContain('data-testid="minibar-Disk">50<');
-    expect(plan).not.toContain("minibar-CPU");
+    expect(plan).toContain('data-testid="load-reading-Memory" data-pct="25"');
+    expect(plan).toContain('data-testid="load-reading-Disk" data-pct="50"');
+    expect(plan).not.toContain("load-reading-CPU");
     // None of the old copy, no stripes.
     expect(html).not.toMatch(/serverless|sandbox|harness|Subscriptions/i);
     expect(html).not.toMatch(/border-l-\d|inset 2px 0 0/);

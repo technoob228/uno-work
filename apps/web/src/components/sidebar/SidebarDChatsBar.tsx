@@ -368,7 +368,7 @@ function PickSubmenu(props: {
                 {props.load && v2 ? (
                   <ComputerLoadBars
                     environmentId={option.key as EnvironmentId}
-                    variant="tiny"
+                    variant="compact"
                     className="ms-auto"
                   />
                 ) : null}
@@ -636,7 +636,7 @@ function ComputerFilterRows(props: {
       {input.icon}
       <span className="min-w-0 flex-1 truncate">{input.label}</span>
       {input.load && v2 ? (
-        <ComputerLoadBars environmentId={input.key as EnvironmentId} variant="tiny" />
+        <ComputerLoadBars environmentId={input.key as EnvironmentId} variant="compact" />
       ) : null}
       {input.selected ? <CheckIcon className="size-3.5 shrink-0" /> : null}
     </button>

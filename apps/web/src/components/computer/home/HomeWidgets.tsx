@@ -77,6 +77,11 @@ export interface WidgetMeta {
   readonly removable?: boolean;
   /** More classes of the bare frame outside Customize (e.g. gone while it has nothing to show). */
   readonly bareClassName?: string;
+  /**
+   * As a half, sits at the top of its row instead of taking the row's height
+   * (the message box: beside a taller card it isn't stretched into an empty frame).
+   */
+  readonly topAligned?: boolean;
 }
 
 export const HOME_FIXED_BLOCK_META: Record<HomeFixedBlockId, WidgetMeta> = {
@@ -289,13 +294,21 @@ function WidgetFrame({
   });
   const removable = meta.removable !== false;
   const spanClass = width ? HALVES_SPAN_CLASS[width] : SPAN_CLASS[meta.span];
+  // Cards keep the row's height, so two halves stay even; the message box
+  // keeps its own (QA 15.12).
+  const alignClass = width === "half" && meta.topAligned ? "self-start" : undefined;
   if (meta.bare && !editing) {
     return (
       <div
         ref={setNodeRef}
         data-testid={`home-widget-${id}`}
         data-width={width}
-        className={cn("@container flex min-w-0 flex-col gap-2.5", spanClass, meta.bareClassName)}
+        className={cn(
+          "@container flex min-w-0 flex-col gap-2.5",
+          spanClass,
+          alignClass,
+          meta.bareClassName,
+        )}
       >
         {id === "continue" ? <h2 className="text-sm font-semibold">{meta.title}</h2> : null}
         {children}
@@ -315,6 +328,7 @@ function WidgetFrame({
         "@container group/widget relative flex min-w-0 flex-col gap-3 rounded-2xl p-4",
         meta.bare ? "bg-transparent" : "border border-border/70 bg-card shadow-xs/5",
         spanClass,
+        alignClass,
         editing && "cursor-grab border border-dashed border-primary/40",
         isDragging && "z-10 cursor-grabbing bg-background shadow-xl",
       )}

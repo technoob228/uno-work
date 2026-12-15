@@ -36,7 +36,6 @@ import type {
   CreateBotInput,
   CreateBotScheduleInput,
   CreateMemoryFactInput,
-  ImportHermesInput,
   ReportQuotaInput,
   RoutingPolicy,
   SendBotMessageInput,
@@ -251,7 +250,6 @@ export function useBotMutations() {
     updateBot: (botId: string, patch: UpdateBotInput) =>
       getSharedFluidBotsClient().updateBot(botId, patch),
     deleteBot: (botId: string) => getSharedFluidBotsClient().deleteBot(botId),
-    importHermes: (input: ImportHermesInput) => getSharedFluidBotsClient().importHermes(input),
     sendMessage: (botId: string, input: SendBotMessageInput) =>
       getSharedFluidBotsClient().sendMessage(botId, input),
     steerTask: (botId: string, taskId: string, input: SteerTaskInput) =>
@@ -294,13 +292,6 @@ export function useBotMutations() {
         queryClient.invalidateQueries({ queryKey: uno2QueryKeys.bots }),
         queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotTasks }),
       ]);
-    },
-  });
-
-  const importHermes = useMutation({
-    mutationFn: (input: ImportHermesInput) => client.importHermes(input),
-    onSuccess: async (bot) => {
-      await invalidateBot(bot.id);
     },
   });
 
@@ -373,7 +364,7 @@ export function useBotMutations() {
     },
   });
 
-  return { createBot, updateBot, deleteBot, importHermes, sendMessage, steerTask };
+  return { createBot, updateBot, deleteBot, sendMessage, steerTask };
 }
 
 // ── Inbox ─────────────────────────────────────────────────────────────────────

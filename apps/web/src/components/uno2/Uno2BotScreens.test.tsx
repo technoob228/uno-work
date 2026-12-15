@@ -44,6 +44,8 @@ vi.mock("./WorkspaceComputerControls", () => ({ useWorkspaceEnvironmentId: () =>
 const { Uno2SchedulesView } = await import("./Uno2SchedulesView");
 const { botSettingsPartOf, parseBotSettingsTab } = await import("./BotSettingsView");
 const { BotSettingsBody } = await import("./BotSettingsSheet");
+const { botRowCaption } = await import("./BotSettingsChoices");
+const { NewBotForm } = await import("./BotDialogs");
 const { BotCards, choiceAnswer, orderedOptions } = await import("./BotCards");
 const { ActiveTasksBar, TraceSteps, summarizeTaskBar, traceStepTitle } =
   await import("./BotTaskTrace");
@@ -51,7 +53,6 @@ const { BotMemoryList, memoryScopeLabel, sortMemoryScopes } = await import("./Bo
 const { BotMessageContent } = await import("./BotMessageContent");
 const { composeMessageWithAttachments, isAttachableTextFile, starterPromptsFor } =
   await import("./BotComposer");
-const { importInputFromFiles } = await import("./ImportFromComputer");
 
 async function seededClient() {
   const demo = createDemoFluidBotsStore();
@@ -135,6 +136,24 @@ describe("Bot settings", () => {
     for (const link of ["telegram", "schedules"]) {
       expect(html).toContain(`data-testid="bot-settings-link-${link}"`);
     }
+  });
+
+  it("says under a row only what is new: Account default on a row that still matches it", () => {
+    const opus = { source: "uno", model: { id: "opus", label: "Opus 5.5" } };
+    const neon = { source: "uno", model: { id: "neon", label: "Neon" } };
+    // On the account's setup: said once beside the title, no row captions.
+    expect(botRowCaption(true, opus, opus)).toBeNull();
+    // Its own setup: a row like the account's says so, a changed row says nothing.
+    expect(botRowCaption(false, opus, opus)).toBe("Account default");
+    expect(botRowCaption(false, neon, opus)).toBeNull();
+  });
+
+  it("New bot asks only for a name: no Role, no Projects", async () => {
+    const { queryClient } = await seededClient();
+    const html = render(queryClient, <NewBotForm enabled onCreated={() => undefined} />);
+    expect(html).toContain('data-testid="create-bot-name"');
+    expect(html).toContain('data-testid="create-bot-submit"');
+    expect(html).not.toMatch(/>Role<|Developer|Accounts manager|>Projects<|All projects/);
   });
 
   it("has no Role, Folders, way online, Import or Memory — the bot's data stays, unseen", async () => {
@@ -572,23 +591,5 @@ describe("Composer and import", () => {
       starterPromptsFor({ id: "seersite", name: "Seersite", projects: ["seersite"] }),
     ).toContain("Summarize what changed in seersite this week");
     expect(starterPromptsFor({ id: "uno", name: "Uno", projects: [] })[0]).toContain("Remind me");
-  });
-
-  it("builds the import from SOUL.md and the memory files", () => {
-    expect(importInputFromFiles("Seersite", { "USER.md": "only memory" })).toBeNull();
-    expect(
-      importInputFromFiles("Seersite", {
-        "SOUL.md": "Seersite lead",
-        "NOTES.md": "Ship the Vault tree",
-        "ROUTING.md": "",
-      }),
-    ).toEqual({
-      name: "Seersite",
-      soul_md: "Seersite lead",
-      memory_md: "## NOTES.md\n\nShip the Vault tree",
-    });
-    expect(importInputFromFiles("Old", { "AGENTS.md": "Agent rules" })?.soul_md).toBe(
-      "Agent rules",
-    );
   });
 });

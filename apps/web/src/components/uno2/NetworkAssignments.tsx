@@ -126,8 +126,8 @@ export function NetworkAssignments(props: {
           ))}
           {props.extra}
           <p className="px-5 py-2.5 text-xs text-muted-foreground">
-            On Automatic, AI goes out the way its computer does. Bots go out the way the computer
-            they work on does; in Uno cloud, through Uno.
+            On Automatic, AI plans go out through Uno cloud. What a bot does on a computer goes out
+            through that computer.
           </p>
         </div>
       ) : null}

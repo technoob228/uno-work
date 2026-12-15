@@ -15,7 +15,7 @@
  * @module components/uno2/AiModelPicker
  */
 import { ChevronDownIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 
 import {
   AI_ROLE_LABEL,
@@ -48,6 +48,30 @@ import {
 } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { TextAction, Uno2Row } from "./uno2Layout";
+
+/**
+ * Why "Talks to you" lists Uno AI only: the bot service sends the
+ * conversation to the Uno AI router, never through a person's plan (see
+ * `aiSetup.logic`). One quiet line under the list, so a missing plan isn't a
+ * mystery.
+ */
+export const CHAT_ROLE_NOTE = "Plans do the work; talking runs on Uno AI";
+
+/** The quiet line under a role's list, when there is one. */
+function RoleNote(props: { readonly role: AiRole }) {
+  if (props.role !== "chat") return null;
+  return (
+    <>
+      <MenuSeparator />
+      <p
+        className="max-w-56 px-2 pt-1 pb-1.5 text-xs text-balance text-muted-foreground"
+        data-testid="ai-model-chat-note"
+      >
+        {CHAT_ROLE_NOTE}
+      </p>
+    </>
+  );
+}
 
 /** The grouped list: a radio per model, a label per source. */
 export function ModelGroupItems(props: {
@@ -121,14 +145,18 @@ export function AiRolePicker(props: {
           onPick={props.onPick}
           disabled={props.disabled}
         />
+        <RoleNote role={props.role} />
       </MenuPopup>
     </Menu>
   );
 }
 
+/** The account's rows: who picked each one. */
+const accountRowCaption = (slot: AiSlot) => (slot.auto ? "Picked by Uno" : "Set by you");
+
 /**
- * The three rows: the only place a setup is edited. `extra` sits on top
- * (the bot's "Same as account" line).
+ * The three rows: the only place a setup is edited. `caption` is the quiet
+ * line under a row's title (null — none); by default, who picked it.
  */
 export function AiSetupRows(props: {
   readonly setup: AiSetup;
@@ -136,15 +164,22 @@ export function AiSetupRows(props: {
   readonly onPick: (role: AiRole, pick: AiPick) => void;
   readonly disabled?: boolean | undefined;
   readonly testIdPrefix: string;
+  readonly caption?: ((role: AiRole) => string | null) | undefined;
 }) {
+  const captions = AI_ROLES.map((role) =>
+    props.caption ? props.caption(role) : accountRowCaption(props.setup[role]),
+  );
+  // Some rows with a caption, some without: the same height for all three.
+  const even = captions.some((text) => text) && captions.some((text) => !text);
   return (
     <>
-      {AI_ROLES.map((role) => (
+      {AI_ROLES.map((role, index) => (
         <Uno2Row
           key={role}
           testId={`${props.testIdPrefix}-row-${role}`}
           title={AI_ROLE_LABEL[role]}
-          description={props.setup[role].auto ? "Picked by Uno" : "Set by you"}
+          description={captions[index]}
+          {...(even ? { className: "flex min-h-18 flex-col justify-center" } : {})}
           trailing={
             <AiRolePicker
               role={role}
@@ -167,6 +202,14 @@ export function modelCaption(setup: Pick<AiSetup, "chat">): string {
 }
 
 /**
+ * Where the caption's menu opens: `below` the caption (Home — the box and
+ * the bots above stay in view), or `above` the message box the caption sits
+ * under (a conversation, whose box is at the bottom of the screen — the menu
+ * covers the history, never the box).
+ */
+export type AiSetupMenuPlacement = "below" | "above-box";
+
+/**
  * The caption under a message box ("Talking to you · Opus 5.5"). A click
  * opens the three rows — Talks to you, Does the work, Hard problems, each
  * with its model and plan — and a pick applies at once.
@@ -180,7 +223,11 @@ export function AiSetupMenu(props: {
   readonly disabled?: boolean | undefined;
   readonly footer?: ReactNode;
   readonly testId: string;
+  readonly placement?: AiSetupMenuPlacement | undefined;
+  /** The message box the caption sits under (`above-box`). */
+  readonly box?: (() => Element | null) | undefined;
 }) {
+  const above = props.placement === "above-box";
   return (
     <Menu>
       <MenuTrigger
@@ -195,7 +242,13 @@ export function AiSetupMenu(props: {
         <span className="truncate">{modelCaption(props.setup)}</span>
         <ChevronDownIcon className="opacity-70" />
       </MenuTrigger>
-      <MenuPopup align="start" side="top" className="min-w-64">
+      <MenuPopup
+        align="start"
+        side={above ? "top" : "bottom"}
+        sideOffset={above ? 8 : 4}
+        {...(above && props.box ? { anchor: props.box } : {})}
+        className="min-w-64"
+      >
         {AI_ROLES.map((role) => (
           <MenuSub key={role}>
             <MenuSubTrigger data-testid={`${props.testId}-${role}`}>
@@ -211,6 +264,7 @@ export function AiSetupMenu(props: {
                 onPick={(pick) => props.onPick(role, pick)}
                 disabled={props.disabled}
               />
+              <RoleNote role={role} />
             </MenuSubPopup>
           </MenuSub>
         ))}
@@ -233,8 +287,13 @@ export function AiSetupMenu(props: {
  * on, changed right there and kept for the bot (Misha 14.12: "должен менять
  * её сразу, и этот выбор должен сохраняться").
  */
-export function BotModelLine(props: { readonly bot: BotProfile }) {
+export function BotModelLine(props: {
+  readonly bot: BotProfile;
+  /** Home: `below` (the default); a conversation: `above-box`. */
+  readonly placement?: AiSetupMenuPlacement | undefined;
+}) {
   const ai = useBotAiSetup(props.bot);
+  const line = useRef<HTMLDivElement>(null);
   const run = (task: Promise<void>) =>
     void task.catch((error: unknown) =>
       toastManager.add({
@@ -244,8 +303,11 @@ export function BotModelLine(props: { readonly bot: BotProfile }) {
       }),
     );
   return (
-    <div className="flex px-1 pt-1" data-testid="bot-model-line">
+    <div ref={line} className="flex px-1 pt-1" data-testid="bot-model-line">
       <AiSetupMenu
+        placement={props.placement ?? "below"}
+        // The message box is the element right before the line.
+        box={() => line.current?.previousElementSibling ?? line.current}
         setup={ai.setup}
         groupsFor={(role) => modelGroupsForRole(role, ai.account.plans)}
         onPick={(role, pick) => run(ai.pick(role, pick))}

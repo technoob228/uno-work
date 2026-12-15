@@ -8,8 +8,8 @@
  *   computers it may run things on (Uno cloud always);
  * - Projects — chips of the projects Uno knows, "All projects" by default.
  *
- * `ProjectChips` and `RoleChips` are shared with the New bot dialog (a role
- * there only fills the first instructions; the settings have no Role).
+ * New bot asks only for a name (Misha 15.12 on roles: "зачем"); its projects
+ * and everything else are changed here.
  *
  * @module components/uno2/BotSettingsChoices
  */
@@ -18,7 +18,7 @@ import { CheckIcon, RotateCcwIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
-import { type AiRole, modelGroupsForRole } from "../../uno2/aiSetup.logic";
+import { type AiRole, type AiSlot, modelGroupsForRole } from "../../uno2/aiSetup.logic";
 import { computerState } from "../../uno2/computerState.logic";
 import type { BotProfile, UpdateBotInput } from "../../uno2/types";
 import { useBotAiSetup } from "../../uno2/useAiSetup";
@@ -33,12 +33,7 @@ import {
 } from "../../uno2/useUno2Data";
 import { toastManager } from "../ui/toast";
 import { AiSetupRows } from "./AiModelPicker";
-import {
-  BOT_ROLE_TEMPLATES,
-  type BotRoleChoice,
-  computerAllowed,
-  toggleComputerAccess,
-} from "./botProfile.logic";
+import { computerAllowed, toggleComputerAccess } from "./botProfile.logic";
 import { TextAction, Uno2Section } from "./uno2Layout";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -86,43 +81,6 @@ export function useSaveBot(botId: string) {
     }
   };
   return { save, pending: updateBot.isPending };
-}
-
-// ── Role chips (the New bot dialog) ──────────────────────────────────────────
-
-export function RoleChips(props: {
-  readonly value: BotRoleChoice;
-  readonly onPick: (id: BotRoleChoice) => void;
-  /** Custom is offered only to a bot that has its own text. */
-  readonly showCustom: boolean;
-  readonly disabled?: boolean | undefined;
-  readonly testIdPrefix: string;
-}) {
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      {BOT_ROLE_TEMPLATES.map((template) => (
-        <Chip
-          key={template.id}
-          on={props.value === template.id}
-          disabled={props.disabled ?? false}
-          onClick={() => props.onPick(template.id)}
-          testId={`${props.testIdPrefix}-${template.id}`}
-        >
-          {template.label}
-        </Chip>
-      ))}
-      {props.showCustom ? (
-        <Chip
-          on={props.value === "custom"}
-          disabled={props.disabled ?? false}
-          onClick={() => props.onPick("custom")}
-          testId={`${props.testIdPrefix}-custom`}
-        >
-          Custom
-        </Chip>
-      ) : null}
-    </div>
-  );
 }
 
 // ── Projects ──────────────────────────────────────────────────────────────
@@ -191,6 +149,24 @@ export function BotProjectsSection(props: { readonly bot: BotProfile }) {
 // ── How it works ─────────────────────────────────────────────────────────────
 
 /**
+ * The quiet line under one of a bot's rows — only when it says something new
+ * (Misha 15.12: "Set by you" three times is noise). A bot on the account's
+ * setup says so once, beside the title; a bot with its own setup marks the
+ * rows that still match the account's ("Account default") and leaves the
+ * ones the person changed bare.
+ */
+export function botRowCaption(
+  follows: boolean,
+  slot: Pick<AiSlot, "source" | "model">,
+  account: Pick<AiSlot, "source" | "model">,
+): string | null {
+  if (follows) return null;
+  return slot.source === account.source && slot.model.id === account.model.id
+    ? "Account default"
+    : null;
+}
+
+/**
  * The bot's three rows, each changed by one click — the same rows as
  * Settings → AI. A new bot follows the account ("Same as account", quiet
  * beside the title); a pick here — or under its message box — gives it its
@@ -241,6 +217,7 @@ export function BotModelsSection(props: { readonly bot: BotProfile }) {
         onPick={(role, pick) => run(ai.pick(role, pick))}
         disabled={ai.pending}
         testIdPrefix="bot-routing"
+        caption={(role) => botRowCaption(ai.follows, ai.setup[role], ai.account.setup[role])}
       />
     </Uno2Section>
   );

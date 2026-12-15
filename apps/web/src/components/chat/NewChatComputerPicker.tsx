@@ -168,14 +168,18 @@ export function NewChatComputerPicker({
                   <Icon className="size-4 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate">{machine.name}</span>
                   {connected && v2 ? (
-                    <ComputerLoadBars environmentId={machine.id} variant="tiny" />
+                    <ComputerLoadBars environmentId={machine.id} variant="compact" />
                   ) : null}
                   {connected ? null : (
                     <span className="shrink-0 text-xs text-muted-foreground">
                       {NOT_CONNECTED_LABEL[machine.connectionState]}
                     </span>
                   )}
-                  {isCurrent ? <CheckIcon className="size-4 shrink-0" /> : null}
+                  <CheckIcon
+                    aria-hidden={!isCurrent}
+                    // The check's place is kept on every row: the bars stand in one column.
+                    className={cn("size-4 shrink-0", !isCurrent && "invisible")}
+                  />
                 </MenuItem>
               );
             })}
@@ -206,7 +210,11 @@ export function NewChatComputerPicker({
                   {computer.online ? null : (
                     <span className="shrink-0 text-xs text-muted-foreground">Asleep</span>
                   )}
-                  {isCurrent ? <CheckIcon className="size-4 shrink-0" /> : null}
+                  <CheckIcon
+                    aria-hidden={!isCurrent}
+                    // The check's place is kept on every row: the bars stand in one column.
+                    className={cn("size-4 shrink-0", !isCurrent && "invisible")}
+                  />
                 </MenuItem>
               );
             })}

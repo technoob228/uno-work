@@ -1432,7 +1432,7 @@ export function FluidBotView(props: {
                 onRemoveQuote={(id) => setQuotes((prev) => prev.filter((item) => item.id !== id))}
                 docked={isFocusMode}
               />
-              {isFocusMode ? null : <BotModelLine bot={activeBot} />}
+              {isFocusMode ? null : <BotModelLine bot={activeBot} placement="above-box" />}
             </div>
           </div>
         ) : null}
@@ -1450,7 +1450,10 @@ export function FluidBotView(props: {
       <CreateBotDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
-        onCreated={(newBotId) => void navigate({ to: "/bots/$botId", params: { botId: newBotId } })}
+        // A new bot opens with its settings beside the conversation.
+        onCreated={(newBotId) =>
+          void navigate({ to: "/bots/$botId/settings", params: { botId: newBotId } })
+        }
       />
       {!viaProxy ? (
         <BotAccessKeyDialog

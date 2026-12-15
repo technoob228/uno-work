@@ -450,6 +450,7 @@ export function HomeStart({
         span: 4,
         bare: true,
         removable: true,
+        topAligned: true,
       };
     }
     if (isHomeFixedBlockId(id)) return HOME_FIXED_BLOCK_META[id];
