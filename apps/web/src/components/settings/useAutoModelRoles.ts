@@ -34,7 +34,6 @@ import { useSettings } from "../../hooks/useSettings";
 import { saveSimpleTaskRow, useAssistantFile } from "../assistants/AssistantMemoryModels";
 import { useAssistantTeam, useTeamShown } from "../assistants/useAssistantTeam";
 import { autoNewChatSelection } from "../computer/home/homeStartModel";
-import { toastManager } from "../ui/toast";
 
 /** A harness that can take a chat now; sign-ins are modelRoles' to check. */
 export function isReadyHere(provider: ServerProvider): boolean {
@@ -131,13 +130,11 @@ export function useAutoModelRoles(environmentId: EnvironmentId): void {
     tried.current.add(key);
 
     void (async () => {
-      let changed = false;
       try {
         if (plan.complex !== undefined) {
           await updateEnvironmentSettings(environmentId, {
             defaultModelSelection: plan.complex as ModelSelection | null,
           });
-          changed = true;
         }
         if (plan.simple !== undefined) {
           await saveSimpleTaskRow({
@@ -147,21 +144,14 @@ export function useAutoModelRoles(environmentId: EnvironmentId): void {
             queryClient,
             auto: { unoSet: preset?.simple ?? null },
           });
-          changed = true;
         }
         if (plan.replies !== undefined) {
           await llm.setLlm(plan.replies);
-          changed = true;
         }
         // Last: a step that failed is tried again next time.
+        // Applied silently (no toast overlapping file previews or Home);
+        // Settings → AI already notes "Picked by Uno" on auto-selected roles.
         await updateEnvironmentSettings(environmentId, { modelRolesPreset: plan.preset });
-        if (changed) {
-          toastManager.add({
-            type: "success",
-            title: "Models set for your plans",
-            description: `${roles.why} Change any of them in Settings → AI.`,
-          });
-        }
       } catch {
         // Quietly: "Use these" in Settings → AI still offers the set.
       }

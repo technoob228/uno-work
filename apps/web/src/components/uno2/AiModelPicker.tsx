@@ -406,7 +406,7 @@ export function BotModelLine(props: {
       }),
     );
   return (
-    <div ref={line} className="flex px-1 pt-1" data-testid="bot-model-line">
+    <div ref={line} className="flex min-h-5 items-center px-1 pt-1" data-testid="bot-model-line">
       <AiSetupMenu
         placement={props.placement ?? "below"}
         // The message box is the element right before the line.

@@ -158,15 +158,20 @@ export function BotPanelToggle(props: {
       data-testid="toggle-bot-panel"
       className={cn(
         TOP_BAR_BUTTON,
-        "relative px-2",
+        "relative size-8 shrink-0 justify-center p-0",
         props.open
           ? "bg-secondary text-foreground"
           : "text-muted-foreground hover:bg-muted hover:text-foreground",
       )}
     >
       <PanelRightIcon className="size-4" />
-      {props.tabCount > 0 ? (
-        <span className="text-xs tabular-nums text-muted-foreground/80">{props.tabCount}</span>
+      {!props.open && props.tabCount > 0 && props.unseenCount === 0 ? (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute right-0.5 bottom-0.5 text-[9px] leading-none font-medium tabular-nums text-muted-foreground/85"
+        >
+          {props.tabCount}
+        </span>
       ) : null}
       {!props.open && props.unseenCount > 0 ? (
         <span
