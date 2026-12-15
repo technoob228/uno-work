@@ -54,13 +54,16 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
   const sidebarD = !legacySidebar && !rail;
   const isMobile = useIsMobile();
   const sidebarDState = useSidebarDOpenState({ enabled: sidebarD, isMobile });
-  // В настройках и в полноэкранном Files 2.0 правая панель не показывается
-  // (не бывает двух окон Files одновременно; webview внутри остаются жить).
+  // В настройках, в полноэкранном Files 2.0 и на Главной правая панель не
+  // показывается (контекст файла живёт в том диалоге, где его открыли).
   const inSettings = useLocation({
     select: (location) => location.pathname.startsWith("/settings"),
   });
   const inFiles = useLocation({
     select: (location) => location.pathname === "/files" || location.pathname.startsWith("/files/"),
+  });
+  const inHome = useLocation({
+    select: (location) => location.pathname === "/" || location.pathname === "/computer",
   });
   // "Open in a new tab" from Office: the editor alone, no app around it.
   const officeStandalone = useLocation({
@@ -173,7 +176,7 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
         ) : (
           children
         )}
-        <PreviewPane suppressed={inSettings || (unoWorkV2 && inFiles)} />
+        <PreviewPane suppressed={inSettings || (unoWorkV2 && (inFiles || inHome))} />
         <SidebarShortcutListener />
         <AppShortcuts />
         {/* Inside the provider: opening an item may close the phone sidebar. */}
