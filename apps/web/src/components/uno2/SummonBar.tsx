@@ -106,6 +106,8 @@ const MAX_CONSECUTIVE_STEP_FAILURES = 2;
 const SPACE_PTT_ARM_DELAY_MS = 180;
 const VOICE_REPLY_STORAGE_KEY = "uno-work:summon:voice-reply";
 const PERM_SETUP_DISMISSED_KEY = "uno-work:summon:perm-setup-dismissed";
+const BOTS_UNAVAILABLE_LINE = "Боты сейчас недоступны, попробую позже";
+const QUICK_FALLBACK_MEMORY_KEY = "__quick__";
 
 function readVoiceReplyPref(): boolean {
   try {
@@ -141,8 +143,10 @@ export function SummonBar() {
   const {
     bots,
     isLoading: botsLoading,
+    isError: botsError,
     connecting: botsConnecting,
   } = useFluidBots({ enabled: !needsUnoSignIn });
+  const botsUnavailable = botsError || botsConnecting || (!botsLoading && bots.length === 0);
 
   const [selectedBotId, setSelectedBotId] = useState<string | null>(() => readLastBotId());
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -224,11 +228,12 @@ export function SummonBar() {
     [bots, selectedBotId],
   );
   const activeBotId = activeBot?.id ?? null;
+  const memoryKey = activeBotId ?? QUICK_FALLBACK_MEMORY_KEY;
 
   // Keep per-bot Quick Bar dialogue memory persisted across hide/reopen and restarts.
   useEffect(() => {
-    setRecentTurns(readPersistedJarvisTurns(activeBotId));
-  }, [activeBotId]);
+    setRecentTurns(readPersistedJarvisTurns(memoryKey));
+  }, [memoryKey]);
 
   const appendSessionTurns = useCallback(
     (botId: string | null, nextEntries: readonly JarvisContextTurn[]) => {
@@ -488,7 +493,7 @@ export function SummonBar() {
       const text = input.text?.trim() ?? "";
       const screenToAttach = input.screen ?? null;
       const hasAudio = Boolean(input.audioBase64);
-      if ((!text && !hasAudio && !screenToAttach) || !activeBotId || sending) {
+      if ((!text && !hasAudio && !screenToAttach) || sending) {
         return false;
       }
 
@@ -500,6 +505,12 @@ export function SummonBar() {
 
       // Card clicks or explicit "Send to bot" bypass fast perception and go directly to the bot.
       if (input.cardId || input.forceBotDirect) {
+        if (!activeBotId || botsUnavailable) {
+          setStatusError(BOTS_UNAVAILABLE_LINE);
+          setSending(false);
+          setReadingScreen(false);
+          return false;
+        }
         const finalText = text || "What's on my screen right now?";
         setDirectReply(null);
         if (!input.cardId) setDraft("");
@@ -529,10 +540,10 @@ export function SummonBar() {
             ...(input.cardId ? { cardId: input.cardId } : {}),
             ...(activePanel ? { activePanel } : {}),
           });
-        } catch (error) {
+        } catch {
           setAwaitingSince(null);
           setOptimisticUser(null);
-          setStatusError(error instanceof Error ? error.message : String(error));
+          setStatusError(BOTS_UNAVAILABLE_LINE);
           return false;
         } finally {
           setSending(false);
@@ -681,6 +692,10 @@ export function SummonBar() {
                 const targetBot = resolveDelegatedBot(bots, directive.botId, activeBotId);
                 const resolvedId = targetBot?.id ?? activeBotId;
                 const resolvedName = targetBot?.name ?? activeBot?.name ?? "Bot";
+                if (!resolvedId || botsUnavailable) {
+                  setStatusError(BOTS_UNAVAILABLE_LINE);
+                  return;
+                }
                 liveDelegatedBot = { id: resolvedId, name: resolvedName };
                 const taskText =
                   directive.task.trim() ||
@@ -710,8 +725,10 @@ export function SummonBar() {
                     await dispatchToFluidBot(resolvedId, taskText, {
                       ...(activePanel ? { activePanel } : {}),
                       switchBot: resolvedId !== activeBotId,
-                    }).catch((err) => {
-                      setStatusError(err instanceof Error ? err.message : String(err));
+                    }).catch(() => {
+                      setAwaitingSince(null);
+                      setOptimisticUser(null);
+                      setStatusError(BOTS_UNAVAILABLE_LINE);
                     });
                   }
                 })();
@@ -962,7 +979,7 @@ export function SummonBar() {
         if (recordedAssistant) {
           turnsToRecord.push({ role: "assistant", text: recordedAssistant });
         }
-        appendSessionTurns(activeBotId, turnsToRecord);
+        appendSessionTurns(memoryKey, turnsToRecord);
 
         if (paintPromise) {
           await paintPromise;
@@ -999,15 +1016,19 @@ export function SummonBar() {
         void summonBridge?.logTelemetry?.(telemetryEntry);
 
         return true;
-      } catch (error) {
+      } catch {
         setReadingScreen(false);
         // If audio stream failed, let useDictation fall back cleanly to Whisper STT.
         if (hasAudio) {
           setDirectReply(null);
           return false;
         }
-        // For typed messages, fall back seamlessly straight to the active Fluid Bot!
+        // For typed messages, fall back to the active Fluid Bot only when bots are reachable.
         setDirectReply(null);
+        if (!activeBotId || botsUnavailable) {
+          setStatusError(BOTS_UNAVAILABLE_LINE);
+          return false;
+        }
         try {
           const fallbackText = text || "What's on my screen right now?";
           const activePanel = screenToAttach
@@ -1019,16 +1040,10 @@ export function SummonBar() {
             fallbackText,
             activePanel ? { activePanel } : undefined,
           );
-        } catch (fallbackError) {
+        } catch {
           setAwaitingSince(null);
           setOptimisticUser(null);
-          setStatusError(
-            fallbackError instanceof Error
-              ? fallbackError.message
-              : error instanceof Error
-                ? error.message
-                : String(error),
-          );
+          setStatusError(BOTS_UNAVAILABLE_LINE);
           return false;
         }
       } finally {
@@ -1042,9 +1057,11 @@ export function SummonBar() {
       allBotTasksQuery.data,
       appendSessionTurns,
       bots,
+      botsUnavailable,
       dispatchToFluidBot,
       executeActionQueue,
       frontmostApp,
+      memoryKey,
       needsYouItems,
       recentTurns,
       sending,
@@ -1082,7 +1099,7 @@ export function SummonBar() {
   const dictation = useDictation({
     onAudioClip: async (clip) => {
       // Only send raw audio directly on auto-send (push-to-talk); plain click-to-dictate fills the box.
-      if (!autoSendNextTranscriptRef.current || !activeBotId) {
+      if (!autoSendNextTranscriptRef.current) {
         return false;
       }
       autoSendNextTranscriptRef.current = false;
@@ -1614,7 +1631,6 @@ export function SummonBar() {
   };
 
   const canSend =
-    Boolean(activeBotId) &&
     !sending &&
     dictation.state !== "transcribing" &&
     (draft.trim().length > 0 || capturedScreen !== null);
@@ -1695,14 +1711,11 @@ export function SummonBar() {
         className="flex flex-col overflow-hidden rounded-2xl border border-border/90 bg-card/96 text-card-foreground shadow-2xl backdrop-blur-xl"
         data-testid="summon-bar"
       >
-        {botsConnecting ? (
-          <div className="flex items-center justify-between gap-3 border-b border-border/70 px-3.5 py-2 text-xs text-muted-foreground">
-            <span>Connecting your bots…</span>
-          </div>
-        ) : null}
         <SummonTopChrome
           bots={bots}
           botsLoading={botsLoading}
+          botsUnavailable={botsUnavailable}
+          localBotsMode={Boolean(summonState?.localBotsMode)}
           activeBot={activeBot}
           activeBotId={activeBotId}
           pickerOpen={pickerOpen}
@@ -1766,7 +1779,7 @@ export function SummonBar() {
                 ? "Speak now — release key or press Enter to send…"
                 : activeBot
                   ? `Ask ${activeBot.name}… (hold Space to talk)`
-                  : "Ask your bot…"
+                  : "Ask anything… (hold Space to talk)"
             }
             aria-label={activeBot ? `Message ${activeBot.name}` : "Message bot"}
             data-testid="summon-input"

@@ -2128,6 +2128,10 @@ function registerIpcHandlers(): void {
   // "Sign in with Uno": the account belongs to this app, the token to the main process.
   const directBotsConfigPath =
     DESKTOP_FLAVOR === "stage" ? process.env.UNO_WORK_STAGE_BOTS_CONFIG_FILE?.trim() : undefined;
+  const localBotsUrl =
+    DESKTOP_FLAVOR === "stage" ? process.env.UNO_WORK_LOCAL_BOTS_URL?.trim() : undefined;
+  const localBotsKey =
+    DESKTOP_FLAVOR === "stage" ? process.env.UNO_WORK_LOCAL_BOTS_KEY?.trim() : undefined;
   const unoAccount = new UnoAccountService({
     filePath: UNO_ACCOUNT_PATH,
     codec: {
@@ -2138,6 +2142,8 @@ function registerIpcHandlers(): void {
     openExternal: (url: string) => shell.openExternal(url),
     fetch: (input, init) => net.fetch(input as string, init),
     ...(directBotsConfigPath ? { directBotsConfigPath } : {}),
+    ...(localBotsUrl ? { localBotsUrl } : {}),
+    ...(localBotsKey ? { localBotsKey } : {}),
   });
   ipcMain.removeHandler(UNO_ACCOUNT_STATUS_CHANNEL);
   handleTrustedIpc(UNO_ACCOUNT_STATUS_CHANNEL, async () => unoAccount.status());
@@ -2970,6 +2976,8 @@ function getSummonController(): SummonController {
     isQuitting: () => isQuitting,
     getInitialConfig: () => readSummonShortcutsConfig(SUMMON_SHORTCUTS_PATH),
     persistConfig: (next) => writeSummonShortcutsConfig(SUMMON_SHORTCUTS_PATH, next),
+    isLocalBotsMode: () =>
+      DESKTOP_FLAVOR === "stage" && Boolean(process.env.UNO_WORK_LOCAL_BOTS_URL?.trim()),
     log: (message, details) => console.info(message, details ?? {}),
   });
   return summonController;

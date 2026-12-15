@@ -891,6 +891,8 @@ export interface DesktopSummonState {
     readonly elevenLabsConfigured: boolean;
     readonly voiceId: string;
   };
+  /** True only when a stage/debug build is explicitly pointed at a local dev bots server. */
+  readonly localBotsMode?: boolean;
 }
 
 export type DesktopSummonOpenMode = "type" | "voice" | "screen";

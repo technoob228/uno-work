@@ -48,6 +48,10 @@ export interface UnoAccountDeps {
   readonly deviceName?: string;
   /** Temporary stage-only 0600 JSON `{ url, key }` override for `/api/v1/work/bots/*` before console proxy rollout. */
   readonly directBotsConfigPath?: string;
+  /** Debug-only localhost override (`http://127.0.0.1:PORT`) for `/api/v1/work/bots/*` when Spark is unavailable. */
+  readonly localBotsUrl?: string;
+  /** Optional key for `localBotsUrl` (never sends the real Uno account token to localhost). */
+  readonly localBotsKey?: string;
 }
 
 interface DirectBotsConfig {
@@ -402,6 +406,23 @@ export class UnoAccountService {
     }
   }
 
+  private resolveLocalBotsUrl(): string | null {
+    const raw = this.deps.localBotsUrl?.trim();
+    if (!raw) return null;
+    try {
+      const parsed = new URL(raw);
+      if (
+        parsed.protocol === "http:" &&
+        (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost")
+      ) {
+        return raw.replace(/\/+$/, "");
+      }
+    } catch {
+      // ignore invalid URL
+    }
+    return null;
+  }
+
   async request(input: DesktopUnoAccountRequest): Promise<DesktopUnoAccountResponse> {
     if (!isAllowedAccountRequest(input.method, input.path)) {
       return { status: 403, body: { error: "NOT_ALLOWED" } };
@@ -409,19 +430,40 @@ export class UnoAccountService {
     const account = this.read();
     if (!account) return { status: 401, body: { error: "NOT_SIGNED_IN" } };
     const isBotsRoute = input.path.startsWith("/api/v1/work/bots/");
-    const directBots = isBotsRoute ? this.readDirectBotsConfig() : null;
-    const targetUrl = directBots
-      ? `${directBots.url}${input.path.slice("/api/v1/work/bots".length)}`
-      : `${this.consoleUrl}${input.path}`;
-    const authToken = directBots ? directBots.key : account.token;
-    const response = await this.deps.fetch(targetUrl, {
-      method: input.method,
-      headers: {
-        Authorization: `Bearer ${authToken}`,
-        ...(input.body === undefined ? {} : { "Content-Type": "application/json" }),
-      },
-      ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),
-    });
+    const localBotsUrl = isBotsRoute ? this.resolveLocalBotsUrl() : null;
+    const directBots = isBotsRoute && !localBotsUrl ? this.readDirectBotsConfig() : null;
+    const targetUrl = localBotsUrl
+      ? `${localBotsUrl}${input.path.slice("/api/v1/work/bots".length)}`
+      : directBots
+        ? `${directBots.url}${input.path.slice("/api/v1/work/bots".length)}`
+        : `${this.consoleUrl}${input.path}`;
+    const authToken = localBotsUrl
+      ? (this.deps.localBotsKey?.trim() || "")
+      : directBots
+        ? directBots.key
+        : account.token;
+    const headers: Record<string, string> = {
+      ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+      ...(input.body === undefined ? {} : { "Content-Type": "application/json" }),
+    };
+    let response: Response;
+    try {
+      const signal =
+        isBotsRoute && typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+          ? AbortSignal.timeout(input.method === "GET" ? 8_000 : 25_000)
+          : undefined;
+      response = await this.deps.fetch(targetUrl, {
+        method: input.method,
+        headers,
+        ...(signal ? { signal } : {}),
+        ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),
+      });
+    } catch {
+      if (isBotsRoute) {
+        return { status: 503, body: { error: "BOTS_UNAVAILABLE" } };
+      }
+      throw new Error("Unable to reach Uno right now.");
+    }
     const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
     let body: unknown;
     if (contentType.startsWith("image/")) {

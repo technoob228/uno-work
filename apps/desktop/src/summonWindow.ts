@@ -72,6 +72,7 @@ export interface SummonControllerDeps {
   readonly isQuitting: () => boolean;
   readonly getInitialConfig: () => DesktopSummonShortcutsConfig;
   readonly persistConfig: (config: DesktopSummonShortcutsConfig) => void;
+  readonly isLocalBotsMode?: () => boolean;
   readonly log: (message: string, details?: Record<string, unknown>) => void;
 }
 
@@ -357,6 +358,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       permissions: permissions(),
       nativeHotkeyStatus: nativeHotkeyMode,
       ttsStatus: ttsVoice.getStatus(),
+      localBotsMode: deps.isLocalBotsMode?.() ?? false,
     };
   }
 

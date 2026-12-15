@@ -238,4 +238,53 @@ describe("UnoAccountService", () => {
       body: { error: "NOT_SIGNED_IN" },
     });
   });
+
+  it("returns 503 BOTS_UNAVAILABLE on bots network errors without clearing login", async () => {
+    const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "uno-account-"));
+    dirs.push(dir);
+    const filePath = Path.join(dir, "uno-account.bin");
+    FS.writeFileSync(filePath, codec.encryptString(JSON.stringify({ token: "secret-tok", email: "a@b.c" })));
+    const service = new UnoAccountService({
+      filePath,
+      codec,
+      consoleUrl: "https://console.test",
+      deviceName: "test-mac",
+      openExternal: followConsolePage,
+      fetch: (async () => {
+        throw new Error("ETIMEDOUT");
+      }) as unknown as typeof fetch,
+    });
+    expect(await service.request({ method: "GET", path: "/api/v1/work/bots/v1/bots" })).toEqual({
+      status: 503,
+      body: { error: "BOTS_UNAVAILABLE" },
+    });
+    expect(service.status().signedIn).toBe(true);
+  });
+
+  it("routes bots to localBotsUrl only for localhost and never leaks cloud account token", async () => {
+    const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "uno-account-"));
+    dirs.push(dir);
+    const filePath = Path.join(dir, "uno-account.bin");
+    FS.writeFileSync(filePath, codec.encryptString(JSON.stringify({ token: "cloud-secret", email: "a@b.c" })));
+    const seen: Array<{ url: string; auth: string | undefined }> = [];
+    const service = new UnoAccountService({
+      filePath,
+      codec,
+      consoleUrl: "https://console.test",
+      deviceName: "test-mac",
+      localBotsUrl: "http://127.0.0.1:8787",
+      openExternal: followConsolePage,
+      fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+        const headers = init?.headers as Record<string, string> | undefined;
+        seen.push({ url: String(url), auth: headers?.Authorization });
+        return new Response(JSON.stringify({ bots: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }) as unknown as typeof fetch,
+    });
+    const res = await service.request({ method: "GET", path: "/api/v1/work/bots/v1/bots" });
+    expect(res.status).toBe(200);
+    expect(seen).toEqual([{ url: "http://127.0.0.1:8787/v1/bots", auth: undefined }]);
+  });
 });

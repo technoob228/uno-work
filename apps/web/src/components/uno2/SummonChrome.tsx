@@ -52,6 +52,8 @@ function firstShortcutOf(entry: string | readonly string[] | undefined): string 
 export function SummonTopChrome(props: {
   readonly bots: readonly BotProfile[];
   readonly botsLoading: boolean;
+  readonly botsUnavailable?: boolean;
+  readonly localBotsMode?: boolean;
   readonly activeBot: BotProfile | null;
   readonly activeBotId: string | null;
   readonly pickerOpen: boolean;
@@ -88,6 +90,8 @@ export function SummonTopChrome(props: {
   const {
     bots,
     botsLoading,
+    botsUnavailable = false,
+    localBotsMode = false,
     activeBot,
     activeBotId,
     pickerOpen,
@@ -158,11 +162,27 @@ export function SummonTopChrome(props: {
                 <ChevronDownIcon className="size-3.5 text-muted-foreground" />
               ) : null}
             </Button>
+          ) : botsUnavailable ? (
+            <span
+              className="px-1.5 text-xs text-muted-foreground"
+              data-testid="summon-bots-unavailable"
+            >
+              Боты сейчас недоступны
+            </span>
           ) : (
             <span className="px-1.5 text-xs text-muted-foreground">
-              {botsLoading ? "Loading bots…" : "No bots available"}
+              {botsLoading ? "Loading bots…" : "Quick mode"}
             </span>
           )}
+
+          {localBotsMode ? (
+            <span
+              className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300"
+              data-testid="summon-local-bots-badge"
+            >
+              Локальные боты
+            </span>
+          ) : null}
 
           {isListening ? (
             <span
