@@ -1082,6 +1082,14 @@ export function FluidBotView(props: {
 
   // A sheet over the conversation, not another screen: × / Esc and you're back.
   const openSettings = () => setSettingsOpen(true);
+  // Settings take the right side: the panel closes and stays closed after
+  // (it used to come back by itself when the settings were closed).
+  const closePanelForSettings = useEffectEvent(() => {
+    if (panel.open) panel.toggle();
+  });
+  useEffect(() => {
+    if (settingsOpen) closePanelForSettings();
+  }, [settingsOpen]);
   const changeSettingsOpen = (open: boolean) => {
     setSettingsOpen(open);
     if (!open) props.onSettingsClosed?.();
