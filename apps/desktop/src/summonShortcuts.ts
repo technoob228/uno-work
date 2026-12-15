@@ -198,6 +198,10 @@ export function normalizeSummonShortcutsConfig(raw: unknown): DesktopSummonShort
     record.ttsProvider === "system"
       ? record.ttsProvider
       : undefined;
+  const ttsVoiceId =
+    typeof record.ttsVoiceId === "string" && record.ttsVoiceId.trim().length > 0
+      ? record.ttsVoiceId.trim()
+      : undefined;
   return {
     enabled:
       typeof record.enabled === "boolean" ? record.enabled : DEFAULT_SUMMON_SHORTCUTS.enabled,
@@ -216,6 +220,7 @@ export function normalizeSummonShortcutsConfig(raw: unknown): DesktopSummonShort
     botShortcuts,
     shortcutGestures,
     ...(ttsProvider ? { ttsProvider } : {}),
+    ...(ttsVoiceId ? { ttsVoiceId } : {}),
   };
 }
 

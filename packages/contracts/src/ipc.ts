@@ -738,6 +738,8 @@ export interface DesktopSummonShortcutsConfig {
   readonly shortcutGestures?: Readonly<Record<string, DesktopSummonShortcutGesture>>;
   /** Preferred voice reply provider ("auto" uses ElevenLabs when key configured, else macOS system voice). */
   readonly ttsProvider?: DesktopTtsProviderId;
+  /** Preferred ElevenLabs voice ID (same voice handles both Russian and English). */
+  readonly ttsVoiceId?: string;
 }
 
 export type DesktopSummonShortcutTarget =
@@ -887,6 +889,7 @@ export interface DesktopSummonState {
     readonly preferredProvider: DesktopTtsProviderId;
     readonly activeProvider: "elevenlabs" | "system";
     readonly elevenLabsConfigured: boolean;
+    readonly voiceId: string;
   };
 }
 

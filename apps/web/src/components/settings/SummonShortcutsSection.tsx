@@ -11,7 +11,7 @@ import type {
   DesktopSummonShortcutsConfig,
   DesktopTtsProviderId,
 } from "@t3tools/contracts";
-import { SparklesIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { SparklesIcon, TriangleAlertIcon, Volume2Icon, XIcon } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { isMacPlatform } from "../../lib/utils";
@@ -36,6 +36,15 @@ import type { KeyRow } from "./KeyboardSettings.logic";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 
 type RecordingTarget = "toggle" | "voice" | "screen" | `bot:${string}`;
+
+const ELEVENLABS_VOICE_PRESETS = [
+  { id: "EXAVITQu4vr4xnSDxMaL", label: "Sarah", note: "Clear female" },
+  { id: "nPczCjzI2devNBz1zQrb", label: "Brian", note: "Deep male" },
+  { id: "JBFqnCBsd6RMkjVDRZzb", label: "George", note: "Warm baritone" },
+] as const;
+
+const VOICE_PREVIEW_SAMPLE =
+  "Привет! Запускаю Claude Code, через пару секунд всё будет готово.";
 
 function defaultQuickBarShortcuts() {
   if (isMacPlatform(typeof navigator !== "undefined" ? navigator.platform : "")) {
@@ -410,8 +419,8 @@ export function SummonShortcutsSection(props: {
             title="Voice provider"
             description={
               state.ttsStatus.elevenLabsConfigured
-                ? "ElevenLabs streaming WebSocket ready; falls back to macOS voice offline."
-                : "Using macOS system voice until an ElevenLabs key is configured."
+                ? "ElevenLabs streaming WebSocket active; falls back to macOS voice offline."
+                : "Using macOS system voice until ELEVENLABS_API_KEY is added."
             }
             control={
               <div className="flex items-center gap-1" data-testid="summon-tts-provider-picker">
@@ -439,6 +448,39 @@ export function SummonShortcutsSection(props: {
                     </Button>
                   );
                 })}
+              </div>
+            }
+          />
+          <SettingsRow
+            title="ElevenLabs voice"
+            description="One multilingual voice for both Russian and English replies"
+            control={
+              <div className="flex flex-wrap items-center gap-1" data-testid="summon-tts-voice-picker">
+                {ELEVENLABS_VOICE_PRESETS.map((preset) => {
+                  const activeVoiceId = shortcuts.ttsVoiceId ?? state.ttsStatus?.voiceId ?? ELEVENLABS_VOICE_PRESETS[0].id;
+                  const selected = activeVoiceId === preset.id;
+                  return (
+                    <Button
+                      key={preset.id}
+                      type="button"
+                      size="xs"
+                      variant={selected ? "secondary" : "ghost"}
+                      disabled={saving}
+                      title={preset.note}
+                      onClick={() => updateConfig({ ttsVoiceId: preset.id })}
+                    >
+                      {preset.label}
+                    </Button>
+                  );
+                })}
+                <QuietButton
+                  type="button"
+                  data-testid="summon-tts-preview"
+                  onClick={() => void window.desktopBridge?.summon?.speak?.(VOICE_PREVIEW_SAMPLE)}
+                >
+                  <Volume2Icon className="size-3" />
+                  Preview
+                </QuietButton>
               </div>
             }
           />

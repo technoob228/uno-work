@@ -20,8 +20,15 @@ import type { DesktopTtsAudioChunkEvent, DesktopTtsProviderId } from "@t3tools/c
 import { normalizeTextForSpeech, SpeechPhraseChunker } from "./ttsSpeechNormalizer.ts";
 
 const DEFAULT_ELEVENLABS_MODEL_ID = "eleven_flash_v2_5";
-/** Multilingual ElevenLabs voice (Sarah — crisp neutral voice supporting RU + mixed RU/EN). */
-const DEFAULT_ELEVENLABS_VOICE_ID = "EXAVITQu4vr4xnSDxMaL";
+/**
+ * Curated default premade ElevenLabs voices (available on every ElevenLabs
+ * account out of the box, all multilingual on `eleven_flash_v2_5` so one voice
+ * handles both Russian and English seamlessly):
+ * - Sarah (`EXAVITQu4vr4xnSDxMaL`) — calm, crisp female voice
+ * - Brian (`nPczCjzI2devNBz1zQrb`) — deep, resonant male assistant voice
+ * - George (`JBFqnCBsd6RMkjVDRZzb`) — warm British male baritone
+ */
+export const DEFAULT_ELEVENLABS_VOICE_ID = "EXAVITQu4vr4xnSDxMaL";
 const ELEVENLABS_SAMPLE_RATE = 24_000;
 
 interface ResolvedElevenLabsConfig {
@@ -40,6 +47,7 @@ interface TtsProviderSession {
 export interface TtsVoiceServiceDeps {
   readonly userDataDir: string;
   readonly getPreferredProvider: () => DesktopTtsProviderId;
+  readonly getPreferredVoiceId?: () => string;
   readonly emitAudioChunk: (event: DesktopTtsAudioChunkEvent) => void;
   readonly log: (message: string, details?: Record<string, unknown>) => void;
 }
@@ -49,6 +57,7 @@ export interface TtsVoiceService {
     readonly preferredProvider: DesktopTtsProviderId;
     readonly activeProvider: "elevenlabs" | "system";
     readonly elevenLabsConfigured: boolean;
+    readonly voiceId: string;
   };
   readonly startStream: () => string;
   readonly pushDelta: (sessionId: string, delta: string) => void;
@@ -58,7 +67,47 @@ export interface TtsVoiceService {
   readonly dispose: () => void;
 }
 
-function readElevenLabsConfig(userDataDir: string): ResolvedElevenLabsConfig | null {
+/** Reads a single key from a `.env` file without logging or exposing secrets. */
+export function readEnvValueFromDotenvFile(filePath: string, keyName: string): string {
+  try {
+    if (!filePath || !FS.existsSync(filePath)) return "";
+    const content = FS.readFileSync(filePath, "utf8");
+    for (const rawLine of content.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const stripped = line.startsWith("export ") ? line.slice("export ".length).trim() : line;
+      const eqIdx = stripped.indexOf("=");
+      if (eqIdx <= 0) continue;
+      const k = stripped.slice(0, eqIdx).trim();
+      if (k !== keyName) continue;
+      let val = stripped.slice(eqIdx + 1).trim();
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
+        val = val.slice(1, -1).trim();
+      } else {
+        const hashIdx = val.indexOf(" #");
+        if (hashIdx >= 0) val = val.slice(0, hashIdx).trim();
+      }
+      if (val) return val;
+    }
+  } catch {
+    // ignore unreadable .env file
+  }
+  return "";
+}
+
+function readElevenLabsConfig(
+  userDataDir: string,
+  preferredVoiceId?: string,
+): ResolvedElevenLabsConfig | null {
+  const chosenVoice = (fallback?: string) =>
+    preferredVoiceId?.trim() ||
+    fallback ||
+    process.env["ELEVENLABS_VOICE_ID"]?.trim() ||
+    DEFAULT_ELEVENLABS_VOICE_ID;
+
   const candidates = [
     process.env["UNO_WORK_TTS_CONFIG_FILE"]?.trim() || "",
     Path.join(userDataDir, "tts-provider.json"),
@@ -82,10 +131,11 @@ function readElevenLabsConfig(userDataDir: string): ResolvedElevenLabsConfig | n
       if (apiKey) {
         return {
           apiKey,
-          voiceId:
+          voiceId: chosenVoice(
             typeof parsed.voiceId === "string" && parsed.voiceId.trim()
               ? parsed.voiceId.trim()
-              : process.env["ELEVENLABS_VOICE_ID"]?.trim() || DEFAULT_ELEVENLABS_VOICE_ID,
+              : undefined,
+          ),
           modelId:
             typeof parsed.modelId === "string" && parsed.modelId.trim()
               ? parsed.modelId.trim()
@@ -97,12 +147,21 @@ function readElevenLabsConfig(userDataDir: string): ResolvedElevenLabsConfig | n
     }
   }
 
-  const envKey = process.env["ELEVENLABS_API_KEY"]?.trim() ?? "";
+  const envFile = process.env["UNO_WORK_TTS_ENV_FILE"]?.trim() || "";
+  const envKey =
+    process.env["ELEVENLABS_API_KEY"]?.trim() ||
+    (envFile ? readEnvValueFromDotenvFile(envFile, "ELEVENLABS_API_KEY") : "");
   if (!envKey) return null;
+  const envVoice =
+    process.env["ELEVENLABS_VOICE_ID"]?.trim() ||
+    (envFile ? readEnvValueFromDotenvFile(envFile, "ELEVENLABS_VOICE_ID") : "");
+  const envModel =
+    process.env["ELEVENLABS_MODEL_ID"]?.trim() ||
+    (envFile ? readEnvValueFromDotenvFile(envFile, "ELEVENLABS_MODEL_ID") : "");
   return {
     apiKey: envKey,
-    voiceId: process.env["ELEVENLABS_VOICE_ID"]?.trim() || DEFAULT_ELEVENLABS_VOICE_ID,
-    modelId: process.env["ELEVENLABS_MODEL_ID"]?.trim() || DEFAULT_ELEVENLABS_MODEL_ID,
+    voiceId: chosenVoice(envVoice || undefined),
+    modelId: envModel || DEFAULT_ELEVENLABS_MODEL_ID,
   };
 }
 
@@ -342,12 +401,15 @@ export function createTtsVoiceService(deps: TtsVoiceServiceDeps): TtsVoiceServic
     readonly preferred: DesktopTtsProviderId;
     readonly elevenLabs: ResolvedElevenLabsConfig | null;
     readonly active: "elevenlabs" | "system";
+    readonly voiceId: string;
   } {
     const preferred = deps.getPreferredProvider();
-    const elevenLabs = readElevenLabsConfig(deps.userDataDir);
+    const preferredVoice = deps.getPreferredVoiceId?.() ?? "";
+    const elevenLabs = readElevenLabsConfig(deps.userDataDir, preferredVoice);
     const active: "elevenlabs" | "system" =
       preferred === "system" ? "system" : elevenLabs ? "elevenlabs" : "system";
-    return { preferred, elevenLabs, active };
+    const voiceId = elevenLabs?.voiceId ?? (preferredVoice.trim() || DEFAULT_ELEVENLABS_VOICE_ID);
+    return { preferred, elevenLabs, active, voiceId };
   }
 
   function stop(): void {
@@ -419,11 +481,12 @@ export function createTtsVoiceService(deps: TtsVoiceServiceDeps): TtsVoiceServic
 
   return {
     getStatus: () => {
-      const { preferred, elevenLabs, active } = resolveProvider();
+      const { preferred, elevenLabs, active, voiceId } = resolveProvider();
       return {
         preferredProvider: preferred,
         activeProvider: active,
         elevenLabsConfigured: Boolean(elevenLabs),
+        voiceId,
       };
     },
     startStream,

@@ -163,6 +163,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   const ttsVoice = createTtsVoiceService({
     userDataDir: resolveUserDataDir(),
     getPreferredProvider: () => config.ttsProvider ?? "auto",
+    getPreferredVoiceId: () => config.ttsVoiceId ?? "",
     emitAudioChunk: (chunk) => {
       sendSummonEvent({ type: "tts-audio", chunk });
     },

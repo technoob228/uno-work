@@ -882,6 +882,9 @@ function captureBackendOutput(child: ChildProcess.ChildProcess): void {
 
 initializePackagedLogging();
 
+// Allow Quick Bar streaming voice replies (Web Audio PCM) after global hotkeys or Settings preview.
+app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
+
 if (process.platform === "linux") {
   app.commandLine.appendSwitch("class", LINUX_WM_CLASS);
 }

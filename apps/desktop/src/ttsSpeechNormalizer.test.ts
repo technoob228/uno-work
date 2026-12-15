@@ -1,6 +1,10 @@
+import * as FS from "node:fs";
+import * as OS from "node:os";
+import * as Path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { normalizeTextForSpeech, SpeechPhraseChunker } from "./ttsSpeechNormalizer.ts";
+import { readEnvValueFromDotenvFile } from "./ttsVoiceService.ts";
 
 describe("normalizeTextForSpeech", () => {
   it("keeps mixed Russian and English phrases intact without splitting", () => {
@@ -41,5 +45,22 @@ describe("SpeechPhraseChunker", () => {
     expect(chunker.push("в браузере. Если нужна ")).toEqual(["Открываю Gmail в браузере."]);
     expect(chunker.push("Яндекс Почта — скажи.")).toEqual([]);
     expect(chunker.flush()).toBe("Если нужна Яндекс Почта — скажи.");
+  });
+});
+
+describe("readEnvValueFromDotenvFile", () => {
+  it("parses quoted, exported, and commented .env entries cleanly", () => {
+    const tmp = Path.join(OS.tmpdir(), `uno-tts-env-${Date.now()}.env`);
+    FS.writeFileSync(
+      tmp,
+      '# comment\nOTHER=123\nexport ELEVENLABS_API_KEY="sk_test_dummy_value"\n',
+      "utf8",
+    );
+    try {
+      expect(readEnvValueFromDotenvFile(tmp, "ELEVENLABS_API_KEY")).toBe("sk_test_dummy_value");
+      expect(readEnvValueFromDotenvFile(tmp, "MISSING_KEY")).toBe("");
+    } finally {
+      FS.unlinkSync(tmp);
+    }
   });
 });
