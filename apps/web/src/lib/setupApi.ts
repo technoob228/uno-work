@@ -71,32 +71,142 @@ export interface SetupConnectorsState {
   readonly connectors: ReadonlyArray<SetupConnector>;
 }
 
-export function listConnectors(input: EnvironmentScoped): Promise<SetupConnectorsState> {
-  return environmentFetchJson({
-    environmentId: input.environmentId,
-    pathname: "/api/manager/connectors",
-  });
+function parseAccountConnectorsState(raw: unknown): SetupConnectorsState {
+  const list =
+    raw !== null &&
+    typeof raw === "object" &&
+    Array.isArray((raw as { readonly connectors?: unknown }).connectors)
+      ? ((raw as { readonly connectors: ReadonlyArray<unknown> }).connectors)
+      : [];
+  const connectors: SetupConnector[] = [];
+  for (const item of list) {
+    if (item === null || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const provider = typeof rec["provider"] === "string" ? rec["provider"].trim() : "";
+    if (!provider) continue;
+    const tools = Array.isArray(rec["tools"]) ? rec["tools"] : [];
+    const connectedAt =
+      typeof rec["connected_at"] === "string"
+        ? rec["connected_at"]
+        : typeof rec["connectedAt"] === "string"
+          ? rec["connectedAt"]
+          : null;
+    const needsReconnect =
+      rec["needs_reconnect"] === true || rec["needsReconnect"] === true;
+    connectors.push({
+      provider: provider as ConnectorProvider,
+      name: typeof rec["name"] === "string" ? rec["name"] : provider,
+      description: typeof rec["description"] === "string" ? rec["description"] : "",
+      available: rec["available"] === true,
+      connected: rec["connected"] === true,
+      account: typeof rec["account"] === "string" ? rec["account"] : null,
+      connectedAt,
+      toolCount:
+        typeof rec["toolCount"] === "number"
+          ? rec["toolCount"]
+          : typeof rec["tool_count"] === "number"
+            ? rec["tool_count"]
+            : tools.length,
+      ...(needsReconnect ? { needsReconnect: true } : {}),
+    });
+  }
+  return { available: true, reason: null, connectors };
 }
 
-export function startConnector(
+function isLocalDaemonUnauthenticated(reason: string | null | undefined): boolean {
+  return reason === "sign_in_required" || reason === "not_cloud_computer";
+}
+
+function isDaemonSignInError(error: unknown): boolean {
+  if (error instanceof EnvironmentHttpError) {
+    return error.status === 401 || error.status === 403 || error.status === 409;
+  }
+  return false;
+}
+
+export async function listConnectors(input: EnvironmentScoped): Promise<SetupConnectorsState> {
+  let daemonState: SetupConnectorsState | null = null;
+  try {
+    daemonState = await environmentFetchJson<SetupConnectorsState>({
+      environmentId: input.environmentId,
+      pathname: "/api/manager/connectors",
+    });
+    if (daemonState.available || !isLocalDaemonUnauthenticated(daemonState.reason)) {
+      return daemonState;
+    }
+  } catch (error) {
+    if (accountTransport() === null) throw error;
+  }
+
+  if (accountTransport() === null) {
+    return daemonState ?? { available: false, reason: "sign_in_required", connectors: [] };
+  }
+
+  try {
+    const raw = await accountRequest("GET", "/api/v1/work/connectors");
+    return parseAccountConnectorsState(raw);
+  } catch (error) {
+    if (error instanceof AccountSignInRequiredError) {
+      return { available: false, reason: "sign_in_required", connectors: [] };
+    }
+    if (error instanceof AccountHttpError && error.status === 404) {
+      return { available: false, reason: "console_outdated", connectors: [] };
+    }
+    return daemonState ?? { available: false, reason: "console_unreachable", connectors: [] };
+  }
+}
+
+export async function startConnector(
   input: EnvironmentScoped & { readonly provider: ConnectorProvider },
 ): Promise<{ readonly authorizeUrl: string }> {
-  return environmentFetchJson({
-    environmentId: input.environmentId,
-    pathname: `/api/manager/connectors/${input.provider}/start`,
-    method: "POST",
-    body: {},
-  });
+  try {
+    return await environmentFetchJson<{ readonly authorizeUrl: string }>({
+      environmentId: input.environmentId,
+      pathname: `/api/manager/connectors/${input.provider}/start`,
+      method: "POST",
+      body: {},
+    });
+  } catch (error) {
+    if (!isDaemonSignInError(error) || accountTransport() === null) {
+      throw error;
+    }
+    const raw = (await accountRequest(
+      "POST",
+      `/api/v1/work/connectors/${encodeURIComponent(input.provider)}/start`,
+      {},
+    )) as { readonly authorize_url?: unknown; readonly authorizeUrl?: unknown } | null;
+    const authorizeUrl =
+      typeof raw?.authorize_url === "string"
+        ? raw.authorize_url
+        : typeof raw?.authorizeUrl === "string"
+          ? raw.authorizeUrl
+          : "";
+    if (!/^https?:\/\//.test(authorizeUrl)) {
+      throw new Error("The Uno console didn't return a sign-in link.", { cause: error });
+    }
+    return { authorizeUrl };
+  }
 }
 
-export function disconnectConnector(
+export async function disconnectConnector(
   input: EnvironmentScoped & { readonly provider: ConnectorProvider },
 ): Promise<{ readonly ok: boolean }> {
-  return environmentFetchJson({
-    environmentId: input.environmentId,
-    pathname: `/api/manager/connectors/${input.provider}`,
-    method: "DELETE",
-  });
+  try {
+    return await environmentFetchJson<{ readonly ok: boolean }>({
+      environmentId: input.environmentId,
+      pathname: `/api/manager/connectors/${input.provider}`,
+      method: "DELETE",
+    });
+  } catch (error) {
+    if (!isDaemonSignInError(error) || accountTransport() === null) {
+      throw error;
+    }
+    await accountRequest(
+      "DELETE",
+      `/api/v1/work/connectors/${encodeURIComponent(input.provider)}`,
+    );
+    return { ok: true };
+  }
 }
 
 // ── GitHub of the account (git on every computer) ─────────────────────

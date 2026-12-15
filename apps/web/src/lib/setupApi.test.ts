@@ -1,6 +1,36 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { EnvironmentId } from "@t3tools/contracts";
 
-import { expectedAuthCallbackOrigin, isTrustedAuthMessage } from "./setupApi";
+import { EnvironmentHttpError, environmentFetchJson } from "~/environments/http/target";
+import { accountRequest, accountTransport } from "~/account/unoAccount";
+import {
+  disconnectConnector,
+  expectedAuthCallbackOrigin,
+  isTrustedAuthMessage,
+  listConnectors,
+  startConnector,
+} from "./setupApi";
+
+vi.mock("~/environments/http/target", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("~/environments/http/target")>();
+  return {
+    ...actual,
+    environmentFetchJson: vi.fn(),
+  };
+});
+
+vi.mock("~/account/unoAccount", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("~/account/unoAccount")>();
+  return {
+    ...actual,
+    accountTransport: vi.fn(),
+    accountRequest: vi.fn(),
+  };
+});
+
+afterEach(() => {
+  vi.resetAllMocks();
+});
 
 describe("expectedAuthCallbackOrigin", () => {
   it("uses the redirect_uri of the provider's authorize URL", () => {
@@ -44,5 +74,74 @@ describe("isTrustedAuthMessage", () => {
     expect(isTrustedAuthMessage(event({ data: null }), expected)).toBe(false);
     expect(isTrustedAuthMessage(event({}), { ...expected, popup: null })).toBe(false);
     expect(isTrustedAuthMessage(event({}), { ...expected, origin: null })).toBe(false);
+  });
+});
+
+describe("desktop Uno account fallback for connectors", () => {
+  const envId = "local-env" as EnvironmentId;
+
+  it("falls back to GET /api/v1/work/connectors when local daemon reports sign_in_required", async () => {
+    vi.mocked(environmentFetchJson).mockResolvedValueOnce({
+      available: false,
+      reason: "sign_in_required",
+      connectors: [],
+    });
+    vi.mocked(accountTransport).mockReturnValue("desktop");
+    vi.mocked(accountRequest).mockResolvedValueOnce({
+      connectors: [
+        {
+          provider: "google-drive",
+          name: "Google Drive",
+          description: "Read files",
+          available: true,
+          connected: true,
+          account: "mikhail@uno4.dev",
+          connected_at: "2026-10-20T19:47:03Z",
+          needs_reconnect: false,
+          tools: [{ name: "gdrive_search" }, { name: "gdrive_read" }],
+        },
+      ],
+    });
+
+    const state = await listConnectors({ environmentId: envId });
+    expect(accountRequest).toHaveBeenCalledWith("GET", "/api/v1/work/connectors");
+    expect(state).toEqual({
+      available: true,
+      reason: null,
+      connectors: [
+        {
+          provider: "google-drive",
+          name: "Google Drive",
+          description: "Read files",
+          available: true,
+          connected: true,
+          account: "mikhail@uno4.dev",
+          connectedAt: "2026-10-20T19:47:03Z",
+          toolCount: 2,
+        },
+      ],
+    });
+  });
+
+  it("falls back to POST/DELETE /api/v1/work/connectors on daemon 409 sign_in_required", async () => {
+    vi.mocked(environmentFetchJson)
+      .mockRejectedValueOnce(new EnvironmentHttpError(409, "sign_in_required", envId))
+      .mockRejectedValueOnce(new EnvironmentHttpError(409, "sign_in_required", envId));
+    vi.mocked(accountTransport).mockReturnValue("desktop");
+    vi.mocked(accountRequest)
+      .mockResolvedValueOnce({ authorize_url: "https://accounts.google.com/o/oauth2/v2/auth" })
+      .mockResolvedValueOnce({ ok: true });
+
+    const started = await startConnector({ environmentId: envId, provider: "google-drive" });
+    expect(started).toEqual({ authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth" });
+    expect(accountRequest).toHaveBeenCalledWith(
+      "POST",
+      "/api/v1/work/connectors/google-drive/start",
+      {},
+    );
+
+    const removed = await disconnectConnector({ environmentId: envId, provider: "google-drive" });
+    expect(removed).toEqual({ ok: true });
+    expect(accountRequest).toHaveBeenCalledWith("DELETE", "/api/v1/work/connectors/google-drive");
   });
 });
