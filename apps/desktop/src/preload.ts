@@ -69,6 +69,7 @@ const SUMMON_HIDE_CHANNEL = "desktop:summon-hide";
 const SUMMON_RESIZE_CHANNEL = "desktop:summon-resize";
 const SUMMON_SET_PINNED_CHANNEL = "desktop:summon-set-pinned";
 const SUMMON_OPEN_IN_MAIN_CHANNEL = "desktop:summon-open-in-main";
+const SUMMON_OPEN_SETTINGS_CHANNEL = "desktop:summon-open-settings";
 const SUMMON_NOTIFY_BOT_UPDATED_CHANNEL = "desktop:summon-notify-bot-updated";
 const SUMMON_CAPTURE_SCREEN_CHANNEL = "desktop:summon-capture-screen";
 const SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL = "desktop:summon-open-permission-settings";
@@ -112,6 +113,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     resize: (input) => ipcRenderer.invoke(SUMMON_RESIZE_CHANNEL, input),
     setPinned: (pinned) => ipcRenderer.invoke(SUMMON_SET_PINNED_CHANNEL, pinned),
     openInMainWindow: (botId) => ipcRenderer.invoke(SUMMON_OPEN_IN_MAIN_CHANNEL, botId),
+    openSettings: (section) => ipcRenderer.invoke(SUMMON_OPEN_SETTINGS_CHANNEL, section),
     notifyBotUpdated: (botId) => ipcRenderer.invoke(SUMMON_NOTIFY_BOT_UPDATED_CHANNEL, botId),
     captureScreen: (mode) => ipcRenderer.invoke(SUMMON_CAPTURE_SCREEN_CHANNEL, mode),
     openPermissionSettings: (kind) =>

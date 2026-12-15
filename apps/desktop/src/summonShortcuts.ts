@@ -45,9 +45,9 @@ export function defaultSummonShortcuts(
 
 export const DEFAULT_SUMMON_SHORTCUTS: DesktopSummonShortcutsConfig = defaultSummonShortcuts();
 
-export const SUMMON_WINDOW_WIDTH = 604;
+export const SUMMON_WINDOW_WIDTH = 744;
 export const SUMMON_WINDOW_MIN_HEIGHT = 116;
-export const SUMMON_WINDOW_MAX_HEIGHT = 580;
+export const SUMMON_WINDOW_MAX_HEIGHT = 760;
 export const SUMMON_WINDOW_TOP_OFFSET = 56;
 
 const KEY_TOKEN_TO_ACCELERATOR: Readonly<Record<string, string>> = {
@@ -556,16 +556,19 @@ export interface Point {
   readonly y: number;
 }
 
+export function computeSummonMaxHeight(workAreaHeight: number): number {
+  const target = Math.round(workAreaHeight * 0.6) + 120;
+  return Math.max(SUMMON_WINDOW_MIN_HEIGHT, Math.min(target, Math.max(SUMMON_WINDOW_MIN_HEIGHT, workAreaHeight - 32)));
+}
+
 /** Top-center coordinates on the display under the cursor, clamped to the work area. */
 export function computeSummonBounds(
   workArea: Rect,
   size: { readonly width?: number; readonly height: number },
 ): Rect {
   const width = Math.min(size.width ?? SUMMON_WINDOW_WIDTH, Math.max(320, workArea.width - 24));
-  const height = Math.max(
-    SUMMON_WINDOW_MIN_HEIGHT,
-    Math.min(Math.round(size.height), Math.min(SUMMON_WINDOW_MAX_HEIGHT, workArea.height - 48)),
-  );
+  const maxHeight = computeSummonMaxHeight(workArea.height);
+  const height = Math.max(SUMMON_WINDOW_MIN_HEIGHT, Math.min(Math.round(size.height), maxHeight));
   const x = Math.round(workArea.x + (workArea.width - width) / 2);
   const y = Math.round(
     workArea.y + Math.min(SUMMON_WINDOW_TOP_OFFSET, Math.max(12, workArea.height * 0.08)),
@@ -607,10 +610,8 @@ export function resolveSummonWindowBounds(
     return computeSummonBounds(fallbackWorkArea, size);
   }
   const width = Math.min(desiredWidth, Math.max(320, matchedArea.width - 24));
-  const height = Math.max(
-    SUMMON_WINDOW_MIN_HEIGHT,
-    Math.min(Math.round(size.height), Math.min(SUMMON_WINDOW_MAX_HEIGHT, matchedArea.height - 48)),
-  );
+  const maxHeight = computeSummonMaxHeight(matchedArea.height);
+  const height = Math.max(SUMMON_WINDOW_MIN_HEIGHT, Math.min(Math.round(size.height), maxHeight));
   const minX = matchedArea.x + 8;
   const maxX = Math.max(minX, matchedArea.x + matchedArea.width - width - 8);
   const minY = matchedArea.y + 8;

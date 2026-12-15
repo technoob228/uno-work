@@ -400,7 +400,7 @@ export class UnoAccountService {
       };
       const url = typeof parsed.url === "string" ? parsed.url.trim().replace(/\/+$/, "") : "";
       const key = typeof parsed.key === "string" ? parsed.key.trim() : "";
-      return url && key ? { url, key } : null;
+      return url ? { url, key } : null;
     } catch {
       return null;
     }

@@ -84,6 +84,8 @@ export function SummonHeader(props: {
   readonly moreOpen: boolean;
   readonly onToggleMore: () => void;
   readonly onOpenInMain: () => void;
+  readonly creatingBot?: boolean;
+  readonly onCreateFirstBot?: () => void;
 }) {
   const { bots, activeBot, activeBotId } = props;
   const faces = bots.slice(0, MAX_BOT_FACES);
@@ -139,6 +141,17 @@ export function SummonHeader(props: {
               </Hint>
             );
           })
+        ) : !props.botsLoading && !props.botsUnavailable && props.onCreateFirstBot ? (
+          <div className="flex items-center gap-2 ps-1.5" data-testid="summon-empty-bots">
+            <span className="text-xs text-muted-foreground">No bots yet</span>
+            <TextAction
+              disabled={props.creatingBot}
+              onClick={props.onCreateFirstBot}
+              data-testid="summon-create-first-bot"
+            >
+              {props.creatingBot ? "Creating…" : "Create first bot"}
+            </TextAction>
+          </div>
         ) : (
           <span
             className="ps-1.5 text-xs text-muted-foreground"
@@ -413,7 +426,16 @@ export function SummonMorePanel(props: {
         </div>
       ) : null}
       <div className="flex items-center justify-between gap-3">
-        <span className="text-xs text-muted-foreground">Keys: Settings → Keyboard</span>
+        {props.summonBridge?.openSettings ? (
+          <TextAction
+            onClick={() => void props.summonBridge?.openSettings?.("keyboard")}
+            data-testid="summon-open-keyboard-settings"
+          >
+            Keys: Settings → Keyboard
+          </TextAction>
+        ) : (
+          <span className="text-xs text-muted-foreground">Keys: Settings → Keyboard</span>
+        )}
         <div className="flex items-center gap-3">
           {props.hasExchange ? (
             <TextAction onClick={props.onNewConversation} data-testid="summon-new">

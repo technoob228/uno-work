@@ -86,9 +86,9 @@ describe("summonShortcuts", () => {
       { height: 140 },
     );
     expect(bounds).toEqual({
-      x: 100 + Math.round((1512 - 604) / 2),
+      x: 100 + Math.round((1512 - SUMMON_WINDOW_WIDTH) / 2),
       y: 25 + 56,
-      width: 604,
+      width: SUMMON_WINDOW_WIDTH,
       height: 140,
     });
   });

@@ -731,11 +731,12 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
           Accept: "text/event-stream, application/json",
         },
       });
+      const reqSignal = buildRequestSignal(undefined);
       const response = await fetchImpl(`${baseUrl}${path}`, {
         method: "POST",
         headers,
         body: JSON.stringify(payload),
-        signal: buildRequestSignal(undefined),
+        ...(reqSignal ? { signal: reqSignal } : {}),
       });
       if (!response.ok) {
         return requestJson<SendBotMessageResponse>(

@@ -29,7 +29,7 @@ import { PrimaryButton, TextAction } from "./uno2Layout";
 
 export type SummonSlotState =
   | { readonly kind: "input" }
-  | { readonly kind: "listening" }
+  | { readonly kind: "listening"; readonly partialTranscript?: string }
   | { readonly kind: "transcribing" }
   | { readonly kind: "working"; readonly label: string; readonly stoppable: boolean }
   | { readonly kind: "confirm"; readonly title: string }
@@ -40,6 +40,7 @@ export function deriveSummonSlotState(input: {
   readonly permissionNeed: ScreenPermissionBanner | null;
   readonly pendingActionTitle: string | null;
   readonly isListening: boolean;
+  readonly partialTranscript?: string | null;
   readonly isTranscribing: boolean;
   readonly actionStatusLabel: string | null;
   readonly readingScreen: boolean;
@@ -48,7 +49,10 @@ export function deriveSummonSlotState(input: {
 }): SummonSlotState {
   if (input.permissionNeed) return { kind: "permission", need: input.permissionNeed };
   if (input.pendingActionTitle) return { kind: "confirm", title: input.pendingActionTitle };
-  if (input.isListening) return { kind: "listening" };
+  if (input.isListening) {
+    const partial = input.partialTranscript?.trim();
+    return partial ? { kind: "listening", partialTranscript: partial } : { kind: "listening" };
+  }
   if (input.isTranscribing) return { kind: "transcribing" };
   if (input.actionStatusLabel) {
     return { kind: "working", label: input.actionStatusLabel, stoppable: true };
@@ -97,6 +101,7 @@ const PERMISSION_COPY: Record<
 
 export function SummonSlot(props: {
   readonly state: SummonSlotState;
+  readonly appNameForPermissions?: string | undefined;
   readonly input: ReactNode;
   readonly onStop: () => void;
   readonly onConfirm: () => void;
@@ -120,8 +125,14 @@ export function SummonSlot(props: {
           data-testid="summon-listening"
         >
           <SummonVoiceWave active />
-          <span className="min-w-0 truncate text-sm text-foreground">
-            Listening<span className="text-muted-foreground"> · release or ↵ to send</span>
+          <span className="min-w-0 truncate text-sm text-foreground" data-testid="summon-listening-text">
+            {state.partialTranscript ? (
+              state.partialTranscript
+            ) : (
+              <>
+                Listening<span className="text-muted-foreground"> · release or ↵ to send</span>
+              </>
+            )}
           </span>
           <span className="ms-auto hidden shrink-0 items-center gap-1 pe-2 text-xs text-muted-foreground sm:inline-flex">
             <Kbd>Esc</Kbd> cancel
@@ -186,7 +197,13 @@ export function SummonSlot(props: {
             <span className="font-medium text-foreground">
               {PERMISSION_COPY[state.need.kind].title}
             </span>
-            <span className="text-muted-foreground"> · {PERMISSION_COPY[state.need.kind].why}</span>
+            <span className="text-muted-foreground">
+              {" "}
+              ·{" "}
+              {props.appNameForPermissions
+                ? `Enable “${props.appNameForPermissions}” in System Settings`
+                : PERMISSION_COPY[state.need.kind].why}
+            </span>
           </span>
           <TextAction onClick={props.onDismissPermission} data-testid="summon-permission-later">
             Not now

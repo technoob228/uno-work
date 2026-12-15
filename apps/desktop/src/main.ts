@@ -225,6 +225,7 @@ const SUMMON_HIDE_CHANNEL = "desktop:summon-hide";
 const SUMMON_RESIZE_CHANNEL = "desktop:summon-resize";
 const SUMMON_SET_PINNED_CHANNEL = "desktop:summon-set-pinned";
 const SUMMON_OPEN_IN_MAIN_CHANNEL = "desktop:summon-open-in-main";
+const SUMMON_OPEN_SETTINGS_CHANNEL = "desktop:summon-open-settings";
 const SUMMON_NOTIFY_BOT_UPDATED_CHANNEL = "desktop:summon-notify-bot-updated";
 const SUMMON_CAPTURE_SCREEN_CHANNEL = "desktop:summon-capture-screen";
 const SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL = "desktop:summon-open-permission-settings";
@@ -2679,6 +2680,12 @@ function registerIpcHandlers(): void {
     }
   });
 
+  ipcMain.removeHandler(SUMMON_OPEN_SETTINGS_CHANNEL);
+  handleTrustedIpc(SUMMON_OPEN_SETTINGS_CHANNEL, async (_event, rawSection: unknown) => {
+    const section = typeof rawSection === "string" && rawSection.trim() ? rawSection.trim() : undefined;
+    getSummonController().openSettings(section);
+  });
+
   ipcMain.removeHandler(SUMMON_NOTIFY_BOT_UPDATED_CHANNEL);
   handleTrustedIpc(SUMMON_NOTIFY_BOT_UPDATED_CHANNEL, async (_event, rawBotId: unknown) => {
     if (typeof rawBotId === "string" && rawBotId.trim().length > 0) {
@@ -3047,6 +3054,9 @@ function getSummonController(): SummonController {
     getAppBaseUrl: () => (isDevelopment ? resolveDesktopDevServerUrl() : backendHttpUrl || null),
     getMainWindow: () => getNonSummonWindow(),
     revealMainWindow: (win) => revealWindow(win),
+    openSettingsInMainWindow: (section) => {
+      dispatchMenuAction(section === "keyboard" ? "open-settings:keyboard" : "open-settings");
+    },
     getAppDisplayName: () => APP_DISPLAY_NAME,
     isQuitting: () => isQuitting,
     getInitialConfig: () => readSummonShortcutsConfig(SUMMON_SHORTCUTS_PATH),

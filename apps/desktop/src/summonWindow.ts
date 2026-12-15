@@ -44,6 +44,7 @@ import { createMacosHotkeyHelper, type NativeHotkeyMode } from "./macosHotkeyHel
 import { createTtsVoiceService } from "./ttsVoiceService.ts";
 
 import {
+  computeSummonMaxHeight,
   finalizeSummonRegistrations,
   normalizeSummonShortcut,
   normalizeSummonShortcutsConfig,
@@ -60,7 +61,7 @@ export const SUMMON_OPEN_BOT_IN_MAIN_CHANNEL = "desktop:summon-open-bot-in-main"
 export const SUMMON_BOT_UPDATED_CHANNEL = "desktop:summon-bot-updated";
 
 const MAX_LATENCY_SAMPLES = 25;
-const CAPTURE_HIDE_SETTLE_MS = 70;
+const CAPTURE_HIDE_SETTLE_MS = 35;
 const CAPTURE_THUMBNAIL_SIZE = { width: 1280, height: 800 } as const;
 const CAPTURE_JPEG_QUALITY = 82;
 
@@ -69,6 +70,7 @@ export interface SummonControllerDeps {
   readonly getAppBaseUrl: () => string | null;
   readonly getMainWindow: () => BrowserWindow | null;
   readonly revealMainWindow: (window: BrowserWindow) => void;
+  readonly openSettingsInMainWindow?: (section?: string) => void;
   readonly getAppDisplayName: () => string;
   readonly isQuitting: () => boolean;
   readonly getInitialConfig: () => DesktopSummonShortcutsConfig;
@@ -91,6 +93,7 @@ export interface SummonController {
   resize: (height: number) => void;
   setPinned: (pinned: boolean) => void;
   openInMainWindow: (botId: string) => void;
+  openSettings: (section?: string) => void;
   notifyBotUpdated: (botId: string) => void;
   captureScreen: (mode?: DesktopSummonCaptureMode) => Promise<DesktopSummonCaptureResult>;
   openPermissionSettings: (kind: "screen" | "microphone" | "accessibility") => Promise<boolean>;
@@ -150,7 +153,7 @@ function resolveMacPermissionAppName(): string {
   if (!app.isPackaged && process.execPath.includes("Electron.app")) {
     return "Electron";
   }
-  return "Uno Work";
+  return app.getName() || "Uno Work";
 }
 
 function readSavedWindowPosition(filePath: string): Point | null {
@@ -678,6 +681,8 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       summonWindow.webContents.send(SUMMON_EVENT_CHANNEL, {
         type: "hide",
       } satisfies DesktopSummonEvent);
+      // Zero opacity before hide() eliminates macOS CoreAnimation translucent ghost frames.
+      summonWindow.setOpacity(0);
       summonWindow.hide();
     }
   }
@@ -732,6 +737,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
         skipTransformProcessType: true,
       });
     }
+    win.setOpacity(1);
     win.show();
     win.focus();
     win.webContents.focus();
@@ -759,7 +765,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     if (!summonWindow || summonWindow.isDestroyed()) return;
     const current = summonWindow.getBounds();
     const display = screen.getDisplayMatching(current);
-    const maxAllowed = Math.min(580, display.workArea.height - 48);
+    const maxAllowed = computeSummonMaxHeight(display.workArea.height);
     const nextHeight = Math.max(SUMMON_WINDOW_MIN_HEIGHT, Math.min(clamped, maxAllowed));
     if (Math.abs(current.height - nextHeight) < 2) return;
     const maxY = Math.max(display.workArea.y + 8, display.workArea.y + display.workArea.height - nextHeight - 8);
@@ -788,6 +794,15 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     if (!main.isDestroyed()) {
       main.webContents.send(SUMMON_OPEN_BOT_IN_MAIN_CHANNEL, botId);
     }
+  }
+
+  function openSettings(section?: string): void {
+    hide();
+    const main = deps.getMainWindow();
+    if (main && !main.isDestroyed()) {
+      deps.revealMainWindow(main);
+    }
+    deps.openSettingsInMainWindow?.(section);
   }
 
   function notifyBotUpdated(botId: string): void {
@@ -1067,6 +1082,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     resize,
     setPinned,
     openInMainWindow,
+    openSettings,
     notifyBotUpdated,
     captureScreen,
     openPermissionSettings,

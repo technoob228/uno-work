@@ -130,7 +130,7 @@ export function SummonBar() {
     isError: botsError,
     connecting: botsConnecting,
   } = useFluidBots({ enabled: !needsUnoSignIn });
-  const botsUnavailable = botsError || botsConnecting || (!botsLoading && bots.length === 0);
+  const botsUnavailable = botsError || botsConnecting;
 
   const [selectedBotId, setSelectedBotId] = useState<string | null>(() => readLastBotId());
   const [pickerOpen, setPickerOpen] = useState(false); // the "⋯" panel
@@ -148,6 +148,8 @@ export function SummonBar() {
   const [pendingAction, setPendingAction] = useState<SummonPendingAction | null>(null);
   const [runningAction, setRunningAction] = useState(false);
   const [actionStatusLabel, setActionStatusLabel] = useState<string | null>(null);
+  const [partialTranscript, setPartialTranscript] = useState<string>("");
+  const [creatingBot, setCreatingBot] = useState(false);
   const [voiceReplyEnabled, setVoiceReplyEnabled] = useState<boolean>(() => readVoiceReplyPref());
   const [seesScreen, setSeesScreen] = useState<boolean>(() => readSeesScreenPref());
   // "Not now" on a permission state holds until the next open.
@@ -529,6 +531,10 @@ export function SummonBar() {
         frontmostApp,
         canControlMac: Boolean(summonBridge?.executeComputerAction),
         accessibilityGranted: summonState?.permissions.accessibility === "granted",
+        screenGranted: summonState?.permissions.screen === "granted",
+        ...(summonState?.permissions.appNameForPermissions
+          ? { permissionAppName: summonState.permissions.appNameForPermissions }
+          : {}),
         recentTurns: mergedHistory,
       });
 
@@ -1063,6 +1069,7 @@ export function SummonBar() {
       streamQuery.data?.messages,
       summonBridge,
       summonState?.permissions.accessibility,
+      summonState?.permissions.appNameForPermissions,
       summonState?.permissions.screen,
       summonState?.ttsStatus?.activeProvider,
       voiceReplyEnabled,
@@ -1276,7 +1283,13 @@ export function SummonBar() {
         return;
       }
 
+      if (event.type === "stt-partial") {
+        setPartialTranscript(event.text);
+        return;
+      }
+
       if (event.type === "ptt-start") {
+        setPartialTranscript("");
         if (seesScreen && !screenRefused && !capturedScreen) void captureScreen("window");
         if (event.botId && event.botId !== selectedBotId) {
           setSelectedBotId(event.botId);
@@ -1307,6 +1320,9 @@ export function SummonBar() {
           pttStartedAtRef.current = null;
           pttTriggerKeyRef.current = null;
           autoSendNextTranscriptRef.current = true;
+          dictation.stop();
+        } else {
+          // Abort if getUserMedia is still opening so a quick tap never records in the background.
           dictation.stop();
         }
         return;
@@ -1350,6 +1366,7 @@ export function SummonBar() {
 
       // event.type === "open"
       lastKeydownAtRef.current = event.triggeredAtMs;
+      setPartialTranscript("");
       setStatusError(null);
       setPermissionBanner(null);
       setPermissionDeferred(false);
@@ -1474,6 +1491,26 @@ export function SummonBar() {
     setStatusError(null);
     textareaRef.current?.focus();
   }, []);
+
+  const handleCreateFirstBot = useCallback(async () => {
+    if (creatingBot) return;
+    setCreatingBot(true);
+    setStatusError(null);
+    try {
+      const created = await getSharedFluidBotsClient().createBot({
+        name: "Nova",
+        role: "Personal assistant",
+      });
+      setSelectedBotId(created.id);
+      writeLastBotId(created.id);
+      void summonBridge?.notifyBotUpdated(created.id);
+      await queryClient.invalidateQueries({ queryKey: uno2QueryKeys.bots });
+    } catch {
+      setStatusError("Couldn't create bot right now — try again.");
+    } finally {
+      setCreatingBot(false);
+    }
+  }, [creatingBot, queryClient, summonBridge]);
 
   const handleOpenInMain = useCallback(() => {
     if (!activeBotId) return;
@@ -1737,6 +1774,7 @@ export function SummonBar() {
     permissionNeed,
     pendingActionTitle: pendingAction ? describeComputerAction(pendingAction.action) : null,
     isListening,
+    partialTranscript,
     isTranscribing,
     actionStatusLabel,
     readingScreen,
@@ -1815,11 +1853,14 @@ export function SummonBar() {
           moreOpen={pickerOpen}
           onToggleMore={() => setPickerOpen((prev) => !prev)}
           onOpenInMain={handleOpenInMain}
+          creatingBot={creatingBot}
+          onCreateFirstBot={() => void handleCreateFirstBot()}
         />
 
         <form onSubmit={handleSubmit} className="flex items-center gap-1 pe-2.5">
           <SummonSlot
             state={slotState}
+            appNameForPermissions={summonState?.permissions.appNameForPermissions}
             onStop={stopActions}
             onConfirm={runPendingAction}
             onCancelConfirm={() => {

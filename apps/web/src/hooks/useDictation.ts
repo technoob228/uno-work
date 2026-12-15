@@ -177,7 +177,7 @@ export function useDictation(callbacks: {
       if (name === "NotFoundError" || name === "DevicesNotFoundError") {
         startingRef.current = false;
         callbacksRef.current.onError(
-          "Микрофон не найден — проверь устройство ввода в настройках macOS.",
+          "No microphone found — check input device in System Settings.",
           null,
         );
         return;
@@ -194,7 +194,7 @@ export function useDictation(callbacks: {
           callbacksRef.current.onError("Microphone access was denied.", null);
         } else {
           callbacksRef.current.onError(
-            "Микрофон сейчас занят другой программой — попробуй ещё раз.",
+            "Microphone is busy in another app — try again.",
             null,
           );
         }
