@@ -995,10 +995,15 @@ export function Uno2FilesView() {
   const dragDepth = useRef(0);
 
   // ── Pieces ──
-  const crumbs = breadcrumbsFor(location, context, {
+  // Breadcrumbs always reflect the opened file's own folder (never a stale subfolder from columns/URL).
+  const crumbLocation =
+    openFile && fileEnvironment && location.place !== "recents" && location.place !== "shared"
+      ? locationOfFsPath(fileEnvironment, parentOf(openFile))
+      : location;
+  const crumbs = breadcrumbsFor(crumbLocation, context, {
     projectName: project?.name ?? null,
     computerName: computerEnvironment ? computerLabel(computerEnvironment) : null,
-    botName: docs.groups.find((group) => group.bot.id === location.botId)?.bot.name ?? null,
+    botName: docs.groups.find((group) => group.bot.id === crumbLocation.botId)?.bot.name ?? null,
   });
 
   // A long path on a narrow window: the top, "…" for the folders between, the last ones.
