@@ -20,8 +20,9 @@
  */
 import * as ChildProcess from "node:child_process";
 import { promisify } from "node:util";
-import { BrowserWindow, clipboard, screen, systemPreferences } from "electron";
+import { BrowserWindow, clipboard, screen, shell, systemPreferences } from "electron";
 import type {
+  DesktopAxNode,
   DesktopComputerAction,
   DesktopComputerActionResult,
   DesktopFrontmostAppInfo,
@@ -29,10 +30,11 @@ import type {
 
 const execFileAsync = promisify(ChildProcess.execFile);
 
-const HIGHLIGHT_DWELL_MS = 440;
-const EMERGENCY_MOUSE_DELTA_PX = 35;
-const MOUSE_POLL_INTERVAL_MS = 35;
+const HIGHLIGHT_DWELL_MS = 400;
+const EMERGENCY_MOUSE_DELTA_PX = 20;
+const MOUSE_POLL_INTERVAL_MS = 25;
 const OSASCRIPT_TIMEOUT_MS = 5_000;
+const MAX_AX_NODES = 300;
 
 const APP_ALIASES: Readonly<Record<string, string>> = {
   safari: "Safari",
@@ -139,6 +141,8 @@ export interface MacosComputerActionsController {
     options?: { readonly fallbackAppName?: string | null | undefined },
   ) => Promise<DesktopComputerActionResult>;
   cancel: () => void;
+  speak: (text: string) => boolean;
+  stopSpeaking: () => void;
   dispose: () => void;
 }
 
@@ -211,6 +215,49 @@ export function createMacosComputerActionsController(options?: {
 }): MacosComputerActionsController {
   let activeCancelToken: { cancelled: boolean } | null = null;
   let activeOverlay: BrowserWindow | null = null;
+  let activeSpeechProcess: ChildProcess.ChildProcess | null = null;
+
+  function stopSpeaking(): void {
+    if (activeSpeechProcess) {
+      try {
+        activeSpeechProcess.kill("SIGTERM");
+      } catch {
+        // ignore kill errors
+      }
+      activeSpeechProcess = null;
+    }
+  }
+
+  function speak(rawText: string): boolean {
+    if (process.platform !== "darwin") return false;
+    const clean = rawText
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/[`*_#>[\]()]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 600);
+    if (!clean) return false;
+    stopSpeaking();
+    try {
+      const child = ChildProcess.spawn("/usr/bin/say", ["-r", "205", clean], {
+        stdio: "ignore",
+      });
+      activeSpeechProcess = child;
+      child.once("exit", () => {
+        if (activeSpeechProcess === child) {
+          activeSpeechProcess = null;
+        }
+      });
+      child.once("error", () => {
+        if (activeSpeechProcess === child) {
+          activeSpeechProcess = null;
+        }
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   function closeOverlay(): void {
     if (activeOverlay && !activeOverlay.isDestroyed()) {
@@ -271,14 +318,87 @@ export function createMacosComputerActionsController(options?: {
       });
       const [appName = "", windowTitle = ""] = stdout.trim().split("\t");
       if (!appName.trim()) return null;
+      const cleanApp = appName.trim();
+      const lower = cleanApp.toLowerCase();
+      let axTree: readonly DesktopAxNode[] | undefined;
+      if (isAccessibilityGranted() && lower !== "electron" && !lower.includes("uno work")) {
+        axTree = await readActiveWindowAxTree(cleanApp).catch(() => undefined);
+      }
       return {
-        appName: appName.trim(),
+        appName: cleanApp,
         windowTitle: windowTitle.trim(),
+        ...(axTree && axTree.length > 0 ? { axTree } : {}),
         capturedAt: new Date().toISOString(),
       };
     } catch {
       return null;
     }
+  }
+
+  async function readActiveWindowAxTree(appName: string): Promise<readonly DesktopAxNode[]> {
+    const script = `
+      function run(argv) {
+        var appName = argv[0];
+        var limit = parseInt(argv[1], 10) || 300;
+        var se = Application("System Events");
+        var procs = se.applicationProcesses.whose({ name: appName });
+        var proc = procs.length > 0 ? procs[0] : se.applicationProcesses.whose({ frontmost: true })[0];
+        if (!proc) return "[]";
+        var wins = proc.windows();
+        if (!wins || wins.length === 0) return "[]";
+        var elems = wins[0].entireContents();
+        var out = [];
+        var sensitive = /password|passcode|pin|cvv|cvc|card\\s*number|secret|парол|карт|код\\s*подтв/i;
+        for (var i = 0; i < elems.length && out.length < limit; i++) {
+          var el = elems[i];
+          try {
+            var role = String(el.role() || "");
+            if (role === "AXSecureTextField") continue;
+            if (
+              role !== "AXButton" &&
+              role !== "AXMenuButton" &&
+              role !== "AXPopUpButton" &&
+              role !== "AXCheckBox" &&
+              role !== "AXRadioButton" &&
+              role !== "AXLink" &&
+              role !== "AXTextField" &&
+              role !== "AXTextArea" &&
+              role !== "AXTab" &&
+              role !== "AXStaticText"
+            ) {
+              continue;
+            }
+            var label = "";
+            try { label = String(el.title() || el.name() || el.description() || "").trim(); } catch (e) {}
+            if (sensitive.test(label)) continue;
+            var val = "";
+            if (role === "AXTextField" || role === "AXTextArea" || role === "AXCheckBox") {
+              try {
+                var rawVal = el.value();
+                if (rawVal !== null && rawVal !== undefined) {
+                  val = String(rawVal).trim().slice(0, 80);
+                }
+              } catch (e) {}
+            }
+            if (!label && !val) continue;
+            out.push({
+              role: role.replace(/^AX/, "").toLowerCase(),
+              name: label.slice(0, 80),
+              value: val || undefined,
+              path: "win0/" + i
+            });
+          } catch (e) {}
+        }
+        return JSON.stringify(out);
+      }
+    `;
+    const { stdout } = await execFileAsync(
+      "osascript",
+      ["-l", "JavaScript", "-e", script, "--", appName, String(MAX_AX_NODES)],
+      { timeout: 1800, maxBuffer: 1024 * 1024 },
+    );
+    const parsed = JSON.parse(stdout.trim() || "[]") as unknown;
+    return Array.isArray(parsed) ? (parsed as DesktopAxNode[]).slice(0, MAX_AX_NODES) : [];
   }
 
   async function activateApp(appName: string): Promise<void> {
@@ -479,6 +599,28 @@ export function createMacosComputerActionsController(options?: {
         };
       }
 
+      if (action.type === "open_url") {
+        let parsed: URL;
+        try {
+          parsed = new URL(action.url.trim());
+        } catch {
+          return { ok: false, reason: "failed", message: "Invalid URL." };
+        }
+        if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+          return {
+            ok: false,
+            reason: "unsupported",
+            message: "Only http:// and https:// links can be opened.",
+          };
+        }
+        await shell.openExternal(parsed.toString());
+        return {
+          ok: true,
+          summary: `Opened ${parsed.hostname}${parsed.pathname === "/" ? "" : parsed.pathname}.`,
+          durationMs: Date.now() - startedAt,
+        };
+      }
+
       if (action.type === "focus_window") {
         const resolved = resolveMacAppName(action.app);
         if (!resolved) {
@@ -621,8 +763,11 @@ export function createMacosComputerActionsController(options?: {
     readFrontmostApp,
     execute,
     cancel,
+    speak,
+    stopSpeaking,
     dispose: () => {
       cancel();
+      stopSpeaking();
       closeOverlay();
     },
   };

@@ -8,7 +8,10 @@
  * @module summonWindow
  */
 import * as ChildProcess from "node:child_process";
+import * as FS from "node:fs";
+import * as Path from "node:path";
 import {
+  app,
   BrowserWindow,
   desktopCapturer,
   globalShortcut,
@@ -20,6 +23,7 @@ import type {
   DesktopComputerAction,
   DesktopComputerActionResult,
   DesktopFrontmostAppInfo,
+  DesktopJarvisTelemetryEntry,
   DesktopSummonCaptureMode,
   DesktopSummonCaptureResult,
   DesktopSummonEvent,
@@ -87,6 +91,9 @@ export interface SummonController {
   getFrontmostApp: () => Promise<DesktopFrontmostAppInfo | null>;
   executeComputerAction: (action: DesktopComputerAction) => Promise<DesktopComputerActionResult>;
   cancelComputerAction: () => void;
+  speak: (text: string) => boolean;
+  stopSpeaking: () => void;
+  logTelemetry: (entry: DesktopJarvisTelemetryEntry) => void;
   reportReadyMetric: (openMs: number) => void;
   isSummonWindow: (window: BrowserWindow) => boolean;
   dispose: () => void;
@@ -382,6 +389,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
 
   function hide(): void {
     isPinned = false;
+    computerActions.stopSpeaking();
     if (!summonWindow || summonWindow.isDestroyed()) return;
     if (summonWindow.isVisible()) {
       summonWindow.webContents.send(SUMMON_EVENT_CHANNEL, {
@@ -411,6 +419,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     const sameTarget =
       requestedBotId === null || activeBotId === null || requestedBotId === activeBotId;
     if (win.isVisible() && options?.allowToggleHide && mode === "type" && sameTarget) {
+      computerActions.cancel();
       hide();
       return;
     }
@@ -675,6 +684,25 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
 
   function cancelComputerAction(): void {
     computerActions.cancel();
+    computerActions.stopSpeaking();
+  }
+
+  function speak(text: string): boolean {
+    return computerActions.speak(text);
+  }
+
+  function stopSpeaking(): void {
+    computerActions.stopSpeaking();
+  }
+
+  function logTelemetry(entry: DesktopJarvisTelemetryEntry): void {
+    deps.log("[desktop] jarvis command telemetry", entry as unknown as Record<string, unknown>);
+    try {
+      const telemetryFile = Path.join(app.getPath("userData"), "jarvis-metrics.jsonl");
+      FS.appendFileSync(telemetryFile, `${JSON.stringify(entry)}\n`, "utf8");
+    } catch {
+      // telemetry persistence is best-effort
+    }
   }
 
   function reportReadyMetric(openMs: number): void {
@@ -731,6 +759,9 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     getFrontmostApp,
     executeComputerAction,
     cancelComputerAction,
+    speak,
+    stopSpeaking,
+    logTelemetry,
     reportReadyMetric,
     isSummonWindow,
     dispose,

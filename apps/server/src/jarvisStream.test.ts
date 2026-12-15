@@ -81,6 +81,39 @@ describe("JarvisDirectiveStreamParser", () => {
     ]);
   });
 
+  it("parses Section 3.2 @PLAN directives with mixed safe and irreversible steps", () => {
+    const parser = new JarvisDirectiveStreamParser({
+      defaultBotId: "cooper",
+      expectTranscript: false,
+    });
+    const events: JarvisStreamEvent[] = [
+      ...parser.push(
+        '@PLAN {"plan_id":"p1","app":"Mail","steps":[{"do":"focus_app","app":"Mail"},{"do":"press","target":{"role":"button","name":"Reply"}},{"do":"type","text":"Ок"},{"do":"press","target":{"role":"button","name":"Send"},"risk":"irreversible"}]}\nОтвечу на письмо и спрошу перед отправкой.',
+      ),
+      ...parser.flush(),
+    ];
+    expect(events[0]).toEqual({
+      type: "directive",
+      directive: {
+        kind: "plan",
+        plan: {
+          planId: "p1",
+          app: "Mail",
+          steps: [
+            { type: "focus_window", app: "Mail" },
+            { type: "click_element", target: "Reply", role: "button", app: "Mail" },
+            { type: "type_text", text: "Ок", app: "Mail" },
+            { type: "click_element", target: "Send", role: "button", app: "Mail", confirm: true },
+          ],
+        },
+      },
+    });
+    expect(events[1]).toEqual({
+      type: "delta",
+      text: "Отвечу на письмо и спрошу перед отправкой.",
+    });
+  });
+
   it("handles voice responses where @TRANSCRIPT is on its own line before the text", () => {
     const parser = new JarvisDirectiveStreamParser({
       defaultBotId: "cooper",

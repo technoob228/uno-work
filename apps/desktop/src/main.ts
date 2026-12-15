@@ -229,6 +229,9 @@ const SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL = "desktop:summon-open-permission-
 const SUMMON_GET_FRONTMOST_APP_CHANNEL = "desktop:summon-get-frontmost-app";
 const SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL = "desktop:summon-execute-computer-action";
 const SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL = "desktop:summon-cancel-computer-action";
+const SUMMON_SPEAK_CHANNEL = "desktop:summon-speak";
+const SUMMON_STOP_SPEAKING_CHANNEL = "desktop:summon-stop-speaking";
+const SUMMON_LOG_TELEMETRY_CHANNEL = "desktop:summon-log-telemetry";
 const SUMMON_REPORT_READY_METRIC_CHANNEL = "desktop:summon-report-ready-metric";
 const isDevelopment = Boolean(process.env.VITE_DEV_SERVER_URL);
 // "Uno Work Stage" (16.10) next to the release app: its own data home,
@@ -2665,6 +2668,25 @@ function registerIpcHandlers(): void {
   ipcMain.removeHandler(SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL);
   handleTrustedIpc(SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL, async () => {
     getSummonController().cancelComputerAction();
+  });
+
+  ipcMain.removeHandler(SUMMON_SPEAK_CHANNEL);
+  handleTrustedIpc(SUMMON_SPEAK_CHANNEL, async (_event, rawText: unknown) => {
+    return typeof rawText === "string" ? getSummonController().speak(rawText) : false;
+  });
+
+  ipcMain.removeHandler(SUMMON_STOP_SPEAKING_CHANNEL);
+  handleTrustedIpc(SUMMON_STOP_SPEAKING_CHANNEL, async () => {
+    getSummonController().stopSpeaking();
+  });
+
+  ipcMain.removeHandler(SUMMON_LOG_TELEMETRY_CHANNEL);
+  handleTrustedIpc(SUMMON_LOG_TELEMETRY_CHANNEL, async (_event, rawEntry: unknown) => {
+    if (rawEntry && typeof rawEntry === "object") {
+      getSummonController().logTelemetry(
+        rawEntry as Parameters<ReturnType<typeof getSummonController>["logTelemetry"]>[0],
+      );
+    }
   });
 
   ipcMain.removeHandler(SUMMON_REPORT_READY_METRIC_CHANNEL);

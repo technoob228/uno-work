@@ -13,6 +13,7 @@
 import type {
   DesktopComputerAction,
   DesktopFrontmostAppInfo,
+  DesktopJarvisTelemetryEntry,
   DesktopSummonCaptureMode,
   DesktopSummonCaptureResult,
   DesktopSummonEvent,
@@ -33,6 +34,8 @@ import {
   Settings2Icon,
   ShieldAlertIcon,
   SquareIcon,
+  Volume2Icon,
+  VolumeXIcon,
   XIcon,
 } from "lucide-react";
 import {
@@ -116,7 +119,15 @@ interface DirectReplyState {
 }
 
 const SPACE_PTT_ARM_DELAY_MS = 180;
-const DOUBLE_ESC_WINDOW_MS = 500;
+const VOICE_REPLY_STORAGE_KEY = "uno-work:summon:voice-reply";
+
+function readVoiceReplyPref(): boolean {
+  try {
+    return window.localStorage.getItem(VOICE_REPLY_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 export function SummonBar() {
   const summonBridge = typeof window !== "undefined" ? window.desktopBridge?.summon : undefined;
@@ -154,16 +165,30 @@ export function SummonBar() {
   const [directReply, setDirectReply] = useState<DirectReplyState | null>(null);
   const [pendingAction, setPendingAction] = useState<{
     readonly action: DesktopComputerAction;
+    readonly remainingSteps: readonly DesktopComputerAction[];
     readonly note: string;
   } | null>(null);
   const [runningAction, setRunningAction] = useState(false);
+  const [voiceReplyEnabled, setVoiceReplyEnabled] = useState<boolean>(() => readVoiceReplyPref());
   const [frontmostApp, setFrontmostApp] = useState<DesktopFrontmostAppInfo | null>(null);
   const [recentTurns, setRecentTurns] = useState<readonly JarvisContextTurn[]>([]);
   const [summonState, setSummonState] = useState<DesktopSummonState | null>(null);
 
   const allBotTasksQuery = useAllBotTasksMap(bots);
+  const refetchAllBotTasks = allBotTasksQuery.refetch;
   const needsYouItems = useBotNeedsYouItems(!needsUnoSignIn);
-  const lastEscPressedAtRef = useRef<number>(0);
+  const totalRunningTasks = useMemo(() => {
+    let count = 0;
+    for (const list of Object.values(allBotTasksQuery.data ?? {})) {
+      for (const task of list) {
+        if (isActiveBotTask(task) && task.status !== "waiting_user") count += 1;
+      }
+    }
+    return count;
+  }, [allBotTasksQuery.data]);
+  const lastKeydownAtRef = useRef<number | null>(null);
+  const lastKeyupAtRef = useRef<number | null>(null);
+  const planAbortRef = useRef<boolean>(false);
 
   // Push-to-talk coordination refs
   const pttStartedAtRef = useRef<number | null>(null);
@@ -200,11 +225,6 @@ export function SummonBar() {
         optimisticUser ? [optimisticUser] : [],
       ).messages,
     [optimisticUser, streamQuery.data?.messages],
-  );
-
-  const activeTasks = useMemo(
-    () => (streamQuery.data?.active_tasks ?? []).filter(isActiveBotTask),
-    [streamQuery.data?.active_tasks],
   );
 
   const taskById = useMemo(() => {
@@ -283,46 +303,70 @@ export function SummonBar() {
     scroller.scrollTop = scroller.scrollHeight;
   }, [exchange.botMessages.length, awaitingSince, directReply?.text]);
 
-  const executeDesktopAction = useCallback(
-    async (action: DesktopComputerAction): Promise<boolean> => {
+  const executeActionQueue = useCallback(
+    async (
+      steps: readonly DesktopComputerAction[],
+      options?: {
+        readonly skipFirstConfirm?: boolean;
+        readonly note?: string;
+        readonly telemetry?: { readonly baseAt: number; readonly stepDoneMs: number[] };
+      },
+    ): Promise<boolean> => {
       if (!summonBridge?.executeComputerAction) {
         setStatusError("On-screen actions require the desktop app.");
         return false;
       }
       setPendingAction(null);
-      setRunningAction(true);
       setStatusError(null);
       setPermissionBanner(null);
-      try {
-        const result = await summonBridge.executeComputerAction(action);
-        if (result.ok) {
-          setDirectReply((prev) => ({
-            text: prev?.text || result.summary,
-            model: prev?.model ?? "jarvis",
-            ...(prev?.transcript ? { transcript: prev.transcript } : {}),
-            ...(prev?.prompt ? { prompt: prev.prompt } : {}),
-            ...(prev?.ttftMs !== undefined ? { ttftMs: prev.ttftMs } : {}),
-            ...(prev?.totalMs !== undefined ? { totalMs: prev.totalMs } : {}),
-            actionSummary: result.summary,
-          }));
+      planAbortRef.current = false;
+
+      for (let i = 0; i < steps.length; i += 1) {
+        if (planAbortRef.current) return false;
+        const step = steps[i]!;
+        const mustConfirm = !(i === 0 && options?.skipFirstConfirm) && requiresActionConfirmation(step);
+        if (mustConfirm) {
+          setPendingAction({
+            action: step,
+            remainingSteps: steps.slice(i + 1),
+            note: options?.note ?? describeComputerAction(step),
+          });
           return true;
         }
-        if (result.reason === "permission-denied" && result.permission) {
-          setPermissionBanner({ kind: result.permission, message: result.message });
-        } else if (result.reason === "cancelled") {
-          setDirectReply((prev) =>
-            prev ? { ...prev, actionSummary: "Cancelled." } : { text: "Action cancelled.", model: "jarvis" },
-          );
-        } else {
-          setStatusError(result.message);
+        setRunningAction(true);
+        try {
+          const result = await summonBridge.executeComputerAction(step);
+          if (result.ok) {
+            options?.telemetry?.stepDoneMs.push(Date.now() - options.telemetry.baseAt);
+            setDirectReply((prev) => ({
+              text: prev?.text || result.summary,
+              model: prev?.model ?? "jarvis",
+              ...(prev?.transcript ? { transcript: prev.transcript } : {}),
+              ...(prev?.prompt ? { prompt: prev.prompt } : {}),
+              ...(prev?.ttftMs !== undefined ? { ttftMs: prev.ttftMs } : {}),
+              ...(prev?.totalMs !== undefined ? { totalMs: prev.totalMs } : {}),
+              actionSummary: result.summary,
+            }));
+          } else {
+            if (result.reason === "permission-denied" && result.permission) {
+              setPermissionBanner({ kind: result.permission, message: result.message });
+            } else if (result.reason === "cancelled") {
+              setDirectReply((prev) =>
+                prev ? { ...prev, actionSummary: "Cancelled." } : { text: "Action cancelled.", model: "jarvis" },
+              );
+            } else {
+              setStatusError(result.message);
+            }
+            return false;
+          }
+        } catch (error) {
+          setStatusError(error instanceof Error ? error.message : String(error));
+          return false;
+        } finally {
+          setRunningAction(false);
         }
-        return false;
-      } catch (error) {
-        setStatusError(error instanceof Error ? error.message : String(error));
-        return false;
-      } finally {
-        setRunningAction(false);
       }
+      return true;
     },
     [summonBridge],
   );
@@ -463,10 +507,22 @@ export function SummonBar() {
       });
 
       let delegatedOnce = false;
-      let streamedDirective: { kind: "answer" | "delegate" | "action" } = { kind: "answer" };
-      let pendingDirectiveAction: DesktopComputerAction | null = null;
       let liveTranscript = "";
       let liveDelegatedBot: { id: string; name: string } | null = null;
+
+      // Per-command latency telemetry milestones (JARVIS_ARCHITECTURE.md §7.7).
+      const commandStartedAt = Date.now();
+      const commandId = `cmd-${commandStartedAt}`;
+      let transcriptFinalMs: number | null = null;
+      let firstTokenMs: number | null = null;
+      let firstTextPaintedMs: number | null = null;
+      let firstAudioMs: number | null = null;
+      let planReceivedMs: number | null = null;
+      const stepDoneMs: number[] = [];
+      let spokenBuffer = "";
+      let spokeOnce = false;
+
+      void summonBridge?.stopSpeaking?.();
 
       try {
         const result = await streamJarvisRequest(
@@ -486,6 +542,7 @@ export function SummonBar() {
           {
             onMeta: ({ model, ttftMs }) => {
               setReadingScreen(false);
+              if (firstTokenMs === null) firstTokenMs = ttftMs;
               setDirectReply((prev) => ({
                 text: prev?.text ?? "",
                 model,
@@ -497,6 +554,7 @@ export function SummonBar() {
             },
             onTranscript: (spoken) => {
               liveTranscript = spoken;
+              transcriptFinalMs = Date.now() - commandStartedAt;
               setDraft("");
               setDirectReply((prev) => ({
                 text: prev?.text ?? "",
@@ -508,7 +566,6 @@ export function SummonBar() {
             },
             onDirective: (directive) => {
               setReadingScreen(false);
-              streamedDirective = { kind: directive.kind };
               if (directive.kind === "delegate" && !delegatedOnce) {
                 delegatedOnce = true;
                 const bridge = getJarvisOrchestratorBridge();
@@ -547,11 +604,24 @@ export function SummonBar() {
                     });
                   }
                 })();
-              } else if (directive.kind === "action") {
-                pendingDirectiveAction = directive.action;
+              } else if (directive.kind === "action" || directive.kind === "plan") {
+                planReceivedMs = Date.now() - commandStartedAt;
               }
             },
             onDelta: (delta) => {
+              if (firstTextPaintedMs === null) {
+                requestAnimationFrame(() => {
+                  if (firstTextPaintedMs === null) {
+                    firstTextPaintedMs = Date.now() - commandStartedAt;
+                  }
+                });
+              }
+              spokenBuffer += delta;
+              if (voiceReplyEnabled && !spokeOnce && /[.!?]\s|\n/.test(spokenBuffer) && spokenBuffer.trim().length >= 12) {
+                spokeOnce = true;
+                firstAudioMs = Date.now() - commandStartedAt;
+                void summonBridge?.speak?.(spokenBuffer.trim());
+              }
               setDirectReply((prev) => ({
                 text: (prev?.text ?? "") + delta,
                 model: prev?.model ?? "google/gemini-2.5-flash-lite",
@@ -578,6 +648,12 @@ export function SummonBar() {
           ]);
         }
 
+        if (voiceReplyEnabled && !spokeOnce && result.text) {
+          spokeOnce = true;
+          firstAudioMs = Date.now() - commandStartedAt;
+          void summonBridge?.speak?.(result.text);
+        }
+
         setDirectReply((prev) => ({
           text: result.text || prev?.text || "",
           model: result.model,
@@ -594,18 +670,44 @@ export function SummonBar() {
           streaming: false,
         }));
 
-        // Handle desktop action directive after the brief explanation streams in.
-        if (streamedDirective.kind === "action" && pendingDirectiveAction) {
-          const action = pendingDirectiveAction;
-          if (requiresActionConfirmation(action)) {
-            setPendingAction({
-              action,
-              note: result.text || describeComputerAction(action),
-            });
-          } else {
-            void executeDesktopAction(action);
-          }
+        // Handle desktop action or multi-step plan directive after the brief explanation streams in.
+        const actionSteps: readonly DesktopComputerAction[] =
+          result.directive.kind === "plan"
+            ? result.directive.plan.steps
+            : result.directive.kind === "action"
+              ? [result.directive.action]
+              : [];
+        if (actionSteps.length > 0) {
+          await executeActionQueue(actionSteps, {
+            note: result.text,
+            telemetry: { baseAt: commandStartedAt, stepDoneMs },
+          });
         }
+
+        const telemetryEntry: DesktopJarvisTelemetryEntry = {
+          commandId,
+          inputKind:
+            hasAudio && screenToAttach
+              ? "voice+screen"
+              : hasAudio
+                ? "voice"
+                : screenToAttach
+                  ? "screen"
+                  : "text",
+          directiveKind: result.directive.kind,
+          model: result.model,
+          keydownMs: lastKeydownAtRef.current !== null ? commandStartedAt - lastKeydownAtRef.current : null,
+          keyupMs: lastKeyupAtRef.current !== null ? commandStartedAt - lastKeyupAtRef.current : null,
+          transcriptFinalMs,
+          firstTokenMs: result.ttftMs ?? firstTokenMs,
+          firstTextPaintedMs,
+          firstAudioMs,
+          planReceivedMs,
+          ...(stepDoneMs.length > 0 ? { stepDoneMs } : {}),
+          totalMs: result.totalMs,
+          createdAt: new Date().toISOString(),
+        };
+        void summonBridge?.logTelemetry?.(telemetryEntry);
 
         return true;
       } catch (error) {
@@ -651,13 +753,14 @@ export function SummonBar() {
       allBotTasksQuery.data,
       bots,
       dispatchToFluidBot,
-      executeDesktopAction,
+      executeActionQueue,
       frontmostApp,
       needsYouItems,
       recentTurns,
       sending,
-      summonBridge?.executeComputerAction,
+      summonBridge,
       summonState?.permissions.accessibility,
+      voiceReplyEnabled,
     ],
   );
 
@@ -781,6 +884,8 @@ export function SummonBar() {
     if (!summonBridge) return;
     return summonBridge.onEvent((event: DesktopSummonEvent) => {
       if (event.type === "hide") {
+        planAbortRef.current = true;
+        void summonBridge.stopSpeaking?.();
         setPickerOpen(false);
         if (botHoldTimerRef.current !== null) {
           window.clearTimeout(botHoldTimerRef.current);
@@ -816,6 +921,7 @@ export function SummonBar() {
             event.key === " ")
         ) {
           const heldMs = Date.now() - pttStartedAtRef.current;
+          lastKeyupAtRef.current = Date.now();
           if (shouldAutoSendVoice(heldMs)) {
             pttStartedAtRef.current = null;
             pttTriggerKeyRef.current = null;
@@ -831,9 +937,12 @@ export function SummonBar() {
       }
 
       // event.type === "open"
+      lastKeydownAtRef.current = event.triggeredAtMs;
       setStatusError(null);
       setPermissionBanner(null);
       setPickerOpen(false);
+      void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.inbox });
+      void refetchAllBotTasks();
 
       if (event.botId && event.botId !== selectedBotId) {
         setSelectedBotId(event.botId);
@@ -898,7 +1007,16 @@ export function SummonBar() {
         }, PTT_HOLD_THRESHOLD_MS);
       }
     });
-  }, [captureScreen, dictation, gateDesktopSignIn, refetchDesktopAccount, selectedBotId, summonBridge]);
+  }, [
+    captureScreen,
+    dictation,
+    gateDesktopSignIn,
+    queryClient,
+    refetchAllBotTasks,
+    refetchDesktopAccount,
+    selectedBotId,
+    summonBridge,
+  ]);
 
   const handleClose = useCallback(() => {
     if (dictation.state === "recording") {
@@ -945,12 +1063,11 @@ export function SummonBar() {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        const now = Date.now();
-        const isDoubleEsc = now - lastEscPressedAtRef.current <= DOUBLE_ESC_WINDOW_MS;
-        lastEscPressedAtRef.current = now;
-        if (runningAction || isDoubleEsc) {
+        planAbortRef.current = true;
+        void summonBridge?.stopSpeaking?.();
+        if (runningAction) {
           void summonBridge?.cancelComputerAction?.();
-          if (runningAction) return;
+          return;
         }
         if (pendingAction) {
           setPendingAction(null);
@@ -974,7 +1091,10 @@ export function SummonBar() {
 
       if (event.key === "Enter" && pendingAction && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
         event.preventDefault();
-        void executeDesktopAction(pendingAction.action);
+        void executeActionQueue([pendingAction.action, ...pendingAction.remainingSteps], {
+          skipFirstConfirm: true,
+          note: pendingAction.note,
+        });
         return;
       }
 
@@ -1046,7 +1166,7 @@ export function SummonBar() {
     captureScreen,
     capturedScreen?.mode,
     dictation,
-    executeDesktopAction,
+    executeActionQueue,
     handleClose,
     handleOpenInMain,
     pendingAction,
@@ -1275,7 +1395,7 @@ export function SummonBar() {
                 data-testid="summon-acting-badge"
               >
                 <MousePointerClickIcon className="size-3 animate-pulse" />
-                Acting… Esc×2 to stop
+                Acting… Esc to stop
               </span>
             ) : capturedScreen ? (
               <span
@@ -1285,22 +1405,22 @@ export function SummonBar() {
                 <EyeIcon className="size-3" />
                 Seeing {capturedScreen.mode === "window" ? "window" : "screen"}
               </span>
-            ) : needsYouItems.length > 0 ? (
+            ) : totalRunningTasks > 0 || needsYouItems.length > 0 ? (
               <span
                 className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
-                data-testid="summon-needs-you-badge"
+                data-testid="summon-board-status"
               >
-                <span aria-hidden className="size-1.5 rounded-full bg-primary" />
-                {needsYouItems.length === 1
-                  ? "1 waiting for you"
-                  : `${needsYouItems.length} waiting for you`}
-              </span>
-            ) : activeTasks.length > 0 ? (
-              <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                <CloudIcon className="size-3" />
-                {activeTasks.length === 1
-                  ? "1 task in cloud"
-                  : `${activeTasks.length} tasks in cloud`}
+                {needsYouItems.length > 0 ? (
+                  <span aria-hidden className="size-1.5 rounded-full bg-primary" />
+                ) : (
+                  <CloudIcon className="size-3" />
+                )}
+                {[
+                  totalRunningTasks > 0 ? `Running ${totalRunningTasks}` : null,
+                  needsYouItems.length > 0 ? `Needs you ${needsYouItems.length}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </span>
             ) : frontmostApp?.appName ? (
               <span
@@ -1313,6 +1433,36 @@ export function SummonBar() {
           </div>
 
           <div className="no-drag flex shrink-0 items-center gap-1">
+            {summonBridge?.speak ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-pressed={voiceReplyEnabled}
+                aria-label={voiceReplyEnabled ? "Mute spoken replies" : "Speak replies aloud"}
+                title={voiceReplyEnabled ? "Voice reply on (click to mute)" : "Speak replies aloud"}
+                data-testid="summon-voice-reply-toggle"
+                onClick={() => {
+                  setVoiceReplyEnabled((prev) => {
+                    const next = !prev;
+                    if (!next) void summonBridge.stopSpeaking?.();
+                    try {
+                      window.localStorage.setItem(VOICE_REPLY_STORAGE_KEY, next ? "1" : "0");
+                    } catch {
+                      // ignore storage errors
+                    }
+                    return next;
+                  });
+                }}
+                className={voiceReplyEnabled ? "text-primary" : "text-muted-foreground"}
+              >
+                {voiceReplyEnabled ? (
+                  <Volume2Icon className="size-3.5" />
+                ) : (
+                  <VolumeXIcon className="size-3.5" />
+                )}
+              </Button>
+            ) : null}
             {hasExchange ? (
               <Button
                 type="button"
@@ -1621,7 +1771,12 @@ export function SummonBar() {
               <PrimaryButton
                 type="button"
                 data-testid="summon-action-confirm-run"
-                onClick={() => void executeDesktopAction(pendingAction.action)}
+                onClick={() =>
+                  void executeActionQueue([pendingAction.action, ...pendingAction.remainingSteps], {
+                    skipFirstConfirm: true,
+                    note: pendingAction.note,
+                  })
+                }
               >
                 <CheckIcon className="size-3" />
                 Run

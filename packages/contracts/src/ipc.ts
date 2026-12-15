@@ -760,9 +760,17 @@ export interface DesktopSummonPermissions {
   readonly accessibility?: "granted" | "denied" | "unknown";
 }
 
+export interface DesktopAxNode {
+  readonly role: string;
+  readonly name: string;
+  readonly value?: string;
+  readonly path: string;
+}
+
 export interface DesktopFrontmostAppInfo {
   readonly appName: string;
   readonly windowTitle: string;
+  readonly axTree?: readonly DesktopAxNode[];
   readonly capturedAt: string;
 }
 
@@ -770,6 +778,12 @@ export type DesktopComputerAction =
   | {
       readonly type: "open_app";
       readonly app: string;
+      readonly confirm?: boolean;
+      readonly reason?: string;
+    }
+  | {
+      readonly type: "open_url";
+      readonly url: string;
       readonly confirm?: boolean;
       readonly reason?: string;
     }
@@ -798,10 +812,34 @@ export type DesktopComputerAction =
   | {
       readonly type: "click_element";
       readonly target: string;
+      readonly role?: string;
       readonly app?: string;
       readonly confirm?: boolean;
       readonly reason?: string;
     };
+
+export interface DesktopComputerPlan {
+  readonly planId: string;
+  readonly app?: string;
+  readonly steps: readonly DesktopComputerAction[];
+}
+
+export interface DesktopJarvisTelemetryEntry {
+  readonly commandId: string;
+  readonly inputKind: "text" | "voice" | "screen" | "voice+screen";
+  readonly directiveKind?: "answer" | "delegate" | "action" | "plan" | "error";
+  readonly model?: string;
+  readonly keydownMs?: number | null;
+  readonly keyupMs?: number | null;
+  readonly transcriptFinalMs?: number | null;
+  readonly firstTokenMs?: number | null;
+  readonly firstTextPaintedMs?: number | null;
+  readonly firstAudioMs?: number | null;
+  readonly planReceivedMs?: number | null;
+  readonly stepDoneMs?: readonly number[];
+  readonly totalMs?: number | null;
+  readonly createdAt: string;
+}
 
 export type DesktopComputerActionResult =
   | {
@@ -877,6 +915,9 @@ export interface DesktopSummonBridge {
   getFrontmostApp?: () => Promise<DesktopFrontmostAppInfo | null>;
   executeComputerAction?: (action: DesktopComputerAction) => Promise<DesktopComputerActionResult>;
   cancelComputerAction?: () => Promise<void>;
+  speak?: (text: string) => Promise<boolean>;
+  stopSpeaking?: () => Promise<void>;
+  logTelemetry?: (entry: DesktopJarvisTelemetryEntry) => Promise<void>;
   reportReadyMetric: (openMs: number) => Promise<void>;
   onEvent: (listener: (event: DesktopSummonEvent) => void) => () => void;
   /** Main window listener: the Quick Bar asked to focus a bot conversation. */

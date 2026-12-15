@@ -10,7 +10,11 @@
  *
  * @module jarvisStream
  */
-import type { DesktopComputerAction } from "@t3tools/contracts";
+import type {
+  DesktopAxNode,
+  DesktopComputerAction,
+  DesktopComputerPlan,
+} from "@t3tools/contracts";
 import { Effect, Stream } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 
@@ -54,6 +58,7 @@ export interface JarvisWorkspaceContextPayload {
   readonly activeBotName?: string | undefined;
   readonly frontmostApp?: string | undefined;
   readonly frontmostWindowTitle?: string | undefined;
+  readonly axTree?: readonly DesktopAxNode[] | undefined;
   readonly canControlMac?: boolean | undefined;
   readonly accessibilityGranted?: boolean | undefined;
   readonly bots?: readonly JarvisContextBot[] | undefined;
@@ -86,6 +91,10 @@ export type JarvisDirective =
   | {
       readonly kind: "action";
       readonly action: DesktopComputerAction;
+    }
+  | {
+      readonly kind: "plan";
+      readonly plan: DesktopComputerPlan;
     };
 
 export type JarvisStreamEvent =
@@ -107,13 +116,19 @@ function trimString(value: unknown, maxLen: number): string {
   return typeof value === "string" ? value.trim().slice(0, maxLen) : "";
 }
 
-function normalizeComputerAction(raw: Record<string, unknown>): DesktopComputerAction | null {
-  const type = trimString(raw["type"], 40);
-  const confirm = raw["confirm"] === true ? true : undefined;
+function normalizeComputerAction(
+  raw: Record<string, unknown>,
+  defaultApp?: string,
+): DesktopComputerAction | null {
+  const rawType = trimString(raw["type"] ?? raw["do"], 40);
+  const confirm =
+    raw["confirm"] === true || trimString(raw["risk"], 30).toLowerCase() === "irreversible"
+      ? true
+      : undefined;
   const reason = trimString(raw["reason"], 240) || undefined;
-  const app = trimString(raw["app"], 120) || undefined;
+  const app = trimString(raw["app"], 120) || defaultApp || undefined;
 
-  if (type === "open_app" && app) {
+  if (rawType === "open_app" && app) {
     return {
       type: "open_app",
       app,
@@ -121,7 +136,17 @@ function normalizeComputerAction(raw: Record<string, unknown>): DesktopComputerA
       ...(reason ? { reason } : {}),
     };
   }
-  if (type === "focus_window" && app) {
+  if (rawType === "open_url") {
+    const url = trimString(raw["url"], 1500);
+    if (!url || !/^https?:\/\//i.test(url)) return null;
+    return {
+      type: "open_url",
+      url,
+      ...(confirm !== undefined ? { confirm } : {}),
+      ...(reason ? { reason } : {}),
+    };
+  }
+  if ((rawType === "focus_window" || rawType === "focus_app") && app) {
     const target = trimString(raw["target"], 180) || undefined;
     return {
       type: "focus_window",
@@ -131,7 +156,7 @@ function normalizeComputerAction(raw: Record<string, unknown>): DesktopComputerA
       ...(reason ? { reason } : {}),
     };
   }
-  if (type === "type_text") {
+  if (rawType === "type_text" || rawType === "type") {
     const text = typeof raw["text"] === "string" ? raw["text"].slice(0, 4000) : "";
     if (!text) return null;
     return {
@@ -142,7 +167,7 @@ function normalizeComputerAction(raw: Record<string, unknown>): DesktopComputerA
       ...(reason ? { reason } : {}),
     };
   }
-  if (type === "press_key") {
+  if (rawType === "press_key") {
     const key = trimString(raw["key"], 40);
     if (!key) return null;
     const rawMods = Array.isArray(raw["modifiers"]) ? raw["modifiers"] : [];
@@ -158,18 +183,45 @@ function normalizeComputerAction(raw: Record<string, unknown>): DesktopComputerA
       ...(reason ? { reason } : {}),
     };
   }
-  if (type === "click_element") {
-    const target = trimString(raw["target"], 180);
+  if (rawType === "click_element" || rawType === "press") {
+    const rawTarget = raw["target"];
+    let target = trimString(rawTarget, 180);
+    let role: string | undefined;
+    if (!target && rawTarget && typeof rawTarget === "object") {
+      const targetRec = rawTarget as Record<string, unknown>;
+      target = trimString(targetRec["name"], 180);
+      role = trimString(targetRec["role"], 40) || undefined;
+    }
     if (!target) return null;
     return {
       type: "click_element",
       target,
+      ...(role ? { role } : {}),
       ...(app ? { app } : {}),
       ...(confirm !== undefined ? { confirm } : {}),
       ...(reason ? { reason } : {}),
     };
   }
   return null;
+}
+
+function normalizeComputerPlan(raw: Record<string, unknown>): DesktopComputerPlan | null {
+  const rawSteps = Array.isArray(raw["steps"]) ? raw["steps"] : [];
+  if (rawSteps.length === 0) return null;
+  const planApp = trimString(raw["app"], 120) || undefined;
+  const steps: DesktopComputerAction[] = [];
+  for (const step of rawSteps.slice(0, 8)) {
+    if (!step || typeof step !== "object") continue;
+    const normalized = normalizeComputerAction(step as Record<string, unknown>, planApp);
+    if (normalized) steps.push(normalized);
+  }
+  if (steps.length === 0) return null;
+  const planId = trimString(raw["plan_id"] ?? raw["planId"], 80) || `plan-${Date.now()}`;
+  return {
+    planId,
+    ...(planApp ? { app: planApp } : {}),
+    steps,
+  };
 }
 
 export function buildJarvisSystemPrompt(
@@ -201,10 +253,10 @@ export function buildJarvisSystemPrompt(
 
   if (context?.canControlMac) {
     lines.push(
-      '3) @ACTION {"type":"open_app"|"focus_window"|"type_text"|"press_key"|"click_element","app":"<mac app name if relevant>","text":"<for type_text>","key":"<for press_key>","modifiers":["command"],"target":"<button/field label for click_element>","confirm":false,"reason":"<short reason>"}',
-      "   Use ONLY when the user explicitly asks to act on their Mac UI right now ('открой Safari', 'переключись на Telegram', 'впиши привет сюда', 'нажми кнопку Send', 'нажми Enter').",
-      "   SAFETY: set confirm=true for ANY irreversible or sensitive action (clicking Send/Submit/Delete/Buy/Pay/Close/Quit/Deploy/Publish, pressing Return/Enter in a chat or form, or quitting an app). Set confirm=false for safe actions like open_app, focus_window, or typing text without submitting.",
-      "   On the next line write a short 1-sentence note (e.g. 'Открываю Safari.' or 'Готов нажать Send — подтвердить?').",
+      '3) @ACTION {"type":"open_app"|"open_url"|"focus_window"|"type_text"|"press_key"|"click_element","app":"<mac app>","url":"<https://...>","text":"<for type_text>","key":"<for press_key>","modifiers":["command"],"target":"<button/field label>","confirm":false,"reason":"<short reason>"}',
+      '4) @PLAN {"plan_id":"p1","app":"<mac app>","steps":[{"do":"focus_app","app":"..."},{"do":"press","target":{"role":"button","name":"..."}},{"do":"type","text":"..."},{"do":"press","target":{"role":"button","name":"Send"},"risk":"irreversible"}]}',
+      "   Use @ACTION for a single Mac UI action ('открой Safari', 'открой https://uno.place', 'впиши привет', 'нажми кнопку Send') or @PLAN for a 2–5 step sequence ('открой Заметки и впиши Привет', 'нажми Reply и впиши Ок').",
+      "   SAFETY: NEVER target Terminal/shell or password/payment fields. Set confirm=true (or risk='irreversible') for ANY irreversible action (Send/Отправить/Submit/Delete/Удалить/Pay/Оплатить/Publish/Опубликовать/Close/Quit, Return/Enter in a chat or form). On the next line write a crisp 1-sentence note.",
     );
   }
 
@@ -213,6 +265,13 @@ export function buildJarvisSystemPrompt(
     lines.push(
       `- Active Mac app right before summon: ${context.frontmostApp}${context.frontmostWindowTitle ? ` (${context.frontmostWindowTitle})` : ""}`,
     );
+  }
+  if (context?.axTree && context.axTree.length > 0) {
+    const compactTree = context.axTree
+      .slice(0, 60)
+      .map((n) => `[${n.role}] ${n.name}${n.value ? `="${n.value}"` : ""}`)
+      .join(" | ");
+    lines.push(`- Active window UI elements: ${compactTree}`);
   }
   if (context?.activeBotName || context?.activeBotId) {
     lines.push(
@@ -352,6 +411,17 @@ export class JarvisDirectiveStreamParser {
         break;
       }
 
+      if (rawLine.startsWith("@PLAN")) {
+        this.directiveResolved = true;
+        const directive = this.parsePlanLine(rawLine.slice("@PLAN".length).trim());
+        events.push({ type: "directive", directive });
+        if (this.buffer) {
+          events.push({ type: "delta", text: this.buffer });
+          this.buffer = "";
+        }
+        break;
+      }
+
       // If audio was attached and line 1 didn't start with "@", treat line 1 as the spoken transcript
       // and continue reading line 2 for @ANSWER / @DELEGATE / @ACTION!
       if (this.expectTranscript && !this.transcriptEmitted) {
@@ -400,6 +470,14 @@ export class JarvisDirectiveStreamParser {
         events.push({
           type: "directive",
           directive: this.parseActionLine(remaining.slice("@ACTION".length).trim()),
+        });
+        return events;
+      }
+      if (remaining.startsWith("@PLAN")) {
+        this.directiveResolved = true;
+        events.push({
+          type: "directive",
+          directive: this.parsePlanLine(remaining.slice("@PLAN".length).trim()),
         });
         return events;
       }
@@ -459,6 +537,23 @@ export class JarvisDirectiveStreamParser {
         const action = normalizeComputerAction(parsed);
         if (action) {
           return { kind: "action", action };
+        }
+      } catch {
+        // fall through
+      }
+    }
+    return { kind: "answer" };
+  }
+
+  private parsePlanLine(payload: string): JarvisDirective {
+    const jsonStart = payload.indexOf("{");
+    const jsonEnd = payload.lastIndexOf("}");
+    if (jsonStart >= 0 && jsonEnd > jsonStart) {
+      try {
+        const parsed = JSON.parse(payload.slice(jsonStart, jsonEnd + 1)) as Record<string, unknown>;
+        const plan = normalizeComputerPlan(parsed);
+        if (plan) {
+          return { kind: "plan", plan };
         }
       } catch {
         // fall through

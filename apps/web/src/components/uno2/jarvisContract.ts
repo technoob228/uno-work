@@ -12,7 +12,12 @@
  *
  * @module components/uno2/jarvisContract
  */
-import type { DesktopComputerAction, DesktopFrontmostAppInfo } from "@t3tools/contracts";
+import type {
+  DesktopAxNode,
+  DesktopComputerAction,
+  DesktopComputerPlan,
+  DesktopFrontmostAppInfo,
+} from "@t3tools/contracts";
 
 import { isActiveBotTask } from "../../uno2/fluidBotsClient";
 import type { BotInboxItem, BotProfile, BotTask } from "../../uno2/types";
@@ -43,6 +48,7 @@ export interface JarvisWorkspaceContext {
   readonly activeBotName?: string;
   readonly frontmostApp?: string;
   readonly frontmostWindowTitle?: string;
+  readonly axTree?: readonly DesktopAxNode[];
   readonly canControlMac: boolean;
   readonly accessibilityGranted: boolean;
   readonly bots: readonly JarvisContextBot[];
@@ -63,6 +69,10 @@ export type JarvisDirective =
   | {
       readonly kind: "action";
       readonly action: DesktopComputerAction;
+    }
+  | {
+      readonly kind: "plan";
+      readonly plan: DesktopComputerPlan;
     };
 
 export type JarvisStreamEvent =
@@ -201,6 +211,9 @@ export function buildJarvisWorkspaceContext(input: {
     ...(input.activeBot ? { activeBotId: input.activeBot.id, activeBotName: input.activeBot.name } : {}),
     ...(input.frontmostApp?.appName ? { frontmostApp: input.frontmostApp.appName } : {}),
     ...(input.frontmostApp?.windowTitle ? { frontmostWindowTitle: input.frontmostApp.windowTitle } : {}),
+    ...(input.frontmostApp?.axTree && input.frontmostApp.axTree.length > 0
+      ? { axTree: input.frontmostApp.axTree }
+      : {}),
     canControlMac: input.canControlMac,
     accessibilityGranted: input.accessibilityGranted,
     bots,
@@ -220,7 +233,7 @@ const IRREVERSIBLE_TARGET_RE =
  */
 export function requiresActionConfirmation(action: DesktopComputerAction): boolean {
   if (action.confirm === true) return true;
-  if (action.type === "open_app" || action.type === "focus_window") {
+  if (action.type === "open_app" || action.type === "focus_window" || action.type === "open_url") {
     return false;
   }
   if (action.type === "click_element") {
@@ -245,6 +258,8 @@ export function describeComputerAction(action: DesktopComputerAction): string {
   switch (action.type) {
     case "open_app":
       return `Open ${action.app}`;
+    case "open_url":
+      return `Open ${action.url}`;
     case "focus_window":
       return action.target ? `Focus ${action.app} (${action.target})` : `Focus ${action.app}`;
     case "type_text": {

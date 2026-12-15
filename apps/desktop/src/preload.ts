@@ -73,6 +73,9 @@ const SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL = "desktop:summon-open-permission-
 const SUMMON_GET_FRONTMOST_APP_CHANNEL = "desktop:summon-get-frontmost-app";
 const SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL = "desktop:summon-execute-computer-action";
 const SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL = "desktop:summon-cancel-computer-action";
+const SUMMON_SPEAK_CHANNEL = "desktop:summon-speak";
+const SUMMON_STOP_SPEAKING_CHANNEL = "desktop:summon-stop-speaking";
+const SUMMON_LOG_TELEMETRY_CHANNEL = "desktop:summon-log-telemetry";
 const SUMMON_REPORT_READY_METRIC_CHANNEL = "desktop:summon-report-ready-metric";
 const SUMMON_EVENT_CHANNEL = "desktop:summon-event";
 const SUMMON_OPEN_BOT_IN_MAIN_CHANNEL = "desktop:summon-open-bot-in-main";
@@ -112,6 +115,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     executeComputerAction: (action) =>
       ipcRenderer.invoke(SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL, action),
     cancelComputerAction: () => ipcRenderer.invoke(SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL),
+    speak: (text) => ipcRenderer.invoke(SUMMON_SPEAK_CHANNEL, text),
+    stopSpeaking: () => ipcRenderer.invoke(SUMMON_STOP_SPEAKING_CHANNEL),
+    logTelemetry: (entry) => ipcRenderer.invoke(SUMMON_LOG_TELEMETRY_CHANNEL, entry),
     reportReadyMetric: (openMs) => ipcRenderer.invoke(SUMMON_REPORT_READY_METRIC_CHANNEL, openMs),
     onEvent: (listener) => {
       const wrappedListener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
