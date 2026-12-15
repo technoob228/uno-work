@@ -22,7 +22,10 @@ import { useMemo, type ReactNode } from "react";
 import { machineAppsQueryOptions } from "../components/computer/computerQueries";
 import { isBrowserOnMachine, machineAppOpenUrl } from "../components/computer/programModel";
 import type { PinnableApp } from "../components/preview/previewPinTarget";
-import { useConnectedSidebarDComputers } from "../components/sidebar/SidebarDComputers";
+import {
+  useConnectedSidebarDComputers,
+  useSidebarDComputers,
+} from "../components/sidebar/SidebarDComputers";
 import type { BotDocSummary, WorkspaceBlock, WorkspaceBlockType } from "../uno2/types";
 import { useAllBotDocs, useFluidBots } from "../uno2/useUno2Data";
 import { botDocBlockId, widgetBlockId, widgetRefOf } from "../uno2/workspaceUiModel";
@@ -91,11 +94,15 @@ export interface WidgetApp {
 }
 
 /**
- * Every app on every connected computer the sidebar knows. Outside
- * `SidebarDComputersProvider` there are no computers: an empty list.
+ * Every app on every connected computer the workspace knows. Uses the
+ * surrounding `SidebarDComputersProvider` when present and falls back to
+ * `useSidebarDComputers()` so callers outside `<ThreadSidebar>` (such as
+ * `Uno2SidebarRail` and Home widgets) see the same running apps and icons.
  */
 export function useConnectedMachineApps(): ReadonlyArray<WidgetApp> {
-  const computers = useConnectedSidebarDComputers();
+  const providedComputers = useConnectedSidebarDComputers();
+  const discoveredComputers = useSidebarDComputers();
+  const computers = providedComputers.length > 0 ? providedComputers : discoveredComputers;
   const connected = useMemo(
     () => computers.filter((computer) => computer.environmentId !== null),
     [computers],
