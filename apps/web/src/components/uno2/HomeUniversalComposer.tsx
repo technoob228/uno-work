@@ -72,7 +72,7 @@ function BotTargetStrip(props: {
 
   return (
     <div
-      className="flex flex-wrap items-center gap-1.5"
+      className="flex min-h-8 flex-wrap items-center gap-1.5"
       role="group"
       aria-label="Your bots"
       data-testid="home-composer-target"
@@ -175,15 +175,19 @@ export function HomeUniversalComposer(props: {
     });
   };
 
-  // Until the bots answer the box waits in place — no direct box that turns
-  // into a bot box (and drops what was typed) a moment later.
+  // Until the bots answer the box reserves the full 3-row footprint (bot pills
+  // strip + composer + model caption) so widgets below never jump when bots arrive.
   if (isLoading) {
     return (
       <div
-        className="h-[104px] rounded-2xl border border-border bg-card"
+        className="flex flex-col gap-2.5"
         aria-busy="true"
         data-testid="home-composer-loading"
-      />
+      >
+        <div className="h-8" />
+        <div className="h-[92px] rounded-2xl border border-border bg-card" />
+        <div className="h-5" />
+      </div>
     );
   }
 

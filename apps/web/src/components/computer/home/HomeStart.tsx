@@ -115,10 +115,26 @@ import { useDeployLiveCount } from "../../../deployApprovals/deployApprovalsStor
 import { useChatRequestsWaitingCount } from "../../../chatRequests/chatRequestsStore";
 import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
 import { useUnifiedNeedsYouSummary } from "../../../uno2/useUnifiedNeedsYou";
+import type { BotProfile } from "../../../uno2/types";
+import { useAllBotTasksMap, useFluidBots } from "../../../uno2/useUno2Data";
 import { BotInProgressCards, useActiveBotTasks } from "../../uno2/HomeBotSections";
 import { HomeUniversalComposer } from "../../uno2/HomeUniversalComposer";
 import { AccountResourcesWidget } from "../../uno2/AccountResourcesWidget";
 import { useHomeV2Layout } from "./useHomeV2Layout";
+
+const NO_V2_BOTS: readonly BotProfile[] = [];
+/** Short cap for waiting on bots/tasks/plan-limits on cold Home load so the grid lands once without jumping. */
+const V2_HOME_SETTLE_MAX_MS = 1_500;
+
+function useV2HomeSettleOver(enabled: boolean): boolean {
+  const [over, setOver] = useState(!enabled);
+  useEffect(() => {
+    if (!enabled || over) return;
+    const timer = window.setTimeout(() => setOver(true), V2_HOME_SETTLE_MAX_MS);
+    return () => window.clearTimeout(timer);
+  }, [enabled, over]);
+  return over;
+}
 
 const LAYOUT_SCHEMA = Schema.Array(Schema.String);
 /** "Everything else on Home" opened by the person (remembered per device). */
@@ -341,10 +357,24 @@ export function HomeStart({
   useBuiltInWidgetsOnHome(layout);
   const { available: planLimitsAvailable, pending: planLimitsPending } =
     usePlanLimitsAvailable(environmentId);
-  // The same rule for "AI plan limits": until its sign-in check answers it
-  // would pop into the grid later and shift the widgets after it. Same cap.
+  // The same rule for "AI plan limits" and Work 2.0's bots/tasks/in-progress:
+  // wait briefly on initial load (capped at V2_HOME_SETTLE_MAX_MS) so In progress,
+  // Needs you, Message and widgets land together in one paint without jumping.
   const snapshotGraceOver = useFirstSnapshotGraceOver();
-  const widgetsWaiting = !v2 && (firstSnapshotPending || (planLimitsPending && !snapshotGraceOver));
+  const v2SettleOver = useV2HomeSettleOver(v2);
+  const v2BotsQuery = useFluidBots({ enabled: v2 });
+  const v2LiveBots = v2 && !v2BotsQuery.isError && v2BotsQuery.data ? v2BotsQuery.data : NO_V2_BOTS;
+  const v2TasksQuery = useAllBotTasksMap(v2LiveBots);
+  const v2WidgetsWaiting =
+    v2 &&
+    !v2SettleOver &&
+    (firstSnapshotPending ||
+      planLimitsPending ||
+      v2BotsQuery.isLoading ||
+      (v2LiveBots.length > 0 && v2TasksQuery.isLoading));
+  const widgetsWaiting = v2
+    ? v2WidgetsWaiting
+    : firstSnapshotPending || (planLimitsPending && !snapshotGraceOver);
   // "A new version of Uno Work is ready · Update" (cloud computers, 0.0.113+).
   const updateNotice = isWebLite ? null : <SelfUpdateCard environmentId={environmentId} />;
   const homeStarters = useHomeStarters({ environmentId, threads, now });
@@ -881,7 +911,7 @@ export function HomeStart({
               </Button>
             ) : null}
           </div>
-          {setupHome.project ? (
+          {bootstrapped && setupHome.project ? (
             <p className="text-sm text-muted-foreground" data-testid="home-subtitle">
               Working on <b className="font-medium text-foreground">{setupHome.project.name}</b>
             </p>
