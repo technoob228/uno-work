@@ -19,7 +19,7 @@ import {
 import { useMemo, type ReactNode } from "react";
 
 import { BotDocKindIcon } from "../../uno2/BotDynamicBlocks";
-import { HomeBotTasksWidget } from "../../uno2/HomeBotTasksWidget";
+import { HomeBotTasksWidget, HomeTasksHeaderAction } from "../../uno2/HomeBotTasksWidget";
 import { HomeBotDocOpen, HomeBotDocWidget } from "../../../blocks/BotDocBlocks";
 import { botDocWorkspaceBlock, useCatalogBotDocs } from "../../../blocks/catalog";
 import { HomePinnedAction, HomePinnedWidget } from "../../../blocks/PinnedBlock";
@@ -167,7 +167,7 @@ export function useHomeV2Layout(input: {
     if (entry.kind === "widget") return render(entry.widget);
     if (entry.kind === "core")
       return entry.core === "tasks"
-        ? { body: <HomeBotTasksWidget /> }
+        ? { body: <HomeBotTasksWidget />, action: <HomeTasksHeaderAction /> }
         : render(CORE_AS_BLOCK[entry.core]);
     if (isSectionEntry(entry)) return { body: renderSection(entry.kind) };
     if (entry.kind === "pinned")
