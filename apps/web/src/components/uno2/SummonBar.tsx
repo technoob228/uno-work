@@ -523,7 +523,13 @@ export function SummonBar() {
       let liveDelegatedBot: { id: string; name: string } | null = null;
 
       // Per-command latency telemetry milestones (JARVIS_ARCHITECTURE.md §7.7).
+      // For voice commands every milestone is measured relative to key release (`keyup = 0`).
       const commandStartedAt = Date.now();
+      const keydownAt = lastKeydownAtRef.current;
+      const keyupAt = hasAudio ? (lastKeyupAtRef.current ?? commandStartedAt) : lastKeyupAtRef.current;
+      lastKeydownAtRef.current = null;
+      lastKeyupAtRef.current = null;
+      const originAt = hasAudio && keyupAt !== null ? keyupAt : commandStartedAt;
       const commandId = `cmd-${commandStartedAt}`;
       let transcriptFinalMs: number | null = null;
       let firstTokenMs: number | null = null;
@@ -533,6 +539,7 @@ export function SummonBar() {
       const stepDoneMs: number[] = [];
       let spokenBuffer = "";
       let spokeOnce = false;
+      let paintPromise: Promise<void> | null = null;
 
       void summonBridge?.stopSpeaking?.();
 
@@ -554,7 +561,7 @@ export function SummonBar() {
           {
             onMeta: ({ model, ttftMs }) => {
               setReadingScreen(false);
-              if (firstTokenMs === null) firstTokenMs = ttftMs;
+              if (firstTokenMs === null) firstTokenMs = Date.now() - originAt;
               setDirectReply((prev) => ({
                 text: prev?.text ?? "",
                 model,
@@ -566,7 +573,7 @@ export function SummonBar() {
             },
             onTranscript: (spoken) => {
               liveTranscript = spoken;
-              transcriptFinalMs = Date.now() - commandStartedAt;
+              transcriptFinalMs = Date.now() - originAt;
               setDraft("");
               setDirectReply((prev) => ({
                 text: prev?.text ?? "",
@@ -617,21 +624,29 @@ export function SummonBar() {
                   }
                 })();
               } else if (directive.kind === "action" || directive.kind === "plan") {
-                planReceivedMs = Date.now() - commandStartedAt;
+                planReceivedMs = Date.now() - originAt;
               }
             },
             onDelta: (delta) => {
-              if (firstTextPaintedMs === null) {
-                requestAnimationFrame(() => {
-                  if (firstTextPaintedMs === null) {
-                    firstTextPaintedMs = Date.now() - commandStartedAt;
-                  }
+              if (paintPromise === null) {
+                paintPromise = new Promise<void>((resolve) => {
+                  let done = false;
+                  const mark = () => {
+                    if (done) return;
+                    done = true;
+                    if (firstTextPaintedMs === null) {
+                      firstTextPaintedMs = Date.now() - originAt;
+                    }
+                    resolve();
+                  };
+                  requestAnimationFrame(mark);
+                  window.setTimeout(mark, 24);
                 });
               }
               spokenBuffer += delta;
               if (voiceReplyEnabled && !spokeOnce && /[.!?]\s|\n/.test(spokenBuffer) && spokenBuffer.trim().length >= 12) {
                 spokeOnce = true;
-                firstAudioMs = Date.now() - commandStartedAt;
+                firstAudioMs = Date.now() - originAt;
                 void summonBridge?.speak?.(spokenBuffer.trim());
               }
               setDirectReply((prev) => ({
@@ -662,7 +677,7 @@ export function SummonBar() {
 
         if (voiceReplyEnabled && !spokeOnce && result.text) {
           spokeOnce = true;
-          firstAudioMs = Date.now() - commandStartedAt;
+          firstAudioMs = Date.now() - originAt;
           void summonBridge?.speak?.(result.text);
         }
 
@@ -692,8 +707,14 @@ export function SummonBar() {
         if (actionSteps.length > 0) {
           await executeActionQueue(actionSteps, {
             note: result.text,
-            telemetry: { baseAt: commandStartedAt, stepDoneMs },
+            telemetry: { baseAt: originAt, stepDoneMs },
           });
+        }
+
+        if (paintPromise) {
+          await paintPromise;
+        } else if (result.text && firstTextPaintedMs === null) {
+          firstTextPaintedMs = Date.now() - originAt;
         }
 
         const telemetryEntry: DesktopJarvisTelemetryEntry = {
@@ -708,15 +729,15 @@ export function SummonBar() {
                   : "text",
           directiveKind: result.directive.kind,
           model: result.model,
-          keydownMs: lastKeydownAtRef.current !== null ? commandStartedAt - lastKeydownAtRef.current : null,
-          keyupMs: lastKeyupAtRef.current !== null ? commandStartedAt - lastKeyupAtRef.current : null,
+          keydownMs: keydownAt !== null ? keydownAt - originAt : null,
+          keyupMs: keyupAt !== null ? keyupAt - originAt : null,
           transcriptFinalMs,
-          firstTokenMs: result.ttftMs ?? firstTokenMs,
+          firstTokenMs: firstTokenMs ?? (result.ttftMs !== null ? commandStartedAt - originAt + result.ttftMs : null),
           firstTextPaintedMs,
           firstAudioMs,
           planReceivedMs,
           ...(stepDoneMs.length > 0 ? { stepDoneMs } : {}),
-          totalMs: result.totalMs,
+          totalMs: Date.now() - originAt,
           createdAt: new Date().toISOString(),
         };
         void summonBridge?.logTelemetry?.(telemetryEntry);
@@ -1146,6 +1167,7 @@ export function SummonBar() {
         if (spaceHoldActiveRef.current) {
           spaceHoldActiveRef.current = false;
           if (dictation.state === "recording") {
+            lastKeyupAtRef.current = Date.now();
             autoSendNextTranscriptRef.current = true;
             dictation.stop();
           }
@@ -1160,6 +1182,7 @@ export function SummonBar() {
         pttStartedAtRef.current = null;
         pttTriggerKeyRef.current = null;
         if (shouldAutoSendVoice(heldMs)) {
+          lastKeyupAtRef.current = Date.now();
           autoSendNextTranscriptRef.current = true;
           dictation.stop();
         }
@@ -1213,6 +1236,7 @@ export function SummonBar() {
       }
       if (dictation.state === "idle" && spaceHoldTimerRef.current === null) {
         event.preventDefault();
+        lastKeydownAtRef.current = Date.now();
         spaceHoldTimerRef.current = window.setTimeout(() => {
           spaceHoldTimerRef.current = null;
           spaceHoldActiveRef.current = true;
@@ -1232,6 +1256,7 @@ export function SummonBar() {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       if (dictation.state === "recording") {
+        lastKeyupAtRef.current = Date.now();
         autoSendNextTranscriptRef.current = true;
         dictation.stop();
         return;
@@ -1256,19 +1281,24 @@ export function SummonBar() {
     if (!dictationSupported || dictation.state === "transcribing") return;
     if (dictation.state === "recording") {
       pointerHoldStartedAtRef.current = null;
+      lastKeyupAtRef.current = Date.now();
       autoSendNextTranscriptRef.current = true;
       dictation.stop();
       return;
     }
-    pointerHoldStartedAtRef.current = Date.now();
+    const now = Date.now();
+    pointerHoldStartedAtRef.current = now;
+    lastKeydownAtRef.current = now;
     void dictation.start();
   };
 
   const handleMicPointerUp = () => {
     if (pointerHoldStartedAtRef.current === null) return;
-    const heldMs = Date.now() - pointerHoldStartedAtRef.current;
+    const now = Date.now();
+    const heldMs = now - pointerHoldStartedAtRef.current;
     pointerHoldStartedAtRef.current = null;
     if (dictation.state === "recording" && shouldAutoSendVoice(heldMs, PTT_HOLD_THRESHOLD_MS)) {
+      lastKeyupAtRef.current = now;
       autoSendNextTranscriptRef.current = true;
       dictation.stop();
     }
