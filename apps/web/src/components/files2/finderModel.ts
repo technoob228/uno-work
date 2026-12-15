@@ -80,8 +80,13 @@ export function locationFromSearch(
 }
 
 /** Where the person is → the URL (`file` = a file open on top of the folder). */
-export function searchFromLocation(location: FinderLocation, file?: string): FilesRouteSearch {
+export function searchFromLocation(
+  location: FinderLocation,
+  file?: string,
+  fileEnvironmentId?: string,
+): FilesRouteSearch {
   const withFile = file ? { file } : {};
+  const withComputer = fileEnvironmentId ? { computer: fileEnvironmentId } : {};
   switch (location.place) {
     case "projects":
       return location.projectKey
@@ -99,7 +104,7 @@ export function searchFromLocation(location: FinderLocation, file?: string): Fil
       return { place: "docs", ...(location.botId ? { bot: location.botId } : {}) };
     case "recents":
     case "shared":
-      return { place: location.place };
+      return { place: location.place, ...(file ? { ...withComputer, ...withFile } : {}) };
     case "computer":
       return {
         place: "computer",
@@ -613,4 +618,60 @@ export function sortItems<T extends SortableItem>(
     if (key === "size") return ((left.size ?? 0) - (right.size ?? 0)) * direction || byName;
     return byName * direction;
   });
+}
+
+// ── Recents noise filter ─────────────────────────────────────────────────────
+
+const AGENT_NOISE_NAMES = new Set([
+  "claude.md",
+  "claude.local.md",
+  "agents.md",
+  "memory.md",
+  "soul.md",
+  "heartbeat.md",
+  "bootstrap.md",
+  "tools.md",
+  ".ds_store",
+  "thumbs.db",
+]);
+
+const NOISE_PATH_SEGMENTS = [
+  "/.claude/",
+  "/.codex/",
+  "/.gemini/",
+  "/.uno/",
+  "/agent-memory/",
+  "/.git/",
+  "/node_modules/",
+  "/library/caches/",
+  "/library/saved application state/",
+  "/tmp/",
+  "/var/folders/",
+];
+
+const NOISE_NAME_PATTERNS: ReadonlyArray<RegExp> = [
+  /^qa-.*\.(?:m?js|cjs|ts|json|txt)$/i,
+  /^\d{2}[a-z]-.*\.(?:txt|json|png|log)$/i,
+  /^\d{8}t\d{6}z-/i,
+  /^\d+\.json$/i,
+  /^com\.apple\./i,
+  /^feedback_[a-z0-9_]+\.md$/i,
+  /\.(?:state|lock|pid|tmp|swp)$/i,
+];
+
+/**
+ * Agent internal files, QA capture logs, numeric state JSONs and OS noise
+ * that should never clutter a person's Recents list (Misha 15.12).
+ */
+export function isRecentsNoiseFile(name: string, path?: string): boolean {
+  const cleanName = name.trim();
+  if (!cleanName || cleanName.startsWith(".")) return true;
+  const lowerName = cleanName.toLowerCase();
+  if (AGENT_NOISE_NAMES.has(lowerName)) return true;
+  if (NOISE_NAME_PATTERNS.some((pattern) => pattern.test(cleanName))) return true;
+  if (path) {
+    const lowerPath = path.toLowerCase();
+    if (NOISE_PATH_SEGMENTS.some((segment) => lowerPath.includes(segment))) return true;
+  }
+  return false;
 }

@@ -311,6 +311,24 @@ export function sidebarAppItems(apps: ReadonlyArray<WidgetApp>): ReadonlyArray<S
   return [...cloudApps, ...localApps];
 }
 
+/**
+ * The name of the folded group of apps that run on the person's own computers.
+ * The web isn't on any computer: the group is named after the computer the apps
+ * run on, or "On your computers" when there are several. Only the macOS desktop
+ * app — which does sit on that Mac — says "Mac apps".
+ */
+export function localAppsGroupLabel(
+  localApps: ReadonlyArray<SidebarAppEntry>,
+  desktopMac: boolean,
+): string {
+  if (desktopMac) return "Mac apps";
+  const names = new Set(
+    localApps.map((entry) => entry.item.computer.trim()).filter((name) => name.length > 0),
+  );
+  const [only] = names;
+  return names.size === 1 && only ? only : "On your computers";
+}
+
 export const RunningAppsSidebarBlock = memo(function RunningAppsSidebarBlock() {
   const apps = useConnectedMachineApps();
   const editing = useWorkspaceUiStore((state) => state.editingSidebar);
@@ -319,10 +337,10 @@ export const RunningAppsSidebarBlock = memo(function RunningAppsSidebarBlock() {
   const [localOpen, setLocalOpen] = useState(false);
   const [dialog, setDialog] = useState<AppDialogRequest | null>(null);
   const closeDialog = useCallback(() => setDialog(null), []);
-  const localLabel =
-    isElectron && typeof navigator !== "undefined" && isMacPlatform(navigator.platform)
-      ? "Mac apps"
-      : "Local apps";
+  const localLabel = localAppsGroupLabel(
+    localApps,
+    isElectron && typeof navigator !== "undefined" && isMacPlatform(navigator.platform),
+  );
 
   if (totalCount === 0 && !editing) return null;
   return (

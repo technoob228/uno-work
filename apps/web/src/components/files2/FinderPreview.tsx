@@ -14,6 +14,7 @@ import { cn } from "../../lib/utils";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { filesApi, readFileBytes } from "../files/filesApi";
 import { FILE_KIND_LABEL, formatFileSize, formatModified } from "../files/fileTypes";
+import { MarkdownDocument } from "../files/openers/textOpeners";
 import { FinderItemIcon } from "./FinderChrome";
 import type { FinderItem } from "./useFinderData";
 
@@ -129,14 +130,25 @@ export function ItemPreview(props: {
             )}
           />
         ) : content.text !== null ? (
-          <pre
-            className={cn(
-              "w-full overflow-hidden rounded-md border border-border bg-muted/30 p-3 font-mono text-2xs leading-relaxed whitespace-pre-wrap text-muted-foreground",
-              props.large ? "max-h-[60vh] overflow-y-auto" : "max-h-56",
-            )}
-          >
-            {content.text}
-          </pre>
+          item.kind === "markdown" || item.kind === "doc" ? (
+            <div
+              className={cn(
+                "w-full overflow-y-auto rounded-md border border-border bg-card p-4 text-sm",
+                props.large ? "max-h-[60vh]" : "max-h-56",
+              )}
+            >
+              <MarkdownDocument markdown={content.text} />
+            </div>
+          ) : (
+            <pre
+              className={cn(
+                "w-full overflow-hidden rounded-md border border-border bg-muted/30 p-3 font-mono text-2xs leading-relaxed whitespace-pre-wrap text-muted-foreground",
+                props.large ? "max-h-[60vh] overflow-y-auto" : "max-h-56",
+              )}
+            >
+              {content.text}
+            </pre>
+          )
         ) : (
           <FinderItemIcon item={item} size="lg" />
         )}

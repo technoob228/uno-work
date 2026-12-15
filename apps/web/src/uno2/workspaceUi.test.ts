@@ -611,4 +611,44 @@ describe("pinned items (store)", () => {
       kind: "bot",
     });
   });
+
+  it("persists bot_order and sidebar_collapsed via workspace UI and keeps them if an older server omits them", async () => {
+    await useWorkspaceUiStore.getState().hydrate();
+    const client = getSharedFluidBotsClient();
+    const patch = vi.spyOn(client, "patchWorkspaceUI");
+
+    useWorkspaceUiStore.getState().setBotOrder(["fusion", "alpha", "beta"]);
+    useWorkspaceUiStore.getState().setSidebarCollapsed(true);
+    await flush();
+
+    expect(useWorkspaceUiStore.getState().ui.bot_order).toEqual(["fusion", "alpha", "beta"]);
+    expect(useWorkspaceUiStore.getState().ui.sidebar_collapsed).toBe(true);
+    expect(patch).toHaveBeenCalledWith({ bot_order: ["fusion", "alpha", "beta"] });
+    expect(patch).toHaveBeenCalledWith({ sidebar_collapsed: true });
+
+    // Even if an older backend response omits bot_order / sidebar_collapsed, local values survive refresh.
+    const {
+      bot_order: _b,
+      sidebar_collapsed: _c,
+      ...legacyServerUi
+    } = useWorkspaceUiStore.getState().ui;
+    vi.spyOn(client, "getWorkspaceUI").mockResolvedValueOnce({
+      ...legacyServerUi,
+      version: 99,
+    });
+    await useWorkspaceUiStore.getState().refreshWorkspaceUI();
+    expect(useWorkspaceUiStore.getState().ui.bot_order).toEqual(["fusion", "alpha", "beta"]);
+    expect(useWorkspaceUiStore.getState().ui.sidebar_collapsed).toBe(true);
+
+    // When the backend (or an agent) explicitly returns them, the server wins.
+    vi.spyOn(client, "getWorkspaceUI").mockResolvedValueOnce({
+      ...useWorkspaceUiStore.getState().ui,
+      version: 100,
+      bot_order: ["beta", "alpha"],
+      sidebar_collapsed: false,
+    });
+    await useWorkspaceUiStore.getState().refreshWorkspaceUI();
+    expect(useWorkspaceUiStore.getState().ui.bot_order).toEqual(["beta", "alpha"]);
+    expect(useWorkspaceUiStore.getState().ui.sidebar_collapsed).toBe(false);
+  });
 });

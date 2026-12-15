@@ -27,6 +27,8 @@ import { isUsefulBackTarget, previousEntryPath } from "../../navigation/inAppBac
 import { ArrowLeftIcon, HouseIcon, MonitorIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { isElectron } from "../../env";
+import { cn } from "../../lib/utils";
 import { usePrimaryEnvironmentId } from "../../environments/primary";
 import { useStore } from "../../store";
 import { Button } from "../ui/button";
@@ -50,6 +52,7 @@ import { catalogTemplates } from "./useProgramTiles";
 import { useComputerProgramsDialogs } from "./useComputerProgramsDialogs";
 import { useHomeLaunchers } from "./useHomeLaunchers";
 import { useUnoAiArrivals } from "../../unoai/useUnoAiArrivals";
+import { useSidebarDRailVisible } from "../sidebar/sidebarDState";
 import { SidebarShowButton } from "../sidebar/SidebarShowButton";
 import { useDevMode } from "../../devMode";
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
@@ -76,6 +79,7 @@ export function ComputerView() {
       ),
   });
   const devMode = useDevMode();
+  const railVisible = useSidebarDRailVisible();
   /** Only set when the daemon is not an Uno computer and the user picked one. */
   const linkDown = useComputerLinkDown(environmentId);
 
@@ -207,7 +211,12 @@ export function ComputerView() {
         {/* Calm Home: no computer pill or Terminal up here (Terminal lives in Apps and ⌘K,
             computers in Settings → Computers). With nothing to show the header collapses. */}
         <header
-          className="flex items-center gap-2 px-3 pt-2 empty:hidden sm:px-5 sm:pt-3"
+          className={cn(
+            "flex items-center gap-2 px-3 pt-2 empty:hidden sm:px-5 sm:pt-3",
+            isElectron && "drag-region",
+            // When collapsed to the 56px rail in Electron, clear the protruding green macOS button.
+            isElectron && railVisible && "pl-[36px] fullscreen:pl-3 sm:pl-[40px] sm:fullscreen:pl-5",
+          )}
           data-testid="home-header"
         >
           <SidebarShowButton />
@@ -219,6 +228,7 @@ export function ComputerView() {
               onClick={() => window.history.back()}
               aria-label="Back"
               data-testid="home-back"
+              className="no-drag"
             >
               <ArrowLeftIcon className="size-3.5" />
               <span className="hidden sm:inline">Back</span>

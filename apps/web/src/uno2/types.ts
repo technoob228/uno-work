@@ -253,6 +253,15 @@ export interface BotMessageRoute {
   readonly provider: string;
   readonly model: string;
   readonly role?: AISourceRole;
+  /**
+   * The chosen plan couldn't answer: `auto` — Uno AI answered instead; `ask`
+   * — the reply asks whether to (uno-fluid-bot `voice.ts`).
+   */
+  readonly fallback?: {
+    readonly mode: "auto" | "ask";
+    readonly from_source_id?: string;
+    readonly reason?: string;
+  };
 }
 
 // ── Collaborative cloud docs (BOT_WORKSPACE_CANVAS_SPEC §2.1) ────────────────
@@ -881,6 +890,10 @@ export interface WorkspaceUISettings {
   readonly home: readonly WorkspaceBlock[];
   readonly look: WorkspaceLook;
   readonly pinned_items?: readonly PinnedItem[];
+  /** Custom order of bot ids in the sidebar and collapsed rail (unlisted bots follow). */
+  readonly bot_order?: readonly string[];
+  /** Whether the sidebar is collapsed to its icon rail. */
+  readonly sidebar_collapsed?: boolean;
   readonly changed_by?: WorkspaceChangeMeta;
   readonly can_undo?: boolean;
   readonly updated_at: string;
@@ -897,6 +910,10 @@ export interface WorkspaceUIPatch {
   /** Upserts one pin and surfaces the sidebar's "Pinned" block. */
   readonly pin_item?: WorkspacePinItemOp;
   readonly unpin_item_id?: string;
+  /** Custom order of bot ids in the sidebar and collapsed rail. */
+  readonly bot_order?: readonly string[];
+  /** Collapsed state of the sidebar rail. */
+  readonly sidebar_collapsed?: boolean;
   readonly summary?: string;
   readonly changed_by?: Partial<WorkspaceChangeMeta>;
 }

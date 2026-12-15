@@ -9,6 +9,7 @@ import { create } from "zustand";
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { useIsMobile, useMediaQuery } from "../../hooks/useMediaQuery";
 import { useNavLayout } from "../../navigation/useNavLayout";
+import { useWorkspaceUiStore } from "../../uno2/workspaceUiStore";
 import { HoverPanelController } from "./sidebarD.hover";
 import { SIDEBAR_D_COLLAPSED_KEY, SIDEBAR_D_NARROW_PX, sidebarDRailShown } from "./sidebarD.logic";
 
@@ -39,16 +40,35 @@ interface SidebarDState {
   readonly setOpenedWhileNarrow: (value: boolean) => void;
 }
 
+function initialCollapsed(): boolean {
+  const fromUi = useWorkspaceUiStore.getState().ui.sidebar_collapsed;
+  if (typeof fromUi === "boolean") return fromUi;
+  return typeof window === "undefined" ? false : readCollapsed();
+}
+
 export const useSidebarDStore = create<SidebarDState>((set) => ({
-  collapsedChoice: typeof window === "undefined" ? false : readCollapsed(),
+  collapsedChoice: initialCollapsed(),
   openedWhileNarrow: false,
   panelOpen: false,
   setCollapsedChoice: (collapsedChoice) => {
     writeCollapsed(collapsedChoice);
     set({ collapsedChoice });
+    if (useWorkspaceUiStore.getState().ui.sidebar_collapsed !== collapsedChoice) {
+      useWorkspaceUiStore.getState().setSidebarCollapsed(collapsedChoice);
+    }
   },
   setOpenedWhileNarrow: (openedWhileNarrow) => set({ openedWhileNarrow }),
 }));
+
+// Keep sidebar collapsed state in sync when an agent or another device updates `/v1/workspace/ui`.
+useWorkspaceUiStore.subscribe((state, prev) => {
+  const next = state.ui.sidebar_collapsed;
+  if (typeof next !== "boolean" || next === prev.ui.sidebar_collapsed) return;
+  if (useSidebarDStore.getState().collapsedChoice !== next) {
+    writeCollapsed(next);
+    useSidebarDStore.setState({ collapsedChoice: next });
+  }
+});
 
 /** One panel for the window: the rail's hover and the panel's own hover share it. */
 export const sidebarDPanel = new HoverPanelController((open) =>

@@ -338,14 +338,22 @@ describe("Model groups: where each model comes from", () => {
     expect(JSON.stringify(groups)).not.toMatch(/sonnet/i);
   });
 
-  it("ChatGPT shows what its sign-in lists (recommended first), never small models", () => {
+  it("a plan shows every model its sign-ins list (recommended first), Sonnet never", () => {
     expect(
       familyModels("chatgpt", [
         { slug: "gpt-5.4-mini", name: "GPT-5.4 mini" },
         { slug: "gpt-6-sol", name: "GPT-6 Sol" },
         { slug: "gpt-6-astra", name: "GPT-6 Astra", isDefault: true },
       ]).map((model) => model.label),
-    ).toEqual(["GPT-6 Astra", "GPT-6 Sol"]);
+    ).toEqual(["GPT-6 Astra", "GPT-5.4 mini", "GPT-6 Sol"]);
+    expect(
+      familyModels("claude", [
+        { slug: "claude-opus-5-5", name: "Opus 5.5" },
+        { slug: "claude-sonnet-5", name: "Sonnet 5" },
+        { slug: "claude-carbon-1", name: "Carbon" },
+      ]).map((model) => model.label),
+    ).toEqual(["Opus 5.5", "Carbon"]);
+    expect(familyModels("gemini").map((model) => model.label)).toEqual(["Neon"]);
   });
 
   it("a thread's agents: by plan and account, signed-in first, no Sonnet", () => {
@@ -441,14 +449,17 @@ describe("A bot's setup: the account's by default, its own after a pick", () => 
   it("stores plan work on its harness with the plan's id, Uno AI on Uno cloud", () => {
     const rules = botRulesFromSetup(account, plans, { followsAccount: true });
     expect(rules).toEqual([
+      // Talking in a conversation: on the saved plan (the service streams its words).
       {
         task_type: "chat",
         tier: "voice",
         model: "claude-opus-5-5",
         harness: "claude",
-        executor: "spark",
-        note: FOLLOWS_ACCOUNT_NOTE,
+        executor: "native_harness",
+        source_id: "w",
       },
+      // The quick bar: Uno AI, by default.
+      { task_type: "quick", tier: "voice", executor: "spark", model: "claude-opus-5-5" },
       {
         task_type: "work",
         tier: "coder",
@@ -471,20 +482,25 @@ describe("A bot's setup: the account's by default, its own after a pick", () => 
   });
 
   it("sets one row at a time: a pick is the bot's own, Default is the account's again", () => {
-    const start = botRulesFromSetup(account, plans, { followsAccount: true });
-    expect(botDefaultRoles(start)).toEqual(["chat", "work", "hard"]);
+    const start = botRulesFromSetup(account, plans, { followsAccount: true }).filter(
+      (rule) => rule.task_type === "work" || rule.task_type === "hard",
+    );
+    expect(botDefaultRoles(start)).toEqual(["chat", "quick", "work", "hard"]);
     const neon = withPick(account, "work", { source: "uno", model: "gemini-4-neon" }, plans).work;
     const own = botRulesWithRow(start, "work", neon, account, plans);
-    expect(botDefaultRoles(own)).toEqual(["chat", "hard"]);
+    expect(botDefaultRoles(own)).toEqual(["chat", "quick", "hard"]);
+    // Talk rows on Default are not written at all.
+    expect(own.map((rule) => rule.task_type)).toEqual(["work", "hard"]);
     expect(slotLine(setupFromBotRules(own, plans, account).work)).toBe("Neon · Uno AI");
     // A change in Settings → AI reaches the Default rows only.
     const changed = withPick(account, "hard", { source: "uno", model: "claude-opus-5-5" }, plans);
     const after = botRulesOnAccount(own, changed, plans)!;
     expect(slotLine(setupFromBotRules(after, plans, changed).hard)).toBe(slotLine(changed.hard));
     expect(slotLine(setupFromBotRules(after, plans, changed).work)).toBe("Neon · Uno AI");
-    // Back to Default: all three follow the account again.
+    // Back to Default: all follow the account again.
     expect(botDefaultRoles(botRulesWithRow(own, "work", null, account, plans))).toEqual([
       "chat",
+      "quick",
       "work",
       "hard",
     ]);
@@ -496,6 +512,56 @@ describe("A bot's setup: the account's by default, its own after a pick", () => 
         plans,
       ),
     ).toBeNull();
+  });
+
+  it("talking: a plan or Uno AI per row, Default removes the row", () => {
+    const chatOnUno = withPick(account, "chat", { source: "uno", model: "gemini-4-neon" }, plans);
+    const rules = botRulesWithRow(undefined, "chat", chatOnUno.chat, account, plans);
+    expect(rules.find((rule) => rule.task_type === "chat")).toEqual({
+      task_type: "chat",
+      tier: "voice",
+      executor: "spark",
+      model: "gemini-4-neon",
+    });
+    expect(botDefaultRoles(rules)).toEqual(["quick", "work", "hard"]);
+    const quickOnPlan = withPick(
+      account,
+      "quick",
+      { source: "src:w", model: "claude-opus-5-5" },
+      plans,
+    );
+    const both = botRulesWithRow(rules, "quick", quickOnPlan.quick, account, plans);
+    expect(both.find((rule) => rule.task_type === "quick")).toEqual({
+      task_type: "quick",
+      tier: "voice",
+      model: "claude-opus-5-5",
+      harness: "claude",
+      executor: "native_harness",
+      source_id: "w",
+    });
+    expect(slotLine(setupFromBotRules(both, plans, account).quick)).toBe(
+      "Opus 5.5 · Claude Max (work)",
+    );
+    const back = botRulesWithRow(both, "chat", null, account, plans);
+    expect(back.some((rule) => rule.task_type === "chat")).toBe(false);
+    // An old bot's marked chat row is what answers: shown as its own, not Default.
+    const legacy = [
+      {
+        task_type: "chat",
+        tier: "voice" as const,
+        model: "claude-opus-5-5",
+        executor: "spark" as const,
+        note: FOLLOWS_ACCOUNT_NOTE,
+      },
+    ];
+    expect(botDefaultRoles(legacy)).toEqual(["quick", "work", "hard"]);
+    expect(slotLine(setupFromBotRules(legacy, plans, account).chat)).toBe("Opus 5.5 · Uno AI");
+  });
+
+  it("talking offers saved plans only; one group per plan, all its models", () => {
+    const found = plan({ key: "on:claude:x", family: "claude" });
+    const groups = modelGroupsForRole("chat", [...plans, found]);
+    expect(groups.map((group) => group.source)).toEqual(["src:w", "uno"]);
   });
 
   it("a pick gives the bot its own setup, read back the same", () => {

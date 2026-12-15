@@ -140,6 +140,7 @@ describe("Home's own blocks: Message and Resources (Misha 14.12: customizable)",
       HOME_IN_PROGRESS_BLOCK_ID,
       HOME_CORE_BLOCK_IDS.message,
       HOME_CORE_BLOCK_IDS.resources,
+      HOME_CORE_BLOCK_IDS.tasks,
       HOME_DEVICE_WIDGETS_BLOCK_ID,
     ]);
     expect(homeEntryOf(next[2]!)).toMatchObject({ kind: "core", core: "message" });
@@ -153,6 +154,7 @@ describe("Home's own blocks: Message and Resources (Misha 14.12: customizable)",
       { id: HOME_NEEDS_YOU_BLOCK_ID, type: "needs-you" },
       { id: HOME_CORE_BLOCK_IDS.resources, type: "apps" },
       { id: "home:files", type: "apps" },
+      { id: HOME_CORE_BLOCK_IDS.tasks, type: "apps" },
       { id: HOME_CORE_BLOCK_IDS.message, type: "apps" },
     ];
     expect(withHomeCoreBlocks(moved)).toBe(moved);
@@ -175,6 +177,7 @@ describe("Home's own blocks: Message and Resources (Misha 14.12: customizable)",
       HOME_NEEDS_YOU_BLOCK_ID,
       HOME_CORE_BLOCK_IDS.message,
       HOME_CORE_BLOCK_IDS.resources,
+      HOME_CORE_BLOCK_IDS.tasks,
     ]);
   });
 
@@ -187,10 +190,11 @@ describe("Home's own blocks: Message and Resources (Misha 14.12: customizable)",
     expect(next.map((block) => block.id)).toEqual([
       HOME_CORE_BLOCK_IDS.message,
       HOME_CORE_BLOCK_IDS.resources,
+      HOME_CORE_BLOCK_IDS.tasks,
       "home:computer",
       "home:files",
     ]);
-    expect(homeEntryOf(next[2]!)).toMatchObject({ kind: "widget", widget: "computer" });
+    expect(homeEntryOf(next[3]!)).toMatchObject({ kind: "widget", widget: "computer" });
   });
 });
 
@@ -207,6 +211,7 @@ describe("Needs you and In progress are blocks in Home's order (14.12)", () => {
       HOME_IN_PROGRESS_BLOCK_ID,
       HOME_CORE_BLOCK_IDS.message,
       HOME_CORE_BLOCK_IDS.resources,
+      HOME_CORE_BLOCK_IDS.tasks,
       "home:files",
       "home:apps",
     ]);
@@ -224,6 +229,7 @@ describe("Needs you and In progress are blocks in Home's order (14.12)", () => {
       HOME_NEEDS_YOU_BLOCK_ID,
       HOME_CORE_BLOCK_IDS.message,
       HOME_CORE_BLOCK_IDS.resources,
+      HOME_CORE_BLOCK_IDS.tasks,
       "home:files",
     ]);
     // The hidden section keeps its place among the sections (Add widget puts it back there).
@@ -246,6 +252,7 @@ describe("Needs you and In progress are blocks in Home's order (14.12)", () => {
       HOME_NEEDS_YOU_BLOCK_ID,
       HOME_IN_PROGRESS_BLOCK_ID,
       HOME_CORE_BLOCK_IDS.resources,
+      HOME_CORE_BLOCK_IDS.tasks,
     ]);
     // The mark is never drawn.
     expect(homeEntryOf({ id: HOME_ORDER_BLOCK_ID, type: "apps", hidden: true })).toBeNull();

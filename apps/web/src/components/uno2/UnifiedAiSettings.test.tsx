@@ -211,8 +211,8 @@ describe("Settings → AI: one screen, three parts", () => {
     expect(html).toContain("Gemini");
     expect(html).toContain("Ready · Signed in on uno-work");
     expect(html).not.toContain('data-testid="your-ai-empty"');
-    // Picked by Uno: Uno AI talks, the Claude plan works.
-    expect(html).toContain('aria-label="Talks to you: Opus 5.5 · Uno AI"');
+    // Picked by Uno: the Claude plan works; talking is each bot's own, not here.
+    expect(html).not.toContain("Talks to you");
     expect(html).toContain('aria-label="Does the work: Opus 5.5 · Claude (misha@getuno.xyz)"');
     // Two plans: one question how to juggle them.
     expect(html).toContain('data-testid="ai-juggle"');
@@ -232,9 +232,10 @@ describe("Settings → AI: one screen, three parts", () => {
     expect(html).not.toContain('data-testid="ai-juggle"');
   });
 
-  it("shows the three rows ready to change at once — no Change button", () => {
+  it("shows the work rows ready to change at once — no Change button", () => {
     const html = render(<HowUnoUsesThem />);
-    for (const role of ["chat", "work", "hard"]) {
+    expect(html).not.toContain('data-testid="ai-setup-pick-chat"');
+    for (const role of ["work", "hard"]) {
       expect(html).toContain(`data-testid="ai-setup-pick-${role}"`);
     }
     expect(html).toContain("Hard problems");

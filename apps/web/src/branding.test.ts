@@ -34,4 +34,12 @@ describe("branding", () => {
     expect(branding.APP_STAGE_LABEL).toBe("Nightly");
     expect(branding.APP_DISPLAY_NAME).toBe("T3 Code (Nightly)");
   });
+
+  it("names the web app without a stage label", async () => {
+    Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
+
+    const branding = await import("./branding");
+
+    expect(branding.APP_DISPLAY_NAME).toBe("Uno Work");
+  });
 });

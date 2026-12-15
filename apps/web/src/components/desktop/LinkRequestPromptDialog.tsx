@@ -11,8 +11,9 @@ import type { AuthLinkRequestPending } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 
 import { APP_BASE_NAME } from "../../branding";
-import { decideServerLinkRequest } from "../../environments/primary";
+import { decideServerLinkRequest, usePrimaryEnvironmentId } from "../../environments/primary";
 import { getPrimaryEnvironmentConnection } from "../../environments/runtime";
+import { useSidebarEnvironmentLabelResolver } from "../sidebar/useSidebarMachineIdentities";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -42,6 +43,11 @@ export function LinkRequestPromptDialog() {
   const [responseError, setResponseError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const current = queue[0] ?? null;
+  // Name the computer that is being asked for, not "this computer" (Misha 14.12).
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const resolveComputerName = useSidebarEnvironmentLabelResolver();
+  const computerName =
+    (primaryEnvironmentId ? resolveComputerName(primaryEnvironmentId) : null) ?? "your computer";
 
   useEffect(() => {
     let cancelled = false;
@@ -125,19 +131,18 @@ export function LinkRequestPromptDialog() {
     >
       <DialogPopup className="max-w-md" showCloseButton={false}>
         <DialogHeader>
-          {/* this-computer-ok: desktop only — rendered only under isElectron in __root */}
-          <DialogTitle>{origin} wants to use this computer</DialogTitle>
+          <DialogTitle>
+            {origin} asks to run projects and agents on {computerName}
+          </DialogTitle>
           <DialogDescription>
-            The {APP_BASE_NAME} website open in {current?.label ?? "a browser"} is asking to run
-            {/* this-computer-ok: desktop only — rendered only under isElectron in __root */}
-            projects and agents on this computer through {APP_BASE_NAME}. Allow only if that is you.
+            The {APP_BASE_NAME} website open in {current?.label ?? "a browser"} is asking. Allow
+            only if that is you.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="space-y-2" scrollFade={false}>
           <div className="flex items-center justify-between gap-3">
             <p className="text-sm text-muted-foreground">
-              {/* this-computer-ok: desktop only — rendered only under isElectron in __root */}
-              Allowing gives that browser the same access to this computer as this app.
+              Allowing gives that browser the same access to {computerName} as {APP_BASE_NAME} has.
             </p>
             {remainingLabel ? (
               <span

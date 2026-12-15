@@ -23,7 +23,13 @@ vi.mock("../ui/sidebar", () => ({
 
 vi.mock("./WorkspaceComputerControls", () => ({ useWorkspaceEnvironmentId: () => null }));
 
-const { BotThinkingIndicator, FluidBotView, workingStatusText } = await import("./FluidBotView");
+const {
+  BotThinkingIndicator,
+  FluidBotView,
+  liveReplyVisible,
+  messageFallbackLine,
+  workingStatusText,
+} = await import("./FluidBotView");
 const { clearAllAwaitingRepliesForTests, markBotAwaitingReply } =
   await import("../../uno2/botStreamState");
 const { PreviewPaneProvider } = await import("../preview/PreviewPaneContext");
@@ -467,5 +473,30 @@ describe("FluidBotView", () => {
     expect(html).toContain('data-testid="bot-user-attachment-chip"');
     expect(html).toContain("config.yaml");
     expect(html).not.toContain("host: 127.0.0.1");
+  });
+
+  it("keeps the live reply until the finished one is in the list, in the same render", () => {
+    const list = [{ id: "u1" }, { id: "b2" }];
+    expect(liveReplyVisible(null, list)).toBe(false);
+    expect(liveReplyVisible({ replyId: null }, list)).toBe(true);
+    expect(liveReplyVisible({ replyId: "b3" }, list)).toBe(true);
+    expect(liveReplyVisible({ replyId: "b2" }, list)).toBe(false);
+  });
+
+  it("says where an answer came from when the plan couldn't answer", () => {
+    const route = { provider: "uno-spark-ai", model: "m" };
+    expect(messageFallbackLine({ route })).toBeNull();
+    expect(
+      messageFallbackLine({
+        route: {
+          ...route,
+          fallback: { mode: "auto", reason: "SOURCE_COOLDOWN: limit until 14:20" },
+        },
+      }),
+    ).toBe("Answered by Uno AI · your plan is resting until 14:20");
+    expect(messageFallbackLine({ route: { ...route, fallback: { mode: "auto" } } })).toBe(
+      "Answered by Uno AI · your plan couldn't answer",
+    );
+    expect(messageFallbackLine({ route: { ...route, fallback: { mode: "ask" } } })).toBeNull();
   });
 });

@@ -52,12 +52,6 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
               className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md outline-hidden ring-ring transition-colors hover:text-foreground focus-visible:ring-2"
               to="/computer"
             >
-              <span
-                aria-hidden="true"
-                className="grid size-5 shrink-0 place-items-center rounded-md bg-primary font-bold text-[11px] text-primary-foreground"
-              >
-                U
-              </span>
               <span className="min-w-0 truncate text-sm font-semibold tracking-tight text-foreground">
                 {APP_BASE_NAME}
               </span>
@@ -72,7 +66,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   );
 
   return isElectron ? (
-    <SidebarHeader className="drag-region h-[52px] flex-row items-center gap-2 overflow-hidden px-4 py-0 pl-[84px] fullscreen:pl-4 wco:h-[env(titlebar-area-height)] wco:pl-[calc(env(titlebar-area-x)+1em)]">
+    <SidebarHeader className="drag-region h-[52px] flex-row items-center gap-2 overflow-hidden px-4 py-0 pl-[88px] fullscreen:pl-4 wco:h-[env(titlebar-area-height)] wco:pl-[calc(env(titlebar-area-x)+1em)]">
       {wordmark}
       {showNewChat ? <SidebarNewChatButton iconOnly /> : null}
       {showBell ? <InboxBell /> : null}

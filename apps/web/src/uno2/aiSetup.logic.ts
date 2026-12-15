@@ -19,10 +19,13 @@
  *   where they come from — each plan with its account name, and Uno AI.
  * - **Usage** ({@link summarizeUsage}): only what is really stored.
  *
- * Chatting always goes through Uno AI (the bot service sends the conversation
- * to the Uno AI router with the picked model, never through a personal
- * sign-in), so the "talks to you" row offers Uno AI's models only. Sonnet is
- * never shown.
+ * Talking to the person has two rows (Misha 15.12): `chat` — in a bot's
+ * conversation, by default on the person's plan; `quick` — the quick bar and
+ * voice, by default on Uno AI. Either can be any saved plan (with its
+ * `source_id`, the bot service streams the plan's words) or Uno AI; Default
+ * is no row at all — the service's own default. Every plan lists all the
+ * models its sign-ins list (one place: {@link familyModels}). Sonnet is never
+ * shown.
  *
  * Pure: no React, no I/O.
  *
@@ -126,28 +129,52 @@ export interface SnapshotModel {
   readonly isDefault?: boolean | undefined;
 }
 
+/** What a family offers when no sign-in of it lists its models yet. */
+function familyFallbackModels(family: AiFamily): readonly AiModelOption[] {
+  if (family === "claude") return [OPUS, FABLE];
+  if (family === "gemini") return [NEON];
+  if (family === "grok") return [];
+  return (STRONG_MODELS_BY_DRIVER.codex ?? [])
+    .filter((slug) => !isWeakModel(slug))
+    .slice(0, 2)
+    .map((slug) => ({ id: slug, label: modelLabel(slug) }));
+}
+
 /**
- * The models a plan gives for these rows. Claude: Opus and Fable. Gemini:
- * Neon. ChatGPT: what its sign-in lists (the recommended one first, small
- * ones and Sonnet never), else the strongest known ones. Grok: none yet.
+ * Every model a plan gives (Misha 15.12: "почему я не могу выбрать все
+ * модели, которые мне доступны?"): all that its sign-ins list — the same
+ * lists the classic model picker shows, the recommended one first — Sonnet
+ * never; none listed yet — the family's known ones. Grok: none yet.
  */
 export function familyModels(
   family: AiFamily,
   listed: readonly SnapshotModel[] = [],
 ): readonly AiModelOption[] {
-  if (family === "claude") return [OPUS, FABLE];
-  if (family === "gemini") return [NEON];
   if (family === "grok") return [];
-  const strong = listed.filter((model) => !isWeakModel(model.slug) && !SONNET.test(model.slug));
-  if (strong.length > 0) {
-    return strong
-      .toSorted((a, b) => Number(b.isDefault === true) - Number(a.isDefault === true))
-      .slice(0, 3)
-      .map((model) => ({ id: model.slug, label: modelLabel(model.slug, model.name) }));
+  const seen = new Set<string>();
+  const models = listed
+    .filter((model) => {
+      if (!model.slug || SONNET.test(model.slug) || SONNET.test(model.name)) return false;
+      if (seen.has(model.slug)) return false;
+      seen.add(model.slug);
+      return true;
+    })
+    .toSorted((a, b) => Number(b.isDefault === true) - Number(a.isDefault === true))
+    .map((model) => ({ id: model.slug, label: modelLabel(model.slug, model.name) }));
+  return models.length > 0 ? models : familyFallbackModels(family);
+}
+
+/** Every model listed for a family across the person's computers (a saved plan's list). */
+export function familyCatalog(
+  signIns: readonly Pick<ComputerSignIn, "driver" | "models">[],
+): Readonly<Partial<Record<AiFamily, readonly SnapshotModel[]>>> {
+  const out: Partial<Record<AiFamily, SnapshotModel[]>> = {};
+  for (const signIn of signIns) {
+    const family = familyOfDriver(signIn.driver);
+    if (!family) continue;
+    (out[family] ??= []).push(...signIn.models);
   }
-  return (STRONG_MODELS_BY_DRIVER.codex ?? [])
-    .slice(0, 2)
-    .map((slug) => ({ id: slug, label: modelLabel(slug) }));
+  return out;
 }
 
 // ── Your AI ──────────────────────────────────────────────────────────────────
@@ -350,6 +377,7 @@ export function buildYourAi(input: {
   const keys: YourAiKey[] = [];
   const usedNumbers = new Set<string>();
   const covered: { family: AiFamily; environmentId: string | null; email: string | null }[] = [];
+  const catalog = familyCatalog(input.signIns);
 
   for (const source of input.sources.toSorted(
     (a, b) => a.priority - b.priority || a.label.localeCompare(b.label),
@@ -393,15 +421,18 @@ export function buildYourAi(input: {
       priority: source.priority,
       roomPercent: plan?.roomPercent ?? null,
       windows: plan?.windows ?? [],
-      models: familyModels(family),
+      models: familyModels(family, catalog[family]),
     });
   }
 
+  // A sign-in that doesn't say whose it is can't be told from a plan of its
+  // family already listed: it is that plan, not "Claude" a second time.
   const isCovered = (family: AiFamily, environmentId: string | null, email: string | null) =>
     covered.some(
       (entry) =>
         entry.family === family &&
-        ((email !== null && lower(entry.email) === lower(email)) ||
+        (email === null ||
+          lower(entry.email) === lower(email) ||
           (environmentId !== null && entry.environmentId === environmentId)),
     );
 
@@ -455,7 +486,7 @@ export function buildYourAi(input: {
           environmentId,
         },
         numbers: entry,
-        models: familyModels(family),
+        models: familyModels(family, catalog[family]),
       }),
     );
   }
@@ -552,12 +583,30 @@ function signInPlan(
 
 // ── How Uno uses them ────────────────────────────────────────────────────────
 
-export type AiRole = "chat" | "work" | "hard";
+export type AiRole = "chat" | "quick" | "work" | "hard";
 
-export const AI_ROLES: readonly AiRole[] = ["chat", "work", "hard"];
+export const AI_ROLES: readonly AiRole[] = ["chat", "quick", "work", "hard"];
 
+/** Who talks to the person: in a bot's conversation, and in the quick bar / voice. */
+export const TALK_ROLES: readonly AiRole[] = ["chat", "quick"];
+
+/** What the account's Settings → AI sets (talking is each bot's own). */
+export const WORK_ROLES: readonly AiRole[] = ["work", "hard"];
+
+export const isTalkRole = (role: AiRole) => role === "chat" || role === "quick";
+
+/** A row's title under its group ("Talks to you" heads the two talk rows). */
 export const AI_ROLE_LABEL: Readonly<Record<AiRole, string>> = {
-  chat: "Talks to you",
+  chat: "In chat",
+  quick: "In quick bar",
+  work: "Does the work",
+  hard: "Hard problems",
+};
+
+/** A row's name on its own (a menu without the group heading). */
+export const AI_ROLE_FULL_LABEL: Readonly<Record<AiRole, string>> = {
+  chat: "Talks to you in chat",
+  quick: "Talks to you in the quick bar",
   work: "Does the work",
   hard: "Hard problems",
 };
@@ -616,6 +665,14 @@ function usable(plan: YourAiPlan): boolean {
   return plan.state === "ready" && plan.models.length > 0 && FAMILY_HARNESS[plan.family] !== null;
 }
 
+/**
+ * A plan a bot can talk through: one saved on the account (the bot service
+ * reaches it by its `source_id`); a sign-in only found on a computer can't.
+ */
+function canTalk(plan: Pick<YourAiPlan, "sourceId" | "models" | "family">): boolean {
+  return plan.sourceId !== null && plan.models.length > 0 && FAMILY_HARNESS[plan.family] !== null;
+}
+
 function unoSlot(role: AiRole, model: AiModelOption, auto = true): AiSlot {
   return { role, model, source: UNO_SOURCE_KEY, sourceLabel: "Uno AI", auto };
 }
@@ -658,9 +715,8 @@ function pickedSlot(
     const model = UNO_AI_MODELS.find((item) => item.id === pick.model);
     return model ? unoSlot(role, model, false) : null;
   }
-  if (role === "chat") return null;
   const plan = plans.find((item) => item.key === pick.source);
-  if (!plan || !usable(plan)) return null;
+  if (!plan || !usable(plan) || (isTalkRole(role) && !canTalk(plan))) return null;
   const model = plan.models.find((item) => item.id === pick.model);
   return model ? planSlot(role, plan, model, false) : null;
 }
@@ -677,7 +733,12 @@ export function autoSetup(plans: readonly YourAiPlan[], prefs: AccountAiPrefs): 
   const order = plansInOrder(plans, prefs);
   const first = order[0] ?? null;
 
-  const chat = pickedSlot("chat", prefs.overrides.chat, plans) ?? unoSlot("chat", OPUS);
+  // Talking: the first saved plan in order in a conversation, Uno AI in the quick bar.
+  const talkPlan = order.find(canTalk) ?? null;
+  const chat =
+    pickedSlot("chat", prefs.overrides.chat, plans) ??
+    (talkPlan ? planSlot("chat", talkPlan, talkPlan.models[0]!) : unoSlot("chat", OPUS));
+  const quick = pickedSlot("quick", prefs.overrides.quick, plans) ?? unoSlot("quick", OPUS);
 
   const work =
     pickedSlot("work", prefs.overrides.work, plans) ??
@@ -698,7 +759,7 @@ export function autoSetup(plans: readonly YourAiPlan[], prefs: AccountAiPrefs): 
         ? planSlot("hard", workPlan, workPlan.models[0]!)
         : unoSlot("hard", FABLE));
 
-  return { chat, work, hard };
+  return { chat, quick, work, hard };
 }
 
 /** `Opus 5.5 · Claude Max (work)`. */
@@ -729,8 +790,8 @@ const STATE_WORDS: Readonly<Record<YourAiState, string | null>> = {
 
 /**
  * Where a role's models come from, each source its own group: every plan
- * (with its account name), then Uno AI. Talking to the person is Uno AI only.
- * A plan bots can't use yet (Grok) has no group.
+ * (with its account name), then Uno AI. Talking offers the plans saved on the
+ * account. A plan bots can't use yet (Grok) has no group.
  */
 export function modelGroupsForRole(
   role: AiRole,
@@ -742,9 +803,12 @@ export function modelGroupsForRole(
     unavailable: null,
     models: UNO_AI_MODELS,
   };
-  if (role === "chat") return [uno];
   const planGroups = plans
-    .filter((plan) => plan.models.length > 0 && FAMILY_HARNESS[plan.family] !== null)
+    .filter((plan) =>
+      isTalkRole(role)
+        ? canTalk(plan)
+        : plan.models.length > 0 && FAMILY_HARNESS[plan.family] !== null,
+    )
     .toSorted(byStrength)
     .map(
       (plan): ModelGroup => ({
@@ -776,6 +840,7 @@ export const FOLLOWS_ACCOUNT_NOTE = "account";
 
 const ROLE_TIER: Readonly<Record<AiRole, BotRoutingTier>> = {
   chat: "voice",
+  quick: "voice",
   work: "coder",
   hard: "deep",
 };
@@ -797,10 +862,19 @@ export function botRulesFromSetup(
 ): BotRoutingRule[] {
   const rows = AI_ROLES.map((role): BotRoutingRule => {
     const slot = setup[role];
-    const plan = role === "chat" ? null : (plans.find((item) => item.key === slot.source) ?? null);
+    const plan = plans.find((item) => item.key === slot.source) ?? null;
     const harness = plan
       ? (FAMILY_HARNESS[plan.family] ?? "claude")
       : ruleHarness({ model: slot.model.id });
+    // Talking on Uno AI: `{task_type, tier, executor: "spark", model}`, nothing else.
+    if (isTalkRole(role) && !plan) {
+      return {
+        task_type: role,
+        tier: ROLE_TIER[role],
+        executor: "spark",
+        ...(slot.model.id ? { model: slot.model.id } : {}),
+      };
+    }
     return {
       task_type: role,
       tier: ROLE_TIER[role],
@@ -808,7 +882,7 @@ export function botRulesFromSetup(
       harness,
       executor: plan ? "native_harness" : "spark",
       ...(plan?.sourceId ? { source_id: plan.sourceId } : {}),
-      ...(options.followsAccount ? { note: FOLLOWS_ACCOUNT_NOTE } : {}),
+      ...(options.followsAccount && !isTalkRole(role) ? { note: FOLLOWS_ACCOUNT_NOTE } : {}),
     };
   });
   return [...rows, ...(options.extras ?? [])];
@@ -832,7 +906,8 @@ export function botExtraRules(rules: readonly BotRoutingRule[] | undefined): Bot
  * a bot with no rows has nothing of the account's either.
  */
 export function botFollowsAccount(rules: readonly BotRoutingRule[] | undefined): boolean {
-  const rows = roleRules(rules);
+  // Talk rows are never the account's (Default there is no row).
+  const rows = roleRules(rules).filter((rule) => WORK_ROLES.includes(roleOfRule(rule) as AiRole));
   return rows.length > 0 && rows.every((rule) => rule.note === FOLLOWS_ACCOUNT_NOTE);
 }
 
@@ -872,7 +947,8 @@ export function botDefaultRoles(rules: readonly BotRoutingRule[] | undefined): A
   const rows = roleRules(rules);
   return AI_ROLES.filter((role) => {
     const rule = rows.find((item) => roleOfRule(item) === role);
-    return !rule || markedRow(rule);
+    // A talk row on Default is no row: whatever is stored is what answers.
+    return !rule || (!isTalkRole(role) && markedRow(rule));
   });
 }
 
@@ -899,13 +975,15 @@ export function botRulesWithRow(
   plans: readonly YourAiPlan[],
 ): BotRoutingRule[] {
   const rows = roleRules(rules);
-  const next = AI_ROLES.map((each) => {
+  const next = AI_ROLES.flatMap((each): BotRoutingRule[] => {
+    const stored = rows.find((item) => roleOfRule(item) === each);
     if (each === role) {
-      return slot
-        ? roleRow(each, { ...account, [each]: slot }, plans, false)
-        : roleRow(each, account, plans, true);
+      if (slot) return [roleRow(each, { ...account, [each]: slot }, plans, false)];
+      // Talking back to Default: the row goes (the service's own default).
+      return isTalkRole(each) ? [] : [roleRow(each, account, plans, true)];
     }
-    return rows.find((item) => roleOfRule(item) === each) ?? roleRow(each, account, plans, true);
+    if (stored) return [stored];
+    return isTalkRole(each) ? [] : [roleRow(each, account, plans, true)];
   });
   return [...next, ...botExtraRules(rules)];
 }
@@ -921,10 +999,15 @@ export function botRulesOnAccount(
   plans: readonly YourAiPlan[],
 ): BotRoutingRule[] | null {
   const list = rules ?? [];
-  if (!roleRules(list).some(markedRow)) return null;
+  if (
+    !roleRules(list).some(
+      (rule) => markedRow(rule) && WORK_ROLES.includes(roleOfRule(rule) as AiRole),
+    )
+  )
+    return null;
   return list.map((rule) => {
     const role = roleOfRule(rule);
-    return markedRow(rule) && (AI_ROLES as readonly string[]).includes(role)
+    return markedRow(rule) && (WORK_ROLES as readonly string[]).includes(role)
       ? roleRow(role as AiRole, account, plans, true)
       : rule;
   });
@@ -962,7 +1045,7 @@ export function setupFromBotRules(
               modelId,
           }
         : { id: "", label: "Its default" });
-    if (role !== "chat" && rule.executor === "native_harness") {
+    if (rule.executor === "native_harness") {
       const family = HARNESS_FAMILY[ruleHarness(rule)];
       const plan =
         plans.find((item) => rule.source_id && item.sourceId === rule.source_id) ??
@@ -972,7 +1055,7 @@ export function setupFromBotRules(
     }
     return unoSlot(role, known(UNO_AI_MODELS), false);
   };
-  return { chat: slot("chat"), work: slot("work"), hard: slot("hard") };
+  return { chat: slot("chat"), quick: slot("quick"), work: slot("work"), hard: slot("hard") };
 }
 
 /** Two setups store the same rows (what a sync compares). */

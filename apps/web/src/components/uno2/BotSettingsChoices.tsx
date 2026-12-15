@@ -15,9 +15,13 @@
  */
 import { Link } from "@tanstack/react-router";
 import { CheckIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { isAssistantProjectId } from "@t3tools/contracts";
+import { type ReactNode, useMemo } from "react";
+import { useShallow } from "zustand/react/shallow";
 
+import { HOME_FOLDER_TITLE } from "../../lib/homeFolder";
 import { cn } from "../../lib/utils";
+import { selectProjectsAcrossEnvironments, useStore } from "../../store";
 import { type AiRole, modelGroupsForRole } from "../../uno2/aiSetup.logic";
 import { computerState } from "../../uno2/computerState.logic";
 import type { BotProfile, UpdateBotInput } from "../../uno2/types";
@@ -32,7 +36,7 @@ import {
   useWorkConnectors,
 } from "../../uno2/useUno2Data";
 import { toastManager } from "../ui/toast";
-import { AiSetupRows, botDefaultPick } from "./AiModelPicker";
+import { AiSetupRows, botDefaultPick, modelSaveErrorText } from "./AiModelPicker";
 import { computerAllowed, toggleComputerAccess } from "./botProfile.logic";
 import { Uno2Section } from "./uno2Layout";
 
@@ -85,7 +89,31 @@ export function useSaveBot(botId: string) {
 
 // ── Projects ──────────────────────────────────────────────────────────────
 
-/** "All projects" + the projects Uno knows (and any the bot already has). */
+/**
+ * The projects a bot can be given, each once (case aside): the bot's own,
+ * the person's projects in Work, the ones the bot service has notes on.
+ */
+export function botProjectChoices(input: {
+  readonly selected: readonly string[];
+  readonly workProjects: readonly string[];
+  readonly knowledge: readonly string[];
+}): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const name of [...input.selected, ...input.workProjects, ...input.knowledge]) {
+    const key = name.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(name.trim());
+  }
+  return out.slice(0, 30);
+}
+
+/**
+ * "All projects" + the projects to pick from (Misha 15.12: "All projects
+ * нельзя выбрать" — the bot service knew none, so nothing else was there):
+ * the person's Work projects too. Picking one gives the bot only those.
+ */
 export function ProjectChips(props: {
   readonly selected: readonly string[];
   readonly onChange: (next: readonly string[]) => void;
@@ -93,8 +121,23 @@ export function ProjectChips(props: {
   readonly testIdPrefix: string;
 }) {
   const knowledge = useKnowledgeProjects(true);
-  const discovered = (knowledge.data?.projects ?? []).slice(0, 12);
-  const slugs = [...new Set([...discovered.map((project) => project.slug), ...props.selected])];
+  const discovered = knowledge.data?.projects ?? [];
+  const projects = useStore(useShallow(selectProjectsAcrossEnvironments));
+  const workNames = useMemo(
+    () =>
+      projects
+        .filter(
+          (project) => !isAssistantProjectId(project.id) && project.name !== HOME_FOLDER_TITLE,
+        )
+        .map((project) => project.name)
+        .toSorted((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" })),
+    [projects],
+  );
+  const slugs = botProjectChoices({
+    selected: props.selected,
+    workProjects: workNames,
+    knowledge: discovered.map((project) => project.slug),
+  });
   const toggle = (slug: string) =>
     props.onChange(
       props.selected.includes(slug)
@@ -126,6 +169,11 @@ export function ProjectChips(props: {
           </Chip>
         );
       })}
+      {slugs.length === 0 ? (
+        <span className="inline-flex h-7 items-center text-xs text-muted-foreground">
+          Your projects show here once you have one
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -161,7 +209,11 @@ export function BotModelsSection(props: { readonly bot: BotProfile }) {
   const groupsFor = (role: AiRole) => modelGroupsForRole(role, ai.account.plans);
   const run = (task: Promise<void>) =>
     void task.catch((error: unknown) =>
-      toastManager.add({ type: "error", title: "Not saved", description: errorText(error) }),
+      toastManager.add({
+        type: "error",
+        title: "Not saved",
+        description: modelSaveErrorText(error),
+      }),
     );
 
   return (

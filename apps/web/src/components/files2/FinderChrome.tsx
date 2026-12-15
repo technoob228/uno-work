@@ -5,7 +5,6 @@
  *
  * @module components/files2/FinderChrome
  */
-import type { EnvironmentId } from "@t3tools/contracts";
 import {
   BotIcon,
   ClockIcon,
@@ -33,8 +32,8 @@ import {
   sidebarRowStateClass,
 } from "../../blocks/sidebarRow";
 import { cn } from "../../lib/utils";
-import { ProjectFavicon } from "../ProjectFavicon";
 import { FILE_KIND_ICON, FILE_KIND_TINT } from "../files/fileTypes";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { PlaceEntry } from "./finderModel";
 import type { FinderItem, FinderProject } from "./useFinderData";
 
@@ -211,17 +210,13 @@ export function ResizeHandle(props: {
 export function ProjectIcon(props: {
   readonly project: FinderProject;
   readonly className?: string;
+  readonly size?: keyof typeof ICON_SIZE;
 }) {
-  const member = props.project.members[0];
-  if (!member) {
-    return <FolderKanbanIcon className={cn("text-muted-foreground", props.className)} />;
-  }
+  const FolderIcon = FILE_KIND_ICON.folder;
   return (
-    <ProjectFavicon
-      environmentId={member.environmentId as EnvironmentId}
-      cwd={member.root}
-      name={props.project.name}
-      {...(props.className ? { className: props.className } : {})}
+    <FolderIcon
+      strokeWidth={(props.size ?? "sm") === "sm" ? 2 : 1.25}
+      className={cn(FILE_KIND_TINT.folder, "fill-current/15", props.className)}
     />
   );
 }
@@ -229,7 +224,7 @@ export function ProjectIcon(props: {
 const ICON_SIZE = { sm: "size-4", md: "size-10", lg: "size-20" } as const;
 const EMOJI_SIZE = { sm: "text-sm", md: "text-3xl", lg: "text-6xl" } as const;
 
-/** The icon of one thing in the browser: a project's own, a bot's face, a file's kind. */
+/** The icon of one thing in the browser: a project folder, a bot's face, a file's kind. */
 export function FinderItemIcon(props: {
   readonly item: FinderItem;
   readonly size?: keyof typeof ICON_SIZE;
@@ -238,7 +233,7 @@ export function FinderItemIcon(props: {
   const size = props.size ?? "sm";
   const className = cn("shrink-0", ICON_SIZE[size]);
   if (item.target.type === "project") {
-    return <ProjectIcon project={item.target.project} className={className} />;
+    return <ProjectIcon project={item.target.project} size={size} className={className} />;
   }
   if (item.target.type === "bot") {
     return item.target.bot.emoji ? (
@@ -302,12 +297,78 @@ export function PlacesSidebar(props: {
   readonly places: ReadonlyArray<PlaceEntry>;
   readonly activeKey: string;
   readonly onPick: (place: PlaceEntry) => void;
+  readonly compact?: boolean;
+  readonly topClearance?: boolean;
   readonly footer?: ReactNode;
 }) {
   const sections: Array<{ id: PlaceEntry["section"]; label: string | null }> = [
     { id: "main", label: null },
     { id: "computers", label: "Computers" },
   ];
+  if (props.compact) {
+    return (
+      <nav
+        aria-label="Places"
+        className="flex h-full min-h-0 flex-col items-center border-r border-border bg-sidebar/40"
+        data-testid="files2-places"
+        data-compact="true"
+      >
+        <div
+          className={cn(
+            "flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto px-1 py-2",
+            props.topClearance && "pt-[52px] fullscreen:pt-2",
+          )}
+        >
+          {sections.map((section, sectionIndex) => {
+            const rows = props.places.filter((place) => place.section === section.id);
+            if (rows.length === 0) return null;
+            return (
+              <div
+                key={section.id}
+                className={cn(
+                  "flex flex-col items-center gap-1",
+                  sectionIndex > 0 && "mt-1 border-t border-border/70 pt-2",
+                )}
+              >
+                {rows.map((place) => {
+                  const active = place.key === props.activeKey;
+                  const label = place.unavailable ? `${place.label} (Offline)` : place.label;
+                  return (
+                    <Tooltip key={place.key}>
+                      <TooltipTrigger
+                        render={
+                          <button
+                            type="button"
+                            aria-label={label}
+                            aria-current={active ? "location" : undefined}
+                            disabled={place.unavailable}
+                            onClick={() => props.onPick(place)}
+                            data-testid={`files2-place-${place.kind}`}
+                            className={cn(
+                              "grid size-8 cursor-pointer place-items-center rounded-lg outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                              active
+                                ? "bg-sidebar-row-active text-foreground [&_svg]:text-foreground"
+                                : "text-muted-foreground hover:bg-sidebar-row-hover hover:text-foreground",
+                              place.unavailable &&
+                                "cursor-default opacity-45 hover:bg-transparent",
+                            )}
+                          />
+                        }
+                      >
+                        <PlaceIcon place={place} />
+                      </TooltipTrigger>
+                      <TooltipPopup side="right">{label}</TooltipPopup>
+                    </Tooltip>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+        {props.footer}
+      </nav>
+    );
+  }
   return (
     <nav
       aria-label="Places"

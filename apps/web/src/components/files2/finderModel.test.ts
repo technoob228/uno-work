@@ -8,6 +8,7 @@ import {
   columnsKey,
   foldersBetween,
   gridKey,
+  isRecentsNoiseFile,
   locationFromSearch,
   locationOfColumn,
   placeKeyOf,
@@ -17,6 +18,7 @@ import {
   type ColumnsSnapshot,
   type FinderLocation,
 } from "./finderModel";
+import { normalizeMarkdownForDisplay } from "../files/openers/textOpeners";
 
 const PROJECT = { environmentId: "env-work", root: "/home/uno/projects/fishcode" };
 
@@ -285,5 +287,64 @@ describe("lists", () => {
       "file2.txt",
       "file10.txt",
     ]);
+  });
+});
+
+describe("Recents noise filter and Markdown display normalization", () => {
+  it("filters out agent internals, QA captures, state JSONs and dotfiles from Recents", () => {
+    expect(isRecentsNoiseFile("CLAUDE.local.md", "/home/uno/projects/app/CLAUDE.local.md")).toBe(
+      true,
+    );
+    expect(isRecentsNoiseFile("AGENTS.md", "/home/uno/projects/app/AGENTS.md")).toBe(true);
+    expect(isRecentsNoiseFile("MEMORY.md", "/home/uno/.claude/MEMORY.md")).toBe(true);
+    expect(isRecentsNoiseFile("395.json", "/home/uno/state/395.json")).toBe(true);
+    expect(isRecentsNoiseFile("qa-pass-v8.mjs", "/home/uno/reports/qa-pass-v8.mjs")).toBe(true);
+    expect(
+      isRecentsNoiseFile("00a-open-settings-ai.txt", "/home/uno/reports/00a-open-settings-ai.txt"),
+    ).toBe(true);
+    expect(
+      isRecentsNoiseFile(
+        "20261215T192435Z-sessions.json",
+        "/home/uno/reports/20261215T192435Z-sessions.json",
+      ),
+    ).toBe(true);
+    expect(isRecentsNoiseFile("com.apple.WebKit.WebContent", "/tmp/x")).toBe(true);
+    expect(isRecentsNoiseFile("notes.md", "/home/uno/.claude/projects/notes.md")).toBe(true);
+
+    // Real user files stay visible.
+    expect(isRecentsNoiseFile("REPORT.md", "/home/uno/projects/uno-team/REPORT.md")).toBe(false);
+    expect(isRecentsNoiseFile("README.md", "/home/uno/projects/uno-team/README.md")).toBe(false);
+    expect(isRecentsNoiseFile("Q4-plan.md", "/home/uno/Documents/Q4-plan.md")).toBe(false);
+    expect(isRecentsNoiseFile("budget.xlsx", "/home/uno/Documents/budget.xlsx")).toBe(false);
+  });
+
+  it("keeps file and computer in Recents/Shared URLs when a file is previewed", () => {
+    expect(searchFromLocation({ place: "recents" }, "/home/uno/REPORT.md", "env-work")).toEqual({
+      place: "recents",
+      computer: "env-work",
+      file: "/home/uno/REPORT.md",
+    });
+    expect(searchFromLocation({ place: "recents" })).toEqual({ place: "recents" });
+  });
+
+  it("unwraps Google Docs double-escaped H1 markdown while leaving normal markdown untouched", () => {
+    const broken = [
+      "# \\# Боевые вводные к Sprint 1",
+      "",
+      "#",
+      "",
+      "# 1\\. \\*\\*Независимая валидация:\\*\\* Uno включен в бенчмарк.",
+      "",
+      "# 2\\. \\*\\*Собственный бенчмарк:\\*\\* Черновик в \\`01-product/draft.md\\`.",
+    ].join("\n");
+    const fixed = normalizeMarkdownForDisplay(broken);
+    expect(fixed).toContain("# Боевые вводные к Sprint 1");
+    expect(fixed).toContain("1. **Независимая валидация:** Uno включен в бенчмарк.");
+    expect(fixed).toContain("`01-product/draft.md`");
+    expect(fixed).not.toContain("\\#");
+    expect(fixed).not.toContain("\\*\\*");
+
+    const normal = "# Real Title\n\nNormal paragraph with **bold** and \\# escaped hash.\n";
+    expect(normalizeMarkdownForDisplay(normal)).toBe(normal);
   });
 });

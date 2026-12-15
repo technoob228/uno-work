@@ -203,7 +203,11 @@ describe("Bot settings", () => {
       <BotSettingsBody bot={bots.find((bot) => bot.id === "cooper")!} />,
     );
     expect(html).not.toMatch(/data-testid="bot-routing-(follows|same-as-account)"/);
-    expect(html).toContain('aria-label="Talks to you: Opus 5.5 · Uno AI"');
+    // Two talk rows under one heading; no plan saved — Uno AI talks.
+    expect(html).toContain('data-testid="bot-routing-talk-heading"');
+    expect(html).toContain('aria-label="Talks to you in chat: Opus 5.5 · Uno AI"');
+    expect(html).toContain('aria-label="Talks to you in the quick bar: Opus 5.5 · Uno AI"');
+    expect(html).not.toContain("coming this week");
     expect(html).toContain('data-testid="bot-run-on-cloud"');
     expect(html).toContain("Uno cloud");
   });

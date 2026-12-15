@@ -470,12 +470,14 @@ export function HomeStart({
     // Work 2.0 replaces the single-VM "This computer" card with the account's Resources
     // (AI plans stay in their own "AI plan limits" widget).
     // (its own card: bare in the grid, framed only while Customize is on).
+    // A half by default (Misha 15.12: "давай по дефолту в половину"), Tasks beside it;
+    // a width the person picked is kept in the account and wins.
     if (v2 && id === "computer") {
       return {
         title: "Resources",
         description: "Your computers: ready, asleep, how busy",
         icon: <CpuIcon />,
-        span: 4,
+        span: 2,
         bare: true,
       };
     }

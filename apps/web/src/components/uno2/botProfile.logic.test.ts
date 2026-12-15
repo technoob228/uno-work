@@ -17,6 +17,8 @@ import {
   seededRandom,
   storedAvatar,
   storedEmojiFor,
+  pickBotName,
+  BOT_NAME_WORDS,
   suggestBotName,
   toggleComputerAccess,
 } from "./botProfile.logic";
@@ -147,5 +149,18 @@ describe("computer access", () => {
       "ephemeral",
       "spark",
     ]);
+  });
+});
+
+describe("a new bot's name", () => {
+  it("is a random word of 40–60, none ours, none taken, the dice never repeats", () => {
+    expect(BOT_NAME_WORDS.length).toBeGreaterThanOrEqual(40);
+    expect(BOT_NAME_WORDS.length).toBeLessThanOrEqual(60);
+    for (const word of BOT_NAME_WORDS) expect(word).toMatch(/^[A-Z][a-z]+$/);
+    expect(BOT_NAME_WORDS.some((word) => /^(uno|spark|work)$/i.test(word))).toBe(false);
+    expect(pickBotName(() => 0, [])).toBe(BOT_NAME_WORDS[0]);
+    expect(pickBotName(() => 0, ["vision"])).toBe(BOT_NAME_WORDS[1]);
+    expect(pickBotName(() => 0, [], "Vision")).not.toBe("Vision");
+    expect(pickBotName(() => 0, BOT_NAME_WORDS)).toBe(`${BOT_NAME_WORDS[0]} 2`);
   });
 });

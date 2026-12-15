@@ -12,23 +12,44 @@
  * so switching tabs or chats keeps the place.
  */
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useMatch } from "@tanstack/react-router";
+import { useLocation, useMatch, useNavigate } from "@tanstack/react-router";
 import { useCallback, useRef } from "react";
 import { create } from "zustand";
 
 import { useActiveMachine } from "../../hooks/useActiveMachine";
-import { makeFilesTabFile, usePreviewPane } from "../preview/PreviewPaneContext";
+import {
+  isAppTab,
+  isBrowserTab,
+  isFilesTab,
+  isLiveBrowserTab,
+  isPluginPanelTab,
+  makeFilesTabFile,
+  useOptionalPreviewPane,
+  usePreviewPane,
+} from "../preview/PreviewPaneContext";
 import type { FilesRouteSearch } from "./filesRouteSearch";
+
+export interface PanelFilesReturnTarget {
+  /** The chat or bot route to navigate back to when "Return to panel" is clicked. */
+  readonly pathname: string;
+  readonly environmentId: EnvironmentId | null;
+  readonly threadId: string | null;
+}
 
 interface PanelFilesState {
   /** Tab id → the place in Files it shows. */
   readonly byTab: Readonly<Record<string, FilesRouteSearch>>;
+  /** Where to return when expanding Files from a chat/bot into fullscreen `/files`. */
+  readonly returnTo: PanelFilesReturnTarget | null;
   readonly setPlace: (tabId: string, place: FilesRouteSearch) => void;
+  readonly setReturnTo: (target: PanelFilesReturnTarget | null) => void;
 }
 
 export const usePanelFilesStore = create<PanelFilesState>((set) => ({
   byTab: {},
+  returnTo: null,
   setPlace: (tabId, place) => set((state) => ({ byTab: { ...state.byTab, [tabId]: place } })),
+  setReturnTo: (returnTo) => set({ returnTo }),
 }));
 
 const HOME: FilesRouteSearch = {};
@@ -105,5 +126,73 @@ export function useOpenFilesInPanel(isMobile: boolean): (startFolder?: string | 
       tab,
     );
     return true;
+  }, []);
+}
+
+/**
+ * Work 2.0 sidebar Files action: always opens fullscreen `/files`.
+ * If a Files or file tab is currently open in the right panel, transfers its
+ * folder and file into `/files`, records where to return, and closes the panel
+ * tab so two Files views never appear at the same time.
+ */
+export function useOpenFullscreenFiles(): () => void {
+  const navigate = useNavigate();
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const preview = useOptionalPreviewPane();
+  const latest = useRef({ navigate, pathname, preview });
+  latest.current = { navigate, pathname, preview };
+
+  return useCallback(() => {
+    const { navigate: go, pathname: fromPath, preview: pane } = latest.current;
+    let transferred: FilesRouteSearch | undefined;
+    if (pane) {
+      const active =
+        pane.files.find((f) => f.id === pane.activeFileId) ??
+        pane.files.find((f) => isFilesTab(f));
+      if (pane.open && active) {
+        const activeEnvId = active.environmentId ?? pane.currentChatEnvironmentId ?? null;
+        if (isFilesTab(active)) {
+          const place = usePanelFilesStore.getState().byTab[active.id] ?? {};
+          const computer = place.computer ?? (activeEnvId ?? undefined);
+          transferred = {
+            ...(place.place ? {} : { place: "computer" as const }),
+            ...(computer ? { computer } : {}),
+            ...place,
+          };
+          pane.closeFile(active.id);
+          pane.setOpen(false);
+        } else if (
+          active.path?.startsWith("/") &&
+          !isAppTab(active) &&
+          !isBrowserTab(active) &&
+          !isPluginPanelTab(active) &&
+          !isLiveBrowserTab(active)
+        ) {
+          const folder = active.path.replace(/\/[^/]*$/, "") || "/";
+          transferred = {
+            place: "computer",
+            ...(activeEnvId ? { computer: activeEnvId } : {}),
+            path: folder,
+            file: active.path,
+          };
+          pane.closeFile(active.id);
+          pane.setOpen(false);
+        }
+      }
+      if (!fromPath.startsWith("/files")) {
+        const isConversation =
+          fromPath.startsWith("/bots") || pane.currentChatThreadId !== null;
+        usePanelFilesStore.getState().setReturnTo(
+          isConversation
+            ? {
+                pathname: fromPath,
+                environmentId: pane.currentChatEnvironmentId ?? null,
+                threadId: pane.currentChatThreadId ?? null,
+              }
+            : null,
+        );
+      }
+    }
+    void go({ to: "/files", ...(transferred ? { search: transferred } : {}) });
   }, []);
 }

@@ -81,6 +81,8 @@ export function buildSidebarBotsSummary(input: {
   readonly bots: readonly BotProfile[];
   readonly tasksByBotId: Readonly<Partial<Record<string, readonly BotTask[]>>>;
   readonly query?: string | undefined;
+  /** Optional saved bot id order from workspace UI; unlisted bots follow in default order. */
+  readonly botOrder?: readonly string[] | undefined;
 }): BotsSidebarSummary {
   const needle = input.query?.trim().toLowerCase() ?? "";
 
@@ -106,13 +108,22 @@ export function buildSidebarBotsSummary(input: {
     };
   });
 
-  // Cooper (main coordinator) leads, then Uno, then bots waiting for the
-  // person, then bots with active tasks, then alphabetical by name.
+  const customOrder = input.botOrder && input.botOrder.length > 0 ? input.botOrder : null;
+  const customRank = (id: string) => {
+    if (!customOrder) return -1;
+    const rank = customOrder.indexOf(id);
+    return rank === -1 ? customOrder.length : rank;
+  };
+  // Saved custom order leads when set; otherwise Cooper, Uno, waiting, active, alphabetical.
   const pinRank = (id: string) => {
     const rank = PINNED_BOT_IDS.indexOf(id);
     return rank === -1 ? PINNED_BOT_IDS.length : rank;
   };
   const sorted = items.toSorted((a, b) => {
+    if (customOrder) {
+      const orderDiff = customRank(a.bot.id) - customRank(b.bot.id);
+      if (orderDiff !== 0) return orderDiff;
+    }
     const pinDiff = pinRank(a.bot.id) - pinRank(b.bot.id);
     if (pinDiff !== 0) return pinDiff;
     if (a.waitingUserCount !== b.waitingUserCount) return b.waitingUserCount - a.waitingUserCount;

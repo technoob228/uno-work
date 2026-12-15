@@ -2174,19 +2174,48 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
           : null;
   const openFullScreen = () => {
     if (!active || !fullScreenTarget) return;
+    const activeEnvId = active.environmentId ?? currentChatEnvironmentId ?? null;
+    if (fullScreenTarget.type === "files" || fullScreenTarget.type === "file") {
+      const currentPath = typeof window !== "undefined" ? window.location.pathname : "/";
+      if (!currentPath.startsWith("/files")) {
+        usePanelFilesStore.getState().setReturnTo({
+          pathname: currentPath,
+          environmentId: activeEnvId,
+          threadId: currentChatThreadId,
+        });
+      }
+      // Close the panel so fullscreen Files and panel Files never appear side by side.
+      setOpen(false);
+    }
     closeFile(active.id);
     if (fullScreenTarget.type === "app") {
       openHere({ url: fullScreenTarget.url, name: active.name, icon: active.content || null });
       return;
     }
     if (fullScreenTarget.type === "files") {
-      // The Files screen at the place the tab shows.
+      // The Files screen at the place the tab shows (transferring computer, folder and open file).
       const place = usePanelFilesStore.getState().byTab[active.id] ?? {};
-      void navigate({ to: "/files", search: place });
+      const computer = place.computer ?? (activeEnvId ?? undefined);
+      void navigate({
+        to: "/files",
+        search: {
+          ...(place.place ? {} : { place: "computer" as const }),
+          ...(computer ? { computer } : {}),
+          ...place,
+        },
+      });
       return;
     }
     const folder = fullScreenTarget.path.replace(/\/[^/]*$/, "") || "/";
-    void navigate({ to: "/files", search: { path: folder, file: fullScreenTarget.path } });
+    void navigate({
+      to: "/files",
+      search: {
+        place: "computer",
+        ...(activeEnvId ? { computer: activeEnvId } : {}),
+        path: folder,
+        file: fullScreenTarget.path,
+      },
+    });
   };
 
   const handleOpenAt = (path: string | null) => {
@@ -2356,6 +2385,22 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
           ) : null
         ) : chatDockOn ? (
           <>
+            {/* For Files / file tabs in the panel: an explicit one-click Full screen button
+                that moves the folder and file into fullscreen Files and closes the panel. */}
+            {fullScreenTarget && (fullScreenTarget.type === "files" || fullScreenTarget.type === "file") ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={openFullScreen}
+                aria-label="Open full screen"
+                title="Open in full-screen Files"
+                data-testid="panel-files-expand"
+                className="relative shrink-0 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+              >
+                <ExpandIcon className="size-3.5" />
+                <span className="hidden @xs/panelhead:inline">Full screen</span>
+              </Button>
+            ) : null}
             {/* One full-screen control (D24): the tab over the whole window with the
                 chat at the bottom; "leave the chat" lives in its little menu. */}
             <Button
@@ -2405,15 +2450,22 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
           <>
             {fullScreenTarget ? (
               <Button
-                size="icon-xs"
+                size={fullScreenTarget.type === "files" || fullScreenTarget.type === "file" ? "xs" : "icon-xs"}
                 variant="ghost"
                 onClick={openFullScreen}
                 aria-label="Open full screen"
-                title="Open full screen — leave the chat and give this the whole window"
-                data-testid="preview-open-full-screen"
-                className="relative shrink-0"
+                title="Open full screen — move to Files"
+                data-testid={
+                  fullScreenTarget.type === "files" || fullScreenTarget.type === "file"
+                    ? "panel-files-expand"
+                    : "preview-open-full-screen"
+                }
+                className="relative shrink-0 gap-1 text-xs"
               >
-                <ExpandIcon />
+                <ExpandIcon className="size-3.5" />
+                {fullScreenTarget.type === "files" || fullScreenTarget.type === "file" ? (
+                  <span className="hidden sm:inline">Full screen</span>
+                ) : null}
               </Button>
             ) : null}
             <Button

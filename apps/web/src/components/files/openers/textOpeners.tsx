@@ -40,19 +40,51 @@ const markdownComponents: Components = {
   },
 };
 
+const DOUBLE_ESCAPED_MD_RE = /\\[#*`[\]]|\d+\\\./;
+const GOOGLE_DOCS_ESCAPES_RE = /\\([#*_.`[\]()!+-])/g;
+
+/**
+ * Google Docs exports documents whose text was pasted as raw Markdown with
+ * Heading 1 applied to every paragraph as `# \# Title` / `# 1\. \*\*Bold\*\*`.
+ * When that exact pattern is present across the document, unwrap the bogus
+ * outer `# ` prefix and unescape the Markdown markers so the reader sees the
+ * intended document instead of huge bold raw syntax. Normal Markdown is
+ * returned byte-for-byte unchanged.
+ */
+export function normalizeMarkdownForDisplay(markdown: string): string {
+  const lines = markdown.replaceAll("\r\n", "\n").split("\n");
+  const nonEmpty = lines.filter((line) => line.trim().length > 0);
+  if (nonEmpty.length < 2) return markdown;
+  const h1Lines = nonEmpty.filter((line) => /^#(?:\s|$)/.test(line));
+  if (h1Lines.length < 2 || h1Lines.length / nonEmpty.length < 0.6) return markdown;
+  const escapedCount = h1Lines.filter((line) => DOUBLE_ESCAPED_MD_RE.test(line)).length;
+  if (escapedCount < 2) return markdown;
+  return lines
+    .map((line) => {
+      const trimmed = line.trim();
+      if (trimmed === "#") return "";
+      if (/^#\s+/.test(line)) {
+        return line.slice(2).replaceAll(GOOGLE_DOCS_ESCAPES_RE, "$1");
+      }
+      return line;
+    })
+    .join("\n");
+}
+
 export function MarkdownDocument({ markdown }: { markdown: string }) {
+  const normalized = useMemo(() => normalizeMarkdownForDisplay(markdown), [markdown]);
   return (
     <div className="preview-markdown">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-        {markdown}
+        {normalized}
       </ReactMarkdown>
     </div>
   );
 }
 
 function MarkdownView({ source }: FileViewProps) {
-  const { data, error, isPending } = useFileText(source);
-  if (isPending) return <ViewerLoading />;
+  const { data, error, isPending } = useFileText(source, { keepPrevious: true });
+  if (isPending && data === undefined) return <ViewerLoading />;
   if (error) {
     return (
       <ViewerMessage kind="markdown" title="Couldn't open this file" tone="error">
@@ -60,13 +92,14 @@ function MarkdownView({ source }: FileViewProps) {
       </ViewerMessage>
     );
   }
+  const text = data ?? "";
   return (
     <div className="h-full overflow-y-auto bg-muted/30">
       <Paper>
-        {data.trim().length === 0 ? (
+        {text.trim().length === 0 ? (
           <p className="text-muted-foreground">This document is empty. Press Edit to write.</p>
         ) : (
-          <MarkdownDocument markdown={data} />
+          <MarkdownDocument markdown={text} />
         )}
       </Paper>
     </div>
@@ -74,8 +107,8 @@ function MarkdownView({ source }: FileViewProps) {
 }
 
 function TextView({ source }: FileViewProps) {
-  const { data, error, isPending } = useFileText(source);
-  if (isPending) return <ViewerLoading />;
+  const { data, error, isPending } = useFileText(source, { keepPrevious: true });
+  if (isPending && data === undefined) return <ViewerLoading />;
   if (error) {
     return (
       <ViewerMessage kind={source.kind} title="Couldn't open this file" tone="error">
@@ -83,12 +116,13 @@ function TextView({ source }: FileViewProps) {
       </ViewerMessage>
     );
   }
+  const text = data ?? "";
   if (source.kind === "text") {
     return (
       <div className="h-full overflow-y-auto bg-muted/30">
         <Paper>
           <pre className="font-sans text-[15px] leading-relaxed whitespace-pre-wrap break-words text-foreground">
-            {data || "This file is empty."}
+            {text || "This file is empty."}
           </pre>
         </Paper>
       </div>
@@ -96,7 +130,7 @@ function TextView({ source }: FileViewProps) {
   }
   return (
     <div className="h-full min-h-0">
-      <CodeFileView fileId={`files:${source.path}`} fileName={source.name} content={data} />
+      <CodeFileView fileId={`files:${source.path}`} fileName={source.name} content={text} />
     </div>
   );
 }
