@@ -201,7 +201,7 @@ export function SummonSlot(props: {
               {" "}
               ·{" "}
               {props.appNameForPermissions
-                ? `Enable “${props.appNameForPermissions}” in System Settings`
+                ? `Allow “${props.appNameForPermissions}” in Settings`
                 : PERMISSION_COPY[state.need.kind].why}
             </span>
           </span>

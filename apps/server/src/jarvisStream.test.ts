@@ -237,6 +237,41 @@ describe("Jarvis @CARD & two-stage STT", () => {
     expect(events[2]).toEqual({ type: "delta", text: "Выбери почту ниже." });
   });
 
+  it("extracts @CARD emitted inline after prose without leaking JSON even when streamed char-by-char", () => {
+    const parser = new JarvisDirectiveStreamParser({
+      defaultBotId: "cooper",
+      expectTranscript: false,
+    });
+    const payload =
+      '@ANSWER\nПиши на test@gmail.com или выбери вариант: @CARD {"kind":"choice","id":"c2","question":"Что дальше?","options":[{"label":"Один"},{"label":"Два"}]}\nГотово.';
+    const events: JarvisStreamEvent[] = [];
+    for (const ch of payload) {
+      events.push(...parser.push(ch));
+    }
+    events.push(...parser.flush());
+
+    const cards = events.filter((e) => e.type === "card");
+    const prose = events
+      .filter((e): e is Extract<JarvisStreamEvent, { type: "delta" }> => e.type === "delta")
+      .map((e) => e.text)
+      .join("");
+
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toEqual({
+      type: "card",
+      card: {
+        kind: "choice",
+        id: "c2",
+        question: "Что дальше?",
+        options: [{ label: "Один" }, { label: "Два" }],
+      },
+    });
+    expect(prose).toContain("test@gmail.com");
+    expect(prose).toContain("Готово.");
+    expect(prose).not.toContain("@CARD");
+    expect(prose).not.toContain('"kind"');
+  });
+
   it("uses two-stage Whisper STT before streaming text to DEFAULT_JARVIS_MODEL", async () => {
     const seenUrls: string[] = [];
     const seenModels: string[] = [];

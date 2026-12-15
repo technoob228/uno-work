@@ -476,15 +476,44 @@ export function buildJarvisSystemPrompt(
   return lines.join("\n");
 }
 
+function findBalancedJsonObjectEnd(text: string, openBraceIndex: number): number {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = openBraceIndex; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === "{") {
+      depth += 1;
+    } else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
 /**
  * Parses model tokens incrementally so control headers (`@TRANSCRIPT`,
- * `@ANSWER`, `@DELEGATE`, `@ACTION`) are emitted immediately upon newline and
- * all remaining prose streams with zero buffering.
+ * `@ANSWER`, `@DELEGATE`, `@ACTION`, `@CARD`) are emitted cleanly and
+ * all remaining prose streams with zero unnecessary buffering.
  */
 export class JarvisDirectiveStreamParser {
   private readonly defaultBotId: string;
   private readonly expectTranscript: boolean;
   private buffer = "";
+  private proseTail = "";
   private directiveResolved = false;
   private awaitingOptionalCard = false;
   private transcriptParts: string[] = [];
@@ -504,14 +533,101 @@ export class JarvisDirectiveStreamParser {
     }
   }
 
+  private emitProse(chunk: string, events: JarvisStreamEvent[], isFinal = false): void {
+    if (chunk) {
+      this.proseTail += chunk;
+    }
+    while (this.proseTail.length > 0) {
+      const atIdx = this.proseTail.indexOf("@");
+      if (atIdx === -1) {
+        events.push({ type: "delta", text: this.proseTail });
+        this.proseTail = "";
+        return;
+      }
+      if (atIdx > 0) {
+        events.push({ type: "delta", text: this.proseTail.slice(0, atIdx) });
+        this.proseTail = this.proseTail.slice(atIdx);
+      }
+
+      // proseTail now starts with "@"
+      if (this.proseTail.length < 5) {
+        if ("@CARD".startsWith(this.proseTail)) {
+          if (!isFinal) return;
+          events.push({ type: "delta", text: this.proseTail });
+          this.proseTail = "";
+          return;
+        }
+        events.push({ type: "delta", text: "@" });
+        this.proseTail = this.proseTail.slice(1);
+        continue;
+      }
+
+      if (!this.proseTail.startsWith("@CARD")) {
+        events.push({ type: "delta", text: "@" });
+        this.proseTail = this.proseTail.slice(1);
+        continue;
+      }
+
+      if (this.proseTail.length === 5) {
+        if (!isFinal) return;
+        events.push({ type: "delta", text: this.proseTail });
+        this.proseTail = "";
+        return;
+      }
+
+      const nextChar = this.proseTail[5]!;
+      if (!/[\s{]/.test(nextChar)) {
+        events.push({ type: "delta", text: "@CARD" });
+        this.proseTail = this.proseTail.slice(5);
+        continue;
+      }
+
+      let braceIdx = 5;
+      while (braceIdx < this.proseTail.length && /\s/.test(this.proseTail[braceIdx]!)) {
+        braceIdx += 1;
+      }
+      if (braceIdx >= this.proseTail.length) {
+        if (!isFinal) return;
+        events.push({ type: "delta", text: this.proseTail });
+        this.proseTail = "";
+        return;
+      }
+      if (this.proseTail[braceIdx] !== "{") {
+        events.push({ type: "delta", text: "@CARD" });
+        this.proseTail = this.proseTail.slice(5);
+        continue;
+      }
+
+      const endIdx = findBalancedJsonObjectEnd(this.proseTail, braceIdx);
+      if (endIdx === -1) {
+        if (!isFinal && this.proseTail.length < 16_384) {
+          return;
+        }
+        const fallbackCard = this.parseCardLine(this.proseTail.slice(braceIdx));
+        if (fallbackCard) {
+          events.push({ type: "card", card: fallbackCard });
+        }
+        this.proseTail = "";
+        return;
+      }
+
+      const card = this.parseCardLine(this.proseTail.slice(braceIdx, endIdx + 1));
+      if (card) {
+        events.push({ type: "card", card });
+      }
+      this.proseTail = this.proseTail.slice(endIdx + 1).replace(/^[ \t]*\r?\n?/, "");
+    }
+  }
+
   private drainOptionalCard(events: JarvisStreamEvent[]): boolean {
     while (this.awaitingOptionalCard) {
       const trimmedStart = this.buffer.trimStart();
       if (!trimmedStart) return true;
       if (!trimmedStart.startsWith("@")) {
         this.awaitingOptionalCard = false;
-        events.push({ type: "delta", text: this.buffer });
+        const rest = this.buffer;
         this.buffer = "";
+        this.emitProse(rest, events);
         return false;
       }
       const nlIdx = this.buffer.indexOf("\n");
@@ -527,8 +643,9 @@ export class JarvisDirectiveStreamParser {
         continue;
       }
       this.awaitingOptionalCard = false;
-      events.push({ type: "delta", text: line + (this.buffer ? `\n${this.buffer}` : "") });
+      const combined = line + (this.buffer ? `\n${this.buffer}` : "");
       this.buffer = "";
+      this.emitProse(combined, events);
       return false;
     }
     return false;
@@ -537,7 +654,9 @@ export class JarvisDirectiveStreamParser {
   push(chunk: string): JarvisStreamEvent[] {
     if (!chunk) return [];
     if (this.directiveResolved && !this.awaitingOptionalCard) {
-      return [{ type: "delta", text: chunk }];
+      const events: JarvisStreamEvent[] = [];
+      this.emitProse(chunk, events);
+      return events;
     }
 
     this.buffer += chunk;
@@ -555,8 +674,9 @@ export class JarvisDirectiveStreamParser {
         if (!this.expectTranscript && trimmedStart.length >= 2 && !trimmedStart.startsWith("@")) {
           this.directiveResolved = true;
           events.push({ type: "directive", directive: { kind: "answer" } });
-          events.push({ type: "delta", text: this.buffer });
+          const rest = this.buffer;
           this.buffer = "";
+          this.emitProse(rest, events);
         }
         break;
       }
@@ -589,10 +709,11 @@ export class JarvisDirectiveStreamParser {
         events.push({ type: "directive", directive: { kind: "answer" } });
         const inlineRest = rawLine.slice("@ANSWER".length).trim();
         if (inlineRest) {
-          events.push({ type: "delta", text: inlineRest });
+          this.emitProse(inlineRest, events);
           if (this.buffer) {
-            events.push({ type: "delta", text: this.buffer });
+            const rest = this.buffer;
             this.buffer = "";
+            this.emitProse(rest, events);
           }
         } else {
           this.awaitingOptionalCard = true;
@@ -641,8 +762,9 @@ export class JarvisDirectiveStreamParser {
 
       this.directiveResolved = true;
       events.push({ type: "directive", directive: { kind: "answer" } });
-      events.push({ type: "delta", text: rawLine + (this.buffer ? `\n${this.buffer}` : "") });
+      const combined = rawLine + (this.buffer ? `\n${this.buffer}` : "");
       this.buffer = "";
+      this.emitProse(combined, events);
       break;
     }
 
@@ -659,10 +781,13 @@ export class JarvisDirectiveStreamParser {
       if (remaining.startsWith("@CARD")) {
         const card = this.parseCardLine(remaining.slice("@CARD".length).trim());
         if (card) events.push({ type: "card", card });
+        this.emitProse("", events, true);
         return events;
       }
       if (remaining) {
-        events.push({ type: "delta", text: remaining });
+        this.emitProse(remaining, events, true);
+      } else {
+        this.emitProse("", events, true);
       }
       return events;
     }
@@ -674,6 +799,7 @@ export class JarvisDirectiveStreamParser {
         this.flushTranscriptIfPending(events);
         this.directiveResolved = true;
         events.push({ type: "directive", directive: { kind: "answer" } });
+        this.emitProse("", events, true);
         return events;
       }
       if (remaining.startsWith("@CARD")) {
@@ -682,6 +808,7 @@ export class JarvisDirectiveStreamParser {
         events.push({ type: "directive", directive: { kind: "answer" } });
         const card = this.parseCardLine(remaining.slice("@CARD".length).trim());
         if (card) events.push({ type: "card", card });
+        this.emitProse("", events, true);
         return events;
       }
       if (remaining.startsWith("@DELEGATE")) {
@@ -691,6 +818,7 @@ export class JarvisDirectiveStreamParser {
           type: "directive",
           directive: this.parseDelegateLine(remaining.slice("@DELEGATE".length).trim()),
         });
+        this.emitProse("", events, true);
         return events;
       }
       if (remaining.startsWith("@ACTION")) {
@@ -700,6 +828,7 @@ export class JarvisDirectiveStreamParser {
           type: "directive",
           directive: this.parseActionLine(remaining.slice("@ACTION".length).trim()),
         });
+        this.emitProse("", events, true);
         return events;
       }
       if (remaining.startsWith("@PLAN")) {
@@ -709,6 +838,7 @@ export class JarvisDirectiveStreamParser {
           type: "directive",
           directive: this.parsePlanLine(remaining.slice("@PLAN".length).trim()),
         });
+        this.emitProse("", events, true);
         return events;
       }
       if (remaining.startsWith("@ANSWER")) {
@@ -716,21 +846,17 @@ export class JarvisDirectiveStreamParser {
         this.directiveResolved = true;
         events.push({ type: "directive", directive: { kind: "answer" } });
         const rest = remaining.slice("@ANSWER".length).trim();
-        if (rest) events.push({ type: "delta", text: rest });
+        this.emitProse(rest, events, true);
         return events;
       }
       this.flushTranscriptIfPending(events);
       this.directiveResolved = true;
       events.push({ type: "directive", directive: { kind: "answer" } });
-      if (remaining) {
-        events.push({ type: "delta", text: remaining });
-      }
+      this.emitProse(remaining, events, true);
       return events;
     }
 
-    if (remaining) {
-      events.push({ type: "delta", text: remaining });
-    }
+    this.emitProse(remaining, events, true);
     return events;
   }
 
