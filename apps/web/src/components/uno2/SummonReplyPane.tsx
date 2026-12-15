@@ -149,7 +149,7 @@ export function SummonReplyPane(props: {
             <span>
               {directReply.delegatedBotName
                 ? `Sent to ${directReply.delegatedBotName}`
-                : activeBotName}
+                : activeBotName || "Quick"}
               {typeof directReply.sttMs === "number" ? ` · STT ${directReply.sttMs} ms` : ""}
               {typeof directReply.ttftMs === "number" ? ` · ${directReply.ttftMs} ms` : ""}
               {directReply.streaming ? " · streaming…" : ""}
@@ -164,7 +164,7 @@ export function SummonReplyPane(props: {
                 >
                   Open {directReply.delegatedBotName ?? "bot"}
                 </Button>
-              ) : directReply.transcript || directReply.prompt ? (
+              ) : activeBotName && (directReply.transcript || directReply.prompt) ? (
                 <Button
                   type="button"
                   variant="ghost"

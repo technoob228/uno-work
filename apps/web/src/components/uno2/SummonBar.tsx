@@ -1967,7 +1967,7 @@ export function SummonBar() {
             exchangeBotMessages={exchange.botMessages}
             awaitingSince={awaitingSince}
             taskById={taskById}
-            activeBotName={activeBot?.name ?? "bot"}
+            activeBotName={activeBot?.name ?? ""}
             busy={sending}
             summonBridge={summonBridge}
             onChooseBotCard={handleChooseCardOption}

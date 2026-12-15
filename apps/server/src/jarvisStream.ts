@@ -438,6 +438,10 @@ export function buildJarvisSystemPrompt(
       return `  * ${bot.name} (id: ${bot.id})${bot.role ? ` — ${bot.role}` : ""}${counts ? ` [${counts}]` : ""}`;
     });
     lines.push("- Available bots:", ...botLines);
+  } else {
+    lines.push(
+      '- Bots backend status: UNAVAILABLE right now. Do NOT invent bot names and do NOT ask which bot to pick. Answer quick questions and execute Mac actions directly. If the user asks to delegate a task to a bot or inspect bot history/tasks, reply strictly with one short line: "Боты сейчас недоступны, попробую позже" (or in English: "Bots are unavailable right now, I\'ll try later") and do NOT emit @DELEGATE.',
+    );
   }
   if (context?.needsYou && context.needsYou.length > 0) {
     lines.push(
