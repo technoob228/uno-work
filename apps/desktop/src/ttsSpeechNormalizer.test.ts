@@ -77,6 +77,13 @@ describe("SpeechPhraseChunker", () => {
     expect(chunker.push("Яндекс Почта — скажи.")).toEqual([]);
     expect(chunker.flush()).toBe("Если нужна Яндекс Почта — скажи.");
   });
+  it("splits short leading sentences like 'Готово.' instead of stalling the buffer", () => {
+    const chunker = new SpeechPhraseChunker();
+    expect(
+      chunker.push("Готово. Файл сохранён. Всё проверено. Четвёртая фраза остаётся текстом."),
+    ).toEqual(["Готово.", "Файл сохранён.", "Всё проверено."]);
+    expect(chunker.flush()).toBe("Четвёртая фраза остаётся текстом.");
+  });
 });
 
 describe("createTtsVoiceService spend cap and logging", () => {

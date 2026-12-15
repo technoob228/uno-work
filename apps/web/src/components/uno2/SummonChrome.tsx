@@ -254,7 +254,7 @@ export function SummonTopChrome(props: {
                   <VolumeXIcon className="size-3.5" />
                 )}
               </Button>
-              {voiceReplyEnabled && elevenLabsReady ? (
+              {elevenLabsReady ? (
                 <Button
                   type="button"
                   variant={voicePickerOpen ? "secondary" : "ghost"}
@@ -311,7 +311,7 @@ export function SummonTopChrome(props: {
       </div>
 
       {/* Inline voice picker strip */}
-      {voicePickerOpen && voiceReplyEnabled && elevenLabsReady ? (
+      {voicePickerOpen && elevenLabsReady ? (
         <div
           className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/35 px-3 py-1.5"
           data-testid="summon-voice-picker"

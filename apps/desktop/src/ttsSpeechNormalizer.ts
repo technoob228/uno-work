@@ -329,10 +329,15 @@ export class SpeechPhraseChunker {
   }
 
   private findSplitIndex(buf: string): number {
-    // Prefer crisp sentence boundaries (. ! ? followed by space or newline)
-    const sentenceMatch = buf.match(/^(.*?[.!?…])(?:\s+|\n)/);
-    if (sentenceMatch && sentenceMatch[1] && sentenceMatch[1].trim().length >= (this.emittedAny ? 10 : 8)) {
-      return sentenceMatch[0].length;
+    // Prefer crisp sentence boundaries (. ! ? … followed by whitespace or newline).
+    // Scan past tiny abbreviations (e.g. "т.") rather than giving up on the whole buffer.
+    const minLen = this.emittedAny ? 6 : 4;
+    const sentenceRe = /[.!?…](?:\s+|\n)/g;
+    for (const match of buf.matchAll(sentenceRe)) {
+      const endIdx = (match.index ?? 0) + match[0].length;
+      if (buf.slice(0, endIdx).trim().length >= minLen) {
+        return endIdx;
+      }
     }
     // Line break boundary (e.g. step lists)
     const nlIdx = buf.indexOf("\n");
