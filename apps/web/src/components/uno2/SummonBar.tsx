@@ -16,7 +16,7 @@ import type {
   DesktopSummonEvent,
   DesktopSummonState,
 } from "@t3tools/contracts";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpIcon,
   ChevronDownIcon,
@@ -41,8 +41,11 @@ import {
   useState,
 } from "react";
 
+import { refreshAccountQueries } from "../../account/unoAccount";
+import { isElectron } from "../../env";
 import { useDictation, isDictationSupported } from "../../hooks/useDictation";
 import { readLocalApi } from "../../localApi";
+import { useIsStageChannel } from "../../unoChannel";
 import {
   maxMessageSeq,
   mergeStreamWithOptimistic,
@@ -63,6 +66,7 @@ import { Kbd } from "../ui/kbd";
 import { BotModelLine } from "./AiModelPicker";
 import { BotCards, choiceAnswer } from "./BotCards";
 import { BotMessageContent } from "./BotMessageContent";
+import { DESKTOP_ACCOUNT_STATUS_QUERY_KEY } from "./DesktopSignInGate";
 import { BotThinkingIndicator } from "./FluidBotView";
 import {
   buildScreenActivePanel,
@@ -73,7 +77,7 @@ import {
   resolveSummonBot,
   shouldAutoSendVoice,
 } from "./summonBar.logic";
-import { BotMonogram, QuietButton } from "./uno2Layout";
+import { BotMonogram, PrimaryButton, QuietButton } from "./uno2Layout";
 
 type ScreenCaptureSuccess = Extract<DesktopSummonCaptureResult, { ok: true }>;
 
@@ -87,7 +91,23 @@ const SPACE_PTT_ARM_DELAY_MS = 180;
 export function SummonBar() {
   const summonBridge = typeof window !== "undefined" ? window.desktopBridge?.summon : undefined;
   const queryClient = useQueryClient();
-  const { bots, isLoading: botsLoading } = useFluidBots();
+  const stageChannel = useIsStageChannel();
+  const gateDesktopSignIn =
+    isElectron && stageChannel && Boolean(window.desktopBridge?.unoAccount);
+  const desktopAccountQuery = useQuery({
+    queryKey: DESKTOP_ACCOUNT_STATUS_QUERY_KEY,
+    queryFn: () => window.desktopBridge!.unoAccount!.status(),
+    enabled: gateDesktopSignIn,
+    staleTime: 0,
+  });
+  const refetchDesktopAccount = desktopAccountQuery.refetch;
+  const needsUnoSignIn = gateDesktopSignIn && desktopAccountQuery.data?.signedIn === false;
+  const [signingIn, setSigningIn] = useState(false);
+  const {
+    bots,
+    isLoading: botsLoading,
+    authRequired: botsAuthRequired,
+  } = useFluidBots({ enabled: !needsUnoSignIn });
 
   const [selectedBotId, setSelectedBotId] = useState<string | null>(() => readLastBotId());
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -543,7 +563,10 @@ export function SummonBar() {
         setAwaitingSince(null);
       }
 
-      // Refresh global shortcut labels in background.
+      // Refresh global shortcut labels and desktop sign-in status in background.
+      if (gateDesktopSignIn) {
+        void refetchDesktopAccount();
+      }
       void summonBridge
         .getState()
         .then((next) => setSummonState(next))
@@ -573,7 +596,7 @@ export function SummonBar() {
         void captureScreen("window");
       }
     });
-  }, [captureScreen, dictation, selectedBotId, summonBridge]);
+  }, [captureScreen, dictation, gateDesktopSignIn, refetchDesktopAccount, selectedBotId, summonBridge]);
 
   const handleClose = useCallback(() => {
     if (dictation.state === "recording") {
@@ -801,12 +824,69 @@ export function SummonBar() {
   const isTranscribing = dictation.state === "transcribing";
   const botShortcutsMap = summonState?.shortcuts.botShortcuts ?? {};
 
+  if (needsUnoSignIn) {
+    return (
+      <div ref={containerRef} className="w-full p-3 select-none">
+        <div
+          className="flex items-center justify-between gap-4 rounded-2xl border border-border/90 bg-card/96 px-4 py-3 text-card-foreground shadow-2xl backdrop-blur-xl"
+          data-testid="summon-bar-sign-in"
+        >
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-foreground">Sign in to Uno</p>
+            <p className="text-xs text-muted-foreground">
+              Sign in with your Uno account to use Quick Bar and voice.
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <PrimaryButton
+              type="button"
+              disabled={signingIn}
+              onClick={() => {
+                const bridge = window.desktopBridge?.unoAccount;
+                if (!bridge || signingIn) return;
+                setSigningIn(true);
+                void bridge
+                  .signIn()
+                  .then(async (status) => {
+                    if (status.signedIn) {
+                      await refreshAccountQueries(queryClient, "signed-in");
+                      await desktopAccountQuery.refetch();
+                    }
+                  })
+                  .finally(() => setSigningIn(false));
+              }}
+            >
+              {signingIn ? "Waiting…" : "Sign in to Uno"}
+            </PrimaryButton>
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              aria-label="Close"
+              onClick={handleClose}
+            >
+              <XIcon className="size-3.5" />
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div ref={containerRef} className="w-full p-3 select-none">
       <div
         className="flex flex-col overflow-hidden rounded-2xl border border-border/90 bg-card/96 text-card-foreground shadow-2xl backdrop-blur-xl"
         data-testid="summon-bar"
       >
+        {botsAuthRequired ? (
+          <div className="flex items-center justify-between gap-3 border-b border-border/70 px-3.5 py-2 text-xs text-muted-foreground">
+            <span>Connect your bots in Uno Work to send messages here.</span>
+            <QuietButton type="button" onClick={handleOpenInMain}>
+              Open Uno Work
+            </QuietButton>
+          </div>
+        ) : null}
         {/* Top strip: bot selector + live indicators + Open in Uno Work */}
         <div className="drag-region flex items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
           <div className="no-drag flex min-w-0 items-center gap-2">

@@ -144,6 +144,42 @@ const ALLOWED: ReadonlyArray<{ method: string; pattern: RegExp; query?: RegExp }
   { method: "GET", pattern: /^\/api\/v1\/ops-gate\/inbox$/ },
   { method: "POST", pattern: /^\/api\/v1\/ops-gate\/inbox\/\d{1,12}\/(deny|close)$/ },
   { method: "POST", pattern: /^\/api\/v1\/ops-gate\/inbox\/freeze$/ },
+  // Uno Work 2.0 AI Sources, routing policy & personal cloud session (mirrors
+  // `isAISourcesPath` in the console's work_interface allowlist).
+  { method: "GET", pattern: /^\/api\/v1\/ai\/sources$/ },
+  { method: "POST", pattern: /^\/api\/v1\/ai\/sources$/ },
+  { method: "PUT", pattern: /^\/api\/v1\/ai\/sources\/policy$/ },
+  { method: "POST", pattern: /^\/api\/v1\/ai\/sources\/chat$/ },
+  { method: "GET", pattern: /^\/api\/v1\/ai\/sources\/token-vm$/ },
+  { method: "POST", pattern: /^\/api\/v1\/ai\/sources\/token-vm$/ },
+  { method: "POST", pattern: /^\/api\/v1\/ai\/sources\/token-vm\/session$/ },
+  {
+    method: "PATCH",
+    pattern: /^\/api\/v1\/ai\/sources\/(?!(?:policy|chat|scoped-tokens|token-vm)$)[A-Za-z0-9_-]{1,64}$/,
+  },
+  {
+    method: "DELETE",
+    pattern: /^\/api\/v1\/ai\/sources\/(?!(?:policy|chat|scoped-tokens|token-vm)$)[A-Za-z0-9_-]{1,64}$/,
+  },
+  {
+    method: "POST",
+    pattern:
+      /^\/api\/v1\/ai\/sources\/(?!(?:policy|chat|scoped-tokens|token-vm)\/)[A-Za-z0-9_-]{1,64}\/report-quota$/,
+  },
+  // Account-level connectors (Gmail, Drive, Notion, GitHub).
+  { method: "GET", pattern: /^\/api\/v1\/work\/connectors$/ },
+  { method: "POST", pattern: /^\/api\/v1\/work\/connectors\/[a-z0-9_-]{1,32}\/(start|call)$/ },
+  { method: "DELETE", pattern: /^\/api\/v1\/work\/connectors\/[a-z0-9_-]{1,32}$/ },
+  // Clean IP and custom proxies (Network settings).
+  { method: "GET", pattern: /^\/api\/v1\/exit-ip$/ },
+  { method: "POST", pattern: /^\/api\/v1\/exit-ip\/addresses\/\d+\/replace$/ },
+  { method: "GET", pattern: /^\/api\/v1\/proxies$/ },
+  { method: "POST", pattern: /^\/api\/v1\/proxies$/ },
+  { method: "DELETE", pattern: /^\/api\/v1\/proxies\/[A-Za-z0-9_-]{1,64}$/ },
+  { method: "POST", pattern: /^\/api\/v1\/proxies\/[A-Za-z0-9_-]{1,64}\/check$/ },
+  { method: "PUT", pattern: /^\/api\/v1\/boxes\/\d+\/exit-ip$/ },
+  { method: "GET", pattern: /^\/api\/v1\/boxes\/\d+\/egress-proxy$/ },
+  { method: "PUT", pattern: /^\/api\/v1\/boxes\/\d+\/egress-proxy$/ },
 ];
 
 export function isAllowedAccountRequest(method: string, path: string): boolean {

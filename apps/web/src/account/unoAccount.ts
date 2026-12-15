@@ -150,8 +150,8 @@ export function resetAccountAuthMeCache(): void {
   authMeShared = null;
 }
 
-/** Query roots that hold answers from the Uno account (menus, Settings, Security, computers). */
-const ACCOUNT_QUERY_ROOTS = [["workspace"], ["account"], ["computers"], ["myComputer"]] as const;
+/** Query roots that hold answers from the Uno account (menus, Settings, Security, computers, Work 2.0). */
+const ACCOUNT_QUERY_ROOTS = [["workspace"], ["account"], ["computers"], ["myComputer"], ["uno2"]] as const;
 
 /**
  * The interface signed in or out: forget the shared /auth/me answer and every

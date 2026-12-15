@@ -18,6 +18,8 @@
  *
  * @module uno2/fluidBotsClient
  */
+import { isElectron } from "../env";
+import { isStageChannel } from "../unoChannel";
 import { isWebApp } from "../webMode";
 import type { FluidBotsClient } from "./fluidBotsApi";
 import { createDemoFluidBotsStore } from "./fluidBotsDemo";
@@ -54,6 +56,7 @@ export { createDemoFluidBotsStore } from "./fluidBotsDemo";
 export const FLUID_BOTS_URL_STORAGE_KEY = "uno2:fluid-bots-url";
 export const FLUID_BOTS_KEY_STORAGE_KEY = "uno2:fluid-bots-key";
 export const FLUID_BOTS_PROXY_PATH = "/_bots";
+export const STAGE_DESKTOP_FLUID_BOTS_URL = "https://uno-fluid-bot.spark.uno4.me";
 export const FLUID_BOTS_REQUEST_TIMEOUT_MS = 180_000;
 
 /** Auth headers shared by JSON requests and authenticated artifact fetches. */
@@ -275,10 +278,17 @@ export function resolveFluidBotsBaseUrl(explicit?: string | null): string | null
   );
   if (fromEnv) return fromEnv;
 
-  return defaultProxyBaseUrl({
+  const proxyBase = defaultProxyBaseUrl({
     hostname: typeof window !== "undefined" ? (window.location?.hostname ?? "") : "",
     webApp: isWebApp,
   });
+  if (proxyBase) return proxyBase;
+
+  if (isElectron && isStageChannel() && !isDemoModeRequested()) {
+    return STAGE_DESKTOP_FLUID_BOTS_URL;
+  }
+
+  return null;
 }
 
 /**

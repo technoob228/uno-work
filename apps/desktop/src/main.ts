@@ -275,6 +275,7 @@ const desktopAppBranding: DesktopAppBranding = resolveDesktopAppBranding({
   isDevelopment,
   appVersion: app.getVersion(),
   flavor: DESKTOP_FLAVOR,
+  displayNameOverride: process.env.UNO_WORK_WINDOW_TITLE,
 });
 const APP_DISPLAY_NAME = desktopAppBranding.displayName;
 const APP_USER_MODEL_ID = DESKTOP_IDENTITY.appUserModelId;
@@ -1342,7 +1343,11 @@ function resolveResourcePath(fileName: string): string | null {
 }
 
 function resolveIconPath(ext: "ico" | "icns" | "png"): string | null {
-  if (isDevelopment && process.platform === "darwin" && ext === "png") {
+  if (
+    (isDevelopment || DESKTOP_FLAVOR === "stage") &&
+    process.platform === "darwin" &&
+    ext === "png"
+  ) {
     const developmentDockIconPath = Path.join(
       ROOT_DIR,
       "assets",

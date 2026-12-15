@@ -223,6 +223,7 @@ export function resolveFeatureFlag(
   key: FeatureFlagKey,
   stage = isStageChannel(),
 ): boolean {
+  if (key === "unoWorkV2" && stage) return true;
   const legacyKey = LEGACY_FEATURE_FLAG_KEYS[key];
   return (
     stored?.[key] ??

@@ -25,11 +25,13 @@ export function resolveDesktopAppBranding(input: {
   readonly isDevelopment: boolean;
   readonly appVersion: string;
   readonly flavor?: DesktopFlavor;
+  readonly displayNameOverride?: string | undefined;
 }): DesktopAppBranding {
   const stageLabel = resolveDesktopAppStageLabel(input);
+  const override = input.displayNameOverride?.trim();
   return {
     baseName: APP_BASE_NAME,
     stageLabel,
-    displayName: `${APP_BASE_NAME} (${stageLabel})`,
+    displayName: override || `${APP_BASE_NAME} (${stageLabel})`,
   };
 }

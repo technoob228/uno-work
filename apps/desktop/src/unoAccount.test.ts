@@ -158,6 +158,21 @@ describe("UnoAccountService", () => {
     expect(isAllowedAccountRequest("GET", "/api/v1/account/resume")).toBe(true);
     expect(isAllowedAccountRequest("POST", "/api/v1/account/resume")).toBe(false);
     expect(isAllowedAccountRequest("PUT", "/api/v1/account/goal")).toBe(true);
+    // Uno Work 2.0 AI Sources, cloud session, connectors & clean IP.
+    expect(isAllowedAccountRequest("GET", "/api/v1/ai/sources")).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources")).toBe(true);
+    expect(isAllowedAccountRequest("PATCH", "/api/v1/ai/sources/aisrc_123")).toBe(true);
+    expect(isAllowedAccountRequest("DELETE", "/api/v1/ai/sources/aisrc_123")).toBe(true);
+    expect(isAllowedAccountRequest("PUT", "/api/v1/ai/sources/policy")).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources/aisrc_123/report-quota")).toBe(true);
+    expect(isAllowedAccountRequest("GET", "/api/v1/ai/sources/token-vm")).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources/token-vm")).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources/token-vm/session")).toBe(true);
+    expect(isAllowedAccountRequest("DELETE", "/api/v1/ai/sources/policy")).toBe(false);
+    expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources/scoped-tokens")).toBe(false);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/connectors")).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/connectors/gmail/start")).toBe(true);
+    expect(isAllowedAccountRequest("GET", "/api/v1/exit-ip")).toBe(true);
     expect(isAllowedAccountRequest("DELETE", "/api/v1/account/goal")).toBe(false);
     // Machine class (19.11): read only — the class goes with the launch.
     expect(isAllowedAccountRequest("GET", "/api/v1/account/machine-class")).toBe(true);

@@ -10,7 +10,7 @@ import {
   useNavigate,
 } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
-import { QueryClient, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { APP_DISPLAY_NAME } from "../branding";
 import { hideBootShell } from "../lib/bootShell";
@@ -92,8 +92,12 @@ import { hasWorkIntent } from "../unoai/workIntent";
 // `?agent=claude|codex` from /enter is read when this module loads, before
 // any redirect drops it (Home opens that CLI's sign-in: HomeAgentSignIn).
 import "../unoai/arrivedAgent";
-import { setServerUpdateChannel } from "../unoChannel";
+import { isStageChannel, setServerUpdateChannel, useIsStageChannel } from "../unoChannel";
 import { uno2QueryKeys } from "../uno2/useUno2Data";
+import {
+  DESKTOP_ACCOUNT_STATUS_QUERY_KEY,
+  DesktopSignInGate,
+} from "../components/uno2/DesktopSignInGate";
 
 export const Route = createRootRouteWithContext<{
   queryClient: QueryClient;
@@ -149,8 +153,11 @@ export const Route = createRootRouteWithContext<{
     // (already cleared) load promise — `throw undefined`, uncaught, and React
     // unmounted the whole app. That was the blank first visit that a reload
     // "fixed". RootRouteView navigates instead.
+    const skipDesktopStageOnboarding =
+      isElectron && isStageChannel() && Boolean(window.desktopBridge?.unoAccount);
     const needsOnboarding =
       authGateState.status === "authenticated" &&
+      !skipDesktopStageOnboarding &&
       !getClientSettings().onboardingCompleted &&
       // A Uno AI chat moving here / the console's first message / the console's
       // "Upload a project" (?do=upload): straight to Home, which acts on it.
@@ -191,14 +198,30 @@ function RootRouteView() {
 function RootRouteScreens() {
   const pathname = useLocation({ select: (location) => location.pathname });
   const lifecycleOn = useComputersLifecycleOn();
+  const stageChannel = useIsStageChannel();
   const context = Route.useRouteContext();
   const { authGateState } = context;
+  const useDesktopStageSignInGate =
+    isElectron &&
+    stageChannel &&
+    Boolean(window.desktopBridge?.unoAccount) &&
+    pathname !== "/summon" &&
+    pathname !== "/pair";
+  const desktopAccountQuery = useQuery({
+    queryKey: DESKTOP_ACCOUNT_STATUS_QUERY_KEY,
+    queryFn: () => window.desktopBridge!.unoAccount!.status(),
+    enabled: useDesktopStageSignInGate,
+    staleTime: 0,
+  });
   // The context is computed when the app loads; finishing the welcome screen
   // flips the live setting, which wins (otherwise the first navigation after
   // the welcome bounced back to it).
   const onboardingCompleted = useSettings((settings) => settings.onboardingCompleted);
   const needsOnboarding =
-    "needsOnboarding" in context && context.needsOnboarding === true && !onboardingCompleted;
+    !useDesktopStageSignInGate &&
+    "needsOnboarding" in context &&
+    context.needsOnboarding === true &&
+    !onboardingCompleted;
   const primaryEnvironmentAuthenticated = authGateState.status === "authenticated";
 
   // The first real screen is in this commit: the index.html splash goes
@@ -218,6 +241,23 @@ function RootRouteScreens() {
 
   if (authGateState.status === "account-only") {
     return <LiteRoot />;
+  }
+
+  if (useDesktopStageSignInGate) {
+    if (desktopAccountQuery.isPending) {
+      return <SplashScreen />;
+    }
+    if (desktopAccountQuery.data?.signedIn !== true) {
+      return (
+        <ToastProvider>
+          <AnchoredToastProvider>
+            {primaryEnvironmentAuthenticated ? <ServerStateBootstrap /> : null}
+            <EnvironmentConnectionManagerBootstrap />
+            <DesktopSignInGate onSignedIn={() => void desktopAccountQuery.refetch()} />
+          </AnchoredToastProvider>
+        </ToastProvider>
+      );
+    }
   }
 
   // In the browser the welcome screen is a step of the in-app setup (the
