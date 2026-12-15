@@ -5362,7 +5362,7 @@ export default function Sidebar() {
           )}
           <SidebarFooter className="gap-1 px-[var(--sidebar-content-inset)] py-1 empty:hidden">
             <SidebarThreadUndoNotice />
-            <SidebarUpdatePill />
+            {unoWorkV2 ? null : <SidebarUpdatePill />}
           </SidebarFooter>
           {showPanel
             ? createPortal(
@@ -5634,7 +5634,7 @@ export default function Sidebar() {
       )}
       <SidebarFooter className="gap-1 px-[var(--sidebar-content-inset)] py-1.5">
         <SidebarThreadUndoNotice />
-        <SidebarUpdatePill />
+        {unoWorkV2 ? null : <SidebarUpdatePill />}
       </SidebarFooter>
 
       {sharedDialogs}
