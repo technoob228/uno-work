@@ -274,7 +274,10 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
 
     if (process.platform === "darwin") {
       win.setAlwaysOnTop(true, "floating");
-      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      win.setVisibleOnAllWorkspaces(true, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true,
+      });
     } else {
       win.setAlwaysOnTop(true, "pop-up-menu");
     }
@@ -392,7 +395,10 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
 
     positionAtTopCenter(win, currentHeight);
     if (process.platform === "darwin") {
-      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      win.setVisibleOnAllWorkspaces(true, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true,
+      });
     }
     win.show();
     win.focus();
