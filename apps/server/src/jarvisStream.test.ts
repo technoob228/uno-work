@@ -81,6 +81,22 @@ describe("JarvisDirectiveStreamParser", () => {
     ]);
   });
 
+  it("handles voice responses where @TRANSCRIPT is on its own line before the text", () => {
+    const parser = new JarvisDirectiveStreamParser({
+      defaultBotId: "cooper",
+      expectTranscript: true,
+    });
+    const events: JarvisStreamEvent[] = [
+      ...parser.push("@TRANSCRIPT\nWhat is 9 times 6?\n@ANSWER\n54"),
+      ...parser.flush(),
+    ];
+    expect(events).toEqual([
+      { type: "transcript", text: "What is 9 times 6?" },
+      { type: "directive", directive: { kind: "answer" } },
+      { type: "delta", text: "54" },
+    ]);
+  });
+
   it("handles voice responses where line 1 omits @TRANSCRIPT before @ANSWER", () => {
     const parser = new JarvisDirectiveStreamParser({
       defaultBotId: "cooper",

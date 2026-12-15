@@ -309,8 +309,8 @@ export class JarvisDirectiveStreamParser {
 
       if (rawLine.startsWith("@TRANSCRIPT")) {
         const transcript = cleanTranscriptText(rawLine.slice("@TRANSCRIPT".length));
-        this.transcriptEmitted = true;
         if (transcript) {
+          this.transcriptEmitted = true;
           events.push({ type: "transcript", text: transcript });
         }
         continue;
