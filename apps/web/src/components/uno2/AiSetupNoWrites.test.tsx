@@ -93,7 +93,8 @@ vi.mock("../myuno/myUnoQueries", () => ({
 }));
 
 const { UnifiedAiSettings } = await import("./UnifiedAiSettings");
-const { BotModelLine } = await import("./AiModelPicker");
+const { BotModelLine, modelCaption } = await import("./AiModelPicker");
+const { BotSettingsBody } = await import("./BotSettingsSheet");
 const { uno2QueryKeys } = await import("../../uno2/useUno2Data");
 const { DEFAULT_ACCOUNT_AI_PREFS, FOLLOWS_ACCOUNT_NOTE } = await import("../../uno2/aiSetup.logic");
 const { useAccountAiPrefsStore, useAccountAiSetup, useFollowingBotsWriter } =
@@ -199,6 +200,40 @@ describe("opening an AI screen writes nothing", () => {
     expect(writes()).toEqual([]);
     // Each bot keeps what it runs on; "Same as account" is a choice, not done for it.
     expect(html).toContain("Opus 5.5");
+  });
+});
+
+describe("a bot's settings sheet, opened, writes nothing", () => {
+  it("renders every bot's settings and its effects without a single request to change a bot", async () => {
+    const html = open(
+      <>
+        {BOTS.map((item) => (
+          <BotSettingsBody key={item.id} bot={item} />
+        ))}
+      </>,
+    );
+    await Promise.resolve();
+    expect(writes()).toEqual([]);
+    expect(html).toContain('data-testid="bot-routing-pick-work"');
+  });
+});
+
+describe("the caption under a message box", () => {
+  it("says only who talks to you, by model — the plan stays in its menu", () => {
+    const html = open(<BotModelLine bot={BOTS[2]!} />);
+    expect(html).toContain("Talking to you · Opus 5.5");
+    expect(html).not.toMatch(/>Opus 5\.5 · /);
+    expect(
+      modelCaption({
+        chat: {
+          role: "chat",
+          model: { id: "m", label: "Fable 5.2" } as never,
+          source: "uno",
+          sourceLabel: "Uno AI",
+          auto: true,
+        },
+      }),
+    ).toBe("Talking to you · Fable 5.2");
   });
 });
 

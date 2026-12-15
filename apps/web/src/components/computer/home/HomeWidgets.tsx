@@ -62,6 +62,7 @@ import {
   type HomeFixedBlockId,
   type HomeLayoutAction,
 } from "./homeLayout";
+import type { HomeBlockWidth } from "./homeBlockSize";
 import type { HomeWidgetId } from "./homeModel";
 
 export interface WidgetMeta {
@@ -179,12 +180,27 @@ export type HomeGridAction<Id extends string> =
   | { readonly type: "move"; readonly from: Id; readonly to: Id }
   | { readonly type: "remove"; readonly id: Id };
 
+/**
+ * Work 2.0's Home sizes: two columns, each block a half or the whole row
+ * (homeBlockSize.ts), picked in Customize; one column on a narrow screen.
+ */
+export interface HomeGridSizing<Id extends string> {
+  readonly widthOf: (id: Id) => HomeBlockWidth;
+  readonly onResize: (id: Id, width: HomeBlockWidth) => void;
+}
+
+const HALVES_SPAN_CLASS: Record<HomeBlockWidth, string> = {
+  half: "col-span-1",
+  full: "col-span-1 md:col-span-2",
+};
+
 export function HomeWidgetGrid<Id extends string = HomeBlockId>({
   blocks,
   editing,
   dispatch,
   metaOf,
   render,
+  sizing,
 }: {
   blocks: ReadonlyArray<Id>;
   editing: boolean;
@@ -192,6 +208,8 @@ export function HomeWidgetGrid<Id extends string = HomeBlockId>({
   metaOf: (id: Id) => WidgetMeta;
   /** The block's body and an optional link at the right of its title. */
   render: (id: Id) => { body: ReactNode; action?: ReactNode };
+  /** Work 2.0: halves and whole rows the person picks (the classic Home: the 4-column grid). */
+  sizing?: HomeGridSizing<Id>;
 }) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -208,11 +226,18 @@ export function HomeWidgetGrid<Id extends string = HomeBlockId>({
     <DndContext sensors={sensors} collisionDetection={pointerFirst} onDragEnd={onDragEnd}>
       <SortableContext items={[...blocks]} strategy={rectSortingStrategy}>
         <div
-          className="grid grid-flow-row-dense grid-cols-2 gap-x-4 gap-y-6 md:grid-cols-4"
+          className={
+            sizing
+              ? // In order, no dense packing: two halves share a row, a whole row stands alone.
+                "grid grid-cols-1 gap-x-4 gap-y-5 md:grid-cols-2"
+              : "grid grid-flow-row-dense grid-cols-2 gap-x-4 gap-y-6 md:grid-cols-4"
+          }
           data-testid="home-widgets"
+          data-sizing={sizing ? "halves" : undefined}
         >
           {blocks.map((id) => {
             const { body, action } = render(id);
+            const width = sizing?.widthOf(id);
             return (
               <WidgetFrame
                 key={id}
@@ -221,6 +246,12 @@ export function HomeWidgetGrid<Id extends string = HomeBlockId>({
                 editing={editing}
                 action={action}
                 onRemove={() => dispatch({ type: "remove", id })}
+                {...(sizing && width
+                  ? {
+                      width,
+                      onResize: (next: HomeBlockWidth) => sizing.onResize(id, next),
+                    }
+                  : {})}
               >
                 {body}
               </WidgetFrame>
@@ -238,6 +269,8 @@ function WidgetFrame({
   editing,
   action,
   onRemove,
+  width,
+  onResize,
   children,
 }: {
   id: string;
@@ -245,6 +278,9 @@ function WidgetFrame({
   editing: boolean;
   action?: ReactNode;
   onRemove: () => void;
+  /** Work 2.0: the block's width, and the switch that changes it in Customize. */
+  width?: HomeBlockWidth;
+  onResize?: (width: HomeBlockWidth) => void;
   children: ReactNode;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -252,12 +288,14 @@ function WidgetFrame({
     disabled: !editing,
   });
   const removable = meta.removable !== false;
+  const spanClass = width ? HALVES_SPAN_CLASS[width] : SPAN_CLASS[meta.span];
   if (meta.bare && !editing) {
     return (
       <div
         ref={setNodeRef}
         data-testid={`home-widget-${id}`}
-        className={cn("flex min-w-0 flex-col gap-2.5", SPAN_CLASS[meta.span], meta.bareClassName)}
+        data-width={width}
+        className={cn("@container flex min-w-0 flex-col gap-2.5", spanClass, meta.bareClassName)}
       >
         {id === "continue" ? <h2 className="text-sm font-semibold">{meta.title}</h2> : null}
         {children}
@@ -271,11 +309,12 @@ function WidgetFrame({
       // scale would squash a full-width block into a small slot mid-drag.
       style={{ transform: CSS.Translate.toString(transform), transition }}
       data-testid={`home-widget-${id}`}
+      data-width={width}
       aria-label={meta.title}
       className={cn(
-        "group/widget relative flex min-w-0 flex-col gap-3 rounded-2xl p-4",
+        "@container group/widget relative flex min-w-0 flex-col gap-3 rounded-2xl p-4",
         meta.bare ? "bg-transparent" : "border border-border/70 bg-card shadow-xs/5",
-        SPAN_CLASS[meta.span],
+        spanClass,
         editing && "cursor-grab border border-dashed border-primary/40",
         isDragging && "z-10 cursor-grabbing bg-background shadow-xl",
       )}
@@ -288,6 +327,9 @@ function WidgetFrame({
         <div className="ml-auto flex min-w-0 items-center gap-1 text-xs font-normal text-muted-foreground">
           {editing ? (removable ? null : "Can move, can't be removed") : action}
         </div>
+        {editing && width && onResize ? (
+          <WidthSwitch id={id} title={meta.title} width={width} onResize={onResize} />
+        ) : null}
         {editing && removable ? (
           <button
             type="button"
@@ -305,6 +347,58 @@ function WidgetFrame({
         {children}
       </div>
     </section>
+  );
+}
+
+const WIDTH_OPTIONS: ReadonlyArray<{
+  readonly width: HomeBlockWidth;
+  readonly label: string;
+  readonly short: string;
+}> = [
+  { width: "half", label: "Half the row", short: "Half" },
+  { width: "full", label: "Whole row", short: "Full" },
+];
+
+/** Customize: a block's width — a half or the whole row — in two small toggles. */
+function WidthSwitch(props: {
+  id: string;
+  title: string;
+  width: HomeBlockWidth;
+  onResize: (width: HomeBlockWidth) => void;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={`${props.title} width`}
+      className="flex shrink-0 items-center gap-0.5 rounded-full bg-muted p-0.5"
+      onPointerDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      {WIDTH_OPTIONS.map((option) => {
+        const on = props.width === option.width;
+        return (
+          <button
+            key={option.width}
+            type="button"
+            aria-pressed={on}
+            aria-label={`${option.label}: ${props.title}`}
+            title={option.label}
+            onClick={() => {
+              if (!on) props.onResize(option.width);
+            }}
+            data-testid={`home-size-${option.width}-${props.id}`}
+            className={cn(
+              "flex h-5 items-center justify-center rounded-full px-2 text-2xs font-medium transition-colors",
+              on
+                ? "bg-background text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {option.short}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

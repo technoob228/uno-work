@@ -1,22 +1,22 @@
 /**
- * Advanced (folded) of a bot's Settings: everything typed by hand rather than
- * picked — its instructions as text (role, character, duties), the folders of
- * its projects on a computer, the way it goes online (its computer's
- * own way, or Uno's in Uno cloud — the bot's own AI plan pick waits behind
- * `BOT_OWN_AI_CONNECTION`), Import and Delete (asks first). Which model does
- * what is only in "How it works" — the bot's older extra rules stay on the
- * bot untouched but are no second routing screen (Misha 14.12).
+ * The quiet end of a bot's settings: "What this bot should know" — its
+ * instructions, one line with their first words until opened in place — and
+ * Delete bot (asks first).
+ *
+ * The instructions are the bot's `role` text. A bot that also has a
+ * character or duties (older bots, imports) shows them under it once opened,
+ * so nothing it was told is hidden from the person; a bot without them gets
+ * one field. Folders, the way it goes online and Import used to sit here —
+ * gone from the screen (Misha 15.12), their data left on the bot.
  *
  * @module components/uno2/BotSettingsAdvanced
  */
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronDownIcon, ChevronRightIcon, PlusIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 
-import { BOT_OWN_AI_CONNECTION, withBotConnection } from "../../uno2/botRouting.logic";
-import { type BotConnectionChoice, botConnectionValue } from "../../uno2/connectionExits.logic";
 import type { BotProfile } from "../../uno2/types";
-import { useBotMutations, useConnectedComputers } from "../../uno2/useUno2Data";
+import { useBotMutations } from "../../uno2/useUno2Data";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -30,15 +30,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
-import { ImportHermesDialog } from "./BotDialogs";
-import {
-  botComputer,
-  ExitPicker,
-  pickConnectionExit,
-  useBotConnectionExit,
-} from "./NetworkConnectionRows";
-import { useAiPlans } from "./BotSettingsChoices";
-import { PrimaryButton, QuietButton, TextAction, Uno2Row, Uno2Section } from "./uno2Layout";
+import { PrimaryButton, TextAction, Uno2Section } from "./uno2Layout";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -48,9 +40,17 @@ const splitLines = (text: string) =>
     .map((item) => item.trim())
     .filter(Boolean);
 
-function InstructionsForm(props: { readonly bot: BotProfile }) {
+/** The folded line: the instructions' first words, or what to do when there are none. */
+export function knowledgePreview(text: string, max = 90): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (!flat) return "Nothing yet — tell it about you and your work";
+  return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
+}
+
+export function BotKnowledgeField(props: { readonly bot: BotProfile }) {
   const { bot } = props;
   const { updateBot } = useBotMutations();
+  const [open, setOpen] = useState(false);
   const [role, setRole] = useState(bot.role);
   const [character, setCharacter] = useState(bot.character ?? "");
   const [duties, setDuties] = useState((bot.duties ?? []).join("\n"));
@@ -63,6 +63,7 @@ function InstructionsForm(props: { readonly bot: BotProfile }) {
     setDuties(savedDuties);
   }, [bot.role, bot.character, savedDuties]);
 
+  const hasMore = Boolean((bot.character ?? "").trim() || savedDuties.trim());
   const dirty = role !== bot.role || character !== (bot.character ?? "") || duties !== savedDuties;
 
   const save = async (event: FormEvent) => {
@@ -71,312 +72,93 @@ function InstructionsForm(props: { readonly bot: BotProfile }) {
     try {
       await updateBot.mutateAsync({
         botId: bot.id,
-        patch: { role: role.trim(), character: character.trim(), duties: splitLines(duties) },
+        patch: hasMore
+          ? { role: role.trim(), character: character.trim(), duties: splitLines(duties) }
+          : { role: role.trim() },
       });
       toastManager.add({ type: "success", title: "Saved" });
+      setOpen(false);
     } catch (error) {
       toastManager.add({ type: "error", title: "Not saved", description: errorText(error) });
     }
   };
 
   return (
-    <form
-      onSubmit={(event) => void save(event)}
-      className="flex flex-col gap-4 p-5"
-      data-testid="bot-advanced-instructions"
-    >
-      <label className="flex flex-col gap-1.5 text-xs font-medium text-foreground">
-        What it does
-        <Textarea value={role} onChange={(event) => setRole(event.target.value)} rows={3} />
-      </label>
-      <label className="flex flex-col gap-1.5 text-xs font-medium text-foreground">
-        <span>
-          Character <span className="font-normal text-muted-foreground">how it talks</span>
-        </span>
-        <Input
-          value={character}
-          onChange={(event) => setCharacter(event.target.value)}
-          placeholder="Direct · Brief"
-        />
-      </label>
-      <label className="flex flex-col gap-1.5 text-xs font-medium text-foreground">
-        <span>
-          Duties <span className="font-normal text-muted-foreground">one per line</span>
-        </span>
-        <Textarea value={duties} onChange={(event) => setDuties(event.target.value)} rows={3} />
-      </label>
-      <div className="flex justify-end">
-        <PrimaryButton type="submit" disabled={updateBot.isPending || !dirty || !role.trim()}>
-          {updateBot.isPending ? "Saving…" : "Save"}
-        </PrimaryButton>
-      </div>
-    </form>
-  );
-}
-
-type FolderRow = { readonly key: number; readonly project: string; readonly path: string };
-
-const foldersOf = (paths: BotProfile["workspace_paths"]): FolderRow[] =>
-  Object.entries(paths ?? {}).map(([project, path], index) => ({ key: index, project, path }));
-
-function FoldersForm(props: { readonly bot: BotProfile }) {
-  const { bot } = props;
-  const { updateBot } = useBotMutations();
-  const [rows, setRows] = useState<FolderRow[]>(() => foldersOf(bot.workspace_paths));
-  const [nextKey, setNextKey] = useState(() => rows.length);
-
-  const savedFolders = JSON.stringify(bot.workspace_paths ?? {});
-  useEffect(() => {
-    setRows(foldersOf(JSON.parse(savedFolders) as BotProfile["workspace_paths"]));
-  }, [savedFolders]);
-
-  const typedFolders = (list: readonly FolderRow[]) =>
-    JSON.stringify(
-      Object.fromEntries(
-        list
-          .map((row) => [row.project.trim(), row.path.trim()] as const)
-          .filter(([project, path]) => project && path),
-      ),
-    );
-  // Bright only with something to save: an untouched list is not a call to action.
-  const dirty = typedFolders(rows) !== savedFolders;
-
-  const edit = (key: number, change: Partial<Omit<FolderRow, "key">>) =>
-    setRows((prev) => prev.map((row) => (row.key === key ? { ...row, ...change } : row)));
-
-  const save = async (event: FormEvent) => {
-    event.preventDefault();
-    const workspace_paths = Object.fromEntries(
-      rows
-        .map((row) => [row.project.trim(), row.path.trim()] as const)
-        .filter(([project, path]) => project && path),
-    );
-    try {
-      await updateBot.mutateAsync({ botId: bot.id, patch: { workspace_paths } });
-      toastManager.add({ type: "success", title: "Saved" });
-    } catch (error) {
-      toastManager.add({ type: "error", title: "Not saved", description: errorText(error) });
-    }
-  };
-
-  return (
-    <form
-      onSubmit={(event) => void save(event)}
-      className="flex flex-col gap-2.5 p-5"
-      data-testid="bot-advanced-folders"
-    >
-      {rows.length === 0 ? (
-        <p className="text-[13px] text-muted-foreground">
-          No folders. The bot finds a project's folder by itself.
-        </p>
-      ) : null}
-      {rows.map((row) => (
-        <div key={row.key} className="flex items-center gap-2">
-          <Input
-            aria-label="Project"
-            value={row.project}
-            onChange={(event) => edit(row.key, { project: event.target.value })}
-            placeholder="Project"
-            className="w-36 shrink-0"
-          />
-          <Input
-            aria-label="Folder"
-            value={row.path}
-            onChange={(event) => edit(row.key, { path: event.target.value })}
-            placeholder="~/projects/…"
-            className="min-w-0 flex-1 font-mono"
-          />
-          <TextAction
-            aria-label="Remove folder"
-            onClick={() => setRows((prev) => prev.filter((item) => item.key !== row.key))}
-          >
-            <XIcon />
-          </TextAction>
-        </div>
-      ))}
-      <div className="flex items-center justify-between gap-3">
-        <TextAction
-          onClick={() => {
-            setRows((prev) => [...prev, { key: nextKey, project: "", path: "" }]);
-            setNextKey((key) => key + 1);
-          }}
-        >
-          <PlusIcon />
-          Add folder
-        </TextAction>
-        {dirty ? (
-          <PrimaryButton
-            type="submit"
-            disabled={updateBot.isPending}
-            data-testid="bot-folders-save"
-          >
-            {updateBot.isPending ? "Saving…" : "Save folders"}
-          </PrimaryButton>
+    <Uno2Section label="What this bot should know" testId="bot-settings-knowledge">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        data-testid="bot-instructions-toggle"
+        className="flex w-full cursor-pointer items-center gap-2 px-5 py-3.5 text-left text-[0.8125rem] text-muted-foreground transition-colors hover:text-foreground"
+      >
+        {open ? (
+          <ChevronDownIcon className="size-3.5 shrink-0" />
         ) : (
-          <QuietButton type="submit" disabled data-testid="bot-folders-save">
-            Save folders
-          </QuietButton>
+          <ChevronRightIcon className="size-3.5 shrink-0" />
         )}
-      </div>
-    </form>
-  );
-}
-
-/**
- * The exit the bot's AI goes out through on the computer it works on: the
- * connection it uses there. With more than one plan of the same kind signed
- * in there, the bot can take its own (one per bot, for all three rows of "How
- * it works"), so two bots on one computer can go out differently. Nothing to
- * pick when it works in Uno cloud or the computer isn't connected to this app.
- */
-function BotNetwork(props: { readonly bot: BotProfile }) {
-  return BOT_OWN_AI_CONNECTION ? (
-    <BotOwnConnectionNetwork bot={props.bot} />
-  ) : (
-    <BotComputerNetwork bot={props.bot} />
-  );
-}
-
-/**
- * What is true today: the bot's tasks on a computer run there through the
- * computer's own way online; in Uno cloud, through Uno. Nothing to pick on
- * the bot — the computer's exit is changed in Settings → Network.
- */
-function BotComputerNetwork(props: { readonly bot: BotProfile }) {
-  const navigate = useNavigate();
-  const computers = useConnectedComputers();
-  const computer = botComputer(props.bot, computers);
-  if (!computer) {
-    return (
-      <Uno2Row
-        title="Uno cloud"
-        description="It works in Uno cloud and goes online through Uno."
-        testId="bot-network-cloud"
-      />
-    );
-  }
-  return (
-    <Uno2Row
-      title={computer.name}
-      description={`It works on ${computer.name} and goes online the way ${computer.name} does.`}
-      testId="bot-network-computer"
-      trailing={
-        <TextAction
-          onClick={() => void navigate({ to: "/settings/network" })}
-          data-testid="bot-network-open"
+        <span className="min-w-0 flex-1 truncate" data-testid="bot-instructions-preview">
+          {open ? "Its instructions, in your words" : knowledgePreview(bot.role)}
+        </span>
+      </button>
+      {open ? (
+        <form
+          onSubmit={(event) => void save(event)}
+          className="flex flex-col gap-3 border-t border-border/60 px-5 pt-3.5 pb-4"
+          data-testid="bot-instructions-form"
         >
-          Network
-        </TextAction>
-      }
-    />
-  );
-}
-
-function BotOwnConnectionNetwork(props: { readonly bot: BotProfile }) {
-  const { bot } = props;
-  const computers = useConnectedComputers();
-  const { computer, exits, choices } = useBotConnectionExit(bot, computers);
-  const { updateBot } = useBotMutations();
-  const plans = useAiPlans();
-  if (!computer) {
-    return (
-      <Uno2Row
-        title="Automatic"
-        description="It works in Uno cloud and goes out the way Uno decides."
-        testId="bot-network-cloud"
-      />
-    );
-  }
-  if (choices.length === 0) {
-    return (
-      <Uno2Row
-        title={`Same as ${computer.name}`}
-        description={
-          exits.reachable
-            ? `No AI is signed in on ${computer.name} yet.`
-            : `Open ${computer.name} in Uno Work to change it.`
-        }
-        testId="bot-network-computer"
-      />
-    );
-  }
-
-  const pickPlan = (choice: BotConnectionChoice, instanceId: string) => {
-    const row = choice.candidates.find((item) => item.instanceId === instanceId);
-    if (!row || row.instanceId === choice.selected?.instanceId) return;
-    void updateBot
-      .mutateAsync({
-        botId: bot.id,
-        patch: {
-          routing_rules: withBotConnection(
-            bot.routing_rules,
-            choice.harness,
-            botConnectionValue(row),
-            plans,
-          ),
-        },
-      })
-      .catch((error: unknown) =>
-        toastManager.add({ type: "error", title: "Not saved", description: errorText(error) }),
-      );
-  };
-
-  return (
-    <>
-      {choices.map((choice) => {
-        const row = choice.selected;
-        const canPick = choice.pickable && (choice.candidates.length > 1 || choice.missing);
-        return (
-          <Uno2Row
-            key={choice.harness}
-            title={row ? `${row.name} on ${computer.name}` : `AI on ${computer.name}`}
-            description={
-              choice.missing
-                ? "Its plan is gone from there. Pick another one."
-                : canPick
-                  ? "The exit goes with the plan and is shared with all that use it."
-                  : "Shared with everything that uses it there."
-            }
-            testId={`bot-network-${choice.harness}`}
-            trailing={
-              <>
-                {canPick ? (
-                  <ExitPicker
-                    value={row?.instanceId ?? ""}
-                    valueLabel={row ? row.name : choice.missing ? "Plan removed" : "Pick a plan"}
-                    options={choice.candidates.map((item) => ({
-                      value: item.instanceId,
-                      label: item.name,
-                    }))}
-                    disabled={updateBot.isPending}
-                    warn={choice.missing}
-                    label={`AI plan for ${bot.name} on ${computer.name}`}
-                    testId={`bot-network-plan-${choice.harness}`}
-                    onPick={(value) => pickPlan(choice, value)}
-                  />
-                ) : null}
-                {row ? (
-                  <ExitPicker
-                    value={row.value}
-                    valueLabel={row.valueLabel}
-                    options={exits.options}
-                    disabled={!exits.canChange || exits.pending}
-                    warn={row.state === "missing"}
-                    label={`Exit for ${row.name} on ${computer.name}`}
-                    testId={`bot-network-pick-${row.instanceId}`}
-                    onPick={(value) => pickConnectionExit(exits, row, value)}
-                  />
-                ) : null}
-              </>
-            }
+          <Textarea
+            value={role}
+            onChange={(event) => setRole(event.target.value)}
+            rows={6}
+            aria-label="What this bot should know"
+            placeholder="Who you are, what it helps with, how it should answer"
+            autoFocus
           />
-        );
-      })}
-    </>
+          {hasMore ? (
+            <>
+              <label className="flex flex-col gap-1.5 text-xs font-medium text-foreground">
+                How it talks
+                <Input value={character} onChange={(event) => setCharacter(event.target.value)} />
+              </label>
+              <label className="flex flex-col gap-1.5 text-xs font-medium text-foreground">
+                <span>
+                  Duties <span className="font-normal text-muted-foreground">one per line</span>
+                </span>
+                <Textarea
+                  value={duties}
+                  onChange={(event) => setDuties(event.target.value)}
+                  rows={3}
+                />
+              </label>
+            </>
+          ) : null}
+          <div className="flex items-center justify-end gap-3">
+            <TextAction
+              onClick={() => {
+                setRole(bot.role);
+                setCharacter(bot.character ?? "");
+                setDuties(savedDuties);
+                setOpen(false);
+              }}
+            >
+              Cancel
+            </TextAction>
+            <PrimaryButton
+              type="submit"
+              disabled={updateBot.isPending || !dirty || !role.trim()}
+              data-testid="bot-instructions-save"
+            >
+              {updateBot.isPending ? "Saving…" : "Save"}
+            </PrimaryButton>
+          </div>
+        </form>
+      ) : null}
+    </Uno2Section>
   );
 }
 
-function DeleteBot(props: { readonly bot: BotProfile }) {
+export function BotDeleteRow(props: { readonly bot: BotProfile }) {
   const { bot } = props;
   const navigate = useNavigate();
   const { deleteBot } = useBotMutations();
@@ -394,16 +176,14 @@ function DeleteBot(props: { readonly bot: BotProfile }) {
   };
 
   return (
-    <div className="flex items-center justify-between gap-4 px-5 py-3.5">
-      <p className="text-[13px] text-muted-foreground">
-        Deleting removes the conversation and memory.
-      </p>
+    <div className="flex px-1">
       <TextAction
         disabled={deleteBot.isPending}
         onClick={() => setConfirm(true)}
+        className="font-normal hover:text-destructive"
         data-testid="bot-settings-delete"
       >
-        Delete bot
+        Delete {bot.name}
       </TextAction>
       <AlertDialog open={confirm} onOpenChange={setConfirm}>
         <AlertDialogPopup data-testid="bot-delete-confirm">
@@ -426,62 +206,6 @@ function DeleteBot(props: { readonly bot: BotProfile }) {
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>
-    </div>
-  );
-}
-
-export function BotAdvancedSection(props: { readonly bot: BotProfile }) {
-  const { bot } = props;
-  const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
-
-  return (
-    <div className="flex flex-col gap-9" data-testid="bot-settings-advanced">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        data-testid="bot-settings-advanced-toggle"
-        className="inline-flex w-fit cursor-pointer items-center gap-1 px-1 text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground"
-      >
-        {open ? (
-          <ChevronDownIcon className="size-3.5" />
-        ) : (
-          <ChevronRightIcon className="size-3.5" />
-        )}
-        Advanced
-      </button>
-      {open ? (
-        <>
-          <Uno2Section label="Instructions">
-            <InstructionsForm bot={bot} />
-          </Uno2Section>
-          <Uno2Section label="Folders">
-            <FoldersForm bot={bot} />
-          </Uno2Section>
-          <Uno2Section label="Goes online through" testId="bot-settings-network">
-            <BotNetwork bot={bot} />
-          </Uno2Section>
-          <Uno2Section label="More">
-            <Uno2Row
-              title="Import an assistant"
-              description="Bring another assistant over as a new bot, with its role and memory."
-              trailing={
-                <TextAction onClick={() => setImportOpen(true)} data-testid="bot-advanced-import">
-                  Import
-                </TextAction>
-              }
-            />
-            <DeleteBot bot={bot} />
-          </Uno2Section>
-        </>
-      ) : null}
-      <ImportHermesDialog
-        open={importOpen}
-        onOpenChange={setImportOpen}
-        onImported={(botId) => void navigate({ to: "/bots/$botId", params: { botId } })}
-      />
     </div>
   );
 }

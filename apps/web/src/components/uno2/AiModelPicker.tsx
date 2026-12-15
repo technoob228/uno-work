@@ -5,8 +5,9 @@
  * place. Three ways to show it, one list inside:
  *
  * - {@link AiRolePicker}: one role's pick (a row of "How Uno uses them");
- * - {@link AiSetupMenu}: the line under a message box — both who talks to you
- *   and who does the work, each changed right there;
+ * - {@link AiSetupMenu}: one small line under a message box — "Talking to
+ *   you · Opus 5.5" (Misha 15.12: "не надо писать здесь слишком много") — and
+ *   in its menu all three rows with model and plan, each changed right there;
  * - {@link AiSetupRows}: the three rows Chatting / Doing the work / Hard
  *   problems — the only routing editor in the product (the account's in
  *   Settings → AI, a bot's in its settings).
@@ -160,10 +161,15 @@ export function AiSetupRows(props: {
   );
 }
 
+/** The caption under a message box: who answers in it, by model only. */
+export function modelCaption(setup: Pick<AiSetup, "chat">): string {
+  return `Talking to you · ${setup.chat.model.label}`;
+}
+
 /**
- * The line under a message box: the model doing the work and its source
- * ("Opus 5.5 · Claude Max (work)"). A click opens both roles in place; a pick
- * applies at once.
+ * The caption under a message box ("Talking to you · Opus 5.5"). A click
+ * opens the three rows — Talks to you, Does the work, Hard problems, each
+ * with its model and plan — and a pick applies at once.
  */
 export function AiSetupMenu(props: {
   readonly setup: AiSetup;
@@ -180,14 +186,14 @@ export function AiSetupMenu(props: {
       <MenuTrigger
         render={
           <TextAction
-            className="font-normal"
-            title="Change the model here"
+            className="max-w-full text-2xs font-normal text-muted-foreground/80"
+            title={`${slotLine(props.setup.chat)} — change the models here`}
             data-testid={props.testId}
           />
         }
       >
-        {slotLine(props.setup.work)}
-        <ChevronDownIcon className="text-muted-foreground" />
+        <span className="truncate">{modelCaption(props.setup)}</span>
+        <ChevronDownIcon className="opacity-70" />
       </MenuTrigger>
       <MenuPopup align="start" side="top" className="min-w-64">
         {AI_ROLES.map((role) => (
@@ -238,7 +244,7 @@ export function BotModelLine(props: { readonly bot: BotProfile }) {
       }),
     );
   return (
-    <div className="flex px-1" data-testid="bot-model-line">
+    <div className="flex px-1 pt-1" data-testid="bot-model-line">
       <AiSetupMenu
         setup={ai.setup}
         groupsFor={(role) => modelGroupsForRole(role, ai.account.plans)}

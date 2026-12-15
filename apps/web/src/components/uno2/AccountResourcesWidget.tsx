@@ -20,7 +20,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronRightIcon, CpuIcon } from "lucide-react";
 
 import { usageLines, type UsageLine } from "../../account/billingModel";
 import { cn } from "../../lib/utils";
@@ -28,8 +28,9 @@ import { canReadLive, computerState } from "../../uno2/computerState.logic";
 import { useInvisibleBaseHost } from "../../uno2/useCloudSession";
 import { isInvisibleBaseHost, useConnectedComputersSummary } from "../../uno2/useUno2Computers";
 import type { ConnectedComputer } from "../../uno2/types";
-import { dotClass, MiniBar, statusWords, useLive } from "../computer/home/ComputersOverview";
+import { dotClass, statusWords, useLive } from "../computer/home/ComputersOverview";
 import { accountReachable, subscriptionQuery } from "../myuno/myUnoQueries";
+import { LoadBars } from "./ComputerLoadBars";
 import { NetworkDownLine } from "./NetworkDownLine";
 
 /** At most this many computer rows; the rest is one "+N more" line. */
@@ -69,31 +70,17 @@ export function knownBars(
   );
 }
 
-function Bars(props: {
-  readonly bars: ReadonlyArray<{ readonly label: string; readonly pct: number | null | undefined }>;
-}) {
-  const shown = knownBars(props.bars);
-  if (shown.length === 0) return null;
-  return (
-    <span className="flex shrink-0 items-center gap-3 text-2xs text-muted-foreground tabular-nums">
-      {shown.map((bar) => (
-        <MiniBar key={bar.label} label={bar.label} pct={bar.pct} />
-      ))}
-    </span>
-  );
-}
-
 function Name(props: {
   readonly dot: string;
   readonly name: string;
   readonly words: string | null;
 }) {
   return (
-    <span className="flex min-w-0 flex-1 items-center gap-2">
+    <span className="flex min-w-0 grow basis-48 items-center gap-2">
       <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", props.dot)} />
       <span className="truncate font-medium text-foreground">{props.name}</span>
       {props.words ? (
-        <span className="shrink-0 truncate text-2xs text-muted-foreground">{props.words}</span>
+        <span className="min-w-0 truncate text-2xs text-muted-foreground">{props.words}</span>
       ) : null}
     </span>
   );
@@ -115,8 +102,8 @@ function LiveComputerRow(props: { readonly computer: ConnectedComputer }) {
         words={live.up ? state.word : statusWords(live)}
       />
       {live.up ? (
-        <Bars
-          bars={[
+        <LoadBars
+          readings={[
             { label: "CPU", pct: live.cpu },
             { label: "Memory", pct: live.mem },
           ]}
@@ -167,8 +154,8 @@ function PlanRow(props: { readonly computerCount: number }) {
         <span aria-hidden className="size-1.5 shrink-0" />
         <span className="truncate font-medium text-foreground">Plan</span>
       </span>
-      <Bars
-        bars={[
+      <LoadBars
+        readings={[
           { label: "Memory", pct: bars.memory },
           { label: "Disk", pct: bars.disk },
         ]}
@@ -199,12 +186,13 @@ export function AccountResourcesWidget(
   return (
     <div
       data-testid="account-resources-widget"
-      // The same card as the Home widgets below it (HomeWidgets: rounded-2xl,
-      // border-border/70, bg-card, shadow-xs/5).
+      // The same card and title row as the Home widgets beside it (HomeWidgets'
+      // WidgetFrame: rounded-2xl, border-border/70, bg-card, p-4, an icon and
+      // the title), full height in a row of halves.
       className={
         inFrame
           ? "flex w-full flex-col"
-          : "flex w-full flex-col rounded-2xl border border-border/70 bg-card px-4 pt-3 pb-1.5 shadow-xs/5 transition-colors hover:border-foreground/20"
+          : "flex w-full flex-1 flex-col rounded-2xl border border-border/70 bg-card px-4 pt-4 pb-1.5 shadow-xs/5 transition-colors hover:border-foreground/20" /* ui-primitives-ok: Home's widget card, the same as WidgetFrame */
       }
     >
       <button
@@ -214,8 +202,9 @@ export function AccountResourcesWidget(
         className="group flex w-full cursor-pointer flex-col text-left"
       >
         {inFrame ? null : (
-          <span className="flex items-center justify-between gap-2 pb-1">
-            <span className="text-sm font-semibold text-foreground">Resources</span>
+          <span className="flex items-center gap-2 pb-1.5">
+            <CpuIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <span className="flex-1 text-sm font-semibold text-foreground">Resources</span>
             <ChevronRightIcon className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
           </span>
         )}

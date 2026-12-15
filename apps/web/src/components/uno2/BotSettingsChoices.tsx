@@ -1,29 +1,27 @@
 /**
- * The five choices of a bot's Settings (Misha 14.12) — every one a pick from
- * what is there, each saved at once:
+ * The choices of a bot's settings (Misha 15.12), each saved at once:
  *
- * 1. Role — Developer · Helper · Accounts manager, or Custom for a bot with
- *    its own text (switching a Custom bot to a template asks first);
- * 2. Projects — chips of the projects Uno knows, "All projects" by default;
- * 3. How it works — who talks and who does the work: the account's setup by
- *    default ("Same as account"), the same three-row editor as Settings → AI;
- * 4. Can run things on — Uno cloud (always) and the connected computers;
- * 5. Can use — Gmail, Drive, Notion, GitHub.
+ * - How it works — Talks to you / Does the work / Hard problems, every row
+ *   changed by one click (the same rows as Settings → AI), "Same as account"
+ *   beside them;
+ * - Can use — the connectors (Gmail, Drive, Notion, GitHub) and the
+ *   computers it may run things on (Uno cloud always);
+ * - Projects — chips of the projects Uno knows, "All projects" by default.
  *
- * `ProjectChips` and `RoleChips` are shared with the New bot dialog.
+ * `ProjectChips` and `RoleChips` are shared with the New bot dialog (a role
+ * there only fills the first instructions; the settings have no Role).
  *
  * @module components/uno2/BotSettingsChoices
  */
 import { Link } from "@tanstack/react-router";
-import { CheckIcon } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { CheckIcon, RotateCcwIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
-import { AI_ROLE_LABEL, type AiRole, modelGroupsForRole, slotLine } from "../../uno2/aiSetup.logic";
-import type { AiPlans } from "../../uno2/botRouting.logic";
+import { type AiRole, modelGroupsForRole } from "../../uno2/aiSetup.logic";
 import { computerState } from "../../uno2/computerState.logic";
 import type { BotProfile, UpdateBotInput } from "../../uno2/types";
-import { useBotAiSetup, useYourAi } from "../../uno2/useAiSetup";
+import { useBotAiSetup } from "../../uno2/useAiSetup";
 import { useVisibleComputers } from "../../uno2/baseHosts";
 import {
   connectorName,
@@ -38,14 +36,10 @@ import { AiSetupRows } from "./AiModelPicker";
 import {
   BOT_ROLE_TEMPLATES,
   type BotRoleChoice,
-  type BotRoleId,
-  botRoleOf,
-  botRolePatch,
-  botRoleTemplate,
   computerAllowed,
   toggleComputerAccess,
 } from "./botProfile.logic";
-import { TextAction, Uno2Row, Uno2Section } from "./uno2Layout";
+import { TextAction, Uno2Section } from "./uno2Layout";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -80,7 +74,7 @@ export function Chip(props: {
 }
 
 /** The bot's own setting saved at once; a toast only when it didn't save. */
-function useSaveBot(botId: string) {
+export function useSaveBot(botId: string) {
   const { updateBot } = useBotMutations();
   const save = async (patch: UpdateBotInput) => {
     try {
@@ -94,7 +88,7 @@ function useSaveBot(botId: string) {
   return { save, pending: updateBot.isPending };
 }
 
-// ── 1. Role ──────────────────────────────────────────────────────────────────
+// ── Role chips (the New bot dialog) ──────────────────────────────────────────
 
 export function RoleChips(props: {
   readonly value: BotRoleChoice;
@@ -131,67 +125,7 @@ export function RoleChips(props: {
   );
 }
 
-export function BotRoleSection(props: { readonly bot: BotProfile }) {
-  const { bot } = props;
-  const { save, pending } = useSaveBot(bot.id);
-  const current = botRoleOf(bot);
-  const [confirming, setConfirming] = useState<BotRoleId | null>(null);
-
-  const apply = async (id: BotRoleId) => {
-    setConfirming(null);
-    await save(botRolePatch(id));
-  };
-
-  const pick = (id: BotRoleChoice) => {
-    if (id === "custom" || id === current) return;
-    // A bot's own words are replaced only after a yes.
-    if (current === "custom") {
-      setConfirming(id);
-      return;
-    }
-    void apply(id);
-  };
-
-  return (
-    <Uno2Section label="Role" testId="bot-settings-role">
-      <div className="flex flex-col gap-2.5 px-5 py-3.5">
-        <RoleChips
-          value={current}
-          onPick={pick}
-          showCustom={current === "custom"}
-          disabled={pending}
-          testIdPrefix="bot-role"
-        />
-        {confirming ? (
-          <div
-            className="flex flex-wrap items-center justify-between gap-3"
-            data-testid="bot-role-confirm"
-          >
-            <p className="text-[13px] text-foreground">
-              Replace {bot.name}'s own instructions with {botRoleTemplate(confirming).label}?
-            </p>
-            <div className="flex items-center gap-3">
-              <TextAction onClick={() => setConfirming(null)}>Cancel</TextAction>
-              <TextAction
-                onClick={() => void apply(confirming)}
-                className="text-foreground"
-                data-testid="bot-role-confirm-replace"
-              >
-                Replace
-              </TextAction>
-            </div>
-          </div>
-        ) : current === "custom" ? (
-          <p className="text-[13px] text-muted-foreground">
-            Its own instructions. Edit them in Advanced.
-          </p>
-        ) : null}
-      </div>
-    </Uno2Section>
-  );
-}
-
-// ── 2. Projects ──────────────────────────────────────────────────────────────
+// ── Projects ──────────────────────────────────────────────────────────────
 
 /** "All projects" + the projects Uno knows (and any the bot already has). */
 export function ProjectChips(props: {
@@ -254,31 +188,18 @@ export function BotProjectsSection(props: { readonly bot: BotProfile }) {
   );
 }
 
-// ── 3. How it works ──────────────────────────────────────────────────────────
-
-/** Which personal plans the account has (saved or signed in on a computer). */
-export function useAiPlans(): AiPlans {
-  const { plans } = useYourAi();
-  return useMemo(
-    () => ({
-      claude: plans.some((plan) => plan.family === "claude" && plan.state !== "paused"),
-      gemini: plans.some((plan) => plan.family === "gemini" && plan.state !== "paused"),
-    }),
-    [plans],
-  );
-}
+// ── How it works ─────────────────────────────────────────────────────────────
 
 /**
- * The bot's three rows with the same editor as Settings → AI. A new bot
- * follows the account ("Same as account"); a pick here — or under its
- * message box — gives it its own setup, saved at once. Opening this writes
- * nothing: a bot whose rows differ from the account's says so and waits for
- * the person to press "Same as account".
+ * The bot's three rows, each changed by one click — the same rows as
+ * Settings → AI. A new bot follows the account ("Same as account", quiet
+ * beside the title); a pick here — or under its message box — gives it its
+ * own setup, saved at once. Opening this writes nothing: a bot whose rows
+ * differ from the account's offers "Same as account" and waits for a click.
  */
-export function BotRoutingSection(props: { readonly bot: BotProfile }) {
+export function BotModelsSection(props: { readonly bot: BotProfile }) {
   const { bot } = props;
   const ai = useBotAiSetup(bot);
-  const [editing, setEditing] = useState(false);
   const groupsFor = (role: AiRole) => modelGroupsForRole(role, ai.account.plans);
   const run = (task: Promise<void>) =>
     void task.catch((error: unknown) =>
@@ -290,118 +211,42 @@ export function BotRoutingSection(props: { readonly bot: BotProfile }) {
       label="How it works"
       testId="bot-settings-routing"
       aside={
-        <TextAction
-          onClick={() => setEditing((open) => !open)}
-          aria-expanded={editing}
-          data-testid="bot-routing-change"
-        >
-          {editing ? "Done" : "Change"}
-        </TextAction>
+        ai.follows ? (
+          <span data-testid="bot-routing-follows" title="The account's setup, from Settings → AI">
+            <Link to="/settings/ai" className="transition-colors hover:text-foreground">
+              Same as account
+            </Link>
+          </span>
+        ) : (
+          <TextAction
+            disabled={ai.pending}
+            onClick={() => run(ai.followAccount())}
+            title={
+              ai.state === "behind"
+                ? "The account's setup changed since this bot took it"
+                : "Use the account's setup again"
+            }
+            className="text-foreground"
+            data-testid="bot-routing-same-as-account"
+          >
+            <RotateCcwIcon />
+            Same as account
+          </TextAction>
+        )
       }
     >
-      <Uno2Row
-        testId="bot-routing-follows"
-        title={ai.follows ? "Same as account" : "Own setup"}
-        description={
-          ai.follows ? (
-            <Link to="/settings/ai" className="transition-colors hover:text-foreground">
-              Uno picks from your AI plans
-            </Link>
-          ) : ai.state === "behind" ? (
-            "Your account's setup changed since this bot took it"
-          ) : (
-            "Set for this bot"
-          )
-        }
-        trailing={
-          ai.follows ? null : (
-            <TextAction
-              disabled={ai.pending}
-              onClick={() => run(ai.followAccount())}
-              data-testid="bot-routing-same-as-account"
-            >
-              Same as account
-            </TextAction>
-          )
-        }
+      <AiSetupRows
+        setup={ai.setup}
+        groupsFor={groupsFor}
+        onPick={(role, pick) => run(ai.pick(role, pick))}
+        disabled={ai.pending}
+        testIdPrefix="bot-routing"
       />
-      {editing ? (
-        <AiSetupRows
-          setup={ai.setup}
-          groupsFor={groupsFor}
-          onPick={(role, pick) => run(ai.pick(role, pick))}
-          disabled={ai.pending}
-          testIdPrefix="bot-routing"
-        />
-      ) : (
-        <div className="flex flex-col gap-1 px-5 py-3.5" data-testid="bot-routing-summary">
-          {(["chat", "work"] as const).map((role) => (
-            <p key={role} className="text-sm text-foreground">
-              <span className="text-muted-foreground">{AI_ROLE_LABEL[role]}: </span>
-              {slotLine(ai.setup[role])}
-            </p>
-          ))}
-        </div>
-      )}
     </Uno2Section>
   );
 }
 
-// ── 4. Can run things on ─────────────────────────────────────────────────────
-
-export function BotRunOnSection(props: { readonly bot: BotProfile }) {
-  const { bot } = props;
-  const { save, pending } = useSaveBot(bot.id);
-  // The machine that only keeps AI sign-ins is the account's base, not a choice.
-  const computers = useVisibleComputers();
-  const handIds = computers.map(handIdForComputer);
-
-  return (
-    <Uno2Section label="Can run things on" testId="bot-settings-run-on">
-      <div className="flex flex-wrap items-center gap-1.5 px-5 py-3.5">
-        {/* Not a choice: a plain line, not a chip that looks switchable. */}
-        <span
-          className="me-1 inline-flex h-7 items-center text-xs text-muted-foreground"
-          data-testid="bot-run-on-cloud"
-        >
-          Uno cloud · always on
-        </span>
-        {computers.map((computer) => {
-          const handId = handIdForComputer(computer);
-          const on = computerAllowed(bot.allowed_computers, handId);
-          const state = computerState({ status: computer.status });
-          return (
-            <Chip
-              key={computer.id}
-              on={on}
-              disabled={pending}
-              title={state.word}
-              onClick={() =>
-                void save({
-                  allowed_computers: toggleComputerAccess(
-                    bot.allowed_computers,
-                    handIds,
-                    handId,
-                    !on,
-                  ),
-                })
-              }
-              testId={`bot-run-on-${computer.id}`}
-            >
-              <span
-                aria-hidden
-                className={cn("inline-block size-1.5 shrink-0 rounded-full", state.dot)}
-              />
-              {computer.name}
-            </Chip>
-          );
-        })}
-      </div>
-    </Uno2Section>
-  );
-}
-
-// ── 5. Can use ───────────────────────────────────────────────────────────────
+// ── Can use ───────────────────────────────────────────────────────────────
 
 const CONNECTOR_SHORT: Readonly<Record<string, string>> = {
   gmail: "Gmail",
@@ -416,10 +261,13 @@ export function BotCanUseSection(props: { readonly bot: BotProfile }) {
   const { connectors, isLoading } = useWorkConnectors();
   const enabled = new Set(bot.connectors ?? []);
   const providers = [...new Set([...KNOWN_CONNECTORS, ...connectors.map((item) => item.provider)])];
+  // The machine that only keeps AI sign-ins is the account's base, not a choice.
+  const computers = useVisibleComputers();
+  const handIds = computers.map(handIdForComputer);
 
   return (
     <Uno2Section label="Can use" testId="bot-settings-can-use">
-      <div className="flex flex-wrap gap-1.5 px-5 py-3.5">
+      <div className="flex flex-wrap gap-1.5 px-5 py-3.5" data-testid="bot-can-use-connectors">
         {providers.map((provider) => {
           const account = connectors.find((item) => item.provider === provider);
           const name = CONNECTOR_SHORT[provider] ?? account?.name ?? connectorName(provider);
@@ -454,6 +302,48 @@ export function BotCanUseSection(props: { readonly bot: BotProfile }) {
               testId={`bot-can-use-${provider}`}
             >
               {name}
+            </Chip>
+          );
+        })}
+      </div>
+      <div
+        className="flex flex-wrap items-center gap-1.5 border-t border-border/60 px-5 py-3.5"
+        data-testid="bot-settings-run-on"
+      >
+        {/* Not a choice: a plain line, not a chip that looks switchable. */}
+        <span
+          className="me-1 inline-flex h-7 items-center text-xs text-muted-foreground"
+          data-testid="bot-run-on-cloud"
+        >
+          Computers · Uno cloud always
+        </span>
+        {computers.map((computer) => {
+          const handId = handIdForComputer(computer);
+          const on = computerAllowed(bot.allowed_computers, handId);
+          const state = computerState({ status: computer.status });
+          return (
+            <Chip
+              key={computer.id}
+              on={on}
+              disabled={pending}
+              title={state.word}
+              onClick={() =>
+                void save({
+                  allowed_computers: toggleComputerAccess(
+                    bot.allowed_computers,
+                    handIds,
+                    handId,
+                    !on,
+                  ),
+                })
+              }
+              testId={`bot-run-on-${computer.id}`}
+            >
+              <span
+                aria-hidden
+                className={cn("inline-block size-1.5 shrink-0 rounded-full", state.dot)}
+              />
+              {computer.name}
             </Chip>
           );
         })}

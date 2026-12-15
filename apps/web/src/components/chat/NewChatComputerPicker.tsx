@@ -24,6 +24,8 @@ import { useComputersLifecycleOn } from "../../computersLifecycle/flag";
 import { useLifecycle } from "../../computersLifecycle/store";
 import { type OwnComputer, useOwnComputers } from "../../computersLifecycle/useComputers";
 import { isElectron } from "../../env";
+import { useFeatureFlag } from "../../hooks/useFeatureFlags";
+import { ComputerLoadBars } from "../uno2/ComputerLoadBars";
 import { usePrimaryEnvironmentId } from "../../environments/primary";
 import { useThisMacComputerId } from "../computersLifecycle/WhereAgentsRun";
 import { groupSwitcherMachines } from "../SidebarEnvSwitcher.logic";
@@ -75,6 +77,8 @@ export function NewChatComputerPicker({
   onPickOwnComputer?: (computer: OwnComputer) => void | Promise<void>;
 }) {
   const navigate = useNavigate();
+  // Work 2.0: each computer's load in two small bars (Misha 15.12).
+  const v2 = useFeatureFlag("unoWorkV2");
   const allMachines = useSwitcherMachines();
   const lifecycleOn = useComputersLifecycleOn();
   const { computers: own } = useOwnComputers();
@@ -163,6 +167,9 @@ export function NewChatComputerPicker({
                   />
                   <Icon className="size-4 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate">{machine.name}</span>
+                  {connected && v2 ? (
+                    <ComputerLoadBars environmentId={machine.id} variant="tiny" />
+                  ) : null}
                   {connected ? null : (
                     <span className="shrink-0 text-xs text-muted-foreground">
                       {NOT_CONNECTED_LABEL[machine.connectionState]}

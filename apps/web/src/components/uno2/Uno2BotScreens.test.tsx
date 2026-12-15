@@ -42,7 +42,8 @@ vi.mock("../../localComputer/useMyComputers", () => ({
 vi.mock("./WorkspaceComputerControls", () => ({ useWorkspaceEnvironmentId: () => null }));
 
 const { Uno2SchedulesView } = await import("./Uno2SchedulesView");
-const { BotSettingsView, parseBotSettingsTab } = await import("./BotSettingsView");
+const { botSettingsPartOf, parseBotSettingsTab } = await import("./BotSettingsView");
+const { BotSettingsBody } = await import("./BotSettingsSheet");
 const { BotCards, choiceAnswer, orderedOptions } = await import("./BotCards");
 const { ActiveTasksBar, TraceSteps, summarizeTaskBar, traceStepTitle } =
   await import("./BotTaskTrace");
@@ -95,64 +96,101 @@ describe("Bot settings", () => {
     expect(parseBotSettingsTab(undefined)).toBe("general");
   });
 
-  it("is one screen: face, name, five choices, quiet links and a folded Advanced — no tabs", async () => {
-    const { queryClient } = await seededClient();
-    const html = render(queryClient, <BotSettingsView botId="cooper" tab="general" />);
-    expect(html).toContain("Back to Cooper");
+  it("maps old tabs onto the sheet: Telegram and Schedules open in place, the rest is the main screen", () => {
+    expect(botSettingsPartOf("telegram")).toBe("telegram");
+    expect(botSettingsPartOf("schedules")).toBe("schedules");
+    expect(botSettingsPartOf("memory")).toBeNull();
+    expect(botSettingsPartOf("access")).toBeNull();
+    expect(botSettingsPartOf("general")).toBeNull();
+  });
+
+  it("is one screen: face and name, the three model rows first, then Can use and Projects", async () => {
+    const { queryClient, bots } = await seededClient();
+    const cooper = bots.find((bot) => bot.id === "cooper")!;
+    const html = render(queryClient, <BotSettingsBody bot={cooper} />);
     expect(html).not.toContain('role="tablist"');
-    expect(html).not.toContain("bot-settings-tab-");
     expect(html).toContain('data-testid="bot-settings-face"');
     expect(html).toContain('data-testid="bot-settings-name"');
     expect(html).toContain('value="Cooper"');
     const sections = [
-      "bot-settings-role",
-      "bot-settings-projects",
+      "bot-settings-identity",
       "bot-settings-routing",
-      "bot-settings-run-on",
       "bot-settings-can-use",
+      "bot-settings-projects",
+      "bot-settings-knowledge",
+      "bot-settings-delete",
     ];
     const at = sections.map((id) => html.indexOf(`data-testid="${id}"`));
     expect(at.every((index) => index > 0)).toBe(true);
     expect(at.toSorted((a, b) => a - b)).toEqual(at);
-    for (const link of ["telegram", "schedules", "memory"]) {
+    // The models change by one click: three pickers on screen, no "Change".
+    for (const role of ["chat", "work", "hard"]) {
+      expect(html).toContain(`data-testid="bot-routing-pick-${role}"`);
+    }
+    expect(html).not.toContain('data-testid="bot-routing-change"');
+    expect(html).not.toMatch(/>Change</);
+    expect(html).toContain("Talks to you");
+    expect(html).toContain("Does the work");
+    expect(html).toContain("Hard problems");
+    for (const link of ["telegram", "schedules"]) {
       expect(html).toContain(`data-testid="bot-settings-link-${link}"`);
     }
-    expect(html).toContain('data-testid="bot-settings-advanced-toggle"');
-    // Advanced is folded: its typed fields are not on screen.
-    expect(html).not.toContain('data-testid="bot-advanced-instructions"');
-    expect(html).not.toContain("Direct · Brief · Nerdy");
-    // Gone from the first level: the developer form.
-    expect(html).not.toMatch(/Fast|Thorough|one per line|comma-separated|Where tasks run/);
-    expect(html).not.toMatch(/Spark|sandbox|ephemeral|computer:\d+|~\/projects/);
-    expect(html).not.toMatch(/sonnet/i);
-    expect(html).not.toMatch(/border-l-[2-9]|border-s-[2-9]|shadow-\[inset/);
   });
 
-  it("keeps Cooper on Custom with its own text, and shows the routing rows with defaults", async () => {
-    const { queryClient } = await seededClient();
-    const html = render(queryClient, <BotSettingsView botId="cooper" tab="general" />);
-    expect(html).toMatch(/aria-pressed="true"[^>]*data-testid="bot-role-custom"/);
-    expect(html).toContain("Its own instructions. Edit them in Advanced.");
-    // Same as account by default, two lines: who talks, who works.
-    expect(html).toContain('data-testid="bot-routing-follows"');
-    expect(html).toContain("Same as account");
-    expect(html).toContain('data-testid="bot-routing-summary"');
-    expect(html).toContain("Talks to you: </span>Opus 5.5 · Uno AI");
-    expect(html).toContain("Does the work: </span>Opus 5.5 · Uno AI");
-    expect(html).toContain('data-testid="bot-routing-change"');
-    // One routing editor: no Extra rules in Advanced, no Sonnet.
-    expect(html).not.toContain("Extra rules");
-    // The browser 2.0 is on no computer (Misha 14.12).
+  it("has no Role, Folders, way online, Import or Memory — the bot's data stays, unseen", async () => {
+    const { queryClient, bots } = await seededClient();
+    const cooper = {
+      ...bots.find((bot) => bot.id === "cooper")!,
+      workspace_paths: { fishcode: "~/projects/fishcode" },
+    };
+    const html = render(queryClient, <BotSettingsBody bot={cooper} />);
+    expect(html).not.toContain('data-testid="bot-settings-role"');
+    expect(html).not.toMatch(/data-testid="bot-role-/);
+    expect(html).not.toMatch(/>Role</);
+    expect(html).not.toMatch(/Folders|~\/projects|Add folder/);
+    expect(html).not.toMatch(/Goes online through|bot-settings-network/);
+    expect(html).not.toMatch(/Import|bot-advanced-import/);
+    expect(html).not.toContain('data-testid="bot-settings-link-memory"');
+    expect(html).not.toContain("Advanced");
+    // Desktop-only shortcut: no row in the browser.
+    expect(html).not.toContain('data-testid="bot-settings-shortcut"');
+    expect(html).not.toMatch(/Fast|Thorough|comma-separated|Where tasks run/);
+    expect(html).not.toMatch(/Spark|sandbox|ephemeral|computer:\d+/);
+    expect(html).not.toMatch(/sonnet/i);
+    expect(html).not.toMatch(/border-l-[2-9]|border-s-[2-9]|shadow-\[inset/);
     expect(html).not.toMatch(
       /this (machine|computer|mac|device)('s)?|selected (computer|machine)/i,
     );
-    expect(html).not.toMatch(/sonnet/i);
+  });
+
+  it("folds the instructions into one line with their first words", async () => {
+    const { queryClient, bots } = await seededClient();
+    const cooper = {
+      ...bots.find((bot) => bot.id === "cooper")!,
+      role: "Ships fixes fast and explains them in two lines.",
+    };
+    const html = render(queryClient, <BotSettingsBody bot={cooper} />);
+    expect(html).toContain("What this bot should know");
+    expect(html).toContain("Ships fixes fast and explains them in two lines.");
+    expect(html).toMatch(/aria-expanded="false"[^>]*data-testid="bot-instructions-toggle"/);
+    expect(html).not.toContain('data-testid="bot-instructions-form"');
+  });
+
+  it("shows the rows' picks with 'Same as account' beside them", async () => {
+    const { queryClient, bots } = await seededClient();
+    const html = render(
+      queryClient,
+      <BotSettingsBody bot={bots.find((bot) => bot.id === "cooper")!} />,
+    );
+    expect(html).toMatch(/data-testid="bot-routing-(follows|same-as-account)"/);
+    expect(html).toContain("Same as account");
+    expect(html).toContain('aria-label="Talks to you: Opus 5.5 · Uno AI"');
     expect(html).toContain('data-testid="bot-run-on-cloud"');
     expect(html).toContain("Uno cloud");
   });
 
   it("names the plan doing the work, by account, when the account has one", async () => {
-    const { queryClient } = await seededClient();
+    const { queryClient, bots } = await seededClient();
     queryClient.setQueryData(uno2QueryKeys.aiSources, {
       sources: [
         {
@@ -171,13 +209,15 @@ describe("Bot settings", () => {
       ],
       policy: null,
     });
-    const html = render(queryClient, <BotSettingsView botId="cooper" tab="general" />);
-    expect(html).toContain("Does the work: </span>Opus 5.5 · Claude Max (work)");
-    expect(html).toContain("Talks to you: </span>Opus 5.5 · Uno AI");
+    const html = render(
+      queryClient,
+      <BotSettingsBody bot={bots.find((bot) => bot.id === "cooper")!} />,
+    );
+    expect(html).toContain("Opus 5.5 · Claude Max (work)");
   });
 
   it("shows connectors as chips: linked ones switch, others offer Connect", async () => {
-    const { queryClient } = await seededClient();
+    const { queryClient, bots } = await seededClient();
     queryClient.setQueryData(uno2QueryKeys.workConnectors, [
       {
         provider: "gmail",
@@ -186,7 +226,10 @@ describe("Bot settings", () => {
         account: "misha@example.com",
       },
     ]);
-    const html = render(queryClient, <BotSettingsView botId="seersite" tab="access" />);
+    const html = render(
+      queryClient,
+      <BotSettingsBody bot={bots.find((bot) => bot.id === "seersite")!} />,
+    );
     expect(html).toContain('data-testid="bot-settings-can-use"');
     expect(html).toContain('data-testid="bot-can-use-gmail"');
     expect(html).toMatch(/GitHub<span[^>]*>Connect<\/span>/);
@@ -194,22 +237,17 @@ describe("Bot settings", () => {
   });
 
   it("offers a real Telegram connect form next to the old bot running in parallel", async () => {
-    const { queryClient } = await seededClient();
-    const html = render(queryClient, <BotSettingsView botId="cooper" tab="telegram" />);
+    const { queryClient, bots } = await seededClient();
+    const html = render(
+      queryClient,
+      <BotSettingsBody bot={bots.find((bot) => bot.id === "cooper")!} initialPart="telegram" />,
+    );
     expect(html).toContain("Not connected");
     expect(html).toContain("@cooper_helper_bot running on box-395");
-    expect(html).toContain(
-      "Keeps answering in parallel while you connect and test a new bot here.",
-    );
     expect(html).toContain('href="https://t.me/BotFather"');
     expect(html).toContain('type="password"');
     expect(html).toContain('data-testid="bot-telegram-token"');
-    expect(html).toContain('placeholder="123456789:AAE…"');
-    expect(html).toContain('data-testid="bot-telegram-username"');
-    expect(html).toContain('data-testid="bot-telegram-chat-id"');
     expect(html).toContain("Connect Telegram");
-    // The old placeholder: three lines of prose and no form.
-    expect(html).not.toContain("send /newbot");
     expect(html).not.toContain('data-testid="bot-telegram-test"');
   });
 
@@ -219,32 +257,29 @@ describe("Bot settings", () => {
       telegram_bot_token: "123456789:AAEabcdefghijklmnopqrstuvwxyz",
       telegram: { connected: true, username: "@cooper_v2_bot", chat_id: "12345" },
     });
-    queryClient.setQueryData(uno2QueryKeys.bots, await demo.listBots());
-    const html = render(queryClient, <BotSettingsView botId="cooper" tab="telegram" />);
+    const bots = await demo.listBots();
+    queryClient.setQueryData(uno2QueryKeys.bots, bots);
+    const html = render(
+      queryClient,
+      <BotSettingsBody bot={bots.find((bot) => bot.id === "cooper")!} initialPart="telegram" />,
+    );
     expect(html).toContain("Connected as @cooper_v2_bot");
-    expect(html).toContain("Chat 12345 · Messages there and here are one conversation.");
-    expect(html).toContain("pause the old bot on box-395");
     expect(html).toContain('href="https://t.me/cooper_v2_bot"');
     expect(html).toContain('data-testid="bot-telegram-test"');
     expect(html).toContain('data-testid="bot-telegram-edit"');
     expect(html).toContain('data-testid="bot-telegram-disconnect"');
     expect(html).not.toContain('data-testid="bot-telegram-form"');
-    expect(html).not.toMatch(/border-l-[2-9]|border-s-[2-9]|shadow-\[inset/);
   });
 
-  it("lists a bot's schedules on its Schedules tab", async () => {
-    const { demo, queryClient } = await seededClient();
+  it("lists a bot's schedules in place", async () => {
+    const { demo, queryClient, bots } = await seededClient();
     queryClient.setQueryData(uno2QueryKeys.botSchedules("uno"), await demo.listSchedules("uno"));
-    const html = render(queryClient, <BotSettingsView botId="uno" tab="schedules" />);
+    const html = render(
+      queryClient,
+      <BotSettingsBody bot={bots.find((bot) => bot.id === "uno")!} initialPart="schedules" />,
+    );
     expect(html).toContain('data-testid="schedule-row-sch_uno_dkim"');
     expect(html).toContain('data-testid="bot-settings-new-schedule"');
-  });
-
-  it("says when the bot is gone", async () => {
-    const { queryClient } = await seededClient();
-    expect(render(queryClient, <BotSettingsView botId="jarvis" tab="general" />)).toContain(
-      "This bot doesn&#x27;t exist anymore.",
-    );
   });
 });
 

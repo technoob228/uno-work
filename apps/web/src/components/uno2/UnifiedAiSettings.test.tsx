@@ -212,8 +212,8 @@ describe("Settings → AI: one screen, three parts", () => {
     expect(html).toContain("Ready · Signed in on uno-work");
     expect(html).not.toContain('data-testid="your-ai-empty"');
     // Picked by Uno: Uno AI talks, the Claude plan works.
-    expect(html).toContain("Talks to you: </span>Opus 5.5 · Uno AI");
-    expect(html).toContain("Does the work: </span>Opus 5.5 · Claude (misha@getuno.xyz)");
+    expect(html).toContain('aria-label="Talks to you: Opus 5.5 · Uno AI"');
+    expect(html).toContain('aria-label="Does the work: Opus 5.5 · Claude (misha@getuno.xyz)"');
     // Two plans: one question how to juggle them.
     expect(html).toContain('data-testid="ai-juggle"');
     expect(html).toContain("Best for each job");
@@ -228,17 +228,18 @@ describe("Settings → AI: one screen, three parts", () => {
     );
     expect(html).toContain("Claude Max");
     expect(html).toContain("Ready · In your cloud session");
-    expect(html).toContain("Does the work: </span>Opus 5.5 · Claude Max (work)");
+    expect(html).toContain('aria-label="Does the work: Opus 5.5 · Claude Max (work)"');
     expect(html).not.toContain('data-testid="ai-juggle"');
   });
 
-  it("Change opens the three rows, the only routing editor", () => {
-    // Rendered with the editor open through the component's own state is not possible
-    // statically: the summary is what shows first, with one Change.
+  it("shows the three rows ready to change at once — no Change button", () => {
     const html = render(<HowUnoUsesThem />);
-    expect(html).toContain('data-testid="ai-setup-change"');
-    expect(html).toContain('data-testid="ai-setup-summary"');
-    expect(html).not.toContain("Hard problems");
+    for (const role of ["chat", "work", "hard"]) {
+      expect(html).toContain(`data-testid="ai-setup-pick-${role}"`);
+    }
+    expect(html).toContain("Hard problems");
+    expect(html).not.toContain('data-testid="ai-setup-change"');
+    expect(html).not.toMatch(/>Change</);
   });
 });
 

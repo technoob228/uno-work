@@ -5,10 +5,10 @@
  *
  * A. **Your AI** — Uno AI and every plan the person has, with its account,
  *    limits and state; one "Add AI plan" (`AISourcesView`).
- * B. **How Uno uses them** — who talks to you and who does the work, picked
- *    by Uno from those plans, in two lines. With two plans or more, one
- *    question: how to juggle them. "Change" opens the three rows — the only
- *    routing editor in the product (a bot's settings use the same one).
+ * B. **How Uno uses them** — Talks to you / Does the work / Hard problems,
+ *    picked by Uno from those plans, each changed right there by one click
+ *    (Misha 15.12: no "Change" anywhere). With two plans or more, one
+ *    question: how to juggle them. A bot's settings use the same rows.
  * C. **Usage**, folded — threads and bot tasks by model, plan, bot and
  *    project, from what is really stored.
  *
@@ -26,14 +26,12 @@ import { useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import {
-  AI_ROLE_LABEL,
   type AiRole,
   JUGGLE_LABEL,
   type JuggleMode,
   modelGroupsForRole,
   plansInOrder,
   planSourceLabel,
-  slotLine,
   summarizeUsage,
   type UsageCount,
 } from "../../uno2/aiSetup.logic";
@@ -94,14 +92,13 @@ const JUGGLE_HINT: Readonly<Record<JuggleMode, string>> = {
   prefer: "One plan goes first. The others step in only when it runs out.",
 };
 
-/** Two lines, a juggle question with two plans or more, and "Change". */
+/** The three rows, changed in place, and a juggle question with two plans or more. */
 export function HowUnoUsesThem() {
   // Bots put on the account's setup take a change the person makes here —
   // only then: opening this screen writes nothing.
   const { bots } = useFluidBots();
   const writeFollowingBots = useFollowingBotsWriter(bots);
   const account = useAccountAiSetup({ onChange: writeFollowingBots });
-  const [editing, setEditing] = useState(false);
   const usable = plansInOrder(account.plans, { mode: "best", prefer: null });
   const handSet = Object.keys(account.prefs.overrides).length > 0;
   const groupsFor = (role: AiRole) => modelGroupsForRole(role, account.plans);
@@ -111,37 +108,20 @@ export function HowUnoUsesThem() {
       <SettingsSection
         title="How Uno uses them"
         headerAction={
-          <TextAction
-            onClick={() => setEditing((open) => !open)}
-            aria-expanded={editing}
-            data-testid="ai-setup-change"
-          >
-            {editing ? "Done" : "Change"}
-          </TextAction>
+          handSet ? (
+            <TextAction onClick={account.resetPicks} data-testid="ai-setup-reset">
+              Let Uno pick
+            </TextAction>
+          ) : null
         }
       >
         <div className="divide-y divide-border/60">
-          {editing ? (
-            <AiSetupRows
-              setup={account.setup}
-              groupsFor={groupsFor}
-              onPick={account.pick}
-              testIdPrefix="ai-setup"
-            />
-          ) : (
-            <div className="flex flex-col gap-1 px-5 py-3.5" data-testid="ai-setup-summary">
-              {(["chat", "work"] as const).map((role) => (
-                <p
-                  key={role}
-                  className="text-sm text-foreground"
-                  data-testid={`ai-setup-line-${role}`}
-                >
-                  <span className="text-muted-foreground">{AI_ROLE_LABEL[role]}: </span>
-                  {slotLine(account.setup[role])}
-                </p>
-              ))}
-            </div>
-          )}
+          <AiSetupRows
+            setup={account.setup}
+            groupsFor={groupsFor}
+            onPick={account.pick}
+            testIdPrefix="ai-setup"
+          />
           {usable.length >= 2 ? (
             <Uno2Row
               testId="ai-juggle"
@@ -193,17 +173,6 @@ export function HowUnoUsesThem() {
                     </Select>
                   ) : null}
                 </div>
-              }
-            />
-          ) : null}
-          {editing && handSet ? (
-            <Uno2Row
-              title="Set by you"
-              description="Uno picks again for a row whose plan is out."
-              trailing={
-                <TextAction onClick={account.resetPicks} data-testid="ai-setup-reset">
-                  Let Uno pick
-                </TextAction>
               }
             />
           ) : null}

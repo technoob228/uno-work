@@ -12,10 +12,12 @@ import { useQueries } from "@tanstack/react-query";
 import { ChevronRightIcon, CloudIcon, LaptopIcon } from "lucide-react";
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 
+import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { resolveHomeFolder } from "../../hooks/useFolderChats";
 import { useMachineRows } from "../../hooks/useMachineRows";
 import { cn } from "~/lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { ComputerLoadBars } from "../uno2/ComputerLoadBars";
 import { isComputerDimmed, type SidebarDComputer } from "./sidebarDView.logic";
 
 /** Every computer the sidebar can name: connected ones and the account's own not connected yet. */
@@ -168,6 +170,8 @@ export function SidebarDComputerHeader(props: {
   onToggle: () => void;
 }) {
   const { computer } = props;
+  // Work 2.0: the computer's load in two small bars by its name (Misha 15.12).
+  const v2 = useFeatureFlag("unoWorkV2");
   const statusText =
     computer.status === "sleeping"
       ? "Asleep"
@@ -198,14 +202,22 @@ export function SidebarDComputerHeader(props: {
           </span>
         ) : null}
         {computer.environmentId !== null ? (
-          <ChevronRightIcon
-            aria-hidden
-            className={cn(
-              "ml-auto size-3 shrink-0 opacity-0 transition group-hover/computer:opacity-100",
-              !props.folded && "rotate-90",
-              props.folded && "opacity-100",
-            )}
-          />
+          <span className="ml-auto flex shrink-0 items-center gap-1.5">
+            {computer.status === "online" && v2 ? (
+              <ComputerLoadBars
+                environmentId={computer.environmentId as EnvironmentId}
+                variant="tiny"
+              />
+            ) : null}
+            <ChevronRightIcon
+              aria-hidden
+              className={cn(
+                "size-3 shrink-0 opacity-0 transition group-hover/computer:opacity-100",
+                !props.folded && "rotate-90",
+                props.folded && "opacity-100",
+              )}
+            />
+          </span>
         ) : null}
       </button>
     </li>

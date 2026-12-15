@@ -57,6 +57,7 @@ import {
 import { AddEnvModal } from "../AddEnvModal";
 import { ComputerDetails } from "../computer/home/ComputerPill";
 import { useLive } from "../computer/home/ComputersOverview";
+import { LoadBars, type LoadReading } from "./ComputerLoadBars";
 import { useHomeComputer } from "../computer/home/useHomeComputer";
 import { EconomyCard, useComputerEconomy } from "../computer/EconomyControl";
 import { useHomeLaunchers } from "../computer/useHomeLaunchers";
@@ -497,19 +498,36 @@ type ComputerListRowProps = {
 /** A computer whose readings Uno Work sees: the same strain as Home's Resources. */
 function LiveComputerListRow(props: ComputerListRowProps) {
   const live = useLive(props.computer.environmentId as EnvironmentId);
-  return <ComputerListRowView {...props} strained={live.strained} />;
+  return (
+    <ComputerListRowView
+      {...props}
+      strained={live.strained}
+      load={
+        live.up
+          ? [
+              { label: "CPU", pct: live.cpu },
+              { label: "Memory", pct: live.mem },
+            ]
+          : []
+      }
+    />
+  );
 }
 
 function ComputerListRow(props: ComputerListRowProps) {
   return canReadLive(props.computer) ? (
     <LiveComputerListRow {...props} />
   ) : (
-    <ComputerListRowView {...props} strained={null} />
+    <ComputerListRowView {...props} strained={null} load={[]} />
   );
 }
 
 function ComputerListRowView(
-  props: ComputerListRowProps & { readonly strained: "disk" | "memory" | "cpu" | null },
+  props: ComputerListRowProps & {
+    readonly strained: "disk" | "memory" | "cpu" | null;
+    /** CPU and Memory as the computer reports them (none — no bars). */
+    readonly load: ReadonlyArray<LoadReading>;
+  },
 ) {
   const { computer, row } = props;
   const { state, needsUpdate } = computerHealth(computer, props.strained);
@@ -541,26 +559,30 @@ function ComputerListRowView(
       }
       trailing={
         <>
-          {box && boxAsleep ? (
-            <QuietButton
-              data-testid={`computer-wake-${computer.id}`}
-              disabled={props.powerPending}
-              onClick={() => props.onWake(box)}
-            >
-              {props.powerPending ? "Waking…" : "Wake"}
-            </QuietButton>
-          ) : box && boxAwake ? (
-            <QuietButton
-              data-testid={`computer-sleep-${computer.id}`}
-              disabled={props.powerPending}
-              onClick={() => props.onSleep(box)}
-            >
-              {props.powerPending ? "Sleeping…" : "Sleep"}
-            </QuietButton>
-          ) : null}
-          {environmentId && online ? (
-            <TerminalIconButton environmentId={environmentId} computerName={computer.name} />
-          ) : null}
+          <LoadBars readings={props.load} className="me-2 max-sm:hidden" />
+          {/* A fixed slot for Wake/Sleep and Terminal: the load bars line up row to row. */}
+          <span className="flex items-center justify-end gap-2 sm:w-[7.5rem]">
+            {box && boxAsleep ? (
+              <QuietButton
+                data-testid={`computer-wake-${computer.id}`}
+                disabled={props.powerPending}
+                onClick={() => props.onWake(box)}
+              >
+                {props.powerPending ? "Waking…" : "Wake"}
+              </QuietButton>
+            ) : box && boxAwake ? (
+              <QuietButton
+                data-testid={`computer-sleep-${computer.id}`}
+                disabled={props.powerPending}
+                onClick={() => props.onSleep(box)}
+              >
+                {props.powerPending ? "Sleeping…" : "Sleep"}
+              </QuietButton>
+            ) : null}
+            {environmentId && online ? (
+              <TerminalIconButton environmentId={environmentId} computerName={computer.name} />
+            ) : null}
+          </span>
           {/* At most two buttons in sight (Wake/Sleep, Terminal); the rest in ···. */}
           <Menu>
             <MoreMenuTrigger label={`${computer.name} options`} />

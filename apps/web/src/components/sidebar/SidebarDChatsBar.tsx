@@ -58,6 +58,7 @@ import {
   type ReactNode,
 } from "react";
 import { create } from "zustand";
+import type { EnvironmentId } from "@t3tools/contracts";
 import type {
   SidebarMachineSortOrder,
   SidebarProjectGroupingMode,
@@ -65,7 +66,9 @@ import type {
   SidebarThreadSortOrder,
 } from "@t3tools/contracts/settings";
 
+import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { cn } from "../../lib/utils";
+import { ComputerLoadBars } from "../uno2/ComputerLoadBars";
 import { NewChatPickerButton } from "./NewChatPicker";
 import { Kbd } from "../ui/kbd";
 import {
@@ -309,7 +312,10 @@ function PickSubmenu(props: {
   options: ReadonlyArray<SidebarDPickOption>;
   picked: ReadonlyArray<string> | null;
   onChange: (picked: ReadonlyArray<string> | null) => void;
+  /** Computers (keyed by environment id): Work 2.0 shows each one's load. */
+  load?: boolean;
 }) {
+  const v2 = useFeatureFlag("unoWorkV2");
   const [query, setQuery] = useState("");
   const all = props.options.map((option) => option.key);
   const needle = query.trim().toLowerCase();
@@ -355,10 +361,17 @@ function PickSubmenu(props: {
               onCheckedChange={() => props.onChange(toggleFilter(props.picked, option.key, all))}
               data-testid={`${props.testId}-${option.label}`}
             >
-              <span className="flex min-w-0 items-center gap-1.5">
+              <span className="flex min-w-0 flex-1 items-center gap-1.5">
                 {option.icon}
                 <span className="truncate">{option.label}</span>
                 {option.adornment}
+                {props.load && v2 ? (
+                  <ComputerLoadBars
+                    environmentId={option.key as EnvironmentId}
+                    variant="tiny"
+                    className="ms-auto"
+                  />
+                ) : null}
               </span>
             </MenuCheckboxItem>
           ))}
@@ -593,12 +606,15 @@ function ComputerFilterRows(props: {
   picked: ReadonlyArray<string> | null;
   onChange: (picked: ReadonlyArray<string> | null) => void;
 }) {
+  // Work 2.0: each connected computer's load in two small bars (Misha 15.12).
+  const v2 = useFeatureFlag("unoWorkV2");
   const row = (input: {
     key: string;
     label: string;
     icon: ReactNode;
     selected: boolean;
     asleep?: boolean;
+    load?: boolean;
     onClick?: () => void;
   }) => (
     <button
@@ -619,6 +635,9 @@ function ComputerFilterRows(props: {
     >
       {input.icon}
       <span className="min-w-0 flex-1 truncate">{input.label}</span>
+      {input.load && v2 ? (
+        <ComputerLoadBars environmentId={input.key as EnvironmentId} variant="tiny" />
+      ) : null}
       {input.selected ? <CheckIcon className="size-3.5 shrink-0" /> : null}
     </button>
   );
@@ -640,6 +659,8 @@ function ComputerFilterRows(props: {
           label: computer.label,
           icon: computer.icon,
           selected: props.picked?.includes(computer.key) ?? false,
+          // The funnel's computers are keyed by their environment id.
+          load: true,
           onClick: () => props.onChange([computer.key]),
         }),
       )}
@@ -988,6 +1009,7 @@ export function SidebarDChatsBar(props: {
             options={props.computers}
             picked={props.pickedComputers}
             onChange={props.onComputersChange}
+            load
           />
         ) : null}
         <MenuSeparator />

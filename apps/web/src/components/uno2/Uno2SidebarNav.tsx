@@ -37,7 +37,6 @@ import {
   RotateCwIcon,
   SettingsIcon,
   SlidersHorizontalIcon,
-  UploadIcon,
 } from "lucide-react";
 import { Fragment, memo, type ReactNode, useMemo, useRef, useState } from "react";
 
@@ -76,7 +75,6 @@ import { readLastBotId, useAllBotTasksMap, useFluidBots } from "../../uno2/useUn
 import { useOpenFilesInPanel } from "../files/filesPanelTab";
 import { PlaceIcon, usePlaceNamesFit } from "../sidebar/SidebarDParts";
 import { sidebarDPanel } from "../sidebar/sidebarDState";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SidebarContent, SidebarGroup, useSidebar } from "../ui/sidebar";
 import { BotMonogram } from "./uno2Layout";
 import { BotDialogsHost } from "./Uno2SidebarDialogs";
@@ -111,7 +109,6 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
 
   const [workbenchChoice, setWorkbenchChoice] = useState<boolean | null>(null);
   const [createBotOpen, setCreateBotOpen] = useState(false);
-  const [importHermesOpen, setImportHermesOpen] = useState(false);
 
   const sidebarBlocks = useWorkspaceUiStore((state) => state.ui.sidebar);
   // Needs you on Home already (a Home block): the sidebar's copy steps aside there.
@@ -212,28 +209,17 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
         >
           Bots
         </button>
-        <Menu>
-          <MenuTrigger
-            aria-label="Add a bot"
-            data-testid="uno2-sidebar-new-bot"
-            className={cn(ICON_BUTTON_CLASS, "-me-1")}
-          >
-            <PlusIcon className="size-3.5" />
-          </MenuTrigger>
-          <MenuPopup align="end" side="bottom" className="min-w-48">
-            <MenuItem onClick={() => setCreateBotOpen(true)}>
-              <PlusIcon />
-              New bot
-            </MenuItem>
-            <MenuItem
-              onClick={() => setImportHermesOpen(true)}
-              data-testid="uno2-sidebar-import-hermes"
-            >
-              <UploadIcon />
-              Import existing assistant
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
+        {/* Import is gone (Misha 15.12: "не надо нам импорт"): + is New bot, at once. */}
+        <button
+          type="button"
+          aria-label="New bot"
+          title="New bot"
+          onClick={() => setCreateBotOpen(true)}
+          data-testid="uno2-sidebar-new-bot"
+          className={cn(ICON_BUTTON_CLASS, "-me-1")}
+        >
+          <PlusIcon className="size-3.5" />
+        </button>
       </div>
 
       {botsQuery.authRequired ? (
@@ -469,8 +455,6 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
       <BotDialogsHost
         createBotOpen={createBotOpen}
         onCreateBotOpenChange={setCreateBotOpen}
-        importHermesOpen={importHermesOpen}
-        onImportHermesOpenChange={setImportHermesOpen}
         onBotOpened={(botId) => {
           closeOverlay();
           void navigate({ to: "/bots/$botId", params: { botId } });

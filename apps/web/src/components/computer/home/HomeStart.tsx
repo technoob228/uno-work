@@ -12,6 +12,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   CpuIcon,
+  LayoutDashboardIcon,
   MessageSquareIcon,
   PencilIcon,
   PlusIcon,
@@ -114,12 +115,9 @@ import { useDeployLiveCount } from "../../../deployApprovals/deployApprovalsStor
 import { useChatRequestsWaitingCount } from "../../../chatRequests/chatRequestsStore";
 import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
 import { useUnifiedNeedsYouSummary } from "../../../uno2/useUnifiedNeedsYou";
-import { HomePinnedWidget } from "../../../blocks/PinnedBlock";
-import { selectPinnedItems, useWorkspaceUiStore } from "../../../uno2/workspaceUiStore";
 import { BotInProgressCards, useActiveBotTasks } from "../../uno2/HomeBotSections";
 import { HomeUniversalComposer } from "../../uno2/HomeUniversalComposer";
 import { AccountResourcesWidget } from "../../uno2/AccountResourcesWidget";
-import { TextAction } from "../../uno2/uno2Layout";
 import { useHomeV2Layout } from "./useHomeV2Layout";
 
 const LAYOUT_SCHEMA = Schema.Array(Schema.String);
@@ -859,21 +857,25 @@ export function HomeStart({
         {updateNotice}
         {setupHome.banner ? <SetupDoneBanner setup={setupHome} /> : null}
         <div className="flex flex-col gap-1">
-          <div className="flex items-end justify-between gap-3">
+          <div className="flex items-center justify-between gap-3">
             <h1 className="text-[28px] font-semibold tracking-tight" data-testid="home-greeting">
               {greeting(new Date(now).getHours())}
               {firstName ? `, ${firstName}` : null}
             </h1>
-            {/* Work 2.0: every block below, the message box included, is edited here. */}
+            {/* Work 2.0: every block below is edited from one quiet icon in the corner
+                (Misha 15.12: not a big "Edit Home" by the greeting). */}
             {v2 && !layout.editing ? (
-              <TextAction
+              <Button
+                size="icon-sm"
+                variant="ghost"
                 onClick={() => layout.setEditing(true)}
                 data-testid="home-customize"
-                className="mb-1.5 font-normal"
+                aria-label="Edit Home"
+                title="Edit Home"
+                className="-me-2 text-muted-foreground/60 hover:text-foreground"
               >
-                <PencilIcon />
-                Edit Home
-              </TextAction>
+                <LayoutDashboardIcon />
+              </Button>
             ) : null}
           </div>
           {setupHome.project ? (
@@ -895,9 +897,9 @@ export function HomeStart({
             onAskUno={(prompt) => void onAskUno(prompt)}
           />
         )}
-        {v2 ? (
-          <HomeV2PinnedIfAny />
-        ) : (
+        {/* Work 2.0: pins live in the sidebar's Pinned (and the opt-in Pinned block),
+            not in a second strip over the message box. */}
+        {v2 ? null : (
           <div className="flex flex-col gap-3">
             <HomeComposer
               environmentId={environmentId}
@@ -924,7 +926,9 @@ export function HomeStart({
             data-testid="home-customize-bar"
           >
             <p className="mr-auto text-xs text-muted-foreground">
-              Widgets: drag to rearrange, × to hide.
+              {v2
+                ? "Drag to move. Half or whole row, × to hide."
+                : "Widgets: drag to rearrange, × to hide."}
             </p>
             <Button
               size="xs"
@@ -970,6 +974,7 @@ export function HomeStart({
               dispatch={homeV2.grid.dispatch}
               metaOf={homeV2.grid.metaOf}
               render={homeV2.grid.render}
+              sizing={homeV2.grid.sizing}
             />
           ) : null
         ) : widgetBlocks.length > 0 && (layout.editing || !widgetsWaiting) ? (
@@ -1138,16 +1143,6 @@ function HomeAlsoHere({ goalButtons, assistant }: { goalButtons: boolean; assist
       ) : null}
       {assistant ? <HomeUnoEntry /> : null}
     </section>
-  );
-}
-
-function HomeV2PinnedIfAny() {
-  const pinnedItems = useWorkspaceUiStore(selectPinnedItems);
-  if (pinnedItems.length === 0) return null;
-  return (
-    <div data-testid="home-v2-pinned">
-      <HomePinnedWidget />
-    </div>
   );
 }
 

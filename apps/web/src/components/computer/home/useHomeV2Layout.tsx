@@ -36,7 +36,8 @@ import {
   type HomeBlockId,
   type HomeLayoutAction,
 } from "./homeLayout";
-import type { AddWidgetExtraRow, HomeGridAction, WidgetMeta } from "./HomeWidgets";
+import { homeBlockWidth, homeSizeForWidth, type HomeBlockWidth } from "./homeBlockSize";
+import type { AddWidgetExtraRow, HomeGridAction, HomeGridSizing, WidgetMeta } from "./HomeWidgets";
 
 type GridEntry = Extract<
   HomeEntry,
@@ -162,6 +163,12 @@ export function useHomeV2Layout(input: {
     };
   };
 
+  // Each block a half or the whole row, kept in the account (`size`).
+  const sizing: HomeGridSizing<string> = {
+    widthOf: (id): HomeBlockWidth => homeBlockWidth(grid.get(id)?.block.size, gridMetaOf(id).span),
+    onResize: (id, width) => home.resize(id, homeSizeForWidth(width)),
+  };
+
   const gridDispatch = (action: HomeGridAction<string>) => {
     if (action.type === "move") home.move(action.from, action.to);
     // Home's own blocks are hidden, not removed: removed, they'd come back on top.
@@ -262,7 +269,13 @@ export function useHomeV2Layout(input: {
     hideInProgress: () => home.hideSection("in-progress"),
     showInProgress: () => home.showSection("in-progress"),
     reset: home.reset,
-    grid: { ids: gridIds, metaOf: gridMetaOf, render: gridRender, dispatch: gridDispatch },
+    grid: {
+      ids: gridIds,
+      metaOf: gridMetaOf,
+      render: gridRender,
+      dispatch: gridDispatch,
+      sizing,
+    },
     dialog: {
       blocks: onHome,
       available: dialogAvailable,

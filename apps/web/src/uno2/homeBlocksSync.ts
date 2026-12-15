@@ -37,8 +37,9 @@ import {
   type AppWidgetBlockId,
   type HomeBlockId,
 } from "../components/computer/home/homeLayout";
+import { resizeHomeBlock } from "../components/computer/home/homeBlockSize";
 import { isHomeWidgetId, type HomeWidgetId } from "../components/computer/home/homeModel";
-import type { WorkspaceBlock, WorkspacePreset } from "./types";
+import type { WorkspaceBlock, WorkspaceBlockSize, WorkspacePreset } from "./types";
 import {
   addBlock,
   moveBlock,
@@ -290,6 +291,8 @@ export interface HomeBlocks {
   /** Hides a block in place (Home's own blocks: removing would bring them back on top). */
   readonly hide: (id: string) => void;
   readonly add: (block: WorkspaceBlock) => void;
+  /** A block's size on Home (`l` the whole row, `m` a half). */
+  readonly resize: (id: string, size: WorkspaceBlockSize) => void;
   readonly addWidget: (id: HomeBlockId, label?: string) => void;
   readonly hideSection: (section: HomeSection) => void;
   readonly showSection: (section: HomeSection) => void;
@@ -334,6 +337,7 @@ export function useHomeBlocks(deviceWidgets: readonly HomeBlockId[]): HomeBlocks
       remove: (id) => write((list) => removeBlock(list, id, "home")),
       hide: (id) => write((list) => setBlockHidden(list, id, true, "home")),
       add: (block) => write((list) => addOrShowHomeBlock(list, block)),
+      resize: (id, size) => write((list) => resizeHomeBlock(list, id, size)),
       addWidget: (id, label) => {
         const block = homeWidgetWorkspaceBlock(id, label);
         if (block) write((list) => addOrShowHomeBlock(list, block));

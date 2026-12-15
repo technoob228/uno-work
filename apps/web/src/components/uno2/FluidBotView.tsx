@@ -24,7 +24,6 @@ import {
   ListChecksIcon,
   PlusIcon,
   Settings2Icon,
-  UploadIcon,
 } from "lucide-react";
 import {
   useCallback,
@@ -105,7 +104,8 @@ import { BotAccessKeyCard, BotAccessKeyDialog, botServiceHost } from "./BotAcces
 import { BotCards, type BotPromptSender, choiceAnswer } from "./BotCards";
 import { BotModelLine } from "./AiModelPicker";
 import { BotComposer, StarterPrompts } from "./BotComposer";
-import { CreateBotDialog, ImportHermesDialog } from "./BotDialogs";
+import { CreateBotDialog } from "./BotDialogs";
+import { type BotSettingsPart, BotSettingsSheet } from "./BotSettingsSheet";
 import { BotPanelToggle, useRegisterBotPanelDocs } from "./BotDocsMenu";
 import { botRoleLine } from "./botProfile.logic";
 import { BotDynamicBlocks } from "./BotDynamicBlocks";
@@ -514,6 +514,10 @@ export function FluidBotView(props: {
   readonly initialDraft?: string | undefined;
   /** `initialDocId` / `initialDraft` were used: clear them from the address. */
   readonly onInitialSearchConsumed?: (() => void) | undefined;
+  /** Open with the settings sheet open (`/bots/$botId/settings`), on that part. */
+  readonly initialSettings?: BotSettingsPart | "main" | undefined;
+  /** The sheet opened by the address was closed: back to the conversation's address. */
+  readonly onSettingsClosed?: (() => void) | undefined;
 }) {
   const navigate = useNavigate();
   const sidebar = useOptionalSidebar();
@@ -603,7 +607,7 @@ export function FluidBotView(props: {
     readonly nonce: number;
   } | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(props.initialSettings !== undefined);
   const [accessKeyOpen, setAccessKeyOpen] = useState(false);
   const [focusChatMode, setFocusChatMode] = useState<ChatDockMode>("peek");
   const [focusDockEl, setFocusDockEl] = useState<HTMLDivElement | null>(null);
@@ -970,8 +974,11 @@ export function FluidBotView(props: {
     setFocusTask((prev) => ({ taskId, nonce: (prev?.nonce ?? 0) + 1 }));
   };
 
-  const openSettings = () => {
-    if (botId) void navigate({ to: "/bots/$botId/settings", params: { botId } });
+  // A sheet over the conversation, not another screen: × / Esc and you're back.
+  const openSettings = () => setSettingsOpen(true);
+  const changeSettingsOpen = (open: boolean) => {
+    setSettingsOpen(open);
+    if (!open) props.onSettingsClosed?.();
   };
 
   const pickStarter = (prompt: string) => {
@@ -1085,10 +1092,6 @@ export function FluidBotView(props: {
                   <MenuItem onClick={() => setCreateOpen(true)} data-testid="open-create-bot">
                     <PlusIcon />
                     New bot
-                  </MenuItem>
-                  <MenuItem onClick={() => setImportOpen(true)} data-testid="open-import-hermes">
-                    <UploadIcon />
-                    Import existing assistant
                   </MenuItem>
                   {baseUrl && !viaProxy ? (
                     <>
@@ -1457,12 +1460,11 @@ export function FluidBotView(props: {
           hasKey={hasApiKey}
         />
       ) : null}
-      <ImportHermesDialog
-        open={importOpen}
-        onOpenChange={setImportOpen}
-        onImported={(newBotId) =>
-          void navigate({ to: "/bots/$botId", params: { botId: newBotId } })
-        }
+      <BotSettingsSheet
+        bot={ready ? activeBot : null}
+        open={settingsOpen}
+        onOpenChange={changeSettingsOpen}
+        initialPart={props.initialSettings === "main" ? null : (props.initialSettings ?? null)}
       />
     </SidebarInset>
   );
