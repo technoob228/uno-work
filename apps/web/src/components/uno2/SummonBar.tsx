@@ -99,7 +99,9 @@ import { type DirectReplyState, SummonReplyPane } from "./SummonReplyPane";
 import { SummonActionStatusLine } from "./SummonRichCards";
 import { PrimaryButton, QuietButton } from "./uno2Layout";
 
-const MAX_JARVIS_LOOP_ROUNDS = 4;
+const MAX_JARVIS_LOOP_ROUNDS = 10;
+const MAX_JARVIS_LOOP_MS = 60_000;
+const MAX_CONSECUTIVE_STEP_FAILURES = 2;
 
 const SPACE_PTT_ARM_DELAY_MS = 180;
 const VOICE_REPLY_STORAGE_KEY = "uno-work:summon:voice-reply";
@@ -803,6 +805,8 @@ export function SummonBar() {
             ? currentDirective.plan.goal
             : spokenOrTyped;
         let currentRound = 1;
+        let consecutiveFailures = 0;
+        const loopStartedAt = Date.now();
 
         while (!planAbortRef.current && currentRound <= MAX_JARVIS_LOOP_ROUNDS) {
           const actionSteps: readonly DesktopComputerAction[] =
@@ -824,10 +828,25 @@ export function SummonBar() {
           if (execOutcome.pausedForConfirm || execOutcome.cancelled || execOutcome.permissionDenied) {
             break;
           }
-          if (execOutcome.ok && planMarkedDone) {
-            break;
+          if (execOutcome.ok) {
+            consecutiveFailures = 0;
+            if (planMarkedDone) break;
+          } else {
+            consecutiveFailures += 1;
+            if (consecutiveFailures >= MAX_CONSECUTIVE_STEP_FAILURES) {
+              const lastFail = allExecutedSteps.at(-1);
+              const stuckNote = lastFail
+                ? `Stopped after 2 failed attempts on "${lastFail.summary}"${lastFail.error ? ` (${lastFail.error})` : ""}.`
+                : "Stopped after 2 failed attempts.";
+              finalAssistantText = finalAssistantText ? `${finalAssistantText}\n${stuckNote}` : stuckNote;
+              setDirectReply((prev) => (prev ? { ...prev, text: finalAssistantText, streaming: false } : prev));
+              break;
+            }
           }
-          if (currentRound >= MAX_JARVIS_LOOP_ROUNDS) {
+          if (currentRound >= MAX_JARVIS_LOOP_ROUNDS || Date.now() - loopStartedAt >= MAX_JARVIS_LOOP_MS) {
+            const limitNote = "Stopped at the action loop limit — tell me if you want me to continue.";
+            finalAssistantText = finalAssistantText ? `${finalAssistantText}\n${limitNote}` : limitNote;
+            setDirectReply((prev) => (prev ? { ...prev, text: finalAssistantText, streaming: false } : prev));
             break;
           }
 
