@@ -1,24 +1,23 @@
 /**
- * Scrollable conversation & rich-card reply pane for Uno Work's Quick Bar.
+ * The conversation column under the Quick Bar slot: earlier turns (thin and
+ * faded), the current question, the reply as it streams, cards in the same
+ * column, and the bot's own messages and cards.
  *
- * Displays recent Quick Bar turns (so multi-turn dialogue feels continuous),
- * the live streaming Jarvis reply with immediate voice transcript, interactive
- * Choice/Report/Link/Image cards (`SummonRichCards`), executed Mac action badges,
- * and live Fluid Bot messages + cards (`BotCards`).
+ * It grows the bar downwards up to `maxHeightPx`, then scrolls inside. It is a
+ * `no-drag` area so text can be selected and scrolled.
  *
  * @module components/uno2/SummonReplyPane
  */
 import type { DesktopSummonBridge } from "@t3tools/contracts";
-import { CheckIcon, LoaderCircleIcon } from "lucide-react";
-import type { RefObject } from "react";
+import { CheckIcon } from "lucide-react";
+import type { ReactNode, RefObject, UIEventHandler } from "react";
 
 import type { BotChoiceCard, BotChoiceOption, BotMessage, BotTask } from "../../uno2/types";
-import { Button } from "../ui/button";
 import { BotCards } from "./BotCards";
 import { BotMessageContent, withContentKeys } from "./BotMessageContent";
-import { BotThinkingIndicator } from "./FluidBotView";
 import type { JarvisContextTurn, JarvisRichCard } from "./jarvisContract";
 import { SummonRichCards } from "./SummonRichCards";
+import { TextAction } from "./uno2Layout";
 
 export interface DirectReplyState {
   readonly text: string;
@@ -35,183 +34,188 @@ export interface DirectReplyState {
   readonly cards?: readonly JarvisRichCard[];
 }
 
+function stripActionRecord(text: string): string {
+  return text.replace(/\s*\[Executed on Mac:[^\]]*\]/g, "").trim() || text;
+}
+
+function QuestionLine(props: {
+  readonly text: string;
+  readonly testId?: string;
+  readonly action?: ReactNode;
+}) {
+  return (
+    <div className="flex items-baseline gap-3">
+      <p
+        className="min-w-0 flex-1 text-[0.8125rem] leading-snug font-medium text-muted-foreground [overflow-wrap:anywhere]"
+        data-testid={props.testId}
+      >
+        {props.text}
+      </p>
+      {props.action}
+    </div>
+  );
+}
+
 export function SummonReplyPane(props: {
   readonly scrollRef: RefObject<HTMLDivElement | null>;
+  readonly onScroll?: UIEventHandler<HTMLDivElement>;
+  readonly maxHeightPx: number;
   readonly priorTurns: readonly JarvisContextTurn[];
   readonly directReply: DirectReplyState | null;
   readonly exchangeUserMessage: BotMessage | null;
   readonly exchangeBotMessages: readonly BotMessage[];
-  readonly awaitingSince: string | null;
   readonly taskById: ReadonlyMap<string, BotTask>;
   readonly activeBotName: string;
   readonly busy: boolean;
+  readonly showTimings: boolean;
   readonly summonBridge: DesktopSummonBridge | undefined;
   readonly onChooseBotCard: (card: BotChoiceCard, option: BotChoiceOption) => Promise<void>;
-  readonly onSendFollowUp: (text: string, options?: { readonly forceBotDirect?: boolean }) => Promise<void>;
+  readonly onSendFollowUp: (
+    text: string,
+    options?: { readonly forceBotDirect?: boolean },
+  ) => Promise<void>;
   readonly onClearDirectReply: () => void;
 }) {
-  const {
-    scrollRef,
-    priorTurns,
-    directReply,
-    exchangeUserMessage,
-    exchangeBotMessages,
-    awaitingSince,
-    taskById,
-    activeBotName,
-    busy,
-    summonBridge,
-    onChooseBotCard,
-    onSendFollowUp,
-    onClearDirectReply,
-  } = props;
-
-  // Show up to the last 4 prior turns above the active reply so multi-turn
-  // context is visually clear without bloating the floating bar.
-  const visiblePriorTurns = directReply ? priorTurns.slice(-4) : priorTurns.slice(-6);
+  const { directReply, priorTurns } = props;
+  // A thin trail of the last turns, not a wall: two exchanges at most.
+  const visiblePriorTurns = priorTurns.slice(-4);
+  const question = directReply ? (directReply.transcript ?? directReply.prompt ?? null) : null;
+  const timings = directReply
+    ? [
+        typeof directReply.sttMs === "number" ? `STT ${directReply.sttMs} ms` : null,
+        typeof directReply.ttftMs === "number" ? `first ${directReply.ttftMs} ms` : null,
+        typeof directReply.totalMs === "number" ? `total ${directReply.totalMs} ms` : null,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
 
   return (
     <div
-      ref={scrollRef}
-      className="max-h-96 overflow-y-auto border-t border-border/60 bg-background/55 px-4 py-3 select-text"
+      ref={props.scrollRef}
+      onScroll={props.onScroll}
+      style={{ maxHeight: props.maxHeightPx }}
+      className="summon-scroll overflow-y-auto overscroll-contain px-4 pt-3 pb-3.5 select-text"
       data-testid="summon-reply-pane"
     >
       {visiblePriorTurns.length > 0 ? (
-        <div
-          className="mb-3 space-y-2 border-b border-border/40 pb-2.5"
-          data-testid="summon-history-turns"
-        >
+        <div className="mb-4 flex flex-col gap-1.5 opacity-55" data-testid="summon-history-turns">
           {withContentKeys(visiblePriorTurns, (t) => `${t.role}:${t.text}`).map(
             ({ key, item: turn }) =>
               turn.role === "user" ? (
-                <div key={key} className="flex justify-end">
-                  <div className="max-w-[84%] rounded-xl border border-border/50 bg-secondary/75 px-2.5 py-1 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-                    {turn.text}
-                  </div>
-                </div>
+                <p key={key} className="truncate text-xs font-medium text-muted-foreground">
+                  {turn.text}
+                </p>
               ) : (
-                <div
+                <p
                   key={key}
-                  className="text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]"
+                  className="line-clamp-2 text-xs leading-relaxed text-foreground [overflow-wrap:anywhere]"
                 >
-                  {turn.text.replace(/\s*\[Executed on Mac:[^\]]*\]/g, "").trim() || turn.text}
-                </div>
+                  {stripActionRecord(turn.text)}
+                </p>
               ),
           )}
         </div>
       ) : null}
 
       {directReply ? (
-        <div className="mb-3 last:mb-0" data-testid="summon-direct-reply">
-          {directReply.transcript || directReply.prompt ? (
-            <div className="mb-2 flex justify-end">
-              <div
-                className="max-w-[86%] rounded-xl border border-border/60 bg-secondary px-3 py-1.5 text-[0.8125rem] leading-relaxed text-foreground [overflow-wrap:anywhere]"
-                data-testid="summon-user-bubble"
-              >
-                {directReply.transcript ?? directReply.prompt}
-              </div>
-            </div>
+        <div className="group/reply flex flex-col gap-1.5" data-testid="summon-direct-reply">
+          {question ? (
+            <QuestionLine
+              text={question}
+              testId="summon-user-bubble"
+              action={
+                !directReply.streaming && !directReply.delegatedBotId && props.activeBotName ? (
+                  <TextAction
+                    className="opacity-0 transition-opacity group-hover/reply:opacity-100 focus-visible:opacity-100"
+                    onClick={() => {
+                      props.onClearDirectReply();
+                      void props.onSendFollowUp(question, { forceBotDirect: true });
+                    }}
+                  >
+                    Ask {props.activeBotName} in chat
+                  </TextAction>
+                ) : null
+              }
+            />
           ) : null}
 
-          <div className="text-sm leading-relaxed text-foreground">
-            {directReply.text ? (
+          {directReply.text ? (
+            <div className="summon-reply-text text-sm leading-relaxed text-foreground">
               <BotMessageContent text={directReply.text} />
-            ) : directReply.streaming ? (
-              <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                <LoaderCircleIcon className="size-3 animate-spin" />
-                {directReply.transcript ? "Thinking…" : "Listening & transcribing…"}
-              </span>
-            ) : null}
-          </div>
+            </div>
+          ) : null}
 
           {directReply.cards && directReply.cards.length > 0 ? (
             <SummonRichCards
               cards={directReply.cards}
-              busy={busy}
+              busy={props.busy}
               onChooseOption={(answer) => {
-                void onSendFollowUp(answer);
+                void props.onSendFollowUp(answer);
               }}
             />
           ) : null}
 
           {directReply.actionSummary ? (
-            <div
-              className="mt-1.5 inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-primary"
+            <p
+              className="flex items-center gap-1.5 text-xs text-muted-foreground"
               data-testid="summon-action-result"
             >
-              <CheckIcon className="size-3" />
+              <CheckIcon className="size-3.5 text-primary" />
               {directReply.actionSummary}
-            </div>
+            </p>
           ) : null}
 
-          <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>
-              {directReply.delegatedBotName
-                ? `Sent to ${directReply.delegatedBotName}`
-                : activeBotName || "Quick"}
-              {typeof directReply.sttMs === "number" ? ` · STT ${directReply.sttMs} ms` : ""}
-              {typeof directReply.ttftMs === "number" ? ` · ${directReply.ttftMs} ms` : ""}
-              {directReply.streaming ? " · streaming…" : ""}
-            </span>
-            <div className="flex items-center gap-1">
+          {!directReply.streaming &&
+          (directReply.delegatedBotId || (props.showTimings && timings)) ? (
+            <div className="flex items-center gap-3 text-xs text-muted-foreground">
               {directReply.delegatedBotId ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => void summonBridge?.openInMainWindow(directReply.delegatedBotId!)}
-                >
-                  Open {directReply.delegatedBotName ?? "bot"}
-                </Button>
-              ) : activeBotName && (directReply.transcript || directReply.prompt) ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => {
-                    const text = directReply.transcript ?? directReply.prompt ?? "";
-                    onClearDirectReply();
-                    void onSendFollowUp(text, { forceBotDirect: true });
-                  }}
-                >
-                  Send to {activeBotName} chat
-                </Button>
+                <>
+                  <span>Passed to {directReply.delegatedBotName ?? "bot"}</span>
+                  <TextAction
+                    onClick={() =>
+                      void props.summonBridge?.openInMainWindow(directReply.delegatedBotId!)
+                    }
+                  >
+                    Open
+                  </TextAction>
+                </>
+              ) : null}
+              {props.showTimings && timings ? (
+                <span className="ms-auto tabular-nums" data-testid="summon-timings">
+                  {timings}
+                </span>
               ) : null}
             </div>
-          </div>
+          ) : null}
         </div>
       ) : null}
 
-      {exchangeUserMessage ? (
-        <div className="mb-2.5 flex justify-end">
-          <div className="max-w-[86%] rounded-xl border border-border/60 bg-secondary px-3 py-1.5 text-[0.8125rem] leading-relaxed text-foreground [overflow-wrap:anywhere]">
-            {exchangeUserMessage.text}
-          </div>
+      {props.exchangeUserMessage && !directReply ? (
+        <div className="mb-1.5">
+          <QuestionLine text={props.exchangeUserMessage.text} />
         </div>
       ) : null}
 
-      {exchangeBotMessages.map((msg) => (
+      {props.exchangeBotMessages.map((msg) => (
         <div
           key={msg.id}
-          className="mb-3 last:mb-0 text-sm leading-relaxed text-foreground"
+          className="mt-2 text-sm leading-relaxed text-foreground first:mt-0"
           data-testid={`summon-bot-reply-${msg.id}`}
         >
           {msg.text ? <BotMessageContent text={msg.text} /> : null}
           {msg.cards && msg.cards.length > 0 ? (
             <BotCards
               cards={msg.cards}
-              taskById={taskById}
-              onChoose={onChooseBotCard}
+              taskById={props.taskById}
+              onChoose={props.onChooseBotCard}
               onSendPrompt={async (prompt) => {
-                await onSendFollowUp(prompt);
+                await props.onSendFollowUp(prompt);
               }}
             />
           ) : null}
         </div>
       ))}
-
-      {awaitingSince ? <BotThinkingIndicator startedAt={awaitingSince} /> : null}
     </div>
   );
 }

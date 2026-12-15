@@ -15,18 +15,11 @@ import type {
   DesktopFrontmostAppInfo,
   DesktopJarvisTelemetryEntry,
   DesktopSummonCaptureMode,
+  DesktopSummonCaptureResult,
   DesktopSummonEvent,
   DesktopSummonState,
 } from "@t3tools/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ArrowUpIcon,
-  LoaderCircleIcon,
-  MicIcon,
-  MonitorIcon,
-  SquareIcon,
-  XIcon,
-} from "lucide-react";
 import {
   type FormEvent,
   type KeyboardEvent,
@@ -39,6 +32,7 @@ import {
 } from "react";
 
 import { refreshAccountQueries } from "../../account/unoAccount";
+import { useDevMode } from "../../devMode";
 import { isElectron } from "../../env";
 import { useDictation, isDictationSupported } from "../../hooks/useDictation";
 import { readLocalApi } from "../../localApi";
@@ -59,9 +53,6 @@ import {
   writeLastBotId,
 } from "../../uno2/useUno2Data";
 import { DictationRetryChip } from "../chat/DictationRetry";
-import { Button } from "../ui/button";
-import { Kbd } from "../ui/kbd";
-import { BotModelLine } from "./AiModelPicker";
 import { choiceAnswer } from "./BotCards";
 import { DESKTOP_ACCOUNT_STATUS_QUERY_KEY } from "./DesktopSignInGate";
 import { useBotNeedsYouItems } from "./HomeBotSections";
@@ -72,7 +63,6 @@ import {
   getJarvisOrchestratorBridge,
   mergeBotAndSessionTurns,
   readPersistedJarvisTurns,
-  requiresActionConfirmation,
   resolveDelegatedBot,
   streamJarvisRequest,
   writePersistedJarvisTurns,
@@ -89,48 +79,42 @@ import {
   shouldAutoSendVoice,
 } from "./summonBar.logic";
 import {
-  type ScreenCaptureSuccess,
   type ScreenPermissionBanner,
-  SummonActionConfirmBanner,
+  SummonControls,
+  SummonHeader,
+  SummonMorePanel,
   SummonSignInCard,
-  SummonTopChrome,
 } from "./SummonChrome";
 import { createSummonPcmAudioPlayer, type SummonPcmAudioPlayer } from "./summonAudioPlayer";
 import { type DirectReplyState, SummonReplyPane } from "./SummonReplyPane";
-import { SummonActionStatusLine } from "./SummonRichCards";
+import {
+  isPermissionRefused,
+  readSeesScreenPref,
+  readVoiceReplyPref,
+  replyMaxHeightPx,
+  SEES_SCREEN_STORAGE_KEY,
+  VOICE_REPLY_STORAGE_KEY,
+  writePref,
+} from "./SummonPrefs";
+import { runSummonActionQueue, type SummonPendingAction } from "./SummonActions";
+import { deriveSummonSlotState, SummonSlot } from "./SummonSlot";
+import { TextAction } from "./uno2Layout";
+
+type ScreenCaptureSuccess = Extract<DesktopSummonCaptureResult, { ok: true }>;
 
 const MAX_JARVIS_LOOP_ROUNDS = 10;
 const MAX_JARVIS_LOOP_MS = 60_000;
 const MAX_CONSECUTIVE_STEP_FAILURES = 2;
 
 const SPACE_PTT_ARM_DELAY_MS = 180;
-const VOICE_REPLY_STORAGE_KEY = "uno-work:summon:voice-reply";
-const PERM_SETUP_DISMISSED_KEY = "uno-work:summon:perm-setup-dismissed";
 const BOTS_UNAVAILABLE_LINE = "Боты сейчас недоступны, попробую позже";
 const QUICK_FALLBACK_MEMORY_KEY = "__quick__";
-
-function readVoiceReplyPref(): boolean {
-  try {
-    return window.localStorage.getItem(VOICE_REPLY_STORAGE_KEY) !== "0";
-  } catch {
-    return true;
-  }
-}
-
-function readPermSetupDismissed(): boolean {
-  try {
-    return window.localStorage.getItem(PERM_SETUP_DISMISSED_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
 
 export function SummonBar() {
   const summonBridge = typeof window !== "undefined" ? window.desktopBridge?.summon : undefined;
   const queryClient = useQueryClient();
   const stageChannel = useIsStageChannel();
-  const gateDesktopSignIn =
-    isElectron && stageChannel && Boolean(window.desktopBridge?.unoAccount);
+  const gateDesktopSignIn = isElectron && stageChannel && Boolean(window.desktopBridge?.unoAccount);
   const desktopAccountQuery = useQuery({
     queryKey: DESKTOP_ACCOUNT_STATUS_QUERY_KEY,
     queryFn: () => window.desktopBridge!.unoAccount!.status(),
@@ -149,7 +133,7 @@ export function SummonBar() {
   const botsUnavailable = botsError || botsConnecting || (!botsLoading && bots.length === 0);
 
   const [selectedBotId, setSelectedBotId] = useState<string | null>(() => readLastBotId());
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false); // the "⋯" panel
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [readingScreen, setReadingScreen] = useState(false);
@@ -161,17 +145,14 @@ export function SummonBar() {
   const [capturedScreen, setCapturedScreen] = useState<ScreenCaptureSuccess | null>(null);
   const [capturingScreen, setCapturingScreen] = useState(false);
   const [directReply, setDirectReply] = useState<DirectReplyState | null>(null);
-  const [pendingAction, setPendingAction] = useState<{
-    readonly action: DesktopComputerAction;
-    readonly remainingSteps: readonly DesktopComputerAction[];
-    readonly note: string;
-  } | null>(null);
+  const [pendingAction, setPendingAction] = useState<SummonPendingAction | null>(null);
   const [runningAction, setRunningAction] = useState(false);
   const [actionStatusLabel, setActionStatusLabel] = useState<string | null>(null);
   const [voiceReplyEnabled, setVoiceReplyEnabled] = useState<boolean>(() => readVoiceReplyPref());
-  const [permSetupDismissed, setPermSetupDismissed] = useState<boolean>(() =>
-    readPermSetupDismissed(),
-  );
+  const [seesScreen, setSeesScreen] = useState<boolean>(() => readSeesScreenPref());
+  // "Not now" on a permission state holds until the next open.
+  const [permissionDeferred, setPermissionDeferred] = useState(false);
+  const showTimings = useDevMode();
   const [frontmostApp, setFrontmostApp] = useState<DesktopFrontmostAppInfo | null>(null);
   const [recentTurns, setRecentTurns] = useState<readonly JarvisContextTurn[]>(() =>
     readPersistedJarvisTurns(readLastBotId()),
@@ -304,13 +285,16 @@ export function SummonBar() {
       .catch(() => undefined);
   }, [summonBridge]);
 
-  // Auto-fit textarea height cleanly.
-  useLayoutEffect(() => {
+  // Auto-fit textarea height (skipped while hidden: it would measure 0).
+  const fitTextarea = useCallback(() => {
     const el = textareaRef.current;
-    if (!el) return;
+    if (!el || el.offsetParent === null) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
-  }, [draft]);
+  }, []);
+  useLayoutEffect(() => {
+    fitTextarea();
+  }, [draft, fitTextarea]);
 
   // Keep the Electron overlay window tightly fitted to the card's actual height.
   useEffect(() => {
@@ -329,105 +313,48 @@ export function SummonBar() {
     return () => observer.disconnect();
   }, [summonBridge]);
 
-  // Scroll latest reply into view cleanly as answers arrive.
+  // Follow the reply as it streams, unless the person scrolled up to read.
+  const stickToBottomRef = useRef(true);
+  const [replyMaxHeight, setReplyMaxHeight] = useState<number>(() => replyMaxHeightPx());
+  useEffect(() => {
+    const update = () => setReplyMaxHeight(replyMaxHeightPx());
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+  const replyQuestion = directReply?.transcript ?? directReply?.prompt ?? null;
+  useEffect(() => {
+    stickToBottomRef.current = true;
+  }, [replyQuestion]);
   useEffect(() => {
     const scroller = replyScrollRef.current;
-    if (!scroller) return;
+    if (!scroller || !stickToBottomRef.current) return;
     scroller.scrollTop = scroller.scrollHeight;
-  }, [exchange.botMessages.length, awaitingSince, directReply?.text]);
+  }, [exchange.botMessages.length, awaitingSince, directReply?.text, directReply?.cards?.length]);
+  const handleReplyScroll = useCallback(() => {
+    const scroller = replyScrollRef.current;
+    if (!scroller) return;
+    stickToBottomRef.current =
+      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24;
+  }, []);
 
   const executeActionQueue = useCallback(
-    async (
+    (
       steps: readonly DesktopComputerAction[],
       options?: {
         readonly skipFirstConfirm?: boolean;
         readonly note?: string;
         readonly telemetry?: { readonly baseAt: number; readonly stepDoneMs: number[] };
       },
-    ): Promise<{
-      readonly ok: boolean;
-      readonly pausedForConfirm: boolean;
-      readonly permissionDenied: boolean;
-      readonly cancelled: boolean;
-      readonly executed: readonly JarvisExecutedStepSummary[];
-    }> => {
-      if (!summonBridge?.executeComputerAction) {
-        setStatusError("On-screen actions require the desktop app.");
-        return { ok: false, pausedForConfirm: false, permissionDenied: false, cancelled: false, executed: [] };
-      }
-      setPendingAction(null);
-      setStatusError(null);
-      setPermissionBanner(null);
-      planAbortRef.current = false;
-      const executed: JarvisExecutedStepSummary[] = [];
-
-      for (let i = 0; i < steps.length; i += 1) {
-        if (planAbortRef.current) {
-          setActionStatusLabel(null);
-          return { ok: false, pausedForConfirm: false, permissionDenied: false, cancelled: true, executed };
-        }
-        const step = steps[i]!;
-        const stepDesc = describeComputerAction(step);
-        const mustConfirm = !(i === 0 && options?.skipFirstConfirm) && requiresActionConfirmation(step);
-        if (mustConfirm) {
-          setActionStatusLabel(null);
-          setPendingAction({
-            action: step,
-            remainingSteps: steps.slice(i + 1),
-            note: options?.note ?? stepDesc,
-          });
-          return { ok: true, pausedForConfirm: true, permissionDenied: false, cancelled: false, executed };
-        }
-        setRunningAction(true);
-        setActionStatusLabel(`${stepDesc}…`);
-        try {
-          const result = await summonBridge.executeComputerAction(step);
-          if (result.ok) {
-            executed.push({ summary: result.summary, ok: true });
-            options?.telemetry?.stepDoneMs.push(Date.now() - options.telemetry.baseAt);
-            setDirectReply((prev) => ({
-              text: prev?.text || result.summary,
-              model: prev?.model ?? "jarvis",
-              ...(prev?.transcript ? { transcript: prev.transcript } : {}),
-              ...(prev?.prompt ? { prompt: prev.prompt } : {}),
-              ...(prev?.sttMs !== undefined ? { sttMs: prev.sttMs } : {}),
-              ...(prev?.ttftMs !== undefined ? { ttftMs: prev.ttftMs } : {}),
-              ...(prev?.totalMs !== undefined ? { totalMs: prev.totalMs } : {}),
-              ...(prev?.cards ? { cards: prev.cards } : {}),
-              actionSummary: result.summary,
-            }));
-          } else {
-            executed.push({
-              summary: stepDesc,
-              ok: false,
-              error: result.message,
-              ...(result.permission ? { permission: result.permission } : {}),
-            });
-            if (result.reason === "permission-denied" && result.permission) {
-              setPermissionBanner({ kind: result.permission, message: result.message });
-              return { ok: false, pausedForConfirm: false, permissionDenied: true, cancelled: false, executed };
-            }
-            if (result.reason === "cancelled") {
-              setDirectReply((prev) =>
-                prev ? { ...prev, actionSummary: "Cancelled." } : { text: "Action cancelled.", model: "jarvis" },
-              );
-              return { ok: false, pausedForConfirm: false, permissionDenied: false, cancelled: true, executed };
-            }
-            setStatusError(result.message);
-            return { ok: false, pausedForConfirm: false, permissionDenied: false, cancelled: false, executed };
-          }
-        } catch (error) {
-          const msg = error instanceof Error ? error.message : String(error);
-          executed.push({ summary: stepDesc, ok: false, error: msg });
-          setStatusError(msg);
-          return { ok: false, pausedForConfirm: false, permissionDenied: false, cancelled: false, executed };
-        } finally {
-          setRunningAction(false);
-          setActionStatusLabel(null);
-        }
-      }
-      return { ok: true, pausedForConfirm: false, permissionDenied: false, cancelled: false, executed };
-    },
+    ) =>
+      runSummonActionQueue(summonBridge, steps, options, {
+        abortRef: planAbortRef,
+        setStatusError,
+        setPendingAction,
+        setPermissionBanner,
+        setRunningAction,
+        setActionStatusLabel,
+        setDirectReply,
+      }),
     [summonBridge],
   );
 
@@ -614,7 +541,9 @@ export function SummonBar() {
       // For voice commands every milestone is measured relative to key release (`keyup = 0`).
       const commandStartedAt = Date.now();
       const keydownAt = lastKeydownAtRef.current;
-      const keyupAt = hasAudio ? (lastKeyupAtRef.current ?? commandStartedAt) : lastKeyupAtRef.current;
+      const keyupAt = hasAudio
+        ? (lastKeyupAtRef.current ?? commandStartedAt)
+        : lastKeyupAtRef.current;
       lastKeydownAtRef.current = null;
       lastKeyupAtRef.current = null;
       const originAt = hasAudio && keyupAt !== null ? keyupAt : commandStartedAt;
@@ -814,7 +743,10 @@ export function SummonBar() {
         setCapturedScreen(null);
         if (result.sttMs !== null && sttMs === null) sttMs = result.sttMs;
 
-        const spokenOrTyped = [text, result.transcript || liveTranscript].filter(Boolean).join(" ").trim();
+        const spokenOrTyped = [text, result.transcript || liveTranscript]
+          .filter(Boolean)
+          .join(" ")
+          .trim();
         let finalAssistantText = result.text;
         const allExecutedSteps: JarvisExecutedStepSummary[] = [];
 
@@ -874,7 +806,11 @@ export function SummonBar() {
           });
           allExecutedSteps.push(...execOutcome.executed);
 
-          if (execOutcome.pausedForConfirm || execOutcome.cancelled || execOutcome.permissionDenied) {
+          if (
+            execOutcome.pausedForConfirm ||
+            execOutcome.cancelled ||
+            execOutcome.permissionDenied
+          ) {
             break;
           }
           if (execOutcome.ok) {
@@ -887,22 +823,35 @@ export function SummonBar() {
               const stuckNote = lastFail
                 ? `Stopped after 2 failed attempts on "${lastFail.summary}"${lastFail.error ? ` (${lastFail.error})` : ""}.`
                 : "Stopped after 2 failed attempts.";
-              finalAssistantText = finalAssistantText ? `${finalAssistantText}\n${stuckNote}` : stuckNote;
-              setDirectReply((prev) => (prev ? { ...prev, text: finalAssistantText, streaming: false } : prev));
+              finalAssistantText = finalAssistantText
+                ? `${finalAssistantText}\n${stuckNote}`
+                : stuckNote;
+              setDirectReply((prev) =>
+                prev ? { ...prev, text: finalAssistantText, streaming: false } : prev,
+              );
               break;
             }
           }
-          if (currentRound >= MAX_JARVIS_LOOP_ROUNDS || Date.now() - loopStartedAt >= MAX_JARVIS_LOOP_MS) {
-            const limitNote = "Stopped at the action loop limit — tell me if you want me to continue.";
-            finalAssistantText = finalAssistantText ? `${finalAssistantText}\n${limitNote}` : limitNote;
-            setDirectReply((prev) => (prev ? { ...prev, text: finalAssistantText, streaming: false } : prev));
+          if (
+            currentRound >= MAX_JARVIS_LOOP_ROUNDS ||
+            Date.now() - loopStartedAt >= MAX_JARVIS_LOOP_MS
+          ) {
+            const limitNote =
+              "Stopped at the action loop limit — tell me if you want me to continue.";
+            finalAssistantText = finalAssistantText
+              ? `${finalAssistantText}\n${limitNote}`
+              : limitNote;
+            setDirectReply((prev) =>
+              prev ? { ...prev, text: finalAssistantText, streaming: false } : prev,
+            );
             break;
           }
 
           // Re-observe active Mac window (AX tree; screenshot if AX empty and permitted)
           setActionStatusLabel("Checking active window…");
           await new Promise((resolve) => window.setTimeout(resolve, 260));
-          const refreshedApp = (await summonBridge?.getFrontmostApp?.().catch(() => null)) ?? frontmostApp;
+          const refreshedApp =
+            (await summonBridge?.getFrontmostApp?.().catch(() => null)) ?? frontmostApp;
           if (refreshedApp) setFrontmostApp(refreshedApp);
 
           let observeScreen: ScreenCaptureSuccess | null = null;
@@ -950,9 +899,7 @@ export function SummonBar() {
             {
               onCard: (card) => {
                 liveCards.push(card);
-                setDirectReply((prev) =>
-                  prev ? { ...prev, cards: [...liveCards] } : prev,
-                );
+                setDirectReply((prev) => (prev ? { ...prev, cards: [...liveCards] } : prev));
               },
               onDelta: (delta) => {
                 setDirectReply((prev) => ({
@@ -1019,7 +966,9 @@ export function SummonBar() {
               .recordMessages(activeBotId, recItems)
               .then(() => {
                 void summonBridge?.notifyBotUpdated(activeBotId);
-                void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(activeBotId) });
+                void queryClient.invalidateQueries({
+                  queryKey: uno2QueryKeys.botStream(activeBotId),
+                });
               })
               .catch(() => {});
           }
@@ -1048,7 +997,8 @@ export function SummonBar() {
           sttMs,
           transcriptFinalMs,
           firstTokenMs:
-            firstTokenMs ?? (result.ttftMs !== null ? commandStartedAt - originAt + result.ttftMs : null),
+            firstTokenMs ??
+            (result.ttftMs !== null ? commandStartedAt - originAt + result.ttftMs : null),
           firstTextPaintedMs,
           firstAudioMs,
           planReceivedMs,
@@ -1119,6 +1069,23 @@ export function SummonBar() {
     ],
   );
 
+  // "Sees your screen": every turn carries the active window unless it is off.
+  const screenRefused = isPermissionRefused(summonState?.permissions.screen);
+  const grabScreenForTurn = useCallback(async (): Promise<ScreenCaptureSuccess | null> => {
+    if (capturedScreen) return capturedScreen;
+    if (!seesScreen || screenRefused || !summonBridge) return null;
+    try {
+      const result = await summonBridge.captureScreen("window");
+      if (result.ok) return result;
+      if (result.reason === "permission-denied") {
+        setPermissionBanner({ kind: "screen", message: result.message });
+      }
+    } catch {
+      // A turn without the screen is better than no turn.
+    }
+    return null;
+  }, [capturedScreen, screenRefused, seesScreen, summonBridge]);
+
   const sendToBot = useCallback(
     async (
       rawText: string,
@@ -1128,14 +1095,15 @@ export function SummonBar() {
         readonly forceBotDirect?: boolean;
       },
     ): Promise<boolean> => {
+      if (!rawText.trim() && !capturedScreen && !options?.cardId) return false;
       return await runJarvisTurn({
         text: rawText,
-        screen: options?.includeScreen === false ? null : capturedScreen,
+        screen: options?.includeScreen === false ? null : await grabScreenForTurn(),
         ...(options?.cardId ? { cardId: options.cardId } : {}),
         ...(options?.forceBotDirect ? { forceBotDirect: true } : {}),
       });
     },
-    [capturedScreen, runJarvisTurn],
+    [capturedScreen, grabScreenForTurn, runJarvisTurn],
   );
 
   const sendToBotRef = useRef(sendToBot);
@@ -1152,7 +1120,7 @@ export function SummonBar() {
         ...(draft.trim() ? { text: draft.trim() } : {}),
         audioBase64: clip.audioBase64,
         audioMimeType: clip.mimeType,
-        screen: capturedScreen,
+        screen: await grabScreenForTurn(),
       });
       if (!handled) {
         // Fall back cleanly to Whisper STT if streaming multimodal wasn't available.
@@ -1214,6 +1182,46 @@ export function SummonBar() {
     [capturingScreen, summonBridge],
   );
 
+  const toggleSeesScreen = useCallback(() => {
+    const next = !seesScreen;
+    setSeesScreen(next);
+    writePref(SEES_SCREEN_STORAGE_KEY, next);
+    if (!next) {
+      setCapturedScreen(null);
+      if (permissionBanner?.kind === "screen") setPermissionBanner(null);
+      return;
+    }
+    if (screenRefused) {
+      setPermissionDeferred(false);
+      setPermissionBanner({ kind: "screen", message: "" });
+      return;
+    }
+    void captureScreen("window");
+  }, [captureScreen, permissionBanner?.kind, screenRefused, seesScreen]);
+
+  // One permission at a time, as its own state of the bar (never a banner on top).
+  const micRefused = isPermissionRefused(summonState?.permissions.microphone);
+  const screenNeedsAsking =
+    !permissionDeferred && seesScreen && screenRefused && Boolean(summonBridge);
+  const permissionNeed = useMemo<ScreenPermissionBanner | null>(
+    () => permissionBanner ?? (screenNeedsAsking ? { kind: "screen", message: "" } : null),
+    [permissionBanner, screenNeedsAsking],
+  );
+  const deferPermission = useCallback(() => {
+    setPermissionBanner(null);
+    setPermissionDeferred(true);
+    textareaRef.current?.focus();
+  }, []);
+
+  const toggleVoiceReply = useCallback(() => {
+    setVoiceReplyEnabled((prev) => {
+      const next = !prev;
+      if (!next) void summonBridge?.stopSpeaking?.();
+      writePref(VOICE_REPLY_STORAGE_KEY, next);
+      return next;
+    });
+  }, [summonBridge]);
+
   // Pin window open whenever conversation, draft, recording, action, or screen preview is active.
   const isPinned =
     draft.trim().length > 0 ||
@@ -1223,7 +1231,6 @@ export function SummonBar() {
     pendingAction !== null ||
     awaitingSince !== null ||
     dictation.state !== "idle" ||
-    capturedScreen !== null ||
     exchange.userMessage !== null ||
     exchange.botMessages.length > 0 ||
     directReply !== null ||
@@ -1252,6 +1259,7 @@ export function SummonBar() {
 
       if (event.type === "hide") {
         planAbortRef.current = true;
+        setCapturedScreen(null);
         audioPlayerRef.current?.stop();
         void summonBridge.stopSpeaking?.();
         setPickerOpen(false);
@@ -1269,6 +1277,7 @@ export function SummonBar() {
       }
 
       if (event.type === "ptt-start") {
+        if (seesScreen && !screenRefused && !capturedScreen) void captureScreen("window");
         if (event.botId && event.botId !== selectedBotId) {
           setSelectedBotId(event.botId);
           writeLastBotId(event.botId);
@@ -1343,6 +1352,7 @@ export function SummonBar() {
       lastKeydownAtRef.current = event.triggeredAtMs;
       setStatusError(null);
       setPermissionBanner(null);
+      setPermissionDeferred(false);
       setPickerOpen(false);
       void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.inbox });
       void refetchAllBotTasks();
@@ -1384,6 +1394,11 @@ export function SummonBar() {
       }
       botHoldKeyRef.current = null;
 
+      // "Sees your screen": grab the window the person is looking at now, before they speak or type.
+      if (event.mode !== "screen" && seesScreen && !screenRefused && !capturedScreen) {
+        void captureScreen("window");
+      }
+
       if (event.mode === "voice") {
         if (dictation.state === "recording") {
           // Second tap of the voice hotkey in hands-free mode stops and sends!
@@ -1412,8 +1427,11 @@ export function SummonBar() {
     });
   }, [
     captureScreen,
+    capturedScreen,
     dictation,
     gateDesktopSignIn,
+    screenRefused,
+    seesScreen,
     queryClient,
     refetchAllBotTasks,
     refetchDesktopAccount,
@@ -1478,6 +1496,10 @@ export function SummonBar() {
           textareaRef.current?.focus();
           return;
         }
+        if (permissionNeed) {
+          deferPermission();
+          return;
+        }
         if (dictation.state === "recording") {
           pttStartedAtRef.current = null;
           autoSendNextTranscriptRef.current = false;
@@ -1493,7 +1515,24 @@ export function SummonBar() {
         return;
       }
 
-      if (event.key === "Enter" && pendingAction && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
+      // Typing over a permission state means "not now": the keys go to the field.
+      if (
+        permissionNeed &&
+        event.key.length === 1 &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey
+      ) {
+        deferPermission();
+      }
+
+      if (
+        event.key === "Enter" &&
+        pendingAction &&
+        !event.shiftKey &&
+        !event.metaKey &&
+        !event.ctrlKey
+      ) {
         event.preventDefault();
         void executeActionQueue([pendingAction.action, ...pendingAction.remainingSteps], {
           skipFirstConfirm: true,
@@ -1510,7 +1549,12 @@ export function SummonBar() {
       }
       if (mod && event.shiftKey && event.code === "KeyS") {
         event.preventDefault();
-        void captureScreen(capturedScreen?.mode === "window" ? "screen" : "window");
+        toggleSeesScreen();
+        return;
+      }
+      if (mod && event.shiftKey && event.code === "KeyM") {
+        event.preventDefault();
+        toggleVoiceReply();
         return;
       }
       if (mod && (event.key === "[" || event.key === "]")) {
@@ -1569,17 +1613,19 @@ export function SummonBar() {
   }, [
     activeBotId,
     bots,
-    captureScreen,
-    capturedScreen?.mode,
+    deferPermission,
     dictation,
     executeActionQueue,
     handleClose,
     handleOpenInMain,
     pendingAction,
+    permissionNeed,
     pickerOpen,
     runningAction,
     selectBot,
     summonBridge,
+    toggleSeesScreen,
+    toggleVoiceReply,
   ]);
 
   const onTextareaKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1675,31 +1721,54 @@ export function SummonBar() {
     }
   };
 
-  const canSend =
-    !sending &&
-    dictation.state !== "transcribing" &&
-    (draft.trim().length > 0 || capturedScreen !== null);
+  const canSend = !sending && dictation.state !== "transcribing" && draft.trim().length > 0;
 
+  // The reply column opens only when there is something to read in it.
   const hasExchange =
-    exchange.userMessage !== null ||
-    exchange.botMessages.length > 0 ||
-    directReply !== null ||
-    awaitingSince !== null;
+    exchange.userMessage !== null || exchange.botMessages.length > 0 || directReply !== null;
 
   const isListening = dictation.state === "recording";
   const isTranscribing = dictation.state === "transcribing";
   const botShortcutsMap = summonState?.shortcuts.botShortcuts ?? {};
-  const missingSetupPermissions = useMemo(() => {
-    const perms = summonState?.permissions;
-    if (!perms) return [] as ReadonlyArray<{ readonly kind: "microphone" | "screen" | "accessibility"; readonly label: string }>;
-    const list: Array<{ readonly kind: "microphone" | "screen" | "accessibility"; readonly label: string }> = [];
-    if (perms.microphone !== "granted") list.push({ kind: "microphone", label: "Microphone" });
-    if (perms.screen !== "granted") list.push({ kind: "screen", label: "Screen Recording" });
-    if (perms.accessibility !== undefined && perms.accessibility !== "granted") {
-      list.push({ kind: "accessibility", label: "Accessibility" });
-    }
-    return list;
-  }, [summonState?.permissions]);
+  const activeBotName = activeBot?.name ?? "";
+  const replyHasText = Boolean(directReply?.text) || (directReply?.cards?.length ?? 0) > 0;
+
+  const slotState = deriveSummonSlotState({
+    permissionNeed,
+    pendingActionTitle: pendingAction ? describeComputerAction(pendingAction.action) : null,
+    isListening,
+    isTranscribing,
+    actionStatusLabel,
+    readingScreen,
+    waiting:
+      (sending && !replyHasText) ||
+      (awaitingSince !== null && exchange.botMessages.length === 0 && !replyHasText),
+    passingTo:
+      directReply?.delegatedBotName && directReply.delegatedBotName !== activeBotName
+        ? directReply.delegatedBotName
+        : null,
+  });
+
+  // Back to the field after any other state: size and focus follow.
+  useLayoutEffect(() => {
+    if (slotState.kind !== "input") return;
+    fitTextarea();
+    textareaRef.current?.focus();
+  }, [fitTextarea, slotState.kind]);
+
+  const stopActions = useCallback(() => {
+    planAbortRef.current = true;
+    setActionStatusLabel(null);
+    void summonBridge?.cancelComputerAction?.();
+  }, [summonBridge]);
+
+  const runPendingAction = useCallback(() => {
+    if (!pendingAction) return;
+    void executeActionQueue([pendingAction.action, ...pendingAction.remainingSteps], {
+      skipFirstConfirm: true,
+      note: pendingAction.note,
+    });
+  }, [executeActionQueue, pendingAction]);
 
   if (needsUnoSignIn) {
     return (
@@ -1725,252 +1794,142 @@ export function SummonBar() {
     );
   }
 
+  const screenSource = capturedScreen?.sourceTitle ?? frontmostApp?.appName ?? null;
+
   return (
     <div ref={containerRef} className="w-full p-3 select-none">
       <div
-        className="flex flex-col overflow-hidden rounded-2xl border border-border/90 bg-card/96 text-card-foreground shadow-2xl backdrop-blur-xl"
+        className="summon-card drag-region mx-auto flex w-full max-w-[720px] flex-col overflow-hidden"
         data-testid="summon-bar"
       >
-        <SummonTopChrome
+        <SummonHeader
           bots={bots}
           botsLoading={botsLoading}
           botsUnavailable={botsUnavailable}
-          localBotsMode={Boolean(summonState?.localBotsMode)}
           activeBot={activeBot}
           activeBotId={activeBotId}
-          pickerOpen={pickerOpen}
-          onTogglePicker={() => setPickerOpen((prev) => !prev)}
           onSelectBot={selectBot}
           botShortcutsMap={botShortcutsMap}
-          isListening={isListening}
-          isTranscribing={isTranscribing}
-          readingScreen={readingScreen}
-          runningAction={runningAction}
-          capturedScreen={capturedScreen}
-          capturingScreen={capturingScreen}
-          onCaptureScreen={(mode) => void captureScreen(mode)}
-          onDetachScreen={() => setCapturedScreen(null)}
           totalRunningTasks={totalRunningTasks}
           needsYouCount={needsYouItems.length}
-          frontmostApp={frontmostApp}
-          summonBridge={summonBridge}
-          voiceReplyEnabled={voiceReplyEnabled}
-          onToggleVoiceReply={() => {
-            setVoiceReplyEnabled((prev) => {
-              const next = !prev;
-              if (!next) void summonBridge?.stopSpeaking?.();
-              try {
-                window.localStorage.setItem(VOICE_REPLY_STORAGE_KEY, next ? "1" : "0");
-              } catch {
-                // ignore storage errors
-              }
-              return next;
-            });
-          }}
-          hasExchange={hasExchange}
-          onResetSession={handleResetSession}
+          moreOpen={pickerOpen}
+          onToggleMore={() => setPickerOpen((prev) => !prev)}
           onOpenInMain={handleOpenInMain}
-          onClose={handleClose}
-          permissionBanner={permissionBanner}
-          onDismissPermissionBanner={() => setPermissionBanner(null)}
-          permSetupDismissed={permSetupDismissed}
-          onDismissPermSetup={() => {
-            setPermSetupDismissed(true);
-            try {
-              window.localStorage.setItem(PERM_SETUP_DISMISSED_KEY, "1");
-            } catch {
-              // ignore storage errors
-            }
-          }}
-          missingSetupPermissions={missingSetupPermissions}
         />
 
-        {/* Composer */}
-        <form onSubmit={handleSubmit} className="flex flex-col">
-          <textarea
-            ref={textareaRef}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={onTextareaKeyDown}
-            rows={1}
-            autoFocus
-            placeholder={
-              isListening
-                ? "Speak now — release key or press Enter to send…"
-                : activeBot
-                  ? `Ask ${activeBot.name}… (hold Space to talk)`
-                  : "Ask anything… (hold Space to talk)"
-            }
-            aria-label={activeBot ? `Message ${activeBot.name}` : "Message bot"}
-            data-testid="summon-input"
-            className="block max-h-36 w-full resize-none bg-transparent px-4 pt-3 pb-1.5 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/75 select-text"
-          />
-
-          <div className="flex items-center justify-between gap-2 px-3 pb-2.5">
-            <div className="flex items-center gap-1">
-              {dictationSupported ? (
-                <Button
-                  type="button"
-                  variant={isListening ? "destructive" : "ghost"}
-                  size="icon-sm"
-                  disabled={isTranscribing}
-                  onPointerDown={handleMicPointerDown}
-                  onPointerUp={handleMicPointerUp}
-                  aria-label={
-                    isListening ? "Stop dictation and send" : "Hold to talk or click to dictate"
-                  }
-                  title={
-                    isListening
-                      ? "Release or click to send (Esc cancels)"
-                      : "Hold to talk, release to send (or hold Space)"
-                  }
-                  data-testid="summon-mic"
-                >
-                  {isTranscribing ? (
-                    <LoaderCircleIcon className="size-4 animate-spin" />
-                  ) : isListening ? (
-                    <SquareIcon className="size-3.5 fill-current" />
-                  ) : (
-                    <MicIcon className="size-4" />
-                  )}
-                </Button>
-              ) : null}
-
-              {dictationSupported && dictation.canRetry && dictation.state === "idle" ? (
-                <DictationRetryChip onRetry={dictation.retry} onDiscard={dictation.discardRetry} />
-              ) : null}
-
-              {summonBridge ? (
-                <Button
-                  type="button"
-                  variant={capturedScreen ? "secondary" : "ghost"}
-                  size="icon-sm"
-                  disabled={capturingScreen}
-                  onClick={() => void captureScreen("window")}
-                  aria-label="Attach current window or screen"
-                  title="Attach active window (⌘⇧S)"
-                  data-testid="summon-capture-screen"
-                >
-                  {capturingScreen ? (
-                    <LoaderCircleIcon className="size-4 animate-spin" />
-                  ) : (
-                    <MonitorIcon className="size-4" />
-                  )}
-                </Button>
-              ) : null}
-
-              {activeBot ? (
-                <div className="ps-1">
-                  <BotModelLine bot={activeBot} />
-                </div>
-              ) : null}
-
-              <span className="hidden items-center gap-1.5 ps-1.5 text-xs text-muted-foreground sm:inline-flex">
-                {isListening ? (
-                  <span>Release or press ↵ to send · Esc cancels</span>
-                ) : bots.length > 1 && draft.length === 0 ? (
-                  <>
-                    <Kbd>Tab</Kbd>
-                    <span>switch bot</span>
-                  </>
-                ) : (
-                  <>
-                    <Kbd>↵</Kbd>
-                    <span>send</span>
-                  </>
-                )}
-              </span>
-            </div>
-
-            <Button
-              type="submit"
-              size="icon-sm"
-              disabled={!canSend}
-              aria-label="Send"
-              data-testid="summon-send"
-              className="rounded-full"
-            >
-              {sending ? (
-                <LoaderCircleIcon className="size-4 animate-spin" />
-              ) : (
-                <ArrowUpIcon className="size-4" />
-              )}
-            </Button>
-          </div>
-        </form>
-
-        {/* Inline error line */}
-        {statusError ? (
-          <div
-            className="flex items-center justify-between gap-2 border-t border-border/60 bg-destructive/8 px-4 py-2 text-xs text-destructive"
-            role="alert"
-            data-testid="summon-error"
-          >
-            <span className="min-w-0 truncate">{statusError}</span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Dismiss error"
-              onClick={() => setStatusError(null)}
-            >
-              <XIcon className="size-3" />
-            </Button>
-          </div>
-        ) : null}
-
-        {/* Action confirmation card for irreversible desktop actions */}
-        {pendingAction ? (
-          <SummonActionConfirmBanner
-            title={describeComputerAction(pendingAction.action)}
-            onCancel={() => {
+        <form onSubmit={handleSubmit} className="flex items-center gap-1 pe-2.5">
+          <SummonSlot
+            state={slotState}
+            onStop={stopActions}
+            onConfirm={runPendingAction}
+            onCancelConfirm={() => {
               setPendingAction(null);
               textareaRef.current?.focus();
             }}
-            onRun={() =>
-              void executeActionQueue([pendingAction.action, ...pendingAction.remainingSteps], {
-                skipFirstConfirm: true,
-                note: pendingAction.note,
-              })
+            onAllowPermission={(kind) => {
+              void summonBridge?.openPermissionSettings(kind);
+              deferPermission();
+            }}
+            onDismissPermission={deferPermission}
+            input={
+              <textarea
+                ref={textareaRef}
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={onTextareaKeyDown}
+                rows={1}
+                autoFocus
+                placeholder={
+                  activeBot
+                    ? `Ask ${activeBot.name}, or hold Space to talk`
+                    : "Ask anything, or hold Space to talk"
+                }
+                aria-label={activeBot ? `Message ${activeBot.name}` : "Message"}
+                data-testid="summon-input"
+                className="block max-h-36 w-full resize-none bg-transparent py-4 ps-4 pe-2 text-[0.9375rem] leading-6 text-foreground outline-none placeholder:text-muted-foreground/80 select-text"
+              />
             }
           />
+
+          {dictationSupported && dictation.canRetry && dictation.state === "idle" ? (
+            <DictationRetryChip onRetry={dictation.retry} onDiscard={dictation.discardRetry} />
+          ) : null}
+
+          <SummonControls
+            dictationSupported={dictationSupported}
+            isListening={isListening}
+            isTranscribing={isTranscribing}
+            hasDraft={draft.trim().length > 0 && !isListening}
+            canSend={canSend}
+            sending={sending}
+            micMissing={micRefused}
+            onMicPointerDown={handleMicPointerDown}
+            onMicPointerUp={handleMicPointerUp}
+            showScreenControl={Boolean(summonBridge)}
+            seesScreen={seesScreen}
+            screenMissing={screenRefused}
+            screenSource={screenSource}
+            onToggleScreen={toggleSeesScreen}
+            showVoiceControl={Boolean(summonBridge?.speak)}
+            voiceReplyEnabled={voiceReplyEnabled}
+            onToggleVoiceReply={toggleVoiceReply}
+          />
+        </form>
+
+        {statusError ? (
+          <div
+            className="summon-state flex items-center gap-3 px-4 pb-3 text-xs"
+            role="alert"
+            data-testid="summon-error"
+          >
+            <span className="min-w-0 flex-1 truncate text-destructive">{statusError}</span>
+            <TextAction onClick={() => setStatusError(null)}>Dismiss</TextAction>
+          </div>
         ) : null}
 
-        <SummonActionStatusLine
-          label={actionStatusLabel}
-          onStop={() => {
-            planAbortRef.current = true;
-            setActionStatusLabel(null);
-            void summonBridge?.cancelComputerAction?.();
-          }}
-        />
-
-        {/* Live reply + interactive cards right inside the Quick Bar */}
-        {hasExchange ? (
-          <SummonReplyPane
-            scrollRef={replyScrollRef}
-            priorTurns={
-              directReply && !directReply.streaming
-                ? recentTurns.slice(0, Math.max(0, recentTurns.length - 2))
-                : recentTurns
-            }
-            directReply={directReply}
-            exchangeUserMessage={exchange.userMessage}
-            exchangeBotMessages={exchange.botMessages}
-            awaitingSince={awaitingSince}
-            taskById={taskById}
-            activeBotName={activeBot?.name ?? ""}
-            busy={sending}
-            summonBridge={summonBridge}
-            onChooseBotCard={handleChooseCardOption}
-            onSendFollowUp={async (followUpText, opts) => {
-              await sendToBot(followUpText, {
-                includeScreen: false,
-                ...(opts?.forceBotDirect ? { forceBotDirect: true } : {}),
-              });
-            }}
-            onClearDirectReply={() => setDirectReply(null)}
-          />
+        {pickerOpen ? (
+          <>
+            <div className="summon-divider" />
+            <SummonMorePanel
+              summonBridge={summonBridge}
+              hasExchange={hasExchange}
+              onNewConversation={() => {
+                handleResetSession();
+                setPickerOpen(false);
+              }}
+              onClose={handleClose}
+            />
+          </>
+        ) : hasExchange ? (
+          <>
+            <div className="summon-divider" />
+            <SummonReplyPane
+              scrollRef={replyScrollRef}
+              onScroll={handleReplyScroll}
+              maxHeightPx={replyMaxHeight}
+              priorTurns={
+                directReply && !directReply.streaming
+                  ? recentTurns.slice(0, Math.max(0, recentTurns.length - 2))
+                  : recentTurns
+              }
+              directReply={directReply}
+              exchangeUserMessage={exchange.userMessage}
+              exchangeBotMessages={exchange.botMessages}
+              taskById={taskById}
+              activeBotName={activeBotName}
+              busy={sending}
+              showTimings={showTimings}
+              summonBridge={summonBridge}
+              onChooseBotCard={handleChooseCardOption}
+              onSendFollowUp={async (followUpText, opts) => {
+                await sendToBot(followUpText, {
+                  includeScreen: false,
+                  ...(opts?.forceBotDirect ? { forceBotDirect: true } : {}),
+                });
+              }}
+              onClearDirectReply={() => setDirectReply(null)}
+            />
+          </>
         ) : null}
       </div>
     </div>
