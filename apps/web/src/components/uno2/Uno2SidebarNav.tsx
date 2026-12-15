@@ -85,6 +85,7 @@ import {
 } from "../../blocks/sidebarRow";
 import { liveAppUrl, useConnectedMachineApps, type WidgetApp } from "../../blocks/catalog";
 import { useOpenPinnedItem } from "../../blocks/useOpenPinnedItem";
+import { useDevMode } from "../../devMode";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import { homeSectionShown } from "../../uno2/homeBlocksSync";
@@ -471,6 +472,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const { isMobile, setOpenMobile } = useSidebar();
+  const devMode = useDevMode();
 
   const botsQuery = useFluidBots();
   const { bots } = botsQuery;
@@ -799,7 +801,10 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
       case "bots":
         return renderBotsSection(sectionMenu);
       case "threads":
-        return <div data-testid="uno2-workbench-section">{renderThreadsBody(sectionMenu)}</div>;
+        // Misha 15.12 (TASKS_AUTOMATIONS_SECRETS.md): Threads only appears in Dev Mode.
+        return devMode ? (
+          <div data-testid="uno2-workbench-section">{renderThreadsBody(sectionMenu)}</div>
+        ) : null;
       case "needs-you":
         // On Home the same list is a Home block: one copy on the page (QA 14.12).
         return activeEntity === "home" && homeHasNeedsYou && !editingSidebar ? null : (
@@ -818,7 +823,9 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
     }
   };
 
-  const visibleBlocks = sidebarBlocks.filter((block) => !block.hidden);
+  const visibleBlocks = sidebarBlocks.filter(
+    (block) => !block.hidden && (block.type !== "threads" || devMode),
+  );
   const visibleBlockIds = useMemo(
     () => visibleBlocks.map((block) => block.id),
     [visibleBlocks],
