@@ -16,10 +16,16 @@ import type { UnoMachineApp, UnoMachineApps } from "@t3tools/contracts";
 import { usePins } from "../../navigation/usePins";
 import {
   AudioLinesIcon,
+  BarChart3Icon,
+  CalendarIcon,
+  DatabaseIcon,
   FolderIcon,
   FolderOpenIcon,
   GlobeIcon,
   HardDriveIcon,
+  ListChecksIcon,
+  MessageSquareIcon,
+  NotebookPenIcon,
   PinIcon,
   PinOffIcon,
   SettingsIcon,
@@ -28,6 +34,7 @@ import {
   SparklesIcon,
   SquareTerminalIcon,
   TriangleAlertIcon,
+  WalletIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -85,18 +92,92 @@ export const STATUS_NOTE: Record<ProgramStatus, { text: string; className: strin
 const CHIP_KINDS: ReadonlySet<AppPrimaryAction["kind"]> = new Set(["token", "fix", "installing"]);
 
 const TILE_COLORS = [
-  "from-sky-500/80 to-indigo-500/80",
-  "from-emerald-500/80 to-teal-600/80",
-  "from-amber-400/85 to-orange-500/80",
-  "from-rose-500/80 to-pink-600/80",
-  "from-violet-500/80 to-purple-600/80",
-  "from-cyan-500/80 to-blue-600/80",
+  "from-sky-500 to-indigo-600",
+  "from-emerald-500 to-teal-600",
+  "from-amber-400 to-orange-500",
+  "from-rose-500 to-pink-600",
+  "from-violet-500 to-purple-600",
+  "from-cyan-500 to-blue-600",
 ];
 
 function colorFor(name: string): string {
   let hash = 0;
   for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
   return TILE_COLORS[hash % TILE_COLORS.length]!;
+}
+
+const APP_TYPE_VISUALS: ReadonlyArray<{
+  readonly match: RegExp;
+  readonly icon: typeof GlobeIcon;
+  readonly gradient: string;
+}> = [
+  {
+    match: /\b(bench|metric|analytic|monitor|grafana|status|dashboard|chart|stats|report)\b|бенчмарк|метрик|отч[её]т|монитор/i,
+    icon: BarChart3Icon,
+    gradient: "from-sky-500 to-blue-600",
+  },
+  {
+    match: /\b(task|board|kanban|tracker|todo|linear|issue|sprint|plan)\b|задач|трекер|доск/i,
+    icon: ListChecksIcon,
+    gradient: "from-emerald-500 to-teal-600",
+  },
+  {
+    match: /\b(note|notetaker|doc|wiki|notebook|journal|memo|reader|book)\b|заметк|док/i,
+    icon: NotebookPenIcon,
+    gradient: "from-amber-400 to-orange-500",
+  },
+  {
+    match: /\b(chat|bot|mail|inbox|telegram|slack|messenger|support|forum)\b|чат|бот|почт/i,
+    icon: MessageSquareIcon,
+    gradient: "from-violet-500 to-purple-600",
+  },
+  {
+    match: /\b(audio|voice|video|media|stream|camera|music|call|record|podcast)\b|голос|звонк|видео/i,
+    icon: AudioLinesIcon,
+    gradient: "from-rose-500 to-pink-600",
+  },
+  {
+    match: /\b(db|database|postgres|sql|redis|storage|drive|vault|backup|files?)\b|баз|диск|файл/i,
+    icon: DatabaseIcon,
+    gradient: "from-indigo-500 to-blue-600",
+  },
+  {
+    match: /\b(calendar|schedule|time|clock|cron|timer|agenda)\b|календар|расписан/i,
+    icon: CalendarIcon,
+    gradient: "from-orange-500 to-rose-500",
+  },
+  {
+    match: /\b(finance|billing|pay|shop|store|wallet|crm|invoice|sales)\b|финанс|оплат/i,
+    icon: WalletIcon,
+    gradient: "from-teal-500 to-emerald-600",
+  },
+  {
+    match: /\b(term|terminal|shell|code|ide|git|dev|api|sdk|cli|proxy|server|studio)\b|терминал|код/i,
+    icon: SquareTerminalIcon,
+    gradient: "from-slate-700 to-zinc-900",
+  },
+  {
+    match: /\b(hub|portal|web|site|browser|net|search|landing)\b|сайт|хаб|портал/i,
+    icon: GlobeIcon,
+    gradient: "from-cyan-500 to-sky-600",
+  },
+];
+
+function appTypeVisual(name: string) {
+  return APP_TYPE_VISUALS.find((entry) => entry.match.test(name)) ?? null;
+}
+
+function appMonogram(name: string): string {
+  const words = name
+    .trim()
+    .split(/[\s·\-_/]+/)
+    .filter((word) => /[\p{L}\p{N}]/u.test(word));
+  if (words.length >= 2) {
+    const first = Array.from(words[0]!)[0] ?? "";
+    const second = Array.from(words[1]!)[0] ?? "";
+    return `${first}${second}`.toUpperCase();
+  }
+  return Array.from(name.trim())[0]?.toUpperCase() ?? "?";
 }
 
 export function ProgramIcon({
@@ -152,20 +233,45 @@ export function ProgramIcon({
   }
   if (icon) {
     return (
-      <span className={cn(base, "bg-card text-[1.75rem] leading-none", className)}>{icon}</span>
+      <span
+        className={cn(
+          base,
+          "bg-gradient-to-br from-muted/60 to-card text-[1.75rem] leading-none",
+          className,
+        )}
+      >
+        {icon}
+      </span>
     );
   }
-  const letter = Array.from(name.trim())[0]?.toUpperCase() ?? "?";
+  const visual = appTypeVisual(name);
+  if (visual) {
+    const Glyph = visual.icon;
+    return (
+      <span
+        className={cn(
+          base,
+          "bg-gradient-to-br text-white",
+          visual.gradient,
+          className,
+        )}
+      >
+        <Glyph aria-hidden className="size-[56%] stroke-[2]" />
+      </span>
+    );
+  }
+  const monogram = appMonogram(name);
   return (
     <span
       className={cn(
         base,
-        "bg-gradient-to-br text-xl font-semibold text-white",
+        "bg-gradient-to-br font-semibold tracking-tight text-white",
+        monogram.length > 1 ? "text-base" : "text-xl",
         colorFor(name),
         className,
       )}
     >
-      {letter}
+      {monogram}
     </span>
   );
 }

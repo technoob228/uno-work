@@ -90,7 +90,9 @@ vi.mock("./Uno2SidebarDialogs", () => ({
 }));
 
 const { Uno2SidebarNav } = await import("./Uno2SidebarNav");
-const { sidebarAppItems } = await import("../../blocks/SidebarBlocks");
+const { localAppsGroupLabel, partitionSidebarApps, sidebarAppItems } = await import(
+  "../../blocks/SidebarBlocks"
+);
 const { QuickPinPanel } = await import("../../blocks/QuickPinPopover");
 const { detectPinKind, pinFromInput, pinInputDefaultLabel } = await import("../../blocks/pinInput");
 
@@ -497,5 +499,75 @@ describe("the sidebar's apps", () => {
       ["notes", "https://notes.example"],
       ["paused", null],
     ]);
+  });
+
+  it("partitions cloud apps first, keeps only local manifest apps, and drops Mac port junk", () => {
+    const localItem = (id: string, app: Record<string, unknown>) =>
+      ({
+        blockId: id,
+        environmentId: "env-mac",
+        computer: "MacBook Air",
+        cloud: false,
+        app: {
+          id,
+          name: id,
+          status: "running",
+          url: `http://127.0.0.1:4000/${id}`,
+          canStart: false,
+          canStop: true,
+          ...app,
+        },
+      }) as never;
+
+    const partitioned = partitionSidebarApps([
+      localItem("bb-port", { name: "bb", source: "port" }),
+      localItem("python-port", { name: "Python", source: "port" }),
+      localItem("cdp-junk", { name: "Content shell remote debugging", source: "port" }),
+      localItem("docker-bg", { name: "redis", source: "docker" }),
+      localItem("my-mac-app", { name: "My Tracker", source: "manifest" }),
+      item("cloud-notes", { name: "Notetaker", source: "manifest", url: "https://notes.example" }),
+      item("cloud-daemon", { name: "csdk-probe-daily", source: "systemd", url: "https://d.example" }),
+      item("cloud-port", { name: "Port 35595", source: "port", url: "https://p.example" }),
+      item("cloud-junk", {
+        name: "Directory listing for /",
+        source: "port",
+        url: "https://junk.example",
+      }),
+    ]);
+
+    expect(partitioned.cloudApps.map((entry) => entry.item.app.id)).toEqual(["cloud-notes"]);
+    expect(partitioned.localApps.map((entry) => entry.item.app.id)).toEqual(["my-mac-app"]);
+  });
+
+  it("names the folded group after the computer, never this one", () => {
+    const entry = (computer: string) =>
+      ({ item: { computer, cloud: false, app: { id: computer } }, url: null }) as never;
+    expect(localAppsGroupLabel([entry("MacBook Air"), entry("MacBook Air")], false)).toBe(
+      "MacBook Air",
+    );
+    expect(localAppsGroupLabel([entry("MacBook Air"), entry("Studio PC")], false)).toBe(
+      "On your computers",
+    );
+    expect(localAppsGroupLabel([entry("MacBook Air")], true)).toBe("Mac apps");
+  });
+
+  it("pins app icons into the top Home / Apps / Files row with overflow when many", async () => {
+    setWorkspaceState((state) => ({
+      ui: {
+        ...state.ui,
+        pinned_items: [
+          { id: "a1", kind: "app", label: "Notetaker", app_id: "notes", created_at: "x" },
+          { id: "a2", kind: "app", label: "Taskboard", app_id: "tasks", created_at: "x" },
+          { id: "a3", kind: "app", label: "Benchmarks", app_id: "bench", created_at: "x" },
+          { id: "a4", kind: "app", label: "Hub", app_id: "hub", created_at: "x" },
+          { id: "a5", kind: "app", label: "Extra", app_id: "extra", created_at: "x" },
+        ],
+      },
+    }));
+    const html = renderSidebar(await seededClient());
+    expect(html).toContain('data-testid="uno2-top-app-a1"');
+    expect(html).toContain('data-testid="uno2-top-app-a2"');
+    expect(html).toContain('data-testid="uno2-top-apps-more"');
+    expect(html).not.toMatch(SIDE_STRIPE);
   });
 });

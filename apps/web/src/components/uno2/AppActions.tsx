@@ -17,6 +17,8 @@ import {
   EyeOffIcon,
   ExternalLinkIcon,
   MoreHorizontalIcon,
+  PinIcon,
+  PinOffIcon,
   PlayIcon,
   SlidersHorizontalIcon,
   SquareIcon,
@@ -38,6 +40,11 @@ import { toastManager } from "../ui/toast";
 export interface AppMenuActions {
   /** Open it (in the panel or a tab); null — nothing to open right now. */
   readonly onOpen: (() => void) | null;
+  /** Pin or unpin the app's icon in the sidebar's top bar; null/omitted when unavailable. */
+  readonly pin?: {
+    readonly pinned: boolean;
+    readonly onToggle: () => void;
+  } | null;
   /** Stop a running app, start a stopped one; null — this app can't be. */
   readonly power: {
     readonly running: boolean;
@@ -56,6 +63,7 @@ export interface AppMenuActions {
 export function appMenuItems(actions: AppMenuActions): ReadonlyArray<string> {
   return [
     actions.onOpen ? "Open" : null,
+    actions.pin ? (actions.pin.pinned ? "Unpin from top bar" : "Pin to top bar") : null,
     actions.power ? (actions.power.running ? "Stop" : "Start") : null,
     actions.onHide ? "Hide" : null,
     "Details…",
@@ -89,6 +97,12 @@ export function AppActionsMenu(props: {
           <MenuItem onClick={actions.onOpen}>
             <ExternalLinkIcon />
             Open
+          </MenuItem>
+        ) : null}
+        {actions.pin ? (
+          <MenuItem onClick={actions.pin.onToggle}>
+            {actions.pin.pinned ? <PinOffIcon /> : <PinIcon />}
+            {actions.pin.pinned ? "Unpin from top bar" : "Pin to top bar"}
           </MenuItem>
         ) : null}
         {actions.power ? (
@@ -129,6 +143,7 @@ export function programTileActions(
   tile: ProgramTile,
   handlers: {
     readonly open: (tile: ProgramTile) => void;
+    readonly pin?: (tile: ProgramTile) => { readonly pinned: boolean; readonly onToggle: () => void } | null;
     readonly power: (appId: string, action: "start" | "stop") => void;
     readonly busy: boolean;
     readonly details: (tile: ProgramTile) => void;
@@ -141,6 +156,7 @@ export function programTileActions(
     app !== null && ((running && app.canStop) || (tile.status === "stopped" && app.canStart));
   return {
     onOpen: tile.openUrl ? () => handlers.open(tile) : null,
+    pin: handlers.pin ? handlers.pin(tile) : null,
     power:
       canPower && app
         ? {

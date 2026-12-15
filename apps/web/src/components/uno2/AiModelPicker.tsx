@@ -53,12 +53,11 @@ import { toastManager } from "../ui/toast";
 import { TextAction, Uno2Row } from "./uno2Layout";
 
 /**
- * Why "Talks to you" lists Uno AI only: the bot service sends the
- * conversation to the Uno AI router, never through a person's plan (see
- * `aiSetup.logic`). One quiet line under the list, so a missing plan isn't a
- * mystery.
+ * "Talks to you" lists Uno AI only for now: talking through a person's plan is
+ * ready on the bot service but not shipped yet (Misha 15.12: "why not my
+ * plan?"). One quiet line under the list that says so plainly.
  */
-export const CHAT_ROLE_NOTE = "Plans do the work; talking runs on Uno AI";
+export const CHAT_ROLE_NOTE = "Your plans for talking: coming this week";
 
 /** The quiet line under a role's list, when there is one. */
 function RoleNote(props: { readonly role: AiRole }) {

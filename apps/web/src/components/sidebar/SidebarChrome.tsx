@@ -10,7 +10,7 @@
 import { SquarePenIcon } from "lucide-react";
 import { memo } from "react";
 import { Link } from "@tanstack/react-router";
-import { APP_BASE_NAME, APP_STAGE_LABEL, APP_VERSION } from "../../branding";
+import { APP_BASE_NAME, APP_VERSION } from "../../branding";
 import { useServerKeybindings } from "../../rpc/serverState";
 import { sidebarToggleLabel } from "./sidebarShortcut";
 import { cn } from "../../lib/utils";
@@ -52,20 +52,9 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
               className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md outline-hidden ring-ring transition-colors hover:text-foreground focus-visible:ring-2"
               to="/computer"
             >
-              <span
-                aria-hidden="true"
-                className="grid size-5 shrink-0 place-items-center rounded-md bg-primary font-bold text-[11px] text-primary-foreground"
-              >
-                U
-              </span>
               <span className="min-w-0 truncate text-sm font-semibold tracking-tight text-foreground">
                 {APP_BASE_NAME}
               </span>
-              {showNewChat ? null : (
-                <span className="shrink-0 rounded-full bg-primary/12 px-1.5 py-0.5 text-[8px] font-medium uppercase tracking-[0.18em] text-primary">
-                  {APP_STAGE_LABEL}
-                </span>
-              )}
             </Link>
           }
         />
