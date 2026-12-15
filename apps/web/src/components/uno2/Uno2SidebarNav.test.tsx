@@ -59,6 +59,11 @@ vi.mock("../../spaces", () => ({
   useSpaceScope: () => null,
 }));
 
+const devModeState = vi.hoisted(() => ({ enabled: false }));
+vi.mock("../../devMode", () => ({
+  useDevMode: () => devModeState.enabled,
+}));
+
 vi.mock("../../deployApprovals/deployApprovalsStore", () => ({
   useDeployLiveCount: () => 0,
 }));
@@ -154,29 +159,36 @@ function renderSidebar(queryClient: QueryClient): string {
 }
 
 beforeEach(() => {
+  devModeState.enabled = false;
   Object.assign(useWorkspaceUiStore.getInitialState(), INITIAL_STATE);
   resetWorkspaceUiStoreForTests();
 });
 
 afterEach(() => {
+  devModeState.enabled = false;
   Object.assign(useWorkspaceUiStore.getInitialState(), INITIAL_STATE);
   resetWorkspaceUiStoreForTests();
 });
 
 describe("Uno2SidebarNav (block-driven customization)", () => {
-  it("renders the calm default sidebar with zero edit chrome or side stripes", async () => {
+  it("renders the calm default sidebar with Threads hidden until Dev Mode is on", async () => {
     const html = renderSidebar(await seededClient());
     expect(html).toContain('data-testid="uno2-nav-home"');
     expect(html).toContain('data-testid="uno2-nav-apps"');
     expect(html).toContain('data-testid="uno2-nav-files"');
     expect(html).toContain('data-testid="uno2-bot-row-cooper"');
-    expect(html).toContain('data-testid="uno2-workbench-section"');
+    expect(html).not.toContain('data-testid="uno2-workbench-section"');
     expect(html).toContain('data-testid="uno2-sidebar-settings"');
     expect(html).toContain('data-testid="uno2-sidebar-customize"');
     expect(html).not.toContain('data-testid="sidebar-edit-bar"');
     expect(html).not.toContain('data-testid="sidebar-layout-undo"');
     expect(html).not.toContain('data-testid="block-needs-you"');
     expect(html).not.toMatch(SIDE_STRIPE);
+
+    devModeState.enabled = true;
+    const devHtml = renderSidebar(await seededClient());
+    expect(devHtml).toContain('data-testid="uno2-workbench-section"');
+    expect(devHtml).not.toMatch(SIDE_STRIPE);
   });
 
   it("renders Needs you on top where the person put it, Threads hidden", async () => {
@@ -573,6 +585,7 @@ describe("the sidebar's apps", () => {
   });
 
   it("orders bots by ui.bot_order and renders keyboard reorder menus for sections and bots", async () => {
+    devModeState.enabled = true;
     setWorkspaceState((state) => ({
       ui: {
         ...state.ui,

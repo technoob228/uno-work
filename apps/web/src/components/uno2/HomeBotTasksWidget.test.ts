@@ -1,11 +1,22 @@
 import { describe, expect, it } from "vitest";
 
-import type { BotProfile, BotTask } from "../../uno2/types";
-import { homeTaskRows } from "./HomeBotTasksWidget";
+import type { BotProfile, BotSchedule, BotTask } from "../../uno2/types";
+import { groupHomeTasks, homeTaskRows } from "./HomeBotTasksWidget";
 
 const bot = (id: string) => ({ id, name: id }) as BotProfile;
-const task = (id: string, status: BotTask["status"], updated: string) =>
-  ({ id, title: id, status, updated_at: updated }) as BotTask;
+const task = (id: string, status: BotTask["status"], updated: string, extra?: Record<string, unknown>) =>
+  ({ id, title: id, status, updated_at: updated, ...extra }) as BotTask;
+const schedule = (id: string, enabled: boolean, updated: string) =>
+  ({
+    id,
+    bot_id: "a",
+    name: id,
+    cron: "0 6 * * *",
+    prompt: "Check mail",
+    enabled,
+    created_at: updated,
+    updated_at: updated,
+  }) as BotSchedule;
 
 describe("Home's Tasks", () => {
   it("lists what's going on: needs you first, then working, then up next; never done", () => {
@@ -23,5 +34,43 @@ describe("Home's Tasks", () => {
     expect(rows.map((row) => row.task.id)).toEqual(["ask", "run-new", "run-old", "next"]);
     expect(rows[0]!.bot.id).toBe("b");
     expect(homeTaskRows([bot("a")], undefined)).toEqual([]);
+  });
+
+  it("groups tasks into Needs you, In progress, Scheduled and Done this week (<= 7 days)", () => {
+    const now = Date.parse("2026-12-15T15:00:00Z");
+    const a = bot("a");
+    const b = bot("b");
+    const grouped = groupHomeTasks({
+      bots: [a, b],
+      tasksByBot: {
+        a: [
+          task("ask-1", "waiting_user", "2026-12-15T14:00:00Z"),
+          task("done-recent", "done", "2026-12-13T10:00:00Z"),
+          task("done-old", "done", "2026-12-01T10:00:00Z"),
+          task("child-hidden", "running", "2026-12-15T14:30:00Z", { parent_task_id: "ask-1" }),
+        ],
+        b: [
+          task("queued-1", "queued", "2026-12-15T14:10:00Z"),
+          task("run-1", "running", "2026-12-15T14:05:00Z"),
+          task("failed-recent", "failed", "2026-12-14T09:00:00Z"),
+          task("cancelled-1", "cancelled", "2026-12-15T12:00:00Z"),
+        ],
+      },
+      scheduleGroups: [
+        {
+          bot: a,
+          schedules: [
+            schedule("sched-paused", false, "2026-12-15T10:00:00Z"),
+            schedule("sched-active", true, "2026-12-15T08:00:00Z"),
+          ],
+        },
+      ],
+      now,
+    });
+
+    expect(grouped.needsYou.map((r) => r.task.id)).toEqual(["ask-1"]);
+    expect(grouped.inProgress.map((r) => r.task.id)).toEqual(["run-1", "queued-1"]);
+    expect(grouped.scheduled.map((r) => r.schedule.id)).toEqual(["sched-active", "sched-paused"]);
+    expect(grouped.doneThisWeek.map((r) => r.task.id)).toEqual(["failed-recent", "done-recent"]);
   });
 });
