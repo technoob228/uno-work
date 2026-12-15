@@ -168,7 +168,7 @@ export function BotPanelToggle(props: {
       {!props.open && props.tabCount > 0 && props.unseenCount === 0 ? (
         <span
           aria-hidden
-          className="pointer-events-none absolute right-0.5 bottom-0.5 text-[9px] leading-none font-medium tabular-nums text-muted-foreground/85"
+          className="pointer-events-none absolute right-0.5 bottom-0.5 text-3xs leading-none font-medium tabular-nums text-muted-foreground/85"
         >
           {props.tabCount}
         </span>
