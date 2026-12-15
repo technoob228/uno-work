@@ -4,7 +4,7 @@
  * (beside the tree, text-like files open straight in the editor).
  */
 import type { EnvironmentId, FilesEntry } from "@t3tools/contracts";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeftIcon,
   CopyIcon,
@@ -115,7 +115,9 @@ export function FileViewer({
   const listed = statFromListings(queryClient, environmentId, path);
   const stat = useQuery({
     ...filesStatQueryOptions(environmentId, path),
-    ...(listed ? { initialData: listed.entry, initialDataUpdatedAt: listed.updatedAt } : {}),
+    ...(listed
+      ? { initialData: listed.entry, initialDataUpdatedAt: listed.updatedAt }
+      : { placeholderData: keepPreviousData }),
   });
   const entry = stat.data ?? null;
   // null = the default: the editor right away for text-like files beside the
@@ -123,6 +125,11 @@ export function FileViewer({
   const [editChoice, setEditChoice] = useState<boolean | null>(startEditing ? true : null);
   const [dirty, setDirty] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState<null | (() => void)>(null);
+  useEffect(() => {
+    setEditChoice(startEditing ? true : null);
+    setDirty(false);
+    setConfirmLeave(null);
+  }, [path, environmentId, startEditing]);
   useSyncExternalStore(subscribeFileOpeners, fileOpenersVersion);
 
   const source = useMemo(

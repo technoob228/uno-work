@@ -15,7 +15,7 @@ import {
   type FilesEntry,
   type FilesShare,
 } from "@t3tools/contracts";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -35,7 +35,7 @@ import {
   filesSharesQueryOptions,
 } from "../files/filesApi";
 import { fileKindOf, type FileKind } from "../files/fileTypes";
-import type { FolderRef } from "./finderModel";
+import { isRecentsNoiseFile, type FolderRef } from "./finderModel";
 
 // ── Items ────────────────────────────────────────────────────────────────────
 
@@ -259,6 +259,7 @@ export function useFolderListing(
   const fs = useQuery({
     ...filesListQueryOptions(fsEnvironment, ref.kind === "fs" ? ref.path : null, input.showHidden),
     enabled: ref.kind === "fs" && fsEnvironment !== null,
+    placeholderData: keepPreviousData,
   });
   const driveState = useQuery({
     ...driveStateQueryOptions(input.hand),
@@ -283,7 +284,7 @@ export function useFolderListing(
         const entries = fs.data?.entries ?? [];
         return {
           items: entries.map((entry) => fsItem(ref.environmentId as EnvironmentId, entry)),
-          isPending: fs.isPending,
+          isPending: fs.isPending && fs.data === undefined,
           error: fs.error,
           homePath: fs.data?.rootPath ?? null,
         };
@@ -420,42 +421,56 @@ export function useRecents(
   const lists = useQueries({
     queries: online.map((computer) => ({
       ...filesRecentQueryOptions(computer.environmentId),
+      // Keep the list steady while browsing Recents instead of jumping on focus.
+      refetchOnWindowFocus: false,
       enabled,
     })),
   });
   const driveState = useQuery({
     ...driveStateQueryOptions(hand),
+    refetchOnWindowFocus: false,
     enabled: enabled && hand !== null,
   });
-  const driveRecent = useQuery(
-    driveRecentQueryOptions(hand, enabled && driveState.data?.available === true),
+  const driveRecent = useQuery({
+    ...driveRecentQueryOptions(hand, enabled && driveState.data?.available === true),
+    refetchOnWindowFocus: false,
+  });
+  // Wait for every online computer's first answer before revealing the merged list
+  // so Recents doesn't jump from 7 items to 67 under the cursor.
+  const anyInitialPending = lists.some(
+    (list) => list.isPending && list.data === undefined && list.fetchStatus !== "idle",
   );
   // A few hundred rows at most: gathered on each render, no memo to keep in step.
   const items: Array<FinderItem & { readonly at: number }> = [];
-  lists.forEach((list, index) => {
-    const computer = online[index];
-    if (!computer) return;
-    for (const recent of list.data?.items ?? []) {
-      const item = fsItem(computer.environmentId, recent.entry);
+  if (!anyInitialPending) {
+    lists.forEach((list, index) => {
+      const computer = online[index];
+      if (!computer) return;
+      for (const recent of list.data?.items ?? []) {
+        if (recent.entry.hidden) continue;
+        if (isRecentsNoiseFile(recent.entry.name, recent.entry.path)) continue;
+        const item = fsItem(computer.environmentId, recent.entry);
+        items.push({
+          ...item,
+          where: where.label(computer.environmentId, recent.entry.path),
+          at: Date.parse(recent.at) || 0,
+        });
+      }
+    });
+    for (const file of driveRecent.data?.files ?? []) {
+      if (isRecentsNoiseFile(file.name, file.key)) continue;
       items.push({
-        ...item,
-        where: where.label(computer.environmentId, recent.entry.path),
-        at: Date.parse(recent.at) || 0,
+        id: `drive:${file.key}`,
+        name: file.name,
+        isFolder: false,
+        kind: fileKindOf(file.name),
+        size: file.size,
+        modifiedAt: file.modifiedAt,
+        where: "Uno Drive",
+        target: { type: "drive", key: file.key, folder: false },
+        at: file.modifiedAt ? Date.parse(file.modifiedAt) || 0 : 0,
       });
     }
-  });
-  for (const file of driveRecent.data?.files ?? []) {
-    items.push({
-      id: `drive:${file.key}`,
-      name: file.name,
-      isFolder: false,
-      kind: fileKindOf(file.name),
-      size: file.size,
-      modifiedAt: file.modifiedAt,
-      where: "Uno Drive",
-      target: { type: "drive", key: file.key, folder: false },
-      at: file.modifiedAt ? Date.parse(file.modifiedAt) || 0 : 0,
-    });
   }
   const seen = new Set<string>();
   const sorted = items
@@ -469,7 +484,7 @@ export function useRecents(
     .slice(0, 100);
   return {
     items: sorted,
-    isPending: lists.some((list) => list.isPending && list.fetchStatus !== "idle"),
+    isPending: anyInitialPending,
     error: lists.length > 0 && lists.every((list) => list.isError) ? lists[0]!.error : null,
     homePath: null,
   };
