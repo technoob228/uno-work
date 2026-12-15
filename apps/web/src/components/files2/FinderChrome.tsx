@@ -5,7 +5,6 @@
  *
  * @module components/files2/FinderChrome
  */
-import type { EnvironmentId } from "@t3tools/contracts";
 import {
   BotIcon,
   ClockIcon,
@@ -299,6 +298,7 @@ export function PlacesSidebar(props: {
   readonly activeKey: string;
   readonly onPick: (place: PlaceEntry) => void;
   readonly compact?: boolean;
+  readonly topClearance?: boolean;
   readonly footer?: ReactNode;
 }) {
   const sections: Array<{ id: PlaceEntry["section"]; label: string | null }> = [
@@ -313,7 +313,12 @@ export function PlacesSidebar(props: {
         data-testid="files2-places"
         data-compact="true"
       >
-        <div className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto px-1 py-2">
+        <div
+          className={cn(
+            "flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto px-1 py-2",
+            props.topClearance && "pt-[52px] fullscreen:pt-2",
+          )}
+        >
           {sections.map((section, sectionIndex) => {
             const rows = props.places.filter((place) => place.section === section.id);
             if (rows.length === 0) return null;

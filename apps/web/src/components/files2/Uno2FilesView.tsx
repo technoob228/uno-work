@@ -1403,55 +1403,58 @@ export function Uno2FilesView() {
     />
   );
 
-  const nonFsViewer = (item: FinderItem) => (
-    <div className="flex h-full min-h-0 flex-col">
-      <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
-        <div className="min-w-0 flex-1 truncate text-sm font-medium">{item.name}</div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {item.target.type === "drive" ? (
-            <Button size="sm" variant="outline" onClick={() => void openDriveFile(item.target.key)}>
-              <DownloadIcon />
-              Open
-            </Button>
-          ) : item.target.type === "doc" ? (
+  const nonFsViewer = (item: FinderItem) => {
+    const target = item.target;
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
+          <div className="min-w-0 flex-1 truncate text-sm font-medium">{item.name}</div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {target.type === "drive" ? (
+              <Button size="sm" variant="outline" onClick={() => void openDriveFile(target.key)}>
+                <DownloadIcon />
+                Open
+              </Button>
+            ) : target.type === "doc" ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  void navigate({
+                    to: "/bots/$botId",
+                    params: { botId: target.bot.id },
+                    search: { doc: target.doc.id },
+                  })
+                }
+              >
+                <FolderOpenIcon />
+                Open in bot
+              </Button>
+            ) : null}
             <Button
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                void navigate({
-                  to: "/bots/$botId",
-                  params: { botId: item.target.bot.id },
-                  search: { doc: item.target.doc.id },
-                })
-              }
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Close"
+              title="Close (Esc)"
+              onClick={closeFile}
             >
-              <FolderOpenIcon />
-              Open in bot
+              <XIcon />
             </Button>
-          ) : null}
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Close"
-            title="Close (Esc)"
-            onClick={closeFile}
-          >
-            <XIcon />
-          </Button>
+          </div>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <ItemPreview
+            item={item}
+            hand={hand}
+            driveBucket={driveBucket}
+            details={projectDetails(item)}
+            actions={previewActions(item)}
+            large
+          />
         </div>
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <ItemPreview
-          item={item}
-          hand={hand}
-          driveBucket={driveBucket}
-          details={projectDetails(item)}
-          actions={previewActions(item)}
-          large
-        />
       </div>
-    </div>
-  );
+    );
+  };
 
   const openListListing = flat ? flatListing : listing;
   const content = (() => {
@@ -1623,6 +1626,7 @@ export function Uno2FilesView() {
                   activeKey={activePlace}
                   onPick={pickPlace}
                   compact={compactPlaces}
+                  topClearance={isElectron && railVisible && compactPlaces}
                 />
               </div>
               {compactPlaces ? null : (
