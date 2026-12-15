@@ -1209,14 +1209,6 @@ export function FluidBotView(props: {
           bordered
           actions={
             <>
-              {ready && activeBot && panel.available ? (
-                <BotPanelToggle
-                  open={panel.open}
-                  tabCount={panel.tabCount}
-                  unseenCount={panel.unseenCount}
-                  onToggle={panel.toggle}
-                />
-              ) : null}
               <Menu>
                 <MoreMenuTrigger label="Bot options" testId="bot-options-menu" />
                 <MenuPopup align="end" side="bottom" className="min-w-52">
@@ -1254,6 +1246,17 @@ export function FluidBotView(props: {
                   ) : null}
                 </MenuPopup>
               </Menu>
+              {/* The panel's button is the rightmost (Misha 15.12: "я путаюсь"); while
+                  the panel is open its own × takes that corner, so the button
+                  that closes it is where the one that opened it was. */}
+              {ready && activeBot && panel.available && !panel.open ? (
+                <BotPanelToggle
+                  open={panel.open}
+                  tabCount={panel.tabCount}
+                  unseenCount={panel.unseenCount}
+                  onToggle={panel.toggle}
+                />
+              ) : null}
             </>
           }
         >
