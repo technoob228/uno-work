@@ -166,3 +166,80 @@ export const ELEVENLABS_VOICE_PRESETS = [
 
 export const VOICE_PREVIEW_SAMPLE =
   "Привет! Запускаю Claude Code, через пару секунд всё будет готово.";
+
+export interface SummonTriggerKeyGuard {
+  readonly openedAtMs: number;
+  readonly triggerKey: string | null;
+}
+
+const MODIFIER_TRIGGER_KEYS = new Set([
+  "alt",
+  "meta",
+  "control",
+  "ctrl",
+  "shift",
+  "fn",
+  "command",
+  "option",
+]);
+
+/**
+ * Prevents the global hotkey that summoned the Quick Bar (e.g. `+`, `=`, `k`,
+ * or an Option-modified dead key) from leaking into the newly focused input
+ * field when the bar opens or while the summon key is still held down.
+ */
+export function shouldSuppressSummonTriggerKey(
+  event: Pick<KeyboardEvent, "key" | "code" | "repeat" | "altKey" | "ctrlKey" | "metaKey">,
+  guard: SummonTriggerKeyGuard | null,
+  nowMs: number,
+  options?: { readonly holdTriggerKey?: string | null },
+): boolean {
+  const keyLower = event.key.toLowerCase();
+  const codeLower = event.code.toLowerCase();
+  const matchesToken = (token: string | null | undefined): boolean => {
+    if (!token) return false;
+    const t = token.toLowerCase();
+    if (MODIFIER_TRIGGER_KEYS.has(t)) return false;
+    if (
+      keyLower === t ||
+      codeLower === t ||
+      codeLower === `key${t}` ||
+      codeLower === `digit${t}`
+    ) {
+      return true;
+    }
+    if (
+      (t === "=" || t === "+" || t === "equal" || t === "plus" || t === "numadd") &&
+      (keyLower === "+" || keyLower === "=" || codeLower === "equal" || codeLower === "numpadadd")
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  if (options?.holdTriggerKey && matchesToken(options.holdTriggerKey)) {
+    return true;
+  }
+  if (!guard) return false;
+  const ageMs = nowMs - guard.openedAtMs;
+  if (ageMs < 0 || ageMs > 220) return false;
+
+  if (matchesToken(guard.triggerKey)) {
+    return true;
+  }
+  if (guard.triggerKey && MODIFIER_TRIGGER_KEYS.has(guard.triggerKey.toLowerCase())) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.repeat) {
+      return event.key.length === 1;
+    }
+    return false;
+  }
+  if (!guard.triggerKey && ageMs <= 120) {
+    if (event.repeat || event.altKey || event.ctrlKey || event.metaKey) {
+      return event.key.length === 1;
+    }
+    if (event.key.length === 1 && /^[+=§`~\\|/-]$/.test(event.key)) {
+      return true;
+    }
+  }
+  return false;
+}

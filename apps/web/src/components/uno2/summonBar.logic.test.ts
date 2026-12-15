@@ -8,6 +8,7 @@ import {
   formatSummonShortcutLabel,
   resolveSummonBot,
   shouldAutoSendVoice,
+  shouldSuppressSummonTriggerKey,
 } from "./summonBar.logic";
 
 const makeBot = (id: string, name: string): BotProfile => ({
@@ -95,5 +96,45 @@ describe("summonBar.logic", () => {
     const exchange = extractSummonExchange(stream, 2);
     expect(exchange.userMessage?.text).toBe("Quick question");
     expect(exchange.botMessages.map((m) => m.text)).toEqual(["Quick answer"]);
+  });
+
+  it("suppresses leaked summon hotkey characters like '+' or 'k' without blocking normal typing", () => {
+    const baseEvent = { repeat: false, altKey: false, ctrlKey: false, metaKey: false };
+    expect(
+      shouldSuppressSummonTriggerKey(
+        { ...baseEvent, key: "+", code: "Equal" },
+        { openedAtMs: 1000, triggerKey: null },
+        1045,
+      ),
+    ).toBe(true);
+    expect(
+      shouldSuppressSummonTriggerKey(
+        { ...baseEvent, key: "+", code: "Equal" },
+        { openedAtMs: 1000, triggerKey: "=" },
+        1180,
+      ),
+    ).toBe(true);
+    expect(
+      shouldSuppressSummonTriggerKey(
+        { ...baseEvent, key: "≠", code: "Equal", altKey: true },
+        { openedAtMs: 1000, triggerKey: "Alt" },
+        1050,
+      ),
+    ).toBe(true);
+    expect(
+      shouldSuppressSummonTriggerKey(
+        { ...baseEvent, key: "п", code: "KeyG" },
+        { openedAtMs: 1000, triggerKey: "Alt" },
+        1050,
+      ),
+    ).toBe(false);
+    expect(
+      shouldSuppressSummonTriggerKey(
+        { ...baseEvent, key: "k", code: "KeyK", repeat: true },
+        { openedAtMs: 1000, triggerKey: "k" },
+        1600,
+        { holdTriggerKey: "k" },
+      ),
+    ).toBe(true);
   });
 });

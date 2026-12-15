@@ -77,6 +77,8 @@ import {
   PTT_HOLD_THRESHOLD_MS,
   resolveSummonBot,
   shouldAutoSendVoice,
+  shouldSuppressSummonTriggerKey,
+  type SummonTriggerKeyGuard,
 } from "./summonBar.logic";
 import {
   type ScreenPermissionBanner,
@@ -193,6 +195,7 @@ export function SummonBar() {
   const pttTriggerKeyRef = useRef<string | null>(null);
   const botHoldTimerRef = useRef<number | null>(null);
   const botHoldKeyRef = useRef<string | null>(null);
+  const triggerKeyGuardRef = useRef<SummonTriggerKeyGuard | null>(null);
   const autoSendNextTranscriptRef = useRef(false);
   const spaceHoldTimerRef = useRef<number | null>(null);
   const spaceHoldActiveRef = useRef(false);
@@ -1296,6 +1299,7 @@ export function SummonBar() {
           writeLastBotId(event.botId);
         }
         lastKeydownAtRef.current = event.triggeredAtMs;
+        triggerKeyGuardRef.current = { openedAtMs: Date.now(), triggerKey: null };
         if (botHoldTimerRef.current !== null) {
           window.clearTimeout(botHoldTimerRef.current);
           botHoldTimerRef.current = null;
@@ -1366,6 +1370,10 @@ export function SummonBar() {
 
       // event.type === "open"
       lastKeydownAtRef.current = event.triggeredAtMs;
+      triggerKeyGuardRef.current = {
+        openedAtMs: Date.now(),
+        triggerKey: event.triggerKey ?? null,
+      };
       setPartialTranscript("");
       setStatusError(null);
       setPermissionBanner(null);
@@ -1520,6 +1528,15 @@ export function SummonBar() {
   // Global keyboard shortcuts while the Quick Bar window is focused.
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (
+        shouldSuppressSummonTriggerKey(event, triggerKeyGuardRef.current, Date.now(), {
+          holdTriggerKey: botHoldKeyRef.current ?? pttTriggerKeyRef.current,
+        })
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (event.key === "Escape") {
         event.preventDefault();
         planAbortRef.current = true;
@@ -1611,6 +1628,10 @@ export function SummonBar() {
     };
 
     const onKeyUp = (event: globalThis.KeyboardEvent) => {
+      const guardKey = triggerKeyGuardRef.current?.triggerKey?.toLowerCase();
+      if (guardKey && event.key.toLowerCase() === guardKey) {
+        triggerKeyGuardRef.current = null;
+      }
       if (event.key === " ") {
         if (spaceHoldTimerRef.current !== null) {
           window.clearTimeout(spaceHoldTimerRef.current);

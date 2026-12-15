@@ -22,7 +22,7 @@ import {
   Volume2Icon,
   VolumeXIcon,
 } from "lucide-react";
-import type { ReactNode, RefObject } from "react";
+import { type ReactNode, type RefObject, useEffect, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import type { BotProfile } from "../../uno2/types";
@@ -380,12 +380,20 @@ export function SummonMorePanel(props: {
   readonly onNewConversation: () => void;
   readonly onClose: () => void;
 }) {
-  const { state: summonState, saving, saveShortcuts } = useSummonShortcuts();
+  const { state: summonState, saveShortcuts } = useSummonShortcuts();
+  const [pendingVoiceId, setPendingVoiceId] = useState<string | null>(null);
   const elevenLabsReady = Boolean(summonState?.ttsStatus?.elevenLabsConfigured);
-  const activeVoiceId =
+  const savedVoiceId =
     summonState?.shortcuts.ttsVoiceId ??
     summonState?.ttsStatus?.voiceId ??
     ELEVENLABS_VOICE_PRESETS[0].id;
+  const activeVoiceId = pendingVoiceId ?? savedVoiceId;
+
+  useEffect(() => {
+    if (pendingVoiceId !== null && savedVoiceId === pendingVoiceId) {
+      setPendingVoiceId(null);
+    }
+  }, [pendingVoiceId, savedVoiceId]);
 
   return (
     <div className="flex flex-col gap-3 px-4 pt-1 pb-3.5" data-testid="summon-more-panel">
@@ -401,13 +409,15 @@ export function SummonMorePanel(props: {
                   type="button"
                   variant={selected ? "secondary" : "ghost"}
                   size="xs"
-                  disabled={saving}
                   aria-pressed={selected}
                   title={preset.note}
                   data-testid={`summon-voice-option-${preset.label.toLowerCase()}`}
                   onClick={() => {
                     if (!summonState?.shortcuts) return;
-                    void saveShortcuts({ ...summonState.shortcuts, ttsVoiceId: preset.id });
+                    setPendingVoiceId(preset.id);
+                    void saveShortcuts({ ...summonState.shortcuts, ttsVoiceId: preset.id }).catch(
+                      () => setPendingVoiceId(null),
+                    );
                   }}
                 >
                   {preset.label}
