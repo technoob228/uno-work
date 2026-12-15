@@ -46,6 +46,13 @@ export interface UnoAccountDeps {
   readonly fetch: typeof fetch;
   readonly consoleUrl?: string;
   readonly deviceName?: string;
+  /** Temporary stage-only 0600 JSON `{ url, key }` override for `/api/v1/work/bots/*` before console proxy rollout. */
+  readonly directBotsConfigPath?: string;
+}
+
+interface DirectBotsConfig {
+  readonly url: string;
+  readonly key: string;
 }
 
 interface StoredAccount {
@@ -379,16 +386,38 @@ export class UnoAccountService {
     return this.signInInFlight ?? Promise.resolve(this.status());
   }
 
+  private readDirectBotsConfig(): DirectBotsConfig | null {
+    const configPath = this.deps.directBotsConfigPath?.trim();
+    if (!configPath) return null;
+    try {
+      const parsed = JSON.parse(FS.readFileSync(configPath, "utf8")) as {
+        url?: unknown;
+        key?: unknown;
+      };
+      const url = typeof parsed.url === "string" ? parsed.url.trim().replace(/\/+$/, "") : "";
+      const key = typeof parsed.key === "string" ? parsed.key.trim() : "";
+      return url && key ? { url, key } : null;
+    } catch {
+      return null;
+    }
+  }
+
   async request(input: DesktopUnoAccountRequest): Promise<DesktopUnoAccountResponse> {
     if (!isAllowedAccountRequest(input.method, input.path)) {
       return { status: 403, body: { error: "NOT_ALLOWED" } };
     }
     const account = this.read();
     if (!account) return { status: 401, body: { error: "NOT_SIGNED_IN" } };
-    const response = await this.deps.fetch(`${this.consoleUrl}${input.path}`, {
+    const isBotsRoute = input.path.startsWith("/api/v1/work/bots/");
+    const directBots = isBotsRoute ? this.readDirectBotsConfig() : null;
+    const targetUrl = directBots
+      ? `${directBots.url}${input.path.slice("/api/v1/work/bots".length)}`
+      : `${this.consoleUrl}${input.path}`;
+    const authToken = directBots ? directBots.key : account.token;
+    const response = await this.deps.fetch(targetUrl, {
       method: input.method,
       headers: {
-        Authorization: `Bearer ${account.token}`,
+        Authorization: `Bearer ${authToken}`,
         ...(input.body === undefined ? {} : { "Content-Type": "application/json" }),
       },
       ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),

@@ -2114,6 +2114,8 @@ function registerIpcHandlers(): void {
   );
 
   // "Sign in with Uno": the account belongs to this app, the token to the main process.
+  const directBotsConfigPath =
+    DESKTOP_FLAVOR === "stage" ? process.env.UNO_WORK_STAGE_BOTS_CONFIG_FILE?.trim() : undefined;
   const unoAccount = new UnoAccountService({
     filePath: UNO_ACCOUNT_PATH,
     codec: {
@@ -2123,6 +2125,7 @@ function registerIpcHandlers(): void {
     },
     openExternal: (url: string) => shell.openExternal(url),
     fetch: (input, init) => net.fetch(input as string, init),
+    ...(directBotsConfigPath ? { directBotsConfigPath } : {}),
   });
   ipcMain.removeHandler(UNO_ACCOUNT_STATUS_CHANNEL);
   handleTrustedIpc(UNO_ACCOUNT_STATUS_CHANNEL, async () => unoAccount.status());
