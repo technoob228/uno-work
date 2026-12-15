@@ -12,9 +12,9 @@
  *   has, the person never has to set it. With two plans or more, one question:
  *   how to juggle them ({@link JuggleMode}). "Change" overrides a row.
  * - **A bot's own setup**: the same three rows stored as the bot service's
- *   `routing_rules` ({@link botRulesFromSetup}); a new bot follows the
- *   account ({@link botFollowsAccount}). Opening a screen never rewrites a
- *   bot: it is rewritten only by a person's pick.
+ *   `routing_rules` ({@link botRulesFromSetup}); each row is on Default (the
+ *   account's, {@link botDefaultRoles}) or the bot's own. Opening a screen
+ *   never rewrites a bot: it is rewritten only by a person's pick.
  * - **Model groups** ({@link modelGroupsForRole}): a picker shows models by
  *   where they come from — each plan with its account name, and Uno AI.
  * - **Usage** ({@link summarizeUsage}): only what is really stored.
@@ -855,6 +855,79 @@ export function botAiFollow(
   return sameRoleRules(rules, botRulesFromSetup(account, plans, { followsAccount: true }))
     ? "account"
     : "behind";
+}
+
+// ── A bot's rows one by one: Default (the account's) or its own ──────────────
+//
+// Misha 15.12 ("Same as account — зачем эта настройка?"): no bot-wide switch.
+// Each row's menu starts with "Default · <the account's model>"; a row on
+// Default carries the account's mark and follows Settings → AI, a row picked
+// by hand is the bot's own. A row the bot never stored runs the account's.
+
+const markedRow = (rule: BotRoutingRule) => rule.note === FOLLOWS_ACCOUNT_NOTE;
+const roleOfRule = (rule: BotRoutingRule) => rule.task_type.trim().toLowerCase();
+
+/** The rows on Default: marked with the account's note, or not stored at all. */
+export function botDefaultRoles(rules: readonly BotRoutingRule[] | undefined): AiRole[] {
+  const rows = roleRules(rules);
+  return AI_ROLES.filter((role) => {
+    const rule = rows.find((item) => roleOfRule(item) === role);
+    return !rule || markedRow(rule);
+  });
+}
+
+/** One role's stored row for a slot: the account's (marked) or the bot's own. */
+function roleRow(
+  role: AiRole,
+  setup: AiSetup,
+  plans: readonly YourAiPlan[],
+  followsAccount: boolean,
+): BotRoutingRule {
+  return botRulesFromSetup(setup, plans, { followsAccount })[AI_ROLES.indexOf(role)]!;
+}
+
+/**
+ * The bot's rules with one row set — to a model picked by hand (`slot`) or
+ * back to Default (`null`, the account's row with its mark). Every other row
+ * and rule stays as stored; rows it never stored are written as Default.
+ */
+export function botRulesWithRow(
+  rules: readonly BotRoutingRule[] | undefined,
+  role: AiRole,
+  slot: AiSlot | null,
+  account: AiSetup,
+  plans: readonly YourAiPlan[],
+): BotRoutingRule[] {
+  const rows = roleRules(rules);
+  const next = AI_ROLES.map((each) => {
+    if (each === role) {
+      return slot
+        ? roleRow(each, { ...account, [each]: slot }, plans, false)
+        : roleRow(each, account, plans, true);
+    }
+    return rows.find((item) => roleOfRule(item) === each) ?? roleRow(each, account, plans, true);
+  });
+  return [...next, ...botExtraRules(rules)];
+}
+
+/**
+ * A change in Settings → AI reaching a bot: its Default rows take the
+ * account's new rows, its own rows and other rules stay as they are. Null
+ * when the bot has no Default row stored (nothing to follow).
+ */
+export function botRulesOnAccount(
+  rules: readonly BotRoutingRule[] | undefined,
+  account: AiSetup,
+  plans: readonly YourAiPlan[],
+): BotRoutingRule[] | null {
+  const list = rules ?? [];
+  if (!roleRules(list).some(markedRow)) return null;
+  return list.map((rule) => {
+    const role = roleOfRule(rule);
+    return markedRow(rule) && (AI_ROLES as readonly string[]).includes(role)
+      ? roleRow(role as AiRole, account, plans, true)
+      : rule;
+  });
 }
 
 const HARNESS_FAMILY: Readonly<Record<BotHarnessKind, AiFamily>> = {

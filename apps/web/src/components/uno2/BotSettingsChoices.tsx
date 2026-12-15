@@ -1,9 +1,9 @@
 /**
  * The choices of a bot's settings (Misha 15.12), each saved at once:
  *
- * - How it works — Talks to you / Does the work / Hard problems, every row
- *   changed by one click (the same rows as Settings → AI), "Same as account"
- *   beside them;
+ * - Models — Talks to you / Does the work / Hard problems, every row
+ *   changed by one click (the same rows as Settings → AI), "Default" first
+ *   in each row's menu;
  * - Can use — the connectors (Gmail, Drive, Notion, GitHub) and the
  *   computers it may run things on (Uno cloud always);
  * - Projects — chips of the projects Uno knows, "All projects" by default.
@@ -14,11 +14,11 @@
  * @module components/uno2/BotSettingsChoices
  */
 import { Link } from "@tanstack/react-router";
-import { CheckIcon, RotateCcwIcon } from "lucide-react";
+import { CheckIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
-import { type AiRole, type AiSlot, modelGroupsForRole } from "../../uno2/aiSetup.logic";
+import { type AiRole, modelGroupsForRole } from "../../uno2/aiSetup.logic";
 import { computerState } from "../../uno2/computerState.logic";
 import type { BotProfile, UpdateBotInput } from "../../uno2/types";
 import { useBotAiSetup } from "../../uno2/useAiSetup";
@@ -32,9 +32,9 @@ import {
   useWorkConnectors,
 } from "../../uno2/useUno2Data";
 import { toastManager } from "../ui/toast";
-import { AiSetupRows } from "./AiModelPicker";
+import { AiSetupRows, botDefaultPick } from "./AiModelPicker";
 import { computerAllowed, toggleComputerAccess } from "./botProfile.logic";
-import { TextAction, Uno2Section } from "./uno2Layout";
+import { Uno2Section } from "./uno2Layout";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -146,32 +146,14 @@ export function BotProjectsSection(props: { readonly bot: BotProfile }) {
   );
 }
 
-// ── How it works ─────────────────────────────────────────────────────────────
-
-/**
- * The quiet line under one of a bot's rows — only when it says something new
- * (Misha 15.12: "Set by you" three times is noise). A bot on the account's
- * setup says so once, beside the title; a bot with its own setup marks the
- * rows that still match the account's ("Account default") and leaves the
- * ones the person changed bare.
- */
-export function botRowCaption(
-  follows: boolean,
-  slot: Pick<AiSlot, "source" | "model">,
-  account: Pick<AiSlot, "source" | "model">,
-): string | null {
-  if (follows) return null;
-  return slot.source === account.source && slot.model.id === account.model.id
-    ? "Account default"
-    : null;
-}
+// ── Models ──────────────────────────────────────────────────────────────────
 
 /**
  * The bot's three rows, each changed by one click — the same rows as
- * Settings → AI. A new bot follows the account ("Same as account", quiet
- * beside the title); a pick here — or under its message box — gives it its
- * own setup, saved at once. Opening this writes nothing: a bot whose rows
- * differ from the account's offers "Same as account" and waits for a click.
+ * Settings → AI. Each row's menu starts with "Default · <the account's
+ * model>" (Misha 15.12: a separate "Same as account" was a riddle); a pick
+ * below gives the row the bot's own, saved at once. Opening this writes
+ * nothing.
  */
 export function BotModelsSection(props: { readonly bot: BotProfile }) {
   const { bot } = props;
@@ -183,41 +165,15 @@ export function BotModelsSection(props: { readonly bot: BotProfile }) {
     );
 
   return (
-    <Uno2Section
-      label="How it works"
-      testId="bot-settings-routing"
-      aside={
-        ai.follows ? (
-          <span data-testid="bot-routing-follows" title="The account's setup, from Settings → AI">
-            <Link to="/settings/ai" className="transition-colors hover:text-foreground">
-              Same as account
-            </Link>
-          </span>
-        ) : (
-          <TextAction
-            disabled={ai.pending}
-            onClick={() => run(ai.followAccount())}
-            title={
-              ai.state === "behind"
-                ? "The account's setup changed since this bot took it"
-                : "Use the account's setup again"
-            }
-            className="text-foreground"
-            data-testid="bot-routing-same-as-account"
-          >
-            <RotateCcwIcon />
-            Same as account
-          </TextAction>
-        )
-      }
-    >
+    <Uno2Section label="Models" testId="bot-settings-routing">
       <AiSetupRows
         setup={ai.setup}
         groupsFor={groupsFor}
         onPick={(role, pick) => run(ai.pick(role, pick))}
+        defaultFor={(role) => botDefaultPick(ai, role, run)}
         disabled={ai.pending}
         testIdPrefix="bot-routing"
-        caption={(role) => botRowCaption(ai.follows, ai.setup[role], ai.account.setup[role])}
+        caption={() => null}
       />
     </Uno2Section>
   );

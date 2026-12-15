@@ -1,17 +1,21 @@
 import { describe, expect, it } from "vitest";
 
-import { PERSONA_FACES } from "../assistants/assistantAvatar.logic";
 import {
+  avatarOfStored,
+  BOT_AVATARS,
   BOT_ROLE_TEMPLATES,
   botFace,
+  botFaceText,
   botRoleLine,
   botRoleOf,
   botRolePatch,
   computerAllowed,
   DEFAULT_BOT_EMOJI,
-  newBotEmoji,
+  drawnAvatar,
+  newBotAvatar,
   PICKED_ROBOT_EMOJI,
   seededRandom,
+  storedAvatar,
   storedEmojiFor,
   suggestBotName,
   toggleComputerAccess,
@@ -63,35 +67,50 @@ describe("roles", () => {
 });
 
 describe("face", () => {
-  it("keeps a picked emoji and draws the same persona face for a bot still on the default", () => {
-    expect(botFace({ id: "cooper", emoji: "🧭" }).emoji).toBe("🧭");
-    const drawn = botFace({ id: "new-bot", emoji: DEFAULT_BOT_EMOJI });
-    expect(PERSONA_FACES).toContain(drawn.emoji);
-    expect(botFace({ id: "new-bot", emoji: DEFAULT_BOT_EMOJI })).toEqual(drawn);
-    expect(botFace({ id: "new-bot", emoji: "" }).emoji).toBe(drawn.emoji);
-    // The tone stays with the bot when its emoji changes.
-    expect(botFace({ id: "new-bot", emoji: "🦊" }).tone).toBe(drawn.tone);
+  const emojiOf = (face: ReturnType<typeof botFace>) => (face.kind === "emoji" ? face.emoji : null);
+  const avatarOf = (face: ReturnType<typeof botFace>) =>
+    face.kind === "avatar" ? face.avatar : null;
+
+  it("keeps a picked emoji or avatar; a bot without one gets the same drawn avatar every time", () => {
+    expect(emojiOf(botFace({ id: "cooper", emoji: "🧭" }))).toBe("🧭");
+    expect(avatarOf(botFace({ id: "cooper", emoji: storedAvatar("moon") }))).toBe("moon");
+    const drawn = avatarOf(botFace({ id: "new-bot", emoji: DEFAULT_BOT_EMOJI }));
+    expect(BOT_AVATARS).toContain(drawn);
+    expect(avatarOf(botFace({ id: "new-bot", emoji: DEFAULT_BOT_EMOJI }))).toBe(drawn);
+    expect(avatarOf(botFace({ id: "new-bot", emoji: "" }))).toBe(drawn);
+    // A bare glyph that only stood in for a face (Uno's ✦, Seersite's ◈) is no face.
+    expect(avatarOf(botFace({ id: "new-bot", emoji: "✦" }))).toBe(drawn);
+    expect(avatarOf(botFace({ id: "new-bot", emoji: "avatar:nope" }))).toBe(drawn);
   });
 
-  it("draws different faces for different ids (not all the same)", () => {
-    const faces = new Set(
-      ["a", "b", "c", "d", "e", "f", "g", "h"].map(
-        (id) => botFace({ id, emoji: DEFAULT_BOT_EMOJI }).emoji,
-      ),
-    );
-    expect(faces.size).toBeGreaterThan(1);
+  it("gives the bots of one list different drawn avatars", () => {
+    const bots = ["cooper", "uno", "seersite", "a", "b", "c", "d", "e"].map((id) => ({
+      id,
+      emoji: DEFAULT_BOT_EMOJI,
+    }));
+    const faces = new Set(bots.map((bot) => avatarOf(botFace(bot, bots))));
+    expect(faces.size).toBe(bots.length);
+    // An avatar picked by another bot is not drawn for this one.
+    const picked = { id: "x", emoji: storedAvatar(drawnAvatar("cooper")) };
+    expect(avatarOf(botFace(bots[0]!, [picked, ...bots]))).not.toBe(drawnAvatar("cooper"));
   });
 
-  it("stores a robot picked on purpose apart from the default", () => {
+  it("stores a robot picked on purpose apart from the default, and shows text faces only for emoji", () => {
     expect(storedEmojiFor(DEFAULT_BOT_EMOJI)).toBe(PICKED_ROBOT_EMOJI);
-    expect(botFace({ id: "x", emoji: PICKED_ROBOT_EMOJI }).emoji).toBe(PICKED_ROBOT_EMOJI);
+    expect(emojiOf(botFace({ id: "x", emoji: PICKED_ROBOT_EMOJI }))).toBe(PICKED_ROBOT_EMOJI);
     expect(storedEmojiFor("🦊")).toBe("🦊");
+    expect(botFaceText({ id: "x", emoji: "🦊" })).toBe("🦊");
+    expect(botFaceText({ id: "x", emoji: storedAvatar("moon") })).toBe("");
+    expect(avatarOfStored("avatar:moon")).toBe("moon");
   });
 
-  it("gives a new bot a persona face not taken when it can", () => {
-    const taken = PERSONA_FACES.slice(1);
-    expect(newBotEmoji(() => 0.5, taken)).toBe(PERSONA_FACES[0]);
-    expect(PERSONA_FACES).toContain(newBotEmoji(seededRandom("z"), []));
+  it("gives a new bot a drawn avatar no other bot shows", () => {
+    const bots = BOT_AVATARS.slice(1).map((name, index) => ({
+      id: `b${index}`,
+      emoji: storedAvatar(name),
+    }));
+    expect(newBotAvatar(() => 0.5, bots)).toBe(storedAvatar(BOT_AVATARS[0]!));
+    expect(avatarOfStored(newBotAvatar(seededRandom("z"), []))).not.toBeNull();
   });
 });
 

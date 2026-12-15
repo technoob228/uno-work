@@ -21,13 +21,7 @@ import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
-import {
-  botFace,
-  botRolePatch,
-  DEFAULT_BOT_ROLE,
-  newBotEmoji,
-  suggestBotName,
-} from "./botProfile.logic";
+import { botRolePatch, DEFAULT_BOT_ROLE, newBotAvatar, suggestBotName } from "./botProfile.logic";
 import { PrimaryButton } from "./uno2Layout";
 
 function errorText(error: unknown): string {
@@ -57,10 +51,7 @@ export function NewBotForm(props: {
     try {
       const created = await createBot.mutateAsync({
         name: finalName,
-        emoji: newBotEmoji(
-          Math.random,
-          bots.map((bot) => botFace(bot).emoji),
-        ),
+        emoji: newBotAvatar(Math.random, bots),
         ...botRolePatch(DEFAULT_BOT_ROLE),
         projects: [],
         allowed_computers: ["*"],
@@ -116,12 +107,7 @@ export function NewBotPopover(props: {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger render={props.trigger} />
-      <PopoverPopup
-        side="bottom"
-        align="start"
-        className="w-72"
-        data-testid="create-bot-popover"
-      >
+      <PopoverPopup side="bottom" align="start" className="w-72" data-testid="create-bot-popover">
         <p className="mb-2.5 text-sm font-medium text-foreground">New bot</p>
         <NewBotForm
           enabled={open}

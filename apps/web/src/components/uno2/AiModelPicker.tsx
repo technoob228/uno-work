@@ -12,6 +12,10 @@
  *   problems — the only routing editor in the product (the account's in
  *   Settings → AI, a bot's in its settings).
  *
+ * A bot's row menu starts with "Default · <the account's model>" (Misha
+ * 15.12: no separate "Same as account" anywhere): the one way back to what
+ * Settings → AI says.
+ *
  * @module components/uno2/AiModelPicker
  */
 import { ChevronDownIcon } from "lucide-react";
@@ -36,7 +40,6 @@ import {
   Menu,
   MenuGroup,
   MenuGroupLabel,
-  MenuItem,
   MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
@@ -73,21 +76,54 @@ function RoleNote(props: { readonly role: AiRole }) {
   );
 }
 
-/** The grouped list: a radio per model, a label per source. */
+/**
+ * A bot row's first item: the account's model (Settings → AI). Ticked while
+ * the row follows the account; a pick below gives the row the bot's own.
+ */
+export interface DefaultPick {
+  /** The account's model for the role (`Opus 5.5`). */
+  readonly model: string;
+  readonly on: boolean;
+  readonly onPick: () => void;
+}
+
+const DEFAULT_VALUE = "default";
+
+/** The grouped list: "Default" first (a bot's row), a radio per model, a label per source. */
 export function ModelGroupItems(props: {
   readonly groups: readonly ModelGroup[];
   readonly value: AiPick | null;
   readonly onPick: (pick: AiPick) => void;
   readonly disabled?: boolean | undefined;
+  readonly defaultPick?: DefaultPick | null | undefined;
 }) {
+  const { defaultPick } = props;
+  const value = defaultPick?.on ? DEFAULT_VALUE : props.value ? pickValue(props.value) : "";
   return (
     <MenuRadioGroup
-      value={props.value ? pickValue(props.value) : ""}
-      onValueChange={(value) => {
-        const pick = parsePickValue(String(value));
+      value={value}
+      onValueChange={(next) => {
+        if (String(next) === DEFAULT_VALUE) {
+          defaultPick?.onPick();
+          return;
+        }
+        const pick = parsePickValue(String(next));
         if (pick) props.onPick(pick);
       }}
     >
+      {defaultPick ? (
+        <>
+          <MenuRadioItem
+            value={DEFAULT_VALUE}
+            disabled={props.disabled === true}
+            title="What Settings → AI says"
+            data-testid="ai-model-default"
+          >
+            Default · {defaultPick.model}
+          </MenuRadioItem>
+          <MenuSeparator />
+        </>
+      ) : null}
       {props.groups.map((group, index) => (
         <MenuGroup key={group.source}>
           {index > 0 ? <MenuSeparator /> : null}
@@ -123,6 +159,7 @@ export function AiRolePicker(props: {
   readonly onPick: (pick: AiPick) => void;
   readonly disabled?: boolean | undefined;
   readonly testId?: string | undefined;
+  readonly defaultPick?: DefaultPick | null | undefined;
 }) {
   return (
     <Menu>
@@ -144,6 +181,7 @@ export function AiRolePicker(props: {
           value={slotPick(props.slot)}
           onPick={props.onPick}
           disabled={props.disabled}
+          defaultPick={props.defaultPick}
         />
         <RoleNote role={props.role} />
       </MenuPopup>
@@ -156,7 +194,8 @@ const accountRowCaption = (slot: AiSlot) => (slot.auto ? "Picked by Uno" : "Set 
 
 /**
  * The three rows: the only place a setup is edited. `caption` is the quiet
- * line under a row's title (null — none); by default, who picked it.
+ * line under a row's title (null — none); by default, who picked it. A bot's
+ * rows pass `defaultFor` — "Default" first in each row's menu.
  */
 export function AiSetupRows(props: {
   readonly setup: AiSetup;
@@ -165,6 +204,7 @@ export function AiSetupRows(props: {
   readonly disabled?: boolean | undefined;
   readonly testIdPrefix: string;
   readonly caption?: ((role: AiRole) => string | null) | undefined;
+  readonly defaultFor?: ((role: AiRole) => DefaultPick) | undefined;
 }) {
   const captions = AI_ROLES.map((role) =>
     props.caption ? props.caption(role) : accountRowCaption(props.setup[role]),
@@ -188,6 +228,7 @@ export function AiSetupRows(props: {
               onPick={(pick) => props.onPick(role, pick)}
               disabled={props.disabled}
               testId={`${props.testIdPrefix}-pick-${role}`}
+              defaultPick={props.defaultFor?.(role)}
             />
           }
         />
@@ -218,8 +259,8 @@ export function AiSetupMenu(props: {
   readonly setup: AiSetup;
   readonly groupsFor: (role: AiRole) => readonly ModelGroup[];
   readonly onPick: (role: AiRole, pick: AiPick) => void;
-  /** Shown when the bot has its own setup: back to the account's. */
-  readonly onFollowAccount?: (() => void) | undefined;
+  /** A bot's menu: "Default" first in each role's list. */
+  readonly defaultFor?: ((role: AiRole) => DefaultPick) | undefined;
   readonly disabled?: boolean | undefined;
   readonly footer?: ReactNode;
   readonly testId: string;
@@ -263,23 +304,29 @@ export function AiSetupMenu(props: {
                 value={slotPick(props.setup[role])}
                 onPick={(pick) => props.onPick(role, pick)}
                 disabled={props.disabled}
+                defaultPick={props.defaultFor?.(role)}
               />
               <RoleNote role={role} />
             </MenuSubPopup>
           </MenuSub>
         ))}
-        {props.onFollowAccount ? (
-          <>
-            <MenuSeparator />
-            <MenuItem onClick={props.onFollowAccount} data-testid={`${props.testId}-same`}>
-              Same as account
-            </MenuItem>
-          </>
-        ) : null}
         {props.footer}
       </MenuPopup>
     </Menu>
   );
+}
+
+/** A bot row's "Default" item, from its setup hook. */
+export function botDefaultPick(
+  ai: ReturnType<typeof useBotAiSetup>,
+  role: AiRole,
+  run: (task: Promise<void>) => void,
+): DefaultPick {
+  return {
+    model: ai.account.setup[role].model.label,
+    on: ai.isDefault(role),
+    onPick: () => run(ai.resetToDefault(role)),
+  };
 }
 
 /**
@@ -311,7 +358,7 @@ export function BotModelLine(props: {
         setup={ai.setup}
         groupsFor={(role) => modelGroupsForRole(role, ai.account.plans)}
         onPick={(role, pick) => run(ai.pick(role, pick))}
-        onFollowAccount={ai.follows ? undefined : () => run(ai.followAccount())}
+        defaultFor={(role) => botDefaultPick(ai, role, run)}
         disabled={ai.pending}
         testId="home-bot-model"
       />

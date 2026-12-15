@@ -44,7 +44,6 @@ vi.mock("./WorkspaceComputerControls", () => ({ useWorkspaceEnvironmentId: () =>
 const { Uno2SchedulesView } = await import("./Uno2SchedulesView");
 const { botSettingsPartOf, parseBotSettingsTab } = await import("./BotSettingsView");
 const { BotSettingsBody } = await import("./BotSettingsSheet");
-const { botRowCaption } = await import("./BotSettingsChoices");
 const { NewBotForm } = await import("./BotDialogs");
 const { BotCards, choiceAnswer, orderedOptions } = await import("./BotCards");
 const { ActiveTasksBar, TraceSteps, summarizeTaskBar, traceStepTitle } =
@@ -138,14 +137,16 @@ describe("Bot settings", () => {
     }
   });
 
-  it("says under a row only what is new: Account default on a row that still matches it", () => {
-    const opus = { source: "uno", model: { id: "opus", label: "Opus 5.5" } };
-    const neon = { source: "uno", model: { id: "neon", label: "Neon" } };
-    // On the account's setup: said once beside the title, no row captions.
-    expect(botRowCaption(true, opus, opus)).toBeNull();
-    // Its own setup: a row like the account's says so, a changed row says nothing.
-    expect(botRowCaption(false, opus, opus)).toBe("Account default");
-    expect(botRowCaption(false, neon, opus)).toBeNull();
+  it("names the rows Models, with no bot-wide switch or row captions", async () => {
+    const { queryClient, bots } = await seededClient();
+    const html = render(
+      queryClient,
+      <BotSettingsBody bot={bots.find((b) => b.id === "cooper")!} />,
+    );
+    expect(html).toContain(">Models<");
+    for (const gone of ["How it works", "Same as account", "Account default"]) {
+      expect(html).not.toContain(gone);
+    }
   });
 
   it("New bot asks only for a name: no Role, no Projects", async () => {
@@ -195,14 +196,13 @@ describe("Bot settings", () => {
     expect(html).not.toContain('data-testid="bot-instructions-form"');
   });
 
-  it("shows the rows' picks with 'Same as account' beside them", async () => {
+  it("shows the rows' picks, with no bot-wide switch beside them", async () => {
     const { queryClient, bots } = await seededClient();
     const html = render(
       queryClient,
       <BotSettingsBody bot={bots.find((bot) => bot.id === "cooper")!} />,
     );
-    expect(html).toMatch(/data-testid="bot-routing-(follows|same-as-account)"/);
-    expect(html).toContain("Same as account");
+    expect(html).not.toMatch(/data-testid="bot-routing-(follows|same-as-account)"/);
     expect(html).toContain('aria-label="Talks to you: Opus 5.5 · Uno AI"');
     expect(html).toContain('data-testid="bot-run-on-cloud"');
     expect(html).toContain("Uno cloud");

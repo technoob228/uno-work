@@ -3,7 +3,8 @@
  * the neutral "Helper" text (New bot asks only for a name — Misha 15.12 on
  * roles: "зачем"); bots made earlier from the Developer or Accounts manager
  * text keep it and are still named by it in one short line; a bot with its
- * own text is Custom. Its face is a persona emoji it gets by itself.
+ * own text is Custom. Its face is a drawn avatar it gets by itself, or the
+ * avatar or emoji the person picked.
  *
  * Pure: no React, no I/O.
  *
@@ -160,28 +161,125 @@ export function seededRandom(seed: string): () => number {
   };
 }
 
-export interface BotFace {
-  readonly emoji: string;
-  readonly tone: AvatarTone;
+/**
+ * The drawn avatars (Misha 15.12: "иконки для ботов чуть более интересные,
+ * красивые"): soft-gradient pictures drawn in code (`BotAvatarArt`). A bot
+ * stores one as `avatar:<name>` in its `emoji` field; an emoji there still
+ * works as before.
+ */
+export const BOT_AVATARS = [
+  "dawn",
+  "tide",
+  "orbit",
+  "moss",
+  "moon",
+  "bloom",
+  "peak",
+  "pebble",
+  "hoot",
+  "ember",
+  "ripple",
+  "prism",
+  "cloud",
+  "bean",
+  "honey",
+  "kite",
+] as const;
+
+export type BotAvatarName = (typeof BOT_AVATARS)[number];
+
+export const AVATAR_PREFIX = "avatar:";
+
+const AVATAR_SET: ReadonlySet<string> = new Set(BOT_AVATARS);
+
+/** What to store for a drawn avatar. */
+export function storedAvatar(name: BotAvatarName): string {
+  return `${AVATAR_PREFIX}${name}`;
+}
+
+/** The drawn avatar a stored value names, if it names a known one. */
+export function avatarOfStored(stored: string | null | undefined): BotAvatarName | null {
+  const text = stored?.trim() ?? "";
+  if (!text.startsWith(AVATAR_PREFIX)) return null;
+  const name = text.slice(AVATAR_PREFIX.length);
+  return AVATAR_SET.has(name) ? (name as BotAvatarName) : null;
+}
+
+/** A picture emoji (🦊, 🧑‍💻) — not a bare glyph (✦, ◈) that only stood in for one. */
+const isPictureEmoji = (text: string) => /\p{Extended_Pictographic}/u.test(text);
+
+export type BotFace =
+  | { readonly kind: "avatar"; readonly avatar: BotAvatarName }
+  | { readonly kind: "emoji"; readonly emoji: string; readonly tone: AvatarTone };
+
+interface FaceBot {
+  readonly id: string;
+  readonly emoji?: string | null;
+}
+
+/** The emoji a bot picked on purpose, or null when it has none (or a drawn avatar). */
+function pickedEmoji(bot: FaceBot): string | null {
+  const emoji = bot.emoji?.trim() ?? "";
+  if (!emoji || emoji === DEFAULT_BOT_EMOJI || emoji.startsWith(AVATAR_PREFIX)) return null;
+  return isPictureEmoji(emoji) ? emoji : null;
+}
+
+const needsDrawn = (bot: FaceBot) => !avatarOfStored(bot.emoji) && !pickedEmoji(bot);
+
+/**
+ * The drawn avatar of a bot without its own face: from its id, and — given
+ * the other bots — one no other bot shows, while there are free ones. Bots
+ * are seated in id order, so each keeps its avatar while the list stays.
+ */
+export function drawnAvatar(id: string, peers: readonly FaceBot[] = []): BotAvatarName {
+  const taken = new Set<BotAvatarName>();
+  for (const peer of peers) {
+    const stored = avatarOfStored(peer.emoji);
+    if (stored) taken.add(stored);
+  }
+  const ids = [...new Set([...peers.filter(needsDrawn).map((peer) => peer.id), id])].toSorted();
+  let mine: BotAvatarName = BOT_AVATARS[hashOf(id) % BOT_AVATARS.length]!;
+  for (const each of ids) {
+    let index = hashOf(each) % BOT_AVATARS.length;
+    for (let step = 0; step < BOT_AVATARS.length && taken.has(BOT_AVATARS[index]!); step += 1) {
+      index = (index + 1) % BOT_AVATARS.length;
+    }
+    const seat = BOT_AVATARS[index]!;
+    taken.add(seat);
+    if (each === id) mine = seat;
+  }
+  return mine;
 }
 
 /**
- * A bot's face: the emoji it has, or — while it still has the service's
- * default — a persona face that stays the same for its id. The tone always
- * comes from the id, so a bot keeps its color when its emoji changes.
+ * A bot's face: the drawn avatar it picked, the emoji it picked, or — while
+ * it has neither (the service's 🤖, an empty field, a stand-in glyph like ✦)
+ * — a drawn avatar from its id that the other bots (`peers`) don't show.
  */
-export function botFace(bot: { readonly id: string; readonly emoji?: string | null }): BotFace {
-  const drawn = randomPersonaFace(seededRandom(bot.id));
-  const emoji = bot.emoji?.trim() ?? "";
-  return {
-    emoji: emoji && emoji !== DEFAULT_BOT_EMOJI ? emoji : drawn.emoji,
-    tone: drawn.tone,
-  };
+export function botFace(bot: FaceBot, peers: readonly FaceBot[] = []): BotFace {
+  const stored = avatarOfStored(bot.emoji);
+  if (stored) return { kind: "avatar", avatar: stored };
+  const emoji = pickedEmoji(bot);
+  if (emoji) return { kind: "emoji", emoji, tone: randomPersonaFace(seededRandom(bot.id)).tone };
+  return { kind: "avatar", avatar: drawnAvatar(bot.id, peers) };
 }
 
-/** A new bot's face, different from the faces the other bots have when possible. */
-export function newBotEmoji(random: () => number, taken: readonly string[]): string {
-  return randomPersonaFace(random, taken).emoji;
+/** The bot's face as text (a name in a plain line): its emoji, or nothing for a drawn avatar. */
+export function botFaceText(bot: FaceBot): string {
+  return pickedEmoji(bot) ?? "";
+}
+
+/** A new bot's face: a drawn avatar the other bots don't show, when one is free. */
+export function newBotAvatar(random: () => number, bots: readonly FaceBot[]): string {
+  const shown = new Set(
+    bots.map((bot) => {
+      const face = botFace(bot, bots);
+      return face.kind === "avatar" ? face.avatar : null;
+    }),
+  );
+  const free = BOT_AVATARS.filter((name) => !shown.has(name));
+  const pool = free.length > 0 ? free : BOT_AVATARS;
+  return storedAvatar(pool[Math.floor(random() * pool.length) % pool.length]!);
 }
 
 /** What to store for an emoji picked in the face picker. */

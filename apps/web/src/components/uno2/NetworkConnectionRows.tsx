@@ -30,6 +30,7 @@ import { type ConnectionExits, useConnectionExits } from "../../uno2/useConnecti
 import { handIdForComputer, isInvisibleBaseHost } from "../../uno2/useUno2Computers";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
+import { botFaceText } from "./botProfile.logic";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -197,7 +198,7 @@ function BotComputerExitRow(props: {
 }) {
   const { bot } = props;
   const computer = botComputer(bot, props.computers);
-  const name = `${bot.emoji ? `${bot.emoji} ` : ""}${bot.name}`;
+  const name = `${botFaceText(bot) ? `${botFaceText(bot)} ` : ""}${bot.name}`;
   return (
     <Row
       icon={<BotIcon />}
@@ -227,7 +228,7 @@ function BotConnectionExitRow(props: {
   const { bot } = props;
   const { computer, exits, choices, rows } = useBotConnectionExit(bot, props.computers);
   const main = rows[0] ?? null;
-  const name = `${bot.emoji ? `${bot.emoji} ` : ""}${bot.name}`;
+  const name = `${botFaceText(bot) ? `${botFaceText(bot)} ` : ""}${bot.name}`;
   if (computer && choices.some((choice) => choice.missing)) {
     return (
       <Row

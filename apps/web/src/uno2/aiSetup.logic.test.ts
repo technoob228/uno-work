@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   autoSetup,
+  botDefaultRoles,
   botExtraRules,
+  botRulesOnAccount,
+  botRulesWithRow,
   botAiFollow,
   botFollowsAccount,
   botRulesFromSetup,
@@ -465,6 +468,34 @@ describe("A bot's setup: the account's by default, its own after a pick", () => 
         note: FOLLOWS_ACCOUNT_NOTE,
       },
     ]);
+  });
+
+  it("sets one row at a time: a pick is the bot's own, Default is the account's again", () => {
+    const start = botRulesFromSetup(account, plans, { followsAccount: true });
+    expect(botDefaultRoles(start)).toEqual(["chat", "work", "hard"]);
+    const neon = withPick(account, "work", { source: "uno", model: "gemini-4-neon" }, plans).work;
+    const own = botRulesWithRow(start, "work", neon, account, plans);
+    expect(botDefaultRoles(own)).toEqual(["chat", "hard"]);
+    expect(slotLine(setupFromBotRules(own, plans, account).work)).toBe("Neon · Uno AI");
+    // A change in Settings → AI reaches the Default rows only.
+    const changed = withPick(account, "hard", { source: "uno", model: "claude-opus-5-5" }, plans);
+    const after = botRulesOnAccount(own, changed, plans)!;
+    expect(slotLine(setupFromBotRules(after, plans, changed).hard)).toBe(slotLine(changed.hard));
+    expect(slotLine(setupFromBotRules(after, plans, changed).work)).toBe("Neon · Uno AI");
+    // Back to Default: all three follow the account again.
+    expect(botDefaultRoles(botRulesWithRow(own, "work", null, account, plans))).toEqual([
+      "chat",
+      "work",
+      "hard",
+    ]);
+    // A bot with only rows of its own has nothing to follow.
+    expect(
+      botRulesOnAccount(
+        botRulesFromSetup(account, plans, { followsAccount: false }),
+        changed,
+        plans,
+      ),
+    ).toBeNull();
   });
 
   it("a pick gives the bot its own setup, read back the same", () => {

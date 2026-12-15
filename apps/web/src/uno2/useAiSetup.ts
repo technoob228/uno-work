@@ -27,11 +27,10 @@ import {
   type AiRole,
   type AiSetup,
   autoSetup,
-  botAiFollow,
-  botExtraRules,
+  botDefaultRoles,
+  botRulesOnAccount,
+  botRulesWithRow,
   buildYourAi,
-  botFollowsAccount,
-  botRulesFromSetup,
   type ComputerSignIn,
   DEFAULT_ACCOUNT_AI_PREFS,
   familyOfDriver,
@@ -237,52 +236,48 @@ export function useAccountAiSetup(
 // ── A bot's setup ────────────────────────────────────────────────────────────
 
 /**
- * A bot's three rows and where they come from (`botAiFollow`): the account's
- * while it follows the account and is up to date, else its own stored rows.
- * Reading never writes: a pick is saved on the bot at once, and "Same as
- * account" puts it on the account's — both by the person's hand.
+ * A bot's three rows, each on Default (the account's, from Settings → AI) or
+ * its own (`botDefaultRoles`). Reading never writes: a pick or "Default" in a
+ * row's menu is saved on the bot at once — by the person's hand only.
  */
 export function useBotAiSetup(bot: BotProfile | null) {
   const account = useAccountAiSetup();
   const { updateBot } = useBotMutations();
-  const state = botAiFollow(bot?.routing_rules, account.setup, account.plans);
-  const follows = state === "account";
-  const setup: AiSetup = useMemo(
-    () =>
-      bot && !follows
-        ? setupFromBotRules(bot.routing_rules, account.plans, account.setup)
-        : account.setup,
-    [account.plans, account.setup, bot, follows],
-  );
-  const save = async (next: AiSetup, followsAccount: boolean) => {
+  const rules = bot?.routing_rules;
+  const defaults = useMemo(() => botDefaultRoles(rules), [rules]);
+  const setup: AiSetup = useMemo(() => {
+    if (!bot) return account.setup;
+    const own = setupFromBotRules(rules, account.plans, account.setup);
+    const slot = (role: AiRole) => (defaults.includes(role) ? account.setup[role] : own[role]);
+    return { chat: slot("chat"), work: slot("work"), hard: slot("hard") };
+  }, [account.plans, account.setup, bot, defaults, rules]);
+  const write = async (role: AiRole, pick: AiPick | null) => {
     if (!bot) return;
+    const slot = pick ? withPick(setup, role, pick, account.plans)[role] : null;
     await updateBot.mutateAsync({
       botId: bot.id,
       patch: {
-        routing_rules: botRulesFromSetup(next, account.plans, {
-          followsAccount,
-          extras: botExtraRules(bot.routing_rules),
-        }),
+        routing_rules: botRulesWithRow(rules, role, slot, account.setup, account.plans),
       },
     });
   };
   return {
     account,
-    state,
-    follows,
     setup,
+    /** The row follows the account (its menu's "Default" is ticked). */
+    isDefault: (role: AiRole) => bot !== null && defaults.includes(role),
     pending: updateBot.isPending,
-    pick: (role: AiRole, pick: AiPick) => save(withPick(setup, role, pick, account.plans), false),
-    followAccount: () => save(account.setup, true),
+    pick: (role: AiRole, pick: AiPick) => write(role, pick),
+    resetToDefault: (role: AiRole) => write(role, null),
   };
 }
 
 /**
- * Bots the person put on the account's setup ("Same as account") take a
- * change the person makes to it: the returned function writes the new rows to
- * each of them. Called only from a person's change in Settings → AI — never
- * on opening a screen, so a bot's model never moves because someone looked.
- * Bots with their own rows are never touched.
+ * Bots' Default rows take a change the person makes in Settings → AI: the
+ * returned function writes the new rows to each bot that has any. Called only
+ * from a person's change there — never on opening a screen, so a bot's model
+ * never moves because someone looked. Rows a bot has of its own are never
+ * touched.
  */
 export function useFollowingBotsWriter(
   bots: readonly BotProfile[],
@@ -292,12 +287,8 @@ export function useFollowingBotsWriter(
   return useCallback(
     (setup, plans) => {
       for (const bot of bots) {
-        if (!botFollowsAccount(bot.routing_rules)) continue;
-        const next = botRulesFromSetup(setup, plans, {
-          followsAccount: true,
-          extras: botExtraRules(bot.routing_rules),
-        });
-        if (sameRoleRules(bot.routing_rules, next)) continue;
+        const next = botRulesOnAccount(bot.routing_rules, setup, plans);
+        if (!next || sameRoleRules(bot.routing_rules, next)) continue;
         void mutateAsync({ botId: bot.id, patch: { routing_rules: next } }).catch(() => undefined);
       }
     },

@@ -5,8 +5,8 @@
  * and the conversation is right there under it. One screen, top to bottom:
  *
  * 1. Its face and name, changed in place.
- * 2. How it works — Talks to you / Does the work / Hard problems, each changed
- *    by one click (no "Change"); "Same as account" beside them.
+ * 2. Models — Talks to you / Does the work / Hard problems, each changed by
+ *    one click (no "Change"); "Default" first in each row's menu.
  * 3. Can use — the connectors, then the computers it may run things on.
  * 4. Projects — what it works on (short, not the main thing).
  * 5. What this bot should know — its instructions, one line until opened.

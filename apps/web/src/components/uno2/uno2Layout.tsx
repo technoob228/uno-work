@@ -25,7 +25,8 @@ import { AssistantAvatar } from "../assistants/AssistantAvatar";
 import { SidebarShowButton } from "../sidebar/SidebarShowButton";
 import { MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
-import { botFace } from "./botProfile.logic";
+import { BotAvatarArt } from "./BotAvatarArt";
+import { type BotFace, botFace } from "./botProfile.logic";
 
 /** Thin 48px top strip: window drag area + the "show sidebar" affordance. */
 export function Uno2TopBar(props: {
@@ -246,15 +247,35 @@ function botPaletteFor(name: string): string {
   return BOT_AVATAR_PALETTES[hash % BOT_AVATAR_PALETTES.length]!;
 }
 
-const FACE_SIZE = { sm: "size-5", md: "size-7", lg: "size-12" } as const;
-const FACE_EMOJI_SIZE = { sm: "text-[11px]", md: "text-sm", lg: "text-2xl" } as const;
+const FACE_SIZE = { sm: "size-5", md: "size-7", lg: "size-14" } as const;
+const FACE_EMOJI_SIZE = { sm: "text-[11px]", md: "text-sm", lg: "text-3xl" } as const;
+
+/** A face already worked out (`botFace`): the drawn avatar or the emoji on its tone. */
+export function BotFaceView(props: {
+  readonly face: BotFace;
+  readonly size?: "sm" | "md" | "lg" | undefined;
+  readonly className?: string | undefined;
+}) {
+  const size = FACE_SIZE[props.size ?? "sm"];
+  if (props.face.kind === "avatar") {
+    return <BotAvatarArt name={props.face.avatar} className={cn(size, props.className)} />;
+  }
+  return (
+    <AssistantAvatar
+      emoji={props.face.emoji}
+      tone={props.face.tone}
+      className={cn(size, props.className)}
+      emojiClassName={FACE_EMOJI_SIZE[props.size ?? "sm"]}
+    />
+  );
+}
 
 /**
- * A bot's face (Misha 14.12): its persona emoji on a soft tone, drawn by the
- * v1 `AssistantAvatar`. A bot that still has the service's default face gets
- * one that stays the same for its id (`botFace`). Callers that only know the
- * name get the face of the loaded bot with that name; anything that is not a
- * bot (an assistant being imported) keeps the color-coded letter.
+ * A bot's face, the same everywhere (sidebar, Home's chips, the
+ * conversation's header, its settings): the drawn avatar or emoji it picked,
+ * else a drawn avatar from its id that no other loaded bot shows
+ * (`botFace`). Callers that only know the name get the face of the loaded bot
+ * with that name; anything that is not a bot keeps the color-coded letter.
  */
 export function BotMonogram(props: {
   readonly name: string;
@@ -265,21 +286,11 @@ export function BotMonogram(props: {
   readonly bot?: { readonly id: string; readonly emoji?: string | null } | null;
 }) {
   const queryClient = useContext(QueryClientContext);
-  const bot =
-    props.bot ??
-    queryClient
-      ?.getQueryData<readonly BotProfile[]>(uno2QueryKeys.bots)
-      ?.find((item) => item.name === props.name) ??
-    null;
-  if (bot && queryClient) {
-    const face = botFace(bot);
+  const loaded = queryClient?.getQueryData<readonly BotProfile[]>(uno2QueryKeys.bots) ?? [];
+  const bot = props.bot ?? loaded.find((item) => item.name === props.name) ?? null;
+  if (bot) {
     return (
-      <AssistantAvatar
-        emoji={face.emoji}
-        tone={face.tone}
-        className={cn(FACE_SIZE[props.size ?? "sm"], props.className)}
-        emojiClassName={FACE_EMOJI_SIZE[props.size ?? "sm"]}
-      />
+      <BotFaceView face={botFace(bot, loaded)} size={props.size} className={props.className} />
     );
   }
   const letter = props.name.trim().charAt(0).toUpperCase() || "B";

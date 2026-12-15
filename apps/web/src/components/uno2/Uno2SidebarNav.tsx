@@ -279,7 +279,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
                 aria-current={isActive ? "page" : undefined}
                 className={cn(ROW_CLASS, rowStateClass(isActive))}
               >
-                <BotMonogram name={item.bot.name} />
+                <BotMonogram name={item.bot.name} bot={item.bot} />
                 <span className="min-w-0 flex-1 truncate">{item.bot.name}</span>
                 {item.waitingUserCount > 0 ? (
                   <span
@@ -457,7 +457,6 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
           <SlidersHorizontalIcon className="size-4" />
         </button>
       </div>
-
     </>
   );
 });
