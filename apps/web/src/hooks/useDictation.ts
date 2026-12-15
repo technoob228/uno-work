@@ -44,6 +44,12 @@ interface FailedClip {
   readonly captured: DictationDraft | null;
 }
 
+export interface RecordedAudioClip {
+  readonly audioBase64: string;
+  readonly mimeType: string;
+  readonly fileName: string;
+}
+
 export function useDictation(callbacks: {
   /** `captured`: the box as it was when the recording stopped (see `resolveDictationInsert`). */
   readonly onTranscript: (text: string, captured: DictationDraft | null) => void;
@@ -51,6 +57,11 @@ export function useDictation(callbacks: {
   readonly onError: (message: string, retry: (() => void) | null) => void;
   /** The box right now — read when the recording stops, before transcription. */
   readonly captureDraft?: () => DictationDraft | null;
+  /**
+   * Optional direct-audio handler (Quick Bar native multimodal input).
+   * Return `true` if handled directly; `false` falls back to Whisper STT.
+   */
+  readonly onAudioClip?: (clip: RecordedAudioClip) => Promise<boolean>;
 }): {
   readonly state: DictationState;
   readonly start: () => Promise<void>;
@@ -184,6 +195,22 @@ export function useDictation(callbacks: {
             null,
           );
           return;
+        }
+        if (callbacksRef.current.onAudioClip) {
+          try {
+            const handledDirectly = await callbacksRef.current.onAudioClip({
+              audioBase64: clip.audioBase64,
+              mimeType: clip.mimeType,
+              fileName: clip.fileName,
+            });
+            if (handledDirectly) {
+              busyRef.current = false;
+              setState("idle");
+              return;
+            }
+          } catch {
+            // Fall through to standard STT fallback.
+          }
         }
         await transcribe(clip);
       })();

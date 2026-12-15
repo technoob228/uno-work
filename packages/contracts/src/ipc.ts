@@ -420,6 +420,8 @@ import type {
   UnoDescribeScreenResult,
   UnoDescribeVideoInput,
   UnoDescribeVideoResult,
+  UnoPerceiveMultimodalInput,
+  UnoPerceiveMultimodalResult,
   UnoTranscribeAudioInput,
   UnoTranscribeAudioResult,
 } from "./transcription.ts";
@@ -730,7 +732,11 @@ export type DesktopSummonShortcutTarget =
   | { readonly kind: "screen" }
   | { readonly kind: "bot"; readonly botId: string };
 
-export type DesktopSummonRegistrationIssue = "invalid" | "duplicate" | "os-conflict";
+export type DesktopSummonRegistrationIssue =
+  | "invalid"
+  | "duplicate"
+  | "os-conflict"
+  | "system-conflict";
 
 export interface DesktopSummonRegistrationEntry {
   readonly target: DesktopSummonShortcutTarget;
@@ -1018,6 +1024,10 @@ export interface LocalApi {
     describeVideo: (input: UnoDescribeVideoInput) => Promise<UnoDescribeVideoResult>;
     /** Quick Bar: a single captured screen/window frame described by the gateway. */
     describeScreen?: (input: UnoDescribeScreenInput) => Promise<UnoDescribeScreenResult>;
+    /** Quick Bar: native audio + screen perception in a single multimodal call (falls back if unavailable). */
+    perceiveMultimodal?: (
+      input: UnoPerceiveMultimodalInput,
+    ) => Promise<UnoPerceiveMultimodalResult>;
   };
   /**
    * Credentials vault. Website logins managed from Settings instead of being

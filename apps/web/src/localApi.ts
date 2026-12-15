@@ -199,6 +199,10 @@ function createBrowserLocalApi(rpcClient?: WsRpcClient): LocalApi {
         rpcClient
           ? rpcClient.server.describeScreen(input)
           : Promise.reject(unavailableLocalBackendError()),
+      perceiveMultimodal: (input) =>
+        rpcClient
+          ? rpcClient.server.perceiveMultimodal(input)
+          : Promise.reject(unavailableLocalBackendError()),
     },
     vault: {
       list: () =>

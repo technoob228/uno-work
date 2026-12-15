@@ -470,6 +470,9 @@ import {
   UnoDescribeVideoError,
   UnoDescribeVideoInput,
   UnoDescribeVideoResult,
+  UnoPerceiveMultimodalError,
+  UnoPerceiveMultimodalInput,
+  UnoPerceiveMultimodalResult,
   UnoTranscribeAudioInput,
   UnoTranscribeAudioResult,
   UnoTranscriptionError,
@@ -641,6 +644,7 @@ export const WS_METHODS = {
   unoTranscribeAudio: "uno.transcribeAudio",
   unoDescribeVideo: "uno.describeVideo",
   unoDescribeScreen: "uno.describeScreen",
+  unoPerceiveMultimodal: "uno.perceiveMultimodal",
 
   // Source control methods
   sourceControlLookupRepository: "sourceControl.lookupRepository",
@@ -1390,6 +1394,12 @@ export const WsUnoDescribeScreenRpc = Rpc.make(WS_METHODS.unoDescribeScreen, {
   payload: UnoDescribeScreenInput,
   success: UnoDescribeScreenResult,
   error: UnoDescribeScreenError,
+});
+
+export const WsUnoPerceiveMultimodalRpc = Rpc.make(WS_METHODS.unoPerceiveMultimodal, {
+  payload: UnoPerceiveMultimodalInput,
+  success: UnoPerceiveMultimodalResult,
+  error: UnoPerceiveMultimodalError,
 });
 
 export const WsSourceControlLookupRepositoryRpc = Rpc.make(
@@ -2995,6 +3005,7 @@ export const WsMainRpcGroup = RpcGroup.make(
   WsUnoTranscribeAudioRpc,
   WsUnoDescribeVideoRpc,
   WsUnoDescribeScreenRpc,
+  WsUnoPerceiveMultimodalRpc,
   WsSourceControlLookupRepositoryRpc,
   WsSourceControlCloneRepositoryRpc,
   WsSourceControlPublishRepositoryRpc,

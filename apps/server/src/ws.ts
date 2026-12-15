@@ -216,6 +216,7 @@ import {
   packUnoVideoDigest,
 } from "./unoVideoGateway.ts";
 import { transcribeUnoAudio } from "./unoTranscription.ts";
+import { perceiveUnoMultimodal } from "./unoPerceive.ts";
 import { describeUnoScreen } from "./unoScreenDescribe.ts";
 import { describeUnoVideo } from "./unoVideoDescribe.ts";
 
@@ -2363,6 +2364,10 @@ const makeWsRpcLayer = (
           }),
         [WS_METHODS.unoDescribeScreen]: (input) =>
           observeRpcEffect(WS_METHODS.unoDescribeScreen, describeUnoScreen(input), {
+            "rpc.aggregate": "uno",
+          }),
+        [WS_METHODS.unoPerceiveMultimodal]: (input) =>
+          observeRpcEffect(WS_METHODS.unoPerceiveMultimodal, perceiveUnoMultimodal(input), {
             "rpc.aggregate": "uno",
           }),
         [WS_METHODS.sourceControlLookupRepository]: (input) =>

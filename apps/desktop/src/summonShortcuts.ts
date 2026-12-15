@@ -12,13 +12,33 @@ import type {
   DesktopSummonShortcutsConfig,
 } from "@t3tools/contracts";
 
-export const DEFAULT_SUMMON_SHORTCUTS: DesktopSummonShortcutsConfig = {
-  enabled: true,
-  toggleShortcut: "ctrl+space",
-  voiceShortcut: "alt+space",
-  screenShortcut: "ctrl+shift+space",
-  botShortcuts: {},
-};
+/**
+ * Platform-aware defaults. On macOS, `Control+Space` and `Control+Option+Space`
+ * are enabled by default for Input Sources (Russian/English layout switching),
+ * so Quick Bar defaults to `Option+Space` / `Option+Shift+Space` / `Control+Shift+Space`.
+ */
+export function defaultSummonShortcuts(
+  platform: NodeJS.Platform = process.platform,
+): DesktopSummonShortcutsConfig {
+  if (platform === "darwin") {
+    return {
+      enabled: true,
+      toggleShortcut: "alt+space",
+      voiceShortcut: "alt+shift+space",
+      screenShortcut: "ctrl+shift+space",
+      botShortcuts: {},
+    };
+  }
+  return {
+    enabled: true,
+    toggleShortcut: "ctrl+space",
+    voiceShortcut: "alt+space",
+    screenShortcut: "ctrl+shift+space",
+    botShortcuts: {},
+  };
+}
+
+export const DEFAULT_SUMMON_SHORTCUTS: DesktopSummonShortcutsConfig = defaultSummonShortcuts();
 
 export const SUMMON_WINDOW_WIDTH = 604;
 export const SUMMON_WINDOW_MIN_HEIGHT = 116;
@@ -263,22 +283,101 @@ export function planSummonRegistrations(
   return planned;
 }
 
+/** macOS virtual key codes for common system symbolic hotkeys (Space, Return, etc.). */
+const MAC_VIRTUAL_KEYCODE_TO_ACCELERATOR: Readonly<Record<number, string>> = {
+  49: "Space",
+  36: "Return",
+  48: "Tab",
+  53: "Escape",
+};
+
+const MAC_SYMBOLIC_HOTKEY_LABELS: Readonly<Record<string, string>> = {
+  "60": "macOS Input Sources (language switch)",
+  "61": "macOS Input Sources (next language)",
+  "64": "macOS Spotlight Search",
+  "65": "macOS Finder Search",
+};
+
+/**
+ * Decodes macOS `com.apple.symbolichotkeys` JSON (from `defaults export | plutil -convert json`)
+ * into a map of lowercase Electron accelerator → human system shortcut label.
+ * Pure & unit-tested without touching macOS defaults.
+ */
+export function parseMacSystemShortcutConflicts(rawJson: string): Map<string, string> {
+  const conflicts = new Map<string, string>();
+  try {
+    const parsed = JSON.parse(rawJson) as {
+      AppleSymbolicHotKeys?: Record<
+        string,
+        {
+          enabled?: boolean | number;
+          value?: { parameters?: unknown[] };
+        }
+      >;
+    };
+    const hotkeys = parsed?.AppleSymbolicHotKeys;
+    if (!hotkeys || typeof hotkeys !== "object") return conflicts;
+
+    for (const [id, label] of Object.entries(MAC_SYMBOLIC_HOTKEY_LABELS)) {
+      const entry = hotkeys[id];
+      if (!entry || entry.enabled !== true) continue;
+      const params = entry.value?.parameters;
+      if (!Array.isArray(params) || params.length < 3) continue;
+      const ascii = typeof params[0] === "number" ? params[0] : -1;
+      const keyCode = typeof params[1] === "number" ? params[1] : -1;
+      const flags = typeof params[2] === "number" ? params[2] : 0;
+
+      let keyName = MAC_VIRTUAL_KEYCODE_TO_ACCELERATOR[keyCode] ?? null;
+      if (!keyName && ascii >= 33 && ascii <= 126) {
+        keyName = String.fromCharCode(ascii).toUpperCase();
+      }
+      if (!keyName) continue;
+
+      const mods: string[] = [];
+      if ((flags & 0x40000) !== 0) mods.push("Control");
+      if ((flags & 0x80000) !== 0) mods.push("Alt");
+      if ((flags & 0x20000) !== 0) mods.push("Shift");
+      if ((flags & 0x100000) !== 0) mods.push("Command");
+      if (mods.length === 0) continue;
+
+      const accelerator = [...mods, keyName].join("+").toLowerCase();
+      conflicts.set(accelerator, label);
+    }
+  } catch {
+    // Ignore unreadable plist output
+  }
+  return conflicts;
+}
+
 /** Resolves final registration statuses after attempting OS registration. */
 export function finalizeSummonRegistrations(
   config: DesktopSummonShortcutsConfig,
   registerFn: (accelerator: string, target: DesktopSummonShortcutTarget) => boolean,
   platform: NodeJS.Platform = process.platform,
+  systemConflicts?: ReadonlyMap<string, string>,
 ): DesktopSummonRegistrationEntry[] {
   const plan = planSummonRegistrations(config, platform);
   return plan.map((entry) => {
+    const systemOwner =
+      entry.accelerator && systemConflicts
+        ? systemConflicts.get(entry.accelerator.toLowerCase())
+        : undefined;
     if (!config.enabled) {
       return {
         target: entry.target,
         shortcut: entry.shortcut,
         accelerator: entry.accelerator,
         registered: false,
-        ...(entry.issue ? { issue: entry.issue } : {}),
-        ...(entry.conflictWith ? { conflictWith: entry.conflictWith } : {}),
+        ...(entry.issue
+          ? { issue: entry.issue }
+          : systemOwner
+            ? { issue: "system-conflict" as const }
+            : {}),
+        ...(entry.conflictWith
+          ? { conflictWith: entry.conflictWith }
+          : systemOwner
+            ? { conflictWith: systemOwner }
+            : {}),
       };
     }
     if (entry.issue || !entry.accelerator) {
@@ -292,12 +391,22 @@ export function finalizeSummonRegistrations(
       };
     }
     const ok = registerFn(entry.accelerator, entry.target);
+    if (!ok) {
+      return {
+        target: entry.target,
+        shortcut: entry.shortcut,
+        accelerator: entry.accelerator,
+        registered: false,
+        issue: systemOwner ? ("system-conflict" as const) : ("os-conflict" as const),
+        ...(systemOwner ? { conflictWith: systemOwner } : {}),
+      };
+    }
     return {
       target: entry.target,
       shortcut: entry.shortcut,
       accelerator: entry.accelerator,
-      registered: ok,
-      ...(!ok ? { issue: "os-conflict" as const } : {}),
+      registered: true,
+      ...(systemOwner ? { issue: "system-conflict" as const, conflictWith: systemOwner } : {}),
     };
   });
 }

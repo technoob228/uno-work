@@ -60,6 +60,7 @@ import {
 import { DictationRetryChip } from "../chat/DictationRetry";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
+import { BotModelLine } from "./AiModelPicker";
 import { BotCards, choiceAnswer } from "./BotCards";
 import { BotMessageContent } from "./BotMessageContent";
 import { BotThinkingIndicator } from "./FluidBotView";
@@ -100,6 +101,11 @@ export function SummonBar() {
   const [permissionBanner, setPermissionBanner] = useState<ScreenPermissionBanner | null>(null);
   const [capturedScreen, setCapturedScreen] = useState<ScreenCaptureSuccess | null>(null);
   const [capturingScreen, setCapturingScreen] = useState(false);
+  const [directReply, setDirectReply] = useState<{
+    readonly text: string;
+    readonly model: string;
+    readonly transcript?: string;
+  } | null>(null);
   const [summonState, setSummonState] = useState<DesktopSummonState | null>(null);
 
   // Push-to-talk coordination refs
@@ -234,6 +240,7 @@ export function SummonBar() {
 
       const finalText = text || "What's on my screen right now?";
       setStatusError(null);
+      setDirectReply(null);
       setSending(true);
       setPickerOpen(false);
 
@@ -255,25 +262,52 @@ export function SummonBar() {
         if (screenToAttach) {
           setReadingScreen(true);
           let description: string | null = null;
-          try {
-            const localApi = readLocalApi();
-            if (localApi?.server.describeScreen) {
-              const described = await localApi.server.describeScreen({
+          let handledDirectly = false;
+          const localApi = readLocalApi();
+          // Primary path: direct multimodal perception when supported on the gateway.
+          if (localApi?.server.perceiveMultimodal && !options?.cardId) {
+            try {
+              const perceived = await localApi.server.perceiveMultimodal({
+                text: finalText,
                 imageBase64: screenToAttach.imageBase64,
-                mimeType: screenToAttach.mimeType,
+                imageMimeType: screenToAttach.mimeType,
                 sourceTitle: screenToAttach.sourceTitle,
-                promptHint: finalText,
               });
-              description = described.description;
+              description = perceived.screenSummary || null;
+              if (!perceived.needsBotWork && perceived.reply) {
+                setDirectReply({ text: perceived.reply, model: perceived.model });
+                handledDirectly = true;
+              }
+            } catch {
+              // Fall back cleanly to describeScreen below.
             }
-          } catch (visionError) {
-            const msg = visionError instanceof Error ? visionError.message : String(visionError);
-            setStatusError(msg);
-          } finally {
-            setReadingScreen(false);
           }
+          // Fallback path: summarize screen separately when direct multimodal isn't available.
+          if (!description && !handledDirectly) {
+            try {
+              if (localApi?.server.describeScreen) {
+                const described = await localApi.server.describeScreen({
+                  imageBase64: screenToAttach.imageBase64,
+                  mimeType: screenToAttach.mimeType,
+                  sourceTitle: screenToAttach.sourceTitle,
+                  promptHint: finalText,
+                });
+                description = described.description;
+              }
+            } catch (visionError) {
+              const msg = visionError instanceof Error ? visionError.message : String(visionError);
+              setStatusError(msg);
+            }
+          }
+          setReadingScreen(false);
           activePanel = buildScreenActivePanel(screenToAttach, description);
           setCapturedScreen(null);
+
+          if (handledDirectly) {
+            setAwaitingSince(null);
+            setOptimisticUser(null);
+            return true;
+          }
         }
 
         const client = getSharedFluidBotsClient();
@@ -311,6 +345,86 @@ export function SummonBar() {
   sendToBotRef.current = sendToBot;
 
   const dictation = useDictation({
+    onAudioClip: async (clip) => {
+      // Only send raw audio directly on auto-send (push-to-talk); plain click-to-dictate fills the box.
+      if (!autoSendNextTranscriptRef.current || !activeBotId) {
+        return false;
+      }
+      const localApi = readLocalApi();
+      if (!localApi?.server.perceiveMultimodal) {
+        return false;
+      }
+      autoSendNextTranscriptRef.current = false;
+      const screenNow = capturedScreen;
+      setStatusError(null);
+      setDirectReply(null);
+      setSending(true);
+      setReadingScreen(Boolean(screenNow));
+      try {
+        const perceived = await localApi.server.perceiveMultimodal({
+          ...(draft.trim() ? { text: draft.trim() } : {}),
+          audioBase64: clip.audioBase64,
+          audioMimeType: clip.mimeType,
+          ...(screenNow
+            ? {
+                imageBase64: screenNow.imageBase64,
+                imageMimeType: screenNow.mimeType,
+                sourceTitle: screenNow.sourceTitle,
+              }
+            : {}),
+        });
+        setReadingScreen(false);
+        const spokenText = perceived.transcript.trim();
+        const combinedText = [draft.trim(), spokenText].filter(Boolean).join(" ").trim();
+        setDraft("");
+        if (!perceived.needsBotWork && perceived.reply) {
+          setCapturedScreen(null);
+          setDirectReply({
+            text: perceived.reply,
+            model: perceived.model,
+            ...(combinedText ? { transcript: combinedText } : {}),
+          });
+          return true;
+        }
+        // Complex request: hand off straight to the bot with verbatim voice + screen context.
+        const handoffText = combinedText || "Help with what I just said";
+        const activePanel = screenNow
+          ? buildScreenActivePanel(screenNow, perceived.screenSummary || null)
+          : undefined;
+        setCapturedScreen(null);
+        const currentMaxSeq = maxMessageSeq(streamQuery.data?.messages ?? []);
+        setSessionBaselineSeq((prev) => (prev === null ? currentMaxSeq : prev));
+        setOptimisticUser({
+          id: `summon-opt-${Date.now()}`,
+          text: handoffText,
+          created_at: new Date().toISOString(),
+          baselineMaxSeq: currentMaxSeq,
+        });
+        setAwaitingSince(new Date().toISOString());
+        const client = getSharedFluidBotsClient();
+        const response = await client.sendMessage(activeBotId, {
+          text: handoffText,
+          ...(activePanel ? { active_panel: activePanel } : {}),
+        });
+        writeLastBotId(activeBotId);
+        void summonBridge?.notifyBotUpdated(activeBotId);
+        await queryClient.invalidateQueries({
+          queryKey: uno2QueryKeys.botStream(activeBotId),
+        });
+        if (!response.queued && response.reply) {
+          setAwaitingSince(null);
+          setOptimisticUser(null);
+        }
+        return true;
+      } catch {
+        // Native multimodal unavailable on this gateway/tier — fall back to Whisper STT cleanly.
+        autoSendNextTranscriptRef.current = true;
+        return false;
+      } finally {
+        setSending(false);
+        setReadingScreen(false);
+      }
+    },
     onTranscript: (text) => {
       setStatusError(null);
       setPermissionBanner(null);
@@ -371,6 +485,7 @@ export function SummonBar() {
     capturedScreen !== null ||
     exchange.userMessage !== null ||
     exchange.botMessages.length > 0 ||
+    directReply !== null ||
     permissionBanner !== null ||
     pickerOpen;
 
@@ -472,6 +587,7 @@ export function SummonBar() {
     setSessionBaselineSeq(null);
     setOptimisticUser(null);
     setAwaitingSince(null);
+    setDirectReply(null);
     setStatusError(null);
     setCapturedScreen(null);
     setDraft("");
@@ -485,6 +601,7 @@ export function SummonBar() {
     setSessionBaselineSeq(null);
     setOptimisticUser(null);
     setAwaitingSince(null);
+    setDirectReply(null);
     setStatusError(null);
     textareaRef.current?.focus();
   }, []);
@@ -675,7 +792,10 @@ export function SummonBar() {
     (draft.trim().length > 0 || capturedScreen !== null);
 
   const hasExchange =
-    exchange.userMessage !== null || exchange.botMessages.length > 0 || awaitingSince !== null;
+    exchange.userMessage !== null ||
+    exchange.botMessages.length > 0 ||
+    directReply !== null ||
+    awaitingSince !== null;
 
   const isListening = dictation.state === "recording";
   const isTranscribing = dictation.state === "transcribing";
@@ -973,6 +1093,12 @@ export function SummonBar() {
                 </Button>
               ) : null}
 
+              {activeBot ? (
+                <div className="ps-1">
+                  <BotModelLine bot={activeBot} />
+                </div>
+              ) : null}
+
               <span className="hidden items-center gap-1.5 ps-1.5 text-xs text-muted-foreground sm:inline-flex">
                 {isListening ? (
                   <span>Release or press ↵ to send · Esc cancels</span>
@@ -1034,6 +1160,38 @@ export function SummonBar() {
             className="max-h-80 overflow-y-auto border-t border-border/60 bg-background/55 px-4 py-3 select-text"
             data-testid="summon-reply-pane"
           >
+            {directReply ? (
+              <div className="mb-3 last:mb-0" data-testid="summon-direct-reply">
+                {directReply.transcript ? (
+                  <div className="mb-2 flex justify-end">
+                    <div className="max-w-[86%] rounded-xl border border-border/60 bg-secondary px-3 py-1.5 text-[0.8125rem] leading-relaxed text-foreground [overflow-wrap:anywhere]">
+                      {directReply.transcript}
+                    </div>
+                  </div>
+                ) : null}
+                <div className="text-sm leading-relaxed text-foreground">
+                  <BotMessageContent text={directReply.text} />
+                </div>
+                <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span>Direct · {directReply.model}</span>
+                  {directReply.transcript ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => {
+                        const text = directReply.transcript ?? "";
+                        setDirectReply(null);
+                        void sendToBot(text, { includeScreen: false });
+                      }}
+                    >
+                      Send to {activeBot?.name ?? "bot"}
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
             {exchange.userMessage ? (
               <div className="mb-2.5 flex justify-end">
                 <div className="max-w-[86%] rounded-xl border border-border/60 bg-secondary px-3 py-1.5 text-[0.8125rem] leading-relaxed text-foreground [overflow-wrap:anywhere]">

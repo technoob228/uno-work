@@ -7,6 +7,7 @@
  *
  * @module summonWindow
  */
+import * as ChildProcess from "node:child_process";
 import {
   BrowserWindow,
   desktopCapturer,
@@ -31,6 +32,7 @@ import {
   computeSummonBounds,
   finalizeSummonRegistrations,
   normalizeSummonShortcutsConfig,
+  parseMacSystemShortcutConflicts,
   primaryReleaseKeyForAccelerator,
   SUMMON_WINDOW_MIN_HEIGHT,
   SUMMON_WINDOW_WIDTH,
@@ -77,6 +79,25 @@ export interface SummonController {
   reportReadyMetric: (openMs: number) => void;
   isSummonWindow: (window: BrowserWindow) => boolean;
   dispose: () => void;
+}
+
+function readMacSystemShortcutConflicts(): Map<string, string> {
+  if (process.platform !== "darwin") return new Map();
+  try {
+    const plistBuf = ChildProcess.execFileSync(
+      "defaults",
+      ["export", "com.apple.symbolichotkeys", "-"],
+      { timeout: 1500, maxBuffer: 2 * 1024 * 1024 },
+    );
+    const jsonText = ChildProcess.execFileSync(
+      "plutil",
+      ["-convert", "json", "-o", "-", "-"],
+      { input: plistBuf, timeout: 1500, encoding: "utf8", maxBuffer: 2 * 1024 * 1024 },
+    );
+    return parseMacSystemShortcutConflicts(jsonText);
+  } catch {
+    return new Map();
+  }
 }
 
 function readPermissionStatus(kind: "screen" | "microphone"): DesktopSummonPermissions["screen"] {
@@ -154,42 +175,48 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   function applyRegistrations(nextConfig: DesktopSummonShortcutsConfig): void {
     unregisterOwnShortcuts();
     config = normalizeSummonShortcutsConfig(nextConfig);
-    registrations = finalizeSummonRegistrations(config, (accelerator, target) => {
-      try {
-        const ok = globalShortcut.register(accelerator, () => {
-          const triggerKey = primaryReleaseKeyForAccelerator(accelerator);
-          if (target.kind === "toggle") {
-            open({ mode: "type", allowToggleHide: true, triggerKey });
-          } else if (target.kind === "voice") {
-            open({ mode: "voice", allowToggleHide: false, triggerKey });
-          } else if (target.kind === "screen") {
-            open({ mode: "screen", allowToggleHide: false, triggerKey });
+    const systemConflicts = readMacSystemShortcutConflicts();
+    registrations = finalizeSummonRegistrations(
+      config,
+      (accelerator, target) => {
+        try {
+          const ok = globalShortcut.register(accelerator, () => {
+            const triggerKey = primaryReleaseKeyForAccelerator(accelerator);
+            if (target.kind === "toggle") {
+              open({ mode: "type", allowToggleHide: true, triggerKey });
+            } else if (target.kind === "voice") {
+              open({ mode: "voice", allowToggleHide: false, triggerKey });
+            } else if (target.kind === "screen") {
+              open({ mode: "screen", allowToggleHide: false, triggerKey });
+            } else {
+              open({
+                botId: target.botId,
+                mode: "type",
+                allowToggleHide: true,
+                triggerKey,
+              });
+            }
+          });
+          if (ok) {
+            registeredAccelerators.add(accelerator);
           } else {
-            open({
-              botId: target.botId,
-              mode: "type",
-              allowToggleHide: true,
-              triggerKey,
+            deps.log("[desktop] summon shortcut conflict with OS/app", {
+              accelerator,
+              target,
             });
           }
-        });
-        if (ok) {
-          registeredAccelerators.add(accelerator);
-        } else {
-          deps.log("[desktop] summon shortcut conflict with OS/app", {
+          return ok;
+        } catch (error) {
+          deps.log("[desktop] summon shortcut registration threw", {
             accelerator,
-            target,
+            error: error instanceof Error ? error.message : String(error),
           });
+          return false;
         }
-        return ok;
-      } catch (error) {
-        deps.log("[desktop] summon shortcut registration threw", {
-          accelerator,
-          error: error instanceof Error ? error.message : String(error),
-        });
-        return false;
-      }
-    });
+      },
+      process.platform,
+      systemConflicts,
+    );
   }
 
   function summonRouteUrl(): string | null {

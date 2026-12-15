@@ -142,3 +142,50 @@ export class UnoDescribeScreenError extends Schema.TaggedErrorClass<UnoDescribeS
     reason: Schema.optional(Schema.Literals(["missing-api-key", "invalid-image", "gateway"])),
   },
 ) {}
+
+/**
+ * uno.perceiveMultimodal — Direct audio + screen perception for Quick Bar.
+ * Sends raw voice audio (`input_audio`) and/or screen frame (`image_url`) in a
+ * single call to a native multimodal model on the Uno Gateway, avoiding a
+ * separate STT + screenshot-description round-trip when supported.
+ */
+export const UnoPerceiveMultimodalInput = Schema.Struct({
+  text: Schema.optional(Schema.String),
+  audioBase64: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(UNO_TRANSCRIBE_MAX_BASE64_LENGTH)),
+  ),
+  audioMimeType: Schema.optional(TrimmedNonEmptyString),
+  imageBase64: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(UNO_DESCRIBE_SCREEN_MAX_BASE64_LENGTH)),
+  ),
+  imageMimeType: Schema.optional(TrimmedNonEmptyString),
+  sourceTitle: Schema.optional(Schema.String),
+  /** Optional model override (e.g. bot's Chatting model if natively multimodal). */
+  model: Schema.optional(TrimmedNonEmptyString),
+});
+export type UnoPerceiveMultimodalInput = typeof UnoPerceiveMultimodalInput.Type;
+
+export const UnoPerceiveMultimodalResult = Schema.Struct({
+  /** "native" when audio/screen went straight to the multimodal model. */
+  mode: Schema.Literals(["native"]),
+  model: Schema.String,
+  /** Verbatim speech heard by the model ("" when no audio was sent). */
+  transcript: Schema.String,
+  /** Short direct answer for simple questions, or "" when work is handed to the bot. */
+  reply: Schema.String,
+  /** Structured visual summary when screen was attached (for bot handoff context). */
+  screenSummary: Schema.String,
+  /** True when the request requires the bot's tools, memory, files, or background work. */
+  needsBotWork: Schema.Boolean,
+});
+export type UnoPerceiveMultimodalResult = typeof UnoPerceiveMultimodalResult.Type;
+
+export class UnoPerceiveMultimodalError extends Schema.TaggedErrorClass<UnoPerceiveMultimodalError>()(
+  "UnoPerceiveMultimodalError",
+  {
+    message: Schema.String,
+    reason: Schema.optional(
+      Schema.Literals(["missing-api-key", "unsupported-model", "invalid-media", "gateway"]),
+    ),
+  },
+) {}

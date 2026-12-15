@@ -16,6 +16,7 @@ import type {
 import { SparklesIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { isMacPlatform } from "../../lib/utils";
 import { isElectron } from "../../env";
 import { useFluidBots } from "../../uno2/useUno2Data";
 import { formatSummonShortcutLabel } from "../uno2/summonBar.logic";
@@ -29,9 +30,20 @@ import { SettingResetButton, SettingsSection } from "./settingsLayout";
 
 type RecordingTarget = "toggle" | "voice" | "screen" | `bot:${string}`;
 
-const DEFAULT_TOGGLE = "ctrl+space";
-const DEFAULT_VOICE = "alt+space";
-const DEFAULT_SCREEN = "ctrl+shift+space";
+function defaultQuickBarShortcuts() {
+  if (isMacPlatform(typeof navigator !== "undefined" ? navigator.platform : "")) {
+    return {
+      toggle: "alt+space",
+      voice: "alt+shift+space",
+      screen: "ctrl+shift+space",
+    } as const;
+  }
+  return {
+    toggle: "ctrl+space",
+    voice: "alt+space",
+    screen: "ctrl+shift+space",
+  } as const;
+}
 
 function findRegistration(
   registrations: readonly DesktopSummonRegistrationEntry[],
@@ -50,6 +62,11 @@ function registrationWarning(
   entry: DesktopSummonRegistrationEntry | undefined,
   inAppConflicts: readonly string[],
 ): string | null {
+  if (entry?.issue === "system-conflict") {
+    return entry.conflictWith
+      ? `Conflicts with ${entry.conflictWith} — pick another key so macOS shortcuts keep working`
+      : "Conflicts with a macOS system shortcut — pick another key";
+  }
   if (entry?.issue === "os-conflict") {
     return "Already used by macOS or another app — pick another key";
   }
@@ -232,11 +249,12 @@ export function SummonShortcutsSection(props: {
     return null;
   }
 
+  const defaults = defaultQuickBarShortcuts();
   const shortcuts = state?.shortcuts ?? {
     enabled: true,
-    toggleShortcut: DEFAULT_TOGGLE,
-    voiceShortcut: DEFAULT_VOICE,
-    screenShortcut: DEFAULT_SCREEN,
+    toggleShortcut: defaults.toggle,
+    voiceShortcut: defaults.voice,
+    screenShortcut: defaults.screen,
     botShortcuts: {},
   };
   const registrations = state?.registrations ?? [];
@@ -328,7 +346,7 @@ export function SummonShortcutsSection(props: {
             label="Open Quick Bar"
             description="Toggle the floating bar at the top of your screen"
             shortcut={shortcuts.toggleShortcut}
-            defaultShortcut={DEFAULT_TOGGLE}
+            defaultShortcut={defaults.toggle}
             warning={registrationWarning(
               findRegistration(registrations, { kind: "toggle" }),
               inAppByKey.get(shortcuts.toggleShortcut) ?? [],
@@ -341,7 +359,7 @@ export function SummonShortcutsSection(props: {
               setRecording(null);
               updateConfig({ toggleShortcut: key });
             }}
-            onReset={() => updateConfig({ toggleShortcut: DEFAULT_TOGGLE })}
+            onReset={() => updateConfig({ toggleShortcut: defaults.toggle })}
           />
         ) : null}
         {showVoice ? (
@@ -350,7 +368,7 @@ export function SummonShortcutsSection(props: {
             label="Hold to talk (voice)"
             description="Hold to dictate, release to send straight to your bot"
             shortcut={shortcuts.voiceShortcut}
-            defaultShortcut={DEFAULT_VOICE}
+            defaultShortcut={defaults.voice}
             warning={registrationWarning(
               findRegistration(registrations, { kind: "voice" }),
               inAppByKey.get(shortcuts.voiceShortcut) ?? [],
@@ -363,7 +381,7 @@ export function SummonShortcutsSection(props: {
               setRecording(null);
               updateConfig({ voiceShortcut: key });
             }}
-            onReset={() => updateConfig({ voiceShortcut: DEFAULT_VOICE })}
+            onReset={() => updateConfig({ voiceShortcut: defaults.voice })}
           />
         ) : null}
         {showScreen ? (
@@ -372,7 +390,7 @@ export function SummonShortcutsSection(props: {
             label="Ask about screen"
             description="Open the Quick Bar with your active window attached"
             shortcut={shortcuts.screenShortcut}
-            defaultShortcut={DEFAULT_SCREEN}
+            defaultShortcut={defaults.screen}
             warning={registrationWarning(
               findRegistration(registrations, { kind: "screen" }),
               inAppByKey.get(shortcuts.screenShortcut) ?? [],
@@ -385,7 +403,7 @@ export function SummonShortcutsSection(props: {
               setRecording(null);
               updateConfig({ screenShortcut: key });
             }}
-            onReset={() => updateConfig({ screenShortcut: DEFAULT_SCREEN })}
+            onReset={() => updateConfig({ screenShortcut: defaults.screen })}
           />
         ) : null}
       </SettingsSection>

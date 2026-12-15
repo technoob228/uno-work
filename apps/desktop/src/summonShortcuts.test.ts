@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   computeSummonBounds,
   DEFAULT_SUMMON_SHORTCUTS,
+  defaultSummonShortcuts,
   finalizeSummonRegistrations,
   keybindingToElectronAccelerator,
   normalizeSummonShortcutsConfig,
+  parseMacSystemShortcutConflicts,
   planSummonRegistrations,
 } from "./summonShortcuts.ts";
 
@@ -83,5 +85,41 @@ describe("summonShortcuts", () => {
       width: 604,
       height: 140,
     });
+  });
+
+  it("avoids macOS Control+Space language-switch default and detects symbolic hotkey conflicts", () => {
+    const macDefaults = defaultSummonShortcuts("darwin");
+    expect(macDefaults.toggleShortcut).toBe("alt+space");
+    expect(macDefaults.voiceShortcut).toBe("alt+shift+space");
+    expect(macDefaults.screenShortcut).toBe("ctrl+shift+space");
+
+    const conflicts = parseMacSystemShortcutConflicts(
+      JSON.stringify({
+        AppleSymbolicHotKeys: {
+          "60": { enabled: true, value: { parameters: [32, 49, 262144] } },
+          "61": { enabled: true, value: { parameters: [32, 49, 786432] } },
+          "64": { enabled: false, value: { parameters: [32, 49, 1048576] } },
+        },
+      }),
+    );
+    expect(conflicts.get("control+space")).toBe("macOS Input Sources (language switch)");
+    expect(conflicts.get("control+alt+space")).toBe("macOS Input Sources (next language)");
+    expect(conflicts.has("command+space")).toBe(false);
+
+    const results = finalizeSummonRegistrations(
+      normalizeSummonShortcutsConfig({
+        enabled: true,
+        toggleShortcut: "ctrl+space",
+        voiceShortcut: "alt+shift+space",
+        screenShortcut: "ctrl+shift+space",
+        botShortcuts: {},
+      }),
+      () => true,
+      "darwin",
+      conflicts,
+    );
+    const toggle = results.find((entry) => entry.target.kind === "toggle");
+    expect(toggle?.issue).toBe("system-conflict");
+    expect(toggle?.conflictWith).toBe("macOS Input Sources (language switch)");
   });
 });
