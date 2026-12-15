@@ -13,6 +13,7 @@ import {
   DEFAULT_BOT_EMOJI,
   drawnAvatar,
   newBotAvatar,
+  normalizeBotName,
   PICKED_ROBOT_EMOJI,
   seededRandom,
   storedAvatar,
@@ -65,6 +66,15 @@ describe("roles", () => {
     expect(suggestBotName("developer", ["Cooper"])).toBe("Dev");
     expect(suggestBotName("developer", ["dev", "Dev 2"])).toBe("Dev 3");
     expect(suggestBotName("helper", [])).toBe("Helper");
+  });
+
+  it("capitalizes all-lowercase bot names while preserving intentional casing", () => {
+    expect(normalizeBotName("fusion")).toBe("Fusion");
+    expect(normalizeBotName("  альфа  ")).toBe("Альфа");
+    expect(normalizeBotName("iOS")).toBe("iOS");
+    expect(normalizeBotName("myBot")).toBe("myBot");
+    expect(normalizeBotName("GTM")).toBe("GTM");
+    expect(normalizeBotName("   ")).toBe("");
   });
 });
 

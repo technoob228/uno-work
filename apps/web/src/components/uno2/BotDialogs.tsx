@@ -22,7 +22,13 @@ import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
-import { botRolePatch, DEFAULT_BOT_ROLE, newBotAvatar, pickBotName } from "./botProfile.logic";
+import {
+  botRolePatch,
+  DEFAULT_BOT_ROLE,
+  newBotAvatar,
+  normalizeBotName,
+  pickBotName,
+} from "./botProfile.logic";
 import { PrimaryButton, QuietButton } from "./uno2Layout";
 
 function errorText(error: unknown): string {
@@ -52,7 +58,7 @@ export function NewBotForm(props: {
     setName(null);
     setSuggested(pickBotName(Math.random, botNames ? botNames.split("\n") : []));
   }, [props.enabled, botNames]);
-  const finalName = (name ?? suggested).trim();
+  const finalName = normalizeBotName(name ?? suggested);
   const anotherName = () => {
     setName(null);
     setSuggested((previous) =>

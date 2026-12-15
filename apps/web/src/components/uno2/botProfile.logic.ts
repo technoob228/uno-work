@@ -118,6 +118,18 @@ export function botRoleLine(bot: { readonly role: string }): string {
   return kept.join(" ");
 }
 
+/**
+ * Capitalizes the first letter when the person typed an all-lowercase name
+ * ("fusion" → "Fusion", "альфа" → "Альфа"), while preserving any intentional
+ * uppercase letters ("iOS", "myBot", "GTM").
+ */
+export function normalizeBotName(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (trimmed !== trimmed.toLocaleLowerCase()) return trimmed;
+  return trimmed.charAt(0).toLocaleUpperCase() + trimmed.slice(1);
+}
+
 /** A free name for a new bot: `Dev`, else `Dev 2`, `Dev 3`… */
 export function suggestBotName(id: BotRoleId, taken: readonly string[]): string {
   const base = botRoleTemplate(id).suggestedName;
