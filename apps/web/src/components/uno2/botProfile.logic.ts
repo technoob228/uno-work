@@ -129,6 +129,88 @@ export function suggestBotName(id: BotRoleId, taken: readonly string[]): string 
   }
 }
 
+/**
+ * A new bot's name (Misha 15.12: "пусть генерируется слово по типу Vision
+ * или Spark… Fusion"): one short word, never a name of ours (Uno, Spark,
+ * Work) or of a model.
+ */
+export const BOT_NAME_WORDS: readonly string[] = [
+  "Vision",
+  "Fusion",
+  "Nova",
+  "Atlas",
+  "Echo",
+  "Orbit",
+  "Pixel",
+  "Quartz",
+  "Ember",
+  "Comet",
+  "Aurora",
+  "Halo",
+  "Lumen",
+  "Prism",
+  "Vector",
+  "Nimbus",
+  "Cobalt",
+  "Zephyr",
+  "Onyx",
+  "Sage",
+  "Juniper",
+  "Willow",
+  "Indigo",
+  "Coral",
+  "Falcon",
+  "Raven",
+  "Lynx",
+  "Otter",
+  "Kestrel",
+  "Cedar",
+  "Summit",
+  "Harbor",
+  "Beacon",
+  "Compass",
+  "Pilot",
+  "Scout",
+  "Mercury",
+  "Iris",
+  "Vega",
+  "Lyra",
+  "Orion",
+  "Polaris",
+  "Sirius",
+  "Mosaic",
+  "Origami",
+  "Kite",
+  "Sparrow",
+  "Flint",
+  "Ripple",
+  "Clover",
+];
+
+/** Never offered: our products' names and the models'. */
+const NOT_A_BOT_NAME = /^(uno|spark|work|neon|opus|fable|carbon|astra|helper)$/i;
+
+/**
+ * A random word for a new bot, none of the person's bots' names and not
+ * `previous` (the dice gives another). All taken: the word with a number.
+ */
+export function pickBotName(
+  random: () => number,
+  taken: readonly string[],
+  previous?: string | null,
+): string {
+  const used = new Set(taken.map((name) => name.trim().toLowerCase()));
+  const free = BOT_NAME_WORDS.filter(
+    (word) => !NOT_A_BOT_NAME.test(word) && !used.has(word.toLowerCase()) && word !== previous,
+  );
+  if (free.length > 0) return free[Math.floor(random() * free.length) % free.length]!;
+  const base =
+    BOT_NAME_WORDS[Math.floor(random() * BOT_NAME_WORDS.length) % BOT_NAME_WORDS.length]!;
+  for (let n = 2; ; n += 1) {
+    if (!used.has(`${base} ${n}`.toLowerCase())) return `${base} ${n}`;
+  }
+}
+
 // ── Face ─────────────────────────────────────────────────────────────────────
 
 /** What the bot service stores when nobody picked a face. */

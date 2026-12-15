@@ -12,17 +12,18 @@
  *
  * @module components/uno2/BotDialogs
  */
-import { type FormEvent, type ReactElement, useState } from "react";
+import { DicesIcon } from "lucide-react";
+import { type FormEvent, type ReactElement, useEffect, useState } from "react";
 
-import { botRulesFromSetup } from "../../uno2/aiSetup.logic";
+import { botRulesFromSetup, isTalkRole, type AiRole } from "../../uno2/aiSetup.logic";
 import { useAccountAiSetup } from "../../uno2/useAiSetup";
 import { useBotMutations, useFluidBots } from "../../uno2/useUno2Data";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
-import { botRolePatch, DEFAULT_BOT_ROLE, newBotAvatar, suggestBotName } from "./botProfile.logic";
-import { PrimaryButton } from "./uno2Layout";
+import { botRolePatch, DEFAULT_BOT_ROLE, newBotAvatar, pickBotName } from "./botProfile.logic";
+import { PrimaryButton, QuietButton } from "./uno2Layout";
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -38,12 +39,30 @@ export function NewBotForm(props: {
   const ai = useAccountAiSetup();
   // null: the suggested name until the person types.
   const [name, setName] = useState<string | null>(null);
-
-  const suggested = suggestBotName(
-    DEFAULT_BOT_ROLE,
-    bots.map((bot) => bot.name),
+  // A fresh word each time the form opens; the dice gives another.
+  const [suggested, setSuggested] = useState(() =>
+    pickBotName(
+      Math.random,
+      bots.map((bot) => bot.name),
+    ),
   );
+  const botNames = bots.map((bot) => bot.name).join("\n");
+  useEffect(() => {
+    if (!props.enabled) return;
+    setName(null);
+    setSuggested(pickBotName(Math.random, botNames ? botNames.split("\n") : []));
+  }, [props.enabled, botNames]);
   const finalName = (name ?? suggested).trim();
+  const anotherName = () => {
+    setName(null);
+    setSuggested((previous) =>
+      pickBotName(
+        Math.random,
+        bots.map((bot) => bot.name),
+        previous,
+      ),
+    );
+  };
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -56,8 +75,11 @@ export function NewBotForm(props: {
         projects: [],
         allowed_computers: ["*"],
         worker_tier: "coder",
-        // A new bot follows the account's setup (Settings → AI).
-        routing_rules: botRulesFromSetup(ai.setup, ai.plans, { followsAccount: true }),
+        // A new bot follows the account's work rows (Settings → AI); talking
+        // stays on Default — no row (the plan in a dialog, Uno AI in the quick bar).
+        routing_rules: botRulesFromSetup(ai.setup, ai.plans, { followsAccount: true }).filter(
+          (rule) => !isTalkRole(rule.task_type as AiRole),
+        ),
       });
       setName(null);
       props.onCreated(created.id);
@@ -87,6 +109,15 @@ export function NewBotForm(props: {
         className="min-w-0 flex-1"
         data-testid="create-bot-name"
       />
+      <QuietButton
+        onClick={anotherName}
+        aria-label="Another name"
+        title="Another name"
+        className="px-2"
+        data-testid="create-bot-another-name"
+      >
+        <DicesIcon />
+      </QuietButton>
       <PrimaryButton
         type="submit"
         disabled={createBot.isPending || !finalName}
