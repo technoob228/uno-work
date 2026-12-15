@@ -69,6 +69,19 @@ export interface DefaultPick {
 
 const DEFAULT_VALUE = "default";
 
+/**
+ * A model pick the bot service refused, in words (it may not take a talk row
+ * yet): never the raw `HTTP 400: {…}`.
+ */
+export function modelSaveErrorText(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  if (/^HTTP 4\d\d\b/.test(text))
+    return "The bot service doesn't take this choice yet. The bot keeps what it had.";
+  if (/^HTTP 5\d\d\b|reach|timed out/i.test(text))
+    return "Couldn't reach the bot service. Try again in a minute.";
+  return text;
+}
+
 /** More models than this in a list: a search field on top. */
 export const MODEL_SEARCH_FROM = 10;
 
@@ -389,7 +402,7 @@ export function BotModelLine(props: {
       toastManager.add({
         type: "error",
         title: "Not saved",
-        description: error instanceof Error ? error.message : String(error),
+        description: modelSaveErrorText(error),
       }),
     );
   return (

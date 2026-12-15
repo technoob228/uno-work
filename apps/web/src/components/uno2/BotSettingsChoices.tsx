@@ -32,7 +32,7 @@ import {
   useWorkConnectors,
 } from "../../uno2/useUno2Data";
 import { toastManager } from "../ui/toast";
-import { AiSetupRows, botDefaultPick } from "./AiModelPicker";
+import { AiSetupRows, botDefaultPick, modelSaveErrorText } from "./AiModelPicker";
 import { computerAllowed, toggleComputerAccess } from "./botProfile.logic";
 import { Uno2Section } from "./uno2Layout";
 
@@ -161,7 +161,11 @@ export function BotModelsSection(props: { readonly bot: BotProfile }) {
   const groupsFor = (role: AiRole) => modelGroupsForRole(role, ai.account.plans);
   const run = (task: Promise<void>) =>
     void task.catch((error: unknown) =>
-      toastManager.add({ type: "error", title: "Not saved", description: errorText(error) }),
+      toastManager.add({
+        type: "error",
+        title: "Not saved",
+        description: modelSaveErrorText(error),
+      }),
     );
 
   return (
