@@ -71,7 +71,9 @@ import {
   type Uno2TopEntityId,
 } from "../../uno2/sidebar2.logic";
 import { useUnifiedNeedsYouCount } from "../../uno2/useUnifiedNeedsYou";
+import { useSummonShortcuts } from "../../uno2/useSummonShortcuts";
 import { readLastBotId, useAllBotTasksMap, useFluidBots } from "../../uno2/useUno2Data";
+import { formatSummonShortcutLabel } from "./summonBar.logic";
 import { useOpenFilesInPanel } from "../files/filesPanelTab";
 import { PlaceIcon, usePlaceNamesFit } from "../sidebar/SidebarDParts";
 import { sidebarDPanel } from "../sidebar/sidebarDState";
@@ -102,6 +104,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   const { isMobile, setOpenMobile } = useSidebar();
 
   const botsQuery = useFluidBots();
+  const { state: summonState } = useSummonShortcuts();
   const { bots } = botsQuery;
   const tasksQuery = useAllBotTasksMap(bots);
   const needsYouCount = useUnifiedNeedsYouCount();
@@ -276,6 +279,8 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
           const botPath = `/bots/${item.bot.id}`;
           const isActive =
             pathname === botPath || (pathname === "/bots" && item.bot.id === defaultBotId);
+          const shortcut = summonState?.shortcuts.botShortcuts[item.bot.id];
+          const shortcutLabel = shortcut ? formatSummonShortcutLabel(shortcut) : "";
           return (
             <li key={item.bot.id} className="list-none">
               <button
@@ -284,6 +289,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
                   closeOverlay();
                   void navigate({ to: "/bots/$botId", params: { botId: item.bot.id } });
                 }}
+                title={shortcutLabel ? `${item.bot.name} (${shortcutLabel})` : item.bot.name}
                 data-testid={`uno2-bot-row-${item.bot.id}`}
                 aria-current={isActive ? "page" : undefined}
                 className={cn(ROW_CLASS, rowStateClass(isActive))}

@@ -36,6 +36,8 @@ import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } fro
 import { toastManager } from "../ui/toast";
 import { BotComposer } from "./BotComposer";
 import { BotModelLine } from "./AiModelPicker";
+import { useSummonShortcuts } from "../../uno2/useSummonShortcuts";
+import { formatSummonShortcutLabel } from "./summonBar.logic";
 import { BotMonogram } from "./uno2Layout";
 
 /** The menu's value for the v1 composer. */
@@ -62,6 +64,7 @@ export function defaultComposerTarget(
 function BotTargetStrip(props: {
   readonly bots: readonly BotProfile[];
   readonly value: string;
+  readonly botShortcuts?: Readonly<Record<string, string>>;
   readonly botsConnecting?: boolean;
   readonly botsUnavailable: boolean;
   readonly onOpenBot: (botId: string) => void;
@@ -80,6 +83,8 @@ function BotTargetStrip(props: {
     >
       {visibleBots.map((entry) => {
         const main = props.value === entry.id;
+        const shortcut = props.botShortcuts?.[entry.id];
+        const shortcutLabel = shortcut ? formatSummonShortcutLabel(shortcut) : "";
         return (
           <button
             key={entry.id}
@@ -88,7 +93,11 @@ function BotTargetStrip(props: {
             onClick={() => props.onOpenBot(entry.id)}
             data-testid="home-target-bot"
             data-bot-id={entry.id}
-            title={`Open the conversation with ${entry.name}`}
+            title={
+              shortcutLabel
+                ? `Open ${entry.name} (${shortcutLabel})`
+                : `Open the conversation with ${entry.name}`
+            }
             className={cn(
               "inline-flex h-8 cursor-pointer items-center gap-2 rounded-full border px-2.5 pe-3 text-[0.8125rem] font-medium transition-all",
               main
@@ -159,6 +168,7 @@ export function HomeUniversalComposer(props: {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { bots, isLoading, isError, connecting, authRequired } = useFluidBots();
+  const { state: summonState } = useSummonShortcuts();
   const { sendMessage } = useBotMutations();
   const liveBots = isError || authRequired || connecting ? [] : bots;
   const [direct, setDirect] = useState(false);
@@ -194,6 +204,9 @@ export function HomeUniversalComposer(props: {
     <BotTargetStrip
       bots={liveBots}
       value={bot ? bot.id : DIRECT_THREAD}
+      {...(summonState?.shortcuts.botShortcuts
+        ? { botShortcuts: summonState.shortcuts.botShortcuts }
+        : {})}
       botsConnecting={connecting}
       botsUnavailable={!connecting && (isError || authRequired)}
       onOpenBot={openBot}

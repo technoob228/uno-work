@@ -55,10 +55,13 @@ const KEY_TOKEN_TO_ACCELERATOR: Readonly<Record<string, string>> = {
   tab: "Tab",
   backspace: "Backspace",
   delete: "Delete",
+  insert: "Insert",
   home: "Home",
   end: "End",
   pageup: "PageUp",
   pagedown: "PageDown",
+  printscreen: "PrintScreen",
+  scrolllock: "Scrolllock",
   arrowup: "Up",
   up: "Up",
   arrowdown: "Down",
@@ -68,7 +71,47 @@ const KEY_TOKEN_TO_ACCELERATOR: Readonly<Record<string, string>> = {
   arrowright: "Right",
   right: "Right",
   plus: "Plus",
+  num0: "num0",
+  num1: "num1",
+  num2: "num2",
+  num3: "num3",
+  num4: "num4",
+  num5: "num5",
+  num6: "num6",
+  num7: "num7",
+  num8: "num8",
+  num9: "num9",
+  numdec: "numdec",
+  numadd: "numadd",
+  numsub: "numsub",
+  nummult: "nummult",
+  numdiv: "numdiv",
 };
+
+const SAFE_SINGLE_ACCELERATOR_KEYS: ReadonlySet<string> = new Set([
+  "Insert",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+  "PrintScreen",
+  "Scrolllock",
+  "num0",
+  "num1",
+  "num2",
+  "num3",
+  "num4",
+  "num5",
+  "num6",
+  "num7",
+  "num8",
+  "num9",
+  "numdec",
+  "numadd",
+  "numsub",
+  "nummult",
+  "numdiv",
+]);
 
 const MODIFIER_ORDER = ["CommandOrControl", "Control", "Alt", "Shift", "Command", "Super"] as const;
 
@@ -177,7 +220,8 @@ export function keybindingToElectronAccelerator(
   if (!acceleratorKey) return null;
 
   const isFunctionKey = /^F([1-9]|1[0-9]|2[0-4])$/.test(acceleratorKey);
-  if (modifiers.size === 0 && !isFunctionKey) {
+  const isSafeSingleKey = isFunctionKey || SAFE_SINGLE_ACCELERATOR_KEYS.has(acceleratorKey);
+  if (modifiers.size === 0 && !isSafeSingleKey) {
     return null;
   }
 
@@ -185,7 +229,25 @@ export function keybindingToElectronAccelerator(
   return [...orderedModifiers, acceleratorKey].join("+");
 }
 
-/** Extracts the primary modifier or key name used for push-to-talk key-up matching. */
+const ACCELERATOR_TO_RELEASE_CODE: Readonly<Record<string, string>> = {
+  num0: "Numpad0",
+  num1: "Numpad1",
+  num2: "Numpad2",
+  num3: "Numpad3",
+  num4: "Numpad4",
+  num5: "Numpad5",
+  num6: "Numpad6",
+  num7: "Numpad7",
+  num8: "Numpad8",
+  num9: "Numpad9",
+  numdec: "NumpadDecimal",
+  numadd: "NumpadAdd",
+  numsub: "NumpadSubtract",
+  nummult: "NumpadMultiply",
+  numdiv: "NumpadDivide",
+};
+
+/** Extracts the primary modifier or single key name used for push-to-talk key-up matching. */
 export function primaryReleaseKeyForAccelerator(accelerator: string | null): string | undefined {
   if (!accelerator) return undefined;
   const parts = accelerator.split("+");
@@ -196,7 +258,9 @@ export function primaryReleaseKeyForAccelerator(accelerator: string | null): str
   }
   if (parts.includes("Shift")) return "Shift";
   const last = parts.at(-1);
-  return last === "Space" ? " " : last;
+  if (!last) return undefined;
+  if (last === "Space") return " ";
+  return ACCELERATOR_TO_RELEASE_CODE[last] ?? last;
 }
 
 export function summonTargetLabel(target: DesktopSummonShortcutTarget): string {

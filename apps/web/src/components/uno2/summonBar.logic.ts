@@ -75,6 +75,17 @@ export function formatSummonShortcutLabel(
     if (part === "esc" || part === "escape") return "Esc";
     if (part === "enter" || part === "return") return "↵";
     if (part === "tab") return "Tab";
+    if (part === "pageup") return "PgUp";
+    if (part === "pagedown") return "PgDn";
+    if (part === "printscreen") return "PrtSc";
+    if (part === "scrolllock") return "ScrLk";
+    if (part === "numadd") return "Num +";
+    if (part === "numsub") return "Num -";
+    if (part === "nummult") return "Num *";
+    if (part === "numdiv") return "Num /";
+    if (part === "numdec") return "Num .";
+    if (/^num([0-9])$/.test(part)) return `Num ${part.slice(3)}`;
+    if (/^f([1-9]|1[0-9]|2[0-4])$/.test(part)) return part.toUpperCase();
     if (part.length === 1) return part.toUpperCase();
     return part[0]!.toUpperCase() + part.slice(1);
   });

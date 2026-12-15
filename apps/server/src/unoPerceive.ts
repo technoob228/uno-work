@@ -10,7 +10,6 @@
  * back cleanly to `uno.transcribeAudio` + `uno.describeScreen`.
  */
 import {
-  UNO_GATEWAY_BASE_URL,
   type UnoPerceiveMultimodalInput,
   type UnoPerceiveMultimodalResult,
   UnoPerceiveMultimodalError,
@@ -20,6 +19,7 @@ import { Effect, Schema } from "effect";
 import { readGatewayErrorMessage } from "./manager/telegramTranscription.ts";
 import { ServerSettingsService } from "./serverSettings.ts";
 import { extractVisionContent, normalizeScreenMimeType } from "./unoScreenDescribe.ts";
+import { resolveUnoGatewayCredentials } from "./unoStageGateway.ts";
 
 export type PerceiveFetch = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -242,10 +242,10 @@ export const perceiveUnoMultimodal = (
           }),
       ),
     );
-    const apiKey = settings.uno.apiKey.trim();
-    if (apiKey.length === 0) {
+    const creds = resolveUnoGatewayCredentials(settings.uno.apiKey);
+    if (!creds) {
       return yield* new UnoPerceiveMultimodalError({
-        message: "Connect your Uno account (Settings → AI) to use direct voice & screen input.",
+        message: "Sign in to Uno to use direct voice & screen input.",
         reason: "missing-api-key",
       });
     }
@@ -253,8 +253,8 @@ export const perceiveUnoMultimodal = (
     return yield* Effect.tryPromise({
       try: () =>
         postPerceiveMultimodal({
-          baseUrl: UNO_GATEWAY_BASE_URL,
-          apiKey,
+          baseUrl: creds.baseUrl,
+          apiKey: creds.apiKey,
           text: input.text,
           audioBase64: input.audioBase64,
           audioMimeType: input.audioMimeType,

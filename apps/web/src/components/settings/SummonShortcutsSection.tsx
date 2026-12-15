@@ -8,16 +8,19 @@
  * @module components/settings/SummonShortcutsSection
  */
 import type {
-  DesktopSummonRegistrationEntry,
-  DesktopSummonShortcutTarget,
   DesktopSummonShortcutsConfig,
-  DesktopSummonState,
 } from "@t3tools/contracts";
 import { SparklesIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { isMacPlatform } from "../../lib/utils";
 import { isElectron } from "../../env";
+import {
+  captureSummonShortcutFromEvent,
+  describeSummonRegistrationConflict,
+  findSummonRegistration,
+  useSummonShortcuts,
+} from "../../uno2/useSummonShortcuts";
 import { useFluidBots } from "../../uno2/useUno2Data";
 import { formatSummonShortcutLabel } from "../uno2/summonBar.logic";
 import { BotMonogram, QuietButton } from "../uno2/uno2Layout";
@@ -25,7 +28,7 @@ import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
-import { keybindingFromKeyboardEvent, type KeyRow } from "./KeyboardSettings.logic";
+import type { KeyRow } from "./KeyboardSettings.logic";
 import { SettingResetButton, SettingsSection } from "./settingsLayout";
 
 type RecordingTarget = "toggle" | "voice" | "screen" | `bot:${string}`;
@@ -43,45 +46,6 @@ function defaultQuickBarShortcuts() {
     voice: "alt+space",
     screen: "ctrl+shift+space",
   } as const;
-}
-
-function findRegistration(
-  registrations: readonly DesktopSummonRegistrationEntry[],
-  target: DesktopSummonShortcutTarget,
-): DesktopSummonRegistrationEntry | undefined {
-  return registrations.find((entry) => {
-    if (entry.target.kind !== target.kind) return false;
-    if (target.kind === "bot" && entry.target.kind === "bot") {
-      return entry.target.botId === target.botId;
-    }
-    return true;
-  });
-}
-
-function registrationWarning(
-  entry: DesktopSummonRegistrationEntry | undefined,
-  inAppConflicts: readonly string[],
-): string | null {
-  if (entry?.issue === "system-conflict") {
-    return entry.conflictWith
-      ? `Conflicts with ${entry.conflictWith} — pick another key so macOS shortcuts keep working`
-      : "Conflicts with a macOS system shortcut — pick another key";
-  }
-  if (entry?.issue === "os-conflict") {
-    return "Already used by macOS or another app — pick another key";
-  }
-  if (entry?.issue === "duplicate") {
-    return entry.conflictWith
-      ? `Same keys as ${entry.conflictWith}`
-      : "Same keys as another global shortcut";
-  }
-  if (entry?.issue === "invalid") {
-    return "Include a modifier key (⌃, ⌥, ⌘, ⇧) or use a function key";
-  }
-  if (inAppConflicts.length > 0) {
-    return `Also used inside Uno Work for ${inAppConflicts.join(", ")}`;
-  }
-  return null;
 }
 
 function ShortcutCaptureRow(props: {
@@ -102,21 +66,29 @@ function ShortcutCaptureRow(props: {
   readonly onReset?: () => void;
 }) {
   const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const [hint, setHint] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!props.recording) return;
+    if (!props.recording) {
+      setHint(null);
+      return;
+    }
     buttonRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       event.preventDefault();
       event.stopPropagation();
-      if (event.key === "Escape") {
-        props.onCancelRecording();
+      const captured = captureSummonShortcutFromEvent(event);
+      if (!captured.ok) {
+        if (captured.reason === "cancel") {
+          setHint(null);
+          props.onCancelRecording();
+        } else if (captured.reason === "needs-modifier") {
+          setHint(captured.message);
+        }
         return;
       }
-      const key = keybindingFromKeyboardEvent(event);
-      if (key) {
-        props.onChoose(key);
-      }
+      setHint(null);
+      props.onChoose(captured.shortcut);
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
@@ -177,7 +149,12 @@ function ShortcutCaptureRow(props: {
           </Button>
         </div>
       </div>
-      {!props.recording && props.warning ? (
+      {hint ? (
+        <p className="flex items-center gap-1.5 pt-1 text-xs text-muted-foreground">
+          <TriangleAlertIcon aria-hidden className="size-3 shrink-0 text-warning-foreground" />
+          <span>{hint}</span>
+        </p>
+      ) : !props.recording && props.warning ? (
         <p className="flex items-center gap-1.5 pt-1 text-xs text-muted-foreground">
           <TriangleAlertIcon aria-hidden className="size-3 shrink-0 text-destructive" />
           <span>{props.warning}</span>
@@ -191,44 +168,23 @@ export function SummonShortcutsSection(props: {
   readonly inAppRows: readonly KeyRow[];
   readonly query: string;
 }) {
-  const summonBridge = typeof window !== "undefined" ? window.desktopBridge?.summon : undefined;
-  const { bots } = useFluidBots({ enabled: Boolean(summonBridge) });
-  const [state, setState] = useState<DesktopSummonState | null>(null);
-  const [saving, setSaving] = useState(false);
+  const { available, state, saving, saveShortcuts } = useSummonShortcuts();
+  const { bots } = useFluidBots({ enabled: available });
   const [recording, setRecording] = useState<RecordingTarget | null>(null);
-
-  const loadState = useCallback(async () => {
-    if (!summonBridge) return;
-    try {
-      const next = await summonBridge.getState();
-      setState(next);
-    } catch {
-      // ignore if desktop bridge is older
-    }
-  }, [summonBridge]);
-
-  useEffect(() => {
-    void loadState();
-  }, [loadState]);
 
   const persist = useCallback(
     async (nextConfig: DesktopSummonShortcutsConfig) => {
-      if (!summonBridge) return;
-      setSaving(true);
       try {
-        const updated = await summonBridge.setShortcuts(nextConfig);
-        setState(updated);
+        await saveShortcuts(nextConfig);
       } catch {
         toastManager.add({
           type: "error",
           title: "Couldn't save global shortcut",
           description: "Try a different key combination.",
         });
-      } finally {
-        setSaving(false);
       }
     },
-    [summonBridge],
+    [saveShortcuts],
   );
 
   const inAppByKey = useMemo(() => {
@@ -245,7 +201,7 @@ export function SummonShortcutsSection(props: {
     return map;
   }, [props.inAppRows]);
 
-  if (!isElectron || !summonBridge) {
+  if (!isElectron || !available) {
     return null;
   }
 
@@ -314,7 +270,7 @@ export function SummonShortcutsSection(props: {
             ) : null}
             <QuietButton
               type="button"
-              onClick={() => void summonBridge.open({ mode: "type" })}
+              onClick={() => void window.desktopBridge?.summon?.open({ mode: "type" })}
               data-testid="summon-test-open"
             >
               <SparklesIcon className="size-3.5" />
@@ -347,9 +303,9 @@ export function SummonShortcutsSection(props: {
             description="Toggle the floating bar at the top of your screen"
             shortcut={shortcuts.toggleShortcut}
             defaultShortcut={defaults.toggle}
-            warning={registrationWarning(
-              findRegistration(registrations, { kind: "toggle" }),
-              inAppByKey.get(shortcuts.toggleShortcut) ?? [],
+            warning={describeSummonRegistrationConflict(
+              findSummonRegistration(registrations, { kind: "toggle" }),
+              { bots, inAppConflicts: inAppByKey.get(shortcuts.toggleShortcut) ?? [] },
             )}
             disabled={saving || !shortcuts.enabled}
             recording={recording === "toggle"}
@@ -369,9 +325,9 @@ export function SummonShortcutsSection(props: {
             description="Hold to dictate, release to send straight to your bot"
             shortcut={shortcuts.voiceShortcut}
             defaultShortcut={defaults.voice}
-            warning={registrationWarning(
-              findRegistration(registrations, { kind: "voice" }),
-              inAppByKey.get(shortcuts.voiceShortcut) ?? [],
+            warning={describeSummonRegistrationConflict(
+              findSummonRegistration(registrations, { kind: "voice" }),
+              { bots, inAppConflicts: inAppByKey.get(shortcuts.voiceShortcut) ?? [] },
             )}
             disabled={saving || !shortcuts.enabled}
             recording={recording === "voice"}
@@ -391,9 +347,9 @@ export function SummonShortcutsSection(props: {
             description="Open the Quick Bar with your active window attached"
             shortcut={shortcuts.screenShortcut}
             defaultShortcut={defaults.screen}
-            warning={registrationWarning(
-              findRegistration(registrations, { kind: "screen" }),
-              inAppByKey.get(shortcuts.screenShortcut) ?? [],
+            warning={describeSummonRegistrationConflict(
+              findSummonRegistration(registrations, { kind: "screen" }),
+              { bots, inAppConflicts: inAppByKey.get(shortcuts.screenShortcut) ?? [] },
             )}
             disabled={saving || !shortcuts.enabled}
             recording={recording === "screen"}
@@ -424,9 +380,9 @@ export function SummonShortcutsSection(props: {
                 clearable
                 warning={
                   shortcut
-                    ? registrationWarning(
-                        findRegistration(registrations, { kind: "bot", botId: bot.id }),
-                        inAppByKey.get(shortcut) ?? [],
+                    ? describeSummonRegistrationConflict(
+                        findSummonRegistration(registrations, { kind: "bot", botId: bot.id }),
+                        { bots, inAppConflicts: inAppByKey.get(shortcut) ?? [] },
                       )
                     : null
                 }

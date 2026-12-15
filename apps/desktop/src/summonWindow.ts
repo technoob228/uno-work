@@ -194,6 +194,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
                 mode: "type",
                 allowToggleHide: true,
                 triggerKey,
+                holdToTalkArmed: true,
               });
             }
           });
@@ -293,19 +294,29 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     // so push-to-talk works cleanly even when the key was initially pressed in another app.
     win.webContents.on("before-input-event", (_event, input) => {
       if (input.type !== "keyUp") return;
-      if (
-        input.key === "Alt" ||
-        input.key === "Control" ||
-        input.key === "Shift" ||
-        input.key === "Meta" ||
-        input.key === " "
-      ) {
-        if (!win.isDestroyed()) {
-          win.webContents.send(SUMMON_EVENT_CHANNEL, {
-            type: "ptt-key-up",
-            key: input.key,
-          } satisfies DesktopSummonEvent);
-        }
+      const keyToken =
+        input.code && input.code.startsWith("Numpad")
+          ? input.code
+          : input.key === "Alt" ||
+              input.key === "Control" ||
+              input.key === "Shift" ||
+              input.key === "Meta" ||
+              input.key === " " ||
+              /^F([1-9]|1[0-9]|2[0-4])$/.test(input.key) ||
+              input.key === "Home" ||
+              input.key === "End" ||
+              input.key === "PageUp" ||
+              input.key === "PageDown" ||
+              input.key === "Insert" ||
+              input.key === "PrintScreen" ||
+              input.key === "ScrollLock"
+            ? input.key
+            : null;
+      if (keyToken && !win.isDestroyed()) {
+        win.webContents.send(SUMMON_EVENT_CHANNEL, {
+          type: "ptt-key-up",
+          key: keyToken,
+        } satisfies DesktopSummonEvent);
       }
     });
 
@@ -370,6 +381,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     readonly botId?: string | null | undefined;
     readonly mode?: DesktopSummonOpenMode | undefined;
     readonly triggerKey?: string | undefined;
+    readonly holdToTalkArmed?: boolean | undefined;
     readonly allowToggleHide?: boolean | undefined;
   }): void {
     const mode = options?.mode ?? "type";
@@ -410,6 +422,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       botId: requestedBotId,
       triggeredAtMs,
       ...(options?.triggerKey ? { triggerKey: options.triggerKey } : {}),
+      ...(options?.holdToTalkArmed ? { holdToTalkArmed: true } : {}),
     };
 
     if (win.webContents.isLoadingMainFrame()) {

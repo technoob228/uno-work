@@ -131,6 +131,8 @@ export function SummonBar() {
   // Push-to-talk coordination refs
   const pttStartedAtRef = useRef<number | null>(null);
   const pttTriggerKeyRef = useRef<string | null>(null);
+  const botHoldTimerRef = useRef<number | null>(null);
+  const botHoldKeyRef = useRef<string | null>(null);
   const autoSendNextTranscriptRef = useRef(false);
   const spaceHoldTimerRef = useRef<number | null>(null);
   const spaceHoldActiveRef = useRef(false);
@@ -519,6 +521,11 @@ export function SummonBar() {
     return summonBridge.onEvent((event: DesktopSummonEvent) => {
       if (event.type === "hide") {
         setPickerOpen(false);
+        if (botHoldTimerRef.current !== null) {
+          window.clearTimeout(botHoldTimerRef.current);
+          botHoldTimerRef.current = null;
+        }
+        botHoldKeyRef.current = null;
         pttStartedAtRef.current = null;
         pttTriggerKeyRef.current = null;
         if (dictation.state === "recording") {
@@ -528,6 +535,18 @@ export function SummonBar() {
       }
 
       if (event.type === "ptt-key-up") {
+        // Released before the hold threshold → quick tap on a bot shortcut: stay in text mode.
+        if (
+          botHoldTimerRef.current !== null &&
+          (botHoldKeyRef.current === null ||
+            event.key === botHoldKeyRef.current ||
+            event.key === " ")
+        ) {
+          window.clearTimeout(botHoldTimerRef.current);
+          botHoldTimerRef.current = null;
+          botHoldKeyRef.current = null;
+          return;
+        }
         if (
           dictation.state === "recording" &&
           pttStartedAtRef.current !== null &&
@@ -580,6 +599,12 @@ export function SummonBar() {
         void summonBridge.reportReadyMetric(elapsedMs);
       });
 
+      if (botHoldTimerRef.current !== null) {
+        window.clearTimeout(botHoldTimerRef.current);
+        botHoldTimerRef.current = null;
+      }
+      botHoldKeyRef.current = null;
+
       if (event.mode === "voice") {
         if (dictation.state === "recording") {
           // Second tap of the voice hotkey in hands-free mode stops and sends!
@@ -594,6 +619,16 @@ export function SummonBar() {
         }
       } else if (event.mode === "screen") {
         void captureScreen("window");
+      } else if (event.holdToTalkArmed && dictation.state === "idle") {
+        // Per-bot global hotkey: quick tap stays in text mode; holding past threshold starts voice PTT.
+        botHoldKeyRef.current = event.triggerKey ?? null;
+        botHoldTimerRef.current = window.setTimeout(() => {
+          botHoldTimerRef.current = null;
+          pttStartedAtRef.current = Date.now() - PTT_HOLD_THRESHOLD_MS;
+          pttTriggerKeyRef.current = botHoldKeyRef.current;
+          botHoldKeyRef.current = null;
+          void dictation.start();
+        }, PTT_HOLD_THRESHOLD_MS);
       }
     });
   }, [captureScreen, dictation, gateDesktopSignIn, refetchDesktopAccount, selectedBotId, summonBridge]);
@@ -730,6 +765,12 @@ export function SummonBar() {
 
   const onTextareaKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;
+    // Typing any key immediately confirms text mode and cancels pending hold-to-talk arm.
+    if (botHoldTimerRef.current !== null && !event.repeat) {
+      window.clearTimeout(botHoldTimerRef.current);
+      botHoldTimerRef.current = null;
+      botHoldKeyRef.current = null;
+    }
 
     // Hold Space when input is empty → Wispr Flow push-to-talk!
     if (

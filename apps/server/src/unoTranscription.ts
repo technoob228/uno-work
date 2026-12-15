@@ -8,7 +8,6 @@
  */
 
 import {
-  UNO_GATEWAY_BASE_URL,
   type UnoTranscribeAudioInput,
   type UnoTranscribeAudioResult,
   UnoTranscriptionError,
@@ -17,8 +16,12 @@ import { Effect } from "effect";
 
 import { transcribeTelegramAudio } from "./manager/telegramTranscription.ts";
 import { ServerSettingsService } from "./serverSettings.ts";
+import { audioFormatFromMime } from "./unoPerceive.ts";
+import { extractVisionContent } from "./unoScreenDescribe.ts";
+import { resolveUnoGatewayCredentials } from "./unoStageGateway.ts";
 
 export const DICTATION_STT_MODEL = "openai/whisper-large-v3";
+const MULTIMODAL_STT_MODEL = "google/gemini-3.1-flash-lite";
 
 const decodeAudioBase64 = (audioBase64: string) =>
   Effect.try({
@@ -50,19 +53,69 @@ export const transcribeUnoAudio = (
           }),
       ),
     );
-    const apiKey = settings.uno.apiKey.trim();
-    if (apiKey.length === 0) {
+    const creds = resolveUnoGatewayCredentials(settings.uno.apiKey);
+    if (!creds) {
       return yield* new UnoTranscriptionError({
-        message: "Connect your Uno account (Settings → Uno API key) to use dictation.",
+        message: "Sign in to Uno to use dictation.",
         reason: "missing-api-key",
       });
     }
 
     const bytes = yield* decodeAudioBase64(input.audioBase64);
 
+    if (creds.isOpenRouter) {
+      const text = yield* Effect.tryPromise({
+        try: async () => {
+          const response = await fetch(`${creds.baseUrl}/chat/completions`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${creds.apiKey}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              model: MULTIMODAL_STT_MODEL,
+              max_tokens: 512,
+              temperature: 0,
+              messages: [
+                {
+                  role: "system",
+                  content:
+                    "Transcribe the spoken audio verbatim in the speaker's language. Return ONLY the transcript text with no quotes, labels, or commentary.",
+                },
+                {
+                  role: "user",
+                  content: [
+                    {
+                      type: "input_audio",
+                      input_audio: {
+                        data: input.audioBase64,
+                        format: audioFormatFromMime(input.mimeType),
+                      },
+                    },
+                  ],
+                },
+              ],
+            }),
+            signal: AbortSignal.timeout(25_000),
+          });
+          if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+          }
+          const payload: unknown = await response.json().catch(() => null);
+          return (extractVisionContent(payload) ?? "").trim();
+        },
+        catch: (cause) =>
+          new UnoTranscriptionError({
+            message: `Transcription failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+            reason: "gateway",
+          }),
+      });
+      return { text };
+    }
+
     const text = yield* transcribeTelegramAudio({
-      baseUrl: UNO_GATEWAY_BASE_URL,
-      apiKey,
+      baseUrl: creds.baseUrl,
+      apiKey: creds.apiKey,
       bytes,
       fileName: input.fileName ?? "dictation.webm",
       mimeType: input.mimeType,

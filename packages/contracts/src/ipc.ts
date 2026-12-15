@@ -776,6 +776,8 @@ export type DesktopSummonEvent =
       readonly triggeredAtMs: number;
       /** Electron accelerator modifiers that triggered the open (for push-to-talk release detection). */
       readonly triggerKey?: string;
+      /** True when a bot hotkey opened the bar: quick tap types, holding starts voice push-to-talk. */
+      readonly holdToTalkArmed?: boolean;
     }
   | { readonly type: "hide" }
   | { readonly type: "ptt-key-up"; readonly key: string };

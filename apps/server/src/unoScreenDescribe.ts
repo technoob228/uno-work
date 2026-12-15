@@ -6,7 +6,6 @@
  */
 import {
   UNO_FAST_GATEWAY_MODEL,
-  UNO_GATEWAY_BASE_URL,
   type UnoDescribeScreenInput,
   type UnoDescribeScreenResult,
   UnoDescribeScreenError,
@@ -15,6 +14,7 @@ import { Effect, Schema } from "effect";
 
 import { readGatewayErrorMessage } from "./manager/telegramTranscription.ts";
 import { ServerSettingsService } from "./serverSettings.ts";
+import { resolveUnoGatewayCredentials } from "./unoStageGateway.ts";
 
 export type ScreenDescribeFetch = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -162,10 +162,10 @@ export const describeUnoScreen = (
           }),
       ),
     );
-    const apiKey = settings.uno.apiKey.trim();
-    if (apiKey.length === 0) {
+    const creds = resolveUnoGatewayCredentials(settings.uno.apiKey);
+    if (!creds) {
       return yield* new UnoDescribeScreenError({
-        message: "Connect your Uno account (Settings → AI) so bots can see your screen.",
+        message: "Sign in to Uno so bots can see your screen.",
         reason: "missing-api-key",
       });
     }
@@ -173,8 +173,8 @@ export const describeUnoScreen = (
     return yield* Effect.tryPromise({
       try: () =>
         postDescribeScreen({
-          baseUrl: UNO_GATEWAY_BASE_URL,
-          apiKey,
+          baseUrl: creds.baseUrl,
+          apiKey: creds.apiKey,
           imageBase64: input.imageBase64,
           mimeType: input.mimeType,
           sourceTitle: input.sourceTitle,

@@ -1,0 +1,264 @@
+/**
+ * Shared React Query store & pure key-capture logic for desktop Quick Bar &
+ * per-bot global shortcuts.
+ *
+ * One source of truth backing:
+ * - Bot Settings (`BotShortcutSection`)
+ * - Settings → App → Keyboard (`SummonShortcutsSection`)
+ * - Home & Sidebar bot shortcut tooltips
+ *
+ * Allows safe single-key bindings (F1–F19, numpad, Home/End/PgUp/PgDn/Insert)
+ * without modifiers, while quietly asking for a modifier on typing keys.
+ *
+ * @module uno2/useSummonShortcuts
+ */
+import type {
+  DesktopSummonRegistrationEntry,
+  DesktopSummonShortcutTarget,
+  DesktopSummonShortcutsConfig,
+  DesktopSummonState,
+} from "@t3tools/contracts";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { isElectron } from "../env";
+import { isMacPlatform } from "../lib/utils";
+import type { BotProfile } from "./types";
+
+export const SUMMON_STATE_QUERY_KEY = ["desktop", "summon-state"] as const;
+
+const MODIFIER_ONLY_KEYS = new Set([
+  "Control",
+  "Alt",
+  "Shift",
+  "Meta",
+  "OS",
+  "AltGraph",
+  "CapsLock",
+  "NumLock",
+  "ScrollLock",
+  "Fn",
+]);
+
+const CODE_TO_SINGLE_TOKEN: Readonly<Record<string, string>> = {
+  Numpad0: "num0",
+  Numpad1: "num1",
+  Numpad2: "num2",
+  Numpad3: "num3",
+  Numpad4: "num4",
+  Numpad5: "num5",
+  Numpad6: "num6",
+  Numpad7: "num7",
+  Numpad8: "num8",
+  Numpad9: "num9",
+  NumpadDecimal: "numdec",
+  NumpadAdd: "numadd",
+  NumpadSubtract: "numsub",
+  NumpadMultiply: "nummult",
+  NumpadDivide: "numdiv",
+  Insert: "insert",
+  Home: "home",
+  End: "end",
+  PageUp: "pageup",
+  PageDown: "pagedown",
+  PrintScreen: "printscreen",
+  ScrollLock: "scrolllock",
+};
+
+const SAFE_SINGLE_TOKENS = new Set([
+  ...Object.values(CODE_TO_SINGLE_TOKEN),
+  "f1",
+  "f2",
+  "f3",
+  "f4",
+  "f5",
+  "f6",
+  "f7",
+  "f8",
+  "f9",
+  "f10",
+  "f11",
+  "f12",
+  "f13",
+  "f14",
+  "f15",
+  "f16",
+  "f17",
+  "f18",
+  "f19",
+  "f20",
+  "f21",
+  "f22",
+  "f23",
+  "f24",
+]);
+
+const KEY_TO_TOKEN: Readonly<Record<string, string>> = {
+  " ": "space",
+  Spacebar: "space",
+  Enter: "enter",
+  Tab: "tab",
+  Backspace: "backspace",
+  Delete: "delete",
+  Insert: "insert",
+  Home: "home",
+  End: "end",
+  PageUp: "pageup",
+  PageDown: "pagedown",
+  ArrowUp: "up",
+  ArrowDown: "down",
+  ArrowLeft: "left",
+  ArrowRight: "right",
+  PrintScreen: "printscreen",
+  ScrollLock: "scrolllock",
+};
+
+export type CapturedSummonShortcut =
+  | { readonly ok: true; readonly shortcut: string }
+  | { readonly ok: false; readonly reason: "cancel" | "modifier-only" }
+  | { readonly ok: false; readonly reason: "needs-modifier"; readonly message: string };
+
+function keyTokenFromEvent(event: Pick<KeyboardEvent, "key" | "code">): string | null {
+  if (event.code && event.code in CODE_TO_SINGLE_TOKEN) {
+    return CODE_TO_SINGLE_TOKEN[event.code]!;
+  }
+  if (/^F([1-9]|1[0-9]|2[0-4])$/i.test(event.key)) {
+    return event.key.toLowerCase();
+  }
+  if (event.key in KEY_TO_TOKEN) {
+    return KEY_TO_TOKEN[event.key]!;
+  }
+  // Prefer physical KeyA–KeyZ / Digit0–Digit9 so non-Latin keyboard layouts
+  // (e.g. Russian) still capture clean global shortcuts reliably.
+  if (event.code && /^Key([A-Z])$/.test(event.code)) {
+    return event.code.slice(3).toLowerCase();
+  }
+  if (event.code && /^Digit([0-9])$/.test(event.code)) {
+    return event.code.slice(5);
+  }
+  const lower = event.key.toLowerCase();
+  if (lower.length === 1 && /^[a-z0-9\-=[\]\\;',./`]$/.test(lower)) {
+    return lower;
+  }
+  return null;
+}
+
+/** Captures a global Quick Bar / bot shortcut from a DOM KeyboardEvent. */
+export function captureSummonShortcutFromEvent(
+  event: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">,
+  platform: string = typeof navigator !== "undefined" ? navigator.platform : "MacIntel",
+): CapturedSummonShortcut {
+  if (event.key === "Escape" && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+    return { ok: false, reason: "cancel" };
+  }
+  if (MODIFIER_ONLY_KEYS.has(event.key)) {
+    return { ok: false, reason: "modifier-only" };
+  }
+  const keyToken = keyTokenFromEvent(event);
+  if (!keyToken) {
+    return { ok: false, reason: "modifier-only" };
+  }
+  const modifiers: string[] = [];
+  if (event.ctrlKey) modifiers.push("ctrl");
+  if (event.altKey) modifiers.push("alt");
+  if (event.shiftKey) modifiers.push("shift");
+  if (event.metaKey) modifiers.push("meta");
+
+  if (modifiers.length === 0 && !SAFE_SINGLE_TOKENS.has(keyToken)) {
+    const modHint = isMacPlatform(platform) ? "⌃, ⌥, ⌘ or ⇧" : "Ctrl, Alt or Shift";
+    return {
+      ok: false,
+      reason: "needs-modifier",
+      message: `Add a modifier (${modHint}) for letters or numbers, or press F1–F19 / numpad.`,
+    };
+  }
+  return {
+    ok: true,
+    shortcut: [...modifiers, keyToken].join("+"),
+  };
+}
+
+export function findSummonRegistration(
+  registrations: readonly DesktopSummonRegistrationEntry[],
+  target: DesktopSummonShortcutTarget,
+): DesktopSummonRegistrationEntry | undefined {
+  return registrations.find((entry) => {
+    if (entry.target.kind !== target.kind) return false;
+    if (target.kind === "bot" && entry.target.kind === "bot") {
+      return entry.target.botId === target.botId;
+    }
+    return true;
+  });
+}
+
+function resolveConflictLabel(
+  rawConflict: string | undefined,
+  bots: readonly Pick<BotProfile, "id" | "name">[],
+): string | undefined {
+  if (!rawConflict) return undefined;
+  const match = rawConflict.match(/^Bot \((.+)\)$/);
+  if (!match) return rawConflict;
+  const botId = match[1]!;
+  const found = bots.find((bot) => bot.id === botId);
+  return found ? found.name : botId;
+}
+
+export function describeSummonRegistrationConflict(
+  entry: DesktopSummonRegistrationEntry | undefined,
+  options?: {
+    readonly bots?: readonly Pick<BotProfile, "id" | "name">[];
+    readonly inAppConflicts?: readonly string[];
+  },
+): string | null {
+  if (entry?.issue === "system-conflict") {
+    return entry.conflictWith
+      ? `Conflicts with ${entry.conflictWith} — pick another key so macOS shortcuts keep working`
+      : "Conflicts with a macOS system shortcut — pick another key";
+  }
+  if (entry?.issue === "os-conflict") {
+    return "Already used by macOS or another app — pick another key";
+  }
+  if (entry?.issue === "duplicate") {
+    const label = resolveConflictLabel(entry.conflictWith, options?.bots ?? []);
+    return label ? `Same key as ${label}` : "Same key as another shortcut";
+  }
+  if (entry?.issue === "invalid") {
+    return "Add a modifier (⌃, ⌥, ⌘ or ⇧) for letters or numbers, or press F1–F19 / numpad.";
+  }
+  if (options?.inAppConflicts && options.inAppConflicts.length > 0) {
+    return `Also used inside Uno Work for ${options.inAppConflicts.join(", ")}`;
+  }
+  return null;
+}
+
+/** Shared live query + mutation for Quick Bar & per-bot global shortcuts. */
+export function useSummonShortcuts() {
+  const queryClient = useQueryClient();
+  const bridge = typeof window !== "undefined" ? window.desktopBridge?.summon : undefined;
+  const available = isElectron && Boolean(bridge);
+
+  const query = useQuery<DesktopSummonState | null>({
+    queryKey: SUMMON_STATE_QUERY_KEY,
+    queryFn: async () => (bridge ? bridge.getState() : null),
+    enabled: available,
+    staleTime: 10_000,
+  });
+
+  const saveMutation = useMutation({
+    mutationFn: async (next: DesktopSummonShortcutsConfig) => {
+      if (!bridge) throw new Error("Global shortcuts are available in the desktop app.");
+      return bridge.setShortcuts(next);
+    },
+    onSuccess: (nextState) => {
+      queryClient.setQueryData(SUMMON_STATE_QUERY_KEY, nextState);
+    },
+  });
+
+  return {
+    available,
+    state: query.data ?? null,
+    isLoading: query.isLoading,
+    saving: saveMutation.isPending,
+    saveShortcuts: saveMutation.mutateAsync,
+    refetch: query.refetch,
+  };
+}
