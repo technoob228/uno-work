@@ -964,7 +964,9 @@ export function Uno2FilesView() {
   });
 
   // A long path on a narrow window: the top, "…" for the folders between, the last ones.
-  const crumbRoom = width < 900 ? 2 : width < 1300 ? 3 : 6;
+  // A file open beside the list: the path sits over the narrow list only.
+  const fileBeside = openFile !== null && !fileFull;
+  const crumbRoom = fileBeside ? 1 : width < 900 ? 2 : width < 1300 ? 3 : 6;
   const shownCrumbs: Array<
     { kind: "crumb"; crumb: (typeof crumbs)[number] } | { kind: "more"; hidden: typeof crumbs }
   > =
@@ -1162,6 +1164,8 @@ export function Uno2FilesView() {
       className={cn(
         "flex h-11 shrink-0 items-center gap-1.5 border-b border-border px-2.5",
         isElectron && "drag-region",
+        // Over the folder's list only, so nothing here reads as the file's header.
+        fileBeside && "border-r",
       )}
       data-testid="files2-toolbar"
     >
@@ -1284,7 +1288,8 @@ export function Uno2FilesView() {
         })}
       </nav>
       <div className="no-drag flex shrink-0 items-center gap-1.5">
-        {shareProject ? (
+        {/* With a file open, Share is the file's (in its header): one Share on screen. */}
+        {shareProject && openFile === null ? (
           <Button
             size="sm"
             variant="outline"
@@ -1368,28 +1373,35 @@ export function Uno2FilesView() {
       }
       return (
         <div className="flex h-full min-h-0">
+          {/* The list's width plus its 1px edge: the path squeezes, never widens it. */}
           <div
-            ref={openListRef}
-            tabIndex={-1}
-            className="flex h-full min-h-0 shrink-0 outline-none"
-            aria-label="Folder"
-            data-testid="files2-open-list"
+            className="flex h-full min-h-0 shrink-0 flex-col overflow-hidden"
+            style={{ width: openListWidth + 1 }}
           >
-            <ColumnSlot
-              folder={current}
-              listingInput={listingInput}
-              picked={openPicked}
-              focused
-              width={openListWidth}
-              onWidth={setOpenListWidth}
-              onResetWidth={() => setOpenListWidth(OPEN_LIST_DEFAULT)}
-              handlers={openListHandlers}
-              onItems={(items) => {
-                openListItems.current = items;
-              }}
-              empty={emptyLine(current)}
-              testId="files2-open-list-items"
-            />
+            {toolbar}
+            <div
+              ref={openListRef}
+              tabIndex={-1}
+              className="flex min-h-0 flex-1 outline-none"
+              aria-label="Folder"
+              data-testid="files2-open-list"
+            >
+              <ColumnSlot
+                folder={current}
+                listingInput={listingInput}
+                picked={openPicked}
+                focused
+                width={openListWidth}
+                onWidth={setOpenListWidth}
+                onResetWidth={() => setOpenListWidth(OPEN_LIST_DEFAULT)}
+                handlers={openListHandlers}
+                onItems={(items) => {
+                  openListItems.current = items;
+                }}
+                empty={emptyLine(current)}
+                testId="files2-open-list-items"
+              />
+            </div>
           </div>
           <div className="h-full min-w-0 flex-1" data-files2-viewer data-testid="files2-file">
             {fileViewer(openFile, fileEnvironment)}
@@ -1507,7 +1519,7 @@ export function Uno2FilesView() {
         tabIndex={-1}
         onKeyDown={onKeyDown}
       >
-        {toolbar}
+        {fileBeside ? null : toolbar}
         <div className="flex min-h-0 flex-1">
           {showPlaces ? (
             <>
