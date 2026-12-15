@@ -635,6 +635,7 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         }
       };
 
+      const desktopAccountProxy = isDesktopAccountBotsBaseUrl(baseUrl);
       const desktopBridge =
         desktopAccountProxy && typeof window !== "undefined"
           ? window.desktopBridge?.unoAccount
