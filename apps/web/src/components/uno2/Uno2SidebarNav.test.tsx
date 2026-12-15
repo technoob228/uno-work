@@ -46,6 +46,7 @@ vi.mock("../ui/sidebar", () => ({
 
 vi.mock("../files/filesPanelTab", () => ({
   useOpenFilesInPanel: () => () => false,
+  useOpenFullscreenFiles: () => vi.fn(),
 }));
 
 vi.mock("../computer/home/HomeThreads", () => ({
@@ -90,6 +91,7 @@ vi.mock("./Uno2SidebarDialogs", () => ({
 }));
 
 const { Uno2SidebarNav } = await import("./Uno2SidebarNav");
+const { Uno2SidebarRail } = await import("./Uno2SidebarRail");
 const { localAppsGroupLabel, partitionSidebarApps, sidebarAppItems } = await import(
   "../../blocks/SidebarBlocks"
 );
@@ -569,5 +571,61 @@ describe("the sidebar's apps", () => {
     expect(html).toContain('data-testid="uno2-top-app-a2"');
     expect(html).toContain('data-testid="uno2-top-apps-more"');
     expect(html).not.toMatch(SIDE_STRIPE);
+  });
+
+  it("orders bots by ui.bot_order and renders keyboard reorder menus for sections and bots", async () => {
+    setWorkspaceState((state) => ({
+      ui: {
+        ...state.ui,
+        bot_order: ["seersite", "uno", "cooper"],
+      },
+    }));
+    const html = renderSidebar(await seededClient());
+    const seersiteIdx = html.indexOf('data-testid="uno2-bot-row-seersite"');
+    const unoIdx = html.indexOf('data-testid="uno2-bot-row-uno"');
+    const cooperIdx = html.indexOf('data-testid="uno2-bot-row-cooper"');
+    expect(seersiteIdx).toBeGreaterThan(-1);
+    expect(unoIdx).toBeGreaterThan(seersiteIdx);
+    expect(cooperIdx).toBeGreaterThan(unoIdx);
+    expect(html).toContain('data-testid="uno2-bot-menu-cooper"');
+    expect(html).toContain('data-testid="uno2-section-menu-bots"');
+    expect(html).toContain('data-testid="uno2-section-menu-threads"');
+    expect(html).not.toMatch(SIDE_STRIPE);
+  });
+
+  it("collapsed rail shows Home, Search, Files, each bot avatar, pins, no terminal icon, and Electron-only top inset", async () => {
+    setWorkspaceState((state) => ({
+      ui: {
+        ...state.ui,
+        bot_order: ["seersite", "cooper", "uno"],
+        pinned_items: [
+          { id: "f1", kind: "file", label: "REPORT.md", path: "/srv/REPORT.md", created_at: "x" },
+        ],
+      },
+    }));
+    const queryClient = await seededClient();
+    const renderRail = (isElectron: boolean) =>
+      renderToStaticMarkup(
+        <QueryClientProvider client={queryClient}>
+          <Uno2SidebarRail isElectron={isElectron} width="56px" />
+        </QueryClientProvider>,
+      );
+
+    const webHtml = renderRail(false);
+    expect(webHtml).toContain('data-testid="uno2-rail-home"');
+    expect(webHtml).toContain('data-testid="uno2-rail-search"');
+    expect(webHtml).toContain('data-testid="uno2-rail-files"');
+    expect(webHtml).toContain('data-testid="uno2-rail-bot-seersite"');
+    expect(webHtml).toContain('data-testid="uno2-rail-bot-cooper"');
+    expect(webHtml).toContain('data-testid="uno2-rail-pin-f1"');
+    expect(webHtml).not.toContain('data-testid="uno2-rail-workbench"');
+    expect(webHtml).not.toContain("pt-[60px]");
+    expect(webHtml.indexOf('data-testid="uno2-rail-bot-seersite"')).toBeLessThan(
+      webHtml.indexOf('data-testid="uno2-rail-bot-cooper"'),
+    );
+    expect(webHtml).not.toMatch(SIDE_STRIPE);
+
+    const elecHtml = renderRail(true);
+    expect(elecHtml).toContain("pt-[60px]");
   });
 });

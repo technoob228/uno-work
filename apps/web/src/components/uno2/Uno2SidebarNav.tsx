@@ -27,8 +27,30 @@
  *
  * @module components/uno2/Uno2SidebarNav
  */
+import {
+  closestCenter,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragOverEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
+  ArrowDownIcon,
+  ArrowUpIcon,
   ChevronRightIcon,
   FolderIcon,
   HouseIcon,
@@ -40,7 +62,7 @@ import {
   SettingsIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
-import { Fragment, memo, type ReactNode, useMemo, useRef, useState } from "react";
+import { memo, type PointerEvent as ReactPointerEvent, type ReactNode, useMemo, useRef, useState } from "react";
 
 import { BotDocSidebarBlock } from "../../blocks/BotDocBlocks";
 import {
@@ -67,20 +89,26 @@ import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import { homeSectionShown } from "../../uno2/homeBlocksSync";
 import type { PinnedItem, WorkspaceBlock } from "../../uno2/types";
-import { selectPinnedItems, useWorkspaceUiStore } from "../../uno2/workspaceUiStore";
+import {
+  selectBotOrder,
+  selectPinnedItems,
+  useWorkspaceUiStore,
+} from "../../uno2/workspaceUiStore";
 import {
   activeUno2EntityForPath,
   buildSidebarBotsSummary,
   resolveDefaultBotId,
   resolveWorkbenchExpanded,
+  type SidebarBotItem,
   type Uno2TopEntityId,
 } from "../../uno2/sidebar2.logic";
 import { useUnifiedNeedsYouCount } from "../../uno2/useUnifiedNeedsYou";
 import { readLastBotId, useAllBotTasksMap, useFluidBots } from "../../uno2/useUno2Data";
 import { ProgramIcon } from "../computer/ComputerPrograms";
-import { useOpenFilesInPanel } from "../files/filesPanelTab";
+import { useOpenFullscreenFiles } from "../files/filesPanelTab";
 import { PlaceIcon, usePlaceNamesFit } from "../sidebar/SidebarDParts";
 import { sidebarDPanel } from "../sidebar/sidebarDState";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SidebarContent, SidebarGroup, useSidebar } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -98,6 +126,204 @@ const NAV_ITEMS: readonly {
   { id: "apps", label: "Apps", to: "/apps", icon: LayoutGridIcon },
   { id: "files", label: "Files", to: "/files", icon: FolderIcon },
 ];
+
+const SIDEBAR_DND_MODIFIERS = [restrictToVerticalAxis, restrictToFirstScrollableAncestor];
+
+const stopPointer = (event: ReactPointerEvent) => event.stopPropagation();
+
+function ReorderDotsMenu(props: {
+  readonly label: string;
+  readonly canMoveUp: boolean;
+  readonly canMoveDown: boolean;
+  readonly onMoveUp: () => void;
+  readonly onMoveDown: () => void;
+  readonly testId: string;
+  readonly className?: string;
+}) {
+  if (!props.canMoveUp && !props.canMoveDown) return null;
+  return (
+    <Menu>
+      <MenuTrigger
+        onPointerDown={stopPointer}
+        onClick={(event) => event.stopPropagation()}
+        aria-label={props.label}
+        title={props.label}
+        data-testid={props.testId}
+        className={cn(
+          ICON_BUTTON_CLASS,
+          "opacity-0 transition-opacity focus-visible:opacity-100 data-[popup-open]:opacity-100",
+          props.className,
+        )}
+      >
+        <MoreHorizontalIcon className="size-3.5" />
+      </MenuTrigger>
+      <MenuPopup align="end" className="w-40">
+        <MenuItem disabled={!props.canMoveUp} onClick={props.onMoveUp}>
+          <ArrowUpIcon />
+          Move up
+        </MenuItem>
+        <MenuItem disabled={!props.canMoveDown} onClick={props.onMoveDown}>
+          <ArrowDownIcon />
+          Move down
+        </MenuItem>
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+function DropLine(props: { readonly edge: "top" | "bottom" }) {
+  return (
+    <span
+      aria-hidden
+      data-testid={`sidebar-drop-line-${props.edge}`}
+      className={cn(
+        "pointer-events-none absolute inset-x-1.5 z-30 h-0.5 rounded-full bg-primary",
+        props.edge === "top" ? "-top-0.5" : "-bottom-0.5",
+      )}
+    />
+  );
+}
+
+function SortableBotRow(props: {
+  readonly item: SidebarBotItem;
+  readonly isActive: boolean;
+  readonly canMoveUp: boolean;
+  readonly canMoveDown: boolean;
+  readonly dropEdge: "top" | "bottom" | null;
+  readonly onOpen: () => void;
+  readonly onMoveUp: () => void;
+  readonly onMoveDown: () => void;
+}) {
+  const { item } = props;
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: item.bot.id });
+
+  return (
+    <li
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      onPointerDown={(event) => {
+        event.stopPropagation();
+        listeners?.onPointerDown?.(event);
+      }}
+      {...attributes}
+      {...listeners}
+      className={cn(
+        "group/bot relative list-none rounded-lg select-none",
+        isDragging && "z-20 bg-card shadow-md ring-1 ring-border",
+      )}
+      data-testid={`uno2-bot-item-${item.bot.id}`}
+    >
+      {props.dropEdge ? <DropLine edge={props.dropEdge} /> : null}
+      <button
+        type="button"
+        onClick={props.onOpen}
+        data-testid={`uno2-bot-row-${item.bot.id}`}
+        aria-current={props.isActive ? "page" : undefined}
+        className={cn(
+          ROW_CLASS,
+          rowStateClass(props.isActive),
+          "select-none group-hover/bot:pe-7 group-focus-within/bot:pe-7",
+          isDragging ? "cursor-grabbing" : "cursor-pointer",
+        )}
+      >
+        <BotMonogram name={item.bot.name} bot={item.bot} />
+        <span className="min-w-0 flex-1 truncate">{item.bot.name}</span>
+        {item.waitingUserCount > 0 ? (
+          <span
+            aria-label={`${item.waitingUserCount} waiting for you`}
+            title={`${item.waitingUserCount} waiting for you`}
+            data-testid={`uno2-bot-waiting-${item.bot.id}`}
+            className="me-1 size-1.5 shrink-0 rounded-full bg-foreground group-hover/bot:opacity-0"
+          />
+        ) : item.activeTaskCount > 0 ? (
+          <span
+            className="text-xs font-normal tabular-nums text-muted-foreground group-hover/bot:opacity-0"
+            data-testid={`uno2-bot-tasks-${item.bot.id}`}
+            title={`${item.activeTaskCount} active`}
+          >
+            {item.activeTaskCount}
+          </span>
+        ) : null}
+      </button>
+      <div className="absolute inset-y-0 end-1 flex items-center">
+        <ReorderDotsMenu
+          label={`Reorder ${item.bot.name}`}
+          canMoveUp={props.canMoveUp}
+          canMoveDown={props.canMoveDown}
+          onMoveUp={props.onMoveUp}
+          onMoveDown={props.onMoveDown}
+          testId={`uno2-bot-menu-${item.bot.id}`}
+          className="group-hover/bot:opacity-100 group-focus-within/bot:opacity-100"
+        />
+      </div>
+    </li>
+  );
+}
+
+function SortableSidebarSection(props: {
+  readonly block: WorkspaceBlock;
+  readonly isTrailingThreads: boolean;
+  readonly canMoveUp: boolean;
+  readonly canMoveDown: boolean;
+  readonly dropEdge: "top" | "bottom" | null;
+  readonly onMoveUp: () => void;
+  readonly onMoveDown: () => void;
+  readonly hasInlineMenu: boolean;
+  readonly children: ReactNode;
+}) {
+  const { block } = props;
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: block.id });
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      {...attributes}
+      {...listeners}
+      data-testid={`uno2-section-${block.id}`}
+      className={cn(
+        "group/sec relative rounded-lg select-none",
+        props.isTrailingThreads && "mt-1 border-t border-border/50 pt-2.5",
+        isDragging && "z-20 bg-card/95 shadow-lg ring-1 ring-border",
+      )}
+    >
+      {props.dropEdge ? <DropLine edge={props.dropEdge} /> : null}
+      {props.children}
+      {!props.hasInlineMenu ? (
+        <div
+          className={cn(
+            "absolute top-0.5 z-10 flex items-center",
+            block.type === "pinned" ? "end-7" : "end-1",
+          )}
+        >
+          <ReorderDotsMenu
+            label={`Reorder ${block.label ?? block.type}`}
+            canMoveUp={props.canMoveUp}
+            canMoveDown={props.canMoveDown}
+            onMoveUp={props.onMoveUp}
+            onMoveDown={props.onMoveDown}
+            testId={`uno2-section-menu-${block.id}`}
+            className="group-hover/sec:opacity-100 group-focus-within/sec:opacity-100"
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 function matchConnectedApp(
   pin: PinnedItem,
@@ -250,13 +476,24 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   const { bots } = botsQuery;
   const tasksQuery = useAllBotTasksMap(bots);
   const needsYouCount = useUnifiedNeedsYouCount();
-  const openFilesInPanel = useOpenFilesInPanel(isMobile);
+  const openFullscreenFiles = useOpenFullscreenFiles();
 
   const [workbenchChoice, setWorkbenchChoice] = useState<boolean | null>(null);
+  const [draggingBotId, setDraggingBotId] = useState<string | null>(null);
+  const [overBotId, setOverBotId] = useState<string | null>(null);
+  const [draggingSectionId, setDraggingSectionId] = useState<string | null>(null);
+  const [overSectionId, setOverSectionId] = useState<string | null>(null);
 
   const sidebarBlocks = useWorkspaceUiStore((state) => state.ui.sidebar);
+  const moveSidebarBlock = useWorkspaceUiStore((state) => state.moveSidebarBlock);
+  const botOrder = useWorkspaceUiStore(selectBotOrder);
+  const setBotOrder = useWorkspaceUiStore((state) => state.setBotOrder);
   const allPinnedItems = useWorkspaceUiStore(selectPinnedItems);
   const unpinItem = useWorkspaceUiStore((state) => state.unpinItem);
+  const dndSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
   const pinnedAppItems = useMemo(
     () => allPinnedItems.filter((item) => item.kind === "app"),
     [allPinnedItems],
@@ -279,8 +516,12 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   const activeEntity = activeUno2EntityForPath(pathname);
 
   const botsSummary = useMemo(
-    () => buildSidebarBotsSummary({ bots, tasksByBotId: tasksQuery.data ?? {} }),
-    [bots, tasksQuery.data],
+    () => buildSidebarBotsSummary({ bots, tasksByBotId: tasksQuery.data ?? {}, botOrder }),
+    [botOrder, bots, tasksQuery.data],
+  );
+  const orderedBotIds = useMemo(
+    () => botsSummary.items.map((item) => item.bot.id),
+    [botsSummary.items],
   );
   // `/bots` opens the last bot you talked to, else Cooper — light that row.
   const defaultBotId = useMemo(
@@ -299,9 +540,36 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
 
   const openPlace = (item: (typeof NAV_ITEMS)[number]) => {
     closeOverlay();
-    // Beside a bot or a thread, Files opens in the right panel; elsewhere, its screen.
-    if (item.id === "files" && openFilesInPanel()) return;
+    // Sidebar Files always opens fullscreen Files (transferring any panel Files state).
+    if (item.id === "files") {
+      openFullscreenFiles();
+      return;
+    }
     void navigate({ to: item.to });
+  };
+
+  const moveBotByOffset = (botId: string, delta: -1 | 1) => {
+    const from = orderedBotIds.indexOf(botId);
+    const to = from + delta;
+    if (from === -1 || to < 0 || to >= orderedBotIds.length) return;
+    setBotOrder(arrayMove(orderedBotIds, from, to));
+  };
+
+  const onBotDragStart = ({ active }: DragStartEvent) => {
+    setDraggingBotId(String(active.id));
+    setOverBotId(null);
+  };
+  const onBotDragOver = ({ over }: DragOverEvent) => {
+    setOverBotId(over ? String(over.id) : null);
+  };
+  const onBotDragEnd = ({ active, over }: DragEndEvent) => {
+    setDraggingBotId(null);
+    setOverBotId(null);
+    if (!over || active.id === over.id) return;
+    const from = orderedBotIds.indexOf(String(active.id));
+    const to = orderedBotIds.indexOf(String(over.id));
+    if (from === -1 || to === -1) return;
+    setBotOrder(arrayMove(orderedBotIds, from, to));
   };
 
   const botsUnavailable = botsQuery.isError && !botsQuery.authRequired && bots.length === 0;
@@ -358,7 +626,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
     </nav>
   );
 
-  const botsSection = (
+  const renderBotsSection = (sectionMenu?: ReactNode) => (
     <section className="flex flex-col gap-0.5" data-testid="uno2-nav-bots">
       <div className="flex h-7 items-center px-2">
         <button
@@ -374,11 +642,13 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
         >
           Bots
         </button>
+        {sectionMenu}
         {/* + is New bot at once: a name and Create, then its conversation with its settings. */}
         <NewBotPopover
           trigger={
             <button
               type="button"
+              onPointerDown={stopPointer}
               aria-label="New bot"
               title="New bot"
               data-testid="uno2-sidebar-new-bot"
@@ -428,50 +698,55 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
         </div>
       ) : null}
 
-      <ul role="list" className="flex flex-col gap-px">
-        {botsSummary.items.map((item) => {
-          const botPath = `/bots/${item.bot.id}`;
-          const isActive =
-            pathname === botPath || (pathname === "/bots" && item.bot.id === defaultBotId);
-          return (
-            <li key={item.bot.id} className="list-none">
-              <button
-                type="button"
-                onClick={() => {
-                  closeOverlay();
-                  void navigate({ to: "/bots/$botId", params: { botId: item.bot.id } });
-                }}
-                data-testid={`uno2-bot-row-${item.bot.id}`}
-                aria-current={isActive ? "page" : undefined}
-                className={cn(ROW_CLASS, rowStateClass(isActive))}
-              >
-                <BotMonogram name={item.bot.name} bot={item.bot} />
-                <span className="min-w-0 flex-1 truncate">{item.bot.name}</span>
-                {item.waitingUserCount > 0 ? (
-                  <span
-                    aria-label={`${item.waitingUserCount} waiting for you`}
-                    title={`${item.waitingUserCount} waiting for you`}
-                    data-testid={`uno2-bot-waiting-${item.bot.id}`}
-                    className="me-1 size-1.5 shrink-0 rounded-full bg-foreground"
-                  />
-                ) : item.activeTaskCount > 0 ? (
-                  <span
-                    className="text-xs font-normal tabular-nums text-muted-foreground"
-                    data-testid={`uno2-bot-tasks-${item.bot.id}`}
-                    title={`${item.activeTaskCount} active`}
-                  >
-                    {item.activeTaskCount}
-                  </span>
-                ) : null}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+      <DndContext
+        sensors={dndSensors}
+        collisionDetection={closestCenter}
+        modifiers={SIDEBAR_DND_MODIFIERS}
+        onDragStart={onBotDragStart}
+        onDragOver={onBotDragOver}
+        onDragEnd={onBotDragEnd}
+        onDragCancel={() => {
+          setDraggingBotId(null);
+          setOverBotId(null);
+        }}
+      >
+        <SortableContext items={orderedBotIds} strategy={verticalListSortingStrategy}>
+          <ul role="list" className="flex flex-col gap-px">
+            {botsSummary.items.map((item, index) => {
+              const botPath = `/bots/${item.bot.id}`;
+              const isActive =
+                pathname === botPath || (pathname === "/bots" && item.bot.id === defaultBotId);
+              const activeIdx = draggingBotId ? orderedBotIds.indexOf(draggingBotId) : -1;
+              const dropEdge: "top" | "bottom" | null =
+                draggingBotId && overBotId === item.bot.id && draggingBotId !== item.bot.id
+                  ? activeIdx > index
+                    ? "top"
+                    : "bottom"
+                  : null;
+              return (
+                <SortableBotRow
+                  key={item.bot.id}
+                  item={item}
+                  isActive={isActive}
+                  canMoveUp={index > 0}
+                  canMoveDown={index < botsSummary.items.length - 1}
+                  dropEdge={dropEdge}
+                  onOpen={() => {
+                    closeOverlay();
+                    void navigate({ to: "/bots/$botId", params: { botId: item.bot.id } });
+                  }}
+                  onMoveUp={() => moveBotByOffset(item.bot.id, -1)}
+                  onMoveDown={() => moveBotByOffset(item.bot.id, 1)}
+                />
+              );
+            })}
+          </ul>
+        </SortableContext>
+      </DndContext>
     </section>
   );
 
-  const threadsBody = (
+  const renderThreadsBody = (sectionMenu?: ReactNode) => (
     <>
       <div className="flex h-[var(--uno-row-h,2rem)] items-center gap-1 pe-1">
         <button
@@ -489,10 +764,12 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
           />
           <span className="min-w-0 flex-1 truncate">Threads</span>
         </button>
+        {sectionMenu}
         {/* Sort and filter only for what is in sight (Misha 14.12). */}
         {workbenchExpanded ? (props.threadsControls ?? null) : null}
         <button
           type="button"
+          onPointerDown={stopPointer}
           onClick={() => {
             closeOverlay();
             props.onNewThread();
@@ -515,14 +792,14 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
     </>
   );
 
-  const renderBlock = (block: WorkspaceBlock): ReactNode => {
+  const renderBlock = (block: WorkspaceBlock, sectionMenu?: ReactNode): ReactNode => {
     switch (block.type) {
       case "places":
         return places;
       case "bots":
-        return botsSection;
+        return renderBotsSection(sectionMenu);
       case "threads":
-        return <div data-testid="uno2-workbench-section">{threadsBody}</div>;
+        return <div data-testid="uno2-workbench-section">{renderThreadsBody(sectionMenu)}</div>;
       case "needs-you":
         // On Home the same list is a Home block: one copy on the page (QA 14.12).
         return activeEntity === "home" && homeHasNeedsYou && !editingSidebar ? null : (
@@ -542,10 +819,29 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   };
 
   const visibleBlocks = sidebarBlocks.filter((block) => !block.hidden);
-  // Threads last (the default): pushed to the bottom, exactly as before blocks.
-  const trailingThreads =
-    !editingSidebar && visibleBlocks.at(-1)?.type === "threads" ? visibleBlocks.at(-1) : undefined;
-  const stackedBlocks = trailingThreads ? visibleBlocks.slice(0, -1) : visibleBlocks;
+  const visibleBlockIds = useMemo(
+    () => visibleBlocks.map((block) => block.id),
+    [visibleBlocks],
+  );
+  const onSectionDragStart = ({ active }: DragStartEvent) => {
+    setDraggingSectionId(String(active.id));
+    setOverSectionId(null);
+  };
+  const onSectionDragOver = ({ over }: DragOverEvent) => {
+    setOverSectionId(over ? String(over.id) : null);
+  };
+  const onSectionDragEnd = ({ active, over }: DragEndEvent) => {
+    setDraggingSectionId(null);
+    setOverSectionId(null);
+    if (!over || active.id === over.id) return;
+    moveSidebarBlock(String(active.id), String(over.id));
+  };
+  const moveSectionByOffset = (blockId: string, delta: -1 | 1) => {
+    const idx = visibleBlockIds.indexOf(blockId);
+    const targetId = visibleBlockIds[idx + delta];
+    if (idx === -1 || !targetId) return;
+    moveSidebarBlock(blockId, targetId);
+  };
 
   return (
     <>
@@ -558,30 +854,81 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
       <SidebarContent className="min-h-full gap-0" data-testid="uno2-sidebar">
         <SidebarGroup
           className={cn(
-            "flex flex-col gap-5 px-[var(--sidebar-content-inset)] pb-2",
+            "flex flex-col gap-4 px-[var(--sidebar-content-inset)] pb-2",
             editingSidebar ? "pt-1" : "pt-2",
           )}
         >
           {editingSidebar ? (
-            <SidebarBlocksEditor render={renderBlock} />
+            <SidebarBlocksEditor render={(block) => renderBlock(block)} />
           ) : (
             <>
               <SidebarLayoutUndoNote />
-              {stackedBlocks.map((block) => (
-                <Fragment key={block.id}>{renderBlock(block)}</Fragment>
-              ))}
+              <DndContext
+                sensors={dndSensors}
+                collisionDetection={closestCenter}
+                modifiers={SIDEBAR_DND_MODIFIERS}
+                onDragStart={onSectionDragStart}
+                onDragOver={onSectionDragOver}
+                onDragEnd={onSectionDragEnd}
+                onDragCancel={() => {
+                  setDraggingSectionId(null);
+                  setOverSectionId(null);
+                }}
+              >
+                <SortableContext items={visibleBlockIds} strategy={verticalListSortingStrategy}>
+                  <div className="flex flex-col gap-4" data-testid="uno2-sidebar-sections">
+                    {visibleBlocks.map((block, index) => {
+                      const canMoveUp = index > 0;
+                      const canMoveDown = index < visibleBlocks.length - 1;
+                      const hasInlineMenu = block.type === "bots" || block.type === "threads";
+                      const inlineMenu = hasInlineMenu ? (
+                        <ReorderDotsMenu
+                          label={`Reorder ${block.label ?? block.type}`}
+                          canMoveUp={canMoveUp}
+                          canMoveDown={canMoveDown}
+                          onMoveUp={() => moveSectionByOffset(block.id, -1)}
+                          onMoveDown={() => moveSectionByOffset(block.id, 1)}
+                          testId={`uno2-section-menu-${block.id}`}
+                          className="group-hover/sec:opacity-100 group-focus-within/sec:opacity-100"
+                        />
+                      ) : undefined;
+                      const rendered = renderBlock(block, inlineMenu);
+                      if (rendered === null) return null;
+                      const activeIdx = draggingSectionId
+                        ? visibleBlockIds.indexOf(draggingSectionId)
+                        : -1;
+                      const dropEdge: "top" | "bottom" | null =
+                        draggingSectionId &&
+                        overSectionId === block.id &&
+                        draggingSectionId !== block.id
+                          ? activeIdx > index
+                            ? "top"
+                            : "bottom"
+                          : null;
+                      return (
+                        <SortableSidebarSection
+                          key={block.id}
+                          block={block}
+                          isTrailingThreads={
+                            block.type === "threads" && index === visibleBlocks.length - 1
+                          }
+                          canMoveUp={canMoveUp}
+                          canMoveDown={canMoveDown}
+                          dropEdge={dropEdge}
+                          onMoveUp={() => moveSectionByOffset(block.id, -1)}
+                          onMoveDown={() => moveSectionByOffset(block.id, 1)}
+                          hasInlineMenu={hasInlineMenu}
+                        >
+                          {rendered}
+                        </SortableSidebarSection>
+                      );
+                    })}
+                  </div>
+                </SortableContext>
+              </DndContext>
             </>
           )}
         </SidebarGroup>
-
-        {trailingThreads ? (
-          <div
-            className="mt-3 border-t border-border/50 px-[var(--sidebar-content-inset)] pt-2.5 pb-1"
-            data-testid="uno2-workbench-section"
-          >
-            {threadsBody}
-          </div>
-        ) : null}
       </SidebarContent>
       {editingSidebar ? (
         <div className="shrink-0 px-[var(--sidebar-content-inset)] pt-1 pb-2">
