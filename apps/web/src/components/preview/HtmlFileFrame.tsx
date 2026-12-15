@@ -9,19 +9,32 @@
 import { PREVIEW_SITE_ROUTE_PREFIX, type EnvironmentId } from "@t3tools/contracts";
 import { useQuery } from "@tanstack/react-query";
 
-import { environmentFetchJson, resolveEnvironmentHttpTarget } from "../../environments/http/target";
+import {
+  environmentFetchJson,
+  isPrimaryEnvironmentId,
+  resolveEnvironmentHttpTarget,
+} from "../../environments/http/target";
 import { resolvePrimaryEnvironmentHttpUrl } from "../../environments/primary/target";
 
-async function previewSiteUrl(environmentId: EnvironmentId, path: string): Promise<string> {
+export async function previewSiteUrl(
+  environmentId: EnvironmentId,
+  path: string,
+): Promise<string | null> {
+  const target = await resolveEnvironmentHttpTarget(environmentId);
+  // Saved remote environments authenticate via bearer tokens, not browser cookies:
+  // a cross-origin <iframe src> cannot send Authorization headers and hits the
+  // console SSO redirect (blank frame in desktop/Electron). Render the
+  // authenticated file content via srcDoc instead.
+  if (target.kind !== "primary") {
+    return null;
+  }
   const { url } = await environmentFetchJson<{ url: string }>({
     environmentId,
     pathname: PREVIEW_SITE_ROUTE_PREFIX,
     method: "POST",
     body: { path },
   });
-  const target = await resolveEnvironmentHttpTarget(environmentId);
-  if (target.kind === "primary") return resolvePrimaryEnvironmentHttpUrl(url);
-  return new URL(url, target.httpBaseUrl).toString();
+  return resolvePrimaryEnvironmentHttpUrl(url);
 }
 
 export function HtmlFileFrame(props: {
@@ -36,28 +49,33 @@ export function HtmlFileFrame(props: {
 }) {
   const sandbox = props.sandbox ?? "";
   const { environmentId, path } = props;
+  const canUseSameOriginPreview = Boolean(
+    environmentId && path && isPrimaryEnvironmentId(environmentId),
+  );
   const site = useQuery({
     queryKey: ["previewSiteUrl", environmentId, path],
     queryFn: () => previewSiteUrl(environmentId!, path!),
-    enabled: Boolean(environmentId && path),
+    enabled: canUseSameOriginPreview,
     staleTime: 60 * 60_000,
     retry: false,
   });
-  if (site.isPending && environmentId && path) {
+  if (canUseSameOriginPreview && site.isPending) {
     return <div className="h-full w-full bg-background" />;
-  }
-  if (!site.data) {
-    return (
-      <iframe
-        title={props.name}
-        srcDoc={props.fallbackSrcDoc}
-        sandbox={sandbox}
-        className="h-full w-full border-0"
-      />
-    );
   }
   // A new version of the file (the agent edited it) reloads the page.
   const version = `${props.content.length}:${hash(props.content)}`;
+  if (!site.data) {
+    return (
+      <iframe
+        key={version}
+        title={props.name}
+        srcDoc={props.fallbackSrcDoc}
+        sandbox={sandbox}
+        className="h-full w-full border-0 bg-white"
+        data-testid="html-preview-srcdoc"
+      />
+    );
+  }
   return (
     <iframe
       key={version}
