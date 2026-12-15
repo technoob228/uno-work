@@ -1356,7 +1356,12 @@ export function FluidBotView(props: {
           )}
         </Uno2TopBar>
 
-        <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          className={cn(
+            "relative flex min-h-0 flex-1 flex-col",
+            settingsOpen && "pointer-events-none invisible",
+          )}
+        >
           {ready ? (
             <ReplySelectionToolbar
               viewport={scrollEl}
@@ -1523,6 +1528,7 @@ export function FluidBotView(props: {
             ref={isFocusMode ? setFocusDockEl : undefined}
             className={cn(
               "shrink-0 px-6 pb-5",
+              settingsOpen && "pointer-events-none invisible",
               isFocusMode &&
                 "pointer-events-none fixed right-0 bottom-2 z-[70] px-4 pb-0 sm:bottom-3 sm:px-6",
               isFocusMinimized && "hidden",

@@ -33,6 +33,7 @@ import { useBotMutations } from "../../uno2/useUno2Data";
 import { Sheet, SheetPanel, SheetPopup, SheetTitle } from "../ui/sheet";
 import { toastManager } from "../ui/toast";
 import { BotFacePicker } from "./BotFacePicker";
+import { normalizeBotName } from "./botProfile.logic";
 import { BotDeleteRow, BotKnowledgeField } from "./BotSettingsAdvanced";
 import { BotCanUseSection, BotModelsSection, BotProjectsSection } from "./BotSettingsChoices";
 import { BotSchedulesSection, BotTelegramSection } from "./BotSettingsSections";
@@ -62,11 +63,12 @@ function BotIdentity(props: { readonly bot: BotProfile }) {
   useEffect(() => setName(bot.name), [bot.name]);
 
   const saveName = async () => {
-    const next = name.trim();
+    const next = normalizeBotName(name);
     if (!next) {
       setName(bot.name);
       return;
     }
+    setName(next);
     if (next === bot.name) return;
     try {
       await updateBot.mutateAsync({ botId: bot.id, patch: { name: next } });
