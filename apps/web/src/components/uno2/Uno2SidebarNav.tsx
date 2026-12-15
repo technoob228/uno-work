@@ -445,8 +445,9 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
           const botPath = `/bots/${item.bot.id}`;
           const isActive =
             pathname === botPath || (pathname === "/bots" && item.bot.id === defaultBotId);
-          const shortcut = summonState?.shortcuts.botShortcuts[item.bot.id];
-          const shortcutLabel = shortcut ? formatSummonShortcutLabel(shortcut) : "";
+          const rawShortcut = summonState?.shortcuts.botShortcuts[item.bot.id];
+          const shortcut = Array.isArray(rawShortcut) ? rawShortcut[0] : rawShortcut;
+          const shortcutLabel = typeof shortcut === "string" && shortcut ? formatSummonShortcutLabel(shortcut) : "";
           return (
             <li key={item.bot.id} className="list-none">
               <button

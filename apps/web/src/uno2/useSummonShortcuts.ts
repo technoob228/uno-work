@@ -113,11 +113,47 @@ const KEY_TO_TOKEN: Readonly<Record<string, string>> = {
 };
 
 export type CapturedSummonShortcut =
-  | { readonly ok: true; readonly shortcut: string }
+  | { readonly ok: true; readonly shortcut: string; readonly warning?: string }
   | { readonly ok: false; readonly reason: "cancel" | "modifier-only" }
   | { readonly ok: false; readonly reason: "needs-modifier"; readonly message: string };
 
+const CODE_TO_MODIFIER_TOKEN: Readonly<Record<string, string>> = {
+  AltRight: "right-option",
+  AltLeft: "left-option",
+  MetaRight: "right-cmd",
+  MetaLeft: "left-cmd",
+  ControlRight: "right-ctrl",
+  ControlLeft: "left-ctrl",
+  ShiftRight: "right-shift",
+  ShiftLeft: "left-shift",
+};
+
+/**
+ * Captures a bare modifier key (e.g. Right Option, Right Command, Fn) when the
+ * user presses and releases that modifier alone during shortcut recording.
+ */
+export function captureBareModifierFromKeyUp(
+  event: Pick<KeyboardEvent, "key" | "code">,
+  platform: string = typeof navigator !== "undefined" ? navigator.platform : "MacIntel",
+): string | null {
+  if (!isMacPlatform(platform)) return null;
+  if (event.key === "Fn" || event.code === "Fn") return "fn";
+  if (event.code && event.code in CODE_TO_MODIFIER_TOKEN) {
+    return CODE_TO_MODIFIER_TOKEN[event.code]!;
+  }
+  return null;
+}
+
+export function listBotShortcutValues(
+  entry: string | readonly string[] | undefined,
+): readonly string[] {
+  if (!entry) return [];
+  const arr = typeof entry === "string" ? [entry] : entry;
+  return arr.map((s) => s.trim().toLowerCase()).filter(Boolean);
+}
+
 function keyTokenFromEvent(event: Pick<KeyboardEvent, "key" | "code">): string | null {
+  if (event.code === "IntlBackslash") return "section";
   if (event.code && event.code in CODE_TO_SINGLE_TOKEN) {
     return CODE_TO_SINGLE_TOKEN[event.code]!;
   }
@@ -135,6 +171,17 @@ function keyTokenFromEvent(event: Pick<KeyboardEvent, "key" | "code">): string |
   if (event.code && /^Digit([0-9])$/.test(event.code)) {
     return event.code.slice(5);
   }
+  if (event.code === "Backquote") return "`";
+  if (event.code === "Slash") return "/";
+  if (event.code === "Backslash") return "\\";
+  if (event.code === "BracketLeft") return "[";
+  if (event.code === "BracketRight") return "]";
+  if (event.code === "Semicolon") return ";";
+  if (event.code === "Quote") return "'";
+  if (event.code === "Comma") return ",";
+  if (event.code === "Period") return ".";
+  if (event.code === "Minus") return "-";
+  if (event.code === "Equal") return "=";
   const lower = event.key.toLowerCase();
   if (lower.length === 1 && /^[a-z0-9\-=[\]\\;',./`]$/.test(lower)) {
     return lower;
@@ -164,7 +211,18 @@ export function captureSummonShortcutFromEvent(
   if (event.metaKey) modifiers.push("meta");
 
   if (modifiers.length === 0 && !SAFE_SINGLE_TOKENS.has(keyToken)) {
-    const modHint = isMacPlatform(platform) ? "⌃, ⌥, ⌘ or ⇧" : "Ctrl, Alt or Shift";
+    // On macOS native key capture supports ANY single key! Allow saving with a quiet hint
+    // if it's a normal typing character.
+    if (isMacPlatform(platform)) {
+      return {
+        ok: true,
+        shortcut: keyToken,
+        ...(keyToken !== "section" && keyToken !== "`"
+          ? { warning: "Single typing key — needs Accessibility to intercept cleanly." }
+          : {}),
+      };
+    }
+    const modHint = "Ctrl, Alt or Shift";
     return {
       ok: false,
       reason: "needs-modifier",
@@ -180,11 +238,15 @@ export function captureSummonShortcutFromEvent(
 export function findSummonRegistration(
   registrations: readonly DesktopSummonRegistrationEntry[],
   target: DesktopSummonShortcutTarget,
+  shortcut?: string,
 ): DesktopSummonRegistrationEntry | undefined {
   return registrations.find((entry) => {
     if (entry.target.kind !== target.kind) return false;
     if (target.kind === "bot" && entry.target.kind === "bot") {
-      return entry.target.botId === target.botId;
+      if (entry.target.botId !== target.botId) return false;
+      if (shortcut !== undefined) return entry.shortcut === shortcut;
+      if (target.index !== undefined) return entry.target.index === target.index;
+      return true;
     }
     return true;
   });

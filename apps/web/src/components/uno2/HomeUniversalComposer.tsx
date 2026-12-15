@@ -64,7 +64,7 @@ export function defaultComposerTarget(
 function BotTargetStrip(props: {
   readonly bots: readonly BotProfile[];
   readonly value: string;
-  readonly botShortcuts?: Readonly<Record<string, string>>;
+  readonly botShortcuts?: Readonly<Record<string, string | readonly string[]>>;
   readonly botsConnecting?: boolean;
   readonly botsUnavailable: boolean;
   readonly onOpenBot: (botId: string) => void;
@@ -83,8 +83,9 @@ function BotTargetStrip(props: {
     >
       {visibleBots.map((entry) => {
         const main = props.value === entry.id;
-        const shortcut = props.botShortcuts?.[entry.id];
-        const shortcutLabel = shortcut ? formatSummonShortcutLabel(shortcut) : "";
+        const rawShortcut = props.botShortcuts?.[entry.id];
+        const shortcut = Array.isArray(rawShortcut) ? rawShortcut[0] : rawShortcut;
+        const shortcutLabel = typeof shortcut === "string" && shortcut ? formatSummonShortcutLabel(shortcut) : "";
         return (
           <button
             key={entry.id}

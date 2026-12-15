@@ -16,12 +16,15 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { isMacPlatform } from "../../lib/utils";
 import { isElectron } from "../../env";
 import {
+  captureBareModifierFromKeyUp,
   captureSummonShortcutFromEvent,
   describeSummonRegistrationConflict,
   findSummonRegistration,
+  listBotShortcutValues,
   useSummonShortcuts,
 } from "../../uno2/useSummonShortcuts";
 import { useFluidBots } from "../../uno2/useUno2Data";
+import { BotShortcutPickerControl } from "../uno2/BotShortcutSection";
 import { formatSummonShortcutLabel } from "../uno2/summonBar.logic";
 import { BotMonogram, QuietButton } from "../uno2/uno2Layout";
 import { Button } from "../ui/button";
@@ -36,8 +39,8 @@ type RecordingTarget = "toggle" | "voice" | "screen" | `bot:${string}`;
 function defaultQuickBarShortcuts() {
   if (isMacPlatform(typeof navigator !== "undefined" ? navigator.platform : "")) {
     return {
-      toggle: "alt+space",
-      voice: "alt+shift+space",
+      toggle: "right-option",
+      voice: "",
       screen: "ctrl+shift+space",
     } as const;
   }
@@ -66,6 +69,7 @@ function ShortcutCaptureRow(props: {
   readonly onReset?: () => void;
 }) {
   const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const sawNonModRef = useRef(false);
   const [hint, setHint] = useState<string | null>(null);
 
   useEffect(() => {
@@ -73,6 +77,7 @@ function ShortcutCaptureRow(props: {
       setHint(null);
       return;
     }
+    sawNonModRef.current = false;
     buttonRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       event.preventDefault();
@@ -83,15 +88,30 @@ function ShortcutCaptureRow(props: {
           setHint(null);
           props.onCancelRecording();
         } else if (captured.reason === "needs-modifier") {
+          sawNonModRef.current = true;
           setHint(captured.message);
         }
         return;
       }
-      setHint(null);
+      sawNonModRef.current = true;
+      setHint(captured.warning ?? null);
       props.onChoose(captured.shortcut);
     };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (sawNonModRef.current) return;
+      const bareMod = captureBareModifierFromKeyUp(event);
+      if (!bareMod) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setHint(null);
+      props.onChoose(bareMod);
+    };
     window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+    };
   }, [props]);
 
   const displayLabel = props.shortcut ? formatSummonShortcutLabel(props.shortcut) : "";
@@ -231,7 +251,7 @@ export function SummonShortcutsSection(props: {
   const showVoice = matches("Hold to talk (voice)", shortcuts.voiceShortcut);
   const showScreen = matches("Ask about screen", shortcuts.screenShortcut);
   const visibleBots = bots.filter((bot) =>
-    matches(`Summon ${bot.name}`, shortcuts.botShortcuts[bot.id] ?? ""),
+    matches(`Summon ${bot.name}`, listBotShortcutValues(shortcuts.botShortcuts[bot.id]).join(" ")),
   );
 
   if (!showToggle && !showVoice && !showScreen && visibleBots.length === 0) {
@@ -243,16 +263,6 @@ export function SummonShortcutsSection(props: {
       ...shortcuts,
       ...patch,
     });
-  };
-
-  const setBotShortcut = (botId: string, shortcut: string) => {
-    const nextBots = { ...shortcuts.botShortcuts };
-    if (shortcut.trim()) {
-      nextBots[botId] = shortcut.trim().toLowerCase();
-    } else {
-      delete nextBots[botId];
-    }
-    updateConfig({ botShortcuts: nextBots });
   };
 
   const lastMs = state?.metrics.lastOpenMs;
@@ -299,10 +309,11 @@ export function SummonShortcutsSection(props: {
         {showToggle ? (
           <ShortcutCaptureRow
             testId="summon-row-toggle"
-            label="Open Quick Bar"
-            description="Toggle the floating bar at the top of your screen"
+            label="Quick Bar (tap open · hold talk)"
+            description="Tap to open or hide at the top of your screen; hold to speak and release to send"
             shortcut={shortcuts.toggleShortcut}
             defaultShortcut={defaults.toggle}
+            clearable
             warning={describeSummonRegistrationConflict(
               findSummonRegistration(registrations, { kind: "toggle" }),
               { bots, inAppConflicts: inAppByKey.get(shortcuts.toggleShortcut) ?? [] },
@@ -315,16 +326,18 @@ export function SummonShortcutsSection(props: {
               setRecording(null);
               updateConfig({ toggleShortcut: key });
             }}
+            onClear={() => updateConfig({ toggleShortcut: "" })}
             onReset={() => updateConfig({ toggleShortcut: defaults.toggle })}
           />
         ) : null}
         {showVoice ? (
           <ShortcutCaptureRow
             testId="summon-row-voice"
-            label="Hold to talk (voice)"
-            description="Hold to dictate, release to send straight to your bot"
+            label="Dedicated voice key (optional)"
+            description="Optional second shortcut that starts listening right away"
             shortcut={shortcuts.voiceShortcut}
             defaultShortcut={defaults.voice}
+            clearable
             warning={describeSummonRegistrationConflict(
               findSummonRegistration(registrations, { kind: "voice" }),
               { bots, inAppConflicts: inAppByKey.get(shortcuts.voiceShortcut) ?? [] },
@@ -337,6 +350,7 @@ export function SummonShortcutsSection(props: {
               setRecording(null);
               updateConfig({ voiceShortcut: key });
             }}
+            onClear={() => updateConfig({ voiceShortcut: "" })}
             onReset={() => updateConfig({ voiceShortcut: defaults.voice })}
           />
         ) : null}
@@ -366,38 +380,26 @@ export function SummonShortcutsSection(props: {
 
       {visibleBots.length > 0 ? (
         <SettingsSection title="Bot shortcuts">
-          {visibleBots.map((bot) => {
-            const shortcut = shortcuts.botShortcuts[bot.id] ?? "";
-            const targetKey: RecordingTarget = `bot:${bot.id}`;
-            return (
-              <ShortcutCaptureRow
-                key={bot.id}
-                testId={`summon-row-bot-${bot.id}`}
-                label={bot.name}
-                description={bot.role || "Opens Quick Bar directly on this bot"}
-                leading={<BotMonogram bot={bot} name={bot.name} size="sm" />}
-                shortcut={shortcut}
-                clearable
-                warning={
-                  shortcut
-                    ? describeSummonRegistrationConflict(
-                        findSummonRegistration(registrations, { kind: "bot", botId: bot.id }),
-                        { bots, inAppConflicts: inAppByKey.get(shortcut) ?? [] },
-                      )
-                    : null
-                }
-                disabled={saving || !shortcuts.enabled}
-                recording={recording === targetKey}
-                onStartRecording={() => setRecording(targetKey)}
-                onCancelRecording={() => setRecording(null)}
-                onChoose={(key) => {
-                  setRecording(null);
-                  setBotShortcut(bot.id, key);
-                }}
-                onClear={() => setBotShortcut(bot.id, "")}
-              />
-            );
-          })}
+          {visibleBots.map((bot) => (
+            <div
+              key={bot.id}
+              className="border-t border-border/60 px-4 py-2.5 first:border-t-0 sm:px-5"
+              data-testid={`summon-row-bot-${bot.id}`}
+            >
+              <div className="flex min-h-7 items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <BotMonogram bot={bot} name={bot.name} size="sm" />
+                  <div className="min-w-0">
+                    <div className="truncate text-[0.8125rem] text-foreground">{bot.name}</div>
+                    <div className="truncate text-xs text-muted-foreground">
+                      {bot.role || "Tap to open on this bot; hold to speak"}
+                    </div>
+                  </div>
+                </div>
+                <BotShortcutPickerControl bot={bot} />
+              </div>
+            </div>
+          ))}
         </SettingsSection>
       ) : null}
 

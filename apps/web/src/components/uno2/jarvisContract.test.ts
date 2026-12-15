@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildJarvisWorkspaceContext,
   describeComputerAction,
+  mergeBotAndSessionTurns,
   requiresActionConfirmation,
   resolveDelegatedBot,
 } from "./jarvisContract";
@@ -89,5 +90,22 @@ describe("buildJarvisWorkspaceContext", () => {
     expect(describeComputerAction({ type: "click_element", target: "Send", app: "Telegram" })).toBe(
       'Click "Send" in Telegram',
     );
+  });
+
+  it("merges real bot chat messages with Quick Bar turns and deduplicates repeats", () => {
+    const merged = mergeBotAndSessionTurns(
+      [
+        { id: "m1", seq: 1, sender: "user", text: "Проверь деплой" } as never,
+        { id: "m2", seq: 2, sender: "bot", text: "Деплой прошёл чисто." } as never,
+      ],
+      [
+        { role: "user", text: "Проверь деплой" },
+        { role: "user", text: "Открой почту" },
+        { role: "assistant", text: "Открываю Gmail. [Executed on Mac: Open https://mail.google.com -> OK]" },
+      ],
+    );
+    expect(merged).toHaveLength(4);
+    expect(merged[0]).toEqual({ role: "user", text: "Проверь деплой" });
+    expect(merged[3]?.text).toContain("https://mail.google.com");
   });
 });

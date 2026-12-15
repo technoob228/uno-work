@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  AUDIO_FALLBACK_JARVIS_MODEL,
   buildJarvisSystemPrompt,
+  DEFAULT_JARVIS_MODEL,
   JarvisDirectiveStreamParser,
   type JarvisStreamEvent,
+  streamJarvisGateway,
 } from "./jarvisStream.ts";
 
 describe("JarvisDirectiveStreamParser", () => {
@@ -205,5 +208,123 @@ describe("buildJarvisSystemPrompt", () => {
     expect(prompt).toContain("Deploy staging");
     expect(prompt).toContain("Approve DNS");
     expect(prompt).toContain("Microthread #7 paused on DNS check");
+    expect(prompt).toContain("https://mail.google.com");
+  });
+});
+
+describe("Jarvis @CARD & two-stage STT", () => {
+  it("parses @CARD choice and report lines right after @ANSWER", () => {
+    const parser = new JarvisDirectiveStreamParser({
+      defaultBotId: "cooper",
+      expectTranscript: false,
+    });
+    const events: JarvisStreamEvent[] = [
+      ...parser.push(
+        '@ANSWER\n@CARD {"kind":"choice","id":"c1","question":"Какую почту открыть?","options":[{"label":"Gmail","recommended":true},{"label":"Яндекс Почта"}]}\nВыбери почту ниже.',
+      ),
+      ...parser.flush(),
+    ];
+    expect(events[0]).toEqual({ type: "directive", directive: { kind: "answer" } });
+    expect(events[1]).toEqual({
+      type: "card",
+      card: {
+        kind: "choice",
+        id: "c1",
+        question: "Какую почту открыть?",
+        options: [{ label: "Gmail", recommended: true }, { label: "Яндекс Почта" }],
+      },
+    });
+    expect(events[2]).toEqual({ type: "delta", text: "Выбери почту ниже." });
+  });
+
+  it("uses two-stage Whisper STT before streaming text to DEFAULT_JARVIS_MODEL", async () => {
+    const seenUrls: string[] = [];
+    const seenModels: string[] = [];
+    const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      seenUrls.push(url);
+      if (url.endsWith("/audio/transcriptions")) {
+        return new Response(JSON.stringify({ text: "Открой почту в браузере" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      const parsedBody = JSON.parse(String(init?.body ?? "{}")) as { model?: string };
+      seenModels.push(parsedBody.model ?? "");
+      const sse = [
+        `data: ${JSON.stringify({ choices: [{ delta: { content: '@PLAN {"goal":"Open mail","done":true,"steps":[{"do":"open_url","url":"https://mail.google.com"}]}\nОткрываю Gmail.' } }] })}`,
+        "data: [DONE]",
+      ].join("\n\n") + "\n\n";
+      return new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }) as unknown as typeof fetch;
+
+    const events: JarvisStreamEvent[] = [];
+    const dec = new TextDecoder();
+    for await (const chunk of streamJarvisGateway({
+      baseUrl: "https://openrouter.ai/api/v1",
+      apiKey: "test-key",
+      payload: {
+        audioBase64: Buffer.from("fake-wav").toString("base64"),
+        audioMimeType: "audio/wav",
+        context: { activeBotId: "cooper", canControlMac: true },
+      },
+      fetchImpl: mockFetch,
+    })) {
+      const line = dec.decode(chunk).trim();
+      if (line.startsWith("data:")) {
+        events.push(JSON.parse(line.slice(5).trim()) as JarvisStreamEvent);
+      }
+    }
+
+    expect(seenUrls[0]).toContain("/audio/transcriptions");
+    expect(seenUrls[1]).toContain("/chat/completions");
+    expect(seenModels[0]).toBe(DEFAULT_JARVIS_MODEL);
+    expect(events[0]?.type).toBe("transcript");
+    if (events[0]?.type === "transcript") {
+      expect(events[0].text).toBe("Открой почту в браузере");
+      expect(typeof events[0].sttMs).toBe("number");
+    }
+    const done = events.find((e) => e.type === "done");
+    expect(done?.type).toBe("done");
+    if (done?.type === "done") {
+      expect(typeof done.sttMs).toBe("number");
+    }
+  });
+
+  it("falls back to direct multimodal audio when /audio/transcriptions fails", async () => {
+    const seenModels: string[] = [];
+    const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/audio/transcriptions")) {
+        return new Response("upstream down", { status: 502 });
+      }
+      const parsedBody = JSON.parse(String(init?.body ?? "{}")) as { model?: string };
+      seenModels.push(parsedBody.model ?? "");
+      const sse =
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "@TRANSCRIPT Привет\n@ANSWER\nПривет!" } }] })}\n\ndata: [DONE]\n\n`;
+      return new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }) as unknown as typeof fetch;
+
+    const events: JarvisStreamEvent[] = [];
+    const dec = new TextDecoder();
+    for await (const chunk of streamJarvisGateway({
+      baseUrl: "https://openrouter.ai/api/v1",
+      apiKey: "test-key",
+      payload: {
+        audioBase64: Buffer.from("fake-wav").toString("base64"),
+        audioMimeType: "audio/wav",
+        context: { activeBotId: "cooper" },
+      },
+      fetchImpl: mockFetch,
+    })) {
+      const line = dec.decode(chunk).trim();
+      if (line.startsWith("data:")) {
+        events.push(JSON.parse(line.slice(5).trim()) as JarvisStreamEvent);
+      }
+    }
+
+    expect(seenModels[0]).toBe(AUDIO_FALLBACK_JARVIS_MODEL);
+    expect(events.some((e) => e.type === "transcript" && e.text === "Привет")).toBe(true);
+    expect(events.some((e) => e.type === "delta" && e.text === "Привет!")).toBe(true);
   });
 });

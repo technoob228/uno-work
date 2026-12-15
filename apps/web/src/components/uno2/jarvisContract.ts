@@ -20,7 +20,7 @@ import type {
 } from "@t3tools/contracts";
 
 import { isActiveBotTask } from "../../uno2/fluidBotsClient";
-import type { BotInboxItem, BotProfile, BotTask } from "../../uno2/types";
+import type { BotInboxItem, BotMessage, BotProfile, BotTask } from "../../uno2/types";
 
 export interface JarvisContextBot {
   readonly id: string;
@@ -58,6 +58,50 @@ export interface JarvisWorkspaceContext {
   readonly orchestratorState?: string;
 }
 
+export interface JarvisExecutedStepSummary {
+  readonly summary: string;
+  readonly ok: boolean;
+  readonly error?: string;
+  readonly permission?: string;
+}
+
+export interface JarvisLoopContinuation {
+  readonly goal: string;
+  readonly round: number;
+  readonly executedSteps: readonly JarvisExecutedStepSummary[];
+}
+
+export interface JarvisRichCardLink {
+  readonly label: string;
+  readonly url: string;
+  readonly description?: string;
+}
+
+export interface JarvisRichCardOption {
+  readonly label: string;
+  readonly value?: string;
+  readonly description?: string;
+  readonly recommended?: boolean;
+}
+
+export type JarvisRichCard =
+  | {
+      readonly kind: "choice";
+      readonly id: string;
+      readonly question: string;
+      readonly options: readonly JarvisRichCardOption[];
+    }
+  | {
+      readonly kind: "report";
+      readonly id: string;
+      readonly title: string;
+      readonly summary?: string;
+      readonly items?: readonly string[];
+      readonly links?: readonly JarvisRichCardLink[];
+      readonly imageUrl?: string;
+      readonly imageAlt?: string;
+    };
+
 export type JarvisDirective =
   | { readonly kind: "answer" }
   | {
@@ -77,11 +121,87 @@ export type JarvisDirective =
 
 export type JarvisStreamEvent =
   | { readonly type: "meta"; readonly model: string; readonly ttftMs: number }
-  | { readonly type: "transcript"; readonly text: string }
+  | { readonly type: "transcript"; readonly text: string; readonly sttMs?: number }
   | { readonly type: "directive"; readonly directive: JarvisDirective }
+  | { readonly type: "card"; readonly card: JarvisRichCard }
   | { readonly type: "delta"; readonly text: string }
-  | { readonly type: "done"; readonly totalMs: number; readonly ttftMs: number | null }
+  | {
+      readonly type: "done";
+      readonly totalMs: number;
+      readonly ttftMs: number | null;
+      readonly sttMs?: number | null;
+    }
   | { readonly type: "error"; readonly message: string };
+
+const JARVIS_TURNS_STORAGE_PREFIX = "uno-work:summon:turns:";
+const MAX_PERSISTED_TURNS = 16;
+
+export function readPersistedJarvisTurns(botId: string | null): readonly JarvisContextTurn[] {
+  if (!botId || typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(`${JARVIS_TURNS_STORAGE_PREFIX}${botId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is JarvisContextTurn =>
+          Boolean(item) &&
+          typeof item === "object" &&
+          ((item as { role?: unknown }).role === "user" ||
+            (item as { role?: unknown }).role === "assistant") &&
+          typeof (item as { text?: unknown }).text === "string" &&
+          (item as { text: string }).text.trim().length > 0,
+      )
+      .slice(-MAX_PERSISTED_TURNS);
+  } catch {
+    return [];
+  }
+}
+
+export function writePersistedJarvisTurns(
+  botId: string | null,
+  turns: readonly JarvisContextTurn[],
+): void {
+  if (!botId || typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      `${JARVIS_TURNS_STORAGE_PREFIX}${botId}`,
+      JSON.stringify(turns.slice(-MAX_PERSISTED_TURNS)),
+    );
+  } catch {
+    // ignore quota errors
+  }
+}
+
+/**
+ * Merges the bot's real Work conversation history with Quick Bar session turns
+ * (including Mac action execution records) while deduplicating adjacent repeats.
+ */
+export function mergeBotAndSessionTurns(
+  botMessages: readonly BotMessage[],
+  sessionTurns: readonly JarvisContextTurn[],
+): readonly JarvisContextTurn[] {
+  const fromBot: JarvisContextTurn[] = [];
+  for (const msg of botMessages.slice(-10)) {
+    const text = msg.text.trim();
+    if (!text) continue;
+    const role: "user" | "assistant" = msg.sender === "user" ? "user" : "assistant";
+    fromBot.push({ role, text: text.slice(0, 1400) });
+  }
+  const merged: JarvisContextTurn[] = [...fromBot];
+  for (const turn of sessionTurns.slice(-MAX_PERSISTED_TURNS)) {
+    const clean = turn.text.trim();
+    if (!clean) continue;
+    const duplicate = merged.some(
+      (existing) => existing.role === turn.role && existing.text.trim() === clean,
+    );
+    if (!duplicate) {
+      merged.push({ role: turn.role, text: clean.slice(0, 1600) });
+    }
+  }
+  return merged.slice(-MAX_PERSISTED_TURNS);
+}
 
 /**
  * Extension hook for the microthread orchestrator: supplies live cross-thread
@@ -219,7 +339,7 @@ export function buildJarvisWorkspaceContext(input: {
     bots,
     activeTasks: activeTasks.slice(0, 12),
     needsYou: needsYou.slice(0, 10),
-    recentTurns: input.recentTurns.slice(-6),
+    recentTurns: input.recentTurns.slice(-MAX_PERSISTED_TURNS),
     ...(orchestratorState ? { orchestratorState } : {}),
   };
 }
@@ -286,21 +406,29 @@ export async function streamJarvisRequest(
     readonly sourceTitle?: string;
     readonly model?: string;
     readonly context: JarvisWorkspaceContext;
+    readonly continuation?: JarvisLoopContinuation;
   },
   handlers: {
     readonly onMeta?: (meta: { readonly model: string; readonly ttftMs: number }) => void;
-    readonly onTranscript?: (text: string) => void;
+    readonly onTranscript?: (text: string, sttMs?: number) => void;
     readonly onDirective?: (directive: JarvisDirective) => void;
+    readonly onCard?: (card: JarvisRichCard) => void;
     readonly onDelta?: (text: string) => void;
-    readonly onDone?: (stats: { readonly totalMs: number; readonly ttftMs: number | null }) => void;
+    readonly onDone?: (stats: {
+      readonly totalMs: number;
+      readonly ttftMs: number | null;
+      readonly sttMs: number | null;
+    }) => void;
     readonly signal?: AbortSignal;
   },
 ): Promise<{
   readonly directive: JarvisDirective;
   readonly text: string;
   readonly transcript: string;
+  readonly cards: readonly JarvisRichCard[];
   readonly model: string;
   readonly ttftMs: number | null;
+  readonly sttMs: number | null;
   readonly totalMs: number;
 }> {
   const startedAt = Date.now();
@@ -320,8 +448,10 @@ export async function streamJarvisRequest(
   let directive: JarvisDirective = { kind: "answer" };
   let fullText = "";
   let transcript = "";
-  let model = "google/gemini-2.5-flash-lite";
+  const cards: JarvisRichCard[] = [];
+  let model = "anthropic/claude-haiku-5.5";
   let ttftMs: number | null = null;
+  let sttMs: number | null = null;
   let totalMs = 0;
 
   const reader = response.body.getReader();
@@ -353,17 +483,22 @@ export async function streamJarvisRequest(
           handlers.onMeta?.({ model: event.model, ttftMs: event.ttftMs });
         } else if (event.type === "transcript") {
           transcript = event.text;
-          handlers.onTranscript?.(event.text);
+          if (typeof event.sttMs === "number") sttMs = event.sttMs;
+          handlers.onTranscript?.(event.text, event.sttMs);
         } else if (event.type === "directive") {
           directive = event.directive;
           handlers.onDirective?.(event.directive);
+        } else if (event.type === "card") {
+          cards.push(event.card);
+          handlers.onCard?.(event.card);
         } else if (event.type === "delta") {
           fullText += event.text;
           handlers.onDelta?.(event.text);
         } else if (event.type === "done") {
           totalMs = event.totalMs;
           if (event.ttftMs !== null) ttftMs = event.ttftMs;
-          handlers.onDone?.({ totalMs: event.totalMs, ttftMs });
+          if (typeof event.sttMs === "number") sttMs = event.sttMs;
+          handlers.onDone?.({ totalMs: event.totalMs, ttftMs, sttMs });
         } else if (event.type === "error") {
           throw new Error(event.message);
         }
@@ -381,8 +516,10 @@ export async function streamJarvisRequest(
     directive,
     text: fullText.trim(),
     transcript,
+    cards,
     model,
     ttftMs,
+    sttMs,
     totalMs: totalMs || Date.now() - startedAt,
   };
 }

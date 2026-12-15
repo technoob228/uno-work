@@ -25,12 +25,21 @@ import { audioFormatFromMime, supportsNativeAudioVision } from "./unoPerceive.ts
 import { normalizeScreenMimeType } from "./unoScreenDescribe.ts";
 import { resolveUnoGatewayCredentials } from "./unoStageGateway.ts";
 
-/** Benchmarked at ~715 ms TTFT on text and native audio+vision streaming. */
-export const DEFAULT_JARVIS_MODEL = "google/gemini-2.5-flash-lite";
+/**
+ * Fast, genuinely smart default model for Jarvis text/vision/planning (~530 ms TTFT).
+ * Voice is transcribed first via Whisper (`openai/whisper-large-v3`) so this model
+ * always receives clean text and never drops transcripts or multi-turn memory.
+ */
+export const DEFAULT_JARVIS_MODEL = "anthropic/claude-haiku-5.5";
+/** Multimodal fallback used only if `/audio/transcriptions` is unavailable. */
+export const AUDIO_FALLBACK_JARVIS_MODEL = "google/gemini-2.5-flash-lite";
+export const JARVIS_STT_MODEL = "openai/whisper-large-v3";
 export const JARVIS_STREAM_PATH = "/api/uno/jarvis/stream";
 
-const STREAM_TIMEOUT_MS = 28_000;
+const STREAM_TIMEOUT_MS = 32_000;
+const STT_TIMEOUT_MS = 20_000;
 const MAX_TEXT_CHARS = 12_000;
+const MAX_RECENT_TURNS = 16;
 
 export interface JarvisContextBot {
   readonly id: string;
@@ -69,6 +78,19 @@ export interface JarvisWorkspaceContextPayload {
   readonly orchestratorState?: string | undefined;
 }
 
+export interface JarvisExecutedStepSummary {
+  readonly summary: string;
+  readonly ok: boolean;
+  readonly error?: string | undefined;
+  readonly permission?: string | undefined;
+}
+
+export interface JarvisLoopContinuation {
+  readonly goal: string;
+  readonly round: number;
+  readonly executedSteps: readonly JarvisExecutedStepSummary[];
+}
+
 export interface JarvisStreamRequestPayload {
   readonly text?: string | undefined;
   readonly audioBase64?: string | undefined;
@@ -78,7 +100,40 @@ export interface JarvisStreamRequestPayload {
   readonly sourceTitle?: string | undefined;
   readonly model?: string | undefined;
   readonly context?: JarvisWorkspaceContextPayload | undefined;
+  /** Present on observe → plan → act → observe loop iterations after executing a step. */
+  readonly continuation?: JarvisLoopContinuation | undefined;
 }
+
+export interface JarvisRichCardLink {
+  readonly label: string;
+  readonly url: string;
+  readonly description?: string | undefined;
+}
+
+export interface JarvisRichCardOption {
+  readonly label: string;
+  readonly value?: string | undefined;
+  readonly description?: string | undefined;
+  readonly recommended?: boolean | undefined;
+}
+
+export type JarvisRichCard =
+  | {
+      readonly kind: "choice";
+      readonly id: string;
+      readonly question: string;
+      readonly options: readonly JarvisRichCardOption[];
+    }
+  | {
+      readonly kind: "report";
+      readonly id: string;
+      readonly title: string;
+      readonly summary?: string | undefined;
+      readonly items?: readonly string[] | undefined;
+      readonly links?: readonly JarvisRichCardLink[] | undefined;
+      readonly imageUrl?: string | undefined;
+      readonly imageAlt?: string | undefined;
+    };
 
 export type JarvisDirective =
   | { readonly kind: "answer" }
@@ -99,10 +154,16 @@ export type JarvisDirective =
 
 export type JarvisStreamEvent =
   | { readonly type: "meta"; readonly model: string; readonly ttftMs: number }
-  | { readonly type: "transcript"; readonly text: string }
+  | { readonly type: "transcript"; readonly text: string; readonly sttMs?: number | undefined }
   | { readonly type: "directive"; readonly directive: JarvisDirective }
+  | { readonly type: "card"; readonly card: JarvisRichCard }
   | { readonly type: "delta"; readonly text: string }
-  | { readonly type: "done"; readonly totalMs: number; readonly ttftMs: number | null }
+  | {
+      readonly type: "done";
+      readonly totalMs: number;
+      readonly ttftMs: number | null;
+      readonly sttMs?: number | null | undefined;
+    }
   | { readonly type: "error"; readonly message: string };
 
 function cleanTranscriptText(raw: string): string {
@@ -209,6 +270,8 @@ function normalizeComputerPlan(raw: Record<string, unknown>): DesktopComputerPla
   const rawSteps = Array.isArray(raw["steps"]) ? raw["steps"] : [];
   if (rawSteps.length === 0) return null;
   const planApp = trimString(raw["app"], 120) || undefined;
+  const goal = trimString(raw["goal"], 240) || undefined;
+  const done = typeof raw["done"] === "boolean" ? raw["done"] : undefined;
   const steps: DesktopComputerAction[] = [];
   for (const step of rawSteps.slice(0, 8)) {
     if (!step || typeof step !== "object") continue;
@@ -220,8 +283,80 @@ function normalizeComputerPlan(raw: Record<string, unknown>): DesktopComputerPla
   return {
     planId,
     ...(planApp ? { app: planApp } : {}),
+    ...(goal ? { goal } : {}),
+    ...(done !== undefined ? { done } : {}),
     steps,
   };
+}
+
+function normalizeRichCard(raw: Record<string, unknown>): JarvisRichCard | null {
+  const kind = trimString(raw["kind"], 30).toLowerCase();
+  const id = trimString(raw["id"], 80) || `card-${Date.now()}`;
+  if (kind === "choice") {
+    const question = trimString(raw["question"] ?? raw["title"], 300);
+    const rawOpts = Array.isArray(raw["options"]) ? raw["options"] : [];
+    const options: JarvisRichCardOption[] = [];
+    for (const item of rawOpts.slice(0, 6)) {
+      if (typeof item === "string" && item.trim()) {
+        options.push({ label: item.trim().slice(0, 120) });
+      } else if (item && typeof item === "object") {
+        const rec = item as Record<string, unknown>;
+        const label = trimString(rec["label"] ?? rec["title"], 120);
+        if (!label) continue;
+        const value = trimString(rec["value"], 240) || undefined;
+        const description = trimString(rec["description"], 200) || undefined;
+        const recommended = rec["recommended"] === true ? true : undefined;
+        options.push({
+          label,
+          ...(value ? { value } : {}),
+          ...(description ? { description } : {}),
+          ...(recommended ? { recommended } : {}),
+        });
+      }
+    }
+    if (!question || options.length === 0) return null;
+    return { kind: "choice", id, question, options };
+  }
+
+  if (kind === "report" || kind === "links" || kind === "image" || kind === "list") {
+    const title = trimString(raw["title"], 200) || "Preview";
+    const summary = trimString(raw["summary"], 400) || undefined;
+    const rawItems = Array.isArray(raw["items"]) ? raw["items"] : [];
+    const items = rawItems
+      .map((entry) => trimString(entry, 240))
+      .filter((entry) => entry.length > 0)
+      .slice(0, 8);
+    const rawLinks = Array.isArray(raw["links"]) ? raw["links"] : [];
+    const links: JarvisRichCardLink[] = [];
+    for (const item of rawLinks.slice(0, 6)) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as Record<string, unknown>;
+      const url = trimString(rec["url"] ?? rec["href"], 1500);
+      if (!url || !/^https?:\/\//i.test(url)) continue;
+      const label = trimString(rec["label"] ?? rec["title"], 120) || url;
+      const description = trimString(rec["description"], 180) || undefined;
+      links.push({ label, url, ...(description ? { description } : {}) });
+    }
+    const rawImage = trimString(raw["imageUrl"] ?? raw["image"], 1500);
+    const imageUrl =
+      rawImage && (/^https?:\/\//i.test(rawImage) || rawImage.startsWith("data:image/"))
+        ? rawImage
+        : undefined;
+    const imageAlt = trimString(raw["imageAlt"] ?? raw["alt"], 160) || undefined;
+    if (!summary && items.length === 0 && links.length === 0 && !imageUrl) return null;
+    return {
+      kind: "report",
+      id,
+      title,
+      ...(summary ? { summary } : {}),
+      ...(items.length > 0 ? { items } : {}),
+      ...(links.length > 0 ? { links } : {}),
+      ...(imageUrl ? { imageUrl } : {}),
+      ...(imageAlt ? { imageAlt } : {}),
+    };
+  }
+
+  return null;
 }
 
 export function buildJarvisSystemPrompt(
@@ -229,36 +364,50 @@ export function buildJarvisSystemPrompt(
   options: { readonly hasAudio: boolean; readonly hasImage: boolean },
 ): string {
   const lines: string[] = [
-    "You are Jarvis, the instant voice/text front-end of Uno Work on desktop.",
-    "Be concise, natural, smart, and fast. Always respond in the user's language (Russian if they speak/write Russian, English if English).",
+    "You are Jarvis, the fast, genuinely smart voice/text front-end of Uno Work on desktop.",
+    "You are part of an ongoing real conversation with the user inside their active bot. ALWAYS read and rely on the previous turns (including `[Executed on Mac: ...]` results) so follow-ups like 'почему ты ничего не сделал?' or 'открой вторую' make full sense.",
+    "Be concise, natural, smart, and helpful. Always respond in the user's language (Russian if they speak/write Russian, English if English).",
     "",
-    "OUTPUT PROTOCOL (strict — never wrap in markdown code fences):",
+    "OUTPUT PROTOCOL (strict — never wrap directives in markdown code fences):",
   ];
 
   if (options.hasAudio) {
     lines.push(
       "Line 1 MUST be: @TRANSCRIPT <exact verbatim words the user spoke, plain text only, NO timestamps like 00:00>",
-      "Line 2 MUST be ONE directive line from below, followed on Line 3+ by your concise prose response:",
+      "Line 2 MUST be ONE directive line from below, optionally followed by @CARD {...}, then your concise prose response:",
     );
   } else {
-    lines.push("Line 1 MUST be ONE directive line from below, followed on Line 2+ by your concise prose response:");
+    lines.push(
+      "Line 1 MUST be ONE directive line from below, optionally followed by @CARD {...}, then your concise prose response:",
+    );
   }
 
   lines.push(
     "1) @ANSWER",
-    "   Use for direct questions, quick math/translations/advice, explaining the screen, OR status questions about the user's bots and tasks (e.g. 'what's going on?', 'что там у меня происходит?'). Answer directly from WORKSPACE CONTEXT and/or the attached screen in 1–4 short, helpful sentences.",
-    '2) @DELEGATE {"botId":"<id>","task":"<clear task>","screenSummary":"<brief factual screen context if image attached, else empty>"}',
-    "   Use when the user asks a specific bot to do something ('скажи Куперу сделать X', 'ask Uno to…') OR asks for multi-step/tool work (coding, editing files, searching repos/inbox/memory, deploying, creating apps/sites, reminders, deep research). Pick the exact botId from WORKSPACE CONTEXT if the user named one; otherwise use the active botId. On the next line write a crisp 1-sentence acknowledgement saying which bot took it.",
+    "   Use for conversation, direct questions, follow-ups, quick math/translations/advice, explaining the screen, OR status questions about the user's bots and tasks (e.g. 'what's going on?', 'что там у меня происходит?'). Answer directly from the conversation history, WORKSPACE CONTEXT, and/or attached screen in 1–4 crisp sentences.",
+    '2) @DELEGATE {"botId":"<id>","task":"<clear self-contained task including relevant prior context>","screenSummary":"<brief factual screen context if image attached, else empty>"}',
+    "   Use when the user asks a specific bot to do work ('скажи Куперу сделать X', 'ask Uno to…') OR asks for deep/background work (coding, editing files, searching repos/inbox/memory, deploying, creating apps/sites, reminders, deep research). Pick the exact botId from WORKSPACE CONTEXT if the user named one; otherwise use the active botId. On the next line write a crisp 1-sentence acknowledgement saying which bot took it.",
   );
 
   if (context?.canControlMac) {
     lines.push(
       '3) @ACTION {"type":"open_app"|"open_url"|"focus_window"|"type_text"|"press_key"|"click_element","app":"<mac app>","url":"<https://...>","text":"<for type_text>","key":"<for press_key>","modifiers":["command"],"target":"<button/field label>","confirm":false,"reason":"<short reason>"}',
-      '4) @PLAN {"plan_id":"p1","app":"<mac app>","steps":[{"do":"focus_app","app":"..."},{"do":"press","target":{"role":"button","name":"..."}},{"do":"type","text":"..."},{"do":"press","target":{"role":"button","name":"Send"},"risk":"irreversible"}]}',
-      "   Use @ACTION for a single Mac UI action ('открой Safari', 'открой https://uno.place', 'впиши привет', 'нажми кнопку Send') or @PLAN for a 2–5 step sequence ('открой Заметки и впиши Привет', 'нажми Reply и впиши Ок').",
+      '4) @PLAN {"plan_id":"p1","goal":"<end goal>","done":true|false,"app":"<mac app>","steps":[{"do":"open_url","url":"https://mail.google.com"}]}',
+      "   SMART SHORTCUTS FIRST: Whenever the user asks to open a browser and go to a web service or website (e.g. 'открой браузер и зайди на почту' → https://mail.google.com, 'Яндекс почта' → https://mail.yandex.ru, 'календарь' → https://calendar.google.com, 'гитхаб' → https://github.com, 'YouTube' → https://youtube.com), use `open_url` directly with `done: true` — NEVER just open an empty browser app and stop!",
+      "   MULTI-STEP LOOP: For goals requiring observation between steps (e.g. open an app, inspect its UI, then click/type), emit the first step(s) with `done: false` — the client will execute them, inspect the resulting window (app + AX tree + screen if needed), and call you right back with the observation so you can finish the goal. Set `done: true` once these steps finish the goal.",
+      context.accessibilityGranted === false
+        ? "   ACCESSIBILITY STATUS: Accessibility is currently OFF on this Mac. `open_url` and `open_app` work right now without Accessibility! Do NOT emit `click_element`, `type_text`, or `press_key` unless truly required — if a task requires clicking/typing inside an app and cannot be done with `open_url`/`open_app`, use @ANSWER to explain clearly in 1 sentence that Accessibility permission is needed (and do NOT blindly reopen the app)."
+        : "   ACCESSIBILITY STATUS: Accessibility is GRANTED — you can click elements, type text, press keys, and inspect the active window UI tree.",
       "   SAFETY: NEVER target Terminal/shell or password/payment fields. Set confirm=true (or risk='irreversible') for ANY irreversible action (Send/Отправить/Submit/Delete/Удалить/Pay/Оплатить/Publish/Опубликовать/Close/Quit, Return/Enter in a chat or form). On the next line write a crisp 1-sentence note.",
     );
   }
+
+  lines.push(
+    'OPTIONAL RICH CARD (place on the line right after the directive when structured choices, links, or a short visual summary make the answer genuinely better):',
+    '   @CARD {"kind":"choice","question":"<short question>","options":[{"label":"<option>","recommended":true},{"label":"<option 2>"}]}',
+    '   @CARD {"kind":"report","title":"<short title>","summary":"<1 line>","items":["<bullet 1>","<bullet 2>"],"links":[{"label":"<site>","url":"https://..."}]}',
+    "   Use @CARD sparingly: when offering 2–4 concrete next choices (e.g. which mail provider, which bot/action) or presenting clickable links / a compact summary list.",
+  );
 
   lines.push("", "WORKSPACE CONTEXT:");
   if (context?.frontmostApp) {
@@ -327,6 +476,7 @@ export class JarvisDirectiveStreamParser {
   private readonly expectTranscript: boolean;
   private buffer = "";
   private directiveResolved = false;
+  private awaitingOptionalCard = false;
   private transcriptParts: string[] = [];
   private transcriptFlushed = false;
 
@@ -344,21 +494,53 @@ export class JarvisDirectiveStreamParser {
     }
   }
 
+  private drainOptionalCard(events: JarvisStreamEvent[]): boolean {
+    while (this.awaitingOptionalCard) {
+      const trimmedStart = this.buffer.trimStart();
+      if (!trimmedStart) return true;
+      if (!trimmedStart.startsWith("@")) {
+        this.awaitingOptionalCard = false;
+        events.push({ type: "delta", text: this.buffer });
+        this.buffer = "";
+        return false;
+      }
+      const nlIdx = this.buffer.indexOf("\n");
+      if (nlIdx === -1) {
+        return true;
+      }
+      const line = this.buffer.slice(0, nlIdx).trim();
+      this.buffer = this.buffer.slice(nlIdx + 1);
+      if (!line) continue;
+      if (line.startsWith("@CARD")) {
+        const card = this.parseCardLine(line.slice("@CARD".length).trim());
+        if (card) events.push({ type: "card", card });
+        continue;
+      }
+      this.awaitingOptionalCard = false;
+      events.push({ type: "delta", text: line + (this.buffer ? `\n${this.buffer}` : "") });
+      this.buffer = "";
+      return false;
+    }
+    return false;
+  }
+
   push(chunk: string): JarvisStreamEvent[] {
     if (!chunk) return [];
-    if (this.directiveResolved) {
+    if (this.directiveResolved && !this.awaitingOptionalCard) {
       return [{ type: "delta", text: chunk }];
     }
 
     this.buffer += chunk;
     const events: JarvisStreamEvent[] = [];
 
+    if (this.directiveResolved && this.awaitingOptionalCard) {
+      this.drainOptionalCard(events);
+      return events;
+    }
+
     while (!this.directiveResolved) {
       const nlIdx = this.buffer.indexOf("\n");
       if (nlIdx === -1) {
-        // Only bail out early when we are NOT expecting a voice transcript line;
-        // for audio inputs the model may emit plain spoken text on line 1 followed
-        // by `@ANSWER` / `@DELEGATE` / `@ACTION` on line 2.
         const trimmedStart = this.buffer.trimStart();
         if (!this.expectTranscript && trimmedStart.length >= 2 && !trimmedStart.startsWith("@")) {
           this.directiveResolved = true;
@@ -384,6 +566,13 @@ export class JarvisDirectiveStreamParser {
         continue;
       }
 
+      if (rawLine.startsWith("@CARD")) {
+        this.flushTranscriptIfPending(events);
+        const card = this.parseCardLine(rawLine.slice("@CARD".length).trim());
+        if (card) events.push({ type: "card", card });
+        continue;
+      }
+
       if (rawLine.startsWith("@ANSWER")) {
         this.flushTranscriptIfPending(events);
         this.directiveResolved = true;
@@ -391,10 +580,13 @@ export class JarvisDirectiveStreamParser {
         const inlineRest = rawLine.slice("@ANSWER".length).trim();
         if (inlineRest) {
           events.push({ type: "delta", text: inlineRest });
-        }
-        if (this.buffer) {
-          events.push({ type: "delta", text: this.buffer });
-          this.buffer = "";
+          if (this.buffer) {
+            events.push({ type: "delta", text: this.buffer });
+            this.buffer = "";
+          }
+        } else {
+          this.awaitingOptionalCard = true;
+          this.drainOptionalCard(events);
         }
         break;
       }
@@ -404,10 +596,8 @@ export class JarvisDirectiveStreamParser {
         this.directiveResolved = true;
         const directive = this.parseDelegateLine(rawLine.slice("@DELEGATE".length).trim());
         events.push({ type: "directive", directive });
-        if (this.buffer) {
-          events.push({ type: "delta", text: this.buffer });
-          this.buffer = "";
-        }
+        this.awaitingOptionalCard = true;
+        this.drainOptionalCard(events);
         break;
       }
 
@@ -416,10 +606,8 @@ export class JarvisDirectiveStreamParser {
         this.directiveResolved = true;
         const directive = this.parseActionLine(rawLine.slice("@ACTION".length).trim());
         events.push({ type: "directive", directive });
-        if (this.buffer) {
-          events.push({ type: "delta", text: this.buffer });
-          this.buffer = "";
-        }
+        this.awaitingOptionalCard = true;
+        this.drainOptionalCard(events);
         break;
       }
 
@@ -428,16 +616,11 @@ export class JarvisDirectiveStreamParser {
         this.directiveResolved = true;
         const directive = this.parsePlanLine(rawLine.slice("@PLAN".length).trim());
         events.push({ type: "directive", directive });
-        if (this.buffer) {
-          events.push({ type: "delta", text: this.buffer });
-          this.buffer = "";
-        }
+        this.awaitingOptionalCard = true;
+        this.drainOptionalCard(events);
         break;
       }
 
-      // If audio was attached and line does not start with a directive, keep accumulating
-      // spoken transcript lines (models sometimes split multi-sentence speech with timestamps
-      // across 2+ lines before emitting @ANSWER / @DELEGATE / @ACTION / @PLAN).
       if (this.expectTranscript) {
         const cleaned = cleanTranscriptText(rawLine);
         if (cleaned) {
@@ -446,7 +629,6 @@ export class JarvisDirectiveStreamParser {
         continue;
       }
 
-      // Unexpected first line without @ directive → treat gracefully as direct answer.
       this.directiveResolved = true;
       events.push({ type: "directive", directive: { kind: "answer" } });
       events.push({ type: "delta", text: rawLine + (this.buffer ? `\n${this.buffer}` : "") });
@@ -462,6 +644,19 @@ export class JarvisDirectiveStreamParser {
     const remaining = this.buffer.trim();
     this.buffer = "";
 
+    if (this.directiveResolved && this.awaitingOptionalCard) {
+      this.awaitingOptionalCard = false;
+      if (remaining.startsWith("@CARD")) {
+        const card = this.parseCardLine(remaining.slice("@CARD".length).trim());
+        if (card) events.push({ type: "card", card });
+        return events;
+      }
+      if (remaining) {
+        events.push({ type: "delta", text: remaining });
+      }
+      return events;
+    }
+
     if (!this.directiveResolved) {
       if (remaining.startsWith("@TRANSCRIPT")) {
         const text = cleanTranscriptText(remaining.slice("@TRANSCRIPT".length));
@@ -469,6 +664,14 @@ export class JarvisDirectiveStreamParser {
         this.flushTranscriptIfPending(events);
         this.directiveResolved = true;
         events.push({ type: "directive", directive: { kind: "answer" } });
+        return events;
+      }
+      if (remaining.startsWith("@CARD")) {
+        this.flushTranscriptIfPending(events);
+        this.directiveResolved = true;
+        events.push({ type: "directive", directive: { kind: "answer" } });
+        const card = this.parseCardLine(remaining.slice("@CARD".length).trim());
+        if (card) events.push({ type: "card", card });
         return events;
       }
       if (remaining.startsWith("@DELEGATE")) {
@@ -581,6 +784,20 @@ export class JarvisDirectiveStreamParser {
     return { kind: "answer" };
   }
 
+  private parseCardLine(payload: string): JarvisRichCard | null {
+    const jsonStart = payload.indexOf("{");
+    const jsonEnd = payload.lastIndexOf("}");
+    if (jsonStart >= 0 && jsonEnd > jsonStart) {
+      try {
+        const parsed = JSON.parse(payload.slice(jsonStart, jsonEnd + 1)) as Record<string, unknown>;
+        return normalizeRichCard(parsed);
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+
   get hasTranscript(): boolean {
     return this.expectTranscript && this.transcriptFlushed;
   }
@@ -588,6 +805,95 @@ export class JarvisDirectiveStreamParser {
 
 function encodeSse(event: JarvisStreamEvent): Uint8Array {
   return new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`);
+}
+
+function extensionForAudioFormat(format: string): string {
+  const clean = format.toLowerCase();
+  if (clean === "mp3" || clean === "wav" || clean === "ogg" || clean === "m4a" || clean === "mp4" || clean === "flac") {
+    return clean;
+  }
+  return "webm";
+}
+
+async function transcribeAudioForJarvis(input: {
+  readonly baseUrl: string;
+  readonly apiKey: string;
+  readonly audioBase64: string;
+  readonly audioMimeType?: string | undefined;
+  readonly fetchImpl: typeof fetch;
+}): Promise<{ readonly text: string; readonly sttMs: number } | null> {
+  const startedAt = Date.now();
+  const cleanAudio = input.audioBase64.replace(/\s+/g, "");
+  if (!cleanAudio) return null;
+  const format = audioFormatFromMime(input.audioMimeType);
+  const normalizedBase = input.baseUrl.replace(/\/+$/, "");
+  const isOpenRouter = /openrouter\.ai/i.test(normalizedBase);
+
+  try {
+    let response: Response;
+    if (isOpenRouter) {
+      response = await input.fetchImpl(`${normalizedBase}/audio/transcriptions`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json",
+          authorization: `Bearer ${input.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: JARVIS_STT_MODEL,
+          input_audio: {
+            data: cleanAudio,
+            format,
+          },
+        }),
+        signal: AbortSignal.timeout(STT_TIMEOUT_MS),
+      });
+    } else {
+      const bytes = Uint8Array.from(Buffer.from(cleanAudio, "base64"));
+      if (bytes.byteLength === 0) return null;
+      const ext = extensionForAudioFormat(format);
+      const form = new FormData();
+      form.append(
+        "file",
+        new Blob([bytes], { type: input.audioMimeType || `audio/${ext}` }),
+        `voice.${ext}`,
+      );
+      form.append("model", JARVIS_STT_MODEL);
+      form.append("response_format", "json");
+      response = await input.fetchImpl(`${normalizedBase}/audio/transcriptions`, {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          authorization: `Bearer ${input.apiKey}`,
+        },
+        body: form,
+        signal: AbortSignal.timeout(STT_TIMEOUT_MS),
+      });
+    }
+    if (!response.ok) return null;
+    const parsed = (await response.json().catch(() => null)) as { text?: unknown } | null;
+    const text = typeof parsed?.text === "string" ? cleanTranscriptText(parsed.text) : "";
+    if (!text) return null;
+    return { text, sttMs: Date.now() - startedAt };
+  } catch {
+    return null;
+  }
+}
+
+function formatContinuationMessage(cont: JarvisLoopContinuation): string {
+  const stepLines = cont.executedSteps.map(
+    (step, idx) =>
+      `${idx + 1}. ${step.summary} → ${step.ok ? "OK" : `FAILED (${step.error ?? "error"}${step.permission ? `, missing permission: ${step.permission}` : ""})`}`,
+  );
+  return [
+    `[Multi-step loop round ${cont.round}]`,
+    `Original goal: ${cont.goal}`,
+    "Executed steps so far:",
+    ...stepLines,
+    "Look at the refreshed WORKSPACE CONTEXT (active app, window title, UI tree, and attached screenshot if any).",
+    "If the goal is now achieved or requires user input/permission, reply with @ANSWER explaining the outcome concisely.",
+    "Otherwise emit the next @PLAN (with done:true if final, done:false if another observation is needed).",
+  ].join("\n");
 }
 
 export async function* streamJarvisGateway(input: {
@@ -598,25 +904,57 @@ export async function* streamJarvisGateway(input: {
 }): AsyncGenerator<Uint8Array, void, void> {
   const startedAt = Date.now();
   const payload = input.payload;
-  const chosenModel =
-    payload.model && supportsNativeAudioVision(payload.model)
-      ? payload.model.trim()
-      : DEFAULT_JARVIS_MODEL;
+  const fetchImpl = input.fetchImpl ?? fetch;
 
-  const hasAudio = Boolean(payload.audioBase64?.trim());
+  const rawHasAudio = Boolean(payload.audioBase64?.trim());
   const hasImage = Boolean(payload.imageBase64?.trim());
-  const text = trimString(payload.text, MAX_TEXT_CHARS);
+  const rawText = trimString(payload.text, MAX_TEXT_CHARS);
 
-  if (!text && !hasAudio && !hasImage) {
+  if (!rawText && !rawHasAudio && !hasImage && !payload.continuation) {
     yield encodeSse({ type: "error", message: "Nothing to send to Jarvis." });
     return;
   }
 
-  const systemPrompt = buildJarvisSystemPrompt(payload.context, { hasAudio, hasImage });
+  // Two-stage STT: transcribe voice via Whisper first (~0.85 s), immediately
+  // show the user's words in the Quick Bar, and send clean text to the smart
+  // Jarvis model. Fall back to direct multimodal audio only if STT fails.
+  let sttMs: number | null = null;
+  let transcribedVoiceText = "";
+  let sendAudioDirectly = false;
+
+  if (rawHasAudio && payload.audioBase64) {
+    const sttResult = await transcribeAudioForJarvis({
+      baseUrl: input.baseUrl,
+      apiKey: input.apiKey,
+      audioBase64: payload.audioBase64,
+      audioMimeType: payload.audioMimeType,
+      fetchImpl,
+    });
+    if (sttResult) {
+      sttMs = sttResult.sttMs;
+      transcribedVoiceText = sttResult.text;
+      yield encodeSse({ type: "transcript", text: transcribedVoiceText, sttMs });
+    } else {
+      sendAudioDirectly = true;
+    }
+  }
+
+  const chosenModel = sendAudioDirectly
+    ? payload.model && supportsNativeAudioVision(payload.model)
+      ? payload.model.trim()
+      : AUDIO_FALLBACK_JARVIS_MODEL
+    : payload.model?.trim() || DEFAULT_JARVIS_MODEL;
+
+  const combinedText = [rawText, transcribedVoiceText].filter(Boolean).join("\n").trim();
+
+  const systemPrompt = buildJarvisSystemPrompt(payload.context, {
+    hasAudio: sendAudioDirectly,
+    hasImage,
+  });
   const messages: Array<Record<string, unknown>> = [{ role: "system", content: systemPrompt }];
 
-  for (const turn of (payload.context?.recentTurns ?? []).slice(-6)) {
-    const clean = trimString(turn.text, 1500);
+  for (const turn of (payload.context?.recentTurns ?? []).slice(-MAX_RECENT_TURNS)) {
+    const clean = trimString(turn.text, 1800);
     if (!clean) continue;
     messages.push({ role: turn.role, content: clean });
   }
@@ -626,16 +964,18 @@ export async function* streamJarvisGateway(input: {
   if (payload.sourceTitle?.trim()) {
     promptLines.push(`Attached screen source: ${payload.sourceTitle.trim()}`);
   }
-  if (text) {
-    promptLines.push(text);
-  } else if (!hasAudio && hasImage) {
+  if (payload.continuation) {
+    promptLines.push(formatContinuationMessage(payload.continuation));
+  } else if (combinedText) {
+    promptLines.push(combinedText);
+  } else if (!sendAudioDirectly && hasImage) {
     promptLines.push("Inspect the attached screen and tell me what matters.");
   }
   if (promptLines.length > 0) {
     userParts.push({ type: "text", text: promptLines.join("\n") });
   }
 
-  if (hasAudio && payload.audioBase64) {
+  if (sendAudioDirectly && payload.audioBase64) {
     const cleanAudio = payload.audioBase64.replace(/\s+/g, "");
     userParts.push({
       type: "input_audio",
@@ -662,12 +1002,13 @@ export async function* streamJarvisGateway(input: {
 
   messages.push({
     role: "user",
-    content: userParts.length === 1 && !hasAudio && !hasImage ? promptLines.join("\n") : userParts,
+    content:
+      userParts.length === 1 && !sendAudioDirectly && !hasImage ? promptLines.join("\n") : userParts,
   });
 
   let response: Response;
   try {
-    response = await (input.fetchImpl ?? fetch)(
+    response = await fetchImpl(
       `${input.baseUrl.replace(/\/+$/, "")}/chat/completions`,
       {
         method: "POST",
@@ -702,7 +1043,7 @@ export async function* streamJarvisGateway(input: {
 
   const parser = new JarvisDirectiveStreamParser({
     defaultBotId: payload.context?.activeBotId ?? "",
-    expectTranscript: hasAudio,
+    expectTranscript: sendAudioDirectly,
   });
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -753,6 +1094,7 @@ export async function* streamJarvisGateway(input: {
       type: "done",
       totalMs: Date.now() - startedAt,
       ttftMs,
+      sttMs,
     });
   } catch (error) {
     yield encodeSse({

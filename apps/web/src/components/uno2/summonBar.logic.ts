@@ -64,6 +64,16 @@ export function formatSummonShortcutLabel(
   const clean = shortcut.trim().toLowerCase();
   if (!clean) return "";
   const isMac = /mac|iphone|ipad|ipod/i.test(platform);
+  if (clean === "right-option") return isMac ? "Right ⌥" : "Right Alt";
+  if (clean === "left-option") return isMac ? "Left ⌥" : "Left Alt";
+  if (clean === "right-cmd") return isMac ? "Right ⌘" : "Right Win";
+  if (clean === "left-cmd") return isMac ? "Left ⌘" : "Left Win";
+  if (clean === "right-ctrl") return isMac ? "Right ⌃" : "Right Ctrl";
+  if (clean === "left-ctrl") return isMac ? "Left ⌃" : "Left Ctrl";
+  if (clean === "right-shift") return isMac ? "Right ⇧" : "Right Shift";
+  if (clean === "left-shift") return isMac ? "Left ⇧" : "Left Shift";
+  if (clean === "fn") return "Fn";
+  if (clean === "section") return "§";
   const parts = clean.split("+").filter(Boolean);
   const formatted = parts.map((part) => {
     if (part === "mod") return isMac ? "⌘" : "Ctrl";
@@ -79,6 +89,7 @@ export function formatSummonShortcutLabel(
     if (part === "pagedown") return "PgDn";
     if (part === "printscreen") return "PrtSc";
     if (part === "scrolllock") return "ScrLk";
+    if (part === "section") return "§";
     if (part === "numadd") return "Num +";
     if (part === "numsub") return "Num -";
     if (part === "nummult") return "Num *";

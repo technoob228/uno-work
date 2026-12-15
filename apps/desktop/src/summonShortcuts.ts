@@ -8,14 +8,17 @@ import * as FS from "node:fs";
 import * as Path from "node:path";
 import type {
   DesktopSummonRegistrationEntry,
+  DesktopSummonShortcutGesture,
   DesktopSummonShortcutTarget,
   DesktopSummonShortcutsConfig,
 } from "@t3tools/contracts";
 
 /**
- * Platform-aware defaults. On macOS, `Control+Space` and `Control+Option+Space`
- * are enabled by default for Input Sources (Russian/English layout switching),
- * so Quick Bar defaults to `Option+Space` / `Option+Shift+Space` / `Control+Shift+Space`.
+ * Platform-aware defaults. On macOS:
+ * - `Control+Space` conflicts with Input Sources (RU/EN layout switch),
+ * - `Option+Space` conflicts with Spotlight/Wispr/Raycast/voice tools on many Macs.
+ * `Right Option` alone has zero system/app conflicts: short tap opens/hides Quick Bar,
+ * hold listens immediately and sends on release.
  */
 export function defaultSummonShortcuts(
   platform: NodeJS.Platform = process.platform,
@@ -23,10 +26,11 @@ export function defaultSummonShortcuts(
   if (platform === "darwin") {
     return {
       enabled: true,
-      toggleShortcut: "alt+space",
-      voiceShortcut: "alt+shift+space",
+      toggleShortcut: "right-option",
+      voiceShortcut: "",
       screenShortcut: "ctrl+shift+space",
       botShortcuts: {},
+      shortcutGestures: {},
     };
   }
   return {
@@ -35,6 +39,7 @@ export function defaultSummonShortcuts(
     voiceShortcut: "alt+space",
     screenShortcut: "ctrl+shift+space",
     botShortcuts: {},
+    shortcutGestures: {},
   };
 }
 
@@ -126,21 +131,65 @@ export function normalizeSummonShortcut(raw: unknown): string {
     .join("+");
 }
 
+export const NATIVE_MODIFIER_SHORTCUTS: ReadonlySet<string> = new Set([
+  "right-option",
+  "left-option",
+  "right-cmd",
+  "left-cmd",
+  "right-ctrl",
+  "left-ctrl",
+  "right-shift",
+  "left-shift",
+  "fn",
+]);
+
+export function listBotShortcuts(
+  entry: string | readonly string[] | undefined,
+): readonly string[] {
+  if (!entry) return [];
+  const rawList = typeof entry === "string" ? [entry] : entry;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of rawList) {
+    const clean = normalizeSummonShortcut(item);
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
 export function normalizeSummonShortcutsConfig(raw: unknown): DesktopSummonShortcutsConfig {
   if (typeof raw !== "object" || raw === null) {
-    return { ...DEFAULT_SUMMON_SHORTCUTS, botShortcuts: {} };
+    return { ...DEFAULT_SUMMON_SHORTCUTS, botShortcuts: {}, shortcutGestures: {} };
   }
   const record = raw as Record<string, unknown>;
   const rawBots =
     typeof record.botShortcuts === "object" && record.botShortcuts !== null
       ? (record.botShortcuts as Record<string, unknown>)
       : {};
-  const botShortcuts: Record<string, string> = {};
+  const botShortcuts: Record<string, readonly string[]> = {};
   for (const [botId, value] of Object.entries(rawBots)) {
     const cleanBotId = botId.trim();
-    const cleanShortcut = normalizeSummonShortcut(value);
-    if (cleanBotId && cleanShortcut) {
-      botShortcuts[cleanBotId] = cleanShortcut;
+    if (!cleanBotId) continue;
+    const rawArr = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
+    const cleaned = listBotShortcuts(
+      rawArr.filter((v): v is string => typeof v === "string"),
+    );
+    if (cleaned.length > 0) {
+      botShortcuts[cleanBotId] = cleaned;
+    }
+  }
+  const rawGestures =
+    typeof record.shortcutGestures === "object" && record.shortcutGestures !== null
+      ? (record.shortcutGestures as Record<string, unknown>)
+      : {};
+  const shortcutGestures: Record<string, DesktopSummonShortcutGesture> = {};
+  for (const [key, val] of Object.entries(rawGestures)) {
+    const cleanKey = normalizeSummonShortcut(key);
+    if (cleanKey && (val === "smart" || val === "listen" || val === "open")) {
+      shortcutGestures[cleanKey] = val;
     }
   }
   return {
@@ -159,13 +208,15 @@ export function normalizeSummonShortcutsConfig(raw: unknown): DesktopSummonShort
         ? normalizeSummonShortcut(record.screenShortcut)
         : DEFAULT_SUMMON_SHORTCUTS.screenShortcut,
     botShortcuts,
+    shortcutGestures,
   };
 }
 
 /**
- * Translates Uno Work keybinding syntax (`ctrl+space`, `alt+1`, `mod+shift+k`)
- * into an Electron globalShortcut accelerator (`Control+Space`, `Alt+1`).
- * Returns null for empty, malformed, or bare non-function keys.
+ * Translates Uno Work keybinding syntax (`ctrl+space`, `alt+1`, `mod+shift+k`,
+ * `right-option`, `fn`, or single keys on macOS) into either an Electron
+ * globalShortcut accelerator (`Alt+C`, `F18`) or a macOS native key descriptor
+ * (`Native:right-option`, `Native:k`).
  */
 export function keybindingToElectronAccelerator(
   rawShortcut: string,
@@ -173,6 +224,10 @@ export function keybindingToElectronAccelerator(
 ): string | null {
   const normalized = normalizeSummonShortcut(rawShortcut);
   if (!normalized) return null;
+
+  if (NATIVE_MODIFIER_SHORTCUTS.has(normalized)) {
+    return platform === "darwin" ? `Native:${normalized}` : null;
+  }
 
   const tokens = normalized.split("+");
   const modifiers = new Set<string>();
@@ -200,7 +255,6 @@ export function keybindingToElectronAccelerator(
       continue;
     }
     if (keyToken !== null) {
-      // More than one non-modifier key is invalid as a global accelerator.
       return null;
     }
     keyToken = token;
@@ -211,6 +265,8 @@ export function keybindingToElectronAccelerator(
   let acceleratorKey: string | null = null;
   if (keyToken in KEY_TOKEN_TO_ACCELERATOR) {
     acceleratorKey = KEY_TOKEN_TO_ACCELERATOR[keyToken]!;
+  } else if (keyToken === "section") {
+    acceleratorKey = "Section";
   } else if (/^f([1-9]|1[0-9]|2[0-4])$/.test(keyToken)) {
     acceleratorKey = keyToken.toUpperCase();
   } else if (keyToken.length === 1 && /^[a-z0-9\-=[\]\\;',./`]$/.test(keyToken)) {
@@ -222,7 +278,8 @@ export function keybindingToElectronAccelerator(
   const isFunctionKey = /^F([1-9]|1[0-9]|2[0-4])$/.test(acceleratorKey);
   const isSafeSingleKey = isFunctionKey || SAFE_SINGLE_ACCELERATOR_KEYS.has(acceleratorKey);
   if (modifiers.size === 0 && !isSafeSingleKey) {
-    return null;
+    // On macOS our native hotkey helper can bind any single key cleanly.
+    return platform === "darwin" ? `Native:${keyToken}` : null;
   }
 
   const orderedModifiers = MODIFIER_ORDER.filter((mod) => modifiers.has(mod));
@@ -304,9 +361,9 @@ export function planSummonRegistrations(
   }
   const sortedBotIds = Object.keys(config.botShortcuts).toSorted((a, b) => a.localeCompare(b));
   for (const botId of sortedBotIds) {
-    const shortcut = config.botShortcuts[botId];
-    if (shortcut) {
-      candidates.push({ target: { kind: "bot", botId }, shortcut });
+    const shortcuts = listBotShortcuts(config.botShortcuts[botId]);
+    for (let index = 0; index < shortcuts.length; index += 1) {
+      candidates.push({ target: { kind: "bot", botId, index }, shortcut: shortcuts[index]! });
     }
   }
 
@@ -502,12 +559,26 @@ export function computeSummonBounds(
 export function readSummonShortcutsConfig(filePath: string): DesktopSummonShortcutsConfig {
   try {
     if (!FS.existsSync(filePath)) {
-      return { ...DEFAULT_SUMMON_SHORTCUTS, botShortcuts: {} };
+      return { ...DEFAULT_SUMMON_SHORTCUTS, botShortcuts: {}, shortcutGestures: {} };
     }
     const raw = FS.readFileSync(filePath, "utf8");
-    return normalizeSummonShortcutsConfig(JSON.parse(raw));
+    const parsed = normalizeSummonShortcutsConfig(JSON.parse(raw));
+    // Auto-migrate legacy macOS `alt+space` default (conflicted with other voice/launcher apps)
+    // to conflict-free `right-option`, while preserving all user botShortcuts & customizations.
+    if (
+      process.platform === "darwin" &&
+      parsed.toggleShortcut === "alt+space" &&
+      parsed.voiceShortcut === "alt+shift+space"
+    ) {
+      return {
+        ...parsed,
+        toggleShortcut: "right-option",
+        voiceShortcut: "",
+      };
+    }
+    return parsed;
   } catch {
-    return { ...DEFAULT_SUMMON_SHORTCUTS, botShortcuts: {} };
+    return { ...DEFAULT_SUMMON_SHORTCUTS, botShortcuts: {}, shortcutGestures: {} };
   }
 }
 

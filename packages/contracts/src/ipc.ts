@@ -713,24 +713,28 @@ export interface DesktopConnectHelperBridge {
   install: (input: DesktopConnectHelperInstallInput) => Promise<DesktopConnectHelperInstallResult>;
 }
 
+export type DesktopSummonShortcutGesture = "smart" | "listen" | "open";
+
 /** Global Quick Bar (summon overlay) shortcut configuration persisted by the desktop shell. */
 export interface DesktopSummonShortcutsConfig {
   readonly enabled: boolean;
-  /** Opens or hides the Quick Bar (keybinding syntax, e.g. "ctrl+space"). Empty disables. */
+  /** Opens or hides the Quick Bar (tap to open, hold to listen; e.g. "right-option"). Empty disables. */
   readonly toggleShortcut: string;
-  /** Opens the Quick Bar listening immediately / push-to-talk (e.g. "alt+space"). Empty disables. */
+  /** Opens the Quick Bar listening immediately / push-to-talk (optional secondary shortcut). Empty disables. */
   readonly voiceShortcut: string;
   /** Opens the Quick Bar with the current screen attached (e.g. "ctrl+shift+space"). Empty disables. */
   readonly screenShortcut: string;
-  /** Per-bot global shortcuts (`botId` → keybinding syntax, e.g. `{ cooper: "alt+1" }`). */
-  readonly botShortcuts: Readonly<Record<string, string>>;
+  /** Per-bot global shortcuts (`botId` → one or more shortcuts, e.g. `{ cooper: ["alt+c", "alt+m"] }`). */
+  readonly botShortcuts: Readonly<Record<string, string | readonly string[]>>;
+  /** Optional per-shortcut gesture override (`normalizedShortcut` → "smart" | "listen" | "open"). Default is "smart". */
+  readonly shortcutGestures?: Readonly<Record<string, DesktopSummonShortcutGesture>>;
 }
 
 export type DesktopSummonShortcutTarget =
   | { readonly kind: "toggle" }
   | { readonly kind: "voice" }
   | { readonly kind: "screen" }
-  | { readonly kind: "bot"; readonly botId: string };
+  | { readonly kind: "bot"; readonly botId: string; readonly index?: number };
 
 export type DesktopSummonRegistrationIssue =
   | "invalid"
@@ -821,6 +825,9 @@ export type DesktopComputerAction =
 export interface DesktopComputerPlan {
   readonly planId: string;
   readonly app?: string;
+  readonly goal?: string;
+  /** True when executing these steps completes the user's goal without another observe-plan round. */
+  readonly done?: boolean;
   readonly steps: readonly DesktopComputerAction[];
 }
 
@@ -831,12 +838,14 @@ export interface DesktopJarvisTelemetryEntry {
   readonly model?: string;
   readonly keydownMs?: number | null;
   readonly keyupMs?: number | null;
+  readonly sttMs?: number | null;
   readonly transcriptFinalMs?: number | null;
   readonly firstTokenMs?: number | null;
   readonly firstTextPaintedMs?: number | null;
   readonly firstAudioMs?: number | null;
   readonly planReceivedMs?: number | null;
   readonly stepDoneMs?: readonly number[];
+  readonly loopRounds?: number;
   readonly totalMs?: number | null;
   readonly createdAt: string;
 }
@@ -861,6 +870,8 @@ export interface DesktopSummonState {
   readonly registrations: readonly DesktopSummonRegistrationEntry[];
   readonly metrics: DesktopSummonMetrics;
   readonly permissions: DesktopSummonPermissions;
+  /** Status of the native macOS low-level key monitor (enables Right Option, Fn, any single key, and true hold-to-talk). */
+  readonly nativeHotkeyStatus?: "active-tap" | "global-monitor" | "fallback";
 }
 
 export type DesktopSummonOpenMode = "type" | "voice" | "screen";
@@ -873,11 +884,13 @@ export type DesktopSummonEvent =
       readonly triggeredAtMs: number;
       /** Electron accelerator modifiers that triggered the open (for push-to-talk release detection). */
       readonly triggerKey?: string;
-      /** True when a bot hotkey opened the bar: quick tap types, holding starts voice push-to-talk. */
+      /** True when a shortcut opened in smart tap/hold mode: quick tap types, holding starts voice push-to-talk. */
       readonly holdToTalkArmed?: boolean;
     }
   | { readonly type: "hide" }
-  | { readonly type: "ptt-key-up"; readonly key: string };
+  | { readonly type: "ptt-key-up"; readonly key: string }
+  | { readonly type: "ptt-start"; readonly triggeredAtMs: number; readonly botId?: string | null }
+  | { readonly type: "ptt-release" };
 
 export type DesktopSummonCaptureMode = "window" | "screen";
 

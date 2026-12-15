@@ -31,6 +31,7 @@ import type {
   DesktopSummonOpenMode,
   DesktopSummonPermissions,
   DesktopSummonRegistrationEntry,
+  DesktopSummonShortcutTarget,
   DesktopSummonShortcutsConfig,
   DesktopSummonState,
 } from "@t3tools/contracts";
@@ -39,10 +40,12 @@ import {
   createMacosComputerActionsController,
   isAccessibilityGranted,
 } from "./macosComputerActions.ts";
+import { createMacosHotkeyHelper, type NativeHotkeyMode } from "./macosHotkeyHelper.ts";
 
 import {
   computeSummonBounds,
   finalizeSummonRegistrations,
+  normalizeSummonShortcut,
   normalizeSummonShortcutsConfig,
   parseMacSystemShortcutConflicts,
   primaryReleaseKeyForAccelerator,
@@ -153,6 +156,165 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   const computerActions = createMacosComputerActionsController({ log: deps.log });
   const latencySamples: number[] = [];
 
+  const UNIFIED_HOLD_MS = 220;
+  const shortcutTargetMap = new Map<string, DesktopSummonShortcutTarget>();
+  const electronRegisteredShortcuts = new Set<string>();
+  let nativeHotkeyMode: NativeHotkeyMode = "fallback";
+  let activeGesture: {
+    shortcut: string;
+    target: DesktopSummonShortcutTarget;
+    downAt: number;
+    wasVisibleSameTarget: boolean;
+    holdTimer: ReturnType<typeof setTimeout> | null;
+    holdStarted: boolean;
+  } | null = null;
+
+  function resolveUserDataDir(): string {
+    const t3Home = process.env["T3CODE_HOME"]?.trim();
+    if (t3Home) return Path.join(t3Home, "userdata");
+    return app.getPath("userData");
+  }
+
+  function clearActiveGesture(): void {
+    if (activeGesture?.holdTimer) {
+      clearTimeout(activeGesture.holdTimer);
+    }
+    activeGesture = null;
+  }
+
+  function sendSummonEvent(event: DesktopSummonEvent): void {
+    if (!summonWindow || summonWindow.isDestroyed()) return;
+    if (summonWindow.webContents.isLoadingMainFrame()) {
+      if (event.type === "open") pendingOpenEvent = event;
+      return;
+    }
+    summonWindow.webContents.send(SUMMON_EVENT_CHANNEL, event);
+  }
+
+  function triggerShortcutDown(
+    rawShortcut: string,
+    target: DesktopSummonShortcutTarget,
+    downAt: number,
+  ): void {
+    const shortcut = normalizeSummonShortcut(rawShortcut);
+    if (activeGesture && activeGesture.shortcut === shortcut) return;
+    clearActiveGesture();
+
+    const botId = target.kind === "bot" ? target.botId : null;
+    const gesture = config.shortcutGestures?.[shortcut] ?? "smart";
+
+    if (target.kind === "screen") {
+      open({ mode: "screen", allowToggleHide: false });
+      return;
+    }
+    if (target.kind === "voice" || gesture === "listen") {
+      open({ botId, mode: "voice", allowToggleHide: false });
+      activeGesture = {
+        shortcut,
+        target,
+        downAt,
+        wasVisibleSameTarget: false,
+        holdTimer: null,
+        holdStarted: true,
+      };
+      return;
+    }
+    if (gesture === "open") {
+      open({ botId, mode: "type", allowToggleHide: true });
+      return;
+    }
+
+    // Unified smart gesture (default for main Quick Bar and every bot shortcut):
+    // short tap (< 220 ms) opens/toggles in text mode; hold (>= 220 ms) immediately listens & sends on release!
+    const wasVisibleSameTarget =
+      Boolean(summonWindow && !summonWindow.isDestroyed() && summonWindow.isVisible()) &&
+      (botId === null || activeBotId === null || botId === activeBotId);
+
+    if (!wasVisibleSameTarget) {
+      open({ botId, mode: "type", allowToggleHide: false });
+    }
+
+    const holdTimer = setTimeout(() => {
+      if (!activeGesture || activeGesture.shortcut !== shortcut) return;
+      activeGesture.holdStarted = true;
+      activeGesture.holdTimer = null;
+      if (!summonWindow || summonWindow.isDestroyed() || !summonWindow.isVisible()) {
+        open({ botId, mode: "voice", allowToggleHide: false });
+      } else {
+        sendSummonEvent({
+          type: "ptt-start",
+          triggeredAtMs: downAt,
+          botId,
+        });
+      }
+    }, UNIFIED_HOLD_MS);
+
+    activeGesture = {
+      shortcut,
+      target,
+      downAt,
+      wasVisibleSameTarget,
+      holdTimer,
+      holdStarted: false,
+    };
+  }
+
+  function triggerShortcutUp(rawShortcut: string): void {
+    const shortcut = normalizeSummonShortcut(rawShortcut);
+    if (!activeGesture || activeGesture.shortcut !== shortcut) return;
+    const finished = activeGesture;
+    clearActiveGesture();
+
+    if (finished.holdStarted) {
+      sendSummonEvent({ type: "ptt-release" });
+      return;
+    }
+    if (finished.wasVisibleSameTarget) {
+      computerActions.cancel();
+      hide();
+    }
+  }
+
+  function triggerShortcutCancel(rawShortcut: string): void {
+    const shortcut = normalizeSummonShortcut(rawShortcut);
+    if (!activeGesture || activeGesture.shortcut !== shortcut) return;
+    const cancelled = activeGesture;
+    clearActiveGesture();
+    if (!cancelled.wasVisibleSameTarget && !cancelled.holdStarted) {
+      hide();
+    }
+  }
+
+  const nativeHotkeyHelper = createMacosHotkeyHelper({
+    userDataDir: resolveUserDataDir(),
+    log: deps.log,
+    onModeChange: (nextMode) => {
+      const prevMode = nativeHotkeyMode;
+      nativeHotkeyMode = nextMode;
+      if (prevMode !== nextMode) {
+        applyRegistrations(config);
+      }
+    },
+    onEvent: (ev) => {
+      const shortcut = normalizeSummonShortcut(ev.shortcut);
+      const target = shortcutTargetMap.get(shortcut);
+      if (!target) return;
+      if (ev.type === "cancel") {
+        triggerShortcutCancel(shortcut);
+        return;
+      }
+      if (ev.type === "up") {
+        triggerShortcutUp(shortcut);
+        return;
+      }
+      // Avoid double-triggering `down` when Electron's globalShortcut already handled this combo.
+      if (electronRegisteredShortcuts.has(shortcut)) {
+        return;
+      }
+      triggerShortcutDown(shortcut, target, ev.ts);
+    },
+  });
+
   function metrics(): DesktopSummonMetrics {
     if (latencySamples.length === 0) {
       return { lastOpenMs: null, avgOpenMs: null, sampleCount: 0 };
@@ -179,10 +341,12 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       registrations,
       metrics: metrics(),
       permissions: permissions(),
+      nativeHotkeyStatus: nativeHotkeyMode,
     };
   }
 
   function unregisterOwnShortcuts(): void {
+    clearActiveGesture();
     for (const accelerator of registeredAccelerators) {
       try {
         globalShortcut.unregister(accelerator);
@@ -191,17 +355,55 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       }
     }
     registeredAccelerators.clear();
+    electronRegisteredShortcuts.clear();
+    shortcutTargetMap.clear();
   }
 
   function applyRegistrations(nextConfig: DesktopSummonShortcutsConfig): void {
     unregisterOwnShortcuts();
     config = normalizeSummonShortcutsConfig(nextConfig);
     const systemConflicts = readMacSystemShortcutConflicts();
+    const nativeShortcuts: string[] = [];
+
     registrations = finalizeSummonRegistrations(
       config,
       (accelerator, target) => {
+        const isNativeOnly = accelerator.startsWith("Native:");
+        const rawShortcut = isNativeOnly
+          ? accelerator.slice("Native:".length)
+          : (() => {
+              if (target.kind === "toggle") return config.toggleShortcut;
+              if (target.kind === "voice") return config.voiceShortcut;
+              if (target.kind === "screen") return config.screenShortcut;
+              const list = config.botShortcuts[target.botId];
+              if (Array.isArray(list)) return list[target.index ?? 0] ?? "";
+              return typeof list === "string" ? list : "";
+            })();
+        const normShortcut = normalizeSummonShortcut(rawShortcut);
+        if (!normShortcut) return false;
+
+        if (isNativeOnly) {
+          if (process.platform !== "darwin") return false;
+          shortcutTargetMap.set(normShortcut, target);
+          nativeShortcuts.push(normShortcut);
+          return true;
+        }
+
+        // When CGEventTap active tap is running, handle combos natively for true down/up & swallow.
+        if (nativeHotkeyMode === "active-tap") {
+          shortcutTargetMap.set(normShortcut, target);
+          nativeShortcuts.push(normShortcut);
+          return true;
+        }
+
+        // Otherwise register combo with Electron globalShortcut (swallows keystroke cleanly)
+        // AND also track physical key-up in the native macOS global monitor for hold-to-talk!
         try {
           const ok = globalShortcut.register(accelerator, () => {
+            if (nativeHotkeyMode === "global-monitor") {
+              triggerShortcutDown(normShortcut, target, Date.now());
+              return;
+            }
             const triggerKey = primaryReleaseKeyForAccelerator(accelerator);
             if (target.kind === "toggle") {
               open({ mode: "type", allowToggleHide: true, triggerKey });
@@ -221,6 +423,9 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
           });
           if (ok) {
             registeredAccelerators.add(accelerator);
+            electronRegisteredShortcuts.add(normShortcut);
+            shortcutTargetMap.set(normShortcut, target);
+            nativeShortcuts.push(normShortcut);
           } else {
             deps.log("[desktop] summon shortcut conflict with OS/app", {
               accelerator,
@@ -239,6 +444,8 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       process.platform,
       systemConflicts,
     );
+
+    nativeHotkeyHelper.setShortcuts(nativeShortcuts);
   }
 
   function summonRouteUrl(): string | null {
@@ -723,6 +930,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   }
 
   function warmUp(): void {
+    nativeHotkeyHelper.start();
     applyRegistrations(config);
     ensureWindow();
   }
@@ -739,6 +947,8 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   }
 
   function dispose(): void {
+    clearActiveGesture();
+    nativeHotkeyHelper.dispose();
     computerActions.dispose();
     unregisterOwnShortcuts();
     if (summonWindow && !summonWindow.isDestroyed()) {

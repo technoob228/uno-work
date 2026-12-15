@@ -23,24 +23,28 @@ describe("summonShortcuts", () => {
     );
     expect(keybindingToElectronAccelerator("alt+1", "darwin")).toBe("Alt+1");
     expect(keybindingToElectronAccelerator("f8", "darwin")).toBe("F8");
-    // Bare letter is rejected so global typing is never broken.
-    expect(keybindingToElectronAccelerator("k", "darwin")).toBeNull();
+    // On macOS, native hotkey helper supports bare modifiers & arbitrary single keys; non-mac rejects bare letters.
+    expect(keybindingToElectronAccelerator("right-option", "darwin")).toBe("Native:right-option");
+    expect(keybindingToElectronAccelerator("fn", "darwin")).toBe("Native:fn");
+    expect(keybindingToElectronAccelerator("k", "darwin")).toBe("Native:k");
+    expect(keybindingToElectronAccelerator("k", "linux")).toBeNull();
     expect(keybindingToElectronAccelerator("ctrl+", "darwin")).toBeNull();
   });
 
-  it("normalizes partial configs while preserving explicitly cleared shortcuts", () => {
+  it("normalizes partial configs while preserving explicitly cleared shortcuts and multi-shortcuts per bot", () => {
     const normalized = normalizeSummonShortcutsConfig({
       enabled: true,
       toggleShortcut: "Alt+K",
       voiceShortcut: "",
-      botShortcuts: { cooper: "Alt+1", empty: "   " },
+      botShortcuts: { cooper: ["Alt+C", "Alt+M", "alt+c"], uno: "Alt+1", empty: "   " },
     });
     expect(normalized).toEqual({
       enabled: true,
       toggleShortcut: "alt+k",
       voiceShortcut: "",
       screenShortcut: DEFAULT_SUMMON_SHORTCUTS.screenShortcut,
-      botShortcuts: { cooper: "alt+1" },
+      botShortcuts: { cooper: ["alt+c", "alt+m"], uno: ["alt+1"] },
+      shortcutGestures: {},
     });
   });
 
@@ -87,10 +91,10 @@ describe("summonShortcuts", () => {
     });
   });
 
-  it("avoids macOS Control+Space language-switch default and detects symbolic hotkey conflicts", () => {
+  it("avoids macOS Control+Space and Option+Space conflicts with Right Option default", () => {
     const macDefaults = defaultSummonShortcuts("darwin");
-    expect(macDefaults.toggleShortcut).toBe("alt+space");
-    expect(macDefaults.voiceShortcut).toBe("alt+shift+space");
+    expect(macDefaults.toggleShortcut).toBe("right-option");
+    expect(macDefaults.voiceShortcut).toBe("");
     expect(macDefaults.screenShortcut).toBe("ctrl+shift+space");
 
     const conflicts = parseMacSystemShortcutConflicts(
