@@ -109,9 +109,9 @@ const PERM_SETUP_DISMISSED_KEY = "uno-work:summon:perm-setup-dismissed";
 
 function readVoiceReplyPref(): boolean {
   try {
-    return window.localStorage.getItem(VOICE_REPLY_STORAGE_KEY) === "1";
+    return window.localStorage.getItem(VOICE_REPLY_STORAGE_KEY) !== "0";
   } catch {
-    return false;
+    return true;
   }
 }
 
