@@ -18,7 +18,7 @@
  *
  * @module components/uno2/AiModelPicker
  */
-import { ChevronDownIcon, SearchIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import { Fragment, type ReactNode, useRef, useState } from "react";
 
 import {
