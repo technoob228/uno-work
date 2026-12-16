@@ -168,10 +168,13 @@ export function Uno2Row(props: {
   /** Right after the title, outside its truncation (reset, source icon). */
   readonly titleAddon?: ReactNode;
   readonly variant?: "list" | "setting";
+  /** Allow long trailing text (e.g. model + subscription name) to take remaining width and wrap cleanly instead of truncating. */
+  readonly wrapTrailing?: boolean;
   readonly className?: string;
   readonly children?: ReactNode;
 }) {
   const setting = props.variant === "setting";
+  const wrapTrailing = props.wrapTrailing === true;
   const TitleTag = setting ? "h3" : "div";
   return (
     <div data-testid={props.testId} className={cn("px-5 py-3.5", props.className)}>
@@ -182,12 +185,12 @@ export function Uno2Row(props: {
         )}
       >
         {props.leading}
-        <div className="min-w-0 flex-1">
+        <div className={wrapTrailing ? "shrink-0" : "min-w-0 flex-1"}>
           <div className="flex min-w-0 items-center gap-1.5">
             <TitleTag
               className={cn(
                 "text-sm font-medium text-foreground",
-                setting ? "min-w-0" : "truncate",
+                setting || wrapTrailing ? "min-w-0" : "truncate",
               )}
             >
               {props.title}
@@ -203,7 +206,8 @@ export function Uno2Row(props: {
         {props.trailing ? (
           <div
             className={cn(
-              "flex shrink-0 items-center gap-2",
+              "flex items-center gap-2",
+              wrapTrailing ? "min-w-0 flex-1 justify-end" : "shrink-0",
               setting && "w-full sm:w-auto sm:justify-end",
             )}
           >

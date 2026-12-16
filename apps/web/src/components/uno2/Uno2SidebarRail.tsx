@@ -21,6 +21,7 @@ import {
   FolderIcon,
   HouseIcon,
   PanelLeftIcon,
+  PlusIcon,
   SearchIcon,
   SettingsIcon,
 } from "lucide-react";
@@ -51,6 +52,7 @@ import { useOpenFullscreenFiles } from "../files/filesPanelTab";
 import { SidebarDAccountMenu, useSidebarDComputerName } from "../sidebar/SidebarDParts";
 import { useSidebar } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { NewBotPopover } from "./BotDialogs";
 import { BotMonogram } from "./uno2Layout";
 
 function Uno2RailButton(props: {
@@ -239,8 +241,50 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
                 </Uno2RailButton>
               );
             })}
+            <NewBotPopover
+              side="right"
+              align="start"
+              sideOffset={10}
+              trigger={
+                <button
+                  type="button"
+                  aria-label="New bot"
+                  title="New bot"
+                  data-testid="uno2-rail-new-bot"
+                  className="relative grid size-9 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground outline-hidden transition-colors hover:bg-sidebar-row-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-sidebar-row-hover data-[popup-open]:text-foreground [&_svg]:size-[18px]"
+                >
+                  <PlusIcon />
+                </button>
+              }
+              onCreated={(botId) =>
+                void navigate({ to: "/bots/$botId", params: { botId } })
+              }
+            />
           </>
-        ) : null}
+        ) : (
+          <>
+            <span aria-hidden className="my-1 h-px w-6 shrink-0 bg-border" />
+            <NewBotPopover
+              side="right"
+              align="start"
+              sideOffset={10}
+              trigger={
+                <button
+                  type="button"
+                  aria-label="New bot"
+                  title="New bot"
+                  data-testid="uno2-rail-new-bot"
+                  className="relative grid size-9 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground outline-hidden transition-colors hover:bg-sidebar-row-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-sidebar-row-hover data-[popup-open]:text-foreground [&_svg]:size-[18px]"
+                >
+                  <PlusIcon />
+                </button>
+              }
+              onCreated={(botId) =>
+                void navigate({ to: "/bots/$botId", params: { botId } })
+              }
+            />
+          </>
+        )}
 
         {hasPinsOrApps ? (
           <>

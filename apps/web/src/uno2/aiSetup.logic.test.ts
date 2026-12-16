@@ -20,6 +20,7 @@ import {
   sameRoleRules,
   setupFromBotRules,
   slotLine,
+  sourceApiModels,
   summarizeUsage,
   threadModelGroups,
   withPick,
@@ -398,6 +399,58 @@ describe("Model groups: where each model comes from", () => {
       ["Claude (misha@getuno.xyz)", null, ["Opus 5.5"]],
       ["ChatGPT", "Sign in needed", ["GPT-6 Astra"]],
     ]);
+  });
+
+  it("prefers console GET /api/v1/ai/sources/{id}/models when available and falls back to sign-ins", () => {
+    expect(
+      sourceApiModels([
+        { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
+        { id: "claude-fable-5-2", label: "Claude Fable 5.2", default: true },
+        { id: "claude-opus-5-5", label: "Duplicate" },
+      ]),
+    ).toEqual([
+      { id: "claude-fable-5-2", label: "Claude Fable 5.2" },
+      { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
+    ]);
+
+    const src = source({ id: "s1", provider: "anthropic", label: "Claude · Personal Max 20x" });
+    const withConsole = buildYourAi({
+      sources: [src],
+      computers: [],
+      signIns: [],
+      numbers: [],
+      nowMs: NOW,
+      modelsBySourceId: {
+        s1: [
+          { id: "claude-haiku-5-5", label: "Haiku 5.5" },
+          { id: "claude-fable-5-2", label: "Fable 5.2", default: true },
+        ],
+      },
+    });
+    expect(withConsole.plans[0]?.models).toEqual([
+      { id: "claude-fable-5-2", label: "Fable 5.2" },
+      { id: "claude-haiku-5-5", label: "Haiku 5.5" },
+    ]);
+
+    const withoutConsole = buildYourAi({
+      sources: [src],
+      computers: [],
+      signIns: [
+        {
+          environmentId: "e1",
+          computerName: "Mac",
+          instanceId: "claudeAgent",
+          driver: "claudeAgent",
+          signedIn: true,
+          email: "m@uno.place",
+          accountLabel: null,
+          models: [{ slug: "claude-carbon-1", name: "Carbon" }],
+        },
+      ],
+      numbers: [],
+      nowMs: NOW,
+    });
+    expect(withoutConsole.plans[0]?.models).toEqual([{ id: "claude-carbon-1", label: "Carbon" }]);
   });
 });
 

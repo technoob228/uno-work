@@ -595,20 +595,62 @@ export function useBotSecretsMutations(botId: string | null) {
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.bots }),
       queryClient.invalidateQueries({ queryKey: humanTasksQueryKeys.botSecrets(targetBotId) }),
       ...(project
-        ? [queryClient.invalidateQueries({ queryKey: humanTasksQueryKeys.projectSecretsAccess(project) })]
+        ? [
+            queryClient.invalidateQueries({
+              queryKey: humanTasksQueryKeys.projectSecretsAccess(project),
+            }),
+          ]
         : []),
     ]);
   };
 
-  const setProjectKeys = useMutation({
+  const grant = useMutation({
     mutationFn: async (vars: {
       readonly project: string;
       readonly names: readonly string[];
     }) => {
       if (!botId) throw new Error("No bot selected");
+      const res = await fetchBotJson<BotSecretsResponse>(
+        `/v1/bots/${enc(botId)}/secrets/grant`,
+        {
+          method: "POST",
+          body: JSON.stringify({ project: vars.project, names: vars.names }),
+        },
+      );
+      if (res.ok) return res.data;
+      throw new Error(res.error);
+    },
+    onSuccess: (_data, vars) => (botId ? refresh(botId, vars.project) : undefined),
+  });
+
+  const revoke = useMutation({
+    mutationFn: async (vars: {
+      readonly project: string;
+      readonly names: readonly string[];
+    }) => {
+      if (!botId) throw new Error("No bot selected");
+      const res = await fetchBotJson<BotSecretsResponse>(
+        `/v1/bots/${enc(botId)}/secrets/revoke`,
+        {
+          method: "POST",
+          body: JSON.stringify({ project: vars.project, names: vars.names }),
+        },
+      );
+      if (res.ok) return res.data;
+      throw new Error(res.error);
+    },
+    onSuccess: (_data, vars) => (botId ? refresh(botId, vars.project) : undefined),
+  });
+
+  const setAllowedSecrets = useMutation({
+    mutationFn: async (vars: {
+      readonly allowed_secrets: Readonly<Record<string, readonly string[]>>;
+      readonly project?: string;
+    }) => {
+      if (!botId) throw new Error("No bot selected");
       const res = await fetchBotJson<BotSecretsResponse>(`/v1/bots/${enc(botId)}/secrets`, {
         method: "PUT",
-        body: JSON.stringify({ project: vars.project, names: vars.names }),
+        body: JSON.stringify({ allowed_secrets: vars.allowed_secrets }),
       });
       if (res.ok) return res.data;
       throw new Error(res.error);
@@ -616,7 +658,7 @@ export function useBotSecretsMutations(botId: string | null) {
     onSuccess: (_data, vars) => (botId ? refresh(botId, vars.project) : undefined),
   });
 
-  return { setProjectKeys };
+  return { grant, revoke, setAllowedSecrets };
 }
 
 export { WEEK_MS };

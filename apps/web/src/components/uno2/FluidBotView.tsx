@@ -13,6 +13,7 @@
  * @module components/uno2/FluidBotView
  */
 import { MessageId } from "@t3tools/contracts";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
   BookOpenIcon,
@@ -67,6 +68,7 @@ import {
   isActiveBotTask,
   isProxyBotsBaseUrl,
 } from "../../uno2/fluidBotsClient";
+import { humanTasksQueryKeys, useBotOnboardingActions } from "../../uno2/humanTasksApi";
 import { resolveDefaultBotId } from "../../uno2/sidebar2.logic";
 import type {
   BotChoiceCard,
@@ -77,6 +79,7 @@ import type {
 } from "../../uno2/types";
 import {
   readLastBotId,
+  uno2QueryKeys,
   useBotMutations,
   useBotStream,
   useBotTasks,
@@ -363,6 +366,9 @@ function MessageItem(props: {
   readonly latestTaskMessageByTaskId?: ReadonlyMap<string, string>;
   readonly onOpenTask: (taskId: string) => void;
   readonly onChoose: (card: BotChoiceCard, option: BotChoiceOption) => Promise<void>;
+  readonly onConfirmOnboarding?:
+    | ((card: BotChoiceCard, instruction: string) => Promise<void>)
+    | undefined;
   readonly onSendPrompt: BotPromptSender;
   readonly onOpenDoc: (docId: string) => void;
   readonly openDocId: string | null;
@@ -408,6 +414,7 @@ function MessageItem(props: {
           cards={message.cards ?? []}
           taskById={props.taskById}
           onChoose={props.onChoose}
+          onConfirmOnboarding={props.onConfirmOnboarding}
           onSendPrompt={props.onSendPrompt}
         />
       ) : null}
@@ -628,7 +635,9 @@ export function FluidBotView(props: {
   const thinkingStartedAt = awaitingReply?.startedAt ?? inFlightStartedAt;
 
   const streamQuery = useBotStream(botId, { fastPoll: isThinking });
+  const queryClient = useQueryClient();
   const tasksQuery = useBotTasks(botId);
+  const onboardingActions = useBotOnboardingActions(botId);
   const computers = useConnectedComputers();
   const { sendMessage, steerTask } = useBotMutations();
   const workspaceEnvironmentId = useWorkspaceEnvironmentId();
@@ -916,6 +925,7 @@ export function FluidBotView(props: {
     text: string,
     options?: {
       readonly cardId?: string | undefined;
+      readonly displayText?: string | undefined;
       readonly restoreDraftOnError?: string | undefined;
       readonly restoreQuotesOnError?: readonly ChatQuote[] | undefined;
     },
@@ -924,7 +934,7 @@ export function FluidBotView(props: {
     if (!botId || !trimmed) return false;
     const targetBotId = botId;
     const baselineBotSeq = maxBotMessageSeq(liveStreamMessages);
-    const optimisticId = addOptimisticUserMessage(trimmed);
+    const optimisticId = addOptimisticUserMessage(options?.displayText?.trim() || trimmed);
     const startedAt = new Date().toISOString();
     inFlightCountRef.current += 1;
     setInFlightCount(inFlightCountRef.current);
@@ -1031,7 +1041,7 @@ export function FluidBotView(props: {
   const choose = async (card: BotChoiceCard, option: BotChoiceOption) => {
     const answer = choiceAnswer(option);
     if (card.task_id) {
-      const optimisticId = addOptimisticUserMessage(answer);
+      const optimisticId = addOptimisticUserMessage(option.label.trim() || answer);
       timelineFollow.followEnd();
       if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
       try {
@@ -1047,9 +1057,27 @@ export function FluidBotView(props: {
       }
       return;
     }
-    const ok = await dispatchMessage(answer, { cardId: card.id });
+    const ok = await dispatchMessage(answer, { cardId: card.id, displayText: option.label });
     if (!ok) {
       throw new Error("Answer not sent");
+    }
+    const kind = card.meta?.kind;
+    if (kind === "confirm_schedule" || kind === "pause_schedule") {
+      void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotSchedules });
+      void queryClient.invalidateQueries({ queryKey: humanTasksQueryKeys.list() });
+      if (botId) {
+        void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botSchedules(botId) });
+        void queryClient.invalidateQueries({ queryKey: humanTasksQueryKeys.list(botId) });
+      }
+    }
+    if (kind === "grant_secrets" && botId) {
+      void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.bots });
+      void queryClient.invalidateQueries({ queryKey: humanTasksQueryKeys.botSecrets(botId) });
+      if (card.meta?.project) {
+        void queryClient.invalidateQueries({
+          queryKey: humanTasksQueryKeys.projectSecretsAccess(card.meta.project),
+        });
+      }
     }
   };
 
@@ -1057,6 +1085,21 @@ export function FluidBotView(props: {
   const sendPrompt: BotPromptSender = async (text) => {
     const ok = await dispatchMessage(text);
     if (!ok) throw new Error("Message not sent");
+  };
+
+  /** Save/Edit card at the end of onboarding: saves instruction via POST /v1/bots/{id}/onboarding/confirm. */
+  const confirmOnboarding = async (_card: BotChoiceCard, instruction: string) => {
+    const trimmed = instruction.trim();
+    try {
+      await onboardingActions.confirm.mutateAsync(trimmed ? { instruction: trimmed } : {});
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: "Instructions not saved",
+        description: errorText(error),
+      });
+      throw error;
+    }
   };
 
   const handleQuote = (quote: { text: string; comment: string }) => {
@@ -1478,6 +1521,7 @@ export function FluidBotView(props: {
                       latestTaskMessageByTaskId={latestTaskMessageByTaskId}
                       onOpenTask={openTask}
                       onChoose={choose}
+                      onConfirmOnboarding={confirmOnboarding}
                       onSendPrompt={sendPrompt}
                       onOpenDoc={openDoc}
                       openDocId={panel.openDocId}
@@ -1637,9 +1681,9 @@ export function FluidBotView(props: {
       <CreateBotDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
-        // A new bot opens with its settings beside the conversation.
+        // A new bot opens its conversation straight to its onboarding question.
         onCreated={(newBotId) =>
-          void navigate({ to: "/bots/$botId/settings", params: { botId: newBotId } })
+          void navigate({ to: "/bots/$botId", params: { botId: newBotId } })
         }
       />
       {!viaProxy ? (

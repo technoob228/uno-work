@@ -62,7 +62,7 @@ import {
   SettingsIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
-import { memo, type PointerEvent as ReactPointerEvent, type ReactNode, useMemo, useRef, useState } from "react";
+import { memo, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { BotDocSidebarBlock } from "../../blocks/BotDocBlocks";
 import {
@@ -474,7 +474,12 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
 }) {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { open: sidebarOpen, openMobile: sidebarOpenMobile, isMobile, setOpenMobile } = useSidebar();
+  const sidebarVisible = isMobile ? sidebarOpenMobile : sidebarOpen;
+  const [newBotOpen, setNewBotOpen] = useState(false);
+  useEffect(() => {
+    if (!sidebarVisible) setNewBotOpen(false);
+  }, [sidebarVisible]);
   const devMode = useDevMode();
 
   const botsQuery = useFluidBots();
@@ -653,6 +658,8 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
         {sectionMenu}
         {/* + is New bot at once: a name and Create, then its conversation with its settings. */}
         <NewBotPopover
+          open={sidebarVisible ? newBotOpen : false}
+          onOpenChange={setNewBotOpen}
           trigger={
             <button
               type="button"
@@ -667,7 +674,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
           }
           onCreated={(botId) => {
             closeOverlay();
-            void navigate({ to: "/bots/$botId/settings", params: { botId } });
+            void navigate({ to: "/bots/$botId", params: { botId } });
           }}
         />
       </div>

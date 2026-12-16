@@ -67,6 +67,21 @@ export interface AISourcesSnapshot {
   readonly policy: RoutingPolicy;
 }
 
+export interface AISourceModel {
+  readonly id: string;
+  readonly label: string;
+  readonly description?: string | null;
+  readonly default?: boolean;
+}
+
+export interface AISourceModelsResponse {
+  readonly source_id: string;
+  readonly provider: string;
+  readonly models: readonly AISourceModel[];
+  readonly from: "cli" | "catalog";
+  readonly fetched_at: string;
+}
+
 export interface CreateAISourceInput {
   readonly label: string;
   readonly provider: AISourceProvider;
@@ -630,14 +645,19 @@ export interface CreateBotInput {
   readonly character?: string;
   readonly duties?: readonly string[];
   readonly routing_rules?: readonly BotRoutingRule[];
+  /** Start the 3–4 question onboarding dialogue immediately in the bot's stream. */
+  readonly start_onboarding?: boolean;
+  readonly lang?: "ru" | "en";
 }
 
 export interface UpdateBotInput {
   readonly name?: string;
   readonly emoji?: string;
   readonly role?: string;
+  readonly instruction?: string;
   readonly projects?: readonly string[];
   readonly allowed_computers?: readonly string[];
+  readonly allowed_secrets?: Readonly<Record<string, readonly string[]>>;
   readonly worker_tier?: "coder" | "deep";
   readonly character?: string;
   readonly duties?: readonly string[];
@@ -911,6 +931,8 @@ export interface ConnectedComputer {
   readonly serviceHost?: boolean;
   readonly environmentId?: string | null;
   readonly boxId?: number | null;
+  /** Additional ids (e.g. local-helper computer id) folded into this same physical computer. */
+  readonly aliasIds?: readonly string[];
   readonly lastSeenAt?: string | null;
   readonly source: "daemon" | "local-helper" | "thin-connect";
 }

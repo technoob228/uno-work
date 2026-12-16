@@ -14,7 +14,7 @@
  * @module components/uno2/BotSettingsChoices
  */
 import { Link } from "@tanstack/react-router";
-import { CheckIcon } from "lucide-react";
+import { CheckIcon, KeyRoundIcon } from "lucide-react";
 import { isAssistantProjectId } from "@t3tools/contracts";
 import { type ReactNode, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -24,6 +24,11 @@ import { cn } from "../../lib/utils";
 import { selectProjectsAcrossEnvironments, useStore } from "../../store";
 import { type AiRole, modelGroupsForRole } from "../../uno2/aiSetup.logic";
 import { computerState } from "../../uno2/computerState.logic";
+import {
+  useBotSecrets,
+  useBotSecretsMutations,
+  useProjectSecretsAccess,
+} from "../../uno2/humanTasksApi";
 import type { BotProfile, UpdateBotInput } from "../../uno2/types";
 import { useBotAiSetup } from "../../uno2/useAiSetup";
 import { useVisibleComputers } from "../../uno2/baseHosts";
@@ -178,8 +183,69 @@ export function ProjectChips(props: {
   );
 }
 
+function BotProjectSecretsRow(props: {
+  readonly botId: string;
+  readonly project: string;
+  readonly allowedKeys: readonly string[];
+}) {
+  const access = useProjectSecretsAccess(props.project);
+  const { grant, revoke } = useBotSecretsMutations(props.botId);
+  const keys = access.data?.project_keys ?? [];
+  if (keys.length === 0) return null;
+
+  const allowedSet = new Set(props.allowedKeys.map((item) => item.toUpperCase()));
+  const busy = grant.isPending || revoke.isPending;
+
+  const toggleKey = async (keyName: string, currentlyOn: boolean) => {
+    try {
+      if (currentlyOn) {
+        await revoke.mutateAsync({ project: props.project, names: [keyName] });
+      } else {
+        await grant.mutateAsync({ project: props.project, names: [keyName] });
+      }
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: "Couldn't update key access",
+        description: errorText(error),
+      });
+    }
+  };
+
+  return (
+    <div
+      className="flex flex-col gap-2 border-t border-border/60 px-5 py-3"
+      data-testid={`bot-project-secrets-${props.project}`}
+    >
+      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <KeyRoundIcon aria-hidden className="size-3.5 shrink-0" />
+        <span className="font-medium text-foreground">{props.project}</span>
+        <span>· keys this bot can see</span>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {keys.map((keyName) => {
+          const on = allowedSet.has(keyName.toUpperCase());
+          return (
+            <Chip
+              key={keyName}
+              on={on}
+              disabled={busy}
+              onClick={() => void toggleKey(keyName, on)}
+              testId={`bot-secret-key-${props.project}-${keyName}`}
+            >
+              <span className="font-mono text-2xs">{keyName}</span>
+            </Chip>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function BotProjectsSection(props: { readonly bot: BotProfile }) {
   const { save, pending } = useSaveBot(props.bot.id);
+  const secretsQuery = useBotSecrets(props.bot.projects.length > 0 ? props.bot.id : null);
+  const allowedByProject = secretsQuery.data?.allowed_secrets ?? props.bot.allowed_secrets ?? {};
   return (
     <Uno2Section label="Projects" testId="bot-settings-projects">
       <div className="px-5 py-3.5">
@@ -190,6 +256,14 @@ export function BotProjectsSection(props: { readonly bot: BotProfile }) {
           testIdPrefix="bot-project"
         />
       </div>
+      {props.bot.projects.map((project) => (
+        <BotProjectSecretsRow
+          key={project}
+          botId={props.bot.id}
+          project={project}
+          allowedKeys={allowedByProject[project] ?? []}
+        />
+      ))}
     </Uno2Section>
   );
 }
@@ -304,7 +378,10 @@ export function BotCanUseSection(props: { readonly bot: BotProfile }) {
         </span>
         {computers.map((computer) => {
           const handId = handIdForComputer(computer);
-          const on = computerAllowed(bot.allowed_computers, handId);
+          const aliasHandIds = (computer.aliasIds ?? []).map((id) => `computer:${id}`);
+          const on =
+            computerAllowed(bot.allowed_computers, handId) ||
+            aliasHandIds.some((alias) => computerAllowed(bot.allowed_computers, alias));
           const state = computerState({ status: computer.status });
           return (
             <Chip
@@ -312,16 +389,15 @@ export function BotCanUseSection(props: { readonly bot: BotProfile }) {
               on={on}
               disabled={pending}
               title={state.word}
-              onClick={() =>
-                void save({
-                  allowed_computers: toggleComputerAccess(
-                    bot.allowed_computers,
-                    handIds,
-                    handId,
-                    !on,
-                  ),
-                })
-              }
+              onClick={() => {
+                let next = toggleComputerAccess(bot.allowed_computers, handIds, handId, !on);
+                if (aliasHandIds.length > 0 && !next.includes("*")) {
+                  next = on
+                    ? next.filter((id) => !aliasHandIds.includes(id))
+                    : [...new Set([...next, ...aliasHandIds])];
+                }
+                void save({ allowed_computers: next });
+              }}
               testId={`bot-run-on-${computer.id}`}
             >
               <span

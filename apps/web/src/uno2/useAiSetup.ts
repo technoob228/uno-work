@@ -12,6 +12,7 @@
  * @module uno2/useAiSetup
  */
 import type { ServerProvider } from "@t3tools/contracts";
+import { useQueries } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 import { create } from "zustand";
 
@@ -43,8 +44,9 @@ import {
   type YourAi,
   type YourAiPlan,
 } from "./aiSetup.logic";
+import { getSharedAISourcesClient } from "./aiSourcesClient";
 import { useHiddenCloudSessionEnvironmentIds } from "./cloudSessionSignIns";
-import type { BotProfile } from "./types";
+import type { AISourceModel, BotProfile } from "./types";
 import { useAISources, useBotMutations, useConnectedComputers } from "./useUno2Data";
 
 // ── What the person has ──────────────────────────────────────────────────────
@@ -147,10 +149,44 @@ export function useYourAi(nowMs: number = Date.now()): YourAi & {
   const computers = useConnectedComputers();
   const signIns = useComputerSignIns();
   const numbers = usePlanNumbers(nowMs);
+  const modelSourceIds = useMemo(
+    () => sources.filter((source) => source.kind !== "api_key").map((source) => source.id),
+    [sources],
+  );
+  const modelQueries = useQueries({
+    queries: modelSourceIds.map((sourceId) => ({
+      queryKey: ["uno2", "ai-source-models", sourceId] as const,
+      queryFn: () => getSharedAISourcesClient().getSourceModels(sourceId),
+      staleTime: 5 * 60_000,
+      retry: false,
+    })),
+  });
+  const modelsKey = modelQueries
+    .map((query) => `${query.dataUpdatedAt}:${query.data?.models.length ?? 0}`)
+    .join("|");
+  const modelsBySourceId = useMemo(() => {
+    const map: Record<string, readonly AISourceModel[]> = {};
+    modelSourceIds.forEach((sourceId, index) => {
+      const models = modelQueries[index]?.data?.models;
+      if (models && models.length > 0) {
+        map[sourceId] = models;
+      }
+    });
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modelSourceIds, modelsKey]);
   const tick = Math.floor(nowMs / 15_000);
   const yourAi = useMemo(
-    () => buildYourAi({ sources, computers, signIns, numbers, nowMs: tick * 15_000 }),
-    [sources, computers, signIns, numbers, tick],
+    () =>
+      buildYourAi({
+        sources,
+        computers,
+        signIns,
+        numbers,
+        modelsBySourceId,
+        nowMs: tick * 15_000,
+      }),
+    [sources, computers, signIns, numbers, modelsBySourceId, tick],
   );
   return {
     ...yourAi,

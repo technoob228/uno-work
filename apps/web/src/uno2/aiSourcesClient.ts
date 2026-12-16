@@ -13,6 +13,7 @@ import { accountRequest, accountTransport } from "../account/unoAccount";
 import type {
   AISource,
   AISourceKind,
+  AISourceModelsResponse,
   AISourceProvider,
   AISourceRole,
   AISourcesSnapshot,
@@ -649,6 +650,10 @@ export interface AISourcesClientOptions {
 export interface AISourcesClient {
   readonly getMode: () => ClientTransportMode;
   readonly getSnapshot: () => Promise<AISourcesSnapshot>;
+  readonly getSourceModels: (
+    id: string,
+    options?: { readonly refresh?: boolean },
+  ) => Promise<AISourceModelsResponse>;
   readonly createSource: (input: CreateAISourceInput) => Promise<AISource>;
   readonly updateSource: (id: string, patch: UpdateAISourceInput) => Promise<AISource>;
   readonly deleteSource: (id: string) => Promise<void>;
@@ -665,6 +670,16 @@ export function createDemoAISourcesStore(): AISourcesClient {
       return {
         sources: [...state.sources],
         policy: { ...state.policy },
+      };
+    },
+    async getSourceModels(id) {
+      const source = state.sources.find((item) => item.id === id);
+      return {
+        source_id: id,
+        provider: source?.provider ?? "",
+        models: [],
+        from: "catalog",
+        fetched_at: new Date().toISOString(),
       };
     },
     async createSource(input) {
@@ -846,6 +861,22 @@ export function createAISourcesClient(options: AISourcesClientOptions = {}): AIS
         () => demo.getSnapshot(),
       );
       return normalizeAISourcesSnapshot(raw);
+    },
+    async getSourceModels(id, options) {
+      const qs = options?.refresh ? "?refresh=1" : "";
+      const raw = await callApi<Partial<AISourceModelsResponse> | null>(
+        "GET",
+        `/api/v1/ai/sources/${encodeURIComponent(id)}/models${qs}`,
+        undefined,
+        () => demo.getSourceModels(id, options),
+      );
+      return {
+        source_id: raw?.source_id ?? id,
+        provider: raw?.provider ?? "",
+        models: Array.isArray(raw?.models) ? raw.models : [],
+        from: raw?.from === "cli" ? "cli" : "catalog",
+        fetched_at: raw?.fetched_at ?? new Date().toISOString(),
+      };
     },
     createSource(input) {
       return callApi<AISource>("POST", "/api/v1/ai/sources", input, () => demo.createSource(input));

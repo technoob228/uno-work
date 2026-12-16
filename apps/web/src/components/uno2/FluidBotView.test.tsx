@@ -499,4 +499,100 @@ describe("FluidBotView", () => {
     );
     expect(messageFallbackLine({ route: { ...route, fallback: { mode: "ask" } } })).toBeNull();
   });
+
+  it("renders schedule confirmation, onboarding Save/Edit, and secret grant cards", async () => {
+    const { queryClient } = await cooperClient();
+    queryClient.setQueryData(uno2QueryKeys.botStream("cooper"), {
+      active_tasks: [],
+      next_seq: 3,
+      has_more: false,
+      messages: [
+        {
+          id: "m-sched",
+          seq: 1,
+          sender: "bot",
+          text: "Confirm schedule:",
+          cards: [
+            {
+              kind: "choice",
+              id: "c-sched",
+              question: "Turn on Morning digest?",
+              options: [
+                { label: "Confirm", value: "confirm_schedule", recommended: true },
+                { label: "Change", value: "edit_schedule" },
+              ],
+              meta: {
+                kind: "confirm_schedule",
+                schedule: {
+                  name: "Morning digest",
+                  cron: "0 6 * * *",
+                  timezone: "Europe/Moscow",
+                  label: "Daily at 09:00",
+                  quiet_when_empty: true,
+                },
+              },
+            },
+          ],
+          created_at: "2026-12-15T09:00:00Z",
+        },
+        {
+          id: "m-onb",
+          seq: 2,
+          sender: "bot",
+          text: "Review intro:",
+          cards: [
+            {
+              kind: "choice",
+              id: "c-onb",
+              question: "Save instructions?",
+              options: [
+                { label: "Save", value: "save_onboarding", recommended: true },
+                { label: "Edit", value: "edit_onboarding" },
+              ],
+              meta: {
+                kind: "confirm_onboarding",
+                instruction: "Help with daily priorities and never send external emails.",
+              },
+            },
+          ],
+          created_at: "2026-12-15T09:01:00Z",
+        },
+        {
+          id: "m-sec",
+          seq: 3,
+          sender: "bot",
+          text: "Need key access:",
+          cards: [
+            {
+              kind: "choice",
+              id: "c-sec",
+              question: "Allow STRIPE_KEY?",
+              options: [
+                { label: "Grant", value: "grant_secrets", recommended: true },
+                { label: "Deny", value: "deny_secrets" },
+              ],
+              meta: {
+                kind: "grant_secrets",
+                project: "uno-team",
+                names: ["STRIPE_KEY"],
+              },
+            },
+          ],
+          created_at: "2026-12-15T09:02:00Z",
+        },
+      ],
+    });
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <FluidBotView botId="cooper" />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('data-testid="schedule-confirm-details"');
+    expect(html).toContain("Daily at 09:00");
+    expect(html).toContain("Europe/Moscow");
+    expect(html).toContain('data-testid="onboarding-draft-preview"');
+    expect(html).toContain("never send external emails");
+    expect(html).toContain('data-testid="grant-secrets-details"');
+    expect(html).toContain("STRIPE_KEY");
+  });
 });
