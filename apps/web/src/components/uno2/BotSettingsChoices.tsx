@@ -33,8 +33,11 @@ import type { BotProfile, UpdateBotInput } from "../../uno2/types";
 import { useBotAiSetup } from "../../uno2/useAiSetup";
 import { useVisibleComputers } from "../../uno2/baseHosts";
 import {
+  botHandIdForComputer,
+  classifyComputerForBot,
+} from "../../uno2/useUno2Computers";
+import {
   connectorName,
-  handIdForComputer,
   KNOWN_CONNECTORS,
   useBotMutations,
   useKnowledgeProjects,
@@ -322,7 +325,26 @@ export function BotCanUseSection(props: { readonly bot: BotProfile }) {
   const providers = [...new Set([...KNOWN_CONNECTORS, ...connectors.map((item) => item.provider)])];
   // The machine that only keeps AI sign-ins is the account's base, not a choice.
   const computers = useVisibleComputers();
-  const handIds = computers.map(handIdForComputer);
+  const cloudComputers = computers.filter((comp) => classifyComputerForBot(comp) === "cloud");
+  const personalSoonComputers = computers.filter(
+    (comp) => classifyComputerForBot(comp) === "personal_soon",
+  );
+  const cloudHandIds = cloudComputers.flatMap((comp) => {
+    const id = botHandIdForComputer(comp);
+    return id ? [id] : [];
+  });
+  // Strip any stale local-UUID or personal-helper IDs from allowed_computers on write
+  // so cloud bots never try to reach an unconfigured `computer:<helperId|uuid>`.
+  const nonCloudBlockedIds = new Set(
+    computers
+      .filter((comp) => classifyComputerForBot(comp) !== "cloud")
+      .flatMap((comp) => [
+        comp.id,
+        `computer:${comp.id}`,
+        ...(comp.environmentId ? [comp.environmentId, `computer:${comp.environmentId}`] : []),
+        ...(comp.aliasIds ?? []).flatMap((alias) => [alias, `computer:${alias}`]),
+      ]),
+  );
 
   return (
     <Uno2Section label="Can use" testId="bot-settings-can-use">
@@ -366,48 +388,78 @@ export function BotCanUseSection(props: { readonly bot: BotProfile }) {
         })}
       </div>
       <div
-        className="flex flex-wrap items-center gap-1.5 border-t border-border/60 px-5 py-3.5"
+        className="flex flex-col gap-2 border-t border-border/60 px-5 py-3.5"
         data-testid="bot-settings-run-on"
       >
-        {/* Not a choice: a plain line, not a chip that looks switchable. */}
-        <span
-          className="me-1 inline-flex h-7 items-center text-xs text-muted-foreground"
-          data-testid="bot-run-on-cloud"
-        >
-          Computers · Uno cloud always
-        </span>
-        {computers.map((computer) => {
-          const handId = handIdForComputer(computer);
-          const aliasHandIds = (computer.aliasIds ?? []).map((id) => `computer:${id}`);
-          const on =
-            computerAllowed(bot.allowed_computers, handId) ||
-            aliasHandIds.some((alias) => computerAllowed(bot.allowed_computers, alias));
-          const state = computerState({ status: computer.status });
-          return (
-            <Chip
-              key={computer.id}
-              on={on}
-              disabled={pending}
-              title={state.word}
-              onClick={() => {
-                let next = toggleComputerAccess(bot.allowed_computers, handIds, handId, !on);
-                if (aliasHandIds.length > 0 && !next.includes("*")) {
-                  next = on
-                    ? next.filter((id) => !aliasHandIds.includes(id))
-                    : [...new Set([...next, ...aliasHandIds])];
-                }
-                void save({ allowed_computers: next });
-              }}
-              testId={`bot-run-on-${computer.id}`}
-            >
-              <span
-                aria-hidden
-                className={cn("inline-block size-1.5 shrink-0 rounded-full", state.dot)}
-              />
-              {computer.name}
-            </Chip>
-          );
-        })}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Not a choice: a plain line, not a chip that looks switchable. */}
+          <span
+            className="me-1 inline-flex h-7 items-center text-xs text-muted-foreground"
+            data-testid="bot-run-on-cloud"
+          >
+            Computers · Uno cloud always
+          </span>
+          {cloudComputers.map((computer) => {
+            const handId = botHandIdForComputer(computer)!;
+            const on = computerAllowed(bot.allowed_computers, handId);
+            const state = computerState({ status: computer.status });
+            return (
+              <Chip
+                key={computer.id}
+                on={on}
+                disabled={pending}
+                title={state.word}
+                onClick={() => {
+                  const isLocalUuid = (entry: string) =>
+                    /^(?:computer:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+                      entry,
+                    );
+                  const sanitized = bot.allowed_computers.filter(
+                    (entry) => !nonCloudBlockedIds.has(entry) && !isLocalUuid(entry),
+                  );
+                  const next = toggleComputerAccess(sanitized, cloudHandIds, handId, !on);
+                  void save({ allowed_computers: next });
+                }}
+                testId={`bot-run-on-${computer.id}`}
+              >
+                <span
+                  aria-hidden
+                  className={cn("inline-block size-1.5 shrink-0 rounded-full", state.dot)}
+                />
+                {computer.name}
+              </Chip>
+            );
+          })}
+        </div>
+        {personalSoonComputers.length > 0 ? (
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            data-testid="bot-run-on-personal-soon"
+          >
+            {personalSoonComputers.map((computer) => {
+              const state = computerState({ status: computer.status });
+              return (
+                <span
+                  key={computer.id}
+                  aria-disabled="true"
+                  title="Coming soon for bots"
+                  data-testid={`bot-run-on-soon-${computer.id}`}
+                  className={cn(
+                    CHIP_CLASS,
+                    "cursor-default border-border/70 bg-muted/40 text-muted-foreground opacity-75",
+                  )}
+                >
+                  <span
+                    aria-hidden
+                    className={cn("inline-block size-1.5 shrink-0 rounded-full", state.dot)}
+                  />
+                  {computer.name}
+                </span>
+              );
+            })}
+            <span className="text-2xs text-muted-foreground">Coming soon for bots</span>
+          </div>
+        ) : null}
       </div>
     </Uno2Section>
   );

@@ -920,6 +920,8 @@ export interface ConnectedComputer {
   readonly boxId?: number | null;
   /** Additional ids (e.g. local-helper computer id) folded into this same physical computer. */
   readonly aliasIds?: readonly string[];
+  /** True when this computer is backed by a "My computers" local-helper tunnel (directly or merged). */
+  readonly connectedViaHelper?: boolean;
   readonly lastSeenAt?: string | null;
   readonly source: "daemon" | "local-helper" | "thin-connect";
 }

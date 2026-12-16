@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { TASK_STATUS_LABEL } from "../components/uno2/BotTaskTrace";
 import { HAND_PROTOCOL_V1 } from "./handProtocol";
 import {
+  botHandIdForComputer,
+  classifyComputerForBot,
   computerHostNamesMatch,
   handLabel,
   mergeLocalHelperComputers,
@@ -157,5 +159,33 @@ describe("deduplicating the same Mac between Work daemon and My computers helper
     );
 
     expect(merged).toHaveLength(2);
+  });
+
+  it("classifies cloud boxes as selectable, personal helpers as coming soon, and local UUIDs as hidden from bots", () => {
+    const cloudBox = { id: "env-box", boxId: 395, source: "daemon" as const };
+    const helperOnly = { id: "10", boxId: null, source: "local-helper" as const, connectedViaHelper: true };
+    const mergedMac = {
+      id: "550e8400-e29b-41d4-a716-446655440000",
+      boxId: null,
+      source: "daemon" as const,
+      connectedViaHelper: true,
+    };
+    const localUuidOnly = {
+      id: "550e8400-e29b-41d4-a716-446655440000",
+      boxId: null,
+      source: "daemon" as const,
+    };
+
+    expect(classifyComputerForBot(cloudBox)).toBe("cloud");
+    expect(botHandIdForComputer(cloudBox)).toBe("computer:395");
+
+    expect(classifyComputerForBot(helperOnly)).toBe("personal_soon");
+    expect(botHandIdForComputer(helperOnly)).toBeNull();
+
+    expect(classifyComputerForBot(mergedMac)).toBe("personal_soon");
+    expect(botHandIdForComputer(mergedMac)).toBeNull();
+
+    expect(classifyComputerForBot(localUuidOnly)).toBe("local_only");
+    expect(botHandIdForComputer(localUuidOnly)).toBeNull();
   });
 });
