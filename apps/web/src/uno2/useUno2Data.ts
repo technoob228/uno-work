@@ -658,7 +658,7 @@ const CONNECTOR_NAMES: Readonly<Record<string, string>> = {
 };
 
 /** The connectors a bot can be given, in this order, even before the account answers. */
-export const KNOWN_CONNECTORS: readonly string[] = ["gmail", "google-drive", "notion", "github"];
+export const KNOWN_CONNECTORS: readonly string[] = ["gmail", "google-drive", "notion"];
 
 export function connectorName(provider: string): string {
   return CONNECTOR_NAMES[provider] ?? provider;
