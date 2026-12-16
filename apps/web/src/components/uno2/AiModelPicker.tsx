@@ -262,8 +262,9 @@ export function AiRolePicker(props: {
   readonly testId?: string | undefined;
   readonly defaultPick?: DefaultPick | null | undefined;
 }) {
+  const [open, setOpen] = useState(false);
   return (
-    <Menu>
+    <Menu open={open} onOpenChange={setOpen}>
       <MenuTrigger
         render={
           <TextAction
@@ -282,9 +283,22 @@ export function AiRolePicker(props: {
         <ModelGroupItems
           groups={props.groups}
           value={slotPick(props.slot)}
-          onPick={props.onPick}
+          onPick={(pick) => {
+            props.onPick(pick);
+            setOpen(false);
+          }}
           disabled={props.disabled}
-          defaultPick={props.defaultPick}
+          defaultPick={
+            props.defaultPick
+              ? {
+                  ...props.defaultPick,
+                  onPick: () => {
+                    props.defaultPick?.onPick();
+                    setOpen(false);
+                  },
+                }
+              : props.defaultPick
+          }
         />
       </MenuPopup>
     </Menu>
