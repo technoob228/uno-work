@@ -1,16 +1,14 @@
 /**
- * The lightweight model + reasoning picker of Work 2.0:
- * two quiet, single-column menus side by side — `[Icon] Model ▾` and
- * `Reasoning ▾` — one click picks and closes, with provider icons and
- * deduplicated base models (no 30-row `(Low)/(Medium)/(High)/(XHigh)` wall,
- * no heavy multi-tab split panel).
+ * The one model picker of Work 2.0 — back to the simple original layout, with
+ * provider logos, deduplicated model names, and a separate Reasoning selector
+ * tucked cleanly at the bottom of the model menu:
  *
- * Older legacy models stay tucked behind a quiet "More models" toggle so the
- * menu opens short, scannable, and immediately actionable.
- *
- * Three entry points, one pair of menus inside:
- * - {@link AiRolePicker}: one role's pick (Settings → AI, Bot Settings, Onboarding);
- * - {@link AiSetupMenu}: compact `[Icon] Model ▾  Reasoning ▾` under a message box;
+ * - {@link AiRolePicker}: one clean `[Logo] Model · Effort ▾` trigger opening
+ *   the single-column model list + Reasoning strip (Settings → AI, Bot Settings,
+ *   Onboarding);
+ * - {@link AiSetupMenu}: one clean `[Logo] Model · Effort ▾` trigger under a
+ *   bot's message box opening the 4-row role menu (`In chat`, `In quick bar`,
+ *   `Does the work`, `Hard problems`), each row with a clean hover submenu;
  * - {@link AiSetupRows}: the routing rows in Settings → AI and Bot Settings.
  *
  * @module components/uno2/AiModelPicker
@@ -51,6 +49,9 @@ import {
   MenuRadioGroup,
   MenuRadioItem,
   MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
   MenuTrigger,
 } from "../ui/menu";
 import { toastManager } from "../ui/toast";
@@ -73,7 +74,7 @@ const DEFAULT_VALUE = "default";
 /** Keep each provider group crisp by default; older models fold under "Older models". */
 const PRIMARY_MODELS_PER_GROUP = 3;
 
-/** Compact provider icon shown on triggers and group headers. */
+/** Compact provider logo shown on triggers, role rows, and group headers. */
 export function AiSourceGlyph(props: {
   readonly family: AiSourceFamily;
   readonly className?: string | undefined;
@@ -119,9 +120,15 @@ export function filterModelGroups(
     .filter((group) => group.models.length > 0);
 }
 
-/** Short clean plan label ("Claude Max 20x (personal)" → "Claude Max 20x"). */
-function cleanGroupLabel(label: string): string {
-  return label.replace(/\s*\(personal\)\s*$/i, "").trim();
+/** Strip noisy "(personal)" suffix from plan and default captions. */
+function cleanPlanText(label: string): string {
+  return label.replace(/\s*\(personal\)/gi, "").trim();
+}
+
+/** Short label inside the compact horizontal Reasoning pill strip. */
+function shortEffortLabel(label: string): string {
+  if (/^medium$/i.test(label)) return "Med";
+  return label;
 }
 
 function entryMatchesModelId(entry: BaseModelEntry, modelId: string): boolean {
@@ -140,13 +147,24 @@ const slotPick = (slot: AiSlot): AiPick => ({
 });
 
 /**
- * Resolve the currently selected base model entry and its active reasoning label,
- * shared by the slim Model menu and the slim Reasoning menu next to it.
+ * Simple single-column model list + separate Reasoning strip at the bottom:
+ * shared by `AiRolePicker` (Settings / Bot Settings / Onboarding) and each role
+ * submenu inside `AiSetupMenu` (under the bot message box).
  */
-function useSelectedModelEntry(groups: readonly ModelGroup[], value: AiPick | null) {
+function SimpleModelMenuContent(props: {
+  readonly groups: readonly ModelGroup[];
+  readonly value: AiPick | null;
+  readonly onPick: (pick: AiPick) => void;
+  readonly onClose?: () => void;
+  readonly disabled?: boolean | undefined;
+  readonly defaultPick?: DefaultPick | null | undefined;
+}) {
+  const { defaultPick } = props;
+  const [showMore, setShowMore] = useState(false);
+
   const groupedAll = useMemo(
     () =>
-      groups.map((group) => ({
+      props.groups.map((group) => ({
         group,
         family: resolveAiSourceFamily({
           family: group.family,
@@ -155,43 +173,21 @@ function useSelectedModelEntry(groups: readonly ModelGroup[], value: AiPick | nu
         }),
         entries: groupBaseModels(group.models),
       })),
-    [groups],
+    [props.groups],
   );
 
   const selectedMatch = useMemo(() => {
-    if (!value) return null;
+    if (!props.value) return null;
     for (const item of groupedAll) {
-      if (item.group.source !== value.source) continue;
-      const entry = item.entries.find((candidate) => entryMatchesModelId(candidate, value.model));
+      if (item.group.source !== props.value.source) continue;
+      const entry = item.entries.find((candidate) =>
+        entryMatchesModelId(candidate, props.value!.model),
+      );
       if (entry) return { group: item.group, family: item.family, entry };
     }
     return null;
-  }, [groupedAll, value]);
+  }, [groupedAll, props.value]);
 
-  return { groupedAll, selectedMatch };
-}
-
-/**
- * Slim single-column Model menu (`[Icon] Model ▾`):
- * provider icons, deduplicated base models, top current models first with a
- * quiet inline "More models" toggle, and immediate 1-click selection.
- */
-function LightModelMenu(props: {
-  readonly groups: readonly ModelGroup[];
-  readonly value: AiPick | null;
-  readonly onPick: (pick: AiPick) => void;
-  readonly disabled?: boolean | undefined;
-  readonly defaultPick?: DefaultPick | null | undefined;
-  readonly trigger: ReactNode;
-  readonly align?: "start" | "end" | undefined;
-  readonly side?: "top" | "bottom" | undefined;
-  readonly sideOffset?: number | undefined;
-  readonly anchor?: (() => Element | null) | undefined;
-  readonly footer?: ReactNode;
-}) {
-  const { defaultPick } = props;
-  const [showMore, setShowMore] = useState(false);
-  const { groupedAll, selectedMatch } = useSelectedModelEntry(props.groups, props.value);
   const isDefaultActive = defaultPick?.on === true;
   const activeVariantKey =
     selectedMatch && props.value
@@ -199,7 +195,7 @@ function LightModelMenu(props: {
       : null;
   const activeRuleEffort = props.value?.effort;
 
-  // Count how many older models are folded away by default (always keep the currently picked model visible).
+  // Show top current models per plan by default, keeping any picked older model visible.
   const { visibleGroups, hiddenCount } = useMemo(() => {
     let hidden = 0;
     const list = groupedAll.map((item) => {
@@ -232,220 +228,195 @@ function LightModelMenu(props: {
       model: modelId,
       ...(nextEffort ? { effort: nextEffort } : {}),
     });
+    props.onClose?.();
   };
 
+  // Separate Reasoning selector at the bottom for non-Uno plans (variant-backed or rule-effort).
+  const showReasoning =
+    selectedMatch !== null &&
+    props.value !== null &&
+    (selectedMatch.entry.variants.length > 1 || selectedMatch.family !== "uno");
+  const hasVariants = (selectedMatch?.entry.variants.length ?? 0) > 1;
+
   return (
-    <Menu
-      onOpenChange={(next) => {
-        if (!next) setShowMore(false);
-      }}
-    >
-      <MenuTrigger render={props.trigger as React.ReactElement} />
-      <MenuPopup
-        align={props.align ?? "start"}
-        side={props.side ?? "top"}
-        sideOffset={props.sideOffset ?? 6}
-        {...(props.anchor ? { anchor: props.anchor } : {})}
-        className="w-64 p-1"
-      >
-        <div className="max-h-[min(22rem,52vh)] overflow-y-auto">
-          {defaultPick ? (
-            <>
-              <MenuItem
-                disabled={props.disabled === true}
-                onClick={() => defaultPick.onPick()}
-                data-testid="ai-model-default"
-                className="flex items-center justify-between gap-2 text-xs"
-              >
-                <span className="min-w-0 truncate">Default · {defaultPick.model}</span>
-                {isDefaultActive ? <CheckIcon className="size-3.5 shrink-0 text-primary" /> : null}
-              </MenuItem>
-              <MenuSeparator />
-            </>
-          ) : null}
-
-          {visibleGroups.map(({ group, family, entries }, index) => (
-            <MenuGroup key={group.source}>
-              {index > 0 ? <MenuSeparator /> : null}
-              <MenuGroupLabel className="flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
-                <AiSourceGlyph family={family} className="size-3" />
-                <span className="truncate">{cleanGroupLabel(group.label)}</span>
-                {group.unavailable ? (
-                  <span className="font-normal text-muted-foreground/80">
-                    · {group.unavailable}
-                  </span>
-                ) : null}
-              </MenuGroupLabel>
-              {entries.map((entry) => {
-                const selected =
-                  !isDefaultActive &&
-                  props.value?.source === group.source &&
-                  entryMatchesModelId(entry, props.value.model);
-                return (
-                  <MenuItem
-                    key={`${group.source}|${entry.baseKey}`}
-                    disabled={props.disabled === true || group.unavailable !== null}
-                    onClick={() => pickBaseModel(group.source, entry)}
-                    data-selected={selected ? "true" : undefined}
-                    data-testid={`ai-model-${group.source}-${entry.defaultModelId || "default"}`}
-                    className="flex items-center justify-between gap-2 text-[0.8125rem]"
-                  >
-                    <span className="min-w-0 truncate">{entry.label}</span>
-                    {selected ? <CheckIcon className="size-3.5 shrink-0 text-primary" /> : null}
-                  </MenuItem>
-                );
-              })}
-            </MenuGroup>
-          ))}
-
-          {hiddenCount > 0 ? (
-            <>
-              <MenuSeparator />
-              <MenuItem
-                closeOnClick={false}
-                onClick={() => setShowMore(true)}
-                data-testid="ai-model-show-more"
-                className="text-xs text-muted-foreground"
-              >
-                Older models ({hiddenCount})…
-              </MenuItem>
-            </>
-          ) : null}
-        </div>
-        {props.footer ? (
+    <>
+      <div className="max-h-[min(20rem,48vh)] overflow-y-auto">
+        {defaultPick ? (
           <>
+            <MenuItem
+              disabled={props.disabled === true}
+              onClick={() => {
+                defaultPick.onPick();
+                props.onClose?.();
+              }}
+              data-testid="ai-model-default"
+              className="flex items-center justify-between gap-2 text-xs"
+            >
+              <span className="min-w-0 truncate">Default · {cleanPlanText(defaultPick.model)}</span>
+              {isDefaultActive ? <CheckIcon className="size-3.5 shrink-0 text-primary" /> : null}
+            </MenuItem>
             <MenuSeparator />
-            {props.footer}
           </>
         ) : null}
-      </MenuPopup>
-    </Menu>
-  );
-}
 
-/**
- * Tiny separate Reasoning menu (`XHigh ▾` / `Auto ▾`) right next to the Model
- * trigger: 1 click switches effort level and closes immediately.
- */
-function LightReasoningMenu(props: {
-  readonly groups: readonly ModelGroup[];
-  readonly value: AiPick | null;
-  readonly onPick: (pick: AiPick) => void;
-  readonly disabled?: boolean | undefined;
-  readonly effortLabel: string | null;
-  readonly align?: "start" | "end" | undefined;
-  readonly side?: "top" | "bottom" | undefined;
-  readonly sideOffset?: number | undefined;
-  readonly anchor?: (() => Element | null) | undefined;
-  readonly testId?: string | undefined;
-  readonly compact?: boolean | undefined;
-}) {
-  const { selectedMatch } = useSelectedModelEntry(props.groups, props.value);
-  if (!selectedMatch || !props.value) return null;
-  const hasVariants = selectedMatch.entry.variants.length > 1;
-  const activeEffort = props.value.effort;
-  const displayLabel = props.effortLabel ?? "Auto";
-
-  return (
-    <Menu>
-      <MenuTrigger
-        render={
-          <TextAction
-            disabled={props.disabled === true}
-            aria-label={`Reasoning: ${displayLabel}`}
-            title={`Reasoning: ${displayLabel}`}
-            data-testid={props.testId}
-            className={cn(
-              "shrink-0 gap-1 font-normal text-muted-foreground hover:text-foreground",
-              props.compact ? "text-xs" : "text-xs",
-            )}
-          />
-        }
-      >
-        <span>{displayLabel}</span>
-        <ChevronDownIcon className="size-3 opacity-65" />
-      </MenuTrigger>
-      <MenuPopup
-        align={props.align ?? "start"}
-        side={props.side ?? "top"}
-        sideOffset={props.sideOffset ?? 6}
-        {...(props.anchor ? { anchor: props.anchor } : {})}
-        className="min-w-36 p-1"
-        data-testid="ai-model-reasoning"
-      >
-        <MenuGroup>
-          <MenuGroupLabel className="text-2xs font-medium text-muted-foreground">
-            Reasoning
-          </MenuGroupLabel>
-          {hasVariants ? (
-            selectedMatch.entry.variants.map((variant) => {
-              const on = props.value?.model === variant.modelId;
+        {visibleGroups.map(({ group, family, entries }, index) => (
+          <MenuGroup key={group.source}>
+            {index > 0 ? <MenuSeparator /> : null}
+            <MenuGroupLabel className="flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
+              <AiSourceGlyph family={family} className="size-3" />
+              <span className="truncate">{cleanPlanText(group.label)}</span>
+              {group.unavailable ? (
+                <span className="font-normal text-muted-foreground/80">· {group.unavailable}</span>
+              ) : null}
+            </MenuGroupLabel>
+            {entries.map((entry) => {
+              const selected =
+                !isDefaultActive &&
+                props.value?.source === group.source &&
+                entryMatchesModelId(entry, props.value.model);
               return (
                 <MenuItem
-                  key={variant.key}
-                  disabled={props.disabled === true}
-                  onClick={() =>
-                    props.onPick({
-                      source: selectedMatch.group.source,
-                      model: variant.modelId,
-                    })
-                  }
-                  data-testid={`ai-reasoning-${variant.key}`}
-                  className="flex items-center justify-between gap-2 text-xs"
+                  key={`${group.source}|${entry.baseKey}`}
+                  disabled={props.disabled === true || group.unavailable !== null}
+                  onClick={() => pickBaseModel(group.source, entry)}
+                  data-selected={selected ? "true" : undefined}
+                  data-testid={`ai-model-${group.source}-${entry.defaultModelId || "default"}`}
+                  className="flex items-center justify-between gap-2 text-[0.8125rem]"
                 >
-                  <span>{variant.label}</span>
-                  {on ? <CheckIcon className="size-3.5 shrink-0 text-primary" /> : null}
+                  <span className="min-w-0 truncate">{entry.label}</span>
+                  {selected ? <CheckIcon className="size-3.5 shrink-0 text-primary" /> : null}
                 </MenuItem>
               );
-            })
-          ) : (
-            <>
-              <MenuItem
-                disabled={props.disabled === true}
-                onClick={() =>
-                  props.onPick({
-                    source: selectedMatch.group.source,
-                    model: props.value!.model,
-                  })
-                }
-                data-testid="ai-reasoning-auto"
-                className="flex items-center justify-between gap-2 text-xs"
-              >
-                <span>Auto</span>
-                {!activeEffort ? <CheckIcon className="size-3.5 shrink-0 text-primary" /> : null}
-              </MenuItem>
-              {RULE_EFFORT_OPTIONS.map((opt) => {
-                const on = activeEffort === opt.value;
-                return (
-                  <MenuItem
-                    key={opt.value}
+            })}
+          </MenuGroup>
+        ))}
+
+        {hiddenCount > 0 ? (
+          <>
+            <MenuSeparator />
+            <MenuItem
+              closeOnClick={false}
+              onClick={() => setShowMore(true)}
+              data-testid="ai-model-show-more"
+              className="text-xs text-muted-foreground"
+            >
+              Older models ({hiddenCount})…
+            </MenuItem>
+          </>
+        ) : null}
+      </div>
+
+      {showReasoning && selectedMatch && props.value ? (
+        <>
+          <MenuSeparator />
+          <div className="px-2 py-1.5" data-testid="ai-model-reasoning">
+            <div className="mb-1 flex items-center justify-between text-2xs font-medium text-muted-foreground">
+              <span>Reasoning</span>
+              <span className="truncate font-normal opacity-80">{selectedMatch.entry.label}</span>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="Reasoning"
+              className="flex items-center gap-0.5 rounded-md bg-muted/60 p-0.5"
+            >
+              {hasVariants ? (
+                selectedMatch.entry.variants.map((variant) => {
+                  const active = props.value?.model === variant.modelId;
+                  return (
+                    <button
+                      key={variant.key}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      disabled={props.disabled === true}
+                      data-testid={`ai-reasoning-${variant.key}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        props.onPick({
+                          source: selectedMatch.group.source,
+                          model: variant.modelId,
+                        });
+                        props.onClose?.();
+                      }}
+                      className={cn(
+                        "flex-1 cursor-pointer rounded-[5px] px-1.5 py-1 text-center text-2xs leading-none transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                        active
+                          ? "bg-background font-medium text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {shortEffortLabel(variant.label)}
+                    </button>
+                  );
+                })
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={!activeRuleEffort}
                     disabled={props.disabled === true}
-                    onClick={() =>
+                    data-testid="ai-reasoning-auto"
+                    onClick={(event) => {
+                      event.stopPropagation();
                       props.onPick({
                         source: selectedMatch.group.source,
                         model: props.value!.model,
-                        effort: opt.value,
-                      })
-                    }
-                    data-testid={`ai-reasoning-${opt.value}`}
-                    className="flex items-center justify-between gap-2 text-xs"
+                      });
+                      props.onClose?.();
+                    }}
+                    className={cn(
+                      "flex-1 cursor-pointer rounded-[5px] px-1.5 py-1 text-center text-2xs leading-none transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                      !activeRuleEffort
+                        ? "bg-background font-medium text-foreground shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
                   >
-                    <span>{opt.label}</span>
-                    {on ? <CheckIcon className="size-3.5 shrink-0 text-primary" /> : null}
-                  </MenuItem>
-                );
-              })}
-            </>
-          )}
-        </MenuGroup>
-      </MenuPopup>
-    </Menu>
+                    Auto
+                  </button>
+                  {RULE_EFFORT_OPTIONS.map((opt) => {
+                    const active = activeRuleEffort === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        disabled={props.disabled === true}
+                        data-testid={`ai-reasoning-${opt.value}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          props.onPick({
+                            source: selectedMatch.group.source,
+                            model: props.value!.model,
+                            effort: opt.value,
+                          });
+                          props.onClose?.();
+                        }}
+                        className={cn(
+                          "flex-1 cursor-pointer rounded-[5px] px-1.5 py-1 text-center text-2xs leading-none transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                          active
+                            ? "bg-background font-medium text-foreground shadow-2xs"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {shortEffortLabel(opt.label)}
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+            </div>
+          </div>
+        </>
+      ) : null}
+    </>
   );
 }
 
 /**
  * Menu-compatible grouped list (kept for `ModelSourcePicker` on direct threads),
- * showing provider icons and clean model labels.
+ * showing provider logos and clean model labels.
  */
 export function ModelGroupItems(props: {
   readonly groups: readonly ModelGroup[];
@@ -477,7 +448,7 @@ export function ModelGroupItems(props: {
               title="What Settings → AI says"
               data-testid="ai-model-default"
             >
-              Default · {defaultPick.model}
+              Default · {cleanPlanText(defaultPick.model)}
             </MenuRadioItem>
             <MenuSeparator />
           </>
@@ -493,7 +464,7 @@ export function ModelGroupItems(props: {
               {index > 0 ? <MenuSeparator /> : null}
               <MenuGroupLabel className="flex items-center gap-1.5">
                 <AiSourceGlyph family={family} className="size-3" />
-                <span>{cleanGroupLabel(group.label)}</span>
+                <span>{cleanPlanText(group.label)}</span>
                 {group.unavailable ? (
                   <span className="font-normal text-muted-foreground"> · {group.unavailable}</span>
                 ) : null}
@@ -516,7 +487,7 @@ export function ModelGroupItems(props: {
   );
 }
 
-/** One role: lightweight `[Icon] Model ▾` + separate `Reasoning ▾` triggers side by side. */
+/** One role: single clean `[Logo] Model · Effort ▾` trigger + simple model & reasoning menu. */
 export function AiRolePicker(props: {
   readonly role: AiRole;
   readonly slot: AiSlot;
@@ -526,6 +497,7 @@ export function AiRolePicker(props: {
   readonly testId?: string | undefined;
   readonly defaultPick?: DefaultPick | null | undefined;
 }) {
+  const [open, setOpen] = useState(false);
   const family = resolveAiSourceFamily({
     family: props.slot.family,
     source: props.slot.source,
@@ -538,38 +510,34 @@ export function AiRolePicker(props: {
   const currentPick = slotPick(props.slot);
 
   return (
-    <div className="flex min-w-0 max-w-full items-center gap-1.5">
-      <LightModelMenu
-        groups={props.groups}
-        value={currentPick}
-        onPick={props.onPick}
-        disabled={props.disabled}
-        defaultPick={props.defaultPick}
-        align="end"
-        side="bottom"
-        trigger={
+    <Menu open={open} onOpenChange={setOpen}>
+      <MenuTrigger
+        render={
           <TextAction
             aria-label={`${AI_ROLE_FULL_LABEL[props.role]}: ${slotLine(props.slot)}`}
             className="min-w-0 max-w-full shrink text-right text-[0.8125rem] leading-snug text-foreground"
             data-testid={props.testId}
-          >
-            <AiSourceGlyph family={family} />
-            <span className="min-w-0 truncate">{modelName}</span>
-            <ChevronDownIcon className="shrink-0 text-muted-foreground" />
-          </TextAction>
+          />
         }
-      />
-      <LightReasoningMenu
-        groups={props.groups}
-        value={currentPick}
-        onPick={props.onPick}
-        disabled={props.disabled}
-        effortLabel={effortLabel}
-        align="end"
-        side="bottom"
-        testId={props.testId ? `${props.testId}-reasoning` : undefined}
-      />
-    </div>
+      >
+        <AiSourceGlyph family={family} />
+        <span className="min-w-0 truncate">{modelName}</span>
+        {effortLabel ? (
+          <span className="shrink-0 text-xs text-muted-foreground">· {effortLabel}</span>
+        ) : null}
+        <ChevronDownIcon className="shrink-0 text-muted-foreground" />
+      </MenuTrigger>
+      <MenuPopup align="end" side="bottom" className="w-64 p-1">
+        <SimpleModelMenuContent
+          groups={props.groups}
+          value={currentPick}
+          onPick={props.onPick}
+          onClose={() => setOpen(false)}
+          disabled={props.disabled}
+          defaultPick={props.defaultPick}
+        />
+      </MenuPopup>
+    </Menu>
   );
 }
 
@@ -631,7 +599,7 @@ export function AiSetupRows(props: {
   );
 }
 
-/** Compact label under a message box: model name (plus reasoning when present), icon sits beside it. */
+/** Compact label under a message box: model name (plus reasoning when present), logo sits beside it. */
 export function modelCaption(setup: Pick<AiSetup, "chat">): string {
   const { modelName, effortLabel } = splitModelLabelAndEffort(
     setup.chat.model.label,
@@ -647,14 +615,16 @@ export function modelCaption(setup: Pick<AiSetup, "chat">): string {
 export type AiSetupMenuPlacement = "below" | "above-box";
 
 /**
- * Under a bot's message box: two feather-light controls right beside each other:
- * `[Icon] Model ▾` and `Reasoning ▾` — 1 click picks and closes immediately.
+ * Under a bot's message box: one clean trigger (`[Logo] Model · Effort ▾`)
+ * opening the original 4-row role menu (`In chat`, `In quick bar`, `Does the
+ * work`, `Hard problems`), each row with a simple hover submenu (provider
+ * logos, deduplicated top models, and separate Reasoning strip).
  */
 export function AiSetupMenu(props: {
   readonly setup: AiSetup;
   readonly groupsFor: (role: AiRole) => readonly ModelGroup[];
   readonly onPick: (role: AiRole, pick: AiPick) => void;
-  /** A bot's menu: "Default" first in the list. */
+  /** A bot's menu: "Default" first in each role's list. */
   readonly defaultFor?: ((role: AiRole) => DefaultPick) | undefined;
   readonly disabled?: boolean | undefined;
   readonly footer?: ReactNode;
@@ -663,13 +633,9 @@ export function AiSetupMenu(props: {
   /** The message box the caption sits under (`above-box`). */
   readonly box?: (() => Element | null) | undefined;
 }) {
+  const [open, setOpen] = useState(false);
   const above = props.placement === "above-box";
-  const side = above ? "top" : "bottom";
-  const sideOffset = above ? 8 : 4;
-  const anchor = above && props.box ? props.box : undefined;
   const chatSlot = props.setup.chat;
-  const chatGroups = props.groupsFor("chat");
-  const chatPick = slotPick(chatSlot);
   const chatFamily = resolveAiSourceFamily({
     family: chatSlot.family,
     source: chatSlot.source,
@@ -681,44 +647,72 @@ export function AiSetupMenu(props: {
   );
 
   return (
-    <div className="flex min-w-0 max-w-full items-center gap-1">
-      <LightModelMenu
-        groups={chatGroups}
-        value={chatPick}
-        onPick={(pick) => props.onPick("chat", pick)}
-        disabled={props.disabled}
-        defaultPick={props.defaultFor?.("chat")}
-        align="start"
-        side={side}
-        sideOffset={sideOffset}
-        anchor={anchor}
-        footer={props.footer}
-        trigger={
+    <Menu open={open} onOpenChange={setOpen}>
+      <MenuTrigger
+        render={
           <TextAction
             className="max-w-full gap-1.5 text-xs font-normal text-muted-foreground hover:text-foreground"
-            title={`${slotLine(chatSlot)} — change model`}
+            title={`${slotLine(chatSlot)} — change models`}
             data-testid={props.testId}
-          >
-            <AiSourceGlyph family={chatFamily} className="size-3.5" />
-            <span className="truncate font-medium text-foreground/85">{modelName}</span>
-            <ChevronDownIcon className="size-3 opacity-65" />
-          </TextAction>
+          />
         }
-      />
-      <LightReasoningMenu
-        groups={chatGroups}
-        value={chatPick}
-        onPick={(pick) => props.onPick("chat", pick)}
-        disabled={props.disabled}
-        effortLabel={effortLabel}
+      >
+        <AiSourceGlyph family={chatFamily} className="size-3.5" />
+        <span className="truncate font-medium text-foreground/85">{modelName}</span>
+        {effortLabel ? (
+          <span className="shrink-0 text-muted-foreground">· {effortLabel}</span>
+        ) : null}
+        <ChevronDownIcon className="size-3 opacity-65" />
+      </MenuTrigger>
+      <MenuPopup
         align="start"
-        side={side}
-        sideOffset={sideOffset}
-        anchor={anchor}
-        testId={`${props.testId}-reasoning`}
-        compact
-      />
-    </div>
+        side={above ? "top" : "bottom"}
+        sideOffset={above ? 8 : 4}
+        {...(above && props.box ? { anchor: props.box } : {})}
+        className="min-w-60 p-1"
+      >
+        {AI_ROLES.map((role) => {
+          const slot = props.setup[role];
+          const family = resolveAiSourceFamily({
+            family: slot.family,
+            source: slot.source,
+            label: slot.sourceLabel,
+          });
+          const split = splitModelLabelAndEffort(slot.model.label, slot.effort);
+          return (
+            <MenuSub key={role}>
+              <MenuSubTrigger data-testid={`${props.testId}-${role}`} className="py-1.5">
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span className="text-2xs leading-tight text-muted-foreground">
+                    {AI_ROLE_LABEL[role]}
+                  </span>
+                  <span className="flex min-w-0 items-center gap-1.5 text-[0.8125rem] leading-tight text-foreground">
+                    <AiSourceGlyph family={family} className="size-3.5" />
+                    <span className="min-w-0 truncate">{split.modelName}</span>
+                    {split.effortLabel ? (
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        · {split.effortLabel}
+                      </span>
+                    ) : null}
+                  </span>
+                </span>
+              </MenuSubTrigger>
+              <MenuSubPopup className="w-64 p-1">
+                <SimpleModelMenuContent
+                  groups={props.groupsFor(role)}
+                  value={slotPick(slot)}
+                  onPick={(pick) => props.onPick(role, pick)}
+                  onClose={() => setOpen(false)}
+                  disabled={props.disabled}
+                  defaultPick={props.defaultFor?.(role)}
+                />
+              </MenuSubPopup>
+            </MenuSub>
+          );
+        })}
+        {props.footer}
+      </MenuPopup>
+    </Menu>
   );
 }
 
@@ -736,8 +730,8 @@ export function botDefaultPick(
 }
 
 /**
- * Under a bot's message box (Home and the bot's conversation): compact
- * `[Icon] Model ▾  Reasoning ▾`, changed in one click and kept for the bot.
+ * Under a bot's message box (Home and the bot's conversation): one quiet
+ * `[Logo] Model · Effort ▾` trigger opening the 4-row role menu.
  */
 export function BotModelLine(props: {
   readonly bot: BotProfile;
@@ -772,7 +766,7 @@ export function BotModelLine(props: {
 
 /**
  * A thread's model where it is written (Home's direct thread): the same
- * grouped list with provider icons.
+ * grouped list with provider logos.
  */
 export function ModelSourcePicker(props: {
   readonly groups: readonly ModelGroup[];
