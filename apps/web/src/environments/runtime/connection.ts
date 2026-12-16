@@ -3,6 +3,8 @@ import type {
   OrchestrationShellSnapshot,
   OrchestrationShellStreamEvent,
   ServerConfig,
+  ServerConfigStreamEvent,
+  ServerConfigStreamSnapshotEvent,
   ServerLifecycleWelcomePayload,
   TerminalEvent,
 } from "@t3tools/contracts";
@@ -45,6 +47,9 @@ interface EnvironmentConnectionInput extends OrchestrationHandlers {
   readonly client: WsRpcClient;
   readonly refreshMetadata?: () => Promise<void>;
   readonly onConfigSnapshot?: (config: ServerConfig) => void;
+  readonly onConfigEvent?: (
+    event: Exclude<ServerConfigStreamEvent, ServerConfigStreamSnapshotEvent>,
+  ) => void;
   readonly onSynchronizing?: () => void;
   readonly onSynchronized?: () => void;
   readonly onWelcome?: (payload: ServerLifecycleWelcomePayload) => void;
@@ -121,14 +126,15 @@ export function createEnvironmentConnection(
   const unsubConfig = shouldObserveConfig
     ? input.client.server.subscribeConfig(
         (event: Parameters<Parameters<WsRpcClient["server"]["subscribeConfig"]>[0]>[0]) => {
-          if (event.type !== "snapshot") {
+          if (event.type === "snapshot") {
+            observeEnvironmentIdentity(
+              event.config.environment.environmentId,
+              "server config snapshot",
+            );
+            input.onConfigSnapshot?.(event.config);
             return;
           }
-          observeEnvironmentIdentity(
-            event.config.environment.environmentId,
-            "server config snapshot",
-          );
-          input.onConfigSnapshot?.(event.config);
+          input.onConfigEvent?.(event);
         },
       )
     : () => undefined;

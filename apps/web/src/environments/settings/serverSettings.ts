@@ -219,5 +219,14 @@ export async function refreshEnvironmentProviders(
       "Reconnect this environment before refreshing its providers.",
     );
   }
-  await connection.client.server.refreshProviders(input);
+  const updated = await connection.client.server.refreshProviders(input);
+  if (updated?.providers) {
+    const runtimeStore = useSavedEnvironmentRuntimeStore.getState();
+    const current = runtimeStore.byId[environmentId]?.serverConfig;
+    if (current) {
+      runtimeStore.patch(environmentId, {
+        serverConfig: { ...current, providers: updated.providers },
+      });
+    }
+  }
 }

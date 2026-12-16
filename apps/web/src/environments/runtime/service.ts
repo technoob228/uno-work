@@ -1596,6 +1596,28 @@ async function ensureSavedEnvironmentConnection(
             serverConfig: config,
           });
         },
+        onConfigEvent: (event) => {
+          const runtimeStore = useSavedEnvironmentRuntimeStore.getState();
+          const current = runtimeStore.byId?.[activeRecord.environmentId]?.serverConfig;
+          if (!current) return;
+          if (event.type === "providerStatuses") {
+            runtimeStore.patch(activeRecord.environmentId, {
+              serverConfig: { ...current, providers: event.payload.providers },
+            });
+          } else if (event.type === "settingsUpdated") {
+            runtimeStore.patch(activeRecord.environmentId, {
+              serverConfig: { ...current, settings: event.payload.settings },
+            });
+          } else if (event.type === "keybindingsUpdated") {
+            runtimeStore.patch(activeRecord.environmentId, {
+              serverConfig: {
+                ...current,
+                keybindings: event.payload.keybindings,
+                issues: event.payload.issues,
+              },
+            });
+          }
+        },
         onWelcome: (payload) => {
           useSavedEnvironmentRuntimeStore.getState().patch(activeRecord.environmentId, {
             descriptor: payload.environment,
