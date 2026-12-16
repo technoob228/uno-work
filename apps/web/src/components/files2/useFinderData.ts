@@ -106,11 +106,20 @@ export function useFinderComputers(): ReadonlyArray<FinderComputer> {
   );
 }
 
-/** The Work that carries account-wide requests (Uno Drive): this page's, else any online. */
+/**
+ * The Work that carries account-wide requests (Uno Drive): an online Uno cloud
+ * computer first (always linked to the account's Drive), else this page's Work
+ * when online, else any online computer.
+ */
 export function useFinderHand(computers: ReadonlyArray<FinderComputer>): EnvironmentId | null {
   const primary = usePrimaryEnvironmentId();
   return useMemo(() => {
-    if (primary && computers.some((c) => c.environmentId === primary && c.online)) return primary;
+    const primaryOnline =
+      primary && computers.find((c) => c.environmentId === primary && c.online);
+    if (primaryOnline?.cloud) return primary;
+    const onlineCloud = computers.find((c) => c.cloud && c.online);
+    if (onlineCloud) return onlineCloud.environmentId;
+    if (primaryOnline) return primary;
     return computers.find((computer) => computer.online)?.environmentId ?? primary ?? null;
   }, [computers, primary]);
 }

@@ -576,7 +576,9 @@ export function FluidBotView(props: {
   readonly initialDocId?: string | undefined;
   /** Prefill the composer once the bot is ready (`?draft=`). */
   readonly initialDraft?: string | undefined;
-  /** `initialDocId` / `initialDraft` were used: clear them from the address. */
+  /** Open and focus this task's trace once the bot is ready (`?task=`). */
+  readonly initialTaskId?: string | undefined;
+  /** `initialDocId` / `initialDraft` / `initialTaskId` were used: clear them from the address. */
   readonly onInitialSearchConsumed?: (() => void) | undefined;
   /** Open with the settings sheet open (`/bots/$botId/settings`), on that part. */
   readonly initialSettings?: BotSettingsPart | "main" | undefined;
@@ -751,8 +753,8 @@ export function FluidBotView(props: {
     onWorkspaceChange: () => void refreshWorkspaceUI(),
   });
 
-  // `?draft=` / `?doc=`: after the bot switch reset above, so the draft survives it.
-  const { initialDraft, initialDocId, onInitialSearchConsumed } = props;
+  // `?draft=` / `?doc=` / `?task=`: after the bot switch reset above, so state survives it.
+  const { initialDraft, initialDocId, initialTaskId, onInitialSearchConsumed } = props;
   const consumeInitialSearch = useEffectEvent(() => onInitialSearchConsumed?.());
   useEffect(() => {
     if (!botId || !initialDraft) return;
@@ -766,6 +768,12 @@ export function FluidBotView(props: {
     openInitialDoc(initialDocId);
     consumeInitialSearch();
   }, [botId, initialDocId, panel.available]);
+  useEffect(() => {
+    if (!botId || !initialTaskId) return;
+    setTasksExpanded(true);
+    setFocusTask((prev) => ({ taskId: initialTaskId, nonce: (prev?.nonce ?? 0) + 1 }));
+    consumeInitialSearch();
+  }, [botId, initialTaskId]);
 
   const allTasks = useMemo(
     () => tasksQuery.data ?? streamQuery.data?.active_tasks ?? [],
@@ -1132,14 +1140,13 @@ export function FluidBotView(props: {
 
   // A sheet over the conversation, not another screen: × / Esc and you're back.
   const openSettings = () => setSettingsOpen(true);
-  // Settings take the right side: the panel closes and stays closed after
-  // (it used to come back by itself when the settings were closed).
-  const closePanelForSettings = useEffectEvent(() => {
+  // Settings and Memory take the right side: close the panel so they never collide.
+  const closePanelForOverlay = useEffectEvent(() => {
     if (panel.open) panel.toggle();
   });
   useEffect(() => {
-    if (settingsOpen) closePanelForSettings();
-  }, [settingsOpen]);
+    if (settingsOpen || memoryOpen) closePanelForOverlay();
+  }, [settingsOpen, memoryOpen]);
   const changeSettingsOpen = (open: boolean) => {
     setSettingsOpen(open);
     if (!open) props.onSettingsClosed?.();

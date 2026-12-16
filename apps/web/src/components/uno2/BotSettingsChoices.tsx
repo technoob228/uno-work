@@ -350,7 +350,11 @@ export function BotCanUseSection(props: { readonly bot: BotProfile }) {
   const { save, pending } = useSaveBot(bot.id);
   const { connectors, isLoading } = useWorkConnectors();
   const enabled = new Set(bot.connectors ?? []);
-  const providers = [...new Set([...KNOWN_CONNECTORS, ...connectors.map((item) => item.provider)])];
+  const providers = [...new Set([...KNOWN_CONNECTORS, ...connectors.map((item) => item.provider)])]
+    .filter((provider) => {
+      const account = connectors.find((item) => item.provider === provider);
+      return !(account && account.available === false && !account.connected);
+    });
   // The machine that only keeps AI sign-ins is the account's base, not a choice.
   const computers = useVisibleComputers();
   const cloudComputers = computers.filter((comp) => classifyComputerForBot(comp) === "cloud");

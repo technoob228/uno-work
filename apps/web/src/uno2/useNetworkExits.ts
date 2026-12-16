@@ -27,6 +27,7 @@ import {
   setComputerAddress,
   setComputerProxy,
 } from "./accountNetworkClient";
+import { unoCloudStateQueryOptions } from "../lib/workspaceReactQuery";
 import {
   buildNetworkModel,
   type NetworkAssignment,
@@ -67,8 +68,35 @@ export function useNetworkModel(): {
     retry: false,
     staleTime: 30_000,
   });
+  const cloudBoxes = useQuery(unoCloudStateQueryOptions(environmentId)).data?.boxes;
+  const visibleCloudBoxIds = useMemo(() => {
+    const ids = new Set<number>();
+    if (!cloudBoxes) return ids;
+    for (const box of cloudBoxes) {
+      const st = box.status.trim().toLowerCase();
+      if (st === "archived" || st === "deleted") continue;
+      if (box.workMachine === false || box.serviceHost === true) continue;
+      ids.add(box.id);
+    }
+    return ids;
+  }, [cloudBoxes]);
   const daemon = daemonQuery.data ?? null;
-  const account = accountQuery.data ?? null;
+  const rawAccount = accountQuery.data ?? null;
+  const account = useMemo(() => {
+    if (!rawAccount?.exitIp || visibleCloudBoxIds.size === 0) return rawAccount;
+    const keep = (id: number) => visibleCloudBoxIds.has(id);
+    return {
+      ...rawAccount,
+      exitIp: {
+        ...rawAccount.exitIp,
+        computers: rawAccount.exitIp.computers.filter((c) => keep(c.id)),
+        addresses: rawAccount.exitIp.addresses.map((addr) => ({
+          ...addr,
+          computers: addr.computers.filter((c) => keep(c.id)),
+        })),
+      },
+    };
+  }, [rawAccount, visibleCloudBoxIds]);
   const settled = daemon !== null || !daemonQuery.isPending || environmentId === null;
   const accountLoad = accountQuery.isPending ? "loading" : account !== null ? "ok" : "failed";
   const model = useMemo(

@@ -219,7 +219,7 @@ function TaskItemRow(props: {
   readonly item: HumanTaskItem;
   readonly botProfile?: BotProfile | undefined;
   readonly showBot: boolean;
-  readonly onOpenConversation: (botId: string) => void;
+  readonly onOpenConversation: (botId: string, taskId?: string) => void;
 }) {
   const { item } = props;
   const { answer } = useBotInboxMutations();
@@ -366,7 +366,7 @@ function TaskItemRow(props: {
                 </MenuTrigger>
                 <MenuPopup align="end" className="w-44">
                   <MenuItem
-                    onClick={() => props.onOpenConversation(botId)}
+                    onClick={() => props.onOpenConversation(botId, taskId)}
                     data-testid={`home-task-how-${item.id}`}
                   >
                     <MessageSquareIcon />
@@ -660,8 +660,12 @@ export function HumanTasksList(props: {
     data.groups.recurring.length +
     data.groups.done_week.length;
 
-  const openBot = (targetBotId: string) =>
-    void navigate({ to: "/bots/$botId", params: { botId: targetBotId } });
+  const openBot = (targetBotId: string, targetTaskId?: string) =>
+    void navigate({
+      to: "/bots/$botId",
+      params: { botId: targetBotId },
+      ...(targetTaskId ? { search: { task: targetTaskId } } : {}),
+    });
 
   if (totalCount === 0) {
     return (

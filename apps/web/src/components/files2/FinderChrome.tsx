@@ -5,8 +5,8 @@
  *
  * @module components/files2/FinderChrome
  */
+import { deriveMachineMonogram } from "@t3tools/contracts";
 import {
-  BotIcon,
   ClockIcon,
   CloudIcon,
   FileTextIcon,
@@ -34,6 +34,7 @@ import {
 import { cn } from "../../lib/utils";
 import { FILE_KIND_ICON, FILE_KIND_TINT } from "../files/fileTypes";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { BotMonogram } from "../uno2/uno2Layout";
 import type { PlaceEntry } from "./finderModel";
 import type { FinderItem, FinderProject } from "./useFinderData";
 
@@ -222,7 +223,6 @@ export function ProjectIcon(props: {
 }
 
 const ICON_SIZE = { sm: "size-4", md: "size-10", lg: "size-20" } as const;
-const EMOJI_SIZE = { sm: "text-sm", md: "text-3xl", lg: "text-6xl" } as const;
 
 /** The icon of one thing in the browser: a project folder, a bot's face, a file's kind. */
 export function FinderItemIcon(props: {
@@ -236,19 +236,13 @@ export function FinderItemIcon(props: {
     return <ProjectIcon project={item.target.project} size={size} className={className} />;
   }
   if (item.target.type === "bot") {
-    return item.target.bot.emoji ? (
-      <span
-        aria-hidden
-        className={cn(
-          "inline-flex items-center justify-center leading-none",
-          className,
-          EMOJI_SIZE[size],
-        )}
-      >
-        {item.target.bot.emoji}
-      </span>
-    ) : (
-      <BotIcon className={cn("text-muted-foreground", className)} />
+    return (
+      <BotMonogram
+        name={item.target.bot.name}
+        bot={item.target.bot}
+        size={size === "sm" ? "sm" : size === "md" ? "md" : "lg"}
+        className={size === "sm" ? "size-4" : size === "md" ? "size-10" : "size-16"}
+      />
     );
   }
   if (item.kind === "doc") {
@@ -291,6 +285,26 @@ function PlaceIcon(props: { readonly place: PlaceEntry }) {
         <LaptopIcon className={cn(className, "text-muted-foreground")} />
       );
   }
+}
+
+function CompactPlaceIcon(props: { readonly place: PlaceEntry }) {
+  const { place } = props;
+  if (place.kind === "computer" && place.cloud) {
+    const monogram = deriveMachineMonogram(place.label);
+    return (
+      <span className="relative grid size-5 place-items-center rounded-md border border-border/80 bg-background/80 text-3xs font-semibold tracking-tight text-foreground/85">
+        {monogram}
+        <span
+          aria-hidden
+          className={cn(
+            "absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-1 ring-background",
+            place.unavailable ? "bg-muted-foreground/50" : "bg-emerald-500",
+          )}
+        />
+      </span>
+    );
+  }
+  return <PlaceIcon place={place} />;
 }
 
 export function PlacesSidebar(props: {
@@ -355,7 +369,7 @@ export function PlacesSidebar(props: {
                           />
                         }
                       >
-                        <PlaceIcon place={place} />
+                        <CompactPlaceIcon place={place} />
                       </TooltipTrigger>
                       <TooltipPopup side="right">{label}</TooltipPopup>
                     </Tooltip>

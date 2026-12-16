@@ -28,7 +28,7 @@ import {
   markPromotedDraftThreadsByRef,
   useComposerDraftStore,
 } from "~/composerDraftStore";
-import { accountTransport, interfaceUnoCloud } from "../../account/unoAccount";
+import { accountTransport, interfaceUnoCloud } from "~/account/unoAccount";
 import { ensureLocalApi } from "~/localApi";
 import { collectActiveTerminalThreadIds } from "~/lib/terminalStateCleanup";
 import { deriveOrchestrationBatchEffects } from "~/orchestrationEventEffects";
@@ -1721,7 +1721,19 @@ async function syncSavedEnvironmentConnections(
     records
       // Stopped for a permanent failure: only a manual reconnect retries.
       .filter((record) => getSelfHealNeedsAttention(record.environmentId) === null)
-      .map((record) => ensureSavedEnvironmentConnection(record).catch(() => undefined)),
+      .map((record) =>
+        ensureSavedEnvironmentConnection(record).catch((error) => {
+          if (
+            record.unoBoxId !== undefined &&
+            isSavedCredentialRejected(record.environmentId, error)
+          ) {
+            return recoverRejectedSavedCredential(record, error, { interactive: false }).catch(
+              () => undefined,
+            );
+          }
+          return undefined;
+        }),
+      ),
   );
 }
 
@@ -2010,16 +2022,22 @@ function renewUnoBoxAccess(record: SavedEnvironmentRecord, unoBoxId: number): Pr
     return pending;
   }
   const run = (async () => {
-    const link =
-      accountTransport() !== "none"
-        ? await interfaceUnoCloud.connectBox({ boxId: unoBoxId })
-        : await (async () => {
-            const primary = maybeCreatePrimaryEnvironmentConnection();
-            if (!primary) {
-              throw new Error("No Uno account connection is available to renew the access.");
-            }
-            return primary.client.unoCloud.connectBox({ boxId: unoBoxId });
-          })();
+    const link = await (async () => {
+      if (accountTransport() !== "none") {
+        try {
+          return await interfaceUnoCloud.connectBox({ boxId: unoBoxId });
+        } catch (accountError) {
+          const primary = maybeCreatePrimaryEnvironmentConnection();
+          if (!primary) throw accountError;
+          return primary.client.unoCloud.connectBox({ boxId: unoBoxId });
+        }
+      }
+      const primary = maybeCreatePrimaryEnvironmentConnection();
+      if (!primary) {
+        throw new Error("No Uno account connection is available to renew the access.");
+      }
+      return primary.client.unoCloud.connectBox({ boxId: unoBoxId });
+    })();
     // An attempt still in flight holds the refused session; pairing must not
     // join it.
     const stalePending = pendingSavedEnvironmentConnections.get(record.environmentId);

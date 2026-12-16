@@ -646,6 +646,7 @@ export interface WorkConnector {
   readonly provider: string;
   readonly name: string;
   readonly connected: boolean;
+  readonly available?: boolean;
   readonly account: string | null;
 }
 
@@ -683,6 +684,7 @@ export function parseWorkConnectors(body: unknown): readonly WorkConnector[] {
         provider,
         name: typeof item["name"] === "string" ? item["name"] : connectorName(provider),
         connected: item["connected"] === true,
+        ...(item["available"] === false ? { available: false } : {}),
         account: typeof item["account"] === "string" ? item["account"] : null,
       },
     ];

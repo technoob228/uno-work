@@ -300,7 +300,7 @@ export function ListView(props: {
                     : "odd:bg-muted/25 hover:bg-muted/50",
                 )}
               >
-                <td className="overflow-hidden pl-3">
+                <td className="overflow-hidden pr-3 pl-3">
                   <span className="flex min-w-0 items-center gap-2">
                     <FinderItemIcon item={item} />
                     <span
