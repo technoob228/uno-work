@@ -1379,6 +1379,7 @@ export function SummonBar() {
       setPermissionBanner(null);
       setPermissionDeferred(false);
       setPickerOpen(false);
+      void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.bots });
       void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.inbox });
       void refetchAllBotTasks();
 

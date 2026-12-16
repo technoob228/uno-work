@@ -172,14 +172,14 @@ export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
   };
 
   return (
-    <div className="flex flex-col items-end gap-1.5">
+    <div className="flex shrink-0 flex-col items-end gap-1.5">
       <div className="flex flex-wrap items-center justify-end gap-1.5">
         {shortcuts.map((sc) => {
           const gesture = state?.shortcuts.shortcutGestures?.[sc] ?? "smart";
           return (
             <div
               key={sc}
-              className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-1.5 py-0.5"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-background px-1.5 py-0.5"
               data-testid={`bot-shortcut-chip-${sc}`}
             >
               <Kbd>{formatSummonShortcutLabel(sc)}</Kbd>
@@ -188,7 +188,7 @@ export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
                 disabled={saving}
                 onClick={() => handleCycleGesture(sc)}
                 title="Click to switch gesture (Tap open / Hold talk, Always listen, Open only)"
-                className="text-xs text-muted-foreground transition-colors hover:text-foreground"
+                className="whitespace-nowrap text-xs text-muted-foreground transition-colors hover:text-foreground"
               >
                 {GESTURE_LABELS[gesture]}
               </button>

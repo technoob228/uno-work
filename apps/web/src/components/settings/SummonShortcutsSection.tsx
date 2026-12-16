@@ -14,6 +14,7 @@ import type {
 import { SparklesIcon, TriangleAlertIcon, Volume2Icon, XIcon } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { useDevMode } from "../../devMode";
 import { isMacPlatform } from "../../lib/utils";
 import { isElectron } from "../../env";
 import {
@@ -217,6 +218,7 @@ export function SummonShortcutsSection(props: {
   readonly inAppRows: readonly KeyRow[];
   readonly query: string;
 }) {
+  const devMode = useDevMode();
   const { available, state, saving, saveShortcuts } = useSummonShortcuts();
   const { bots } = useFluidBots({ enabled: available });
   const [recording, setRecording] = useState<RecordingTarget | null>(null);
@@ -302,7 +304,7 @@ export function SummonShortcutsSection(props: {
         title="Quick Bar (works over any app)"
         headerAction={
           <div className="flex items-center gap-2">
-            {lastMs !== null && lastMs !== undefined ? (
+            {devMode && lastMs !== null && lastMs !== undefined ? (
               <span className="tabular-nums text-xs text-muted-foreground">
                 Last open: {lastMs} ms
               </span>
