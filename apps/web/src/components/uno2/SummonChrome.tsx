@@ -56,11 +56,13 @@ function Hint(props: {
   readonly label: ReactNode;
   readonly keys?: string | undefined;
   readonly side?: "top" | "bottom";
+  readonly disabled?: boolean | undefined;
   readonly children: React.ReactElement;
 }) {
+  if (props.disabled) return props.children;
   return (
     <Tooltip>
-      <TooltipTrigger render={props.children} />
+      <TooltipTrigger render={props.children} delay={400} />
       <TooltipPopup side={props.side ?? "top"} sideOffset={6}>
         <span className="flex items-center gap-2 whitespace-nowrap">
           <span>{props.label}</span>
@@ -119,6 +121,7 @@ export function SummonHeader(props: {
                 label={selected ? `Talking to ${bot.name}` : bot.name}
                 keys={keys}
                 side="bottom"
+                disabled={selected}
               >
                 <button
                   type="button"

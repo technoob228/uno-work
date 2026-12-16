@@ -193,23 +193,28 @@ export function SummonSlot(props: {
           <span className="grid size-7 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
             {PERMISSION_COPY[state.need.kind].icon}
           </span>
-          <span className="min-w-0 flex-1 truncate text-sm">
-            <span className="font-medium text-foreground">
+          <div className="flex min-w-0 flex-1 flex-col leading-tight">
+            <span className="truncate text-sm font-medium text-foreground">
               {PERMISSION_COPY[state.need.kind].title}
             </span>
-            <span className="text-muted-foreground">
-              {" "}
-              ·{" "}
+            <span
+              className="truncate text-xs text-muted-foreground"
+              title={
+                props.appNameForPermissions
+                  ? `Allow “${props.appNameForPermissions}” in System Settings`
+                  : PERMISSION_COPY[state.need.kind].why
+              }
+            >
               {props.appNameForPermissions
                 ? `Allow “${props.appNameForPermissions}” in Settings`
                 : PERMISSION_COPY[state.need.kind].why}
             </span>
-          </span>
+          </div>
           <TextAction onClick={props.onDismissPermission} data-testid="summon-permission-later">
             Not now
           </TextAction>
           <PrimaryButton
-            className="h-7"
+            className="h-7 shrink-0"
             onClick={() => props.onAllowPermission(state.need.kind)}
             data-testid={`summon-allow-${state.need.kind}`}
           >
