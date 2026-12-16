@@ -1081,6 +1081,26 @@ export function ensurePinnedSidebarBlock(
   return next;
 }
 
+/**
+ * Makes the sidebar's "Threads" block visible: unhides it, or appends it at
+ * the end. Same list when it is already present and visible.
+ */
+export function ensureThreadsSidebarBlock(
+  sidebar: readonly WorkspaceBlock[],
+): readonly WorkspaceBlock[] {
+  const existing = sidebar.findIndex((item) => item.type === "threads" || item.id === "threads");
+  if (existing !== -1) {
+    if (!sidebar[existing]!.hidden) return sidebar;
+    return sidebar.map((item, index) => {
+      if (index !== existing) return item;
+      const { hidden: _hidden, ...shown } = item;
+      return shown;
+    });
+  }
+  if (sidebar.length >= MAX_WORKSPACE_BLOCKS) return sidebar;
+  return [...sidebar, { id: "threads", type: "threads", label: "Threads" }];
+}
+
 /** `pin_item`: upsert by explicit id or by target; null when the pin is invalid or the list is full. */
 function upsertPinnedItem(
   items: readonly PinnedItem[],

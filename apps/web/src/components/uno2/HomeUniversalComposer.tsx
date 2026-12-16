@@ -22,6 +22,7 @@ import { useState } from "react";
 import { cn } from "../../lib/utils";
 import { markBotAwaitingReply, maxBotMessageSeq } from "../../uno2/botStreamState";
 import { resolveDefaultBotId } from "../../uno2/sidebar2.logic";
+import { useWorkspaceUiStore } from "../../uno2/workspaceUiStore";
 import type { BotProfile, BotStreamResponse } from "../../uno2/types";
 import {
   readLastBotId,
@@ -235,7 +236,10 @@ export function HomeUniversalComposer(props: {
           environmentId={props.environmentId}
           starters={[]}
           defaultFolder={props.defaultFolder}
-          onStart={props.onStart}
+          onStart={(prompt, options) => {
+            useWorkspaceUiStore.getState().ensureThreadsVisible();
+            return props.onStart(prompt, options);
+          }}
           placeholder="What do you want to build?"
           onDropProject={props.onDropProject}
         />
