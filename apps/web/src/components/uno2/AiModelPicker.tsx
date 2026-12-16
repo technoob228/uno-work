@@ -213,13 +213,15 @@ export function AiRolePicker(props: {
         render={
           <TextAction
             aria-label={`${AI_ROLE_FULL_LABEL[props.role]}: ${slotLine(props.slot)}`}
-            className="max-w-72 text-[0.8125rem] text-foreground"
+            className="min-w-0 max-w-full shrink text-right text-[0.8125rem] leading-snug text-foreground"
             data-testid={props.testId}
           />
         }
       >
-        <span className="truncate">{slotLine(props.slot)}</span>
-        <ChevronDownIcon className="text-muted-foreground" />
+        <span className="min-w-0 break-words whitespace-normal text-right">
+          {slotLine(props.slot)}
+        </span>
+        <ChevronDownIcon className="shrink-0 text-muted-foreground" />
       </MenuTrigger>
       <MenuPopup align="end" side="bottom" className="min-w-60">
         <ModelGroupItems
@@ -275,6 +277,7 @@ export function AiSetupRows(props: {
             testId={`${props.testIdPrefix}-row-${role}`}
             title={AI_ROLE_LABEL[role]}
             description={captions[index]}
+            wrapTrailing
             {...(even ? { className: "flex min-h-18 flex-col justify-center" } : {})}
             trailing={
               <AiRolePicker
