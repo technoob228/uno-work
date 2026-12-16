@@ -924,6 +924,7 @@ export function FluidBotView(props: {
     text: string,
     options?: {
       readonly cardId?: string | undefined;
+      readonly displayText?: string | undefined;
       readonly restoreDraftOnError?: string | undefined;
       readonly restoreQuotesOnError?: readonly ChatQuote[] | undefined;
     },
@@ -932,7 +933,7 @@ export function FluidBotView(props: {
     if (!botId || !trimmed) return false;
     const targetBotId = botId;
     const baselineBotSeq = maxBotMessageSeq(liveStreamMessages);
-    const optimisticId = addOptimisticUserMessage(trimmed);
+    const optimisticId = addOptimisticUserMessage(options?.displayText?.trim() || trimmed);
     const startedAt = new Date().toISOString();
     inFlightCountRef.current += 1;
     setInFlightCount(inFlightCountRef.current);
@@ -1039,7 +1040,7 @@ export function FluidBotView(props: {
   const choose = async (card: BotChoiceCard, option: BotChoiceOption) => {
     const answer = choiceAnswer(option);
     if (card.task_id) {
-      const optimisticId = addOptimisticUserMessage(answer);
+      const optimisticId = addOptimisticUserMessage(option.label.trim() || answer);
       timelineFollow.followEnd();
       if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
       try {
@@ -1055,17 +1056,17 @@ export function FluidBotView(props: {
       }
       return;
     }
-    const ok = await dispatchMessage(answer, { cardId: card.id });
+    const ok = await dispatchMessage(answer, { cardId: card.id, displayText: option.label });
     if (!ok) {
       throw new Error("Answer not sent");
     }
     const kind = card.meta?.kind;
     if (kind === "confirm_schedule" || kind === "pause_schedule") {
-      void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allSchedules });
-      void queryClient.invalidateQueries({ queryKey: humanTasksQueryKeys.all() });
+      void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotSchedules });
+      void queryClient.invalidateQueries({ queryKey: humanTasksQueryKeys.list() });
       if (botId) {
         void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botSchedules(botId) });
-        void queryClient.invalidateQueries({ queryKey: humanTasksQueryKeys.byBot(botId) });
+        void queryClient.invalidateQueries({ queryKey: humanTasksQueryKeys.list(botId) });
       }
     }
     if (kind === "grant_secrets" && botId) {
@@ -1087,10 +1088,9 @@ export function FluidBotView(props: {
 
   /** Save/Edit card at the end of onboarding: saves instruction via POST /v1/bots/{id}/onboarding/confirm. */
   const confirmOnboarding = async (_card: BotChoiceCard, instruction: string) => {
+    const trimmed = instruction.trim();
     try {
-      await onboardingActions.confirm.mutateAsync({
-        ...(instruction.trim() ? { instruction: instruction.trim() } : {}),
-      });
+      await onboardingActions.confirm.mutateAsync(trimmed ? { instruction: trimmed } : {});
     } catch (error) {
       toastManager.add({
         type: "error",
