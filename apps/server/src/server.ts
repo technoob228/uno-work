@@ -55,6 +55,7 @@ import { networkRouteLayers } from "./network/http.ts";
 import { NetworkServiceLive } from "./network/NetworkService.ts";
 import { assistantMoveRouteLayers } from "./assistants/assistantMoveHttp.ts";
 import { onboardingRouteLayers } from "./onboarding/http.ts";
+import { internalMyComputerRouteLayers } from "./myComputer/internalExecHttp.ts";
 import { AutomationEventLoopLive } from "./automations/eventLoop.ts";
 import { AssistantDraftServiceLive } from "./setupTools/AssistantDraftService.ts";
 import { AssistantTeamLive } from "./assistants/assistantTeamLive.ts";
@@ -862,6 +863,8 @@ export const makeRoutesLayer = Layer.mergeAll(
   ...assistantMoveRouteLayers,
   // Canonical Onboarding metadata-only local scanner (Wave 2 Track 2A).
   ...onboardingRouteLayers,
+  // M7-signed personal Mac Hands exec bridge for fishcode WorkDaemonConnectExecutor (Wave 2B).
+  ...internalMyComputerRouteLayers,
 ).pipe(
   Layer.provide(browserApiCorsLayer),
   // Provided last, so built first: the outermost global middleware. A request
