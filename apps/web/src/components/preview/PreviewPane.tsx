@@ -104,7 +104,9 @@ import { usePluginPanelSignedUrl } from "./pluginPanelUrl";
 import { PluginPanelChat, PluginPanelSplit, usePluginPanels } from "./PluginPanelChat";
 import { AppFrame } from "../apps/AppFrame";
 import { ComputerAppFrame } from "../apps/ComputerAppFrame";
+import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
 import { usePanelCornerSlotStore } from "../../uno2/panelCornerSlot";
+import { BotSharedBoardPanel } from "../uno2/BotSharedBoardPanel";
 import { useIsNotetakerAddress } from "../apps/appConnectBridge";
 import { isComputerLocalUrl } from "@t3tools/shared/portPreview";
 import { LiveBrowserView } from "./LiveBrowserView";
@@ -2048,12 +2050,24 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
   const unoWorkV2 = useFeatureFlag("unoWorkV2");
   const botCornerClaimed = usePanelCornerSlotStore((state) => state.claimed);
   const setCornerSlotNode = usePanelCornerSlotStore((state) => state.setNode);
+  const reviewOpen = useBotReviewPanelStore((state) => state.open);
+  const openedPaneWithReview = useBotReviewPanelStore((state) => state.openedPaneWithReview);
+  const closeReview = useBotReviewPanelStore((state) => state.closeReview);
+  const isBotThread = currentChatThreadId?.startsWith("bot:") === true;
   const handleCornerSlotRef = useCallback(
     (node: HTMLDivElement | null) => {
       setCornerSlotNode(node);
     },
     [setCornerSlotNode],
   );
+  const prevPaneOpenRef = useRef(open);
+  useEffect(() => {
+    const wasOpen = prevPaneOpenRef.current;
+    prevPaneOpenRef.current = open;
+    if ((!isBotThread || (wasOpen && !open)) && reviewOpen) {
+      closeReview();
+    }
+  }, [closeReview, isBotThread, open, reviewOpen]);
   // Live-список панелей: агент может создать плагин прямо сейчас, и он должен
   // появиться в лаунчере (Apps) без переоткрытия (хвост фазы B).
   const panels = usePluginPanels();
@@ -2177,9 +2191,16 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
   // Пустая открытая панель в чате — это лаунчер (кнопка Panel в шапке); вне
   // чата кнопки нет, и пустая панель там не показывается, как раньше.
   const paneVisible = !suppressed && open && (files.length > 0 || currentChatThreadId !== null);
-  const showLauncher = paneVisible && (files.length === 0 || launcherRequested);
+  const showBotReview = paneVisible && isBotThread && reviewOpen;
+  const showLauncher = !showBotReview && paneVisible && (files.length === 0 || launcherRequested);
 
-  const active = showLauncher ? undefined : (files.find((f) => f.id === activeFileId) ?? files[0]);
+  const underlyingTab = files.find((f) => f.id === activeFileId) ?? files[0];
+  const active = showBotReview || showLauncher ? undefined : underlyingTab;
+  const handleReturnToFocus = useCallback(() => {
+    const shouldClosePane = openedPaneWithReview;
+    closeReview();
+    if (shouldClosePane) setOpen(false);
+  }, [closeReview, openedPaneWithReview, setOpen]);
 
   // "Open full screen": the app or document in the panel moves to the main
   // area (the app screen / Files), where it has the whole window.
@@ -2220,7 +2241,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
     if (fullScreenTarget.type === "files") {
       // The Files screen at the place the tab shows (transferring computer, folder and open file).
       const place = usePanelFilesStore.getState().byTab[active.id] ?? {};
-      const computer = place.computer ?? (activeEnvId ?? undefined);
+      const computer = place.computer ?? activeEnvId ?? undefined;
       void navigate({
         to: "/files",
         search: {
@@ -2372,6 +2393,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
               kindIcon={KIND_ICON}
               kindLabel={KIND_LABEL}
               onSelect={(id) => {
+                if (reviewOpen) closeReview();
                 setLauncherRequested(false);
                 setActiveFile(id);
               }}
@@ -2381,6 +2403,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
               files={files}
               activeId={active?.id ?? null}
               onSelect={(id) => {
+                if (reviewOpen) closeReview();
                 setLauncherRequested(false);
                 setActiveFile(id);
               }}
@@ -2404,6 +2427,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
             <button
               type="button"
               onClick={() => {
+                if (reviewOpen) closeReview();
                 setLauncherRequested(true);
                 setLauncherFocusPending(true);
               }}
@@ -2441,7 +2465,8 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
             {/* For Files / file tabs in the panel: one clear "Full screen" button
                 instead of two expand icons side by side; the compact chevron menu
                 still offers "Full screen with the chat". */}
-            {fullScreenTarget && (fullScreenTarget.type === "files" || fullScreenTarget.type === "file") ? (
+            {fullScreenTarget &&
+            (fullScreenTarget.type === "files" || fullScreenTarget.type === "file") ? (
               <Button
                 size="xs"
                 variant="ghost"
@@ -2503,7 +2528,11 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
           <>
             {fullScreenTarget ? (
               <Button
-                size={fullScreenTarget.type === "files" || fullScreenTarget.type === "file" ? "xs" : "icon-xs"}
+                size={
+                  fullScreenTarget.type === "files" || fullScreenTarget.type === "file"
+                    ? "xs"
+                    : "icon-xs"
+                }
                 variant="ghost"
                 onClick={openFullScreen}
                 aria-label="Open full screen"
@@ -2580,6 +2609,12 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
         // the variable (CHAT_DOCK_INSET_VAR) up to date.
         style={isFocusMode ? { paddingBottom: `var(${CHAT_DOCK_INSET_VAR}, 0px)` } : undefined}
       >
+        {showBotReview ? (
+          <BotSharedBoardPanel
+            returnLabel={underlyingTab?.name}
+            onReturnToFocus={handleReturnToFocus}
+          />
+        ) : null}
         {showLauncher ? (
           <PanelLauncher
             panels={panels}

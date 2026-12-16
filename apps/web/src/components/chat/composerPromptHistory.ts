@@ -10,6 +10,7 @@
  * nothing is stored.
  */
 import { buildPlanImplementationPrompt } from "../../proposedPlan";
+import { extractVoiceRecordingBlocks } from "../../mediaCapture/voiceRecording";
 import { extractRecordingBlock } from "../../screenRecording/recordingLogic";
 import { extractQuotes } from "../../lib/chatQuotes";
 import { deriveDisplayedUserMessageState } from "../../lib/terminalContext";
@@ -49,8 +50,9 @@ const PLAN_IMPLEMENTATION_PREFIX = buildPlanImplementationPrompt("").trim();
 /** The words the person typed, without what the app appended; "" when there are none. */
 export function recallableComposerPrompt(text: string): string {
   const withoutRecording = extractRecordingBlock(text).text;
+  const withoutVoice = extractVoiceRecordingBlocks(withoutRecording).text;
   const prompt = extractQuotes(
-    deriveDisplayedUserMessageState(withoutRecording).visibleText,
+    deriveDisplayedUserMessageState(withoutVoice).visibleText,
   ).text.trim();
   if (ATTACHMENT_ONLY_PROMPT_PATTERN.test(prompt)) return "";
   if (prompt.startsWith(PLAN_IMPLEMENTATION_PREFIX)) return "";

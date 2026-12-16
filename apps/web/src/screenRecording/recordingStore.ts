@@ -26,6 +26,7 @@ import {
   RECORDING_MAX_MS,
   type RecordingForAgent,
   type RecordingOptions,
+  cameraTrackFileName,
   recordingFileName,
 } from "./recordingLogic";
 
@@ -33,8 +34,10 @@ export type SessionPhase = "idle" | "starting" | "recording" | "paused" | "finis
 
 export interface RecordingSession {
   readonly phase: SessionPhase;
+  readonly mode: "screen" | "camera";
   readonly threadKey: string | null;
   readonly environmentId: string | null;
+  readonly projectCwd: string | null;
   readonly cameraStream: MediaStream | null;
   readonly hasVoice: boolean;
   /** The person's microphone is in. */
@@ -64,7 +67,11 @@ interface StoreState {
   readonly session: RecordingSession;
   readonly items: Readonly<Record<string, RecordingItem>>;
   setOptions: (options: Partial<RecordingOptions>) => void;
-  start: (input: { threadKey: string; environmentId: string }) => Promise<boolean>;
+  start: (input: {
+    threadKey: string;
+    environmentId: string;
+    projectCwd?: string | null;
+  }) => Promise<boolean>;
   pause: () => void;
   resume: () => void;
   stop: (by?: "person" | "limit" | "source-ended") => Promise<void>;
@@ -88,8 +95,10 @@ interface StoreState {
 
 const IDLE: RecordingSession = {
   phase: "idle",
+  mode: "screen",
   threadKey: null,
   environmentId: null,
+  projectCwd: null,
   cameraStream: null,
   hasVoice: false,
   hasMicrophone: false,
@@ -201,10 +210,13 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
       set({ options });
     },
 
-    start: async ({ threadKey, environmentId }) => {
+    start: async ({ threadKey, environmentId, projectCwd = null }) => {
       if (get().session.phase !== "idle") return false;
       const { env, notify } = rt();
-      set({ session: { ...IDLE, phase: "starting", threadKey, environmentId } });
+      const mode = get().options.source === "camera" ? "camera" : "screen";
+      set({
+        session: { ...IDLE, phase: "starting", mode, threadKey, environmentId, projectCwd },
+      });
       try {
         recorder = await ScreenRecorder.start(get().options, env(), {
           onSourceEnded: () => void get().stop("source-ended"),
@@ -241,8 +253,10 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
       set({
         session: {
           phase: "recording",
+          mode: recorder.mode ?? mode,
           threadKey,
           environmentId,
+          projectCwd,
           cameraStream: recorder.cameraStream,
           hasVoice: recorder.hasVoice,
           hasMicrophone: recorder.hasMicrophone,
@@ -301,6 +315,16 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
       }
       const threadKey = session.threadKey!;
       const environmentId = session.environmentId!;
+      const projectCwd = session.projectCwd ?? null;
+      const recordingMode = result.mode ?? session.mode ?? "screen";
+      const nowDate = now();
+      const startedAtIso = result.startedAtIso ?? nowDate.toISOString();
+      const cameraBlob = result.cameraBlob ?? null;
+      const cameraMimeType = result.cameraMimeType ?? null;
+      const cameraName =
+        cameraBlob && cameraBlob.size > 0
+          ? cameraTrackFileName(nowDate, cameraMimeType ?? result.mimeType)
+          : null;
       const previous = get().items[threadKey];
       if (previous) {
         controllers.get(previous.id)?.abort();
@@ -310,12 +334,17 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
         id: newId(),
         threadKey,
         environmentId,
-        name: recordingFileName(now(), result.mimeType),
+        projectCwd,
+        mode: recordingMode,
+        name: recordingFileName(nowDate, result.mimeType, recordingMode),
         mimeType: result.mimeType,
         sizeBytes: result.blob.size,
         durationMs: result.durationMs,
         blob: result.blob,
         previewUrl: createObjectUrl(result.blob),
+        cameraBlob,
+        cameraMimeType,
+        cameraName,
         agentParts: result.agentParts,
         agentCopyMimeType: result.agentCopyMimeType,
         hasVoice: result.hasVoice,
@@ -323,7 +352,8 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
         height: result.height,
         events: result.events ?? [],
         liveFrames: result.keyFrames ?? [],
-        createdAt: now().toISOString(),
+        startedAtIso,
+        createdAt: nowDate.toISOString(),
         save: { ...INITIAL_SAVE },
         watch: { ...INITIAL_WATCH },
         prefilled: false,
@@ -401,8 +431,13 @@ export const useScreenRecordingStore = create<StoreState>((set, get) => {
       const recording: RecordingForAgent = {
         name: item.name,
         durationMs: item.durationMs,
+        startedAtIso: item.startedAtIso ?? item.createdAt,
+        localPath: item.save.localPath,
         driveKey: item.save.status === "done" ? item.save.driveKey : null,
         shareUrl: item.save.status === "done" ? item.save.shareUrl : null,
+        cameraLocalPath: item.save.cameraLocalPath ?? null,
+        cameraDriveKey: item.save.status === "done" ? (item.save.cameraDriveKey ?? null) : null,
+        mode: item.mode ?? "screen",
         speech: item.watch.speech,
         visual: item.watch.visual,
         timeline: item.watch.status === "done" ? item.watch.timeline : [],

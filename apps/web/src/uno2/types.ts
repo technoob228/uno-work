@@ -496,6 +496,14 @@ export interface BotActivePanelContext {
   readonly updated_by_user?: boolean;
 }
 
+export interface VoiceInterimUpdate {
+  readonly text: string;
+  readonly eta: string;
+  readonly tools: readonly string[];
+  readonly step: number;
+  readonly at: string;
+}
+
 export interface BotMessage {
   readonly seq: number;
   readonly id: string;
@@ -506,6 +514,12 @@ export interface BotMessage {
   readonly cards?: readonly BotCard[];
   readonly blocks?: readonly BotBlock[];
   readonly panel_action?: BotPanelAction;
+  /** Said in the quick bar / voice and recorded here. */
+  readonly surface?: "quick";
+  /** True when this message is an interim/handoff ack while slow lookup or background tasks run. */
+  readonly interim?: boolean;
+  /** Calibrated ETA string (e.g. "~15–25 сек", "~1–3 мин") shown alongside interim handoffs. */
+  readonly eta?: string;
   readonly created_at: string;
 }
 
@@ -514,6 +528,89 @@ export type BotTaskMode = "micro" | "focused";
 export type BotTaskStatus = "queued" | "running" | "waiting_user" | "done" | "failed" | "cancelled";
 
 export type BotTaskRoleTier = "coder" | "deep" | "voice";
+
+export interface TaskLiveSnapshot {
+  readonly phase: string;
+  readonly step: number;
+  readonly max_steps?: number;
+  readonly current_action: string;
+  readonly files_touched?: readonly string[];
+  readonly last_output?: string;
+  readonly blocker?: string;
+  /** 1-based FIFO position when waiting in the bridge/sandbox queue (`phase === "queued"`). */
+  readonly queue_position?: number;
+  readonly updated_at: string;
+}
+
+export type BotBurstStatus = "running" | "done" | "partial_failed" | "cancelled";
+
+export interface BotBurst {
+  readonly id: string;
+  readonly bot_id: string;
+  readonly title: string;
+  readonly goal?: string;
+  readonly project?: string;
+  readonly task_ids: readonly string[];
+  readonly total: number;
+  readonly done: number;
+  readonly failed: number;
+  readonly cancelled: number;
+  readonly status: BotBurstStatus;
+  readonly synthesized?: boolean;
+  readonly summary?: string;
+  readonly origin_seq?: number;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+export interface BotBurstDetailResponse {
+  readonly burst: BotBurst;
+  readonly tasks: readonly BotTask[];
+}
+
+export interface SharedBoardTaskEntry {
+  readonly bot_id: string;
+  readonly bot_name: string;
+  readonly bot_emoji: string;
+  readonly task_id: string;
+  readonly title: string;
+  readonly status: BotTaskStatus;
+  readonly needs_review?: boolean;
+  readonly project?: string;
+  readonly summary: string;
+  readonly burst_id?: string;
+  readonly burst_title?: string;
+  readonly queue_position?: number;
+  readonly artifact_urls?: readonly string[];
+  readonly updated_at: string;
+}
+
+export interface SharedBoardBurstEntry {
+  readonly bot_id: string;
+  readonly bot_name: string;
+  readonly bot_emoji: string;
+  readonly burst_id: string;
+  readonly title: string;
+  readonly total: number;
+  readonly done: number;
+  readonly failed: number;
+  readonly cancelled: number;
+  readonly running: number;
+  readonly queued: number;
+  readonly waiting_user: number;
+  readonly status: BotBurstStatus;
+  readonly needs_review?: boolean;
+  readonly updated_at: string;
+}
+
+export interface AccountSharedBoard {
+  readonly updated_at: string;
+  readonly bots_count: number;
+  readonly active_count: number;
+  readonly waiting_review_count: number;
+  readonly tasks: readonly SharedBoardTaskEntry[];
+  readonly bursts: readonly SharedBoardBurstEntry[];
+}
 
 export interface BotTask {
   readonly id: string;
@@ -526,11 +623,16 @@ export interface BotTask {
   readonly target_hand?: string;
   readonly rules: readonly string[];
   readonly summary: string;
+  readonly result?: string;
   readonly artifact_urls?: readonly string[];
   readonly steering_queue?: readonly string[];
   /** Set while `waiting_user`: what the task asks. */
   readonly waiting_question?: string;
   readonly waiting_options?: readonly BotChoiceOption[];
+  /** Live execution progress snapshot (includes optional `queue_position`). */
+  readonly live_snapshot?: TaskLiveSnapshot;
+  /** Optional direct 1-based queue position when waiting in FIFO queue. */
+  readonly queue_position?: number;
   /** Human-worded wish (from user's own prompt, if stored separately from title). */
   readonly wish?: string;
   /** Internal sub-task spawned by another task — hidden from human task lists. */
@@ -538,6 +640,11 @@ export interface BotTask {
   readonly closed_at?: string | null;
   readonly schedule_id?: string | null;
   readonly silent?: boolean;
+  /** Parallel Microthread Burst ("Залп") grouping metadata. */
+  readonly burst_id?: string;
+  readonly burst_title?: string;
+  readonly burst_index?: number;
+  readonly burst_total?: number;
   readonly created_at: string;
   readonly updated_at: string;
 }
@@ -597,6 +704,10 @@ export interface BotMemoryResponse {
 export interface BotStreamResponse {
   readonly messages: readonly BotMessage[];
   readonly active_tasks: readonly BotTask[];
+  /** Transient live interim status while a slow Voice lookup is in-flight; cleared on turn finish. */
+  readonly live_interim?: VoiceInterimUpdate;
+  /** Active parallel bursts for this bot. */
+  readonly bursts?: readonly BotBurst[];
 }
 
 export interface SendBotMessageInput {
@@ -634,6 +745,8 @@ export interface SendBotMessageResponse {
   readonly coalesced_into_turn?: string;
   readonly mode?: "reply" | "hold" | "no_reply";
   readonly drain_scheduled?: { readonly scheduled?: boolean };
+  readonly interim?: VoiceInterimUpdate;
+  readonly bursts?: readonly BotBurst[];
   readonly spawned_tasks: readonly BotTask[];
   readonly steered_tasks: readonly string[];
   readonly memory_updates: readonly MemoryFact[];
@@ -741,6 +854,17 @@ export type HumanTaskAction =
   | "run_now"
   | "delete";
 
+export interface HumanTaskBurst {
+  readonly id: string;
+  readonly title: string;
+  readonly total: number;
+  readonly done: number;
+  readonly failed: number;
+  readonly cancelled: number;
+  readonly running: number;
+  readonly status: BotBurstStatus;
+}
+
 export interface HumanTaskItem {
   readonly id: string;
   readonly kind: "task" | "schedule";
@@ -775,6 +899,8 @@ export interface HumanTaskItem {
     readonly consecutive_failures?: number;
   };
   readonly project?: string;
+  readonly burst?: HumanTaskBurst;
+  readonly queue_position?: number;
   readonly actions: readonly HumanTaskAction[];
   readonly created_at: string;
   readonly updated_at: string;

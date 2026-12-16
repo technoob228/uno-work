@@ -25,10 +25,13 @@ import {
   accountTransport,
 } from "../account/unoAccount";
 import { isWebApp } from "../webMode";
-import { isEventStream, readBotReplyStream } from "./botReplyStream";
+import { botReplyEventOf, isEventStream, readBotReplyStream } from "./botReplyStream";
 import type { FluidBotsClient } from "./fluidBotsApi";
 import { createDemoFluidBotsStore } from "./fluidBotsDemo";
 import type {
+  AccountSharedBoard,
+  BotBurst,
+  BotBurstDetailResponse,
   BotDoc,
   BotDocSummary,
   BotInboxResponse,
@@ -49,6 +52,7 @@ import type {
   TaskTraceEntry,
   TaskTraceKind,
   TaskTraceResponse,
+  VoiceInterimUpdate,
   WorkspaceUISettings,
   WorkspaceUIUndoResponse,
 } from "./types";
@@ -588,21 +592,32 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
     },
     sendMessage(botId, input, options) {
       const onDelta = options?.onDelta;
-      if (onDelta && isDesktopAccountBotsBaseUrl(baseUrl)) {
-        return this.sendMessageStream(botId, input, { onDelta });
+      const onInterim = options?.onInterim;
+      const wantsStream = Boolean(onDelta || onInterim);
+      if (wantsStream && isDesktopAccountBotsBaseUrl(baseUrl)) {
+        return this.sendMessageStream(botId, input, {
+          ...(onDelta ? { onDelta } : {}),
+          ...(onInterim ? { onInterim } : {}),
+        });
       }
-      // Words as they come when asked; a service that doesn't stream answers JSON.
+      // Words + 2s interim updates as they come when asked; older servers answer plain JSON.
       return requestJson<SendBotMessageResponse>(
         `${bot(botId)}/messages`,
-        { method: "POST", body: JSON.stringify(onDelta ? { ...input, stream: true } : input) },
+        { method: "POST", body: JSON.stringify(wantsStream ? { ...input, stream: true } : input) },
         () => demo.sendMessage(botId, input),
-        onDelta ? (response) => readBotReplyStream(response.body!, onDelta) : undefined,
+        wantsStream
+          ? (response) =>
+              readBotReplyStream(response.body!, onDelta ?? (() => undefined), onInterim)
+          : undefined,
       );
     },
     async sendMessageStream(
       botId: string,
       input: SendBotMessageInput,
-      callbacks?: { readonly onDelta?: (step: number, delta: string) => void },
+      callbacks?: {
+        readonly onDelta?: (step: number, delta: string) => void;
+        readonly onInterim?: (interim: VoiceInterimUpdate) => void;
+      },
     ): Promise<SendBotMessageResponse> {
       const payload = { ...input, stream: true };
       const path = `${bot(botId)}/messages`;
@@ -622,25 +637,16 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
           if (!line.startsWith("data:")) continue;
           const jsonText = line.slice(5).trim();
           if (!jsonText) continue;
-          try {
-            const ev = JSON.parse(jsonText) as {
-              step?: unknown;
-              delta?: unknown;
-              done?: SendBotMessageResponse;
-              error?: unknown;
-              message?: unknown;
-            };
-            if (typeof ev.delta === "string" && ev.delta.length > 0) {
-              const step = typeof ev.step === "number" ? ev.step : 1;
-              callbacks?.onDelta?.(step, ev.delta);
-            } else if (ev.done && typeof ev.done === "object") {
-              state.done = ev.done;
-            } else if (typeof ev.error === "string") {
-              state.error =
-                typeof ev.message === "string" && ev.message.trim() ? ev.message : ev.error;
-            }
-          } catch {
-            // ignore non-JSON SSE comments/pings
+          const parsed = botReplyEventOf(jsonText);
+          if (!parsed) continue;
+          if (parsed.kind === "delta" && parsed.delta.length > 0) {
+            callbacks?.onDelta?.(parsed.step, parsed.delta);
+          } else if (parsed.kind === "interim") {
+            callbacks?.onInterim?.(parsed.interim);
+          } else if (parsed.kind === "done") {
+            state.done = parsed.result;
+          } else if (parsed.kind === "error") {
+            state.error = parsed.message.trim() || parsed.code;
           }
         }
       };
@@ -800,6 +806,36 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         async () => ({ tasks: await demo.listTasks(botId) }),
       );
       return data.tasks;
+    },
+    async listBursts(botId) {
+      const data = await requestJson<{ readonly bursts?: readonly BotBurst[] }>(
+        `${bot(botId)}/bursts`,
+        { method: "GET" },
+        async () => ({ bursts: (await demo.listBursts?.(botId)) ?? [] }),
+      );
+      return Array.isArray(data?.bursts) ? data.bursts : [];
+    },
+    getBurst(botId, burstId) {
+      return requestJson<BotBurstDetailResponse>(
+        `${bot(botId)}/bursts/${enc(burstId)}`,
+        { method: "GET" },
+        () => {
+          if (!demo.getBurst) throw new Error("Burst not found");
+          return demo.getBurst(botId, burstId);
+        },
+      );
+    },
+    getSharedBoard(params) {
+      const search = new URLSearchParams();
+      if (params?.status === "all") search.set("status", "all");
+      if (params?.limit !== undefined) search.set("limit", String(params.limit));
+      if (params?.hours !== undefined) search.set("hours", String(params.hours));
+      const qs = search.toString();
+      return requestJson<AccountSharedBoard>(
+        `/v1/board${qs ? `?${qs}` : ""}`,
+        { method: "GET" },
+        () => demo.getSharedBoard!(params),
+      );
     },
     getTask(botId, taskId) {
       return requestJson<BotTaskDetailResponse>(

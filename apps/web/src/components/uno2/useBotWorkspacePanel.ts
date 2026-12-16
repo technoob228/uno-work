@@ -40,6 +40,7 @@ export interface BotWorkspacePanel {
   /** The panel is there at all (inside Work, not an isolated view). */
   readonly available: boolean;
   readonly open: boolean;
+  readonly setOpen: (open: boolean) => void;
   readonly toggle: () => void;
   /** Tabs in this bot's view of the panel. */
   readonly tabCount: number;
@@ -211,6 +212,7 @@ export function useBotWorkspacePanel(input: {
     [activeTab, cachedFileContent, detachedTabId],
   );
 
+  const setOpen = useCallback((next: boolean) => pane?.setOpen(next), [pane]);
   const toggle = useCallback(() => pane?.toggleOpen(), [pane]);
   const exitFocusMode = useCallback(() => pane?.setPreviewLayoutMode("sidebar"), [pane]);
   const detach = useCallback(() => setDetachedTabId(activeTabId), [activeTabId]);
@@ -220,6 +222,7 @@ export function useBotWorkspacePanel(input: {
   return {
     available: pane !== null && botId !== null,
     open,
+    setOpen,
     toggle,
     tabCount: files.length,
     unseenCount: inBotView ? (pane?.unseenCount ?? 0) : 0,

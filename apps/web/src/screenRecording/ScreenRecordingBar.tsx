@@ -64,7 +64,11 @@ export function ScreenRecordingBar() {
         data-phase={session.phase}
         className="fixed top-2 left-1/2 z-[60] -translate-x-1/2 rounded-full border bg-popover px-4 py-2 text-sm text-muted-foreground shadow-lg"
       >
-        {session.phase === "starting" ? "Choose what to share…" : "Finishing the recording…"}
+        {session.phase === "starting"
+          ? session.mode === "camera"
+            ? "Starting camera…"
+            : "Choose what to share…"
+          : "Finishing the recording…"}
       </div>
     );
   }

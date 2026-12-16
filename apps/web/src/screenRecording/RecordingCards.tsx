@@ -4,10 +4,12 @@
  * saw).
  */
 import {
+  CameraIcon,
   CheckIcon,
   ChevronDownIcon,
   CopyIcon,
   EyeIcon,
+  FolderIcon,
   HardDriveIcon,
   NotebookPenIcon,
   LoaderCircleIcon,
@@ -166,11 +168,15 @@ export function RecordingComposerCard(props: { readonly item: RecordingItem }) {
         </button>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex items-center gap-1.5">
-            <VideoIcon className="size-3.5 shrink-0 text-foreground/70" />
+            {item.mode === "camera" ? (
+              <CameraIcon className="size-3.5 shrink-0 text-foreground/70" />
+            ) : (
+              <VideoIcon className="size-3.5 shrink-0 text-foreground/70" />
+            )}
             <span className="truncate text-xs font-medium" title={item.name}>
               {item.name}
             </span>
-            <span className="shrink-0 text-[11px] text-muted-foreground">
+            <span className="shrink-0 text-2xs text-muted-foreground">
               {formatBytes(item.sizeBytes)}
             </span>
           </div>
@@ -178,13 +184,25 @@ export function RecordingComposerCard(props: { readonly item: RecordingItem }) {
             icon={HardDriveIcon}
             testId="recording-save"
             status={item.save.status}
-            running="Saving to Uno Drive…"
+            running={
+              item.save.localPath
+                ? "Saved locally · syncing to Uno Drive…"
+                : "Saving locally & to Uno Drive…"
+            }
             progress={item.save.progress}
-            error={item.save.error}
+            error={
+              item.save.localPath && item.save.error
+                ? `Saved locally · ${item.save.error}`
+                : item.save.error
+            }
             onRetry={() => retrySave(item.threadKey)}
             done={
-              <span className="inline-flex items-center gap-1.5">
-                In Uno Drive · {item.save.driveKey?.split("/").slice(0, -1).join("/")}/
+              <span
+                className="inline-flex items-center gap-1.5"
+                title={item.save.localPath ?? item.save.driveKey ?? undefined}
+              >
+                {item.save.inProject ? "In project" : "In Recordings"} · Uno Drive
+                {item.save.cameraLocalPath ? " · + raw camera" : ""}
                 {item.save.shareUrl ? (
                   <button
                     type="button"
@@ -227,7 +245,7 @@ export function RecordingComposerCard(props: { readonly item: RecordingItem }) {
           variant="ghost"
           size="icon-xs"
           aria-label="Remove the recording"
-          title="Remove (the copy in Uno Drive stays)"
+          title="Remove from message (saved files stay on disk)"
           data-testid="recording-remove"
           onClick={() => remove(item.threadKey)}
         >
@@ -264,7 +282,11 @@ export function RecordingMessageCard(props: {
     >
       {src ? <RecordingPlayer src={src} testId="recording-message-player" /> : null}
       <div className="flex min-w-0 items-center gap-1.5 text-xs">
-        <VideoIcon className="size-3.5 shrink-0 text-foreground/70" />
+        {recording.mode === "camera" ? (
+          <CameraIcon className="size-3.5 shrink-0 text-foreground/70" />
+        ) : (
+          <VideoIcon className="size-3.5 shrink-0 text-foreground/70" />
+        )}
         <span
           className="min-w-0 flex-1 truncate font-medium text-foreground/80"
           title={recording.name}
@@ -275,15 +297,27 @@ export function RecordingMessageCard(props: {
           <span className="shrink-0 text-muted-foreground tabular-nums">{recording.duration}</span>
         ) : null}
       </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-muted-foreground">
+        {recording.localPath ? (
+          <span className="inline-flex items-center gap-1" title={recording.localPath}>
+            <FolderIcon className="size-3" />
+            {recording.localPath.includes("/.uno/media/") ? "Saved in project" : "Saved locally"}
+          </span>
+        ) : null}
+        {recording.cameraLocalPath ? (
+          <span className="inline-flex items-center gap-1" title={recording.cameraLocalPath}>
+            <CameraIcon className="size-3" />
+            Raw camera
+          </span>
+        ) : null}
         {recording.driveKey ? (
           <span className="inline-flex items-center gap-1" title={recording.driveKey}>
             <HardDriveIcon className="size-3" />
-            Uno Drive · Recordings
+            Uno Drive
           </span>
-        ) : (
+        ) : !recording.localPath ? (
           <span>Not in Uno Drive</span>
-        )}
+        ) : null}
         {recording.shareUrl ? (
           <button
             type="button"

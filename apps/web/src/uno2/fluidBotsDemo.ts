@@ -7,10 +7,13 @@
  *
  * @module uno2/fluidBotsDemo
  */
+import { rollupBotTasksAndBursts } from "./botBursts.logic";
 import { type FluidBotsClient, inboxItemIdFor, isActiveBotTask } from "./fluidBotsApi";
 import { DEMO_VOICE_ROUTE, type DemoBotRecord, seedDemoBots } from "./fluidBotsDemoSeed";
+import { synthesizeAccountSharedBoard } from "./sharedBoard.logic";
 import type {
   BotBlock,
+  BotBurst,
   BotCard,
   BotDoc,
   BotDocSummary,
@@ -963,6 +966,59 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
     },
     async getKnowledgeProjects() {
       return { projects: [], total_chunks: 0, updated_at: new Date().toISOString() };
+    },
+    async listBursts(botId) {
+      const rec = requireBot(botId);
+      const rolled = rollupBotTasksAndBursts(rec.tasks);
+      return rolled.bursts.map(
+        (entry): BotBurst => ({
+          id: entry.burst.id,
+          bot_id: botId,
+          title: entry.burst.title,
+          task_ids: entry.tasks.map((task) => task.id),
+          total: entry.burst.total,
+          done: entry.burst.done,
+          failed: entry.burst.failed,
+          cancelled: entry.burst.cancelled,
+          status: entry.burst.status,
+          created_at: entry.tasks[0]?.created_at ?? entry.updatedAt,
+          updated_at: entry.updatedAt,
+        }),
+      );
+    },
+    async getBurst(botId, burstId) {
+      const rec = requireBot(botId);
+      const rolled = rollupBotTasksAndBursts(rec.tasks);
+      const found = rolled.bursts.find((entry) => entry.burst.id === burstId);
+      if (!found) throw new Error(`Burst "${burstId}" not found.`);
+      return {
+        burst: {
+          id: found.burst.id,
+          bot_id: botId,
+          title: found.burst.title,
+          task_ids: found.tasks.map((task) => task.id),
+          total: found.burst.total,
+          done: found.burst.done,
+          failed: found.burst.failed,
+          cancelled: found.burst.cancelled,
+          status: found.burst.status,
+          created_at: found.tasks[0]?.created_at ?? found.updatedAt,
+          updated_at: found.updatedAt,
+        },
+        tasks: found.tasks,
+      };
+    },
+    async getSharedBoard(params) {
+      const allBots = [...bots.values()].map((rec) => rec.profile);
+      const tasksByBot: Record<string, readonly BotTask[]> = {};
+      for (const rec of bots.values()) tasksByBot[rec.profile.id] = rec.tasks;
+      return synthesizeAccountSharedBoard({
+        bots: allBots,
+        tasksByBot,
+        includeAll: params?.status === "all",
+        limit: params?.limit,
+        reviewWindowHours: params?.hours,
+      });
     },
   };
   return client;

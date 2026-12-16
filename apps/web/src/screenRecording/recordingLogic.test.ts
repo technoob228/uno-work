@@ -5,6 +5,7 @@ import {
   baseMimeType,
   buildRecordingBlock,
   cameraBubbleRect,
+  cameraTrackFileName,
   compositeSize,
   describeCaptureError,
   displayMediaOptions,
@@ -12,6 +13,7 @@ import {
   extensionForMime,
   extractRecordingBlock,
   formatClock,
+  isCameraRecordingSupported,
   isScreenRecordingSupported,
   pickRecorderMimeType,
   prefilledInstruction,
@@ -39,15 +41,29 @@ describe("recorder format", () => {
     ).toBe("video/mp4");
   });
 
-  it("names files like macOS screenshots and keys them under Recordings/", () => {
+  it("names files like macOS screenshots, camera tracks, and month-partitioned Drive keys", () => {
     const date = new Date(2026, 9, 28, 14, 5, 7);
     expect(recordingFileName(date, "video/mp4;codecs=avc1")).toBe(
       "Screen recording 2026-10-28 at 14.05.07.mp4",
     );
+    expect(recordingFileName(date, "video/webm", "camera")).toBe(
+      "Camera recording 2026-10-28 at 14.05.07.webm",
+    );
+    expect(cameraTrackFileName(date, "video/webm;codecs=vp9,opus")).toBe(
+      "camera-2026-10-28-14-05-07.webm",
+    );
     expect(recordingFileName(date, "video/webm")).toMatch(/\.webm$/);
     expect(recordingDriveKey("a.mp4")).toBe("Recordings/a.mp4");
+    expect(recordingDriveKey("a.mp4", "2026-10")).toBe("Recordings/2026-10/a.mp4");
     expect(baseMimeType("video/webm;codecs=vp9")).toBe("video/webm");
     expect(extensionForMime("video/quicktime")).toBe("webm");
+    expect(
+      isCameraRecordingSupported({
+        mediaDevices: { getUserMedia: () => undefined },
+        MediaRecorder: () => undefined,
+        isSecureContext: true,
+      }),
+    ).toBe(true);
   });
 
   it("formats the clock", () => {
@@ -240,6 +256,48 @@ describe("the message block", () => {
       recording: null,
     });
     expect(appendRecordingToPrompt("hi", null)).toBe("hi");
+  });
+
+  it("round-trips path, timestamp, camera_path, camera_drive_key, mode, and co-director hint", () => {
+    const block = buildRecordingBlock({
+      ...recording,
+      startedAtIso: "2026-12-16T20:09:06.000Z",
+      localPath: "/Users/misha/proj/.uno/media/2026-12/Screen recording.mp4",
+      cameraLocalPath: "/Users/misha/proj/.uno/media/2026-12/camera-2026-12-16-20-09-06.webm",
+      cameraDriveKey: "Recordings/2026-12/camera-2026-12-16-20-09-06.webm",
+      mode: "camera",
+    });
+    expect(block).toContain('timestamp="2026-12-16T20:09:06.000Z"');
+    expect(block).toContain('path="/Users/misha/proj/.uno/media/2026-12/Screen recording.mp4"');
+    expect(block).toContain(
+      'camera_path="/Users/misha/proj/.uno/media/2026-12/camera-2026-12-16-20-09-06.webm"',
+    );
+    expect(block).toContain(
+      'camera_drive_key="Recordings/2026-12/camera-2026-12-16-20-09-06.webm"',
+    );
+    expect(block).toContain('mode="camera"');
+    expect(block).toContain("co-director");
+
+    const parsed = extractRecordingBlock(
+      appendRecordingToPrompt("Cut take 1", {
+        ...recording,
+        startedAtIso: "2026-12-16T20:09:06.000Z",
+        localPath: "/Users/misha/proj/.uno/media/2026-12/Screen recording.mp4",
+        cameraLocalPath: "/Users/misha/proj/.uno/media/2026-12/camera-2026-12-16-20-09-06.webm",
+        cameraDriveKey: "Recordings/2026-12/camera-2026-12-16-20-09-06.webm",
+        mode: "camera",
+      }),
+    );
+    expect(parsed.text).toBe("Cut take 1");
+    expect(parsed.recording).toMatchObject({
+      timestamp: "2026-12-16T20:09:06.000Z",
+      localPath: "/Users/misha/proj/.uno/media/2026-12/Screen recording.mp4",
+      cameraLocalPath: "/Users/misha/proj/.uno/media/2026-12/camera-2026-12-16-20-09-06.webm",
+      cameraDriveKey: "Recordings/2026-12/camera-2026-12-16-20-09-06.webm",
+      mode: "camera",
+      speech: recording.speech,
+      visual: recording.visual,
+    });
   });
 
   it("prefills the box with the person's own words", () => {

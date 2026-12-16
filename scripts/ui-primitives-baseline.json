@@ -313,8 +313,7 @@
     "environments/scope/EnvironmentScopeBanner.tsx": 4,
     "lite/LiteBanner.tsx": 1,
     "routes/__root.tsx": 1,
-    "screenRecording/RecordButton.tsx": 1,
-    "screenRecording/RecordingCards.tsx": 7,
+    "screenRecording/RecordingCards.tsx": 5,
     "unoai/BotCard.tsx": 1,
     "unoai/UnoAiChatsList.tsx": 5,
     "unoai/UnoAiView.tsx": 2

@@ -197,6 +197,8 @@ import { recordingFrameAttachments } from "../screenRecording/frameAttachments";
 import { appendRecordingToPrompt } from "../screenRecording/recordingLogic";
 import { recordingReadiness } from "../screenRecording/pipeline";
 import { useScreenRecordingStore } from "../screenRecording/recordingStore";
+import { appendVoiceRecordingsToPrompt } from "../mediaCapture/voiceRecording";
+import { useVoiceRecordingStore } from "../mediaCapture/voiceRecordingStore";
 import { useComposerQuotesStore } from "../composerQuotesStore";
 import { appendQuotesToPrompt, extractQuotes, quoteSummary } from "../lib/chatQuotes";
 import { ReplySelectionToolbar } from "./chat/ReplySelectionToolbar";
@@ -3407,6 +3409,10 @@ export default function ChatView(props: ChatViewProps) {
     const composerRecording = queued
       ? null
       : (useScreenRecordingStore.getState().items[activeThread.id] ?? null);
+    // Raw voice audio clips waiting for this message.
+    const composerVoiceClips = queued
+      ? []
+      : (useVoiceRecordingStore.getState().items[activeThread.id] ?? []);
     // Quotes with a remark: they go as a block of the message's text.
     const composerQuotes = queued
       ? []
@@ -3423,6 +3429,7 @@ export default function ChatView(props: ChatViewProps) {
         composerVideos.length +
         composerFiles.length +
         composerQuotes.length +
+        composerVoiceClips.length +
         (composerRecording ? 1 : 0),
       terminalContexts: composerTerminalContexts,
     });
@@ -3430,6 +3437,7 @@ export default function ChatView(props: ChatViewProps) {
       composerImages.length > 0 ||
       composerVideos.length > 0 ||
       composerFiles.length > 0 ||
+      composerVoiceClips.length > 0 ||
       composerRecording !== null;
     if (
       !queued &&
@@ -3738,9 +3746,22 @@ export default function ChatView(props: ChatViewProps) {
         ? takenRecording.forAgent
         : { ...takenRecording.forAgent, frames: [] }
       : null;
+    if (composerVoiceClips.length > 0) {
+      await useVoiceRecordingStore.getState().waitForLocalSaves(activeThread.id);
+    }
+    const takenVoice =
+      composerVoiceClips.length > 0
+        ? useVoiceRecordingStore.getState().take(activeThread.id)
+        : null;
     const takenQuotes = queued ? [] : useComposerQuotesStore.getState().take(activeThread.id);
     const messageTextForSend = appendTerminalContextsToPrompt(
-      appendRecordingToPrompt(appendQuotesToPrompt(promptForSend, takenQuotes), recordingForAgent),
+      appendVoiceRecordingsToPrompt(
+        appendRecordingToPrompt(
+          appendQuotesToPrompt(promptForSend, takenQuotes),
+          recordingForAgent,
+        ),
+        takenVoice?.forAgent ?? [],
+      ),
       composerTerminalContextsSnapshot,
     );
     // A message from "Up next" goes with ids of its own (queuedTurnIds): tried
@@ -4038,6 +4059,9 @@ export default function ChatView(props: ChatViewProps) {
         useComposerQuotesStore.getState().restore(threadIdForSend, takenQuotes);
         setComposerDraftTerminalContexts(backgroundDraftId, composerTerminalContextsSnapshot);
         if (takenRecording) useScreenRecordingStore.getState().restore(takenRecording.item);
+        if (takenVoice && takenVoice.items.length > 0) {
+          useVoiceRecordingStore.getState().restore(threadIdForSend, takenVoice.items);
+        }
         toastManager.add(
           stackedThreadToast({
             type: "error",
@@ -4098,6 +4122,9 @@ export default function ChatView(props: ChatViewProps) {
         composerRef.current?.setVideoAttachments(retryComposerVideos);
         composerRef.current?.setFileAttachments(composerFilesSnapshot);
         if (takenRecording) useScreenRecordingStore.getState().restore(takenRecording.item);
+        if (takenVoice && takenVoice.items.length > 0) {
+          useVoiceRecordingStore.getState().restore(activeThread.id, takenVoice.items);
+        }
         useComposerQuotesStore.getState().restore(activeThread.id, takenQuotes);
         setComposerDraftTerminalContexts(composerDraftTarget, composerTerminalContextsSnapshot);
         composerRef.current?.resetCursorState({

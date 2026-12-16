@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
+import { humanTaskQueuePosition } from "../../uno2/botBursts.logic";
 import { describeCron, formatRelativeTime } from "../../uno2/botSchedules.logic";
 import {
   filterHumanTaskLinks,
@@ -38,15 +39,12 @@ import {
   useHumanTaskActions,
   useHumanTasks,
 } from "../../uno2/humanTasksApi";
-import type {
-  BotProfile,
-  BotSchedule,
-  BotTask,
-  HumanTaskItem,
-} from "../../uno2/types";
+import { useBurstActions } from "../../uno2/sharedBoardApi";
+import type { BotProfile, BotSchedule, BotTask, HumanTaskItem } from "../../uno2/types";
 import { type BotSchedulesGroup, useBotInboxMutations } from "../../uno2/useUno2Data";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
+import { BotBurstRowCard, QueuePositionTag } from "./BotBurstCard";
 import { ChoiceOptions, choiceAnswer } from "./BotCards";
 import { BotMonogram, TextAction } from "./uno2Layout";
 
@@ -224,6 +222,7 @@ function TaskItemRow(props: {
   const { item } = props;
   const { answer } = useBotInboxMutations();
   const actions = useHumanTaskActions();
+  const { closeOrCancelBurst } = useBurstActions();
   const [picked, setPicked] = useState<string | null>(null);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectComment, setRejectComment] = useState("");
@@ -232,7 +231,47 @@ function TaskItemRow(props: {
   if (hiddenLocally) return null;
 
   const botId = item.how_it_worked.bot_id || item.bot.id;
+  if (item.burst) {
+    const burst = item.burst;
+    const handleBurstClose = async (mode: "close" | "cancel") => {
+      if (closeOrCancelBurst.isPending) return;
+      setHiddenLocally(true);
+      try {
+        await closeOrCancelBurst.mutateAsync({
+          botId,
+          burstId: burst.id,
+          mode,
+          fallbackTaskIds: item.how_it_worked.task_id ? [item.how_it_worked.task_id] : undefined,
+        });
+      } catch (error) {
+        setHiddenLocally(false);
+        toastManager.add({
+          type: "error",
+          title: mode === "cancel" ? "Couldn't stop burst" : "Couldn't close burst",
+          description: errorMessage(error),
+        });
+      }
+    };
+    return (
+      <li className="group/row" data-testid={`home-task-${item.id}`}>
+        <BotBurstRowCard
+          botId={botId}
+          botName={item.bot.name}
+          botEmoji={item.bot.emoji}
+          botProfile={props.botProfile}
+          burst={burst}
+          summary={sanitizeHumanTaskText(item.result_line)}
+          showBot={props.showBot}
+          busy={closeOrCancelBurst.isPending}
+          onOpenConversation={props.onOpenConversation}
+          onCloseOrCancel={(mode) => void handleBurstClose(mode)}
+        />
+      </li>
+    );
+  }
+
   const taskId = item.how_it_worked.task_id ?? item.id;
+  const queuePosition = humanTaskQueuePosition(item);
   const needsYou = item.group === "needs_you" || item.status === "waiting_user";
   const failed = item.status === "failed";
   const isActive = item.group === "in_progress" || needsYou;
@@ -246,10 +285,8 @@ function TaskItemRow(props: {
   const cleanQuestion = sanitizeHumanTaskText(item.needs_from_user?.question);
 
   const detailLine = needsYou
-    ? (cleanQuestion || cleanResultLine || (props.showBot ? item.bot.name : ""))
-    : [props.showBot ? item.bot.name : null, cleanResultLine || null]
-        .filter(Boolean)
-        .join(" · ");
+    ? cleanQuestion || cleanResultLine || (props.showBot ? item.bot.name : "")
+    : [props.showBot ? item.bot.name : null, cleanResultLine || null].filter(Boolean).join(" · ");
 
   const canClose = item.actions.includes("close") || item.actions.includes("cancel");
   const canRetry = item.actions.includes("retry");
@@ -347,9 +384,8 @@ function TaskItemRow(props: {
               {sanitizeHumanTaskText(item.wish) ?? item.wish}
             </TextAction>
             <div className="flex shrink-0 items-center gap-1.5">
-              {failed ? (
-                <span className="text-xs text-destructive">Failed</span>
-              ) : null}
+              {queuePosition ? <QueuePositionTag position={queuePosition} /> : null}
+              {failed ? <span className="text-xs text-destructive">Failed</span> : null}
               <Menu>
                 <MenuTrigger
                   render={
@@ -488,9 +524,11 @@ function RecurringItemRow(props: {
 
   const botId = item.how_it_worked.bot_id || item.bot.id;
   const schedule = item.schedule;
-  const scheduleId = schedule?.id ?? item.how_it_worked.schedule_id ?? item.id.replace(/^sched:/, "");
+  const scheduleId =
+    schedule?.id ?? item.how_it_worked.schedule_id ?? item.id.replace(/^sched:/, "");
   const enabled = schedule ? schedule.enabled : item.status !== "paused";
-  const cadence = schedule?.label?.trim() || (schedule?.cron ? describeCron(schedule.cron) : item.status_text);
+  const cadence =
+    schedule?.label?.trim() || (schedule?.cron ? describeCron(schedule.cron) : item.status_text);
   const lastRun = schedule?.last_run_at ? formatRelativeTime(schedule.last_run_at) : null;
   const detailParts = [
     props.showBot ? item.bot.name : null,
@@ -576,9 +614,7 @@ function RecurringItemRow(props: {
               {item.wish}
             </TextAction>
             <div className="flex shrink-0 items-center gap-1.5">
-              {!enabled ? (
-                <span className="text-xs text-muted-foreground">Paused</span>
-              ) : null}
+              {!enabled ? <span className="text-xs text-muted-foreground">Paused</span> : null}
               <Menu>
                 <MenuTrigger
                   render={
@@ -780,10 +816,7 @@ export function BotPanelTasksSection(props: { readonly panelThreadId: string | n
       : null;
   if (!botId) return null;
   return (
-    <section
-      className="mt-5 border-t border-border/60 pt-4"
-      data-testid="bot-panel-tasks-section"
-    >
+    <section className="mt-5 border-t border-border/60 pt-4" data-testid="bot-panel-tasks-section">
       <div className="mb-2 flex items-center justify-between gap-2 px-1">
         <h4 className="text-2xs font-medium tracking-wider text-muted-foreground uppercase">
           Tasks

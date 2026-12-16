@@ -11,6 +11,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 
+import {
+  burstProgressMetrics,
+  formatQueuePositionLabel,
+  rollupBotTasksAndBursts,
+  taskQueuePosition,
+} from "./botBursts.logic";
 import { describeCron, formatRelativeTime } from "./botSchedules.logic";
 import {
   buildFluidBotsAuthHeaders,
@@ -77,8 +83,7 @@ export function filterHumanTaskLinks(
 ): readonly string[] | undefined {
   if (!links || links.length === 0) return undefined;
   const clean = links.filter(
-    (url) =>
-      !INTERNAL_ARTIFACT_LINK_RE.test(url) && !/^\/v1\/artifacts\//i.test(url.trim()),
+    (url) => !INTERNAL_ARTIFACT_LINK_RE.test(url) && !/^\/v1\/artifacts\//i.test(url.trim()),
   );
   return clean.length > 0 ? clean : undefined;
 }
@@ -86,7 +91,10 @@ export function filterHumanTaskLinks(
 async function fetchBotJson<T>(
   path: string,
   init: RequestInit = {},
-): Promise<{ readonly ok: true; readonly data: T } | { readonly ok: false; readonly status: number; readonly error: string }> {
+): Promise<
+  | { readonly ok: true; readonly data: T }
+  | { readonly ok: false; readonly status: number; readonly error: string }
+> {
   const client = getSharedFluidBotsClient();
   const base = client.getBaseUrl();
   if (!base) return { ok: false, status: 0, error: "No bot service configured" };
@@ -153,13 +161,14 @@ function isSpawnedSubtask(task: BotTask): boolean {
 function statusTextForTask(task: BotTask): string {
   const summary = sanitizeHumanTaskText(task.summary);
   const question = sanitizeHumanTaskText(task.waiting_question);
+  const queuePos = taskQueuePosition(task);
   switch (task.status) {
     case "waiting_user":
       return question ? `Needs you: ${question}` : "Needs you";
     case "running":
-      return "Working";
+      return queuePos ? (formatQueuePositionLabel(queuePos) ?? "Working") : "Working";
     case "queued":
-      return "Up next";
+      return formatQueuePositionLabel(queuePos) ?? "Up next";
     case "done":
       return summary ? `Done: ${summary}` : "Done";
     case "failed":
@@ -203,9 +212,7 @@ export function synthesizeHumanTasks(input: {
 }): HumanTasksResponse {
   const now = input.now ?? Date.now();
   const cutoff = now - (input.days ?? 7) * 86_400_000;
-  const bots = input.botId
-    ? input.bots.filter((bot) => bot.id === input.botId)
-    : input.bots;
+  const bots = input.botId ? input.bots.filter((bot) => bot.id === input.botId) : input.bots;
 
   const needsYou: HumanTaskItem[] = [];
   const inProgress: HumanTaskItem[] = [];
@@ -214,13 +221,17 @@ export function synthesizeHumanTasks(input: {
   if (input.tasksByBot) {
     for (const bot of bots) {
       const botMeta = { id: bot.id, name: bot.name, emoji: bot.emoji };
-      for (const task of input.tasksByBot[bot.id] ?? []) {
+      const rawBotTasks = input.tasksByBot[bot.id] ?? [];
+      const rolled = rollupBotTasksAndBursts(rawBotTasks, [], { surfaceWaitingChildren: true });
+
+      for (const task of rolled.standaloneTasks) {
         if (isSpawnedSubtask(task)) continue;
         if (task.status === "cancelled" || task.closed_at) continue;
         if (task.schedule_id && task.silent && task.status === "done") continue;
 
         const cleanSummary = sanitizeHumanTaskText(task.summary);
         const cleanLinks = filterHumanTaskLinks(task.artifact_urls);
+        const queuePos = taskQueuePosition(task);
         const base = {
           id: task.id,
           kind: "task" as const,
@@ -228,6 +239,7 @@ export function synthesizeHumanTasks(input: {
           bot: botMeta,
           status: task.status,
           status_text: statusTextForTask(task),
+          ...(queuePos ? { queue_position: queuePos } : {}),
           ...(cleanSummary ? { result_line: cleanSummary } : {}),
           ...(cleanLinks ? { result_links: cleanLinks } : {}),
           how_it_worked: {
@@ -258,13 +270,47 @@ export function synthesizeHumanTasks(input: {
           }
         }
       }
+
+      for (const groupEntry of rolled.bursts) {
+        const { burst, tasks: kids, updatedAt } = groupEntry;
+        if (burst.status === "cancelled") continue;
+        if (kids.length > 0 && kids.every((child) => Boolean(child.closed_at))) continue;
+        const metrics = burstProgressMetrics(burst);
+        const createdAt = kids[0]?.created_at ?? updatedAt;
+        const baseItem: Omit<HumanTaskItem, "group"> = {
+          id: burst.id,
+          kind: "task",
+          wish: burst.title,
+          bot: botMeta,
+          status: burst.status,
+          status_text: metrics.label,
+          how_it_worked: {
+            bot_id: bot.id,
+            ...(kids[0]?.id ? { task_id: kids[0].id } : {}),
+          },
+          ...(kids[0]?.project ? { project: kids[0].project } : {}),
+          burst,
+          actions: burst.running > 0 ? ["cancel"] : ["close"],
+          created_at: createdAt,
+          updated_at: updatedAt,
+        };
+        if (burst.running > 0) {
+          inProgress.push({ ...baseItem, group: "in_progress" });
+        } else if (burst.status === "partial_failed") {
+          needsYou.push({ ...baseItem, group: "needs_you" });
+        } else if (parseIsoMs(updatedAt) >= cutoff) {
+          doneWeek.push({ ...baseItem, group: "done_week" });
+        }
+      }
     }
   }
 
   const stateRank = (s: string) => (s === "running" ? 0 : 1);
   needsYou.sort((a, b) => parseIsoMs(b.updated_at) - parseIsoMs(a.updated_at));
   inProgress.sort(
-    (a, b) => stateRank(a.status) - stateRank(b.status) || parseIsoMs(b.updated_at) - parseIsoMs(a.updated_at),
+    (a, b) =>
+      stateRank(a.status) - stateRank(b.status) ||
+      parseIsoMs(b.updated_at) - parseIsoMs(a.updated_at),
   );
   doneWeek.sort((a, b) => parseIsoMs(b.updated_at) - parseIsoMs(a.updated_at));
 
@@ -352,7 +398,9 @@ export const humanTasksQueryKeys = {
  */
 const EMPTY_BOTS: readonly BotProfile[] = [];
 
-export function useHumanTasks(options: { readonly botId?: string | undefined; readonly days?: number } = {}) {
+export function useHumanTasks(
+  options: { readonly botId?: string | undefined; readonly days?: number } = {},
+) {
   const { botId, days = 7 } = options;
   const { data: botsData, isError: botsError } = useFluidBots();
   const bots = !botsError && botsData ? botsData : EMPTY_BOTS;
@@ -391,8 +439,7 @@ export function useHumanTasks(options: { readonly botId?: string | undefined; re
   return {
     data,
     bots,
-    isLoading:
-      serverQuery.isLoading && fallbackTasks.isLoading && fallbackSchedules.isLoading,
+    isLoading: serverQuery.isLoading && fallbackTasks.isLoading && fallbackSchedules.isLoading,
     source: serverQuery.data ? ("server" as const) : ("fallback" as const),
   };
 }
@@ -411,8 +458,10 @@ export function useHumanTaskActions() {
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotTasks }),
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotSchedules }),
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botTasks(botId) }),
+      queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botBursts(botId) }),
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botSchedules(botId) }),
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(botId) }),
+      queryClient.invalidateQueries({ queryKey: uno2QueryKeys.sharedBoard }),
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.inbox }),
     ]);
   };
@@ -437,7 +486,11 @@ export function useHumanTaskActions() {
   });
 
   const retryTask = useMutation({
-    mutationFn: async (vars: { readonly botId: string; readonly taskId: string; readonly wish?: string }) => {
+    mutationFn: async (vars: {
+      readonly botId: string;
+      readonly taskId: string;
+      readonly wish?: string;
+    }) => {
       const res = await fetchBotJson<unknown>(
         `/v1/bots/${enc(vars.botId)}/tasks/${enc(vars.taskId)}/retry`,
         { method: "POST", body: "{}" },
@@ -554,7 +607,11 @@ export function useBotOnboardingActions(botId: string | null) {
   };
 
   const start = useMutation({
-    mutationFn: async (vars?: { readonly botId?: string; readonly restart?: boolean; readonly lang?: "ru" | "en" }) => {
+    mutationFn: async (vars?: {
+      readonly botId?: string;
+      readonly restart?: boolean;
+      readonly lang?: "ru" | "en";
+    }) => {
       const id = vars?.botId ?? botId;
       if (!id) throw new Error("No bot selected");
       const res = await fetchBotJson<{ readonly onboarding: BotOnboardingState }>(
@@ -585,7 +642,9 @@ export function useBotOnboardingActions(botId: string | null) {
       if (!id) throw new Error("No bot selected");
       const res = await fetchBotJson<unknown>(`/v1/bots/${enc(id)}/onboarding/confirm`, {
         method: "POST",
-        body: JSON.stringify(vars.instruction !== undefined ? { instruction: vars.instruction } : {}),
+        body: JSON.stringify(
+          vars.instruction !== undefined ? { instruction: vars.instruction } : {},
+        ),
       });
       if (res.ok) return res.data;
       if (res.status === 404 || res.status === 0) {
@@ -668,18 +727,12 @@ export function useBotSecretsMutations(botId: string | null) {
   };
 
   const grant = useMutation({
-    mutationFn: async (vars: {
-      readonly project: string;
-      readonly names: readonly string[];
-    }) => {
+    mutationFn: async (vars: { readonly project: string; readonly names: readonly string[] }) => {
       if (!botId) throw new Error("No bot selected");
-      const res = await fetchBotJson<BotSecretsResponse>(
-        `/v1/bots/${enc(botId)}/secrets/grant`,
-        {
-          method: "POST",
-          body: JSON.stringify({ project: vars.project, names: vars.names }),
-        },
-      );
+      const res = await fetchBotJson<BotSecretsResponse>(`/v1/bots/${enc(botId)}/secrets/grant`, {
+        method: "POST",
+        body: JSON.stringify({ project: vars.project, names: vars.names }),
+      });
       if (res.ok) return res.data;
       throw new Error(res.error);
     },
@@ -687,18 +740,12 @@ export function useBotSecretsMutations(botId: string | null) {
   });
 
   const revoke = useMutation({
-    mutationFn: async (vars: {
-      readonly project: string;
-      readonly names: readonly string[];
-    }) => {
+    mutationFn: async (vars: { readonly project: string; readonly names: readonly string[] }) => {
       if (!botId) throw new Error("No bot selected");
-      const res = await fetchBotJson<BotSecretsResponse>(
-        `/v1/bots/${enc(botId)}/secrets/revoke`,
-        {
-          method: "POST",
-          body: JSON.stringify({ project: vars.project, names: vars.names }),
-        },
-      );
+      const res = await fetchBotJson<BotSecretsResponse>(`/v1/bots/${enc(botId)}/secrets/revoke`, {
+        method: "POST",
+        body: JSON.stringify({ project: vars.project, names: vars.names }),
+      });
       if (res.ok) return res.data;
       throw new Error(res.error);
     },

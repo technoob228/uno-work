@@ -45,6 +45,13 @@ import {
   quotesAsText,
 } from "../../lib/chatQuotes";
 import { cn } from "../../lib/utils";
+import { resolveBotProjectCwd } from "../../mediaCapture/rawMediaRuntime";
+import { extractVoiceRecordingBlocks } from "../../mediaCapture/voiceRecording";
+import { VoiceRecordingMessagePills } from "../../mediaCapture/VoiceRecordingChips";
+import { RecordingMessageCard } from "../../screenRecording/RecordingCards";
+import { extractRecordingBlock } from "../../screenRecording/recordingLogic";
+import { localRecordingUrl } from "../../screenRecording/recordingStore";
+import { selectEnvironmentState, useStore } from "../../store";
 import {
   clearBotAwaitingReply,
   dedupeChoiceCardText,
@@ -62,6 +69,7 @@ import {
   writeBotDraft,
 } from "../../uno2/botStreamState";
 import { appendLiveReply } from "../../uno2/botReplyStream";
+import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
 import { usePanelCornerSlotStore } from "../../uno2/panelCornerSlot";
 import {
   getSharedFluidBotsClient,
@@ -69,13 +77,16 @@ import {
   isProxyBotsBaseUrl,
 } from "../../uno2/fluidBotsClient";
 import { humanTasksQueryKeys, useBotOnboardingActions } from "../../uno2/humanTasksApi";
+import { useAccountSharedBoard, useBotBursts, useBurstActions } from "../../uno2/sharedBoardApi";
 import { resolveDefaultBotId } from "../../uno2/sidebar2.logic";
 import type {
+  BotBurst,
   BotChoiceCard,
   BotChoiceOption,
   BotMessage,
   BotProfile,
   BotTask,
+  VoiceInterimUpdate,
 } from "../../uno2/types";
 import {
   readLastBotId,
@@ -117,9 +128,15 @@ import { type BotSettingsPart, BotSettingsSheet } from "./BotSettingsSheet";
 import { BotPanelToggle, useRegisterBotPanelDocs } from "./BotDocsMenu";
 import { botRoleLine } from "./botProfile.logic";
 import { BotDynamicBlocks } from "./BotDynamicBlocks";
+import {
+  BotInterimStatusLine,
+  BotPersistedInterimTag,
+  resolveLiveReplyPresentation,
+} from "./BotInterimStatus";
 import { BotMemoryDrawer } from "./BotMemoryDrawer";
 import { BotOnboardingSetupCard } from "./BotOnboardingSetupCard";
 import { BotMessageContent, withContentKeys } from "./BotMessageContent";
+import { BotFocusReviewPill, BotSharedBoardPanel } from "./BotSharedBoardPanel";
 import { ActiveTasksBar, providerLabel, TASK_STATUS_LABEL } from "./BotTaskTrace";
 import { useBotWorkspaceChangeSync } from "./botPanelAutoOpen";
 import {
@@ -146,12 +163,13 @@ const STREAM_PAGE_SIZE = 50;
  */
 export const BOT_STICK_TO_END_PX = 80;
 
-/** A reply being written: its words so far, and once it has landed, its id. */
+/** A reply being written: its words so far, any 2s interim update, and once landed, its id. */
 interface LiveReply {
   readonly token: number;
   readonly startedAt: string;
   readonly step: number;
   readonly text: string;
+  readonly interim: VoiceInterimUpdate | null;
   /** The finished reply's id: the live slot stays until that message is on screen. */
   readonly replyId: string | null;
 }
@@ -292,9 +310,14 @@ function UserAttachmentChip(props: { readonly file: ParsedUserAttachment }) {
 
 function UserMessageBubble(props: { readonly message: BotMessage }) {
   const { message } = props;
+  const recordingPart = useMemo(() => extractRecordingBlock(message.text), [message.text]);
+  const voicePart = useMemo(
+    () => extractVoiceRecordingBlocks(recordingPart.text),
+    [recordingPart.text],
+  );
   const { text: withoutQuotes, quotes } = useMemo(
-    () => extractQuotes(message.text),
-    [message.text],
+    () => extractQuotes(voicePart.text),
+    [voicePart.text],
   );
   const parsed = useMemo(() => parseUserMessageAttachments(withoutQuotes), [withoutQuotes]);
   const keyedAttachments = useMemo(
@@ -302,8 +325,8 @@ function UserMessageBubble(props: { readonly message: BotMessage }) {
     [parsed.attachments],
   );
   const copyText = useMemo(
-    () => (quotes.length > 0 ? quotesAsText(withoutQuotes, quotes) : message.text),
-    [message.text, quotes, withoutQuotes],
+    () => (quotes.length > 0 ? quotesAsText(withoutQuotes, quotes) : withoutQuotes),
+    [quotes, withoutQuotes],
   );
   const time = formatTime(message.created_at);
 
@@ -311,6 +334,15 @@ function UserMessageBubble(props: { readonly message: BotMessage }) {
     <div className="group flex flex-col items-end" data-testid={`user-message-${message.id}`}>
       <div className="max-w-[82%] rounded-2xl border border-border/60 bg-secondary px-4 py-2.5 text-[15px] leading-relaxed text-foreground [overflow-wrap:anywhere]">
         {quotes.length > 0 ? <SentQuotes quotes={quotes} /> : null}
+        {recordingPart.recording ? (
+          <RecordingMessageCard
+            recording={recordingPart.recording}
+            localUrl={localRecordingUrl(recordingPart.recording.name)}
+          />
+        ) : null}
+        {voicePart.recordings.length > 0 ? (
+          <VoiceRecordingMessagePills recordings={voicePart.recordings} />
+        ) : null}
         {parsed.text ? <div className="whitespace-pre-wrap">{parsed.text}</div> : null}
         {keyedAttachments.length > 0 ? (
           <div className={cn("flex flex-col gap-1.5", parsed.text && "mt-2.5")}>
@@ -478,6 +510,7 @@ function MessageItem(props: {
           {fallbackLine}
         </p>
       ) : null}
+      <BotPersistedInterimTag message={message} taskById={props.taskById} />
       {extras}
       <TaskLinks
         message={message}
@@ -643,10 +676,23 @@ export function FluidBotView(props: {
   const streamQuery = useBotStream(botId, { fastPoll: isThinking });
   const queryClient = useQueryClient();
   const tasksQuery = useBotTasks(botId);
+  const burstsQuery = useBotBursts(botId);
   const onboardingActions = useBotOnboardingActions(botId);
   const computers = useConnectedComputers();
   const { sendMessage, steerTask } = useBotMutations();
+  const { closeOrCancelBurst } = useBurstActions();
   const workspaceEnvironmentId = useWorkspaceEnvironmentId();
+  const envProjectById = useStore(
+    (state) => selectEnvironmentState(state, workspaceEnvironmentId).projectById,
+  );
+  const activeBotProjectCwd = useMemo(
+    () => resolveBotProjectCwd(activeBot, workspaceEnvironmentId, Object.values(envProjectById)),
+    [activeBot, envProjectById, workspaceEnvironmentId],
+  );
+  const reviewOpen = useBotReviewPanelStore((state) => state.open);
+  const openedPaneWithReview = useBotReviewPanelStore((state) => state.openedPaneWithReview);
+  const openReview = useBotReviewPanelStore((state) => state.openReview);
+  const closeReview = useBotReviewPanelStore((state) => state.closeReview);
 
   const liveStreamMessages = useMemo(
     () => streamQuery.data?.messages ?? [],
@@ -780,6 +826,12 @@ export function FluidBotView(props: {
     () => tasksQuery.data ?? streamQuery.data?.active_tasks ?? [],
     [streamQuery.data?.active_tasks, tasksQuery.data],
   );
+  const allBursts = useMemo(() => {
+    const byId = new Map<string, BotBurst>();
+    for (const burst of burstsQuery.data ?? []) byId.set(burst.id, burst);
+    for (const burst of streamQuery.data?.bursts ?? []) byId.set(burst.id, burst);
+    return [...byId.values()];
+  }, [burstsQuery.data, streamQuery.data?.bursts]);
   const activeTasks = useMemo(() => allTasks.filter(isActiveBotTask), [allTasks]);
   const workingCount = activeTasks.filter(
     (task) => task.status === "running" || task.status === "queued",
@@ -851,8 +903,9 @@ export function FluidBotView(props: {
     );
   }, [scrollEl, timelineFollow]);
 
+  const polledInterim = streamQuery.data?.live_interim ?? null;
   const lastMessage = displayMessages.at(-1);
-  const tailKey = `${botId ?? ""}:${lastMessage?.id ?? ""}:${lastMessage?.seq ?? 0}:${unresolvedOptimistic.length}:${isThinking ? 1 : 0}`;
+  const tailKey = `${botId ?? ""}:${lastMessage?.id ?? ""}:${lastMessage?.seq ?? 0}:${unresolvedOptimistic.length}:${isThinking ? 1 : 0}:${liveReply?.interim?.at ?? polledInterim?.at ?? ""}`;
 
   useEffect(() => {
     if (!scrollEl) return;
@@ -955,7 +1008,7 @@ export function FluidBotView(props: {
     liveTokenRef.current += 1;
     const token = liveTokenRef.current;
     pendingDeltasRef.current = [];
-    setLiveReply({ token, startedAt, step: 0, text: "", replyId: null });
+    setLiveReply({ token, startedAt, step: 0, text: "", interim: null, replyId: null });
     timelineFollow.followEnd();
     if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
 
@@ -982,6 +1035,10 @@ export function FluidBotView(props: {
             : (setTimeout(flushDeltas, 16) as unknown as number);
       }
     };
+    const onInterim = (interim: VoiceInterimUpdate) => {
+      if (liveTokenRef.current !== token) return;
+      setLiveReply((prev) => (prev && prev.token === token ? { ...prev, interim } : prev));
+    };
     const endLive = (replyId: string | null) => {
       flushDeltas();
       setLiveReply((prev) => {
@@ -999,6 +1056,7 @@ export function FluidBotView(props: {
           ...(panel.activePanel ? { active_panel: panel.activePanel } : {}),
         },
         onDelta,
+        onInterim,
       });
       endLive(res.reply?.id ?? null);
       if (res.drain_scheduled?.scheduled === true) {
@@ -1141,8 +1199,9 @@ export function FluidBotView(props: {
 
   // A sheet over the conversation, not another screen: × / Esc and you're back.
   const openSettings = () => setSettingsOpen(true);
-  // Settings and Memory take the right side: close the panel so they never collide.
+  // Settings and Memory take the right side: close the panel and review overlay so they never collide.
   const closePanelForOverlay = useEffectEvent(() => {
+    if (reviewOpen) closeReview();
     if (panel.open) panel.toggle();
   });
   useEffect(() => {
@@ -1179,21 +1238,30 @@ export function FluidBotView(props: {
   }, [displayMessages]);
 
   // One slot under the conversation for the reply being written: "Thinking"
-  // until its first words, then the words as they come, laid out exactly as
-  // the finished message, which takes its place in the same render.
+  // or the crisp 2s interim status + ETA while slow tools run, transitioning
+  // seamlessly into the streamed words and then the persisted reply.
   const showLive = liveReplyVisible(liveReply, displayMessages);
-  const liveStartedAt = showLive ? liveReply!.startedAt : thinkingStartedAt;
+  const liveStartedAt = showLive
+    ? liveReply!.startedAt
+    : (thinkingStartedAt ?? polledInterim?.at ?? null);
+  const livePresentation = resolveLiveReplyPresentation({
+    liveStep: showLive ? liveReply!.step : 0,
+    liveText: showLive ? liveReply!.text : "",
+    sseInterim: showLive ? liveReply!.interim : null,
+    polledInterim,
+  });
+  const showLiveSlot = (showLive || isThinking || polledInterim !== null) && Boolean(botId);
   const liveSlot =
-    (showLive || isThinking) && liveStartedAt && botId ? (
+    showLiveSlot && botId ? (
       <div key="bot-live-reply" data-testid="bot-live-reply">
-        {showLive && liveReply!.text ? (
+        {livePresentation.kind === "streamed" ? (
           <MessageItem
             message={{
               seq: Number.MAX_SAFE_INTEGER,
               id: "live-reply",
               sender: "bot",
-              text: liveReply!.text,
-              created_at: liveReply!.startedAt,
+              text: livePresentation.text,
+              created_at: liveStartedAt ?? new Date().toISOString(),
             }}
             taskById={taskById}
             onOpenTask={openTask}
@@ -1203,9 +1271,11 @@ export function FluidBotView(props: {
             openDocId={panel.openDocId}
             botId={botId}
           />
-        ) : (
+        ) : livePresentation.kind === "interim" ? (
+          <BotInterimStatusLine interim={livePresentation.interim} />
+        ) : liveStartedAt ? (
           <BotThinkingIndicator startedAt={liveStartedAt} />
-        )}
+        ) : null}
       </div>
     ) : null;
 
@@ -1220,6 +1290,22 @@ export function FluidBotView(props: {
   }, [liveReply?.replyId, liveReply?.token]);
 
   const ready = Boolean(activeBot) && !authRequired;
+  const { board: sharedBoard } = useAccountSharedBoard({ enabled: ready });
+  const toggleReviewBoard = useCallback(() => {
+    if (reviewOpen) {
+      const shouldClosePane = openedPaneWithReview;
+      closeReview();
+      if (panel.available && shouldClosePane) panel.setOpen(false);
+      return;
+    }
+    if (panel.available) {
+      const wasClosed = !panel.open;
+      if (wasClosed) panel.setOpen(true);
+      openReview({ openedPane: wasClosed });
+      return;
+    }
+    openReview({ openedPane: false });
+  }, [closeReview, openReview, openedPaneWithReview, panel, reviewOpen]);
   // The bot's docs are listed inside the right panel (its launcher), not in the top bar.
   useRegisterBotPanelDocs({
     botId: ready && activeBot && panel.available ? activeBot.id : null,
@@ -1255,10 +1341,11 @@ export function FluidBotView(props: {
   });
 
   const latestDockStep = useMemo(() => {
+    if (livePresentation.kind === "interim") return livePresentation.interim.text;
     if (isThinking) return "Thinking…";
     const last = displayMessages.at(-1);
     return last?.text ?? "";
-  }, [displayMessages, isThinking]);
+  }, [displayMessages, isThinking, livePresentation]);
 
   const activePanelProp = panel.activePanel
     ? {
@@ -1309,10 +1396,7 @@ export function FluidBotView(props: {
           {baseUrl && !viaProxy ? (
             <>
               <MenuSeparator />
-              <MenuItem
-                onClick={() => setAccessKeyOpen(true)}
-                data-testid="open-bot-access-key"
-              >
+              <MenuItem onClick={() => setAccessKeyOpen(true)} data-testid="open-bot-access-key">
                 <KeyRoundIcon />
                 Access key
               </MenuItem>
@@ -1336,10 +1420,7 @@ export function FluidBotView(props: {
     <SidebarInset className="relative h-full min-h-0 overflow-hidden bg-background text-foreground">
       {portalCornerActions && cornerNode ? createPortal(topBarCornerActions, cornerNode) : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="fluid-bot-view">
-        <Uno2TopBar
-          bordered
-          actions={portalCornerActions ? undefined : topBarCornerActions}
-        >
+        <Uno2TopBar bordered actions={portalCornerActions ? undefined : topBarCornerActions}>
           {ready && activeBot ? (
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
               {bots.length > 1 ? (
@@ -1403,7 +1484,15 @@ export function FluidBotView(props: {
                 >
                   {workingStatusText(workingCount)}
                 </p>
-              ) : null}
+              ) : (
+                <span className="min-w-0 flex-1" />
+              )}
+              <BotFocusReviewPill
+                activeCount={sharedBoard.active_count}
+                waitingReviewCount={sharedBoard.waiting_review_count}
+                reviewOpen={reviewOpen}
+                onToggle={toggleReviewBoard}
+              />
             </div>
           ) : (
             <h1 className="text-sm font-semibold">Bots</h1>
@@ -1633,15 +1722,34 @@ export function FluidBotView(props: {
               ) : (
                 <ActiveTasksBar
                   botId={activeBot.id}
+                  botName={activeBot.name}
+                  botEmoji={activeBot.emoji}
                   activeTasks={activeTasks}
                   finishedTasks={finishedTasks}
+                  bursts={allBursts}
                   computers={computers}
                   expanded={tasksExpanded}
                   onExpandedChange={setTasksExpanded}
                   focusTaskId={focusTask?.taskId ?? null}
                   focusNonce={focusTask?.nonce}
                   inlineChoiceTaskIds={inlineChoiceTaskIds}
-                  busy={steerTask.isPending}
+                  busy={steerTask.isPending || closeOrCancelBurst.isPending}
+                  onCloseOrCancelBurst={(burstId, mode, fallbackTaskIds) => {
+                    void closeOrCancelBurst
+                      .mutateAsync({
+                        botId: activeBot.id,
+                        burstId,
+                        mode,
+                        fallbackTaskIds,
+                      })
+                      .catch((error) => {
+                        toastManager.add({
+                          type: "error",
+                          title: mode === "cancel" ? "Couldn't stop burst" : "Couldn't close burst",
+                          description: errorText(error),
+                        });
+                      });
+                  }}
                   onSteer={async (task, text) => {
                     try {
                       await steer(task.id, text);
@@ -1680,6 +1788,7 @@ export function FluidBotView(props: {
                 key={activeBot.id}
                 botId={activeBot.id}
                 botName={activeBot.name}
+                projectCwd={activeBotProjectCwd}
                 draft={draft}
                 onDraftChange={setDraft}
                 busy={inFlightCount > 0}
@@ -1721,13 +1830,20 @@ export function FluidBotView(props: {
         />
       ) : null}
 
+      {reviewOpen && ready && !panel.available ? (
+        <aside
+          aria-label="Приёмка и все боты"
+          className="fixed inset-y-0 right-0 z-40 w-[380px] max-w-[92vw] border-l border-border bg-background shadow-lg"
+        >
+          <BotSharedBoardPanel onReturnToFocus={closeReview} />
+        </aside>
+      ) : null}
+
       <CreateBotDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
         // A new bot opens its conversation straight to its onboarding question.
-        onCreated={(newBotId) =>
-          void navigate({ to: "/bots/$botId", params: { botId: newBotId } })
-        }
+        onCreated={(newBotId) => void navigate({ to: "/bots/$botId", params: { botId: newBotId } })}
       />
       {!viaProxy ? (
         <BotAccessKeyDialog

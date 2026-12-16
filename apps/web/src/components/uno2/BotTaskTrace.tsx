@@ -16,11 +16,24 @@ import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
 import { cn } from "../../lib/utils";
+import {
+  burstProgressMetrics,
+  formatQueuePositionLabel,
+  rollupBotTasksAndBursts,
+  taskQueuePosition,
+} from "../../uno2/botBursts.logic";
 import { formatDuration, formatRelativeTime } from "../../uno2/botSchedules.logic";
 import { isActiveBotTask } from "../../uno2/fluidBotsApi";
 import { sanitizeHumanTaskText } from "../../uno2/humanTasksApi";
-import type { BotChoiceOption, BotTask, ConnectedComputer, TaskTraceEntry } from "../../uno2/types";
+import type {
+  BotBurst,
+  BotChoiceOption,
+  BotTask,
+  ConnectedComputer,
+  TaskTraceEntry,
+} from "../../uno2/types";
 import { handLabel, useTaskTrace } from "../../uno2/useUno2Data";
+import { BotBurstRowCard } from "./BotBurstCard";
 import { ChoiceOptions, choiceAnswer } from "./BotCards";
 import { withContentKeys } from "./BotMessageContent";
 import { StatusDot, TextAction } from "./uno2Layout";
@@ -84,20 +97,35 @@ export function providerLabel(provider: string, model?: string): string {
   return PROVIDER_NAMES[provider] ?? provider.charAt(0).toUpperCase() + provider.slice(1);
 }
 
-/** The collapsed bar's two parts: `1 needs input` and the titles that matter most. */
-export function summarizeTaskBar(tasks: readonly BotTask[]): {
+/** The collapsed bar's two parts: `1 needs input` / `Залп: 2/6 готово` and titles that matter most. */
+export function summarizeTaskBar(
+  tasks: readonly BotTask[],
+  bursts: readonly BotBurst[] = [],
+): {
   readonly lead: string;
   readonly titles: string;
   readonly needsInput: boolean;
 } {
-  const waiting = tasks.filter((task) => task.status === "waiting_user");
-  const running = tasks.filter((task) => task.status !== "waiting_user");
+  const rolled = rollupBotTasksAndBursts(tasks, bursts, { surfaceWaitingChildren: true });
+  const runningBursts = rolled.bursts.filter((entry) => entry.burst.running > 0);
+  const waiting = rolled.standaloneTasks.filter((task) => task.status === "waiting_user");
+  const runningStandalone = rolled.standaloneTasks.filter((task) => task.status !== "waiting_user");
   const parts: string[] = [];
   if (waiting.length > 0) parts.push(`${waiting.length} needs input`);
-  if (running.length > 0) parts.push(`${running.length} active`);
+  if (runningBursts.length === 1 && runningStandalone.length === 0) {
+    parts.push(burstProgressMetrics(runningBursts[0]!.burst).label);
+  } else {
+    const activeCount = runningStandalone.length + runningBursts.length;
+    if (activeCount > 0) parts.push(`${activeCount} active`);
+  }
+  const titleParts = [
+    ...waiting.map((task) => task.title),
+    ...runningBursts.map((entry) => entry.burst.title),
+    ...runningStandalone.map((task) => task.title),
+  ];
   return {
     lead: parts.join(", "),
-    titles: [...waiting, ...running].map((task) => task.title).join(", "),
+    titles: titleParts.join(", "),
     needsInput: waiting.length > 0,
   };
 }
@@ -133,10 +161,7 @@ export function traceStepMeta(
   return parts.join(" · ");
 }
 
-function humanizeTraceText(
-  text: string,
-  computers: readonly ConnectedComputer[] = [],
-): string {
+function humanizeTraceText(text: string, computers: readonly ConnectedComputer[] = []): string {
   const sanitized = sanitizeHumanTaskText(text) ?? text;
   return sanitized.replace(/\bcomputer:(\d+)\b/g, (match) => handLabel(match, computers));
 }
@@ -317,8 +342,10 @@ function TaskRow(props: {
   const active = isActiveBotTask(task);
   const steeringQueue = withContentKeys(task.steering_queue ?? [], (item) => item);
   const cleanSummary = sanitizeHumanTaskText(task.summary);
+  const queueLabel = formatQueuePositionLabel(taskQueuePosition(task));
+  const statusLabel = queueLabel ?? TASK_STATUS_LABEL[task.status];
   const meta = [
-    TASK_STATUS_LABEL[task.status],
+    statusLabel,
     task.target_hand ? handLabel(task.target_hand, props.computers) : null,
     formatRelativeTime(task.updated_at),
   ]
@@ -332,7 +359,9 @@ function TaskRow(props: {
           <p className="truncate text-[13px] font-medium text-foreground">{task.title}</p>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
             {meta}
-            {cleanSummary && !waiting ? ` · ${humanizeTraceText(cleanSummary, props.computers)}` : ""}
+            {cleanSummary && !waiting
+              ? ` · ${humanizeTraceText(cleanSummary, props.computers)}`
+              : ""}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-3 pt-0.5">
@@ -427,8 +456,11 @@ function TaskRow(props: {
 
 export function ActiveTasksBar(props: {
   readonly botId: string;
+  readonly botName?: string;
+  readonly botEmoji?: string;
   readonly activeTasks: readonly BotTask[];
   readonly finishedTasks: readonly BotTask[];
+  readonly bursts?: readonly BotBurst[] | undefined;
   readonly computers: readonly ConnectedComputer[];
   readonly expanded: boolean;
   readonly onExpandedChange: (expanded: boolean) => void;
@@ -439,18 +471,22 @@ export function ActiveTasksBar(props: {
   readonly busy: boolean;
   readonly onSteer: (task: BotTask, text: string) => Promise<void>;
   readonly onStop: (task: BotTask) => Promise<void>;
+  readonly onCloseOrCancelBurst?:
+    | ((burstId: string, mode: "close" | "cancel", fallbackTaskIds: readonly string[]) => void)
+    | undefined;
 }) {
   const [showFinished, setShowFinished] = useState(false);
+  const activeBursts = (props.bursts ?? []).filter((burst) => burst.status === "running");
   const focusedFinished =
     props.focusTaskId !== null && props.finishedTasks.some((task) => task.id === props.focusTaskId);
-  if (props.activeTasks.length === 0 && !focusedFinished) return null;
+  if (props.activeTasks.length === 0 && activeBursts.length === 0 && !focusedFinished) return null;
 
-  const summary = summarizeTaskBar(props.activeTasks);
+  const summary = summarizeTaskBar(props.activeTasks, activeBursts);
   const focusedFinishedTask = focusedFinished
     ? props.finishedTasks.find((task) => task.id === props.focusTaskId)
     : undefined;
   const barDotTone: "ok" | "attention" | "off" =
-    props.activeTasks.length > 0
+    props.activeTasks.length > 0 || activeBursts.length > 0
       ? summary.needsInput
         ? "attention"
         : "ok"
@@ -460,9 +496,21 @@ export function ActiveTasksBar(props: {
           ? "off"
           : "ok";
   const finishedShown = showFinished || focusedFinished;
-  const visible = finishedShown
+  const visibleTasks = finishedShown
     ? [...props.activeTasks, ...props.finishedTasks]
     : props.activeTasks;
+  const visibleBursts = finishedShown ? (props.bursts ?? []) : activeBursts;
+  const rolled = rollupBotTasksAndBursts(visibleTasks, visibleBursts, {
+    surfaceWaitingChildren: true,
+  });
+  const focusedTaskInBurst = props.focusTaskId
+    ? visibleTasks.find((task) => task.id === props.focusTaskId && Boolean(task.burst_id))
+    : undefined;
+  const standaloneRows = focusedTaskInBurst
+    ? rolled.standaloneTasks.some((task) => task.id === focusedTaskInBurst.id)
+      ? rolled.standaloneTasks
+      : [focusedTaskInBurst, ...rolled.standaloneTasks]
+    : rolled.standaloneTasks;
 
   return (
     <section
@@ -489,7 +537,29 @@ export function ActiveTasksBar(props: {
 
       {props.expanded ? (
         <div className="max-h-[46vh] divide-y divide-border overflow-y-auto border-t border-border">
-          {visible.map((task) => (
+          {rolled.bursts.map((group) => (
+            <BotBurstRowCard
+              key={`burst:${group.burst.id}`}
+              botId={props.botId}
+              botName={props.botName ?? props.botId}
+              botEmoji={props.botEmoji ?? ""}
+              burst={group.burst}
+              compact
+              initialSlices={group.tasks.length > 0 ? group.tasks : undefined}
+              busy={props.busy}
+              onCloseOrCancel={
+                props.onCloseOrCancelBurst
+                  ? (mode) =>
+                      props.onCloseOrCancelBurst?.(
+                        group.burst.id,
+                        mode,
+                        group.tasks.map((task) => task.id),
+                      )
+                  : undefined
+              }
+            />
+          ))}
+          {standaloneRows.map((task) => (
             <TaskRow
               // Remount when a message focuses this task (including re-clicks), so its trace opens.
               key={

@@ -305,30 +305,108 @@ describe("recording", () => {
 
   it("the agent copy is cut into 5-minute parts, each its own file; pauses don't count", async () => {
     const recorder = await ScreenRecorder.start(options, makeEnv());
+    // [0] main, [1] agent part 1, [2] standalone raw camera track.
+    expect(FakeRecorder.instances).toHaveLength(3);
     FakeRecorder.instances[1]!.emit(100);
     clock += 4 * 60_000;
     recorder.tick();
-    expect(FakeRecorder.instances).toHaveLength(2);
+    expect(FakeRecorder.instances).toHaveLength(3);
     // A pause doesn't move a part on.
     recorder.pause();
     clock += 10 * 60_000;
     recorder.tick();
-    expect(FakeRecorder.instances).toHaveLength(2);
+    expect(FakeRecorder.instances).toHaveLength(3);
     recorder.resume();
     clock += 60_000;
     recorder.tick();
     // At 5:00 of recording time the first part is closed and a new one opens.
-    expect(FakeRecorder.instances).toHaveLength(3);
+    expect(FakeRecorder.instances).toHaveLength(4);
     expect(FakeRecorder.instances[1]!.state).toBe("inactive");
-    expect(FakeRecorder.instances[2]!.state).toBe("recording");
-    // The main video is one piece all along.
+    expect(FakeRecorder.instances[3]!.state).toBe("recording");
+    // The main video and raw camera track stay one continuous piece all along.
     expect(FakeRecorder.instances[0]!.state).toBe("recording");
-    FakeRecorder.instances[2]!.emit(50);
+    expect(FakeRecorder.instances[2]!.state).toBe("recording");
+    FakeRecorder.instances[3]!.emit(50);
     clock += 90_000;
     const result = await recorder.stop();
     expect(result.durationMs).toBe(5 * 60_000 + 90_000);
     expect(result.agentParts.map((part) => part.durationMs)).toEqual([5 * 60_000, 90_000]);
     expect(result.agentParts.map((part) => part.blob.size)).toEqual([110, 60]);
+    expect(result.cameraBlob).not.toBeNull();
+  });
+
+  it("captures a standalone 3rd MediaRecorder on the raw uncropped 1280x720 camera stream", async () => {
+    const env = makeEnv();
+    const recorder = await ScreenRecorder.start(options, env);
+    expect(env.mediaDevices.getUserMedia).toHaveBeenCalledWith({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
+      audio: false,
+    });
+    expect(FakeRecorder.instances).toHaveLength(3);
+    const rawCam = FakeRecorder.instances[2]!;
+    expect(rawCam.stream.getVideoTracks()[0]!.label).toBe("camera-clone");
+    expect(rawCam.stream.getAudioTracks()[0]!.label).toBe("mic-clone");
+    rawCam.emit(500);
+    const result = await recorder.stop();
+    expect(result.mode).toBe("screen");
+    expect(result.startedAtIso).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(result.cameraBlob?.size).toBe(510);
+    expect(result.cameraMimeType).toBe("video/webm");
+  });
+
+  it("omits the 3rd recorder when separateCameraTrack is false", async () => {
+    const env = makeEnv();
+    const recorder = await ScreenRecorder.start({ ...options, separateCameraTrack: false }, env);
+    expect(FakeRecorder.instances).toHaveLength(2);
+    const result = await recorder.stop();
+    expect(result.cameraBlob).toBeNull();
+    expect(result.cameraMimeType).toBeNull();
+  });
+
+  it("camera-only mode skips getDisplayMedia and records 1280x720 camera + mic directly", async () => {
+    const env = makeEnv();
+    const ended = vi.fn();
+    const recorder = await ScreenRecorder.start(
+      { source: "camera", camera: true, microphone: true },
+      env,
+      { onSourceEnded: ended },
+    );
+    expect(env.mediaDevices.getDisplayMedia).not.toHaveBeenCalled();
+    expect(env.mediaDevices.getUserMedia).toHaveBeenCalledWith({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
+      audio: false,
+    });
+    // [0] main camera+mic, [1] small agent copy; no duplicate 3rd recorder.
+    expect(FakeRecorder.instances).toHaveLength(2);
+    expect(FakeRecorder.instances[0]!.stream.getVideoTracks()[0]!.label).toBe("camera");
+    expect(FakeRecorder.instances[0]!.stream.getAudioTracks()[0]!.label).toBe("mic");
+    expect(recorder.mode).toBe("camera");
+    expect(recorder.cameraStream).toBe(env.camera);
+
+    env.camera.getTracks()[0]!.end();
+    expect(ended).toHaveBeenCalledTimes(1);
+
+    FakeRecorder.instances[0]!.emit(800);
+    const result = await recorder.stop();
+    expect(result.mode).toBe("camera");
+    expect(result.blob.size).toBe(810);
+    expect(result.cameraBlob).toBeNull();
+    expect(result.hasCamera).toBe(true);
+    expect(result.hasVoice).toBe(true);
+  });
+
+  it("camera-only mode throws CaptureError if camera permission is denied", async () => {
+    const env = makeEnv();
+    env.mediaDevices.getUserMedia = vi.fn(async () => {
+      throw Object.assign(new Error("Denied"), { name: "NotAllowedError" });
+    });
+    const error = await ScreenRecorder.start(
+      { source: "camera", camera: true, microphone: true },
+      env,
+    ).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(CaptureError);
+    expect((error as CaptureError).problem.kind).toBe("denied");
+    expect((error as CaptureError).problem.message).not.toContain("goes on without it");
   });
 
   it("the browser's 'Stop sharing' tells the app", async () => {

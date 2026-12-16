@@ -14,10 +14,29 @@ import { type DictationDraft, dictationErrorMessage, isNothingHeard } from "./di
 export type DictationState = "idle" | "recording" | "transcribing";
 
 /** Safari records audio/mp4; everything else prefers opus-in-webm. */
-const RECORDER_MIME_CANDIDATES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
+const RECORDER_MIME_CANDIDATES = [
+  "audio/webm;codecs=opus",
+  "audio/webm",
+  "audio/mp4",
+  "audio/ogg;codecs=opus",
+];
+
+/** Clean voice quality (~960 KB/min) suitable for both STT and editing/voiceover takes. */
+const RAW_VOICE_AUDIO_BPS = 128_000;
 
 const pickRecorderMimeType = (): string | undefined =>
   RECORDER_MIME_CANDIDATES.find((candidate) => MediaRecorder.isTypeSupported(candidate));
+
+function createAudioRecorder(stream: MediaStream, mimeType: string | undefined): MediaRecorder {
+  try {
+    return new MediaRecorder(stream, {
+      ...(mimeType ? { mimeType } : {}),
+      audioBitsPerSecond: RAW_VOICE_AUDIO_BPS,
+    });
+  } catch {
+    return new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+  }
+}
 
 const blobToBase64 = (blob: Blob): Promise<string> =>
   new Promise((resolve, reject) => {
@@ -36,18 +55,20 @@ export const isDictationSupported = (): boolean =>
   typeof navigator.mediaDevices?.getUserMedia === "function" &&
   typeof MediaRecorder !== "undefined";
 
-/** A recording that failed to turn into text, kept for Retry. */
-interface FailedClip {
-  readonly audioBase64: string;
-  readonly mimeType: string;
-  readonly fileName: string;
-  readonly captured: DictationDraft | null;
-}
-
+/** Raw recorded voice clip metadata + bytes exposed on stop. */
 export interface RecordedAudioClip {
   readonly audioBase64: string;
   readonly mimeType: string;
   readonly fileName: string;
+  readonly blob: Blob;
+  readonly startedAtIso: string;
+  readonly endedAtIso: string;
+  readonly durationMs: number;
+}
+
+/** A recording that failed to turn into text, kept for Retry. */
+interface FailedClip extends RecordedAudioClip {
+  readonly captured: DictationDraft | null;
 }
 
 export function useDictation(callbacks: {
@@ -62,6 +83,11 @@ export function useDictation(callbacks: {
    * Return `true` if handled directly; `false` falls back to Whisper STT.
    */
   readonly onAudioClip?: (clip: RecordedAudioClip) => Promise<boolean>;
+  /**
+   * Called once right after a non-empty clip stops recording so composers can
+   * persist the raw voice audio locally / to Uno Drive without blocking STT.
+   */
+  readonly onRecordedClip?: (clip: RecordedAudioClip) => void;
 }): {
   readonly state: DictationState;
   readonly start: () => Promise<void>;
@@ -193,10 +219,7 @@ export function useDictation(callbacks: {
         if (retryName === "NotAllowedError" || retryName === "PermissionDeniedError") {
           callbacksRef.current.onError("Microphone access was denied.", null);
         } else {
-          callbacksRef.current.onError(
-            "Microphone is busy in another app — try again.",
-            null,
-          );
+          callbacksRef.current.onError("Microphone is busy in another app — try again.", null);
         }
         return;
       }
@@ -210,8 +233,10 @@ export function useDictation(callbacks: {
       return;
     }
     const mimeType = pickRecorderMimeType();
-    const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+    const recorder = createAudioRecorder(stream, mimeType);
     const chunks: Blob[] = [];
+    const startedAtMs = Date.now();
+    const startedAtIso = new Date(startedAtMs).toISOString();
     discardRef.current = false;
     recorder.ondataavailable = (event) => {
       if (event.data.size > 0) {
@@ -219,6 +244,9 @@ export function useDictation(callbacks: {
       }
     };
     recorder.onstop = () => {
+      const endedAtMs = Date.now();
+      const endedAtIso = new Date(endedAtMs).toISOString();
+      const durationMs = Math.max(0, endedAtMs - startedAtMs);
       for (const track of recorder.stream.getTracks()) {
         track.stop();
       }
@@ -248,6 +276,10 @@ export function useDictation(callbacks: {
             audioBase64: await blobToBase64(blob),
             mimeType: baseType,
             fileName: `dictation.${extension}`,
+            blob,
+            startedAtIso,
+            endedAtIso,
+            durationMs,
             captured,
           };
         } catch (error) {
@@ -265,12 +297,29 @@ export function useDictation(callbacks: {
           setState("idle");
           return;
         }
+        try {
+          callbacksRef.current.onRecordedClip?.({
+            audioBase64: clip.audioBase64,
+            mimeType: clip.mimeType,
+            fileName: clip.fileName,
+            blob: clip.blob,
+            startedAtIso: clip.startedAtIso,
+            endedAtIso: clip.endedAtIso,
+            durationMs: clip.durationMs,
+          });
+        } catch {
+          // Never block transcription if raw persistence hook throws synchronously.
+        }
         if (callbacksRef.current.onAudioClip) {
           try {
             const handledDirectly = await callbacksRef.current.onAudioClip({
               audioBase64: clip.audioBase64,
               mimeType: clip.mimeType,
               fileName: clip.fileName,
+              blob: clip.blob,
+              startedAtIso: clip.startedAtIso,
+              endedAtIso: clip.endedAtIso,
+              durationMs: clip.durationMs,
             });
             if (handledDirectly) {
               busyRef.current = false;

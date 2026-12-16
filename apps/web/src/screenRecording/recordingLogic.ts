@@ -34,18 +34,25 @@ export const RECORDINGS_FOLDER = "Recordings/";
 /** Where the browser stages the files on the computer before Drive takes them. */
 export const RECORDING_STAGING_DIR = ".uno-recordings";
 
-export type CaptureSource = "screen" | "window" | "tab";
+export type CaptureSource = "screen" | "window" | "tab" | "camera";
 
 export interface RecordingOptions {
   readonly source: CaptureSource;
   readonly camera: boolean;
   readonly microphone: boolean;
+  /**
+   * When recording the screen with camera enabled, also capture an uncropped
+   * standalone raw webcam track alongside the composited bubble video.
+   * Defaults to true.
+   */
+  readonly separateCameraTrack?: boolean;
 }
 
 export const DEFAULT_RECORDING_OPTIONS: RecordingOptions = {
   source: "screen",
   camera: true,
   microphone: true,
+  separateCameraTrack: true,
 };
 
 /**
@@ -85,16 +92,28 @@ export function extensionForMime(mimeType: string): "mp4" | "webm" {
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
-/** "Screen recording 2026-10-28 at 14.05.32.mp4" (local time, like macOS screenshots). */
-export function recordingFileName(date: Date, mimeType: string): string {
+/** "Screen recording 2026-10-28 at 14.05.32.mp4" (or "Camera recording …" for camera-only). */
+export function recordingFileName(
+  date: Date,
+  mimeType: string,
+  mode: "screen" | "camera" = "screen",
+): string {
   const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
   const time = `${pad(date.getHours())}.${pad(date.getMinutes())}.${pad(date.getSeconds())}`;
-  return `Screen recording ${day} at ${time}.${extensionForMime(mimeType)}`;
+  const prefix = mode === "camera" ? "Camera recording" : "Screen recording";
+  return `${prefix} ${day} at ${time}.${extensionForMime(mimeType)}`;
 }
 
-/** The recording's key in Uno Drive (copyToCloud keeps the file's own name). */
-export function recordingDriveKey(name: string): string {
-  return `${RECORDINGS_FOLDER}${name}`;
+/** Standalone raw webcam track filename: `camera-2026-12-16-20-15-05.webm`. */
+export function cameraTrackFileName(date: Date, mimeType: string): string {
+  const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  const time = `${pad(date.getHours())}-${pad(date.getMinutes())}-${pad(date.getSeconds())}`;
+  return `camera-${day}-${time}.${extensionForMime(mimeType)}`;
+}
+
+/** The recording's key in Uno Drive (optional YYYY-MM subfolder). */
+export function recordingDriveKey(name: string, yearMonth?: string): string {
+  return yearMonth ? `${RECORDINGS_FOLDER}${yearMonth}/${name}` : `${RECORDINGS_FOLDER}${name}`;
 }
 
 /** "0:07", "4:05", "1:02:03". */
@@ -154,7 +173,9 @@ export function describeCaptureError(
     mac: false,
     desktopApp: false,
   },
+  options: { readonly required?: boolean } = {},
 ): CaptureProblem {
+  const required = options.required ?? what === "screen";
   const name = error instanceof DOMException || error instanceof Error ? error.name : "";
   const text = error instanceof Error ? error.message : String(error ?? "");
   if (name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError") {
@@ -171,16 +192,25 @@ export function describeCaptureError(
     }
     return {
       kind: "denied",
-      message: `No access to the ${what}. Allow it in the address bar (or system settings) — recording goes on without it.`,
+      message: required
+        ? `No access to the ${what}. Allow it in your browser or system settings and try again.`
+        : `No access to the ${what}. Allow it in the address bar (or system settings) — recording goes on without it.`,
     };
   }
   if (name === "NotFoundError" || name === "OverconstrainedError") {
-    return { kind: "unsupported", message: `No ${what} found — recording goes on without it.` };
+    return {
+      kind: "unsupported",
+      message: required
+        ? `No ${what} found — connect a ${what} and try again.`
+        : `No ${what} found — recording goes on without it.`,
+    };
   }
   if (name === "NotReadableError" || name === "AbortError") {
     return {
       kind: "busy",
-      message: `The ${what} is busy in another app — recording goes on without it.`,
+      message: required
+        ? `The ${what} is busy in another app — close it there and try again.`
+        : `The ${what} is busy in another app — recording goes on without it.`,
     };
   }
   if (name === "NotSupportedError" || name === "TypeError") {
@@ -203,6 +233,18 @@ export function isScreenRecordingSupported(env: {
   return (
     env.isSecureContext !== false &&
     typeof env.mediaDevices?.getDisplayMedia === "function" &&
+    typeof env.MediaRecorder === "function"
+  );
+}
+
+export function isCameraRecordingSupported(env: {
+  readonly mediaDevices?: { getUserMedia?: unknown } | undefined;
+  readonly MediaRecorder?: unknown;
+  readonly isSecureContext?: boolean;
+}): boolean {
+  return (
+    env.isSecureContext !== false &&
+    typeof env.mediaDevices?.getUserMedia === "function" &&
     typeof env.MediaRecorder === "function"
   );
 }
@@ -253,8 +295,18 @@ function even(value: number): number {
 export interface RecordingForAgent {
   readonly name: string;
   readonly durationMs: number;
+  /** ISO-8601 timestamp when capture started. */
+  readonly startedAtIso?: string | null;
+  /** Absolute path to the full-quality raw file kept on disk (project or Recordings). */
+  readonly localPath?: string | null;
   readonly driveKey: string | null;
   readonly shareUrl: string | null;
+  /** Separate raw uncropped webcam track on disk (when screen + camera recorded). */
+  readonly cameraLocalPath?: string | null;
+  /** Separate raw uncropped webcam track key in Uno Drive. */
+  readonly cameraDriveKey?: string | null;
+  /** Screen recording (default) or standalone camera-only recording. */
+  readonly mode?: "screen" | "camera";
   readonly speech: string;
   readonly visual: string;
   /** Second by second (the gateway's timeline mode); empty for older daemons. */
@@ -277,7 +329,10 @@ const SEEN = "What was on screen:";
 const TIMELINE = "Timeline (time from the start; where the cursor is and what happens):";
 const FRAMES = "Key frames attached as pictures, in this order:";
 const LOOK_CLOSER = "To look closer at any moment";
+const RAW_FILE = "Raw recording on disk:";
+const CAMERA_TRACK = "Separate raw camera track:";
 const FULL_VIDEO = "The full video is in";
+const CO_DIRECTOR = "Raw original audio/video files are saved above.";
 
 function attr(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
@@ -293,23 +348,34 @@ function unattr(value: string): string {
 /**
  * The block after the person's words. Plain text the agent reads (no tool
  * needed): speech, the picture, the timeline with time marks, the legend of
- * the attached key frames, and how to look closer (`recording_frames`).
+ * the attached key frames, local/Drive raw file paths, and how to look closer
+ * (`recording_frames`).
  */
 export function buildRecordingBlock(recording: RecordingForAgent): string {
   const frames = recording.frames ?? [];
   const timeline = recording.timeline ?? [];
+  const mode = recording.mode ?? "screen";
   const attrs = [
     `name="${attr(recording.name)}"`,
     `duration="${formatClock(recording.durationMs)}"`,
+    recording.startedAtIso ? `timestamp="${attr(recording.startedAtIso)}"` : null,
+    recording.localPath ? `path="${attr(recording.localPath)}"` : null,
     recording.driveKey ? `drive_key="${attr(recording.driveKey)}"` : null,
     recording.shareUrl ? `link="${attr(recording.shareUrl)}"` : null,
+    recording.cameraLocalPath ? `camera_path="${attr(recording.cameraLocalPath)}"` : null,
+    recording.cameraDriveKey ? `camera_drive_key="${attr(recording.cameraDriveKey)}"` : null,
+    mode === "camera" ? 'mode="camera"' : null,
     frames.length > 0 ? `frames="${frames.length}"` : null,
   ]
     .filter(Boolean)
     .join(" ");
+  const intro =
+    mode === "camera"
+      ? "The person recorded themselves on camera and talked to you. Respond to what they showed and asked; if something is unclear, ask before acting."
+      : "The person recorded their screen and talked you through it. Do what they showed and asked; if something is unclear, ask before acting.";
   const lines = [
     `${OPEN} ${attrs}>`,
-    "The person recorded their screen and talked you through it. Do what they showed and asked; if something is unclear, ask before acting.",
+    intro,
     "",
     SAID,
     recording.notWatched
@@ -325,11 +391,27 @@ export function buildRecordingBlock(recording: RecordingForAgent): string {
   if (frames.length > 0) {
     lines.push("", FRAMES, keyFrameLegend(frames));
   }
+  const locationLines: string[] = [];
+  if (recording.localPath) {
+    locationLines.push(`${RAW_FILE} ${recording.localPath}`);
+  }
+  if (recording.cameraLocalPath || recording.cameraDriveKey) {
+    const parts = [
+      recording.cameraLocalPath ? recording.cameraLocalPath : null,
+      recording.cameraDriveKey ? `Uno Drive: ${recording.cameraDriveKey}` : null,
+    ].filter(Boolean);
+    locationLines.push(`${CAMERA_TRACK} ${parts.join(" · ")}`);
+  }
   if (recording.driveKey) {
-    lines.push(
-      "",
+    locationLines.push(
       `${LOOK_CLOSER}, call the uno-work tool recording_frames with recording="${recording.driveKey}", from and to (e.g. "0:12" and "0:15") and fps — the frames come back as pictures (about 1.2k tokens each, so ask for a few). The cursor is in the picture; a yellow ring marks a click.`,
       `${FULL_VIDEO} their Uno Drive at ${recording.driveKey}${recording.shareUrl ? ` (link: ${recording.shareUrl})` : ""}.`,
+    );
+  }
+  if (locationLines.length > 0) {
+    lines.push("", ...locationLines);
+    lines.push(
+      `${CO_DIRECTOR} If the person is recording takes or mixing editing instructions with spoken takes, react immediately as a co-director (note what landed well, what to re-record, suggest exact cuts/timestamps) and use these raw media files directly for editing/rendering.`,
     );
   }
   lines.push(CLOSE);
@@ -349,15 +431,30 @@ export function appendRecordingToPrompt(
 export interface ParsedRecording {
   readonly name: string;
   readonly duration: string;
+  readonly timestamp: string | null;
+  readonly localPath: string | null;
   readonly driveKey: string | null;
   readonly shareUrl: string | null;
+  readonly cameraLocalPath: string | null;
+  readonly cameraDriveKey: string | null;
+  readonly mode: "screen" | "camera";
   readonly speech: string;
   readonly visual: string;
   /** The timeline lines as the agent got them ("" when none). */
   readonly timeline: string;
 }
 
-const SECTION_STARTS = [SAID, SEEN, TIMELINE, FRAMES, LOOK_CLOSER, FULL_VIDEO];
+const SECTION_STARTS = [
+  SAID,
+  SEEN,
+  TIMELINE,
+  FRAMES,
+  RAW_FILE,
+  CAMERA_TRACK,
+  LOOK_CLOSER,
+  FULL_VIDEO,
+  CO_DIRECTOR,
+];
 
 /** The person's own words and the recording block, as the chat shows them. */
 export function extractRecordingBlock(text: string): {
@@ -372,7 +469,7 @@ export function extractRecordingBlock(text: string): {
   if (headerEnd === -1 || headerEnd > end) return { text, recording: null };
   const header = text.slice(start + OPEN.length, headerEnd);
   const read = (key: string) => {
-    const match = new RegExp(`${key}="([^"]*)"`).exec(header);
+    const match = new RegExp(`(?:^|\\s)${key}="([^"]*)"`).exec(header);
     return match ? unattr(match[1] ?? "") : null;
   };
   const body = text.slice(headerEnd + 1, end);
@@ -397,8 +494,13 @@ export function extractRecordingBlock(text: string): {
     recording: {
       name: read("name") ?? "Screen recording",
       duration: read("duration") ?? "",
+      timestamp: read("timestamp"),
+      localPath: read("path"),
       driveKey: read("drive_key"),
       shareUrl: read("link"),
+      cameraLocalPath: read("camera_path"),
+      cameraDriveKey: read("camera_drive_key"),
+      mode: read("mode") === "camera" ? "camera" : "screen",
       speech: section(SAID),
       visual: section(SEEN),
       timeline: section(TIMELINE),
