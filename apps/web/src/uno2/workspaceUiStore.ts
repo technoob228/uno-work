@@ -35,6 +35,7 @@ import {
   applyWorkspaceUIPatch,
   createDefaultWorkspaceUI,
   DEFAULT_WORKSPACE_LOOK,
+  ensureThreadsSidebarBlock,
   findPinnedItem,
   MAX_WORKSPACE_UI_HISTORY,
   moveBlock,
@@ -51,6 +52,7 @@ import {
 
 export const WORKSPACE_UI_CACHE_KEY = "uno-work:workspace-ui:v1";
 export const WORKSPACE_UI_BANNER_KEY = "uno-work:workspace-ui:banner-dismissed:v1";
+export const DIRECT_THREAD_USED_KEY = "uno-work:direct-thread-used:v1";
 
 /** `local` — only the cache so far; `synced` — the service agreed; `offline` — it didn't answer. */
 export type WorkspaceUiSyncStatus = "local" | "synced" | "offline";
@@ -73,6 +75,8 @@ export interface WorkspaceUiState extends Persisted {
   readonly catalogOpen: boolean;
   /** `changed_by.at` of the change whose banner the person closed. */
   readonly dismissedBannerAt: string | null;
+  /** True once the person has started a Direct thread on this device, keeping Threads reachable. */
+  readonly directThreadUsed: boolean;
 
   hydrate: () => Promise<void>;
   refreshWorkspaceUI: () => Promise<void>;
@@ -91,6 +95,8 @@ export interface WorkspaceUiState extends Persisted {
   moveHomeBlock: (id: string, to: string | number) => void;
   toggleHomeBlockHidden: (id: string) => void;
   resizeHomeBlock: (id: string, size: WorkspaceBlockSize) => void;
+  /** Ensures the sidebar's "Threads" block is visible (used when starting a Direct thread). */
+  ensureThreadsVisible: () => void;
   /** Pins a file, folder, site, bot doc or app (and shows the sidebar's "Pinned" block). */
   pinItem: (item: WorkspacePinItemOp) => void;
   unpinItem: (id: string) => void;
@@ -195,6 +201,22 @@ function mergeCompatLayoutFields(
 
 // ── Store ────────────────────────────────────────────────────────────────────
 
+function readDirectThreadUsed(): boolean {
+  try {
+    return storage()?.getItem(DIRECT_THREAD_USED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeDirectThreadUsed(): void {
+  try {
+    storage()?.setItem(DIRECT_THREAD_USED_KEY, "1");
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function initialState(): Omit<WorkspaceUiState, keyof WorkspaceUiActions> {
   return {
     ...readCache(),
@@ -205,6 +227,7 @@ function initialState(): Omit<WorkspaceUiState, keyof WorkspaceUiActions> {
     editingSidebar: false,
     catalogOpen: false,
     dismissedBannerAt: readDismissedBanner(),
+    directThreadUsed: readDirectThreadUsed(),
   };
 }
 
@@ -218,6 +241,7 @@ type WorkspaceUiActions = Omit<
   | "editingSidebar"
   | "catalogOpen"
   | "dismissedBannerAt"
+  | "directThreadUsed"
 >;
 
 /** Bumped by every local change: an answer to an older request never overwrites a newer change. */
@@ -358,6 +382,11 @@ export const useWorkspaceUiStore = create<WorkspaceUiState>((set, get) => {
     moveHomeBlock: (id, to) => listOp("home", (list) => moveBlock(list, id, to)),
     toggleHomeBlockHidden: (id) => toggleHidden("home", id),
     resizeHomeBlock: (id, size) => listOp("home", (list) => resizeBlock(list, id, size)),
+    ensureThreadsVisible: () => {
+      writeDirectThreadUsed();
+      if (!get().directThreadUsed) set({ directThreadUsed: true });
+      listOp("sidebar", (list) => ensureThreadsSidebarBlock(list));
+    },
 
     pinItem: (item) => {
       const pin: WorkspacePinItemOp = { ...item, pinned_by: item.pinned_by ?? "user" };
@@ -489,6 +518,7 @@ export function resetWorkspaceUiStoreForTests(
     try {
       storage()?.removeItem(WORKSPACE_UI_CACHE_KEY);
       storage()?.removeItem(WORKSPACE_UI_BANNER_KEY);
+      storage()?.removeItem(DIRECT_THREAD_USED_KEY);
     } catch {
       // ignore storage errors
     }

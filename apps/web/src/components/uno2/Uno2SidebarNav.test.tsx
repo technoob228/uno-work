@@ -191,6 +191,30 @@ describe("Uno2SidebarNav (block-driven customization)", () => {
     expect(devHtml).not.toMatch(SIDE_STRIPE);
   });
 
+  it("shows Threads without Dev Mode when customized into the sidebar or after starting a Direct thread", async () => {
+    // Customized sidebar (e.g. Pinned + Threads, version > 0) must honor the user's visible Threads block.
+    setWorkspaceState((state) => ({
+      ui: {
+        ...state.ui,
+        version: 12,
+        sidebar: [
+          { id: "places", type: "places", label: "Places" },
+          { id: "bots", type: "bots", label: "Bots" },
+          { id: "pinned", type: "pinned", label: "Pinned" },
+          { id: "threads", type: "threads", label: "Threads" },
+        ],
+      },
+    }));
+    const customHtml = renderSidebar(await seededClient());
+    expect(customHtml).toContain('data-testid="uno2-workbench-section"');
+
+    // Fresh untouched default layout after starting a Direct thread must also keep Threads visible.
+    resetWorkspaceUiStoreForTests();
+    useWorkspaceUiStore.getState().ensureThreadsVisible();
+    const afterDirectHtml = renderSidebar(await seededClient());
+    expect(afterDirectHtml).toContain('data-testid="uno2-workbench-section"');
+  });
+
   it("renders Needs you on top where the person put it, Threads hidden", async () => {
     const founder = workspacePresetTemplate("founder");
     // Not there by default any more (Misha 14.12): the person added it on top.

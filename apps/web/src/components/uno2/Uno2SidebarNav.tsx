@@ -98,11 +98,13 @@ import {
 import {
   activeUno2EntityForPath,
   buildSidebarBotsSummary,
+  isManualWorkbenchThreadPath,
   resolveDefaultBotId,
   resolveWorkbenchExpanded,
   type SidebarBotItem,
   type Uno2TopEntityId,
 } from "../../uno2/sidebar2.logic";
+import { matchingSidebarPreset } from "../../uno2/workspaceUiModel";
 import { useUnifiedNeedsYouCount } from "../../uno2/useUnifiedNeedsYou";
 import { readLastBotId, useAllBotTasksMap, useFluidBots } from "../../uno2/useUno2Data";
 import { ProgramIcon } from "../computer/ComputerPrograms";
@@ -517,8 +519,19 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
     `${NAV_ITEMS.map((item) => item.id).join(" ")}:${pinnedAppItems.length}:${needsYouCount > 0 ? 1 : 0}`,
   );
   const preset = useWorkspaceUiStore((state) => state.ui.preset);
+  const uiVersion = useWorkspaceUiStore((state) => state.ui.version);
+  const directThreadUsed = useWorkspaceUiStore((state) => state.directThreadUsed);
   const editingSidebar = useWorkspaceUiStore((state) => state.editingSidebar);
   const setEditingSidebar = useWorkspaceUiStore((state) => state.setEditingSidebar);
+
+  const onThreadPath = isManualWorkbenchThreadPath(pathname);
+  const isUntouchedDefault =
+    uiVersion <= 1 && matchingSidebarPreset(sidebarBlocks) === "default";
+  // Keep an untouched default sidebar calm when Dev Mode is off, but always
+  // honor an explicit Threads block in a customized sidebar, Dev Mode, Edit
+  // mode, or any active/started Direct thread so threads never vanish.
+  const allowThreadsBlock =
+    devMode || onThreadPath || editingSidebar || directThreadUsed || !isUntouchedDefault;
 
   const activeEntity = activeUno2EntityForPath(pathname);
 
@@ -808,8 +821,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
       case "bots":
         return renderBotsSection(sectionMenu);
       case "threads":
-        // Misha 15.12 (TASKS_AUTOMATIONS_SECRETS.md): Threads only appears in Dev Mode.
-        return devMode ? (
+        return allowThreadsBlock ? (
           <div data-testid="uno2-workbench-section">{renderThreadsBody(sectionMenu)}</div>
         ) : null;
       case "needs-you":
@@ -830,9 +842,13 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
     }
   };
 
-  const visibleBlocks = sidebarBlocks.filter(
-    (block) => !block.hidden && (block.type !== "threads" || devMode),
-  );
+  const visibleBlocks = sidebarBlocks.filter((block) => {
+    if (block.type === "threads") {
+      if (onThreadPath) return true;
+      return !block.hidden && allowThreadsBlock;
+    }
+    return !block.hidden;
+  });
   const visibleBlockIds = useMemo(
     () => visibleBlocks.map((block) => block.id),
     [visibleBlocks],
