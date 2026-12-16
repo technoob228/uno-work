@@ -18,18 +18,22 @@ import {
   ArrowUpIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  EllipsisIcon,
   ExternalLinkIcon,
+  MessageSquareIcon,
   PauseIcon,
   PlayIcon,
   PlusIcon,
   RotateCwIcon,
   Trash2Icon,
+  XIcon,
 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
-import { cn } from "../../lib/utils";
 import { describeCron, formatRelativeTime } from "../../uno2/botSchedules.logic";
 import {
+  filterHumanTaskLinks,
+  sanitizeHumanTaskText,
   synthesizeHumanTasks,
   useHumanTaskActions,
   useHumanTasks,
@@ -41,6 +45,7 @@ import type {
   HumanTaskItem,
 } from "../../uno2/types";
 import { type BotSchedulesGroup, useBotInboxMutations } from "../../uno2/useUno2Data";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { ChoiceOptions, choiceAnswer } from "./BotCards";
 import { BotMonogram, TextAction } from "./uno2Layout";
@@ -174,12 +179,15 @@ export function focusBotComposer(): boolean {
   return true;
 }
 
-/** Header action for Home's Tasks card: "+ Task" focuses the composer. */
+/** Header action for Home's Tasks card: "+ Task" focuses the composer, or opens a bot if Home has no composer. */
 export function HomeTasksHeaderAction() {
+  const navigate = useNavigate();
   return (
     <TextAction
       onClick={() => {
-        focusBotComposer();
+        if (!focusBotComposer()) {
+          void navigate({ to: "/bots" });
+        }
       }}
       data-testid="home-tasks-add"
       className="gap-1 text-xs text-muted-foreground hover:text-foreground"
@@ -233,9 +241,13 @@ function TaskItemRow(props: {
       ? item.needs_from_user.options
       : null;
 
+  const cleanResultLine = sanitizeHumanTaskText(item.result_line);
+  const cleanResultLinks = filterHumanTaskLinks(item.result_links);
+  const cleanQuestion = sanitizeHumanTaskText(item.needs_from_user?.question);
+
   const detailLine = needsYou
-    ? (item.needs_from_user?.question || item.result_line || (props.showBot ? item.bot.name : ""))
-    : [props.showBot ? item.bot.name : null, item.result_line || null]
+    ? (cleanQuestion || cleanResultLine || (props.showBot ? item.bot.name : ""))
+    : [props.showBot ? item.bot.name : null, cleanResultLine || null]
         .filter(Boolean)
         .join(" · ");
 
@@ -319,7 +331,7 @@ function TaskItemRow(props: {
   const monogramBot = props.botProfile ?? { id: item.bot.id, emoji: item.bot.emoji };
 
   return (
-    <li className="py-2" data-testid={`home-task-${item.id}`}>
+    <li className="group/row py-2" data-testid={`home-task-${item.id}`}>
       <div className="flex items-start gap-2.5">
         {props.showBot ? (
           <span className="mt-0.5 shrink-0">
@@ -327,25 +339,81 @@ function TaskItemRow(props: {
           </span>
         ) : null}
         <div className="min-w-0 flex-1">
-          <div className="flex items-baseline justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
             <TextAction
               onClick={() => props.onOpenConversation(botId)}
               className="min-w-0 truncate text-left text-sm font-medium text-foreground hover:text-foreground/80"
             >
-              {item.wish}
+              {sanitizeHumanTaskText(item.wish) ?? item.wish}
             </TextAction>
-            {failed ? (
-              <span className="shrink-0 text-xs text-destructive">Failed</span>
-            ) : null}
+            <div className="flex shrink-0 items-center gap-1.5">
+              {failed ? (
+                <span className="text-xs text-destructive">Failed</span>
+              ) : null}
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-label={`Actions for ${item.wish}`}
+                      data-testid={`home-task-menu-${item.id}`}
+                      className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-70 outline-hidden transition-colors hover:bg-muted hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted data-[popup-open]:opacity-100"
+                    />
+                  }
+                >
+                  <EllipsisIcon className="size-3.5" />
+                </MenuTrigger>
+                <MenuPopup align="end" className="w-44">
+                  <MenuItem
+                    onClick={() => props.onOpenConversation(botId)}
+                    data-testid={`home-task-how-${item.id}`}
+                  >
+                    <MessageSquareIcon />
+                    How it was done
+                  </MenuItem>
+                  {canRetry ? (
+                    <MenuItem
+                      onClick={() => void handleRetry()}
+                      data-testid={`home-task-again-${item.id}`}
+                    >
+                      <RotateCwIcon />
+                      Again
+                    </MenuItem>
+                  ) : null}
+                  {canReject ? (
+                    <MenuItem
+                      onClick={() => setRejectOpen((open) => !open)}
+                      data-testid={`home-task-not-it-${item.id}`}
+                    >
+                      <MessageSquareIcon />
+                      Not it…
+                    </MenuItem>
+                  ) : null}
+                  {canClose ? (
+                    <>
+                      <MenuSeparator />
+                      <MenuItem
+                        onClick={() => void handleClose()}
+                        data-testid={`home-task-close-${item.id}`}
+                      >
+                        <XIcon />
+                        Close
+                      </MenuItem>
+                    </>
+                  ) : null}
+                </MenuPopup>
+              </Menu>
+            </div>
           </div>
 
           {detailLine ? (
             <p className="mt-0.5 truncate text-xs text-muted-foreground">{detailLine}</p>
           ) : null}
 
-          {item.result_links && item.result_links.length > 0 ? (
+          {cleanResultLinks && cleanResultLinks.length > 0 ? (
             <div className="mt-1 flex flex-wrap items-center gap-2">
-              {item.result_links.slice(0, 2).map((url) => (
+              {cleanResultLinks.slice(0, 2).map((url) => (
                 <a
                   key={url}
                   href={url}
@@ -371,51 +439,6 @@ function TaskItemRow(props: {
               />
             </div>
           ) : null}
-
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-            {canClose ? (
-              <TextAction
-                onClick={() => void handleClose()}
-                disabled={busy}
-                data-testid={`home-task-close-${item.id}`}
-                className="text-xs text-muted-foreground hover:text-foreground"
-              >
-                Close
-              </TextAction>
-            ) : null}
-            {canRetry ? (
-              <TextAction
-                onClick={() => void handleRetry()}
-                disabled={busy}
-                data-testid={`home-task-again-${item.id}`}
-                className="text-xs text-muted-foreground hover:text-foreground"
-              >
-                Again
-              </TextAction>
-            ) : null}
-            {canReject ? (
-              <TextAction
-                onClick={() => setRejectOpen((open) => !open)}
-                disabled={busy}
-                data-testid={`home-task-not-it-${item.id}`}
-                className={cn(
-                  "text-xs transition-colors",
-                  rejectOpen
-                    ? "font-medium text-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                Not it
-              </TextAction>
-            ) : null}
-            <TextAction
-              onClick={() => props.onOpenConversation(botId)}
-              data-testid={`home-task-how-${item.id}`}
-              className="ms-auto text-xs text-muted-foreground hover:text-foreground"
-            >
-              How it was done
-            </TextAction>
-          </div>
 
           {rejectOpen ? (
             <form
@@ -537,7 +560,7 @@ function RecurringItemRow(props: {
   const monogramBot = props.botProfile ?? { id: item.bot.id, emoji: item.bot.emoji };
 
   return (
-    <li className="py-2" data-testid={`home-schedule-${scheduleId}`}>
+    <li className="group/row py-2" data-testid={`home-schedule-${scheduleId}`}>
       <div className="flex items-start gap-2.5">
         {props.showBot ? (
           <span className="mt-0.5 shrink-0">
@@ -545,16 +568,65 @@ function RecurringItemRow(props: {
           </span>
         ) : null}
         <div className="min-w-0 flex-1">
-          <div className="flex items-baseline justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
             <TextAction
               onClick={() => props.onOpenConversation(botId)}
               className="min-w-0 truncate text-left text-sm font-medium text-foreground hover:text-foreground/80"
             >
               {item.wish}
             </TextAction>
-            {!enabled ? (
-              <span className="shrink-0 text-xs text-muted-foreground">Paused</span>
-            ) : null}
+            <div className="flex shrink-0 items-center gap-1.5">
+              {!enabled ? (
+                <span className="text-xs text-muted-foreground">Paused</span>
+              ) : null}
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-label={`Actions for ${item.wish}`}
+                      data-testid={`home-schedule-menu-${scheduleId}`}
+                      className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-70 outline-hidden transition-colors hover:bg-muted hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted data-[popup-open]:opacity-100"
+                    />
+                  }
+                >
+                  <EllipsisIcon className="size-3.5" />
+                </MenuTrigger>
+                <MenuPopup align="end" className="w-44">
+                  <MenuItem
+                    onClick={() => void handleRunNow()}
+                    data-testid={`home-schedule-run-${scheduleId}`}
+                  >
+                    <RotateCwIcon />
+                    Run now
+                  </MenuItem>
+                  <MenuItem
+                    onClick={() => void handleToggle()}
+                    data-testid={`home-schedule-toggle-${scheduleId}`}
+                  >
+                    {enabled ? <PauseIcon /> : <PlayIcon />}
+                    {enabled ? "Pause" : "Resume"}
+                  </MenuItem>
+                  <MenuItem
+                    onClick={() => props.onOpenConversation(botId)}
+                    data-testid={`home-schedule-how-${scheduleId}`}
+                  >
+                    <MessageSquareIcon />
+                    How it was done
+                  </MenuItem>
+                  <MenuSeparator />
+                  <MenuItem
+                    variant="destructive"
+                    onClick={() => void handleDelete()}
+                    data-testid={`home-schedule-delete-${scheduleId}`}
+                  >
+                    <Trash2Icon />
+                    Delete
+                  </MenuItem>
+                </MenuPopup>
+              </Menu>
+            </div>
           </div>
 
           <p
@@ -563,43 +635,6 @@ function RecurringItemRow(props: {
           >
             {detailParts.join(" · ")}
           </p>
-
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-            <TextAction
-              onClick={() => void handleToggle()}
-              disabled={busy}
-              data-testid={`home-schedule-toggle-${scheduleId}`}
-              className="gap-1 text-xs text-muted-foreground hover:text-foreground"
-            >
-              {enabled ? <PauseIcon className="size-3" /> : <PlayIcon className="size-3" />}
-              <span>{enabled ? "Pause" : "Resume"}</span>
-            </TextAction>
-            <TextAction
-              onClick={() => void handleRunNow()}
-              disabled={busy}
-              data-testid={`home-schedule-run-${scheduleId}`}
-              className="gap-1 text-xs text-muted-foreground hover:text-foreground"
-            >
-              <RotateCwIcon className="size-3" />
-              <span>Run now</span>
-            </TextAction>
-            <TextAction
-              onClick={() => void handleDelete()}
-              disabled={busy}
-              data-testid={`home-schedule-delete-${scheduleId}`}
-              className="gap-1 text-xs text-muted-foreground hover:text-destructive"
-            >
-              <Trash2Icon className="size-3" />
-              <span>Delete</span>
-            </TextAction>
-            <TextAction
-              onClick={() => props.onOpenConversation(botId)}
-              data-testid={`home-schedule-how-${scheduleId}`}
-              className="ms-auto text-xs text-muted-foreground hover:text-foreground"
-            >
-              How it was done
-            </TextAction>
-          </div>
         </div>
       </div>
     </li>

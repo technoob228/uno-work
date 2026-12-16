@@ -12,7 +12,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 
 import { describeCron, formatRelativeTime } from "./botSchedules.logic";
-import { getSharedFluidBotsClient } from "./fluidBotsClient";
+import {
+  buildFluidBotsAuthHeaders,
+  getSharedFluidBotsClient,
+  isProxyBotsBaseUrl,
+} from "./fluidBotsClient";
 import type {
   BotOnboardingState,
   BotProfile,
@@ -35,30 +39,82 @@ import {
 const WEEK_MS = 7 * 86_400_000;
 const enc = encodeURIComponent;
 
-function botServiceHeaders(): Record<string, string> {
-  const client = getSharedFluidBotsClient();
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  const key = client.getApiKey();
-  if (key) headers["Authorization"] = `Bearer ${key}`;
-  return headers;
-}
-
 function botServiceUrl(path: string): string | null {
   const base = getSharedFluidBotsClient().getBaseUrl();
   if (!base) return null;
   return `${base.replace(/\/+$/, "")}${path}`;
 }
 
+function extractHttpStatus(error: unknown): number {
+  if (error && typeof error === "object" && "status" in error) {
+    const code = (error as { status?: unknown }).status;
+    if (typeof code === "number" && Number.isFinite(code)) return code;
+  }
+  const msg = error instanceof Error ? error.message : String(error);
+  const match = /\bHTTP\s+(\d{3})\b/i.exec(msg);
+  return match ? Number(match[1]) : 0;
+}
+
+const INTERNAL_ARTIFACT_LINK_RE = /(?:\/|%2F)(?:traces|logs)(?:\/|%2F)/i;
+const RAW_ARTIFACT_URL_RE =
+  /\s*\(?(?:trace|лог|артефакт)?[:\s]*(?:https?:\/\/[^\s)]*)?\/v1\/artifacts\/[^\s)]+\)?/gi;
+
+export function sanitizeHumanTaskText(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw
+    .replace(RAW_ARTIFACT_URL_RE, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([.,;!?])/g, "$1")
+    .trim();
+  return cleaned || undefined;
+}
+
+export function filterHumanTaskLinks(
+  links: readonly string[] | undefined,
+): readonly string[] | undefined {
+  if (!links || links.length === 0) return undefined;
+  const clean = links.filter(
+    (url) =>
+      !INTERNAL_ARTIFACT_LINK_RE.test(url) && !/^\/v1\/artifacts\//i.test(url.trim()),
+  );
+  return clean.length > 0 ? clean : undefined;
+}
+
 async function fetchBotJson<T>(
   path: string,
   init: RequestInit = {},
 ): Promise<{ readonly ok: true; readonly data: T } | { readonly ok: false; readonly status: number; readonly error: string }> {
+  const client = getSharedFluidBotsClient();
+  const base = client.getBaseUrl();
+  if (!base) return { ok: false, status: 0, error: "No bot service configured" };
+  if (typeof client.requestEndpoint === "function") {
+    try {
+      const data = await client.requestEndpoint<T>(path, init);
+      return { ok: true, data };
+    } catch (error) {
+      return {
+        ok: false,
+        status: extractHttpStatus(error),
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
   const url = botServiceUrl(path);
   if (!url) return { ok: false, status: 0, error: "No bot service configured" };
   try {
+    const viaProxy = isProxyBotsBaseUrl(base);
+    const headers = buildFluidBotsAuthHeaders({
+      viaProxy,
+      apiKey: client.getApiKey(),
+      initial: init.headers,
+    });
+    if (init.body !== undefined && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
     const res = await fetch(url, {
       ...init,
-      headers: { ...botServiceHeaders(), ...(init.headers as Record<string, string> | undefined) },
+      headers,
+      ...(viaProxy ? { credentials: "same-origin" as const } : {}),
     });
     if (!res.ok) {
       let message = `HTTP ${res.status}`;
@@ -92,17 +148,19 @@ function isSpawnedSubtask(task: BotTask): boolean {
 }
 
 function statusTextForTask(task: BotTask): string {
+  const summary = sanitizeHumanTaskText(task.summary);
+  const question = sanitizeHumanTaskText(task.waiting_question);
   switch (task.status) {
     case "waiting_user":
-      return task.waiting_question ? `Needs you: ${task.waiting_question}` : "Needs you";
+      return question ? `Needs you: ${question}` : "Needs you";
     case "running":
       return "Working";
     case "queued":
       return "Up next";
     case "done":
-      return task.summary ? `Done: ${task.summary}` : "Done";
+      return summary ? `Done: ${summary}` : "Done";
     case "failed":
-      return task.summary ? `Failed: ${task.summary}` : "Failed";
+      return summary ? `Failed: ${summary}` : "Failed";
     default:
       return "Stopped";
   }
@@ -158,15 +216,17 @@ export function synthesizeHumanTasks(input: {
         if (task.status === "cancelled" || task.closed_at) continue;
         if (task.schedule_id && task.silent && task.status === "done") continue;
 
+        const cleanSummary = sanitizeHumanTaskText(task.summary);
+        const cleanLinks = filterHumanTaskLinks(task.artifact_urls);
         const base = {
           id: task.id,
           kind: "task" as const,
-          wish: task.wish?.trim() || task.title,
+          wish: sanitizeHumanTaskText(task.wish?.trim() || task.title) ?? task.title,
           bot: botMeta,
           status: task.status,
           status_text: statusTextForTask(task),
-          ...(task.summary ? { result_line: task.summary } : {}),
-          ...(task.artifact_urls?.length ? { result_links: task.artifact_urls } : {}),
+          ...(cleanSummary ? { result_line: cleanSummary } : {}),
+          ...(cleanLinks ? { result_links: cleanLinks } : {}),
           how_it_worked: {
             bot_id: bot.id,
             task_id: task.id,

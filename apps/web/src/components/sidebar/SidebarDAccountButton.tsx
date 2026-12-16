@@ -62,13 +62,15 @@ export function SidebarDAccountTrigger(props: {
 }) {
   return props.variant === "header" ? (
     <MenuTrigger
-      className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 text-left outline-hidden transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-sidebar-row-hover no-drag"
+      className="flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-1 text-left outline-hidden transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-sidebar-row-hover no-drag"
       data-testid="sidebar-account"
       aria-label={`${props.label}: account and settings`}
     >
-      <SidebarDAvatar who={props.who} />
-      <span className="min-w-0 truncate text-sm font-semibold text-foreground">{props.label}</span>
-      <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      <SidebarDAvatar who={props.who} className="size-5 text-3xs" />
+      <span className="min-w-0 truncate text-[0.8125rem] font-semibold text-foreground">
+        {props.label}
+      </span>
+      <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
     </MenuTrigger>
   ) : (
     <MenuTrigger
@@ -98,7 +100,7 @@ export function SidebarDHeaderIcon(props: {
             aria-label={props.label}
             onClick={props.onClick}
             data-testid={props.testId}
-            className="no-drag inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:bg-sidebar-row-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4"
+            className="no-drag inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:bg-sidebar-row-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5"
           />
         }
       >

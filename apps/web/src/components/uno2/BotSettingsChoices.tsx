@@ -16,7 +16,7 @@
 import { Link } from "@tanstack/react-router";
 import { CheckIcon, KeyRoundIcon } from "lucide-react";
 import { isAssistantProjectId } from "@t3tools/contracts";
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { HOME_FOLDER_TITLE } from "../../lib/homeFolder";
@@ -46,7 +46,7 @@ import {
 import { toastManager } from "../ui/toast";
 import { AiSetupRows, botDefaultPick, modelSaveErrorText } from "./AiModelPicker";
 import { computerAllowed, toggleComputerAccess } from "./botProfile.logic";
-import { Uno2Section } from "./uno2Layout";
+import { TextAction, Uno2Section } from "./uno2Layout";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -146,23 +146,34 @@ export function ProjectChips(props: {
     workProjects: workNames,
     knowledge: discovered.map((project) => project.slug),
   });
+  const [pickerOpen, setPickerOpen] = useState(false);
   const toggle = (slug: string) =>
     props.onChange(
       props.selected.includes(slug)
         ? props.selected.filter((item) => item !== slug)
         : [...props.selected, slug],
     );
+  const collapseList = props.selected.length === 0 && slugs.length > 6 && !pickerOpen;
+  const visibleSlugs = collapseList
+    ? []
+    : pickerOpen || slugs.length <= 6
+      ? slugs
+      : slugs.filter((slug) => props.selected.includes(slug));
+  const hiddenCount = slugs.length - visibleSlugs.length;
   return (
     <div className="flex flex-wrap gap-1.5" data-testid={`${props.testIdPrefix}-chips`}>
       <Chip
         on={props.selected.length === 0}
         disabled={props.disabled ?? false}
-        onClick={() => props.onChange([])}
+        onClick={() => {
+          props.onChange([]);
+          setPickerOpen(false);
+        }}
         testId={`${props.testIdPrefix}-all`}
       >
         All projects
       </Chip>
-      {slugs.map((slug) => {
+      {visibleSlugs.map((slug) => {
         const info = discovered.find((project) => project.slug === slug);
         return (
           <Chip
@@ -177,6 +188,23 @@ export function ProjectChips(props: {
           </Chip>
         );
       })}
+      {hiddenCount > 0 ? (
+        <TextAction
+          disabled={props.disabled ?? false}
+          onClick={() => setPickerOpen(true)}
+          data-testid={`${props.testIdPrefix}-expand`}
+          className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+        >
+          {props.selected.length === 0 ? `Pick specific (${slugs.length})…` : `+${hiddenCount} more`}
+        </TextAction>
+      ) : pickerOpen && slugs.length > 6 ? (
+        <TextAction
+          onClick={() => setPickerOpen(false)}
+          className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+        >
+          Show less
+        </TextAction>
+      ) : null}
       {slugs.length === 0 ? (
         <span className="inline-flex h-7 items-center text-xs text-muted-foreground">
           Your projects show here once you have one

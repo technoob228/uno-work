@@ -1038,6 +1038,11 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         updated_at: typeof data?.updated_at === "string" ? data.updated_at : "",
       };
     },
+    requestEndpoint<T>(path: string, init: RequestInit = {}) {
+      return requestJson<T>(path, init, async () => {
+        throw new Error("No bot service configured");
+      });
+    },
   };
 }
 

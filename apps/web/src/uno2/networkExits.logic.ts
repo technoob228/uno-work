@@ -517,7 +517,16 @@ export function automaticHeadline(
   if (uno.length === 0) {
     base = `${who} the Uno data center.`;
   } else if (uno.length === 1) {
-    base = `${who} ${uno[0]!.label}.`;
+    const clean = uno[0]!;
+    const cleanUnused =
+      !clean.usedByEverything && clean.usedBy !== null && clean.usedBy.length === 0;
+    const dcUsed = exits.some(
+      (exit) => exit.kind === "uno_datacenter" && (exit.usedBy?.length ?? 0) > 0,
+    );
+    base =
+      cleanUnused && dcUsed
+        ? `${who} the Uno data center. ${clean.label} is ready to use.`
+        : `${who} ${clean.label}.`;
   } else {
     const busiest = uno
       .filter((exit) => (exit.usedBy?.length ?? 0) > 0)

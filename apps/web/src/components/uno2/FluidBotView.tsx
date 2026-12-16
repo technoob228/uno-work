@@ -1667,7 +1667,21 @@ export function FluidBotView(props: {
                 onRemoveQuote={(id) => setQuotes((prev) => prev.filter((item) => item.id !== id))}
                 docked={isFocusMode}
               />
-              {isFocusMode ? null : <BotModelLine bot={activeBot} placement="above-box" />}
+              {isFocusMode ? null : (
+                <div className="flex items-center justify-between gap-2">
+                  <BotModelLine bot={activeBot} placement="above-box" />
+                  {activeBot.onboarding?.status === "in_progress" ? (
+                    <TextAction
+                      disabled={onboardingActions.skip.isPending}
+                      onClick={() => void onboardingActions.skip.mutateAsync(activeBot.id)}
+                      data-testid="bot-onboarding-skip"
+                      className="shrink-0 text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      {onboardingActions.skip.isPending ? "Skipping…" : "Skip setup"}
+                    </TextAction>
+                  ) : null}
+                </div>
+              )}
             </div>
           </div>
         ) : null}

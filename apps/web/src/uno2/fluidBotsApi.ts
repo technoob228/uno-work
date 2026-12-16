@@ -102,6 +102,11 @@ export interface FluidBotsClient {
   readonly resetWorkspaceUI: () => Promise<WorkspaceUISettings>;
   /** Auto-indexed projects from Claude/Codex/Gemini chats & git (`/v1/knowledge/projects`). */
   readonly getKnowledgeProjects: () => Promise<KnowledgeProjectsResponse>;
+  /**
+   * Low-level JSON call using the active client's transport (desktop account
+   * bridge, same-origin `/_bots` proxy with `X-Uno-Account: 1`, or direct key).
+   */
+  readonly requestEndpoint?: <T>(path: string, init?: RequestInit) => Promise<T>;
 }
 
 export function isActiveBotTask(task: Pick<BotTask, "status">): boolean {
