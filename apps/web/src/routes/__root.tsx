@@ -6,6 +6,7 @@ import {
   Outlet,
   createRootRouteWithContext,
   type ErrorComponentProps,
+  useChildMatches,
   useLocation,
   useNavigate,
 } from "@tanstack/react-router";
@@ -198,6 +199,7 @@ function RootRouteView() {
 
 function RootRouteScreens() {
   const pathname = useLocation({ select: (location) => location.pathname });
+  const childRouteId = useChildMatches({ select: (matches) => matches[0]?.routeId });
   const lifecycleOn = useComputersLifecycleOn();
   const stageChannel = useIsStageChannel();
   const context = Route.useRouteContext();
@@ -282,7 +284,15 @@ function RootRouteScreens() {
   // a live connection to the primary machine: onboarding shows the machine's
   // label, probes and installs agents, and validates the Uno key over RPC.
   // Without these bootstraps every step sat on "connecting…" forever.
-  if (pathname === "/pair" || pathname === "/onboarding" || pathname === "/summon") {
+  // Gate on the committed child match (not pending `pathname`) so the outgoing
+  // `_chat` / `/settings` route never loses `<SidebarProvider>` mid-transition.
+  const isBareShellRoute =
+    childRouteId === "/pair" ||
+    childRouteId === "/onboarding" ||
+    childRouteId === "/summon" ||
+    (childRouteId === undefined &&
+      (pathname === "/pair" || pathname === "/onboarding" || pathname === "/summon"));
+  if (isBareShellRoute) {
     return (
       <ToastProvider>
         <AnchoredToastProvider>
