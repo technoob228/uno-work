@@ -30,6 +30,7 @@ export function realPipelineDeps(environmentId: string): PipelineDeps {
       return home;
     },
     writeFile: (input) => ensureEnvironmentApi(id).projects.writeFile(input),
+    readFile: (input) => ensureEnvironmentApi(id).filesystem.readFile(input),
     driveState: async () => {
       const state = await filesApi(id).driveState();
       return {

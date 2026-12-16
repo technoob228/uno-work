@@ -15,6 +15,7 @@
  * removed, so a Retry never needs the person to record again.
  */
 import type { ProjectUploadWriteInput } from "../projectUpload";
+import { syncRawMediaToDrive, writeRawMediaLocal } from "../mediaCapture/rawMediaWriter";
 import {
   type KeyFrameCandidate,
   type RecordingEvent,
@@ -34,24 +35,29 @@ import {
   AGENT_COPY_MAX_BYTES,
   RECORDING_MAX_MS,
   agentPartsDrivePrefix,
-  RECORDINGS_FOLDER,
   RECORDING_STAGING_DIR,
   driveSpaceProblem,
   extensionForMime,
-  recordingDriveKey,
 } from "./recordingLogic";
 
 export type StepStatus = "waiting" | "running" | "done" | "failed" | "skipped";
 
 export interface SaveStep {
   readonly status: StepStatus;
-  /** 0..1 of the bytes sent to the computer. */
+  /** 0..1 of the save pipeline (local write first, then Uno Drive sync). */
   readonly progress: number;
   readonly error: string | null;
+  /** Full-quality raw recording kept on disk (project `.uno/media/YYYY-MM/` or `~/Recordings/YYYY-MM/`). */
+  readonly localPath: string | null;
+  readonly inProject?: boolean;
   readonly driveKey: string | null;
   readonly shareUrl: string | null;
   /** When the share link stops working (Uno Drive's default: 7 days). */
   readonly shareExpiresAt?: string | null;
+  /** Separate raw uncropped webcam track kept on disk alongside screen+camera recordings. */
+  readonly cameraLocalPath?: string | null;
+  readonly cameraDriveKey?: string | null;
+  readonly cameraShareUrl?: string | null;
 }
 
 export interface WatchStep {
@@ -70,12 +76,20 @@ export interface RecordingItem {
   /** The chat (thread id) the card belongs to. */
   readonly threadKey: string;
   readonly environmentId: string;
+  /** Active project cwd on the environment (if known) for `.uno/media/YYYY-MM/`. */
+  readonly projectCwd?: string | null;
+  /** Screen recording (default) or standalone camera-only recording. */
+  readonly mode?: "screen" | "camera";
   readonly name: string;
   readonly mimeType: string;
   readonly sizeBytes: number;
   readonly durationMs: number;
   readonly blob: Blob;
   readonly previewUrl: string;
+  /** Separate uncropped raw webcam track when camera was enabled during screen capture. */
+  readonly cameraBlob?: Blob | null;
+  readonly cameraMimeType?: string | null;
+  readonly cameraName?: string | null;
   /** The agent copy in self-contained parts (recorder.ts AGENT_PART_MS). */
   readonly agentParts: ReadonlyArray<{ readonly blob: Blob; readonly durationMs: number }>;
   readonly agentCopyMimeType: string | null;
@@ -87,6 +101,8 @@ export interface RecordingItem {
   readonly events: ReadonlyArray<RecordingEvent>;
   /** Pictures grabbed while recording (clicks, screen changes, the start). */
   readonly liveFrames: ReadonlyArray<LiveKeyFrame>;
+  /** ISO-8601 timestamp when capture started. */
+  readonly startedAtIso?: string;
   readonly createdAt: string;
   readonly save: SaveStep;
   readonly watch: WatchStep;
@@ -111,6 +127,11 @@ export interface PipelineDeps {
   /** The computer's home folder, absolute (`/home/me`). */
   readonly homePath: () => Promise<string>;
   readonly writeFile: (input: ProjectUploadWriteInput) => Promise<unknown>;
+  /** Optional text/file reader for checking git exclude metadata cleanly. */
+  readonly readFile?: (input: {
+    path: string;
+    maxBytes?: number;
+  }) => Promise<{ content: string; encoding: "utf8" | "base64" }>;
   readonly driveState: () => Promise<DriveInfo>;
   readonly copyToCloud: (input: {
     paths: string[];
@@ -152,6 +173,7 @@ export const INITIAL_SAVE: SaveStep = {
   status: "waiting",
   progress: 0,
   error: null,
+  localPath: null,
   driveKey: null,
   shareUrl: null,
 };
@@ -207,50 +229,11 @@ export function stagingRelativeDir(itemId: string): string {
 }
 
 /**
- * The event track next to the video (`… .events.json`): clicks and cursor
- * moves with time and place, for the agent's `recording_frames`. Best effort —
- * the video is what matters.
+ * Save: writes the full-quality recording (+ `.events.json` + optional raw
+ * camera track) locally first into `<projectCwd>/.uno/media/YYYY-MM/` (or
+ * `~/Recordings/YYYY-MM/`), keeping the local copy on disk (`removeSource:
+ * false`), then syncs to Uno Drive (`Recordings/YYYY-MM/`) and creates a link.
  */
-async function saveEventTrack(
-  item: RecordingItem,
-  deps: PipelineDeps,
-  home: string,
-  bucketId: number,
-  signal?: AbortSignal,
-): Promise<void> {
-  if (item.events.length === 0) return;
-  let staged: string | null = null;
-  try {
-    const json = JSON.stringify(
-      recordingEventsFile({
-        videoName: item.name,
-        width: item.width,
-        height: item.height,
-        durationMs: item.durationMs,
-        events: item.events,
-      }),
-    );
-    staged = await stageBlob(
-      deps,
-      home,
-      `${stagingRelativeDir(item.id)}/${recordingEventsName(item.name)}`,
-      new Blob([json], { type: "application/json" }),
-      () => undefined,
-      signal,
-    );
-    await deps.copyToCloud({
-      paths: [staged],
-      bucketId,
-      prefix: RECORDINGS_FOLDER,
-      removeSource: true,
-    });
-    staged = null;
-  } catch {
-    if (staged) await deps.removePaths([staged]).catch(() => undefined);
-  }
-}
-
-/** Save: the video into Uno Drive `Recordings/` and a share link. */
 export async function runSave(
   item: RecordingItem,
   deps: PipelineDeps,
@@ -258,54 +241,156 @@ export async function runSave(
   signal?: AbortSignal,
 ): Promise<void> {
   patch({ status: "running", progress: 0, error: null });
-  let stagedPath: string | null = null;
+  let localPath: string | null = item.save.localPath;
+  let inProject = item.save.inProject ?? false;
+  let cameraLocalPath: string | null = item.save.cameraLocalPath ?? null;
   try {
-    const drive = await deps.driveState();
-    const problem = driveSpaceProblem(drive, item.sizeBytes);
-    if (problem) throw new Error(problem);
-    if (drive.bucketId === null)
-      throw new Error("Uno Drive isn't ready yet. Try again in a minute.");
-    const home = await deps.homePath();
-    stagedPath = await stageBlob(
-      deps,
-      home,
-      `${stagingRelativeDir(item.id)}/${item.name}`,
-      item.blob,
-      (fraction) => patch({ progress: Math.min(0.95, fraction * 0.95) }),
-      signal,
-    );
-    const copied = await deps.copyToCloud({
-      paths: [stagedPath],
-      bucketId: drive.bucketId,
-      prefix: RECORDINGS_FOLDER,
-      removeSource: true,
+    const rawDate = new Date(item.startedAtIso ?? item.createdAt);
+    const recordingDate = Number.isNaN(rawDate.getTime()) ? new Date() : rawDate;
+
+    // 1. Write full-quality recording locally first so localPath is guaranteed even if Drive is offline.
+    const mainLocal = await writeRawMediaLocal(deps, {
+      blob: item.blob,
+      fileName: item.name,
+      projectCwd: item.projectCwd,
+      date: recordingDate,
+      onProgress: (fraction) => patch({ progress: Math.min(0.75, fraction * 0.75) }),
+      ...(signal ? { signal } : {}),
     });
-    if (copied.files < 1) {
-      const why = copied.skipped[0]?.reason;
-      throw new Error(
-        why ? `Uno Drive didn't take it: ${why}.` : "Uno Drive didn't take the recording.",
-      );
+    localPath = mainLocal.localPath;
+    inProject = mainLocal.inProject;
+    patch({ localPath, inProject, progress: 0.78 });
+
+    // 2. Write the click/cursor event track next to the video locally (best effort).
+    let eventsLocal: { readonly path: string; readonly blob: Blob; readonly name: string } | null =
+      null;
+    if (item.events.length > 0) {
+      try {
+        const eventsName = recordingEventsName(item.name);
+        const json = JSON.stringify(
+          recordingEventsFile({
+            videoName: item.name,
+            width: item.width,
+            height: item.height,
+            durationMs: item.durationMs,
+            events: item.events,
+          }),
+        );
+        const eventsBlob = new Blob([json], { type: "application/json" });
+        const written = await writeRawMediaLocal(deps, {
+          blob: eventsBlob,
+          fileName: eventsName,
+          projectCwd: item.projectCwd,
+          date: recordingDate,
+          ...(signal ? { signal } : {}),
+        });
+        eventsLocal = { path: written.localPath, blob: eventsBlob, name: eventsName };
+      } catch {
+        eventsLocal = null;
+      }
     }
-    stagedPath = null;
-    const driveKey = recordingDriveKey(item.name);
-    await saveEventTrack(item, deps, home, drive.bucketId, signal);
-    patch({ progress: 0.98, driveKey });
-    // A link is a nice-to-have: the file is safe in Drive even if it fails.
-    let shareUrl: string | null = null;
-    let shareExpiresAt: string | null = null;
-    try {
-      const share = await deps.shareCreate({ key: driveKey });
-      shareUrl = share.url || null;
-      shareExpiresAt = share.expiresAt ?? null;
-    } catch {
-      shareUrl = null;
+
+    // 3. Write standalone raw uncropped camera track next to the video locally (best effort).
+    let cameraLocal: { readonly path: string; readonly blob: Blob; readonly name: string } | null =
+      null;
+    if (item.cameraBlob && item.cameraBlob.size > 0 && item.cameraName) {
+      try {
+        const writtenCam = await writeRawMediaLocal(deps, {
+          blob: item.cameraBlob,
+          fileName: item.cameraName,
+          projectCwd: item.projectCwd,
+          date: recordingDate,
+          ...(signal ? { signal } : {}),
+        });
+        cameraLocal = {
+          path: writtenCam.localPath,
+          blob: item.cameraBlob,
+          name: item.cameraName,
+        };
+        cameraLocalPath = writtenCam.localPath;
+        patch({ cameraLocalPath, progress: 0.86 });
+      } catch {
+        cameraLocal = null;
+      }
     }
-    patch({ status: "done", progress: 1, driveKey, shareUrl, shareExpiresAt, error: null });
+
+    // 4. Sync main recording to Uno Drive keeping the local copy on disk (`removeSource: false`).
+    const mainDrive = await syncRawMediaToDrive(deps, {
+      localPath: mainLocal.localPath,
+      fileName: item.name,
+      sizeBytes: item.sizeBytes,
+      blob: item.blob,
+      homePath: mainLocal.homePath,
+      drivePrefix: mainLocal.drivePrefix,
+      createShareLink: true,
+      ...(signal ? { signal } : {}),
+    });
+    if (mainDrive.error || !mainDrive.driveKey) {
+      patch({
+        status: "failed",
+        localPath,
+        inProject,
+        cameraLocalPath,
+        error: mainDrive.error ?? "Couldn't save the recording to Uno Drive.",
+      });
+      return;
+    }
+
+    patch({ progress: 0.94, driveKey: mainDrive.driveKey });
+
+    // 5. Sync `.events.json` and raw camera track to Uno Drive (best effort, keep local copies).
+    if (eventsLocal) {
+      await syncRawMediaToDrive(deps, {
+        localPath: eventsLocal.path,
+        fileName: eventsLocal.name,
+        sizeBytes: eventsLocal.blob.size,
+        blob: eventsLocal.blob,
+        homePath: mainLocal.homePath,
+        drivePrefix: mainLocal.drivePrefix,
+        createShareLink: false,
+        ...(signal ? { signal } : {}),
+      }).catch(() => undefined);
+    }
+
+    let cameraDriveKey: string | null = null;
+    let cameraShareUrl: string | null = null;
+    if (cameraLocal) {
+      const camDrive = await syncRawMediaToDrive(deps, {
+        localPath: cameraLocal.path,
+        fileName: cameraLocal.name,
+        sizeBytes: cameraLocal.blob.size,
+        blob: cameraLocal.blob,
+        homePath: mainLocal.homePath,
+        drivePrefix: mainLocal.drivePrefix,
+        createShareLink: true,
+        ...(signal ? { signal } : {}),
+      }).catch(() => null);
+      if (camDrive?.driveKey) {
+        cameraDriveKey = camDrive.driveKey;
+        cameraShareUrl = camDrive.shareUrl;
+      }
+    }
+
+    patch({
+      status: "done",
+      progress: 1,
+      localPath,
+      inProject,
+      driveKey: mainDrive.driveKey,
+      shareUrl: mainDrive.shareUrl,
+      shareExpiresAt: mainDrive.shareExpiresAt,
+      cameraLocalPath,
+      cameraDriveKey,
+      cameraShareUrl,
+      error: null,
+    });
   } catch (error) {
-    if (stagedPath) await deps.removePaths([stagedPath]).catch(() => undefined);
     patch({
       status: "failed",
-      error: errorText(error, "Couldn't save the recording to Uno Drive."),
+      localPath,
+      inProject,
+      cameraLocalPath,
+      error: errorText(error, "Couldn't save the recording."),
     });
   }
 }
@@ -590,28 +675,27 @@ export async function cleanupStaging(item: Pick<RecordingItem, "id">, deps: Pipe
   }
 }
 
-/** The card can go with the message: saved (or the person accepts a failed save) and watched or skipped. */
+/** The card can go with the message once local save succeeded (Drive never blocks) and watched or skipped. */
 export function recordingReadiness(item: RecordingItem): {
   readonly ready: boolean;
   readonly busy: boolean;
   readonly blocking: string | null;
 } {
-  const busy =
-    item.save.status === "running" ||
-    item.save.status === "waiting" ||
-    item.watch.status === "running" ||
-    item.watch.status === "waiting";
+  const localSaved = item.save.localPath !== null;
+  const saveBusy =
+    (item.save.status === "running" || item.save.status === "waiting") && !localSaved;
+  const watchBusy = item.watch.status === "running" || item.watch.status === "waiting";
+  const busy = saveBusy || watchBusy;
   if (busy) {
     return {
       ready: false,
       busy: true,
-      blocking:
-        item.watch.status === "running" || item.watch.status === "waiting"
-          ? "Wait until the agent has watched the recording."
-          : "Wait until the recording is saved to Uno Drive.",
+      blocking: watchBusy
+        ? "Wait until the agent has watched the recording."
+        : "Wait until the recording is saved to Uno Drive.",
     };
   }
-  if (item.save.status === "failed" && item.watch.status !== "done") {
+  if (item.save.status === "failed" && !localSaved && item.watch.status !== "done") {
     return {
       ready: false,
       busy: false,

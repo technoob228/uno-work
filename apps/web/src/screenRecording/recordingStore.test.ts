@@ -114,6 +114,10 @@ beforeEach(() => {
     blob: new Blob([new Uint8Array(2048)], { type: "video/mp4" }),
     mimeType: "video/mp4",
     durationMs: 12_000,
+    startedAtIso: "2026-10-28T14:05:07.000Z",
+    mode: "screen",
+    cameraBlob: null,
+    cameraMimeType: null,
     agentParts: [
       { blob: new Blob([new Uint8Array(512)], { type: "video/mp4" }), durationMs: 12_000 },
     ],
@@ -287,11 +291,13 @@ describe("the card", () => {
     expect(store().items["t1"]!.watch).toMatchObject({ status: "done", speech: "ok" });
   });
 
-  it("take: the block for the agent, the card goes, the preview stays playable", async () => {
+  it("take: the block for the agent carries localPath, timestamp, and Drive key; preview stays playable", async () => {
     await recorded();
     const taken = store().take("t1");
     expect(taken?.forAgent).toMatchObject({
-      driveKey: "Recordings/Screen recording 2026-10-28 at 14.05.07.mp4",
+      localPath: "/home/me/Recordings/2026-10/Screen recording 2026-10-28 at 14.05.07.mp4",
+      startedAtIso: "2026-10-28T14:05:07.000Z",
+      driveKey: "Recordings/2026-10/Screen recording 2026-10-28 at 14.05.07.mp4",
       speech: "Rename the button to Start",
     });
     expect(store().items["t1"]).toBeUndefined();
@@ -299,6 +305,23 @@ describe("the card", () => {
     // The send failed: the card comes back.
     store().restore(taken!.item);
     expect(store().items["t1"]).toBeDefined();
+  });
+
+  it("saves into active projectCwd with standalone raw camera track metadata", async () => {
+    engine.result = {
+      ...engine.result!,
+      cameraBlob: new Blob([new Uint8Array(1024)], { type: "video/webm" }),
+      cameraMimeType: "video/webm",
+    };
+    await store().start({ threadKey: "t1", environmentId: "e1", projectCwd: "/home/me/proj" });
+    await store().stop();
+    await flush();
+    const taken = store().take("t1");
+    expect(taken?.forAgent).toMatchObject({
+      localPath: "/home/me/proj/.uno/media/2026-10/Screen recording 2026-10-28 at 14.05.07.mp4",
+      cameraLocalPath: "/home/me/proj/.uno/media/2026-10/camera-2026-10-28-14-05-07.webm",
+      cameraDriveKey: "Recordings/2026-10/camera-2026-10-28-14-05-07.webm",
+    });
   });
 
   it("take refuses while still working", async () => {

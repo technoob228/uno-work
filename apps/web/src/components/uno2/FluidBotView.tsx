@@ -45,6 +45,13 @@ import {
   quotesAsText,
 } from "../../lib/chatQuotes";
 import { cn } from "../../lib/utils";
+import { resolveBotProjectCwd } from "../../mediaCapture/rawMediaRuntime";
+import { extractVoiceRecordingBlocks } from "../../mediaCapture/voiceRecording";
+import { VoiceRecordingMessagePills } from "../../mediaCapture/VoiceRecordingChips";
+import { RecordingMessageCard } from "../../screenRecording/RecordingCards";
+import { extractRecordingBlock } from "../../screenRecording/recordingLogic";
+import { localRecordingUrl } from "../../screenRecording/recordingStore";
+import { selectEnvironmentState, useStore } from "../../store";
 import {
   clearBotAwaitingReply,
   dedupeChoiceCardText,
@@ -303,9 +310,14 @@ function UserAttachmentChip(props: { readonly file: ParsedUserAttachment }) {
 
 function UserMessageBubble(props: { readonly message: BotMessage }) {
   const { message } = props;
+  const recordingPart = useMemo(() => extractRecordingBlock(message.text), [message.text]);
+  const voicePart = useMemo(
+    () => extractVoiceRecordingBlocks(recordingPart.text),
+    [recordingPart.text],
+  );
   const { text: withoutQuotes, quotes } = useMemo(
-    () => extractQuotes(message.text),
-    [message.text],
+    () => extractQuotes(voicePart.text),
+    [voicePart.text],
   );
   const parsed = useMemo(() => parseUserMessageAttachments(withoutQuotes), [withoutQuotes]);
   const keyedAttachments = useMemo(
@@ -313,8 +325,8 @@ function UserMessageBubble(props: { readonly message: BotMessage }) {
     [parsed.attachments],
   );
   const copyText = useMemo(
-    () => (quotes.length > 0 ? quotesAsText(withoutQuotes, quotes) : message.text),
-    [message.text, quotes, withoutQuotes],
+    () => (quotes.length > 0 ? quotesAsText(withoutQuotes, quotes) : withoutQuotes),
+    [quotes, withoutQuotes],
   );
   const time = formatTime(message.created_at);
 
@@ -322,6 +334,15 @@ function UserMessageBubble(props: { readonly message: BotMessage }) {
     <div className="group flex flex-col items-end" data-testid={`user-message-${message.id}`}>
       <div className="max-w-[82%] rounded-2xl border border-border/60 bg-secondary px-4 py-2.5 text-[15px] leading-relaxed text-foreground [overflow-wrap:anywhere]">
         {quotes.length > 0 ? <SentQuotes quotes={quotes} /> : null}
+        {recordingPart.recording ? (
+          <RecordingMessageCard
+            recording={recordingPart.recording}
+            localUrl={localRecordingUrl(recordingPart.recording.name)}
+          />
+        ) : null}
+        {voicePart.recordings.length > 0 ? (
+          <VoiceRecordingMessagePills recordings={voicePart.recordings} />
+        ) : null}
         {parsed.text ? <div className="whitespace-pre-wrap">{parsed.text}</div> : null}
         {keyedAttachments.length > 0 ? (
           <div className={cn("flex flex-col gap-1.5", parsed.text && "mt-2.5")}>
@@ -660,6 +681,13 @@ export function FluidBotView(props: {
   const { sendMessage, steerTask } = useBotMutations();
   const { closeOrCancelBurst } = useBurstActions();
   const workspaceEnvironmentId = useWorkspaceEnvironmentId();
+  const envProjectById = useStore(
+    (state) => selectEnvironmentState(state, workspaceEnvironmentId).projectById,
+  );
+  const activeBotProjectCwd = useMemo(
+    () => resolveBotProjectCwd(activeBot, workspaceEnvironmentId, Object.values(envProjectById)),
+    [activeBot, envProjectById, workspaceEnvironmentId],
+  );
   const reviewOpen = useBotReviewPanelStore((state) => state.open);
   const openedPaneWithReview = useBotReviewPanelStore((state) => state.openedPaneWithReview);
   const openReview = useBotReviewPanelStore((state) => state.openReview);
@@ -1752,6 +1780,7 @@ export function FluidBotView(props: {
                 key={activeBot.id}
                 botId={activeBot.id}
                 botName={activeBot.name}
+                projectCwd={activeBotProjectCwd}
                 draft={draft}
                 onDraftChange={setDraft}
                 busy={inFlightCount > 0}

@@ -40,6 +40,13 @@ import { type DictationDraft, resolveDictationInsert } from "../../hooks/dictati
 import { isDictationSupported, useDictation } from "../../hooks/useDictation";
 import { appendQuotesToPrompt, type ChatQuote, quoteSummary } from "../../lib/chatQuotes";
 import { cn } from "../../lib/utils";
+import { appendVoiceRecordingsToPrompt } from "../../mediaCapture/voiceRecording";
+import { VoiceRecordingChips } from "../../mediaCapture/VoiceRecordingChips";
+import {
+  EMPTY_VOICE_CLIPS,
+  ensureVoiceRecordingRuntime,
+  useVoiceRecordingStore,
+} from "../../mediaCapture/voiceRecordingStore";
 import { homeRecordingPrefill, homeSendCheck } from "../../screenRecording/homeRecording";
 import { RecordButton, screenRecordingAvailable } from "../../screenRecording/RecordButton";
 import { RecordingComposerCard } from "../../screenRecording/RecordingCards";
@@ -242,6 +249,8 @@ export function BotComposer(props: {
   readonly botId?: string | undefined;
   readonly botName: string;
   readonly environmentId?: string | null | undefined;
+  /** Active project cwd on the environment, if known (raw media lands in `<cwd>/.uno/media/`). */
+  readonly projectCwd?: string | null | undefined;
   readonly draft: string;
   readonly onDraftChange: (draft: string) => void;
   readonly busy: boolean;
@@ -271,6 +280,9 @@ export function BotComposer(props: {
   const effectiveEnvId = props.environmentId ?? workspaceEnvId ?? null;
   const recordingKey = props.botId ? `bot:${props.botId}` : "home:bot";
   const recording = useScreenRecordingStore((state) => state.items[recordingKey] ?? null);
+  const voiceClips = useVoiceRecordingStore(
+    (state) => state.items[recordingKey] ?? EMPTY_VOICE_CLIPS,
+  );
   const markRecordingPrefilled = useScreenRecordingStore((state) => state.markPrefilled);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -341,6 +353,15 @@ export function BotComposer(props: {
 
   const dictation = useDictation({
     captureDraft: captureDictationDraft,
+    onRecordedClip: (clip) => {
+      ensureVoiceRecordingRuntime();
+      void useVoiceRecordingStore.getState().recordClip({
+        threadKey: recordingKey,
+        environmentId: effectiveEnvId,
+        projectCwd: props.projectCwd ?? null,
+        clip,
+      });
+    },
     onTranscript: (words, captured) => {
       const result = resolveDictationInsert(captured, captureDictationDraft(), words);
       if (result.kind !== "insert") return;
@@ -373,6 +394,7 @@ export function BotComposer(props: {
     props.draft.trim().length > 0 ||
     attachments.length > 0 ||
     quotes.length > 0 ||
+    voiceClips.length > 0 ||
     recording !== null;
   // Never block Enter / follow-up sends while a previous turn is in flight: the
   // backend queues concurrent sends via Single-Flight 202.
@@ -384,7 +406,7 @@ export function BotComposer(props: {
     if (recording) {
       const check = homeSendCheck({
         text: props.draft,
-        attachments: attachments.length + quotes.length,
+        attachments: attachments.length + quotes.length + voiceClips.length,
         recording,
       });
       if (check.kind === "blocked") {
@@ -393,18 +415,25 @@ export function BotComposer(props: {
       }
     }
     historyPosRef.current = null;
+    if (voiceClips.length > 0) {
+      await useVoiceRecordingStore.getState().waitForLocalSaves(recordingKey);
+    }
     const withFiles = composeMessageWithAttachments(props.draft, attachments);
     const withQuotes = appendQuotesToPrompt(withFiles, quotes);
-    const takenRecording = recording
-      ? useScreenRecordingStore.getState().take(recordingKey)
-      : null;
-    const finalPayload = appendRecordingToPrompt(withQuotes, takenRecording?.forAgent ?? null);
+    const takenRecording = recording ? useScreenRecordingStore.getState().take(recordingKey) : null;
+    const takenVoice =
+      voiceClips.length > 0 ? useVoiceRecordingStore.getState().take(recordingKey) : null;
+    const withRecording = appendRecordingToPrompt(withQuotes, takenRecording?.forAgent ?? null);
+    const finalPayload = appendVoiceRecordingsToPrompt(withRecording, takenVoice?.forAgent ?? []);
     const currentAttachments = attachments;
     setAttachments([]);
     const sent = await props.onSend(finalPayload);
     if (!sent) {
       setAttachments((prev) => (prev.length === 0 ? currentAttachments : prev));
       if (takenRecording) useScreenRecordingStore.getState().restore(takenRecording.item);
+      if (takenVoice && takenVoice.items.length > 0) {
+        useVoiceRecordingStore.getState().restore(recordingKey, takenVoice.items);
+      }
     }
   };
 
@@ -533,8 +562,9 @@ export function BotComposer(props: {
           <RecordingComposerCard item={recording} />
         </div>
       ) : null}
-      {quotes.length > 0 || attachments.length > 0 ? (
+      {quotes.length > 0 || attachments.length > 0 || voiceClips.length > 0 ? (
         <div className="flex flex-wrap gap-1.5 px-3 pt-3" data-testid="bot-composer-attachments">
+          <VoiceRecordingChips threadKey={recordingKey} clips={voiceClips} />
           {quotes.map((quote) => (
             <span
               key={quote.id}
@@ -643,6 +673,7 @@ export function BotComposer(props: {
           <RecordButton
             threadKey={recordingKey}
             environmentId={effectiveEnvId}
+            projectCwd={props.projectCwd ?? null}
             compact
             disabled={!effectiveEnvId}
           />

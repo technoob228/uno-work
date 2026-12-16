@@ -198,6 +198,12 @@ import { readLocalApi } from "../../localApi";
 import { isDictationSupported, useDictation } from "../../hooks/useDictation";
 import { DictationRetryChip, showDictationError } from "./DictationRetry";
 import { type DictationDraft, resolveDictationInsert } from "../../hooks/dictationDraft";
+import { VoiceRecordingChips } from "../../mediaCapture/VoiceRecordingChips";
+import {
+  EMPTY_VOICE_CLIPS,
+  ensureVoiceRecordingRuntime,
+  useVoiceRecordingStore,
+} from "../../mediaCapture/voiceRecordingStore";
 import { RecordButton, screenRecordingAvailable } from "../../screenRecording/RecordButton";
 import { RecordingComposerCard } from "../../screenRecording/RecordingCards";
 import { prefilledInstruction } from "../../screenRecording/recordingLogic";
@@ -1271,6 +1277,9 @@ export const ChatComposer = memo(
     // Derived: composer send state
     // ------------------------------------------------------------------
     const composerQuotes = useComposerQuotes(activeThreadId);
+    const composerVoiceClips = useVoiceRecordingStore((state) =>
+      activeThreadId ? (state.items[activeThreadId] ?? EMPTY_VOICE_CLIPS) : EMPTY_VOICE_CLIPS,
+    );
     const activeThreadIdRef = useRef(activeThreadId);
     activeThreadIdRef.current = activeThreadId;
     const composerSendState = useMemo(
@@ -1281,7 +1290,8 @@ export const ChatComposer = memo(
             composerImages.length +
             composerVideos.length +
             composerFiles.length +
-            composerQuotes.length,
+            composerQuotes.length +
+            composerVoiceClips.length,
           terminalContexts: composerTerminalContexts,
         }),
       [
@@ -1290,6 +1300,7 @@ export const ChatComposer = memo(
         composerQuotes.length,
         composerTerminalContexts,
         composerVideos.length,
+        composerVoiceClips.length,
         prompt,
       ],
     );
@@ -2109,6 +2120,17 @@ export const ChatComposer = memo(
 
     const dictationSupported = isDictationSupported();
     const dictation = useDictation({
+      onRecordedClip: (clip) => {
+        const targetKey = activeThreadIdRef.current;
+        if (!targetKey) return;
+        ensureVoiceRecordingRuntime();
+        void useVoiceRecordingStore.getState().recordClip({
+          threadKey: targetKey,
+          environmentId,
+          projectCwd: gitCwd,
+          clip,
+        });
+      },
       onTranscript: insertDictationTranscript,
       captureDraft: captureDictationDraft,
       onError: showDictationError,
@@ -3033,7 +3055,8 @@ export const ChatComposer = memo(
       toastSetAside(result.entry, {
         leftBehind:
           composerVideosRef.current.length > 0 ||
-          useScreenRecordingStore.getState().items[activeThreadId] !== undefined
+          useScreenRecordingStore.getState().items[activeThreadId] !== undefined ||
+          (useVoiceRecordingStore.getState().items[activeThreadId]?.length ?? 0) > 0
             ? "Videos and recordings stay in this chat."
             : null,
         onRestore: (entry) => restoreStashedEntryRef.current(entry),
@@ -3468,6 +3491,7 @@ export const ChatComposer = memo(
               <RecordButton
                 threadKey={activeThreadId}
                 environmentId={environmentId}
+                projectCwd={gitCwd}
                 compact={inDock}
               />
             ) : null}
@@ -3968,6 +3992,7 @@ export const ChatComposer = memo(
                 pendingUserInputs.length === 0 &&
                 (composerImages.length > 0 ||
                   composerQuotes.length > 0 ||
+                  composerVoiceClips.length > 0 ||
                   composerVideos.length > 0 ||
                   composerFiles.length > 0) && (
                   <div className="mb-3 flex flex-wrap gap-2">
@@ -4087,6 +4112,9 @@ export const ChatComposer = memo(
                         </Button>
                       </div>
                     ))}
+                    {activeThreadId ? (
+                      <VoiceRecordingChips threadKey={activeThreadId} clips={composerVoiceClips} />
+                    ) : null}
                     {activeThreadId
                       ? composerQuotes.map((quote) => (
                           <ComposerQuoteChip
@@ -4286,7 +4314,11 @@ export const ChatComposer = memo(
                   ) : null}
                   {dictationRetryChip}
                   {recordingSupported ? (
-                    <RecordButton threadKey={activeThreadId} environmentId={environmentId} />
+                    <RecordButton
+                      threadKey={activeThreadId}
+                      environmentId={environmentId}
+                      projectCwd={gitCwd}
+                    />
                   ) : null}
                   {assistantEngine ? (
                     <AssistantModelPicker

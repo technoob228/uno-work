@@ -102,6 +102,16 @@ export interface RecordingResult {
   readonly blob: Blob;
   readonly mimeType: string;
   readonly durationMs: number;
+  /** ISO-8601 timestamp when capture started. */
+  readonly startedAtIso: string;
+  /** Screen recording (default) or standalone camera-only recording. */
+  readonly mode: "screen" | "camera";
+  /**
+   * Separate uncropped raw webcam track captured alongside a screen+camera
+   * recording (null for screen-only or camera-only where `blob` is the camera).
+   */
+  readonly cameraBlob: Blob | null;
+  readonly cameraMimeType: string | null;
   /** The agent copy in self-contained parts of ≤ AGENT_PART_MS (each its own file). */
   readonly agentParts: ReadonlyArray<AgentPart>;
   readonly agentCopyMimeType: string | null;
@@ -141,6 +151,7 @@ export interface RecorderEvents {
 
 const MAIN_VIDEO_BPS = 2_500_000;
 const MAIN_AUDIO_BPS = 96_000;
+const CAMERA_VIDEO_BPS = 2_000_000;
 const AGENT_VIDEO_BPS = 350_000;
 const AGENT_AUDIO_BPS = 32_000;
 const COMPOSITE_FPS = 30;
@@ -425,22 +436,30 @@ class AgentViewTracker {
 export class ScreenRecorder {
   private stateValue: RecorderState = "recording";
   private startedAt: number;
+  private readonly startedAtIso: string;
   private pausedAt: number | null = null;
   private pausedTotal = 0;
   private finished: Promise<RecordingResult> | null = null;
   private cancelled = false;
 
+  private rawCamera: Capture | null = null;
+  private rawCameraMime: string | null = null;
+
   private constructor(
     private readonly env: RecorderEnv,
     private readonly parts: {
-      readonly display: MediaStream;
+      readonly mode: "screen" | "camera";
+      readonly display: MediaStream | null;
       readonly camera: MediaStream | null;
       readonly microphone: MediaStream | null;
       readonly main: Capture;
       /** Starts a new part of the agent copy; null when the clone failed. */
       readonly startAgentPart: (() => Capture) | null;
+      /** Optional 3rd MediaRecorder on the raw uncropped webcam stream. */
+      readonly startRawCamera: (() => Capture) | null;
       readonly mainMime: string;
       readonly agentMime: string | null;
+      readonly rawCameraMime: string | null;
       readonly ticker: Ticker | null;
       readonly mixer: { close(): void } | null;
       readonly extra: MediaStream[];
@@ -452,11 +471,21 @@ export class ScreenRecorder {
     },
   ) {
     this.startedAt = env.now();
+    this.startedAtIso = new Date().toISOString();
     if (parts.startAgentPart) {
       try {
         this.agentParts.push({ capture: parts.startAgentPart(), startMs: 0 });
       } catch {
         // No agent copy in this browser: the recording still goes to Drive.
+      }
+    }
+    if (parts.startRawCamera) {
+      try {
+        this.rawCamera = parts.startRawCamera();
+        this.rawCameraMime = parts.rawCameraMime;
+      } catch {
+        this.rawCamera = null;
+        this.rawCameraMime = null;
       }
     }
   }
@@ -495,6 +524,10 @@ export class ScreenRecorder {
     return this.parts.camera;
   }
 
+  get mode(): "screen" | "camera" {
+    return this.parts.mode;
+  }
+
   get state(): RecorderState {
     return this.stateValue;
   }
@@ -515,7 +548,7 @@ export class ScreenRecorder {
 
   pause(): void {
     if (this.stateValue !== "recording") return;
-    for (const capture of [this.parts.main, this.agent]) {
+    for (const capture of [this.parts.main, this.agent, this.rawCamera]) {
       if (capture?.recorder.state === "recording") capture.recorder.pause();
     }
     this.pausedAt = this.env.now();
@@ -524,7 +557,7 @@ export class ScreenRecorder {
 
   resume(): void {
     if (this.stateValue !== "paused") return;
-    for (const capture of [this.parts.main, this.agent]) {
+    for (const capture of [this.parts.main, this.agent, this.rawCamera]) {
       if (capture?.recorder.state === "paused") capture.recorder.resume();
     }
     if (this.pausedAt !== null) this.pausedTotal += this.env.now() - this.pausedAt;
@@ -539,9 +572,10 @@ export class ScreenRecorder {
     this.stateValue = "stopped";
     this.finished = (async () => {
       const { main } = this.parts;
+      const rawCamera = this.rawCamera;
       const last = this.agentParts.at(-1);
       if (last) last.endMs = durationMs;
-      for (const capture of [main, last?.capture ?? null]) {
+      for (const capture of [main, last?.capture ?? null, rawCamera]) {
         if (capture && capture.recorder.state !== "inactive") {
           try {
             capture.recorder.stop();
@@ -550,7 +584,11 @@ export class ScreenRecorder {
           }
         }
       }
-      await Promise.all([main.stopped, ...this.agentParts.map((part) => part.capture.stopped)]);
+      await Promise.all([
+        main.stopped,
+        ...this.agentParts.map((part) => part.capture.stopped),
+        ...(rawCamera ? [rawCamera.stopped] : []),
+      ]);
       await this.parts.tracker?.finish().catch(() => undefined);
       this.release();
       const mainType = baseMimeType(main.recorder.mimeType || this.parts.mainMime);
@@ -564,10 +602,24 @@ export class ScreenRecorder {
           durationMs: Math.max(0, (part.endMs ?? durationMs) - part.startMs),
         }))
         .filter((part) => part.blob.size > 0);
+      let cameraBlob: Blob | null = null;
+      let cameraMimeType: string | null = null;
+      if (rawCamera) {
+        const camType = baseMimeType(rawCamera.recorder.mimeType || this.rawCameraMime || mainType);
+        const candidate = new Blob(rawCamera.blobs, { type: camType });
+        if (candidate.size > 0) {
+          cameraBlob = candidate;
+          cameraMimeType = camType;
+        }
+      }
       return {
         blob,
         mimeType: mainType,
         durationMs,
+        startedAtIso: this.startedAtIso,
+        mode: this.parts.mode,
+        cameraBlob,
+        cameraMimeType,
         agentParts,
         agentCopyMimeType: agentParts.length > 0 ? agentType : null,
         width: this.parts.width,
@@ -586,7 +638,7 @@ export class ScreenRecorder {
     if (this.cancelled) return;
     this.cancelled = true;
     this.stateValue = "stopped";
-    for (const capture of [this.parts.main, this.agent]) {
+    for (const capture of [this.parts.main, this.agent, this.rawCamera]) {
       if (capture && capture.recorder.state !== "inactive") {
         try {
           capture.recorder.stop();
@@ -612,15 +664,18 @@ export class ScreenRecorder {
   }
 
   /**
-   * Asks for the screen (the browser's picker), then camera and microphone.
-   * Throws `CaptureError` when there is no screen (closed picker = kind
-   * "cancelled", no message). Camera/microphone problems are warnings.
+   * Starts either camera-only capture (`source === "camera"`) or screen
+   * capture (+ optional camera bubble + optional standalone raw camera track).
+   * Throws `CaptureError` when the primary source cannot start.
    */
   static async start(
     options: RecordingOptions,
     env: RecorderEnv,
     events: RecorderEvents = {},
   ): Promise<ScreenRecorder> {
+    if (options.source === "camera") {
+      return ScreenRecorder.startCameraOnly(options, env, events);
+    }
     const platform = env.platform ?? { mac: false, desktopApp: false };
     let display: MediaStream;
     try {
@@ -634,12 +689,15 @@ export class ScreenRecorder {
       throw new CaptureError({ kind: "failed", message: "The screen share has no picture." });
     }
 
+    const recordRawCameraTrack = options.separateCameraTrack !== false;
     let camera: MediaStream | null = null;
     let microphone: MediaStream | null = null;
     if (options.camera) {
       try {
         camera = await env.mediaDevices.getUserMedia({
-          video: { width: { ideal: 640 }, height: { ideal: 640 }, facingMode: "user" },
+          video: recordRawCameraTrack
+            ? { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" }
+            : { width: { ideal: 640 }, height: { ideal: 640 }, facingMode: "user" },
           audio: false,
         });
       } catch (error) {
@@ -822,14 +880,38 @@ export class ScreenRecorder {
         startAgentPart = null;
       }
 
+      // Optional 3rd MediaRecorder: standalone uncropped raw camera track (+ audio).
+      let startRawCamera: (() => Capture) | null = null;
+      const cameraVideoTrack = camera?.getVideoTracks()[0] ?? null;
+      if (recordRawCameraTrack && cameraVideoTrack) {
+        try {
+          const rawCameraStream = new MediaStream(
+            audioTrack
+              ? [cameraVideoTrack.clone(), audioTrack.clone()]
+              : [cameraVideoTrack.clone()],
+          );
+          extra.push(rawCameraStream);
+          startRawCamera = () =>
+            startCapture(env, rawCameraStream, mainMime, {
+              video: CAMERA_VIDEO_BPS,
+              audio: MAIN_AUDIO_BPS,
+            });
+        } catch {
+          startRawCamera = null;
+        }
+      }
+
       const recorder = new ScreenRecorder(env, {
+        mode: "screen",
         display,
         camera,
         microphone,
         main,
         startAgentPart,
+        startRawCamera,
         mainMime: mainMime ?? "video/webm",
         agentMime: mainMime,
+        rawCameraMime: startRawCamera ? (mainMime ?? "video/webm") : null,
         ticker,
         mixer,
         extra,
@@ -860,6 +942,111 @@ export class ScreenRecorder {
       throw new CaptureError({
         kind: "failed",
         message: `Couldn't start recording: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
+  }
+
+  /**
+   * Camera-only recording (no screen share): captures the raw uncropped webcam
+   * at 1280×720 ideal + optional microphone directly into the main track, plus
+   * a compact agent copy so the agent can watch and transcribe it.
+   */
+  private static async startCameraOnly(
+    options: RecordingOptions,
+    env: RecorderEnv,
+    events: RecorderEvents,
+  ): Promise<ScreenRecorder> {
+    const platform = env.platform ?? { mac: false, desktopApp: false };
+    let camera: MediaStream;
+    try {
+      camera = await env.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
+        audio: false,
+      });
+    } catch (error) {
+      throw new CaptureError(describeCaptureError(error, "camera", platform, { required: true }));
+    }
+    const cameraTrack = camera.getVideoTracks()[0];
+    if (!cameraTrack) {
+      stopAll(camera);
+      throw new CaptureError({ kind: "failed", message: "The camera has no picture." });
+    }
+
+    let microphone: MediaStream | null = null;
+    if (options.microphone) {
+      try {
+        microphone = await env.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true },
+          video: false,
+        });
+      } catch (error) {
+        const problem = describeCaptureError(error, "microphone", platform);
+        if (problem.message) events.onWarning?.(problem.message);
+      }
+    }
+
+    const extra: MediaStream[] = [];
+    try {
+      const settings = cameraTrack.getSettings?.() ?? {};
+      const size = compositeSize(settings.width ?? 1280, settings.height ?? 720);
+      const audioTrack = microphone?.getAudioTracks()[0] ?? null;
+      const mainMime = pickRecorderMimeType((type) => env.MediaRecorder.isTypeSupported(type));
+      const mainStream = new MediaStream(audioTrack ? [cameraTrack, audioTrack] : [cameraTrack]);
+      const main = startCapture(
+        env,
+        mainStream,
+        mainMime,
+        { video: MAIN_VIDEO_BPS, audio: MAIN_AUDIO_BPS },
+        events.onRecorderError,
+      );
+
+      let startAgentPart: (() => Capture) | null = null;
+      try {
+        const small = cameraTrack.clone();
+        await small
+          .applyConstraints({ width: { max: 1280 }, frameRate: { max: 5 } })
+          .catch(() => undefined);
+        const agentStream = new MediaStream(audioTrack ? [small, audioTrack.clone()] : [small]);
+        extra.push(agentStream);
+        startAgentPart = () =>
+          startCapture(env, agentStream, mainMime, {
+            video: AGENT_VIDEO_BPS,
+            audio: AGENT_AUDIO_BPS,
+          });
+      } catch {
+        startAgentPart = null;
+      }
+
+      const recorder = new ScreenRecorder(env, {
+        mode: "camera",
+        display: null,
+        camera,
+        microphone,
+        main,
+        startAgentPart,
+        startRawCamera: null,
+        mainMime: mainMime ?? "video/webm",
+        agentMime: mainMime,
+        rawCameraMime: null,
+        ticker: null,
+        mixer: null,
+        extra,
+        width: size.width,
+        height: size.height,
+        hasVoice: audioTrack !== null,
+        tracker: null,
+      });
+      cameraTrack.addEventListener("ended", () => {
+        if (recorder.state !== "stopped") events.onSourceEnded?.();
+      });
+      return recorder;
+    } catch (error) {
+      stopAll(camera);
+      stopAll(microphone);
+      for (const stream of extra) stopAll(stream);
+      throw new CaptureError({
+        kind: "failed",
+        message: `Couldn't start camera recording: ${error instanceof Error ? error.message : String(error)}`,
       });
     }
   }

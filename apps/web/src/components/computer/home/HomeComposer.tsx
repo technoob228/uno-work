@@ -104,6 +104,12 @@ import {
 import { useScreenRecordingStore } from "../../../screenRecording/recordingStore";
 import { type DictationDraft, resolveDictationInsert } from "../../../hooks/dictationDraft";
 import { isDictationSupported, useDictation } from "../../../hooks/useDictation";
+import { VoiceRecordingChips } from "../../../mediaCapture/VoiceRecordingChips";
+import {
+  EMPTY_VOICE_CLIPS,
+  ensureVoiceRecordingRuntime,
+  useVoiceRecordingStore,
+} from "../../../mediaCapture/voiceRecordingStore";
 import { DictationRetryChip, showDictationError } from "../../chat/DictationRetry";
 import { withAppShortcutDefaults } from "../../appShortcuts.logic";
 import { ComposerStashMenu, toastSetAside } from "../../chat/ComposerStashMenu";
@@ -166,6 +172,8 @@ export interface HomeStartOptions {
   readonly files?: ReadonlyArray<ComposerFileAttachment>;
   /** Home's screen recording (its store key): it moves to the new chat and goes with the message. */
   readonly recordingKey?: string;
+  /** Home's raw voice recordings (store key): move to the new chat and go with the message. */
+  readonly voiceRecordingKey?: string;
   /** ⌘Enter: the person stays on Home. */
   readonly inBackground?: boolean;
 }
@@ -361,8 +369,12 @@ export function HomeComposer({
   // Loom Work: Home's own recording (one per computer), shown as the chat shows it.
   const [recordingSupported] = useState(screenRecordingAvailable);
   const recordingKey = environmentId ? homeRecordingKey(environmentId) : null;
+  const voiceKey = targetEnvironmentId ? homeRecordingKey(targetEnvironmentId) : recordingKey;
   const recording = useScreenRecordingStore((state) =>
     recordingKey ? (state.items[recordingKey] ?? null) : null,
+  );
+  const voiceClips = useVoiceRecordingStore((state) =>
+    voiceKey ? (state.items[voiceKey] ?? EMPTY_VOICE_CLIPS) : EMPTY_VOICE_CLIPS,
   );
   const markRecordingPrefilled = useScreenRecordingStore((state) => state.markPrefilled);
   const textRef = useRef(text);
@@ -383,6 +395,16 @@ export function HomeComposer({
   });
   const dictation = useDictation({
     captureDraft: captureDictationDraft,
+    onRecordedClip: (clip) => {
+      if (!voiceKey) return;
+      ensureVoiceRecordingRuntime();
+      void useVoiceRecordingStore.getState().recordClip({
+        threadKey: voiceKey,
+        environmentId: targetEnvironmentId,
+        projectCwd: folder?.cwd ?? null,
+        clip,
+      });
+    },
     onTranscript: (words, captured) => {
       const result = resolveDictationInsert(captured, captureDictationDraft(), words);
       if (result.kind !== "insert") return;
@@ -531,7 +553,7 @@ export function HomeComposer({
     setText("");
     ref.current?.focus();
     toastSetAside(result.entry, {
-      leftBehind: recording ? "The recording stays here." : null,
+      leftBehind: recording || voiceClips.length > 0 ? "The recording stays here." : null,
       onRestore: (entry) => restoreStashedRef.current(entry),
     });
   };
@@ -564,7 +586,7 @@ export function HomeComposer({
     const prompt = text.trim();
     const check = homeSendCheck({
       text: prompt,
-      attachments: images.length + files.length,
+      attachments: images.length + files.length + voiceClips.length,
       recording,
     });
     if (check.kind === "empty" || starting) {
@@ -594,6 +616,7 @@ export function HomeComposer({
         images,
         files,
         ...(recording ? { recordingKey: recording.threadKey } : {}),
+        ...(voiceClips.length > 0 && voiceKey ? { voiceRecordingKey: voiceKey } : {}),
         ...(options?.inBackground ? { inBackground: true } : {}),
       });
       // The new chat's draft owns the previews now (no revoke).
@@ -684,8 +707,9 @@ export function HomeComposer({
             <RecordingComposerCard item={recording} />
           </div>
         ) : null}
-        {images.length > 0 || files.length > 0 ? (
+        {images.length > 0 || files.length > 0 || voiceClips.length > 0 ? (
           <div className="flex flex-wrap gap-2 px-3 pt-3" data-testid="home-attachments">
+            {voiceKey ? <VoiceRecordingChips threadKey={voiceKey} clips={voiceClips} /> : null}
             {files.map((file) => (
               <div
                 key={file.id}
@@ -903,7 +927,11 @@ export function HomeComposer({
           {recordingSupported && recordingKey ? (
             // The same recording as "Show the agent" below, in the box itself
             // (as in the chat's composer).
-            <RecordButton threadKey={recordingKey} environmentId={environmentId} />
+            <RecordButton
+              threadKey={recordingKey}
+              environmentId={environmentId}
+              projectCwd={folder?.cwd ?? null}
+            />
           ) : null}
           <ComposerStashMenu
             open={stashMenuOpen}
@@ -917,7 +945,11 @@ export function HomeComposer({
             disabled={starting}
             className={cn(
               "flex size-8 shrink-0 items-center justify-center rounded-full transition-colors",
-              text.trim() || images.length > 0 || files.length > 0 || recording
+              text.trim() ||
+                images.length > 0 ||
+                files.length > 0 ||
+                voiceClips.length > 0 ||
+                recording
                 ? "bg-primary text-primary-foreground hover:bg-primary/90"
                 : "bg-muted text-muted-foreground",
             )}
@@ -990,6 +1022,7 @@ export function HomeComposer({
             <RecordButton
               threadKey={recordingKey}
               environmentId={environmentId}
+              projectCwd={folder?.cwd ?? null}
               chip={{ className: PILL, testId: "home-show-agent" }}
             />
           ) : null}

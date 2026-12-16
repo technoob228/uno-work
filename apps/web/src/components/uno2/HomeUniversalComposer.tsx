@@ -20,6 +20,8 @@ import { ChevronDownIcon, SquareTerminalIcon } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
+import { resolveBotProjectCwd } from "../../mediaCapture/rawMediaRuntime";
+import { selectEnvironmentState, useStore } from "../../store";
 import { markBotAwaitingReply, maxBotMessageSeq } from "../../uno2/botStreamState";
 import { resolveDefaultBotId } from "../../uno2/sidebar2.logic";
 import { useWorkspaceUiStore } from "../../uno2/workspaceUiStore";
@@ -78,7 +80,9 @@ function BotTargetStrip(props: {
     activeOverflowIndex >= 0
       ? [
           props.bots[VISIBLE_BOT_TABS - 1]!,
-          ...props.bots.slice(VISIBLE_BOT_TABS).filter((_, i) => i + VISIBLE_BOT_TABS !== activeOverflowIndex),
+          ...props.bots
+            .slice(VISIBLE_BOT_TABS)
+            .filter((_, i) => i + VISIBLE_BOT_TABS !== activeOverflowIndex),
         ]
       : props.bots.slice(VISIBLE_BOT_TABS);
 
@@ -168,6 +172,9 @@ export function HomeUniversalComposer(props: {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { bots, isLoading, isError, authRequired } = useFluidBots();
+  const envProjectById = useStore(
+    (state) => selectEnvironmentState(state, props.environmentId).projectById,
+  );
   const { sendMessage } = useBotMutations();
   const liveBots = isError || authRequired ? [] : bots;
   const [direct, setDirect] = useState(false);
@@ -188,11 +195,7 @@ export function HomeUniversalComposer(props: {
   // strip + composer + model caption) so widgets below never jump when bots arrive.
   if (isLoading) {
     return (
-      <div
-        className="flex flex-col gap-2.5"
-        aria-busy="true"
-        data-testid="home-composer-loading"
-      >
+      <div className="flex flex-col gap-2.5" aria-busy="true" data-testid="home-composer-loading">
         <div className="h-8" />
         <div className="h-[92px] rounded-2xl border border-border bg-card" />
         <div className="h-5" />
@@ -265,6 +268,11 @@ export function HomeUniversalComposer(props: {
         botId={bot.id}
         botName={bot.name}
         environmentId={props.environmentId}
+        projectCwd={
+          resolveBotProjectCwd(bot, props.environmentId, Object.values(envProjectById)) ??
+          props.defaultFolder?.cwd ??
+          null
+        }
         draft={draft}
         onDraftChange={setDraft}
         busy={sendMessage.isPending}

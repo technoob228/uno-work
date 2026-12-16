@@ -15,12 +15,17 @@ const user = (id: string, text: string, sentByThreadId?: string) => ({
 });
 
 describe("recallableComposerPrompt", () => {
-  it("drops the terminal context the app appended", () => {
+  it("drops the terminal context and voice recording XML blocks the app appended", () => {
     expect(
       recallableComposerPrompt(
         "fix the build\n\n<terminal_context>\n- Terminal 1 lines 1-2:\n  1 | npm run build\n</terminal_context>",
       ),
     ).toBe("fix the build");
+    expect(
+      recallableComposerPrompt(
+        'keep this take\n\n<voice_recording name="voice-2026-12-16.webm" duration="0:15" timestamp="2026-12-16T20:00:00Z" path="/tmp/voice.webm">\nRaw original voice audio is saved above.\n</voice_recording>',
+      ),
+    ).toBe("keep this take");
   });
 
   it("skips app-composed sends", () => {

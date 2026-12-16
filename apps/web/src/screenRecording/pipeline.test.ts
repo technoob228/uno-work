@@ -80,8 +80,8 @@ function collect<T extends object>() {
   };
 }
 
-describe("Save — the video into Uno Drive", () => {
-  it("stages it in chunks, moves it to Recordings/ and makes a link", async () => {
+describe("Save — local raw media + Uno Drive keep-local", () => {
+  it("writes full quality in chunks to Recordings/YYYY-MM, syncs to Drive with removeSource: false, and makes a link", async () => {
     const { deps: d, writes } = deps();
     const save = collect<RecordingItem["save"]>();
     await runSave(item(), d, save.patch);
@@ -89,18 +89,21 @@ describe("Save — the video into Uno Drive", () => {
     expect(writes.map((w) => w.mode ?? "replace")).toEqual(["replace", "append"]);
     expect(writes.reduce((sum, w) => sum + w.bytes, 0)).toBe(5 * 1024 * 1024);
     expect(writes[0]!.relativePath).toBe(
-      ".uno-recordings/rec1/Screen recording 2026-10-28 at 14.05.07.mp4",
+      "Recordings/2026-10/Screen recording 2026-10-28 at 14.05.07.mp4",
     );
     expect(d.copyToCloud).toHaveBeenCalledWith({
-      paths: ["/home/me/.uno-recordings/rec1/Screen recording 2026-10-28 at 14.05.07.mp4"],
+      paths: ["/home/me/Recordings/2026-10/Screen recording 2026-10-28 at 14.05.07.mp4"],
       bucketId: 77,
-      prefix: "Recordings/",
-      removeSource: true,
+      prefix: "Recordings/2026-10/",
+      removeSource: false,
     });
+    expect(d.removePaths).not.toHaveBeenCalled();
     expect(save.last()).toMatchObject({
       status: "done",
       progress: 1,
-      driveKey: "Recordings/Screen recording 2026-10-28 at 14.05.07.mp4",
+      localPath: "/home/me/Recordings/2026-10/Screen recording 2026-10-28 at 14.05.07.mp4",
+      inProject: false,
+      driveKey: "Recordings/2026-10/Screen recording 2026-10-28 at 14.05.07.mp4",
       shareUrl: "https://api.getuno.xyz/d/tok",
     });
     // Progress went up before done.
@@ -109,7 +112,73 @@ describe("Save — the video into Uno Drive", () => {
     ).toBe(true);
   });
 
-  it("a full Drive fails before sending a byte", async () => {
+  it("saves into active project .uno/media/YYYY-MM with git exclude, plus standalone raw camera track", async () => {
+    const gitFiles = new Map<string, string>([["/home/me/proj/.git/info/exclude", "# existing\n"]]);
+    const { deps: d, writes } = deps({
+      readFile: vi.fn(async ({ path }) => {
+        const content = gitFiles.get(path);
+        if (content === undefined) throw new Error("ENOENT");
+        return { content, encoding: "utf8" as const };
+      }),
+      writeFile: vi.fn(async (input) => {
+        if (input.encoding === "utf8") {
+          gitFiles.set(`${input.cwd}/${input.relativePath}`, input.contents);
+        }
+        writes.push({
+          cwd: input.cwd,
+          relativePath: input.relativePath,
+          ...(input.mode ? { mode: input.mode } : {}),
+          bytes:
+            input.encoding === "base64"
+              ? Buffer.from(input.contents, "base64").byteLength
+              : Buffer.byteLength(input.contents, "utf8"),
+        });
+        return {};
+      }),
+    });
+    const save = collect<RecordingItem["save"]>();
+    await runSave(
+      item({
+        projectCwd: "/home/me/proj",
+        cameraBlob: new Blob([new Uint8Array(1024)], { type: "video/webm" }),
+        cameraMimeType: "video/webm",
+        cameraName: "camera-2026-10-28-14-05-07.webm",
+      }),
+      d,
+      save.patch,
+    );
+
+    expect(gitFiles.get("/home/me/proj/.git/info/exclude")).toContain(".uno/media/");
+    expect(
+      writes.some(
+        (w) =>
+          w.cwd === "/home/me/proj" &&
+          w.relativePath === ".uno/media/2026-10/Screen recording 2026-10-28 at 14.05.07.mp4",
+      ),
+    ).toBe(true);
+    expect(
+      writes.some(
+        (w) =>
+          w.cwd === "/home/me/proj" &&
+          w.relativePath === ".uno/media/2026-10/camera-2026-10-28-14-05-07.webm",
+      ),
+    ).toBe(true);
+    expect(d.copyToCloud).toHaveBeenCalledWith({
+      paths: ["/home/me/proj/.uno/media/2026-10/camera-2026-10-28-14-05-07.webm"],
+      bucketId: 77,
+      prefix: "Recordings/2026-10/",
+      removeSource: false,
+    });
+    expect(save.last()).toMatchObject({
+      status: "done",
+      inProject: true,
+      localPath: "/home/me/proj/.uno/media/2026-10/Screen recording 2026-10-28 at 14.05.07.mp4",
+      cameraLocalPath: "/home/me/proj/.uno/media/2026-10/camera-2026-10-28-14-05-07.webm",
+      cameraDriveKey: "Recordings/2026-10/camera-2026-10-28-14-05-07.webm",
+    });
+  });
+
+  it("a full Drive still preserves the local copy on disk and surfaces the Drive error for Retry", async () => {
     const { deps: d, writes } = deps({
       driveState: async () => ({
         available: true,
@@ -121,12 +190,17 @@ describe("Save — the video into Uno Drive", () => {
     });
     const save = collect<RecordingItem["save"]>();
     await runSave(item(), d, save.patch);
-    expect(writes).toHaveLength(0);
-    expect(save.last()).toMatchObject({ status: "failed" });
+    expect(writes.length).toBeGreaterThan(0);
+    expect(d.copyToCloud).not.toHaveBeenCalled();
+    expect(d.removePaths).not.toHaveBeenCalled();
+    expect(save.last()).toMatchObject({
+      status: "failed",
+      localPath: "/home/me/Recordings/2026-10/Screen recording 2026-10-28 at 14.05.07.mp4",
+    });
     expect(save.last().error).toContain("Uno Drive is full");
   });
 
-  it("a broken upload fails with Retry-able state and removes the half file", async () => {
+  it("a broken local upload fails with Retry-able state", async () => {
     let calls = 0;
     const { deps: d } = deps({
       writeFile: async () => {
@@ -137,12 +211,15 @@ describe("Save — the video into Uno Drive", () => {
     });
     const save = collect<RecordingItem["save"]>();
     await runSave(item(), d, save.patch);
-    expect(save.last()).toMatchObject({ status: "failed", error: "socket closed" });
-    // The staged path wasn't known yet (write failed mid-way): nothing to move.
+    expect(save.last()).toMatchObject({
+      status: "failed",
+      error: "socket closed",
+      localPath: null,
+    });
     expect(d.copyToCloud).not.toHaveBeenCalled();
   });
 
-  it("Drive refusing the file is an error, and the staged copy is removed", async () => {
+  it("Drive refusing the file reports the error but keeps the local copy intact on disk", async () => {
     const { deps: d } = deps({
       copyToCloud: async () => ({
         files: 0,
@@ -151,11 +228,13 @@ describe("Save — the video into Uno Drive", () => {
     });
     const save = collect<RecordingItem["save"]>();
     await runSave(item(), d, save.patch);
-    expect(save.last()).toMatchObject({ status: "failed" });
+    expect(save.last()).toMatchObject({
+      status: "failed",
+      localPath: "/home/me/Recordings/2026-10/Screen recording 2026-10-28 at 14.05.07.mp4",
+    });
     expect(save.last().error).toContain("over the size limit");
-    expect(d.removePaths).toHaveBeenCalledWith([
-      "/home/me/.uno-recordings/rec1/Screen recording 2026-10-28 at 14.05.07.mp4",
-    ]);
+    // Local file is NEVER deleted when Drive refuses!
+    expect(d.removePaths).not.toHaveBeenCalled();
   });
 
   it("no share link is not a failure: the file is safe in Drive", async () => {
@@ -377,6 +456,32 @@ describe("can the card go with the message", () => {
         .ready,
     ).toBe(true);
   });
+  it("local copy already written: slow or failed Drive sync never blocks sending", () => {
+    expect(
+      recordingReadiness(
+        item({
+          save: {
+            ...INITIAL_SAVE,
+            status: "running",
+            localPath: "/home/me/proj/.uno/media/2026-10/a.mp4",
+          },
+          watch: watched,
+        }),
+      ).ready,
+    ).toBe(true);
+    expect(
+      recordingReadiness(
+        item({
+          save: {
+            ...INITIAL_SAVE,
+            status: "failed",
+            localPath: "/home/me/proj/.uno/media/2026-10/a.mp4",
+          },
+          watch: { ...INITIAL_WATCH, status: "failed" },
+        }),
+      ).ready,
+    ).toBe(true);
+  });
   it("nothing saved and nothing watched: blocked with a way out", () => {
     const state = recordingReadiness(
       item({
@@ -482,7 +587,7 @@ describe("Second by second (28.10): timeline, key frames, the event track", () =
     expect(watch.last().frames).toHaveLength(2);
   });
 
-  it("saves the event track next to the video in Recordings/", async () => {
+  it("saves the event track next to the video locally and syncs to Recordings/YYYY-MM with removeSource: false", async () => {
     const { deps: d, writes } = deps();
     await runSave(
       item({ events: [{ t: 12_400, kind: "click", x: 0.83, y: 0.08 }] }),
@@ -491,13 +596,13 @@ describe("Second by second (28.10): timeline, key frames, the event track", () =
     );
     const track = writes.find((write) => write.relativePath.endsWith(".events.json"));
     expect(track?.relativePath).toBe(
-      ".uno-recordings/rec1/Screen recording 2026-10-28 at 14.05.07.events.json",
+      "Recordings/2026-10/Screen recording 2026-10-28 at 14.05.07.events.json",
     );
     expect(d.copyToCloud).toHaveBeenCalledWith({
-      paths: ["/home/me/.uno-recordings/rec1/Screen recording 2026-10-28 at 14.05.07.events.json"],
+      paths: ["/home/me/Recordings/2026-10/Screen recording 2026-10-28 at 14.05.07.events.json"],
       bucketId: 77,
-      prefix: "Recordings/",
-      removeSource: true,
+      prefix: "Recordings/2026-10/",
+      removeSource: false,
     });
   });
 

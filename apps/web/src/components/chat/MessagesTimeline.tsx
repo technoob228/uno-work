@@ -1,6 +1,8 @@
 import { RecordingMessageCard } from "../../screenRecording/RecordingCards";
 import { KEY_FRAME_PREFIX } from "../../screenRecording/agentView";
 import { extractRecordingBlock } from "../../screenRecording/recordingLogic";
+import { extractVoiceRecordingBlocks } from "../../mediaCapture/voiceRecording";
+import { VoiceRecordingMessagePills } from "../../mediaCapture/VoiceRecordingChips";
 import { extractQuotes, quotesAsText } from "../../lib/chatQuotes";
 import { SentQuotes } from "./ComposerQuoteChips";
 import { REPLY_QUOTE_SOURCE_ATTRIBUTE } from "./ReplySelectionToolbar";
@@ -688,18 +690,21 @@ function TimelineRowContent({ row }: { row: TimelineRow }) {
             (attachment): attachment is ChatFileAttachment => attachment.type === "file",
           );
           const displayedWithRecording = deriveDisplayedUserMessageState(row.message.text);
-          // Loom Work: a screen recording block shows as a player card.
+          // Loom Work: screen & voice recording blocks show as calm cards/pills, never raw XML.
           const recordingPart = extractRecordingBlock(
             fixWorkVisibleText(displayedWithRecording.visibleText),
           );
-          const quotesPart = extractQuotes(recordingPart.text);
+          const voicePart = extractVoiceRecordingBlocks(recordingPart.text);
+          const quotesPart = extractQuotes(voicePart.text);
           const displayedUserMessage = {
             ...displayedWithRecording,
             visibleText: quotesPart.text,
             copyText:
               quotesPart.quotes.length > 0
                 ? quotesAsText(quotesPart.text, quotesPart.quotes)
-                : displayedWithRecording.copyText,
+                : voicePart.recordings.length > 0 || recordingPart.recording
+                  ? quotesPart.text
+                  : displayedWithRecording.copyText,
           };
           const terminalContexts = displayedUserMessage.contexts;
           const canRevertAgentWork = devMode && typeof row.revertTurnCount === "number";
@@ -777,6 +782,9 @@ function TimelineRowContent({ row }: { row: TimelineRow }) {
                       }))}
                       localUrl={localRecordingUrl(recordingPart.recording.name)}
                     />
+                  ) : null}
+                  {voicePart.recordings.length > 0 ? (
+                    <VoiceRecordingMessagePills recordings={voicePart.recordings} />
                   ) : null}
                   {userFiles.length > 0 && (
                     <div className="mb-2 flex max-w-[420px] flex-col gap-1.5">

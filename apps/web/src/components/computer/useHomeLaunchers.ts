@@ -30,6 +30,7 @@ import { startNewLocalThreadFromContext } from "../../lib/chatThreadActions";
 import { useTerminalStateStore } from "../../terminalStateStore";
 import { resolveThreadRouteTarget } from "../../threadRoutes";
 import { useScreenRecordingStore } from "../../screenRecording/recordingStore";
+import { useVoiceRecordingStore } from "../../mediaCapture/voiceRecordingStore";
 import type { HomeStartOptions } from "./home/HomeComposer";
 import { usePendingSendStore } from "./pendingSendStore";
 import { useComposerFileHandoffStore } from "./composerFileHandoffStore";
@@ -175,10 +176,16 @@ export function useHomeLaunchers(environmentId: EnvironmentId | null) {
       if (options.files?.length) {
         useComposerFileHandoffStore.getState().handOff(draftId, options.files);
       }
-      // Home's screen recording becomes this chat's: its send carries the block.
-      const threadId = options.recordingKey ? store.getDraftSession(draftId)?.threadId : null;
+      // Home's screen & voice recordings become this chat's: its send carries the blocks.
+      const threadId =
+        options.recordingKey || options.voiceRecordingKey
+          ? store.getDraftSession(draftId)?.threadId
+          : null;
       if (options.recordingKey && threadId) {
         useScreenRecordingStore.getState().moveTo(options.recordingKey, threadId);
+      }
+      if (options.voiceRecordingKey && threadId) {
+        useVoiceRecordingStore.getState().moveTo(options.voiceRecordingKey, threadId);
       }
       if (!options.assistant && options.runtimeMode !== null) {
         store.setRuntimeMode(draftId, options.runtimeMode);
