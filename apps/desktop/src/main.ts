@@ -82,6 +82,7 @@ import {
   resolveDesktopServerExposure,
 } from "./serverExposure.ts";
 import { DesktopSshEnvironmentBridge, resolveRemoteT3CliPackageSpec } from "./sshEnvironment.ts";
+import { createStageLocalSecretCodec } from "./stageLocalVault.ts";
 import { syncShellEnvironment } from "./syncShellEnvironment.ts";
 import { waitForBackendStartupReady } from "./backendStartupReadiness.ts";
 import {
@@ -272,8 +273,16 @@ const CLIENT_SETTINGS_PATH = Path.join(STATE_DIR, "client-settings.json");
 const SAVED_ENVIRONMENT_REGISTRY_PATH = Path.join(STATE_DIR, "saved-environments.json");
 const BROWSER_CREDENTIALS_PATH = Path.join(STATE_DIR, "browser-credentials.json");
 const SUMMON_SHORTCUTS_PATH = Path.join(STATE_DIR, "summon-shortcuts.json");
-// Encrypted with safeStorage (macOS Keychain); see unoAccount.ts.
+// Encrypted with safeStorage (macOS Keychain), or 0600 local vault in stage no-keychain mode.
 const UNO_ACCOUNT_PATH = Path.join(STATE_DIR, "uno-account.bin");
+const USE_STAGE_LOCAL_VAULT =
+  DESKTOP_FLAVOR === "stage" && process.env.UNO_WORK_STAGE_NO_KEYCHAIN === "1";
+const stageLocalSecretCodec = USE_STAGE_LOCAL_VAULT
+  ? createStageLocalSecretCodec(Path.join(STATE_DIR, "stage-vault.key"))
+  : null;
+if (USE_STAGE_LOCAL_VAULT) {
+  app.commandLine.appendSwitch("use-mock-keychain");
+}
 const DESKTOP_SCHEME = "t3";
 const ROOT_DIR = Path.resolve(__dirname, "../../..");
 // Dev-only SSH launcher override. Set this to an absolute path on the SSH host
@@ -561,6 +570,9 @@ async function getDesktopAdvertisedEndpoints() {
 }
 
 function getDesktopSecretStorage() {
+  if (stageLocalSecretCodec) {
+    return stageLocalSecretCodec;
+  }
   return {
     isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
     encryptString: (value: string) => safeStorage.encryptString(value),
@@ -2137,11 +2149,7 @@ function registerIpcHandlers(): void {
     DESKTOP_FLAVOR === "stage" ? process.env.UNO_WORK_LOCAL_BOTS_KEY?.trim() : undefined;
   const unoAccount = new UnoAccountService({
     filePath: UNO_ACCOUNT_PATH,
-    codec: {
-      isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
-      encryptString: (value: string) => safeStorage.encryptString(value),
-      decryptString: (value: Buffer) => safeStorage.decryptString(value),
-    },
+    codec: getDesktopSecretStorage(),
     openExternal: (url: string) => shell.openExternal(url),
     fetch: (input, init) => net.fetch(input as string, init),
     ...(directBotsConfigPath ? { directBotsConfigPath } : {}),
