@@ -44,6 +44,7 @@ import type {
   UpdateBotDocInput,
   UpdateBotInput,
   UpdateBotScheduleInput,
+  VoiceInterimUpdate,
 } from "./types";
 import { refreshWorkspaceUI } from "./workspaceUiStore";
 
@@ -64,6 +65,9 @@ export const uno2QueryKeys = {
   bots: ["uno2", "bots"] as const,
   botStream: (botId: string) => ["uno2", "bots", botId, "stream"] as const,
   botTasks: (botId: string) => ["uno2", "bots", botId, "tasks"] as const,
+  botBursts: (botId: string) => ["uno2", "bots", botId, "bursts"] as const,
+  botBurst: (botId: string, burstId: string) => ["uno2", "bots", botId, "bursts", burstId] as const,
+  sharedBoard: ["uno2", "shared-board"] as const,
   botMemory: (botId: string) => ["uno2", "bots", botId, "memory"] as const,
   allBotTasks: ["uno2", "bots", "all-tasks"] as const,
   botSchedules: (botId: string) => ["uno2", "bots", botId, "schedules"] as const,
@@ -183,10 +187,10 @@ export function useAllBotTasksMap(bots: readonly BotProfile[]) {
   });
 }
 
-/** Poll faster while waiting for a queued reply (2s) or while tasks run (5s). */
+/** Poll faster while waiting for a queued reply / live interim (2s) or while tasks run (5s). */
 function streamRefetchMs(data: BotStreamResponse | undefined, fastPoll: boolean): number {
-  if (fastPoll) return 2_000;
-  return data && data.active_tasks.length > 0 ? 5_000 : 30_000;
+  if (fastPoll || data?.live_interim) return 2_000;
+  return data && (data.active_tasks.length > 0 || (data.bursts?.length ?? 0) > 0) ? 5_000 : 30_000;
 }
 
 export function useBotStream(botId: string | null, options?: { readonly fastPoll?: boolean }) {
@@ -253,8 +257,21 @@ export function useBotMutations() {
     sendMessage: (
       botId: string,
       input: SendBotMessageInput,
-      onDelta?: (step: number, delta: string) => void,
-    ) => getSharedFluidBotsClient().sendMessage(botId, input, onDelta ? { onDelta } : undefined),
+      options?: {
+        readonly onDelta?: ((step: number, delta: string) => void) | undefined;
+        readonly onInterim?: ((interim: VoiceInterimUpdate) => void) | undefined;
+      },
+    ) =>
+      getSharedFluidBotsClient().sendMessage(
+        botId,
+        input,
+        options?.onDelta || options?.onInterim
+          ? {
+              ...(options.onDelta ? { onDelta: options.onDelta } : {}),
+              ...(options.onInterim ? { onInterim: options.onInterim } : {}),
+            }
+          : undefined,
+      ),
     steerTask: (botId: string, taskId: string, input: SteerTaskInput) =>
       getSharedFluidBotsClient().steerTask(botId, taskId, input),
   };
@@ -269,6 +286,8 @@ export function useBotMutations() {
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botDocs(botId) }),
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotDocs }),
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotTasks }),
+      queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botBursts(botId) }),
+      queryClient.invalidateQueries({ queryKey: uno2QueryKeys.sharedBoard }),
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.inbox }),
     ]);
   };
@@ -303,12 +322,15 @@ export function useBotMutations() {
       botId,
       input,
       onDelta,
+      onInterim,
     }: {
       readonly botId: string;
       readonly input: SendBotMessageInput;
       /** The reply by words, as the bot writes it. */
       readonly onDelta?: (step: number, delta: string) => void;
-    }) => client.sendMessage(botId, input, onDelta),
+      /** Jarvis 2-second interim progress & ETA updates while slow tools run. */
+      readonly onInterim?: (interim: VoiceInterimUpdate) => void;
+    }) => client.sendMessage(botId, input, { onDelta, onInterim }),
     onSuccess: (res, vars) => {
       // Patch stream cache immediately so user_message + reply show with 0ms flash.
       queryClient.setQueryData<BotStreamResponse>(uno2QueryKeys.botStream(vars.botId), (prev) =>
@@ -316,6 +338,7 @@ export function useBotMutations() {
           userMessage: res.user_message,
           reply: res.reply,
           spawnedTasks: res.spawned_tasks,
+          bursts: res.bursts,
           answeredCardId: vars.input.card_id,
           answeredText: vars.input.text,
         }),
@@ -340,9 +363,15 @@ export function useBotMutations() {
           queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotDocs }),
         );
       }
-      if ((res.spawned_tasks?.length ?? 0) > 0 || (res.steered_tasks?.length ?? 0) > 0) {
+      if (
+        (res.spawned_tasks?.length ?? 0) > 0 ||
+        (res.steered_tasks?.length ?? 0) > 0 ||
+        (res.bursts?.length ?? 0) > 0
+      ) {
         invalidations.push(
           queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotTasks }),
+          queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botBursts(vars.botId) }),
+          queryClient.invalidateQueries({ queryKey: uno2QueryKeys.sharedBoard }),
           queryClient.invalidateQueries({ queryKey: uno2QueryKeys.inbox }),
         );
       }
@@ -366,7 +395,9 @@ export function useBotMutations() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(vars.botId) }),
         queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botTasks(vars.botId) }),
+        queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botBursts(vars.botId) }),
         queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotTasks }),
+        queryClient.invalidateQueries({ queryKey: uno2QueryKeys.sharedBoard }),
         queryClient.invalidateQueries({ queryKey: uno2QueryKeys.inbox }),
       ]);
     },
@@ -397,11 +428,13 @@ export function useBotInboxMutations() {
   const refresh = async (botId?: string) => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.inbox }),
+      queryClient.invalidateQueries({ queryKey: uno2QueryKeys.sharedBoard }),
       queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allBotTasks }),
       ...(botId
         ? [
             queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(botId) }),
             queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botTasks(botId) }),
+            queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botBursts(botId) }),
           ]
         : []),
     ]);

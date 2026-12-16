@@ -884,4 +884,105 @@ describe("fluidBotsClient (workspace UI)", () => {
     expect(calls[2]!.body).toBe("{}");
     expect(calls[3]!.body).toBe("{}");
   });
+
+  it("streams Wave 1 interim events and queries /v1/board and /v1/bots/{id}/bursts", async () => {
+    const encoder = new TextEncoder();
+    const interim = {
+      text: "Проверяю почту (~10–20 сек).",
+      eta: "~10–20 сек",
+      tools: ["connector_call"],
+      step: 1,
+      at: "2026-12-16T10:00:02Z",
+    };
+    const doneReply = {
+      reply: {
+        seq: 12,
+        id: "m12",
+        sender: "bot",
+        text: "В почте 2 новых письма.",
+        created_at: "2026-12-16T10:00:12Z",
+      },
+      spawned_tasks: [],
+      steered_tasks: [],
+      memory_updates: [],
+    };
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/messages")) {
+        const sseBody = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ interim })}\n\n`));
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({ step: 2, delta: "В почте 2 новых письма." })}\n\n`,
+              ),
+            );
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ done: doneReply })}\n\n`));
+            controller.close();
+          },
+        });
+        return new Response(sseBody, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        });
+      }
+      if (url.endsWith("/v1/board")) {
+        return jsonResponse({
+          updated_at: "2026-12-16T10:00:00Z",
+          bots_count: 2,
+          active_count: 3,
+          waiting_review_count: 2,
+          tasks: [],
+          bursts: [],
+        });
+      }
+      if (url.endsWith("/bursts")) {
+        return jsonResponse({
+          bursts: [
+            {
+              id: "burst_1",
+              bot_id: "cooper",
+              title: "Аудит",
+              task_ids: ["t1", "t2"],
+              total: 2,
+              done: 1,
+              failed: 0,
+              cancelled: 0,
+              status: "running",
+              created_at: "2026-12-16T10:00:00Z",
+              updated_at: "2026-12-16T10:01:00Z",
+            },
+          ],
+        });
+      }
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    const client = createFluidBotsClient({
+      baseUrl: "https://bots.example",
+      apiKey: "secret",
+      fetchImpl,
+      fallbackToDemo: false,
+    });
+
+    const receivedInterims: unknown[] = [];
+    const receivedDeltas: string[] = [];
+    const res = await client.sendMessage(
+      "cooper",
+      { text: "Проверь почту" },
+      {
+        onInterim: (u) => receivedInterims.push(u),
+        onDelta: (_step, delta) => receivedDeltas.push(delta),
+      },
+    );
+    expect(receivedInterims).toEqual([interim]);
+    expect(receivedDeltas).toEqual(["В почте 2 новых письма."]);
+    expect(res.reply?.id).toBe("m12");
+
+    const board = await client.getSharedBoard?.();
+    expect(board).toMatchObject({ active_count: 3, waiting_review_count: 2 });
+
+    const bursts = await client.listBursts?.("cooper");
+    expect(bursts?.map((b) => b.id)).toEqual(["burst_1"]);
+  });
 });

@@ -113,6 +113,38 @@ describe("bot reply stream", () => {
     ).rejects.toThrow(/cut off/);
   });
 
+  it("parses interim SSE events and fires onInterim while keeping full backwards compatibility", async () => {
+    const interimPayload = {
+      text: "Проверяю цены в вебе (~15–25 сек).",
+      eta: "~15–25 сек",
+      tools: ["web_search"],
+      step: 1,
+      at: "2026-12-16T10:00:02Z",
+    };
+    const interims: unknown[] = [];
+    const deltas: Array<{ step: number; delta: string }> = [];
+    const result = await readBotReplyStream(
+      bodyOf([
+        sse({ interim: interimPayload }),
+        sse({ step: 1, delta: interimPayload.text }),
+        sse({ step: 2, delta: "Готово: " }),
+        sse({ step: 2, delta: "$49/мес." }) + sse({ done }),
+      ]),
+      (step, delta) => deltas.push({ step, delta }),
+      (interim) => interims.push(interim),
+    );
+    expect(interims).toEqual([interimPayload]);
+    expect(deltas).toEqual([
+      { step: 1, delta: interimPayload.text },
+      { step: 2, delta: "Готово: " },
+      { step: 2, delta: "$49/мес." },
+    ]);
+    expect(result).toEqual(done);
+
+    // Malformed / empty interim payloads are silently ignored.
+    expect(parseAll([sse({ interim: { text: "   " } }), sse({ interim: "bad" })])).toEqual([]);
+  });
+
   it("shows the latest step's words only", () => {
     let live = { step: 0, text: "" };
     live = appendLiveReply(live, 1, "Let me look");

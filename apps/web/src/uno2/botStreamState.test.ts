@@ -96,6 +96,46 @@ describe("botStreamState", () => {
     expect(queuedPatched?.messages.map((m) => m.id)).toEqual(["m1", "m2"]);
     const card = queuedPatched?.messages[0]?.cards?.[0];
     expect(card && card.kind === "choice" ? card.selected : null).toBe("A");
+
+    // Clears stale live_interim once the final reply lands and merges bursts.
+    const withInterim: BotStreamResponse = {
+      messages: [msg({ id: "m1", seq: 1, sender: "user", text: "Check" })],
+      active_tasks: [],
+      live_interim: {
+        text: "Проверяю (~15–25 сек)",
+        eta: "~15–25 сек",
+        tools: ["web_search"],
+        step: 1,
+        at: "2026-12-16T10:00:02Z",
+      },
+    };
+    const settled = patchBotStreamCache(withInterim, {
+      reply: msg({
+        id: "m2",
+        seq: 2,
+        sender: "bot",
+        text: "Готово",
+        interim: true,
+        eta: "~1–3 мин",
+      }),
+      bursts: [
+        {
+          id: "burst_1",
+          bot_id: "cooper",
+          title: "Аудит сайтов",
+          task_ids: ["t1", "t2"],
+          total: 2,
+          done: 0,
+          failed: 0,
+          cancelled: 0,
+          status: "running",
+          created_at: "2026-12-16T10:00:00Z",
+          updated_at: "2026-12-16T10:00:02Z",
+        },
+      ],
+    });
+    expect(settled?.live_interim).toBeUndefined();
+    expect(settled?.bursts?.map((b) => b.id)).toEqual(["burst_1"]);
   });
 
   it("merges paginated earlier pages cleanly in seq order without duplicates", () => {

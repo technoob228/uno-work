@@ -4,12 +4,8 @@ import type { BotProfile, BotSchedule, BotTask } from "../../uno2/types";
 import { groupHomeTasks, homeTaskRows, synthesizeHumanTasks } from "./HomeBotTasksWidget";
 
 const bot = (id: string) => ({ id, name: id, emoji: "avatar:orbit" }) as BotProfile;
-const task = (
-  id: string,
-  status: BotTask["status"],
-  updated: string,
-  extra?: Partial<BotTask>,
-) => ({ id, title: id, status, updated_at: updated, created_at: updated, ...extra }) as BotTask;
+const task = (id: string, status: BotTask["status"], updated: string, extra?: Partial<BotTask>) =>
+  ({ id, title: id, status, updated_at: updated, created_at: updated, ...extra }) as BotTask;
 const schedule = (id: string, enabled: boolean, updated: string) =>
   ({
     id,
@@ -138,5 +134,68 @@ describe("Home's Tasks", () => {
     });
     expect(res.groups.done_week[0]?.result_line).toBe("Done");
     expect(res.groups.done_week[0]?.result_links).toEqual(["https://uno.place/report/ok"]);
+  });
+
+  it("rolls burst children into one HumanTaskItem and carries queue_position for queued tasks", () => {
+    const now = Date.parse("2026-12-16T12:00:00Z");
+    const cooper = bot("cooper");
+    const res = synthesizeHumanTasks({
+      bots: [cooper],
+      tasksByBot: {
+        cooper: [
+          task("b1", "done", "2026-12-16T11:50:00Z", {
+            burst_id: "burst_audit",
+            burst_title: "Аудит 4 сервисов",
+            burst_index: 1,
+            burst_total: 4,
+          }),
+          task("b2", "done", "2026-12-16T11:52:00Z", {
+            burst_id: "burst_audit",
+            burst_title: "Аудит 4 сервисов",
+            burst_index: 2,
+            burst_total: 4,
+          }),
+          task("b3", "running", "2026-12-16T11:58:00Z", {
+            burst_id: "burst_audit",
+            burst_title: "Аудит 4 сервисов",
+            burst_index: 3,
+            burst_total: 4,
+          }),
+          task("b4", "queued", "2026-12-16T11:58:00Z", {
+            burst_id: "burst_audit",
+            burst_title: "Аудит 4 сервисов",
+            burst_index: 4,
+            burst_total: 4,
+          }),
+          task("q1", "queued", "2026-12-16T11:59:00Z", {
+            wish: "Проверить биллинг",
+            live_snapshot: {
+              phase: "queued",
+              step: 0,
+              current_action: "Queued",
+              queue_position: 2,
+              updated_at: "2026-12-16T11:59:00Z",
+            },
+          }),
+        ],
+      },
+      now,
+    });
+
+    expect(res.groups.in_progress).toHaveLength(2);
+    const burstRow = res.groups.in_progress.find((item) => item.burst?.id === "burst_audit");
+    expect(burstRow?.burst).toMatchObject({
+      id: "burst_audit",
+      title: "Аудит 4 сервисов",
+      total: 4,
+      done: 2,
+      running: 2,
+      status: "running",
+    });
+    expect(burstRow?.status_text).toBe("Залп: 2/4 готово");
+
+    const queuedRow = res.groups.in_progress.find((item) => item.id === "q1");
+    expect(queuedRow?.queue_position).toBe(2);
+    expect(queuedRow?.status_text).toBe("В очереди #2");
   });
 });

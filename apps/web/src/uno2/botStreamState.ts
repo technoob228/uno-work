@@ -8,7 +8,7 @@
  *
  * @module uno2/botStreamState
  */
-import type { BotCard, BotMessage, BotStreamResponse, BotTask } from "./types";
+import type { BotBurst, BotCard, BotMessage, BotStreamResponse, BotTask } from "./types";
 
 // ── Optimistic user messages ─────────────────────────────────────────────────
 
@@ -119,6 +119,7 @@ export function patchBotStreamCache(
     readonly userMessage?: BotMessage | undefined;
     readonly reply?: BotMessage | null | undefined;
     readonly spawnedTasks?: readonly BotTask[] | undefined;
+    readonly bursts?: readonly BotBurst[] | undefined;
     readonly answeredCardId?: string | undefined;
     readonly answeredText?: string | undefined;
   },
@@ -158,9 +159,21 @@ export function patchBotStreamCache(
     activeTasks = [...byTaskId.values()];
   }
 
+  let bursts = previous.bursts;
+  if (patch.bursts && patch.bursts.length > 0) {
+    const byBurstId = new Map<string, BotBurst>();
+    for (const burst of bursts ?? []) byBurstId.set(burst.id, burst);
+    for (const burst of patch.bursts) byBurstId.set(burst.id, burst);
+    bursts = [...byBurstId.values()];
+  }
+
+  // Once the final reply lands, clear any transient live_interim carried from polling.
+  const keepLiveInterim = !patch.reply && previous.live_interim;
   return {
     messages,
     active_tasks: activeTasks,
+    ...(keepLiveInterim ? { live_interim: previous.live_interim } : {}),
+    ...(bursts && bursts.length > 0 ? { bursts } : {}),
   };
 }
 

@@ -23,6 +23,9 @@ import { isEventStream, readBotReplyStream } from "./botReplyStream";
 import type { FluidBotsClient } from "./fluidBotsApi";
 import { createDemoFluidBotsStore } from "./fluidBotsDemo";
 import type {
+  AccountSharedBoard,
+  BotBurst,
+  BotBurstDetailResponse,
   BotDoc,
   BotDocSummary,
   BotInboxResponse,
@@ -513,12 +516,17 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
     },
     sendMessage(botId, input, options) {
       const onDelta = options?.onDelta;
-      // Words as they come when asked; a service that doesn't stream answers JSON.
+      const onInterim = options?.onInterim;
+      const wantsStream = Boolean(onDelta || onInterim);
+      // Words + 2s interim updates as they come when asked; older servers answer plain JSON.
       return requestJson<SendBotMessageResponse>(
         `${bot(botId)}/messages`,
-        { method: "POST", body: JSON.stringify(onDelta ? { ...input, stream: true } : input) },
+        { method: "POST", body: JSON.stringify(wantsStream ? { ...input, stream: true } : input) },
         () => demo.sendMessage(botId, input),
-        onDelta ? (response) => readBotReplyStream(response.body!, onDelta) : undefined,
+        wantsStream
+          ? (response) =>
+              readBotReplyStream(response.body!, onDelta ?? (() => undefined), onInterim)
+          : undefined,
       );
     },
     async listTasks(botId) {
@@ -528,6 +536,36 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         async () => ({ tasks: await demo.listTasks(botId) }),
       );
       return data.tasks;
+    },
+    async listBursts(botId) {
+      const data = await requestJson<{ readonly bursts?: readonly BotBurst[] }>(
+        `${bot(botId)}/bursts`,
+        { method: "GET" },
+        async () => ({ bursts: (await demo.listBursts?.(botId)) ?? [] }),
+      );
+      return Array.isArray(data?.bursts) ? data.bursts : [];
+    },
+    getBurst(botId, burstId) {
+      return requestJson<BotBurstDetailResponse>(
+        `${bot(botId)}/bursts/${enc(burstId)}`,
+        { method: "GET" },
+        () => {
+          if (!demo.getBurst) throw new Error("Burst not found");
+          return demo.getBurst(botId, burstId);
+        },
+      );
+    },
+    getSharedBoard(params) {
+      const search = new URLSearchParams();
+      if (params?.status === "all") search.set("status", "all");
+      if (params?.limit !== undefined) search.set("limit", String(params.limit));
+      if (params?.hours !== undefined) search.set("hours", String(params.hours));
+      const qs = search.toString();
+      return requestJson<AccountSharedBoard>(
+        `/v1/board${qs ? `?${qs}` : ""}`,
+        { method: "GET" },
+        () => demo.getSharedBoard!(params),
+      );
     },
     getTask(botId, taskId) {
       return requestJson<BotTaskDetailResponse>(

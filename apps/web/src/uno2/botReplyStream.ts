@@ -10,10 +10,11 @@
  *
  * @module uno2/botReplyStream
  */
-import type { SendBotMessageResponse } from "./types";
+import type { SendBotMessageResponse, VoiceInterimUpdate } from "./types";
 
 export type BotReplyStreamEvent =
   | { readonly kind: "delta"; readonly step: number; readonly delta: string }
+  | { readonly kind: "interim"; readonly interim: VoiceInterimUpdate }
   | { readonly kind: "done"; readonly result: SendBotMessageResponse }
   | { readonly kind: "error"; readonly code: string; readonly message: string };
 
@@ -51,6 +52,23 @@ export function botReplyEventOf(data: string): BotReplyStreamEvent | null {
           ? String((record.error as { message: string }).message)
           : "";
     return { kind: "error", code, message };
+  }
+  if (record.interim && typeof record.interim === "object" && !Array.isArray(record.interim)) {
+    const raw = record.interim as Record<string, unknown>;
+    const text = typeof raw.text === "string" ? raw.text.trim() : "";
+    if (!text) return null;
+    const eta = typeof raw.eta === "string" ? raw.eta.trim() : "";
+    const tools = Array.isArray(raw.tools)
+      ? raw.tools.filter(
+          (item): item is string => typeof item === "string" && item.trim().length > 0,
+        )
+      : [];
+    const step = typeof raw.step === "number" && Number.isFinite(raw.step) ? raw.step : 1;
+    const at = typeof raw.at === "string" ? raw.at : "";
+    return {
+      kind: "interim",
+      interim: { text, eta, tools, step, at },
+    };
   }
   if (typeof record.delta === "string") {
     const step = typeof record.step === "number" && Number.isFinite(record.step) ? record.step : 1;
@@ -120,12 +138,14 @@ export function isEventStream(response: Pick<Response, "headers">): boolean {
 export async function readBotReplyStream(
   body: ReadableStream<Uint8Array>,
   onDelta: (step: number, delta: string) => void,
+  onInterim?: (interim: VoiceInterimUpdate) => void,
 ): Promise<SendBotMessageResponse> {
   let result: SendBotMessageResponse | null = null;
   let failure: BotReplyStreamError | null = null;
   const parser = createSseParser((event) => {
     if (failure || result) return;
     if (event.kind === "delta") onDelta(event.step, event.delta);
+    else if (event.kind === "interim") onInterim?.(event.interim);
     else if (event.kind === "done") result = event.result;
     else failure = new BotReplyStreamError(event.code, event.message);
   });

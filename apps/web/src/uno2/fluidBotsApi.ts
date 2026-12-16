@@ -6,6 +6,9 @@
  * @module uno2/fluidBotsApi
  */
 import type {
+  AccountSharedBoard,
+  BotBurst,
+  BotBurstDetailResponse,
   BotDoc,
   BotDocSummary,
   BotInboxResponse,
@@ -31,6 +34,7 @@ import type {
   UpdateBotDocInput,
   UpdateBotInput,
   UpdateBotScheduleInput,
+  VoiceInterimUpdate,
   WorkspaceUIPatch,
   WorkspaceUISettings,
   WorkspaceUIUndoResponse,
@@ -53,10 +57,20 @@ export interface FluidBotsClient {
   readonly sendMessage: (
     botId: string,
     input: SendBotMessageInput,
-    /** `onDelta`: ask for the reply by words (SSE); words of step N as they come. */
-    options?: { readonly onDelta?: (step: number, delta: string) => void },
+    /** `onDelta` / `onInterim`: ask for the reply via SSE (words + 2s interim status updates). */
+    options?: {
+      readonly onDelta?: (step: number, delta: string) => void;
+      readonly onInterim?: (interim: VoiceInterimUpdate) => void;
+    },
   ) => Promise<SendBotMessageResponse>;
   readonly listTasks: (botId: string) => Promise<readonly BotTask[]>;
+  readonly listBursts?: (botId: string) => Promise<readonly BotBurst[]>;
+  readonly getBurst?: (botId: string, burstId: string) => Promise<BotBurstDetailResponse>;
+  readonly getSharedBoard?: (params?: {
+    readonly status?: "all";
+    readonly limit?: number;
+    readonly hours?: number;
+  }) => Promise<AccountSharedBoard>;
   readonly getTask: (botId: string, taskId: string) => Promise<BotTaskDetailResponse>;
   readonly getTaskTrace: (botId: string, taskId: string) => Promise<TaskTraceResponse>;
   readonly steerTask: (botId: string, taskId: string, input: SteerTaskInput) => Promise<BotTask>;
