@@ -127,6 +127,7 @@ import { ComputersRpcLayer } from "./computers/wsHandlers.ts";
 import { ChatRequestsRpcLayer } from "./chatRequests/wsHandlers.ts";
 import { TeamRpcLayer } from "./team/wsHandlers.ts";
 import { PullRequestsRpcLayer } from "./pullRequests/wsHandlers.ts";
+import { TranscriptionStreamRpcLayer } from "./unoTranscriptionWsHandlers.ts";
 import { TerminalManager } from "./terminal/Services/Manager.ts";
 import { WorkspaceEntries } from "./workspace/Services/WorkspaceEntries.ts";
 import { WorkspaceFileSystem } from "./workspace/Services/WorkspaceFileSystem.ts";
@@ -217,7 +218,6 @@ import {
   packUnoVideoDigest,
 } from "./unoVideoGateway.ts";
 import { transcribeUnoAudio } from "./unoTranscription.ts";
-import { sendUnoAudioChunk, stopUnoAudioStream, streamUnoAudio } from "./unoTranscriptionStream.ts";
 import { describeUnoVideo } from "./unoVideoDescribe.ts";
 
 function isThreadDetailEvent(event: OrchestrationEvent): event is Extract<
@@ -2367,18 +2367,6 @@ const makeWsRpcLayer = (
           observeRpcEffect(WS_METHODS.unoTranscribeAudio, transcribeUnoAudio(input), {
             "rpc.aggregate": "uno",
           }),
-        [WS_METHODS.unoTranscribeStreamSession]: (input) =>
-          observeRpcStream(WS_METHODS.unoTranscribeStreamSession, streamUnoAudio(input), {
-            "rpc.aggregate": "uno",
-          }),
-        [WS_METHODS.unoTranscribeStreamAudio]: (input) =>
-          observeRpcEffect(WS_METHODS.unoTranscribeStreamAudio, sendUnoAudioChunk(input), {
-            "rpc.aggregate": "uno",
-          }),
-        [WS_METHODS.unoTranscribeStreamStop]: (input) =>
-          observeRpcEffect(WS_METHODS.unoTranscribeStreamStop, stopUnoAudioStream(input), {
-            "rpc.aggregate": "uno",
-          }),
         [WS_METHODS.unoDescribeVideo]: (input) =>
           observeRpcEffect(WS_METHODS.unoDescribeVideo, describeUnoVideo(input), {
             "rpc.aggregate": "uno",
@@ -3144,6 +3132,7 @@ export const makeWsRpcHandlersLayer = (
     Layer.merge(ChatRequestsRpcLayer),
     Layer.merge(TeamRpcLayer),
     Layer.merge(PullRequestsRpcLayer),
+    Layer.merge(TranscriptionStreamRpcLayer),
     Layer.provide(
       SourceControlDiscoveryLayer.layer.pipe(
         Layer.provide(

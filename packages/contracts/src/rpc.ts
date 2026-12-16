@@ -2859,6 +2859,13 @@ export const WsPullRequestsRpcGroup = RpcGroup.make(
   WsPullRequestsUnlinkRpc,
 );
 
+/** Live voice dictation streaming, apart from the main group to keep WsMainRpcGroup below TS recursion limits. */
+export const WsTranscriptionStreamRpcGroup = RpcGroup.make(
+  WsUnoTranscribeStreamSessionRpc,
+  WsUnoTranscribeStreamAudioRpc,
+  WsUnoTranscribeStreamStopRpc,
+);
+
 export const WsMainRpcGroup = RpcGroup.make(
   WsServerGetConfigRpc,
   WsServerProbeRpc,
@@ -3016,9 +3023,6 @@ export const WsMainRpcGroup = RpcGroup.make(
   WsUnoVideoGetDigestRpc,
   WsUnoVideoPackDigestRpc,
   WsUnoTranscribeAudioRpc,
-  WsUnoTranscribeStreamSessionRpc,
-  WsUnoTranscribeStreamAudioRpc,
-  WsUnoTranscribeStreamStopRpc,
   WsUnoDescribeVideoRpc,
   WsSourceControlLookupRepositoryRpc,
   WsSourceControlCloneRepositoryRpc,
@@ -3106,4 +3110,5 @@ export const WsRpcGroup = WsMainRpcGroup.merge(
   WsTeamRpcGroup,
   WsComputersRpcGroup,
   WsPullRequestsRpcGroup,
+  WsTranscriptionStreamRpcGroup,
 );

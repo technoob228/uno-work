@@ -387,12 +387,14 @@ export const runUnoTranscriptionStream = (options: {
     ),
   );
 
-export const streamUnoAudio = (
+export const streamUnoAudioWithSettings = (
+  serverSettings: {
+    readonly getSettings: Effect.Effect<{ readonly uno: { readonly apiKey: string } }, unknown>;
+  },
   input: UnoTranscribeStreamSessionInput,
-): Stream.Stream<UnoTranscribeStreamEvent, UnoTranscriptionError, ServerSettingsService> =>
+): Stream.Stream<UnoTranscribeStreamEvent, UnoTranscriptionError> =>
   Stream.unwrap(
     Effect.gen(function* () {
-      const serverSettings = yield* ServerSettingsService;
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
           () =>
@@ -410,6 +412,16 @@ export const streamUnoAudio = (
         });
       }
       return runUnoTranscriptionStream({ apiKey, input });
+    }),
+  );
+
+export const streamUnoAudio = (
+  input: UnoTranscribeStreamSessionInput,
+): Stream.Stream<UnoTranscribeStreamEvent, UnoTranscriptionError, ServerSettingsService> =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsService;
+      return streamUnoAudioWithSettings(serverSettings, input);
     }),
   );
 
