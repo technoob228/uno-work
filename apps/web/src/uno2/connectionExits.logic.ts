@@ -59,13 +59,14 @@ export interface ConnectionExitRow {
 const DRIVER_OF_HARNESS: Readonly<Record<BotHarnessKind, string>> = {
   claude: "claudeAgent",
   codex: "codex",
-  gemini: "gemini",
+  antigravity: "antigravity",
+  gemini: "antigravity",
 };
 
 const DRIVER_OF_SOURCE: Readonly<Partial<Record<AISourceProvider, string>>> = {
   anthropic: "claudeAgent",
   openai: "codex",
-  gemini: "gemini",
+  gemini: "antigravity",
 };
 
 /** The driver a bot's harness (`claude` / `codex` / `gemini`) runs as. */
@@ -272,7 +273,13 @@ function harnessOfModel(model: string | undefined): BotHarnessKind | null {
   const slug = model?.trim().toLowerCase() ?? "";
   if (!slug) return null;
   if (/^(?:openai\/)?(?:gpt|o\d|codex)/.test(slug)) return "codex";
-  if (/^(?:google\/)?gemini/.test(slug)) return "gemini";
+  if (
+    /^(?:google\/|antigravity\/)?(?:gemini|antigravity)|carbon|hydrogen|orchestrator|\bneon\b/.test(
+      slug,
+    )
+  ) {
+    return "gemini";
+  }
   if (/claude|anthropic/.test(slug)) return "claude";
   return null;
 }

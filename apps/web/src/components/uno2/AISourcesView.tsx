@@ -26,7 +26,7 @@ import {
 } from "../../uno2/aiSetup.logic";
 import { useYourAi } from "../../uno2/useAiSetup";
 import { useAISourcesMutations } from "../../uno2/useUno2Data";
-import { ClaudeAI, Gemini, OpenAI, UnoIcon } from "../Icons";
+import { AntigravityIcon, ClaudeAI, OpenAI, UnoIcon } from "../Icons";
 import { Meter } from "../computer/computerUi";
 import { accountReachable, balanceQuery } from "../myuno/myUnoQueries";
 import { SettingsSection } from "../settings/settingsLayout";
@@ -51,7 +51,7 @@ export function ProviderLogo(props: { readonly family: AiFamily | "uno" | "key" 
     ) : props.family === "chatgpt" ? (
       <OpenAI className="size-4" />
     ) : props.family === "gemini" ? (
-      <Gemini className="size-4" />
+      <AntigravityIcon className="size-4" />
     ) : props.family === "uno" ? (
       <UnoIcon className="size-4" />
     ) : (
@@ -290,7 +290,7 @@ export function YourAISection(props: { readonly onAdd: (choice: ConnectChoice) =
           ) : yourAi.plans.length === 0 && yourAi.keys.length === 0 && !yourAi.isLoading ? (
             <Uno2Row
               testId="your-ai-empty"
-              title="Have Claude, ChatGPT or Gemini? Add it and Uno uses it first."
+              title="Have Claude, ChatGPT or Antigravity? Add it and Uno uses it first."
               trailing={
                 <TextAction onClick={() => props.onAdd("claude")} data-testid="your-ai-empty-add">
                   <PlusIcon />

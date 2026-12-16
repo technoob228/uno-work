@@ -226,7 +226,7 @@ describe("options, sources and the summary", () => {
       "Chats on Opus, hands work to Opus on Uno AI, hard problems go to Fable.",
     );
     expect(routingSummary({ chat: "neon", work: "neon", hard: "opus" }, BOTH_PLANS)).toBe(
-      "Chats on Neon, hands work to Neon on your Gemini plan, hard problems go to Opus.",
+      "Chats on Neon, hands work to Neon on your Antigravity plan, hard problems go to Opus.",
     );
   });
 
@@ -316,6 +316,8 @@ describe("a bot's own AI connection (one per bot, all three rows)", () => {
     expect(ruleHarness({ model: "gemini-2.5-pro" })).toBe("gemini");
     expect(ruleHarness({ model: "claude-opus-5-5" })).toBe("claude");
     expect(ruleHarness({ model: "something-else" })).toBe("claude");
+    expect(ruleHarness({ model: "gemini-4-neon-high" })).toBe("gemini");
+    expect(ruleHarness({ harness: "antigravity", model: NEON_MODEL_ID })).toBe("gemini");
     expect(ruleHarness({ harness: "gemini", model: NEON_MODEL_ID })).toBe("gemini");
   });
 });
@@ -327,11 +329,13 @@ describe("botWorkCaption (Home's quiet line)", () => {
     const fable = buildRoutingRules({ ...DEFAULT_ROUTING, work: "fable" }, [], CLAUDE_PLAN);
     expect(botWorkCaption(fable, NO_AI_PLANS)).toBe("Fable 5.2 · Uno AI");
     const neon = buildRoutingRules({ ...DEFAULT_ROUTING, work: "neon" }, [], BOTH_PLANS);
-    expect(botWorkCaption(neon, BOTH_PLANS)).toBe("Neon · Gemini plan");
+    expect(botWorkCaption(neon, BOTH_PLANS)).toBe("Neon · Antigravity plan");
   });
 
   it("never says Sonnet: an old Sonnet rule reads as Opus", () => {
-    const rules: BotRoutingRule[] = [{ task_type: "work", tier: "coder", model: "claude-sonnet-4.5" }];
+    const rules: BotRoutingRule[] = [
+      { task_type: "work", tier: "coder", model: "claude-sonnet-4.5" },
+    ];
     expect(botWorkCaption(rules, CLAUDE_PLAN)).not.toMatch(/sonnet/i);
   });
 });

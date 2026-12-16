@@ -35,7 +35,8 @@ export const TASK_STATUS_LABEL: Readonly<Record<BotTask["status"], string>> = {
 };
 
 const PROVIDER_NAMES: Readonly<Record<string, string>> = {
-  gemini: "Gemini",
+  gemini: "Antigravity",
+  antigravity: "Antigravity",
   anthropic: "Claude",
   openai: "OpenAI",
   openrouter: "OpenRouter",
@@ -58,6 +59,9 @@ export function friendlyModelLabel(model?: string): string | null {
   const neon = m.match(/neon[-_ ]?(\d+)[.-](\d+)/);
   if (neon) return `Neon ${neon[1]}.${neon[2]}`;
   if (m.includes("neon")) return "Neon";
+  if (m.includes("carbon")) return "Carbon";
+  if (m.includes("hydrogen")) return "Hydrogen";
+  if (m.includes("orchestrator")) return "Orchestrator";
   if (m.includes("claude")) return "Claude";
   if (m.includes("gemini")) return "Gemini";
   const gpt = m.match(/gpt[-_ ]?(\d+(?:\.\d+)?(?:[-_ ][a-z]+)?)/);

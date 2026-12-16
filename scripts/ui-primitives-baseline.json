@@ -255,7 +255,6 @@
     "components/sidebar/SidebarAppServers.tsx": 4,
     "components/sidebar/SidebarAppsList.tsx": 1,
     "components/sidebar/SidebarAssistants.tsx": 1,
-    "components/sidebar/SidebarChrome.tsx": 1,
     "components/sidebar/SidebarDAccountButton.tsx": 1,
     "components/sidebar/SidebarDChatsBar.tsx": 1,
     "components/sidebar/SidebarDComputers.tsx": 2,

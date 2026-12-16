@@ -144,7 +144,7 @@ export type BotRoutingTier = "voice" | "coder" | "deep";
 /** Where a background task runs: a personal AI plan's own tool, or Uno's cloud. */
 export type BotTaskExecutor = "spark" | "native_harness";
 
-export type BotHarnessKind = "claude" | "codex" | "gemini";
+export type BotHarnessKind = "claude" | "codex" | "antigravity" | "gemini";
 
 export type BotRoutingEffort = "low" | "medium" | "high" | "max";
 

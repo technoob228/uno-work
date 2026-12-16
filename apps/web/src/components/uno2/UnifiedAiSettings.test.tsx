@@ -208,7 +208,7 @@ describe("Settings → AI: one screen, three parts", () => {
     const html = render(<UnifiedAiSettings />);
     expect(html).toContain("Claude");
     expect(html).toContain("misha@getuno.xyz");
-    expect(html).toContain("Gemini");
+    expect(html).toContain("Antigravity");
     expect(html).toContain("Ready · Signed in on uno-work");
     expect(html).not.toContain('data-testid="your-ai-empty"');
     // Picked by Uno: the Claude plan works; talking is each bot's own, not here.
