@@ -446,10 +446,11 @@ export function sourcePlaceLine(source: AISource, computers: readonly HostComput
  */
 export function planLimitsProviderOf(
   source: Pick<AISource, "provider" | "kind">,
-): "claude" | "chatgpt" | null {
+): "claude" | "chatgpt" | "antigravity" | null {
   if (source.kind === "api_key") return null;
   if (source.provider === "anthropic") return "claude";
   if (source.provider === "openai") return "chatgpt";
+  if (source.provider === "gemini") return "antigravity";
   return null;
 }
 

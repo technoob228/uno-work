@@ -90,11 +90,15 @@ export function startConnector(
 }
 
 export function disconnectConnector(
-  input: EnvironmentScoped & { readonly provider: ConnectorProvider },
+  input: EnvironmentScoped & {
+    readonly provider: ConnectorProvider;
+    readonly account?: string | null;
+  },
 ): Promise<{ readonly ok: boolean }> {
+  const query = input.account ? `?account=${encodeURIComponent(input.account)}` : "";
   return environmentFetchJson({
     environmentId: input.environmentId,
-    pathname: `/api/manager/connectors/${input.provider}`,
+    pathname: `/api/manager/connectors/${input.provider}${query}`,
     method: "DELETE",
   });
 }

@@ -54,6 +54,7 @@ const HOUR_MS = 60 * 60_000;
 export const PLAN_PROVIDER_NAME: Readonly<Record<PlanProvider, string>> = {
   claude: "Claude",
   chatgpt: "ChatGPT",
+  antigravity: "Antigravity",
 };
 
 /** The first wall ahead; on a tie the whole plan's, it says more than one model's. */
@@ -314,7 +315,7 @@ export function poolPlans(
       }
     }
   }
-  const providers: PlanProvider[] = ["claude", "chatgpt"];
+  const providers: PlanProvider[] = ["claude", "chatgpt", "antigravity"];
   return providers.flatMap((provider): PooledPlan[] => {
     const accounts = [...byKey.values()]
       .filter((entry) => entry.account.provider === provider)

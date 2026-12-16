@@ -471,3 +471,66 @@ describe("makeMacClaudeKeychain", () => {
     expect(await keychain.read()).toEqual({ raw: '{"claudeAiOauth":{}}', blocked: false });
   });
 });
+
+describe("Antigravity plan limits", () => {
+  it("reads Antigravity usage windows via the injected agy hook and caches them", async () => {
+    let clock = T0;
+    const antigravityUsage = vi.fn(async () => ({
+      status: "SUCCESS",
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              buckets: [
+                {
+                  id: "gemini-5h",
+                  window: "5h",
+                  remaining_fraction: 0.9,
+                  reset_time: "2026-10-28T23:00:00Z",
+                },
+                {
+                  id: "gemini-weekly",
+                  window: "weekly",
+                  remaining_fraction: 0.8,
+                  reset_time: "2026-11-03T18:00:00Z",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    }));
+    const cacheFile = path.join(
+      await mkdtemp(path.join(os.tmpdir(), "plan-limits-agy-")),
+      "plan-limits.json",
+    );
+    const reader = await openPlanLimitsReader({
+      cacheFile,
+      keychain: null,
+      readText: async () => null,
+      antigravityUsage,
+      now: () => clock,
+    });
+    const result = await reader.read({ homes: HOMES });
+    expect(result.accounts).toEqual([
+      {
+        id: "antigravity:default",
+        provider: "antigravity",
+        windows: [
+          expect.objectContaining({ id: "gemini-5h", kind: "session", usedPercent: 10 }),
+          expect.objectContaining({ id: "gemini-weekly", kind: "weekly", usedPercent: 20 }),
+        ],
+        checkedAt: new Date(T0).toISOString(),
+      },
+    ]);
+    expect(antigravityUsage).toHaveBeenCalledTimes(1);
+    clock += PLAN_LIMITS_MAX_AGE_MS - 1;
+    await reader.read({ homes: HOMES });
+    expect(antigravityUsage).toHaveBeenCalledTimes(1);
+    clock += 1;
+    await reader.read({ homes: HOMES });
+    expect(antigravityUsage).toHaveBeenCalledTimes(2);
+  });
+});

@@ -189,6 +189,11 @@ export const UnoBox = Schema.Struct({
    */
   lastActiveAt: Schema.optional(Schema.NullOr(Schema.String)),
   /**
+   * True when the box's economy auto-sleep is explicitly turned off
+   * (`economy.enabled === false`, not locked): a persistent always-on computer.
+   */
+  alwaysOn: Schema.optional(Schema.Boolean),
+  /**
    * The account's own service machine (console `role` `harness` /
    * `harness_hands`, or `host_kind: "token_vm"`): where AI plans sign in and
    * tasks run, never one of the person's computers. Absent = a computer.

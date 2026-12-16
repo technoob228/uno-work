@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { ConnectedComputer } from "../../uno2/types";
 
-const summary = vi.hoisted(() => ({ computers: [] as unknown[] }));
+const summary = vi.hoisted(() => ({ computers: [] as unknown[], ephemeralRunningCount: 0 }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 
@@ -18,9 +18,14 @@ vi.mock("../../uno2/useUno2Computers", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../uno2/useUno2Computers")>()),
   useConnectedComputersSummary: () => ({
     computers: summary.computers,
-    ephemeralRunningCount: 0,
+    ephemeralRunningCount: summary.ephemeralRunningCount,
     archivedCount: 0,
   }),
+}));
+
+vi.mock("../../uno2/useUno2Data", () => ({
+  useFluidBots: () => ({ bots: [] }),
+  useAllBotTasksMap: () => ({ data: undefined }),
 }));
 
 vi.mock("../computer/home/ComputersOverview", () => ({
@@ -54,8 +59,14 @@ const SUBSCRIPTION = {
   diskGbOverride: null,
 };
 
-const { AccountResourcesWidget, knownBars, planResourceBars, resourceComputers, RESOURCES_MAX_ROWS } =
-  await import("./AccountResourcesWidget");
+const {
+  AccountResourcesWidget,
+  knownBars,
+  planResourceBars,
+  resourceComputers,
+  RESOURCES_MAX_ROWS,
+  summarizeTemporaryComputeToday,
+} = await import("./AccountResourcesWidget");
 const { appMenuItems, findAppTile, programTileActions } = await import("./AppActions");
 
 function computer(id: string, extra: Partial<ConnectedComputer> = {}): ConnectedComputer {
@@ -154,7 +165,69 @@ describe("Resources on Home", () => {
     const client = new QueryClient();
     expect(render(<AccountResourcesWidget />, client)).toContain("+2 more");
     summary.computers = [];
+    summary.ephemeralRunningCount = 0;
     expect(render(<AccountResourcesWidget />, client)).toContain("No computers connected");
+  });
+
+  it("marks Always on persistent computers and summarizes today's temporary compute runs", () => {
+    const nowMs = Date.parse("2026-12-16T15:00:00Z");
+    const today = summarizeTemporaryComputeToday({
+      ephemeralRunningCount: 1,
+      nowMs,
+      tasksByBot: {
+        cooper: [
+          {
+            id: "t1",
+            bot_id: "cooper",
+            title: "Cloud check",
+            mode: "micro",
+            status: "done",
+            role_tier: "coder",
+            target_hand: "ephemeral",
+            rules: [],
+            summary: "",
+            created_at: "2026-12-16T10:00:00Z",
+            updated_at: "2026-12-16T10:02:00Z",
+          },
+          {
+            id: "t2",
+            bot_id: "cooper",
+            title: "Running cloud task",
+            mode: "micro",
+            status: "running",
+            role_tier: "coder",
+            target_hand: "spark",
+            rules: [],
+            summary: "",
+            created_at: "2026-12-16T14:55:00Z",
+            updated_at: "2026-12-16T14:59:00Z",
+          },
+          {
+            id: "t3",
+            bot_id: "cooper",
+            title: "Persistent computer task",
+            mode: "micro",
+            status: "done",
+            role_tier: "coder",
+            target_hand: "computer:395",
+            rules: [],
+            summary: "",
+            created_at: "2026-12-16T12:00:00Z",
+            updated_at: "2026-12-16T12:05:00Z",
+          },
+        ],
+      },
+    });
+    expect(today).toEqual({ runsToday: 2, activeNow: 1, text: "1 active · 2 today" });
+
+    summary.computers = [computer("vpn-box", { alwaysOn: true })];
+    summary.ephemeralRunningCount = 2;
+    const client = new QueryClient();
+    const html = render(<AccountResourcesWidget />, client);
+    expect(html).toContain("Always on");
+    expect(html).toContain('data-testid="resources-on-demand"');
+    expect(html).toContain("2 active now");
+    summary.ephemeralRunningCount = 0;
   });
 });
 

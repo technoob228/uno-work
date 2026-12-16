@@ -32,7 +32,8 @@
  */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import os from "node:os";
 import nodePath from "node:path";
 
 import { planProviderForDriver } from "@t3tools/shared/planLimitRules";
@@ -44,10 +45,15 @@ import type {
   ServerSettings,
 } from "@t3tools/contracts";
 
+import {
+  antigravityProcessEnvironment,
+  probeAntigravityAuth,
+} from "../provider/acp/AntigravityAcpSupport.ts";
 import { accountFolderOf } from "../provider/providerAccounts.ts";
 import { agentHomes } from "../skills/skillScan.ts";
 
 import {
+  antigravityUsageWindows,
   chatgptPlanLabel,
   claudePlanLabel,
   claudeUsageWindows,
@@ -258,7 +264,58 @@ export function parsePlanLimitsCache(raw: unknown): Map<string, LastGood> {
 
 type Credential =
   | { readonly kind: "claude"; readonly value: ClaudeCredential; readonly plan?: string }
-  | { readonly kind: "chatgpt"; readonly value: CodexCredential };
+  | { readonly kind: "chatgpt"; readonly value: CodexCredential }
+  | { readonly kind: "antigravity"; readonly store: "file" | "keyring" };
+
+async function resolveAgyBinary(): Promise<string | null> {
+  const candidates = [
+    process.env.AGY_BIN?.trim(),
+    nodePath.join(os.homedir(), ".local", "bin", "agy"),
+    "/opt/homebrew/bin/agy",
+    "/usr/local/bin/agy",
+  ].filter((item): item is string => Boolean(item));
+  for (const candidate of candidates) {
+    try {
+      await access(candidate);
+      return candidate;
+    } catch {
+      // try next candidate
+    }
+  }
+  return "agy";
+}
+
+function execAgyUsageJson(store: "file" | "keyring"): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    void resolveAgyBinary().then((bin) => {
+      if (!bin) {
+        reject(new Error("agy not found"));
+        return;
+      }
+      execFile(
+        bin,
+        ["usage", "--json"],
+        {
+          timeout: HTTP_TIMEOUT_MS,
+          maxBuffer: 256 * 1024,
+          windowsHide: true,
+          env: antigravityProcessEnvironment(process.env, { store }),
+        },
+        (error, stdout) => {
+          if (error) {
+            reject(error);
+            return;
+          }
+          try {
+            resolve(JSON.parse(String(stdout)));
+          } catch (parseErr) {
+            reject(parseErr);
+          }
+        },
+      );
+    });
+  });
+}
 
 interface SignIn {
   readonly id: string;
@@ -288,6 +345,8 @@ export interface PlanLimitsReaderDeps {
   readonly readText?: (path: string) => Promise<string | null>;
   readonly fetch?: typeof fetch;
   readonly now?: () => number;
+  /** Optional hook for Antigravity `agy usage --json` (defaults to local CLI when signed in). */
+  readonly antigravityUsage?: (() => Promise<unknown>) | null;
 }
 
 export interface PlanLimitsReadInput {
@@ -402,15 +461,44 @@ export async function openPlanLimitsReader(deps: PlanLimitsReaderDeps) {
     };
   };
 
+  const antigravitySignIn = async (): Promise<SignIn | null> => {
+    // When tests mock `readText` without an explicit Antigravity hook, stay isolated from host CLI.
+    if (deps.antigravityUsage === null || (deps.readText !== undefined && !deps.antigravityUsage)) {
+      return null;
+    }
+    if (deps.antigravityUsage) {
+      return {
+        id: "antigravity:default",
+        provider: "antigravity",
+        plan: undefined,
+        email: undefined,
+        credential: async () => ({ kind: "antigravity", store: "file" }),
+      };
+    }
+    const auth = await probeAntigravityAuth(process.env).catch(() => null);
+    if (!auth || auth.status !== "authenticated" || auth.type === "gemini-api-key") return null;
+    const store: "file" | "keyring" = auth.type === "google-file" ? "file" : "keyring";
+    return {
+      id: "antigravity:default",
+      provider: "antigravity",
+      plan: undefined,
+      email: undefined,
+      credential: async () => ({ kind: "antigravity", store }),
+    };
+  };
+
   /** Main sign-ins first: one account signed in twice counts once, as the main one. */
   const signIns = async (homes: PlanLimitsHomes): Promise<SignIn[]> => {
     const found = await Promise.all([
       claudeSignIn(homes).catch(() => null),
       chatgptSignIn(homes).catch(() => null),
+      antigravitySignIn().catch(() => null),
       ...(homes.accounts ?? []).map((second) =>
         (second.provider === "claude"
           ? claudeSignIn(homes, second)
-          : chatgptSignIn(homes, second)
+          : second.provider === "chatgpt"
+            ? chatgptSignIn(homes, second)
+            : Promise.resolve(null)
         ).catch(() => null),
       ),
     ]);
@@ -448,6 +536,18 @@ export async function openPlanLimitsReader(deps: PlanLimitsReaderDeps) {
   };
 
   const fetchUsage = async (credential: Credential): Promise<Fetched> => {
+    if (credential.kind === "antigravity") {
+      try {
+        const raw = deps.antigravityUsage
+          ? await deps.antigravityUsage()
+          : await execAgyUsageJson(credential.store);
+        const windows = antigravityUsageWindows(raw);
+        if (!windows) return { ok: false, problem: "unexpected" };
+        return { ok: true, windows };
+      } catch {
+        return { ok: false, problem: "unreachable" };
+      }
+    }
     const expiresAt = credential.value.expiresAt;
     if (expiresAt !== null && expiresAt <= now()) return { ok: false, problem: "expired" };
     if (credential.kind === "claude") {

@@ -60,8 +60,8 @@ export function describeComputer(
 ): string {
   const place =
     computer.kind === "cloud_vm"
-      ? computer.isHarnessHost
-        ? "Always-On"
+      ? computer.alwaysOn || computer.isHarnessHost
+        ? "Cloud · Always on"
         : "Cloud computer"
       : computer.kind === "vps"
         ? "External VPS"

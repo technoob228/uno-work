@@ -27,7 +27,8 @@ import { cn } from "../../lib/utils";
 import { canReadLive, computerState } from "../../uno2/computerState.logic";
 import { useInvisibleBaseHost } from "../../uno2/useCloudSession";
 import { isInvisibleBaseHost, useConnectedComputersSummary } from "../../uno2/useUno2Computers";
-import type { ConnectedComputer } from "../../uno2/types";
+import { useAllBotTasksMap, useFluidBots } from "../../uno2/useUno2Data";
+import type { BotTask, ConnectedComputer } from "../../uno2/types";
 import { dotClass, statusWords, useLive } from "../computer/home/ComputersOverview";
 import { accountReachable, subscriptionQuery } from "../myuno/myUnoQueries";
 import { LoadBars } from "./ComputerLoadBars";
@@ -70,6 +71,76 @@ export function knownBars(
   );
 }
 
+const TEMPORARY_HANDS = new Set(["", "ephemeral", "spark", "token-vm"]);
+
+function isTemporaryCloudTask(task: Pick<BotTask, "target_hand">): boolean {
+  const hand = (task.target_hand ?? "").trim().toLowerCase();
+  return TEMPORARY_HANDS.has(hand);
+}
+
+function isSameLocalDay(iso: string | null | undefined, nowMs: number): boolean {
+  if (!iso) return false;
+  const at = Date.parse(iso);
+  if (!Number.isFinite(at)) return false;
+  const a = new Date(at);
+  const b = new Date(nowMs);
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
+export interface TemporaryComputeToday {
+  readonly runsToday: number;
+  readonly activeNow: number;
+  readonly text: string;
+}
+
+/**
+ * Today's temporary/on-demand cloud activity (never listed as persistent
+ * computers — shown as one quiet usage row above Plan).
+ */
+export function summarizeTemporaryComputeToday(input: {
+  readonly tasksByBot: Readonly<Record<string, readonly BotTask[]>> | undefined;
+  readonly ephemeralRunningCount: number;
+  readonly nowMs?: number;
+}): TemporaryComputeToday {
+  const nowMs = input.nowMs ?? Date.now();
+  let runsToday = 0;
+  let runningCloudTasks = 0;
+  for (const tasks of Object.values(input.tasksByBot ?? {})) {
+    for (const task of tasks) {
+      if (!isTemporaryCloudTask(task)) continue;
+      const running = task.status === "running" || task.status === "queued";
+      if (running) runningCloudTasks += 1;
+      if (
+        running ||
+        isSameLocalDay(task.created_at, nowMs) ||
+        isSameLocalDay(task.updated_at, nowMs)
+      ) {
+        runsToday += 1;
+      }
+    }
+  }
+  const activeNow = Math.max(input.ephemeralRunningCount, runningCloudTasks);
+  const effectiveRuns = Math.max(runsToday, activeNow);
+  const text =
+    activeNow > 0 && effectiveRuns > activeNow
+      ? `${activeNow} active · ${effectiveRuns} today`
+      : activeNow > 0
+        ? `${activeNow} active now`
+        : effectiveRuns > 0
+          ? `${effectiveRuns} ${effectiveRuns === 1 ? "run" : "runs"} today`
+          : "0 runs today";
+  return { runsToday: effectiveRuns, activeNow, text };
+}
+
+function withAlwaysOnWord(word: string | null, computer: ConnectedComputer): string | null {
+  if (!computer.alwaysOn) return word;
+  return word ? `${word} · Always on` : "Always on";
+}
+
 function Name(props: {
   readonly dot: string;
   readonly name: string;
@@ -94,12 +165,13 @@ function Name(props: {
 function LiveComputerRow(props: { readonly computer: ConnectedComputer }) {
   const live = useLive(props.computer.environmentId as EnvironmentId);
   const state = computerState({ status: props.computer.status, strained: live.strained });
+  const baseWords = live.up ? state.word : statusWords(live);
   return (
     <span className={ROW_CLASS} data-testid={`resources-computer-${props.computer.id}`}>
       <Name
         dot={dotClass(live, false)}
         name={props.computer.name}
-        words={live.up ? state.word : statusWords(live)}
+        words={withAlwaysOnWord(baseWords, props.computer)}
       />
       {live.up ? (
         <LoadBars
@@ -119,7 +191,11 @@ function QuietComputerRow(props: { readonly computer: ConnectedComputer }) {
   const state = computerState({ status: props.computer.status });
   return (
     <span className={ROW_CLASS} data-testid={`resources-computer-${props.computer.id}`}>
-      <Name dot={state.dot} name={props.computer.name} words={state.word} />
+      <Name
+        dot={state.dot}
+        name={props.computer.name}
+        words={withAlwaysOnWord(state.word, props.computer)}
+      />
     </span>
   );
 }
@@ -130,6 +206,33 @@ function ComputerRow(props: { readonly computer: ConnectedComputer }) {
     <LiveComputerRow computer={computer} />
   ) : (
     <QuietComputerRow computer={computer} />
+  );
+}
+
+function OnDemandRow(props: { readonly ephemeralRunningCount: number }) {
+  const reachable = accountReachable();
+  const { bots } = useFluidBots({ enabled: reachable });
+  const tasksQuery = useAllBotTasksMap(bots);
+  const summary = summarizeTemporaryComputeToday({
+    tasksByBot: tasksQuery.data,
+    ephemeralRunningCount: props.ephemeralRunningCount,
+  });
+  if (summary.activeNow === 0 && summary.runsToday === 0 && bots.length === 0) return null;
+  return (
+    <span className={ROW_CLASS} data-testid="resources-on-demand">
+      <span className="flex min-w-0 grow basis-48 items-center gap-2">
+        <span
+          aria-hidden
+          className={cn(
+            "size-1.5 shrink-0 rounded-full",
+            summary.activeNow > 0 ? "bg-emerald-500" : "bg-transparent",
+          )}
+        />
+        <span className="truncate font-medium text-foreground">On-demand</span>
+        <span className="min-w-0 truncate text-2xs text-muted-foreground">Today</span>
+      </span>
+      <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">{summary.text}</span>
+    </span>
   );
 }
 
@@ -176,7 +279,7 @@ export function AccountResourcesWidget(
 ) {
   const inFrame = props.inFrame === true;
   const navigate = useNavigate();
-  const { computers } = useConnectedComputersSummary();
+  const { computers, ephemeralRunningCount } = useConnectedComputersSummary();
   const isBaseHost = useInvisibleBaseHost();
   const shown = resourceComputers(computers, isBaseHost);
   const rows = shown.slice(0, RESOURCES_MAX_ROWS);
@@ -220,6 +323,7 @@ export function AccountResourcesWidget(
           {more > 0 ? (
             <span className="py-2 text-2xs text-muted-foreground">+{more} more</span>
           ) : null}
+          <OnDemandRow ephemeralRunningCount={ephemeralRunningCount} />
           <PlanRow computerCount={shown.length} />
         </span>
       </button>

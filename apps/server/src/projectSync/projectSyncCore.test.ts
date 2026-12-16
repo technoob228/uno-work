@@ -325,6 +325,45 @@ describe("on by default", { timeout: 120_000 }, () => {
     laptop.core.stop();
   });
 
+  it("auto-enables cloud sync for any newly added project folder, while skipping unsafe OS folders", async () => {
+    const { vault } = memoryVault();
+    const laptop = computer("laptop", vault);
+    await laptop.core.status();
+
+    const customDir = path.join(laptop.home, "code", "landing");
+    fs.mkdirSync(customDir, { recursive: true });
+    fs.writeFileSync(path.join(customDir, "index.html"), "hello\n");
+    laptop.projects.push({
+      id: "p-custom-1",
+      title: "landing",
+      workspaceRoot: customDir,
+      createdAt: later(),
+    });
+
+    const downloadsDir = path.join(laptop.home, "Downloads");
+    fs.mkdirSync(downloadsDir, { recursive: true });
+    laptop.projects.push({
+      id: "p-downloads-1",
+      title: "Downloads",
+      workspaceRoot: downloadsDir,
+      createdAt: later(),
+    });
+
+    const homeId = "p-home-1";
+    laptop.projects.push({
+      id: homeId,
+      title: "Home",
+      workspaceRoot: laptop.home,
+      createdAt: later(),
+    });
+
+    await laptop.core.adoptNewProjects();
+    expect((await laptop.core.entry("p-custom-1")).enabled).toBe(true);
+    expect((await laptop.core.entry("p-downloads-1")).enabled).toBe(false);
+    expect((await laptop.core.entry(homeId)).enabled).toBe(false);
+    laptop.core.stop();
+  });
+
   it("what the person turned off stays off", async () => {
     const { vault } = memoryVault();
     const laptop = computer("laptop", vault);
