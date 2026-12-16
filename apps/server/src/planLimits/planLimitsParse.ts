@@ -470,3 +470,78 @@ export function codexUsage(json: unknown, nowMs: number): CodexUsage | null {
   }
   return { windows: sortPlanWindows(windows), planType, email: text(body.email) };
 }
+
+/**
+ * Antigravity CLI (`agy usage --json`) → PlanLimitsWindow[].
+ *
+ * `command.data.groups[]`:
+ *   - "Gemini Models" → plan-wide 5-hour + Weekly windows (no scope);
+ *   - secondary groups (e.g. "Claude and GPT models") → scoped windows
+ *     (`scope: "Claude & GPT"`).
+ * `remaining_fraction` is 0..1 → `usedPercent = (1 - remaining_fraction) * 100`.
+ */
+export function antigravityUsageWindows(raw: unknown): ReadonlyArray<PlanLimitsWindow> | null {
+  const root = asObject(raw);
+  const cmd = asObject(root?.command);
+  const data = asObject(cmd?.data);
+  const groups = Array.isArray(data?.groups) ? data.groups : null;
+  if (!groups) return null;
+
+  const windows: PlanLimitsWindow[] = [];
+  const seen = new Set<string>();
+
+  for (const rawGroup of groups) {
+    const group = asObject(rawGroup);
+    if (!group) continue;
+    const groupName = text(group.name) ?? "";
+    const isPrimary = /gemini/i.test(groupName);
+    const scope = isPrimary
+      ? undefined
+      : groupName
+          .replace(/\s+models?$/i, "")
+          .replace(/\s+and\s+/i, " & ")
+          .trim() || undefined;
+    const buckets = Array.isArray(group.buckets) ? group.buckets : [];
+    for (const rawBucket of buckets) {
+      const bucket = asObject(rawBucket);
+      if (!bucket) continue;
+      const remaining = finite(bucket.remaining_fraction);
+      if (remaining === undefined) continue;
+      const usedPercent = clampPercent(Math.round((1 - remaining) * 1000) / 10);
+      const windowRaw = (text(bucket.window) ?? "").toLowerCase();
+      const kind: PlanLimitsWindow["kind"] =
+        windowRaw === "5h" || windowRaw === "session"
+          ? "session"
+          : windowRaw === "weekly" || windowRaw === "7d"
+            ? "weekly"
+            : windowRaw === "monthly"
+              ? "monthly"
+              : "other";
+      const windowDurationMins =
+        kind === "session"
+          ? SESSION_MINS
+          : kind === "weekly"
+            ? WEEK_MINS
+            : kind === "monthly"
+              ? MONTH_MINS
+              : undefined;
+      const id = text(bucket.id) ?? slug(`${scope ?? "antigravity"}_${kind}`);
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const resetsAt = isoFromString(bucket.reset_time);
+      const baseLabel =
+        kind === "session" ? "5-hour" : kind === "weekly" ? "Weekly" : (text(bucket.name) ?? "Limit");
+      windows.push({
+        id,
+        kind,
+        label: scope ? `${baseLabel} · ${scope}` : baseLabel,
+        usedPercent,
+        ...(windowDurationMins !== undefined ? { windowDurationMins } : {}),
+        ...(resetsAt !== undefined ? { resetsAt } : {}),
+        ...(scope !== undefined ? { scope } : {}),
+      });
+    }
+  }
+
+  return windows.length > 0 ? sortPlanWindows(windows) : null;
+}

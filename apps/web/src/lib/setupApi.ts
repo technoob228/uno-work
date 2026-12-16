@@ -189,12 +189,16 @@ export async function startConnector(
 }
 
 export async function disconnectConnector(
-  input: EnvironmentScoped & { readonly provider: ConnectorProvider },
+  input: EnvironmentScoped & {
+    readonly provider: ConnectorProvider;
+    readonly account?: string | null;
+  },
 ): Promise<{ readonly ok: boolean }> {
+  const query = input.account ? `?account=${encodeURIComponent(input.account)}` : "";
   try {
     return await environmentFetchJson<{ readonly ok: boolean }>({
       environmentId: input.environmentId,
-      pathname: `/api/manager/connectors/${input.provider}`,
+      pathname: `/api/manager/connectors/${input.provider}${query}`,
       method: "DELETE",
     });
   } catch (error) {
@@ -203,7 +207,7 @@ export async function disconnectConnector(
     }
     await accountRequest(
       "DELETE",
-      `/api/v1/work/connectors/${encodeURIComponent(input.provider)}`,
+      `/api/v1/work/connectors/${encodeURIComponent(input.provider)}${query}`,
     );
     return { ok: true };
   }

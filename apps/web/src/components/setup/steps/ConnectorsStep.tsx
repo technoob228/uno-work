@@ -1032,11 +1032,17 @@ export function useConnectorActions(environmentId: ReturnType<typeof usePrimaryE
   const connectors = useConnectors(environmentId);
   const [pending, setPending] = useState<{
     provider: ConnectorProvider;
+    account?: string | null;
     action: "connect" | "disconnect";
   } | null>(null);
-  const byProvider = new Map(
-    (connectors.data?.connectors ?? []).map((connector) => [connector.provider, connector]),
-  );
+  const byProvider = new Map<ConnectorProvider, SetupConnector>();
+  const byProviderAll = new Map<ConnectorProvider, SetupConnector[]>();
+  for (const connector of connectors.data?.connectors ?? []) {
+    if (!byProvider.has(connector.provider)) byProvider.set(connector.provider, connector);
+    const list = byProviderAll.get(connector.provider) ?? [];
+    list.push(connector);
+    byProviderAll.set(connector.provider, list);
+  }
 
   // While a consent window is open, look for the grant every two seconds: the
   // desktop app opens it in the system browser, which can't message back.
@@ -1078,18 +1084,18 @@ export function useConnectorActions(environmentId: ReturnType<typeof usePrimaryE
     }
   };
 
-  const disconnect = async (provider: ConnectorProvider) => {
+  const disconnect = async (provider: ConnectorProvider, account?: string | null) => {
     if (!environmentId) return;
-    setPending({ provider, action: "disconnect" });
+    setPending({ provider, account: account ?? null, action: "disconnect" });
     try {
-      await disconnectConnector({ environmentId, provider });
+      await disconnectConnector({ environmentId, provider, ...(account ? { account } : {}) });
     } finally {
       await queryClient.invalidateQueries({ queryKey: CONNECTORS_KEY });
       setPending(null);
     }
   };
 
-  return { connectors, byProvider, pending, connect, disconnect };
+  return { connectors, byProvider, byProviderAll, pending, connect, disconnect };
 }
 
 /**
@@ -1118,7 +1124,7 @@ export function ConnectorsList(
   const scoped = props.environmentId != null && props.environmentId !== primaryEnvironmentId;
   const environmentId = props.environmentId ?? primaryEnvironmentId;
   const navigate = useNavigate();
-  const { connectors, byProvider, pending, connect, disconnect } =
+  const { connectors, byProvider, byProviderAll, pending, connect, disconnect } =
     useConnectorActions(environmentId);
   const githubConnector = byProvider.get("github");
   const githubViaMachine = connectors.isFetched && githubConnector?.available !== true;
@@ -1145,27 +1151,39 @@ export function ConnectorsList(
         {environmentId !== null && mailbox !== null ? (
           <AgentMailRow environmentId={environmentId} mailbox={mailbox} />
         ) : null}
-        {shownProviders(connectors.data?.connectors).map((meta, index) =>
-          meta.provider === "github" && githubViaMachine ? (
-            <GitHubAccountRow
-              key={meta.provider}
-              first={index === 0 && !mailShown}
-              environmentId={environmentId}
-            />
-          ) : (
-            <ProviderRow
-              key={meta.provider}
-              meta={meta}
-              connector={byProvider.get(meta.provider)}
-              first={index === 0 && !mailShown}
-              pending={pending?.provider === meta.provider ? pending.action : null}
-              onConnect={() => void connect(meta.provider)}
-              onDisconnect={() => void disconnect(meta.provider)}
-              onSignIn={signIn}
-              outdated={gate === "outdated"}
-            />
-          ),
-        )}
+        {shownProviders(connectors.data?.connectors).flatMap((meta, index) => {
+          if (meta.provider === "github" && githubViaMachine) {
+            return [
+              <GitHubAccountRow
+                key={meta.provider}
+                first={index === 0 && !mailShown}
+                environmentId={environmentId}
+              />,
+            ];
+          }
+          const entries = byProviderAll.get(meta.provider);
+          const rows = entries && entries.length > 0 ? entries : [undefined];
+          return rows.map((entry, entryIndex) => {
+            const isPendingRow =
+              pending?.provider === meta.provider &&
+              (pending.action === "connect" ||
+                !pending.account ||
+                pending.account === (entry?.account ?? null));
+            return (
+              <ProviderRow
+                key={entry?.account ? `${meta.provider}:${entry.account}` : meta.provider}
+                meta={meta}
+                connector={entry}
+                first={index === 0 && entryIndex === 0 && !mailShown}
+                pending={isPendingRow ? (pending?.action ?? null) : null}
+                onConnect={() => void connect(meta.provider)}
+                onDisconnect={() => void disconnect(meta.provider, entry?.account)}
+                onSignIn={signIn}
+                outdated={gate === "outdated"}
+              />
+            );
+          });
+        })}
         {showOwnServers ? <McpServers environmentId={environmentId} scoped={scoped} /> : null}
       </div>
     </AccountLevelCopy.Provider>

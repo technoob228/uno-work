@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  antigravityUsageWindows,
   chatgptPlanLabel,
   claudePlanLabel,
   claudeUsageWindows,
@@ -372,5 +373,99 @@ describe("sign-in files", () => {
     expect(parseCodexAuth(JSON.stringify({ OPENAI_API_KEY: "sk-x", tokens: null }))).toBeNull();
     expect(parseCodexAuth("not json")).toBeNull();
     expect(jwtClaims("opaque-token")).toBeNull();
+  });
+});
+
+describe("antigravityUsageWindows", () => {
+  it("parses agy usage --json groups into primary and scoped windows", () => {
+    const raw = {
+      status: "SUCCESS",
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              buckets: [
+                {
+                  id: "gemini-weekly",
+                  name: "Weekly Limit Remaining",
+                  window: "weekly",
+                  remaining_fraction: 0.9858,
+                  reset_time: "2026-12-23T11:39:17Z",
+                },
+                {
+                  id: "gemini-5h",
+                  name: "Five Hour Limit Remaining",
+                  window: "5h",
+                  remaining_fraction: 0.9455,
+                  reset_time: "2026-12-16T17:27:22Z",
+                },
+              ],
+            },
+            {
+              name: "Claude and GPT models",
+              buckets: [
+                {
+                  id: "3p-weekly",
+                  name: "Weekly Limit Remaining",
+                  window: "weekly",
+                  remaining_fraction: 0.9938,
+                  reset_time: "2026-12-20T15:26:59Z",
+                },
+                {
+                  id: "3p-5h",
+                  name: "Five Hour Limit Remaining",
+                  window: "5h",
+                  remaining_fraction: 1,
+                },
+              ],
+            },
+          ],
+        },
+      },
+    };
+    const windows = antigravityUsageWindows(raw);
+    expect(windows).toEqual([
+      {
+        id: "gemini-5h",
+        kind: "session",
+        label: "5-hour",
+        usedPercent: 5.4,
+        windowDurationMins: 300,
+        resetsAt: "2026-12-16T17:27:22.000Z",
+      },
+      {
+        id: "gemini-weekly",
+        kind: "weekly",
+        label: "Weekly",
+        usedPercent: 1.4,
+        windowDurationMins: 10080,
+        resetsAt: "2026-12-23T11:39:17.000Z",
+      },
+      {
+        id: "3p-5h",
+        kind: "session",
+        label: "5-hour · Claude & GPT",
+        usedPercent: 0,
+        windowDurationMins: 300,
+        scope: "Claude & GPT",
+      },
+      {
+        id: "3p-weekly",
+        kind: "weekly",
+        label: "Weekly · Claude & GPT",
+        usedPercent: 0.6,
+        windowDurationMins: 10080,
+        resetsAt: "2026-12-20T15:26:59.000Z",
+        scope: "Claude & GPT",
+      },
+    ]);
+  });
+
+  it("returns null on malformed or empty payloads", () => {
+    expect(antigravityUsageWindows(null)).toBeNull();
+    expect(antigravityUsageWindows({ status: "ERROR" })).toBeNull();
+    expect(antigravityUsageWindows({ command: { data: { groups: [] } } })).toBeNull();
   });
 });

@@ -538,7 +538,7 @@ describe("Your AI: one list, a row per account", () => {
     expect(planLimitsProviderOf({ provider: "anthropic", kind: "harness_host" })).toBe("claude");
     expect(planLimitsProviderOf({ provider: "openai", kind: "harness_host" })).toBe("chatgpt");
     expect(planLimitsProviderOf({ provider: "anthropic", kind: "api_key" })).toBeNull();
-    expect(planLimitsProviderOf({ provider: "gemini", kind: "harness_host" })).toBeNull();
+    expect(planLimitsProviderOf({ provider: "gemini", kind: "harness_host" })).toBe("antigravity");
     expect(
       planUsedPercent([
         { kind: "weekly", usedPercent: 80 },

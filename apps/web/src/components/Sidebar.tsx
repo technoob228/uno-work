@@ -4231,8 +4231,7 @@ export default function Sidebar() {
         {unoWorkV2 ? (
           <SidebarDHeader
             isElectron={isElectron}
-            compactNetwork
-            hideNetwork={!isElectron}
+            hideNetwork
           />
         ) : (
           <SidebarChromeHeader isElectron={isElectron} />
@@ -5334,8 +5333,8 @@ export default function Sidebar() {
           <SidebarDHeader
             isElectron={isElectron}
             compactNetwork={unoWorkV2}
-            // 2.0 in a browser: the network lives in Settings → Network only (Misha 14.12).
-            hideNetwork={unoWorkV2 && !isElectron}
+            // Work 2.0: Network lives in Settings → Network (keeps sidebar header uncluttered).
+            hideNetwork={unoWorkV2}
           />
           {unoWorkV2 ? (
             <>

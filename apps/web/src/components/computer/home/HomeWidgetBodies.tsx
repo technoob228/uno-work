@@ -521,7 +521,7 @@ export function PlanLimitsWidget({ environmentId }: { environmentId: Environment
       <p className="text-xs text-muted-foreground">
         {query.isError
           ? "Couldn't read limits just now."
-          : "Sign in to Claude or Codex to see your plan's limits here."}
+          : "Sign in to Claude, Codex or Antigravity to see your plan's limits here."}
       </p>
     );
   }

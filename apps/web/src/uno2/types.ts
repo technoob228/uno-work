@@ -943,6 +943,8 @@ export interface ConnectedComputer {
    * (`baseHosts.ts`); labels call it Uno cloud.
    */
   readonly serviceHost?: boolean;
+  /** Persistent cloud computer configured with economy auto-sleep turned off. */
+  readonly alwaysOn?: boolean;
   readonly environmentId?: string | null;
   readonly boxId?: number | null;
   /** Additional ids (e.g. local-helper computer id) folded into this same physical computer. */

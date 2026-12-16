@@ -51,7 +51,7 @@ export function parseUnoBox(raw: unknown): UnoBox | null {
     url: asNullableString(record["url"]),
     workMachine: record["work_machine"] === true || record["role"] === "work",
     ...withMachineClass(record["class"]),
-    ...withLastActive(record),
+    ...withEconomyMeta(record),
     ...(isServiceHostRecord(record) ? { serviceHost: true } : {}),
   };
 }
@@ -71,11 +71,19 @@ export function isServiceHostRecord(record: Record<string, unknown>): boolean {
   );
 }
 
-/** `economy.last_active_at`: when the person last used the box (absent on older consoles). */
-function withLastActive(record: Record<string, unknown>): { lastActiveAt?: string } {
+/** `economy.last_active_at` and whether auto-sleep is explicitly off (`alwaysOn`). */
+function withEconomyMeta(record: Record<string, unknown>): {
+  lastActiveAt?: string;
+  alwaysOn?: boolean;
+} {
   const economy = asRecord(record["economy"]);
-  const at = asNullableString(economy?.["last_active_at"]);
-  return at ? { lastActiveAt: at } : {};
+  if (!economy) return {};
+  const at = asNullableString(economy["last_active_at"]);
+  const alwaysOn = economy["enabled"] === false && economy["locked"] !== true;
+  return {
+    ...(at ? { lastActiveAt: at } : {}),
+    ...(alwaysOn ? { alwaysOn: true } : {}),
+  };
 }
 
 function withMachineClass(value: unknown): { machineClass?: UnoMachineClass } {

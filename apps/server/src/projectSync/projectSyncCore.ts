@@ -398,13 +398,66 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     path.resolve(expandHome(deps.home, project.workspaceRoot));
 
   /**
+   * Direct children of `~` that are OS bulk/system folders rather than projects
+   * (never auto-uploaded even if someone opens one by mistake).
+   */
+  const UNSAFE_HOME_CHILDREN = new Set([
+    "downloads",
+    "library",
+    "applications",
+    "movies",
+    "music",
+    "pictures",
+    "public",
+    "projects",
+    NO_PROJECT_FOLDER.toLowerCase(),
+  ]);
+
+  const SYSTEM_DIR_PREFIXES = [
+    "/etc",
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/system",
+    "/library",
+    "/applications",
+    "/proc",
+    "/sys",
+    "/dev",
+  ];
+
+  /**
    * A folder of its own right in ~/projects, or a chat without a project that
-   * became one (~/chats): what syncs without being asked.
+   * became one (~/chats): used for legacy "older projects" prompts.
    */
   const inProjectsFolder = (project: ProjectRef) => {
     const parent = path.dirname(folderOf(project));
     const home = path.resolve(deps.home);
     return parent === path.join(home, "projects") || parent === path.join(home, NO_PROJECT_FOLDER);
+  };
+
+  /**
+   * Any real folder added as a Project automatically gets Uno cloud sync
+   * (Unigit) without asking — excluding root, `$HOME` itself, hidden config
+   * dirs under `$HOME`, OS bulk folders (`~/Downloads`, `~/Library`, …), and
+   * system paths outside `$HOME`.
+   */
+  const isAutoSyncableFolder = (project: ProjectRef) => {
+    const dir = folderOf(project);
+    const home = path.resolve(deps.home);
+    if (!dir || dir === home || path.dirname(dir) === dir) return false;
+    const rel = path.relative(home, dir);
+    const insideHome = rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+    if (insideHome) {
+      const topSegment = rel.split(path.sep)[0] ?? "";
+      if (!topSegment || topSegment.startsWith(".")) return false;
+      if (rel === topSegment && UNSAFE_HOME_CHILDREN.has(topSegment.toLowerCase())) return false;
+      return true;
+    }
+    const lower = dir.toLowerCase();
+    return !SYSTEM_DIR_PREFIXES.some(
+      (prefix) => lower === prefix || lower.startsWith(`${prefix}/`),
+    );
   };
 
   /** Projects of this computer nobody decided about yet, by whether they came after `since`. */
@@ -414,11 +467,13 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
       (project) =>
         !store[project.id] &&
         !isAssistantProjectId(project.id) &&
-        !arriving.has(folderOf(project)) &&
-        inProjectsFolder(project),
+        !arriving.has(folderOf(project)),
     );
     const isNew = (project: ProjectRef) => Date.parse(project.createdAt ?? "") >= since;
-    return { fresh: open.filter(isNew), old: open.filter((project) => !isNew(project)) };
+    return {
+      fresh: open.filter((project) => isNew(project) && isAutoSyncableFolder(project)),
+      old: open.filter((project) => !isNew(project) && inProjectsFolder(project)),
+    };
   };
 
   const newEntry = (dir: string): Stored => ({

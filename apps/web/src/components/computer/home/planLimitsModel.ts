@@ -13,12 +13,14 @@ import { shortAgo } from "./homeModel";
 const PROVIDER_NAME: Record<PlanLimitsAccount["provider"], string> = {
   claude: "Claude",
   chatgpt: "ChatGPT",
+  antigravity: "Antigravity",
 };
 
 /** The agent that renews the sign-in when it runs. */
 const AGENT_NAME: Record<PlanLimitsAccount["provider"], string> = {
   claude: "Claude",
   chatgpt: "Codex",
+  antigravity: "Antigravity",
 };
 
 /** "Claude Max 20x", "ChatGPT Plus", "Claude". */

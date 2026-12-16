@@ -335,6 +335,7 @@ export function useConnectedComputersSummary(): ConnectedComputersSummary {
           environmentId: envId,
           boxId: row.box?.id ?? null,
           ...(row.box?.serviceHost === true ? { serviceHost: true } : {}),
+          ...(row.box?.alwaysOn === true ? { alwaysOn: true } : {}),
           source: "daemon",
         },
         os: descriptor?.platform?.os ?? null,

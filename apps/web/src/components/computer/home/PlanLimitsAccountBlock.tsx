@@ -2,7 +2,7 @@
 import type { PlanLimitsAccount, PlanLimitsWindow } from "@t3tools/contracts";
 
 import { cn } from "../../../lib/utils";
-import { ClaudeAI, OpenAI } from "../../Icons";
+import { AntigravityIcon, ClaudeAI, OpenAI } from "../../Icons";
 import { Meter } from "../computerUi";
 import {
   planAccountTitle,
@@ -53,7 +53,12 @@ export function PlanLimitsAccountBlock({
   account: PlanLimitsAccount;
   now: number;
 }) {
-  const Icon = account.provider === "claude" ? ClaudeAI : OpenAI;
+  const Icon =
+    account.provider === "claude"
+      ? ClaudeAI
+      : account.provider === "antigravity"
+        ? AntigravityIcon
+        : OpenAI;
   const stale = planStaleText(account, now);
   const problem = planProblemText(account);
   const note = [stale, problem].filter(Boolean).join(". ");

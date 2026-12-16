@@ -197,9 +197,9 @@ export interface ComputerSignIn {
 
 /** Home's "AI plan limits" for one account (pooled across computers). */
 export interface PlanNumbers {
-  /** `claude:<email>` / `chatgpt:<email>`. */
+  /** `claude:<email>` / `chatgpt:<email>` / `antigravity:default`. */
   readonly id: string;
-  readonly provider: "claude" | "chatgpt";
+  readonly provider: "claude" | "chatgpt" | "antigravity";
   readonly plan: string | null;
   readonly email: string | null;
   readonly environmentIds: readonly string[];
@@ -343,7 +343,14 @@ function numbersFor(
   },
   numbers: readonly PlanNumbers[],
 ): PlanNumbers | null {
-  const provider = family === "claude" ? "claude" : family === "chatgpt" ? "chatgpt" : null;
+  const provider =
+    family === "claude"
+      ? "claude"
+      : family === "chatgpt"
+        ? "chatgpt"
+        : family === "gemini"
+          ? "antigravity"
+          : null;
   if (!provider) return null;
   const same = numbers.filter((entry) => entry.provider === provider);
   const email = lower(input.email);
@@ -500,7 +507,12 @@ export function buildYourAi(input: {
 
   for (const entry of input.numbers) {
     if (usedNumbers.has(entry.id)) continue;
-    const family: AiFamily = entry.provider === "claude" ? "claude" : "chatgpt";
+    const family: AiFamily =
+      entry.provider === "claude"
+        ? "claude"
+        : entry.provider === "antigravity"
+          ? "gemini"
+          : "chatgpt";
     const environmentId = entry.environmentIds[0] ?? null;
     if (isCovered(family, environmentId, entry.email)) continue;
     covered.push({ family, environmentId, email: entry.email });
@@ -530,7 +542,14 @@ function matchNumbersByOnlyOne(
   numbers: readonly PlanNumbers[],
   used: ReadonlySet<string>,
 ): PlanNumbers | null {
-  const provider = family === "claude" ? "claude" : family === "chatgpt" ? "chatgpt" : null;
+  const provider =
+    family === "claude"
+      ? "claude"
+      : family === "chatgpt"
+        ? "chatgpt"
+        : family === "gemini"
+          ? "antigravity"
+          : null;
   const same = numbers.filter((entry) => entry.provider === provider && !used.has(entry.id));
   return same.length === 1 ? same[0]! : null;
 }
