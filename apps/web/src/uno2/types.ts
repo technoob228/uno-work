@@ -67,6 +67,21 @@ export interface AISourcesSnapshot {
   readonly policy: RoutingPolicy;
 }
 
+export interface AISourceModel {
+  readonly id: string;
+  readonly label: string;
+  readonly description?: string | null;
+  readonly default?: boolean;
+}
+
+export interface AISourceModelsResponse {
+  readonly source_id: string;
+  readonly provider: string;
+  readonly models: readonly AISourceModel[];
+  readonly from: "cli" | "catalog";
+  readonly fetched_at: string;
+}
+
 export interface CreateAISourceInput {
   readonly label: string;
   readonly provider: AISourceProvider;

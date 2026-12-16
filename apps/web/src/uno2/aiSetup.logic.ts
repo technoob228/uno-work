@@ -44,6 +44,7 @@ import {
 import { isCloudSessionSource } from "./cloudSession.logic";
 import type {
   AISource,
+  AISourceModel,
   BotHarnessKind,
   BotRoutingRule,
   BotRoutingTier,
@@ -361,6 +362,30 @@ function numbersFor(
 }
 
 /**
+ * Normalize models returned by `GET /api/v1/ai/sources/{id}/models`:
+ * keeps the exact `id` (written into the bot's `model` field), puts any
+ * `default: true` model first, deduplicates by `id`.
+ */
+export function sourceApiModels(
+  listed: readonly AISourceModel[] | undefined,
+): readonly AiModelOption[] {
+  if (!listed || listed.length === 0) return [];
+  const seen = new Set<string>();
+  return listed
+    .filter((model) => {
+      const id = model.id?.trim();
+      if (!id || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    })
+    .toSorted((a, b) => Number(b.default === true) - Number(a.default === true))
+    .map((model) => ({
+      id: model.id.trim(),
+      label: modelLabel(model.id.trim(), model.label),
+    }));
+}
+
+/**
  * Everything the person has, each account once: saved plans first (in the
  * console's order), then plans found signed in on their computers that no
  * saved plan stands for, then plans only Home's limits know about. API keys
@@ -372,6 +397,8 @@ export function buildYourAi(input: {
   readonly signIns: readonly ComputerSignIn[];
   readonly numbers: readonly PlanNumbers[];
   readonly nowMs: number;
+  /** Models fetched from `GET /api/v1/ai/sources/{id}/models`, keyed by `source.id`. */
+  readonly modelsBySourceId?: Readonly<Partial<Record<string, readonly AISourceModel[]>>>;
 }): YourAi {
   const plans: YourAiPlan[] = [];
   const keys: YourAiKey[] = [];
@@ -421,7 +448,10 @@ export function buildYourAi(input: {
       priority: source.priority,
       roomPercent: plan?.roomPercent ?? null,
       windows: plan?.windows ?? [],
-      models: familyModels(family, catalog[family]),
+      models: (() => {
+        const fromConsole = sourceApiModels(input.modelsBySourceId?.[source.id]);
+        return fromConsole.length > 0 ? fromConsole : familyModels(family, catalog[family]);
+      })(),
     });
   }
 
