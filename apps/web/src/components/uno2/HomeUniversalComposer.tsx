@@ -67,8 +67,20 @@ function BotTargetStrip(props: {
   readonly onDirect: (direct: boolean) => void;
 }) {
   const directActive = props.value === DIRECT_THREAD;
-  const visibleBots = props.bots.slice(0, VISIBLE_BOT_TABS);
-  const overflowBots = props.bots.slice(VISIBLE_BOT_TABS);
+  const activeOverflowIndex = !directActive
+    ? props.bots.findIndex((entry, idx) => idx >= VISIBLE_BOT_TABS && entry.id === props.value)
+    : -1;
+  const visibleBots =
+    activeOverflowIndex >= 0
+      ? [...props.bots.slice(0, VISIBLE_BOT_TABS - 1), props.bots[activeOverflowIndex]!]
+      : props.bots.slice(0, VISIBLE_BOT_TABS);
+  const overflowBots =
+    activeOverflowIndex >= 0
+      ? [
+          props.bots[VISIBLE_BOT_TABS - 1]!,
+          ...props.bots.slice(VISIBLE_BOT_TABS).filter((_, i) => i + VISIBLE_BOT_TABS !== activeOverflowIndex),
+        ]
+      : props.bots.slice(VISIBLE_BOT_TABS);
 
   return (
     <div

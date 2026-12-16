@@ -228,6 +228,7 @@ function TelegramConnectForm(props: {
   const [token, setToken] = useState("");
   const [username, setUsername] = useState(connected ? (telegram?.username ?? "") : "");
   const [chatId, setChatId] = useState(connected ? (telegram?.chat_id ?? "") : "");
+  const [showAdvanced, setShowAdvanced] = useState(Boolean(connected && telegram?.chat_id));
   const [problem, setProblem] = useState<{ field: string; error: string } | null>(null);
 
   const submit = async (event: FormEvent) => {
@@ -315,29 +316,41 @@ function TelegramConnectForm(props: {
               const normalized = normalizeTelegramUsername(username);
               if (normalized) setUsername(normalized);
             }}
-            placeholder="@cooper_v2_bot"
+            placeholder="@my_bot"
             aria-invalid={problem?.field === "username" || undefined}
             data-testid="bot-telegram-username"
           />
           {fieldError("username")}
         </label>
-        <label className="flex flex-col gap-1.5 text-xs font-medium text-foreground">
-          <span>
-            Telegram chat ID{" "}
-            <span className="font-normal text-muted-foreground">
-              optional · auto-links on first /start
+        {showAdvanced || problem?.field === "chatId" ? (
+          <label className="flex flex-col gap-1.5 text-xs font-medium text-foreground">
+            <span>
+              Telegram chat ID{" "}
+              <span className="font-normal text-muted-foreground">
+                optional · auto-links on first /start
+              </span>
             </span>
-          </span>
-          <Input
-            inputMode="numeric"
-            value={chatId}
-            onChange={(event) => setChatId(event.target.value)}
-            placeholder="123456789"
-            aria-invalid={problem?.field === "chatId" || undefined}
-            data-testid="bot-telegram-chat-id"
-          />
-          {fieldError("chatId")}
-        </label>
+            <Input
+              inputMode="numeric"
+              value={chatId}
+              onChange={(event) => setChatId(event.target.value)}
+              placeholder="123456789"
+              aria-invalid={problem?.field === "chatId" || undefined}
+              data-testid="bot-telegram-chat-id"
+            />
+            {fieldError("chatId")}
+          </label>
+        ) : (
+          <div>
+            <TextAction
+              onClick={() => setShowAdvanced(true)}
+              data-testid="bot-telegram-advanced"
+              className="text-xs text-muted-foreground hover:text-foreground"
+            >
+              Set chat ID manually (optional)
+            </TextAction>
+          </div>
+        )}
         <div className="flex items-center justify-end gap-3">
           {props.onCancel ? <TextAction onClick={props.onCancel}>Cancel</TextAction> : null}
           <PrimaryButton

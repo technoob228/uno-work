@@ -2398,8 +2398,9 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
           ) : null
         ) : chatDockOn ? (
           <>
-            {/* For Files / file tabs in the panel: an explicit one-click Full screen button
-                that moves the folder and file into fullscreen Files and closes the panel. */}
+            {/* For Files / file tabs in the panel: one clear "Full screen" button
+                instead of two expand icons side by side; the compact chevron menu
+                still offers "Full screen with the chat". */}
             {fullScreenTarget && (fullScreenTarget.type === "files" || fullScreenTarget.type === "file") ? (
               <Button
                 size="xs"
@@ -2413,21 +2414,20 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
                 <ExpandIcon className="size-3.5" />
                 <span className="hidden @xs/panelhead:inline">Full screen</span>
               </Button>
-            ) : null}
-            {/* One full-screen control (D24): the tab over the whole window with the
-                chat at the bottom; "leave the chat" lives in its little menu. */}
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              onClick={togglePreviewLayoutMode}
-              aria-label={isFocusMode ? "Exit full screen" : "Full screen"}
-              title={
-                isFocusMode ? "Exit full screen" : "Full screen — the chat stays at the bottom"
-              }
-              className="relative shrink-0"
-            >
-              {isFocusMode ? <Minimize2Icon /> : <Maximize2Icon />}
-            </Button>
+            ) : (
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                onClick={togglePreviewLayoutMode}
+                aria-label={isFocusMode ? "Exit full screen" : "Full screen"}
+                title={
+                  isFocusMode ? "Exit full screen" : "Full screen — the chat stays at the bottom"
+                }
+                className="relative shrink-0"
+              >
+                {isFocusMode ? <Minimize2Icon /> : <Maximize2Icon />}
+              </Button>
+            )}
             {fullScreenTarget ? (
               <Menu>
                 <MenuTrigger

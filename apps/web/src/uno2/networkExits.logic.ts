@@ -199,14 +199,25 @@ const regionNames =
     ? new Intl.DisplayNames(["en"], { type: "region" })
     : null;
 
-/** "Germany" from "DE"; null when there is no code. */
+/** "Germany" from "DE"; title-cases non-ISO names like "US VIRGINIA"; null when empty. */
 export function countryLabel(code: string | null | undefined): string | null {
-  if (!code) return null;
-  try {
-    return regionNames?.of(code.toUpperCase()) ?? code.toUpperCase();
-  } catch {
-    return code.toUpperCase();
+  const trimmed = code?.trim();
+  if (!trimmed) return null;
+  if (/^[A-Za-z]{2}$/.test(trimmed)) {
+    try {
+      return regionNames?.of(trimmed.toUpperCase()) ?? trimmed.toUpperCase();
+    } catch {
+      return trimmed.toUpperCase();
+    }
   }
+  if (trimmed === trimmed.toUpperCase()) {
+    return trimmed
+      .toLowerCase()
+      .replace(/\b[a-z]/g, (ch) => ch.toUpperCase())
+      .replace(/\bUs\b/g, "US")
+      .replace(/\bUk\b/g, "UK");
+  }
+  return trimmed;
 }
 
 export function isLocalDaemonExit(id: string | null | undefined): boolean {
@@ -602,6 +613,9 @@ export function addressBadgeWords(exit: NetworkExitView): string {
   if (badgeSaysDown(exit)) return "Not answering";
   if (exit.addressType !== "unknown" || !exit.check?.ok) return ADDRESS_BADGE[exit.addressType];
   const country = countryLabel(exit.check.country ?? exit.country);
+  if (country && exit.label.toLowerCase().includes(country.toLowerCase())) {
+    return "Working";
+  }
   return country ? `Working · ${country}` : "Working";
 }
 

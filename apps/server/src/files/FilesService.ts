@@ -273,7 +273,7 @@ export function toFilesShare(row: FileShareRow): FilesShare {
 }
 
 const NOT_LINKED =
-  "Connect this computer to your Uno account to use Cloud storage (Settings → Uno account).";
+  "Connect this computer to your Uno account to use Uno Drive (Settings → Account).";
 
 export const makeFilesService = (
   options: { readonly root?: string; readonly cloud?: Partial<CloudDeps> } = {},

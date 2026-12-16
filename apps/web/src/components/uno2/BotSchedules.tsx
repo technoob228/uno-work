@@ -195,7 +195,9 @@ export function NewScheduleDialog(props: {
             )}
             <p className="text-xs text-muted-foreground" data-testid="schedule-preview">
               {cron
-                ? `Runs ${describeCron(cron).replace(/^Custom · /, "on cron ")}`
+                ? timing.preset === "custom"
+                  ? `Runs ${describeCron(cron).replace(/^Custom · /, "on cron ")}`
+                  : `Runs ${labelForTiming(timing)} (your local time)`
                 : "Check the time"}
             </p>
           </div>

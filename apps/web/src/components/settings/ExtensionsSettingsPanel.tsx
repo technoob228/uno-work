@@ -3,6 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { AlertTriangleIcon, Loader2Icon, PuzzleIcon } from "lucide-react";
 import { Fragment, useCallback, useEffect, useState } from "react";
 
+import { useDevMode } from "../../devMode";
 import { getPrimaryEnvironmentConnection } from "../../environments/runtime";
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { makePluginPanelFile, useOptionalPreviewPane } from "../preview/PreviewPaneContext";
@@ -15,6 +16,7 @@ export function ExtensionsSettingsPanel({
   embedded = false,
 }: { readonly embedded?: boolean } = {}) {
   const Page = embedded ? Fragment : SettingsPageContainer;
+  const devMode = useDevMode();
   const pluginsEnabled = useFeatureFlag("plugins");
   const [snapshot, setSnapshot] = useState<PluginsSnapshot | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
@@ -106,7 +108,7 @@ export function ExtensionsSettingsPanel({
         ) : plugins.length === 0 ? (
           <SettingsRow
             title="Nothing here yet"
-            description="Ask the agent in a chat to extend the app, for example: “send me a digest of commits every evening at 7 pm”. The agent will make a plugin and it will show up here."
+            description="Ask a bot in chat to extend the app, for example: “send me a digest of commits every evening at 7 pm”. It will build a plugin and it will show up here."
           />
         ) : (
           plugins.map((plugin) => (
@@ -123,7 +125,7 @@ export function ExtensionsSettingsPanel({
         )}
       </SettingsSection>
 
-      {snapshot !== null ? (
+      {devMode && snapshot !== null ? (
         <p className="px-1 text-xs text-muted-foreground">
           A plugin is a{" "}
           <code className="rounded bg-muted px-1 py-0.5 text-[11px]">&lt;id&gt;.json</code> file or

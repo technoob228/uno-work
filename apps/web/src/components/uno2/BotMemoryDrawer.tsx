@@ -271,6 +271,10 @@ export function BotMemoryList(props: {
     for (const [scope] of scopes) all.add(scope);
     return [...all];
   }, [props.projects, scopes]);
+  const totalFacts = useMemo(
+    () => scopes.reduce((sum, [, data]) => sum + data.facts.length, 0),
+    [scopes],
+  );
 
   const runDistill = async () => {
     try {
@@ -295,7 +299,7 @@ export function BotMemoryList(props: {
         <p className="min-w-0 flex-1 text-[13px] text-muted-foreground">
           What {props.botName} remembers. It updates as you talk.
         </p>
-        {props.showDistill ? (
+        {props.showDistill && totalFacts >= 2 ? (
           <TextAction disabled={distill.isPending} onClick={() => void runDistill()}>
             <SparklesIcon />
             {distill.isPending ? "Tidying…" : "Tidy up"}
@@ -382,7 +386,16 @@ export function BotMemoryDrawer(props: {
   readonly onClose: () => void;
 }) {
   const { onClose } = props;
+  const memoryQuery = useBotMemory(props.botId);
   const { distill } = useBotMemoryMutations(props.botId);
+  const totalFacts = useMemo(
+    () =>
+      Object.values(memoryQuery.data?.scopes ?? {}).reduce(
+        (sum, scope) => sum + scope.facts.length,
+        0,
+      ),
+    [memoryQuery.data],
+  );
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -410,19 +423,21 @@ export function BotMemoryDrawer(props: {
       >
         <div className="flex h-12 shrink-0 items-center gap-2 px-5">
           <h2 className="min-w-0 flex-1 text-sm font-medium">Memory</h2>
-          <TextAction
-            disabled={distill.isPending}
-            onClick={() =>
-              void distill.mutateAsync().then(
-                () => toastManager.add({ type: "success", title: "Memory tidied" }),
-                () => toastManager.add({ type: "error", title: "Couldn't tidy memory" }),
-              )
-            }
-            data-testid="bot-memory-distill"
-          >
-            <SparklesIcon />
-            Tidy up
-          </TextAction>
+          {totalFacts >= 2 ? (
+            <TextAction
+              disabled={distill.isPending}
+              onClick={() =>
+                void distill.mutateAsync().then(
+                  () => toastManager.add({ type: "success", title: "Memory tidied" }),
+                  () => toastManager.add({ type: "error", title: "Couldn't tidy memory" }),
+                )
+              }
+              data-testid="bot-memory-distill"
+            >
+              <SparklesIcon />
+              Tidy up
+            </TextAction>
+          ) : null}
           <button
             type="button"
             aria-label="Close memory"

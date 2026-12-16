@@ -58,11 +58,13 @@ function extractHttpStatus(error: unknown): number {
 const INTERNAL_ARTIFACT_LINK_RE = /(?:\/|%2F)(?:traces|logs)(?:\/|%2F)/i;
 const RAW_ARTIFACT_URL_RE =
   /\s*\(?(?:trace|лог|артефакт)?[:\s]*(?:https?:\/\/[^\s)]*)?\/v1\/artifacts\/[^\s)]+\)?/gi;
+const STEP_BUDGET_RE = /\bReached step budget\s*(?:\(\d+\))?\.?/gi;
 
 export function sanitizeHumanTaskText(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
   const cleaned = raw
     .replace(RAW_ARTIFACT_URL_RE, "")
+    .replace(STEP_BUDGET_RE, "Stopped before finishing")
     .replace(/\s{2,}/g, " ")
     .replace(/\s+([.,;!?])/g, "$1")
     .trim();

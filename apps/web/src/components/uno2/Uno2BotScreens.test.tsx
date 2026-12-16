@@ -239,7 +239,7 @@ describe("Bot settings", () => {
     expect(html).toContain("Opus 5.5 · Claude Max (work)");
   });
 
-  it("shows connectors as chips: linked ones switch, others offer Connect", async () => {
+  it("shows connectors as chips: linked ones switch, available unlinked offer Connect, unavailable are hidden", async () => {
     const { queryClient, bots } = await seededClient();
     queryClient.setQueryData(uno2QueryKeys.workConnectors, [
       {
@@ -248,6 +248,13 @@ describe("Bot settings", () => {
         connected: true,
         account: "misha@example.com",
       },
+      {
+        provider: "github",
+        name: "GitHub",
+        connected: false,
+        available: false,
+        account: null,
+      },
     ]);
     const html = render(
       queryClient,
@@ -255,8 +262,9 @@ describe("Bot settings", () => {
     );
     expect(html).toContain('data-testid="bot-settings-can-use"');
     expect(html).toContain('data-testid="bot-can-use-gmail"');
-    expect(html).toMatch(/GitHub<span[^>]*>Connect<\/span>/);
+    expect(html).toMatch(/Drive<span[^>]*>Connect<\/span>/);
     expect(html).not.toMatch(/Gmail<span[^>]*>Connect/);
+    expect(html).not.toContain('data-testid="bot-can-use-github"');
   });
 
   it("offers a real Telegram connect form next to the old bot running in parallel", async () => {
