@@ -1,30 +1,46 @@
 /**
- * Home's "Tasks" widget (Misha 15.12 & TASKS_AUTOMATIONS_SECRETS.md step 1):
- * all bots in one calm list grouped into four human-language sections:
- *   1. Needs you — waiting questions (answer in place when options exist)
- *   2. In progress — running and queued work
- *   3. Scheduled — recurring bot schedules (cadence + last run)
- *   4. Done this week — finished / failed within the last 7 days (collapsed by default)
+ * Home's "Tasks" widget and Bot Panel's "Tasks" section (Misha 15.12 &
+ * TASKS_AUTOMATIONS_SECRETS.md step 1, wired to BOT_API_TASKS.md §1–2):
  *
- * Never uses the word "thread"; every item offers a quiet "How it was done"
- * link that opens the underlying bot conversation.
+ * Four human-language groups:
+ *   1. Needs you — waiting questions (inline options + Close + How it was done)
+ *   2. In progress — running & queued work (Not it + Close + How it was done)
+ *   3. Recurring — bot schedules (cadence, Pause/Resume, Run now, Delete, How it was done)
+ *   4. Done this week — finished/failed <= 7d, collapsed by default (Close, Again, Not it + comment, How it was done)
+ *
+ * "+ Task" focuses the message composer directly (no separate form).
+ * Never uses the word "thread".
  *
  * @module components/uno2/HomeBotTasksWidget
  */
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
-import { useMemo, useState } from "react";
+import {
+  ArrowUpIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ExternalLinkIcon,
+  PauseIcon,
+  PlayIcon,
+  PlusIcon,
+  RotateCwIcon,
+  Trash2Icon,
+} from "lucide-react";
+import { type FormEvent, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { describeCron, formatRelativeTime } from "../../uno2/botSchedules.logic";
-import type { BotProfile, BotSchedule, BotTask } from "../../uno2/types";
 import {
-  type BotSchedulesGroup,
-  useAllBotSchedules,
-  useAllBotTasksMap,
-  useBotInboxMutations,
-  useFluidBots,
-} from "../../uno2/useUno2Data";
+  synthesizeHumanTasks,
+  useHumanTaskActions,
+  useHumanTasks,
+} from "../../uno2/humanTasksApi";
+import type {
+  BotProfile,
+  BotSchedule,
+  BotTask,
+  HumanTaskItem,
+} from "../../uno2/types";
+import { type BotSchedulesGroup, useBotInboxMutations } from "../../uno2/useUno2Data";
 import { toastManager } from "../ui/toast";
 import { ChoiceOptions, choiceAnswer } from "./BotCards";
 import { BotMonogram, TextAction } from "./uno2Layout";
@@ -55,12 +71,14 @@ const STATE_ORDER: Readonly<Partial<Record<BotTask["status"], number>>> = {
 };
 
 /** The words for a task's state on Home. */
-export const HOME_TASK_STATE: Readonly<Partial<Record<BotTask["status"], string>>> = {
+export const HOME_TASK_STATE: Readonly<Partial<Record<string, string>>> = {
   waiting_user: "Needs you",
   running: "Working",
   queued: "Up next",
   done: "Done",
   failed: "Failed",
+  active: "On",
+  paused: "Paused",
 };
 
 function parseIsoMs(iso: string | undefined): number {
@@ -69,10 +87,8 @@ function parseIsoMs(iso: string | undefined): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
-/** Tasks spawned as internal sub-tasks of another task stay hidden when marked. */
 function isSpawnedSubtask(task: BotTask): boolean {
-  const parent = (task as BotTask & { readonly parent_task_id?: string | null }).parent_task_id;
-  return typeof parent === "string" && parent.trim().length > 0;
+  return typeof task.parent_task_id === "string" && task.parent_task_id.trim().length > 0;
 }
 
 /** Tasks still going, across bots: "needs you" first, then working, then up next; newest first within. */
@@ -96,10 +112,7 @@ export function homeTaskRows(
     .slice(0, limit);
 }
 
-/**
- * Partition bots' tasks and schedules into the four Home groups:
- * Needs you / In progress / Scheduled / Done this week (<= 7 days).
- */
+/** Pure grouping helper kept for unit tests and legacy callers. */
 export function groupHomeTasks(input: {
   readonly bots: readonly BotProfile[];
   readonly tasksByBot: Readonly<Record<string, readonly BotTask[]>> | undefined;
@@ -115,7 +128,7 @@ export function groupHomeTasks(input: {
   if (input.tasksByBot) {
     for (const bot of input.bots) {
       for (const task of input.tasksByBot[bot.id] ?? []) {
-        if (isSpawnedSubtask(task)) continue;
+        if (isSpawnedSubtask(task) || task.closed_at) continue;
         if (task.status === "waiting_user") {
           needsYou.push({ bot, task });
         } else if (task.status === "running" || task.status === "queued") {
@@ -149,6 +162,34 @@ export function groupHomeTasks(input: {
   return { needsYou, inProgress, scheduled, doneThisWeek };
 }
 
+/** Focuses the nearest message composer on the screen ("+ Task" just writes to a bot). */
+export function focusBotComposer(): boolean {
+  if (typeof document === "undefined") return false;
+  const textarea = document.querySelector<HTMLTextAreaElement>(
+    '[data-testid="bot-composer"] textarea, [data-testid="home-universal-composer"] textarea',
+  );
+  if (!textarea) return false;
+  textarea.scrollIntoView({ behavior: "smooth", block: "center" });
+  textarea.focus();
+  return true;
+}
+
+/** Header action for Home's Tasks card: "+ Task" focuses the composer. */
+export function HomeTasksHeaderAction() {
+  return (
+    <TextAction
+      onClick={() => {
+        focusBotComposer();
+      }}
+      data-testid="home-tasks-add"
+      className="gap-1 text-xs text-muted-foreground hover:text-foreground"
+    >
+      <PlusIcon className="size-3.5" />
+      <span>Task</span>
+    </TextAction>
+  );
+}
+
 function GroupHeading(props: { readonly children: string; readonly count?: number }) {
   return (
     <div className="flex items-center gap-1.5 pt-2 pb-1 first:pt-0">
@@ -162,53 +203,137 @@ function GroupHeading(props: { readonly children: string; readonly count?: numbe
   );
 }
 
-function TaskRowItem(props: {
-  readonly row: HomeTaskRow;
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function TaskItemRow(props: {
+  readonly item: HumanTaskItem;
+  readonly botProfile?: BotProfile | undefined;
+  readonly showBot: boolean;
   readonly onOpenConversation: (botId: string) => void;
 }) {
-  const { bot, task } = props.row;
+  const { item } = props;
   const { answer } = useBotInboxMutations();
+  const actions = useHumanTaskActions();
   const [picked, setPicked] = useState<string | null>(null);
-  const needsYou = task.status === "waiting_user";
-  const failed = task.status === "failed";
-  const subtitle = needsYou
-    ? (task.waiting_question || task.summary || bot.name)
-    : task.summary
-      ? `${bot.name} · ${task.summary}`
-      : bot.name;
-  const options = needsYou && task.waiting_options && task.waiting_options.length > 0
-    ? task.waiting_options
-    : null;
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [rejectComment, setRejectComment] = useState("");
+  const [hiddenLocally, setHiddenLocally] = useState(false);
+
+  if (hiddenLocally) return null;
+
+  const botId = item.how_it_worked.bot_id || item.bot.id;
+  const taskId = item.how_it_worked.task_id ?? item.id;
+  const needsYou = item.group === "needs_you" || item.status === "waiting_user";
+  const failed = item.status === "failed";
+  const isActive = item.group === "in_progress" || needsYou;
+  const options =
+    needsYou && item.needs_from_user?.options && item.needs_from_user.options.length > 0
+      ? item.needs_from_user.options
+      : null;
+
+  const detailLine = needsYou
+    ? (item.needs_from_user?.question || item.result_line || (props.showBot ? item.bot.name : ""))
+    : [props.showBot ? item.bot.name : null, item.result_line || null]
+        .filter(Boolean)
+        .join(" · ");
+
+  const canClose = item.actions.includes("close") || item.actions.includes("cancel");
+  const canRetry = item.actions.includes("retry");
+  const canReject = item.actions.includes("not_right");
+  const busy =
+    answer.isPending ||
+    actions.closeTask.isPending ||
+    actions.retryTask.isPending ||
+    actions.rejectTask.isPending;
 
   const sendAnswer = async (text: string) => {
-    if (!text.trim() || answer.isPending) return;
+    if (!text.trim() || busy) return;
     setPicked(text);
     try {
-      await answer.mutateAsync({ botId: bot.id, taskId: task.id, text });
-      toastManager.add({ type: "success", title: `Sent to ${bot.name}` });
+      await answer.mutateAsync({ botId, taskId, text });
+      toastManager.add({ type: "success", title: `Sent to ${item.bot.name}` });
     } catch (error) {
       setPicked(null);
       toastManager.add({
         type: "error",
         title: "Answer not sent",
-        description: error instanceof Error ? error.message : String(error),
+        description: errorMessage(error),
       });
     }
   };
 
+  const handleClose = async () => {
+    if (busy) return;
+    setHiddenLocally(true);
+    try {
+      await actions.closeTask.mutateAsync({ botId, taskId });
+      toastManager.add({ type: "success", title: "Task closed" });
+    } catch (error) {
+      setHiddenLocally(false);
+      toastManager.add({
+        type: "error",
+        title: "Couldn't close task",
+        description: errorMessage(error),
+      });
+    }
+  };
+
+  const handleRetry = async () => {
+    if (busy) return;
+    try {
+      await actions.retryTask.mutateAsync({ botId, taskId, wish: item.wish });
+      toastManager.add({ type: "success", title: `Started again with ${item.bot.name}` });
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: "Couldn't restart task",
+        description: errorMessage(error),
+      });
+    }
+  };
+
+  const submitReject = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    try {
+      await actions.rejectTask.mutateAsync({
+        botId,
+        taskId,
+        comment: rejectComment,
+        wish: item.wish,
+        active: isActive,
+      });
+      setRejectComment("");
+      setRejectOpen(false);
+      toastManager.add({ type: "success", title: `Sent feedback to ${item.bot.name}` });
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: "Feedback not sent",
+        description: errorMessage(error),
+      });
+    }
+  };
+
+  const monogramBot = props.botProfile ?? { id: item.bot.id, emoji: item.bot.emoji };
+
   return (
-    <li className="py-1.5" data-testid={`home-task-${task.id}`}>
+    <li className="py-2" data-testid={`home-task-${item.id}`}>
       <div className="flex items-start gap-2.5">
-        <span className="mt-0.5 shrink-0">
-          <BotMonogram name={bot.name} bot={bot} />
-        </span>
+        {props.showBot ? (
+          <span className="mt-0.5 shrink-0">
+            <BotMonogram name={item.bot.name} bot={monogramBot} />
+          </span>
+        ) : null}
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline justify-between gap-2">
             <TextAction
-              onClick={() => props.onOpenConversation(bot.id)}
+              onClick={() => props.onOpenConversation(botId)}
               className="min-w-0 truncate text-left text-sm font-medium text-foreground hover:text-foreground/80"
             >
-              {task.title}
+              {item.wish}
             </TextAction>
             <span
               className={cn(
@@ -220,29 +345,115 @@ function TaskRowItem(props: {
                     : "text-muted-foreground",
               )}
             >
-              {HOME_TASK_STATE[task.status]}
+              {HOME_TASK_STATE[item.status] ?? item.status_text}
             </span>
           </div>
-          <div className="mt-0.5 flex items-center justify-between gap-2">
-            <span className="min-w-0 truncate text-xs text-muted-foreground">{subtitle}</span>
-            <TextAction
-              onClick={() => props.onOpenConversation(bot.id)}
-              data-testid={`home-task-how-${task.id}`}
-              className="shrink-0 text-xs text-muted-foreground hover:text-foreground"
-            >
-              How it was done
-            </TextAction>
-          </div>
+
+          {detailLine ? (
+            <p className="mt-0.5 truncate text-xs text-muted-foreground">{detailLine}</p>
+          ) : null}
+
+          {item.result_links && item.result_links.length > 0 ? (
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              {item.result_links.slice(0, 2).map((url) => (
+                <a
+                  key={url}
+                  href={url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                >
+                  <ExternalLinkIcon className="size-3 shrink-0" />
+                  <span className="max-w-44 truncate">{url.replace(/^https?:\/\//, "")}</span>
+                </a>
+              ))}
+            </div>
+          ) : null}
+
           {options ? (
             <div className="mt-2">
               <ChoiceOptions
                 options={options}
                 selected={picked}
-                busy={answer.isPending}
-                testId={`home-task-choice-${task.id}`}
+                busy={busy}
+                testId={`home-task-choice-${item.id}`}
                 onChoose={(option) => void sendAnswer(choiceAnswer(option))}
               />
             </div>
+          ) : null}
+
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+            {canClose ? (
+              <TextAction
+                onClick={() => void handleClose()}
+                disabled={busy}
+                data-testid={`home-task-close-${item.id}`}
+                className="text-xs text-muted-foreground hover:text-foreground"
+              >
+                Close
+              </TextAction>
+            ) : null}
+            {canRetry ? (
+              <TextAction
+                onClick={() => void handleRetry()}
+                disabled={busy}
+                data-testid={`home-task-again-${item.id}`}
+                className="text-xs text-muted-foreground hover:text-foreground"
+              >
+                Again
+              </TextAction>
+            ) : null}
+            {canReject ? (
+              <TextAction
+                onClick={() => setRejectOpen((open) => !open)}
+                disabled={busy}
+                data-testid={`home-task-not-it-${item.id}`}
+                className={cn(
+                  "text-xs transition-colors",
+                  rejectOpen
+                    ? "font-medium text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                Not it
+              </TextAction>
+            ) : null}
+            <TextAction
+              onClick={() => props.onOpenConversation(botId)}
+              data-testid={`home-task-how-${item.id}`}
+              className="ms-auto text-xs text-muted-foreground hover:text-foreground"
+            >
+              How it was done
+            </TextAction>
+          </div>
+
+          {rejectOpen ? (
+            <form
+              onSubmit={(event) => void submitReject(event)}
+              className="mt-2 flex items-center gap-1.5"
+              data-testid={`home-task-reject-form-${item.id}`}
+            >
+              <div className="flex h-8 min-w-0 flex-1 items-center rounded-lg border border-border bg-background focus-within:border-foreground/25">
+                <input
+                  value={rejectComment}
+                  onChange={(event) => setRejectComment(event.target.value)}
+                  placeholder="What should change? (optional)"
+                  aria-label="What should change"
+                  disabled={busy}
+                  data-testid={`home-task-reject-input-${item.id}`}
+                  className="h-full min-w-0 flex-1 bg-transparent px-2.5 text-xs text-foreground outline-none placeholder:text-muted-foreground/70"
+                />
+                <button
+                  type="submit"
+                  aria-label="Send correction"
+                  disabled={busy}
+                  data-testid={`home-task-reject-submit-${item.id}`}
+                  className="mr-1 grid size-6 shrink-0 cursor-pointer place-items-center rounded-md bg-primary text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60"
+                >
+                  <ArrowUpIcon className="size-3.5" />
+                </button>
+              </div>
+            </form>
           ) : null}
         </div>
       </div>
@@ -250,41 +461,144 @@ function TaskRowItem(props: {
   );
 }
 
-function ScheduleRowItem(props: {
-  readonly row: HomeScheduleRow;
+function RecurringItemRow(props: {
+  readonly item: HumanTaskItem;
+  readonly botProfile?: BotProfile | undefined;
+  readonly showBot: boolean;
   readonly onOpenConversation: (botId: string) => void;
 }) {
-  const { bot, schedule } = props.row;
-  const cadence = schedule.label?.trim() || describeCron(schedule.cron);
-  const lastRun = schedule.last_run_at ? formatRelativeTime(schedule.last_run_at) : null;
-  const detail = [bot.name, cadence, lastRun ? `Last ${lastRun}` : null]
-    .filter(Boolean)
-    .join(" · ");
+  const { item } = props;
+  const actions = useHumanTaskActions();
+  const [deletedLocally, setDeletedLocally] = useState(false);
+
+  if (deletedLocally) return null;
+
+  const botId = item.how_it_worked.bot_id || item.bot.id;
+  const schedule = item.schedule;
+  const scheduleId = schedule?.id ?? item.how_it_worked.schedule_id ?? item.id.replace(/^sched:/, "");
+  const enabled = schedule ? schedule.enabled : item.status !== "paused";
+  const cadence = schedule?.label?.trim() || (schedule?.cron ? describeCron(schedule.cron) : item.status_text);
+  const lastRun = schedule?.last_run_at ? formatRelativeTime(schedule.last_run_at) : null;
+  const detailParts = [
+    props.showBot ? item.bot.name : null,
+    cadence,
+    schedule?.timezone ? schedule.timezone : null,
+    lastRun ? `Last ${lastRun}` : null,
+    item.result_line || null,
+  ].filter(Boolean);
+
+  const busy =
+    actions.pauseSchedule.isPending ||
+    actions.resumeSchedule.isPending ||
+    actions.runScheduleNow.isPending ||
+    actions.deleteSchedule.isPending;
+
+  const handleToggle = async () => {
+    if (busy) return;
+    try {
+      if (enabled) {
+        await actions.pauseSchedule.mutateAsync({ botId, scheduleId });
+        toastManager.add({ type: "success", title: `Paused "${item.wish}"` });
+      } else {
+        await actions.resumeSchedule.mutateAsync({ botId, scheduleId });
+        toastManager.add({ type: "success", title: `Resumed "${item.wish}"` });
+      }
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: enabled ? "Couldn't pause" : "Couldn't resume",
+        description: errorMessage(error),
+      });
+    }
+  };
+
+  const handleRunNow = async () => {
+    if (busy) return;
+    try {
+      await actions.runScheduleNow.mutateAsync({ botId, scheduleId });
+      toastManager.add({ type: "success", title: `Running "${item.wish}" now` });
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: "Couldn't run now",
+        description: errorMessage(error),
+      });
+    }
+  };
+
+  const handleDelete = async () => {
+    if (busy) return;
+    setDeletedLocally(true);
+    try {
+      await actions.deleteSchedule.mutateAsync({ botId, scheduleId });
+      toastManager.add({ type: "success", title: `Deleted "${item.wish}"` });
+    } catch (error) {
+      setDeletedLocally(false);
+      toastManager.add({
+        type: "error",
+        title: "Couldn't delete",
+        description: errorMessage(error),
+      });
+    }
+  };
+
+  const monogramBot = props.botProfile ?? { id: item.bot.id, emoji: item.bot.emoji };
 
   return (
-    <li className="py-1.5" data-testid={`home-schedule-${schedule.id}`}>
+    <li className="py-2" data-testid={`home-schedule-${scheduleId}`}>
       <div className="flex items-start gap-2.5">
-        <span className="mt-0.5 shrink-0">
-          <BotMonogram name={bot.name} bot={bot} />
-        </span>
+        {props.showBot ? (
+          <span className="mt-0.5 shrink-0">
+            <BotMonogram name={item.bot.name} bot={monogramBot} />
+          </span>
+        ) : null}
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline justify-between gap-2">
             <TextAction
-              onClick={() => props.onOpenConversation(bot.id)}
+              onClick={() => props.onOpenConversation(botId)}
               className="min-w-0 truncate text-left text-sm font-medium text-foreground hover:text-foreground/80"
             >
-              {schedule.name}
+              {item.wish}
             </TextAction>
             <span className="shrink-0 text-xs text-muted-foreground">
-              {schedule.enabled ? "On" : "Paused"}
+              {enabled ? "On" : "Paused"}
             </span>
           </div>
-          <div className="mt-0.5 flex items-center justify-between gap-2">
-            <span className="min-w-0 truncate text-xs text-muted-foreground">{detail}</span>
+
+          <p className="mt-0.5 truncate text-xs text-muted-foreground">{detailParts.join(" · ")}</p>
+
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
             <TextAction
-              onClick={() => props.onOpenConversation(bot.id)}
-              data-testid={`home-schedule-how-${schedule.id}`}
-              className="shrink-0 text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => void handleToggle()}
+              disabled={busy}
+              data-testid={`home-schedule-toggle-${scheduleId}`}
+              className="gap-1 text-xs text-muted-foreground hover:text-foreground"
+            >
+              {enabled ? <PauseIcon className="size-3" /> : <PlayIcon className="size-3" />}
+              <span>{enabled ? "Pause" : "Resume"}</span>
+            </TextAction>
+            <TextAction
+              onClick={() => void handleRunNow()}
+              disabled={busy}
+              data-testid={`home-schedule-run-${scheduleId}`}
+              className="gap-1 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <RotateCwIcon className="size-3" />
+              <span>Run now</span>
+            </TextAction>
+            <TextAction
+              onClick={() => void handleDelete()}
+              disabled={busy}
+              data-testid={`home-schedule-delete-${scheduleId}`}
+              className="gap-1 text-xs text-muted-foreground hover:text-destructive"
+            >
+              <Trash2Icon className="size-3" />
+              <span>Delete</span>
+            </TextAction>
+            <TextAction
+              onClick={() => props.onOpenConversation(botId)}
+              data-testid={`home-schedule-how-${scheduleId}`}
+              className="ms-auto text-xs text-muted-foreground hover:text-foreground"
             >
               How it was done
             </TextAction>
@@ -295,34 +609,27 @@ function ScheduleRowItem(props: {
   );
 }
 
-const NO_BOTS: readonly BotProfile[] = [];
-
-export function HomeBotTasksWidget() {
+/** Shared 4-group Tasks list used both on Home and inside a bot's right panel. */
+export function HumanTasksList(props: {
+  readonly botId?: string | undefined;
+  readonly showBot?: boolean;
+  readonly testId?: string;
+}) {
   const navigate = useNavigate();
-  const { data, isError } = useFluidBots();
-  const bots = !isError && data ? data : NO_BOTS;
-  const tasks = useAllBotTasksMap(bots);
-  const schedules = useAllBotSchedules(bots);
+  const { data, bots } = useHumanTasks({ botId: props.botId });
   const [doneExpanded, setDoneExpanded] = useState(false);
 
-  const grouped = useMemo(
-    () =>
-      groupHomeTasks({
-        bots,
-        tasksByBot: tasks.data,
-        scheduleGroups: schedules.data,
-      }),
-    [bots, tasks.data, schedules.data],
-  );
+  const botById = new Map(bots.map((bot) => [bot.id, bot] as const));
+  const showBot = props.showBot ?? !props.botId;
 
   const totalCount =
-    grouped.needsYou.length +
-    grouped.inProgress.length +
-    grouped.scheduled.length +
-    grouped.doneThisWeek.length;
+    data.groups.needs_you.length +
+    data.groups.in_progress.length +
+    data.groups.recurring.length +
+    data.groups.done_week.length;
 
-  const openBot = (botId: string) =>
-    void navigate({ to: "/bots/$botId", params: { botId } });
+  const openBot = (targetBotId: string) =>
+    void navigate({ to: "/bots/$botId", params: { botId: targetBotId } });
 
   if (totalCount === 0) {
     return (
@@ -333,15 +640,17 @@ export function HomeBotTasksWidget() {
   }
 
   return (
-    <div className="flex flex-col gap-1" data-testid="home-tasks">
-      {grouped.needsYou.length > 0 ? (
+    <div className="flex flex-col gap-1" data-testid={props.testId ?? "home-tasks"}>
+      {data.groups.needs_you.length > 0 ? (
         <div data-testid="home-tasks-group-needs-you">
-          <GroupHeading count={grouped.needsYou.length}>Needs you</GroupHeading>
+          <GroupHeading count={data.groups.needs_you.length}>Needs you</GroupHeading>
           <ul className="divide-y divide-border/50">
-            {grouped.needsYou.map((row) => (
-              <TaskRowItem
-                key={`${row.bot.id}:${row.task.id}`}
-                row={row}
+            {data.groups.needs_you.map((item) => (
+              <TaskItemRow
+                key={`${item.bot.id}:${item.id}`}
+                item={item}
+                botProfile={botById.get(item.bot.id)}
+                showBot={showBot}
                 onOpenConversation={openBot}
               />
             ))}
@@ -349,14 +658,16 @@ export function HomeBotTasksWidget() {
         </div>
       ) : null}
 
-      {grouped.inProgress.length > 0 ? (
+      {data.groups.in_progress.length > 0 ? (
         <div data-testid="home-tasks-group-in-progress">
-          <GroupHeading count={grouped.inProgress.length}>In progress</GroupHeading>
+          <GroupHeading count={data.groups.in_progress.length}>In progress</GroupHeading>
           <ul className="divide-y divide-border/50">
-            {grouped.inProgress.map((row) => (
-              <TaskRowItem
-                key={`${row.bot.id}:${row.task.id}`}
-                row={row}
+            {data.groups.in_progress.map((item) => (
+              <TaskItemRow
+                key={`${item.bot.id}:${item.id}`}
+                item={item}
+                botProfile={botById.get(item.bot.id)}
+                showBot={showBot}
                 onOpenConversation={openBot}
               />
             ))}
@@ -364,14 +675,16 @@ export function HomeBotTasksWidget() {
         </div>
       ) : null}
 
-      {grouped.scheduled.length > 0 ? (
-        <div data-testid="home-tasks-group-scheduled">
-          <GroupHeading count={grouped.scheduled.length}>Scheduled</GroupHeading>
+      {data.groups.recurring.length > 0 ? (
+        <div data-testid="home-tasks-group-recurring">
+          <GroupHeading count={data.groups.recurring.length}>Recurring</GroupHeading>
           <ul className="divide-y divide-border/50">
-            {grouped.scheduled.map((row) => (
-              <ScheduleRowItem
-                key={`${row.bot.id}:${row.schedule.id}`}
-                row={row}
+            {data.groups.recurring.map((item) => (
+              <RecurringItemRow
+                key={`${item.bot.id}:${item.id}`}
+                item={item}
+                botProfile={botById.get(item.bot.id)}
+                showBot={showBot}
                 onOpenConversation={openBot}
               />
             ))}
@@ -379,7 +692,7 @@ export function HomeBotTasksWidget() {
         </div>
       ) : null}
 
-      {grouped.doneThisWeek.length > 0 ? (
+      {data.groups.done_week.length > 0 ? (
         <div className="pt-1" data-testid="home-tasks-group-done-week">
           <TextAction
             onClick={() => setDoneExpanded((open) => !open)}
@@ -394,15 +707,17 @@ export function HomeBotTasksWidget() {
             )}
             <span>Done this week</span>
             <span className="tabular-nums text-muted-foreground/75">
-              {grouped.doneThisWeek.length}
+              {data.groups.done_week.length}
             </span>
           </TextAction>
           {doneExpanded ? (
             <ul className="divide-y divide-border/50">
-              {grouped.doneThisWeek.map((row) => (
-                <TaskRowItem
-                  key={`${row.bot.id}:${row.task.id}`}
-                  row={row}
+              {data.groups.done_week.map((item) => (
+                <TaskItemRow
+                  key={`${item.bot.id}:${item.id}`}
+                  item={item}
+                  botProfile={botById.get(item.bot.id)}
+                  showBot={showBot}
                   onOpenConversation={openBot}
                 />
               ))}
@@ -413,3 +728,46 @@ export function HomeBotTasksWidget() {
     </div>
   );
 }
+
+export function HomeBotTasksWidget() {
+  return <HumanTasksList showBot testId="home-tasks" />;
+}
+
+/**
+ * Tasks section rendered inside a bot's right panel (`PanelLauncher`),
+ * showing only that bot's tasks with "+ Task" focusing the bot's composer.
+ */
+export function BotPanelTasksSection(props: { readonly panelThreadId: string | null }) {
+  const botId =
+    props.panelThreadId && props.panelThreadId.startsWith("bot:")
+      ? props.panelThreadId.slice(4)
+      : null;
+  if (!botId) return null;
+  return (
+    <section
+      className="mt-5 border-t border-border/60 pt-4"
+      data-testid="bot-panel-tasks-section"
+    >
+      <div className="mb-2 flex items-center justify-between gap-2 px-1">
+        <h4 className="text-2xs font-medium tracking-wider text-muted-foreground uppercase">
+          Tasks
+        </h4>
+        <TextAction
+          onClick={() => {
+            focusBotComposer();
+          }}
+          data-testid="bot-panel-tasks-add"
+          className="gap-1 text-xs text-muted-foreground hover:text-foreground"
+        >
+          <PlusIcon className="size-3.5" />
+          <span>Task</span>
+        </TextAction>
+      </div>
+      <div className="px-1">
+        <HumanTasksList botId={botId} showBot={false} testId="bot-panel-tasks" />
+      </div>
+    </section>
+  );
+}
+
+export { synthesizeHumanTasks };

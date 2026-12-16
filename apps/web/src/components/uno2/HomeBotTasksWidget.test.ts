@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import type { BotProfile, BotSchedule, BotTask } from "../../uno2/types";
-import { groupHomeTasks, homeTaskRows } from "./HomeBotTasksWidget";
+import { groupHomeTasks, homeTaskRows, synthesizeHumanTasks } from "./HomeBotTasksWidget";
 
-const bot = (id: string) => ({ id, name: id }) as BotProfile;
-const task = (id: string, status: BotTask["status"], updated: string, extra?: Record<string, unknown>) =>
-  ({ id, title: id, status, updated_at: updated, ...extra }) as BotTask;
+const bot = (id: string) => ({ id, name: id, emoji: "avatar:orbit" }) as BotProfile;
+const task = (
+  id: string,
+  status: BotTask["status"],
+  updated: string,
+  extra?: Partial<BotTask>,
+) => ({ id, title: id, status, updated_at: updated, created_at: updated, ...extra }) as BotTask;
 const schedule = (id: string, enabled: boolean, updated: string) =>
   ({
     id,
@@ -72,5 +76,45 @@ describe("Home's Tasks", () => {
     expect(grouped.inProgress.map((r) => r.task.id)).toEqual(["run-1", "queued-1"]);
     expect(grouped.scheduled.map((r) => r.schedule.id)).toEqual(["sched-active", "sched-paused"]);
     expect(grouped.doneThisWeek.map((r) => r.task.id)).toEqual(["failed-recent", "done-recent"]);
+  });
+
+  it("synthesizes HumanTasksResponse with wish wording, hidden closed/silent/child items, and per-bot filter", () => {
+    const now = Date.parse("2026-12-15T15:00:00Z");
+    const a = bot("a");
+    const b = bot("b");
+    const res = synthesizeHumanTasks({
+      bots: [a, b],
+      tasksByBot: {
+        a: [
+          task("ask-1", "waiting_user", "2026-12-15T14:00:00Z", {
+            wish: "Publish our landing page",
+            waiting_question: "Which domain?",
+          }),
+          task("done-1", "done", "2026-12-14T10:00:00Z", { summary: "Opened PR #12" }),
+          task("closed-1", "done", "2026-12-14T11:00:00Z", { closed_at: "2026-12-14T12:00:00Z" }),
+          task("silent-1", "done", "2026-12-15T09:00:00Z", { schedule_id: "s1", silent: true }),
+          task("sub-1", "running", "2026-12-15T14:30:00Z", { parent_task_id: "ask-1" }),
+        ],
+        b: [task("run-b", "running", "2026-12-15T14:20:00Z")],
+      },
+      scheduleGroups: [{ bot: a, schedules: [schedule("s1", true, "2026-12-15T08:00:00Z")] }],
+      now,
+    });
+
+    expect(res.counts).toEqual({ needs_you: 1, in_progress: 1, recurring: 1, done_week: 1 });
+    expect(res.groups.needs_you[0]?.wish).toBe("Publish our landing page");
+    expect(res.groups.done_week[0]?.actions).toEqual(["close", "retry", "not_right"]);
+    expect(res.groups.recurring[0]?.actions).toEqual(["pause", "run_now", "delete"]);
+
+    const onlyA = synthesizeHumanTasks({
+      bots: [a, b],
+      tasksByBot: {
+        a: [task("done-1", "done", "2026-12-14T10:00:00Z")],
+        b: [task("run-b", "running", "2026-12-15T14:20:00Z")],
+      },
+      botId: "a",
+      now,
+    });
+    expect(onlyA.counts).toEqual({ needs_you: 0, in_progress: 0, recurring: 0, done_week: 1 });
   });
 });

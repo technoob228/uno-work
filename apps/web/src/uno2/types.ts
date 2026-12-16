@@ -181,8 +181,41 @@ export interface BotProfile {
   readonly routing_rules?: readonly BotRoutingRule[];
   /** Project → folder on a computer (`uno-project` → `~/projects/uno-project`). */
   readonly workspace_paths?: Readonly<Record<string, string>>;
+  /** Saved self-authored instruction from onboarding ("What this bot should know"). */
+  readonly instruction?: string;
+  /** Secret key names granted to this bot per project slug (values never stored here). */
+  readonly allowed_secrets?: Readonly<Record<string, readonly string[]>>;
+  readonly onboarding?: BotOnboardingState;
   readonly created_at: string;
   readonly updated_at: string;
+}
+
+export interface BotOnboardingState {
+  readonly status: "not_started" | "in_progress" | "completed" | "skipped";
+  readonly step?: number;
+  readonly draft_instruction?: string;
+  readonly updated_at?: string;
+}
+
+export interface BotChoiceCardMeta {
+  readonly kind?:
+    | "confirm_schedule"
+    | "pause_schedule"
+    | "confirm_onboarding"
+    | "grant_secrets"
+    | (string & {});
+  readonly schedule?: {
+    readonly name?: string;
+    readonly cron?: string;
+    readonly timezone?: string;
+    readonly label?: string;
+    readonly prompt?: string;
+    readonly quiet_when_empty?: boolean;
+  };
+  readonly schedule_id?: string;
+  readonly instruction?: string;
+  readonly project?: string;
+  readonly names?: readonly string[];
 }
 
 // ── Interactive cards on bot messages ────────────────────────────────────────
@@ -202,6 +235,7 @@ export interface BotChoiceCard {
   readonly options: readonly BotChoiceOption[];
   readonly selected?: string;
   readonly closed?: boolean;
+  readonly meta?: BotChoiceCardMeta;
 }
 
 export interface BotReportMetric {
@@ -468,6 +502,13 @@ export interface BotTask {
   /** Set while `waiting_user`: what the task asks. */
   readonly waiting_question?: string;
   readonly waiting_options?: readonly BotChoiceOption[];
+  /** Human-worded wish (from user's own prompt, if stored separately from title). */
+  readonly wish?: string;
+  /** Internal sub-task spawned by another task — hidden from human task lists. */
+  readonly parent_task_id?: string | null;
+  readonly closed_at?: string | null;
+  readonly schedule_id?: string | null;
+  readonly silent?: boolean;
   readonly created_at: string;
   readonly updated_at: string;
 }
@@ -639,11 +680,103 @@ export interface BotSchedule {
   readonly project?: string;
   readonly target_hand?: string;
   readonly enabled: boolean;
+  readonly quiet_when_empty?: boolean;
+  readonly consecutive_failures?: number;
+  readonly last_outcome?: "ok" | "silent" | "failed" | "waiting_user";
+  readonly last_summary?: string;
+  readonly next_run_at?: string;
   readonly timer_id?: string;
   readonly last_run_at?: string;
   readonly last_task_id?: string;
   readonly created_at: string;
   readonly updated_at: string;
+}
+
+// ── Human Tasks API (`GET /v1/tasks`, BOT_API_TASKS.md §2) ───────────────────
+
+export type HumanTaskGroup = "needs_you" | "in_progress" | "recurring" | "done_week";
+
+export type HumanTaskAction =
+  | "close"
+  | "retry"
+  | "not_right"
+  | "answer"
+  | "cancel"
+  | "pause"
+  | "resume"
+  | "run_now"
+  | "delete";
+
+export interface HumanTaskItem {
+  readonly id: string;
+  readonly kind: "task" | "schedule";
+  readonly group: HumanTaskGroup;
+  readonly wish: string;
+  readonly bot: { readonly id: string; readonly name: string; readonly emoji: string };
+  readonly status: string;
+  readonly status_text: string;
+  readonly needs_from_user?: {
+    readonly question: string;
+    readonly options?: readonly BotChoiceOption[];
+  };
+  readonly result_line?: string;
+  readonly result_links?: readonly string[];
+  readonly how_it_worked: {
+    readonly bot_id: string;
+    readonly task_id?: string;
+    readonly schedule_id?: string;
+    readonly stream_seq?: number;
+    readonly trace_path?: string;
+  };
+  readonly schedule?: {
+    readonly id: string;
+    readonly cron: string;
+    readonly label?: string;
+    readonly timezone?: string;
+    readonly enabled: boolean;
+    readonly quiet_when_empty?: boolean;
+    readonly last_run_at?: string;
+    readonly last_outcome?: string;
+    readonly next_run_at?: string;
+    readonly consecutive_failures?: number;
+  };
+  readonly project?: string;
+  readonly actions: readonly HumanTaskAction[];
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+export interface HumanTasksResponse {
+  readonly counts: {
+    readonly needs_you: number;
+    readonly in_progress: number;
+    readonly recurring: number;
+    readonly done_week: number;
+  };
+  readonly groups: {
+    readonly needs_you: readonly HumanTaskItem[];
+    readonly in_progress: readonly HumanTaskItem[];
+    readonly recurring: readonly HumanTaskItem[];
+    readonly done_week: readonly HumanTaskItem[];
+  };
+  readonly items: readonly HumanTaskItem[];
+}
+
+export interface BotSecretsResponse {
+  readonly bot_id: string;
+  readonly allowed_secrets: Readonly<Record<string, readonly string[]>>;
+  readonly items: readonly { readonly project: string; readonly name: string }[];
+}
+
+export interface ProjectSecretsAccessResponse {
+  readonly project: string;
+  readonly project_keys: readonly string[];
+  readonly bots: readonly {
+    readonly bot_id: string;
+    readonly name: string;
+    readonly emoji: string;
+    readonly allowed_keys: readonly string[];
+  }[];
 }
 
 export interface CreateBotScheduleInput {
