@@ -217,6 +217,7 @@ import {
   packUnoVideoDigest,
 } from "./unoVideoGateway.ts";
 import { transcribeUnoAudio } from "./unoTranscription.ts";
+import { sendUnoAudioChunk, stopUnoAudioStream, streamUnoAudio } from "./unoTranscriptionStream.ts";
 import { describeUnoVideo } from "./unoVideoDescribe.ts";
 
 function isThreadDetailEvent(event: OrchestrationEvent): event is Extract<
@@ -2364,6 +2365,18 @@ const makeWsRpcLayer = (
           }),
         [WS_METHODS.unoTranscribeAudio]: (input) =>
           observeRpcEffect(WS_METHODS.unoTranscribeAudio, transcribeUnoAudio(input), {
+            "rpc.aggregate": "uno",
+          }),
+        [WS_METHODS.unoTranscribeStreamSession]: (input) =>
+          observeRpcStream(WS_METHODS.unoTranscribeStreamSession, streamUnoAudio(input), {
+            "rpc.aggregate": "uno",
+          }),
+        [WS_METHODS.unoTranscribeStreamAudio]: (input) =>
+          observeRpcEffect(WS_METHODS.unoTranscribeStreamAudio, sendUnoAudioChunk(input), {
+            "rpc.aggregate": "uno",
+          }),
+        [WS_METHODS.unoTranscribeStreamStop]: (input) =>
+          observeRpcEffect(WS_METHODS.unoTranscribeStreamStop, stopUnoAudioStream(input), {
             "rpc.aggregate": "uno",
           }),
         [WS_METHODS.unoDescribeVideo]: (input) =>

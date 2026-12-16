@@ -98,7 +98,13 @@ import {
   homeSendCheck,
 } from "../../../screenRecording/homeRecording";
 import { useScreenRecordingStore } from "../../../screenRecording/recordingStore";
-import { type DictationDraft, resolveDictationInsert } from "../../../hooks/dictationDraft";
+import {
+  type DictationDraft,
+  type DictationLiveAnchor,
+  resolveDictationInsert,
+  resolveLiveDictationRevert,
+  resolveLiveDictationUpdate,
+} from "../../../hooks/dictationDraft";
 import { isDictationSupported, useDictation } from "../../../hooks/useDictation";
 import { DictationRetryChip, showDictationError } from "../../chat/DictationRetry";
 import { withAppShortcutDefaults } from "../../appShortcuts.logic";
@@ -408,36 +414,90 @@ export function HomeComposer({
     markRecordingPrefilled(recording.threadKey);
     if (prefill.text !== null) setText(prefill.text);
   }, [recording, markRecordingPrefilled]);
-  // Dictation, as in the chat's composer: the words go where the caret was,
-  // or at the end if the person kept typing meanwhile.
+  // Dictation, as in the chat's composer: words stream live where the caret was,
+  // or land at the end if the person kept typing meanwhile.
   const [dictationSupported] = useState(isDictationSupported);
+  const dictationLiveAnchorRef = useRef<DictationLiveAnchor | null>(null);
   const captureDictationDraft = (): DictationDraft => ({
     owner: "home",
     text: textRef.current,
     cursor: ref.current?.selectionStart ?? textRef.current.length,
   });
+  const applyHomeDictationReplace = (start: number, end: number, insertion: string) => {
+    const current = textRef.current;
+    const next = current.slice(0, start) + insertion + current.slice(end);
+    textRef.current = next;
+    setText(next);
+    const caret = start + insertion.length;
+    requestAnimationFrame(() => {
+      ref.current?.focus();
+      ref.current?.setSelectionRange(caret, caret);
+    });
+  };
   const dictation = useDictation({
     captureDraft: captureDictationDraft,
+    onLiveStart: (captured) => {
+      dictationLiveAnchorRef.current = captured
+        ? { owner: captured.owner, start: captured.cursor, end: captured.cursor, lastInsertion: "" }
+        : null;
+    },
+    onLiveUpdate: (liveText) => {
+      const update = resolveLiveDictationUpdate(
+        dictationLiveAnchorRef.current,
+        captureDictationDraft(),
+        liveText,
+      );
+      if (update.kind === "replace") {
+        applyHomeDictationReplace(update.start, update.end, update.insertion);
+        dictationLiveAnchorRef.current = update.nextAnchor;
+      }
+    },
+    onLiveCancel: () => {
+      const revert = resolveLiveDictationRevert(
+        dictationLiveAnchorRef.current,
+        captureDictationDraft(),
+      );
+      dictationLiveAnchorRef.current = null;
+      if (revert.kind === "revert") {
+        applyHomeDictationReplace(revert.start, revert.end, "");
+      }
+    },
     onTranscript: (words, captured) => {
-      const result = resolveDictationInsert(captured, captureDictationDraft(), words);
+      const anchor = dictationLiveAnchorRef.current;
+      dictationLiveAnchorRef.current = null;
+      const current = captureDictationDraft();
+      if (anchor && anchor.lastInsertion.length > 0) {
+        const update = resolveLiveDictationUpdate(anchor, current, words);
+        if (update.kind === "replace") {
+          applyHomeDictationReplace(update.start, update.end, update.insertion);
+          return;
+        }
+        if (update.kind === "noop") return;
+      }
+      const result = resolveDictationInsert(captured, current, words);
       if (result.kind !== "insert") return;
-      const current = textRef.current;
-      const next = current.slice(0, result.at) + result.insertion + current.slice(result.at);
-      setText(next);
-      const caret = result.at + result.insertion.length;
-      requestAnimationFrame(() => {
-        ref.current?.focus();
-        ref.current?.setSelectionRange(caret, caret);
-      });
+      applyHomeDictationReplace(result.at, result.at, result.insertion);
     },
     onError: showDictationError,
   });
   const dictationLabel =
     dictation.state === "recording"
-      ? "Stop and transcribe"
+      ? "Stop dictation (Esc to cancel)"
       : dictation.state === "transcribing"
-        ? "Transcribing…"
+        ? "Finishing…"
         : "Dictate";
+  const { state: dictationState, cancel: cancelDictation } = dictation;
+  useEffect(() => {
+    if (dictationState !== "recording") return;
+    const handler = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancelDictation();
+    };
+    window.addEventListener("keydown", handler, true);
+    return () => window.removeEventListener("keydown", handler, true);
+  }, [cancelDictation, dictationState]);
   const selectedEntry = picker.selection
     ? picker.instanceEntries.find((entry) => entry.instanceId === picker.selection?.instanceId)
     : undefined;

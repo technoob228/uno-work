@@ -203,7 +203,13 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { readLocalApi } from "../../localApi";
 import { isDictationSupported, useDictation } from "../../hooks/useDictation";
 import { DictationRetryChip, showDictationError } from "./DictationRetry";
-import { type DictationDraft, resolveDictationInsert } from "../../hooks/dictationDraft";
+import {
+  type DictationDraft,
+  type DictationLiveAnchor,
+  resolveDictationInsert,
+  resolveLiveDictationRevert,
+  resolveLiveDictationUpdate,
+} from "../../hooks/dictationDraft";
 import { RecordButton, screenRecordingAvailable } from "../../screenRecording/RecordButton";
 import { RecordingComposerCard } from "../../screenRecording/RecordingCards";
 import { prefilledInstruction } from "../../screenRecording/recordingLogic";
@@ -2094,13 +2100,64 @@ export const ChatComposer = memo(
       typeof composerDraftTarget === "string"
         ? composerDraftTarget
         : `${composerDraftTarget.environmentId}:${composerDraftTarget.threadId}`;
+    const dictationLiveAnchorRef = useRef<DictationLiveAnchor | null>(null);
     const captureDictationDraft = useCallback((): DictationDraft => {
       const snapshot = readComposerSnapshot();
       return { owner: dictationOwner, text: snapshot.value, cursor: snapshot.cursor };
     }, [dictationOwner, readComposerSnapshot]);
+    const handleDictationLiveStart = useCallback((captured: DictationDraft | null) => {
+      if (!captured) {
+        dictationLiveAnchorRef.current = null;
+        return;
+      }
+      dictationLiveAnchorRef.current = {
+        owner: captured.owner,
+        start: captured.cursor,
+        end: captured.cursor,
+        lastInsertion: "",
+      };
+    }, []);
+    const handleDictationLiveUpdate = useCallback(
+      (liveText: string) => {
+        const update = resolveLiveDictationUpdate(
+          dictationLiveAnchorRef.current,
+          captureDictationDraft(),
+          liveText,
+        );
+        if (update.kind === "replace") {
+          if (applyPromptReplacement(update.start, update.end, update.insertion)) {
+            dictationLiveAnchorRef.current = update.nextAnchor;
+          }
+        }
+      },
+      [applyPromptReplacement, captureDictationDraft],
+    );
+    const handleDictationLiveCancel = useCallback(() => {
+      const revert = resolveLiveDictationRevert(
+        dictationLiveAnchorRef.current,
+        captureDictationDraft(),
+      );
+      dictationLiveAnchorRef.current = null;
+      if (revert.kind === "revert") {
+        applyPromptReplacement(revert.start, revert.end, "");
+      }
+    }, [applyPromptReplacement, captureDictationDraft]);
     const insertDictationTranscript = useCallback(
       (text: string, captured: DictationDraft | null) => {
-        const result = resolveDictationInsert(captured, captureDictationDraft(), text);
+        const anchor = dictationLiveAnchorRef.current;
+        dictationLiveAnchorRef.current = null;
+        const current = captureDictationDraft();
+        if (anchor && anchor.lastInsertion.length > 0) {
+          const update = resolveLiveDictationUpdate(anchor, current, text);
+          if (update.kind === "replace") {
+            applyPromptReplacement(update.start, update.end, update.insertion);
+            return;
+          }
+          if (update.kind === "noop") {
+            return;
+          }
+        }
+        const result = resolveDictationInsert(captured, current, text);
         if (result.kind === "insert") {
           applyPromptReplacement(result.at, result.at, result.insertion);
         } else if (result.kind === "elsewhere") {
@@ -2118,6 +2175,9 @@ export const ChatComposer = memo(
     const dictation = useDictation({
       onTranscript: insertDictationTranscript,
       captureDraft: captureDictationDraft,
+      onLiveStart: handleDictationLiveStart,
+      onLiveUpdate: handleDictationLiveUpdate,
+      onLiveCancel: handleDictationLiveCancel,
       onError: showDictationError,
     });
     const dictationRetryChip =
@@ -2133,10 +2193,23 @@ export const ChatComposer = memo(
     }, [dictation]);
     const dictationTooltip =
       dictation.state === "recording"
-        ? "Stop and transcribe"
+        ? "Stop dictation (Esc to cancel)"
         : dictation.state === "transcribing"
-          ? "Transcribing…"
+          ? "Finishing…"
           : "Dictate";
+
+    const { state: dictationState, cancel: cancelDictation } = dictation;
+    useEffect(() => {
+      if (dictationState !== "recording") return;
+      const handler = (event: globalThis.KeyboardEvent) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        cancelDictation();
+      };
+      window.addEventListener("keydown", handler, true);
+      return () => window.removeEventListener("keydown", handler, true);
+    }, [cancelDictation, dictationState]);
 
     // Loom Work: a screen recording for this chat (recordingStore.ts). When the
     // agent has watched it, the person's words go into an empty box once.

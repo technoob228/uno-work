@@ -469,6 +469,10 @@ import {
   UnoDescribeVideoResult,
   UnoTranscribeAudioInput,
   UnoTranscribeAudioResult,
+  UnoTranscribeStreamAudioInput,
+  UnoTranscribeStreamEvent,
+  UnoTranscribeStreamSessionInput,
+  UnoTranscribeStreamStopInput,
   UnoTranscriptionError,
 } from "./transcription.ts";
 
@@ -636,6 +640,9 @@ export const WS_METHODS = {
   unoVideoGetDigest: "uno.video.getDigest",
   unoVideoPackDigest: "uno.video.packDigest",
   unoTranscribeAudio: "uno.transcribeAudio",
+  unoTranscribeStreamSession: "uno.transcribeStreamSession",
+  unoTranscribeStreamAudio: "uno.transcribeStreamAudio",
+  unoTranscribeStreamStop: "uno.transcribeStreamStop",
   unoDescribeVideo: "uno.describeVideo",
 
   // Source control methods
@@ -1373,6 +1380,23 @@ export const WsUnoVideoPackDigestRpc = Rpc.make(WS_METHODS.unoVideoPackDigest, {
 export const WsUnoTranscribeAudioRpc = Rpc.make(WS_METHODS.unoTranscribeAudio, {
   payload: UnoTranscribeAudioInput,
   success: UnoTranscribeAudioResult,
+  error: UnoTranscriptionError,
+});
+
+export const WsUnoTranscribeStreamSessionRpc = Rpc.make(WS_METHODS.unoTranscribeStreamSession, {
+  payload: UnoTranscribeStreamSessionInput,
+  success: UnoTranscribeStreamEvent,
+  error: UnoTranscriptionError,
+  stream: true,
+});
+
+export const WsUnoTranscribeStreamAudioRpc = Rpc.make(WS_METHODS.unoTranscribeStreamAudio, {
+  payload: UnoTranscribeStreamAudioInput,
+  error: UnoTranscriptionError,
+});
+
+export const WsUnoTranscribeStreamStopRpc = Rpc.make(WS_METHODS.unoTranscribeStreamStop, {
+  payload: UnoTranscribeStreamStopInput,
   error: UnoTranscriptionError,
 });
 
@@ -2992,6 +3016,9 @@ export const WsMainRpcGroup = RpcGroup.make(
   WsUnoVideoGetDigestRpc,
   WsUnoVideoPackDigestRpc,
   WsUnoTranscribeAudioRpc,
+  WsUnoTranscribeStreamSessionRpc,
+  WsUnoTranscribeStreamAudioRpc,
+  WsUnoTranscribeStreamStopRpc,
   WsUnoDescribeVideoRpc,
   WsSourceControlLookupRepositoryRpc,
   WsSourceControlCloneRepositoryRpc,

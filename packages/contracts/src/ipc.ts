@@ -422,6 +422,10 @@ import type {
   UnoDescribeVideoResult,
   UnoTranscribeAudioInput,
   UnoTranscribeAudioResult,
+  UnoTranscribeStreamAudioInput,
+  UnoTranscribeStreamEvent,
+  UnoTranscribeStreamSessionInput,
+  UnoTranscribeStreamStopInput,
 } from "./transcription.ts";
 import type {
   ThreadContinueCompleteInput,
@@ -910,6 +914,13 @@ export interface LocalApi {
     packUnoVideoDigest: (input: VideoContextPackInput) => Promise<VideoContextPack>;
     /** Dictation: audio is transcribed server-side via the Uno Gateway. */
     transcribeAudio: (input: UnoTranscribeAudioInput) => Promise<UnoTranscribeAudioResult>;
+    /** Live dictation: real-time word-by-word stream via Uno Gateway WebSocket. */
+    streamTranscribeAudio: (
+      input: UnoTranscribeStreamSessionInput,
+      onEvent: (event: UnoTranscribeStreamEvent) => void,
+    ) => Promise<void>;
+    sendTranscribeAudioChunk: (input: UnoTranscribeStreamAudioInput) => Promise<void>;
+    stopTranscribeAudioStream: (input: UnoTranscribeStreamStopInput) => Promise<void>;
     /** Loom Work: a staged screen recording watched by the gateway (speech + screen). */
     describeVideo: (input: UnoDescribeVideoInput) => Promise<UnoDescribeVideoResult>;
   };

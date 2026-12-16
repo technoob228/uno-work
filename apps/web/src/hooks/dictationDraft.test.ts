@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { dictationErrorMessage, resolveDictationInsert } from "./dictationDraft";
+import {
+  dictationErrorMessage,
+  joinDictationSegments,
+  resolveDictationInsert,
+  resolveLiveDictationRevert,
+  resolveLiveDictationUpdate,
+} from "./dictationDraft";
 
 const draft = (text: string, cursor = text.length, owner = "chat-a") => ({ owner, text, cursor });
 
@@ -73,5 +79,43 @@ describe("dictationErrorMessage", () => {
     expect(dictationErrorMessage("No speech was recognized.", { kept: true })).toBe(
       "Didn't hear anything — check microphone access",
     );
+  });
+});
+
+describe("live dictation range helpers", () => {
+  it("streams incremental partial updates cleanly and reverts on cancel", () => {
+    const startAnchor = { owner: "chat-a", start: 6, end: 6, lastInsertion: "" };
+    const u1 = resolveLiveDictationUpdate(startAnchor, draft("Привет", 6), "почини");
+    expect(u1.kind).toBe("replace");
+    if (u1.kind !== "replace") return;
+    expect(u1.insertion).toBe(" почини");
+
+    const textAfter1 = "Привет" + u1.insertion;
+    const u2 = resolveLiveDictationUpdate(u1.nextAnchor, draft(textAfter1), "почини диктовку");
+    expect(u2.kind).toBe("replace");
+    if (u2.kind !== "replace") return;
+    expect(u2.start).toBe(6);
+    expect(u2.end).toBe(13);
+    expect(u2.insertion).toBe(" почини диктовку");
+
+    const textAfter2 = textAfter1.slice(0, u2.start) + u2.insertion + textAfter1.slice(u2.end);
+    expect(textAfter2).toBe("Привет почини диктовку");
+    expect(resolveLiveDictationRevert(u2.nextAnchor, draft(textAfter2))).toEqual({
+      kind: "revert",
+      start: 6,
+      end: 22,
+    });
+  });
+
+  it("refuses to write live updates into a different chat", () => {
+    const anchor = { owner: "chat-a", start: 0, end: 0, lastInsertion: "" };
+    expect(resolveLiveDictationUpdate(anchor, draft("", 0, "chat-b"), "hello")).toEqual({
+      kind: "elsewhere",
+    });
+  });
+
+  it("joins committed segments and partial without duplicating overlap", () => {
+    expect(joinDictationSegments(["Первая фраза."], "вторая")).toBe("Первая фраза. вторая");
+    expect(joinDictationSegments(["Первая фраза."], "Первая фраза.")).toBe("Первая фраза.");
   });
 });
