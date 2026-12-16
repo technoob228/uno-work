@@ -173,6 +173,12 @@ const ALLOWED: ReadonlyArray<{ method: string; pattern: RegExp; query?: RegExp }
     pattern: /^\/api\/v1\/ai\/sources\/(?!(?:policy|chat|scoped-tokens|token-vm)$)[A-Za-z0-9_-]{1,64}$/,
   },
   {
+    method: "GET",
+    pattern:
+      /^\/api\/v1\/ai\/sources\/(?!(?:policy|chat|scoped-tokens|token-vm)\/)[A-Za-z0-9_-]{1,64}\/models$/,
+    query: /^refresh=1$/,
+  },
+  {
     method: "POST",
     pattern:
       /^\/api\/v1\/ai\/sources\/(?!(?:policy|chat|scoped-tokens|token-vm)\/)[A-Za-z0-9_-]{1,64}\/report-quota$/,
