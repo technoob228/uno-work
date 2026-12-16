@@ -50,7 +50,7 @@ export function NotificationsSection() {
             }}
           >
             <SelectTrigger
-              className="w-full sm:w-52"
+              className="w-full sm:w-60"
               aria-label="Notify me here"
               data-testid="settings-notifications"
             >
