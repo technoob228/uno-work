@@ -1,33 +1,23 @@
 /**
- * A bot's settings (Misha 15.12: "неудобно провалиться… главная настройка
- * должна быть вот эта, и я не могу её сходу менять"): a sheet over the bot's
- * conversation — opened from its ⋯, closed by ×, Esc or a click beside it,
- * and the conversation is right there under it. One screen, top to bottom:
+ * A bot's settings: a spacious wide slide-over panel on the right (leaving the
+ * conversation partially visible on the left) organized into four focused tabs:
  *
- * 1. Its face and name, changed in place.
- * 2. Models — Talks to you / Does the work / Hard problems, each changed by
- *    one click (no "Change"); "Default" first in each row's menu.
- * 3. Can use — the connectors, then the computers it may run things on.
- * 4. Projects — what it works on (short, not the main thing).
- * 5. What this bot should know — its instructions, one line until opened.
- * 6. Shortcut — desktop only, when the desktop's picker is there.
- * 7. Telegram · Schedules — two quiet links on one line, open in place.
- * 8. Delete bot, alone at the very end under a rule.
+ * 1. **Role & AI** (`role`) — basic instructions (no skills), two-step Model +
+ *    Reasoning pickers with provider icons, Shortcut right at hand, and Delete.
+ * 2. **Access** (`access`) — permissions for Projects (auto-synced via Uno
+ *    cloud), all account & custom Connectors (multi-account ready), and
+ *    persistent Computers (with drill-in to each computer's settings + return).
+ * 3. **Connections** (`connections`) — Telegram (with group chats & who can
+ *    message) and upcoming external channels like Slack.
+ * 4. **Schedules** (`schedules`) — recurring cloud tasks.
  *
- * Gone from here, the bot's data left as it is: Role (a template over the
- * instructions), Folders (paths on a computer — the web is on none), "Goes
- * online through" (Settings → Network), Import, and Memory (the
- * conversation's ⋯ → Memory). Opening the sheet writes nothing.
- *
- * `/bots/$botId/settings` (old links, Settings → Connectors) opens the
- * conversation with this sheet open; `?tab=telegram|schedules` opens that part.
+ * Opening the panel writes nothing. `/bots/$botId/settings?tab=…` opens the
+ * conversation with this panel open on the requested tab.
  *
  * @module components/uno2/BotSettingsSheet
  */
-import { CalendarClockIcon, SendIcon } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useState } from "react";
 
-import { cn } from "../../lib/utils";
 import type { BotProfile } from "../../uno2/types";
 import { useBotMutations } from "../../uno2/useUno2Data";
 import { Sheet, SheetPanel, SheetPopup, SheetTitle } from "../ui/sheet";
@@ -35,22 +25,27 @@ import { toastManager } from "../ui/toast";
 import { BotFacePicker } from "./BotFacePicker";
 import { normalizeBotName } from "./botProfile.logic";
 import { BotDeleteRow, BotKnowledgeField } from "./BotSettingsAdvanced";
-import { BotCanUseSection, BotModelsSection, BotProjectsSection } from "./BotSettingsChoices";
-import { BotSchedulesSection, BotTelegramSection } from "./BotSettingsSections";
+import {
+  BotComputersSection,
+  BotConnectorsSection,
+  BotModelsSection,
+  BotProjectsSection,
+} from "./BotSettingsChoices";
+import { BotConnectionsSection, BotSchedulesSection } from "./BotSettingsSections";
+import { BOT_SETTINGS_TABS, type BotSettingsSectionTab } from "./BotSettingsView";
 import { BotShortcutSlot } from "./BotShortcutSlot";
+import { SegmentedTabs } from "./unifiedSettingsLayout";
 import { BotMonogram } from "./uno2Layout";
 
-/** The parts that open in place under the quiet links. */
-export type BotSettingsPart = "telegram" | "schedules";
+/** Accepted initial tab identifiers (`telegram` aliases to `connections`). */
+export type BotSettingsPart = BotSettingsSectionTab | "telegram";
 
-const PARTS: readonly {
-  readonly id: BotSettingsPart;
-  readonly label: string;
-  readonly icon: ReactNode;
-}[] = [
-  { id: "telegram", label: "Telegram", icon: <SendIcon /> },
-  { id: "schedules", label: "Schedules", icon: <CalendarClockIcon /> },
-];
+function resolveInitialTab(part: BotSettingsPart | null | undefined): BotSettingsSectionTab {
+  if (part === "telegram" || part === "connections") return "connections";
+  if (part === "access") return "access";
+  if (part === "schedules") return "schedules";
+  return "role";
+}
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -81,7 +76,6 @@ function BotIdentity(props: { readonly bot: BotProfile }) {
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter") event.currentTarget.blur();
     if (event.key === "Escape") {
-      // Esc puts the name back; it does not close the sheet half-typed.
       event.stopPropagation();
       setName(bot.name);
       event.currentTarget.blur();
@@ -115,62 +109,68 @@ function BotIdentity(props: { readonly bot: BotProfile }) {
   );
 }
 
-/** The sheet's content — everything on one screen (also what the tests render). */
+/** Tabbed settings content (also rendered directly by unit tests). */
 export function BotSettingsBody(props: {
   readonly bot: BotProfile;
   readonly initialPart?: BotSettingsPart | null;
   readonly onClose?: (() => void) | undefined;
 }) {
   const { bot } = props;
-  const [part, setPart] = useState<BotSettingsPart | null>(props.initialPart ?? null);
-  const partRef = useRef<HTMLDivElement>(null);
+  const [tab, setTab] = useState<BotSettingsSectionTab>(() => resolveInitialTab(props.initialPart));
+
   useEffect(() => {
-    if (part === null) return;
-    const frame = requestAnimationFrame(() =>
-      partRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }),
-    );
-    return () => cancelAnimationFrame(frame);
-  }, [part]);
+    if (props.initialPart) {
+      setTab(resolveInitialTab(props.initialPart));
+    }
+  }, [props.initialPart]);
 
   return (
-    <div className="flex flex-col gap-8" data-testid="bot-settings-view">
-      <BotIdentity bot={bot} />
-      <BotModelsSection bot={bot} />
-      <BotCanUseSection bot={bot} />
-      <BotProjectsSection bot={bot} />
-      <BotKnowledgeField bot={bot} onOnboardingRestarted={props.onClose} />
-      <BotShortcutSlot bot={bot} />
+    <div className="flex flex-col gap-6" data-testid="bot-settings-view">
+      <div className="flex flex-col gap-4 border-b border-border/60 pb-4">
+        <BotIdentity bot={bot} />
+        <SegmentedTabs
+          label="Bot settings sections"
+          testId="bot-settings-tabs"
+          value={tab}
+          onChange={setTab}
+          tabs={BOT_SETTINGS_TABS}
+        />
+      </div>
 
-      <div className="flex flex-col gap-6">
-        <nav className="flex items-center gap-5 px-1" aria-label="More settings">
-          {PARTS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-expanded={part === item.id}
-              onClick={() => setPart((prev) => (prev === item.id ? null : item.id))}
-              data-testid={`bot-settings-link-${item.id}`}
-              className={cn(
-                "inline-flex cursor-pointer items-center gap-1.5 rounded-md text-[0.8125rem] transition-colors [&_svg]:size-3.5 [&_svg]:shrink-0",
-                part === item.id
-                  ? "font-medium text-foreground"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {item.icon}
-              {item.label}
-            </button>
-          ))}
-        </nav>
-        <div ref={partRef} className="flex scroll-mt-4 flex-col gap-8 empty:hidden">
-          {part === "telegram" ? <BotTelegramSection bot={bot} /> : null}
-          {part === "schedules" ? <BotSchedulesSection bot={bot} /> : null}
+      {tab === "role" ? (
+        <div className="flex flex-col gap-7" data-testid="bot-settings-tab-role">
+          <BotKnowledgeField bot={bot} defaultOpen onOnboardingRestarted={props.onClose} />
+          <BotModelsSection bot={bot} />
+          <BotShortcutSlot bot={bot} />
+          <div className="border-t border-border/60 pt-5 pb-2">
+            <BotDeleteRow bot={bot} />
+          </div>
         </div>
-      </div>
+      ) : null}
 
-      <div className="border-t border-border/60 pt-5 pb-2">
-        <BotDeleteRow bot={bot} />
-      </div>
+      {tab === "access" ? (
+        <div className="flex flex-col gap-7" data-testid="bot-settings-tab-access">
+          <p className="px-1 text-xs text-muted-foreground">
+            Permissions for {bot.name}: choose which projects, connectors, and computers it can work
+            with.
+          </p>
+          <BotProjectsSection bot={bot} />
+          <BotConnectorsSection bot={bot} />
+          <BotComputersSection bot={bot} onNavigateAway={props.onClose} />
+        </div>
+      ) : null}
+
+      {tab === "connections" ? (
+        <div className="flex flex-col gap-7" data-testid="bot-settings-tab-connections">
+          <BotConnectionsSection bot={bot} />
+        </div>
+      ) : null}
+
+      {tab === "schedules" ? (
+        <div className="flex flex-col gap-7" data-testid="bot-settings-tab-schedules">
+          <BotSchedulesSection bot={bot} />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -183,8 +183,12 @@ export function BotSettingsSheet(props: {
 }) {
   return (
     <Sheet open={props.open && props.bot !== null} onOpenChange={props.onOpenChange}>
-      <SheetPopup side="right" className="max-w-[34rem]" data-testid="bot-settings-sheet">
-        <SheetPanel className="pt-6">
+      <SheetPopup
+        side="right"
+        className="w-[min(46rem,82vw)] max-w-none"
+        data-testid="bot-settings-sheet"
+      >
+        <SheetPanel className="px-6 pt-6 pb-8">
           <SheetTitle className="sr-only">
             {props.bot ? `${props.bot.name} settings` : "Bot settings"}
           </SheetTitle>

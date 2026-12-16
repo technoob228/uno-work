@@ -50,6 +50,8 @@ export function knowledgePreview(text: string, max = 90): string {
 
 export function BotKnowledgeField(props: {
   readonly bot: BotProfile;
+  /** Open editable instructions right away (default true on the dedicated Role & AI tab). */
+  readonly defaultOpen?: boolean | undefined;
   /** Called right after "Start over" restarts onboarding so the sheet closes to the conversation. */
   readonly onOnboardingRestarted?: (() => void) | undefined;
 }) {
@@ -57,7 +59,7 @@ export function BotKnowledgeField(props: {
   const { updateBot } = useBotMutations();
   const onboarding = useBotOnboardingActions(bot.id);
   const savedInstruction = bot.instruction?.trim() ? bot.instruction : bot.role;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(props.defaultOpen ?? true);
   const [role, setRole] = useState(savedInstruction);
   const [character, setCharacter] = useState(bot.character ?? "");
   const [duties, setDuties] = useState((bot.duties ?? []).join("\n"));
@@ -91,7 +93,7 @@ export function BotKnowledgeField(props: {
           : { role: trimmed, instruction: trimmed },
       });
       toastManager.add({ type: "success", title: "Saved" });
-      setOpen(false);
+      if (!props.defaultOpen) setOpen(false);
     } catch (error) {
       toastManager.add({ type: "error", title: "Not saved", description: errorText(error) });
     }
@@ -113,7 +115,7 @@ export function BotKnowledgeField(props: {
 
   return (
     <Uno2Section
-      label="What this bot should know"
+      label="Role & instructions"
       testId="bot-settings-knowledge"
       aside={
         <TextAction
@@ -126,35 +128,40 @@ export function BotKnowledgeField(props: {
         </TextAction>
       }
     >
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        data-testid="bot-instructions-toggle"
-        className="flex w-full cursor-pointer items-center gap-2 px-5 py-3.5 text-left text-[0.8125rem] text-muted-foreground transition-colors hover:text-foreground"
-      >
-        {open ? (
-          <ChevronDownIcon className="size-3.5 shrink-0" />
-        ) : (
-          <ChevronRightIcon className="size-3.5 shrink-0" />
-        )}
-        <span className="min-w-0 flex-1 truncate" data-testid="bot-instructions-preview">
-          {open ? "Its instructions, in your words" : knowledgePreview(savedInstruction)}
-        </span>
-      </button>
+      {props.defaultOpen === false ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+          data-testid="bot-instructions-toggle"
+          className="flex w-full cursor-pointer items-center gap-2 px-5 py-3.5 text-left text-[0.8125rem] text-muted-foreground transition-colors hover:text-foreground"
+        >
+          {open ? (
+            <ChevronDownIcon className="size-3.5 shrink-0" />
+          ) : (
+            <ChevronRightIcon className="size-3.5 shrink-0" />
+          )}
+          <span className="min-w-0 flex-1 truncate" data-testid="bot-instructions-preview">
+            {open ? "Its instructions, in your words" : knowledgePreview(savedInstruction)}
+          </span>
+        </button>
+      ) : null}
       {open ? (
         <form
           onSubmit={(event) => void save(event)}
-          className="flex flex-col gap-3 border-t border-border/60 px-5 pt-3.5 pb-4"
+          className={
+            props.defaultOpen === false
+              ? "flex flex-col gap-3 border-t border-border/60 px-5 pt-3.5 pb-4"
+              : "flex flex-col gap-3 px-5 pt-3.5 pb-4"
+          }
           data-testid="bot-instructions-form"
         >
           <Textarea
             value={role}
             onChange={(event) => setRole(event.target.value)}
-            rows={6}
-            aria-label="What this bot should know"
-            placeholder="Who you are, what it helps with, how it should answer"
-            autoFocus
+            rows={4}
+            aria-label="Role & instructions"
+            placeholder="Who this bot is, what it helps with, and how it should work"
           />
           {hasMore ? (
             <>
@@ -175,16 +182,18 @@ export function BotKnowledgeField(props: {
             </>
           ) : null}
           <div className="flex items-center justify-end gap-3">
-            <TextAction
-              onClick={() => {
-                setRole(savedInstruction);
-                setCharacter(bot.character ?? "");
-                setDuties(savedDuties);
-                setOpen(false);
-              }}
-            >
-              Cancel
-            </TextAction>
+            {dirty || props.defaultOpen === false ? (
+              <TextAction
+                onClick={() => {
+                  setRole(savedInstruction);
+                  setCharacter(bot.character ?? "");
+                  setDuties(savedDuties);
+                  if (props.defaultOpen === false) setOpen(false);
+                }}
+              >
+                {dirty ? "Revert" : "Cancel"}
+              </TextAction>
+            ) : null}
             <PrimaryButton
               type="submit"
               disabled={updateBot.isPending || !dirty || !role.trim()}

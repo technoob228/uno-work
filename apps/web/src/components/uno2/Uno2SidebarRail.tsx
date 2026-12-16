@@ -34,6 +34,7 @@ import { liveAppUrl, useConnectedMachineApps, type WidgetApp } from "../../block
 import { useOpenPinnedItem } from "../../blocks/useOpenPinnedItem";
 import { useCommandPaletteStore } from "../../commandPaletteStore";
 import { cn, isMacPlatform } from "../../lib/utils";
+import { pinnedWidgetId } from "../../navigation/pins";
 import { useOpenApp } from "../../navigation/useOpenApp";
 import {
   activeUno2EntityForPath,
@@ -299,7 +300,13 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
           <>
             <span aria-hidden className="my-1 h-px w-6 shrink-0 bg-border" />
             {pinnedItems.map((pin) => {
-              const matched = pin.kind === "app" ? matchConnectedApp(pin, connectedApps) : null;
+              const isWidgetPin = Boolean(
+                pin.kind === "app" &&
+                  pin.app_id &&
+                  pinnedWidgetId({ kind: "app", target: pin.app_id }),
+              );
+              const matched =
+                pin.kind === "app" && !isWidgetPin ? matchConnectedApp(pin, connectedApps) : null;
               return (
                 <Uno2RailButton
                   key={pin.id}
@@ -307,7 +314,7 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
                   onClick={() => openPinnedItem(pin)}
                   testId={`uno2-rail-pin-${pin.id}`}
                 >
-                  {pin.kind === "app" ? (
+                  {pin.kind === "app" && !isWidgetPin ? (
                     <ProgramIcon
                       name={pin.label}
                       icon={matched?.app.icon ?? null}
@@ -315,7 +322,7 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
                       className="size-5 rounded-[6px] text-2xs shadow-none"
                     />
                   ) : (
-                    <PinnedItemIcon kind={pin.kind} className="size-[18px]" />
+                    <PinnedItemIcon kind={pin.kind} appId={pin.app_id} className="size-[18px]" />
                   )}
                 </Uno2RailButton>
               );

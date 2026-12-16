@@ -1,10 +1,15 @@
 /**
- * The pin in a Home widget's title: keeps the widget one click away in the
- * icon row of the sidebar (SidebarPinRow.tsx). Shown on hover of the widget.
+ * The pin in a Home widget's title:
+ * - In Work 2.0: adds/removes a link to this widget in the sidebar's real
+ *   "Pinned" block (`ui.pinned_items` via `useWorkspacePins`); clicking the
+ *   pinned item opens the widget in place.
+ * - In Work v1: pins to the v1 sidebar icon row (`usePins`).
  */
 import type { EnvironmentId, UnoMachineApp } from "@t3tools/contracts";
 import { PinIcon, PinOffIcon } from "lucide-react";
 
+import { useWorkspacePins } from "../../../blocks/useWorkspacePins";
+import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
 import { widgetPinTarget } from "../../../navigation/pins";
 import { usePins } from "../../../navigation/usePins";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
@@ -13,7 +18,7 @@ import { HOME_WIDGETS } from "./HomeWidgets";
 import type { PinnableHomeWidgetId } from "./homeModel";
 
 function PinToggle(props: { pinned: boolean; title: string; onToggle: () => void }) {
-  const label = props.pinned ? "Unpin from the sidebar" : "Pin to the sidebar";
+  const label = props.pinned ? "Unpin from Pinned" : "Pin to Pinned";
   return (
     <Tooltip>
       <TooltipTrigger
@@ -36,14 +41,28 @@ function PinToggle(props: { pinned: boolean; title: string; onToggle: () => void
 }
 
 export function HomeWidgetPin({ id }: { id: PinnableHomeWidgetId }) {
-  const { isPinned, toggle } = usePins();
+  const v2 = useFeatureFlag("unoWorkV2");
+  const legacyPins = usePins();
+  const workspacePins = useWorkspacePins();
   const title = HOME_WIDGETS[id].title;
   const target = widgetPinTarget(id);
+
+  if (v2) {
+    const pinOp = { kind: "app" as const, app_id: target, label: title };
+    return (
+      <PinToggle
+        title={title}
+        pinned={workspacePins.isPinned(pinOp)}
+        onToggle={() => workspacePins.toggle(pinOp)}
+      />
+    );
+  }
+
   return (
     <PinToggle
       title={title}
-      pinned={isPinned("app", target)}
-      onToggle={() => toggle({ kind: "app", title, target, icon: null })}
+      pinned={legacyPins.isPinned("app", target)}
+      onToggle={() => legacyPins.toggle({ kind: "app", title, target, icon: null })}
     />
   );
 }
@@ -55,14 +74,34 @@ export function HomeAppWidgetPin({
   app: UnoMachineApp;
   environmentId: EnvironmentId | null;
 }) {
-  const { isPinned, toggle } = usePins();
+  const v2 = useFeatureFlag("unoWorkV2");
+  const legacyPins = usePins();
+  const workspacePins = useWorkspacePins();
   const target = useAppWidgetPinTarget(app, environmentId);
   if (target === null) return null;
+
+  if (v2) {
+    const pinOp = {
+      kind: "app" as const,
+      app_id: app.id,
+      ...(environmentId ? { env_id: environmentId } : {}),
+      url: target,
+      label: app.name,
+    };
+    return (
+      <PinToggle
+        title={app.name}
+        pinned={workspacePins.isPinned(pinOp)}
+        onToggle={() => workspacePins.toggle(pinOp)}
+      />
+    );
+  }
+
   return (
     <PinToggle
       title={app.name}
-      pinned={isPinned("app", target)}
-      onToggle={() => toggle({ kind: "app", title: app.name, target, icon: app.icon })}
+      pinned={legacyPins.isPinned("app", target)}
+      onToggle={() => legacyPins.toggle({ kind: "app", title: app.name, target, icon: app.icon })}
     />
   );
 }

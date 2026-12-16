@@ -7,16 +7,24 @@
  * @module components/uno2/BotSettingsSections
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRightIcon, PlusIcon } from "lucide-react";
+import { ArrowUpRightIcon, PlusIcon, Trash2Icon, UsersIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
 import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
-import type { BotProfile } from "../../uno2/types";
+import type {
+  BotProfile,
+  BotTelegramDmPolicy,
+  BotTelegramGroup,
+  BotTelegramGroupMode,
+} from "../../uno2/types";
 import { uno2QueryKeys, useBotMutations, useBotSchedules } from "../../uno2/useUno2Data";
 import { Input } from "../ui/input";
+import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
+import { parseTelegramChatId } from "../helper/telegramPageLogic";
 import { BotMemoryList } from "./BotMemoryDrawer";
 import { NewScheduleDialog, ScheduleRow } from "./BotSchedules";
+import { SegmentedTabs } from "./unifiedSettingsLayout";
 import {
   BOTFATHER_URL,
   checkTelegramForm,
@@ -212,6 +220,240 @@ export function BotTelegramSection(props: { readonly bot: BotProfile }) {
           {...(connected ? { onCancel: () => setEditing(false) } : {})}
         />
       ) : null}
+      {connected ? <TelegramGroupsAndAccessSection bot={bot} username={username} /> : null}
+    </div>
+  );
+}
+
+function TelegramGroupsAndAccessSection(props: {
+  readonly bot: BotProfile;
+  readonly username: string | null;
+}) {
+  const { bot } = props;
+  const telegram = bot.telegram;
+  const { updateBot } = useBotMutations();
+  const dmPolicy: BotTelegramDmPolicy = telegram?.dm_policy ?? "owner";
+  const groups = telegram?.groups ?? [];
+  const [addingGroup, setAddingGroup] = useState(false);
+  const [groupTitle, setGroupTitle] = useState("");
+  const [groupChatId, setGroupChatId] = useState("");
+  const [groupError, setGroupError] = useState<string | null>(null);
+
+  const patchTelegram = async (patch: Partial<NonNullable<BotProfile["telegram"]>>) => {
+    if (!telegram) return;
+    try {
+      await updateBot.mutateAsync({
+        botId: bot.id,
+        patch: { telegram: { ...telegram, ...patch } },
+      });
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: "Telegram setting not saved",
+        description: errorText(error),
+      });
+    }
+  };
+
+  const toggleGroup = (chatId: string, enabled: boolean) => {
+    const next = groups.map((g) => (g.chat_id === chatId ? { ...g, enabled } : g));
+    void patchTelegram({ groups: next });
+  };
+
+  const setGroupMode = (chatId: string, mode: BotTelegramGroupMode) => {
+    const next = groups.map((g) => (g.chat_id === chatId ? { ...g, mode } : g));
+    void patchTelegram({ groups: next });
+  };
+
+  const removeGroup = (chatId: string) => {
+    const next = groups.filter((g) => g.chat_id !== chatId);
+    void patchTelegram({ groups: next });
+  };
+
+  const addGroup = async (event: FormEvent) => {
+    event.preventDefault();
+    const parsedId = parseTelegramChatId(groupChatId);
+    if (!parsedId) {
+      setGroupError("Group chat IDs are numbers, usually starting with -100…");
+      return;
+    }
+    if (groups.some((g) => g.chat_id === parsedId)) {
+      setGroupError("This group is already in the list.");
+      return;
+    }
+    const nextGroup: BotTelegramGroup = {
+      chat_id: parsedId,
+      title: groupTitle.trim() || `Group ${parsedId}`,
+      enabled: true,
+      mode: "mentions",
+    };
+    setGroupError(null);
+    await patchTelegram({ groups: [...groups, nextGroup] });
+    setGroupTitle("");
+    setGroupChatId("");
+    setAddingGroup(false);
+  };
+
+  return (
+    <div className="flex flex-col gap-6" data-testid="bot-telegram-access">
+      <Uno2Section label="Who can message">
+        <Uno2Row
+          title="Direct messages"
+          description={
+            dmPolicy === "owner"
+              ? "Only your linked Telegram account can chat with this bot."
+              : "Anyone who finds this bot in Telegram can message it."
+          }
+          trailing={
+            <SegmentedTabs
+              label="Who can message"
+              testId="bot-telegram-dm-policy"
+              value={dmPolicy}
+              onChange={(value) => void patchTelegram({ dm_policy: value })}
+              tabs={[
+                { id: "owner", label: "Only me" },
+                { id: "anyone", label: "Everyone" },
+              ]}
+            />
+          }
+        />
+      </Uno2Section>
+
+      <Uno2Section
+        label="Group chats"
+        testId="bot-telegram-groups"
+        aside={
+          <TextAction
+            onClick={() => setAddingGroup((v) => !v)}
+            data-testid="bot-telegram-add-group"
+          >
+            <PlusIcon />
+            Add group
+          </TextAction>
+        }
+      >
+        {groups.length === 0 ? (
+          <div className="flex items-start gap-2.5 px-5 py-3.5 text-xs text-muted-foreground">
+            <UsersIcon className="mt-0.5 size-3.5 shrink-0 opacity-70" />
+            <p>
+              No group chats yet. Add {props.username ?? "this bot"} to a Telegram group and it will
+              appear here so you can choose which groups it works in.
+            </p>
+          </div>
+        ) : (
+          groups.map((group) => {
+            const mode: BotTelegramGroupMode = group.mode ?? "mentions";
+            return (
+              <Uno2Row
+                key={group.chat_id}
+                testId={`bot-telegram-group-${group.chat_id}`}
+                title={group.title}
+                description={
+                  group.enabled
+                    ? mode === "all"
+                      ? `ID ${group.chat_id} · Replies to all messages`
+                      : `ID ${group.chat_id} · Replies when @mentioned`
+                    : `ID ${group.chat_id} · Paused in this group`
+                }
+                trailing={
+                  <div className="flex items-center gap-2.5">
+                    {group.enabled ? (
+                      <TextAction
+                        disabled={updateBot.isPending}
+                        onClick={() =>
+                          setGroupMode(group.chat_id, mode === "mentions" ? "all" : "mentions")
+                        }
+                        className="text-xs text-muted-foreground hover:text-foreground"
+                        data-testid={`bot-telegram-group-mode-${group.chat_id}`}
+                      >
+                        {mode === "all" ? "All messages" : "@mentions only"}
+                      </TextAction>
+                    ) : null}
+                    <Switch
+                      checked={group.enabled}
+                      disabled={updateBot.isPending}
+                      aria-label={`Allow ${group.title}`}
+                      onCheckedChange={(checked) => toggleGroup(group.chat_id, Boolean(checked))}
+                    />
+                    <TextAction
+                      aria-label={`Remove ${group.title}`}
+                      onClick={() => removeGroup(group.chat_id)}
+                      className="text-muted-foreground hover:text-destructive"
+                    >
+                      <Trash2Icon className="size-3.5" />
+                    </TextAction>
+                  </div>
+                }
+              />
+            );
+          })
+        )}
+
+        {addingGroup ? (
+          <form
+            onSubmit={(event) => void addGroup(event)}
+            className="flex flex-col gap-3 border-t border-border/60 px-5 py-3.5"
+            data-testid="bot-telegram-add-group-form"
+          >
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <label className="flex flex-col gap-1 text-xs font-medium text-foreground">
+                Group name
+                <Input
+                  size="sm"
+                  value={groupTitle}
+                  onChange={(event) => setGroupTitle(event.target.value)}
+                  placeholder="Product team"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-xs font-medium text-foreground">
+                Group chat ID
+                <Input
+                  size="sm"
+                  value={groupChatId}
+                  onChange={(event) => setGroupChatId(event.target.value)}
+                  placeholder="-1001234567890"
+                  className="font-mono"
+                />
+              </label>
+            </div>
+            {groupError ? (
+              <p className="text-xs text-destructive" role="alert">
+                {groupError}
+              </p>
+            ) : null}
+            <div className="flex items-center justify-end gap-2">
+              <TextAction
+                onClick={() => {
+                  setAddingGroup(false);
+                  setGroupError(null);
+                }}
+              >
+                Cancel
+              </TextAction>
+              <PrimaryButton type="submit" disabled={updateBot.isPending || !groupChatId.trim()}>
+                Allow group
+              </PrimaryButton>
+            </div>
+          </form>
+        ) : null}
+      </Uno2Section>
+    </div>
+  );
+}
+
+/** Connections tab body: Telegram (with group chats & access) + upcoming channels like Slack. */
+export function BotConnectionsSection(props: { readonly bot: BotProfile }) {
+  return (
+    <div className="flex flex-col gap-7" data-testid="bot-settings-connections">
+      <BotTelegramSection bot={props.bot} />
+      <Uno2Section label="Slack">
+        <Uno2Row
+          leading={<StatusDot tone="off" />}
+          title="Slack workspace"
+          description="Connect this bot to Slack channels and DMs — coming soon."
+          testId="bot-slack-coming-soon"
+        />
+      </Uno2Section>
     </div>
   );
 }

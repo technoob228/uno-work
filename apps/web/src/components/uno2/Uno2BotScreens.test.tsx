@@ -86,45 +86,49 @@ describe("Schedules", () => {
 });
 
 describe("Bot settings", () => {
-  it("reads the part to open from the URL, the main screen by default, old tabs on it", () => {
+  it("reads the tab to open from the URL, mapping legacy tab names cleanly", () => {
     expect(parseBotSettingsTab("schedules")).toBe("schedules");
     expect(parseBotSettingsTab("access")).toBe("access");
     expect(parseBotSettingsTab("computers")).toBe("access");
     expect(parseBotSettingsTab("connectors")).toBe("access");
-    expect(parseBotSettingsTab("nope")).toBe("general");
-    expect(parseBotSettingsTab("toString")).toBe("general");
-    expect(parseBotSettingsTab(undefined)).toBe("general");
+    expect(parseBotSettingsTab("telegram")).toBe("connections");
+    expect(parseBotSettingsTab("connections")).toBe("connections");
+    expect(parseBotSettingsTab("general")).toBe("role");
+    expect(parseBotSettingsTab("nope")).toBe("role");
+    expect(parseBotSettingsTab("toString")).toBe("role");
+    expect(parseBotSettingsTab(undefined)).toBe("role");
   });
 
-  it("maps old tabs onto the sheet: Telegram and Schedules open in place, the rest is the main screen", () => {
-    expect(botSettingsPartOf("telegram")).toBe("telegram");
+  it("maps tabs onto the 4-tab sheet", () => {
+    expect(botSettingsPartOf("role")).toBe("role");
+    expect(botSettingsPartOf("access")).toBe("access");
+    expect(botSettingsPartOf("connections")).toBe("connections");
     expect(botSettingsPartOf("schedules")).toBe("schedules");
-    expect(botSettingsPartOf("memory")).toBeNull();
-    expect(botSettingsPartOf("access")).toBeNull();
-    expect(botSettingsPartOf("general")).toBeNull();
   });
 
-  it("is one screen: face and name, the three model rows first, then Can use and Projects", async () => {
+  it("renders four clean tabs with Role & AI open by default (instructions + 2-step models + delete)", async () => {
     const { queryClient, bots } = await seededClient();
     const cooper = bots.find((bot) => bot.id === "cooper")!;
     const html = render(queryClient, <BotSettingsBody bot={cooper} />);
-    expect(html).not.toContain('role="tablist"');
+    expect(html).toContain('role="tablist"');
+    expect(html).toContain('data-testid="bot-settings-tabs"');
+    expect(html).toContain("Role &amp; AI");
+    expect(html).toContain("Access");
+    expect(html).toContain("Connections");
+    expect(html).toContain("Schedules");
     expect(html).toContain('data-testid="bot-settings-face"');
     expect(html).toContain('data-testid="bot-settings-name"');
     expect(html).toContain('value="Cooper"');
     const sections = [
       "bot-settings-identity",
-      "bot-settings-routing",
-      "bot-settings-can-use",
-      "bot-settings-projects",
       "bot-settings-knowledge",
+      "bot-settings-routing",
       "bot-settings-delete",
     ];
     const at = sections.map((id) => html.indexOf(`data-testid="${id}"`));
     expect(at.every((index) => index > 0)).toBe(true);
     expect(at.toSorted((a, b) => a - b)).toEqual(at);
-    // The models change by one click: three pickers on screen, no "Change".
-    for (const role of ["chat", "work", "hard"]) {
+    for (const role of ["chat", "quick", "work", "hard"]) {
       expect(html).toContain(`data-testid="bot-routing-pick-${role}"`);
     }
     expect(html).not.toContain('data-testid="bot-routing-change"');
@@ -132,9 +136,7 @@ describe("Bot settings", () => {
     expect(html).toContain("Talks to you");
     expect(html).toContain("Does the work");
     expect(html).toContain("Hard problems");
-    for (const link of ["telegram", "schedules"]) {
-      expect(html).toContain(`data-testid="bot-settings-link-${link}"`);
-    }
+    expect(html).not.toContain("Skills");
   });
 
   it("names the rows Models, with no bot-wide switch or row captions", async () => {
@@ -183,33 +185,34 @@ describe("Bot settings", () => {
     );
   });
 
-  it("folds the instructions into one line with their first words", async () => {
+  it("shows Role & instructions open and editable right away on Role & AI tab", async () => {
     const { queryClient, bots } = await seededClient();
     const cooper = {
       ...bots.find((bot) => bot.id === "cooper")!,
       role: "Ships fixes fast and explains them in two lines.",
     };
     const html = render(queryClient, <BotSettingsBody bot={cooper} />);
-    expect(html).toContain("What this bot should know");
+    expect(html).toContain("Role &amp; instructions");
     expect(html).toContain("Ships fixes fast and explains them in two lines.");
-    expect(html).toMatch(/aria-expanded="false"[^>]*data-testid="bot-instructions-toggle"/);
-    expect(html).not.toContain('data-testid="bot-instructions-form"');
+    expect(html).toContain('data-testid="bot-instructions-form"');
   });
 
-  it("shows the rows' picks, with no bot-wide switch beside them", async () => {
+  it("shows the rows' picks in Role & AI and computers in Access", async () => {
     const { queryClient, bots } = await seededClient();
-    const html = render(
-      queryClient,
-      <BotSettingsBody bot={bots.find((bot) => bot.id === "cooper")!} />,
-    );
-    expect(html).not.toMatch(/data-testid="bot-routing-(follows|same-as-account)"/);
-    // Two talk rows under one heading; no plan saved — Uno AI talks.
-    expect(html).toContain('data-testid="bot-routing-talk-heading"');
-    expect(html).toContain('aria-label="Talks to you in chat: Opus 5.5 · Uno AI"');
-    expect(html).toContain('aria-label="Talks to you in the quick bar: Opus 5.5 · Uno AI"');
-    expect(html).not.toContain("coming this week");
-    expect(html).toContain('data-testid="bot-run-on-cloud"');
-    expect(html).toContain("Uno cloud");
+    const cooper = bots.find((bot) => bot.id === "cooper")!;
+    const roleHtml = render(queryClient, <BotSettingsBody bot={cooper} initialPart="role" />);
+    expect(roleHtml).not.toMatch(/data-testid="bot-routing-(follows|same-as-account)"/);
+    expect(roleHtml).toContain('data-testid="bot-routing-talk-heading"');
+    expect(roleHtml).toContain('aria-label="Talks to you in chat: Opus 5.5 · Uno AI"');
+    expect(roleHtml).toContain('aria-label="Talks to you in the quick bar: Opus 5.5 · Uno AI"');
+    expect(roleHtml).not.toContain("coming this week");
+
+    const accessHtml = render(queryClient, <BotSettingsBody bot={cooper} initialPart="access" />);
+    expect(accessHtml).toContain('data-testid="bot-settings-projects"');
+    expect(accessHtml).toContain('data-testid="bot-settings-connectors"');
+    expect(accessHtml).toContain('data-testid="bot-settings-run-on"');
+    expect(accessHtml).toContain('data-testid="bot-run-on-cloud"');
+    expect(accessHtml).toContain('data-testid="bot-manage-computers"');
   });
 
   it("names the plan doing the work, by account, when the account has one", async () => {
@@ -239,14 +242,20 @@ describe("Bot settings", () => {
     expect(html).toContain("Opus 5.5 · Claude Max (work)");
   });
 
-  it("shows connectors as chips: linked ones switch, available unlinked offer Connect, unavailable are hidden", async () => {
+  it("shows connectors in Access tab: linked (including multi-account), unlinked offer Connect, unavailable are hidden", async () => {
     const { queryClient, bots } = await seededClient();
     queryClient.setQueryData(uno2QueryKeys.workConnectors, [
       {
         provider: "gmail",
         name: "Gmail & Calendar",
         connected: true,
-        account: "misha@example.com",
+        account: "work@example.com",
+      },
+      {
+        provider: "gmail",
+        name: "Gmail & Calendar",
+        connected: true,
+        account: "personal@example.com",
       },
       {
         provider: "github",
@@ -258,12 +267,12 @@ describe("Bot settings", () => {
     ]);
     const html = render(
       queryClient,
-      <BotSettingsBody bot={bots.find((bot) => bot.id === "seersite")!} />,
+      <BotSettingsBody bot={bots.find((bot) => bot.id === "seersite")!} initialPart="access" />,
     );
-    expect(html).toContain('data-testid="bot-settings-can-use"');
-    expect(html).toContain('data-testid="bot-can-use-gmail"');
+    expect(html).toContain('data-testid="bot-settings-connectors"');
+    expect(html).toContain('data-testid="bot-can-use-gmail:work@example.com"');
+    expect(html).toContain('data-testid="bot-can-use-gmail:personal@example.com"');
     expect(html).toMatch(/Drive<span[^>]*>Connect<\/span>/);
-    expect(html).not.toMatch(/Gmail<span[^>]*>Connect/);
     expect(html).not.toContain('data-testid="bot-can-use-github"');
   });
 
@@ -282,23 +291,32 @@ describe("Bot settings", () => {
     expect(html).not.toContain('data-testid="bot-telegram-test"');
   });
 
-  it("shows a connected bot with Open, Test connection, Update token and Disconnect", async () => {
+  it("shows a connected bot with Open, Test connection, Update token, Disconnect, and Group chats / DM policy", async () => {
     const { demo, queryClient } = await seededClient();
     await demo.updateBot("cooper", {
       telegram_bot_token: "123456789:AAEabcdefghijklmnopqrstuvwxyz",
-      telegram: { connected: true, username: "@cooper_v2_bot", chat_id: "12345" },
+      telegram: {
+        connected: true,
+        username: "@cooper_v2_bot",
+        chat_id: "12345",
+        dm_policy: "owner",
+        groups: [{ chat_id: "-10012345", title: "Founders", enabled: true, mode: "mentions" }],
+      },
     });
     const bots = await demo.listBots();
     queryClient.setQueryData(uno2QueryKeys.bots, bots);
     const html = render(
       queryClient,
-      <BotSettingsBody bot={bots.find((bot) => bot.id === "cooper")!} initialPart="telegram" />,
+      <BotSettingsBody bot={bots.find((bot) => bot.id === "cooper")!} initialPart="connections" />,
     );
     expect(html).toContain("Connected as @cooper_v2_bot");
     expect(html).toContain('href="https://t.me/cooper_v2_bot"');
     expect(html).toContain('data-testid="bot-telegram-test"');
     expect(html).toContain('data-testid="bot-telegram-edit"');
     expect(html).toContain('data-testid="bot-telegram-disconnect"');
+    expect(html).toContain('data-testid="bot-telegram-dm-policy"');
+    expect(html).toContain('data-testid="bot-telegram-groups"');
+    expect(html).toContain("Founders");
     expect(html).not.toContain('data-testid="bot-telegram-form"');
   });
 

@@ -35,7 +35,20 @@ import { CSS } from "@dnd-kit/utilities";
 import { ExternalLinkIcon, GripVerticalIcon, XIcon } from "lucide-react";
 import { memo, type PointerEvent, type ReactNode } from "react";
 
+import {
+  AiSpendWidget,
+  CloudWidget,
+  PlanLimitsWidget,
+  SitesWidget,
+} from "../components/computer/home/HomeWidgetBodies";
+import {
+  isPinnableHomeWidget,
+  type PinnableHomeWidgetId,
+} from "../components/computer/home/homeModel";
+import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
+import { useActiveMachine } from "../hooks/useActiveMachine";
 import { cn } from "../lib/utils";
+import { pinnedWidgetId } from "../navigation/pins";
 import type { PinnedItem } from "../uno2/types";
 import { selectPinnedItems, useWorkspaceUiStore } from "../uno2/workspaceUiStore";
 import { PinnedItemIcon } from "./PinnedItemIcon";
@@ -97,27 +110,87 @@ function PinActions(props: { readonly item: PinnedItem; readonly onUnpin: (id: s
   );
 }
 
+function widgetIdOfPin(item: PinnedItem): PinnableHomeWidgetId | null {
+  if (item.kind !== "app" || !item.app_id) return null;
+  const id = pinnedWidgetId({ kind: "app", target: item.app_id });
+  return isPinnableHomeWidget(id) ? id : null;
+}
+
+function PinnedWidgetPopoverBody(props: { readonly widgetId: PinnableHomeWidgetId }) {
+  const { environmentId } = useActiveMachine();
+  switch (props.widgetId) {
+    case "plan-limits":
+      return <PlanLimitsWidget environmentId={environmentId} />;
+    case "cloud":
+      return <CloudWidget environmentId={environmentId} />;
+    case "sites":
+      return <SitesWidget />;
+    case "ai-spend":
+      return <AiSpendWidget environmentId={environmentId} />;
+  }
+}
+
 const PinnedRow = memo(function PinnedRow(props: {
   readonly item: PinnedItem;
   readonly onOpen: (item: PinnedItem) => void;
   readonly onUnpin: (id: string) => void;
 }) {
   const { item } = props;
+  const widgetId = widgetIdOfPin(item);
+  const triggerClass = cn(
+    SIDEBAR_ROW_CLASS,
+    sidebarRowStateClass(false),
+    "group-focus-within/pin:pe-14 group-hover/pin:pe-14",
+  );
   return (
     <li className="group/pin relative list-none" data-testid={`pinned-row-${item.id}`}>
-      <button
-        type="button"
-        onClick={() => props.onOpen(item)}
-        title={pinnedItemTooltip(item)}
-        className={cn(
-          SIDEBAR_ROW_CLASS,
-          sidebarRowStateClass(false),
-          "group-focus-within/pin:pe-14 group-hover/pin:pe-14",
-        )}
-      >
-        <PinnedItemIcon kind={item.kind} className="size-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate">{item.label}</span>
-      </button>
+      {widgetId ? (
+        <Popover>
+          <PopoverTrigger
+            render={
+              <button type="button" title={pinnedItemTooltip(item)} className={triggerClass} />
+            }
+          >
+            <PinnedItemIcon
+              kind={item.kind}
+              appId={item.app_id}
+              className="size-4 shrink-0 text-muted-foreground"
+            />
+            <span className="min-w-0 flex-1 truncate">{item.label}</span>
+          </PopoverTrigger>
+          <PopoverPopup
+            side="right"
+            align="start"
+            sideOffset={8}
+            className="w-[min(22rem,calc(100vw-2rem))] p-4"
+            data-testid={`pinned-widget-popover-${widgetId}`}
+          >
+            <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold text-foreground">
+              <PinnedItemIcon
+                kind={item.kind}
+                appId={item.app_id}
+                className="size-3.5 text-muted-foreground"
+              />
+              <span>{item.label}</span>
+            </div>
+            <PinnedWidgetPopoverBody widgetId={widgetId} />
+          </PopoverPopup>
+        </Popover>
+      ) : (
+        <button
+          type="button"
+          onClick={() => props.onOpen(item)}
+          title={pinnedItemTooltip(item)}
+          className={triggerClass}
+        >
+          <PinnedItemIcon
+            kind={item.kind}
+            appId={item.app_id}
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+          <span className="min-w-0 flex-1 truncate">{item.label}</span>
+        </button>
+      )}
       <div className="absolute inset-y-0 end-1 flex items-center gap-0.5 opacity-0 transition-opacity group-focus-within/pin:opacity-100 group-hover/pin:opacity-100">
         <PinActions item={item} onUnpin={props.onUnpin} />
       </div>
@@ -163,7 +236,11 @@ function SortablePinnedRow(props: {
       >
         <GripVerticalIcon className="size-3.5" />
       </button>
-      <PinnedItemIcon kind={item.kind} className="size-4 shrink-0 text-muted-foreground" />
+      <PinnedItemIcon
+        kind={item.kind}
+        appId={item.app_id}
+        className="size-4 shrink-0 text-muted-foreground"
+      />
       <span className="min-w-0 flex-1 truncate" title={pinnedItemTooltip(item)}>
         {item.label}
       </span>
@@ -272,7 +349,11 @@ export function HomePinnedWidget() {
             title={pinnedItemTooltip(item)}
             className="flex min-w-0 cursor-pointer items-center gap-2 py-1.5 ps-2.5 pe-1 text-[13px] text-foreground"
           >
-            <PinnedItemIcon kind={item.kind} className="size-3.5 shrink-0 text-muted-foreground" />
+            <PinnedItemIcon
+              kind={item.kind}
+              appId={item.app_id}
+              className="size-3.5 shrink-0 text-muted-foreground"
+            />
             <span className="max-w-48 truncate">{item.label}</span>
           </button>
           <button
