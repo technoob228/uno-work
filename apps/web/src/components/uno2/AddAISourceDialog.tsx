@@ -127,7 +127,7 @@ export const SIGN_IN_PROVIDERS: readonly {
 }[] = [
   { driver: "claudeAgent", label: "Claude" },
   { driver: "codex", label: "ChatGPT" },
-  { driver: "antigravity", label: "Antigravity (Gemini)" },
+  { driver: "antigravity", label: "Antigravity" },
   { driver: "grok", label: "Grok" },
 ];
 
@@ -356,7 +356,7 @@ const SUBSCRIPTION_PROVIDER: Readonly<
 > = {
   claudeAgent: { provider: "anthropic", label: "Claude" },
   codex: { provider: "openai", label: "ChatGPT" },
-  antigravity: { provider: "gemini", label: "Gemini" },
+  antigravity: { provider: "gemini", label: "Antigravity" },
 };
 
 /** What the dialog opens on: a plan, or straight to an API key. */
@@ -369,7 +369,7 @@ export const CONNECT_CHOICES: readonly {
 }[] = [
   { id: "claude", label: "Claude", driver: "claudeAgent" },
   { id: "chatgpt", label: "ChatGPT", driver: "codex" },
-  { id: "gemini", label: "Gemini", driver: "antigravity" },
+  { id: "gemini", label: "Antigravity", driver: "antigravity" },
 ];
 
 /** Every plan is used for every job; how is "How Uno uses them". */
@@ -387,7 +387,7 @@ function subscriptionSourceBasics(input: {
     provider,
     account_tag: who.toLowerCase(),
     roles: ALL_ROLES,
-    default_model: AI_SOURCE_DEFAULT_MODELS[provider],
+    default_model: input.driver === "antigravity" ? "" : AI_SOURCE_DEFAULT_MODELS[provider],
   };
 }
 

@@ -133,7 +133,8 @@ export function routingModelOf(model: string | undefined): RoutingModelId | null
   return null;
 }
 
-const CLAUDE_MODEL = /^claude|opus|fable|neon|sonnet|haiku/;
+const ANTIGRAVITY_MODEL = /gemini|antigravity|carbon|hydrogen|orchestrator|\bneon\b/;
+const CLAUDE_MODEL = /^claude|opus|fable|sonnet|haiku/;
 const CODEX_MODEL = /^(?:gpt|o3|o4|codex)|codex/;
 
 /**
@@ -141,11 +142,14 @@ const CODEX_MODEL = /^(?:gpt|o3|o4|codex)|codex/;
  * model implies, else Claude (`nativeHarness.ts` `inferHarnessFromModel`).
  */
 export function ruleHarness(rule: Pick<BotRoutingRule, "harness" | "model">): BotHarnessKind {
+  if (rule.harness === "antigravity") return "gemini";
   if (rule.harness) return rule.harness;
   const m = rule.model?.trim().toLowerCase() ?? "";
-  if (!m || CLAUDE_MODEL.test(m)) return "claude";
+  if (!m) return "claude";
+  if (ANTIGRAVITY_MODEL.test(m)) return "gemini";
+  if (CLAUDE_MODEL.test(m)) return "claude";
   if (CODEX_MODEL.test(m)) return "codex";
-  return m.includes("gemini") ? "gemini" : "claude";
+  return "claude";
 }
 
 const SONNET = /sonnet/i;
@@ -230,7 +234,7 @@ export function routingRowSourceOf(
 
 export const ROUTING_SOURCE_LABEL: Readonly<Record<RoutingSource, string>> = {
   claude_plan: "your Claude plan, then Uno AI",
-  gemini_plan: "your Gemini plan",
+  gemini_plan: "your Antigravity plan",
   uno: "Uno AI",
 };
 
@@ -311,7 +315,7 @@ export function withBotConnection(
 
 const WHERE_WORK_RUNS: Readonly<Record<RoutingSource, string>> = {
   claude_plan: " on your Claude plan",
-  gemini_plan: " on your Gemini plan",
+  gemini_plan: " on your Antigravity plan",
   uno: " on Uno AI",
 };
 
@@ -325,10 +329,10 @@ export function routingSummary(choice: RoutingChoice, plans: AiPlans): string {
   );
 }
 
-/** The source in two words, for a caption: "Claude plan", "Gemini plan", "Uno AI". */
+/** The source in two words, for a caption: "Claude plan", "Antigravity plan", "Uno AI". */
 export const ROUTING_SOURCE_SHORT: Readonly<Record<RoutingSource, string>> = {
   claude_plan: "Claude plan",
-  gemini_plan: "Gemini plan",
+  gemini_plan: "Antigravity plan",
   uno: "Uno AI",
 };
 

@@ -58,7 +58,7 @@ export type AiFamily = "claude" | "chatgpt" | "gemini" | "grok";
 export const AI_FAMILY_NAME: Readonly<Record<AiFamily, string>> = {
   claude: "Claude",
   chatgpt: "ChatGPT",
-  gemini: "Gemini",
+  gemini: "Antigravity",
   grok: "Grok",
 };
 
@@ -83,7 +83,6 @@ const DRIVER_FAMILY: Readonly<Record<string, AiFamily>> = {
   claudeAgent: "claude",
   codex: "chatgpt",
   antigravity: "gemini",
-  gemini: "gemini",
   grok: "grok",
 };
 
@@ -1046,6 +1045,7 @@ export function botRulesOnAccount(
 const HARNESS_FAMILY: Readonly<Record<BotHarnessKind, AiFamily>> = {
   claude: "claude",
   codex: "chatgpt",
+  antigravity: "gemini",
   gemini: "gemini",
 };
 

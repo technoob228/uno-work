@@ -499,7 +499,7 @@ describe("Task bar and trace", () => {
       },
       { step: 3, kind: "error", label: "Deploy failed", exit_code: 1 },
     ];
-    expect(traceStepTitle(entries[0]!)).toBe("Thinking · Gemini");
+    expect(traceStepTitle(entries[0]!)).toBe("Thinking · Antigravity");
     const html = renderToStaticMarkup(<TraceSteps entries={entries} computers={[]} />);
     expect(html).toContain('data-testid="bot-task-trace"');
     expect(html).toContain("Read the DKIM record");

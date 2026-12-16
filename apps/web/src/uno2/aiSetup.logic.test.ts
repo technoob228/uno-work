@@ -102,7 +102,7 @@ describe("Your AI: everything the person has, each account once", () => {
     expect(keys).toEqual([]);
     expect(plans.map((plan) => [plan.title, plan.account, plan.state])).toEqual([
       ["Claude Max 20x", "misha@getuno.xyz", "ready"],
-      ["Gemini", "misha@gmail.com", "ready"],
+      ["Antigravity", "misha@gmail.com", "ready"],
     ]);
     expect(plans[0]!.place).toEqual({
       kind: "computer",
@@ -231,7 +231,7 @@ function plan(patch: Partial<YourAiPlan> & Pick<YourAiPlan, "key" | "family">): 
         ? "Claude Max"
         : patch.family === "chatgpt"
           ? "ChatGPT Pro"
-          : "Gemini",
+          : "Antigravity",
     account: null,
     state: "ready",
     restingUntil: null,
