@@ -1394,6 +1394,10 @@ export function FluidBotView(props: {
                 <BookOpenIcon />
                 {memoryOpen ? "Hide memory" : "Memory"}
               </MenuItem>
+              <MenuItem onClick={toggleReviewBoard} data-testid="toggle-bot-review-board">
+                <ListChecksIcon />
+                {reviewOpen ? "Hide review & deliverables" : "Review & deliverables"}
+              </MenuItem>
               <MenuSeparator />
             </>
           ) : null}
