@@ -121,8 +121,8 @@ describe("Bot settings", () => {
     expect(html).toContain('value="Cooper"');
     const sections = [
       "bot-settings-identity",
-      "bot-settings-knowledge",
       "bot-settings-routing",
+      "bot-settings-knowledge",
       "bot-settings-delete",
     ];
     const at = sections.map((id) => html.indexOf(`data-testid="${id}"`));
