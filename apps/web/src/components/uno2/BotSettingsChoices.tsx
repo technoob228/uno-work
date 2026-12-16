@@ -304,7 +304,10 @@ export function BotCanUseSection(props: { readonly bot: BotProfile }) {
         </span>
         {computers.map((computer) => {
           const handId = handIdForComputer(computer);
-          const on = computerAllowed(bot.allowed_computers, handId);
+          const aliasHandIds = (computer.aliasIds ?? []).map((id) => `computer:${id}`);
+          const on =
+            computerAllowed(bot.allowed_computers, handId) ||
+            aliasHandIds.some((alias) => computerAllowed(bot.allowed_computers, alias));
           const state = computerState({ status: computer.status });
           return (
             <Chip
@@ -312,16 +315,15 @@ export function BotCanUseSection(props: { readonly bot: BotProfile }) {
               on={on}
               disabled={pending}
               title={state.word}
-              onClick={() =>
-                void save({
-                  allowed_computers: toggleComputerAccess(
-                    bot.allowed_computers,
-                    handIds,
-                    handId,
-                    !on,
-                  ),
-                })
-              }
+              onClick={() => {
+                let next = toggleComputerAccess(bot.allowed_computers, handIds, handId, !on);
+                if (aliasHandIds.length > 0 && !next.includes("*")) {
+                  next = on
+                    ? next.filter((id) => !aliasHandIds.includes(id))
+                    : [...new Set([...next, ...aliasHandIds])];
+                }
+                void save({ allowed_computers: next });
+              }}
               testId={`bot-run-on-${computer.id}`}
             >
               <span

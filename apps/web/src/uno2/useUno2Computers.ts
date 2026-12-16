@@ -161,6 +161,134 @@ export function useConnectedComputers(): readonly ConnectedComputer[] {
 }
 
 /**
+ * Normalize a computer's display/Bonjour name or OS hostname into a comparable
+ * stem so a macOS ComputerName ("Mikhail’s MacBook Air (2)") and LocalHostName
+ * ("Mikhails-MacBook-Air" / "Mikhails-MacBook-Air.local") resolve to the same
+ * physical machine when OS and arch also match.
+ */
+function parseComputerHostKey(name: string): {
+  readonly base: string;
+  readonly bonjourNum: string | null;
+} {
+  let cleaned = name.trim().replace(/\.local$/i, "").trim();
+  const bonjourMatch = /\s*\((\d+)\)$/.exec(cleaned);
+  const bonjourNum = bonjourMatch?.[1] ?? null;
+  if (bonjourMatch) {
+    cleaned = cleaned.slice(0, bonjourMatch.index).trim();
+  }
+  const base = cleaned
+    .replace(/['’‘`´]/g, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-+|-+$/g, "");
+  return { base, bonjourNum };
+}
+
+function normalizePlatformOs(os: string | null | undefined): string | null {
+  const cleaned = os?.trim().toLowerCase() ?? "";
+  if (!cleaned || cleaned === "unknown") return null;
+  if (cleaned === "macos" || cleaned === "osx") return "darwin";
+  return cleaned;
+}
+
+function normalizePlatformArch(arch: string | null | undefined): string | null {
+  const cleaned = arch?.trim().toLowerCase() ?? "";
+  if (!cleaned || cleaned === "other") return null;
+  if (cleaned === "x86_64" || cleaned === "amd64") return "x64";
+  if (cleaned === "aarch64") return "arm64";
+  return cleaned;
+}
+
+export function computerHostNamesMatch(daemonName: string, localName: string): boolean {
+  const a = parseComputerHostKey(daemonName);
+  const b = parseComputerHostKey(localName);
+  if (!a.base || !b.base) return false;
+  if (a.base === b.base) return true;
+  if (a.bonjourNum && b.base === `${a.base}-${a.bonjourNum}`) return true;
+  if (b.bonjourNum && a.base === `${b.base}-${b.bonjourNum}`) return true;
+  return false;
+}
+
+export interface DaemonComputerCandidate {
+  readonly computer: ConnectedComputer;
+  readonly os?: string | null | undefined;
+  readonly arch?: string | null | undefined;
+}
+
+export interface LocalHelperComputerCandidate {
+  readonly id: string;
+  readonly name: string;
+  readonly os: string;
+  readonly arch: string;
+  readonly online: boolean;
+}
+
+/**
+ * Merge "My computers" local-helper entries into the daemon computers list
+ * without duplicating the same physical laptop/desktop (e.g. macOS desktop
+ * daemon "Mikhail’s MacBook Air (2)" + helper "Mikhails-MacBook-Air").
+ * Only personal computer daemons (`kind === "mac"`) are eligible, and OS/arch
+ * must agree whenever both sides report them.
+ */
+export function mergeLocalHelperComputers(
+  daemonCandidates: readonly DaemonComputerCandidate[],
+  localHelpers: readonly LocalHelperComputerCandidate[],
+): ConnectedComputer[] {
+  const out: ConnectedComputer[] = daemonCandidates.map((entry) => entry.computer);
+  const seenIds = new Set<string>(out.map((comp) => comp.id));
+  const claimedDaemonIndexes = new Set<number>();
+
+  for (const local of localHelpers) {
+    if (seenIds.has(local.id)) continue;
+    const localOs = normalizePlatformOs(local.os);
+    const localArch = normalizePlatformArch(local.arch);
+
+    let matchIndex = -1;
+    for (let i = 0; i < daemonCandidates.length; i += 1) {
+      if (claimedDaemonIndexes.has(i)) continue;
+      const candidate = daemonCandidates[i]!;
+      if (candidate.computer.kind !== "mac") continue;
+      const daemonOs = normalizePlatformOs(candidate.os);
+      const daemonArch = normalizePlatformArch(candidate.arch);
+      if (daemonOs && localOs && daemonOs !== localOs) continue;
+      if (daemonArch && localArch && daemonArch !== localArch) continue;
+      if (computerHostNamesMatch(candidate.computer.name, local.name)) {
+        matchIndex = i;
+        break;
+      }
+    }
+
+    if (matchIndex !== -1) {
+      claimedDaemonIndexes.add(matchIndex);
+      seenIds.add(local.id);
+      const existing = out[matchIndex]!;
+      const aliasIds = existing.aliasIds ? [...existing.aliasIds, local.id] : [local.id];
+      out[matchIndex] = {
+        ...existing,
+        aliasIds,
+        ...(existing.status === "offline" && local.online ? { status: "online" as const } : {}),
+      };
+      continue;
+    }
+
+    seenIds.add(local.id);
+    out.push({
+      id: local.id,
+      name: local.name,
+      kind: "mac",
+      status: local.online ? "online" : "offline",
+      protocol: HAND_PROTOCOL_V1,
+      serverVersion: null,
+      detail: local.online ? "Connected" : "Offline",
+      capabilities: ["exec", "files", "local-gpu"],
+      source: "local-helper",
+    });
+  }
+
+  return out;
+}
+
+/**
  * Unified list of connected hands for the Computers entity: merges live Uno
  * Work machines (`useMachineRows`, sandboxes and archived boxes partitioned
  * out), local computer connectors (`useMyComputers`), and thin `uno-connect`
@@ -181,8 +309,7 @@ export function useConnectedComputersSummary(): ConnectedComputersSummary {
       ephemeralRunningCount,
       archivedCount,
     } = partitionAccountComputers(withoutSignInConnections(allMachineRows, signInConnections));
-    const out: ConnectedComputer[] = [];
-    const seenIds = new Set<string>();
+    const daemonCandidates: DaemonComputerCandidate[] = [];
 
     for (const row of machineRows) {
       const envId = row.environmentId;
@@ -193,38 +320,28 @@ export function useConnectedComputersSummary(): ConnectedComputersSummary {
             ? (runtimeById[envId]?.descriptor ?? runtimeById[envId]?.serverConfig?.environment)
             : null;
       const id = envId ?? row.key;
-      seenIds.add(id);
-      out.push({
-        id,
-        name: row.label,
-        kind: row.kind === "uno_box" ? "cloud_vm" : row.kind === "computer" ? "mac" : "vps",
-        status: normalizeComputerHandStatus(row.status),
-        protocol: descriptor?.handProtocol ?? HAND_PROTOCOL_V1,
-        serverVersion: descriptor?.serverVersion ?? null,
-        detail: row.detail,
-        capabilities: ["exec", "files"],
-        environmentId: envId,
-        boxId: row.box?.id ?? null,
-        ...(row.box?.serviceHost === true ? { serviceHost: true } : {}),
-        source: "daemon",
+      daemonCandidates.push({
+        computer: {
+          id,
+          name: row.label,
+          kind: row.kind === "uno_box" ? "cloud_vm" : row.kind === "computer" ? "mac" : "vps",
+          status: normalizeComputerHandStatus(row.status),
+          protocol: descriptor?.handProtocol ?? HAND_PROTOCOL_V1,
+          serverVersion: descriptor?.serverVersion ?? null,
+          detail: row.detail,
+          capabilities: ["exec", "files"],
+          environmentId: envId,
+          boxId: row.box?.id ?? null,
+          ...(row.box?.serviceHost === true ? { serviceHost: true } : {}),
+          source: "daemon",
+        },
+        os: descriptor?.platform?.os ?? null,
+        arch: descriptor?.platform?.arch ?? null,
       });
     }
 
-    for (const local of myComputers.computers) {
-      if (seenIds.has(local.id)) continue;
-      seenIds.add(local.id);
-      out.push({
-        id: local.id,
-        name: local.name,
-        kind: "mac",
-        status: local.online ? "online" : "offline",
-        protocol: HAND_PROTOCOL_V1,
-        serverVersion: null,
-        detail: local.online ? "Connected" : "Offline",
-        capabilities: ["exec", "files", "local-gpu"],
-        source: "local-helper",
-      });
-    }
+    const out = mergeLocalHelperComputers(daemonCandidates, myComputers.computers);
+    const seenIds = new Set<string>(out.flatMap((comp) => [comp.id, ...(comp.aliasIds ?? [])]));
 
     for (const hand of thinHands) {
       if (seenIds.has(hand.id)) continue;
@@ -293,7 +410,7 @@ export function handLabel(
   hand: string | null | undefined,
   computers: readonly Pick<
     ConnectedComputer,
-    "id" | "name" | "environmentId" | "boxId" | "isHarnessHost" | "serviceHost"
+    "id" | "name" | "environmentId" | "boxId" | "aliasIds" | "isHarnessHost" | "serviceHost"
   >[] = [],
 ): string {
   if (!hand) return UNO_CLOUD_LABEL;
@@ -305,7 +422,8 @@ export function handLabel(
     (comp) =>
       comp.id === ref ||
       comp.environmentId === ref ||
-      (comp.boxId !== null && comp.boxId !== undefined && String(comp.boxId) === ref),
+      (comp.boxId !== null && comp.boxId !== undefined && String(comp.boxId) === ref) ||
+      (comp.aliasIds?.includes(ref) ?? false),
   );
   if (match) return isInvisibleBaseHost(match) ? UNO_CLOUD_LABEL : match.name;
   return /^\d+$/.test(ref) ? `Computer ${ref}` : ref;

@@ -898,6 +898,8 @@ export interface ConnectedComputer {
   readonly serviceHost?: boolean;
   readonly environmentId?: string | null;
   readonly boxId?: number | null;
+  /** Additional ids (e.g. local-helper computer id) folded into this same physical computer. */
+  readonly aliasIds?: readonly string[];
   readonly lastSeenAt?: string | null;
   readonly source: "daemon" | "local-helper" | "thin-connect";
 }
