@@ -20,11 +20,14 @@ import { type UseQueryResult, useMutation, useQueryClient } from "@tanstack/reac
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   CopyIcon,
+  EllipsisIcon,
   ExternalLinkIcon,
   GlobeIcon,
   InboxIcon,
   LayoutGridIcon,
   MessageSquareIcon,
+  PinIcon,
+  SearchIcon,
   SparklesIcon,
   SquarePenIcon,
   Trash2Icon,
@@ -39,10 +42,14 @@ import { cn } from "../../lib/utils";
 import { usePreviewPane } from "../preview/PreviewPaneContext";
 import { openInNewTab } from "../../navigation/useOpenApp";
 import { selectEnvironmentState, useStore } from "../../store";
+import { useWorkspacePins } from "../../blocks/useWorkspacePins";
+import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { useHomeLaunchers } from "../computer/useHomeLaunchers";
 import { SidebarShowButton } from "../sidebar/SidebarShowButton";
 import { AppsGrid } from "./AppsGrid";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import {
   Dialog,
   DialogDescription,
@@ -54,8 +61,6 @@ import {
 import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
 import { toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { SitePinButton } from "./SitePinButton";
 import { SiteStatusPill } from "./SiteStatusPill";
 import { unpublishSite } from "./unpublishSite";
 import { useWorkSites } from "./useWorkSites";
@@ -188,7 +193,18 @@ export function SitesList({
   );
   const madeInTitle = (row: SiteRow): string | null =>
     row.madeIn ? threadTitles[row.madeIn.threadId] || row.madeIn.title || "Chat" : null;
+  const [query, setQuery] = useState("");
   const [confirming, setConfirming] = useState<SiteRow | null>(null);
+  const filteredRows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter(
+      (row) =>
+        row.host.toLowerCase().includes(q) ||
+        row.slug.toLowerCase().includes(q) ||
+        row.url.toLowerCase().includes(q),
+    );
+  }, [query, rows]);
   const unpublish = useMutation({
     mutationFn: (row: SiteRow) => unpublishSite(environmentId, row.slug),
     onSuccess: (result, row) => {
@@ -250,7 +266,27 @@ export function SitesList({
   }
   return (
     <>
-      <div className="mb-2 flex justify-end">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        {rows.length > 5 ? (
+          <div className="relative min-w-[200px] flex-1">
+            <SearchIcon
+              aria-hidden
+              className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+            />
+            <Input
+              size="sm"
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.currentTarget.value)}
+              placeholder={`Search ${rows.length} sites`}
+              aria-label="Search sites"
+              data-testid="sites-search"
+              className="pl-8"
+            />
+          </div>
+        ) : (
+          <div className="flex-1" />
+        )}
         <Button
           size="xs"
           variant="outline"
@@ -261,28 +297,34 @@ export function SitesList({
           New site
         </Button>
       </div>
-      <ul className="flex flex-col gap-2" data-testid="sites-list">
-        {rows.map((row) => (
-          <SiteItem
-            key={row.slug}
-            row={row}
-            madeInTitle={madeInTitle(row)}
-            onOpenChat={
-              row.madeIn &&
-              environmentId !== null &&
-              threadTitles[row.madeIn.threadId] !== undefined
-                ? () =>
-                    void navigate({
-                      to: "/$environmentId/$threadId",
-                      params: { environmentId, threadId: row.madeIn!.threadId as ThreadId },
-                    })
-                : null
-            }
-            onChange={() => void launchers.sendToUno(changeSitePrompt(row))}
-            onUnpublish={() => setConfirming(row)}
-          />
-        ))}
-      </ul>
+      {filteredRows.length === 0 ? (
+        <p className="py-10 text-center text-sm text-muted-foreground">
+          No sites match “{query.trim()}”.
+        </p>
+      ) : (
+        <ul className="flex flex-col gap-2" data-testid="sites-list">
+          {filteredRows.map((row) => (
+            <SiteItem
+              key={row.slug}
+              row={row}
+              madeInTitle={madeInTitle(row)}
+              onOpenChat={
+                row.madeIn &&
+                environmentId !== null &&
+                threadTitles[row.madeIn.threadId] !== undefined
+                  ? () =>
+                      void navigate({
+                        to: "/$environmentId/$threadId",
+                        params: { environmentId, threadId: row.madeIn!.threadId as ThreadId },
+                      })
+                  : null
+              }
+              onChange={() => void launchers.sendToUno(changeSitePrompt(row))}
+              onUnpublish={() => setConfirming(row)}
+            />
+          ))}
+        </ul>
+      )}
       <Dialog
         open={confirming !== null}
         onOpenChange={(open) => {
@@ -338,9 +380,12 @@ function SiteItem({
   onUnpublish: () => void;
 }) {
   const subline = siteSubline(row);
+  const unoWorkV2 = useFeatureFlag("unoWorkV2");
+  const pins = useWorkspacePins();
+  const pinned = unoWorkV2 && pins.isPinned({ kind: "site", url: row.url });
   return (
     <li
-      className="flex min-w-0 items-center gap-3 rounded-xl border border-border/80 bg-card px-3 py-2.5"
+      className="flex min-w-0 items-center gap-3 rounded-xl border border-border/80 bg-card px-3.5 py-2.5"
       data-testid="site-row"
     >
       <GlobeIcon className="size-4 shrink-0 text-primary" />
@@ -349,7 +394,7 @@ function SiteItem({
           <span className="truncate text-sm font-medium">{row.host}</span>
         </div>
         {subline ? (
-          <div className="truncate text-[11px] text-muted-foreground">{subline}</div>
+          <div className="truncate text-xs text-muted-foreground">{subline}</div>
         ) : null}
         {madeInTitle !== null ? (
           onOpenChat ? (
@@ -358,7 +403,7 @@ function SiteItem({
               onClick={onOpenChat}
               data-testid="site-made-in"
               title="Open the chat that made this site"
-              className="mt-0.5 flex max-w-full cursor-pointer items-center gap-1 text-[11px] text-primary hover:underline"
+              className="mt-0.5 flex max-w-full cursor-pointer items-center gap-1 text-xs text-primary hover:underline"
             >
               <MessageSquareIcon className="size-3 shrink-0" />
               <span className="truncate">Made in chat “{madeInTitle}”</span>
@@ -366,7 +411,7 @@ function SiteItem({
           ) : (
             <div
               data-testid="site-made-in"
-              className="mt-0.5 flex max-w-full items-center gap-1 text-[11px] text-muted-foreground"
+              className="mt-0.5 flex max-w-full items-center gap-1 text-xs text-muted-foreground"
             >
               <MessageSquareIcon className="size-3 shrink-0" />
               <span className="truncate">Made in chat “{madeInTitle}”</span>
@@ -375,57 +420,73 @@ function SiteItem({
         ) : null}
       </div>
       <SiteStatusPill site={row} />
-      {/* C5: where the site's form entries are — the console's Forms tab, a new tab. */}
-      <Button
-        size="xs"
-        variant="ghost"
-        data-testid="site-entries"
-        title="Form entries from this site, in the console"
-        onClick={() => openInNewTab(consoleLinks.siteEntries(row.slug))}
-      >
-        <InboxIcon />
-        <span className="max-sm:hidden">Entries</span>
-      </Button>
-      <Button size="xs" variant="ghost" onClick={onChange} title="Change it with Uno">
-        <SparklesIcon />
-        <span className="max-sm:hidden">Change with Uno</span>
-      </Button>
-      <SitePinButton row={row} />
-      <Button
-        size="icon-xs"
-        variant="ghost"
-        aria-label="Copy link"
-        title="Copy link"
-        onClick={() => {
-          void navigator.clipboard
-            ?.writeText(row.url)
-            .then(() => toastManager.add({ type: "success", title: "Link copied" }))
-            .catch(() => undefined);
-        }}
-      >
-        <CopyIcon />
-      </Button>
-      {/* The bin said nothing until pressed: a label a person sees at once. */}
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={`Unpublish ${row.host}`}
-              data-testid="site-unpublish"
-              onClick={onUnpublish}
-            />
-          }
-        >
-          <Trash2Icon />
-        </TooltipTrigger>
-        <TooltipPopup side="top">Unpublish</TooltipPopup>
-      </Tooltip>
       <Button size="xs" variant="outline" onClick={() => openInNewTab(row.url)}>
         <ExternalLinkIcon />
         Open
       </Button>
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={`More actions for ${row.host}`}
+              data-testid={`site-more-${row.slug}`}
+            />
+          }
+        >
+          <EllipsisIcon />
+        </MenuTrigger>
+        <MenuPopup align="end" className="w-48">
+          <MenuItem
+            onClick={() => {
+              void navigator.clipboard
+                ?.writeText(row.url)
+                .then(() => toastManager.add({ type: "success", title: "Link copied" }))
+                .catch(() => undefined);
+            }}
+          >
+            <CopyIcon />
+            Copy link
+          </MenuItem>
+          <MenuItem
+            data-testid="site-entries"
+            onClick={() => openInNewTab(consoleLinks.siteEntries(row.slug))}
+          >
+            <InboxIcon />
+            Form entries
+          </MenuItem>
+          <MenuItem onClick={onChange}>
+            <SparklesIcon />
+            Change with Uno
+          </MenuItem>
+          {unoWorkV2 ? (
+            <MenuItem
+              data-testid="site-pin"
+              onClick={() =>
+                pins.toggle({
+                  kind: "site",
+                  url: row.url,
+                  label: row.host,
+                  subtitle: "Your site on Uno",
+                })
+              }
+            >
+              <PinIcon className={cn(pinned && "fill-current")} />
+              {pinned ? "Unpin from sidebar" : "Pin to sidebar"}
+            </MenuItem>
+          ) : null}
+          <MenuSeparator />
+          <MenuItem
+            variant="destructive"
+            data-testid="site-unpublish"
+            onClick={onUnpublish}
+          >
+            <Trash2Icon />
+            Unpublish
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
     </li>
   );
 }

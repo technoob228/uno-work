@@ -18,6 +18,7 @@ import { type FormEvent, useState } from "react";
 import { cn } from "../../lib/utils";
 import { formatDuration, formatRelativeTime } from "../../uno2/botSchedules.logic";
 import { isActiveBotTask } from "../../uno2/fluidBotsApi";
+import { sanitizeHumanTaskText } from "../../uno2/humanTasksApi";
 import type { BotChoiceOption, BotTask, ConnectedComputer, TaskTraceEntry } from "../../uno2/types";
 import { handLabel, useTaskTrace } from "../../uno2/useUno2Data";
 import { ChoiceOptions, choiceAnswer } from "./BotCards";
@@ -132,6 +133,14 @@ export function traceStepMeta(
   return parts.join(" · ");
 }
 
+function humanizeTraceText(
+  text: string,
+  computers: readonly ConnectedComputer[] = [],
+): string {
+  const sanitized = sanitizeHumanTaskText(text) ?? text;
+  return sanitized.replace(/\bcomputer:(\d+)\b/g, (match) => handLabel(match, computers));
+}
+
 function TraceStepRow(props: {
   readonly entry: TaskTraceEntry;
   readonly computers?: readonly ConnectedComputer[] | undefined;
@@ -153,7 +162,9 @@ function TraceStepRow(props: {
         {entry.step}
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-[13px] font-medium text-foreground">{traceStepTitle(entry)}</p>
+        <p className="text-[13px] font-medium text-foreground">
+          {humanizeTraceText(traceStepTitle(entry), props.computers)}
+        </p>
         {meta || entry.exit_code !== undefined ? (
           <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
             {meta}
@@ -195,7 +206,7 @@ function TraceStepRow(props: {
                 !outputExpanded && "line-clamp-3",
               )}
             >
-              {entry.output}
+              {humanizeTraceText(entry.output, props.computers)}
             </p>
             {longOutput ? (
               <button
@@ -305,6 +316,7 @@ function TaskRow(props: {
   const toggle = (next: Exclude<Panel, null>) => setPanel((prev) => (prev === next ? null : next));
   const active = isActiveBotTask(task);
   const steeringQueue = withContentKeys(task.steering_queue ?? [], (item) => item);
+  const cleanSummary = sanitizeHumanTaskText(task.summary);
   const meta = [
     TASK_STATUS_LABEL[task.status],
     task.target_hand ? handLabel(task.target_hand, props.computers) : null,
@@ -320,7 +332,7 @@ function TaskRow(props: {
           <p className="truncate text-[13px] font-medium text-foreground">{task.title}</p>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
             {meta}
-            {task.summary && !waiting ? ` · ${task.summary}` : ""}
+            {cleanSummary && !waiting ? ` · ${humanizeTraceText(cleanSummary, props.computers)}` : ""}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-3 pt-0.5">
