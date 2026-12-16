@@ -183,10 +183,16 @@ const ALLOWED: ReadonlyArray<{ method: string; pattern: RegExp; query?: RegExp }
     pattern:
       /^\/api\/v1\/ai\/sources\/(?!(?:policy|chat|scoped-tokens|token-vm)\/)[A-Za-z0-9_-]{1,64}\/report-quota$/,
   },
-  // Account-level connectors (Gmail, Drive, Notion, GitHub).
+  // Account-level connectors (Gmail, Drive, Notion, GitHub — including Wave 2 multi-account by-id).
   { method: "GET", pattern: /^\/api\/v1\/work\/connectors$/ },
   { method: "POST", pattern: /^\/api\/v1\/work\/connectors\/[a-z0-9_-]{1,32}\/(start|call)$/ },
-  { method: "DELETE", pattern: /^\/api\/v1\/work\/connectors\/[a-z0-9_-]{1,32}$/ },
+  {
+    method: "DELETE",
+    pattern: /^\/api\/v1\/work\/connectors\/[a-z0-9_-]{1,32}$/,
+    query: /^[A-Za-z0-9_=&.%+-]{0,256}$/,
+  },
+  { method: "PATCH", pattern: /^\/api\/v1\/work\/connectors\/by-id\/\d+$/ },
+  { method: "DELETE", pattern: /^\/api\/v1\/work\/connectors\/by-id\/\d+$/ },
   // Clean IP and custom proxies (Network settings).
   { method: "GET", pattern: /^\/api\/v1\/exit-ip$/ },
   { method: "POST", pattern: /^\/api\/v1\/exit-ip\/addresses\/\d+\/replace$/ },
@@ -220,6 +226,33 @@ const ALLOWED: ReadonlyArray<{ method: string; pattern: RegExp; query?: RegExp }
     pattern: /^\/api\/v1\/work\/bots\/v1\/[A-Za-z0-9_./:%-]{1,256}$/,
     query: /^[A-Za-z0-9_=&.%+-]{0,512}$/,
   },
+  // Uno Work 2.0 Wave 2 Proactivity proxy (`/v1/proactive/*`, `/v1/deliverables`, `/v1/board`).
+  { method: "GET", pattern: /^\/api\/v1\/work\/proactive\/health$/ },
+  {
+    method: "GET",
+    pattern: /^\/api\/v1\/work\/proactive\/v1\/[A-Za-z0-9_./:%-]{1,256}$/,
+    query: /^[A-Za-z0-9_=&.%+-]{0,512}$/,
+  },
+  {
+    method: "POST",
+    pattern: /^\/api\/v1\/work\/proactive\/v1\/[A-Za-z0-9_./:%-]{1,256}$/,
+    query: /^[A-Za-z0-9_=&.%+-]{0,512}$/,
+  },
+  {
+    method: "PATCH",
+    pattern: /^\/api\/v1\/work\/proactive\/v1\/[A-Za-z0-9_./:%-]{1,256}$/,
+    query: /^[A-Za-z0-9_=&.%+-]{0,512}$/,
+  },
+  {
+    method: "DELETE",
+    pattern: /^\/api\/v1\/work\/proactive\/v1\/[A-Za-z0-9_./:%-]{1,256}$/,
+    query: /^[A-Za-z0-9_=&.%+-]{0,512}$/,
+  },
+  // Uno Work 2.0 Wave 2 Canonical Onboarding (compute pool, BYOS SSH, workspace synthesis).
+  { method: "POST", pattern: /^\/api\/v1\/work\/onboarding\/synthesize$/ },
+  { method: "GET", pattern: /^\/api\/v1\/compute\/pool$/ },
+  { method: "GET", pattern: /^\/api\/v1\/computers\/ssh-public-key$/ },
+  { method: "POST", pattern: /^\/api\/v1\/computers\/ssh$/ },
 ];
 
 export function isAllowedAccountRequest(method: string, path: string): boolean {

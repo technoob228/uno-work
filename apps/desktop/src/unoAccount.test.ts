@@ -172,6 +172,28 @@ describe("UnoAccountService", () => {
     expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources/scoped-tokens")).toBe(false);
     expect(isAllowedAccountRequest("GET", "/api/v1/work/connectors")).toBe(true);
     expect(isAllowedAccountRequest("POST", "/api/v1/work/connectors/gmail/start")).toBe(true);
+    expect(isAllowedAccountRequest("PATCH", "/api/v1/work/connectors/by-id/42")).toBe(true);
+    expect(isAllowedAccountRequest("DELETE", "/api/v1/work/connectors/by-id/42")).toBe(true);
+    expect(
+      isAllowedAccountRequest("DELETE", "/api/v1/work/connectors/gmail?connector_id=42"),
+    ).toBe(true);
+    // Uno Work 2.0 Wave 2 Proactivity & Canonical Onboarding routes.
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/proactive/v1/proactive/settings")).toBe(
+      true,
+    );
+    expect(isAllowedAccountRequest("PATCH", "/api/v1/work/proactive/v1/proactive/settings")).toBe(
+      true,
+    );
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/proactive/v1/proactive/focus")).toBe(
+      true,
+    );
+    expect(
+      isAllowedAccountRequest("GET", "/api/v1/work/proactive/v1/deliverables?limit=30"),
+    ).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/onboarding/synthesize")).toBe(true);
+    expect(isAllowedAccountRequest("GET", "/api/v1/compute/pool")).toBe(true);
+    expect(isAllowedAccountRequest("GET", "/api/v1/computers/ssh-public-key")).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/computers/ssh")).toBe(true);
     expect(isAllowedAccountRequest("GET", "/api/v1/exit-ip")).toBe(true);
     // Uno Work 2.0 Fluid Bots desktop proxy through the console.
     expect(isAllowedAccountRequest("GET", "/api/v1/work/bots/health")).toBe(true);
