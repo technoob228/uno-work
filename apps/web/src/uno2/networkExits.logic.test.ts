@@ -6,6 +6,7 @@ import {
   addressBadgeCaption,
   addressBadgeWords,
   AUTOMATIC,
+  automaticHeadline,
   buildNetworkModel,
   badgeSaysDown,
   daemonChangeFor,
@@ -162,6 +163,57 @@ describe("one list of the account's exits", () => {
     expect(model.exits[0]!.usedBy).toBeNull();
     expect(model.headline).toBe("Your computers, bots and AI go online through Germany.");
     expect(model.offerClean).toBe(false);
+  });
+
+  it("one unused Uno address while datacenter carries computers: headline stays honest", () => {
+    const headline = automaticHeadline(
+      [
+        {
+          id: "uno-7",
+          kind: "uno_clean",
+          label: "Germany",
+          country: "DE",
+          city: null,
+          ip: "188.208.124.17",
+          network: null,
+          addressType: "clean",
+          state: "ready",
+          onlyOn: null,
+          usedBy: [],
+          offline: [],
+          type: null,
+          latencyMs: null,
+          check: null,
+          note: null,
+          change: null,
+          ref: { source: "account-address", addressId: 7, country: "DE" },
+        },
+        {
+          id: "uno-datacenter",
+          kind: "uno_datacenter",
+          label: "Uno data center",
+          country: null,
+          city: null,
+          ip: null,
+          network: null,
+          addressType: "datacenter",
+          state: "ready",
+          onlyOn: null,
+          usedBy: [{ id: "box-1", name: "uno-work" }],
+          offline: [],
+          type: null,
+          latencyMs: null,
+          check: null,
+          note: null,
+          change: null,
+          ref: { source: "datacenter" },
+        },
+      ],
+      0,
+    );
+    expect(headline).toBe(
+      "Your computers, bots and AI go online through the Uno data center. Germany is ready to use.",
+    );
   });
 
   it("several addresses: the general sentence", () => {

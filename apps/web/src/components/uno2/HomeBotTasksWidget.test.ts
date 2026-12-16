@@ -117,4 +117,26 @@ describe("Home's Tasks", () => {
     });
     expect(onlyA.counts).toEqual({ needs_you: 0, in_progress: 0, recurring: 0, done_week: 1 });
   });
+
+  it("filters internal /v1/artifacts trace URLs out of synthesized tasks", () => {
+    const now = Date.parse("2026-12-15T15:00:00Z");
+    const a = bot("uno");
+    const res = synthesizeHumanTasks({
+      bots: [a],
+      tasksByBot: {
+        uno: [
+          task("done-trace", "done", "2026-12-15T10:00:00Z", {
+            summary: "Done (trace: /v1/artifacts/bots%2Funo%2Ftraces%2Ftsk_6e1b869f3f1e4c5f.json)",
+            artifact_urls: [
+              "/v1/artifacts/bots%2Funo%2Ftraces%2Ftsk_6e1b869f3f1e4c5f.json",
+              "https://uno.place/report/ok",
+            ],
+          }),
+        ],
+      },
+      now,
+    });
+    expect(res.groups.done_week[0]?.result_line).toBe("Done");
+    expect(res.groups.done_week[0]?.result_links).toEqual(["https://uno.place/report/ok"]);
+  });
 });

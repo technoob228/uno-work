@@ -20,6 +20,7 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   FolderIcon,
   HouseIcon,
+  LayoutGridIcon,
   PanelLeftIcon,
   PlusIcon,
   SearchIcon,
@@ -195,11 +196,12 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
           ) : null}
         </Uno2RailButton>
         <Uno2RailButton
-          label={`Search · ${searchShortcut()}`}
-          onClick={() => openPalette(true)}
-          testId="uno2-rail-search"
+          label="Apps"
+          active={activeEntity === "apps"}
+          onClick={() => void navigate({ to: "/apps" })}
+          testId="uno2-rail-apps"
         >
-          <SearchIcon />
+          <LayoutGridIcon />
         </Uno2RailButton>
         <Uno2RailButton
           label="Files"
@@ -208,6 +210,13 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
           testId="uno2-rail-files"
         >
           <FolderIcon />
+        </Uno2RailButton>
+        <Uno2RailButton
+          label={`Search · ${searchShortcut()}`}
+          onClick={() => openPalette(true)}
+          testId="uno2-rail-search"
+        >
+          <SearchIcon />
         </Uno2RailButton>
       </div>
 

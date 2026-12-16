@@ -280,17 +280,29 @@ export function FileViewer({
               </Button>
             ) : null}
             {Editor && !editing ? (
-              <Button size="sm" variant="outline" onClick={() => setEditChoice(true)}>
+              <Button
+                size="sm"
+                variant="outline"
+                title={opener?.editLabel ?? "Edit"}
+                aria-label={opener?.editLabel ?? "Edit"}
+                onClick={() => setEditChoice(true)}
+              >
                 <PencilIcon />
-                <span className="hidden @xl:inline">{opener?.editLabel ?? "Edit"}</span>
+                <span className="hidden @2xl:inline">{opener?.editLabel ?? "Edit"}</span>
               </Button>
             ) : null}
             <PinPathButton kind="file" path={entry.path} />
-            <Button size="sm" variant="outline" onClick={download}>
+            <Button
+              size="sm"
+              variant="outline"
+              title="Download"
+              aria-label="Download"
+              onClick={download}
+            >
               <DownloadIcon />
-              <span className="hidden @xl:inline">Download</span>
+              <span className="hidden @2xl:inline">Download</span>
             </Button>
-            <Button size="sm" onClick={() => onShare(entry)}>
+            <Button size="sm" title="Share" aria-label="Share" onClick={() => onShare(entry)}>
               <Share2Icon />
               <span className="hidden @xl:inline">Share</span>
             </Button>

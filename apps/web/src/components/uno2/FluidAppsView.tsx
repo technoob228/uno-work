@@ -218,10 +218,17 @@ export function FluidAppsView() {
     () => otherAppComputers(computers, environmentId, isBaseHost),
     [computers, environmentId, isBaseHost],
   );
-  const visibleCount = computers.filter((computer) => !isBaseHost(computer)).length;
+  // Only show the per-tile computer caption when apps from multiple online computers are mixed in the grid.
+  const shortComputerLabel = (name: string | null | undefined): string | null => {
+    const trimmed = name?.trim();
+    if (!trimmed) return null;
+    return trimmed.replace(/\s*\(\d+\)$/, "");
+  };
   const where =
-    visibleCount > 1
-      ? (computers.find((computer) => computer.environmentId === environmentId)?.name ?? null)
+    others.length > 0
+      ? shortComputerLabel(
+          computers.find((computer) => computer.environmentId === environmentId)?.name,
+        )
       : null;
   const [dialog, setDialog] = useState<AppDialogRequest | null>(null);
   const closeDialog = useCallback(() => setDialog(null), []);

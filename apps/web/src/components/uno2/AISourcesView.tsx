@@ -109,7 +109,7 @@ function PlanLimits(props: { readonly plan: YourAiPlan }) {
           className="flex w-36 items-center gap-2 text-2xs text-muted-foreground tabular-nums"
           title={`${window.label}: ${window.usedPercent}% used`}
         >
-          <span className="w-14 truncate">{window.label}</span>
+          <span className="w-24 shrink-0 truncate">{window.label}</span>
           <Meter value={window.usedPercent} className="h-1 flex-1" />
           {window.usedPercent}%
         </span>
@@ -226,7 +226,13 @@ function UnoAiRow() {
             className="text-xs text-muted-foreground tabular-nums"
             data-testid="your-ai-uno-balance"
           >
-            {formatUsd(balance.balanceUsd)} balance
+            {balance.balanceUsd >= 1000
+              ? `$${balance.balanceUsd.toLocaleString("en-US", {
+                  minimumFractionDigits: Number.isInteger(Math.round(balance.balanceUsd * 100) / 100) ? 0 : 2,
+                  maximumFractionDigits: 2,
+                })}`
+              : formatUsd(balance.balanceUsd)}{" "}
+            balance
           </span>
         ) : null
       }

@@ -8,6 +8,7 @@ import type { EnvironmentId, UnoComputerAppTemplate } from "@t3tools/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 
+import { accountTransport } from "../../account/unoAccount";
 import { useActiveMachine } from "../../hooks/useActiveMachine";
 import { computerPowerState } from "./computerFormat";
 import {
@@ -77,7 +78,7 @@ export function useProgramTiles(environmentIdOverride?: EnvironmentId | null): P
     hasStore: hasBox && Boolean(stateQuery.data?.linked),
     computer: {
       loading: stateQuery.isPending,
-      linked: Boolean(stateQuery.data?.linked),
+      linked: Boolean(stateQuery.data?.linked) || (!hasBox && accountTransport() !== "none"),
       hasBox,
       computerOn,
       templates: catalogTemplates(appsQuery.data?.catalog),

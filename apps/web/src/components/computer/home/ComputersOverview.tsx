@@ -155,8 +155,16 @@ export function useLive(environmentId: EnvironmentId, fast = false): Live {
   const cpu = up && metrics?.cpuPct != null ? Math.round(metrics.cpuPct) : null;
   const mem = up && metrics ? Math.round(percent(metrics.memUsedMb, metrics.memTotalMb)) : null;
   const disk = up && metrics ? Math.round(percent(metrics.diskUsedGb, metrics.diskTotalGb)) : null;
+  const diskFreeGb =
+    up && metrics?.diskUsedGb != null && metrics.diskTotalGb != null
+      ? Math.max(0, metrics.diskTotalGb - metrics.diskUsedGb)
+      : null;
+  // On large laptop drives (e.g. 512 GB with 48 GB free = 90%), 90% isn't "almost full";
+  // warn when >= 95% full or >= 90% with under 10 GB left.
+  const diskStrained =
+    disk !== null && (disk >= 95 || (disk >= 90 && (diskFreeGb === null || diskFreeGb < 10)));
   const strained =
-    disk !== null && disk >= 90
+    diskStrained
       ? "disk"
       : mem !== null && mem >= 90
         ? "memory"

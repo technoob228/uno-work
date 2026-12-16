@@ -339,11 +339,11 @@ export const SidebarDHeader = memo(function SidebarDHeader(props: {
     </>
   );
   return props.isElectron ? (
-    <SidebarHeader className="drag-region flex-row items-center gap-0.5 overflow-hidden px-2 pt-[46px] pb-1.5 fullscreen:pt-2 wco:h-[env(titlebar-area-height)] wco:py-0 wco:pl-[calc(env(titlebar-area-x)+1em)]">
+    <SidebarHeader className="drag-region flex-row items-center gap-0.5 overflow-hidden px-1.5 pt-[46px] pb-1.5 fullscreen:pt-2 wco:h-[env(titlebar-area-height)] wco:py-0 wco:pl-[calc(env(titlebar-area-x)+1em)]">
       {row}
     </SidebarHeader>
   ) : (
-    <SidebarHeader className="flex-row items-center gap-0.5 px-2 py-2 sm:py-2.5">
+    <SidebarHeader className="flex-row items-center gap-0.5 px-1.5 py-2 sm:py-2.5">
       {row}
     </SidebarHeader>
   );

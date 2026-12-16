@@ -24,6 +24,7 @@ import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
   Columns3Icon,
   CopyIcon,
@@ -1269,80 +1270,111 @@ export function Uno2FilesView() {
         >
           <ArrowLeftIcon />
         </Button>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Forward"
-          title="Forward"
-          disabled={history.index >= history.entries.length - 1}
-          onClick={() => stepHistory(1)}
-        >
-          <ArrowRightIcon />
-        </Button>
+        {fileBeside && history.index >= history.entries.length - 1 ? null : (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Forward"
+            title="Forward"
+            disabled={history.index >= history.entries.length - 1}
+            onClick={() => stepHistory(1)}
+          >
+            <ArrowRightIcon />
+          </Button>
+        )}
       </div>
       <nav
         aria-label="Path"
         className="no-drag flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden text-sm"
         data-testid="files2-path"
       >
-        {shownCrumbs.map((entry, index) => {
-          const last = index === shownCrumbs.length - 1;
-          return (
-            <span
-              key={entry.kind === "more" ? "more" : locationKey(entry.crumb.location)}
-              className={cn(
-                "flex min-w-0 items-center gap-0.5",
-                last ? "shrink-[0.3]" : entry.kind === "more" ? "shrink-0" : "shrink-[3]",
-              )}
-            >
-              {index > 0 ? (
-                <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/60" />
-              ) : null}
-              {entry.kind === "more" ? (
-                <Menu>
-                  <MenuTrigger
-                    render={
-                      <Button
-                        size="icon-xs"
-                        variant="ghost"
-                        aria-label="Folders above"
-                        title="Folders above"
-                      />
-                    }
-                  >
-                    <EllipsisIcon />
-                  </MenuTrigger>
-                  <MenuPopup align="start" className="w-52">
-                    {entry.hidden.map((crumb) => (
-                      <MenuItem
-                        key={locationKey(crumb.location)}
-                        onClick={() => go(crumb.location)}
-                      >
-                        <FolderOpenIcon />
-                        {crumb.label}
-                      </MenuItem>
-                    ))}
-                  </MenuPopup>
-                </Menu>
-              ) : (
+        {fileBeside && crumbs.length > 1 ? (
+          <Menu>
+            <MenuTrigger
+              render={
                 <button
                   type="button"
-                  aria-current={last ? "location" : undefined}
-                  onClick={() => go(entry.crumb.location)}
-                  title={entry.crumb.label}
-                  className={cn(
-                    "min-w-0 cursor-pointer truncate rounded-md px-1.5 py-0.5 hover:bg-accent",
-                    last
-                      ? "min-w-12 font-semibold text-foreground"
-                      : "min-w-8 text-muted-foreground",
-                  )}
+                  aria-current="location"
+                  title={crumbs.map((c) => c.label).join(" / ")}
+                  className="inline-flex max-w-full min-w-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 font-semibold text-foreground hover:bg-accent"
+                />
+              }
+            >
+              <span className="min-w-0 truncate">{crumbs[crumbs.length - 1]!.label}</span>
+              <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            </MenuTrigger>
+            <MenuPopup align="start" className="w-56">
+              {crumbs.slice(0, -1).map((crumb) => (
+                <MenuItem
+                  key={locationKey(crumb.location)}
+                  onClick={() => go(crumb.location)}
                 >
-                  {entry.crumb.label}
-                </button>
-              )}
-            </span>
-          );
-        })}
+                  <FolderOpenIcon />
+                  {crumb.label}
+                </MenuItem>
+              ))}
+            </MenuPopup>
+          </Menu>
+        ) : (
+          shownCrumbs.map((entry, index) => {
+            const last = index === shownCrumbs.length - 1;
+            return (
+              <span
+                key={entry.kind === "more" ? "more" : locationKey(entry.crumb.location)}
+                className={cn(
+                  "flex min-w-0 items-center gap-0.5",
+                  last ? "shrink-[0.3]" : entry.kind === "more" ? "shrink-0" : "shrink-[3]",
+                )}
+              >
+                {index > 0 ? (
+                  <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/60" />
+                ) : null}
+                {entry.kind === "more" ? (
+                  <Menu>
+                    <MenuTrigger
+                      render={
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label="Folders above"
+                          title="Folders above"
+                        />
+                      }
+                    >
+                      <EllipsisIcon />
+                    </MenuTrigger>
+                    <MenuPopup align="start" className="w-52">
+                      {entry.hidden.map((crumb) => (
+                        <MenuItem
+                          key={locationKey(crumb.location)}
+                          onClick={() => go(crumb.location)}
+                        >
+                          <FolderOpenIcon />
+                          {crumb.label}
+                        </MenuItem>
+                      ))}
+                    </MenuPopup>
+                  </Menu>
+                ) : (
+                  <button
+                    type="button"
+                    aria-current={last ? "location" : undefined}
+                    onClick={() => go(entry.crumb.location)}
+                    title={entry.crumb.label}
+                    className={cn(
+                      "min-w-0 cursor-pointer truncate rounded-md px-1.5 py-0.5 hover:bg-accent",
+                      last
+                        ? "min-w-12 font-semibold text-foreground"
+                        : "min-w-8 text-muted-foreground",
+                    )}
+                  >
+                    {entry.crumb.label}
+                  </button>
+                )}
+              </span>
+            );
+          })
+        )}
       </nav>
       <div className="no-drag flex shrink-0 items-center gap-1.5">
         {/* With a file open, Share is the file's (in its header): one Share on screen. */}
