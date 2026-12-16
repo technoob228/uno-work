@@ -70,8 +70,8 @@ export interface DefaultPick {
 
 const DEFAULT_VALUE = "default";
 
-/** Keep each provider group crisp by default; older models fold under "More models". */
-const PRIMARY_MODELS_PER_GROUP = 4;
+/** Keep each provider group crisp by default; older models fold under "Older models". */
+const PRIMARY_MODELS_PER_GROUP = 3;
 
 /** Compact provider icon shown on triggers and group headers. */
 export function AiSourceGlyph(props: {
@@ -373,69 +373,71 @@ function LightReasoningMenu(props: {
         className="min-w-36 p-1"
         data-testid="ai-model-reasoning"
       >
-        <MenuGroupLabel className="text-2xs font-medium text-muted-foreground">
-          Reasoning
-        </MenuGroupLabel>
-        {hasVariants ? (
-          selectedMatch.entry.variants.map((variant) => {
-            const on = props.value?.model === variant.modelId;
-            return (
-              <MenuItem
-                key={variant.key}
-                disabled={props.disabled === true}
-                onClick={() =>
-                  props.onPick({
-                    source: selectedMatch.group.source,
-                    model: variant.modelId,
-                  })
-                }
-                data-testid={`ai-reasoning-${variant.key}`}
-                className="flex items-center justify-between gap-2 text-xs"
-              >
-                <span>{variant.label}</span>
-                {on ? <CheckIcon className="size-3.5 shrink-0 text-primary" /> : null}
-              </MenuItem>
-            );
-          })
-        ) : (
-          <>
-            <MenuItem
-              disabled={props.disabled === true}
-              onClick={() =>
-                props.onPick({
-                  source: selectedMatch.group.source,
-                  model: props.value!.model,
-                })
-              }
-              data-testid="ai-reasoning-auto"
-              className="flex items-center justify-between gap-2 text-xs"
-            >
-              <span>Auto</span>
-              {!activeEffort ? <CheckIcon className="size-3.5 shrink-0 text-primary" /> : null}
-            </MenuItem>
-            {RULE_EFFORT_OPTIONS.map((opt) => {
-              const on = activeEffort === opt.value;
+        <MenuGroup>
+          <MenuGroupLabel className="text-2xs font-medium text-muted-foreground">
+            Reasoning
+          </MenuGroupLabel>
+          {hasVariants ? (
+            selectedMatch.entry.variants.map((variant) => {
+              const on = props.value?.model === variant.modelId;
               return (
                 <MenuItem
-                  key={opt.value}
+                  key={variant.key}
                   disabled={props.disabled === true}
                   onClick={() =>
                     props.onPick({
                       source: selectedMatch.group.source,
-                      model: props.value!.model,
-                      effort: opt.value,
+                      model: variant.modelId,
                     })
                   }
-                  data-testid={`ai-reasoning-${opt.value}`}
+                  data-testid={`ai-reasoning-${variant.key}`}
                   className="flex items-center justify-between gap-2 text-xs"
                 >
-                  <span>{opt.label}</span>
+                  <span>{variant.label}</span>
                   {on ? <CheckIcon className="size-3.5 shrink-0 text-primary" /> : null}
                 </MenuItem>
               );
-            })}
-          </>
-        )}
+            })
+          ) : (
+            <>
+              <MenuItem
+                disabled={props.disabled === true}
+                onClick={() =>
+                  props.onPick({
+                    source: selectedMatch.group.source,
+                    model: props.value!.model,
+                  })
+                }
+                data-testid="ai-reasoning-auto"
+                className="flex items-center justify-between gap-2 text-xs"
+              >
+                <span>Auto</span>
+                {!activeEffort ? <CheckIcon className="size-3.5 shrink-0 text-primary" /> : null}
+              </MenuItem>
+              {RULE_EFFORT_OPTIONS.map((opt) => {
+                const on = activeEffort === opt.value;
+                return (
+                  <MenuItem
+                    key={opt.value}
+                    disabled={props.disabled === true}
+                    onClick={() =>
+                      props.onPick({
+                        source: selectedMatch.group.source,
+                        model: props.value!.model,
+                        effort: opt.value,
+                      })
+                    }
+                    data-testid={`ai-reasoning-${opt.value}`}
+                    className="flex items-center justify-between gap-2 text-xs"
+                  >
+                    <span>{opt.label}</span>
+                    {on ? <CheckIcon className="size-3.5 shrink-0 text-primary" /> : null}
+                  </MenuItem>
+                );
+              })}
+            </>
+          )}
+        </MenuGroup>
       </MenuPopup>
     </Menu>
   );
