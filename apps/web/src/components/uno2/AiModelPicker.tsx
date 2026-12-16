@@ -1,22 +1,22 @@
 /**
- * The one model picker of Work 2.0: two-step (Model, then Reasoning level)
- * with provider icons everywhere — never a flat 30-row wall of duplicated
- * `(Low)/(Medium)/(High)/(XHigh)` entries.
+ * The lightweight model + reasoning picker of Work 2.0:
+ * two quiet, single-column menus side by side — `[Icon] Model ▾` and
+ * `Reasoning ▾` — one click picks and closes, with provider icons and
+ * deduplicated base models (no 30-row `(Low)/(Medium)/(High)/(XHigh)` wall,
+ * no heavy multi-tab split panel).
  *
- * Three ways to show it, one picker inside:
- * - {@link AiRolePicker}: one role's pick (a row of Settings → AI or Bot Settings → Role & AI);
- * - {@link AiSetupMenu}: one compact icon + model line under a message box
- *   (`[Icon] Gemini 4 Neon · XHigh ▾`) opening a single calm popover with
- *   Chat / Quick / Work / Hard tabs and the two-step picker;
+ * Older legacy models stay tucked behind a quiet "More models" toggle so the
+ * menu opens short, scannable, and immediately actionable.
+ *
+ * Three entry points, one pair of menus inside:
+ * - {@link AiRolePicker}: one role's pick (Settings → AI, Bot Settings, Onboarding);
+ * - {@link AiSetupMenu}: compact `[Icon] Model ▾  Reasoning ▾` under a message box;
  * - {@link AiSetupRows}: the routing rows in Settings → AI and Bot Settings.
- *
- * A bot's row starts with "Default · <the account's model>" — the one way
- * back to what Settings → AI says.
  *
  * @module components/uno2/AiModelPicker
  */
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
-import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useMemo, useRef, useState } from "react";
 
 import {
   AI_ROLE_FULL_LABEL,
@@ -42,18 +42,17 @@ import {
 import type { BotProfile } from "../../uno2/types";
 import { useBotAiSetup } from "../../uno2/useAiSetup";
 import { AntigravityIcon, ClaudeAI, OpenAI, UnoIcon } from "../Icons";
-import { Input } from "../ui/input";
 import {
   Menu,
   MenuGroup,
   MenuGroupLabel,
+  MenuItem,
   MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
 import { cn } from "../../lib/utils";
 import { TextAction, Uno2Row } from "./uno2Layout";
@@ -71,7 +70,10 @@ export interface DefaultPick {
 
 const DEFAULT_VALUE = "default";
 
-/** Compact provider icon shown on triggers, source pills, and group headers. */
+/** Keep each provider group crisp by default; older models fold under "More models". */
+const PRIMARY_MODELS_PER_GROUP = 4;
+
+/** Compact provider icon shown on triggers and group headers. */
 export function AiSourceGlyph(props: {
   readonly family: AiSourceFamily;
   readonly className?: string | undefined;
@@ -96,8 +98,8 @@ export function modelSaveErrorText(error: unknown): string {
   return text;
 }
 
-/** More models than this in a list: a search field on top. */
-export const MODEL_SEARCH_FROM = 8;
+/** Kept exported for callers/tests that filter model groups by query words. */
+export const MODEL_SEARCH_FROM = 10;
 
 /** The groups with only the models whose name or source has every word of `query`. */
 export function filterModelGroups(
@@ -117,14 +119,9 @@ export function filterModelGroups(
     .filter((group) => group.models.length > 0);
 }
 
-/** Short display label for a provider group ("Claude Max 20x (personal)" -> "Claude"). */
-function shortGroupLabel(label: string): string {
-  const clean = label.replace(/\s*\([^)]*\)\s*$/, "").trim();
-  if (/^claude\b/i.test(clean)) return "Claude";
-  if (/^chatgpt\b/i.test(clean)) return "ChatGPT";
-  if (/^antigravity\b/i.test(clean)) return "Antigravity";
-  if (/^uno ai\b/i.test(clean)) return "Uno AI";
-  return clean.split(/\s+/).slice(0, 2).join(" ");
+/** Short clean plan label ("Claude Max 20x (personal)" → "Claude Max 20x"). */
+function cleanGroupLabel(label: string): string {
+  return label.replace(/\s*\(personal\)\s*$/i, "").trim();
 }
 
 function entryMatchesModelId(entry: BaseModelEntry, modelId: string): boolean {
@@ -136,32 +133,20 @@ function activeVariantKeyOf(entry: BaseModelEntry, modelId: string): string | nu
   return entry.variants.find((variant) => variant.modelId === modelId)?.key ?? null;
 }
 
+const slotPick = (slot: AiSlot): AiPick => ({
+  source: slot.source,
+  model: slot.model.id,
+  ...(slot.effort ? { effort: slot.effort } : {}),
+});
+
 /**
- * Two-step Model + Reasoning picker body (used inside `AiRolePicker` and
- * `AiSetupMenu`). Collapses variant-suffixed models into one row each and puts
- * Reasoning levels cleanly beside the list.
+ * Resolve the currently selected base model entry and its active reasoning label,
+ * shared by the slim Model menu and the slim Reasoning menu next to it.
  */
-function TwoStepModelPicker(props: {
-  readonly groups: readonly ModelGroup[];
-  readonly value: AiPick | null;
-  readonly onPick: (pick: AiPick) => void;
-  readonly disabled?: boolean | undefined;
-  readonly defaultPick?: DefaultPick | null | undefined;
-  readonly onDone?: (() => void) | undefined;
-}) {
-  const { defaultPick } = props;
-  const [query, setQuery] = useState("");
-  const [sourceFilter, setSourceFilter] = useState<string | null>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const el = listRef.current?.querySelector<HTMLElement>('[data-selected="true"]');
-    el?.scrollIntoView({ block: "nearest" });
-  }, [sourceFilter]);
-
+function useSelectedModelEntry(groups: readonly ModelGroup[], value: AiPick | null) {
   const groupedAll = useMemo(
     () =>
-      props.groups.map((group) => ({
+      groups.map((group) => ({
         group,
         family: resolveAiSourceFamily({
           family: group.family,
@@ -170,44 +155,43 @@ function TwoStepModelPicker(props: {
         }),
         entries: groupBaseModels(group.models),
       })),
-    [props.groups],
+    [groups],
   );
 
-  const totalBaseModels = groupedAll.reduce((sum, item) => sum + item.entries.length, 0);
-  const searchable = totalBaseModels > MODEL_SEARCH_FROM;
-  const showSourceTabs = props.groups.length > 1;
-
-  const visibleGroups = useMemo(() => {
-    const scoped =
-      sourceFilter && groupedAll.some((item) => item.group.source === sourceFilter)
-        ? groupedAll.filter((item) => item.group.source === sourceFilter)
-        : groupedAll;
-    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    if (words.length === 0) return scoped;
-    return scoped
-      .map((item) => ({
-        ...item,
-        entries: item.entries.filter((entry) => {
-          const text = `${entry.label} ${entry.defaultModelId} ${item.group.label}`.toLowerCase();
-          return words.every((word) => text.includes(word));
-        }),
-      }))
-      .filter((item) => item.entries.length > 0);
-  }, [groupedAll, query, sourceFilter]);
-
-  // Locate the currently selected base model to populate the Reasoning column.
   const selectedMatch = useMemo(() => {
-    if (!props.value) return null;
+    if (!value) return null;
     for (const item of groupedAll) {
-      if (item.group.source !== props.value.source) continue;
-      const entry = item.entries.find((candidate) =>
-        entryMatchesModelId(candidate, props.value!.model),
-      );
+      if (item.group.source !== value.source) continue;
+      const entry = item.entries.find((candidate) => entryMatchesModelId(candidate, value.model));
       if (entry) return { group: item.group, family: item.family, entry };
     }
     return null;
-  }, [groupedAll, props.value]);
+  }, [groupedAll, value]);
 
+  return { groupedAll, selectedMatch };
+}
+
+/**
+ * Slim single-column Model menu (`[Icon] Model ▾`):
+ * provider icons, deduplicated base models, top current models first with a
+ * quiet inline "More models" toggle, and immediate 1-click selection.
+ */
+function LightModelMenu(props: {
+  readonly groups: readonly ModelGroup[];
+  readonly value: AiPick | null;
+  readonly onPick: (pick: AiPick) => void;
+  readonly disabled?: boolean | undefined;
+  readonly defaultPick?: DefaultPick | null | undefined;
+  readonly trigger: ReactNode;
+  readonly align?: "start" | "end" | undefined;
+  readonly side?: "top" | "bottom" | undefined;
+  readonly sideOffset?: number | undefined;
+  readonly anchor?: (() => Element | null) | undefined;
+  readonly footer?: ReactNode;
+}) {
+  const { defaultPick } = props;
+  const [showMore, setShowMore] = useState(false);
+  const { groupedAll, selectedMatch } = useSelectedModelEntry(props.groups, props.value);
   const isDefaultActive = defaultPick?.on === true;
   const activeVariantKey =
     selectedMatch && props.value
@@ -215,8 +199,27 @@ function TwoStepModelPicker(props: {
       : null;
   const activeRuleEffort = props.value?.effort;
 
+  // Count how many older models are folded away by default (always keep the currently picked model visible).
+  const { visibleGroups, hiddenCount } = useMemo(() => {
+    let hidden = 0;
+    const list = groupedAll.map((item) => {
+      if (showMore || item.entries.length <= PRIMARY_MODELS_PER_GROUP) {
+        return item;
+      }
+      const primary = item.entries.slice(0, PRIMARY_MODELS_PER_GROUP);
+      const rest = item.entries.slice(PRIMARY_MODELS_PER_GROUP);
+      const selectedInRest =
+        !isDefaultActive && props.value?.source === item.group.source
+          ? rest.find((entry) => entryMatchesModelId(entry, props.value!.model))
+          : undefined;
+      const entries = selectedInRest ? [...primary, selectedInRest] : primary;
+      hidden += item.entries.length - entries.length;
+      return { ...item, entries };
+    });
+    return { visibleGroups: list, hiddenCount: hidden };
+  }, [groupedAll, isDefaultActive, props.value, showMore]);
+
   const pickBaseModel = (source: string, entry: BaseModelEntry) => {
-    // Preserve matching reasoning level when switching between variant-equipped models.
     const desiredKey = activeVariantKey ?? activeRuleEffort ?? null;
     const matchedVariant =
       desiredKey && entry.variants.length > 0
@@ -231,259 +234,216 @@ function TwoStepModelPicker(props: {
     });
   };
 
-  const hasVariantLevels = Boolean(selectedMatch && selectedMatch.entry.variants.length > 1);
-  const canAdjustReasoning = Boolean(selectedMatch && !isDefaultActive && !props.disabled);
-
   return (
-    <div className="flex flex-col" data-testid="ai-model-two-step">
-      {showSourceTabs || searchable ? (
-        <div className="flex flex-col gap-1.5 border-b border-border/60 p-2">
-          {searchable ? (
-            <Input
-              size="sm"
-              type="search"
-              value={query}
-              placeholder="Search models"
-              aria-label="Search models"
-              data-testid="ai-model-search"
-              onChange={(event) => setQuery(event.currentTarget.value)}
-            />
-          ) : null}
-          {showSourceTabs ? (
-            <div
-              className="flex flex-wrap items-center gap-1"
-              role="group"
-              aria-label="Filter by AI plan"
-              data-testid="ai-model-source-tabs"
-            >
-              <TextAction
-                onClick={() => setSourceFilter(null)}
-                data-testid="ai-model-filter-all"
-                className={cn(
-                  "px-2 py-1 text-2xs",
-                  sourceFilter === null
-                    ? "bg-muted font-medium text-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                All
-              </TextAction>
-              {groupedAll.map(({ group, family }) => {
-                const active = sourceFilter === group.source;
-                return (
-                  <TextAction
-                    key={group.source}
-                    onClick={() => setSourceFilter(active ? null : group.source)}
-                    data-testid={`ai-model-filter-${group.source}`}
-                    className={cn(
-                      "px-2 py-1 text-2xs",
-                      active
-                        ? "bg-muted font-medium text-foreground"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <AiSourceGlyph family={family} className="size-3" />
-                    {shortGroupLabel(group.label)}
-                  </TextAction>
-                );
-              })}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
-      <div className="flex flex-col sm:flex-row">
-        {/* Step 1: Model list */}
-        <div
-          ref={listRef}
-          className="max-h-[min(18rem,48vh)] min-w-0 flex-1 overflow-y-auto p-1.5"
-          role="listbox"
-          aria-label="Models"
-          data-testid="ai-model-list"
-        >
+    <Menu
+      onOpenChange={(next) => {
+        if (!next) setShowMore(false);
+      }}
+    >
+      <MenuTrigger render={props.trigger as React.ReactElement} />
+      <MenuPopup
+        align={props.align ?? "start"}
+        side={props.side ?? "top"}
+        sideOffset={props.sideOffset ?? 6}
+        {...(props.anchor ? { anchor: props.anchor } : {})}
+        className="w-64 p-1"
+      >
+        <div className="max-h-[min(22rem,52vh)] overflow-y-auto">
           {defaultPick ? (
             <>
-              <TextAction
+              <MenuItem
                 disabled={props.disabled === true}
-                onClick={() => {
-                  defaultPick.onPick();
-                  props.onDone?.();
-                }}
-                title="What Settings → AI says"
+                onClick={() => defaultPick.onPick()}
                 data-testid="ai-model-default"
-                className={cn(
-                  "flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-xs",
-                  isDefaultActive
-                    ? "bg-accent font-medium text-foreground"
-                    : "text-foreground/85 hover:bg-muted/60 hover:text-foreground",
-                )}
+                className="flex items-center justify-between gap-2 text-xs"
               >
                 <span className="min-w-0 truncate">Default · {defaultPick.model}</span>
                 {isDefaultActive ? <CheckIcon className="size-3.5 shrink-0 text-primary" /> : null}
-              </TextAction>
-              <div className="my-1 border-t border-border/60" />
+              </MenuItem>
+              <MenuSeparator />
             </>
           ) : null}
 
-          {visibleGroups.length === 0 ? (
-            <p className="px-2 py-3 text-xs text-muted-foreground">No model matches</p>
-          ) : null}
-
           {visibleGroups.map(({ group, family, entries }, index) => (
-            <div key={group.source} className={cn(index > 0 && "mt-1.5 border-t border-border/50 pt-1.5")}>
-              <div className="flex items-center gap-1.5 px-2 py-1 text-2xs font-medium text-muted-foreground">
+            <MenuGroup key={group.source}>
+              {index > 0 ? <MenuSeparator /> : null}
+              <MenuGroupLabel className="flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
                 <AiSourceGlyph family={family} className="size-3" />
-                <span className="truncate">{group.label}</span>
+                <span className="truncate">{cleanGroupLabel(group.label)}</span>
                 {group.unavailable ? (
                   <span className="font-normal text-muted-foreground/80">
                     · {group.unavailable}
                   </span>
                 ) : null}
-              </div>
-              <div className="flex flex-col gap-0.5">
-                {entries.map((entry) => {
-                  const selected =
-                    !isDefaultActive &&
-                    props.value?.source === group.source &&
-                    entryMatchesModelId(entry, props.value.model);
-                  const activeLevel = selected
-                    ? (entry.variants.find((v) => v.modelId === props.value?.model)?.label ??
-                      (activeRuleEffort
-                        ? RULE_EFFORT_OPTIONS.find((opt) => opt.value === activeRuleEffort)?.label
-                        : null))
-                    : null;
-                  return (
-                    <TextAction
-                      key={`${group.source}|${entry.baseKey}`}
-                      disabled={props.disabled === true || group.unavailable !== null}
-                      onClick={() => pickBaseModel(group.source, entry)}
-                      data-selected={selected ? "true" : undefined}
-                      data-testid={`ai-model-${group.source}-${entry.defaultModelId || "default"}`}
-                      className={cn(
-                        "flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-[0.8125rem]",
-                        selected
-                          ? "bg-accent font-medium text-foreground"
-                          : "text-foreground/90 hover:bg-muted/60 hover:text-foreground",
-                      )}
-                    >
-                      <span className="min-w-0 truncate">{entry.label}</span>
-                      <span className="flex shrink-0 items-center gap-1.5">
-                        {activeLevel ? (
-                          <span className="text-2xs font-normal text-muted-foreground">
-                            {activeLevel}
-                          </span>
-                        ) : null}
-                        {selected ? <CheckIcon className="size-3.5 text-primary" /> : null}
-                      </span>
-                    </TextAction>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {/* Step 2: Reasoning effort */}
-        <div
-          className="flex shrink-0 flex-col gap-1 border-t border-border/60 bg-muted/25 p-2 sm:w-36 sm:border-t-0 sm:border-s"
-          data-testid="ai-model-reasoning"
-        >
-          <span className="px-1.5 py-0.5 text-2xs font-medium text-muted-foreground">
-            Reasoning
-          </span>
-          {!selectedMatch || isDefaultActive ? (
-            <p className="px-1.5 py-1 text-2xs leading-snug text-muted-foreground">
-              {isDefaultActive ? "Follows account default" : "Pick a model to set reasoning"}
-            </p>
-          ) : hasVariantLevels ? (
-            <div className="flex flex-wrap gap-1 sm:flex-col">
-              {selectedMatch.entry.variants.map((variant) => {
-                const on = props.value?.model === variant.modelId;
+              </MenuGroupLabel>
+              {entries.map((entry) => {
+                const selected =
+                  !isDefaultActive &&
+                  props.value?.source === group.source &&
+                  entryMatchesModelId(entry, props.value.model);
                 return (
-                  <TextAction
-                    key={variant.key}
-                    disabled={!canAdjustReasoning}
-                    onClick={() => {
-                      props.onPick({
-                        source: selectedMatch.group.source,
-                        model: variant.modelId,
-                      });
-                      props.onDone?.();
-                    }}
-                    data-testid={`ai-reasoning-${variant.key}`}
-                    className={cn(
-                      "flex items-center justify-between gap-2 px-2 py-1 text-xs sm:w-full",
-                      on
-                        ? "bg-accent font-medium text-foreground"
-                        : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
-                    )}
+                  <MenuItem
+                    key={`${group.source}|${entry.baseKey}`}
+                    disabled={props.disabled === true || group.unavailable !== null}
+                    onClick={() => pickBaseModel(group.source, entry)}
+                    data-selected={selected ? "true" : undefined}
+                    data-testid={`ai-model-${group.source}-${entry.defaultModelId || "default"}`}
+                    className="flex items-center justify-between gap-2 text-[0.8125rem]"
                   >
-                    <span>{variant.label}</span>
-                    {on ? <CheckIcon className="size-3 text-primary" /> : null}
-                  </TextAction>
+                    <span className="min-w-0 truncate">{entry.label}</span>
+                    {selected ? <CheckIcon className="size-3.5 shrink-0 text-primary" /> : null}
+                  </MenuItem>
                 );
               })}
-            </div>
-          ) : (
-            <div className="flex flex-wrap gap-1 sm:flex-col">
-              <TextAction
-                disabled={!canAdjustReasoning}
-                onClick={() => {
+            </MenuGroup>
+          ))}
+
+          {hiddenCount > 0 ? (
+            <>
+              <MenuSeparator />
+              <MenuItem
+                closeOnClick={false}
+                onClick={() => setShowMore(true)}
+                data-testid="ai-model-show-more"
+                className="text-xs text-muted-foreground"
+              >
+                Older models ({hiddenCount})…
+              </MenuItem>
+            </>
+          ) : null}
+        </div>
+        {props.footer ? (
+          <>
+            <MenuSeparator />
+            {props.footer}
+          </>
+        ) : null}
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+/**
+ * Tiny separate Reasoning menu (`XHigh ▾` / `Auto ▾`) right next to the Model
+ * trigger: 1 click switches effort level and closes immediately.
+ */
+function LightReasoningMenu(props: {
+  readonly groups: readonly ModelGroup[];
+  readonly value: AiPick | null;
+  readonly onPick: (pick: AiPick) => void;
+  readonly disabled?: boolean | undefined;
+  readonly effortLabel: string | null;
+  readonly align?: "start" | "end" | undefined;
+  readonly side?: "top" | "bottom" | undefined;
+  readonly sideOffset?: number | undefined;
+  readonly anchor?: (() => Element | null) | undefined;
+  readonly testId?: string | undefined;
+  readonly compact?: boolean | undefined;
+}) {
+  const { selectedMatch } = useSelectedModelEntry(props.groups, props.value);
+  if (!selectedMatch || !props.value) return null;
+  const hasVariants = selectedMatch.entry.variants.length > 1;
+  const activeEffort = props.value.effort;
+  const displayLabel = props.effortLabel ?? "Auto";
+
+  return (
+    <Menu>
+      <MenuTrigger
+        render={
+          <TextAction
+            disabled={props.disabled === true}
+            aria-label={`Reasoning: ${displayLabel}`}
+            title={`Reasoning: ${displayLabel}`}
+            data-testid={props.testId}
+            className={cn(
+              "shrink-0 gap-1 font-normal text-muted-foreground hover:text-foreground",
+              props.compact ? "text-xs" : "text-xs",
+            )}
+          />
+        }
+      >
+        <span>{displayLabel}</span>
+        <ChevronDownIcon className="size-3 opacity-65" />
+      </MenuTrigger>
+      <MenuPopup
+        align={props.align ?? "start"}
+        side={props.side ?? "top"}
+        sideOffset={props.sideOffset ?? 6}
+        {...(props.anchor ? { anchor: props.anchor } : {})}
+        className="min-w-36 p-1"
+        data-testid="ai-model-reasoning"
+      >
+        <MenuGroupLabel className="text-2xs font-medium text-muted-foreground">
+          Reasoning
+        </MenuGroupLabel>
+        {hasVariants ? (
+          selectedMatch.entry.variants.map((variant) => {
+            const on = props.value?.model === variant.modelId;
+            return (
+              <MenuItem
+                key={variant.key}
+                disabled={props.disabled === true}
+                onClick={() =>
                   props.onPick({
                     source: selectedMatch.group.source,
-                    model: props.value!.model,
-                  });
-                  props.onDone?.();
-                }}
-                data-testid="ai-reasoning-auto"
-                className={cn(
-                  "flex items-center justify-between gap-2 px-2 py-1 text-xs sm:w-full",
-                  !activeRuleEffort
-                    ? "bg-accent font-medium text-foreground"
-                    : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
-                )}
+                    model: variant.modelId,
+                  })
+                }
+                data-testid={`ai-reasoning-${variant.key}`}
+                className="flex items-center justify-between gap-2 text-xs"
               >
-                <span>Auto</span>
-                {!activeRuleEffort ? <CheckIcon className="size-3 text-primary" /> : null}
-              </TextAction>
-              {RULE_EFFORT_OPTIONS.map((opt) => {
-                const on = activeRuleEffort === opt.value;
-                return (
-                  <TextAction
-                    key={opt.value}
-                    disabled={!canAdjustReasoning}
-                    onClick={() => {
-                      props.onPick({
-                        source: selectedMatch.group.source,
-                        model: props.value!.model,
-                        effort: opt.value,
-                      });
-                      props.onDone?.();
-                    }}
-                    data-testid={`ai-reasoning-${opt.value}`}
-                    className={cn(
-                      "flex items-center justify-between gap-2 px-2 py-1 text-xs sm:w-full",
-                      on
-                        ? "bg-accent font-medium text-foreground"
-                        : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
-                    )}
-                  >
-                    <span>{opt.label}</span>
-                    {on ? <CheckIcon className="size-3 text-primary" /> : null}
-                  </TextAction>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
+                <span>{variant.label}</span>
+                {on ? <CheckIcon className="size-3.5 shrink-0 text-primary" /> : null}
+              </MenuItem>
+            );
+          })
+        ) : (
+          <>
+            <MenuItem
+              disabled={props.disabled === true}
+              onClick={() =>
+                props.onPick({
+                  source: selectedMatch.group.source,
+                  model: props.value!.model,
+                })
+              }
+              data-testid="ai-reasoning-auto"
+              className="flex items-center justify-between gap-2 text-xs"
+            >
+              <span>Auto</span>
+              {!activeEffort ? <CheckIcon className="size-3.5 shrink-0 text-primary" /> : null}
+            </MenuItem>
+            {RULE_EFFORT_OPTIONS.map((opt) => {
+              const on = activeEffort === opt.value;
+              return (
+                <MenuItem
+                  key={opt.value}
+                  disabled={props.disabled === true}
+                  onClick={() =>
+                    props.onPick({
+                      source: selectedMatch.group.source,
+                      model: props.value!.model,
+                      effort: opt.value,
+                    })
+                  }
+                  data-testid={`ai-reasoning-${opt.value}`}
+                  className="flex items-center justify-between gap-2 text-xs"
+                >
+                  <span>{opt.label}</span>
+                  {on ? <CheckIcon className="size-3.5 shrink-0 text-primary" /> : null}
+                </MenuItem>
+              );
+            })}
+          </>
+        )}
+      </MenuPopup>
+    </Menu>
   );
 }
 
 /**
  * Menu-compatible grouped list (kept for `ModelSourcePicker` on direct threads),
- * now showing provider icons and clean deduplicated model labels.
+ * showing provider icons and clean model labels.
  */
 export function ModelGroupItems(props: {
   readonly groups: readonly ModelGroup[];
@@ -493,159 +453,68 @@ export function ModelGroupItems(props: {
   readonly defaultPick?: DefaultPick | null | undefined;
 }) {
   const { defaultPick } = props;
-  const [query, setQuery] = useState("");
-  const [sourceFilter, setSourceFilter] = useState<string | null>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const el = listRef.current?.querySelector<HTMLElement>('[data-selected="true"]');
-    el?.scrollIntoView({ block: "nearest" });
-  }, [sourceFilter]);
-  const total = props.groups.reduce((sum, group) => sum + group.models.length, 0);
-  const searchable = total > MODEL_SEARCH_FROM;
-  const scopedGroups =
-    sourceFilter && props.groups.some((group) => group.source === sourceFilter)
-      ? props.groups.filter((group) => group.source === sourceFilter)
-      : props.groups;
-  const groups = searchable ? filterModelGroups(scopedGroups, query) : scopedGroups;
   const value = defaultPick?.on ? DEFAULT_VALUE : props.value ? pickValue(props.value) : "";
-  const showSourceTabs = searchable && props.groups.length > 1;
   return (
-    <>
-      {searchable ? (
-        <div className="flex flex-col gap-1.5 px-1 pt-0.5 pb-1.5">
-          <Input
-            size="sm"
-            type="search"
-            value={query}
-            placeholder="Search models"
-            aria-label="Search models"
-            data-testid="ai-model-search"
-            onChange={(event) => setQuery(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape" && event.key !== "ArrowDown") event.stopPropagation();
-            }}
-          />
-          {showSourceTabs ? (
-            <div
-              className="flex flex-wrap items-center gap-1"
-              role="group"
-              aria-label="Filter by AI plan"
-              data-testid="ai-model-source-tabs"
+    <div className="max-h-[min(22rem,50vh)] overflow-y-auto">
+      <MenuRadioGroup
+        value={value}
+        onValueChange={(next) => {
+          if (String(next) === DEFAULT_VALUE) {
+            defaultPick?.onPick();
+            return;
+          }
+          const pick = parsePickValue(String(next));
+          if (pick) props.onPick(pick);
+        }}
+      >
+        {defaultPick ? (
+          <>
+            <MenuRadioItem
+              value={DEFAULT_VALUE}
+              disabled={props.disabled === true}
+              title="What Settings → AI says"
+              data-testid="ai-model-default"
             >
-              <TextAction
-                onClick={() => setSourceFilter(null)}
-                data-testid="ai-model-filter-all"
-                className={cn(
-                  "px-2 py-0.5 text-2xs",
-                  sourceFilter === null
-                    ? "bg-muted font-medium text-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                All
-              </TextAction>
-              {props.groups.map((group) => {
-                const active = sourceFilter === group.source;
-                const family = resolveAiSourceFamily({
-                  family: group.family,
-                  source: group.source,
-                  label: group.label,
-                });
-                return (
-                  <TextAction
-                    key={group.source}
-                    onClick={() => setSourceFilter(active ? null : group.source)}
-                    data-testid={`ai-model-filter-${group.source}`}
-                    className={cn(
-                      "px-2 py-0.5 text-2xs",
-                      active
-                        ? "bg-muted font-medium text-foreground"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <AiSourceGlyph family={family} className="size-3" />
-                    {shortGroupLabel(group.label)}
-                  </TextAction>
-                );
-              })}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-      <div className={cn(searchable && "max-h-[min(22rem,50vh)] overflow-y-auto")}>
-        <MenuRadioGroup
-          value={value}
-          onValueChange={(next) => {
-            if (String(next) === DEFAULT_VALUE) {
-              defaultPick?.onPick();
-              return;
-            }
-            const pick = parsePickValue(String(next));
-            if (pick) props.onPick(pick);
-          }}
-        >
-          {defaultPick ? (
-            <>
-              <MenuRadioItem
-                value={DEFAULT_VALUE}
-                disabled={props.disabled === true}
-                title="What Settings → AI says"
-                data-testid="ai-model-default"
-              >
-                Default · {defaultPick.model}
-              </MenuRadioItem>
-              <MenuSeparator />
-            </>
-          ) : null}
-          {searchable && groups.length === 0 ? (
-            <p className="px-2 py-1.5 text-xs text-muted-foreground">No model matches</p>
-          ) : null}
-          {groups.map((group, index) => {
-            const family = resolveAiSourceFamily({
-              family: group.family,
-              source: group.source,
-              label: group.label,
-            });
-            return (
-              <MenuGroup key={group.source}>
-                {index > 0 ? <MenuSeparator /> : null}
-                <MenuGroupLabel className="flex items-center gap-1.5">
-                  <AiSourceGlyph family={family} className="size-3" />
-                  <span>{group.label}</span>
-                  {group.unavailable ? (
-                    <span className="font-normal text-muted-foreground">
-                      {" "}
-                      · {group.unavailable}
-                    </span>
-                  ) : null}
-                </MenuGroupLabel>
-                {group.models.map((model) => (
-                  <MenuRadioItem
-                    key={`${group.source}|${model.id}`}
-                    value={pickValue({ source: group.source, model: model.id })}
-                    disabled={props.disabled === true || group.unavailable !== null}
-                    data-testid={`ai-model-${group.source}-${model.id || "default"}`}
-                  >
-                    {model.label}
-                  </MenuRadioItem>
-                ))}
-              </MenuGroup>
-            );
-          })}
-        </MenuRadioGroup>
-      </div>
-    </>
+              Default · {defaultPick.model}
+            </MenuRadioItem>
+            <MenuSeparator />
+          </>
+        ) : null}
+        {props.groups.map((group, index) => {
+          const family = resolveAiSourceFamily({
+            family: group.family,
+            source: group.source,
+            label: group.label,
+          });
+          return (
+            <MenuGroup key={group.source}>
+              {index > 0 ? <MenuSeparator /> : null}
+              <MenuGroupLabel className="flex items-center gap-1.5">
+                <AiSourceGlyph family={family} className="size-3" />
+                <span>{cleanGroupLabel(group.label)}</span>
+                {group.unavailable ? (
+                  <span className="font-normal text-muted-foreground"> · {group.unavailable}</span>
+                ) : null}
+              </MenuGroupLabel>
+              {group.models.map((model) => (
+                <MenuRadioItem
+                  key={`${group.source}|${model.id}`}
+                  value={pickValue({ source: group.source, model: model.id })}
+                  disabled={props.disabled === true || group.unavailable !== null}
+                  data-testid={`ai-model-${group.source}-${model.id || "default"}`}
+                >
+                  {model.label}
+                </MenuRadioItem>
+              ))}
+            </MenuGroup>
+          );
+        })}
+      </MenuRadioGroup>
+    </div>
   );
 }
 
-const slotPick = (slot: AiSlot): AiPick => ({
-  source: slot.source,
-  model: slot.model.id,
-  ...(slot.effort ? { effort: slot.effort } : {}),
-});
-
-/** One role: provider icon + model + reasoning badge on a quiet trigger, two-step picker in a popover. */
+/** One role: lightweight `[Icon] Model ▾` + separate `Reasoning ▾` triggers side by side. */
 export function AiRolePicker(props: {
   readonly role: AiRole;
   readonly slot: AiSlot;
@@ -655,7 +524,6 @@ export function AiRolePicker(props: {
   readonly testId?: string | undefined;
   readonly defaultPick?: DefaultPick | null | undefined;
 }) {
-  const [open, setOpen] = useState(false);
   const family = resolveAiSourceFamily({
     family: props.slot.family,
     source: props.slot.source,
@@ -665,42 +533,41 @@ export function AiRolePicker(props: {
     props.slot.model.label,
     props.slot.effort,
   );
+  const currentPick = slotPick(props.slot);
+
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        render={
+    <div className="flex min-w-0 max-w-full items-center gap-1.5">
+      <LightModelMenu
+        groups={props.groups}
+        value={currentPick}
+        onPick={props.onPick}
+        disabled={props.disabled}
+        defaultPick={props.defaultPick}
+        align="end"
+        side="bottom"
+        trigger={
           <TextAction
             aria-label={`${AI_ROLE_FULL_LABEL[props.role]}: ${slotLine(props.slot)}`}
             className="min-w-0 max-w-full shrink text-right text-[0.8125rem] leading-snug text-foreground"
             data-testid={props.testId}
-          />
+          >
+            <AiSourceGlyph family={family} />
+            <span className="min-w-0 truncate">{modelName}</span>
+            <ChevronDownIcon className="shrink-0 text-muted-foreground" />
+          </TextAction>
         }
-      >
-        <AiSourceGlyph family={family} />
-        <span className="min-w-0 truncate">{modelName}</span>
-        {effortLabel ? (
-          <span className="shrink-0 text-xs text-muted-foreground">{effortLabel}</span>
-        ) : null}
-        <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
-          · {shortGroupLabel(props.slot.sourceLabel)}
-        </span>
-        <ChevronDownIcon className="shrink-0 text-muted-foreground" />
-      </PopoverTrigger>
-      <PopoverPopup
+      />
+      <LightReasoningMenu
+        groups={props.groups}
+        value={currentPick}
+        onPick={props.onPick}
+        disabled={props.disabled}
+        effortLabel={effortLabel}
         align="end"
         side="bottom"
-        className="w-[min(27rem,calc(100vw-2rem))] p-0 *:data-[slot=popover-viewport]:p-0"
-      >
-        <TwoStepModelPicker
-          groups={props.groups}
-          value={slotPick(props.slot)}
-          onPick={props.onPick}
-          disabled={props.disabled}
-          defaultPick={props.defaultPick}
-          onDone={() => setOpen(false)}
-        />
-      </PopoverPopup>
-    </Popover>
+        testId={props.testId ? `${props.testId}-reasoning` : undefined}
+      />
+    </div>
   );
 }
 
@@ -771,29 +638,21 @@ export function modelCaption(setup: Pick<AiSetup, "chat">): string {
   return effortLabel ? `${modelName} · ${effortLabel}` : modelName;
 }
 
-const COMPACT_ROLE_TAB_LABEL: Readonly<Record<AiRole, string>> = {
-  chat: "Chat",
-  quick: "Quick bar",
-  work: "Work",
-  hard: "Hard",
-};
-
 /**
- * Where the caption's popover opens: `below` the caption (Home), or `above`
+ * Where the caption's menu opens: `below` the caption (Home), or `above`
  * the message box the caption sits under (a conversation).
  */
 export type AiSetupMenuPlacement = "below" | "above-box";
 
 /**
- * Compact icon + model line under a message box (`[Icon] Gemini 4 Neon · XHigh ▾`).
- * Opens one calm popover with role tabs and the two-step Model + Reasoning picker
- * (no nested cascading submenus).
+ * Under a bot's message box: two feather-light controls right beside each other:
+ * `[Icon] Model ▾` and `Reasoning ▾` — 1 click picks and closes immediately.
  */
 export function AiSetupMenu(props: {
   readonly setup: AiSetup;
   readonly groupsFor: (role: AiRole) => readonly ModelGroup[];
   readonly onPick: (role: AiRole, pick: AiPick) => void;
-  /** A bot's menu: "Default" first in each role's list. */
+  /** A bot's menu: "Default" first in the list. */
   readonly defaultFor?: ((role: AiRole) => DefaultPick) | undefined;
   readonly disabled?: boolean | undefined;
   readonly footer?: ReactNode;
@@ -803,90 +662,61 @@ export function AiSetupMenu(props: {
   readonly box?: (() => Element | null) | undefined;
 }) {
   const above = props.placement === "above-box";
-  const [open, setOpen] = useState(false);
-  const [role, setRole] = useState<AiRole>("chat");
+  const side = above ? "top" : "bottom";
+  const sideOffset = above ? 8 : 4;
+  const anchor = above && props.box ? props.box : undefined;
+  const chatSlot = props.setup.chat;
+  const chatGroups = props.groupsFor("chat");
+  const chatPick = slotPick(chatSlot);
   const chatFamily = resolveAiSourceFamily({
-    family: props.setup.chat.family,
-    source: props.setup.chat.source,
-    label: props.setup.chat.sourceLabel,
+    family: chatSlot.family,
+    source: chatSlot.source,
+    label: chatSlot.sourceLabel,
   });
   const { modelName, effortLabel } = splitModelLabelAndEffort(
-    props.setup.chat.model.label,
-    props.setup.chat.effort,
+    chatSlot.model.label,
+    chatSlot.effort,
   );
-  const activeSlot = props.setup[role];
 
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (next) setRole("chat");
-      }}
-    >
-      <PopoverTrigger
-        render={
+    <div className="flex min-w-0 max-w-full items-center gap-1">
+      <LightModelMenu
+        groups={chatGroups}
+        value={chatPick}
+        onPick={(pick) => props.onPick("chat", pick)}
+        disabled={props.disabled}
+        defaultPick={props.defaultFor?.("chat")}
+        align="start"
+        side={side}
+        sideOffset={sideOffset}
+        anchor={anchor}
+        footer={props.footer}
+        trigger={
           <TextAction
             className="max-w-full gap-1.5 text-xs font-normal text-muted-foreground hover:text-foreground"
-            title={`In chat: ${slotLine(props.setup.chat)} — click to change model or reasoning`}
+            title={`${slotLine(chatSlot)} — change model`}
             data-testid={props.testId}
-          />
+          >
+            <AiSourceGlyph family={chatFamily} className="size-3.5" />
+            <span className="truncate font-medium text-foreground/85">{modelName}</span>
+            <ChevronDownIcon className="size-3 opacity-65" />
+          </TextAction>
         }
-      >
-        <AiSourceGlyph family={chatFamily} className="size-3.5" />
-        <span className="truncate font-medium text-foreground/85">{modelName}</span>
-        {effortLabel ? (
-          <span className="shrink-0 text-2xs text-muted-foreground">{effortLabel}</span>
-        ) : null}
-        <ChevronDownIcon className="size-3 opacity-70" />
-      </PopoverTrigger>
-      <PopoverPopup
+      />
+      <LightReasoningMenu
+        groups={chatGroups}
+        value={chatPick}
+        onPick={(pick) => props.onPick("chat", pick)}
+        disabled={props.disabled}
+        effortLabel={effortLabel}
         align="start"
-        side={above ? "top" : "bottom"}
-        sideOffset={above ? 8 : 4}
-        {...(above && props.box ? { anchor: props.box } : {})}
-        className="w-[min(27rem,calc(100vw-2rem))] p-0 *:data-[slot=popover-viewport]:p-0"
-      >
-        <div
-          className="flex items-center gap-1 border-b border-border/60 bg-muted/20 px-2 py-1.5"
-          role="tablist"
-          aria-label="Model role"
-          data-testid={`${props.testId}-roles`}
-        >
-          {AI_ROLES.map((item) => {
-            const active = role === item;
-            return (
-              <TextAction
-                key={item}
-                role="tab"
-                aria-selected={active}
-                onClick={() => setRole(item)}
-                data-testid={`${props.testId}-${item}`}
-                className={cn(
-                  "px-2 py-1 text-2xs",
-                  active
-                    ? "bg-background font-medium text-foreground shadow-2xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {COMPACT_ROLE_TAB_LABEL[item]}
-              </TextAction>
-            );
-          })}
-        </div>
-        <TwoStepModelPicker
-          groups={props.groupsFor(role)}
-          value={slotPick(activeSlot)}
-          onPick={(pick) => props.onPick(role, pick)}
-          disabled={props.disabled}
-          defaultPick={props.defaultFor?.(role)}
-          onDone={() => setOpen(false)}
-        />
-        {props.footer ? (
-          <div className="border-t border-border/60 px-2 py-1.5">{props.footer}</div>
-        ) : null}
-      </PopoverPopup>
-    </Popover>
+        side={side}
+        sideOffset={sideOffset}
+        anchor={anchor}
+        testId={`${props.testId}-reasoning`}
+        compact
+      />
+    </div>
   );
 }
 
@@ -904,8 +734,8 @@ export function botDefaultPick(
 }
 
 /**
- * Under a bot's message box (Home and the bot's conversation): compact icon +
- * model + reasoning, changed right there and kept for the bot.
+ * Under a bot's message box (Home and the bot's conversation): compact
+ * `[Icon] Model ▾  Reasoning ▾`, changed in one click and kept for the bot.
  */
 export function BotModelLine(props: {
   readonly bot: BotProfile;
