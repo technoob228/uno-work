@@ -135,16 +135,33 @@ export function NewBotForm(props: {
   );
 }
 
-/** `+` by the sidebar's Bots: the form in a small popover under it. */
+/** `+` by the sidebar's Bots (or collapsed rail): the form in a small popover anchored to the button. */
 export function NewBotPopover(props: {
   readonly trigger: ReactElement;
   readonly onCreated: (botId: string) => void;
+  readonly side?: "top" | "bottom" | "left" | "right" | undefined;
+  readonly align?: "start" | "center" | "end" | undefined;
+  readonly sideOffset?: number | undefined;
+  readonly open?: boolean | undefined;
+  readonly onOpenChange?: ((open: boolean) => void) | undefined;
 }) {
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = props.open ?? uncontrolledOpen;
+  const setOpen = (next: boolean) => {
+    if (props.open === undefined) setUncontrolledOpen(next);
+    props.onOpenChange?.(next);
+  };
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger render={props.trigger} />
-      <PopoverPopup side="bottom" align="start" className="w-72" data-testid="create-bot-popover">
+      <PopoverPopup
+        side={props.side ?? "bottom"}
+        align={props.align ?? "start"}
+        sideOffset={props.sideOffset ?? 6}
+        collisionPadding={12}
+        className="w-72"
+        data-testid="create-bot-popover"
+      >
         <p className="mb-2.5 text-sm font-medium text-foreground">New bot</p>
         <NewBotForm
           enabled={open}
