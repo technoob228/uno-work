@@ -73,6 +73,7 @@ import {
   useConnectedComputers,
 } from "../../uno2/useUno2Data";
 import { ProviderSetupPane } from "../chat/ProviderSetupPane";
+import { isAuthableDriver } from "../harness/harnessSetupState";
 import { useHarnessSetup } from "../harness/useHarnessSetup";
 import {
   type AgentDriver,
@@ -205,6 +206,12 @@ export function SignInProviderPanel(props: {
   readonly placeOnline?: boolean;
   /** "Choose another place", where a place can't take the sign-in. */
   readonly onChangePlace?: () => void;
+  /**
+   * When the person already clicked "Sign in" to open their cloud session, start
+   * the OAuth sign-in flow automatically once the session answers instead of
+   * asking for a second click on "Sign in with your account".
+   */
+  readonly autoStartSignIn?: boolean;
 }) {
   const [ownDriver, setOwnDriver] = useState<AgentDriver>(props.driver ?? "claudeAgent");
   const driver = props.driver ?? ownDriver;
@@ -219,6 +226,25 @@ export function SignInProviderPanel(props: {
   const place = props.placeName ?? "your cloud session";
   const setup = useHarnessSetup(props.environmentId);
   const { state, entry, turnOn } = useSignInState(props.environmentId, driver);
+  const autoStartedRef = useRef(new Set<string>());
+  useEffect(() => {
+    if (
+      !props.autoStartSignIn ||
+      !props.environmentId ||
+      !entry ||
+      state.kind !== "pane" ||
+      state.paneKind !== "signin" ||
+      !isAuthableDriver(entry.driverKind)
+    ) {
+      return;
+    }
+    const authDriver = entry.driverKind;
+    if (setup.authJobs[authDriver]) return;
+    const key = `${props.environmentId}:${authDriver}`;
+    if (autoStartedRef.current.has(key)) return;
+    autoStartedRef.current.add(key);
+    void setup.startAuth({ driver: authDriver, method: "oauth" });
+  }, [entry, props.autoStartSignIn, props.environmentId, setup, state]);
   useRecheckWhileSigningIn(
     props.environmentId,
     state.kind === "pane" && state.paneKind === "signin",
@@ -599,6 +625,7 @@ function CloudSessionSignInStarter(props: {
 }) {
   const { onBusyChange } = props;
   const [busy, setBusy] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [problem, setProblem] = useState<CloudSessionProblem | null>(null);
   useEffect(() => onBusyChange(busy), [busy, onBusyChange]);
   useEffect(() => () => onBusyChange(false), [onBusyChange]);
@@ -608,6 +635,7 @@ function CloudSessionSignInStarter(props: {
   }
   const signIn = async () => {
     setBusy(true);
+    setCreating(props.session === null);
     setProblem(null);
     try {
       if (props.session === null) {
@@ -621,6 +649,7 @@ function CloudSessionSignInStarter(props: {
       if (next !== "not_enabled") setProblem(next);
     } finally {
       setBusy(false);
+      setCreating(false);
     }
   };
   return (
@@ -628,7 +657,9 @@ function CloudSessionSignInStarter(props: {
       <div className="flex items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground">
           {busy
-            ? "Opening the sign-in…"
+            ? creating
+              ? "Setting up your personal cloud session (first time takes ~30 s)…"
+              : "Connecting to your cloud session…"
             : `Sign in to ${props.planLabel} once. Uno keeps it in your personal cloud session.`}
         </p>
         {problem === "not_in_plan" ? null : (
@@ -836,6 +867,7 @@ export function AddAISourceBody(props: {
           drivers={[driver]}
           driver={driver}
           placeName="your cloud session"
+          autoStartSignIn
         />
       )
     ) : legacyHost ? (

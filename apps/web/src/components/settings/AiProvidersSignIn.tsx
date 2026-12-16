@@ -94,7 +94,7 @@ export const AGENTS = [
 ] as const;
 
 /** While a row waits for a sign-in, re-check the computer this often. */
-const AGENTS_RECHECK_MS = 10_000;
+const AGENTS_RECHECK_MS = 4_000;
 
 export type AgentDriver = (typeof AGENTS)[number]["driver"];
 

@@ -36,6 +36,8 @@ vi.mock("../remote/api", () => ({
   resolveRemoteWebSocketConnectionUrl: vi.fn(() => "ws://remote.example.test"),
 }));
 
+const mockRuntimeById = vi.hoisted(() => ({} as Record<string, Record<string, unknown>>));
+
 vi.mock("./catalog", () => ({
   getSavedEnvironmentRecord: mockGetSavedEnvironmentRecord,
   hasSavedEnvironmentRegistryHydrated: vi.fn(() => true),
@@ -54,9 +56,14 @@ vi.mock("./catalog", () => ({
   },
   useSavedEnvironmentRuntimeStore: {
     getState: () => ({
+      byId: mockRuntimeById,
       ensure: vi.fn(),
-      patch: vi.fn(),
-      clear: vi.fn(),
+      patch: vi.fn((id: string, patch: Record<string, unknown>) => {
+        mockRuntimeById[id] = { ...mockRuntimeById[id], ...patch };
+      }),
+      clear: vi.fn((id: string) => {
+        delete mockRuntimeById[id];
+      }),
     }),
   },
   waitForSavedEnvironmentRegistryHydration: mockWaitForSavedEnvironmentRegistryHydration,
@@ -325,6 +332,48 @@ describe("saved environment startup", () => {
     );
     expect(savedConnectionCalls).toHaveLength(1);
     expect(mockFetchRemoteSessionState).toHaveBeenCalledTimes(1);
+
+    stop();
+    await resetEnvironmentServiceForTests();
+  });
+
+  it("applies live providerStatuses config events to a saved environment without reconnecting", async () => {
+    const { startEnvironmentConnectionService, resetEnvironmentServiceForTests } =
+      await import("./service");
+    const { useSavedEnvironmentRuntimeStore } = await import("./catalog");
+
+    const stop = startEnvironmentConnectionService(new QueryClient());
+    await vi.runAllTimersAsync();
+
+    const savedInput = mockCreateEnvironmentConnection.mock.calls.find(
+      ([input]) => input.kind === "saved",
+    )?.[0];
+    expect(savedInput?.onConfigEvent).toBeTypeOf("function");
+
+    const updatedProviders = [
+      {
+        provider: "codex",
+        instanceId: "codex",
+        driver: "codex",
+        enabled: true,
+        installed: true,
+        version: "0.178.0",
+        status: "ready",
+        auth: { status: "authenticated", type: "chatgpt", label: "ChatGPT Plus" },
+        checkedAt: "2026-12-16T17:40:00.000Z",
+        models: [],
+      },
+    ];
+    savedInput.onConfigEvent({
+      version: 1,
+      type: "providerStatuses",
+      payload: { providers: updatedProviders },
+    });
+
+    const nextProviders =
+      useSavedEnvironmentRuntimeStore.getState().byId[savedRecord.environmentId]?.serverConfig
+        ?.providers;
+    expect(nextProviders).toEqual(updatedProviders);
 
     stop();
     await resetEnvironmentServiceForTests();
