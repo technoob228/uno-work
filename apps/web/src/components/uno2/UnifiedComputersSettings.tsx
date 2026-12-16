@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useCallback, useMemo, useState } from "react";
 
+import { useChatRequestsHostId } from "../../chatRequests/chatRequestsStore";
 import { useMyComputersHostId } from "../../computersLifecycle/useComputers";
 import { readEnvironmentApi } from "../../environmentApi";
 import { usePrimaryEnvironmentId } from "../../environments/primary";
@@ -65,6 +66,7 @@ import { useHomeLaunchers } from "../computer/useHomeLaunchers";
 import { WhereAgentsRunSection } from "../computersLifecycle/WhereAgentsRun";
 import { boxSleepConfirmCopy } from "../machines/boxSleepCopy";
 import { ChatRequestsSettingsSection } from "../settings/ChatRequestsSettings";
+import { MacBotSafetySummary } from "../settings/MacBotSafetySummary";
 import { ComputerSidebarSettingsRows } from "../settings/SettingsPanels";
 import type { MachineRow } from "../settings/machineRows";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "../settings/settingsLayout";
@@ -682,6 +684,9 @@ function SelectedComputer(props: {
     onOpenLook: (look) => void navigate({ to: "/computer", search: { look } }),
   });
   const { economy } = useComputerEconomy(environmentId, null);
+  const localRequestsHostId = useChatRequestsHostId();
+  const showsLocalBotSwitch =
+    !isCloud && Boolean(localRequestsHostId) && environmentId === localRequestsHostId;
   const machine = { machine: environmentId as string };
 
   return (
@@ -725,6 +730,15 @@ function SelectedComputer(props: {
       </SettingsSection>
 
       <ChatRequestsSettingsSection environmentId={environmentId} isCloud={isCloud} />
+      {!isCloud && !showsLocalBotSwitch ? (
+        <SettingsSection title={`Bot access on ${label}`}>
+          <SettingsRow
+            title={`Local bot-access switch on ${label}`}
+            description={`Bot access is controlled directly on ${label} in Uno Work Desktop (off by default). Turning it off there stops active commands immediately; each bot also needs its own opt-in in Bot Settings → Access → Computers.`}
+          />
+          <MacBotSafetySummary testId="remote-mac-bot-safety-summary" />
+        </SettingsSection>
+      ) : null}
 
       <SettingsSection title={`More for ${label}`}>
         <MoreLink

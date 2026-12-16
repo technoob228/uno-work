@@ -170,7 +170,10 @@ function parseComputerHostKey(name: string): {
   readonly base: string;
   readonly bonjourNum: string | null;
 } {
-  let cleaned = name.trim().replace(/\.local$/i, "").trim();
+  let cleaned = name
+    .trim()
+    .replace(/\.local$/i, "")
+    .trim();
   const bonjourMatch = /\s*\((\d+)\)$/.exec(cleaned);
   const bonjourNum = bonjourMatch?.[1] ?? null;
   if (bonjourMatch) {
@@ -266,6 +269,7 @@ export function mergeLocalHelperComputers(
       out[matchIndex] = {
         ...existing,
         aliasIds,
+        helperComputerId: existing.helperComputerId ?? local.id,
         connectedViaHelper: true,
         ...(existing.status === "offline" && local.online ? { status: "online" as const } : {}),
       };
@@ -282,6 +286,7 @@ export function mergeLocalHelperComputers(
       serverVersion: null,
       detail: local.online ? "Connected" : "Offline",
       capabilities: ["exec", "files", "local-gpu"],
+      helperComputerId: local.id,
       connectedViaHelper: true,
       source: "local-helper",
     });
@@ -439,30 +444,45 @@ export function handIdForComputer(comp: Pick<ConnectedComputer, "id" | "boxId">)
     : `computer:${comp.id}`;
 }
 
-export type BotComputerCategory = "cloud" | "personal_soon" | "local_only";
+export type BotComputerCategory = "cloud" | "personal_mac" | "local_only";
+
+const LOCAL_DAEMON_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Classify a computer for Bot Settings → Can use → Computers:
+ * Classify a computer for Bot Settings → Access → Computers:
  * - `"cloud"`: Uno cloud box (`boxId != null`) — selectable, saved as `computer:<boxId>`.
- * - `"personal_soon"`: Connected personal computer (`My computers` helper, standalone or merged
- *   with the local app daemon) — shown inactive with "Coming soon for bots", never saved.
+ * - `"personal_mac"`: Connected personal Mac (`My computers` / `uno-connect` helper, standalone or
+ *   merged with the local app daemon) — explicit opt-in checkbox (OFF by default, never granted by `"*"`).
  * - `"local_only"`: Local app environment UUID with no cloud box and no helper — hidden from
- *   a bot's "Can use" list and never saved (cloud bots cannot reach a local app UUID).
+ *   a bot's Access list and never saved (cloud bots cannot reach a raw local app UUID).
  */
 export function classifyComputerForBot(
   comp: Pick<ConnectedComputer, "boxId" | "source" | "connectedViaHelper">,
 ): BotComputerCategory {
   if (comp.boxId !== null && comp.boxId !== undefined) return "cloud";
-  if (comp.source === "local-helper" || comp.connectedViaHelper === true) return "personal_soon";
+  if (comp.source === "local-helper" || comp.connectedViaHelper === true) return "personal_mac";
   return "local_only";
 }
 
 /**
  * The `allowed_computers` hand id for a bot, or `null` when this computer must
- * never be written into `allowed_computers` (personal helpers & local UUIDs).
+ * never be written into `allowed_computers` (local app UUID without a helper id).
  */
 export function botHandIdForComputer(
-  comp: Pick<ConnectedComputer, "id" | "boxId" | "source" | "connectedViaHelper">,
+  comp: Pick<
+    ConnectedComputer,
+    "id" | "boxId" | "source" | "connectedViaHelper" | "helperComputerId" | "aliasIds"
+  >,
 ): string | null {
-  return classifyComputerForBot(comp) === "cloud" ? `computer:${comp.boxId}` : null;
+  const category = classifyComputerForBot(comp);
+  if (category === "cloud") return `computer:${comp.boxId}`;
+  if (category === "personal_mac") {
+    const helperId =
+      comp.helperComputerId?.trim() ||
+      (comp.source === "local-helper" ? comp.id.trim() : comp.aliasIds?.[0]?.trim()) ||
+      "";
+    if (!helperId || LOCAL_DAEMON_UUID_RE.test(helperId)) return null;
+    return helperId.startsWith("computer:") ? helperId : `computer:${helperId}`;
+  }
+  return null;
 }

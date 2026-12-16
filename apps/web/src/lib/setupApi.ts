@@ -35,6 +35,8 @@ interface EnvironmentScoped {
 export type ConnectorProvider = "google-drive" | "gmail" | "notion" | "github" | "microsoft";
 
 export interface SetupConnector {
+  /** Multi-account row id from migration 327 (optional on single-account pre-migration consoles). */
+  readonly id?: number | string | null;
   readonly provider: ConnectorProvider;
   readonly name: string;
   readonly description: string;
@@ -43,6 +45,9 @@ export interface SetupConnector {
   readonly connected: boolean;
   /** The signed-in account (email, login or workspace). */
   readonly account: string | null;
+  readonly accountKey?: string | null;
+  readonly label?: string | null;
+  readonly isDefault?: boolean;
   readonly connectedAt: string | null;
   readonly toolCount: number;
   /** The provider refused the grant: connect again. */
@@ -79,13 +84,16 @@ export function listConnectors(input: EnvironmentScoped): Promise<SetupConnector
 }
 
 export function startConnector(
-  input: EnvironmentScoped & { readonly provider: ConnectorProvider },
+  input: EnvironmentScoped & {
+    readonly provider: ConnectorProvider;
+    readonly connectorId?: number | string | null;
+  },
 ): Promise<{ readonly authorizeUrl: string }> {
   return environmentFetchJson({
     environmentId: input.environmentId,
     pathname: `/api/manager/connectors/${input.provider}/start`,
     method: "POST",
-    body: {},
+    body: input.connectorId != null ? { connector_id: input.connectorId } : {},
   });
 }
 
@@ -93,12 +101,20 @@ export function disconnectConnector(
   input: EnvironmentScoped & {
     readonly provider: ConnectorProvider;
     readonly account?: string | null;
+    readonly connectorId?: number | string | null;
   },
 ): Promise<{ readonly ok: boolean }> {
-  const query = input.account ? `?account=${encodeURIComponent(input.account)}` : "";
+  const params = new URLSearchParams();
+  if (input.connectorId != null && String(input.connectorId).trim() !== "") {
+    params.set("connector_id", String(input.connectorId));
+  }
+  if (input.account) {
+    params.set("account", input.account);
+  }
+  const qs = params.toString();
   return environmentFetchJson({
     environmentId: input.environmentId,
-    pathname: `/api/manager/connectors/${input.provider}${query}`,
+    pathname: `/api/manager/connectors/${input.provider}${qs ? `?${qs}` : ""}`,
     method: "DELETE",
   });
 }

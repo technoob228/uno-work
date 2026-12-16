@@ -44,6 +44,7 @@ import { StopAllAgentsDialog } from "../localComputer/StopAllAgents";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { toastManager } from "../ui/toast";
+import { MacBotSafetySummary } from "./MacBotSafetySummary";
 import {
   SettingResetButton,
   SettingsPageContainer,
@@ -171,10 +172,13 @@ function StatusSection({
         }
       />
       {computers.length > 0 ? (
-        <SettingsRow
-          title="On a computer with Uno Work"
-          description="If Uno Work runs on that computer too, its own switch decides: Settings → Computer → Cloud agents there. It's off until you turn it on, shows every command agents run there, and has its own Stop."
-        />
+        <>
+          <SettingsRow
+            title="On a computer with Uno Work"
+            description="If Uno Work runs on that computer too, its own switch decides: Settings → Computers → Bot & cloud agent access there. It's off until you turn it on, shows every command run there, and has an instant Stop."
+          />
+          <MacBotSafetySummary testId="my-computer-safety-summary" />
+        </>
       ) : null}
       <StopAllAgentsDialog open={stopOpen} onOpenChange={setStopOpen} />
     </SettingsSection>

@@ -668,11 +668,15 @@ export function useBotMemoryMutations(botId: string | null) {
 // ── Account connectors ────────────────────────────────────────────────────────
 
 export interface WorkConnector {
+  readonly id?: number | string | null;
   readonly provider: string;
   readonly name: string;
   readonly connected: boolean;
   readonly available?: boolean;
   readonly account: string | null;
+  readonly accountKey?: string | null;
+  readonly label?: string | null;
+  readonly isDefault?: boolean;
 }
 
 const CONNECTOR_NAMES: Readonly<Record<string, string>> = {
@@ -686,11 +690,20 @@ const CONNECTOR_NAMES: Readonly<Record<string, string>> = {
 /** The connectors a bot can be given, in this order, even before the account answers. */
 export const KNOWN_CONNECTORS: readonly string[] = ["gmail", "google-drive", "notion"];
 
-export function connectorName(provider: string): string {
-  return CONNECTOR_NAMES[provider] ?? provider;
+export function connectorName(providerOrKey: string): string {
+  const clean = providerOrKey.trim();
+  if (clean.startsWith("mcp:")) return clean.slice(4) || clean;
+  const colon = clean.indexOf(":");
+  if (colon > 0) {
+    const provider = clean.slice(0, colon);
+    const account = clean.slice(colon + 1);
+    const base = CONNECTOR_NAMES[provider] ?? provider;
+    return account ? `${base} (${account})` : base;
+  }
+  return CONNECTOR_NAMES[clean] ?? clean;
 }
 
-/** Accepts `{ connectors: [...] }` or a bare array; drops anything without a provider. */
+/** Accepts `{ connectors: [...] }` or a bare array; gracefully supports both single-account and multi-account rows. */
 export function parseWorkConnectors(body: unknown): readonly WorkConnector[] {
   const list = Array.isArray(body)
     ? body
@@ -704,13 +717,46 @@ export function parseWorkConnectors(body: unknown): readonly WorkConnector[] {
     const item = raw as Record<string, unknown>;
     const provider = typeof item["provider"] === "string" ? item["provider"] : null;
     if (!provider) return [];
+    const rawId = item["id"] ?? item["connector_id"];
+    const id =
+      typeof rawId === "number" || (typeof rawId === "string" && rawId.trim() !== "")
+        ? rawId
+        : undefined;
+    const account =
+      typeof item["account"] === "string"
+        ? item["account"]
+        : typeof item["account_label"] === "string"
+          ? item["account_label"]
+          : null;
+    const accountKey =
+      typeof item["account_key"] === "string"
+        ? item["account_key"]
+        : typeof item["accountKey"] === "string"
+          ? item["accountKey"]
+          : undefined;
+    const label =
+      typeof item["display_label"] === "string" && item["display_label"].trim()
+        ? item["display_label"].trim()
+        : typeof item["label"] === "string" && item["label"].trim()
+          ? item["label"].trim()
+          : undefined;
+    const isDefault =
+      typeof item["is_default"] === "boolean"
+        ? item["is_default"]
+        : typeof item["isDefault"] === "boolean"
+          ? item["isDefault"]
+          : undefined;
     return [
       {
+        ...(id !== undefined ? { id } : {}),
         provider,
         name: typeof item["name"] === "string" ? item["name"] : connectorName(provider),
         connected: item["connected"] === true,
         ...(item["available"] === false ? { available: false } : {}),
-        account: typeof item["account"] === "string" ? item["account"] : null,
+        account,
+        ...(accountKey !== undefined ? { accountKey } : {}),
+        ...(label !== undefined ? { label } : {}),
+        ...(isDefault !== undefined ? { isDefault } : {}),
       },
     ];
   });
