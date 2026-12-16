@@ -240,7 +240,7 @@ function SimpleModelMenuContent(props: {
 
   return (
     <>
-      <div className="max-h-[min(20rem,48vh)] overflow-y-auto">
+      <div className="max-h-[min(24rem,56vh)] overflow-y-auto">
         {defaultPick ? (
           <>
             <MenuItem
@@ -527,7 +527,7 @@ export function AiRolePicker(props: {
         ) : null}
         <ChevronDownIcon className="shrink-0 text-muted-foreground" />
       </MenuTrigger>
-      <MenuPopup align="end" side="bottom" className="w-64 p-1">
+      <MenuPopup align="end" side="bottom" className="w-64">
         <SimpleModelMenuContent
           groups={props.groups}
           value={currentPick}
@@ -669,7 +669,7 @@ export function AiSetupMenu(props: {
         side={above ? "top" : "bottom"}
         sideOffset={above ? 8 : 4}
         {...(above && props.box ? { anchor: props.box } : {})}
-        className="min-w-60 p-1"
+        className="w-52"
       >
         {AI_ROLES.map((role) => {
           const slot = props.setup[role];
@@ -697,7 +697,7 @@ export function AiSetupMenu(props: {
                   </span>
                 </span>
               </MenuSubTrigger>
-              <MenuSubPopup className="w-64 p-1">
+              <MenuSubPopup className="w-64">
                 <SimpleModelMenuContent
                   groups={props.groupsFor(role)}
                   value={slotPick(slot)}
@@ -752,7 +752,11 @@ export function BotModelLine(props: {
     <div ref={line} className="flex min-h-5 items-center px-1 pt-1" data-testid="bot-model-line">
       <AiSetupMenu
         placement={props.placement ?? "below"}
-        box={() => line.current?.previousElementSibling ?? line.current}
+        box={() =>
+          line.current?.previousElementSibling ??
+          line.current?.parentElement?.previousElementSibling ??
+          line.current
+        }
         setup={ai.setup}
         groupsFor={(role) => modelGroupsForRole(role, ai.account.plans)}
         onPick={(role, pick) => run(ai.pick(role, pick))}
