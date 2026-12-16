@@ -165,26 +165,17 @@ function ScheduleConfirmSummary(props: {
   const metaParts = [
     cadence,
     schedule.timezone?.trim() || null,
-    schedule.quiet_when_empty !== false ? "Quiet when nothing new" : null,
+    schedule.quiet_when_empty !== false ? "Quiet if nothing new" : null,
   ].filter(Boolean);
+  if (metaParts.length === 0) return null;
   return (
-    <div
-      className="mt-2.5 flex items-start gap-2.5 rounded-lg border border-border/70 bg-muted/30 px-3 py-2.5"
+    <p
+      className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground"
       data-testid="schedule-confirm-details"
     >
-      <CalendarClockIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-      <div className="min-w-0 flex-1">
-        {schedule.name ? (
-          <p className="text-sm font-medium text-foreground">{schedule.name}</p>
-        ) : null}
-        {metaParts.length > 0 ? (
-          <p className="mt-0.5 text-xs text-muted-foreground">{metaParts.join(" · ")}</p>
-        ) : null}
-        {schedule.prompt?.trim() ? (
-          <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{schedule.prompt.trim()}</p>
-        ) : null}
-      </div>
-    </div>
+      <CalendarClockIcon className="size-3.5 shrink-0" />
+      <span className="min-w-0">{metaParts.join(" · ")}</span>
+    </p>
   );
 }
 
@@ -194,25 +185,19 @@ function GrantSecretsSummary(props: {
 }) {
   return (
     <div
-      className="mt-2.5 flex items-start gap-2.5 rounded-lg border border-border/70 bg-muted/30 px-3 py-2.5"
+      className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground"
       data-testid="grant-secrets-details"
     >
-      <KeyRoundIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-      <div className="min-w-0 flex-1">
-        <p className="text-xs font-medium text-foreground">
-          Project <span className="font-mono">{props.project}</span>
-        </p>
-        <div className="mt-1.5 flex flex-wrap gap-1.5">
-          {props.names.map((name) => (
-            <span
-              key={name}
-              className="inline-flex items-center rounded-md border border-border bg-background px-2 py-0.5 font-mono text-2xs text-foreground"
-            >
-              {name}
-            </span>
-          ))}
-        </div>
-      </div>
+      <KeyRoundIcon className="size-3.5 shrink-0" />
+      <span className="font-medium text-foreground">{props.project}</span>
+      {props.names.map((name) => (
+        <span
+          key={name}
+          className="inline-flex items-center rounded-md border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-2xs text-foreground"
+        >
+          {name}
+        </span>
+      ))}
     </div>
   );
 }
@@ -231,6 +216,8 @@ function isOnboardingSaveOption(option: BotChoiceOption): boolean {
 
 function ChoiceCardView(props: {
   readonly card: BotChoiceCard;
+  readonly messageText?: string | undefined;
+  readonly botOnboardingStatus?: string | null | undefined;
   readonly taskById?: ReadonlyMap<string, BotTask> | undefined;
   readonly onChoose: (card: BotChoiceCard, option: BotChoiceOption) => Promise<void>;
   readonly onConfirmOnboarding?:
@@ -241,11 +228,21 @@ function ChoiceCardView(props: {
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const isOnboardingCard = props.card.meta?.kind === "confirm_onboarding";
-  const initialInstruction = props.card.meta?.instruction ?? "";
+  // Real server (`uno-fluid-bot` onboarding.ts) puts the draft instruction in `message.text`,
+  // while `card.meta` only carries `{ kind: "confirm_onboarding" }`.
+  const metaInstruction = props.card.meta?.instruction?.trim() ?? "";
+  const messageInstruction = isOnboardingCard ? (props.messageText?.trim() ?? "") : "";
+  const initialInstruction = metaInstruction || messageInstruction;
+  const showSeparateOnboardingPreview =
+    isOnboardingCard &&
+    Boolean(metaInstruction) &&
+    metaInstruction !== messageInstruction;
   const [editingOnboarding, setEditingOnboarding] = useState(false);
   const [onboardingDraft, setOnboardingDraft] = useState(initialInstruction);
   const selected = props.card.selected ?? picked;
-  const closed = isChoiceCardClosed(props.card, props.taskById);
+  const closed =
+    isChoiceCardClosed(props.card, props.taskById) ||
+    (isOnboardingCard && props.botOnboardingStatus === "completed");
   const locked = selected !== null || closed;
 
   const choose = async (option: BotChoiceOption) => {
@@ -341,6 +338,11 @@ function ChoiceCardView(props: {
     );
   }
 
+  const displayQuestion =
+    props.card.meta?.kind === "confirm_schedule" && props.card.meta.schedule
+      ? (props.card.question.split("\n")[0]?.trim() || props.card.question)
+      : props.card.question;
+
   return (
     <section
       className="rounded-xl border border-border bg-card p-4 shadow-2xs"
@@ -348,7 +350,7 @@ function ChoiceCardView(props: {
     >
       <div className="flex items-start justify-between gap-2">
         <p className="whitespace-pre-line text-[14px] font-medium leading-snug text-foreground">
-          {props.card.question}
+          {displayQuestion}
         </p>
         {locked && expanded ? (
           <button
@@ -369,12 +371,12 @@ function ChoiceCardView(props: {
       props.card.meta.names.length > 0 ? (
         <GrantSecretsSummary project={props.card.meta.project} names={props.card.meta.names} />
       ) : null}
-      {isOnboardingCard && !editingOnboarding && initialInstruction.trim() ? (
+      {showSeparateOnboardingPreview && !editingOnboarding ? (
         <div
-          className="mt-2.5 whitespace-pre-wrap rounded-lg border border-border/70 bg-muted/30 px-3 py-2.5 text-xs leading-relaxed text-foreground/90"
+          className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground"
           data-testid="onboarding-draft-preview"
         >
-          {initialInstruction.trim()}
+          {metaInstruction}
         </div>
       ) : null}
       {isOnboardingCard && editingOnboarding && !locked ? (
@@ -593,6 +595,8 @@ function ReportCardView(props: {
 
 export function BotCards(props: {
   readonly cards: readonly BotCard[];
+  readonly messageText?: string | undefined;
+  readonly botOnboardingStatus?: string | null | undefined;
   readonly taskById?: ReadonlyMap<string, BotTask> | undefined;
   readonly onChoose: (card: BotChoiceCard, option: BotChoiceOption) => Promise<void>;
   readonly onConfirmOnboarding?:
@@ -608,6 +612,8 @@ export function BotCards(props: {
           <ChoiceCardView
             key={card.id}
             card={card}
+            messageText={props.messageText}
+            botOnboardingStatus={props.botOnboardingStatus}
             taskById={props.taskById}
             onChoose={props.onChoose}
             onConfirmOnboarding={props.onConfirmOnboarding}

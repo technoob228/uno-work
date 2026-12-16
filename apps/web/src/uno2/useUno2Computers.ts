@@ -266,6 +266,7 @@ export function mergeLocalHelperComputers(
       out[matchIndex] = {
         ...existing,
         aliasIds,
+        connectedViaHelper: true,
         ...(existing.status === "offline" && local.online ? { status: "online" as const } : {}),
       };
       continue;
@@ -281,6 +282,7 @@ export function mergeLocalHelperComputers(
       serverVersion: null,
       detail: local.online ? "Connected" : "Offline",
       capabilities: ["exec", "files", "local-gpu"],
+      connectedViaHelper: true,
       source: "local-helper",
     });
   }
@@ -434,4 +436,32 @@ export function handIdForComputer(comp: Pick<ConnectedComputer, "id" | "boxId">)
   return comp.boxId !== null && comp.boxId !== undefined
     ? `computer:${comp.boxId}`
     : `computer:${comp.id}`;
+}
+
+export type BotComputerCategory = "cloud" | "personal_soon" | "local_only";
+
+/**
+ * Classify a computer for Bot Settings → Can use → Computers:
+ * - `"cloud"`: Uno cloud box (`boxId != null`) — selectable, saved as `computer:<boxId>`.
+ * - `"personal_soon"`: Connected personal computer (`My computers` helper, standalone or merged
+ *   with the local app daemon) — shown inactive with "Coming soon for bots", never saved.
+ * - `"local_only"`: Local app environment UUID with no cloud box and no helper — hidden from
+ *   a bot's "Can use" list and never saved (cloud bots cannot reach a local app UUID).
+ */
+export function classifyComputerForBot(
+  comp: Pick<ConnectedComputer, "boxId" | "source" | "connectedViaHelper">,
+): BotComputerCategory {
+  if (comp.boxId !== null && comp.boxId !== undefined) return "cloud";
+  if (comp.source === "local-helper" || comp.connectedViaHelper === true) return "personal_soon";
+  return "local_only";
+}
+
+/**
+ * The `allowed_computers` hand id for a bot, or `null` when this computer must
+ * never be written into `allowed_computers` (personal helpers & local UUIDs).
+ */
+export function botHandIdForComputer(
+  comp: Pick<ConnectedComputer, "id" | "boxId" | "source" | "connectedViaHelper">,
+): string | null {
+  return classifyComputerForBot(comp) === "cloud" ? `computer:${comp.boxId}` : null;
 }

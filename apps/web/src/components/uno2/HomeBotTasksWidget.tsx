@@ -269,7 +269,6 @@ function TaskItemRow(props: {
     setHiddenLocally(true);
     try {
       await actions.closeTask.mutateAsync({ botId, taskId });
-      toastManager.add({ type: "success", title: "Task closed" });
     } catch (error) {
       setHiddenLocally(false);
       toastManager.add({
@@ -335,18 +334,9 @@ function TaskItemRow(props: {
             >
               {item.wish}
             </TextAction>
-            <span
-              className={cn(
-                "shrink-0 text-xs",
-                needsYou
-                  ? "font-medium text-foreground"
-                  : failed
-                    ? "text-destructive"
-                    : "text-muted-foreground",
-              )}
-            >
-              {HOME_TASK_STATE[item.status] ?? item.status_text}
-            </span>
+            {failed ? (
+              <span className="shrink-0 text-xs text-destructive">Failed</span>
+            ) : null}
           </div>
 
           {detailLine ? (
@@ -482,10 +472,15 @@ function RecurringItemRow(props: {
   const detailParts = [
     props.showBot ? item.bot.name : null,
     cadence,
-    schedule?.timezone ? schedule.timezone : null,
     lastRun ? `Last ${lastRun}` : null,
-    item.result_line || null,
   ].filter(Boolean);
+  const fullTooltip = [
+    cadence,
+    schedule?.timezone ? schedule.timezone : null,
+    item.result_line || null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   const busy =
     actions.pauseSchedule.isPending ||
@@ -498,10 +493,8 @@ function RecurringItemRow(props: {
     try {
       if (enabled) {
         await actions.pauseSchedule.mutateAsync({ botId, scheduleId });
-        toastManager.add({ type: "success", title: `Paused "${item.wish}"` });
       } else {
         await actions.resumeSchedule.mutateAsync({ botId, scheduleId });
-        toastManager.add({ type: "success", title: `Resumed "${item.wish}"` });
       }
     } catch (error) {
       toastManager.add({
@@ -531,7 +524,6 @@ function RecurringItemRow(props: {
     setDeletedLocally(true);
     try {
       await actions.deleteSchedule.mutateAsync({ botId, scheduleId });
-      toastManager.add({ type: "success", title: `Deleted "${item.wish}"` });
     } catch (error) {
       setDeletedLocally(false);
       toastManager.add({
@@ -560,12 +552,17 @@ function RecurringItemRow(props: {
             >
               {item.wish}
             </TextAction>
-            <span className="shrink-0 text-xs text-muted-foreground">
-              {enabled ? "On" : "Paused"}
-            </span>
+            {!enabled ? (
+              <span className="shrink-0 text-xs text-muted-foreground">Paused</span>
+            ) : null}
           </div>
 
-          <p className="mt-0.5 truncate text-xs text-muted-foreground">{detailParts.join(" · ")}</p>
+          <p
+            className="mt-0.5 truncate text-xs text-muted-foreground"
+            title={fullTooltip || undefined}
+          >
+            {detailParts.join(" · ")}
+          </p>
 
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
             <TextAction

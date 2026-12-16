@@ -373,6 +373,7 @@ function MessageItem(props: {
   readonly onOpenDoc: (docId: string) => void;
   readonly openDocId: string | null;
   readonly botId: string;
+  readonly botOnboardingStatus?: string | null | undefined;
 }) {
   const { message } = props;
   const hasCards = Boolean(message.cards && message.cards.length > 0);
@@ -412,6 +413,8 @@ function MessageItem(props: {
       {hasCards ? (
         <BotCards
           cards={message.cards ?? []}
+          messageText={message.text}
+          botOnboardingStatus={props.botOnboardingStatus}
           taskById={props.taskById}
           onChoose={props.onChoose}
           onConfirmOnboarding={props.onConfirmOnboarding}
@@ -1526,6 +1529,7 @@ export function FluidBotView(props: {
                       onOpenDoc={openDoc}
                       openDocId={panel.openDocId}
                       botId={activeBot.id}
+                      botOnboardingStatus={activeBot.onboarding?.status}
                     />
                   ))}
                   {liveSlot}
