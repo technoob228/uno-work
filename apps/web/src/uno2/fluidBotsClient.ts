@@ -588,6 +588,9 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
     },
     sendMessage(botId, input, options) {
       const onDelta = options?.onDelta;
+      if (onDelta && isDesktopAccountBotsBaseUrl(baseUrl)) {
+        return this.sendMessageStream(botId, input, { onDelta });
+      }
       // Words as they come when asked; a service that doesn't stream answers JSON.
       return requestJson<SendBotMessageResponse>(
         `${bot(botId)}/messages`,
