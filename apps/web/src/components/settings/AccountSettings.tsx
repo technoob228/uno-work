@@ -243,7 +243,10 @@ export function AccountSettings() {
               description="Pays for AI past your AI time and for extras."
               control={
                 <span className="text-sm font-medium tabular-nums">
-                  ${balance.data.balanceUsd.toFixed(2)}
+                  ${balance.data.balanceUsd.toLocaleString("en-US", {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
                 </span>
               }
             />

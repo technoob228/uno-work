@@ -103,10 +103,20 @@ export function filterModelGroups(
     .filter((group) => group.models.length > 0);
 }
 
+/** Short display chip for a provider group ("Claude Max 20x (personal)" -> "Claude", "Antigravity (personal)" -> "Antigravity"). */
+function shortGroupLabel(label: string): string {
+  const clean = label.replace(/\s*\([^)]*\)\s*$/, "").trim();
+  if (/^claude\b/i.test(clean)) return "Claude";
+  if (/^chatgpt\b/i.test(clean)) return "ChatGPT";
+  if (/^antigravity\b/i.test(clean)) return "Antigravity";
+  if (/^uno ai\b/i.test(clean)) return "Uno AI";
+  return clean.split(/\s+/).slice(0, 2).join(" ");
+}
+
 /**
  * The grouped list: "Default" first (a bot's row), a radio per model, a label
- * per source; a long one gets a search field and scrolls inside the menu,
- * so the menu never runs past the window.
+ * per source; a long one gets a search field + one-click source jump pills and
+ * scrolls inside the menu, so the menu never runs past the window.
  */
 export function ModelGroupItems(props: {
   readonly groups: readonly ModelGroup[];
@@ -117,14 +127,20 @@ export function ModelGroupItems(props: {
 }) {
   const { defaultPick } = props;
   const [query, setQuery] = useState("");
+  const [sourceFilter, setSourceFilter] = useState<string | null>(null);
   const total = props.groups.reduce((sum, group) => sum + group.models.length, 0);
   const searchable = total > MODEL_SEARCH_FROM;
-  const groups = searchable ? filterModelGroups(props.groups, query) : props.groups;
+  const scopedGroups =
+    sourceFilter && props.groups.some((group) => group.source === sourceFilter)
+      ? props.groups.filter((group) => group.source === sourceFilter)
+      : props.groups;
+  const groups = searchable ? filterModelGroups(scopedGroups, query) : scopedGroups;
   const value = defaultPick?.on ? DEFAULT_VALUE : props.value ? pickValue(props.value) : "";
+  const showSourceTabs = searchable && props.groups.length > 1;
   return (
     <>
       {searchable ? (
-        <div className="px-1 pt-0.5 pb-1.5">
+        <div className="flex flex-col gap-1.5 px-1 pt-0.5 pb-1.5">
           <Input
             size="sm"
             type="search"
@@ -138,6 +154,45 @@ export function ModelGroupItems(props: {
               if (event.key !== "Escape" && event.key !== "ArrowDown") event.stopPropagation();
             }}
           />
+          {showSourceTabs ? (
+            <div
+              className="flex flex-wrap items-center gap-1"
+              role="group"
+              aria-label="Filter by AI plan"
+              data-testid="ai-model-source-tabs"
+            >
+              <TextAction
+                onClick={() => setSourceFilter(null)}
+                data-testid="ai-model-filter-all"
+                className={cn(
+                  "px-2 py-0.5 text-2xs",
+                  sourceFilter === null
+                    ? "bg-muted font-medium text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                All
+              </TextAction>
+              {props.groups.map((group) => {
+                const active = sourceFilter === group.source;
+                return (
+                  <TextAction
+                    key={group.source}
+                    onClick={() => setSourceFilter(active ? null : group.source)}
+                    data-testid={`ai-model-filter-${group.source}`}
+                    className={cn(
+                      "px-2 py-0.5 text-2xs",
+                      active
+                        ? "bg-muted font-medium text-foreground"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {shortGroupLabel(group.label)}
+                  </TextAction>
+                );
+              })}
+            </div>
+          ) : null}
         </div>
       ) : null}
       <div className={cn(searchable && "max-h-[min(22rem,50vh)] overflow-y-auto")}>

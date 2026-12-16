@@ -24,6 +24,7 @@ import {
   FolderIcon,
   FolderPlusIcon,
   FolderUpIcon,
+  GlobeIcon,
   HouseIcon,
   LayoutGridIcon,
   LinkIcon,
@@ -1233,6 +1234,13 @@ function OpenCommandPaletteDialog() {
         title: "Computers",
         terms: ["computers", "machines", "servers", "mac", "connect"],
         icon: MonitorIcon,
+      },
+      {
+        id: "settings-network",
+        to: "/settings/network",
+        title: "Network",
+        terms: ["network", "proxy", "clean ip", "exit", "vpn", "settings"],
+        icon: GlobeIcon,
       },
       {
         id: "settings-connectors",
