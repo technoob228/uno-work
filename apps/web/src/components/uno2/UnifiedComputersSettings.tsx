@@ -50,6 +50,7 @@ import { isBoxDead } from "../../unoBoxConnect";
 import { summarizeComputersForSidebar } from "../../uno2/sidebar2.logic";
 import type { ConnectedComputer } from "../../uno2/types";
 import { canReadLive } from "../../uno2/computerState.logic";
+import { matchWorkComputerPolicy, useWorkComputersPolicy } from "../../uno2/workComputersPolicy";
 import { useCloudSessionOn, useInvisibleBaseHost } from "../../uno2/useCloudSession";
 import {
   partitionAccountComputers,
@@ -66,6 +67,7 @@ import { useHomeLaunchers } from "../computer/useHomeLaunchers";
 import { WhereAgentsRunSection } from "../computersLifecycle/WhereAgentsRun";
 import { boxSleepConfirmCopy } from "../machines/boxSleepCopy";
 import { ChatRequestsSettingsSection } from "../settings/ChatRequestsSettings";
+import { MacBotPolicySection } from "../settings/MacBotPolicySection";
 import { MacBotSafetySummary } from "../settings/MacBotSafetySummary";
 import { ComputerSidebarSettingsRows } from "../settings/SettingsPanels";
 import type { MachineRow } from "../settings/machineRows";
@@ -687,6 +689,19 @@ function SelectedComputer(props: {
   const localRequestsHostId = useChatRequestsHostId();
   const showsLocalBotSwitch =
     !isCloud && Boolean(localRequestsHostId) && environmentId === localRequestsHostId;
+  const connectedSummary = useConnectedComputersSummary();
+  const workComputersPolicy = useWorkComputersPolicy(!isCloud);
+  const matchedConnected = connectedSummary.computers.find(
+    (computer) => computer.id === environmentId || computer.aliasIds?.includes(environmentId),
+  );
+  const matchedPolicy = !isCloud
+    ? matchWorkComputerPolicy(workComputersPolicy.computers, {
+        id: environmentId,
+        helperComputerId: matchedConnected?.helperComputerId ?? null,
+        aliasIds: matchedConnected?.aliasIds ?? [],
+        name: label,
+      })
+    : null;
   const machine = { machine: environmentId as string };
 
   return (
@@ -730,7 +745,9 @@ function SelectedComputer(props: {
       </SettingsSection>
 
       <ChatRequestsSettingsSection environmentId={environmentId} isCloud={isCloud} />
-      {!isCloud && !showsLocalBotSwitch ? (
+      {!isCloud && matchedPolicy ? (
+        <MacBotPolicySection record={matchedPolicy} label={label} />
+      ) : !isCloud && !showsLocalBotSwitch ? (
         <SettingsSection title={`Bot access on ${label}`}>
           <SettingsRow
             title={`Local bot-access switch on ${label}`}

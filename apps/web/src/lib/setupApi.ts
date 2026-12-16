@@ -97,13 +97,53 @@ export function startConnector(
   });
 }
 
-export function disconnectConnector(
+export async function updateConnectorById(input: {
+  readonly connectorId: number | string;
+  readonly label?: string;
+  readonly isDefault?: boolean;
+}): Promise<Record<string, unknown>> {
+  const body: Record<string, unknown> = {};
+  if (input.label !== undefined) {
+    body["label"] = input.label;
+    body["display_label"] = input.label;
+  }
+  if (input.isDefault !== undefined) {
+    body["is_default"] = input.isDefault;
+  }
+  return (await accountRequest(
+    "PATCH",
+    `/api/v1/work/connectors/by-id/${encodeURIComponent(String(input.connectorId))}`,
+    body,
+  )) as Record<string, unknown>;
+}
+
+export async function disconnectConnector(
   input: EnvironmentScoped & {
     readonly provider: ConnectorProvider;
     readonly account?: string | null;
     readonly connectorId?: number | string | null;
   },
 ): Promise<{ readonly ok: boolean }> {
+  // Prefer direct multi-account DELETE /api/v1/work/connectors/by-id/{id} when signed in & id is present;
+  // fall back cleanly to legacy daemon query params on pre-migration consoles or local-only transports.
+  if (
+    input.connectorId != null &&
+    String(input.connectorId).trim() !== "" &&
+    accountTransport() !== "none"
+  ) {
+    try {
+      await accountRequest(
+        "DELETE",
+        `/api/v1/work/connectors/by-id/${encodeURIComponent(String(input.connectorId))}`,
+      );
+      return { ok: true };
+    } catch (cause) {
+      const status = cause instanceof AccountHttpError ? cause.status : null;
+      if (status !== 404 && status !== 405 && status !== 501) {
+        throw cause;
+      }
+    }
+  }
   const params = new URLSearchParams();
   if (input.connectorId != null && String(input.connectorId).trim() !== "") {
     params.set("connector_id", String(input.connectorId));

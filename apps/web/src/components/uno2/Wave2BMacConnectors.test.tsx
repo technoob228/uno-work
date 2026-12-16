@@ -11,6 +11,7 @@ import {
   hasConnectorAuthLanded,
   isDefaultAccountRow,
 } from "../setup/multiAccountConnectors.logic";
+import { MacBotPolicySection } from "../settings/MacBotPolicySection";
 import { MacBotSafetySummary } from "../settings/MacBotSafetySummary";
 
 vi.mock("@tanstack/react-router", () => ({
@@ -293,6 +294,31 @@ describe("Wave 2B: UI rendering (Bot Settings Mac Opt-In, Per-Account Connectors
     expect(html).toContain("SSH-ключи");
     expect(html).toContain(".env");
     expect(html).toContain("Docker");
+    expect(html).not.toMatch(/border-l-[2-9]|border-s-[2-9]|shadow-\[inset/);
+  });
+
+  it("renders MacBotPolicySection with toggle, allowed folders, localPolicy blocks, and zero side stripes", () => {
+    const qc = new QueryClient();
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={qc}>
+        <MacBotPolicySection
+          record={{
+            id: "10",
+            name: "Mikhail’s MacBook Air",
+            online: true,
+            botExecEnabled: true,
+            botAllowedFolders: ["~/uno-project"],
+            localPolicy: { alwaysBlocked: ["keychain", "~/.aws"] },
+          }}
+          label="Mikhail’s MacBook Air"
+        />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('data-testid="mac-bot-policy-section"');
+    expect(html).toContain('data-testid="mac-bot-exec-toggle-10"');
+    expect(html).toContain('aria-checked="true"');
+    expect(html).toContain("~/uno-project");
+    expect(html).toContain("~/.aws");
     expect(html).not.toMatch(/border-l-[2-9]|border-s-[2-9]|shadow-\[inset/);
   });
 });

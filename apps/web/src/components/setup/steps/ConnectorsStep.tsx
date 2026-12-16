@@ -32,9 +32,19 @@ import {
 } from "@t3tools/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Loader2Icon, MailIcon, PlusIcon, ServerIcon } from "lucide-react";
+import {
+  CheckIcon,
+  Loader2Icon,
+  MailIcon,
+  PencilIcon,
+  PlusIcon,
+  ServerIcon,
+  StarIcon,
+  XIcon,
+} from "lucide-react";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 
+import { accountTransport } from "../../../account/unoAccount";
 import { usePrimaryEnvironmentId } from "../../../environments/primary";
 import {
   useEnvironmentSettings,
@@ -54,6 +64,7 @@ import {
   probeMcpServer,
   removeAssistantMcp,
   startConnector,
+  updateConnectorById,
   type ConnectorProvider,
   type McpProbeResult,
   type SetupConnector,
@@ -609,10 +620,13 @@ function ProviderRow({
   first,
   pending,
   isDefaultAccount = false,
+  multiAccount = false,
   canAddAccount = false,
   addingAccount = false,
   onConnect,
   onAddAccount,
+  onRename,
+  onSetDefault,
   onDisconnect,
   onSignIn,
   outdated = false,
@@ -620,12 +634,15 @@ function ProviderRow({
   meta: ProviderMeta;
   connector: SetupConnector | undefined;
   first: boolean;
-  pending: "connect" | "disconnect" | null;
+  pending: "connect" | "disconnect" | "update" | null;
   isDefaultAccount?: boolean;
+  multiAccount?: boolean;
   canAddAccount?: boolean;
   addingAccount?: boolean;
   onConnect: () => void;
   onAddAccount?: (() => void) | null;
+  onRename?: ((label: string) => void) | null;
+  onSetDefault?: (() => void) | null;
   onDisconnect: () => void;
   /** Set when the computer isn't signed in to Uno: the row offers that instead of "Soon". */
   onSignIn?: (() => void) | null;
@@ -636,6 +653,14 @@ function ProviderRow({
   const available = connector?.available === true;
   const connected = connectorSignedIn(connector);
   const caption = connectorAccountCaption(connector);
+  const [editingLabel, setEditingLabel] = useState(false);
+  const [draftLabel, setDraftLabel] = useState("");
+  const submitRename = () => {
+    const trimmed = draftLabel.trim();
+    if (!onRename || !trimmed) return;
+    onRename(trimmed);
+    setEditingLabel(false);
+  };
   let side: ReactNode;
   if (!available && onSignIn) {
     side = (
@@ -652,6 +677,37 @@ function ProviderRow({
   else if (connected) {
     side = (
       <div className="flex flex-wrap items-center justify-end gap-1.5">
+        {multiAccount && !isDefaultAccount && onSetDefault ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={pending !== null}
+            onClick={onSetDefault}
+            data-testid={`setup-connector-set-default-${connector?.id ?? meta.provider}`}
+          >
+            {pending === "update" ? (
+              <Loader2Icon className="size-3.5 animate-spin" />
+            ) : (
+              <StarIcon className="size-3.5" />
+            )}
+            Сделать основным
+          </Button>
+        ) : null}
+        {onRename && !editingLabel ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={pending !== null}
+            onClick={() => {
+              setDraftLabel(connector?.label ?? connector?.account ?? "");
+              setEditingLabel(true);
+            }}
+            aria-label="Переименовать аккаунт"
+            data-testid={`setup-connector-rename-${connector?.id ?? meta.provider}`}
+          >
+            <PencilIcon className="size-3.5" />
+          </Button>
+        ) : null}
         {canAddAccount && onAddAccount ? (
           <Button
             size="sm"
@@ -706,18 +762,57 @@ function ProviderRow({
             "Connecting from the computer comes with the next Uno update. It works from your cloud computers today."
           )
         ) : connected ? (
-          <span className="flex flex-wrap items-center gap-1.5">
-            <ConnectedBadge>Connected{caption ? ` · ${caption}` : ""}</ConnectedBadge>
-            {isDefaultAccount ? (
-              <Badge
-                variant="secondary"
+          editingLabel && onRename ? (
+            <form
+              className="mt-1 flex flex-wrap items-center gap-1.5"
+              onSubmit={(event) => {
+                event.preventDefault();
+                submitRename();
+              }}
+            >
+              <Input
                 size="sm"
-                data-testid={`setup-connector-default-${meta.provider}`}
+                className="max-w-[220px]"
+                value={draftLabel}
+                onChange={(event) => setDraftLabel(event.target.value)}
+                aria-label="Название аккаунта"
+                placeholder="Например: Рабочий"
+                data-testid={`setup-connector-rename-input-${connector?.id ?? meta.provider}`}
+              />
+              <Button
+                type="submit"
+                size="xs"
+                variant="outline"
+                disabled={pending !== null || !draftLabel.trim()}
+                data-testid={`setup-connector-rename-save-${connector?.id ?? meta.provider}`}
               >
-                По умолчанию
-              </Badge>
-            ) : null}
-          </span>
+                <CheckIcon className="size-3.5" />
+                Сохранить
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                disabled={pending !== null}
+                onClick={() => setEditingLabel(false)}
+              >
+                <XIcon className="size-3.5" />
+              </Button>
+            </form>
+          ) : (
+            <span className="flex flex-wrap items-center gap-1.5">
+              <ConnectedBadge>Connected{caption ? ` · ${caption}` : ""}</ConnectedBadge>
+              {isDefaultAccount ? (
+                <Badge
+                  variant="secondary"
+                  size="sm"
+                  data-testid={`setup-connector-default-${meta.provider}`}
+                >
+                  По умолчанию
+                </Badge>
+              ) : null}
+            </span>
+          )
         ) : connector?.needsReconnect ? (
           "It stopped working. Sign in again to keep it."
         ) : (
@@ -1080,7 +1175,7 @@ export function useConnectorActions(environmentId: ReturnType<typeof usePrimaryE
     connectorId?: number | string | null;
     beforeSignedInCount?: number;
     adding?: boolean;
-    action: "connect" | "disconnect";
+    action: "connect" | "disconnect" | "update";
   } | null>(null);
   const byProvider = new Map<ConnectorProvider, SetupConnector>();
   const byProviderAll = new Map<ConnectorProvider, SetupConnector[]>();
@@ -1185,7 +1280,35 @@ export function useConnectorActions(environmentId: ReturnType<typeof usePrimaryE
     }
   };
 
-  return { connectors, byProvider, byProviderAll, pending, connect, disconnect };
+  const updateAccount = async (
+    provider: ConnectorProvider,
+    connectorId: number | string,
+    patch: { readonly label?: string; readonly isDefault?: boolean },
+  ) => {
+    setPending({
+      provider,
+      connectorId,
+      action: "update",
+    });
+    try {
+      await updateConnectorById({
+        connectorId,
+        ...(patch.label !== undefined ? { label: patch.label } : {}),
+        ...(patch.isDefault !== undefined ? { isDefault: patch.isDefault } : {}),
+      });
+      await refreshAllConnectorQueries();
+    } catch (cause) {
+      toastManager.add({
+        type: "error",
+        title: "Couldn't update account",
+        description: cause instanceof Error ? cause.message : String(cause),
+      });
+    } finally {
+      setPending(null);
+    }
+  };
+
+  return { connectors, byProvider, byProviderAll, pending, connect, disconnect, updateAccount };
 }
 
 /**
@@ -1214,7 +1337,7 @@ export function ConnectorsList(
   const scoped = props.environmentId != null && props.environmentId !== primaryEnvironmentId;
   const environmentId = props.environmentId ?? primaryEnvironmentId;
   const navigate = useNavigate();
-  const { connectors, byProvider, byProviderAll, pending, connect, disconnect } =
+  const { connectors, byProvider, byProviderAll, pending, connect, disconnect, updateAccount } =
     useConnectorActions(environmentId);
   const githubConnector = byProvider.get("github");
   const githubViaMachine = connectors.isFetched && githubConnector?.available !== true;
@@ -1254,6 +1377,9 @@ export function ConnectorsList(
           const entries = byProviderAll.get(meta.provider);
           const rows = entries && entries.length > 0 ? entries : [undefined];
           const canAdd = canAddAnotherAccount(meta.provider, entries);
+          const signedInCount = entries
+            ? entries.filter((item) => connectorSignedIn(item)).length
+            : 0;
           const lastConnectedIdx = entries
             ? entries.reduce((acc, item, i) => (connectorSignedIn(item) ? i : acc), -1)
             : -1;
@@ -1271,10 +1397,17 @@ export function ConnectorsList(
               (pending.connectorId != null && entry?.id != null
                 ? String(pending.connectorId) === String(entry.id)
                 : true);
+            const matchesUpdate =
+              pending?.provider === meta.provider &&
+              pending.action === "update" &&
+              pending.connectorId != null &&
+              entry?.id != null &&
+              String(pending.connectorId) === String(entry.id);
             const isAddingHere =
               pending?.provider === meta.provider &&
               pending.action === "connect" &&
               pending.adding === true;
+            const canManageById = accountTransport() !== "none" && entry?.id != null;
             const rowKey =
               entry?.id != null
                 ? `${meta.provider}#${entry.id}`
@@ -1287,10 +1420,19 @@ export function ConnectorsList(
                 meta={meta}
                 connector={entry}
                 first={index === 0 && entryIndex === 0 && !mailShown}
-                pending={matchesDisconnect ? "disconnect" : matchesConnect ? "connect" : null}
+                pending={
+                  matchesDisconnect
+                    ? "disconnect"
+                    : matchesConnect
+                      ? "connect"
+                      : matchesUpdate
+                        ? "update"
+                        : null
+                }
                 isDefaultAccount={
                   entry && entries ? isDefaultAccountRow(entries, entry, entryIndex) : false
                 }
+                multiAccount={signedInCount > 1}
                 canAddAccount={canAdd && entryIndex === lastConnectedIdx}
                 addingAccount={isAddingHere}
                 onConnect={() =>
@@ -1302,6 +1444,16 @@ export function ConnectorsList(
                   )
                 }
                 onAddAccount={() => void connect(meta.provider, { adding: true })}
+                onRename={
+                  canManageById && entry?.id != null
+                    ? (label) => void updateAccount(meta.provider, entry.id!, { label })
+                    : null
+                }
+                onSetDefault={
+                  canManageById && entry?.id != null
+                    ? () => void updateAccount(meta.provider, entry.id!, { isDefault: true })
+                    : null
+                }
                 onDisconnect={() => void disconnect(meta.provider, entry?.account, entry?.id)}
                 onSignIn={signIn}
                 outdated={gate === "outdated"}

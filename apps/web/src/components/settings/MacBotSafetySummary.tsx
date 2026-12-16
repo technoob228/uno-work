@@ -16,7 +16,15 @@ const ALWAYS_BLOCKED_ITEMS: ReadonlyArray<{
   { label: "Docker", detail: "контейнеры и тяжёлые тесты — только в облаке" },
 ];
 
-export function MacBotSafetySummary(props: { readonly testId?: string }) {
+export function MacBotSafetySummary(props: {
+  readonly testId?: string;
+  readonly alwaysBlocked?: readonly string[];
+}) {
+  const extraBlocked = (props.alwaysBlocked ?? []).filter(
+    (entry) =>
+      !/^(keychain|ssh|dotenv|\.env|docker)$/i.test(entry.trim()) &&
+      !ALWAYS_BLOCKED_ITEMS.some((item) => item.label.toLowerCase() === entry.trim().toLowerCase()),
+  );
   return (
     <div
       className="mx-4 my-3 rounded-xl border border-border/70 bg-muted/25 px-3.5 py-3 sm:mx-5"
@@ -37,6 +45,11 @@ export function MacBotSafetySummary(props: { readonly testId?: string }) {
           </li>
         ))}
       </ul>
+      {extraBlocked.length > 0 ? (
+        <p className="mt-2 font-mono text-2xs text-muted-foreground">
+          Политика хоста: {extraBlocked.join(" · ")}
+        </p>
+      ) : null}
       <p className="mt-2 text-2xs text-muted-foreground">
         Обычные задачи всегда идут в облаке. Выключение переключателя мгновенно останавливает
         активные команды на Маке.
