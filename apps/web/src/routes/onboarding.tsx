@@ -3,6 +3,7 @@ import { useServerConfig } from "../rpc/serverState";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { OnboardingShell } from "~/components/onboarding/OnboardingShell";
+import { CanonicalOnboardingWizard } from "~/components/onboarding/v2/CanonicalOnboardingWizard";
 import { useFirstChatLaunch } from "~/components/onboarding/useFirstChatLaunch";
 import { useOnboardingState } from "~/components/onboarding/useOnboardingState";
 import { DevModeStep } from "~/components/onboarding/steps/DevModeStep";
@@ -21,22 +22,51 @@ import { skipRemaining, withSetupFlow } from "~/components/setup/setupModel";
 import { useStartSetupTour } from "~/components/setup/SetupTour";
 import { useUpdateSetupProgress } from "~/components/setup/useSetupProgress";
 import { useCommandPaletteStore } from "~/commandPaletteStore";
-import { ensureClientSettingsHydrated, useUpdateSettings } from "~/hooks/useSettings";
+import { resolveFeatureFlag } from "~/featureFlags";
+import { useFeatureFlag } from "~/hooks/useFeatureFlags";
+import {
+  ensureClientSettingsHydrated,
+  getClientSettings,
+  useUpdateSettings,
+} from "~/hooks/useSettings";
 import { isWebApp } from "~/webMode";
 
+export interface OnboardingRouteSearch {
+  readonly rerun?: "1";
+}
+
+export function parseOnboardingRouteSearch(search: Record<string, unknown>): OnboardingRouteSearch {
+  return search["rerun"] === "1" || search["rerun"] === 1 || search["rerun"] === true
+    ? { rerun: "1" }
+    : {};
+}
+
 export const Route = createFileRoute("/onboarding")({
+  validateSearch: parseOnboardingRouteSearch,
   beforeLoad: async ({ context }) => {
     if (context.authGateState.status !== "authenticated") {
       throw redirect({ to: "/", replace: true });
     }
-    // The browser's welcome is a step of the in-app setup.
-    if (isWebApp) throw redirect({ to: "/setup", search: { step: "welcome" }, replace: true });
     await ensureClientSettingsHydrated();
+    const unoWorkV2 = resolveFeatureFlag(getClientSettings().featureFlags, "unoWorkV2");
+    // In v1, browser welcome is a step of the in-app setup; Work 2.0 unifies Web & Desktop here.
+    if (isWebApp && !unoWorkV2) {
+      throw redirect({ to: "/setup", search: { step: "welcome" }, replace: true });
+    }
   },
   component: OnboardingRouteView,
 });
 
 function OnboardingRouteView() {
+  const unoWorkV2 = useFeatureFlag("unoWorkV2");
+  const { rerun } = Route.useSearch();
+  if (unoWorkV2) {
+    return <CanonicalOnboardingWizard rerun={rerun === "1"} />;
+  }
+  return <LegacyOnboardingRouteView />;
+}
+
+function LegacyOnboardingRouteView() {
   const state = useOnboardingState(isWebApp ? "web" : "desktop");
   const { updateSettings } = useUpdateSettings();
   const navigate = useNavigate();

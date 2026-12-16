@@ -55,6 +55,8 @@ import { useUnoAiArrivals } from "../../unoai/useUnoAiArrivals";
 import { useSidebarDRailVisible } from "../sidebar/sidebarDState";
 import { SidebarShowButton } from "../sidebar/SidebarShowButton";
 import { useDevMode } from "../../devMode";
+import { useFeatureFlag } from "../../hooks/useFeatureFlags";
+import { FocusModeToggle } from "../uno2/FocusModeToggle";
 
 /** What `/computer` (and `/` in Work 2.0) accepts: `routes/_chat.computer.tsx`. */
 interface HomeRouteSearch {
@@ -77,6 +79,7 @@ export function ComputerView() {
       ),
   });
   const devMode = useDevMode();
+  const unoWorkV2 = useFeatureFlag("unoWorkV2");
   const railVisible = useSidebarDRailVisible();
   /** Only set when the daemon is not an Uno computer and the user picked one. */
   const linkDown = useComputerLinkDown(environmentId);
@@ -213,7 +216,9 @@ export function ComputerView() {
             "flex items-center gap-2 px-3 pt-2 empty:hidden sm:px-5 sm:pt-3",
             isElectron && "drag-region",
             // When collapsed to the 56px rail in Electron, clear the protruding green macOS button.
-            isElectron && railVisible && "pl-[36px] fullscreen:pl-3 sm:pl-[40px] sm:fullscreen:pl-5",
+            isElectron &&
+              railVisible &&
+              "pl-[36px] fullscreen:pl-3 sm:pl-[40px] sm:fullscreen:pl-5",
           )}
           data-testid="home-header"
         >
@@ -238,6 +243,11 @@ export function ComputerView() {
               <HouseIcon className="size-4 text-muted-foreground" />
               <span className="text-sm font-medium text-foreground">Home</span>
             </>
+          ) : null}
+          {unoWorkV2 && !look ? (
+            <div className="no-drag ms-auto flex items-center gap-1.5">
+              <FocusModeToggle />
+            </div>
           ) : null}
         </header>
 

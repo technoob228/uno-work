@@ -49,6 +49,7 @@ import {
 import { resolveAndPersistPreferredEditor } from "../editorPreferences";
 import { readLocalApi } from "../localApi";
 import { ensureClientSettingsHydrated, getClientSettings, useSettings } from "../hooks/useSettings";
+import { useFeatureFlag } from "../hooks/useFeatureFlags";
 import {
   deriveLogicalProjectKeyFromSettings,
   derivePhysicalProjectKeyFromPath,
@@ -195,6 +196,7 @@ function RootRouteScreens() {
   // flips the live setting, which wins (otherwise the first navigation after
   // the welcome bounced back to it).
   const onboardingCompleted = useSettings((settings) => settings.onboardingCompleted);
+  const unoWorkV2 = useFeatureFlag("unoWorkV2");
   const needsOnboarding =
     "needsOnboarding" in context && context.needsOnboarding === true && !onboardingCompleted;
   const primaryEnvironmentAuthenticated = authGateState.status === "authenticated";
@@ -218,11 +220,9 @@ function RootRouteScreens() {
     return <LiteRoot />;
   }
 
-  // In the browser the welcome screen is a step of the in-app setup (the
-  // sidebar with "Set up 0/8" stays on the left); the desktop app keeps its
-  // own first-run flow at /onboarding.
+  // Work 2.0 unifies Web & Desktop on `/onboarding`; v1 browser keeps `/setup`.
   if (needsOnboarding && pathname !== "/onboarding" && pathname !== "/pair") {
-    if (isWebApp) {
+    if (isWebApp && !unoWorkV2) {
       if (pathname !== "/setup") {
         return <Navigate to="/setup" search={{ step: "welcome" }} replace />;
       }
