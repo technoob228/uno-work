@@ -139,9 +139,9 @@ export function BotSettingsBody(props: {
 
       {tab === "role" ? (
         <div className="flex flex-col gap-7" data-testid="bot-settings-tab-role">
-          <BotKnowledgeField bot={bot} defaultOpen onOnboardingRestarted={props.onClose} />
           <BotModelsSection bot={bot} />
           <BotShortcutSlot bot={bot} />
+          <BotKnowledgeField bot={bot} defaultOpen onOnboardingRestarted={props.onClose} />
           <div className="border-t border-border/60 pt-5 pb-2">
             <BotDeleteRow bot={bot} />
           </div>

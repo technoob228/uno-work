@@ -16,7 +16,7 @@
  * @module components/uno2/AiModelPicker
  */
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
-import { Fragment, type ReactNode, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   AI_ROLE_FULL_LABEL,
@@ -152,6 +152,12 @@ function TwoStepModelPicker(props: {
   const { defaultPick } = props;
   const [query, setQuery] = useState("");
   const [sourceFilter, setSourceFilter] = useState<string | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = listRef.current?.querySelector<HTMLElement>('[data-selected="true"]');
+    el?.scrollIntoView({ block: "nearest" });
+  }, [sourceFilter]);
 
   const groupedAll = useMemo(
     () =>
@@ -289,6 +295,7 @@ function TwoStepModelPicker(props: {
       <div className="flex flex-col sm:flex-row">
         {/* Step 1: Model list */}
         <div
+          ref={listRef}
           className="max-h-[min(18rem,48vh)] min-w-0 flex-1 overflow-y-auto p-1.5"
           role="listbox"
           aria-label="Models"
@@ -350,6 +357,7 @@ function TwoStepModelPicker(props: {
                       key={`${group.source}|${entry.baseKey}`}
                       disabled={props.disabled === true || group.unavailable !== null}
                       onClick={() => pickBaseModel(group.source, entry)}
+                      data-selected={selected ? "true" : undefined}
                       data-testid={`ai-model-${group.source}-${entry.defaultModelId || "default"}`}
                       className={cn(
                         "flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-[0.8125rem]",
@@ -487,6 +495,12 @@ export function ModelGroupItems(props: {
   const { defaultPick } = props;
   const [query, setQuery] = useState("");
   const [sourceFilter, setSourceFilter] = useState<string | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = listRef.current?.querySelector<HTMLElement>('[data-selected="true"]');
+    el?.scrollIntoView({ block: "nearest" });
+  }, [sourceFilter]);
   const total = props.groups.reduce((sum, group) => sum + group.models.length, 0);
   const searchable = total > MODEL_SEARCH_FROM;
   const scopedGroups =
