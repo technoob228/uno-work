@@ -273,6 +273,57 @@ async function writePrivate(file: string, contents: string) {
   await rename(tmp, file);
 }
 
+/**
+ * Direct children of `~` that are OS bulk/system folders rather than projects
+ * (never auto-uploaded even if someone opens one by mistake).
+ */
+export const UNSAFE_HOME_CHILDREN: ReadonlySet<string> = new Set([
+  "downloads",
+  "library",
+  "applications",
+  "movies",
+  "music",
+  "pictures",
+  "public",
+  "projects",
+  NO_PROJECT_FOLDER.toLowerCase(),
+]);
+
+export const SYSTEM_DIR_PREFIXES: ReadonlyArray<string> = [
+  "/etc",
+  "/usr",
+  "/bin",
+  "/sbin",
+  "/system",
+  "/library",
+  "/applications",
+  "/proc",
+  "/sys",
+  "/dev",
+];
+
+/**
+ * Any real folder added as a Project automatically gets Uno cloud sync
+ * (Unigit) without asking — excluding root, `$HOME` itself, hidden config
+ * dirs under `$HOME`, OS bulk folders (`~/Downloads`, `~/Library`, …), and
+ * system paths outside `$HOME`.
+ */
+export function isAutoSyncableFolderPath(dirPath: string, homePath: string): boolean {
+  const dir = dirPath ? path.resolve(dirPath) : "";
+  const home = path.resolve(homePath);
+  if (!dir || dir === home || path.dirname(dir) === dir) return false;
+  const rel = path.relative(home, dir);
+  const insideHome = rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+  if (insideHome) {
+    const topSegment = rel.split(path.sep)[0] ?? "";
+    if (!topSegment || topSegment.startsWith(".")) return false;
+    if (rel === topSegment && UNSAFE_HOME_CHILDREN.has(topSegment.toLowerCase())) return false;
+    return true;
+  }
+  const lower = dir.toLowerCase();
+  return !SYSTEM_DIR_PREFIXES.some((prefix) => lower === prefix || lower.startsWith(`${prefix}/`));
+}
+
 export function createProjectSyncCore(deps: ProjectSyncDeps) {
   const storeFile = path.join(deps.stateDir, STORE_FILE);
   let store: Record<string, Stored> = {};
@@ -398,35 +449,6 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     path.resolve(expandHome(deps.home, project.workspaceRoot));
 
   /**
-   * Direct children of `~` that are OS bulk/system folders rather than projects
-   * (never auto-uploaded even if someone opens one by mistake).
-   */
-  const UNSAFE_HOME_CHILDREN = new Set([
-    "downloads",
-    "library",
-    "applications",
-    "movies",
-    "music",
-    "pictures",
-    "public",
-    "projects",
-    NO_PROJECT_FOLDER.toLowerCase(),
-  ]);
-
-  const SYSTEM_DIR_PREFIXES = [
-    "/etc",
-    "/usr",
-    "/bin",
-    "/sbin",
-    "/system",
-    "/library",
-    "/applications",
-    "/proc",
-    "/sys",
-    "/dev",
-  ];
-
-  /**
    * A folder of its own right in ~/projects, or a chat without a project that
    * became one (~/chats): used for legacy "older projects" prompts.
    */
@@ -436,38 +458,15 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     return parent === path.join(home, "projects") || parent === path.join(home, NO_PROJECT_FOLDER);
   };
 
-  /**
-   * Any real folder added as a Project automatically gets Uno cloud sync
-   * (Unigit) without asking — excluding root, `$HOME` itself, hidden config
-   * dirs under `$HOME`, OS bulk folders (`~/Downloads`, `~/Library`, …), and
-   * system paths outside `$HOME`.
-   */
-  const isAutoSyncableFolder = (project: ProjectRef) => {
-    const dir = folderOf(project);
-    const home = path.resolve(deps.home);
-    if (!dir || dir === home || path.dirname(dir) === dir) return false;
-    const rel = path.relative(home, dir);
-    const insideHome = rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
-    if (insideHome) {
-      const topSegment = rel.split(path.sep)[0] ?? "";
-      if (!topSegment || topSegment.startsWith(".")) return false;
-      if (rel === topSegment && UNSAFE_HOME_CHILDREN.has(topSegment.toLowerCase())) return false;
-      return true;
-    }
-    const lower = dir.toLowerCase();
-    return !SYSTEM_DIR_PREFIXES.some(
-      (prefix) => lower === prefix || lower.startsWith(`${prefix}/`),
-    );
-  };
+  const isAutoSyncableFolder = (project: ProjectRef) =>
+    isAutoSyncableFolderPath(folderOf(project), deps.home);
 
   /** Projects of this computer nobody decided about yet, by whether they came after `since`. */
   const undecided = async () => {
     const since = Date.parse(notes.since ?? "");
     const open = (await deps.projects()).filter(
       (project) =>
-        !store[project.id] &&
-        !isAssistantProjectId(project.id) &&
-        !arriving.has(folderOf(project)),
+        !store[project.id] && !isAssistantProjectId(project.id) && !arriving.has(folderOf(project)),
     );
     const isNew = (project: ProjectRef) => Date.parse(project.createdAt ?? "") >= since;
     return {

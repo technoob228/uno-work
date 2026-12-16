@@ -137,6 +137,7 @@ import { BotMemoryDrawer } from "./BotMemoryDrawer";
 import { BotOnboardingSetupCard } from "./BotOnboardingSetupCard";
 import { BotMessageContent, withContentKeys } from "./BotMessageContent";
 import { BotFocusReviewPill, BotSharedBoardPanel } from "./BotSharedBoardPanel";
+import { FocusModeToggle } from "./FocusModeToggle";
 import { ActiveTasksBar, providerLabel, TASK_STATUS_LABEL } from "./BotTaskTrace";
 import { useBotWorkspaceChangeSync } from "./botPanelAutoOpen";
 import {
@@ -1306,6 +1307,14 @@ export function FluidBotView(props: {
     }
     openReview({ openedPane: false });
   }, [closeReview, openReview, openedPaneWithReview, panel, reviewOpen]);
+
+  // If review/deliverables overlay was requested before entering this bot view
+  // (e.g. from Home's "Пока тебя не было" strip), ensure the right panel opens.
+  useEffect(() => {
+    if (ready && reviewOpen && panel.available && !panel.open) {
+      panel.setOpen(true);
+    }
+  }, [panel, ready, reviewOpen]);
   // The bot's docs are listed inside the right panel (its launcher), not in the top bar.
   useRegisterBotPanelDocs({
     botId: ready && activeBot && panel.available ? activeBot.id : null,
@@ -1493,6 +1502,7 @@ export function FluidBotView(props: {
                 reviewOpen={reviewOpen}
                 onToggle={toggleReviewBoard}
               />
+              <FocusModeToggle enabled={ready} />
             </div>
           ) : (
             <h1 className="text-sm font-semibold">Bots</h1>

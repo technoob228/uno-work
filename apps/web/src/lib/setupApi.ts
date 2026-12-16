@@ -35,6 +35,8 @@ interface EnvironmentScoped {
 export type ConnectorProvider = "google-drive" | "gmail" | "notion" | "github" | "microsoft";
 
 export interface SetupConnector {
+  /** Multi-account row id from migration 327 (optional on single-account pre-migration consoles). */
+  readonly id?: number | string | null;
   readonly provider: ConnectorProvider;
   readonly name: string;
   readonly description: string;
@@ -43,6 +45,9 @@ export interface SetupConnector {
   readonly connected: boolean;
   /** The signed-in account (email, login or workspace). */
   readonly account: string | null;
+  readonly accountKey?: string | null;
+  readonly label?: string | null;
+  readonly isDefault?: boolean;
   readonly connectedAt: string | null;
   readonly toolCount: number;
   /** The provider refused the grant: connect again. */
@@ -93,13 +98,40 @@ function parseAccountConnectorsState(raw: unknown): SetupConnectorsState {
           : null;
     const needsReconnect =
       rec["needs_reconnect"] === true || rec["needsReconnect"] === true;
+    const rawId = rec["id"];
+    const id =
+      typeof rawId === "number" || typeof rawId === "string" ? rawId : undefined;
+    const accountKey =
+      typeof rec["account_key"] === "string"
+        ? rec["account_key"]
+        : typeof rec["accountKey"] === "string"
+          ? rec["accountKey"]
+          : undefined;
+    const label =
+      typeof rec["account_label"] === "string"
+        ? rec["account_label"]
+        : typeof rec["display_label"] === "string"
+          ? rec["display_label"]
+          : typeof rec["label"] === "string"
+            ? rec["label"]
+            : undefined;
+    const isDefault =
+      typeof rec["is_default"] === "boolean"
+        ? rec["is_default"]
+        : typeof rec["isDefault"] === "boolean"
+          ? rec["isDefault"]
+          : undefined;
     connectors.push({
+      ...(id !== undefined ? { id } : {}),
       provider: provider as ConnectorProvider,
       name: typeof rec["name"] === "string" ? rec["name"] : provider,
       description: typeof rec["description"] === "string" ? rec["description"] : "",
       available: rec["available"] === true,
       connected: rec["connected"] === true,
       account: typeof rec["account"] === "string" ? rec["account"] : null,
+      ...(accountKey !== undefined ? { accountKey } : {}),
+      ...(label !== undefined ? { label } : {}),
+      ...(isDefault !== undefined ? { isDefault } : {}),
       connectedAt,
       toolCount:
         typeof rec["toolCount"] === "number"
@@ -135,10 +167,10 @@ export async function listConnectors(input: EnvironmentScoped): Promise<SetupCon
       return daemonState;
     }
   } catch (error) {
-    if (accountTransport() === null) throw error;
+    if (accountTransport() === "none") throw error;
   }
 
-  if (accountTransport() === null) {
+  if (accountTransport() === "none") {
     return daemonState ?? { available: false, reason: "sign_in_required", connectors: [] };
   }
 
@@ -157,23 +189,27 @@ export async function listConnectors(input: EnvironmentScoped): Promise<SetupCon
 }
 
 export async function startConnector(
-  input: EnvironmentScoped & { readonly provider: ConnectorProvider },
+  input: EnvironmentScoped & {
+    readonly provider: ConnectorProvider;
+    readonly connectorId?: number | string | null;
+  },
 ): Promise<{ readonly authorizeUrl: string }> {
+  const body = input.connectorId != null ? { connector_id: input.connectorId } : {};
   try {
     return await environmentFetchJson<{ readonly authorizeUrl: string }>({
       environmentId: input.environmentId,
       pathname: `/api/manager/connectors/${input.provider}/start`,
       method: "POST",
-      body: {},
+      body,
     });
   } catch (error) {
-    if (!isDaemonSignInError(error) || accountTransport() === null) {
+    if (!isDaemonSignInError(error) || accountTransport() === "none") {
       throw error;
     }
     const raw = (await accountRequest(
       "POST",
       `/api/v1/work/connectors/${encodeURIComponent(input.provider)}/start`,
-      {},
+      body,
     )) as { readonly authorize_url?: unknown; readonly authorizeUrl?: unknown } | null;
     const authorizeUrl =
       typeof raw?.authorize_url === "string"
@@ -188,13 +224,62 @@ export async function startConnector(
   }
 }
 
+export async function updateConnectorById(input: {
+  readonly connectorId: number | string;
+  readonly label?: string;
+  readonly isDefault?: boolean;
+}): Promise<Record<string, unknown>> {
+  const body: Record<string, unknown> = {};
+  if (input.label !== undefined) {
+    body["label"] = input.label;
+    body["display_label"] = input.label;
+  }
+  if (input.isDefault !== undefined) {
+    body["is_default"] = input.isDefault;
+  }
+  return (await accountRequest(
+    "PATCH",
+    `/api/v1/work/connectors/by-id/${encodeURIComponent(String(input.connectorId))}`,
+    body,
+  )) as Record<string, unknown>;
+}
+
 export async function disconnectConnector(
   input: EnvironmentScoped & {
     readonly provider: ConnectorProvider;
     readonly account?: string | null;
+    readonly connectorId?: number | string | null;
   },
 ): Promise<{ readonly ok: boolean }> {
-  const query = input.account ? `?account=${encodeURIComponent(input.account)}` : "";
+  // Prefer direct multi-account DELETE /api/v1/work/connectors/by-id/{id} when signed in & id is present;
+  // fall back cleanly to legacy daemon query params on pre-migration consoles or local-only transports.
+  if (
+    input.connectorId != null &&
+    String(input.connectorId).trim() !== "" &&
+    accountTransport() !== "none"
+  ) {
+    try {
+      await accountRequest(
+        "DELETE",
+        `/api/v1/work/connectors/by-id/${encodeURIComponent(String(input.connectorId))}`,
+      );
+      return { ok: true };
+    } catch (cause) {
+      const status = cause instanceof AccountHttpError ? cause.status : null;
+      if (status !== 404 && status !== 405 && status !== 501) {
+        throw cause;
+      }
+    }
+  }
+  const params = new URLSearchParams();
+  if (input.connectorId != null && String(input.connectorId).trim() !== "") {
+    params.set("connector_id", String(input.connectorId));
+  }
+  if (input.account) {
+    params.set("account", input.account);
+  }
+  const qs = params.toString();
+  const query = qs ? `?${qs}` : "";
   try {
     return await environmentFetchJson<{ readonly ok: boolean }>({
       environmentId: input.environmentId,
@@ -202,7 +287,7 @@ export async function disconnectConnector(
       method: "DELETE",
     });
   } catch (error) {
-    if (!isDaemonSignInError(error) || accountTransport() === null) {
+    if (!isDaemonSignInError(error) || accountTransport() === "none") {
       throw error;
     }
     await accountRequest(

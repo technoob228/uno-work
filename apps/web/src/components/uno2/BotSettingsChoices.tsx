@@ -30,10 +30,7 @@ import {
 import type { BotProfile, UpdateBotInput } from "../../uno2/types";
 import { useBotAiSetup } from "../../uno2/useAiSetup";
 import { useVisibleComputers } from "../../uno2/baseHosts";
-import {
-  botHandIdForComputer,
-  classifyComputerForBot,
-} from "../../uno2/useUno2Computers";
+import { botHandIdForComputer, classifyComputerForBot } from "../../uno2/useUno2Computers";
 import {
   connectorName,
   KNOWN_CONNECTORS,
@@ -42,9 +39,11 @@ import {
   useKnowledgeProjects,
   useWorkConnectors,
 } from "../../uno2/useUno2Data";
+import { Badge } from "../ui/badge";
+import { Checkbox } from "../ui/checkbox";
 import { toastManager } from "../ui/toast";
 import { AiSetupRows, botDefaultPick, modelSaveErrorText } from "./AiModelPicker";
-import { computerAllowed, toggleComputerAccess } from "./botProfile.logic";
+import { computerAllowed, toggleComputerAccess, togglePersonalMacAccess } from "./botProfile.logic";
 import { TextAction, Uno2Section } from "./uno2Layout";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -189,7 +188,9 @@ export function ProjectChips(props: {
           data-testid={`${props.testIdPrefix}-expand`}
           className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
         >
-          {props.selected.length === 0 ? `Pick specific (${slugs.length})…` : `+${hiddenCount} more`}
+          {props.selected.length === 0
+            ? `Pick specific (${slugs.length})…`
+            : `+${hiddenCount} more`}
         </TextAction>
       ) : pickerOpen && slugs.length > 6 ? (
         <TextAction
@@ -341,14 +342,63 @@ export interface BotConnectorChoice {
   readonly provider: string;
   readonly label: string;
   readonly account: string | null;
+  readonly displayLabel?: string | null;
+  readonly isDefault?: boolean;
+  readonly multiAccount?: boolean;
   readonly connected: boolean;
   readonly custom?: boolean;
 }
 
 /**
+ * Whether a connector choice is enabled on a bot:
+ * - Direct key match (`gmail:work@uno.place` or `gmail`);
+ * - When a provider gained a second account after a bot only had legacy bare `gmail`,
+ *   ONLY the account marked `isDefault` inherits bare `gmail` (never silently granting
+ *   a newly connected personal account!).
+ */
+export function isBotConnectorChoiceEnabled(
+  enabled: ReadonlySet<string>,
+  choice: Pick<BotConnectorChoice, "key" | "provider" | "isDefault" | "multiAccount">,
+): boolean {
+  if (enabled.has(choice.key)) return true;
+  if (choice.multiAccount && choice.isDefault === true && enabled.has(choice.provider)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Toggles a single connector account key on `bot.connectors` cleanly:
+ * when toggling one account of a multi-account provider that previously had legacy bare
+ * `provider`, migrates cleanly to explicit per-account keys so accounts stay isolated.
+ */
+export function toggleBotConnectorChoice(
+  current: readonly string[],
+  allChoices: readonly BotConnectorChoice[],
+  choice: BotConnectorChoice,
+  nextOn: boolean,
+): string[] {
+  const normalized = new Set(current.map((item) => item.trim().toLowerCase()).filter(Boolean));
+  if (choice.multiAccount && normalized.has(choice.provider)) {
+    normalized.delete(choice.provider);
+    for (const peer of allChoices) {
+      if (peer.connected && peer.provider === choice.provider && peer.isDefault === true) {
+        normalized.add(peer.key);
+      }
+    }
+  }
+  if (nextOn) {
+    normalized.add(choice.key);
+  } else {
+    normalized.delete(choice.key);
+  }
+  return [...normalized];
+}
+
+/**
  * Builds the flat selectable list of every connector in the account:
  * - Preserves multiple accounts of the same provider (e.g. 2 Gmail accounts →
- *   each gets its own key `gmail:<account>` and email sub-label);
+ *   each gets its own key `gmail:<account>` and email/label sub-label);
  * - Includes any custom MCP servers (`mcp:<name>`);
  * - Keeps unconnected built-ins cleanly at the end as one-click Connect links.
  */
@@ -404,10 +454,17 @@ export function buildBotConnectorChoices(
     }
 
     const multi = connectedEntries.length > 1;
-    for (const entry of connectedEntries) {
+    const hasExplicitDefault = connectedEntries.some((entry) => entry.isDefault === true);
+    for (const [entryIdx, entry] of connectedEntries.entries()) {
       const account = entry.account?.trim() || null;
-      const key =
-        multi && account ? `${provider}:${account.toLowerCase()}` : provider;
+      const accountKey = account || entry.accountKey?.trim() || null;
+      const key = multi
+        ? accountKey
+          ? `${provider}:${accountKey.toLowerCase()}`
+          : entry.id != null
+            ? `${provider}#${entry.id}`
+            : `${provider}:${entryIdx + 1}`
+        : provider;
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
       out.push({
@@ -415,6 +472,9 @@ export function buildBotConnectorChoices(
         provider,
         label: CONNECTOR_SHORT[provider] ?? entry.name ?? connectorName(provider),
         account,
+        displayLabel: entry.label?.trim() || null,
+        isDefault: entry.isDefault === true || (multi && !hasExplicitDefault && entryIdx === 0),
+        multiAccount: multi,
         connected: true,
       });
     }
@@ -438,9 +498,19 @@ export function buildBotConnectorChoices(
   }
 
   // Keep any extra saved connector keys on the bot visible so nothing disappears silently.
+  const multiProviders = new Set(
+    out.filter((item) => item.multiAccount).map((item) => item.provider),
+  );
   for (const raw of botEnabled) {
     const key = raw.trim().toLowerCase();
-    if (!key || seenKeys.has(key) || unconnected.some((u) => u.key === key)) continue;
+    if (
+      !key ||
+      seenKeys.has(key) ||
+      multiProviders.has(key) ||
+      unconnected.some((u) => u.key === key)
+    ) {
+      continue;
+    }
     seenKeys.add(key);
     const isMcp = key.startsWith("mcp:");
     const colon = key.indexOf(":");
@@ -474,10 +544,8 @@ export function BotConnectorsSection(props: { readonly bot: BotProfile }) {
   const connectedChoices = choices.filter((item) => item.connected);
   const unconnectedChoices = choices.filter((item) => !item.connected);
 
-  const toggleConnector = (key: string) => {
-    const next = enabled.has(key)
-      ? [...enabled].filter((item) => item !== key)
-      : [...enabled, key];
+  const handleToggle = (choice: BotConnectorChoice, nextOn: boolean) => {
+    const next = toggleBotConnectorChoice(bot.connectors ?? [], choices, choice, nextOn);
     void save({ connectors: next });
   };
 
@@ -497,27 +565,55 @@ export function BotConnectorsSection(props: { readonly bot: BotProfile }) {
       }
     >
       <div className="flex flex-col gap-3 px-5 py-3.5" data-testid="bot-can-use-connectors">
+        <p className="text-xs text-muted-foreground" data-testid="bot-connectors-read-draft-hint">
+          Чтение и черновики по умолчанию — отправка, перезапись и удаление только с твоего
+          подтверждения.
+        </p>
+
         {connectedChoices.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-col divide-y divide-border/50 rounded-lg border border-border/70">
             {connectedChoices.map((choice) => {
-              const on = enabled.has(choice.key);
+              const on = isBotConnectorChoiceEnabled(enabled, choice);
+              const subLabel =
+                choice.displayLabel &&
+                choice.account &&
+                choice.displayLabel.toLowerCase() !== choice.account.toLowerCase()
+                  ? `${choice.displayLabel} · ${choice.account}`
+                  : choice.account || choice.displayLabel;
               return (
-                <Chip
+                <label
                   key={choice.key}
-                  on={on}
-                  disabled={pending || isLoading}
-                  onClick={() => toggleConnector(choice.key)}
-                  title={choice.account ?? undefined}
-                  testId={`bot-can-use-${choice.key}`}
+                  className={cn(
+                    "flex cursor-pointer items-center justify-between gap-3 px-3 py-2 transition-colors hover:bg-muted/35",
+                    (pending || isLoading) && "cursor-default opacity-65",
+                  )}
                 >
-                  {choice.custom ? <ServerIcon className="size-3 opacity-70" /> : null}
-                  <span>{choice.label}</span>
-                  {choice.account && !choice.custom ? (
-                    <span className="max-w-36 truncate font-normal opacity-75">
-                      · {choice.account}
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <Checkbox
+                      checked={on}
+                      disabled={pending || isLoading}
+                      onCheckedChange={(checked) => handleToggle(choice, checked === true)}
+                      aria-label={subLabel ? `${choice.label} (${subLabel})` : choice.label}
+                      data-testid={`bot-can-use-${choice.key}`}
+                    />
+                    {choice.custom ? (
+                      <ServerIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                    ) : null}
+                    <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+                      <span className="font-medium text-foreground">{choice.label}</span>
+                      {subLabel ? (
+                        <span className="max-w-52 truncate text-muted-foreground" title={subLabel}>
+                          {subLabel}
+                        </span>
+                      ) : null}
                     </span>
+                  </span>
+                  {choice.multiAccount && choice.isDefault ? (
+                    <Badge variant="secondary" size="sm" className="shrink-0">
+                      По умолчанию
+                    </Badge>
                   ) : null}
-                </Chip>
+                </label>
               );
             })}
           </div>
@@ -548,7 +644,7 @@ export function BotConnectorsSection(props: { readonly bot: BotProfile }) {
   );
 }
 
-// ── Computers (persistent computers + drill-in to Settings → Computers) ─────
+// ── Computers (persistent computers + personal Mac opt-in) ──────────────────
 
 export function BotComputersSection(props: {
   readonly bot: BotProfile;
@@ -559,23 +655,32 @@ export function BotComputersSection(props: {
   const { save, pending } = useSaveBot(bot.id);
   const computers = useVisibleComputers();
   const cloudComputers = computers.filter((comp) => classifyComputerForBot(comp) === "cloud");
-  const personalSoonComputers = computers.filter(
-    (comp) => classifyComputerForBot(comp) === "personal_soon",
+  const personalMacComputers = computers.filter(
+    (comp) => classifyComputerForBot(comp) === "personal_mac",
   );
   const cloudHandIds = cloudComputers.flatMap((comp) => {
     const id = botHandIdForComputer(comp);
     return id ? [id] : [];
   });
-  const nonCloudBlockedIds = new Set(
+  const personalMacHandIds = personalMacComputers.flatMap((comp) => {
+    const id = botHandIdForComputer(comp);
+    return id ? [id] : [];
+  });
+  const localOnlyBlockedIds = new Set(
     computers
-      .filter((comp) => classifyComputerForBot(comp) !== "cloud")
+      .filter((comp) => classifyComputerForBot(comp) === "local_only")
       .flatMap((comp) => [
         comp.id,
         `computer:${comp.id}`,
         ...(comp.environmentId ? [comp.environmentId, `computer:${comp.environmentId}`] : []),
-        ...(comp.aliasIds ?? []).flatMap((alias) => [alias, `computer:${alias}`]),
       ]),
   );
+
+  const isLocalUuid = (entry: string) =>
+    /^(?:computer:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(entry);
+
+  const sanitizeAllowed = (entries: readonly string[]) =>
+    entries.filter((entry) => !localOnlyBlockedIds.has(entry) && !isLocalUuid(entry));
 
   const openComputerSettings = (environmentId?: string) => {
     props.onNavigateAway?.();
@@ -604,8 +709,8 @@ export function BotComputersSection(props: {
     >
       <div className="flex flex-col gap-2.5 px-5 py-3.5">
         <p className="text-xs text-muted-foreground" data-testid="bot-run-on-cloud">
-          Temporary cloud runs are always available. Choose which persistent computers {bot.name} can
-          also work on.
+          Обычные задачи всегда идут в облаке; Мак используется только для macOS-задач или по твоему
+          прямому запросу.
         </p>
 
         <div className="flex flex-col divide-y divide-border/50 rounded-lg border border-border/70">
@@ -624,15 +729,20 @@ export function BotComputersSection(props: {
                     disabled={pending}
                     title={state.word}
                     onClick={() => {
-                      const isLocalUuid = (entry: string) =>
-                        /^(?:computer:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-                          entry,
-                        );
-                      const sanitized = bot.allowed_computers.filter(
-                        (entry) => !nonCloudBlockedIds.has(entry) && !isLocalUuid(entry),
+                      const sanitized = sanitizeAllowed(bot.allowed_computers);
+                      const next = toggleComputerAccess(
+                        sanitized,
+                        cloudHandIds,
+                        handId,
+                        !on,
+                        personalMacHandIds,
                       );
-                      const next = toggleComputerAccess(sanitized, cloudHandIds, handId, !on);
-                      void save({ allowed_computers: next });
+                      void save({
+                        allowed_computers: next,
+                        ...(personalMacHandIds.length > 0
+                          ? { personal_mac_ids: personalMacHandIds }
+                          : {}),
+                      });
                     }}
                     testId={`bot-run-on-${computer.id}`}
                   >
@@ -658,32 +768,48 @@ export function BotComputersSection(props: {
             );
           })}
 
-          {personalSoonComputers.map((computer) => {
+          {personalMacComputers.map((computer) => {
+            const handId = botHandIdForComputer(computer);
+            const on = handId
+              ? computerAllowed(bot.allowed_computers, handId, { personalMac: true })
+              : false;
             const state = computerState({ status: computer.status });
             return (
               <div
                 key={computer.id}
                 className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
-                data-testid="bot-run-on-personal-soon"
+                data-testid="bot-run-on-personal-mac"
               >
-                <div className="flex min-w-0 items-center gap-2">
+                <label
+                  className={cn(
+                    "flex min-w-0 cursor-pointer items-center gap-2.5",
+                    (pending || !handId) && "cursor-default opacity-65",
+                  )}
+                >
+                  <Checkbox
+                    checked={on}
+                    disabled={pending || !handId}
+                    onCheckedChange={(checked) => {
+                      if (!handId) return;
+                      const sanitized = sanitizeAllowed(bot.allowed_computers);
+                      const next = togglePersonalMacAccess(sanitized, handId, checked === true);
+                      void save({
+                        allowed_computers: next,
+                        personal_mac_ids: personalMacHandIds,
+                      });
+                    }}
+                    aria-label={`Allow ${bot.name} on ${computer.name}`}
+                    data-testid={`bot-run-on-${computer.id}`}
+                  />
                   <span
-                    aria-disabled="true"
-                    title="Coming soon for bots"
-                    data-testid={`bot-run-on-soon-${computer.id}`}
-                    className={cn(
-                      CHIP_CLASS,
-                      "cursor-default border-border/70 bg-muted/40 text-muted-foreground opacity-75",
-                    )}
-                  >
-                    <span
-                      aria-hidden
-                      className={cn("inline-block size-1.5 shrink-0 rounded-full", state.dot)}
-                    />
+                    aria-hidden
+                    className={cn("inline-block size-1.5 shrink-0 rounded-full", state.dot)}
+                  />
+                  <span className="truncate text-xs font-medium text-foreground">
                     {computer.name}
                   </span>
-                  <span className="text-2xs text-muted-foreground">Coming soon for bots</span>
-                </div>
+                  <span className="text-2xs text-muted-foreground">{state.word}</span>
+                </label>
                 {computer.environmentId ? (
                   <TextAction
                     onClick={() => openComputerSettings(computer.environmentId ?? undefined)}
@@ -698,7 +824,7 @@ export function BotComputersSection(props: {
             );
           })}
 
-          {cloudComputers.length === 0 && personalSoonComputers.length === 0 ? (
+          {cloudComputers.length === 0 && personalMacComputers.length === 0 ? (
             <p className="px-3 py-2.5 text-xs text-muted-foreground">
               No persistent computers connected yet.
             </p>

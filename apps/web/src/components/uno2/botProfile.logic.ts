@@ -388,32 +388,77 @@ export const UNO_CLOUD_HANDS: readonly string[] = ["ephemeral", "spark"];
 
 export const ANY_COMPUTER = "*";
 
-/** `computer:395` is allowed by `*`, by itself, or by its bare id. */
-export function computerAllowed(allowed: readonly string[], handId: string): boolean {
-  if (allowed.includes(ANY_COMPUTER)) return true;
+/**
+ * `computer:395` is allowed by `*`, by itself, or by its bare id.
+ * Personal Macs (`personalMac: true`) NEVER match `*` — double opt-in invariant:
+ * a personal Mac is OFF by default for new and existing bots until explicitly opted in.
+ */
+export function computerAllowed(
+  allowed: readonly string[],
+  handId: string,
+  opts?: { readonly personalMac?: boolean },
+): boolean {
+  if (!opts?.personalMac && allowed.includes(ANY_COMPUTER)) return true;
   const id = handId.slice(handId.indexOf(":") + 1);
-  return allowed.includes(handId) || allowed.includes(`box:${id}`) || allowed.includes(id);
+  return (
+    allowed.includes(handId) ||
+    allowed.includes(`box:${id}`) ||
+    allowed.includes(`mac:${id}`) ||
+    allowed.includes(id)
+  );
 }
 
 /**
- * Switch one computer for a bot. `*` opens into the list of every computer;
- * Uno cloud stays in; ids of computers not on screen now are kept; once every
- * computer on screen is on again it goes back to `*` (new ones included).
+ * Switch one cloud computer for a bot. `*` opens into the list of every cloud
+ * computer; Uno cloud stays in; explicit personal Mac opt-ins and ids of
+ * computers not on screen now are preserved; once every cloud computer on
+ * screen is on again it collapses cloud entries back to `*` (preserving any
+ * explicit personal Mac opt-ins alongside `*`).
  */
 export function toggleComputerAccess(
   allowed: readonly string[],
   computerHandIds: readonly string[],
   handId: string,
   on: boolean,
+  personalMacHandIds: readonly string[] = [],
 ): string[] {
   const id = handId.slice(handId.indexOf(":") + 1);
-  const sameComputer = (item: string) => item === handId || item === `box:${id}` || item === id;
+  const sameComputer = (item: string) =>
+    item === handId || item === `box:${id}` || item === `mac:${id}` || item === id;
+  const preservedPersonalMacs = personalMacHandIds.filter((macId) =>
+    computerAllowed(allowed, macId, { personalMac: true }),
+  );
   const current = allowed.includes(ANY_COMPUTER)
-    ? [...UNO_CLOUD_HANDS, ...computerHandIds]
+    ? [...UNO_CLOUD_HANDS, ...computerHandIds, ...preservedPersonalMacs]
     : [...allowed];
   const without = current.filter((item) => !sameComputer(item));
   const next = [...new Set([...UNO_CLOUD_HANDS, ...without, ...(on ? [handId] : [])])];
-  return computerHandIds.length > 0 && computerHandIds.every((item) => computerAllowed(next, item))
-    ? [ANY_COMPUTER]
-    : next;
+  if (computerHandIds.length > 0 && computerHandIds.every((item) => computerAllowed(next, item))) {
+    return preservedPersonalMacs.length > 0
+      ? [ANY_COMPUTER, ...preservedPersonalMacs]
+      : [ANY_COMPUTER];
+  }
+  return next;
+}
+
+/**
+ * Explicit opt-in toggle for a connected personal Mac:
+ * - Turning ON adds the exact `computer:<id>` entry without touching existing cloud access (`*` or explicit list).
+ * - Turning OFF removes the Mac entry while keeping Uno cloud / `*` intact.
+ */
+export function togglePersonalMacAccess(
+  allowed: readonly string[],
+  macHandId: string,
+  on: boolean,
+): string[] {
+  const id = macHandId.slice(macHandId.indexOf(":") + 1);
+  const sameMac = (item: string) =>
+    item === macHandId || item === `mac:${id}` || item === `box:${id}` || item === id;
+  const without = allowed.filter((item) => !sameMac(item));
+  if (on) {
+    if (without.length === 0) return [...UNO_CLOUD_HANDS, macHandId];
+    return [...new Set([...without, macHandId])];
+  }
+  if (without.length === 0) return [...UNO_CLOUD_HANDS];
+  return without;
 }

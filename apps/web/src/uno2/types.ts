@@ -214,6 +214,8 @@ export interface BotProfile {
   readonly instruction?: string;
   /** Secret key names granted to this bot per project slug (values never stored here). */
   readonly allowed_secrets?: Readonly<Record<string, readonly string[]>>;
+  /** Connected personal Mac hand IDs known to this bot (never auto-granted by `"*"`). */
+  readonly personal_mac_ids?: readonly string[];
   readonly onboarding?: BotOnboardingState;
   readonly created_at: string;
   readonly updated_at: string;
@@ -232,6 +234,9 @@ export interface BotChoiceCardMeta {
     | "pause_schedule"
     | "confirm_onboarding"
     | "grant_secrets"
+    | "mac_offline"
+    | "mac_approval"
+    | "connector_approval"
     | (string & {});
   readonly schedule?: {
     readonly name?: string;
@@ -784,6 +789,7 @@ export interface UpdateBotInput {
   readonly instruction?: string;
   readonly projects?: readonly string[];
   readonly allowed_computers?: readonly string[];
+  readonly personal_mac_ids?: readonly string[];
   readonly allowed_secrets?: Readonly<Record<string, readonly string[]>>;
   readonly worker_tier?: "coder" | "deep";
   readonly character?: string;
@@ -1075,6 +1081,8 @@ export interface ConnectedComputer {
   readonly boxId?: number | null;
   /** Additional ids (e.g. local-helper computer id) folded into this same physical computer. */
   readonly aliasIds?: readonly string[];
+  /** Explicit `connect_computers` helper id when backed by `uno-connect` (standalone or merged). */
+  readonly helperComputerId?: string | null;
   /** True when this computer is backed by a "My computers" local-helper tunnel (directly or merged). */
   readonly connectedViaHelper?: boolean;
   readonly lastSeenAt?: string | null;

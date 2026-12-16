@@ -50,6 +50,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
+import { MacBotSafetySummary } from "./MacBotSafetySummary";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 const CHIP_VARIANT: Record<ChatRequestTone, "warning" | "success" | "secondary" | "outline"> = {
@@ -86,11 +87,11 @@ export function ChatRequestsSettingsSection(props: {
   const allow = state?.allow ?? false;
 
   return (
-    <SettingsSection title="Cloud agents">
+    <SettingsSection title="Bot & cloud agent access">
       <MacLinkMismatch />
       <SettingsRow
-        title="Let cloud agents work here"
-        description="Chats on your cloud computers can run commands here through Connect my computer, and ask to start a chat here. Every command shows below before it runs; a push, an install or anything risky waits for your Allow in that chat or in your Telegram. ssh to other machines is never allowed. Off by default."
+        title="Allow bots and cloud agents here"
+        description="Off by default (double opt-in). Even when turned on here, only bots you explicitly allow in Bot Settings → Access → Computers can run macOS-specific tasks here. Every risky command waits for your confirmation."
         status={state ? cloudAgentsStatus(state) : null}
         control={
           <Switch
@@ -99,14 +100,15 @@ export function ChatRequestsSettingsSection(props: {
             onCheckedChange={(checked) =>
               void setChatRequestsAllowed(Boolean(checked)).then(failed("Couldn't save"))
             }
-            aria-label="Let cloud agents work here"
+            aria-label="Allow bots and cloud agents here"
             data-testid="chat-requests-allow"
           />
         }
       />
+      <MacBotSafetySummary testId="mac-local-bot-safety-summary" />
       <SettingsRow
-        title="Stop cloud agents"
-        description="Turns the switch off and stops every command a cloud agent is running here right now. Chats already started here keep their history; nothing new comes in until you turn it on again."
+        title="Stop bots and cloud agents"
+        description="Turns the switch off and immediately stops every command running here right now. Nothing new runs until you turn it on again."
         control={
           <Button
             size="sm"
