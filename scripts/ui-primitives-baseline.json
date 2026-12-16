@@ -270,7 +270,6 @@
     "components/sidebar/SpacesRail.tsx": 3,
     "components/SidebarEnvSwitcher.tsx": 2,
     "components/SidebarWorkspaceSwitcher.tsx": 6,
-    "components/sites/SitesListView.tsx": 3,
     "components/sites/SiteStatusPill.tsx": 1,
     "components/team/ChatShareButton.tsx": 3,
     "components/team/ProjectTeamAgents.tsx": 5,

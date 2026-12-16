@@ -974,13 +974,13 @@ function BlockCatalogPanel(props: { readonly left?: string | undefined }) {
   return createPortal(
     <div
       role="dialog"
-      aria-label="Add a block"
+      aria-label="Add to sidebar"
       className="fixed inset-y-3 z-40 flex w-[380px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl"
       style={{ left: props.left ?? "calc(var(--sidebar-width, 16rem) + 12px)" }}
       data-testid="block-catalog"
     >
       <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-        <p className="min-w-0 flex-1 text-sm font-medium">Add a block</p>
+        <p className="min-w-0 flex-1 text-sm font-medium">Add to sidebar</p>
         <button
           type="button"
           aria-label="Close"
@@ -1012,9 +1012,10 @@ function BlockCatalogPanel(props: { readonly left?: string | undefined }) {
                     <QuickPinPopover
                       testId="catalog-pinned-quick-pin"
                       side="right"
-                      className="size-7 border border-border bg-background hover:bg-accent"
+                      className="h-7 gap-1 border border-border bg-background px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
                     >
-                      <PinIcon className="size-3.5" />
+                      <PinIcon className="size-3" />
+                      <span>Pin…</span>
                     </QuickPinPopover>
                   ) : undefined
                 }

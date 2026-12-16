@@ -193,7 +193,12 @@ function SettingsContentLayout() {
   // is offered on the app's General page and nowhere else — a button that
   // could mean "reset a daemon" (or the account) depending on the page would
   // be worse than no button.
-  const showRestoreDefaults = location.pathname === SIMPLE_SETTINGS_PATHS.general;
+  const appTab =
+    typeof location.search === "object" && location.search !== null && "tab" in location.search
+      ? (location.search as { tab?: unknown }).tab
+      : undefined;
+  const showRestoreDefaults =
+    location.pathname === SIMPLE_SETTINGS_PATHS.general && (!appTab || appTab === "general");
   const handleRestored = () => setRestoreSignal((value) => value + 1);
   const navigateBackWithinApp = useCallback(() => {
     if (canGoBack) {

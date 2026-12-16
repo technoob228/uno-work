@@ -85,7 +85,6 @@ export function ConnectorsSettings() {
 
 /** Work 2.0: the account's connected services, worded without computers. */
 function AccountConnectorsSettings() {
-  const { items, loading } = useConnectorItems();
   const [details, setDetails] = useState(false);
   return (
     <SettingsPageContainer>
@@ -97,7 +96,7 @@ function AccountConnectorsSettings() {
         </p>
       </div>
 
-      <SettingsSection title={loading ? "Apps" : `Apps · ${connectedSummary(items)}`}>
+      <SettingsSection title="Apps">
         <ConnectorsList accountLevel className="rounded-none border-0" />
       </SettingsSection>
 
