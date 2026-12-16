@@ -1,25 +1,23 @@
 /**
- * The choices of a bot's settings (Misha 15.12), each saved at once:
+ * The permission & model choices of a bot's settings, each saved at once:
  *
- * - Models — Talks to you / Does the work / Hard problems, every row
- *   changed by one click (the same rows as Settings → AI), "Default" first
- *   in each row's menu;
- * - Can use — the connectors (Gmail, Drive, Notion, GitHub) and the
- *   computers it may run things on (Uno cloud always);
- * - Projects — chips of the projects Uno knows, "All projects" by default.
- *
- * New bot asks only for a name (Misha 15.12 on roles: "зачем"); its projects
- * and everything else are changed here.
+ * - Models (`BotModelsSection`) — two-step Model + Reasoning rows with provider icons;
+ * - Projects (`BotProjectsSection`) — All projects or specific projects + per-project keys;
+ * - Connectors (`BotConnectorsSection`) — ALL account connectors (preserving multiple accounts
+ *   of the same service, e.g. two Gmail accounts) AND custom MCP servers;
+ * - Computers (`BotComputersSection`) — persistent computers the bot may work on, with a
+ *   direct drill-in to each computer's detailed settings and a return link back here.
  *
  * @module components/uno2/BotSettingsChoices
  */
-import { Link } from "@tanstack/react-router";
-import { CheckIcon, KeyRoundIcon } from "lucide-react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { ArrowUpRightIcon, CheckIcon, KeyRoundIcon, ServerIcon, Settings2Icon } from "lucide-react";
 import { isAssistantProjectId } from "@t3tools/contracts";
 import { type ReactNode, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { HOME_FOLDER_TITLE } from "../../lib/homeFolder";
+import { useSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { selectProjectsAcrossEnvironments, useStore } from "../../store";
 import { type AiRole, modelGroupsForRole } from "../../uno2/aiSetup.logic";
@@ -39,6 +37,7 @@ import {
 import {
   connectorName,
   KNOWN_CONNECTORS,
+  type WorkConnector,
   useBotMutations,
   useKnowledgeProjects,
   useWorkConnectors,
@@ -117,11 +116,6 @@ export function botProjectChoices(input: {
   return out.slice(0, 30);
 }
 
-/**
- * "All projects" + the projects to pick from (Misha 15.12: "All projects
- * нельзя выбрать" — the bot service knew none, so nothing else was there):
- * the person's Work projects too. Picking one gives the bot only those.
- */
 export function ProjectChips(props: {
   readonly selected: readonly string[];
   readonly onChange: (next: readonly string[]) => void;
@@ -279,13 +273,16 @@ export function BotProjectsSection(props: { readonly bot: BotProfile }) {
   const allowedByProject = secretsQuery.data?.allowed_secrets ?? props.bot.allowed_secrets ?? {};
   return (
     <Uno2Section label="Projects" testId="bot-settings-projects">
-      <div className="px-5 py-3.5">
+      <div className="flex flex-col gap-2 px-5 py-3.5">
         <ProjectChips
           selected={props.bot.projects}
           onChange={(next) => void save({ projects: next })}
           disabled={pending}
           testIdPrefix="bot-project"
         />
+        <p className="text-xs text-muted-foreground">
+          Folders added as projects sync automatically through your Uno cloud.
+        </p>
       </div>
       {props.bot.projects.map((project) => (
         <BotProjectSecretsRow
@@ -301,13 +298,6 @@ export function BotProjectsSection(props: { readonly bot: BotProfile }) {
 
 // ── Models ──────────────────────────────────────────────────────────────────
 
-/**
- * The bot's three rows, each changed by one click — the same rows as
- * Settings → AI. Each row's menu starts with "Default · <the account's
- * model>" (Misha 15.12: a separate "Same as account" was a riddle); a pick
- * below gives the row the bot's own, saved at once. Opening this writes
- * nothing.
- */
 export function BotModelsSection(props: { readonly bot: BotProfile }) {
   const { bot } = props;
   const ai = useBotAiSetup(bot);
@@ -336,7 +326,7 @@ export function BotModelsSection(props: { readonly bot: BotProfile }) {
   );
 }
 
-// ── Can use ───────────────────────────────────────────────────────────────
+// ── Connectors (all account connectors + multi-account + custom MCP) ────────
 
 const CONNECTOR_SHORT: Readonly<Record<string, string>> = {
   gmail: "Gmail",
@@ -345,17 +335,228 @@ const CONNECTOR_SHORT: Readonly<Record<string, string>> = {
   github: "GitHub",
 };
 
-export function BotCanUseSection(props: { readonly bot: BotProfile }) {
+export interface BotConnectorChoice {
+  /** Stored in `bot.connectors`: `provider`, `provider:account`, or `mcp:<name>`. */
+  readonly key: string;
+  readonly provider: string;
+  readonly label: string;
+  readonly account: string | null;
+  readonly connected: boolean;
+  readonly custom?: boolean;
+}
+
+/**
+ * Builds the flat selectable list of every connector in the account:
+ * - Preserves multiple accounts of the same provider (e.g. 2 Gmail accounts →
+ *   each gets its own key `gmail:<account>` and email sub-label);
+ * - Includes any custom MCP servers (`mcp:<name>`);
+ * - Keeps unconnected built-ins cleanly at the end as one-click Connect links.
+ */
+export function buildBotConnectorChoices(
+  connectors: readonly WorkConnector[],
+  customServers: readonly { readonly name: string; readonly url?: string }[] = [],
+  botEnabled: readonly string[] = [],
+): readonly BotConnectorChoice[] {
+  const out: BotConnectorChoice[] = [];
+  const seenKeys = new Set<string>();
+
+  const byProvider = new Map<string, WorkConnector[]>();
+  for (const item of connectors) {
+    if (item.available === false && !item.connected) continue;
+    const list = byProvider.get(item.provider) ?? [];
+    list.push(item);
+    byProvider.set(item.provider, list);
+  }
+
+  const orderedProviders = [
+    ...new Set([...connectors.map((c) => c.provider), ...KNOWN_CONNECTORS]),
+  ];
+
+  const unconnected: BotConnectorChoice[] = [];
+
+  for (const provider of orderedProviders) {
+    const entries = byProvider.get(provider);
+    if (!entries || entries.length === 0) {
+      // Built-in provider not returned yet or disconnected
+      const known = connectors.find((c) => c.provider === provider);
+      if (known && known.available === false && !known.connected) continue;
+      unconnected.push({
+        key: provider,
+        provider,
+        label: CONNECTOR_SHORT[provider] ?? connectorName(provider),
+        account: null,
+        connected: false,
+      });
+      continue;
+    }
+
+    const connectedEntries = entries.filter((entry) => entry.connected);
+    if (connectedEntries.length === 0) {
+      const first = entries[0]!;
+      unconnected.push({
+        key: provider,
+        provider,
+        label: CONNECTOR_SHORT[provider] ?? first.name ?? connectorName(provider),
+        account: null,
+        connected: false,
+      });
+      continue;
+    }
+
+    const multi = connectedEntries.length > 1;
+    for (const entry of connectedEntries) {
+      const account = entry.account?.trim() || null;
+      const key =
+        multi && account ? `${provider}:${account.toLowerCase()}` : provider;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      out.push({
+        key,
+        provider,
+        label: CONNECTOR_SHORT[provider] ?? entry.name ?? connectorName(provider),
+        account,
+        connected: true,
+      });
+    }
+  }
+
+  // Custom MCP servers configured on the account / computer.
+  for (const server of customServers) {
+    const name = server.name.trim();
+    if (!name) continue;
+    const key = `mcp:${name.toLowerCase()}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    out.push({
+      key,
+      provider: key,
+      label: name,
+      account: server.url ?? null,
+      connected: true,
+      custom: true,
+    });
+  }
+
+  // Keep any extra saved connector keys on the bot visible so nothing disappears silently.
+  for (const raw of botEnabled) {
+    const key = raw.trim().toLowerCase();
+    if (!key || seenKeys.has(key) || unconnected.some((u) => u.key === key)) continue;
+    seenKeys.add(key);
+    const isMcp = key.startsWith("mcp:");
+    const colon = key.indexOf(":");
+    out.push({
+      key,
+      provider: isMcp ? key : colon > 0 ? key.slice(0, colon) : key,
+      label: isMcp
+        ? key.slice(4)
+        : colon > 0
+          ? (CONNECTOR_SHORT[key.slice(0, colon)] ?? connectorName(key.slice(0, colon)))
+          : (CONNECTOR_SHORT[key] ?? connectorName(key)),
+      account: !isMcp && colon > 0 ? key.slice(colon + 1) : null,
+      connected: true,
+      custom: isMcp,
+    });
+  }
+
+  return [...out, ...unconnected];
+}
+
+export function BotConnectorsSection(props: { readonly bot: BotProfile }) {
   const { bot } = props;
   const { save, pending } = useSaveBot(bot.id);
   const { connectors, isLoading } = useWorkConnectors();
-  const enabled = new Set(bot.connectors ?? []);
-  const providers = [...new Set([...KNOWN_CONNECTORS, ...connectors.map((item) => item.provider)])]
-    .filter((provider) => {
-      const account = connectors.find((item) => item.provider === provider);
-      return !(account && account.available === false && !account.connected);
-    });
-  // The machine that only keeps AI sign-ins is the account's base, not a choice.
+  const settings = useSettings();
+  const enabled = new Set((bot.connectors ?? []).map((item) => item.toLowerCase()));
+  const choices = useMemo(
+    () => buildBotConnectorChoices(connectors, settings.mcpServers ?? [], bot.connectors ?? []),
+    [connectors, settings.mcpServers, bot.connectors],
+  );
+  const connectedChoices = choices.filter((item) => item.connected);
+  const unconnectedChoices = choices.filter((item) => !item.connected);
+
+  const toggleConnector = (key: string) => {
+    const next = enabled.has(key)
+      ? [...enabled].filter((item) => item !== key)
+      : [...enabled, key];
+    void save({ connectors: next });
+  };
+
+  return (
+    <Uno2Section
+      label="Connectors"
+      testId="bot-settings-connectors"
+      aside={
+        <Link
+          to="/settings/connectors"
+          className="inline-flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground [&_svg]:size-3"
+          data-testid="bot-manage-connectors"
+        >
+          Manage
+          <ArrowUpRightIcon />
+        </Link>
+      }
+    >
+      <div className="flex flex-col gap-3 px-5 py-3.5" data-testid="bot-can-use-connectors">
+        {connectedChoices.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5">
+            {connectedChoices.map((choice) => {
+              const on = enabled.has(choice.key);
+              return (
+                <Chip
+                  key={choice.key}
+                  on={on}
+                  disabled={pending || isLoading}
+                  onClick={() => toggleConnector(choice.key)}
+                  title={choice.account ?? undefined}
+                  testId={`bot-can-use-${choice.key}`}
+                >
+                  {choice.custom ? <ServerIcon className="size-3 opacity-70" /> : null}
+                  <span>{choice.label}</span>
+                  {choice.account && !choice.custom ? (
+                    <span className="max-w-36 truncate font-normal opacity-75">
+                      · {choice.account}
+                    </span>
+                  ) : null}
+                </Chip>
+              );
+            })}
+          </div>
+        ) : !isLoading ? (
+          <p className="text-xs text-muted-foreground">
+            No connected apps or custom tools yet. Connect one in Settings → Connectors.
+          </p>
+        ) : null}
+
+        {!isLoading && unconnectedChoices.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="me-1 text-2xs text-muted-foreground">Not connected:</span>
+            {unconnectedChoices.map((choice) => (
+              <Link
+                key={choice.key}
+                to="/settings/connectors"
+                className={cn(CHIP_CLASS, CHIP_OFF_CLASS, "text-muted-foreground")}
+                data-testid={`bot-can-use-${choice.key}`}
+              >
+                {choice.label}
+                <span className="text-primary">Connect</span>
+              </Link>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    </Uno2Section>
+  );
+}
+
+// ── Computers (persistent computers + drill-in to Settings → Computers) ─────
+
+export function BotComputersSection(props: {
+  readonly bot: BotProfile;
+  readonly onNavigateAway?: (() => void) | undefined;
+}) {
+  const { bot } = props;
+  const navigate = useNavigate();
+  const { save, pending } = useSaveBot(bot.id);
   const computers = useVisibleComputers();
   const cloudComputers = computers.filter((comp) => classifyComputerForBot(comp) === "cloud");
   const personalSoonComputers = computers.filter(
@@ -365,8 +566,6 @@ export function BotCanUseSection(props: { readonly bot: BotProfile }) {
     const id = botHandIdForComputer(comp);
     return id ? [id] : [];
   });
-  // Strip any stale local-UUID or personal-helper IDs from allowed_computers on write
-  // so cloud bots never try to reach an unconfigured `computer:<helperId|uuid>`.
   const nonCloudBlockedIds = new Set(
     computers
       .filter((comp) => classifyComputerForBot(comp) !== "cloud")
@@ -378,121 +577,147 @@ export function BotCanUseSection(props: { readonly bot: BotProfile }) {
       ]),
   );
 
+  const openComputerSettings = (environmentId?: string) => {
+    props.onNavigateAway?.();
+    void navigate({
+      to: "/settings/computers",
+      search: environmentId
+        ? { tab: "selected", machine: environmentId, fromBot: bot.id, fromBotName: bot.name }
+        : { fromBot: bot.id, fromBotName: bot.name },
+    });
+  };
+
   return (
-    <Uno2Section label="Can use" testId="bot-settings-can-use">
-      <div className="flex flex-wrap gap-1.5 px-5 py-3.5" data-testid="bot-can-use-connectors">
-        {providers.map((provider) => {
-          const account = connectors.find((item) => item.provider === provider);
-          const name = CONNECTOR_SHORT[provider] ?? account?.name ?? connectorName(provider);
-          // Until the account's connectors load, a switch can't be told from "Connect".
-          if (!isLoading && !account?.connected) {
-            return (
-              <Link
-                key={provider}
-                to="/settings/connectors"
-                className={cn(CHIP_CLASS, CHIP_OFF_CLASS, "text-muted-foreground")}
-                data-testid={`bot-can-use-${provider}`}
-              >
-                {name}
-                <span className="text-primary">Connect</span>
-              </Link>
-            );
-          }
-          const on = enabled.has(provider);
-          return (
-            <Chip
-              key={provider}
-              on={on}
-              disabled={pending || isLoading}
-              onClick={() =>
-                void save({
-                  connectors: on
-                    ? [...enabled].filter((item) => item !== provider)
-                    : [...enabled, provider],
-                })
-              }
-              title={account?.account ?? undefined}
-              testId={`bot-can-use-${provider}`}
-            >
-              {name}
-            </Chip>
-          );
-        })}
-      </div>
-      <div
-        className="flex flex-col gap-2 border-t border-border/60 px-5 py-3.5"
-        data-testid="bot-settings-run-on"
-      >
-        <div className="flex flex-wrap items-center gap-1.5">
-          {/* Not a choice: a plain line, not a chip that looks switchable. */}
-          <span
-            className="me-1 inline-flex h-7 items-center text-xs text-muted-foreground"
-            data-testid="bot-run-on-cloud"
-          >
-            Computers · Uno cloud always
-          </span>
+    <Uno2Section
+      label="Computers"
+      testId="bot-settings-run-on"
+      aside={
+        <TextAction
+          onClick={() => openComputerSettings()}
+          data-testid="bot-manage-computers"
+          className="text-xs text-muted-foreground hover:text-foreground"
+        >
+          All computers
+          <ArrowUpRightIcon />
+        </TextAction>
+      }
+    >
+      <div className="flex flex-col gap-2.5 px-5 py-3.5">
+        <p className="text-xs text-muted-foreground" data-testid="bot-run-on-cloud">
+          Temporary cloud runs are always available. Choose which persistent computers {bot.name} can
+          also work on.
+        </p>
+
+        <div className="flex flex-col divide-y divide-border/50 rounded-lg border border-border/70">
           {cloudComputers.map((computer) => {
             const handId = botHandIdForComputer(computer)!;
             const on = computerAllowed(bot.allowed_computers, handId);
             const state = computerState({ status: computer.status });
             return (
-              <Chip
+              <div
                 key={computer.id}
-                on={on}
-                disabled={pending}
-                title={state.word}
-                onClick={() => {
-                  const isLocalUuid = (entry: string) =>
-                    /^(?:computer:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-                      entry,
-                    );
-                  const sanitized = bot.allowed_computers.filter(
-                    (entry) => !nonCloudBlockedIds.has(entry) && !isLocalUuid(entry),
-                  );
-                  const next = toggleComputerAccess(sanitized, cloudHandIds, handId, !on);
-                  void save({ allowed_computers: next });
-                }}
-                testId={`bot-run-on-${computer.id}`}
+                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
               >
-                <span
-                  aria-hidden
-                  className={cn("inline-block size-1.5 shrink-0 rounded-full", state.dot)}
-                />
-                {computer.name}
-              </Chip>
+                <div className="flex min-w-0 items-center gap-2">
+                  <Chip
+                    on={on}
+                    disabled={pending}
+                    title={state.word}
+                    onClick={() => {
+                      const isLocalUuid = (entry: string) =>
+                        /^(?:computer:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+                          entry,
+                        );
+                      const sanitized = bot.allowed_computers.filter(
+                        (entry) => !nonCloudBlockedIds.has(entry) && !isLocalUuid(entry),
+                      );
+                      const next = toggleComputerAccess(sanitized, cloudHandIds, handId, !on);
+                      void save({ allowed_computers: next });
+                    }}
+                    testId={`bot-run-on-${computer.id}`}
+                  >
+                    <span
+                      aria-hidden
+                      className={cn("inline-block size-1.5 shrink-0 rounded-full", state.dot)}
+                    />
+                    {computer.name}
+                  </Chip>
+                  <span className="text-2xs text-muted-foreground">{state.word}</span>
+                </div>
+                {computer.environmentId ? (
+                  <TextAction
+                    onClick={() => openComputerSettings(computer.environmentId ?? undefined)}
+                    data-testid={`bot-computer-settings-${computer.id}`}
+                    className="gap-1 text-2xs text-muted-foreground hover:text-foreground"
+                  >
+                    <Settings2Icon className="size-3" />
+                    Settings
+                  </TextAction>
+                ) : null}
+              </div>
             );
           })}
-        </div>
-        {personalSoonComputers.length > 0 ? (
-          <div
-            className="flex flex-wrap items-center gap-1.5"
-            data-testid="bot-run-on-personal-soon"
-          >
-            {personalSoonComputers.map((computer) => {
-              const state = computerState({ status: computer.status });
-              return (
-                <span
-                  key={computer.id}
-                  aria-disabled="true"
-                  title="Coming soon for bots"
-                  data-testid={`bot-run-on-soon-${computer.id}`}
-                  className={cn(
-                    CHIP_CLASS,
-                    "cursor-default border-border/70 bg-muted/40 text-muted-foreground opacity-75",
-                  )}
-                >
+
+          {personalSoonComputers.map((computer) => {
+            const state = computerState({ status: computer.status });
+            return (
+              <div
+                key={computer.id}
+                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+                data-testid="bot-run-on-personal-soon"
+              >
+                <div className="flex min-w-0 items-center gap-2">
                   <span
-                    aria-hidden
-                    className={cn("inline-block size-1.5 shrink-0 rounded-full", state.dot)}
-                  />
-                  {computer.name}
-                </span>
-              );
-            })}
-            <span className="text-2xs text-muted-foreground">Coming soon for bots</span>
-          </div>
-        ) : null}
+                    aria-disabled="true"
+                    title="Coming soon for bots"
+                    data-testid={`bot-run-on-soon-${computer.id}`}
+                    className={cn(
+                      CHIP_CLASS,
+                      "cursor-default border-border/70 bg-muted/40 text-muted-foreground opacity-75",
+                    )}
+                  >
+                    <span
+                      aria-hidden
+                      className={cn("inline-block size-1.5 shrink-0 rounded-full", state.dot)}
+                    />
+                    {computer.name}
+                  </span>
+                  <span className="text-2xs text-muted-foreground">Coming soon for bots</span>
+                </div>
+                {computer.environmentId ? (
+                  <TextAction
+                    onClick={() => openComputerSettings(computer.environmentId ?? undefined)}
+                    data-testid={`bot-computer-settings-${computer.id}`}
+                    className="gap-1 text-2xs text-muted-foreground hover:text-foreground"
+                  >
+                    <Settings2Icon className="size-3" />
+                    Settings
+                  </TextAction>
+                ) : null}
+              </div>
+            );
+          })}
+
+          {cloudComputers.length === 0 && personalSoonComputers.length === 0 ? (
+            <p className="px-3 py-2.5 text-xs text-muted-foreground">
+              No persistent computers connected yet.
+            </p>
+          ) : null}
+        </div>
       </div>
     </Uno2Section>
+  );
+}
+
+/** Combined Access block (kept exported for legacy callers/tests). */
+export function BotCanUseSection(props: {
+  readonly bot: BotProfile;
+  readonly onNavigateAway?: (() => void) | undefined;
+}) {
+  return (
+    <div className="flex flex-col gap-6" data-testid="bot-settings-can-use">
+      <BotConnectorsSection bot={props.bot} />
+      <BotComputersSection bot={props.bot} onNavigateAway={props.onNavigateAway} />
+    </div>
   );
 }

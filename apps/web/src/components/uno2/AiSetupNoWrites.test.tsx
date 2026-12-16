@@ -219,10 +219,10 @@ describe("a bot's settings sheet, opened, writes nothing", () => {
 });
 
 describe("the caption under a message box", () => {
-  it("says only who talks to you, by model — the plan stays in its menu", () => {
+  it("shows a concise icon + model (+ reasoning) without verbose prefixes", () => {
     const html = open(<BotModelLine bot={BOTS[2]!} />);
-    expect(html).toContain("Talking to you · Opus 5.5");
-    expect(html).not.toMatch(/>Opus 5\.5 · /);
+    expect(html).toContain("Opus 5.5");
+    expect(html).not.toContain("Talking to you ·");
     expect(
       modelCaption({
         chat: {
@@ -233,7 +233,18 @@ describe("the caption under a message box", () => {
           auto: true,
         },
       }),
-    ).toBe("Talking to you · Fable 5.2");
+    ).toBe("Fable 5.2");
+    expect(
+      modelCaption({
+        chat: {
+          role: "chat",
+          model: { id: "g", label: "Gemini 4 Neon (XHigh)" } as never,
+          source: "src:ag",
+          sourceLabel: "Antigravity (personal)",
+          auto: false,
+        },
+      }),
+    ).toBe("Gemini 4 Neon · XHigh");
   });
 });
 

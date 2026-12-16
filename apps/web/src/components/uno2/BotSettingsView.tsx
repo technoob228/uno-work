@@ -1,39 +1,49 @@
 /**
  * `/bots/$botId/settings` — old links and Settings → Connectors land here.
- * A bot's settings are a sheet over its conversation now
- * (`BotSettingsSheet.tsx`), so this route opens the conversation with the
- * sheet open; closing it leaves the conversation. `?tab=` is still read:
- * `telegram` and `schedules` open that part; anything else (`access`,
- * `computers`, `connectors`, `memory`, `general`) is the main screen.
+ * A bot's settings open as a wide slide-over panel (`BotSettingsSheet.tsx`)
+ * organized into four clear tabs:
+ * - `role` — Role & AI (instructions, 2-step models + reasoning, shortcut);
+ * - `access` — Access (projects, all account & custom connectors, computers);
+ * - `connections` — Connections (Telegram with groups/access, Slack);
+ * - `schedules` — Schedules (recurring cloud tasks).
+ *
+ * Old `?tab=` values (`general`, `computers`, `connectors`, `telegram`, `memory`)
+ * still map cleanly onto the right tab.
  *
  * @module components/uno2/BotSettingsView
  */
-import type { BotSettingsPart } from "./BotSettingsSheet";
+export type BotSettingsSectionTab = "role" | "access" | "connections" | "schedules";
 
 export const BOT_SETTINGS_TABS = [
-  { id: "general", label: "General" },
-  { id: "telegram", label: "Telegram" },
+  { id: "role", label: "Role & AI" },
+  { id: "access", label: "Access" },
+  { id: "connections", label: "Connections" },
   { id: "schedules", label: "Schedules" },
-  { id: "access", label: "Connectors & Computers" },
-  { id: "memory", label: "Memory" },
 ] as const;
 
-export type BotSettingsTab = (typeof BOT_SETTINGS_TABS)[number]["id"];
+export type BotSettingsTab = BotSettingsSectionTab;
 
-/** Tabs that were merged into Connectors & Computers. */
-const MERGED_TABS: ReadonlyMap<string, BotSettingsTab> = new Map([
+const ALIAS_TABS: ReadonlyMap<string, BotSettingsSectionTab> = new Map([
+  ["general", "role"],
+  ["models", "role"],
+  ["memory", "role"],
   ["computers", "access"],
   ["connectors", "access"],
+  ["projects", "access"],
+  ["telegram", "connections"],
 ]);
 
 export function parseBotSettingsTab(value: unknown): BotSettingsTab {
-  if (typeof value !== "string") return "general";
-  const merged = MERGED_TABS.get(value);
-  if (merged) return merged;
-  return BOT_SETTINGS_TABS.some((tab) => tab.id === value) ? (value as BotSettingsTab) : "general";
+  if (typeof value !== "string") return "role";
+  const normalized = value.trim().toLowerCase();
+  const alias = ALIAS_TABS.get(normalized);
+  if (alias) return alias;
+  return BOT_SETTINGS_TABS.some((tab) => tab.id === normalized)
+    ? (normalized as BotSettingsTab)
+    : "role";
 }
 
-/** The part a tab opens in the sheet; null — the main screen. */
-export function botSettingsPartOf(tab: BotSettingsTab): BotSettingsPart | null {
-  return tab === "telegram" || tab === "schedules" ? tab : null;
+/** Maps a route tab onto the sheet's initial tab (`null` defaults to `role`). */
+export function botSettingsPartOf(tab: BotSettingsTab): BotSettingsSectionTab {
+  return tab;
 }

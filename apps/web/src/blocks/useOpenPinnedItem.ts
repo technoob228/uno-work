@@ -34,6 +34,7 @@ import { toastManager } from "../components/ui/toast";
 import { botPanelThreadId } from "../components/uno2/useBotWorkspacePanel";
 import { openExternal, usePanelOpener } from "../components/uno2/usePanelOpener";
 import { useActiveMachine } from "../hooks/useActiveMachine";
+import { pinnedWidgetId } from "../navigation/pins";
 import { computerFileTab } from "../navigation/useOpenComputerFile";
 import { getSharedFluidBotsClient } from "../uno2/fluidBotsClient";
 import type { PinnedItem } from "../uno2/types";
@@ -164,6 +165,21 @@ export function useOpenPinnedItem(): (item: PinnedItem) => void {
         return;
       }
       case "app": {
+        const widgetId = item.app_id
+          ? pinnedWidgetId({ kind: "app", target: item.app_id })
+          : null;
+        if (widgetId === "plan-limits" || widgetId === "ai-spend") {
+          void current.navigate({ to: "/settings/ai" });
+          return;
+        }
+        if (widgetId === "cloud") {
+          void current.navigate({ to: "/files", search: { place: "drive" } });
+          return;
+        }
+        if (widgetId === "sites") {
+          void current.navigate({ to: "/apps" });
+          return;
+        }
         const url = pinnedAppUrl(current.apps, item);
         if (url) current.openInPanel({ url, name: item.label });
         return;

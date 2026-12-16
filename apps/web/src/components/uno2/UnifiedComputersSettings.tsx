@@ -19,6 +19,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArchiveIcon,
+  ArrowLeftIcon,
   ChevronRightIcon,
   CloudIcon,
   CopyIcon,
@@ -147,6 +148,8 @@ const ONE_COMPUTER_TAB_FALLBACK = "Computer settings";
 export function UnifiedComputersSettings(props: {
   readonly tab: ComputersSettingsTab;
   readonly machine: string | undefined;
+  readonly fromBot?: string | undefined;
+  readonly fromBotName?: string | undefined;
 }) {
   const navigate = useNavigate();
   const [connectOpen, setConnectOpen] = useState(false);
@@ -180,6 +183,23 @@ export function UnifiedComputersSettings(props: {
 
   return (
     <SettingsPageContainer>
+      {props.fromBot ? (
+        <div className="flex items-center" data-testid="computers-back-to-bot">
+          <TextAction
+            onClick={() =>
+              void navigate({
+                to: "/bots/$botId/settings",
+                params: { botId: props.fromBot! },
+                search: { tab: "access" },
+              })
+            }
+            className="gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <ArrowLeftIcon className="size-3.5" />
+            Back to {props.fromBotName ? `${props.fromBotName} settings` : "bot settings"}
+          </TextAction>
+        </div>
+      ) : null}
       <UnifiedSettingsHeader
         testId="settings-computers"
         title="Computers"

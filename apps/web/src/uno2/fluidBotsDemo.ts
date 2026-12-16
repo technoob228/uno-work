@@ -581,8 +581,8 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
       const telegram = telegramToken
         ? {
             ...demoTelegramBinding(rec.profile, telegramToken),
-            ...(telegramPatch?.username ? { username: telegramPatch.username } : {}),
-            ...(telegramPatch?.chat_id ? { chat_id: telegramPatch.chat_id } : {}),
+            ...telegramPatch,
+            connected: true,
           }
         : telegramPatch;
       rec.profile = {

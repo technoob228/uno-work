@@ -1,4 +1,4 @@
-import { useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   BracesIcon,
   CheckIcon,
@@ -82,6 +82,7 @@ import {
   isLiveBrowserTab,
   isPluginPanelTab,
   isTasksTab,
+  makeFilesTabFile,
   pluginIdFromPanelFile,
   type PreviewFile,
   type PreviewFileKind,
@@ -1731,9 +1732,20 @@ function PathBar({
       <button
         type="button"
         onClick={() => onOpenAt(folderTarget)}
-        aria-label="Browse files"
-        className="flex shrink-0 items-center gap-1 rounded px-1 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+        aria-label={
+          dirSegments.length > 0
+            ? `Back to ${dirSegments[dirSegments.length - 1]!.label} in Files`
+            : "Back to Files"
+        }
+        title={
+          dirSegments.length > 0
+            ? `Back to ${dirSegments[dirSegments.length - 1]!.label} in Files`
+            : "Back to Files"
+        }
+        data-testid="preview-back-to-folder"
+        className="flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
       >
+        <ArrowLeftIcon className="size-3" />
         <FolderIcon className="size-3.5" />
       </button>
       <div
@@ -2023,6 +2035,9 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
     width: viewWidth,
     setWidth: setViewWidth,
     panelIsSheet: sheet,
+    openFile,
+    openFileForTarget,
+    currentProjectKey,
   } = usePreviewPane();
   const tabStripRef = useRef<HTMLDivElement | null>(null);
   const projectName = useCurrentProjectName(currentChatEnvironmentId, currentChatProjectId);
@@ -2169,6 +2184,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
   // "Open full screen": the app or document in the panel moves to the main
   // area (the app screen / Files), where it has the whole window.
   const navigate = useNavigate();
+  const routerPathname = useLocation({ select: (location) => location.pathname });
   const { openHere } = useOpenApp();
   const fullScreenTarget =
     active && isAppTab(active) && active.url
@@ -2186,10 +2202,9 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
     if (!active || !fullScreenTarget) return;
     const activeEnvId = active.environmentId ?? currentChatEnvironmentId ?? null;
     if (fullScreenTarget.type === "files" || fullScreenTarget.type === "file") {
-      const currentPath = typeof window !== "undefined" ? window.location.pathname : "/";
-      if (!currentPath.startsWith("/files")) {
+      if (!routerPathname.startsWith("/files")) {
         usePanelFilesStore.getState().setReturnTo({
-          pathname: currentPath,
+          pathname: routerPathname,
           environmentId: activeEnvId,
           threadId: currentChatThreadId,
         });
@@ -2231,9 +2246,34 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
   const handleOpenAt = (path: string | null) => {
     if (!active) return;
     const fallback = active.path ? active.path.replace(/[\\/][^\\/]*$/, "") : null;
+    const targetFolder = path ?? fallback ?? null;
+    const envId = active.environmentId ?? currentChatEnvironmentId ?? null;
+    if (envId) {
+      // Switch cleanly to the panel's Files tab at this exact folder instead of
+      // opening a separate modal browser that loses the user's place.
+      const isBotThread = currentChatThreadId?.startsWith("bot:") === true;
+      const existingFilesTab = files.find(
+        (candidate) => isFilesTab(candidate) && candidate.environmentId === envId,
+      );
+      const filesTab =
+        existingFilesTab ?? makeFilesTabFile(envId, isBotThread ? null : currentChatThreadId);
+      if (targetFolder) {
+        usePanelFilesStore.getState().setPlace(filesTab.id, { path: targetFolder });
+      }
+      if (currentChatThreadId && !isBotThread) {
+        openFileForTarget(
+          { projectKey: currentProjectKey, threadId: currentChatThreadId },
+          "chat",
+          filesTab,
+        );
+      } else {
+        openFile(filesTab);
+      }
+      return;
+    }
     openBrowser({
-      environmentId: active.environmentId ?? currentChatEnvironmentId ?? null,
-      startPath: path ?? fallback ?? null,
+      environmentId: envId,
+      startPath: targetFolder,
     });
   };
 

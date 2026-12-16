@@ -118,6 +118,7 @@ import { BotPanelToggle, useRegisterBotPanelDocs } from "./BotDocsMenu";
 import { botRoleLine } from "./botProfile.logic";
 import { BotDynamicBlocks } from "./BotDynamicBlocks";
 import { BotMemoryDrawer } from "./BotMemoryDrawer";
+import { BotOnboardingSetupCard } from "./BotOnboardingSetupCard";
 import { BotMessageContent, withContentKeys } from "./BotMessageContent";
 import { ActiveTasksBar, providerLabel, TASK_STATUS_LABEL } from "./BotTaskTrace";
 import { useBotWorkspaceChangeSync } from "./botPanelAutoOpen";
@@ -1486,7 +1487,16 @@ export function FluidBotView(props: {
                   onRetry={() => void streamQuery.refetch()}
                 />
               ) : displayMessages.length === 0 ? (
-                <StarterPrompts bot={activeBot} onPick={pickStarter} />
+                activeBot.onboarding?.status === "in_progress" ? (
+                  <BotOnboardingSetupCard
+                    bot={activeBot}
+                    skipping={onboardingActions.skip.isPending}
+                    onSkip={() => void onboardingActions.skip.mutateAsync(activeBot.id)}
+                    onOpenSettings={openSettings}
+                  />
+                ) : (
+                  <StarterPrompts bot={activeBot} onPick={pickStarter} />
+                )
               ) : (
                 <>
                   {streamQuery.isError ? (
@@ -1531,6 +1541,14 @@ export function FluidBotView(props: {
                       botOnboardingStatus={activeBot.onboarding?.status}
                     />
                   ))}
+                  {activeBot.onboarding?.status === "in_progress" ? (
+                    <BotOnboardingSetupCard
+                      bot={activeBot}
+                      skipping={onboardingActions.skip.isPending}
+                      onSkip={() => void onboardingActions.skip.mutateAsync(activeBot.id)}
+                      onOpenSettings={openSettings}
+                    />
+                  ) : null}
                   {liveSlot}
                 </>
               )}

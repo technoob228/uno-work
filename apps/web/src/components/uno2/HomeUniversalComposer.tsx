@@ -53,17 +53,16 @@ export function defaultComposerTarget(
 }
 
 /**
- * The bots above Home's box. A bot is a way into its conversation (Misha
- * 14.12: "Message Cooper не показывает последний диалог… ты должен
- * оказываться сразу в этом диалоге"): a click opens it with its history,
- * carrying what was typed. The box itself writes to the main bot (lit here);
- * "Direct thread" turns it into the v1 composer in place.
+ * The bots above Home's box. Clicking a chip switches who you're about to
+ * write to right on Home (keeping your place and draft); sending the message
+ * opens that bot's conversation. "Direct thread" turns the box into the v1
+ * composer in place.
  */
 function BotTargetStrip(props: {
   readonly bots: readonly BotProfile[];
   readonly value: string;
   readonly botsUnavailable: boolean;
-  readonly onOpenBot: (botId: string) => void;
+  readonly onSelectBot: (botId: string) => void;
   readonly onDirect: (direct: boolean) => void;
 }) {
   const directActive = props.value === DIRECT_THREAD;
@@ -96,10 +95,10 @@ function BotTargetStrip(props: {
             key={entry.id}
             type="button"
             aria-current={main ? "true" : undefined}
-            onClick={() => props.onOpenBot(entry.id)}
+            onClick={() => props.onSelectBot(entry.id)}
             data-testid="home-target-bot"
             data-bot-id={entry.id}
-            title={`Open the conversation with ${entry.name}`}
+            title={`Write to ${entry.name}`}
             className={cn(
               "inline-flex h-8 cursor-pointer items-center gap-2 rounded-full border px-2.5 pe-3 text-[0.8125rem] font-medium transition-all",
               main
@@ -124,7 +123,7 @@ function BotTargetStrip(props: {
               {overflowBots.map((entry) => (
                 <MenuItem
                   key={entry.id}
-                  onClick={() => props.onOpenBot(entry.id)}
+                  onClick={() => props.onSelectBot(entry.id)}
                   data-testid="home-target-bot"
                 >
                   <BotMonogram name={entry.name} bot={entry} />
@@ -171,20 +170,17 @@ export function HomeUniversalComposer(props: {
   const { sendMessage } = useBotMutations();
   const liveBots = isError || authRequired ? [] : bots;
   const [direct, setDirect] = useState(false);
+  const [selectedBotId, setSelectedBotId] = useState<string | null>(() => readLastBotId());
   const [draft, setDraft] = useState("");
 
-  // The box writes to the main bot (the last one opened, else Cooper).
-  const target = defaultComposerTarget(liveBots, readLastBotId());
+  // Switching chips stays on Home; sending navigates into the chosen bot's chat.
+  const target = defaultComposerTarget(liveBots, selectedBotId);
   const bot = direct ? null : (liveBots.find((entry) => entry.id === target) ?? null);
 
-  const openBot = (botId: string) => {
+  const selectBot = (botId: string) => {
+    setDirect(false);
+    setSelectedBotId(botId);
     writeLastBotId(botId);
-    const typed = draft.trim();
-    void navigate({
-      to: "/bots/$botId",
-      params: { botId },
-      ...(typed ? { search: { draft: typed } } : {}),
-    });
   };
 
   // Until the bots answer the box reserves the full 3-row footprint (bot pills
@@ -208,7 +204,7 @@ export function HomeUniversalComposer(props: {
       bots={liveBots}
       value={bot ? bot.id : DIRECT_THREAD}
       botsUnavailable={isError || authRequired}
-      onOpenBot={openBot}
+      onSelectBot={selectBot}
       onDirect={setDirect}
     />
   );

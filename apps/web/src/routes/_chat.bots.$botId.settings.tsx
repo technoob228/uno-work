@@ -15,7 +15,7 @@ import { FluidBotView } from "../components/uno2/FluidBotView";
 export const Route = createFileRoute("/_chat/bots/$botId/settings")({
   validateSearch: (search: Record<string, unknown>): { tab?: BotSettingsTab } => {
     const tab = parseBotSettingsTab(search["tab"]);
-    return tab === "general" ? {} : { tab };
+    return tab === "role" ? {} : { tab };
   },
   component: BotSettingsRouteView,
 });
@@ -27,7 +27,7 @@ function BotSettingsRouteView() {
   return (
     <FluidBotView
       botId={botId}
-      initialSettings={botSettingsPartOf(tab ?? "general") ?? "main"}
+      initialSettings={botSettingsPartOf(tab ?? "role")}
       onSettingsClosed={() =>
         void navigate({ to: "/bots/$botId", params: { botId }, replace: true })
       }

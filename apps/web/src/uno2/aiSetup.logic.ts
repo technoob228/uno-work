@@ -46,6 +46,7 @@ import type {
   AISource,
   AISourceModel,
   BotHarnessKind,
+  BotRoutingEffort,
   BotRoutingRule,
   BotRoutingTier,
   ConnectedComputer,
@@ -656,10 +657,11 @@ export const JUGGLE_LABEL: Readonly<Record<JuggleMode, string>> = {
   prefer: "Prefer one",
 };
 
-/** A role's pick: which model from which source ("uno" or a plan's key). */
+/** A role's pick: which model from which source ("uno" or a plan's key), plus optional reasoning level. */
 export interface AiPick {
   readonly model: string;
   readonly source: string;
+  readonly effort?: BotRoutingEffort | undefined;
 }
 
 export interface AccountAiPrefs {
@@ -676,6 +678,8 @@ export const DEFAULT_ACCOUNT_AI_PREFS: AccountAiPrefs = {
   overrides: {},
 };
 
+export type AiSourceFamily = AiFamily | "uno";
+
 export interface AiSlot {
   readonly role: AiRole;
   readonly model: AiModelOption;
@@ -683,6 +687,10 @@ export interface AiSlot {
   readonly source: string;
   /** `Uno AI`, `Claude Max (work)`. */
   readonly sourceLabel: string;
+  /** Which provider logo matches this slot. */
+  readonly family?: AiSourceFamily | undefined;
+  /** Optional rule-level reasoning effort when not already baked into the model variant. */
+  readonly effort?: BotRoutingEffort | undefined;
   /** False when set by hand. */
   readonly auto: boolean;
 }
@@ -702,12 +710,39 @@ function canTalk(plan: Pick<YourAiPlan, "sourceId" | "models" | "family">): bool
   return plan.sourceId !== null && plan.models.length > 0 && FAMILY_HARNESS[plan.family] !== null;
 }
 
-function unoSlot(role: AiRole, model: AiModelOption, auto = true): AiSlot {
-  return { role, model, source: UNO_SOURCE_KEY, sourceLabel: "Uno AI", auto };
+function unoSlot(
+  role: AiRole,
+  model: AiModelOption,
+  auto = true,
+  effort?: BotRoutingEffort,
+): AiSlot {
+  return {
+    role,
+    model,
+    source: UNO_SOURCE_KEY,
+    sourceLabel: "Uno AI",
+    family: "uno",
+    ...(effort ? { effort } : {}),
+    auto,
+  };
 }
 
-function planSlot(role: AiRole, plan: YourAiPlan, model: AiModelOption, auto = true): AiSlot {
-  return { role, model, source: plan.key, sourceLabel: planSourceLabel(plan), auto };
+function planSlot(
+  role: AiRole,
+  plan: YourAiPlan,
+  model: AiModelOption,
+  auto = true,
+  effort?: BotRoutingEffort,
+): AiSlot {
+  return {
+    role,
+    model,
+    source: plan.key,
+    sourceLabel: planSourceLabel(plan),
+    family: plan.family,
+    ...(effort ? { effort } : {}),
+    auto,
+  };
 }
 
 const byStrength = (a: YourAiPlan, b: YourAiPlan) =>
@@ -742,12 +777,12 @@ function pickedSlot(
   if (!pick) return null;
   if (pick.source === UNO_SOURCE_KEY) {
     const model = UNO_AI_MODELS.find((item) => item.id === pick.model);
-    return model ? unoSlot(role, model, false) : null;
+    return model ? unoSlot(role, model, false, pick.effort) : null;
   }
   const plan = plans.find((item) => item.key === pick.source);
   if (!plan || !usable(plan) || (isTalkRole(role) && !canTalk(plan))) return null;
   const model = plan.models.find((item) => item.id === pick.model);
-  return model ? planSlot(role, plan, model, false) : null;
+  return model ? planSlot(role, plan, model, false, pick.effort) : null;
 }
 
 /**
@@ -804,6 +839,8 @@ export interface ModelGroup {
   readonly label: string;
   /** The label without whose account (`Claude Max 20x`), for a line short on room. */
   readonly shortLabel?: string;
+  /** Which provider logo matches this group. */
+  readonly family?: AiSourceFamily | undefined;
   /** Why it can't be picked now (`Resting`, `Sign in needed`); null — it can. */
   readonly unavailable: string | null;
   readonly models: readonly AiModelOption[];
@@ -829,6 +866,7 @@ export function modelGroupsForRole(
   const uno: ModelGroup = {
     source: UNO_SOURCE_KEY,
     label: "Uno AI",
+    family: "uno",
     unavailable: null,
     models: UNO_AI_MODELS,
   };
@@ -844,11 +882,191 @@ export function modelGroupsForRole(
         source: plan.key,
         label: planSourceLabel(plan),
         shortLabel: plan.title,
+        family: plan.family,
         unavailable: STATE_WORDS[plan.state],
         models: plan.models,
       }),
     );
   return [...planGroups, uno];
+}
+
+// ── Two-step model + reasoning helpers ───────────────────────────────────────
+
+export const RULE_EFFORT_OPTIONS: readonly {
+  readonly value: BotRoutingEffort;
+  readonly label: string;
+}[] = [
+  { value: "low", label: "Low" },
+  { value: "medium", label: "Medium" },
+  { value: "high", label: "High" },
+  { value: "max", label: "Max" },
+];
+
+const EFFORT_SUFFIX_RE =
+  /\s*\((minimal|low|medium|med|high|xhigh|extra\s*high|max|fast|thinking)\)\s*$/i;
+
+const VARIANT_ORDER: Readonly<Record<string, number>> = {
+  minimal: 0,
+  fast: 0,
+  low: 1,
+  medium: 2,
+  med: 2,
+  high: 3,
+  thinking: 3,
+  xhigh: 4,
+  "extra high": 4,
+  max: 5,
+};
+
+function canonicalVariantLabel(raw: string): { readonly key: string; readonly label: string } {
+  const norm = raw.trim().toLowerCase().replace(/\s+/g, " ");
+  if (norm === "med" || norm === "medium") return { key: "medium", label: "Medium" };
+  if (norm === "xhigh" || norm === "extra high") return { key: "xhigh", label: "XHigh" };
+  if (norm === "minimal") return { key: "minimal", label: "Minimal" };
+  if (norm === "low") return { key: "low", label: "Low" };
+  if (norm === "high") return { key: "high", label: "High" };
+  if (norm === "max") return { key: "max", label: "Max" };
+  if (norm === "fast") return { key: "fast", label: "Fast" };
+  if (norm === "thinking") return { key: "thinking", label: "Thinking" };
+  return { key: norm, label: raw.trim() };
+}
+
+export function ruleEffortLabel(effort: BotRoutingEffort): string {
+  if (effort === "low") return "Low";
+  if (effort === "medium") return "Medium";
+  if (effort === "high") return "High";
+  return "Max";
+}
+
+/** Splits `Gemini 4 Neon (XHigh)` → `{ modelName: "Gemini 4 Neon", effortLabel: "XHigh" }`. */
+export function splitModelLabelAndEffort(
+  label: string,
+  ruleEffort?: BotRoutingEffort,
+): { readonly modelName: string; readonly effortLabel: string | null } {
+  const trimmed = label.trim();
+  const match = EFFORT_SUFFIX_RE.exec(trimmed);
+  if (match && match[1]) {
+    const base = trimmed.slice(0, match.index).trim();
+    if (base) {
+      return { modelName: base, effortLabel: canonicalVariantLabel(match[1]).label };
+    }
+  }
+  return {
+    modelName: trimmed,
+    effortLabel: ruleEffort ? ruleEffortLabel(ruleEffort) : null,
+  };
+}
+
+export interface ModelReasoningVariant {
+  readonly key: string;
+  readonly label: string;
+  readonly modelId: string;
+}
+
+export interface BaseModelEntry {
+  readonly baseKey: string;
+  readonly label: string;
+  /** The model ID picked by default when selecting this base model. */
+  readonly defaultModelId: string;
+  /** Non-empty when multiple reasoning-suffixed model IDs share this base model. */
+  readonly variants: readonly ModelReasoningVariant[];
+}
+
+/**
+ * Collapses models whose labels differ only by trailing reasoning level
+ * (`Gemini 4 Neon (Low)`, `(Medium)`, `(High)`, `(XHigh)`) into a single base
+ * model row with its reasoning levels beside it.
+ */
+export function groupBaseModels(models: readonly AiModelOption[]): readonly BaseModelEntry[] {
+  const order: string[] = [];
+  const buckets = new Map<
+    string,
+    {
+      label: string;
+      plain: AiModelOption | null;
+      variants: ModelReasoningVariant[];
+      firstId: string;
+    }
+  >();
+
+  for (const model of models) {
+    const match = EFFORT_SUFFIX_RE.exec(model.label);
+    const baseLabel =
+      match && match[1] ? model.label.slice(0, match.index).trim() || model.label : model.label;
+    const baseKey = baseLabel.toLowerCase();
+    let bucket = buckets.get(baseKey);
+    if (!bucket) {
+      bucket = { label: baseLabel, plain: null, variants: [], firstId: model.id };
+      buckets.set(baseKey, bucket);
+      order.push(baseKey);
+    }
+    if (match && match[1]) {
+      const canon = canonicalVariantLabel(match[1]);
+      if (!bucket.variants.some((v) => v.key === canon.key)) {
+        bucket.variants.push({ key: canon.key, label: canon.label, modelId: model.id });
+      }
+    } else if (!bucket.plain) {
+      bucket.plain = model;
+    }
+  }
+
+  return order.map((baseKey): BaseModelEntry => {
+    const bucket = buckets.get(baseKey)!;
+    // Keep a single model with a suffix as a normal single row unless there are 2+ variants,
+    // or expose its variant if there's a sibling plain/variant entry.
+    const sortedVariants = bucket.variants.toSorted(
+      (a, b) => (VARIANT_ORDER[a.key] ?? 99) - (VARIANT_ORDER[b.key] ?? 99),
+    );
+    if (sortedVariants.length >= 2) {
+      const preferred =
+        sortedVariants.find((v) => v.key === "high") ??
+        sortedVariants.find((v) => v.key === "medium") ??
+        sortedVariants[0]!;
+      return {
+        baseKey,
+        label: bucket.label,
+        defaultModelId: bucket.plain?.id ?? preferred.modelId,
+        variants: sortedVariants,
+      };
+    }
+    if (sortedVariants.length === 1 && bucket.plain) {
+      return {
+        baseKey,
+        label: bucket.label,
+        defaultModelId: bucket.plain.id,
+        variants: [
+          { key: "standard", label: "Standard", modelId: bucket.plain.id },
+          sortedVariants[0]!,
+        ],
+      };
+    }
+    const single = bucket.plain ?? {
+      id: bucket.firstId,
+      label: sortedVariants[0] ? `${bucket.label} (${sortedVariants[0].label})` : bucket.label,
+    };
+    return {
+      baseKey,
+      label: bucket.label,
+      defaultModelId: single.id,
+      variants: sortedVariants,
+    };
+  });
+}
+
+/** Infers the provider icon family from an explicit family, source key, or display label. */
+export function resolveAiSourceFamily(input: {
+  readonly family?: AiSourceFamily | undefined;
+  readonly source?: string | undefined;
+  readonly label?: string | undefined;
+}): AiSourceFamily {
+  if (input.family) return input.family;
+  if (input.source === UNO_SOURCE_KEY) return "uno";
+  const text = `${input.source ?? ""} ${input.label ?? ""}`.toLowerCase();
+  if (/\b(claude|anthropic)\b/.test(text)) return "claude";
+  if (/\b(chatgpt|openai|codex)\b/.test(text)) return "chatgpt";
+  if (/\b(antigravity|gemini|google)\b/.test(text)) return "gemini";
+  if (/\bgrok\b/.test(text)) return "grok";
+  return "uno";
 }
 
 /** The value a picker keeps for a pick: `<source>|<model>`. */
@@ -902,6 +1120,7 @@ export function botRulesFromSetup(
         tier: ROLE_TIER[role],
         executor: "spark",
         ...(slot.model.id ? { model: slot.model.id } : {}),
+        ...(slot.effort ? { effort: slot.effort } : {}),
       };
     }
     return {
@@ -910,6 +1129,7 @@ export function botRulesFromSetup(
       ...(slot.model.id ? { model: slot.model.id } : {}),
       harness,
       executor: plan ? "native_harness" : "spark",
+      ...(slot.effort ? { effort: slot.effort } : {}),
       ...(plan?.sourceId ? { source_id: plan.sourceId } : {}),
       ...(options.followsAccount && !isTalkRole(role) ? { note: FOLLOWS_ACCOUNT_NOTE } : {}),
     };
@@ -1081,9 +1301,9 @@ export function setupFromBotRules(
         plans.find((item) => rule.source_id && item.sourceId === rule.source_id) ??
         plans.find((item) => item.family === family && usable(item)) ??
         plans.find((item) => item.family === family);
-      if (plan) return planSlot(role, plan, known(plan.models), false);
+      if (plan) return planSlot(role, plan, known(plan.models), false, rule.effort);
     }
-    return unoSlot(role, known(UNO_AI_MODELS), false);
+    return unoSlot(role, known(UNO_AI_MODELS), false, rule.effort);
   };
   return { chat: slot("chat"), quick: slot("quick"), work: slot("work"), hard: slot("hard") };
 }
@@ -1101,6 +1321,7 @@ export function sameRoleRules(
           rule.model ?? "",
           rule.harness ?? "",
           rule.executor ?? "",
+          rule.effort ?? "",
           rule.source_id ?? "",
           rule.note ?? "",
         ])
@@ -1249,6 +1470,7 @@ export function threadModelGroups(
             : family
               ? signInPlan(family, agent.email, plans).title
               : agent.displayName,
+        family: agent.driver === "uno" ? "uno" : (family ?? "uno"),
         unavailable: ready ? null : "Sign in needed",
         models: agent.models
           .filter((model) => !SONNET.test(model.slug))

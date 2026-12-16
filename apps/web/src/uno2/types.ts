@@ -129,10 +129,24 @@ export interface BotModelRoles {
   readonly distill: "distill";
 }
 
+export type BotTelegramDmPolicy = "owner" | "anyone";
+export type BotTelegramGroupMode = "mentions" | "all";
+
+export interface BotTelegramGroup {
+  readonly chat_id: string;
+  readonly title: string;
+  readonly enabled: boolean;
+  readonly mode?: BotTelegramGroupMode;
+}
+
 export interface BotTelegramBinding {
   readonly username?: string;
   readonly chat_id?: string;
   readonly connected: boolean;
+  /** Who may message the bot in Telegram (`owner` by default, or `anyone`). */
+  readonly dm_policy?: BotTelegramDmPolicy;
+  /** Group chats the bot has been added to and whether it may work in each. */
+  readonly groups?: readonly BotTelegramGroup[];
   /** The old bot that still runs on a computer in parallel (`@cooper_helper_bot`). */
   readonly legacy_username?: string;
   /** Where that old bot runs (`box-395`). */
