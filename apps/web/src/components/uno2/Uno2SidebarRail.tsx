@@ -257,7 +257,7 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
                 </button>
               }
               onCreated={(botId) =>
-                void navigate({ to: "/bots/$botId/settings", params: { botId } })
+                void navigate({ to: "/bots/$botId", params: { botId } })
               }
             />
           </>
@@ -280,7 +280,7 @@ export const Uno2SidebarRail = memo(function Uno2SidebarRail(props: {
                 </button>
               }
               onCreated={(botId) =>
-                void navigate({ to: "/bots/$botId/settings", params: { botId } })
+                void navigate({ to: "/bots/$botId", params: { botId } })
               }
             />
           </>

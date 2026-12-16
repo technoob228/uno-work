@@ -12,9 +12,10 @@
  * @module components/uno2/BotSettingsAdvanced
  */
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronDownIcon, ChevronRightIcon, Trash2Icon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 
+import { useBotOnboardingActions } from "../../uno2/humanTasksApi";
 import type { BotProfile } from "../../uno2/types";
 import { useBotMutations } from "../../uno2/useUno2Data";
 import {
@@ -47,34 +48,47 @@ export function knowledgePreview(text: string, max = 90): string {
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
 }
 
-export function BotKnowledgeField(props: { readonly bot: BotProfile }) {
+export function BotKnowledgeField(props: {
+  readonly bot: BotProfile;
+  /** Called right after "Start over" restarts onboarding so the sheet closes to the conversation. */
+  readonly onOnboardingRestarted?: (() => void) | undefined;
+}) {
   const { bot } = props;
   const { updateBot } = useBotMutations();
+  const onboarding = useBotOnboardingActions(bot.id);
+  const savedInstruction = bot.instruction?.trim() ? bot.instruction : bot.role;
   const [open, setOpen] = useState(false);
-  const [role, setRole] = useState(bot.role);
+  const [role, setRole] = useState(savedInstruction);
   const [character, setCharacter] = useState(bot.character ?? "");
   const [duties, setDuties] = useState((bot.duties ?? []).join("\n"));
 
   const savedDuties = (bot.duties ?? []).join("\n");
   // Only a change on the service resets the fields (not every refetch).
   useEffect(() => {
-    setRole(bot.role);
+    setRole(savedInstruction);
     setCharacter(bot.character ?? "");
     setDuties(savedDuties);
-  }, [bot.role, bot.character, savedDuties]);
+  }, [savedInstruction, bot.character, savedDuties]);
 
   const hasMore = Boolean((bot.character ?? "").trim() || savedDuties.trim());
-  const dirty = role !== bot.role || character !== (bot.character ?? "") || duties !== savedDuties;
+  const dirty =
+    role !== savedInstruction || character !== (bot.character ?? "") || duties !== savedDuties;
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (!role.trim()) return;
+    const trimmed = role.trim();
+    if (!trimmed) return;
     try {
       await updateBot.mutateAsync({
         botId: bot.id,
         patch: hasMore
-          ? { role: role.trim(), character: character.trim(), duties: splitLines(duties) }
-          : { role: role.trim() },
+          ? {
+              role: trimmed,
+              instruction: trimmed,
+              character: character.trim(),
+              duties: splitLines(duties),
+            }
+          : { role: trimmed, instruction: trimmed },
       });
       toastManager.add({ type: "success", title: "Saved" });
       setOpen(false);
@@ -83,8 +97,35 @@ export function BotKnowledgeField(props: { readonly bot: BotProfile }) {
     }
   };
 
+  const restartOnboarding = async () => {
+    try {
+      await onboarding.start.mutateAsync({ restart: true });
+      setOpen(false);
+      props.onOnboardingRestarted?.();
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: "Couldn't start over",
+        description: errorText(error),
+      });
+    }
+  };
+
   return (
-    <Uno2Section label="What this bot should know" testId="bot-settings-knowledge">
+    <Uno2Section
+      label="What this bot should know"
+      testId="bot-settings-knowledge"
+      aside={
+        <TextAction
+          disabled={onboarding.start.isPending}
+          onClick={() => void restartOnboarding()}
+          data-testid="bot-onboarding-restart"
+        >
+          <RotateCcwIcon />
+          {onboarding.start.isPending ? "Starting…" : "Start over"}
+        </TextAction>
+      }
+    >
       <button
         type="button"
         aria-expanded={open}
@@ -98,7 +139,7 @@ export function BotKnowledgeField(props: { readonly bot: BotProfile }) {
           <ChevronRightIcon className="size-3.5 shrink-0" />
         )}
         <span className="min-w-0 flex-1 truncate" data-testid="bot-instructions-preview">
-          {open ? "Its instructions, in your words" : knowledgePreview(bot.role)}
+          {open ? "Its instructions, in your words" : knowledgePreview(savedInstruction)}
         </span>
       </button>
       {open ? (
@@ -136,7 +177,7 @@ export function BotKnowledgeField(props: { readonly bot: BotProfile }) {
           <div className="flex items-center justify-end gap-3">
             <TextAction
               onClick={() => {
-                setRole(bot.role);
+                setRole(savedInstruction);
                 setCharacter(bot.character ?? "");
                 setDuties(savedDuties);
                 setOpen(false);

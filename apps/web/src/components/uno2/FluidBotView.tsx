@@ -68,7 +68,7 @@ import {
   isActiveBotTask,
   isProxyBotsBaseUrl,
 } from "../../uno2/fluidBotsClient";
-import { humanTasksQueryKeys } from "../../uno2/humanTasksApi";
+import { humanTasksQueryKeys, useBotOnboardingActions } from "../../uno2/humanTasksApi";
 import { resolveDefaultBotId } from "../../uno2/sidebar2.logic";
 import type {
   BotChoiceCard,
@@ -366,6 +366,9 @@ function MessageItem(props: {
   readonly latestTaskMessageByTaskId?: ReadonlyMap<string, string>;
   readonly onOpenTask: (taskId: string) => void;
   readonly onChoose: (card: BotChoiceCard, option: BotChoiceOption) => Promise<void>;
+  readonly onConfirmOnboarding?:
+    | ((card: BotChoiceCard, instruction: string) => Promise<void>)
+    | undefined;
   readonly onSendPrompt: BotPromptSender;
   readonly onOpenDoc: (docId: string) => void;
   readonly openDocId: string | null;
@@ -411,6 +414,7 @@ function MessageItem(props: {
           cards={message.cards ?? []}
           taskById={props.taskById}
           onChoose={props.onChoose}
+          onConfirmOnboarding={props.onConfirmOnboarding}
           onSendPrompt={props.onSendPrompt}
         />
       ) : null}
@@ -632,6 +636,7 @@ export function FluidBotView(props: {
   const streamQuery = useBotStream(botId, { fastPoll: isThinking });
   const queryClient = useQueryClient();
   const tasksQuery = useBotTasks(botId);
+  const onboardingActions = useBotOnboardingActions(botId);
   const computers = useConnectedComputers();
   const { sendMessage, steerTask } = useBotMutations();
   const workspaceEnvironmentId = useWorkspaceEnvironmentId();
@@ -1080,6 +1085,22 @@ export function FluidBotView(props: {
     if (!ok) throw new Error("Message not sent");
   };
 
+  /** Save/Edit card at the end of onboarding: saves instruction via POST /v1/bots/{id}/onboarding/confirm. */
+  const confirmOnboarding = async (_card: BotChoiceCard, instruction: string) => {
+    try {
+      await onboardingActions.confirm.mutateAsync({
+        ...(instruction.trim() ? { instruction: instruction.trim() } : {}),
+      });
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: "Instructions not saved",
+        description: errorText(error),
+      });
+      throw error;
+    }
+  };
+
   const handleQuote = (quote: { text: string; comment: string }) => {
     const next: ChatQuote = {
       id: `quote_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -1492,6 +1513,7 @@ export function FluidBotView(props: {
                       latestTaskMessageByTaskId={latestTaskMessageByTaskId}
                       onOpenTask={openTask}
                       onChoose={choose}
+                      onConfirmOnboarding={confirmOnboarding}
                       onSendPrompt={sendPrompt}
                       onOpenDoc={openDoc}
                       openDocId={panel.openDocId}
@@ -1651,9 +1673,9 @@ export function FluidBotView(props: {
       <CreateBotDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
-        // A new bot opens with its settings beside the conversation.
+        // A new bot opens its conversation straight to its onboarding question.
         onCreated={(newBotId) =>
-          void navigate({ to: "/bots/$botId/settings", params: { botId: newBotId } })
+          void navigate({ to: "/bots/$botId", params: { botId: newBotId } })
         }
       />
       {!viaProxy ? (

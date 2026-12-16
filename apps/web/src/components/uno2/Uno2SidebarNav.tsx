@@ -668,7 +668,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
           }
           onCreated={(botId) => {
             closeOverlay();
-            void navigate({ to: "/bots/$botId/settings", params: { botId } });
+            void navigate({ to: "/bots/$botId", params: { botId } });
           }}
         />
       </div>

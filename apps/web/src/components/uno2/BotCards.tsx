@@ -27,9 +27,10 @@ import type {
   BotReportSection,
   BotTask,
 } from "../../uno2/types";
+import { Textarea } from "../ui/textarea";
 import { BotMarkdownTable, BotMessageContent, withContentKeys } from "./BotMessageContent";
 import { openExternal, usePanelOpener } from "./usePanelOpener";
-import { StatusDot } from "./uno2Layout";
+import { PrimaryButton, StatusDot, TextAction } from "./uno2Layout";
 
 /** Sends a follow-up to the bot (a report action, a form, a page in a card). */
 export type BotPromptSender = (text: string) => Promise<void> | void;
@@ -216,24 +217,83 @@ function GrantSecretsSummary(props: {
   );
 }
 
+function isOnboardingEditOption(option: BotChoiceOption): boolean {
+  const value = (option.value ?? "").trim().toLowerCase();
+  if (value === "edit_onboarding") return true;
+  return /^(edit|поправить|изменить)$/i.test(option.label.trim());
+}
+
+function isOnboardingSaveOption(option: BotChoiceOption): boolean {
+  const value = (option.value ?? "").trim().toLowerCase();
+  if (value === "save_onboarding") return true;
+  return /^(save|сохранить)$/i.test(option.label.trim());
+}
+
 function ChoiceCardView(props: {
   readonly card: BotChoiceCard;
   readonly taskById?: ReadonlyMap<string, BotTask> | undefined;
   readonly onChoose: (card: BotChoiceCard, option: BotChoiceOption) => Promise<void>;
+  readonly onConfirmOnboarding?:
+    | ((card: BotChoiceCard, instruction: string) => Promise<void>)
+    | undefined;
 }) {
   const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const isOnboardingCard = props.card.meta?.kind === "confirm_onboarding";
+  const initialInstruction = props.card.meta?.instruction ?? "";
+  const [editingOnboarding, setEditingOnboarding] = useState(false);
+  const [onboardingDraft, setOnboardingDraft] = useState(initialInstruction);
   const selected = props.card.selected ?? picked;
   const closed = isChoiceCardClosed(props.card, props.taskById);
   const locked = selected !== null || closed;
 
   const choose = async (option: BotChoiceOption) => {
     if (busy || locked) return;
+    if (isOnboardingCard && isOnboardingEditOption(option)) {
+      setOnboardingDraft(initialInstruction);
+      setEditingOnboarding(true);
+      return;
+    }
+    if (isOnboardingCard && isOnboardingSaveOption(option) && props.onConfirmOnboarding) {
+      setBusy(true);
+      setPicked(option.label);
+      try {
+        await props.onConfirmOnboarding(props.card, initialInstruction);
+      } catch {
+        setPicked(null);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     setBusy(true);
     setPicked(choiceAnswer(option));
     try {
       await props.onChoose(props.card, option);
+    } catch {
+      setPicked(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveEditedOnboarding = async () => {
+    const trimmed = onboardingDraft.trim();
+    if (busy || locked || !trimmed) return;
+    setBusy(true);
+    setPicked("Saved");
+    try {
+      if (props.onConfirmOnboarding) {
+        await props.onConfirmOnboarding(props.card, trimmed);
+      } else {
+        const saveOpt = props.card.options.find(isOnboardingSaveOption) ?? {
+          label: "Save",
+          value: "save_onboarding",
+        };
+        await props.onChoose(props.card, saveOpt);
+      }
+      setEditingOnboarding(false);
     } catch {
       setPicked(null);
     } finally {
@@ -309,15 +369,56 @@ function ChoiceCardView(props: {
       props.card.meta.names.length > 0 ? (
         <GrantSecretsSummary project={props.card.meta.project} names={props.card.meta.names} />
       ) : null}
-      <div className="mt-3">
-        <ChoiceOptions
-          options={props.card.options}
-          selected={selected}
-          closed={closed}
-          busy={busy}
-          onChoose={(option) => void choose(option)}
-        />
-      </div>
+      {isOnboardingCard && !editingOnboarding && initialInstruction.trim() ? (
+        <div
+          className="mt-2.5 whitespace-pre-wrap rounded-lg border border-border/70 bg-muted/30 px-3 py-2.5 text-xs leading-relaxed text-foreground/90"
+          data-testid="onboarding-draft-preview"
+        >
+          {initialInstruction.trim()}
+        </div>
+      ) : null}
+      {isOnboardingCard && editingOnboarding && !locked ? (
+        <div className="mt-3 flex flex-col gap-2.5" data-testid="onboarding-edit-panel">
+          <Textarea
+            value={onboardingDraft}
+            onChange={(event) => setOnboardingDraft(event.target.value)}
+            rows={5}
+            aria-label="What this bot should know"
+            placeholder="Write what this bot should know about you and your work"
+            autoFocus
+            data-testid="onboarding-edit-textarea"
+          />
+          <div className="flex items-center justify-end gap-3">
+            <TextAction
+              disabled={busy}
+              onClick={() => {
+                setOnboardingDraft(initialInstruction);
+                setEditingOnboarding(false);
+              }}
+            >
+              Cancel
+            </TextAction>
+            <PrimaryButton
+              type="button"
+              disabled={busy || !onboardingDraft.trim()}
+              onClick={() => void saveEditedOnboarding()}
+              data-testid="onboarding-edit-save"
+            >
+              {busy ? "Saving…" : "Save"}
+            </PrimaryButton>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-3">
+          <ChoiceOptions
+            options={props.card.options}
+            selected={selected}
+            closed={closed}
+            busy={busy}
+            onChoose={(option) => void choose(option)}
+          />
+        </div>
+      )}
       {selected && !busy ? (
         <p className="mt-2.5 text-xs text-muted-foreground">
           {props.card.task_id ? "Answered · the task picked up from here." : "Answered."}
@@ -494,6 +595,9 @@ export function BotCards(props: {
   readonly cards: readonly BotCard[];
   readonly taskById?: ReadonlyMap<string, BotTask> | undefined;
   readonly onChoose: (card: BotChoiceCard, option: BotChoiceOption) => Promise<void>;
+  readonly onConfirmOnboarding?:
+    | ((card: BotChoiceCard, instruction: string) => Promise<void>)
+    | undefined;
   readonly onSendPrompt?: BotPromptSender;
 }) {
   if (props.cards.length === 0) return null;
@@ -506,6 +610,7 @@ export function BotCards(props: {
             card={card}
             taskById={props.taskById}
             onChoose={props.onChoose}
+            onConfirmOnboarding={props.onConfirmOnboarding}
           />
         ) : (
           <ReportCardView key={card.id} card={card} onSendPrompt={props.onSendPrompt} />

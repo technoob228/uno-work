@@ -81,6 +81,7 @@ export function NewBotForm(props: {
         projects: [],
         allowed_computers: ["*"],
         worker_tier: "coder",
+        start_onboarding: true,
         // A new bot follows the account's work rows (Settings → AI); talking
         // stays on Default — no row (the plan in a dialog, Uno AI in the quick bar).
         routing_rules: botRulesFromSetup(ai.setup, ai.plans, { followsAccount: true }).filter(

@@ -632,14 +632,19 @@ export interface CreateBotInput {
   readonly character?: string;
   readonly duties?: readonly string[];
   readonly routing_rules?: readonly BotRoutingRule[];
+  /** Start the 3–4 question onboarding dialogue immediately in the bot's stream. */
+  readonly start_onboarding?: boolean;
+  readonly lang?: "ru" | "en";
 }
 
 export interface UpdateBotInput {
   readonly name?: string;
   readonly emoji?: string;
   readonly role?: string;
+  readonly instruction?: string;
   readonly projects?: readonly string[];
   readonly allowed_computers?: readonly string[];
+  readonly allowed_secrets?: Readonly<Record<string, readonly string[]>>;
   readonly worker_tier?: "coder" | "deep";
   readonly character?: string;
   readonly duties?: readonly string[];

@@ -119,6 +119,7 @@ function BotIdentity(props: { readonly bot: BotProfile }) {
 export function BotSettingsBody(props: {
   readonly bot: BotProfile;
   readonly initialPart?: BotSettingsPart | null;
+  readonly onClose?: (() => void) | undefined;
 }) {
   const { bot } = props;
   const [part, setPart] = useState<BotSettingsPart | null>(props.initialPart ?? null);
@@ -137,7 +138,7 @@ export function BotSettingsBody(props: {
       <BotModelsSection bot={bot} />
       <BotCanUseSection bot={bot} />
       <BotProjectsSection bot={bot} />
-      <BotKnowledgeField bot={bot} />
+      <BotKnowledgeField bot={bot} onOnboardingRestarted={props.onClose} />
       <BotShortcutSlot bot={bot} />
 
       <div className="flex flex-col gap-6">
@@ -192,6 +193,7 @@ export function BotSettingsSheet(props: {
               key={props.bot.id}
               bot={props.bot}
               initialPart={props.initialPart ?? null}
+              onClose={() => props.onOpenChange(false)}
             />
           ) : null}
         </SheetPanel>
