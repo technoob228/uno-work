@@ -8,6 +8,13 @@
 
 ---
 
+## v0.0.211 — 2026-12-16
+
+- **Live word-by-word voice dictation & Whisper hallucination filter**:
+  - Voice input in both the chat composer and Home composer now streams live word-by-word via the Uno Gateway (`elevenlabs/scribe-v3-live`) instead of waiting until Stop to transcribe the entire recording; pressing Stop finalizes in ~0.4s, and `Esc` cleanly rolls back provisional text.
+  - Preserves composer ownership (words never land in another chat) and automatically falls back to batch WAV transcription with the Retry chip if live streaming is busy or unavailable, without losing the recording.
+  - Strips known Whisper silence hallucinations (such as «Субтитры сделал DimaTorzok» and YouTube caption credits) on batch fallback as well as live committed segments.
+
 ## v0.0.210 — 2026-12-14
 
 - **Network: open connections survive Network re-syncs** (hotfix): the local proxy bridge cut every open stream (HTTPS CONNECT) whenever Network re-synced — the console refresh every minute, every read of the Network panel — even when the exit had not changed, and the child's side then hung until its own timeout. Long agent requests, model streams and `git clone` through a chosen exit (Clean IP, own proxy, WireGuard/AmneziaWG, a pinned AI connection) were dropped about once a minute. Streams are now cut only when the exit really changes (keyed by exit), and a cut closes the child's side at once.
