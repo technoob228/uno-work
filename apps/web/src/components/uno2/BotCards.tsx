@@ -13,10 +13,11 @@
  *
  * @module components/uno2/BotCards
  */
-import { CheckIcon, ExternalLinkIcon, PanelRightIcon } from "lucide-react";
+import { CalendarClockIcon, CheckIcon, ExternalLinkIcon, KeyRoundIcon, PanelRightIcon } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
+import { describeCron } from "../../uno2/botSchedules.logic";
 import type {
   BotCard,
   BotChoiceCard,
@@ -155,6 +156,66 @@ export function ChoiceOptions(props: {
   );
 }
 
+function ScheduleConfirmSummary(props: {
+  readonly schedule: NonNullable<NonNullable<BotChoiceCard["meta"]>["schedule"]>;
+}) {
+  const { schedule } = props;
+  const cadence = schedule.label?.trim() || (schedule.cron ? describeCron(schedule.cron) : "");
+  const metaParts = [
+    cadence,
+    schedule.timezone?.trim() || null,
+    schedule.quiet_when_empty !== false ? "Quiet when nothing new" : null,
+  ].filter(Boolean);
+  return (
+    <div
+      className="mt-2.5 flex items-start gap-2.5 rounded-lg border border-border/70 bg-muted/30 px-3 py-2.5"
+      data-testid="schedule-confirm-details"
+    >
+      <CalendarClockIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+      <div className="min-w-0 flex-1">
+        {schedule.name ? (
+          <p className="text-sm font-medium text-foreground">{schedule.name}</p>
+        ) : null}
+        {metaParts.length > 0 ? (
+          <p className="mt-0.5 text-xs text-muted-foreground">{metaParts.join(" · ")}</p>
+        ) : null}
+        {schedule.prompt?.trim() ? (
+          <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{schedule.prompt.trim()}</p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function GrantSecretsSummary(props: {
+  readonly project: string;
+  readonly names: readonly string[];
+}) {
+  return (
+    <div
+      className="mt-2.5 flex items-start gap-2.5 rounded-lg border border-border/70 bg-muted/30 px-3 py-2.5"
+      data-testid="grant-secrets-details"
+    >
+      <KeyRoundIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+      <div className="min-w-0 flex-1">
+        <p className="text-xs font-medium text-foreground">
+          Project <span className="font-mono">{props.project}</span>
+        </p>
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {props.names.map((name) => (
+            <span
+              key={name}
+              className="inline-flex items-center rounded-md border border-border bg-background px-2 py-0.5 font-mono text-2xs text-foreground"
+            >
+              {name}
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ChoiceCardView(props: {
   readonly card: BotChoiceCard;
   readonly taskById?: ReadonlyMap<string, BotTask> | undefined;
@@ -226,7 +287,7 @@ function ChoiceCardView(props: {
       data-testid={`bot-choice-card-${props.card.id}`}
     >
       <div className="flex items-start justify-between gap-2">
-        <p className="text-[14px] font-medium leading-snug text-foreground">
+        <p className="whitespace-pre-line text-[14px] font-medium leading-snug text-foreground">
           {props.card.question}
         </p>
         {locked && expanded ? (
@@ -239,6 +300,15 @@ function ChoiceCardView(props: {
           </button>
         ) : null}
       </div>
+      {props.card.meta?.kind === "confirm_schedule" && props.card.meta.schedule ? (
+        <ScheduleConfirmSummary schedule={props.card.meta.schedule} />
+      ) : null}
+      {props.card.meta?.kind === "grant_secrets" &&
+      props.card.meta.project &&
+      props.card.meta.names &&
+      props.card.meta.names.length > 0 ? (
+        <GrantSecretsSummary project={props.card.meta.project} names={props.card.meta.names} />
+      ) : null}
       <div className="mt-3">
         <ChoiceOptions
           options={props.card.options}

@@ -13,6 +13,7 @@
  * @module components/uno2/FluidBotView
  */
 import { MessageId } from "@t3tools/contracts";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
   BookOpenIcon,
@@ -67,6 +68,7 @@ import {
   isActiveBotTask,
   isProxyBotsBaseUrl,
 } from "../../uno2/fluidBotsClient";
+import { humanTasksQueryKeys } from "../../uno2/humanTasksApi";
 import { resolveDefaultBotId } from "../../uno2/sidebar2.logic";
 import type {
   BotChoiceCard,
@@ -77,6 +79,7 @@ import type {
 } from "../../uno2/types";
 import {
   readLastBotId,
+  uno2QueryKeys,
   useBotMutations,
   useBotStream,
   useBotTasks,
@@ -627,6 +630,7 @@ export function FluidBotView(props: {
   const thinkingStartedAt = awaitingReply?.startedAt ?? inFlightStartedAt;
 
   const streamQuery = useBotStream(botId, { fastPoll: isThinking });
+  const queryClient = useQueryClient();
   const tasksQuery = useBotTasks(botId);
   const computers = useConnectedComputers();
   const { sendMessage, steerTask } = useBotMutations();
@@ -1049,6 +1053,24 @@ export function FluidBotView(props: {
     const ok = await dispatchMessage(answer, { cardId: card.id });
     if (!ok) {
       throw new Error("Answer not sent");
+    }
+    const kind = card.meta?.kind;
+    if (kind === "confirm_schedule" || kind === "pause_schedule") {
+      void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.allSchedules });
+      void queryClient.invalidateQueries({ queryKey: humanTasksQueryKeys.all() });
+      if (botId) {
+        void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botSchedules(botId) });
+        void queryClient.invalidateQueries({ queryKey: humanTasksQueryKeys.byBot(botId) });
+      }
+    }
+    if (kind === "grant_secrets" && botId) {
+      void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.bots });
+      void queryClient.invalidateQueries({ queryKey: humanTasksQueryKeys.botSecrets(botId) });
+      if (card.meta?.project) {
+        void queryClient.invalidateQueries({
+          queryKey: humanTasksQueryKeys.projectSecretsAccess(card.meta.project),
+        });
+      }
     }
   };
 
