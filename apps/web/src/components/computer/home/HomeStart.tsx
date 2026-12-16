@@ -120,6 +120,7 @@ import { useAllBotSchedules, useAllBotTasksMap, useFluidBots } from "../../../un
 import { BotInProgressCards, useActiveBotTasks } from "../../uno2/HomeBotSections";
 import { HomeUniversalComposer } from "../../uno2/HomeUniversalComposer";
 import { AccountResourcesWidget } from "../../uno2/AccountResourcesWidget";
+import { WhileYouWereAwayStrip } from "../../uno2/WhileYouWereAwayStrip";
 import { useHomeV2Layout } from "./useHomeV2Layout";
 
 const NO_V2_BOTS: readonly BotProfile[] = [];
@@ -918,6 +919,7 @@ export function HomeStart({
             </p>
           ) : null}
         </div>
+        {v2 && !layout.editing ? <WhileYouWereAwayStrip enabled /> : null}
         {v2 || layout.editing || nextStep.step?.id === "pick_goal" ? null : (
           <HomeNextStepCard
             state={nextStep}

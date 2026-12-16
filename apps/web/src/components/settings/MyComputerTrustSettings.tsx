@@ -29,6 +29,7 @@ import {
   useMyComputerTrustActions,
 } from "../../localComputer/useMyComputers";
 import { formatElapsedAgoLabel, formatShortTimestamp } from "../../timestampFormat";
+import { matchWorkComputerPolicy, useWorkComputersPolicy } from "../../uno2/workComputersPolicy";
 import { MyComputerJournal } from "../localComputer/MyComputerJournal";
 import {
   addToList,
@@ -44,6 +45,8 @@ import { StopAllAgentsDialog } from "../localComputer/StopAllAgents";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { toastManager } from "../ui/toast";
+import { MacBotPolicySection } from "./MacBotPolicySection";
+import { MacBotSafetySummary } from "./MacBotSafetySummary";
 import {
   SettingResetButton,
   SettingsPageContainer,
@@ -171,10 +174,13 @@ function StatusSection({
         }
       />
       {computers.length > 0 ? (
-        <SettingsRow
-          title="On a computer with Uno Work"
-          description="If Uno Work runs on that computer too, its own switch decides: Settings → Computer → Cloud agents there. It's off until you turn it on, shows every command agents run there, and has its own Stop."
-        />
+        <>
+          <SettingsRow
+            title="On a computer with Uno Work"
+            description="If Uno Work runs on that computer too, its own switch decides: Settings → Computers → Bot & cloud agent access there. It's off until you turn it on, shows every command run there, and has an instant Stop."
+          />
+          <MacBotSafetySummary testId="my-computer-safety-summary" />
+        </>
       ) : null}
       <StopAllAgentsDialog open={stopOpen} onOpenChange={setStopOpen} />
     </SettingsSection>
@@ -520,6 +526,7 @@ export function MyComputerTrustSettings() {
   const { computers, settled } = useMyComputers(environmentId, {
     pollMs: STATUS_POLL_SCREEN_MS,
   });
+  const policyQuery = useWorkComputersPolicy(computers.length > 0);
   const trust = useMyComputerTrust(environmentId, { pollMs: TRUST_POLL_MS });
   const state = trust.data;
   const save = useSave(environmentId, state?.settings);
@@ -535,6 +542,15 @@ export function MyComputerTrustSettings() {
           nowMs={nowMs}
         />
       ) : null}
+      {computers.map((computer) => {
+        const record = matchWorkComputerPolicy(policyQuery.computers, {
+          id: computer.id,
+          name: computer.name,
+        });
+        return record ? (
+          <MacBotPolicySection key={`policy-${record.id}`} record={record} label={computer.name} />
+        ) : null;
+      })}
       {state === undefined ? (
         trust.isError ? (
           <SettingsSection title="Agent permissions">

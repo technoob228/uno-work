@@ -22,6 +22,7 @@ import {
   BOT_NAME_WORDS,
   suggestBotName,
   toggleComputerAccess,
+  togglePersonalMacAccess,
 } from "./botProfile.logic";
 
 const COOPER_ROLE = "Main Uno orchestrator and dev/ops partner for the whole uno-project.";
@@ -159,6 +160,41 @@ describe("computer access", () => {
       "ephemeral",
       "spark",
     ]);
+  });
+
+  it("enforces double opt-in for personal Macs: OFF by default under *, preserved when toggling cloud boxes", () => {
+    expect(computerAllowed(["*"], "computer:10", { personalMac: true })).toBe(false);
+    expect(computerAllowed(["*", "computer:10"], "computer:10", { personalMac: true })).toBe(true);
+    expect(computerAllowed(["*", "computer:10"], "computer:11", { personalMac: true })).toBe(false);
+
+    // Explicit opt-in ON / OFF
+    expect(togglePersonalMacAccess(["*"], "computer:10", true)).toEqual(["*", "computer:10"]);
+    expect(togglePersonalMacAccess(["*", "computer:10"], "computer:10", false)).toEqual(["*"]);
+    expect(togglePersonalMacAccess(["ephemeral", "spark"], "computer:10", true)).toEqual([
+      "ephemeral",
+      "spark",
+      "computer:10",
+    ]);
+
+    // Toggling cloud box OFF and back ON preserves explicit personal Mac opt-in
+    const cloudBoxes = ["computer:395"];
+    const personalMacs = ["computer:10"];
+    const cloudOff = toggleComputerAccess(
+      ["*", "computer:10"],
+      cloudBoxes,
+      "computer:395",
+      false,
+      personalMacs,
+    );
+    expect(cloudOff).toEqual(["ephemeral", "spark", "computer:10"]);
+    const cloudBackOn = toggleComputerAccess(
+      cloudOff,
+      cloudBoxes,
+      "computer:395",
+      true,
+      personalMacs,
+    );
+    expect(cloudBackOn).toEqual(["*", "computer:10"]);
   });
 });
 

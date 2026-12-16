@@ -12,7 +12,7 @@
  * @module components/uno2/UnifiedAppSettings
  */
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronRightIcon, SparklesIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { LookSection } from "../../blocks/LookSettings";
@@ -24,8 +24,9 @@ import { KeyboardSettings } from "../settings/KeyboardSettings";
 import { GeneralSettingsPanel } from "../settings/SettingsPanels";
 import { SettingsPageContainer } from "../settings/settingsLayout";
 import { cn } from "../../lib/utils";
+import { ProactivitySettingsSection } from "./ProactivitySettingsSection";
 import { SegmentedTabs, UnifiedSettingsHeader } from "./unifiedSettingsLayout";
-import { TextAction } from "./uno2Layout";
+import { QuietButton, TextAction, Uno2Row, Uno2Section } from "./uno2Layout";
 
 export type AppSettingsTab = "general" | "appearance" | "keyboard" | "extensions" | "browser";
 
@@ -129,6 +130,23 @@ export function UnifiedAppSettings(props: { readonly tab: AppSettingsTab }) {
       ) : (
         <>
           <GeneralSettingsPanel simple={!devMode} embedded part="essentials" />
+          <ProactivitySettingsSection />
+          <Uno2Section label="Workspace setup" testId="settings-app-workspace-setup">
+            <Uno2Row
+              variant="setting"
+              title="AI workspace setup"
+              description="Run the 4-step wizard again to add new projects, connectors, or bots without removing existing ones."
+              trailing={
+                <QuietButton
+                  data-testid="settings-rerun-onboarding"
+                  onClick={() => void navigate({ to: "/onboarding", search: { rerun: "1" } })}
+                >
+                  <SparklesIcon />
+                  Re-run AI workspace setup
+                </QuietButton>
+              }
+            />
+          </Uno2Section>
           <SettingsFold title="Sidebar and chats" testId="settings-app-chats">
             <GeneralSettingsPanel simple={!devMode} embedded part="chats" />
           </SettingsFold>

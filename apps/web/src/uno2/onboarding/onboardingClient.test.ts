@@ -1,0 +1,236 @@
+import type { EnvironmentId } from "@t3tools/contracts";
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  fetchComputePoolState,
+  parseComputePoolResponse,
+  parseSseEvents,
+  scanAuthorizedEnvironments,
+  synthesizeOnboardingProposal,
+} from "./onboardingClient";
+import {
+  buildFallbackOnboardingProposal,
+  createDefaultQuizAnswers,
+  detectMissingAiSuggestions,
+  mergeScanAudits,
+  type OnboardingScanManifestV1,
+} from "./onboardingContract";
+
+const SAMPLE_MANIFEST: OnboardingScanManifestV1 = {
+  schema_version: 1,
+  environment_id: "mac-1",
+  environment_label: "Mikhail MacBook",
+  environment_kind: "mac",
+  scanned_at: "2026-12-16T10:00:00Z",
+  duration_ms: 1450,
+  provider_usage: [
+    {
+      provider: "claude",
+      sessions_30d: 18,
+      sessions_scanned: 22,
+      last_active_at: "2026-12-16T09:50:00Z",
+    },
+    {
+      provider: "codex",
+      sessions_30d: 42,
+      sessions_scanned: 50,
+      last_active_at: "2026-12-16T09:55:00Z",
+    },
+    {
+      provider: "antigravity",
+      sessions_30d: 3,
+      sessions_scanned: 4,
+      last_active_at: "2026-12-12T10:00:00Z",
+    },
+  ],
+  recent_sessions: [
+    {
+      provider: "codex",
+      title: "Fix billing webhook retries",
+      cwd: "~/projects/uno-project",
+      last_active_at: "2026-12-16T09:55:00Z",
+    },
+  ],
+  projects: [
+    {
+      slug: "uno-project",
+      name: "uno-project",
+      path: "/Users/mikhail/projects/uno-project",
+      auto_sync_eligible: true,
+      session_count_30d: 25,
+      git_remote: "github.com/uno/uno-project",
+      stack_hints: ["TypeScript", "Go"],
+      recent_commits: [{ date: "2026-12-16", subject: "Wave 2 onboarding" }],
+      readme_excerpt: "UNO workspace",
+    },
+    {
+      slug: "seersite",
+      name: "seersite",
+      path: "/Users/mikhail/projects/seersite",
+      auto_sync_eligible: true,
+      session_count_30d: 8,
+      git_remote: "github.com/uno/seersite",
+      stack_hints: ["Svelte"],
+      recent_commits: [],
+      readme_excerpt: null,
+    },
+  ],
+  scan_audit: {
+    roots_checked: ["~/projects", "~/.claude/projects", "~/.codex/sessions"],
+    session_files_peeked: 76,
+    project_dirs_inspected: 2,
+    sensitive_files_skipped: 9,
+    secrets_redacted_count: 2,
+    payload_bytes: 4096,
+  },
+};
+
+describe("Onboarding client & contract", () => {
+  it("parses Compute Pool state and hides invisible Token VM reservations", () => {
+    const parsed = parseComputePoolResponse({
+      monthly_cu_hours: 200,
+      always_on_reserved_cu_hours: 48,
+      used_cu_hours: 12,
+      ephemeral_concurrency_cap: 6,
+      reservations: [
+        { box_id: 395, name: "uno-work", cu_hours_per_month: 48, always_on: true },
+        { box_id: 999, name: "token-vm-hidden", cu_hours_per_month: 0, is_token_vm: true },
+        { box_id: 998, name: "harness-secret", cu_hours_per_month: 0, role: "harness" },
+      ],
+    });
+    expect(parsed).not.toBeNull();
+    expect(parsed?.free_cu_hours).toBe(140);
+    expect(parsed?.ephemeral_concurrency_cap).toBe(6);
+    expect(parsed?.reservations.map((r) => r.name)).toEqual(["uno-work"]);
+  });
+
+  it("returns calm fallback Compute Pool state when account transport is unavailable", async () => {
+    const pool = await fetchComputePoolState({
+      alwaysOnNames: ["uno-work"],
+      monthlyEstimateCuHours: 120,
+    });
+    expect(pool.source).toBe("fallback");
+    expect(pool.monthly_cu_hours).toBe(120);
+    expect(pool.always_on_reserved_cu_hours).toBe(24);
+    expect(pool.free_cu_hours).toBe(96);
+    expect(pool.reservations).toHaveLength(1);
+  });
+
+  it("enforces consent gate in scanAuthorizedEnvironments and handles offline daemons gracefully", async () => {
+    const fetchEnvJsonMock = vi.fn(async () => SAMPLE_MANIFEST);
+    const fetchEnvJson = fetchEnvJsonMock as unknown as NonNullable<
+      Parameters<typeof scanAuthorizedEnvironments>[2]
+    >["fetchEnvJson"];
+    const target = {
+      id: "mac-1",
+      environmentId: "env-mac" as EnvironmentId,
+      label: "Mikhail MacBook",
+      kind: "mac" as const,
+    };
+
+    // Both consent toggles off → zero requests issued
+    const skipped = await scanAuthorizedEnvironments(
+      [target],
+      { read_cli_history: false, scan_projects: false },
+      fetchEnvJson ? { fetchEnvJson } : {},
+    );
+    expect(fetchEnvJsonMock).not.toHaveBeenCalled();
+    expect(skipped.manifests).toHaveLength(0);
+
+    // Consent granted → scans and returns manifest
+    const onManifest = vi.fn();
+    const res = await scanAuthorizedEnvironments(
+      [target],
+      { read_cli_history: true, scan_projects: true },
+      fetchEnvJson ? { fetchEnvJson, onManifest } : { onManifest },
+    );
+    expect(fetchEnvJsonMock).toHaveBeenCalledTimes(1);
+    expect(res.manifests).toHaveLength(1);
+    expect(onManifest).toHaveBeenCalledWith(SAMPLE_MANIFEST);
+
+    // Offline daemon → skips gracefully without throwing
+    const failing = await scanAuthorizedEnvironments(
+      [target],
+      { read_cli_history: true, scan_projects: true },
+      { fetchEnvJson: vi.fn(async () => Promise.reject(new Error("404"))) },
+    );
+    expect(failing.manifests).toHaveLength(0);
+    expect(failing.skippedCount).toBe(1);
+  });
+
+  it("detects missing subscriptions only for providers with >= 5 sessions not connected", () => {
+    const nudges = detectMissingAiSuggestions([SAMPLE_MANIFEST], new Set(["claude"]));
+    // Claude is connected, Antigravity has only 3 sessions, Codex has 42 and isn't connected
+    expect(nudges).toHaveLength(1);
+    expect(nudges[0]?.provider).toBe("codex");
+    expect(nudges[0]?.sessions_30d).toBe(42);
+  });
+
+  it("merges scan audits across multiple environments cleanly", () => {
+    const merged = mergeScanAudits([SAMPLE_MANIFEST]);
+    expect(merged.totalSessionFilesPeeked).toBe(76);
+    expect(merged.totalProjectsInspected).toBe(2);
+    expect(merged.totalSensitiveSkipped).toBe(9);
+    expect(merged.totalSecretsRedacted).toBe(2);
+    expect(merged.totalPayloadBytes).toBe(4096);
+  });
+
+  it("parses chunked SSE synthesis frames safely", () => {
+    const part1 =
+      'data: {"stage":"projects","message":"Selecting repos","pct":35}\n\ndata: {"stage":"bo';
+    const r1 = parseSseEvents(part1);
+    expect(r1.events).toHaveLength(1);
+    expect(r1.events[0]?.stage).toBe("projects");
+
+    const part2 = `${r1.rest}ts","pct":80}\n\ndata: [DONE]\n\ndata: not-json\n\n`;
+    const r2 = parseSseEvents(part2);
+    expect(r2.events).toHaveLength(1);
+    expect(r2.events[0]?.stage).toBe("bots");
+    expect(r2.rest).toBe("");
+  });
+
+  it("falls back to a complete, invariant-safe proposal when backend synthesis isn't live", async () => {
+    const progress: number[] = [];
+    const req = {
+      manifests: [SAMPLE_MANIFEST],
+      quiz: {
+        ...createDefaultQuizAnswers(),
+        weekly_goal: "Ship Uno Work 2.0 Wave 2",
+      },
+      connected_ai_sources: [
+        {
+          id: "src-claude",
+          provider: "anthropic",
+          label: "Claude Max",
+          default_model: "claude-opus-4",
+        },
+      ],
+      connected_environments: [{ id: "mac-1", label: "Mikhail MacBook", kind: "mac" as const }],
+      connected_connectors: ["gmail", "github"],
+      existing_bot_ids: [],
+    };
+    const res = await synthesizeOnboardingProposal(req, {
+      onProgress: (ev) => {
+        if (typeof ev.pct === "number") progress.push(ev.pct);
+      },
+    });
+    expect(res.source).toBe("fallback");
+    expect(progress.at(-1)).toBe(100);
+    expect(res.proposal.bots.filter((b) => b.is_main)).toHaveLength(1);
+    expect(res.proposal.bots.length).toBeGreaterThanOrEqual(2);
+    expect(res.proposal.bots.length).toBeLessThanOrEqual(6);
+    for (const bot of res.proposal.bots) {
+      expect(bot.secrets_policy).toBe("ask_on_demand");
+      expect(bot.model_recommendation.background_role).toBe("uno_ai_fast");
+    }
+    expect(res.proposal.first_dialog.starter_doc.content).toContain("Ship Uno Work 2.0 Wave 2");
+    expect(res.proposal.first_dialog.welcome_message.html_block.html).toContain("window.uno");
+
+    // Also verify by_project team split creates project-dedicated bots
+    const byProj = buildFallbackOnboardingProposal({
+      ...req,
+      quiz: { ...req.quiz, team_split: "by_project" },
+    });
+    expect(byProj.bots.some((b) => b.name === "uno-project")).toBe(true);
+  });
+});

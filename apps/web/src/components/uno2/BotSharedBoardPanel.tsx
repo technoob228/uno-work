@@ -26,8 +26,10 @@ import {
 import { type FormEvent, useMemo, useState } from "react";
 
 import { cn } from "../../lib/utils";
+import { type BotReviewPanelTab, useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
 import { burstProgressMetrics, formatQueuePositionLabel } from "../../uno2/botBursts.logic";
 import { sanitizeHumanTaskText, useHumanTaskActions } from "../../uno2/humanTasksApi";
+import { useDeliverablesShelf } from "../../uno2/proactive/useProactive";
 import {
   formatFocusReviewStripLabel,
   partitionSharedBoard,
@@ -44,6 +46,7 @@ import { useBotMutations } from "../../uno2/useUno2Data";
 import { makeAppFile, useOptionalPreviewPane } from "../preview/PreviewPaneContext";
 import { toastManager } from "../ui/toast";
 import { BotBurstRowCard, BurstProgressBar, QueuePositionTag } from "./BotBurstCard";
+import { DeliverablesShelfPanel } from "./DeliverablesShelfPanel";
 import { BotMonogram, QuietButton, StatusDot, TextAction } from "./uno2Layout";
 import { absoluteUrl } from "./usePanelOpener";
 
@@ -452,6 +455,10 @@ function ActiveBoardCompactList(props: {
 export function SharedBoardViewBody(props: {
   readonly board: AccountSharedBoard;
   readonly bots: readonly BotProfile[];
+  readonly activeTab?: BotReviewPanelTab;
+  readonly deliverablesCount?: number;
+  readonly onChangeTab?: (tab: BotReviewPanelTab) => void;
+  readonly deliverablesNode?: import("react").ReactNode;
   readonly returnLabel?: string | undefined;
   readonly onReturnToFocus: () => void;
   readonly onOpenChat: (botId: string, taskId?: string) => void;
@@ -464,6 +471,7 @@ export function SharedBoardViewBody(props: {
   );
   const reviewCount = partitioned.reviewTasks.length + partitioned.reviewBursts.length;
   const activeCount = partitioned.activeTasks.length + partitioned.activeBursts.length;
+  const activeTab: BotReviewPanelTab = props.activeTab ?? "review";
 
   return (
     <div
@@ -471,12 +479,54 @@ export function SharedBoardViewBody(props: {
       data-testid="bot-shared-board-panel"
     >
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-4 py-2.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <h3 className="truncate text-[0.8125rem] font-semibold text-foreground">Приёмка</h3>
-          <span className="shrink-0 rounded-md bg-muted px-1.5 py-px text-2xs text-muted-foreground">
-            Все боты
-          </span>
+        <div
+          className="flex min-w-0 items-center gap-1"
+          role="tablist"
+          aria-label="Приёмка и полка Готовое"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "review"}
+            data-testid="right-panel-tab-review"
+            onClick={() => props.onChangeTab?.("review")}
+            className={cn(
+              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[0.8125rem] transition-colors",
+              activeTab === "review"
+                ? "bg-muted font-semibold text-foreground"
+                : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+            )}
+          >
+            <span>Приёмка</span>
+            <span className="shrink-0 rounded-md bg-background/80 px-1.5 py-px text-2xs font-normal text-muted-foreground">
+              Все боты
+            </span>
+          </button>
+
+          {props.onChangeTab ? (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "deliverables"}
+              data-testid="right-panel-tab-deliverables"
+              onClick={() => props.onChangeTab?.("deliverables")}
+              className={cn(
+                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[0.8125rem] transition-colors",
+                activeTab === "deliverables"
+                  ? "bg-muted font-semibold text-foreground"
+                  : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+              )}
+            >
+              <span>Готовое</span>
+              {props.deliverablesCount && props.deliverablesCount > 0 ? (
+                <span className="shrink-0 rounded-md bg-background/80 px-1.5 py-px text-2xs tabular-nums text-muted-foreground">
+                  {props.deliverablesCount}
+                </span>
+              ) : null}
+            </button>
+          ) : null}
         </div>
+
         <TextAction
           onClick={props.onReturnToFocus}
           data-testid="board-return-to-focus"
@@ -492,72 +542,81 @@ export function SharedBoardViewBody(props: {
         </TextAction>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5">
-        <section data-testid="shared-board-review-section">
-          <div className="mb-2 flex items-center gap-1.5 px-0.5">
-            <h4 className="text-2xs font-medium tracking-wider text-muted-foreground uppercase">
-              Ждут приёмки
-            </h4>
-            {reviewCount > 0 ? (
-              <span className="text-2xs tabular-nums text-muted-foreground/80">{reviewCount}</span>
-            ) : null}
-          </div>
-          {reviewCount === 0 ? (
-            <p
-              className="rounded-xl border border-dashed border-border/70 px-3 py-3 text-xs text-muted-foreground"
-              data-testid="board-review-empty"
-            >
-              Всё разобрано — приёмка пуста
-            </p>
-          ) : (
-            <div className="flex flex-col gap-2">
-              {partitioned.reviewBursts.map((burst) => (
-                <BoardReviewBurstCard
-                  key={`rev-burst:${burst.bot_id}:${burst.burst_id}`}
-                  burst={burst}
-                  botProfile={botById.get(burst.bot_id)}
-                  onOpenChat={props.onOpenChat}
-                />
-              ))}
-              {partitioned.reviewTasks.map((task) => (
-                <BoardReviewTaskCard
-                  key={`rev-task:${task.bot_id}:${task.task_id}`}
-                  task={task}
-                  botProfile={botById.get(task.bot_id)}
-                  onOpenChat={props.onOpenChat}
-                  onOpenArtifact={props.onOpenArtifact}
-                />
-              ))}
+      {activeTab === "deliverables" && props.deliverablesNode ? (
+        props.deliverablesNode
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5">
+          <section data-testid="shared-board-review-section">
+            <div className="mb-2 flex items-center gap-1.5 px-0.5">
+              <h4 className="text-2xs font-medium tracking-wider text-muted-foreground uppercase">
+                Ждут приёмки
+              </h4>
+              {reviewCount > 0 ? (
+                <span className="text-2xs tabular-nums text-muted-foreground/80">
+                  {reviewCount}
+                </span>
+              ) : null}
             </div>
-          )}
-        </section>
+            {reviewCount === 0 ? (
+              <p
+                className="rounded-xl border border-dashed border-border/70 px-3 py-3 text-xs text-muted-foreground"
+                data-testid="board-review-empty"
+              >
+                Всё разобрано — приёмка пуста
+              </p>
+            ) : (
+              <div className="flex flex-col gap-2">
+                {partitioned.reviewBursts.map((burst) => (
+                  <BoardReviewBurstCard
+                    key={`rev-burst:${burst.bot_id}:${burst.burst_id}`}
+                    burst={burst}
+                    botProfile={botById.get(burst.bot_id)}
+                    onOpenChat={props.onOpenChat}
+                  />
+                ))}
+                {partitioned.reviewTasks.map((task) => (
+                  <BoardReviewTaskCard
+                    key={`rev-task:${task.bot_id}:${task.task_id}`}
+                    task={task}
+                    botProfile={botById.get(task.bot_id)}
+                    onOpenChat={props.onOpenChat}
+                    onOpenArtifact={props.onOpenArtifact}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
 
-        <section
-          className="mt-5 border-t border-border/60 pt-4"
-          data-testid="shared-board-active-section"
-        >
-          <div className="mb-2 flex items-center gap-1.5 px-0.5">
-            <h4 className="text-2xs font-medium tracking-wider text-muted-foreground uppercase">
-              Идут сейчас (все боты)
-            </h4>
-            {activeCount > 0 ? (
-              <span className="text-2xs tabular-nums text-muted-foreground/80">{activeCount}</span>
-            ) : null}
-          </div>
-          <ActiveBoardCompactList
-            activeTasks={partitioned.activeTasks}
-            activeBursts={partitioned.activeBursts}
-            botById={botById}
-            onOpenChat={props.onOpenChat}
-          />
-        </section>
-      </div>
+          <section
+            className="mt-5 border-t border-border/60 pt-4"
+            data-testid="shared-board-active-section"
+          >
+            <div className="mb-2 flex items-center gap-1.5 px-0.5">
+              <h4 className="text-2xs font-medium tracking-wider text-muted-foreground uppercase">
+                Идут сейчас (все боты)
+              </h4>
+              {activeCount > 0 ? (
+                <span className="text-2xs tabular-nums text-muted-foreground/80">
+                  {activeCount}
+                </span>
+              ) : null}
+            </div>
+            <ActiveBoardCompactList
+              activeTasks={partitioned.activeTasks}
+              activeBursts={partitioned.activeBursts}
+              botById={botById}
+              onOpenChat={props.onOpenChat}
+            />
+          </section>
+        </div>
+      )}
     </div>
   );
 }
 
 /**
  * Connected Review & Shared Board view mounted inside the right panel (`PreviewPane`).
+ * Includes the calm «Готовое» (Deliverables Shelf) tab right alongside «Приёмка · Все боты».
  */
 export function BotSharedBoardPanel(props: {
   readonly returnLabel?: string | undefined;
@@ -566,6 +625,9 @@ export function BotSharedBoardPanel(props: {
   const navigate = useNavigate();
   const pane = useOptionalPreviewPane();
   const { board, bots } = useAccountSharedBoard();
+  const activeTab = useBotReviewPanelStore((s) => s.tab);
+  const setTab = useBotReviewPanelStore((s) => s.setTab);
+  const deliverablesCountQuery = useDeliverablesShelf({ reviewed: false, limit: 50 });
 
   const handleOpenChat = (targetBotId: string, taskId?: string) => {
     props.onReturnToFocus();
@@ -587,6 +649,10 @@ export function BotSharedBoardPanel(props: {
     <SharedBoardViewBody
       board={board}
       bots={bots}
+      activeTab={activeTab}
+      deliverablesCount={deliverablesCountQuery.data?.unreviewed_count ?? 0}
+      onChangeTab={setTab}
+      deliverablesNode={<DeliverablesShelfPanel onCloseOverlay={props.onReturnToFocus} />}
       returnLabel={props.returnLabel}
       onReturnToFocus={props.onReturnToFocus}
       onOpenChat={handleOpenChat}

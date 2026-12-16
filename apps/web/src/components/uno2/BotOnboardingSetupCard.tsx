@@ -21,12 +21,7 @@ import { useWorkConnectors } from "../../uno2/useUno2Data";
 import { toastManager } from "../ui/toast";
 import { AiRolePicker, botDefaultPick, modelSaveErrorText } from "./AiModelPicker";
 import { computerAllowed, toggleComputerAccess } from "./botProfile.logic";
-import {
-  buildBotConnectorChoices,
-  Chip,
-  ProjectChips,
-  useSaveBot,
-} from "./BotSettingsChoices";
+import { buildBotConnectorChoices, Chip, ProjectChips, useSaveBot } from "./BotSettingsChoices";
 import { TextAction } from "./uno2Layout";
 
 export function BotOnboardingSetupCard(props: {
@@ -55,14 +50,19 @@ export function BotOnboardingSetupCard(props: {
     const id = botHandIdForComputer(comp);
     return id ? [id] : [];
   });
-  const nonCloudBlockedIds = new Set(
+  const personalMacHandIds = computers
+    .filter((comp) => classifyComputerForBot(comp) === "personal_mac")
+    .flatMap((comp) => {
+      const id = botHandIdForComputer(comp);
+      return id ? [id] : [];
+    });
+  const localOnlyBlockedIds = new Set(
     computers
-      .filter((comp) => classifyComputerForBot(comp) !== "cloud")
+      .filter((comp) => classifyComputerForBot(comp) === "local_only")
       .flatMap((comp) => [
         comp.id,
         `computer:${comp.id}`,
         ...(comp.environmentId ? [comp.environmentId, `computer:${comp.environmentId}`] : []),
-        ...(comp.aliasIds ?? []).flatMap((alias) => [alias, `computer:${alias}`]),
       ]),
   );
 
@@ -177,9 +177,15 @@ export function BotOnboardingSetupCard(props: {
                           entry,
                         );
                       const sanitized = bot.allowed_computers.filter(
-                        (entry) => !nonCloudBlockedIds.has(entry) && !isLocalUuid(entry),
+                        (entry) => !localOnlyBlockedIds.has(entry) && !isLocalUuid(entry),
                       );
-                      const next = toggleComputerAccess(sanitized, cloudHandIds, handId, !on);
+                      const next = toggleComputerAccess(
+                        sanitized,
+                        cloudHandIds,
+                        handId,
+                        !on,
+                        personalMacHandIds,
+                      );
                       void save({ allowed_computers: next });
                     }}
                     testId={`bot-onboarding-computer-${computer.id}`}
