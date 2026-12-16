@@ -170,21 +170,20 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
         </SidebarContent>
 
         <div
-          className="flex shrink-0 items-center gap-1 border-t border-border/60 px-[var(--sidebar-content-inset)] py-1.5"
+          className="flex shrink-0 flex-col gap-0.5 overflow-hidden border-t border-border/60 px-[var(--sidebar-content-inset)] py-1.5"
           data-testid="settings-nav-footer"
         >
-          <button
-            type="button"
-            onClick={handleBackClick}
-            data-testid="settings-nav-back"
-            className={cn(SIDEBAR_ROW_CLASS, "flex-1", sidebarRowStateClass(false))}
+          <label
+            className={cn(
+              SIDEBAR_ROW_CLASS,
+              sidebarRowStateClass(false),
+              "justify-between text-muted-foreground",
+            )}
           >
-            <ArrowLeftIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate">Back</span>
-          </button>
-          <label className="inline-flex h-[var(--uno-row-h,2rem)] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs text-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-foreground">
-            <CodeIcon aria-hidden className="size-4" />
-            <span>Dev mode</span>
+            <span className="flex min-w-0 items-center gap-2.5">
+              <CodeIcon aria-hidden className="size-4 shrink-0" />
+              <span className="truncate">Dev mode</span>
+            </span>
             <Switch
               checked={devMode}
               onCheckedChange={(value) => setDevMode(Boolean(value))}
@@ -192,6 +191,15 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
               data-testid="settings-sidebar-dev-mode"
             />
           </label>
+          <button
+            type="button"
+            onClick={handleBackClick}
+            data-testid="settings-nav-back"
+            className={cn(SIDEBAR_ROW_CLASS, sidebarRowStateClass(false))}
+          >
+            <ArrowLeftIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate">Back</span>
+          </button>
         </div>
       </>
     );
