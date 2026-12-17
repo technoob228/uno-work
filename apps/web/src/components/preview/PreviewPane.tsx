@@ -620,7 +620,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
     return list;
   }, [active, keepAliveIds, liveTabsMap, paneVisible]);
 
-  const handleReturnToFocus = useCallback(() => {
+  const handleCloseReview = useCallback(() => {
     const shouldClosePane = openedPaneWithReview;
     closeReview();
     if (shouldClosePane) setOpen(false);
@@ -1027,7 +1027,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
         {showBotReview ? (
           <BotSharedBoardPanel
             returnLabel={underlyingTab?.name}
-            onReturnToFocus={handleReturnToFocus}
+            onClose={handleCloseReview}
           />
         ) : null}
         {showLauncher ? (

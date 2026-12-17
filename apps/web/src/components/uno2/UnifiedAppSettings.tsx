@@ -96,6 +96,8 @@ export function UnifiedAppSettings(props: { readonly tab: AppSettingsTab }) {
   const devMode = useDevMode();
   const plugins = useFeatureFlag("plugins");
   const browserCompanion = useFeatureFlag("browserCompanion");
+  // Waits for the uno-proactive service (Misha 17.12: off until it is live).
+  const proactivity = useFeatureFlag("proactivity");
   const tabs = appSettingsTabs({ plugins, browserCompanion });
   const tab = tabs.some((candidate) => candidate.id === props.tab) ? props.tab : "general";
 
@@ -130,12 +132,12 @@ export function UnifiedAppSettings(props: { readonly tab: AppSettingsTab }) {
       ) : (
         <>
           <GeneralSettingsPanel simple={!devMode} embedded part="essentials" />
-          <ProactivitySettingsSection />
+          {proactivity ? <ProactivitySettingsSection /> : null}
           <Uno2Section label="Workspace setup" testId="settings-app-workspace-setup">
             <Uno2Row
               variant="setting"
               title="AI workspace setup"
-              description="Run the 4-step wizard again to add new projects, connectors, or bots without removing existing ones."
+              description="Run the setup wizard again to add projects, connectors or bots. Nothing you have is removed."
               trailing={
                 <QuietButton
                   data-testid="settings-rerun-onboarding"

@@ -1,6 +1,7 @@
 /**
  * Proactive Settings Panel (`ProactivitySettingsSection`) mounted inside
- * Settings → App → General.
+ * Settings → App → General, only with the `proactivity` feature flag on
+ * (off by default: the uno-proactive service is not live yet).
  *
  * Clean, calm controls for:
  *   - Morning Brief hour (or Off)
@@ -28,7 +29,7 @@ import { toastManager } from "../ui/toast";
 import { Uno2Row, Uno2Section } from "./uno2Layout";
 
 const BRIEF_HOUR_OPTIONS = [
-  { value: "off", label: "Выкл" },
+  { value: "off", label: "Off" },
   { value: "7", label: "07:00" },
   { value: "8", label: "08:00" },
   { value: "9", label: "09:00" },
@@ -41,11 +42,11 @@ const QUIET_HOURS_OPTIONS = [
   { value: "22:30-08:30", label: "22:30 – 08:30" },
   { value: "23:00-08:00", label: "23:00 – 08:00" },
   { value: "21:00-09:00", label: "21:00 – 09:00" },
-  { value: "00:00-00:00", label: "Выкл" },
+  { value: "00:00-00:00", label: "Off" },
 ] as const;
 
 export const PROACTIVE_REASSURANCE_TEXT =
-  "Фон работает на отдельной быстрой модели Uno AI и не тратит лимиты Claude / ChatGPT / Antigravity";
+  "Runs on a separate fast Uno AI model and never uses your Claude, ChatGPT or Antigravity limits";
 
 export function ProactivitySettingsSection() {
   const settingsQuery = useProactiveSettings();
@@ -67,20 +68,20 @@ export function ProactivitySettingsSection() {
 
   const primaryBotId = settings?.primary_bot_id || bots[0]?.id || "";
   const primaryBotLabel =
-    bots.find((b) => b.id === primaryBotId)?.name ?? (bots[0]?.name || "Главный бот");
+    bots.find((b) => b.id === primaryBotId)?.name ?? (bots[0]?.name || "Main bot");
 
   const save = (patch: Parameters<typeof update.mutateAsync>[0]) => {
     void update.mutateAsync(patch).catch(() => {
-      toastManager.add({ type: "error", title: "Не удалось сохранить настройки проактивности" });
+      toastManager.add({ type: "error", title: "Couldn't save proactivity settings" });
     });
   };
 
   return (
-    <Uno2Section label="Проактивность и сводки" testId="settings-proactivity-section">
+    <Uno2Section label="Proactivity" testId="settings-proactivity-section">
       <Uno2Row
         variant="setting"
-        title="Утренний бриф"
-        description="Единая короткая сводка по всем ботам, если за ночь появилось что-то важное."
+        title="Morning brief"
+        description="One short summary across your bots when something important came in overnight."
         trailing={
           <Select
             value={briefValue}
@@ -99,7 +100,7 @@ export function ProactivitySettingsSection() {
           >
             <SelectTrigger
               className="w-full sm:w-44"
-              aria-label="Время утреннего брифа"
+              aria-label="Morning brief time"
               data-testid="proactivity-brief-hour"
             >
               <SelectValue>{briefLabel}</SelectValue>
@@ -117,8 +118,8 @@ export function ProactivitySettingsSection() {
 
       <Uno2Row
         variant="setting"
-        title="Тихие часы"
-        description="Несрочные сообщения от ботов складываются в Приёмку и не отвлекают."
+        title="Quiet hours"
+        description="Non-urgent bot messages wait in Review instead of pinging you."
         trailing={
           <Select
             value={quietKey}
@@ -131,7 +132,7 @@ export function ProactivitySettingsSection() {
           >
             <SelectTrigger
               className="w-full sm:w-44"
-              aria-label="Тихие часы"
+              aria-label="Quiet hours"
               data-testid="proactivity-quiet-hours"
             >
               <SelectValue>{quietLabel}</SelectValue>
@@ -150,8 +151,8 @@ export function ProactivitySettingsSection() {
       {bots.length > 0 ? (
         <Uno2Row
           variant="setting"
-          title="Главный бот для сводок"
-          description="В поток этого бота приходит утренний бриф и общий дайджест команды."
+          title="Main bot for summaries"
+          description="The morning brief and the daily digest go to this bot's chat."
           trailing={
             <Select
               value={primaryBotId}
@@ -162,7 +163,7 @@ export function ProactivitySettingsSection() {
             >
               <SelectTrigger
                 className="w-full sm:w-44"
-                aria-label="Главный бот"
+                aria-label="Main bot"
                 data-testid="proactivity-primary-bot"
               >
                 <SelectValue>{primaryBotLabel}</SelectValue>
@@ -181,13 +182,13 @@ export function ProactivitySettingsSection() {
 
       <Uno2Row
         variant="setting"
-        title="Дублировать утренний бриф в Telegram"
-        description="Отправлять короткую копию утренней сводки в подключённый Telegram главного бота."
+        title="Also send the brief to Telegram"
+        description="A short copy goes to the main bot's Telegram."
         trailing={
           <Switch
             checked={Boolean(settings?.telegram_brief_enabled)}
             disabled={update.isPending}
-            aria-label="Дублировать утренний бриф в Telegram"
+            aria-label="Also send the brief to Telegram"
             data-testid="proactivity-telegram-digest"
             onCheckedChange={(checked) => save({ telegram_brief_enabled: Boolean(checked) })}
           />

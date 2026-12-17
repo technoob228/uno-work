@@ -1,17 +1,17 @@
 /**
  * Review & Launch Screen (Final step of Canonical Onboarding & Auto-Setup).
  *
- * - Sticky summary bar: "1 главный + N профильных · M проектов" + Primary CTA
- *   "Запустить пространство".
+ * - Sticky summary bar: "1 main + N specialist bots · M projects" + Primary CTA
+ *   "Launch workspace".
  * - Bot cards (1 Main locked ON + up to 5 Specialists toggleable) with the 2
  *   primary choices ALWAYS visible upfront in the card header:
  *     1) Model Picker (`AiRolePicker`)
  *     2) Desktop Shortcut key-capture pill (hidden on Web, live conflict check)
  * - Expandable per-bot editor: Name, Role, Projects, Environments, Connectors,
- *   Secret policy badge (`Запрос по требованию · 0 секретов скопировано`),
+ *   Secret policy badge (`Secrets on request · none copied`),
  *   Starter routines.
  * - Projects (Auto-Unigit) checklist + Starter Workspace preview (Pinned items
- *   & Starter Widgets) + "Что было прочитано" audit modal.
+ *   & Starter Widgets) + "What was read" audit modal.
  *
  * Zero colored side stripes; Light & Dark theme ready.
  *
@@ -108,7 +108,7 @@ function ShortcutCapturePill(props: {
         type="button"
         role="switch"
         aria-checked={recording}
-        aria-label={`Горячая клавиша для ${props.botName}`}
+        aria-label={`Shortcut for ${props.botName}`}
         data-testid={props.testId}
         onClick={() => setRecording((prev) => !prev)}
         onBlur={() => setRecording(false)}
@@ -123,20 +123,20 @@ function ShortcutCapturePill(props: {
       >
         <KeyboardIcon className="size-3 shrink-0" />
         {recording ? (
-          <span>Нажмите клавиши…</span>
+          <span>Press keys…</span>
         ) : props.value ? (
           <Kbd>{props.value}</Kbd>
         ) : (
-          <span>Нет</span>
+          <span>None</span>
         )}
       </button>
       {props.hasConflict ? (
         <span
           className="inline-flex items-center gap-1 text-2xs text-warning-foreground"
-          title="Такое же сочетание выбрано для другого бота"
+          title="Another bot uses this shortcut"
         >
           <TriangleAlertIcon className="size-3" />
-          Конфликт
+          In use
         </span>
       ) : null}
     </div>
@@ -186,7 +186,7 @@ function ProposedBotCard(props: {
                 </span>
                 {bot.is_main ? (
                   <span className="rounded-md border border-border bg-muted/50 px-1.5 py-px text-2xs font-medium text-muted-foreground">
-                    Главный
+                    Main
                   </span>
                 ) : null}
               </div>
@@ -196,12 +196,12 @@ function ProposedBotCard(props: {
 
           <div className="flex items-center gap-3">
             {bot.is_main ? (
-              <span className="text-2xs text-muted-foreground">Обязательный</span>
+              <span className="text-2xs text-muted-foreground">Required</span>
             ) : (
               <Switch
                 checked={override.included}
                 onCheckedChange={(checked) => props.onUpdate({ included: Boolean(checked) })}
-                aria-label={`Включить бота ${override.name}`}
+                aria-label={`Include ${override.name}`}
                 data-testid={`review-bot-toggle-${bot.temp_id}`}
               />
             )}
@@ -212,7 +212,7 @@ function ProposedBotCard(props: {
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/25 px-3 py-2">
           <div className="flex flex-wrap items-center gap-4">
             <div className="flex items-center gap-2">
-              <span className="text-2xs font-medium text-muted-foreground">Модель:</span>
+              <span className="text-2xs font-medium text-muted-foreground">Model:</span>
               <AiRolePicker
                 role="work"
                 slot={activeSlot}
@@ -225,7 +225,7 @@ function ProposedBotCard(props: {
 
             {props.showDesktopShortcuts ? (
               <div className="flex items-center gap-2">
-                <span className="text-2xs font-medium text-muted-foreground">Вызов:</span>
+                <span className="text-2xs font-medium text-muted-foreground">Shortcut:</span>
                 <ShortcutCapturePill
                   botName={override.name}
                   value={override.shortcut}
@@ -243,7 +243,7 @@ function ProposedBotCard(props: {
             data-testid={`review-bot-expand-${bot.temp_id}`}
             className="text-xs"
           >
-            <span>{expanded ? "Свернуть" : "Детали"}</span>
+            <span>{expanded ? "Hide" : "Details"}</span>
             <ChevronDownIcon className={cn("transition-transform", expanded && "rotate-180")} />
           </TextAction>
         </div>
@@ -259,7 +259,7 @@ function ProposedBotCard(props: {
             </span>
           ))}
           <span className="rounded-full border border-border bg-muted/35 px-2 py-0.5">
-            Uno cloud (эфемерные ВМ)
+            Uno cloud (temporary VMs)
           </span>
           {override.connectors.map((conn) => (
             <span
@@ -271,7 +271,7 @@ function ProposedBotCard(props: {
           ))}
           <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/35 px-2 py-0.5">
             <ShieldCheckIcon className="size-3" />
-            Секреты по запросу · 0 скопировано
+            Secrets on request · none copied
           </span>
           {bot.starter_schedules
             .filter((s) => s.enabled)
@@ -291,27 +291,27 @@ function ProposedBotCard(props: {
         <div className="flex flex-col gap-3 border-t border-border/70 px-4 py-3.5 text-xs">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="flex flex-col gap-1">
-              <span className="text-2xs font-medium text-muted-foreground">Имя бота</span>
+              <span className="text-2xs font-medium text-muted-foreground">Name</span>
               <Input
                 value={override.name}
                 onChange={(e) => props.onUpdate({ name: e.target.value })}
-                aria-label="Имя бота"
+                aria-label="Bot name"
                 data-testid={`review-bot-name-${bot.temp_id}`}
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-2xs font-medium text-muted-foreground">Роль</span>
+              <span className="text-2xs font-medium text-muted-foreground">Role</span>
               <Input
                 value={override.role}
                 onChange={(e) => props.onUpdate({ role: e.target.value })}
-                aria-label="Роль бота"
+                aria-label="Bot role"
                 data-testid={`review-bot-role-${bot.temp_id}`}
               />
             </label>
           </div>
           {bot.duties.length > 0 ? (
             <div>
-              <div className="text-2xs font-medium text-muted-foreground">Обязанности</div>
+              <div className="text-2xs font-medium text-muted-foreground">Duties</div>
               <ul className="mt-1 list-disc space-y-0.5 pl-4 text-muted-foreground">
                 {bot.duties.map((duty) => (
                   <li key={duty}>{duty}</li>
@@ -362,26 +362,22 @@ export function StepReviewLaunch(props: {
       <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/95 px-4 py-3 backdrop-blur-sm">
         <div className="min-w-0">
           <div className="text-sm font-semibold text-foreground" data-testid="review-summary-title">
-            1 главный + {specialistCount}{" "}
-            {specialistCount === 1
-              ? "профильный бот"
-              : specialistCount < 5
-                ? "профильных бота"
-                : "профильных ботов"}
+            1 main + {specialistCount}{" "}
+            {specialistCount === 1 ? "specialist bot" : "specialist bots"}
             {props.proposal.projects.length > 0
-              ? ` · ${includedProjectsCount} ${includedProjectsCount === 1 ? "проект" : "проектов"}`
+              ? ` · ${includedProjectsCount} ${includedProjectsCount === 1 ? "project" : "projects"}`
               : ""}
           </div>
           <p className="mt-0.5 text-xs text-muted-foreground">
             {props.launching && props.applyProgress
               ? `${props.applyProgress.label} (${props.applyProgress.completedSteps}/${props.applyProgress.totalSteps})`
-              : "Всё создаётся в обычных настройках — любого бота и виджет можно изменить позже."}
+              : "These are normal settings. You can change any bot or widget later."}
           </p>
         </div>
         <div className="flex items-center gap-2">
           <TextAction onClick={() => setAuditOpen(true)} data-testid="review-open-audit">
             <EyeIcon />
-            Что прочитано
+            What was read
           </TextAction>
           <PrimaryButton
             disabled={props.launching}
@@ -389,7 +385,7 @@ export function StepReviewLaunch(props: {
             data-testid="onboarding-launch-workspace"
           >
             <RocketIcon />
-            {props.launching ? "Запускаем…" : "Запустить пространство"}
+            {props.launching ? "Launching…" : "Launch workspace"}
           </PrimaryButton>
         </div>
       </div>
@@ -398,10 +394,12 @@ export function StepReviewLaunch(props: {
       <section className="flex flex-col gap-3" data-testid="review-bots-list">
         <div className="flex items-center justify-between px-1">
           <h3 className="text-2xs font-medium tracking-wider text-muted-foreground uppercase">
-            Команда ботов
+            Bots
           </h3>
           <span className="text-xs text-muted-foreground">
-            Модель и быстрый вызов настраиваются сразу
+            {showDesktopShortcuts
+              ? "Pick a model and shortcut for each bot"
+              : "Pick a model for each bot"}
           </span>
         </div>
         {props.proposal.bots.map((bot) => {
@@ -426,15 +424,14 @@ export function StepReviewLaunch(props: {
       {/* Projects (Auto-Unigit) Strip */}
       {props.proposal.projects.length > 0 ? (
         <Uno2Section
-          label="Проекты (Auto-Unigit)"
-          aside="Синхронизация без .env"
+          label="Projects to sync"
+          aside="Without .env files"
           testId="review-projects-section"
         >
           <div className="flex flex-col gap-2.5 px-4 py-3.5">
             <p className="text-xs text-muted-foreground">
-              Отмеченные проекты подключатся к автоматической синхронизации Unigit. Файлы{" "}
-              <code>.env</code> и ключи остаются локально и запрашиваются безопасно только когда
-              реально нужны в задаче.
+              Checked projects sync automatically. <code>.env</code> files and keys stay local; bots
+              ask for them only when a task needs them.
             </p>
             <div className="flex flex-col gap-2">
               {props.proposal.projects.map((project) => {
@@ -461,7 +458,7 @@ export function StepReviewLaunch(props: {
                       </div>
                     </div>
                     <span className="shrink-0 text-2xs text-muted-foreground">
-                      Секреты по запросу
+                      Secrets on request
                     </span>
                   </label>
                 );
@@ -472,12 +469,12 @@ export function StepReviewLaunch(props: {
       ) : null}
 
       {/* Starter Workspace Preview (Pins + Starter Widgets) */}
-      <Uno2Section label="Стартовый интерфейс" testId="review-workspace-section">
+      <Uno2Section label="Starter layout" testId="review-workspace-section">
         <div className="grid grid-cols-1 gap-4 px-4 py-3.5 sm:grid-cols-2">
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
               <PinIcon className="size-3.5 text-muted-foreground" />
-              <span>Закреплённые артефакты</span>
+              <span>Pinned</span>
             </div>
             {props.proposal.workspace_ui.pinned_items.map((pin, idx) => {
               const key = pin.doc_key ?? pin.path ?? `${pin.kind}:${idx}`;
@@ -505,7 +502,7 @@ export function StepReviewLaunch(props: {
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
               <LayoutGridIcon className="size-3.5 text-muted-foreground" />
-              <span>Стартовые виджеты Home</span>
+              <span>Home widgets</span>
             </div>
             {props.proposal.workspace_ui.starter_widgets.map((widget, idx) => {
               const key = widget.html_doc?.key ?? `${widget.block_type}:${idx}`;
@@ -529,7 +526,7 @@ export function StepReviewLaunch(props: {
                         onClick={() => setPreviewWidgetKey(showingPreview ? null : key)}
                         className="h-6 px-2 text-2xs"
                       >
-                        {showingPreview ? "Скрыть" : "Превью"}
+                        {showingPreview ? "Hide" : "Preview"}
                       </QuietButton>
                     ) : null}
                   </div>

@@ -1,24 +1,20 @@
 /**
- * React Query hooks for Wave 2 Proactivity:
+ * React Query hooks for Wave 2 Proactivity (behind the `proactivity` feature
+ * flag, off by default — the uno-proactive service is not live yet):
  * - `useProactiveSettings` / `useUpdateProactiveSettings`
- * - `useFocusMode` (calm «Фокус» header toggle with live remaining countdown)
- * - `useDeliverablesShelf` / `useMarkDeliverableReviewed` (Полка «Готовое»)
+ * - `useDeliverablesShelf` / `useMarkDeliverableReviewed` (the Ready shelf)
  * - `useWhileYouWereAway` (1-line Home summary with silent fallback)
  *
  * @module uno2/proactive/useProactive
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { useAccountSharedBoard } from "../sharedBoardApi";
 import { getSharedProactiveClient } from "./proactiveClient";
 import {
   type AwaySummary,
   type DeliverablesFilter,
-  focusPresetToRequest,
-  type FocusModePreset,
-  formatFocusRemaining,
-  isFocusModeActive,
   PROACTIVE_AWAY_DISMISSED_KEY,
   PROACTIVE_LAST_VISIT_KEY,
   type ProactiveSettingsPatch,
@@ -80,47 +76,7 @@ export function useUpdateProactiveSettings() {
   });
 }
 
-// ── Focus Mode («Фокус») ─────────────────────────────────────────────────────
-
-export function useFocusMode(options: { readonly enabled?: boolean } = {}) {
-  const queryClient = useQueryClient();
-  const settingsQuery = useProactiveSettings(options);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  const until = settingsQuery.data?.settings.focus_mode_until ?? null;
-  const active = isFocusModeActive(until, nowMs);
-
-  useEffect(() => {
-    if (!active) return;
-    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, [active]);
-
-  const mutation = useMutation({
-    mutationFn: (preset: FocusModePreset) =>
-      getSharedProactiveClient().setFocusMode(focusPresetToRequest(preset)),
-    onSuccess: (result) => {
-      setNowMs(Date.now());
-      queryClient.setQueryData(proactiveQueryKeys.settings, {
-        settings: result.settings,
-        runtime: { focus_mode: result.focus_mode },
-        source: result.source,
-      });
-    },
-  });
-
-  const remainingLabel = useMemo(() => formatFocusRemaining(until, nowMs), [until, nowMs]);
-
-  return {
-    active,
-    until,
-    remainingLabel,
-    isPending: mutation.isPending,
-    setFocus: (preset: FocusModePreset) => mutation.mutateAsync(preset),
-  };
-}
-
-// ── Deliverables Shelf (Полка «Готовое») ─────────────────────────────────────
+// ── Deliverables Shelf (Ready) ───────────────────────────────────────────────
 
 export function useDeliverablesShelf(
   filter: DeliverablesFilter = {},
@@ -147,7 +103,7 @@ export function useMarkDeliverableReviewed() {
   });
 }
 
-// ── While You Were Away («Пока тебя не было») ────────────────────────────────
+// ── While You Were Away ──────────────────────────────────────────────────────
 
 /** Captures the previous visit timestamp on mount and records the new visit cleanly. */
 function readAndBumpLastVisitIso(): string {
@@ -207,7 +163,7 @@ export function useWhileYouWereAway(options: { readonly enabled?: boolean } = {}
       running_count: board.active_count,
       new_deliverables_count: newDeliverables,
       has_updates: true,
-      headline: "Пока тебя не было",
+      headline: "While you were away",
       highlights: [],
       source: "fallback",
     };

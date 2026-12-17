@@ -17,7 +17,7 @@ import type { AccountSharedBoard, BotBurst, BotBurstDetailResponse, BotProfile }
 import { uno2QueryKeys, useAllBotTasksMap, useFluidBots } from "./useUno2Data";
 
 export {
-  formatFocusReviewStripLabel,
+  formatReviewStripLabel,
   partitionSharedBoard,
   synthesizeAccountSharedBoard,
 } from "./sharedBoard.logic";

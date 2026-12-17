@@ -24,7 +24,6 @@
     "apps/web/src/components/CommandPalette.tsx": 1,
     "apps/web/src/components/LegacySidebar.tsx": 1,
     "apps/web/src/components/newProject/NewProjectDialog.tsx": 1,
-    "apps/web/src/components/preview/PreviewPane.tsx": 1,
     "apps/web/src/components/settings/ConnectionsSettings.tsx": 1,
     "apps/web/src/components/Sidebar.tsx": 1,
     "apps/web/src/composerDraftStore.ts": 1,
@@ -88,7 +87,6 @@
   "eslint-plugin-react(iframe-missing-sandbox)": {
     "apps/web/src/components/files/openers/mediaOpeners.tsx": 1,
     "apps/web/src/components/preview/BrowserPane.tsx": 1,
-    "apps/web/src/components/preview/PreviewPane.tsx": 1,
     "apps/web/src/unoai/UnoAiView.tsx": 1
   },
   "eslint-plugin-react(jsx-no-constructed-context-values)": {
@@ -97,10 +95,9 @@
   "eslint-plugin-react(no-array-index-key)": {
     "apps/web/src/components/computer/home/ComputersOverview.tsx": 1,
     "apps/web/src/components/files/openers/officeOpeners.tsx": 6,
-    "apps/web/src/components/files/openers/SheetGrid.tsx": 2,
     "apps/web/src/components/files/openers/sheetOpeners.tsx": 1,
     "apps/web/src/components/preview/FileBrowser.tsx": 1,
-    "apps/web/src/components/preview/TableEditor.tsx": 3,
+    "apps/web/src/components/preview/TableEditor.tsx": 1,
     "apps/web/src/components/settings/ChatCopiesCleanup.tsx": 1,
     "apps/web/src/components/setup/steps/InstructionsStep.tsx": 5
   },

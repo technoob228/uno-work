@@ -192,10 +192,10 @@ describe("Home's Tasks", () => {
       running: 2,
       status: "running",
     });
-    expect(burstRow?.status_text).toBe("Залп: 2/4 готово");
+    expect(burstRow?.status_text).toBe("Batch: 2/4 done");
 
     const queuedRow = res.groups.in_progress.find((item) => item.id === "q1");
     expect(queuedRow?.queue_position).toBe(2);
-    expect(queuedRow?.status_text).toBe("В очереди #2");
+    expect(queuedRow?.status_text).toBe("Queued #2");
   });
 });

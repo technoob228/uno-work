@@ -55,8 +55,6 @@ import { useUnoAiArrivals } from "../../unoai/useUnoAiArrivals";
 import { useSidebarDRailVisible } from "../sidebar/sidebarDState";
 import { SidebarShowButton } from "../sidebar/SidebarShowButton";
 import { useDevMode } from "../../devMode";
-import { useFeatureFlag } from "../../hooks/useFeatureFlags";
-import { FocusModeToggle } from "../uno2/FocusModeToggle";
 
 /** What `/computer` (and `/` in Work 2.0) accepts: `routes/_chat.computer.tsx`. */
 interface HomeRouteSearch {
@@ -243,11 +241,6 @@ export function ComputerView() {
               <HouseIcon className="size-4 text-muted-foreground" />
               <span className="text-sm font-medium text-foreground">Home</span>
             </>
-          ) : null}
-          {unoWorkV2 && !look ? (
-            <div className="no-drag ms-auto flex items-center gap-1.5">
-              <FocusModeToggle />
-            </div>
           ) : null}
         </header>
 

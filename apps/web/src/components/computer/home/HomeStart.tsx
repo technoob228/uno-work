@@ -319,6 +319,8 @@ export function HomeStart({
   // 01.10: the simple start screen unless Dev mode is on. Work 2.0 has one
   // calm Home for everyone (Dev mode's extras live in Settings → Advanced).
   const v2 = useFeatureFlag("unoWorkV2");
+  // "While you were away" waits for the uno-proactive service (Misha 17.12: off).
+  const proactivity = useFeatureFlag("proactivity");
   const devMode = useDevMode();
   // The sidebar's Home count, item for item: Home's Needs you shows when it does.
   const needsYou = useUnifiedNeedsYouSummary({ bots: v2 });
@@ -919,7 +921,7 @@ export function HomeStart({
             </p>
           ) : null}
         </div>
-        {v2 && !layout.editing ? <WhileYouWereAwayStrip enabled /> : null}
+        {v2 && proactivity && !layout.editing ? <WhileYouWereAwayStrip enabled /> : null}
         {v2 || layout.editing || nextStep.step?.id === "pick_goal" ? null : (
           <HomeNextStepCard
             state={nextStep}

@@ -1,5 +1,5 @@
 /**
- * Step 2 of Canonical Onboarding: Execution Environments ("Где работают боты").
+ * Step 2 of Canonical Onboarding: Execution Environments ("Where bots work").
  *
  * - Ephemeral Uno VMs are ON by default (no opt-in permission switch) with a
  *   transparent Compute Pool bar: Monthly pool − Always-On reserved − Used =
@@ -61,18 +61,16 @@ function ComputePoolBar(props: { readonly pool: ComputePoolState }) {
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="flex items-center gap-2">
           <StatusDot tone="ok" />
-          <span className="text-sm font-medium text-foreground">
-            Эфемерные Uno ВМ включены автоматически
-          </span>
+          <span className="text-sm font-medium text-foreground">Temporary Uno VMs are on</span>
         </div>
         <span className="text-xs text-muted-foreground tabular-nums">
-          до {pool.ephemeral_concurrency_cap} параллельных задач
+          up to {pool.ephemeral_concurrency_cap} tasks at once
         </span>
       </div>
 
       <p className="text-xs leading-relaxed text-muted-foreground">
-        Для сборки, тестов и фоновых задач боты поднимают чистые облачные ВМ по требованию и сами
-        гасят их после завершения. Скрытый сервис авторизации ИИ не расходует ваш пул.
+        For builds, tests, and background tasks, bots start clean cloud VMs as needed and shut them
+        down when done.
       </p>
 
       <div className="flex flex-col gap-1.5">
@@ -81,31 +79,31 @@ function ComputePoolBar(props: { readonly pool: ComputePoolState }) {
             <div
               className="h-full bg-foreground/35 transition-all"
               style={{ width: `${reservedPct}%` }}
-              title={`Зарезервировано Always-On: ${pool.always_on_reserved_cu_hours} CU-ч`}
+              title={`Reserved for Always on: ${pool.always_on_reserved_cu_hours} CU-h`}
             />
           ) : null}
           {usedPct > 0 ? (
             <div
               className="h-full bg-primary transition-all"
               style={{ width: `${usedPct}%` }}
-              title={`Израсходовано в этом месяце: ${pool.used_cu_hours} CU-ч`}
+              title={`Used this month: ${pool.used_cu_hours} CU-h`}
             />
           ) : null}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs tabular-nums text-muted-foreground">
           <span>
-            Пул месяца:{" "}
-            <strong className="font-medium text-foreground">{pool.monthly_cu_hours} CU-ч</strong>
+            Monthly pool:{" "}
+            <strong className="font-medium text-foreground">{pool.monthly_cu_hours} CU-h</strong>
           </span>
           <span>
-            Always-On резерв:{" "}
+            Always on:{" "}
             <strong className="font-medium text-foreground">
-              −{pool.always_on_reserved_cu_hours} CU-ч
+              −{pool.always_on_reserved_cu_hours} CU-h
             </strong>
           </span>
           <span>
-            Свободно для эфемерных ВМ:{" "}
-            <strong className="font-medium text-foreground">{pool.free_cu_hours} CU-ч</strong>
+            Free for temporary VMs:{" "}
+            <strong className="font-medium text-foreground">{pool.free_cu_hours} CU-h</strong>
           </span>
         </div>
       </div>
@@ -118,7 +116,7 @@ function ComputePoolBar(props: { readonly pool: ComputePoolState }) {
               className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-0.5 text-2xs text-muted-foreground"
             >
               <span>{res.name}</span>
-              <span className="tabular-nums opacity-75">· {res.cu_hours_per_month} CU-ч</span>
+              <span className="tabular-nums opacity-75">· {res.cu_hours_per_month} CU-h</span>
             </span>
           ))}
         </div>
@@ -180,7 +178,7 @@ export function StepEnvironments(props: {
       setCopiedKey(true);
       window.setTimeout(() => setCopiedKey(false), 1800);
     } catch {
-      toastManager.add({ type: "error", title: "Не удалось скопировать команду" });
+      toastManager.add({ type: "error", title: "Couldn't copy the command" });
     }
   };
 
@@ -198,11 +196,11 @@ export function StepEnvironments(props: {
       setSshAdded((prev) => [...prev, `${res.label} (${res.host})`]);
       setSshHost("");
       setSshLabel("");
-      toastManager.add({ type: "success", title: `Сервер ${res.label} подключён` });
+      toastManager.add({ type: "success", title: `Server ${res.label} connected` });
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: "Не удалось подключить сервер",
+        title: "Couldn't connect the server",
         description: error instanceof Error ? error.message : String(error),
       });
     } finally {
@@ -217,26 +215,24 @@ export function StepEnvironments(props: {
     <div className="flex flex-col gap-6" data-testid="onboarding-step-environments">
       <div>
         <h2 className="text-lg font-semibold tracking-tight text-foreground">
-          Где работают ваши боты
+          Where your bots work
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          Облачные эфемерные ВМ уже готовы. Выберите компьютеры, с которых можно прочитать названия
-          проектов на шаге автонастройки.
+          Temporary cloud VMs are ready. Pick the computers where setup may read your project names.
         </p>
       </div>
 
-      <Uno2Section label="Облачные вычисления" testId="onboarding-ephemeral-section">
+      <Uno2Section label="Cloud compute" testId="onboarding-ephemeral-section">
         {poolQuery.isLoading ? (
-          <div className="flex flex-col gap-2 px-5 py-4" data-testid="onboarding-compute-pool-loading">
+          <div
+            className="flex flex-col gap-2 px-5 py-4"
+            data-testid="onboarding-compute-pool-loading"
+          >
             <div className="flex items-center gap-2">
               <StatusDot tone="ok" />
-              <span className="text-sm font-medium text-foreground">
-                Эфемерные Uno ВМ включены автоматически
-              </span>
+              <span className="text-sm font-medium text-foreground">Temporary Uno VMs are on</span>
             </div>
-            <p className="text-xs text-muted-foreground">
-              Загружаем параметры вычислительного пула…
-            </p>
+            <p className="text-xs text-muted-foreground">Loading the compute pool…</p>
           </div>
         ) : poolQuery.data && poolQuery.data.source === "live" ? (
           <ComputePoolBar pool={poolQuery.data} />
@@ -247,28 +243,25 @@ export function StepEnvironments(props: {
           >
             <div className="flex items-center gap-2">
               <StatusDot tone="ok" />
-              <span className="text-sm font-medium text-foreground">
-                Эфемерные Uno ВМ включены автоматически
-              </span>
+              <span className="text-sm font-medium text-foreground">Temporary Uno VMs are on</span>
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Для сборки, тестов и фоновых задач боты поднимают чистые облачные ВМ по требованию и
-              сами гасят их после завершения. Детализация CU-часов сейчас недоступна — она появится
-              в Настройках, когда сервер обновит баланс пула.
+              For builds, tests, and background tasks, bots start clean cloud VMs as needed and shut
+              them down when done. Compute hours will show in Settings once the pool updates.
             </p>
           </div>
         )}
       </Uno2Section>
 
       <Uno2Section
-        label="Ваши компьютеры и облачные машины"
+        label="Your computers"
         aside={
           <TextAction
             onClick={() => setConnectOpen(true)}
             data-testid="onboarding-add-computer-btn"
           >
             <PlusIcon />
-            Добавить Mac / сервер
+            Add Mac or server
           </TextAction>
         }
         testId="onboarding-computers-section"
@@ -280,11 +273,9 @@ export function StepEnvironments(props: {
                 <LaptopIcon />
               </Uno2IconTile>
             }
-            title="Личные компьютеры пока не подключены"
-            description="Вы можете работать полностью в облаке Uno или подключить свой Mac одной командой."
-            trailing={
-              <QuietButton onClick={() => setConnectOpen(true)}>Подключить Mac</QuietButton>
-            }
+            title="No computers connected yet"
+            description="Work fully in the Uno cloud, or connect your Mac with one command."
+            trailing={<QuietButton onClick={() => setConnectOpen(true)}>Connect Mac</QuietButton>}
           />
         ) : (
           <>
@@ -309,9 +300,7 @@ export function StepEnvironments(props: {
                         disabled={!comp.environmentId || comp.status !== "online"}
                         onCheckedChange={(val) => toggleScan(comp.id, Boolean(val))}
                       />
-                      <span>
-                        {comp.status === "online" ? "Учитывать в автонастройке" : "Офлайн"}
-                      </span>
+                      <span>{comp.status === "online" ? "Use in setup" : "Offline"}</span>
                     </label>
                   }
                 />
@@ -332,8 +321,8 @@ export function StepEnvironments(props: {
                   titleAddon={<StatusDot tone={comp.status === "online" ? "ok" : "off"} />}
                   description={
                     comp.alwaysOn
-                      ? "Облачная машина Uno · Always-On"
-                      : comp.detail || "Облачная машина Uno"
+                      ? "Uno cloud computer · Always on"
+                      : comp.detail || "Uno cloud computer"
                   }
                   trailing={
                     <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
@@ -342,9 +331,7 @@ export function StepEnvironments(props: {
                         disabled={!comp.environmentId || comp.status !== "online"}
                         onCheckedChange={(val) => toggleScan(comp.id, Boolean(val))}
                       />
-                      <span>
-                        {comp.status === "online" ? "Учитывать в автонастройке" : "Офлайн"}
-                      </span>
+                      <span>{comp.status === "online" ? "Use in setup" : "Offline"}</span>
                     </label>
                   }
                 />
@@ -363,19 +350,19 @@ export function StepEnvironments(props: {
           className="w-fit px-1"
         >
           <ChevronRightIcon className={cn("transition-transform", advancedOpen && "rotate-90")} />
-          <span>Дополнительно: свои SSH-серверы</span>
+          <span>Advanced: your own SSH servers</span>
         </TextAction>
 
         {advancedOpen ? (
-          <Uno2Section label="Внешние SSH-серверы" testId="onboarding-advanced-ssh-panel">
+          <Uno2Section label="SSH servers" testId="onboarding-advanced-ssh-panel">
             <div className="flex flex-col gap-4 px-5 py-4">
               {isElectron ? (
                 <SegmentedTabs
-                  label="Способ подключения SSH"
+                  label="How to connect"
                   testId="onboarding-ssh-tabs"
                   tabs={[
-                    { id: "direct" as const, label: "По IP и ключу Uno" },
-                    { id: "via_mac" as const, label: "Через подключённый Mac" },
+                    { id: "direct" as const, label: "IP and Uno key" },
+                    { id: "via_mac" as const, label: "Through your Mac" },
                   ]}
                   value={sshTab}
                   onChange={setSshTab}
@@ -385,14 +372,13 @@ export function StepEnvironments(props: {
               {sshTab === "via_mac" && isElectron ? (
                 <div className="flex flex-col gap-3 text-xs text-muted-foreground">
                   <p>
-                    {/* this-computer-ok: desktop only — via_mac tab is shown only in Electron */}
-                    Подключите серверы из локального <code>~/.ssh/config</code> через this Mac —
-                    подходит для хостов за корпоративным VPN.
+                    Add servers from your Mac&apos;s <code>~/.ssh/config</code>. Works for hosts
+                    behind a company VPN.
                   </p>
                   <div>
                     <QuietButton onClick={() => setViaMacModalOpen(true)}>
                       <TerminalIcon />
-                      Открыть список SSH-хостов
+                      Show SSH hosts
                     </QuietButton>
                   </div>
                 </div>
@@ -403,18 +389,18 @@ export function StepEnvironments(props: {
                 >
                   <div className="flex flex-col gap-1.5">
                     <span className="text-xs font-medium text-foreground">
-                      1. Добавьте публичный ключ Uno на сервер
+                      1. Add the Uno public key to the server
                     </span>
                     <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2">
                       <code className="min-w-0 flex-1 truncate text-2xs text-foreground">
-                        {sshKeyQuery.data?.install_command ?? "Загрузка ключа…"}
+                        {sshKeyQuery.data?.install_command ?? "Loading key…"}
                       </code>
                       <TextAction
                         onClick={() => void handleCopyCommand()}
                         data-testid="onboarding-copy-ssh-key"
                       >
                         {copiedKey ? <CheckIcon /> : <CopyIcon />}
-                        {copiedKey ? "Скопировано" : "Копировать"}
+                        {copiedKey ? "Copied" : "Copy"}
                       </TextAction>
                     </div>
                   </div>
@@ -423,40 +409,40 @@ export function StepEnvironments(props: {
                     <Input
                       value={sshHost}
                       onChange={(e) => setSshHost(e.target.value)}
-                      placeholder="IP или домен (например, 84.247.162.151)"
-                      aria-label="IP или хост"
+                      placeholder="IP or domain (e.g. 203.0.113.10)"
+                      aria-label="IP or host"
                       data-testid="onboarding-ssh-host"
                     />
                     <Input
                       value={sshLabel}
                       onChange={(e) => setSshLabel(e.target.value)}
-                      placeholder="Название (например, prod-eu)"
-                      aria-label="Название сервера"
+                      placeholder="Name (e.g. prod-eu)"
+                      aria-label="Server name"
                     />
                     <Input
                       value={sshUser}
                       onChange={(e) => setSshUser(e.target.value)}
-                      placeholder="Пользователь (root)"
-                      aria-label="SSH пользователь"
+                      placeholder="User (root)"
+                      aria-label="SSH user"
                     />
                     <Input
                       value={sshPort}
                       onChange={(e) => setSshPort(e.target.value)}
-                      placeholder="Порт (22)"
-                      aria-label="SSH порт"
+                      placeholder="Port (22)"
+                      aria-label="SSH port"
                     />
                   </div>
 
                   <div className="flex items-center justify-between gap-2 pt-1">
                     <span className="text-2xs text-muted-foreground">
-                      Пароли не запрашиваются — доступ только по SSH-ключу.
+                      No passwords. SSH key only.
                     </span>
                     <PrimaryButton
                       type="submit"
                       disabled={sshBusy || !sshHost.trim()}
                       data-testid="onboarding-ssh-submit"
                     >
-                      {sshBusy ? "Проверяем…" : "Подключить сервер"}
+                      {sshBusy ? "Checking…" : "Connect server"}
                     </PrimaryButton>
                   </div>
 

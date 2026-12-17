@@ -42,41 +42,41 @@ const ONBOARDING_CONNECTORS: readonly ConnectorRowSpec[] = [
   {
     id: "gmail",
     oauthProvider: "gmail",
-    title: "Gmail и Календарь",
-    description: "Утренние сводки по встречам, поиск писем и черновики ответов",
+    title: "Gmail & Calendar",
+    description: "Meeting summaries, email search, and reply drafts",
     icon: <MailIcon />,
   },
   {
     id: "google-drive",
     oauthProvider: "google-drive",
     title: "Google Drive",
-    description: "Чтение документов, таблиц и сохранение готовых отчётов",
+    description: "Read docs and sheets, save finished reports",
     icon: <HardDriveIcon />,
   },
   {
     id: "notion",
     oauthProvider: "notion",
     title: "Notion",
-    description: "Поиск по базе знаний и публикация заметок",
+    description: "Search your knowledge base and publish notes",
     icon: <BookOpenIcon />,
   },
   {
     id: "github",
     oauthProvider: "github",
     title: "GitHub",
-    description: "Доступ к репозиториям, пул-реквестам и комментариям",
+    description: "Repos, pull requests, and comments",
     icon: <FolderGit2Icon />,
   },
   {
     id: "telegram",
     title: "Telegram",
-    description: "Общение с ботами с телефона и утренний дайджест",
+    description: "Chat with bots from your phone, get the morning digest",
     icon: <MessageCircleIcon />,
   },
   {
     id: "slack",
     title: "Slack",
-    description: "Мониторинг важных каналов и ответы на упоминания",
+    description: "Watch key channels and reply to mentions",
     icon: <MessageSquareIcon />,
   },
 ];
@@ -92,7 +92,7 @@ export function StepConnectors() {
     if (!conn.connected) continue;
     const key = conn.provider.toLowerCase();
     const list = connectedByProvider.get(key) ?? [];
-    connectedByProvider.set(key, [...list, conn.account ?? "Подключено"]);
+    connectedByProvider.set(key, [...list, conn.account ?? "Connected"]);
   }
 
   const handleConnect = async (spec: ConnectorRowSpec) => {
@@ -104,8 +104,8 @@ export function StepConnectors() {
     if (!primaryEnvId) {
       toastManager.add({
         type: "info",
-        title: "Подключить можно в Настройках → Коннекторы",
-        description: "Для OAuth-авторизации нужен активный сервер аккаунта.",
+        title: "Connect it in Settings → Connectors",
+        description: "Sign-in needs your account server to be online.",
       });
       return;
     }
@@ -125,7 +125,7 @@ export function StepConnectors() {
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: `Не удалось открыть подключение ${spec.title}`,
+        title: `Couldn't open ${spec.title} sign-in`,
         description: error instanceof Error ? error.message : String(error),
       });
     } finally {
@@ -137,16 +137,15 @@ export function StepConnectors() {
     <div className="flex flex-col gap-6" data-testid="onboarding-step-connectors">
       <div>
         <h2 className="text-lg font-semibold tracking-tight text-foreground">
-          Подключите рабочие сервисы
+          Connect your work apps
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          Уже привязанные сервисы подтянулись автоматически. Остальные можно подключить сейчас в
-          один клик или добавить позже — этот шаг не обязателен.
+          Apps you already linked show up here. Connect others now or later. This step is optional.
         </p>
       </div>
 
       <Uno2Section
-        label="Сервисы аккаунта"
+        label="Connectors"
         aside={
           <TextAction
             disabled={isFetching}
@@ -154,7 +153,7 @@ export function StepConnectors() {
             data-testid="onboarding-connectors-refresh"
           >
             <RefreshCwIcon className={isFetching ? "animate-spin" : undefined} />
-            Обновить
+            Refresh
           </TextAction>
         }
         testId="onboarding-connectors-list"
@@ -170,12 +169,12 @@ export function StepConnectors() {
               testId={`onboarding-connector-${spec.id}`}
               leading={<Uno2IconTile>{spec.icon}</Uno2IconTile>}
               title={spec.title}
-              description={connected ? `Подключено: ${accounts.join(", ")}` : spec.description}
+              description={connected ? `Connected: ${accounts.join(", ")}` : spec.description}
               trailing={
                 connected ? (
                   <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
                     <CheckCircle2Icon className="size-3.5 text-success" />
-                    Подключено
+                    Connected
                   </span>
                 ) : (
                   <QuietButton
@@ -183,7 +182,7 @@ export function StepConnectors() {
                     onClick={() => void handleConnect(spec)}
                     data-testid={`onboarding-connector-btn-${spec.id}`}
                   >
-                    {busyId === spec.id ? "Открываем…" : "Подключить"}
+                    {busyId === spec.id ? "Opening…" : "Connect"}
                   </QuietButton>
                 )
               }
@@ -191,8 +190,8 @@ export function StepConnectors() {
               {showTip ? (
                 <p className="mt-2.5 rounded-lg border border-border bg-muted/35 px-3 py-2 text-xs text-muted-foreground">
                   {spec.id === "telegram"
-                    ? "После запуска пространства откройте Настройки бота → Telegram и вставьте токен BotFather — бот сразу начнёт присылать утренний дайджест."
-                    : "Подключение Slack доступно в Настройках → Коннекторы сразу после запуска рабочего пространства."}
+                    ? "After launch, open the bot's settings → Telegram and paste your BotFather token. The bot then starts sending the morning digest."
+                    : "Connect Slack in Settings → Connectors after launch."}
                 </p>
               ) : null}
             </Uno2Row>

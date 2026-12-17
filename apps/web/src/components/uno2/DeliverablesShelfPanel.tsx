@@ -1,13 +1,14 @@
 /**
- * Полка «Готовое» (`Deliverables / Make`) right-panel view.
+ * Ready shelf (`Deliverables / Make`) right-panel view. Behind the
+ * `proactivity` feature flag (off by default).
  *
- * Mounted cleanly right alongside `Приёмка · Все боты` inside the right panel
+ * Mounted cleanly right alongside `Review · All bots` inside the right panel
  * (and linkable from Home). Displays finished artifacts across all bots with:
- *   - Calm kind filter chips (`Все / Доки / Сайты / Отчёты / Медиа / Код`)
- *   - Optional `Только новые` filter
+ *   - Calm kind filter chips (`All / Docs / Sites / Reports / Media / Code`)
+ *   - Optional `New only` filter
  *   - Open / Preview action (opens BotDoc in right panel, URL in preview/app
  *     tab, or jumps directly to the bot conversation)
- *   - Mark-reviewed toggle (`Просмотрено`)
+ *   - Mark-reviewed toggle (`Seen`)
  *
  * Zero colored side stripes; Light & Dark theme ready.
  *
@@ -121,7 +122,7 @@ export function DeliverableReaderView(props: {
           className="gap-1 text-xs text-muted-foreground hover:text-foreground"
         >
           <ArrowLeftIcon className="size-3.5" />
-          <span>Назад к Готовому</span>
+          <span>Back to Ready</span>
         </TextAction>
         <div className="flex items-center gap-2">
           <TextAction
@@ -131,7 +132,7 @@ export function DeliverableReaderView(props: {
             className="px-1.5 py-1 text-xs"
           >
             <CheckIcon className="size-3" />
-            {item.reviewed ? "Снова новое" : "Просмотрено"}
+            {item.reviewed ? "Mark as new" : "Seen"}
           </TextAction>
           <QuietButton
             onClick={() => props.onOpenBotChat(item.bot_id)}
@@ -139,7 +140,7 @@ export function DeliverableReaderView(props: {
             className="h-7 px-2.5 text-xs"
           >
             <MessageSquareIcon className="size-3" />
-            Открыть чат с {props.botName}
+            Open chat with {props.botName}
           </QuietButton>
         </div>
       </div>
@@ -171,7 +172,7 @@ export function DeliverableReaderView(props: {
             className="mt-3 text-xs leading-relaxed text-muted-foreground"
             data-testid="deliverable-reader-body"
           >
-            Подробный текст этого материала находится в переписке с ботом {props.botName}.
+            The full text is in the chat with {props.botName}.
           </p>
         )}
       </article>
@@ -179,7 +180,7 @@ export function DeliverableReaderView(props: {
   );
 }
 
-/** Pure presentation body of Полка «Готовое» — testable directly without mocks. */
+/** Pure presentation body of the Ready shelf — testable directly without mocks. */
 export function DeliverablesShelfViewBody(props: {
   readonly items: readonly DeliverableItem[];
   readonly bots: readonly BotProfile[];
@@ -243,7 +244,7 @@ export function DeliverablesShelfViewBody(props: {
         <div
           className="flex flex-wrap items-center gap-1"
           role="tablist"
-          aria-label="Фильтр артефактов"
+          aria-label="Filter by kind"
           data-testid="deliverables-kind-filters"
         >
           {KIND_ORDER.map((kind) => {
@@ -271,8 +272,8 @@ export function DeliverablesShelfViewBody(props: {
 
         <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
           <span className="tabular-nums" data-testid="deliverables-count-label">
-            Показано: {filtered.total}
-            {filtered.unreviewed_count > 0 ? ` · новых ${filtered.unreviewed_count}` : ""}
+            Showing {filtered.total}
+            {filtered.unreviewed_count > 0 ? ` · ${filtered.unreviewed_count} new` : ""}
           </span>
           <button
             type="button"
@@ -287,7 +288,7 @@ export function DeliverablesShelfViewBody(props: {
                 : "text-muted-foreground hover:text-foreground",
             )}
           >
-            Только новые
+            New only
           </button>
         </div>
       </div>
@@ -295,15 +296,15 @@ export function DeliverablesShelfViewBody(props: {
       {/* Items List */}
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5">
         {props.isLoading ? (
-          <p className="px-1 py-2 text-xs text-muted-foreground">Загружаем готовые материалы…</p>
+          <p className="px-1 py-2 text-xs text-muted-foreground">Loading…</p>
         ) : filtered.items.length === 0 ? (
           <div
             className="rounded-xl border border-dashed border-border/70 px-3.5 py-4 text-xs text-muted-foreground"
             data-testid="deliverables-empty"
           >
             {props.onlyUnreviewed
-              ? "Новых непросмотренных материалов нет."
-              : "На полке «Готовое» пока пусто — сюда автоматически попадают документы, сайты, отчёты, медиа и код от всех ботов."}
+              ? "Nothing new."
+              : "Nothing here yet. Docs, sites, reports, media and code from your bots show up here."}
           </div>
         ) : (
           <div className="flex flex-col gap-2" data-testid="deliverables-list">
@@ -362,7 +363,7 @@ export function DeliverablesShelfViewBody(props: {
                           className="h-7 px-2.5 text-xs"
                         >
                           <ExternalLinkIcon className="size-3" />
-                          Открыть
+                          Open
                         </QuietButton>
 
                         <TextAction
@@ -372,14 +373,15 @@ export function DeliverablesShelfViewBody(props: {
                           className="px-1.5 py-1 text-xs"
                         >
                           <CheckIcon className="size-3" />
-                          {item.reviewed ? "Снова новое" : "Просмотрено"}
+                          {item.reviewed ? "Mark as new" : "Seen"}
                         </TextAction>
 
                         <TextAction
                           onClick={() => props.onOpenBotChat(item.bot_id)}
                           className="px-1.5 py-1 text-xs"
                         >
-                          <MessageSquareIcon className="size-3" />В чат
+                          <MessageSquareIcon className="size-3" />
+                          Chat
                         </TextAction>
                       </div>
                     </div>
@@ -394,7 +396,7 @@ export function DeliverablesShelfViewBody(props: {
   );
 }
 
-/** Connected Полка «Готовое» panel mounted inside the right panel alongside Приёмка. */
+/** Connected Ready shelf mounted inside the right panel alongside Review. */
 export function DeliverablesShelfPanel(props: { readonly onCloseOverlay: () => void }) {
   const navigate = useNavigate();
   const pane = useOptionalPreviewPane();

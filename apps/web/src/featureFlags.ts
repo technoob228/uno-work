@@ -162,6 +162,16 @@ export const FEATURE_FLAGS = [
     default: false,
   },
   {
+    // Misha 17.12: "the last wave added too much — rip part of it out, we'll
+    // think again later". These sit on the uno-proactive service, which is not
+    // live; kept in code, off everywhere (stage too). Off: hidden, no requests.
+    key: "proactivity",
+    label: "Proactivity (not live yet)",
+    description:
+      "The “While you were away” line on Home, Proactivity in Settings and the Ready shelf next to Review. They wait for a background service that is not live yet.",
+    default: false,
+  },
+  {
     key: "unoWorkV2",
     label: "Uno Work 2.0 (Home, Apps, Files, Bots + 5-page Settings)",
     description:

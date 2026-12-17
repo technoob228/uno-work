@@ -17,6 +17,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { aiHoursSummary } from "../../../account/aiHours";
+import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
 import { useUpdateSettings } from "../../../hooks/useSettings";
 import { cn } from "../../../lib/utils";
 import { readEnvironmentApi } from "../../../environmentApi";
@@ -61,6 +62,7 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { updateSettings } = useUpdateSettings();
+  const proactivityEnabled = useFeatureFlag("proactivity");
 
   const reachable = accountReachable();
   const subscription = useQuery({ ...subscriptionQuery(), enabled: reachable }).data ?? null;
@@ -213,6 +215,8 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
             await envApi.projectSync.setEnabled({ projectId, enabled: true });
           },
           syncProactivePreferences: async ({ primaryBotId, quiz }) => {
+            // The proactive service is not live yet: nothing would read these.
+            if (!proactivityEnabled) return;
             const hourMap = { "08:00": 8, "09:00": 9, "10:00": 10, off: 9 } as const;
             const quietMap = {
               "22:30-08:30": { start: "22:30", end: "08:30" },
@@ -246,7 +250,7 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: "Не удалось запустить пространство",
+        title: "Couldn't launch the workspace",
         description: error instanceof Error ? error.message : String(error),
       });
     } finally {
@@ -257,6 +261,7 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
     aiAccount.setup,
     launching,
     navigate,
+    proactivityEnabled,
     queryClient,
     rerun,
     storeProjects,
@@ -289,20 +294,20 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
               <UnoIcon className="size-4" />
             </span>
             <span className="text-sm font-semibold tracking-tight text-foreground">
-              Настройка Uno Work
+              Set up Uno Work
             </span>
             {rerun ? (
               <span
                 className="rounded-full border border-border bg-muted/50 px-2 py-0.5 text-2xs text-muted-foreground"
                 data-testid="onboarding-rerun-badge"
               >
-                Повторный запуск · текущие боты сохранятся
+                Re-run · your bots stay as they are
               </span>
             ) : null}
           </div>
 
           <nav
-            aria-label="Шаги настройки"
+            aria-label="Setup steps"
             className="hidden items-center gap-1.5 md:flex"
             data-testid="onboarding-step-nav"
           >
@@ -347,7 +352,7 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
             className="text-xs"
           >
             <XIcon />
-            <span>{rerun ? "Закрыть" : "Пропустить"}</span>
+            <span>{rerun ? "Close" : "Skip"}</span>
           </TextAction>
         </div>
       </header>
@@ -421,11 +426,11 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
                 data-testid="onboarding-back-btn"
               >
                 <ArrowLeftIcon />
-                Назад
+                Back
               </QuietButton>
             ) : (
               <span className="text-xs text-muted-foreground">
-                Шаг {wizard.stepIndex + 1} из {ONBOARDING_WIZARD_STEPS.length}
+                Step {wizard.stepIndex + 1} of {ONBOARDING_WIZARD_STEPS.length}
               </span>
             )}
           </div>
@@ -437,7 +442,7 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
                 onClick={wizard.goNext}
                 data-testid="onboarding-continue-btn"
               >
-                <span>Продолжить</span>
+                <span>Continue</span>
                 <ArrowRightIcon />
               </PrimaryButton>
             ) : null}
@@ -446,7 +451,7 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
                 onClick={() => wizard.goToStep("review")}
                 data-testid="onboarding-footer-review-btn"
               >
-                <span>К проверке</span>
+                <span>Review</span>
                 <ArrowRightIcon />
               </PrimaryButton>
             ) : null}

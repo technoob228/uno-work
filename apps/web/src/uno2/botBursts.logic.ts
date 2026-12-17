@@ -1,15 +1,16 @@
 /**
- * Pure burst ("Залп") rollup, progress formatting, and queue-position helpers.
+ * Pure burst ("batch") rollup, progress formatting, and queue-position helpers.
  *
  * Shared across `HomeBotTasksWidget`, `BotTaskTrace`, `humanTasksApi`, and
  * `sharedBoardApi` so bursts never clutter lists with 10 individual child rows
- * and queued tasks always show calm `В очереди #N` indicators.
+ * and queued tasks always show calm `Queued #N` indicators.
  *
  * @module uno2/botBursts.logic
  */
 import type { BotBurst, BotBurstStatus, BotTask, HumanTaskBurst, HumanTaskItem } from "./types";
 
-const QUEUE_POSITION_TEXT_RE = /(?:^|[^\p{L}\p{N}_])в\s+очереди\s*\(?#(\d+)\)?/iu;
+// Parses `status_text` from the bot server (Russian) and our own label (English).
+const QUEUE_POSITION_TEXT_RE = /(?:^|[^\p{L}\p{N}_])(?:в\s+очереди|queued)\s*\(?#(\d+)\)?/iu;
 
 /** Positive 1-based FIFO queue position from a `BotTask`, or `null` when not queued. */
 export function taskQueuePosition(
@@ -38,10 +39,10 @@ export function humanTaskQueuePosition(
   return Number.isFinite(parsed) && parsed >= 1 ? parsed : null;
 }
 
-/** Calm queue badge label (`В очереди #2`), or `null` when no queue position is set. */
+/** Calm queue badge label (`Queued #2`), or `null` when no queue position is set. */
 export function formatQueuePositionLabel(position: number | null | undefined): string | null {
   if (typeof position !== "number" || !Number.isFinite(position) || position < 1) return null;
-  return `В очереди #${Math.floor(position)}`;
+  return `Queued #${Math.floor(position)}`;
 }
 
 export interface BurstProgressMetrics {
@@ -54,7 +55,7 @@ export interface BurstProgressMetrics {
   readonly donePercent: number;
   /** 0..100 percentage of failed slices for the secondary bar segment. */
   readonly failedPercent: number;
-  /** Compact Russian progress string, e.g. `Залп: 4/6 готово` or `Залп: 4/6 готово · 1 с ошибкой`. */
+  /** Compact progress string, e.g. `Batch: 4/6 done` or `Batch: 4/6 done · 1 failed`. */
   readonly label: string;
 }
 
@@ -70,10 +71,10 @@ export function burstProgressMetrics(
   const denom = Math.max(1, total);
   const donePercent = Math.min(100, Math.round((done / denom) * 100));
   const failedPercent = Math.min(100 - donePercent, Math.round((failed / denom) * 100));
-  const base = `Залп: ${done}/${total} готово`;
+  const base = `Batch: ${done}/${total} done`;
   const parts = [base];
-  if (failed > 0) parts.push(`${failed} с ошибкой`);
-  else if (burst.status === "cancelled" && cancelled > 0) parts.push("отменён");
+  if (failed > 0) parts.push(`${failed} failed`);
+  else if (burst.status === "cancelled" && cancelled > 0) parts.push("cancelled");
   return {
     total,
     done,
@@ -129,7 +130,7 @@ export function computeBurstSummary(
     burstMeta?.title?.trim() ||
     children.find((child) => child.burst_title?.trim())?.burst_title?.trim() ||
     children[0]?.title ||
-    "Параллельный залп";
+    "Parallel batch";
 
   return {
     id: burstId,

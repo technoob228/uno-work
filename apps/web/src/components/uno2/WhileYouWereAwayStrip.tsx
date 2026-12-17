@@ -1,9 +1,10 @@
 /**
- * «Пока тебя не было» compact 1-line calm summary strip for Home.
+ * "While you were away" compact 1-line calm summary strip for Home.
+ * Behind the `proactivity` feature flag (off by default).
  *
  * Only rendered when there are new finished tasks, review items, or new
  * deliverables since the previous visit. Dismissible in one click; provides
- * direct jumps straight into `Приёмка` or `Готовое`.
+ * direct jumps straight into Review or Ready.
  *
  * Zero colored side stripes; Light & Dark theme ready.
  *
@@ -38,7 +39,7 @@ export function WhileYouWereAwayStripView(props: {
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <StatusDot tone={props.summary.waiting_review_count > 0 ? "attention" : "ok"} />
         <span className="truncate">
-          <strong className="font-medium text-foreground">Пока тебя не было:</strong>{" "}
+          <strong className="font-medium text-foreground">While you were away:</strong>{" "}
           <span className="text-muted-foreground">{line}</span>
         </span>
       </div>
@@ -50,7 +51,7 @@ export function WhileYouWereAwayStripView(props: {
             data-testid="away-open-review"
             className="text-xs font-medium text-foreground hover:text-primary"
           >
-            <span>Приёмка</span>
+            <span>Review</span>
             <ArrowUpRightIcon />
           </TextAction>
         ) : null}
@@ -61,14 +62,14 @@ export function WhileYouWereAwayStripView(props: {
             data-testid="away-open-deliverables"
             className="text-xs font-medium text-foreground hover:text-primary"
           >
-            <span>Готовое</span>
+            <span>Ready</span>
             <ArrowUpRightIcon />
           </TextAction>
         ) : null}
 
         <button
           type="button"
-          aria-label="Скрыть сводку"
+          aria-label="Dismiss"
           data-testid="away-dismiss"
           onClick={props.onDismiss}
           className="grid size-5 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
@@ -80,7 +81,7 @@ export function WhileYouWereAwayStripView(props: {
   );
 }
 
-/** Connected «Пока тебя не было» strip for Home (Work 2.0 only). */
+/** Connected "While you were away" strip for Home (Work 2.0 only). */
 export function WhileYouWereAwayStrip(props: { readonly enabled?: boolean } = {}) {
   const enabled = props.enabled ?? true;
   const navigate = useNavigate();

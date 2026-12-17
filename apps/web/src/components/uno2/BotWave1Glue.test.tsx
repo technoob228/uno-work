@@ -13,7 +13,7 @@ import {
   resolveLiveReplyPresentation,
   stripInterimDuplicateEta,
 } from "./BotInterimStatus";
-import { BotFocusReviewPill, SharedBoardViewBody } from "./BotSharedBoardPanel";
+import { BotReviewPill, SharedBoardViewBody } from "./BotSharedBoardPanel";
 import { ActiveTasksBar, summarizeTaskBar } from "./BotTaskTrace";
 
 vi.mock("@tanstack/react-router", () => ({
@@ -110,7 +110,7 @@ describe("Wave 1 UI Glue", () => {
       />,
     );
     expect(activeHtml).toContain('data-testid="bot-message-interim-tag"');
-    expect(activeHtml).toContain("В фоне");
+    expect(activeHtml).toContain("In background");
     expect(activeHtml).toContain("~1–3 мин");
     expect(activeHtml).not.toMatch(SIDE_STRIPE_RE);
 
@@ -186,7 +186,7 @@ describe("Wave 1 UI Glue", () => {
     };
 
     expect(summarizeTaskBar(slices, [burst])).toEqual({
-      lead: "Залп: 4/6 готово",
+      lead: "Batch: 4/6 done",
       titles: "Аудит 6 сервисов",
       needsInput: false,
     });
@@ -212,12 +212,12 @@ describe("Wave 1 UI Glue", () => {
       </QueryClientProvider>,
     );
     expect(cardHtml).toContain('data-testid="burst-card-b1"');
-    expect(cardHtml).toContain("Залп: 4/6 готово");
+    expect(cardHtml).toContain("Batch: 4/6 done");
     expect(cardHtml).toContain('role="progressbar"');
     expect(cardHtml).not.toMatch(SIDE_STRIPE_RE);
 
     const queueHtml = renderToStaticMarkup(<QueuePositionTag position={2} />);
-    expect(queueHtml).toContain("В очереди #2");
+    expect(queueHtml).toContain("Queued #2");
     expect(queueHtml).not.toMatch(SIDE_STRIPE_RE);
 
     // ActiveTasksBar collapses the 6 burst slices into ONE burst row.
@@ -247,7 +247,7 @@ describe("Wave 1 UI Glue", () => {
 
   it("renders Focus/Review pill quietly (hidden at 0/0) and renders the Cross-Bot Shared Board view", () => {
     const quietPill = renderToStaticMarkup(
-      <BotFocusReviewPill
+      <BotReviewPill
         activeCount={0}
         waitingReviewCount={0}
         reviewOpen={false}
@@ -257,15 +257,15 @@ describe("Wave 1 UI Glue", () => {
     expect(quietPill).toBe("");
 
     const activePill = renderToStaticMarkup(
-      <BotFocusReviewPill
+      <BotReviewPill
         activeCount={3}
         waitingReviewCount={2}
         reviewOpen={false}
         onToggle={() => undefined}
       />,
     );
-    expect(activePill).toContain('data-testid="bot-focus-review-pill"');
-    expect(activePill).toContain("3 в работе · 2 ждут приёмки");
+    expect(activePill).toContain('data-testid="bot-review-pill"');
+    expect(activePill).toContain("3 running · 2 to review");
     expect(activePill).not.toMatch(SIDE_STRIPE_RE);
 
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -340,7 +340,7 @@ describe("Wave 1 UI Glue", () => {
           board={board}
           bots={bots}
           returnLabel="Launch Plan.md"
-          onReturnToFocus={() => undefined}
+          onClose={() => undefined}
           onOpenChat={() => undefined}
           onOpenArtifact={() => undefined}
         />
@@ -348,18 +348,19 @@ describe("Wave 1 UI Glue", () => {
     );
 
     expect(panelHtml).toContain('data-testid="bot-shared-board-panel"');
-    expect(panelHtml).toContain("Приёмка");
-    expect(panelHtml).toContain("Все боты");
-    expect(panelHtml).toContain("Разгон");
-    expect(panelHtml).toContain("Ждут приёмки");
-    expect(panelHtml).toContain("Идут сейчас (все боты)");
+    expect(panelHtml).toContain("Review");
+    expect(panelHtml).toContain("All bots");
+    expect(panelHtml).toContain("Back");
+    expect(panelHtml).toContain("To review");
+    expect(panelHtml).toContain("Running now");
     expect(panelHtml).toContain("Релиз лендинга");
-    expect(panelHtml).toContain("Принять");
-    expect(panelHtml).toContain("Ответить");
-    expect(panelHtml).toContain("Артефакт");
+    expect(panelHtml).toContain("Accept");
+    expect(panelHtml).toContain("Reply");
+    expect(panelHtml).toContain('data-testid="board-artifact-');
     expect(panelHtml).toContain("Сравнение 6 конкурентов");
-    expect(panelHtml).toContain("Залп: 4/6 готово");
-    expect(panelHtml).toContain("В очереди #2");
+    expect(panelHtml).toContain("Batch: 4/6 done");
+    expect(panelHtml).toContain("Queued #2");
+    expect(panelHtml).not.toMatch(/Ждут|Разгон|Приёмка/);
     expect(panelHtml).not.toMatch(SIDE_STRIPE_RE);
   });
 
@@ -408,8 +409,8 @@ describe("Wave 1 UI Glue", () => {
     expect(html).toContain("~15–25 сек");
     expect(html).toContain('data-testid="bot-message-interim-tag"');
     expect(html).toContain("~1–3 мин");
-    expect(html).toContain('data-testid="bot-focus-review-pill"');
-    expect(html).toContain("3 в работе · 2 ждут приёмки");
+    expect(html).toContain('data-testid="bot-review-pill"');
+    expect(html).toContain("3 running · 2 to review");
     expect(html).not.toMatch(SIDE_STRIPE_RE);
   });
 });

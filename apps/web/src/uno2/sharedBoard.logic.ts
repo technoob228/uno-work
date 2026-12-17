@@ -2,8 +2,8 @@
  * Pure Cross-Bot Shared Board helpers:
  * - Client-side fallback synthesis of `AccountSharedBoard` when talking to an
  *   older bot server without `GET /v1/board` (or in demo mode)
- * - Calm Focus ("Разгон") vs Review ("Приёмка") strip label formatting
- * - Partitioning board entries into "Ждут приёмки" and "Идут сейчас (все боты)"
+ * - Calm header strip label ("3 running · 2 to review")
+ * - Partitioning board entries into "To review" and "Running now"
  *
  * Mirrors `getAccountSharedBoard` in `uno-fluid-bot/src/store.ts`.
  *
@@ -35,30 +35,22 @@ function clampText(text: string, maxChars: number): string {
   return `${clean.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
 }
 
-function waitingReviewPhrase(count: number): string {
-  const n = Math.max(0, Math.floor(count));
-  const mod10 = n % 10;
-  const mod100 = n % 100;
-  return mod10 === 1 && mod100 !== 11 ? `${n} ждёт приёмки` : `${n} ждут приёмки`;
-}
-
 /**
- * Calm header strip label for Focus ("Разгон") ↔ Review ("Приёмка"):
- * - `3, 2` → `"3 в работе · 2 ждут приёмки"`
- * - `1, 1` → `"1 в работе · 1 ждёт приёмки"`
- * - `2, 0` → `"2 в работе"`
- * - `0, 2` → `"2 ждут приёмки"`
+ * Calm header strip label for the cross-bot Review board:
+ * - `3, 2` → `"3 running · 2 to review"`
+ * - `2, 0` → `"2 running"`
+ * - `0, 2` → `"2 to review"`
  * - `0, 0` → `null` (completely quiet when nothing is active or waiting)
  */
-export function formatFocusReviewStripLabel(
+export function formatReviewStripLabel(
   activeCount: number,
   waitingReviewCount: number,
 ): string | null {
   const active = Math.max(0, Math.floor(activeCount));
   const review = Math.max(0, Math.floor(waitingReviewCount));
   const parts: string[] = [];
-  if (active > 0) parts.push(`${active} в работе`);
-  if (review > 0) parts.push(waitingReviewPhrase(review));
+  if (active > 0) parts.push(`${active} running`);
+  if (review > 0) parts.push(`${review} to review`);
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
@@ -71,7 +63,7 @@ export interface PartitionedSharedBoard {
   readonly activeTotal: number;
 }
 
-/** Splits a shared board into "Ждут приёмки" and "Идут сейчас (все боты)" sections. */
+/** Splits a shared board into "To review" and "Running now" sections. */
 export function partitionSharedBoard(board: AccountSharedBoard): PartitionedSharedBoard {
   const reviewTasks = board.tasks.filter((task) => Boolean(task.needs_review));
   const reviewBursts = board.bursts.filter((burst) => Boolean(burst.needs_review));
@@ -172,7 +164,7 @@ export function synthesizeAccountSharedBoard(input: {
           meta?.title?.trim() ||
           children.find((child) => child.burst_title?.trim())?.burst_title?.trim() ||
           children[0]?.title ||
-          "Параллельный залп";
+          "Parallel batch";
         burstsOut.push({
           bot_id: bot.id,
           bot_name: bot.name,

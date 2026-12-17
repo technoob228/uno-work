@@ -1,14 +1,15 @@
 /**
- * Calm Focus ("Разгон") vs Review ("Приёмка") strip pill and Cross-Bot Shared
- * Board right-panel view (`GET /v1/board` with graceful fallback).
+ * Cross-bot Review pill and Shared Board right-panel view (`GET /v1/board`
+ * with graceful fallback to each bot's real tasks).
  *
- * - `BotFocusReviewPill`: quiet status strip in the bot header (`3 в работе · 2 ждут приёмки`).
+ * - `BotReviewPill`: quiet status strip in the bot header (`3 running · 2 to review`).
  *   Completely absent when both counts are 0.
  * - `BotSharedBoardPanel`: right-panel overlay showing:
- *     1) **Ждут приёмки** cards across all bots (Accept/Close, Reply/Steer, Open artifact/trace)
- *     2) **Идут сейчас (все боты)** compact 1-line-per-task/burst list with bot face + progress
- *     3) One-click **← Разгон** button returning cleanly to whatever artifact/draft/files
+ *     1) **To review** cards across all bots (Accept, Reply/Change, Open link/log)
+ *     2) **Running now** compact 1-line-per-task/burst list with bot face + progress
+ *     3) One-click **← Back** returning cleanly to whatever artifact/draft/files
  *        tab the user had open.
+ *   The Ready shelf tab next to Review shows only with the `proactivity` flag on.
  *
  * Zero colored side stripes, zero visual noise, Light & Dark theme ready.
  *
@@ -29,9 +30,10 @@ import { cn } from "../../lib/utils";
 import { type BotReviewPanelTab, useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
 import { burstProgressMetrics, formatQueuePositionLabel } from "../../uno2/botBursts.logic";
 import { sanitizeHumanTaskText, useHumanTaskActions } from "../../uno2/humanTasksApi";
+import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { useDeliverablesShelf } from "../../uno2/proactive/useProactive";
 import {
-  formatFocusReviewStripLabel,
+  formatReviewStripLabel,
   partitionSharedBoard,
   useAccountSharedBoard,
   useBurstActions,
@@ -55,14 +57,14 @@ function errorMessage(error: unknown): string {
 }
 
 function taskStatusShort(task: SharedBoardTaskEntry): string {
-  if (task.status === "waiting_user") return "Ждёт ответа";
-  if (task.status === "failed") return "Ошибка";
-  if (task.status === "done") return "Готово";
+  if (task.status === "waiting_user") return "Needs reply";
+  if (task.status === "failed") return "Failed";
+  if (task.status === "done") return "Done";
   if (task.status === "queued") {
-    return formatQueuePositionLabel(task.queue_position) ?? "В очереди";
+    return formatQueuePositionLabel(task.queue_position) ?? "Queued";
   }
-  if (task.status === "running") return "В работе";
-  return "Остановлено";
+  if (task.status === "running") return "Running";
+  return "Stopped";
 }
 
 function taskDotTone(status: SharedBoardTaskEntry["status"]): "ok" | "attention" | "off" {
@@ -72,16 +74,16 @@ function taskDotTone(status: SharedBoardTaskEntry["status"]): "ok" | "attention"
 }
 
 /**
- * Calm Focus/Review status strip for the bot chat header (`3 в работе · 2 ждут приёмки`).
- * Returns `null` when both counts are zero so Focus mode stays completely quiet.
+ * Calm Review status strip for the bot chat header (`3 running · 2 to review`).
+ * Returns `null` when both counts are zero so the header stays completely quiet.
  */
-export function BotFocusReviewPill(props: {
+export function BotReviewPill(props: {
   readonly activeCount: number;
   readonly waitingReviewCount: number;
   readonly reviewOpen: boolean;
   readonly onToggle: () => void;
 }) {
-  const label = formatFocusReviewStripLabel(props.activeCount, props.waitingReviewCount);
+  const label = formatReviewStripLabel(props.activeCount, props.waitingReviewCount);
   if (!label) return null;
 
   const hasReview = props.waitingReviewCount > 0;
@@ -90,8 +92,8 @@ export function BotFocusReviewPill(props: {
       type="button"
       onClick={props.onToggle}
       aria-pressed={props.reviewOpen}
-      data-testid="bot-focus-review-pill"
-      title={props.reviewOpen ? "Вернуться в режим Разгон" : "Открыть Приёмку и задачи всех ботов"}
+      data-testid="bot-review-pill"
+      title={props.reviewOpen ? "Back" : "Review tasks of all bots"}
       className={cn(
         "no-drag inline-flex h-7 max-w-full shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs tabular-nums transition-colors",
         props.reviewOpen
@@ -135,7 +137,7 @@ function BoardReviewTaskCard(props: {
       setDismissed(false);
       toastManager.add({
         type: "error",
-        title: "Не удалось закрыть задачу",
+        title: "Couldn't close the task",
         description: errorMessage(error),
       });
     }
@@ -163,11 +165,11 @@ function BoardReviewTaskCard(props: {
       }
       setReplyText("");
       setReplyOpen(false);
-      toastManager.add({ type: "success", title: `Отправлено боту ${task.bot_name}` });
+      toastManager.add({ type: "success", title: `Sent to ${task.bot_name}` });
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: "Не удалось отправить",
+        title: "Couldn't send",
         description: errorMessage(error),
       });
     }
@@ -210,7 +212,7 @@ function BoardReviewTaskCard(props: {
               className="h-7 px-2.5 text-xs"
             >
               <CheckIcon className="size-3" />
-              Принять
+              Accept
             </QuietButton>
             <TextAction
               disabled={busy}
@@ -219,7 +221,7 @@ function BoardReviewTaskCard(props: {
               className="px-1.5 py-1 text-xs"
             >
               <MessageSquareIcon className="size-3" />
-              {isWaiting ? "Ответить" : "Поправить"}
+              {isWaiting ? "Reply" : "Change"}
             </TextAction>
             {firstArtifactUrl ? (
               <TextAction
@@ -228,7 +230,7 @@ function BoardReviewTaskCard(props: {
                 className="px-1.5 py-1 text-xs"
               >
                 <ExternalLinkIcon className="size-3" />
-                Артефакт
+                Open
               </TextAction>
             ) : (
               <TextAction
@@ -237,7 +239,7 @@ function BoardReviewTaskCard(props: {
                 className="px-1.5 py-1 text-xs"
               >
                 <FileTextIcon className="size-3" />
-                Лог
+                Log
               </TextAction>
             )}
           </div>
@@ -252,14 +254,14 @@ function BoardReviewTaskCard(props: {
                 <input
                   value={replyText}
                   onChange={(event) => setReplyText(event.target.value)}
-                  placeholder={isWaiting ? "Ответ боту…" : "Что поправить…"}
-                  aria-label={isWaiting ? "Ответ боту" : "Что поправить"}
+                  placeholder={isWaiting ? "Reply…" : "What to change…"}
+                  aria-label={isWaiting ? "Reply" : "What to change"}
                   disabled={busy}
                   className="h-full min-w-0 flex-1 bg-transparent px-2.5 text-xs text-foreground outline-none placeholder:text-muted-foreground/70"
                 />
                 <button
                   type="submit"
-                  aria-label="Отправить"
+                  aria-label="Send"
                   disabled={busy || !replyText.trim()}
                   className="mr-1 grid size-6 shrink-0 cursor-pointer place-items-center rounded-md bg-primary text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
                 >
@@ -270,7 +272,7 @@ function BoardReviewTaskCard(props: {
                 onClick={() => props.onOpenChat(task.bot_id, task.task_id)}
                 className="shrink-0 text-xs"
               >
-                В чат
+                Chat
               </TextAction>
             </form>
           ) : null}
@@ -304,7 +306,7 @@ function BoardReviewBurstCard(props: {
       setDismissed(false);
       toastManager.add({
         type: "error",
-        title: "Не удалось закрыть залп",
+        title: "Couldn't close the batch",
         description: errorMessage(error),
       });
     }
@@ -343,10 +345,11 @@ function BoardReviewBurstCard(props: {
           className="h-7 px-2.5 text-xs"
         >
           <CheckIcon className="size-3" />
-          Принять
+          Accept
         </QuietButton>
         <TextAction onClick={() => props.onOpenChat(burst.bot_id)} className="px-1.5 py-1 text-xs">
-          <MessageSquareIcon className="size-3" />В чат
+          <MessageSquareIcon className="size-3" />
+          Chat
         </TextAction>
       </div>
     </div>
@@ -363,7 +366,7 @@ function ActiveBoardCompactList(props: {
   if (activeTasks.length === 0 && activeBursts.length === 0) {
     return (
       <p className="px-1 py-1 text-xs text-muted-foreground" data-testid="board-active-empty">
-        Сейчас ничего не выполняется
+        Nothing running
       </p>
     );
   }
@@ -460,7 +463,7 @@ export function SharedBoardViewBody(props: {
   readonly onChangeTab?: (tab: BotReviewPanelTab) => void;
   readonly deliverablesNode?: import("react").ReactNode;
   readonly returnLabel?: string | undefined;
-  readonly onReturnToFocus: () => void;
+  readonly onClose: () => void;
   readonly onOpenChat: (botId: string, taskId?: string) => void;
   readonly onOpenArtifact: (url: string, title: string) => void;
 }) {
@@ -479,11 +482,7 @@ export function SharedBoardViewBody(props: {
       data-testid="bot-shared-board-panel"
     >
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-4 py-2.5">
-        <div
-          className="flex min-w-0 items-center gap-1"
-          role="tablist"
-          aria-label="Приёмка и полка Готовое"
-        >
+        <div className="flex min-w-0 items-center gap-1" role="tablist" aria-label="Review">
           <button
             type="button"
             role="tab"
@@ -497,9 +496,9 @@ export function SharedBoardViewBody(props: {
                 : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
             )}
           >
-            <span>Приёмка</span>
+            <span>Review</span>
             <span className="shrink-0 rounded-md bg-background/80 px-1.5 py-px text-2xs font-normal text-muted-foreground">
-              Все боты
+              All bots
             </span>
           </button>
 
@@ -517,7 +516,7 @@ export function SharedBoardViewBody(props: {
                   : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
               )}
             >
-              <span>Готовое</span>
+              <span>Ready</span>
               {props.deliverablesCount && props.deliverablesCount > 0 ? (
                 <span className="shrink-0 rounded-md bg-background/80 px-1.5 py-px text-2xs tabular-nums text-muted-foreground">
                   {props.deliverablesCount}
@@ -528,17 +527,13 @@ export function SharedBoardViewBody(props: {
         </div>
 
         <TextAction
-          onClick={props.onReturnToFocus}
-          data-testid="board-return-to-focus"
-          title={
-            props.returnLabel
-              ? `Вернуться в Разгон (${props.returnLabel})`
-              : "Вернуться в режим Разгон"
-          }
+          onClick={props.onClose}
+          data-testid="board-back"
+          title={props.returnLabel ? `Back to ${props.returnLabel}` : "Back"}
           className="gap-1 text-xs text-muted-foreground hover:text-foreground"
         >
           <ArrowLeftIcon className="size-3.5" />
-          <span>Разгон</span>
+          <span>Back</span>
         </TextAction>
       </div>
 
@@ -549,7 +544,7 @@ export function SharedBoardViewBody(props: {
           <section data-testid="shared-board-review-section">
             <div className="mb-2 flex items-center gap-1.5 px-0.5">
               <h4 className="text-2xs font-medium tracking-wider text-muted-foreground uppercase">
-                Ждут приёмки
+                To review
               </h4>
               {reviewCount > 0 ? (
                 <span className="text-2xs tabular-nums text-muted-foreground/80">
@@ -562,7 +557,7 @@ export function SharedBoardViewBody(props: {
                 className="rounded-xl border border-dashed border-border/70 px-3 py-3 text-xs text-muted-foreground"
                 data-testid="board-review-empty"
               >
-                Всё разобрано — приёмка пуста
+                Nothing to review
               </p>
             ) : (
               <div className="flex flex-col gap-2">
@@ -593,7 +588,7 @@ export function SharedBoardViewBody(props: {
           >
             <div className="mb-2 flex items-center gap-1.5 px-0.5">
               <h4 className="text-2xs font-medium tracking-wider text-muted-foreground uppercase">
-                Идут сейчас (все боты)
+                Running now
               </h4>
               {activeCount > 0 ? (
                 <span className="text-2xs tabular-nums text-muted-foreground/80">
@@ -616,21 +611,26 @@ export function SharedBoardViewBody(props: {
 
 /**
  * Connected Review & Shared Board view mounted inside the right panel (`PreviewPane`).
- * Includes the calm «Готовое» (Deliverables Shelf) tab right alongside «Приёмка · Все боты».
+ * The Ready shelf tab (deliverables) next to Review shows only with the
+ * `proactivity` feature flag on — its own service is not live yet.
  */
 export function BotSharedBoardPanel(props: {
   readonly returnLabel?: string | undefined;
-  readonly onReturnToFocus: () => void;
+  readonly onClose: () => void;
 }) {
   const navigate = useNavigate();
   const pane = useOptionalPreviewPane();
   const { board, bots } = useAccountSharedBoard();
   const activeTab = useBotReviewPanelStore((s) => s.tab);
   const setTab = useBotReviewPanelStore((s) => s.setTab);
-  const deliverablesCountQuery = useDeliverablesShelf({ reviewed: false, limit: 50 });
+  const proactivity = useFeatureFlag("proactivity");
+  const deliverablesCountQuery = useDeliverablesShelf(
+    { reviewed: false, limit: 50 },
+    { enabled: proactivity },
+  );
 
   const handleOpenChat = (targetBotId: string, taskId?: string) => {
-    props.onReturnToFocus();
+    props.onClose();
     void navigate({
       to: "/bots/$botId",
       params: { botId: targetBotId },
@@ -642,19 +642,23 @@ export function BotSharedBoardPanel(props: {
     if (pane) {
       pane.openAppTab(makeAppFile({ url: absoluteUrl(url), name: title }));
     }
-    props.onReturnToFocus();
+    props.onClose();
   };
 
   return (
     <SharedBoardViewBody
       board={board}
       bots={bots}
-      activeTab={activeTab}
-      deliverablesCount={deliverablesCountQuery.data?.unreviewed_count ?? 0}
-      onChangeTab={setTab}
-      deliverablesNode={<DeliverablesShelfPanel onCloseOverlay={props.onReturnToFocus} />}
+      activeTab={proactivity ? activeTab : "review"}
+      {...(proactivity
+        ? {
+            deliverablesCount: deliverablesCountQuery.data?.unreviewed_count ?? 0,
+            onChangeTab: setTab,
+            deliverablesNode: <DeliverablesShelfPanel onCloseOverlay={props.onClose} />,
+          }
+        : {})}
       returnLabel={props.returnLabel}
-      onReturnToFocus={props.onReturnToFocus}
+      onClose={props.onClose}
       onOpenChat={handleOpenChat}
       onOpenArtifact={handleOpenArtifact}
     />

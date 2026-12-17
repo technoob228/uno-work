@@ -43,23 +43,22 @@ export function formatUnoAiStatusLine(input: {
       : balance && balance.balanceUsd > 0
         ? balance.balanceUsd
         : 0;
-  const hasActivePlan =
-    subscription?.status === "active" || subscription?.status === "trialing";
+  const hasActivePlan = subscription?.status === "active" || subscription?.status === "trialing";
 
   if (hours) {
-    if (hours.unlimited) return "Включён в тариф · безлимитное AI-время";
+    if (hours.unlimited) return "Included in your plan · unlimited AI time";
     if (hours.leftMinutes !== null && hours.leftMinutes > 0) {
-      return `Включён в тариф · осталось ${formatAiMinutes(hours.leftMinutes)}`;
+      return `Included in your plan · ${formatAiMinutes(hours.leftMinutes)} left`;
     }
-    if (activeUsd > 0) return `Готово · баланс ${formatUsd(activeUsd)}`;
-    if (hours.fastUnlimited) return "Включён в тариф · Fast безлимитный";
-    if (hasActivePlan) return "Включён в ваш тариф Uno";
-    return "Готово";
+    if (activeUsd > 0) return `Ready · balance ${formatUsd(activeUsd)}`;
+    if (hours.fastUnlimited) return "Included in your plan · unlimited Fast";
+    if (hasActivePlan) return "Included in your Uno plan";
+    return "Ready";
   }
 
-  if (activeUsd > 0) return `Готово · баланс ${formatUsd(activeUsd)}`;
-  if (hasActivePlan) return "Включён в ваш тариф Uno";
-  return "Доступен на вашем аккаунте Uno";
+  if (activeUsd > 0) return `Ready · balance ${formatUsd(activeUsd)}`;
+  if (hasActivePlan) return "Included in your Uno plan";
+  return "Available on your Uno account";
 }
 
 export function StepConnectAi(props: { readonly readiness: StepConnectAiReadiness }) {
@@ -83,15 +82,15 @@ export function StepConnectAi(props: { readonly readiness: StepConnectAiReadines
     <div className="flex flex-col gap-6" data-testid="onboarding-step-ai">
       <div>
         <h2 className="text-lg font-semibold tracking-tight text-foreground">
-          Подключите ИИ для вашей команды
+          Connect AI for your bots
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          Uno AI уже работает на тарифе. Подключите личные подписки Claude, ChatGPT или Antigravity
-          — боты смогут использовать их для сложных задач и кода.
+          Uno AI comes with your plan. Add your Claude, ChatGPT, or Antigravity subscription and
+          bots can use it for hard tasks and code.
         </p>
       </div>
 
-      <Uno2Section label="Включено в аккаунт" testId="onboarding-ai-uno">
+      <Uno2Section label="Included" testId="onboarding-ai-uno">
         <Uno2Row
           leading={<ProviderLogo family="uno" />}
           title="Uno AI"
@@ -99,18 +98,16 @@ export function StepConnectAi(props: { readonly readiness: StepConnectAiReadines
           trailing={
             <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2.5 py-0.5 text-xs font-medium text-foreground">
               <StatusDot tone={props.readiness.unoAiReady ? "ok" : "off"} />
-              <span>{props.readiness.unoAiReady ? "Готово" : "Ожидает тариф"}</span>
+              <span>{props.readiness.unoAiReady ? "Ready" : "Needs a plan"}</span>
             </span>
           }
         />
       </Uno2Section>
 
       <Uno2Section
-        label="Личные подписки"
+        label="Your subscriptions"
         aside={
-          hasPersonalSub
-            ? `Подключено: ${props.readiness.readyPlansCount}`
-            : "Рекомендуем добавить хотя бы одну"
+          hasPersonalSub ? `${props.readiness.readyPlansCount} connected` : "We suggest adding one"
         }
         testId="onboarding-ai-plans"
       >
@@ -118,15 +115,13 @@ export function StepConnectAi(props: { readonly readiness: StepConnectAiReadines
           leading={<ProviderLogo family="claude" />}
           title="Claude"
           description={
-            hasClaude
-              ? "Подписка подключена и готова к работе"
-              : "Подключите Claude Pro / Max для глубокого кода и текстов"
+            hasClaude ? "Connected and ready" : "Claude Pro or Max, for deep coding and writing"
           }
           trailing={
             hasClaude ? (
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
                 <CheckCircle2Icon className="size-3.5 text-success" />
-                Готово
+                Ready
               </span>
             ) : (
               <QuietButton
@@ -134,7 +129,7 @@ export function StepConnectAi(props: { readonly readiness: StepConnectAiReadines
                 data-testid="onboarding-connect-claude"
               >
                 <PlusIcon />
-                Подключить
+                Connect
               </QuietButton>
             )
           }
@@ -143,15 +138,13 @@ export function StepConnectAi(props: { readonly readiness: StepConnectAiReadines
           leading={<ProviderLogo family="chatgpt" />}
           title="ChatGPT (Codex)"
           description={
-            hasChatgpt
-              ? "Подписка подключена и готова к работе"
-              : "Подключите ChatGPT Plus / Pro для Codex и быстрого ревью"
+            hasChatgpt ? "Connected and ready" : "ChatGPT Plus or Pro, for Codex and quick reviews"
           }
           trailing={
             hasChatgpt ? (
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
                 <CheckCircle2Icon className="size-3.5 text-success" />
-                Готово
+                Ready
               </span>
             ) : (
               <QuietButton
@@ -159,7 +152,7 @@ export function StepConnectAi(props: { readonly readiness: StepConnectAiReadines
                 data-testid="onboarding-connect-chatgpt"
               >
                 <PlusIcon />
-                Подключить
+                Connect
               </QuietButton>
             )
           }
@@ -169,14 +162,14 @@ export function StepConnectAi(props: { readonly readiness: StepConnectAiReadines
           title="Antigravity (Gemini)"
           description={
             hasGemini
-              ? "Подписка подключена и готова к работе"
-              : "Подключите Google AI / Antigravity для длинного контекста и медиа"
+              ? "Connected and ready"
+              : "Google AI or Antigravity, for long context and media"
           }
           trailing={
             hasGemini ? (
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
                 <CheckCircle2Icon className="size-3.5 text-success" />
-                Готово
+                Ready
               </span>
             ) : (
               <QuietButton
@@ -184,7 +177,7 @@ export function StepConnectAi(props: { readonly readiness: StepConnectAiReadines
                 data-testid="onboarding-connect-gemini"
               >
                 <PlusIcon />
-                Подключить
+                Connect
               </QuietButton>
             )
           }
@@ -192,7 +185,7 @@ export function StepConnectAi(props: { readonly readiness: StepConnectAiReadines
       </Uno2Section>
 
       {yourAi.plans.length > 0 || yourAi.keys.length > 0 ? (
-        <Uno2Section label="Уже подключено в аккаунте" testId="onboarding-ai-connected">
+        <Uno2Section label="Already connected" testId="onboarding-ai-connected">
           {yourAi.plans.map((plan) => {
             const account = planAccount(plan.title, plan.account);
             return (
@@ -216,7 +209,7 @@ export function StepConnectAi(props: { readonly readiness: StepConnectAiReadines
                         setDialogChoice(plan.family as "claude" | "chatgpt" | "gemini")
                       }
                     >
-                      Войти
+                      Sign in
                     </TextAction>
                   ) : (
                     <StatusDot tone={plan.state === "ready" ? "ok" : "attention"} />
@@ -244,9 +237,8 @@ export function StepConnectAi(props: { readonly readiness: StepConnectAiReadines
         >
           <SparklesIcon className="mt-0.5 size-3.5 shrink-0 text-foreground/75" />
           <span>
-            Можно продолжить только с Uno AI, но с личной подпиской Claude, ChatGPT или Antigravity
-            боты быстрее справляются со сложным кодом. Подключить подписку можно и позже в
-            Настройках.
+            You can continue with Uno AI alone. With your own Claude, ChatGPT, or Antigravity
+            subscription, bots handle hard code faster. You can add one later in Settings.
           </span>
         </div>
       ) : null}
@@ -256,15 +248,14 @@ export function StepConnectAi(props: { readonly readiness: StepConnectAiReadines
           className="rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-xs text-foreground"
           data-testid="onboarding-ai-gate-warning"
         >
-          Чтобы продолжить, нужен хотя бы один готовый источник ИИ — подключите подписку выше или
-          добавьте API-ключ.
+          To continue, connect a subscription above or add an API key.
         </div>
       ) : null}
 
       <div className="flex items-center justify-between pt-1">
         <TextAction onClick={() => setDialogChoice("api")} data-testid="onboarding-connect-apikey">
           <KeyRoundIcon />
-          Использовать свой API-ключ
+          Use your own API key
         </TextAction>
       </div>
 

@@ -20,7 +20,7 @@ export function supportsMultipleAccounts(provider: ConnectorProvider): boolean {
 }
 
 /**
- * Show "+ Добавить аккаунт" when this provider supports multi-account, is
+ * Show "Add account" when this provider supports multi-account, is
  * available on the console, and already has at least one connected account.
  */
 export function canAddAnotherAccount(
@@ -53,7 +53,7 @@ export function connectorAccountCaption(
 }
 
 /**
- * Whether to show the calm "По умолчанию" badge on an account row:
+ * Whether to show the calm "Default" badge on an account row:
  * - Explicit `isDefault === true` on multi-account rows, OR
  * - First connected row when > 1 accounts exist and none explicitly flagged `isDefault`.
  */
