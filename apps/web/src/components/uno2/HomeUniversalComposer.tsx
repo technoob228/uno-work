@@ -55,10 +55,19 @@ export function defaultComposerTarget(
   return resolveDefaultBotId(bots, lastBotId) ?? DIRECT_THREAD;
 }
 
+/** What a click on a bot's chip does: pick it, or — already picked — open its chat. */
+export function botChipClickAction(selectedTarget: string, botId: string): "select" | "open-chat" {
+  return selectedTarget === botId ? "open-chat" : "select";
+}
+
+/** The hint on the picked bot's chip. */
+export const OPEN_CHAT_HINT = "Click again to open chat";
+
 /**
  * The bots above Home's box. Clicking a chip switches who you're about to
- * write to right on Home (keeping your place and draft); sending the message
- * opens that bot's conversation. "Direct thread" turns the box into the v1
+ * write to right on Home (keeping your place and draft); clicking the picked
+ * one again (or Enter on it) opens that bot's chat, the draft going along;
+ * sending the message opens it too. "Direct thread" turns the box into the v1
  * composer in place.
  */
 function BotTargetStrip(props: {
@@ -66,8 +75,13 @@ function BotTargetStrip(props: {
   readonly value: string;
   readonly botsUnavailable: boolean;
   readonly onSelectBot: (botId: string) => void;
+  readonly onOpenBot: (botId: string) => void;
   readonly onDirect: (direct: boolean) => void;
 }) {
+  const clickBot = (botId: string) => {
+    if (botChipClickAction(props.value, botId) === "open-chat") props.onOpenBot(botId);
+    else props.onSelectBot(botId);
+  };
   const directActive = props.value === DIRECT_THREAD;
   const activeOverflowIndex = !directActive
     ? props.bots.findIndex((entry, idx) => idx >= VISIBLE_BOT_TABS && entry.id === props.value)
@@ -100,10 +114,10 @@ function BotTargetStrip(props: {
             key={entry.id}
             type="button"
             aria-current={main ? "true" : undefined}
-            onClick={() => props.onSelectBot(entry.id)}
+            onClick={() => clickBot(entry.id)}
             data-testid="home-target-bot"
             data-bot-id={entry.id}
-            title={`Write to ${entry.name}`}
+            title={main ? OPEN_CHAT_HINT : `Write to ${entry.name}`}
             className={cn(
               "inline-flex h-8 cursor-pointer items-center gap-2 rounded-full border px-2.5 pe-3 text-[0.8125rem] font-medium transition-all",
               main
@@ -191,6 +205,17 @@ export function HomeUniversalComposer(props: {
     writeLastBotId(botId);
   };
 
+  // The picked bot clicked again: its chat, with what was typed here.
+  const openBotChat = (botId: string) => {
+    writeLastBotId(botId);
+    const typed = draft.trim();
+    void navigate({
+      to: "/bots/$botId",
+      params: { botId },
+      ...(typed ? { search: { draft: typed } } : {}),
+    });
+  };
+
   // Until the bots answer the box reserves the full 3-row footprint (bot pills
   // strip + composer + model caption) so widgets below never jump when bots arrive.
   if (isLoading) {
@@ -209,6 +234,7 @@ export function HomeUniversalComposer(props: {
       value={bot ? bot.id : DIRECT_THREAD}
       botsUnavailable={isError || authRequired}
       onSelectBot={selectBot}
+      onOpenBot={openBotChat}
       onDirect={setDirect}
     />
   );

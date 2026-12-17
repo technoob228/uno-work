@@ -139,6 +139,62 @@ Next: send the thank-you page live and watch the blog links.
   return mailer.send({ to, template: "welcome", data });
 }
 `,
+  // Code files of the landing project: what the code editor opens in the demo.
+  "route.ts": `import { NextResponse } from "next/server";
+import { z } from "zod";
+
+import { db } from "@/lib/db";
+import { sendWelcomeEmail } from "@/lib/mail";
+
+const Signup = z.object({
+  email: z.string().email(),
+  name: z.string().min(1).max(80),
+  plan: z.enum(["one-agent", "team", "all-night"]).default("one-agent"),
+});
+
+/** POST /api/signup — create the account and send the welcome email. */
+export async function POST(request: Request) {
+  const parsed = Signup.safeParse(await request.json());
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Check the email and name" }, { status: 400 });
+  }
+
+  const { email, name, plan } = parsed.data;
+  const existing = await db.user.findUnique({ where: { email } });
+  if (existing) {
+    return NextResponse.json({ error: "You already have an account" }, { status: 409 });
+  }
+
+  const user = await db.user.create({ data: { email, name, plan } });
+  await sendWelcomeEmail(email, { name });
+
+  return NextResponse.json({ id: user.id, plan: user.plan }, { status: 201 });
+}
+`,
+  "package.json": `{
+  "name": "landing",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "next": "15.1.0",
+    "react": "19.0.0",
+    "zod": "3.24.1"
+  }
+}
+`,
+  Dockerfile: `FROM node:22-alpine
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+EXPOSE 3000
+CMD ["npm", "start"]
+`,
 };
 
 const ASSETS: Record<string, string> = {

@@ -21,8 +21,13 @@ vi.mock("../computer/home/HomeComposer", () => ({
 
 const { activeBotTasks, BotInProgressCards, BotNeedsYouRows, botNeedsYouItems } =
   await import("./HomeBotSections");
-const { DIRECT_THREAD, defaultComposerTarget, HomeUniversalComposer } =
-  await import("./HomeUniversalComposer");
+const {
+  DIRECT_THREAD,
+  OPEN_CHAT_HINT,
+  botChipClickAction,
+  defaultComposerTarget,
+  HomeUniversalComposer,
+} = await import("./HomeUniversalComposer");
 
 const NOW = Date.parse("2026-12-10T12:00:00Z");
 
@@ -184,11 +189,20 @@ describe("Home's universal composer", () => {
     expect(html).not.toContain('data-testid="v1-home-composer"');
     // The main bot is lit; a bot's chip opens its conversation (not a radio).
     expect(html).toContain('aria-current="true"');
+    // The lit chip says a second click opens its chat; the others say who you'd write to.
+    expect(html).toContain(`title="${OPEN_CHAT_HINT}"`);
+    expect(html).toContain('title="Write to Uno"');
     expect(html).not.toContain('role="radio"');
     // The quiet line: the model doing its work and its plan, never Sonnet.
     expect(html).toContain('data-testid="home-bot-model"');
     expect(html).toContain("Opus 5.5 · Uno AI");
     expect(html).not.toMatch(/sonnet/i);
+  });
+
+  it("opens the picked bot's chat on a second click, picks on the first", () => {
+    expect(botChipClickAction("cooper", "cooper")).toBe("open-chat");
+    expect(botChipClickAction("cooper", "mia")).toBe("select");
+    expect(botChipClickAction(DIRECT_THREAD, "mia")).toBe("select");
   });
 
   it("falls back to a direct thread when the bots can't be reached", () => {

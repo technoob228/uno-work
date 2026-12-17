@@ -24,9 +24,14 @@ import { flushDocument, getLiveDocumentContent } from "../../documentBuffer/docu
 import { DocumentStatusPill } from "../../documentBuffer/DocumentStatusPill";
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { cn } from "../../lib/utils";
+import { previewFileHasCodeEditor } from "../codeEditor/codeEditorPolicy";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { FileOpenShareButton } from "./FileShareMenu";
-import { canOpenInLocalEditor, downloadPreviewFile, openFileInEditor } from "./PreviewBodyRenderers";
+import {
+  canOpenInLocalEditor,
+  downloadPreviewFile,
+  openFileInEditor,
+} from "./PreviewBodyRenderers";
 import {
   DUAL_VIEW_KINDS,
   type PreviewFile,
@@ -103,9 +108,11 @@ export function PathBar({
   const [copied, setCopied] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const isSourceView = sourceViewFileIds.includes(file.id);
+  // A computer's code file is highlighted and editable at once: nothing to toggle.
   const canToggleView =
     (DUAL_VIEW_KINDS.has(file.kind) || file.kind === "text") &&
-    (Boolean(file.content) || Boolean(file.path));
+    (Boolean(file.content) || Boolean(file.path)) &&
+    !previewFileHasCodeEditor(file);
 
   const toggleLabels = useMemo(() => {
     if (file.kind === "html" || file.kind === "mermaid" || file.kind === "svg") {

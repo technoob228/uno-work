@@ -38,6 +38,7 @@ import { useOpenApp } from "../../navigation/useOpenApp";
 import { useBotReviewPanelStore } from "../../uno2/botReviewPanelStore";
 import { usePanelCornerSlotStore } from "../../uno2/panelCornerSlot";
 import { CHAT_DOCK_INSET_VAR } from "../chat/chatDock.logic";
+import { previewFileHasCodeEditor } from "../codeEditor/codeEditorPolicy";
 import { usePanelFilesStore } from "../files/filesPanelTab";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -313,7 +314,7 @@ function LegacyTabStrip({
       {files.map((file, index) => {
         const Icon = KIND_ICON[file.kind];
         const isActive = file.id === activeId;
-        const dualView = DUAL_VIEW_KINDS.has(file.kind);
+        const dualView = DUAL_VIEW_KINDS.has(file.kind) && !previewFileHasCodeEditor(file);
         const scope = tabScopeById[file.id] ?? "chat";
         const ScopeIcon = SCOPE_ICON[scope];
         const previousScope = index > 0 ? (tabScopeById[files[index - 1]!.id] ?? "chat") : scope;

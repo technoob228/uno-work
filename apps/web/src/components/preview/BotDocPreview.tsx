@@ -30,6 +30,7 @@ import {
   useDeferredValue,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -56,9 +57,10 @@ import { fileEditorOwnsSave } from "../../lib/editableFocus";
 import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
 import type { BotDoc, BotDocKind } from "../../uno2/types";
 import { uno2QueryKeys } from "../../uno2/useUno2Data";
+import { codeEditorFits } from "../codeEditor/codeEditorPolicy";
+import { LazyCodeEditor } from "../codeEditor/LazyCodeEditor";
 import type { MarkdownDocumentEditorHandle } from "../files/openers/MarkdownDocumentEditor";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { CodeFileView } from "./CodeFileView";
 import {
   DUAL_VIEW_KINDS,
   isBotDocTab,
@@ -206,7 +208,8 @@ export function BotDocPathBar({ file }: { file: PreviewFile }) {
   const bufferKey = botDocId(meta.botId, meta.docId);
   const Icon = KIND_ICON[meta.docKind] ?? FileTextIcon;
   const sourceView = sourceViewFileIds.includes(file.id);
-  const canToggleView = DUAL_VIEW_KINDS.has(file.kind) || meta.docKind === "code";
+  // Code is highlighted and editable at once: nothing to toggle.
+  const canToggleView = DUAL_VIEW_KINDS.has(file.kind) && meta.docKind !== "code";
 
   const copy = () => {
     const live = getLiveDocumentContent(bufferKey) ?? file.content;
@@ -297,12 +300,15 @@ function BotDocHtmlSplit({
   docId,
   value,
   previewOnly,
+  codeFits,
   onChange,
 }: {
   readonly file: PreviewFile;
   readonly docId: string;
   readonly value: string;
   readonly previewOnly: boolean;
+  /** The source edits in the code editor (else the plain textarea). */
+  readonly codeFits: boolean;
   readonly onChange: (next: string) => void;
 }) {
   const debounced = useDebouncedHtml(value);
@@ -327,16 +333,26 @@ function BotDocHtmlSplit({
         />
       </div>
       <div className="min-h-0 flex-1">
-        <textarea
-          value={value}
-          spellCheck={false}
-          aria-label={`Source of ${file.name}`}
-          onChange={(event) => onChange(event.target.value)}
-          onScroll={(event) =>
-            setDocumentViewport(docId, { scrollTop: event.currentTarget.scrollTop })
-          }
-          className="h-full w-full resize-none border-0 bg-background p-4 font-mono text-xs leading-relaxed text-foreground outline-none"
-        />
+        {codeFits ? (
+          <LazyCodeEditor
+            key={docId}
+            docId={docId}
+            initialValue={value}
+            fileName={file.name.toLowerCase().endsWith(".html") ? file.name : `${file.name}.html`}
+            label={`Source of ${file.name}`}
+          />
+        ) : (
+          <textarea
+            value={value}
+            spellCheck={false}
+            aria-label={`Source of ${file.name}`}
+            onChange={(event) => onChange(event.target.value)}
+            onScroll={(event) =>
+              setDocumentViewport(docId, { scrollTop: event.currentTarget.scrollTop })
+            }
+            className="h-full w-full resize-none border-0 bg-background p-4 font-mono text-xs leading-relaxed text-foreground outline-none"
+          />
+        )}
       </div>
     </div>
   );
@@ -449,6 +465,8 @@ export function BotDocNativeBody({
     (next: string) => updateDocumentDraft(bufferKey, next),
     [bufferKey],
   );
+  // Decided by the bot's version, never mid-typing (a long line doesn't swap editors).
+  const codeFits = useMemo(() => codeEditorFits(file.content), [file.content]);
 
   if (!meta) return null;
 
@@ -483,7 +501,15 @@ export function BotDocNativeBody({
       <DocumentConflictBanner docId={bufferKey} sourceLabel="bot" />
       <div className="min-h-0 flex-1">
         {docKind === "markdown" ? (
-          sourceView ? (
+          sourceView && codeFits ? (
+            <LazyCodeEditor
+              key={bufferKey}
+              docId={bufferKey}
+              initialValue={liveContent}
+              fileName={file.name.toLowerCase().endsWith(".md") ? file.name : `${file.name}.md`}
+              label={`Source of ${file.name}`}
+            />
+          ) : sourceView ? (
             <textarea
               ref={textareaRef}
               value={liveContent}
@@ -528,14 +554,18 @@ export function BotDocNativeBody({
             docId={bufferKey}
             value={liveContent}
             previewOnly={sourceView}
+            codeFits={codeFits}
             onChange={handleDraftChange}
           />
-        ) : docKind === "code" && sourceView ? (
-          <CodeFileView
-            fileId={file.id}
+        ) : docKind === "code" && codeFits ? (
+          // Highlighted and editable at once.
+          <LazyCodeEditor
+            key={bufferKey}
+            docId={bufferKey}
+            initialValue={liveContent}
             fileName={file.name}
-            content={liveContent}
             language={meta.language}
+            label={`Contents of ${file.name}`}
           />
         ) : (
           <textarea
