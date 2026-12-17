@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  CLOUD_SAVE_TIMING,
   TRIGGER_DELAY_MS,
   createSyncScheduler,
   envNames,
@@ -195,5 +196,66 @@ describe("keys into .env", () => {
   it("nothing new: the file stays byte for byte", () => {
     const local = "A=1\n# c\nB=two words # not a comment for quoted\n";
     expect(mergeEnvContent(local, { A: "1" }).content).toBe(local);
+  });
+});
+
+describe("saves once projects live in the cloud", () => {
+  const setup = (live: { on: boolean }) => {
+    const clock = fakeTimers();
+    const runs: number[] = [];
+    const scheduler = createSyncScheduler({
+      run: async () => void runs.push(clock.timers.now()),
+      timers: clock.timers,
+      saveTiming: () => (live.on ? CLOUD_SAVE_TIMING : null),
+    });
+    return { clock, runs, scheduler };
+  };
+
+  it("goes up after 5 s of quiet, not 15", async () => {
+    const { clock, runs, scheduler } = setup({ on: true });
+    scheduler.schedule("p", "file-save");
+    await clock.advance(4_999);
+    expect(runs).toEqual([]);
+    await clock.advance(1);
+    expect(runs).toEqual([5_000]);
+  });
+
+  it("without the cloud it is still 15 s", async () => {
+    const { clock, runs, scheduler } = setup({ on: false });
+    scheduler.schedule("p", "file-save");
+    await clock.advance(14_999);
+    expect(runs).toEqual([]);
+    await clock.advance(1);
+    expect(runs).toEqual([TRIGGER_DELAY_MS["file-save"]]);
+  });
+
+  it("a burst of saves is one version; saves right after one wait for the gap", async () => {
+    const { clock, runs, scheduler } = setup({ on: true });
+    for (let i = 0; i < 4; i += 1) {
+      scheduler.schedule("p", "file-save");
+      await clock.advance(1_000);
+    }
+    await clock.advance(5_000);
+    expect(runs).toEqual([8_000]);
+    // Saved again a second after it: the quiet would say 14 s, the gap says 18 s.
+    scheduler.schedule("p", "file-save");
+    await clock.advance(20_000);
+    expect(runs).toEqual([8_000, 18_000]);
+  });
+
+  it("a folder that never goes quiet is still saved, once a minute", async () => {
+    const { clock, runs, scheduler } = setup({ on: true });
+    for (let i = 0; i < 130; i += 1) {
+      scheduler.schedule("p", "file-save");
+      await clock.advance(1_000);
+    }
+    expect(runs).toEqual([60_000, 120_000]);
+  });
+
+  it("a new version in the cloud is brought at once", async () => {
+    const { clock, runs, scheduler } = setup({ on: true });
+    scheduler.schedule("p", "cloud");
+    await clock.advance(0);
+    expect(runs).toEqual([0]);
   });
 });

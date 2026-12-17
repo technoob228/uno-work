@@ -6,6 +6,11 @@
  * project's `.env` (0600) on every computer — never in the synced files.
  *
  * New folders in ~/projects sync by themselves; older ones get one question.
+ * Once the console keeps projects in the cloud (`cloudLink.ts`), every project
+ * syncs by itself except the home and system folders and one inside another
+ * (`syncByDefault.ts`); one the engine finds too big, but able to go with the
+ * person's yes (`tooBig.canAllow`), gets the question; new versions
+ * made elsewhere come in seconds, and projects made in the cloud come here.
  * A project can also live in a private GitHub or GitLab repository (`host`):
  * it is a git project, and each sync pushes and pulls what's committed there.
  *
@@ -44,7 +49,10 @@ import { NO_PROJECT_FOLDER } from "@t3tools/shared/noProject";
 
 import { projectFolderOfCopy } from "../parallelChats/parallelGit.ts";
 import { secretNameProblem, upsertEnvContent } from "../secretsEnv.ts";
+import type { CloudProjectsApi } from "./cloudApi.ts";
+import { createCloudLink, type CloudLink } from "./cloudLink.ts";
 import {
+  CLOUD_SAVE_TIMING,
   MAX_WAIT_FOR_TURNS_MS,
   OWN_WRITES_QUIET_MS,
   POLL_EVERY_MS,
@@ -55,6 +63,7 @@ import {
   type SchedulerTimers,
   type SyncTrigger,
 } from "./projectSyncRules.ts";
+import { notByDefault } from "./syncByDefault.ts";
 import type { ProjectTeams, ProjectVault, SharedProject } from "./vaultProjectSecrets.ts";
 
 // ── The engine, as this module uses it (uno-sync.d.mts) ─────────────────
@@ -86,6 +95,19 @@ export interface EngineResult {
   readonly held?: ReadonlyArray<string>;
   readonly message: string;
   readonly host?: { readonly state: EngineState; readonly message: string };
+  /** The cloud's version this copy is on after the sync (engines that know it). */
+  readonly cloud?: { readonly seq: number; readonly version: string | null } | null;
+  /**
+   * `state: "too-big"` because of the whole project (not one file): its size,
+   * the limit, and whether the person's yes (`allowBig`) would let it go.
+   */
+  readonly tooBig?: TooBig | null;
+}
+
+export interface TooBig {
+  readonly bytes: number;
+  readonly limit: number;
+  readonly canAllow: boolean;
 }
 
 export interface EngineCtx {
@@ -93,6 +115,8 @@ export interface EngineCtx {
   readonly env: NodeJS.ProcessEnv;
   readonly hostname?: string;
   readonly person?: string | null;
+  /** Repositories: "hidden" (history untouched, cloud mode) or "legacy" (Uno's merges). */
+  readonly track?: "hidden" | "legacy";
 }
 
 export interface SyncEngine {
@@ -104,6 +128,8 @@ export interface SyncEngine {
       hostRemote?: string | null;
       skipCloud?: boolean;
       team?: number | null;
+      /** The person said "keep it everywhere" though it is big: asked on every call. */
+      allowBig?: boolean;
     },
     ctx: EngineCtx,
   ) => Promise<EngineResult>;
@@ -114,11 +140,16 @@ export interface SyncEngine {
   ) => Promise<ReadonlyArray<string>>;
   readonly heldFromPublishMessage: (files: ReadonlyArray<string>) => string;
   readonly getProject: (
-    input: { name: string; dir?: string | null; team?: number | null },
+    input: { name: string; dir?: string | null; team?: number | null; allowBig?: boolean },
     ctx: EngineCtx,
   ) => Promise<EngineResult>;
   readonly resolveConflict: (
-    input: { dir: string; name: string; keep: "mine" | "theirs" | "dismiss" },
+    input: {
+      dir: string;
+      name: string;
+      keep: "mine" | "theirs" | "dismiss";
+      allowBig?: boolean;
+    },
     ctx: EngineCtx,
   ) => Promise<EngineResult>;
   readonly projectHistory: (
@@ -131,6 +162,7 @@ export interface SyncEngine {
       name: string;
       version: string;
       files?: ReadonlyArray<string> | null;
+      allowBig?: boolean;
     },
     ctx: EngineCtx,
   ) => Promise<EngineResult>;
@@ -189,6 +221,15 @@ export interface ProjectSyncDeps {
   readonly timers: SchedulerTimers;
   readonly watch?: (dir: string, onChange: (relative: string | null) => void) => () => void;
   readonly log: (level: "info" | "warn", message: string, data?: Record<string, unknown>) => void;
+  /** The console's project routes (projects in the cloud); absent — the old ways only. */
+  readonly cloud?: {
+    readonly api: CloudProjectsApi;
+    /** This computer's stable id in Work and its name. */
+    readonly computer: () => Promise<{ readonly id: string; readonly name: string } | null>;
+    /** An Uno cloud computer: cloud projects come only when opened there. */
+    readonly cloudComputer: () => Promise<boolean>;
+    readonly random?: () => number;
+  };
 }
 
 export class ProjectSyncFailure extends Error {}
@@ -218,6 +259,15 @@ interface Stored {
   host?: ProjectSyncHost;
   /** Someone else's project, shared with this person. */
   team?: ProjectSyncTeam;
+  /** Edits here not in the cloud yet, since (ISO). */
+  dirtySince?: string | null;
+  /** The cloud's version this copy has: journal number and commit. */
+  cloudSeq?: number;
+  cloudVersion?: string | null;
+  /** The person said "keep it everywhere" to a project over the usual size. */
+  allowBig?: boolean;
+  /** The last sync found it too big (the engine's words), while it is. */
+  tooBig?: TooBig | null;
 }
 
 /** What this computer remembers across projects. */
@@ -228,6 +278,8 @@ interface Notes {
   introSeen: boolean;
   /** The one question to older projects was answered. */
   askedOld: boolean;
+  /** Projects in the cloud when this computer first looked (they don't come by themselves). */
+  cloudSeen: string[] | null;
 }
 
 const STORE_FILE = "project-sync.json";
@@ -240,6 +292,8 @@ const FRESH_ENOUGH_MS = 60_000;
 const LOCAL_ONLY_WAIT_MS = 20_000;
 const LOCAL_ONLY_POLL_MS = 200;
 const HISTORY_PAGE = 100;
+/** How long the first look at the cloud may hold the first answers. */
+const FIRST_LOOK_WAIT_MS = 4_000;
 
 const expandHome = (home: string, dir: string) =>
   dir === "~" ? home : dir.startsWith("~/") ? path.join(home, dir.slice(2)) : dir;
@@ -276,7 +330,7 @@ async function writePrivate(file: string, contents: string) {
 export function createProjectSyncCore(deps: ProjectSyncDeps) {
   const storeFile = path.join(deps.stateDir, STORE_FILE);
   let store: Record<string, Stored> = {};
-  const notes: Notes = { since: null, introSeen: false, askedOld: false };
+  const notes: Notes = { since: null, introSeen: false, askedOld: false, cloudSeen: null };
   let loading: Promise<void> | null = null;
   const watchers = new Map<string, () => void>();
   const quietUntil = new Map<string, number>();
@@ -299,12 +353,22 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
   let elsewhereLoading: Promise<void> | null = null;
   let pollTimer: unknown = null;
   let stopped = false;
-  const engineCtx = async (): Promise<EngineCtx> => ({
-    home: deps.home,
-    env: { ...deps.env, HOME: deps.home },
-    hostname: deps.hostname,
-    person: (await deps.person?.().catch(() => null)) ?? null,
-  });
+  /** Projects in the cloud (set up below, once everything it calls exists). */
+  let link: CloudLink | null = null;
+  const engineCtx = async (): Promise<EngineCtx> => {
+    // Projects live in the cloud (the console answered): repositories sync on the
+    // hidden track, and the console hears which computer saved a version (the
+    // helper reads it from git's env). Otherwise: as before.
+    const live = link?.live() === true;
+    const me = live && deps.cloud ? await deps.cloud.computer().catch(() => null) : null;
+    return {
+      home: deps.home,
+      env: { ...deps.env, HOME: deps.home, ...(me ? { UNO_COMPUTER_ID: me.id } : {}) },
+      hostname: deps.hostname,
+      person: (await deps.person?.().catch(() => null)) ?? null,
+      track: live ? "hidden" : "legacy",
+    };
+  };
 
   /** The owner as this project's words name them. */
   const teamOf = (project: SharedProject): ProjectSyncTeam => ({
@@ -352,6 +416,9 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
       notes.since = typeof raw.since === "string" ? raw.since : null;
       notes.introSeen = raw.introSeen === true;
       notes.askedOld = raw.askedOld === true;
+      notes.cloudSeen = Array.isArray(raw.cloudSeen)
+        ? raw.cloudSeen.filter((name): name is string => typeof name === "string")
+        : null;
     } catch {
       store = {};
     }
@@ -389,6 +456,7 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
         }
       }),
     timers: deps.timers,
+    saveTiming: () => (link?.live() ? CLOUD_SAVE_TIMING : null),
   });
 
   const projectOf = async (projectId: string) =>
@@ -407,19 +475,46 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     return parent === path.join(home, "projects") || parent === path.join(home, NO_PROJECT_FOLDER);
   };
 
-  /** Projects of this computer nobody decided about yet, by whether they came after `since`. */
+  const syncedDirs = () =>
+    Object.values(store)
+      .filter((entry) => entry.enabled)
+      .map((entry) => entry.dir);
+
+  /**
+   * Projects of this computer nobody decided about yet. The old rules: ones in
+   * ~/projects, by whether they came after `since`. Projects in the cloud: all
+   * of them but the folders `syncByDefault.ts` keeps out.
+   */
   const undecided = async () => {
-    const since = Date.parse(notes.since ?? "");
     const open = (await deps.projects()).filter(
       (project) =>
-        !store[project.id] &&
-        !isAssistantProjectId(project.id) &&
-        !arriving.has(folderOf(project)) &&
-        inProjectsFolder(project),
+        !store[project.id] && !isAssistantProjectId(project.id) && !arriving.has(folderOf(project)),
     );
+    if (link?.live()) {
+      // Outer folders first: a project inside one that syncs stays out of it.
+      const fresh = open
+        .filter((project) => notByDefault(folderOf(project), deps.home, syncedDirs()) === null)
+        .toSorted((a, b) => folderOf(a).length - folderOf(b).length);
+      return { fresh, old: [] as ProjectRef[] };
+    }
+    const since = Date.parse(notes.since ?? "");
+    const inFolder = open.filter(inProjectsFolder);
     const isNew = (project: ProjectRef) => Date.parse(project.createdAt ?? "") >= since;
-    return { fresh: open.filter(isNew), old: open.filter((project) => !isNew(project)) };
+    return {
+      fresh: inFolder.filter(isNew),
+      old: inFolder.filter((project) => !isNew(project)),
+    };
   };
+
+  /**
+   * Projects the engine found too big that the person's yes would let go:
+   * the question, once (Only on this computer turns it off; yes is kept).
+   */
+  const askingBig = () =>
+    Object.entries(store).filter(
+      ([, entry]) =>
+        entry.enabled && !entry.allowBig && entry.state === "too-big" && entry.tooBig?.canAllow,
+    );
 
   const newEntry = (dir: string): Stored => ({
     name: null,
@@ -433,9 +528,21 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     keyVersions: {},
   });
 
+  /** The first look at the cloud's projects, waited for a little: it decides the rules. */
+  const firstLook = () =>
+    link
+      ? Promise.race([
+          link.start(),
+          new Promise<void>((resolve) =>
+            deps.timers.setTimeout(() => resolve(), FIRST_LOOK_WAIT_MS),
+          ),
+        ])
+      : Promise.resolve();
+
   /** A new folder in ~/projects starts syncing by itself, after it settles (a clone may be running). */
   const adoptNewProjects = async () => {
     await load();
+    await firstLook();
     if (stopped) return;
     const { fresh } = await undecided();
     if (fresh.length === 0 || !(await deps.available())) return;
@@ -444,6 +551,8 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
       if (!(await stat(dir).catch(() => null))?.isDirectory()) continue;
       // The awaits above leave time for "Only on this computer" to arrive: it stands.
       if (store[project.id]) continue;
+      // Inside (or around) one that started syncing a moment ago.
+      if (link?.live() && notByDefault(dir, deps.home, syncedDirs()) !== null) continue;
       store[project.id] = { ...newEntry(dir), enabled: true, state: "empty", auto: true };
       pendingUpload.add(project.id);
       startWatch(project.id, dir);
@@ -475,6 +584,7 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
       message: entry.enabled ? entry.message : "",
       lastSyncedAt: entry.lastSyncedAt,
       conflict: entry.enabled ? entry.conflict : null,
+      dirtySince: entry.enabled ? (entry.dirtySince ?? null) : null,
       held: entry.enabled ? (entry.held ?? []) : [],
       host: entry.host ?? null,
       ...(entry.team ? { team: entry.team } : {}),
@@ -487,6 +597,7 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
       projectId,
       deps.watch(dir, () => {
         if ((quietUntil.get(projectId) ?? 0) > deps.timers.now()) return;
+        link?.changed(projectId);
         scheduler.schedule(projectId, "file-save");
       }),
     );
@@ -509,6 +620,7 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
       if (deps.timers.now() - since < MAX_WAIT_FOR_TURNS_MS) return;
     }
     waitingSince.delete(projectId);
+    const startedAt = deps.timers.now();
     const project = await projectOf(projectId);
     if (!project) {
       // The project was removed from Uno Work: stop syncing it (the cloud copy stays).
@@ -527,9 +639,11 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     const ctx = await engineCtx();
     // Without a way to the Uno cloud a project with a repository still goes there.
     const cloud = await deps.available();
+    const allowBig = entry.allowBig ? { allowBig: true } : {};
     const toHost = {
       ...(entry.host ? { hostRemote: entry.host.remote, skipCloud: !cloud } : {}),
       ...(entry.team ? { team: entry.team.id } : {}),
+      ...allowBig,
     };
     let result: EngineResult;
     const keep = pendingResolve.get(projectId);
@@ -537,9 +651,9 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     const restore = pendingRestore.get(projectId);
     pendingRestore.delete(projectId);
     if (keep && entry.name) {
-      result = await engine.resolveConflict({ dir, name: entry.name, keep }, ctx);
+      result = await engine.resolveConflict({ dir, name: entry.name, keep, ...allowBig }, ctx);
     } else if (restore && entry.name) {
-      result = await engine.restoreVersion({ dir, name: entry.name, ...restore }, ctx);
+      result = await engine.restoreVersion({ dir, name: entry.name, ...restore, ...allowBig }, ctx);
       // The person's click is answered directly: it says nothing about the project's sync.
       if (!result.ok) {
         lastRun.set(projectId, result);
@@ -561,6 +675,7 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     } else {
       entry.state = result.state;
       entry.message = ownerNamed(entry, result.message);
+      entry.tooBig = result.state === "too-big" ? (result.tooBig ?? null) : null;
     }
     entry.conflict = result.conflict
       ? {
@@ -573,6 +688,7 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
       : null;
     if (result.state !== "busy") entry.held = [...(result.held ?? [])];
     if (result.ok) entry.lastSyncedAt = new Date(deps.timers.now()).toISOString();
+    link?.ran(projectId, startedAt, result);
     if (result.ok && entry.name && cloud) {
       await syncKeys(projectId, entry, pendingUpload.delete(projectId)).catch((error) =>
         deps.log("warn", "project sync: keys didn't sync", {
@@ -589,7 +705,12 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     engine: SyncEngine,
     dir: string,
     ctx: EngineCtx,
-    toHost: { readonly hostRemote?: string; readonly skipCloud?: boolean; readonly team?: number },
+    toHost: {
+      readonly hostRemote?: string;
+      readonly skipCloud?: boolean;
+      readonly team?: number;
+      readonly allowBig?: boolean;
+    },
   ) {
     let result = await engine.syncProject({ dir, name: null, ...toHost }, ctx);
     const base = result.name || engine.defaultName(dir);
@@ -838,6 +959,7 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
       void adoptNewProjects().catch((error) =>
         deps.log("warn", "project sync: couldn't look for new projects", { error: String(error) }),
       );
+      link?.poll();
       schedulePolls();
     }, POLL_EVERY_MS);
   };
@@ -917,6 +1039,36 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     return work;
   };
 
+  if (deps.cloud) {
+    link = createCloudLink({
+      api: deps.cloud.api,
+      computer: deps.cloud.computer,
+      cloudComputer: deps.cloud.cloudComputer,
+      timers: deps.timers,
+      log: deps.log,
+      ...(deps.cloud.random ? { random: deps.cloud.random } : {}),
+      entries: () => store,
+      notes,
+      persist,
+      pull: (projectId) => scheduler.schedule(projectId, "cloud"),
+      isRunning: (projectId) => scheduler.isRunning(projectId),
+      bringHere: async (name) => {
+        await load();
+        await getHereOnce(name, null);
+      },
+      liveChanged: (live) => {
+        elsewhere = null;
+        if (live) {
+          void adoptNewProjects().catch((error) =>
+            deps.log("warn", "project sync: couldn't look for new projects", {
+              error: String(error),
+            }),
+          );
+        }
+      },
+    });
+  }
+
   return {
     /** Load, sync every enabled project soon, watch their folders, poll the cloud. */
     start: async () => {
@@ -926,9 +1078,11 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
         startWatch(projectId, entry.dir);
         scheduler.schedule(projectId, "app-start");
       }
-      await adoptNewProjects().catch((error) =>
+      const adopted = adoptNewProjects().catch((error) =>
         deps.log("warn", "project sync: couldn't look for new projects", { error: String(error) }),
       );
+      // With the cloud's routes the first look may take a moment: Work doesn't wait for it.
+      if (!link) await adopted;
       schedulePolls();
     },
 
@@ -936,6 +1090,7 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
 
     stop: () => {
       stopped = true;
+      link?.stop();
       scheduler.stop();
       if (pollTimer !== null) deps.timers.clearTimeout(pollTimer);
       for (const projectId of [...watchers.keys()]) stopWatch(projectId);
@@ -944,6 +1099,8 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
     status: async (): Promise<ProjectSyncSnapshot> => {
       await load();
       const available = await deps.available();
+      if (available) await firstLook();
+      const live = link?.live() ?? false;
       if (available && (!elsewhere || deps.timers.now() - elsewhere.at > ELSEWHERE_TTL_MS)) {
         // Wait a little for it: Work opened right after an Accept should know at
         // once, and a cloud computer's list is old by the time someone looks.
@@ -978,7 +1135,29 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
         intro: introProject
           ? (titles((await deps.projects()).filter((item) => item.id === introProject))[0] ?? null)
           : null,
-        askAbout: available && !notes.askedOld ? titles((await undecided()).old) : [],
+        askAbout: !available
+          ? []
+          : live
+            ? await (async () => {
+                const asked = askingBig();
+                const here = new Map((await deps.projects()).map((item) => [item.id, item]));
+                return asked.flatMap(([projectId, entry]) => {
+                  const project = here.get(projectId);
+                  return project
+                    ? [
+                        {
+                          ...titles([project])[0]!,
+                          ...(entry.tooBig ? { sizeBytes: entry.tooBig.bytes } : {}),
+                        },
+                      ]
+                    : [];
+                });
+              })()
+            : !notes.askedOld
+              ? titles((await undecided()).old)
+              : [],
+        askKind: live ? "big" : "older",
+        cloudLive: live,
       };
     },
 
@@ -995,6 +1174,24 @@ export function createProjectSyncCore(deps: ProjectSyncDeps) {
      */
     answerOld: async (turnOn: boolean) => {
       await load();
+      if (link?.live()) {
+        // Too big without a yes: on all computers (kept, passed on every sync), or only here.
+        const asked = askingBig();
+        for (const [, entry] of asked) if (turnOn) entry.allowBig = true;
+        await persist();
+        adopting = (async () => {
+          for (const [projectId, entry] of asked) {
+            const decided = turnOn ? scheduler.runNow(projectId) : disable(projectId);
+            await decided.catch((error) =>
+              deps.log("warn", "project sync: a big project's answer didn't apply", {
+                project: entry.name,
+                reason: error instanceof Error ? error.message : String(error),
+              }),
+            );
+          }
+        })();
+        return;
+      }
       const { old } = await undecided();
       notes.askedOld = true;
       await persist();

@@ -21,7 +21,9 @@ export type SyncTrigger =
   /** a periodic look at the cloud */
   | "poll"
   /** the person asked (Sync now, the toggle, Get it here) */
-  | "manual";
+  | "manual"
+  /** the cloud said a new version is there (made somewhere else) */
+  | "cloud";
 
 /** How long after a trigger the sync runs. `file-save` waits for quiet: each save restarts it. */
 export const TRIGGER_DELAY_MS: Readonly<Record<SyncTrigger, number>> = {
@@ -32,6 +34,25 @@ export const TRIGGER_DELAY_MS: Readonly<Record<SyncTrigger, number>> = {
   opened: 0,
   poll: 0,
   manual: 0,
+  cloud: 0,
+};
+
+/**
+ * Saves once the project lives in the cloud: the folder is quiet for
+ * `quietMs` (not the 15 s above), at most one save-version per `minGapMs`,
+ * and a folder that never goes quiet (an editor saving every second) is still
+ * saved after `maxDeferMs`.
+ */
+export interface SaveTiming {
+  readonly quietMs: number;
+  readonly minGapMs: number;
+  readonly maxDeferMs: number;
+}
+
+export const CLOUD_SAVE_TIMING: SaveTiming = {
+  quietMs: 5_000,
+  minGapMs: 10_000,
+  maxDeferMs: 60_000,
 };
 
 /** Every enabled project looks at the cloud this often. */
@@ -72,6 +93,8 @@ interface Slot {
   manual: boolean;
   waiters: Array<() => void>;
   finishedAt: number | null;
+  /** The first save not in a run yet (SaveTiming.maxDeferMs counts from it). */
+  firstSaveAt: number | null;
 }
 
 /**
@@ -82,6 +105,8 @@ interface Slot {
 export function createSyncScheduler(input: {
   readonly run: (key: string, manual: boolean) => Promise<void>;
   readonly timers: SchedulerTimers;
+  /** Saves' timing now; null — the 15 s quiet of `TRIGGER_DELAY_MS`. */
+  readonly saveTiming?: () => SaveTiming | null;
 }): SyncScheduler {
   const slots = new Map<string, Slot>();
   let stopped = false;
@@ -96,6 +121,7 @@ export function createSyncScheduler(input: {
         manual: false,
         waiters: [],
         finishedAt: null,
+        firstSaveAt: null,
       };
       slots.set(key, slot);
     }
@@ -114,6 +140,7 @@ export function createSyncScheduler(input: {
     const waiters = slot.waiters.splice(0);
     const manual = slot.manual;
     slot.manual = false;
+    slot.firstSaveAt = null;
     slot.running = input
       .run(key, manual)
       .catch(() => undefined)
@@ -144,9 +171,25 @@ export function createSyncScheduler(input: {
     }, delay);
   };
 
+  /** When a save's run is due under `timing`. */
+  const saveDelay = (key: string, timing: SaveTiming) => {
+    const slot = slotOf(key);
+    const now = input.timers.now();
+    slot.firstSaveAt ??= now;
+    let due = now + timing.quietMs;
+    if (slot.finishedAt !== null) due = Math.max(due, slot.finishedAt + timing.minGapMs);
+    due = Math.min(due, slot.firstSaveAt + timing.maxDeferMs);
+    return Math.max(0, due - now);
+  };
+
   return {
     schedule: (key, trigger) => {
       if (stopped) return;
+      const timing = trigger === "file-save" ? (input.saveTiming?.() ?? null) : null;
+      if (timing) {
+        arm(key, saveDelay(key, timing), true);
+        return;
+      }
       const delay = TRIGGER_DELAY_MS[trigger];
       if (delay === 0) {
         start(key);

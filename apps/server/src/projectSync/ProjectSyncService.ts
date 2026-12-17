@@ -3,7 +3,9 @@
  * (`projectSyncCore.ts`) wired to this computer — the engine from the App
  * SDK on disk, the Uno vault with this computer's key, the projects of the
  * orchestration read model, and agents' turns (a turn's end syncs its
- * edits out; a turn's start brings the other computers' changes in).
+ * edits out; a turn's start brings the other computers' changes in). With
+ * the console's project routes (`cloudApi.ts`) this computer is also a hand
+ * of each project: it hears new versions and says what it has.
  *
  * @module projectSync/ProjectSyncService
  */
@@ -26,12 +28,15 @@ import {
 import { Context, Effect, Layer, Option, Stream } from "effect";
 
 import { ServerConfig } from "../config.ts";
+import { ServerEnvironment } from "../environment/Services/ServerEnvironment.ts";
+import { UnoBoxIdentity } from "../unoBoxIdentity.ts";
 import { systemCommandOrigin } from "../orchestration/commandOrigin.ts";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { UnoCloudService } from "../workspaceRegistry/UnoCloudService.ts";
 import { controlPlaneBaseUrl } from "../workspaceRegistry/unoCloudParse.ts";
+import { createCloudProjectsApi } from "./cloudApi.ts";
 import { watchProjectFolder } from "./folderWatch.ts";
 import {
   createProjectSyncCore,
@@ -136,6 +141,8 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionSnapshotQuery;
   const orchestration = yield* OrchestrationEngineService;
   const cloud = yield* Effect.serviceOption(UnoCloudService);
+  const environment = yield* Effect.serviceOption(ServerEnvironment);
+  const boxIdentity = yield* Effect.serviceOption(UnoBoxIdentity);
   const home = os.homedir();
   const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 
@@ -146,6 +153,24 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => null),
       ),
     );
+
+  /** The Uno box this daemon runs on, if it does. */
+  const boxId = () =>
+    Option.isSome(boxIdentity)
+      ? run(boxIdentity.value.current.pipe(Effect.orElseSucceed(() => null)))
+      : Promise.resolve(null);
+
+  /** This computer as a hand of a project: `box-<id>` on an Uno box, else Work's own id here. */
+  const thisComputer = async () => {
+    const box = await boxId();
+    const descriptor = Option.isSome(environment)
+      ? await run(environment.value.getDescriptor.pipe(Effect.orElseSucceed(() => null)))
+      : null;
+    const name = descriptor?.label?.trim() || os.hostname();
+    if (box !== null) return { id: `box-${box}`, name };
+    const id = descriptor?.environmentId?.toLowerCase() ?? "";
+    return /^[a-z0-9][a-z0-9._:-]{0,63}$/.test(id) ? { id, name } : null;
+  };
 
   let engine: Promise<SyncEngine> | null = null;
   const core: ProjectSyncCore = createProjectSyncCore({
@@ -231,6 +256,11 @@ const make = Effect.gen(function* () {
       now: () => Date.now(),
     },
     watch: (dir, onChange) => watchProjectFolder(dir, onChange),
+    cloud: {
+      api: createCloudProjectsApi({ baseUrl: controlPlaneBaseUrl(), token: cloudKey }),
+      computer: thisComputer,
+      cloudComputer: async () => (await boxId()) !== null,
+    },
     log: (level, message, data) =>
       void Effect.runFork(
         level === "warn" ? Effect.logWarning(message, data) : Effect.logInfo(message, data),

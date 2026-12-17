@@ -96,6 +96,12 @@ export const ProjectSyncEntry = Schema.Struct({
   host: Schema.optional(Schema.NullOr(ProjectSyncHost)),
   /** Set for a project someone else owns. */
   team: Schema.optional(Schema.NullOr(ProjectSyncTeam)),
+  /**
+   * Edits here that haven't reached the cloud yet, since when (ISO); null —
+   * everything is in the cloud. The cloud hears it too ("On the Mac there are
+   * edits since 14:00"). Absent from older computers.
+   */
+  dirtySince: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type ProjectSyncEntry = typeof ProjectSyncEntry.Type;
 
@@ -117,6 +123,8 @@ export type ProjectSyncElsewhere = typeof ProjectSyncElsewhere.Type;
 export const ProjectSyncProjectRef = Schema.Struct({
   projectId: ProjectId,
   title: Schema.String,
+  /** How big it is, when that is why it's asked about. */
+  sizeBytes: Schema.optional(Schema.Number),
 });
 export type ProjectSyncProjectRef = typeof ProjectSyncProjectRef.Type;
 
@@ -130,6 +138,19 @@ export const ProjectSyncSnapshot = Schema.Struct({
   intro: Schema.optional(Schema.NullOr(ProjectSyncProjectRef)),
   /** Projects from before sync was on by default: the one question, once. Empty: nothing to ask. */
   askAbout: Schema.optional(Schema.Array(ProjectSyncProjectRef)),
+  /**
+   * What `askAbout` asks. `older` (or absent): turn sync on for projects from
+   * before it was on by default. `big`: these projects are bigger than a project
+   * usually may be (`sizeBytes`), but can go if the person says so — keep them
+   * on all computers (`answerOld` with `turnOn: true`) or only on this one.
+   */
+  askKind: Schema.optional(Schema.Literals(["older", "big"])),
+  /**
+   * The project's versions live in the cloud: new ones made elsewhere come
+   * here in seconds, every project syncs unless it says otherwise. False or
+   * absent: the console doesn't do that yet, sync works as it always did.
+   */
+  cloudLive: Schema.optional(Schema.Boolean),
 });
 export type ProjectSyncSnapshot = typeof ProjectSyncSnapshot.Type;
 
