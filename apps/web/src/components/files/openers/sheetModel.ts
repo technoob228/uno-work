@@ -1,15 +1,16 @@
 /**
  * Spreadsheet model behind the Files table viewer/editor.
  *
- * Excel files are edited *in place*: the original workbook is parsed once, the
- * editor records only the cells the person changed, and saving writes those
- * cells back into that same workbook. Formulas, other sheets, merges and
- * column widths in untouched places survive. What SheetJS (community build)
- * can't write back — fonts, colours, charts, pictures — is detected up front
- * so the UI can save to a copy instead of silently dropping it.
+ * Excel files are edited without corrupting the cached workbook: the original
+ * workbook is parsed once (with `xlsx` and `jszip` dynamically imported so
+ * neither enters the initial boot bundle), the editor records only changed
+ * cells, and saving clones the affected sheets before writing back. Formulas,
+ * other sheets, merges and column widths in untouched places survive. What
+ * SheetJS (community build) can't write back — fonts, colours, charts, pictures
+ * — is detected up front by scanning the ZIP central directory directly
+ * (avoiding a second unzip pass).
  */
-import JSZip from "jszip";
-import * as XLSX from "xlsx";
+import type * as XLSX from "xlsx";
 
 import { evaluateFormula } from "./formulaEval";
 import {
@@ -26,6 +27,8 @@ export interface SheetCell {
   readonly display: string;
   /** What editing starts from: `=FORMULA` for formula cells, else the raw value. */
   readonly input: string;
+  /** Precomputed right-alignment flag (non-enumerable so structural equality on display/input stays clean). */
+  readonly numeric?: boolean;
 }
 
 export interface SheetData {
@@ -46,6 +49,18 @@ export interface WorkbookData {
 
 export type SheetFormat = WorkbookData["format"];
 
+let loadedXlsx: typeof XLSX | null = null;
+let xlsxLoadPromise: Promise<typeof XLSX> | null = null;
+
+async function loadXlsx(): Promise<typeof XLSX> {
+  if (loadedXlsx) return loadedXlsx;
+  xlsxLoadPromise ??= import("xlsx").then((mod) => {
+    loadedXlsx = mod;
+    return mod;
+  });
+  return xlsxLoadPromise;
+}
+
 export function sheetFormatOf(name: string): SheetFormat {
   const ext = name.toLowerCase().split(".").pop() ?? "";
   if (ext === "csv" || ext === "tsv" || ext === "xlsx" || ext === "xlsm" || ext === "ods") {
@@ -60,10 +75,34 @@ export function isEditableSheetFormat(format: SheetFormat): boolean {
   return format === "csv" || format === "tsv" || format === "xlsx" || format === "xlsm";
 }
 
-const EMPTY_CELL: SheetCell = { display: "", input: "" };
+const NUMERIC_DISPLAY_RE = /^-?[\d.,\s%$€£]+$/;
+
+export function isNumericCellDisplay(display: string): boolean {
+  if (display.length === 0) return false;
+  const trimmed = display.trim();
+  return trimmed.length > 0 && NUMERIC_DISPLAY_RE.test(trimmed);
+}
+
+/**
+ * Create a `SheetCell` with `numeric` precomputed once (non-enumerable so
+ * `SheetGrid` skips regexes on every render while `{ display, input }` deep
+ * equality remains intact).
+ */
+export function makeSheetCell(display: string, input: string): SheetCell {
+  const cell: SheetCell = { display, input };
+  Object.defineProperty(cell, "numeric", {
+    value: isNumericCellDisplay(display),
+    enumerable: false,
+    configurable: false,
+    writable: false,
+  });
+  return cell;
+}
+
+export const EMPTY_SHEET_CELL: SheetCell = makeSheetCell("", "");
 
 function textCell(value: string): SheetCell {
-  return { display: value, input: value };
+  return value === "" ? EMPTY_SHEET_CELL : makeSheetCell(value, value);
 }
 
 function rectangle(
@@ -73,9 +112,9 @@ function rectangle(
   const padded = rows.map((row) =>
     row.length === cols
       ? row
-      : [...row, ...Array.from({ length: cols - row.length }, () => EMPTY_CELL)],
+      : [...row, ...Array.from({ length: cols - row.length }, () => EMPTY_SHEET_CELL)],
   );
-  return padded.length > 0 ? padded : [Array.from({ length: cols }, () => EMPTY_CELL)];
+  return padded.length > 0 ? padded : [Array.from({ length: cols }, () => EMPTY_SHEET_CELL)];
 }
 
 function parseDelimited(text: string, format: "csv" | "tsv"): WorkbookData {
@@ -102,7 +141,11 @@ function cellInput(cell: XLSX.CellObject | undefined): string {
   return String(cell.v);
 }
 
-function cellDisplay(sheet: XLSX.WorkSheet, cell: XLSX.CellObject | undefined): string {
+function cellDisplay(
+  xlsx: typeof XLSX,
+  sheet: XLSX.WorkSheet,
+  cell: XLSX.CellObject | undefined,
+): string {
   if (!cell) return "";
   // A formula nobody has calculated yet (edited here, Excel hasn't opened it
   // since): work it out when it's simple, else show the formula itself.
@@ -112,16 +155,16 @@ function cellDisplay(sheet: XLSX.WorkSheet, cell: XLSX.CellObject | undefined): 
     return computed === null ? `=${cell.f}` : String(computed);
   }
   try {
-    return XLSX.utils.format_cell(cell);
+    return xlsx.utils.format_cell(cell);
   } catch {
     return String(cell.v);
   }
 }
 
-function sheetFromWorksheet(name: string, sheet: XLSX.WorkSheet): SheetData {
+function sheetFromWorksheet(xlsx: typeof XLSX, name: string, sheet: XLSX.WorkSheet): SheetData {
   const ref = sheet["!ref"];
   if (!ref) return { name, cells: rectangle([]), totalRows: 0, totalCols: 0 };
-  const range = XLSX.utils.decode_range(ref);
+  const range = xlsx.utils.decode_range(ref);
   // Views start at A1 so cell addresses match what Excel shows.
   const totalRows = range.e.r + 1;
   const totalCols = range.e.c + 1;
@@ -129,12 +172,56 @@ function sheetFromWorksheet(name: string, sheet: XLSX.WorkSheet): SheetData {
   for (let r = 0; r < Math.min(totalRows, SHEET_VIEW_MAX_ROWS); r += 1) {
     const row: SheetCell[] = [];
     for (let c = 0; c < Math.min(totalCols, SHEET_VIEW_MAX_COLS); c += 1) {
-      const cell = sheet[XLSX.utils.encode_cell({ r, c })] as XLSX.CellObject | undefined;
-      row.push({ display: cellDisplay(sheet, cell), input: cellInput(cell) });
+      const cell = sheet[xlsx.utils.encode_cell({ r, c })] as XLSX.CellObject | undefined;
+      if (!cell) {
+        row.push(EMPTY_SHEET_CELL);
+      } else {
+        row.push(makeSheetCell(cellDisplay(xlsx, sheet, cell), cellInput(cell)));
+      }
     }
     rows.push(row);
   }
   return { name, cells: rectangle(rows), totalRows, totalCols };
+}
+
+/**
+ * Read entry filenames straight from the ZIP Central Directory without
+ * decompressing a single byte or loading JSZip. Returns `null` if the buffer
+ * is not a standard ZIP (e.g. ZIP64 or truncated).
+ */
+export function listZipEntryNamesFast(bytes: ArrayBuffer): string[] | null {
+  const len = bytes.byteLength;
+  if (len < 22) return null;
+  const view = new DataView(bytes);
+  const minOffset = Math.max(0, len - 65_557);
+  let eocd = -1;
+  for (let pos = len - 22; pos >= minOffset; pos -= 1) {
+    if (view.getUint32(pos, true) === 0x06054b50) {
+      eocd = pos;
+      break;
+    }
+  }
+  if (eocd === -1) return null;
+  const entryCount = view.getUint16(eocd + 10, true);
+  const cdSize = view.getUint32(eocd + 12, true);
+  const cdOffset = view.getUint32(eocd + 16, true);
+  if (entryCount === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) return null;
+  if (cdOffset + cdSize > len) return null;
+
+  const decoder = new TextDecoder("utf-8");
+  const names: string[] = [];
+  let cursor = cdOffset;
+  for (let i = 0; i < entryCount && cursor + 46 <= len; i += 1) {
+    if (view.getUint32(cursor, true) !== 0x02014b50) return null;
+    const nameLen = view.getUint16(cursor + 28, true);
+    const extraLen = view.getUint16(cursor + 30, true);
+    const commentLen = view.getUint16(cursor + 32, true);
+    const nameStart = cursor + 46;
+    if (nameStart + nameLen > len) return null;
+    names.push(decoder.decode(new Uint8Array(bytes, nameStart, nameLen)));
+    cursor = nameStart + nameLen + extraLen + commentLen;
+  }
+  return names;
 }
 
 /** Zip parts that SheetJS community edition drops when it writes a workbook. */
@@ -158,7 +245,16 @@ export async function parseWorkbook(
   if (format === "csv" || format === "tsv") {
     return parseDelimited(new TextDecoder("utf-8").decode(bytes), format);
   }
-  const workbook = XLSX.read(new Uint8Array(bytes), {
+  if (bytes.byteLength === 0) {
+    return {
+      format,
+      sheets: [{ name: "Sheet1", cells: rectangle([]), totalRows: 0, totalCols: 0 }],
+      unsupportedParts: [],
+      workbook: null,
+    };
+  }
+  const xlsx = await loadXlsx();
+  const workbook = xlsx.read(new Uint8Array(bytes), {
     type: "array",
     cellFormula: true,
     cellDates: true,
@@ -167,12 +263,15 @@ export async function parseWorkbook(
   });
   const sheets = workbook.SheetNames.flatMap((sheetName) => {
     const sheet = workbook.Sheets[sheetName];
-    return sheet ? [sheetFromWorksheet(sheetName, sheet)] : [];
+    return sheet ? [sheetFromWorksheet(xlsx, sheetName, sheet)] : [];
   });
   let unsupportedParts: string[] = [];
-  if ((format === "xlsx" || format === "xlsm") && listZipEntries) {
+  if (format === "xlsx" || format === "xlsm") {
     try {
-      unsupportedParts = detectUnsupportedParts(await listZipEntries(bytes));
+      const zipEntries = listZipEntries
+        ? await listZipEntries(bytes)
+        : (listZipEntryNamesFast(bytes) ?? []);
+      unsupportedParts = detectUnsupportedParts(zipEntries);
     } catch {
       unsupportedParts = [];
     }
@@ -221,7 +320,8 @@ function coerce(input: string): XLSX.CellObject | null {
   // SheetJS drops a formula that has no cached value, so it gets an empty
   // one; `markFullCalcOnLoad` makes Excel/LibreOffice compute it on open.
   if (trimmed.startsWith("=") && trimmed.length > 1) return { t: "s", v: "", f: trimmed.slice(1) };
-  if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
+  // Preserve leading-zero strings like ZIP codes, SKUs, and IDs ("00421").
+  if (/^-?\d+(\.\d+)?$/.test(trimmed) && !/^-?0\d/.test(trimmed)) {
     const numeric = Number(trimmed);
     if (Number.isFinite(numeric)) return { t: "n", v: numeric };
   }
@@ -229,7 +329,11 @@ function coerce(input: string): XLSX.CellObject | null {
   return { t: "s", v: input };
 }
 
-/** Apply edits to the workbook in place and return the file bytes. */
+/**
+ * Apply edits to a cloned copy of the workbook and return the serialized bytes.
+ * Never mutates `data.workbook` in place so a failed save cannot corrupt the
+ * cached workbook.
+ */
 export function writeWorkbookWithEdits(
   data: WorkbookData,
   edits: SheetEdits,
@@ -257,14 +361,25 @@ export function writeWorkbookWithEdits(
     return new TextEncoder().encode(text);
   }
 
-  const workbook = data.workbook;
-  if (!workbook) throw new Error("This spreadsheet can't be saved from the browser.");
+  const sourceWorkbook = data.workbook;
+  if (!sourceWorkbook || !loadedXlsx) {
+    throw new Error("This spreadsheet can't be saved from the browser.");
+  }
+  const xlsx = loadedXlsx;
+  // Clone sheets shallowly so failed writes leave cached `data.workbook` clean.
+  const clonedSheets: Record<string, XLSX.WorkSheet> = {};
+  for (const sheetName of sourceWorkbook.SheetNames) {
+    const original = sourceWorkbook.Sheets[sheetName];
+    if (original) clonedSheets[sheetName] = { ...original };
+  }
+  const workbook: XLSX.WorkBook = { ...sourceWorkbook, Sheets: clonedSheets };
+
   for (const [key, input] of edits) {
     const { sheet: sheetIndex, row, col } = parseEditKey(key);
     const sheetName = workbook.SheetNames[sheetIndex];
     const sheet = sheetName ? workbook.Sheets[sheetName] : undefined;
     if (!sheet) continue;
-    const address = XLSX.utils.encode_cell({ r: row, c: col });
+    const address = xlsx.utils.encode_cell({ r: row, c: col });
     const next = coerce(input);
     const previous = sheet[address] as XLSX.CellObject | undefined;
     if (next === null) {
@@ -278,11 +393,11 @@ export function writeWorkbookWithEdits(
       };
     }
     const range = sheet["!ref"]
-      ? XLSX.utils.decode_range(sheet["!ref"])
+      ? xlsx.utils.decode_range(sheet["!ref"])
       : { s: { r: 0, c: 0 }, e: { r: 0, c: 0 } };
     range.e.r = Math.max(range.e.r, row);
     range.e.c = Math.max(range.e.c, col);
-    sheet["!ref"] = XLSX.utils.encode_range(range);
+    sheet["!ref"] = xlsx.utils.encode_range(range);
   }
   // The browser can't recalculate: every formula's cached result may now be
   // stale, so drop them — the grid shows the formula, Excel/LibreOffice
@@ -299,7 +414,7 @@ export function writeWorkbookWithEdits(
     }
   }
   const bookType: XLSX.BookType = data.format === "xlsm" ? "xlsm" : "xlsx";
-  const out = XLSX.write(workbook, { type: "array", bookType, compression: true }) as ArrayBuffer;
+  const out = xlsx.write(workbook, { type: "array", bookType, compression: true }) as ArrayBuffer;
   return new Uint8Array(out);
 }
 
@@ -308,6 +423,7 @@ export function writeWorkbookWithEdits(
  * cached results of cells that depend on edited ones are stale otherwise.
  */
 export async function markFullCalcOnLoad(bytes: Uint8Array): Promise<Uint8Array> {
+  const { default: JSZip } = await import("jszip");
   const zip = await JSZip.loadAsync(bytes);
   const part = zip.file("xl/workbook.xml");
   if (!part) return bytes;

@@ -19,6 +19,7 @@ import {
 import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -116,10 +117,14 @@ export function useElementWidth<T extends HTMLElement>(): [
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
-    setWidth(element.getBoundingClientRect().width);
+    setWidth(Math.round(element.getBoundingClientRect().width));
+    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver((entries) => {
       const next = entries[0]?.contentRect.width;
-      if (next !== undefined) setWidth(next);
+      if (next !== undefined) {
+        const rounded = Math.round(next);
+        setWidth((previous) => (previous === rounded ? previous : rounded));
+      }
     });
     observer.observe(element);
     return () => observer.disconnect();
@@ -133,10 +138,16 @@ export function clamp(value: number, min: number, max: number): number {
 
 // ── The drag handle between two panes ────────────────────────────────────────
 
+export interface ResizeCssVarTarget {
+  readonly elementRef: RefObject<HTMLElement | null>;
+  readonly name: string;
+}
+
 /**
- * A thin line the pointer can drag: `side` says which side the pane it sizes
- * is on (a pane on the left grows to the right). Double-click restores the
- * default width.
+ * A thin line the pointer can drag at 60–120fps: mutates width directly via
+ * `targetRef` or a CSS custom property during `pointermove` (zero React
+ * re-renders or `localStorage.setItem` per pixel) and commits React state +
+ * persistence once on `pointerup`. Double-click restores the default width.
  */
 export function ResizeHandle(props: {
   readonly width: number;
@@ -145,36 +156,64 @@ export function ResizeHandle(props: {
   readonly side: "left" | "right";
   readonly onChange: (next: number) => void;
   readonly onReset?: () => void;
+  /** Optional pane element whose `style.width` is mutated directly during drag. */
+  readonly targetRef?: RefObject<HTMLElement | null>;
+  /** Optional CSS custom property mutated on an ancestor element during drag. */
+  readonly cssVar?: ResizeCssVarTarget;
   readonly label: string;
   readonly className?: string;
 }) {
   const [dragging, setDragging] = useState(false);
-  const start = useRef<{ x: number; width: number } | null>(null);
-  const { onChange, min, max, side } = props;
+  const handleRef = useRef<HTMLDivElement | null>(null);
+  const start = useRef<{ x: number; width: number; latest: number } | null>(null);
+  const { onChange, min, max, side, targetRef, cssVar } = props;
+
   useEffect(() => {
     if (!dragging) return;
+    const applyDomWidth = (next: number) => {
+      if (targetRef?.current) {
+        targetRef.current.style.width = `${next}px`;
+      }
+      if (cssVar?.elementRef.current) {
+        cssVar.elementRef.current.style.setProperty(cssVar.name, `${next}px`);
+      }
+      handleRef.current?.setAttribute("aria-valuenow", String(next));
+    };
     const move = (event: PointerEvent) => {
       if (!start.current) return;
       const delta = event.clientX - start.current.x;
-      onChange(clamp(start.current.width + (side === "left" ? delta : -delta), min, max));
+      const next = Math.round(
+        clamp(start.current.width + (side === "left" ? delta : -delta), min, max),
+      );
+      if (next === start.current.latest) return;
+      start.current.latest = next;
+      applyDomWidth(next);
     };
-    const up = () => {
-      setDragging(false);
+    const finish = () => {
+      const committed = start.current?.latest;
       start.current = null;
+      setDragging(false);
+      if (committed !== undefined) {
+        onChange(committed);
+      }
     };
     window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
     return () => {
       window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
       document.body.style.cursor = "";
       document.body.style.userSelect = "";
     };
-  }, [dragging, max, min, onChange, side]);
+  }, [cssVar, dragging, max, min, onChange, side, targetRef]);
+
   return (
     <div
+      ref={handleRef}
       role="separator"
       aria-orientation="vertical"
       aria-label={props.label}
@@ -185,7 +224,7 @@ export function ResizeHandle(props: {
       onPointerDown={(event: ReactPointerEvent) => {
         if (event.button !== 0) return;
         event.preventDefault();
-        start.current = { x: event.clientX, width: props.width };
+        start.current = { x: event.clientX, width: props.width, latest: props.width };
         setDragging(true);
       }}
       onDoubleClick={props.onReset}
@@ -311,6 +350,8 @@ export function PlacesSidebar(props: {
   readonly places: ReadonlyArray<PlaceEntry>;
   readonly activeKey: string;
   readonly onPick: (place: PlaceEntry) => void;
+  /** Optional hover/focus hook used to warm lazy places (e.g. Bot docs). */
+  readonly onPrefetchPlace?: (place: PlaceEntry) => void;
   readonly compact?: boolean;
   readonly topClearance?: boolean;
   readonly footer?: ReactNode;
@@ -357,14 +398,15 @@ export function PlacesSidebar(props: {
                             aria-current={active ? "location" : undefined}
                             disabled={place.unavailable}
                             onClick={() => props.onPick(place)}
+                            onPointerEnter={() => props.onPrefetchPlace?.(place)}
+                            onFocus={() => props.onPrefetchPlace?.(place)}
                             data-testid={`files2-place-${place.kind}`}
                             className={cn(
                               "grid size-8 cursor-pointer place-items-center rounded-lg outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                               active
                                 ? "bg-sidebar-row-active text-foreground [&_svg]:text-foreground"
                                 : "text-muted-foreground hover:bg-sidebar-row-hover hover:text-foreground",
-                              place.unavailable &&
-                                "cursor-default opacity-45 hover:bg-transparent",
+                              place.unavailable && "cursor-default opacity-45 hover:bg-transparent",
                             )}
                           />
                         }
@@ -408,6 +450,8 @@ export function PlacesSidebar(props: {
                     disabled={place.unavailable}
                     title={place.unavailable ? `${place.label} is offline` : place.label}
                     onClick={() => props.onPick(place)}
+                    onPointerEnter={() => props.onPrefetchPlace?.(place)}
+                    onFocus={() => props.onPrefetchPlace?.(place)}
                     data-testid={`files2-place-${place.kind}`}
                     className={cn(
                       SIDEBAR_ROW_CLASS,

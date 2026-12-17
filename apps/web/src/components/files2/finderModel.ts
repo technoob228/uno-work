@@ -11,7 +11,10 @@
  *
  * @module components/files2/finderModel
  */
+import { NATURAL_COLLATOR } from "../files/fileTypes";
 import type { FilesRouteSearch } from "../files/filesRouteSearch";
+import type { PanelFilesReturnTarget } from "../files/filesPanelTab";
+import type { PreviewTabScope } from "../preview/PreviewPaneContext";
 
 export type FinderPlace = "projects" | "drive" | "docs" | "recents" | "shared" | "computer";
 export type FinderViewMode = "icons" | "list" | "columns";
@@ -605,19 +608,73 @@ export function sortItems<T extends SortableItem>(
   ascending: boolean,
 ): T[] {
   const direction = ascending ? 1 : -1;
-  const time = (value: string | null) => (value ? Date.parse(value) || 0 : 0);
+  if (key === "modified") {
+    const decorated = items.map((item) => ({
+      item,
+      time: item.modifiedAt ? Date.parse(item.modifiedAt) || 0 : 0,
+    }));
+    decorated.sort((left, right) => {
+      if (left.item.isFolder !== right.item.isFolder) return left.item.isFolder ? -1 : 1;
+      return (
+        (left.time - right.time) * direction ||
+        NATURAL_COLLATOR.compare(left.item.name, right.item.name)
+      );
+    });
+    return decorated.map((entry) => entry.item);
+  }
   return items.toSorted((left, right) => {
     if (left.isFolder !== right.isFolder) return left.isFolder ? -1 : 1;
-    const byName = left.name.localeCompare(right.name, undefined, {
-      numeric: true,
-      sensitivity: "base",
-    });
-    if (key === "modified") {
-      return (time(left.modifiedAt) - time(right.modifiedAt)) * direction || byName;
-    }
+    const byName = NATURAL_COLLATOR.compare(left.name, right.name);
     if (key === "size") return ((left.size ?? 0) - (right.size ?? 0)) * direction || byName;
     return byName * direction;
   });
+}
+
+const NO_PROJECT_FALLBACK = "__no_project__";
+
+/**
+ * Resolve the PreviewPane target and scope when clicking "Return to panel"
+ * from `/files`, so tabs return to their originating chat/bot/project scope
+ * instead of being dumped into `Everywhere` ("global").
+ */
+export function resolveReturnToPanelTarget(
+  returnTo: PanelFilesReturnTarget,
+  fallbackProjectKey: string,
+): {
+  readonly target: { readonly projectKey: string; readonly threadId: string | null };
+  readonly scope: PreviewTabScope;
+} {
+  const projectKey = returnTo.projectKey ?? fallbackProjectKey ?? NO_PROJECT_FALLBACK;
+  if (returnTo.threadId) {
+    const scope: PreviewTabScope =
+      returnTo.scope === "project" && projectKey !== NO_PROJECT_FALLBACK
+        ? "project"
+        : returnTo.scope === "global"
+          ? "global"
+          : "chat";
+    return {
+      target: { projectKey, threadId: returnTo.threadId },
+      scope,
+    };
+  }
+  // Bot conversation route (`/bots/<botId>`): derive bot panel thread key.
+  const botMatch = /^\/bots\/([^/?#]+)/.exec(returnTo.pathname);
+  if (botMatch?.[1]) {
+    return {
+      target: { projectKey, threadId: `bot:${decodeURIComponent(botMatch[1])}` },
+      scope: "chat",
+    };
+  }
+  if (projectKey && projectKey !== NO_PROJECT_FALLBACK) {
+    return {
+      target: { projectKey, threadId: null },
+      scope: "project",
+    };
+  }
+  return {
+    target: { projectKey: NO_PROJECT_FALLBACK, threadId: null },
+    scope: "global",
+  };
 }
 
 // ── Recents noise filter ─────────────────────────────────────────────────────

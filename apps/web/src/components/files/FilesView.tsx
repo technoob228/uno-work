@@ -37,7 +37,7 @@ import {
   UploadIcon,
   XIcon,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { usePrimaryEnvironmentId } from "../../environments/primary";
 import { useIsMobile } from "../../hooks/useMediaQuery";
@@ -85,18 +85,23 @@ import {
   fileKindOf,
   formatFileSize,
   formatModified,
+  NATURAL_COLLATOR,
+  NEW_FILE_TEMPLATES,
+  type NewFileKind,
 } from "./fileTypes";
 import {
   createFile,
+  dispatchFlushDocumentBuffers,
   downloadFile,
   filesApi,
   recordFileOpened,
   filesListQueryOptions,
   filesQueryKeys,
   filesSharesQueryOptions,
+  invalidateFileMutation,
 } from "./filesApi";
 import { prefetchFileForView } from "./filesPrefetch";
-import { useProgressiveRows } from "./useProgressiveRows";
+import { useVirtualWindow } from "./useProgressiveRows";
 import { registerBuiltInFileOpeners } from "./openers";
 import { activePanelFilePath, filesOpenTarget, filesPanelBeside } from "./filesPanel";
 import type { FilesRouteSearch } from "./filesRouteSearch";
@@ -105,7 +110,6 @@ import { detectFileKind, usePreviewPane } from "../preview/PreviewPaneContext";
 import { PinPathButton } from "./PinPathButton";
 import { useFolderChats } from "../../hooks/useFolderChats";
 import { ShareDialog, SharedLinksDialog } from "./ShareDialog";
-import { blankOfficeFile } from "../office/officeBlank";
 import { isOfficeFile, officeDocumentType } from "../office/officeFormats";
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { isElectron } from "../../env";
@@ -142,50 +146,29 @@ function sortEntries(
   ascending: boolean,
 ): FilesEntry[] {
   const direction = ascending ? 1 : -1;
+  if (key === "modified") {
+    const decorated = entries.map((entry) => ({
+      entry,
+      time: Date.parse(entry.modifiedAt) || 0,
+    }));
+    decorated.sort((left, right) => {
+      if (left.entry.kind !== right.entry.kind) return left.entry.kind === "directory" ? -1 : 1;
+      return (
+        (left.time - right.time) * direction ||
+        NATURAL_COLLATOR.compare(left.entry.name, right.entry.name)
+      );
+    });
+    return decorated.map((item) => item.entry);
+  }
   return entries.toSorted((left, right) => {
     if (left.kind !== right.kind) return left.kind === "directory" ? -1 : 1;
-    const byName = left.name.localeCompare(right.name, undefined, {
-      numeric: true,
-      sensitivity: "base",
-    });
-    if (key === "modified") {
-      return (Date.parse(left.modifiedAt) - Date.parse(right.modifiedAt)) * direction || byName;
-    }
+    const byName = NATURAL_COLLATOR.compare(left.name, right.name);
     if (key === "size") return (left.size - right.size) * direction || byName;
     return byName * direction;
   });
 }
 
-/**
- * "New → …". Word, Excel and PowerPoint get real blank files. The document is
- * created at once under a free name — "Untitled 1.docx", … (untitledName.ts,
- * Misha 16.10 p.9) — and opens for editing; it can be renamed any time.
- */
-export const NEW_FILE_TEMPLATES = {
-  word: {
-    name: "Untitled.docx",
-    contents: (): Promise<string | Uint8Array> => blankOfficeFile("docx"),
-  },
-  spreadsheet: {
-    name: "Untitled.xlsx",
-    contents: (): Promise<string | Uint8Array> => blankOfficeFile("xlsx"),
-  },
-  presentation: {
-    name: "Untitled.pptx",
-    contents: (): Promise<string | Uint8Array> => blankOfficeFile("pptx"),
-  },
-  document: {
-    name: "Untitled.md",
-    contents: async (): Promise<string | Uint8Array> => "# Untitled\n\n",
-  },
-  page: {
-    name: "index.html",
-    contents: async (): Promise<string | Uint8Array> =>
-      '<!doctype html>\n<html lang="en">\n<head>\n  <meta charset="utf-8">\n  <meta name="viewport" content="width=device-width,initial-scale=1">\n  <title>My page</title>\n</head>\n<body>\n  <h1>Hello!</h1>\n  <p>Edit this page, then share it or publish it as a website.</p>\n</body>\n</html>\n',
-  },
-} as const;
-
-export type NewFileKind = keyof typeof NEW_FILE_TEMPLATES;
+export { NEW_FILE_TEMPLATES, type NewFileKind };
 
 /** "Copy path" in a file's actions (Misha 16.10 p.10): the full path, a short "Path copied". */
 function copyPath(path: string) {
@@ -300,12 +283,18 @@ export function FilesBrowser({
   }, []);
 
   const openFolder = useCallback(
-    (path: string | undefined) => setSearch(path ? { path } : {}),
-    [setSearch],
+    (path: string | undefined) => {
+      if (search.file) dispatchFlushDocumentBuffers(search.file);
+      setSearch(path ? { path } : {});
+    },
+    [search.file, setSearch],
   );
   const openFile = useCallback(
-    (entry: Pick<FilesEntry, "path">) => setSearch({ path: dirname(entry.path), file: entry.path }),
-    [setSearch],
+    (entry: Pick<FilesEntry, "path">) => {
+      if (search.file && search.file !== entry.path) dispatchFlushDocumentBuffers(search.file);
+      setSearch({ path: dirname(entry.path), file: entry.path });
+    },
+    [search.file, setSearch],
   );
   // A file the person picks (tree, list, Recent, shared links): beside an open
   // panel — a tab of its Everywhere group, made active; otherwise in Files.
@@ -343,9 +332,12 @@ export function FilesBrowser({
     ],
   );
 
-  // Another file from the tree while this one has unsaved edits: ask first.
+  // Another file from the tree while this one has unsaved edits: flush first, then ask if still dirty.
   const openFileGuarded = useCallback(
     (entry: Pick<FilesEntry, "path">) => {
+      if (search.file && entry.path !== search.file) {
+        dispatchFlushDocumentBuffers(search.file);
+      }
       if (viewerUnsaved && entry.path !== search.file) {
         setPendingOpen(() => () => pickFile(entry));
         return;
@@ -359,22 +351,31 @@ export function FilesBrowser({
     [setSearch, search.file],
   );
 
-  const refreshAll = useCallback(
-    () => queryClient.invalidateQueries({ queryKey: filesQueryKeys.all }),
-    [queryClient],
-  );
-
   const renameEntry = async (entry: FilesEntry, newName: string) => {
+    dispatchFlushDocumentBuffers(entry.path);
     const renamed = await filesApi(environmentId).rename({ path: entry.path, newName });
-    await refreshAll();
+    await invalidateFileMutation(queryClient, {
+      environmentId,
+      paths: [entry.path, renamed.path],
+      directories: [dirname(entry.path), dirname(renamed.path)],
+      includeRecent: true,
+      includeShares: true,
+    });
     if (search.file === entry.path) openFile(renamed);
   };
   const moveEntries = async (entries: ReadonlyArray<FilesEntry>, destination: string) => {
+    if (search.file) dispatchFlushDocumentBuffers(search.file);
     const result = await filesApi(environmentId).move({
       paths: entries.map((entry) => entry.path),
       destinationPath: destination,
     });
-    await refreshAll();
+    await invalidateFileMutation(queryClient, {
+      environmentId,
+      paths: [...entries.map((entry) => entry.path), ...result.entries.map((entry) => entry.path)],
+      directories: [...entries.map((entry) => dirname(entry.path)), destination],
+      includeRecent: true,
+      includeShares: true,
+    });
     toastManager.add({
       type: "success",
       title: entries.length === 1 ? `Moved “${entries[0]?.name}”` : `Moved ${entries.length} items`,
@@ -385,10 +386,17 @@ export function FilesBrowser({
     if (search.file && openedMoved) openFile(openedMoved);
   };
   const deleteEntries = async (entries: ReadonlyArray<FilesEntry>) => {
+    if (search.file) dispatchFlushDocumentBuffers(search.file);
     const result = await filesApi(environmentId).delete({
       paths: entries.map((entry) => entry.path),
     });
-    await refreshAll();
+    await invalidateFileMutation(queryClient, {
+      environmentId,
+      paths: entries.map((entry) => entry.path),
+      directories: entries.map((entry) => dirname(entry.path)),
+      includeRecent: true,
+      includeShares: result.revokedShares > 0,
+    });
     toastManager.add({
       type: "success",
       title:
@@ -431,7 +439,11 @@ export function FilesBrowser({
         name,
         await NEW_FILE_TEMPLATES[kind].contents(),
       );
-      await refreshAll();
+      await invalidateFileMutation(queryClient, {
+        environmentId,
+        paths: [created.path],
+        directories: [currentPath],
+      });
       const inOffice = !isElectron && isOfficeFile(created.path);
       if (inOffice) {
         void navigate({ to: "/office", search: { path: created.path } });
@@ -631,7 +643,10 @@ export function FilesBrowser({
         onSubmit={async (name) => {
           if (!currentPath) return;
           await filesApi(environmentId).createFolder({ parentPath: currentPath, name });
-          await refreshAll();
+          await invalidateFileMutation(queryClient, {
+            environmentId,
+            directories: [currentPath],
+          });
         }}
       />
       <NameDialog
@@ -818,8 +833,25 @@ function FolderBrowser({
     const source = trimmedQuery ? search.entries : (data?.entries ?? []);
     return sortEntries(source, sort.key, sort.ascending);
   }, [data?.entries, search.entries, sort, trimmedQuery]);
-  const selectedEntries = entries.filter((entry) => selected.has(entry.path));
-  const shownRows = useProgressiveRows(entries.length);
+  const selectedEntries = useMemo(
+    () => entries.filter((entry) => selected.has(entry.path)),
+    [entries, selected],
+  );
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const rowHeight = trimmedQuery ? 60 : 48;
+  const virtualRows = useVirtualWindow(listScrollRef, {
+    count: entries.length,
+    rowHeight,
+    overscan: 8,
+    headerOffset: 36,
+  });
+  const [rowMenu, setRowMenu] = useState<{
+    readonly entry: FilesEntry;
+    readonly anchor: HTMLElement;
+  } | null>(null);
+  const openRowMenu = useCallback((entry: FilesEntry, anchor: HTMLElement) => {
+    setRowMenu({ entry, anchor });
+  }, []);
 
   const upload = (files: Parameters<typeof uploads.start>[0]["files"], targetDir = currentPath) => {
     if (!targetDir) return;
@@ -1115,7 +1147,7 @@ function FolderBrowser({
       ) : null}
 
       {/* @container: the columns follow the width of this list, not of the window. */}
-      <div className="@container min-h-0 flex-1 overflow-y-auto">
+      <div ref={listScrollRef} className="@container min-h-0 flex-1 overflow-y-auto">
         {listing.isPending ? (
           <div className="flex flex-col gap-2 p-5">
             {Array.from({ length: 6 }, (_, index) => (
@@ -1214,7 +1246,16 @@ function FolderBrowser({
               </tr>
             </thead>
             <tbody>
-              {(shownRows < entries.length ? entries.slice(0, shownRows) : entries).map((entry) => (
+              {virtualRows.topPadding > 0 ? (
+                <tr aria-hidden>
+                  <td
+                    colSpan={5}
+                    className="border-0 p-0"
+                    style={{ height: virtualRows.topPadding }}
+                  />
+                </tr>
+              ) : null}
+              {entries.slice(virtualRows.start, virtualRows.end).map((entry) => (
                 <FileRow
                   key={entry.path}
                   entry={entry}
@@ -1259,14 +1300,18 @@ function FolderBrowser({
                   onDrop={(event) => entry.kind === "directory" && onDropInto(event, entry.path)}
                   onShare={() => onDialog({ type: "share", entry })}
                   onDownload={() => onDownload(entry)}
-                  onRename={() => onDialog({ type: "rename", entry })}
-                  onCopyPath={() => copyPath(entry.path)}
-                  onMove={() => onDialog({ type: "move", entries: [entry] })}
-                  onDelete={() => onDialog({ type: "delete", entries: [entry] })}
-                  onCopyToCloud={() => onDialog({ type: "toCloud", entries: [entry] })}
-                  onStartChat={() => startChatIn(entry.path)}
+                  onOpenMenu={openRowMenu}
                 />
               ))}
+              {virtualRows.bottomPadding > 0 ? (
+                <tr aria-hidden>
+                  <td
+                    colSpan={5}
+                    className="border-0 p-0"
+                    style={{ height: virtualRows.bottomPadding }}
+                  />
+                </tr>
+              ) : null}
             </tbody>
           </table>
         )}
@@ -1276,6 +1321,112 @@ function FolderBrowser({
           </p>
         ) : null}
       </div>
+
+      {/* One shared row menu instead of mounting a MenuPopup per table row. */}
+      <Menu open={rowMenu !== null} onOpenChange={(open) => !open && setRowMenu(null)}>
+        {rowMenu ? (
+          <MenuPopup align="end" anchor={rowMenu.anchor} className="w-48">
+            {rowMenu.entry.kind === "directory" ? (
+              <MenuItem
+                onClick={() => {
+                  const target = rowMenu.entry;
+                  setRowMenu(null);
+                  startChatIn(target.path);
+                }}
+                data-testid="files-row-start-chat"
+              >
+                <MessageSquarePlusIcon />
+                Start chat here
+              </MenuItem>
+            ) : null}
+            <MenuItem
+              onClick={() => {
+                const target = rowMenu.entry;
+                setRowMenu(null);
+                if (target.kind === "directory") onOpenFolder(target.path);
+                else onOpenFile(target);
+              }}
+            >
+              <FolderOpenIcon />
+              Open
+            </MenuItem>
+            <MenuItem
+              onClick={() => {
+                const target = rowMenu.entry;
+                setRowMenu(null);
+                onDialog({ type: "share", entry: target });
+              }}
+            >
+              <Share2Icon />
+              Share
+            </MenuItem>
+            {rowMenu.entry.kind === "file" ? (
+              <MenuItem
+                onClick={() => {
+                  const target = rowMenu.entry;
+                  setRowMenu(null);
+                  onDownload(target);
+                }}
+              >
+                <DownloadIcon />
+                Download
+              </MenuItem>
+            ) : null}
+            <MenuSeparator />
+            <MenuItem
+              onClick={() => {
+                const target = rowMenu.entry;
+                setRowMenu(null);
+                onDialog({ type: "rename", entry: target });
+              }}
+            >
+              <TextCursorInputIcon />
+              Rename
+            </MenuItem>
+            <MenuItem
+              onClick={() => {
+                const target = rowMenu.entry;
+                setRowMenu(null);
+                copyPath(target.path);
+              }}
+            >
+              <CopyIcon />
+              Copy path
+            </MenuItem>
+            <MenuItem
+              onClick={() => {
+                const target = rowMenu.entry;
+                setRowMenu(null);
+                onDialog({ type: "move", entries: [target] });
+              }}
+            >
+              <FolderInputIcon />
+              Move
+            </MenuItem>
+            <MenuItem
+              onClick={() => {
+                const target = rowMenu.entry;
+                setRowMenu(null);
+                onDialog({ type: "toCloud", entries: [target] });
+              }}
+            >
+              <CloudIcon />
+              Copy to Cloud storage
+            </MenuItem>
+            <MenuItem
+              variant="destructive"
+              onClick={() => {
+                const target = rowMenu.entry;
+                setRowMenu(null);
+                onDialog({ type: "delete", entries: [target] });
+              }}
+            >
+              <Trash2Icon />
+              Delete
+            </MenuItem>
+          </MenuPopup>
+        ) : null}
+      </Menu>
 
       {draggingFiles ? (
         <div className="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary bg-primary/5">
@@ -1338,7 +1489,7 @@ function SortHeader({
   );
 }
 
-function FileRow({
+const FileRow = memo(function FileRow({
   entry,
   shared,
   tag,
@@ -1354,12 +1505,7 @@ function FileRow({
   onDrop,
   onShare,
   onDownload,
-  onRename,
-  onCopyPath,
-  onMove,
-  onDelete,
-  onCopyToCloud,
-  onStartChat,
+  onOpenMenu,
 }: {
   entry: FilesEntry;
   shared: boolean;
@@ -1378,13 +1524,7 @@ function FileRow({
   onDrop: (event: React.DragEvent) => void;
   onShare: () => void;
   onDownload: () => void;
-  onRename: () => void;
-  onCopyPath: () => void;
-  onMove: () => void;
-  onDelete: () => void;
-  onCopyToCloud: () => void;
-  /** Folders: a chat that works in this folder. */
-  onStartChat: () => void;
+  onOpenMenu: (entry: FilesEntry, anchor: HTMLElement) => void;
 }) {
   const kind = fileKindOf(entry.name, entry.kind === "directory");
   const Icon = kind === "folder" ? FolderOpenIcon : FILE_KIND_ICON[kind];
@@ -1415,6 +1555,7 @@ function FileRow({
           type="button"
           onClick={onOpen}
           onPointerDown={onPress}
+          onPointerEnter={onPress}
           className="flex w-full min-w-0 items-center gap-3 text-left"
         >
           <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/60">
@@ -1430,7 +1571,7 @@ function FileRow({
               </span>
               {tag ? (
                 <span
-                  className="shrink-0 rounded-full bg-muted px-1.5 py-px text-[10px] font-medium text-muted-foreground"
+                  className="shrink-0 rounded-full bg-muted px-1.5 py-px text-3xs font-medium text-muted-foreground"
                   title={
                     tag === "Project"
                       ? "A project folder: chats and agents work here"
@@ -1493,67 +1634,20 @@ function FileRow({
               </Button>
             ) : null}
           </span>
-          <Menu>
-            <MenuTrigger
-              render={
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label={`More actions for ${entry.name}`}
-                />
-              }
-            >
-              <EllipsisIcon />
-            </MenuTrigger>
-            <MenuPopup align="end" className="w-48">
-              {entry.kind === "directory" ? (
-                <MenuItem onClick={onStartChat} data-testid="files-row-start-chat">
-                  <MessageSquarePlusIcon />
-                  Start chat here
-                </MenuItem>
-              ) : null}
-              <MenuItem onClick={onOpen}>
-                <FolderOpenIcon />
-                Open
-              </MenuItem>
-              <MenuItem onClick={onShare}>
-                <Share2Icon />
-                Share
-              </MenuItem>
-              {entry.kind === "file" ? (
-                <MenuItem onClick={onDownload}>
-                  <DownloadIcon />
-                  Download
-                </MenuItem>
-              ) : null}
-              <MenuSeparator />
-              <MenuItem onClick={onRename}>
-                <TextCursorInputIcon />
-                Rename
-              </MenuItem>
-              <MenuItem onClick={onCopyPath}>
-                <CopyIcon />
-                Copy path
-              </MenuItem>
-              <MenuItem onClick={onMove}>
-                <FolderInputIcon />
-                Move
-              </MenuItem>
-              <MenuItem onClick={onCopyToCloud}>
-                <CloudIcon />
-                Copy to Cloud storage
-              </MenuItem>
-              <MenuItem variant="destructive" onClick={onDelete}>
-                <Trash2Icon />
-                Delete
-              </MenuItem>
-            </MenuPopup>
-          </Menu>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={`More actions for ${entry.name}`}
+            aria-haspopup="menu"
+            onClick={(event) => onOpenMenu(entry, event.currentTarget)}
+          >
+            <EllipsisIcon />
+          </Button>
         </div>
       </td>
     </tr>
   );
-}
+});
 
 function EmptyState({
   title,

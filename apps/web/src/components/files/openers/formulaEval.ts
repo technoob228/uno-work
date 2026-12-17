@@ -5,12 +5,56 @@
  * references and ranges, SUM / AVERAGE / MIN / MAX / COUNT / ROUND / ABS.
  * Anything else (other sheets, text functions, lookups) returns null and the
  * grid shows the formula; Excel/LibreOffice recalculate on open anyway.
+ *
+ * Pure TypeScript with zero runtime `xlsx` dependency so SheetJS never enters
+ * the initial app bundle.
  */
-import * as XLSX from "xlsx";
+import type * as XLSX from "xlsx";
 
 type Value = number | number[];
 
 class Unsupported extends Error {}
+
+function colLettersToIndex(letters: string): number {
+  let col = 0;
+  for (let i = 0; i < letters.length; i += 1) {
+    col = col * 26 + (letters.charCodeAt(i) - 64);
+  }
+  return col - 1;
+}
+
+function colIndexToLetters(index: number): string {
+  let n = index + 1;
+  let out = "";
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
+
+function decodeCellRange(reference: string): {
+  readonly s: { readonly r: number; readonly c: number };
+  readonly e: { readonly r: number; readonly c: number };
+} {
+  const [startRef, endRef] = reference.split(":");
+  const parseRef = (ref: string) => {
+    const match = /^([A-Z]{1,3})(\d+)$/.exec(ref);
+    if (!match) throw new Unsupported(`cell ${ref}`);
+    return { r: Number(match[2]) - 1, c: colLettersToIndex(match[1]!) };
+  };
+  const s = parseRef(startRef!);
+  const e = endRef ? parseRef(endRef) : s;
+  return {
+    s: { r: Math.min(s.r, e.r), c: Math.min(s.c, e.c) },
+    e: { r: Math.max(s.r, e.r), c: Math.max(s.c, e.c) },
+  };
+}
+
+function encodeCellAddress(r: number, c: number): string {
+  return `${colIndexToLetters(c)}${r + 1}`;
+}
 
 const FUNCTIONS: Record<string, (args: Value[]) => number> = {
   SUM: (args) => flat(args).reduce((sum, value) => sum + value, 0),
@@ -91,11 +135,11 @@ function evaluateWith(
     };
 
     const rangeValues = (reference: string): number[] => {
-      const range = XLSX.utils.decode_range(reference.replaceAll("$", ""));
+      const range = decodeCellRange(reference.replaceAll("$", ""));
       const values: number[] = [];
       for (let r = range.s.r; r <= range.e.r; r += 1) {
         for (let c = range.s.c; c <= range.e.c; c += 1) {
-          const address = XLSX.utils.encode_cell({ r, c });
+          const address = encodeCellAddress(r, c);
           const cell = sheet[address] as XLSX.CellObject | undefined;
           // Ranges skip blanks and text, like Excel's SUM.
           if (!cell) continue;
