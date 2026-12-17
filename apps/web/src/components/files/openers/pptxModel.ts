@@ -7,7 +7,7 @@
  * from the matching placeholder on the slide's layout and then master — which
  * is where PowerPoint keeps them for slides made from a template.
  */
-import JSZip from "jszip";
+import type JSZip from "jszip";
 
 const NS = {
   a: "http://schemas.openxmlformats.org/drawingml/2006/main",
@@ -194,6 +194,7 @@ function paragraphsOf(shape: Element): SlideParagraph[] {
 }
 
 export async function readPresentation(bytes: ArrayBuffer): Promise<Presentation> {
+  const { default: JSZip } = await import("jszip");
   const zip = await JSZip.loadAsync(bytes);
   const presentationFile = zip.file("ppt/presentation.xml");
   if (!presentationFile) throw new Error("This doesn't look like a PowerPoint file.");

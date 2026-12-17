@@ -15,8 +15,8 @@ import {
   type FilesEntry,
   type FilesShare,
 } from "@t3tools/contracts";
-import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { keepPreviousData, useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useMemo, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { usePrimaryEnvironmentId } from "../../environments/primary";
@@ -34,7 +34,7 @@ import {
   filesRecentQueryOptions,
   filesSharesQueryOptions,
 } from "../files/filesApi";
-import { fileKindOf, type FileKind } from "../files/fileTypes";
+import { fileKindOf, NATURAL_COLLATOR, type FileKind } from "../files/fileTypes";
 import { isRecentsNoiseFile, type FolderRef } from "./finderModel";
 
 // ── Items ────────────────────────────────────────────────────────────────────
@@ -114,8 +114,7 @@ export function useFinderComputers(): ReadonlyArray<FinderComputer> {
 export function useFinderHand(computers: ReadonlyArray<FinderComputer>): EnvironmentId | null {
   const primary = usePrimaryEnvironmentId();
   return useMemo(() => {
-    const primaryOnline =
-      primary && computers.find((c) => c.environmentId === primary && c.online);
+    const primaryOnline = primary && computers.find((c) => c.environmentId === primary && c.online);
     if (primaryOnline?.cloud) return primary;
     const onlineCloud = computers.find((c) => c.cloud && c.online);
     if (onlineCloud) return onlineCloud.environmentId;
@@ -190,7 +189,7 @@ export function useFinderProjects(
           members,
         };
       })
-      .toSorted((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+      .toSorted((a, b) => NATURAL_COLLATOR.compare(a.name, b.name));
   }, [computers, groupingMode, groupingOverrides, primary, projects]);
 }
 
@@ -211,16 +210,23 @@ export function projectMemberFor(
 
 // ── Bots' docs ───────────────────────────────────────────────────────────────
 
-export function useFinderDocs(enabled: boolean) {
-  const bots = useFluidBots({ enabled });
-  const docs = useAllBotDocs(enabled ? bots.bots : []);
+/**
+ * Bots' docs: `useFluidBots` stays lightweight (one cached query) so Places
+ * knows whether "Bot docs" exists, while the N+1 per-bot `listDocs` fan-out
+ * (`useAllBotDocs`) only activates when `loadDocs` is true (place active or
+ * hovered).
+ */
+export function useFinderDocs(loadDocs: boolean) {
+  const bots = useFluidBots({ enabled: true });
+  const docs = useAllBotDocs(loadDocs ? bots.bots : []);
   return useMemo(
     () => ({
-      groups: (docs.data ?? []).filter((group) => group.docs.length > 0),
-      isPending: enabled && (bots.isPending || (bots.bots.length > 0 && docs.isPending)),
-      error: bots.error ?? docs.error ?? null,
+      hasBots: bots.bots.length > 0,
+      groups: loadDocs ? (docs.data ?? []).filter((group) => group.docs.length > 0) : [],
+      isPending: loadDocs && (bots.isPending || (bots.bots.length > 0 && docs.isPending)),
+      error: loadDocs ? (bots.error ?? docs.error ?? null) : null,
     }),
-    [bots.bots.length, bots.error, bots.isPending, docs.data, docs.error, docs.isPending, enabled],
+    [bots.bots.length, bots.error, bots.isPending, docs.data, docs.error, docs.isPending, loadDocs],
   );
 }
 
@@ -419,6 +425,33 @@ export interface WhereNames {
   readonly label: (environmentId: string, path: string) => string;
 }
 
+/**
+ * Keep a stable reference across renders for `useQueries` results so downstream
+ * `useMemo` in `useRecents` / `useShared` doesn't rebuild and re-sort arrays on
+ * every unrelated parent render.
+ */
+function useStableQueryResults<T>(
+  results: ReadonlyArray<UseQueryResult<T>>,
+): ReadonlyArray<UseQueryResult<T>> {
+  const ref = useRef<ReadonlyArray<UseQueryResult<T>>>(results);
+  const previous = ref.current;
+  const same =
+    previous.length === results.length &&
+    previous.every((item, index) => {
+      const next = results[index];
+      return (
+        next !== undefined &&
+        item.data === next.data &&
+        item.isPending === next.isPending &&
+        item.isError === next.isError &&
+        item.error === next.error &&
+        item.fetchStatus === next.fetchStatus
+      );
+    });
+  if (!same) ref.current = results;
+  return ref.current;
+}
+
 /** Recently opened or changed by agents, on every online computer, plus Uno Drive. */
 export function useRecents(
   computers: ReadonlyArray<FinderComputer>,
@@ -426,8 +459,8 @@ export function useRecents(
   where: WhereNames,
   enabled: boolean,
 ): FolderListing {
-  const online = computers.filter((computer) => computer.online);
-  const lists = useQueries({
+  const online = useMemo(() => computers.filter((computer) => computer.online), [computers]);
+  const rawLists = useQueries({
     queries: online.map((computer) => ({
       ...filesRecentQueryOptions(computer.environmentId),
       // Keep the list steady while browsing Recents instead of jumping on focus.
@@ -435,6 +468,7 @@ export function useRecents(
       enabled,
     })),
   });
+  const lists = useStableQueryResults(rawLists);
   const driveState = useQuery({
     ...driveStateQueryOptions(hand),
     refetchOnWindowFocus: false,
@@ -444,59 +478,61 @@ export function useRecents(
     ...driveRecentQueryOptions(hand, enabled && driveState.data?.available === true),
     refetchOnWindowFocus: false,
   });
-  // Wait for every online computer's first answer before revealing the merged list
-  // so Recents doesn't jump from 7 items to 67 under the cursor.
-  const anyInitialPending = lists.some(
-    (list) => list.isPending && list.data === undefined && list.fetchStatus !== "idle",
-  );
-  // A few hundred rows at most: gathered on each render, no memo to keep in step.
-  const items: Array<FinderItem & { readonly at: number }> = [];
-  if (!anyInitialPending) {
-    lists.forEach((list, index) => {
-      const computer = online[index];
-      if (!computer) return;
-      for (const recent of list.data?.items ?? []) {
-        if (recent.entry.hidden) continue;
-        if (isRecentsNoiseFile(recent.entry.name, recent.entry.path)) continue;
-        const item = fsItem(computer.environmentId, recent.entry);
+
+  return useMemo((): FolderListing => {
+    // Wait for every online computer's first answer before revealing the merged list
+    // so Recents doesn't jump from 7 items to 67 under the cursor.
+    const anyInitialPending = lists.some(
+      (list) => list.isPending && list.data === undefined && list.fetchStatus !== "idle",
+    );
+    const items: Array<FinderItem & { readonly at: number }> = [];
+    if (!anyInitialPending) {
+      lists.forEach((list, index) => {
+        const computer = online[index];
+        if (!computer) return;
+        for (const recent of list.data?.items ?? []) {
+          if (recent.entry.hidden) continue;
+          if (isRecentsNoiseFile(recent.entry.name, recent.entry.path)) continue;
+          const item = fsItem(computer.environmentId, recent.entry);
+          items.push({
+            ...item,
+            where: where.label(computer.environmentId, recent.entry.path),
+            at: Date.parse(recent.at) || 0,
+          });
+        }
+      });
+      for (const file of driveRecent.data?.files ?? []) {
+        if (isRecentsNoiseFile(file.name, file.key)) continue;
         items.push({
-          ...item,
-          where: where.label(computer.environmentId, recent.entry.path),
-          at: Date.parse(recent.at) || 0,
+          id: `drive:${file.key}`,
+          name: file.name,
+          isFolder: false,
+          kind: fileKindOf(file.name),
+          size: file.size,
+          modifiedAt: file.modifiedAt,
+          where: "Uno Drive",
+          target: { type: "drive", key: file.key, folder: false },
+          at: file.modifiedAt ? Date.parse(file.modifiedAt) || 0 : 0,
         });
       }
-    });
-    for (const file of driveRecent.data?.files ?? []) {
-      if (isRecentsNoiseFile(file.name, file.key)) continue;
-      items.push({
-        id: `drive:${file.key}`,
-        name: file.name,
-        isFolder: false,
-        kind: fileKindOf(file.name),
-        size: file.size,
-        modifiedAt: file.modifiedAt,
-        where: "Uno Drive",
-        target: { type: "drive", key: file.key, folder: false },
-        at: file.modifiedAt ? Date.parse(file.modifiedAt) || 0 : 0,
-      });
     }
-  }
-  const seen = new Set<string>();
-  const sorted = items
-    .toSorted((a, b) => b.at - a.at)
-    .filter((item) => {
-      const key = item.target.type === "fs" ? `${item.target.environmentId}:${item.id}` : item.id;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .slice(0, 100);
-  return {
-    items: sorted,
-    isPending: anyInitialPending,
-    error: lists.length > 0 && lists.every((list) => list.isError) ? lists[0]!.error : null,
-    homePath: null,
-  };
+    const seen = new Set<string>();
+    const sorted = items
+      .toSorted((a, b) => b.at - a.at)
+      .filter((item) => {
+        const key = item.target.type === "fs" ? `${item.target.environmentId}:${item.id}` : item.id;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .slice(0, 100);
+    return {
+      items: sorted,
+      isPending: anyInitialPending,
+      error: lists.length > 0 && lists.every((list) => list.isError) ? lists[0]!.error : null,
+      homePath: null,
+    };
+  }, [driveRecent.data?.files, lists, online, where]);
 }
 
 /** Files and folders shared by link, on every online computer. */
@@ -504,35 +540,39 @@ export function useShared(
   computers: ReadonlyArray<FinderComputer>,
   where: WhereNames,
 ): FolderListing & { readonly count: number } {
-  const online = computers.filter((computer) => computer.online);
-  const lists = useQueries({
+  const online = useMemo(() => computers.filter((computer) => computer.online), [computers]);
+  const rawLists = useQueries({
     queries: online.map((computer) => filesSharesQueryOptions(computer.environmentId, null)),
   });
-  const now = Date.now();
-  const items: FinderItem[] = [];
-  lists.forEach((list, index) => {
-    const computer = online[index];
-    if (!computer) return;
-    for (const share of list.data?.shares ?? []) {
-      if (share.revokedAt) continue;
-      if (share.expiresAt && Date.parse(share.expiresAt) < now) continue;
-      items.push({
-        id: `${computer.environmentId}:${share.id}`,
-        name: share.name,
-        isFolder: share.kind === "folder",
-        kind: fileKindOf(share.name, share.kind === "folder"),
-        size: null,
-        modifiedAt: share.lastAccessedAt ?? share.createdAt,
-        where: where.label(computer.environmentId, share.path),
-        target: { type: "share", environmentId: computer.environmentId, share },
-      });
-    }
-  });
-  return {
-    items,
-    count: items.length,
-    isPending: lists.some((list) => list.isPending && list.fetchStatus !== "idle"),
-    error: null,
-    homePath: null,
-  };
+  const lists = useStableQueryResults(rawLists);
+
+  return useMemo(() => {
+    const now = Date.now();
+    const items: FinderItem[] = [];
+    lists.forEach((list, index) => {
+      const computer = online[index];
+      if (!computer) return;
+      for (const share of list.data?.shares ?? []) {
+        if (share.revokedAt) continue;
+        if (share.expiresAt && Date.parse(share.expiresAt) < now) continue;
+        items.push({
+          id: `${computer.environmentId}:${share.id}`,
+          name: share.name,
+          isFolder: share.kind === "folder",
+          kind: fileKindOf(share.name, share.kind === "folder"),
+          size: null,
+          modifiedAt: share.lastAccessedAt ?? share.createdAt,
+          where: where.label(computer.environmentId, share.path),
+          target: { type: "share", environmentId: computer.environmentId, share },
+        });
+      }
+    });
+    return {
+      items,
+      count: items.length,
+      isPending: lists.some((list) => list.isPending && list.fetchStatus !== "idle"),
+      error: null,
+      homePath: null,
+    };
+  }, [lists, online, where]);
 }

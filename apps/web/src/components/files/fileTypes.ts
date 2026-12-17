@@ -145,19 +145,35 @@ export function formatFileSize(bytes: number): string {
   return `${value >= 10 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
 }
 
+export const NATURAL_COLLATOR = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: "base",
+});
+
+const TIME_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+const SAME_YEAR_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+});
+
+const OTHER_YEAR_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
 export function formatModified(iso: string, now = new Date()): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  const sameDay = date.toDateString() === now.toDateString();
-  if (sameDay) {
-    return date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  }
   const sameYear = date.getFullYear() === now.getFullYear();
-  return date.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    ...(sameYear ? {} : { year: "numeric" }),
-  });
+  if (sameYear && date.getMonth() === now.getMonth() && date.getDate() === now.getDate()) {
+    return TIME_FORMATTER.format(date);
+  }
+  return (sameYear ? SAME_YEAR_DATE_FORMATTER : OTHER_YEAR_DATE_FORMATTER).format(date);
 }
 
 export function basename(path: string): string {
@@ -181,7 +197,9 @@ export function breadcrumbs(
   path: string,
 ): Array<{ readonly label: string; readonly path: string }> {
   const crumbs = [{ label: "Home", path: rootPath }];
-  if (!path.startsWith(rootPath) || path === rootPath) return crumbs;
+  if (path === rootPath) return crumbs;
+  const base = rootPath.endsWith("/") ? rootPath : `${rootPath}/`;
+  if (!path.startsWith(base)) return crumbs;
   let current = rootPath;
   for (const segment of path.slice(rootPath.length).split("/").filter(Boolean)) {
     current = joinPath(current, segment);
@@ -195,3 +213,37 @@ export function numberedCopyName(name: string): string {
   const dot = name.lastIndexOf(".");
   return dot > 0 ? `${name.slice(0, dot)} (edited)${name.slice(dot)}` : `${name} (edited)`;
 }
+
+/**
+ * "New → …" templates shared by Files v1 and Files 2.0. Office templates
+ * dynamically import `officeBlank` on demand so `jszip` and `xlsx` stay out of
+ * the Files screen's initial bundle.
+ */
+export const NEW_FILE_TEMPLATES = {
+  word: {
+    name: "Untitled.docx",
+    contents: async (): Promise<string | Uint8Array> =>
+      (await import("../office/officeBlank")).blankOfficeFile("docx"),
+  },
+  spreadsheet: {
+    name: "Untitled.xlsx",
+    contents: async (): Promise<string | Uint8Array> =>
+      (await import("../office/officeBlank")).blankOfficeFile("xlsx"),
+  },
+  presentation: {
+    name: "Untitled.pptx",
+    contents: async (): Promise<string | Uint8Array> =>
+      (await import("../office/officeBlank")).blankOfficeFile("pptx"),
+  },
+  document: {
+    name: "Untitled.md",
+    contents: async (): Promise<string | Uint8Array> => "# Untitled\n\n",
+  },
+  page: {
+    name: "index.html",
+    contents: async (): Promise<string | Uint8Array> =>
+      '<!doctype html>\n<html lang="en">\n<head>\n  <meta charset="utf-8">\n  <meta name="viewport" content="width=device-width,initial-scale=1">\n  <title>My page</title>\n</head>\n<body>\n  <h1>Hello!</h1>\n  <p>Edit this page, then share it or publish it as a website.</p>\n</body>\n</html>\n',
+  },
+} as const;
+
+export type NewFileKind = keyof typeof NEW_FILE_TEMPLATES;

@@ -38,10 +38,16 @@ import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Skeleton } from "../ui/skeleton";
 import { SidebarShowButton } from "../sidebar/SidebarShowButton";
-import { FILE_KIND_ICON, FILE_KIND_TINT, dirname, fileKindOf, joinPath } from "./fileTypes";
+import {
+  FILE_KIND_ICON,
+  FILE_KIND_TINT,
+  NATURAL_COLLATOR,
+  dirname,
+  fileKindOf,
+  joinPath,
+} from "./fileTypes";
 import { filesListQueryOptions, filesQueryKeys } from "./filesApi";
 import { prefetchFileForView } from "./filesPrefetch";
-import { useProgressiveRows } from "./useProgressiveRows";
 import { FilesLocationSwitch } from "./FilesLocationSwitch";
 import {
   FilesSearchField,
@@ -177,7 +183,7 @@ export function ancestorFolders(rootPath: string, path: string): string[] {
 function sortEntries(entries: ReadonlyArray<FilesEntry>): FilesEntry[] {
   return entries.toSorted((left, right) => {
     if (left.kind !== right.kind) return left.kind === "directory" ? -1 : 1;
-    return left.name.localeCompare(right.name, undefined, { numeric: true, sensitivity: "base" });
+    return NATURAL_COLLATOR.compare(left.name, right.name);
   });
 }
 
@@ -451,11 +457,10 @@ function TreeLevel({
   context: TreeContext;
 }) {
   const sorted = useMemo(() => sortEntries(entries), [entries]);
-  const shown = useProgressiveRows(sorted.length);
   if (sorted.length === 0) {
     return (
       <p
-        className="py-1 text-[11px] text-muted-foreground/60"
+        className="py-1 text-2xs text-muted-foreground/60"
         style={{ paddingLeft: `${depth * 14 + 30}px` }}
       >
         Empty
@@ -464,7 +469,7 @@ function TreeLevel({
   }
   return (
     <ul className="flex flex-col gap-px" role={depth === 0 ? undefined : "group"}>
-      {(shown < sorted.length ? sorted.slice(0, shown) : sorted).map((entry) => (
+      {sorted.map((entry) => (
         <TreeRow key={entry.path} entry={entry} depth={depth} context={context} />
       ))}
     </ul>

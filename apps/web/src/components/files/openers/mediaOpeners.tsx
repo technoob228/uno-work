@@ -4,7 +4,7 @@
  * can't touch this app or the daemon).
  */
 import { MinusIcon, PlusIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { HtmlFileFrame } from "../../preview/HtmlFileFrame";
 import { Button } from "../../ui/button";
@@ -30,6 +30,10 @@ function ImageView({ source }: FileViewProps) {
   const { url, error } = useFileUrl(source, IMAGE_MIME[ext] ?? "application/octet-stream");
   const [zoom, setZoom] = useState<number | null>(null); // null = fit
   const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+    setZoom(null);
+  }, [source.path, url]);
   if (error) {
     return (
       <ViewerMessage kind="image" title="Couldn't open this image" tone="error">

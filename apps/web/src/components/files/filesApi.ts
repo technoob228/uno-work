@@ -1,22 +1,31 @@
 /**
  * Talking to the daemon for the Files app: react-query keys, reading a file's
- * bytes (HTTP, Range-capable, falls back to the WS reader), saving atomically,
- * uploading, and the address share links live at.
+ * bytes (HTTP, Range-capable, falls back to the WS reader), saving atomically
+ * (fast PUT /api/files/raw with staged WS fallback), uploading, and targeted
+ * cache invalidation.
  *
- * Writes never replace a file in place: bytes go to a hidden temp name next to
- * it first and are then renamed over it (rename(2) is atomic), so a dropped
- * connection mid-save or mid-upload never leaves a half-written document.
+ * Writes never replace a file in place: the server handles atomic writes on
+ * PUT /api/files/raw, and the WS fallback writes to a hidden temp name next to
+ * the target before atomic rename(2).
  */
 import {
   FILES_RAW_ROUTE_PATH,
   type EnvironmentId,
   type FilesConflictPolicy,
   type FilesEntry,
+  type FilesListResult,
 } from "@t3tools/contracts";
-import { queryOptions } from "@tanstack/react-query";
+import { queryOptions, type QueryClient } from "@tanstack/react-query";
 
 import { ensureEnvironmentApi, readEnvironmentApi } from "../../environmentApi";
-import { environmentFetchResponse, isPrimaryEnvironmentId } from "../../environments/http/target";
+import {
+  EnvironmentHttpError,
+  environmentFetchResponse,
+  isEnvironmentHttpError,
+  isPrimaryEnvironmentId,
+  resolveEnvironmentHttpTarget,
+  type EnvironmentHttpTarget,
+} from "../../environments/http/target";
 import { resolvePrimaryEnvironmentHttpUrl } from "../../environments/primary/target";
 import {
   PROJECT_UPLOAD_CHUNK_BYTES,
@@ -26,6 +35,21 @@ import {
   type ProjectUploadProgress,
 } from "../../projectUpload";
 import { basename, dirname, joinPath } from "./fileTypes";
+
+export const FLUSH_DOCUMENT_BUFFERS_EVENT = "uno:flush-document-buffers";
+
+/**
+ * Ask mounted editors / document buffers to capture and flush unsaved edits
+ * synchronously before switching files, navigating, closing, or downloading.
+ */
+export function dispatchFlushDocumentBuffers(path?: string | null): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent(FLUSH_DOCUMENT_BUFFERS_EVENT, {
+      detail: { path: path ?? null },
+    }),
+  );
+}
 
 export const filesQueryKeys = {
   all: ["files"] as const,
@@ -37,6 +61,16 @@ export const filesQueryKeys = {
     ["files", "stat", environmentId, path] as const,
   bytes: (environmentId: EnvironmentId | null, path: string, modifiedAt: string) =>
     ["files", "bytes", environmentId, path, modifiedAt] as const,
+  viewBytes: (environmentId: EnvironmentId | null, path: string, modifiedAt: string) =>
+    ["files", "view-bytes", environmentId, path, modifiedAt] as const,
+  viewText: (environmentId: EnvironmentId | null, path: string, modifiedAt: string) =>
+    ["files", "view-text", environmentId, path, modifiedAt] as const,
+  workbook: (environmentId: EnvironmentId | null, path: string, modifiedAt: string) =>
+    ["files", "workbook", environmentId, path, modifiedAt] as const,
+  docx: (environmentId: EnvironmentId | null, path: string, modifiedAt: string) =>
+    ["files", "docx", environmentId, path, modifiedAt] as const,
+  pptx: (environmentId: EnvironmentId | null, path: string, modifiedAt: string) =>
+    ["files", "pptx", environmentId, path, modifiedAt] as const,
   recent: (environmentId: EnvironmentId | null) => ["files", "recent", environmentId] as const,
   shares: (environmentId: EnvironmentId | null, path: string | null) =>
     ["files", "shares", environmentId, path] as const,
@@ -45,6 +79,85 @@ export const filesQueryKeys = {
   cloudList: (environmentId: EnvironmentId | null, bucketId: number, prefix: string) =>
     ["files", "cloud", "list", environmentId, bucketId, prefix] as const,
 };
+
+/**
+ * Targeted cache invalidation after a file or folder mutation: refreshes only
+ * the affected parent directories, file stats/bytes/parsed views, and search
+ * results on that environment instead of wiping every folder/computer cache.
+ */
+export async function invalidateFileMutation(
+  queryClient: QueryClient,
+  input: {
+    readonly environmentId: EnvironmentId | null;
+    readonly paths?: ReadonlyArray<string>;
+    readonly directories?: ReadonlyArray<string>;
+    readonly includeRecent?: boolean;
+    readonly includeShares?: boolean;
+  },
+): Promise<void> {
+  const { environmentId } = input;
+  if (environmentId === null) return;
+  const affectedPaths = new Set(input.paths ?? []);
+  const affectedDirs = new Set(input.directories ?? []);
+  for (const path of affectedPaths) {
+    affectedDirs.add(dirname(path));
+  }
+
+  const tasks: Array<Promise<unknown>> = [];
+
+  if (affectedDirs.size > 0) {
+    tasks.push(
+      queryClient.invalidateQueries({
+        queryKey: ["files", "list", environmentId],
+        predicate: (query) => {
+          const queryPath = query.queryKey[3] as string | null | undefined;
+          if (typeof queryPath === "string" && affectedDirs.has(queryPath)) return true;
+          const data = query.state.data as FilesListResult | undefined;
+          if (data && affectedDirs.has(data.path)) return true;
+          // Home-folder queries use `null` as key[3]; invalidate if home wasn't loaded yet.
+          if (queryPath === null && !data) return true;
+          return false;
+        },
+      }),
+    );
+  }
+
+  for (const path of affectedPaths) {
+    tasks.push(
+      queryClient.invalidateQueries({ queryKey: filesQueryKeys.stat(environmentId, path) }),
+    );
+    tasks.push(
+      queryClient.invalidateQueries({ queryKey: ["files", "bytes", environmentId, path] }),
+    );
+    tasks.push(
+      queryClient.invalidateQueries({ queryKey: ["files", "view-bytes", environmentId, path] }),
+    );
+    tasks.push(
+      queryClient.invalidateQueries({ queryKey: ["files", "view-text", environmentId, path] }),
+    );
+    tasks.push(
+      queryClient.invalidateQueries({ queryKey: ["files", "workbook", environmentId, path] }),
+    );
+    tasks.push(queryClient.invalidateQueries({ queryKey: ["files", "docx", environmentId, path] }));
+    tasks.push(queryClient.invalidateQueries({ queryKey: ["files", "pptx", environmentId, path] }));
+    tasks.push(
+      queryClient.invalidateQueries({ queryKey: ["files2", "preview", environmentId, path] }),
+    );
+  }
+
+  if (affectedPaths.size > 0 || affectedDirs.size > 0) {
+    tasks.push(queryClient.invalidateQueries({ queryKey: ["files", "search", environmentId] }));
+  }
+
+  if (input.includeRecent) {
+    tasks.push(queryClient.invalidateQueries({ queryKey: filesQueryKeys.recent(environmentId) }));
+  }
+  if (input.includeShares) {
+    tasks.push(queryClient.invalidateQueries({ queryKey: ["files", "shares", environmentId] }));
+  }
+
+  await Promise.all(tasks);
+}
 
 export function cloudStateQueryOptions(environmentId: EnvironmentId | null) {
   return queryOptions({
@@ -159,7 +272,38 @@ export function filesSharesQueryOptions(environmentId: EnvironmentId | null, pat
   });
 }
 
-// ── Bytes ──────────────────────────────────────────────────────────────────
+// ── Raw HTTP URLs & Bytes ──────────────────────────────────────────────────
+
+/**
+ * Build a properly encoded `/api/files/raw` URL for the primary environment,
+ * preserving Russian filenames, spaces, `#`, `?`, `%`, and `+` via URLSearchParams.
+ */
+export function buildPrimaryRawFileUrl(
+  path: string,
+  extra?: Readonly<Record<string, string>>,
+): string {
+  return resolvePrimaryEnvironmentHttpUrl(FILES_RAW_ROUTE_PATH, {
+    path,
+    ...extra,
+  });
+}
+
+/** Build a properly encoded `/api/files/raw` URL for any resolved HTTP target. */
+export function buildRawFileUrlForTarget(
+  target: EnvironmentHttpTarget,
+  path: string,
+  extra?: Readonly<Record<string, string>>,
+): string {
+  const params: Record<string, string> = { path, ...extra };
+  if (target.kind === "primary") {
+    return resolvePrimaryEnvironmentHttpUrl(FILES_RAW_ROUTE_PATH, params);
+  }
+  const url = new URL(target.httpBaseUrl);
+  url.pathname = FILES_RAW_ROUTE_PATH;
+  url.search = new URLSearchParams(params).toString();
+  url.hash = "";
+  return url.toString();
+}
 
 /** Largest file the browser reads whole (viewers); bigger ones are download-only. */
 export const FILES_VIEW_MAX_BYTES = 200 * 1024 * 1024;
@@ -182,6 +326,11 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+/** Whether an HTTP error should NOT fall back to WS (e.g. genuine 401/403/404 from daemon). */
+function isTerminalHttpFileError(error: unknown): boolean {
+  return isEnvironmentHttpError(error) && error.status >= 400 && error.status < 500;
+}
+
 /** The whole file, as bytes. */
 export async function readFileBytes(
   environmentId: EnvironmentId,
@@ -195,6 +344,9 @@ export async function readFileBytes(
     });
     return await response.arrayBuffer();
   } catch (httpError) {
+    // A clean 401/403/404 from the daemon means the file isn't readable/present:
+    // don't make a doomed second WS round-trip that leaks raw ENOENT text.
+    if (isTerminalHttpFileError(httpError)) throw httpError;
     // Opened through a proxy that doesn't pass HTTP through: the WS reader
     // still works for anything up to its 25 MB ceiling.
     const api = readEnvironmentApi(environmentId);
@@ -213,6 +365,50 @@ export async function readFileBytes(
   }
 }
 
+/**
+ * Read only the leading `maxBytes` of a file using HTTP Range (`bytes=0-N`),
+ * falling back to `readFileBytes` if the HTTP layer isn't reachable.
+ * Returns an empty ArrayBuffer for 0-byte files (including HTTP 416).
+ */
+export async function readFileBytesRange(
+  environmentId: EnvironmentId,
+  path: string,
+  maxBytes: number,
+): Promise<ArrayBuffer> {
+  if (maxBytes <= 0) return new ArrayBuffer(0);
+  try {
+    const target = await resolveEnvironmentHttpTarget(environmentId);
+    const requestUrl = buildRawFileUrlForTarget(target, path);
+    const headers: Record<string, string> = {
+      range: `bytes=0-${maxBytes - 1}`,
+    };
+    const init: RequestInit =
+      target.kind === "primary"
+        ? { method: "GET", credentials: "include", headers }
+        : {
+            method: "GET",
+            credentials: "omit",
+            headers: { ...headers, authorization: `Bearer ${target.bearerToken}` },
+          };
+    const response = await fetch(requestUrl, init);
+    if (response.status === 416) return new ArrayBuffer(0);
+    if (response.ok) {
+      const buffer = await response.arrayBuffer();
+      return buffer.byteLength > maxBytes ? buffer.slice(0, maxBytes) : buffer;
+    }
+    const errorText = await response.text().catch(() => "");
+    throw new EnvironmentHttpError(
+      response.status,
+      errorText || `Request failed with status ${response.status}.`,
+      environmentId,
+    );
+  } catch (httpError) {
+    if (isTerminalHttpFileError(httpError)) throw httpError;
+    const full = await readFileBytes(environmentId, path);
+    return full.byteLength > maxBytes ? full.slice(0, maxBytes) : full;
+  }
+}
+
 export async function readFileText(environmentId: EnvironmentId, path: string): Promise<string> {
   return new TextDecoder("utf-8").decode(await readFileBytes(environmentId, path));
 }
@@ -225,7 +421,7 @@ export async function readFileText(environmentId: EnvironmentId, path: string): 
 export async function downloadFile(environmentId: EnvironmentId, path: string): Promise<void> {
   const name = basename(path);
   if (isPrimaryEnvironmentId(environmentId)) {
-    const url = resolvePrimaryEnvironmentHttpUrl(FILES_RAW_ROUTE_PATH, { path, download: "1" });
+    const url = buildPrimaryRawFileUrl(path, { download: "1" });
     clickDownload(url, name);
     return;
   }
@@ -246,6 +442,14 @@ function clickDownload(url: string, name: string) {
 }
 
 // ── Writes ─────────────────────────────────────────────────────────────────
+
+/** Environments whose daemon returned 404/405 for PUT /api/files/raw (older server). */
+const putRawUnsupported = new Set<string>();
+
+/** Reset cached PUT capability (for tests). */
+export function resetPutRawSupportCache(): void {
+  putRawUnsupported.clear();
+}
 
 function tempName(name: string, purpose: "saving" | "upload"): string {
   const random = Math.random().toString(36).slice(2, 8);
@@ -281,7 +485,79 @@ async function writeStaged(
   return joinPath(directory, staged);
 }
 
-/** Replace a file's contents atomically (temp file + rename over it). */
+/**
+ * Fast HTTP save path (`PUT /api/files/raw?path=...`). Returns the updated
+ * `FilesEntry` when supported, or `null` when the server doesn't expose PUT
+ * yet (404/405 or HTTP unavailable) so the caller falls back to staged WS save.
+ */
+async function tryPutFileRaw(
+  environmentId: EnvironmentId,
+  path: string,
+  bytes: Uint8Array,
+): Promise<FilesEntry | null> {
+  if (putRawUnsupported.has(environmentId)) return null;
+  let target: EnvironmentHttpTarget;
+  try {
+    target = await resolveEnvironmentHttpTarget(environmentId);
+  } catch {
+    return null;
+  }
+  const requestUrl = buildRawFileUrlForTarget(target, path);
+  const body = bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength,
+  ) as ArrayBuffer;
+  const headers: Record<string, string> = {
+    "content-type": "application/octet-stream",
+  };
+  const init: RequestInit =
+    target.kind === "primary"
+      ? { method: "PUT", credentials: "include", headers, body }
+      : {
+          method: "PUT",
+          credentials: "omit",
+          headers: { ...headers, authorization: `Bearer ${target.bearerToken}` },
+          body,
+        };
+  let response: Response;
+  try {
+    response = await fetch(requestUrl, init);
+  } catch {
+    // Network / proxy unavailable — fall back to WS.
+    return null;
+  }
+  if (response.status === 404 || response.status === 405) {
+    putRawUnsupported.add(environmentId);
+    return null;
+  }
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    let message = text || `Request failed with status ${response.status}.`;
+    try {
+      const parsed = JSON.parse(text) as { readonly error?: string };
+      if (typeof parsed.error === "string" && parsed.error.length > 0) message = parsed.error;
+    } catch {
+      // Plain text error body.
+    }
+    throw new EnvironmentHttpError(response.status, message, environmentId);
+  }
+  const parsed = await response.json().catch(() => null);
+  if (
+    parsed &&
+    typeof parsed === "object" &&
+    typeof (parsed as { path?: unknown }).path === "string"
+  ) {
+    return parsed as FilesEntry;
+  }
+  return await filesApi(environmentId).stat({ path });
+}
+
+/**
+ * Replace a file's contents atomically: tries fast `PUT /api/files/raw` first
+ * (single binary HTTP request, no base64 overhead), falling back cleanly to
+ * staged WS `projects.writeFile` + atomic `files.rename` when the daemon does
+ * not expose `PUT /api/files/raw`.
+ */
 export async function saveFile(
   environmentId: EnvironmentId,
   path: string,
@@ -293,6 +569,9 @@ export async function saveFile(
       : contents instanceof Uint8Array
         ? contents
         : new Uint8Array(contents);
+  const fastEntry = await tryPutFileRaw(environmentId, path, bytes);
+  if (fastEntry !== null) return fastEntry;
+
   const directory = dirname(path);
   const name = basename(path);
   const staged = await writeStaged(environmentId, directory, name, bytes);
@@ -314,11 +593,17 @@ export async function createFile(
 ): Promise<FilesEntry> {
   const bytes = typeof contents === "string" ? new TextEncoder().encode(contents) : contents;
   const staged = await writeStaged(environmentId, directory, name, bytes);
-  return ensureEnvironmentApi(environmentId).files.rename({
-    path: staged,
-    newName: name,
-    onConflict: "keepBoth",
-  });
+  const api = ensureEnvironmentApi(environmentId);
+  try {
+    return await api.files.rename({
+      path: staged,
+      newName: name,
+      onConflict: "keepBoth",
+    });
+  } catch (error) {
+    await api.files.delete({ paths: [staged] }).catch(() => undefined);
+    throw error;
+  }
 }
 
 export interface FilesUploadOptions {

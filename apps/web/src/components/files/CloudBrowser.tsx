@@ -23,7 +23,7 @@ import {
   Trash2Icon,
   UploadIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { isElectron } from "../../env";
 import { cn } from "../../lib/utils";
@@ -68,6 +68,7 @@ import {
   filesQueryKeys,
 } from "./filesApi";
 import { SidebarShowButton } from "../sidebar/SidebarShowButton";
+import { useVirtualWindow } from "./useProgressiveRows";
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
@@ -272,12 +273,49 @@ export function CloudBrowser({
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [filter, setFilter] = useState("");
+  const [rowMenu, setRowMenu] = useState<{
+    readonly row: CloudTarget;
+    readonly object: FilesCloudObject | undefined;
+    readonly anchor: HTMLElement;
+  } | null>(null);
+  const bodyScrollRef = useRef<HTMLDivElement | null>(null);
   const place = `${bucketId}:${prefix}`;
   const [filterPlace, setFilterPlace] = useState(place);
   if (place !== filterPlace) {
     setFilterPlace(place);
     setFilter("");
   }
+
+  const { cloudRows, objectsByKey } = useMemo(() => {
+    const folders = listing.data?.folders ?? [];
+    const objects = listing.data?.objects ?? [];
+    const needle = filter.trim().toLocaleLowerCase();
+    const allRows: CloudTarget[] = [
+      ...folders.map((folder) => ({
+        key: folder.prefix,
+        name: folder.name,
+        isFolder: true,
+      })),
+      ...objects.map((object) => ({
+        key: object.key,
+        name: object.name,
+        isFolder: false,
+      })),
+    ];
+    return {
+      cloudRows: needle
+        ? allRows.filter((row) => row.name.toLocaleLowerCase().includes(needle))
+        : allRows,
+      objectsByKey: new Map(objects.map((object) => [object.key, object])),
+    };
+  }, [filter, listing.data?.folders, listing.data?.objects]);
+
+  const virtualCloudRows = useVirtualWindow(bodyScrollRef, {
+    count: bucketId !== null ? cloudRows.length : 0,
+    rowHeight: 48,
+    overscan: 8,
+    headerOffset: 36,
+  });
 
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ["files", "cloud"] });
   const bucket =
@@ -525,20 +563,6 @@ export function CloudBrowser({
       />
     );
   } else {
-    const needle = filter.trim().toLocaleLowerCase();
-    const rows: CloudTarget[] = [
-      ...listing.data.folders.map((folder) => ({
-        key: folder.prefix,
-        name: folder.name,
-        isFolder: true,
-      })),
-      ...listing.data.objects.map((object) => ({
-        key: object.key,
-        name: object.name,
-        isFolder: false,
-      })),
-    ].filter((row) => !needle || row.name.toLocaleLowerCase().includes(needle));
-    const objectsByKey = new Map(listing.data.objects.map((object) => [object.key, object]));
     body = (
       <table className="w-full table-fixed text-sm">
         <thead className="sticky top-0 z-10 bg-background/95 backdrop-blur">
@@ -550,7 +574,16 @@ export function CloudBrowser({
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => {
+          {virtualCloudRows.topPadding > 0 ? (
+            <tr aria-hidden>
+              <td
+                colSpan={4}
+                className="border-0 p-0"
+                style={{ height: virtualCloudRows.topPadding }}
+              />
+            </tr>
+          ) : null}
+          {cloudRows.slice(virtualCloudRows.start, virtualCloudRows.end).map((row) => {
             const object = objectsByKey.get(row.key);
             const kind = fileKindOf(row.name, row.isFolder);
             const Icon = row.isFolder ? FolderOpenIcon : FILE_KIND_ICON[kind];
@@ -608,57 +641,29 @@ export function CloudBrowser({
                         </Button>
                       </span>
                     ) : null}
-                    <Menu>
-                      <MenuTrigger
-                        render={
-                          <Button
-                            size="icon-xs"
-                            variant="ghost"
-                            aria-label={`More actions for ${row.name}`}
-                          />
-                        }
-                      >
-                        <EllipsisIcon />
-                      </MenuTrigger>
-                      <MenuPopup align="end" className="w-52">
-                        {object && opensInOffice(row.key) ? (
-                          <MenuItem onClick={() => openInOffice(object)}>
-                            <PencilIcon />
-                            Open in Office
-                          </MenuItem>
-                        ) : null}
-                        {object ? (
-                          <MenuItem onClick={() => void download(object)}>
-                            <DownloadIcon />
-                            Download
-                          </MenuItem>
-                        ) : null}
-                        {object && onShare ? (
-                          <MenuItem onClick={() => onShare(object)}>
-                            <LinkIcon />
-                            Share link…
-                          </MenuItem>
-                        ) : object && isOfficeFile(row.name) ? (
-                          <MenuItem disabled>
-                            <LinkIcon />
-                            Share link — in Uno Drive
-                          </MenuItem>
-                        ) : null}
-                        <MenuItem onClick={() => setCopyTarget(row)}>
-                          <FolderDownIcon />
-                          Copy to the computer
-                        </MenuItem>
-                        <MenuItem variant="destructive" onClick={() => setDeleteTarget(row)}>
-                          <Trash2Icon />
-                          Delete
-                        </MenuItem>
-                      </MenuPopup>
-                    </Menu>
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label={`More actions for ${row.name}`}
+                      aria-haspopup="menu"
+                      onClick={(event) => setRowMenu({ row, object, anchor: event.currentTarget })}
+                    >
+                      <EllipsisIcon />
+                    </Button>
                   </div>
                 </td>
               </tr>
             );
           })}
+          {virtualCloudRows.bottomPadding > 0 ? (
+            <tr aria-hidden>
+              <td
+                colSpan={4}
+                className="border-0 p-0"
+                style={{ height: virtualCloudRows.bottomPadding }}
+              />
+            </tr>
+          ) : null}
         </tbody>
       </table>
     );
@@ -684,7 +689,78 @@ export function CloudBrowser({
       }}
     >
       {header}
-      <div className="@container min-h-0 flex-1 overflow-y-auto">{body}</div>
+      <div ref={bodyScrollRef} className="@container min-h-0 flex-1 overflow-y-auto">
+        {body}
+      </div>
+      {/* One shared row menu instead of mounting a MenuPopup per table row. */}
+      <Menu open={rowMenu !== null} onOpenChange={(open) => !open && setRowMenu(null)}>
+        {rowMenu ? (
+          <MenuPopup align="end" anchor={rowMenu.anchor} className="w-52">
+            {rowMenu.object && opensInOffice(rowMenu.row.key) ? (
+              <MenuItem
+                onClick={() => {
+                  const target = rowMenu.object!;
+                  setRowMenu(null);
+                  openInOffice(target);
+                }}
+              >
+                <PencilIcon />
+                Open in Office
+              </MenuItem>
+            ) : null}
+            {rowMenu.object ? (
+              <MenuItem
+                onClick={() => {
+                  const target = rowMenu.object!;
+                  setRowMenu(null);
+                  void download(target);
+                }}
+              >
+                <DownloadIcon />
+                Download
+              </MenuItem>
+            ) : null}
+            {rowMenu.object && onShare ? (
+              <MenuItem
+                onClick={() => {
+                  const target = rowMenu.object!;
+                  setRowMenu(null);
+                  onShare(target);
+                }}
+              >
+                <LinkIcon />
+                Share link…
+              </MenuItem>
+            ) : rowMenu.object && isOfficeFile(rowMenu.row.name) ? (
+              <MenuItem disabled>
+                <LinkIcon />
+                Share link — in Uno Drive
+              </MenuItem>
+            ) : null}
+            <MenuItem
+              onClick={() => {
+                const target = rowMenu.row;
+                setRowMenu(null);
+                setCopyTarget(target);
+              }}
+            >
+              <FolderDownIcon />
+              Copy to the computer
+            </MenuItem>
+            <MenuItem
+              variant="destructive"
+              onClick={() => {
+                const target = rowMenu.row;
+                setRowMenu(null);
+                setDeleteTarget(target);
+              }}
+            >
+              <Trash2Icon />
+              Delete
+            </MenuItem>
+          </MenuPopup>
+        ) : null}
+      </Menu>
       {dragging ? (
         <div className="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-2xl border-2 border-dashed border-sky-500 bg-sky-500/5">
           <div className="rounded-xl bg-popover px-4 py-3 text-sm font-medium shadow-lg">
