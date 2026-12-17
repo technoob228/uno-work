@@ -16,7 +16,7 @@
  *
  * @module components/uno2/BotSettingsSheet
  */
-import { type KeyboardEvent, useEffect, useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 import type { BotProfile } from "../../uno2/types";
 import { useBotMutations } from "../../uno2/useUno2Data";
@@ -175,14 +175,39 @@ export function BotSettingsBody(props: {
   );
 }
 
+const MENU_DISMISS_GUARD_MS = 180;
+
 export function BotSettingsSheet(props: {
   readonly bot: BotProfile | null;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly initialPart?: BotSettingsPart | null;
 }) {
+  const effectiveOpen = props.open && props.bot !== null;
+  const openedAtRef = useRef(0);
+
+  useEffect(() => {
+    if (effectiveOpen) {
+      openedAtRef.current = performance.now();
+    }
+  }, [effectiveOpen]);
+
+  const handleOpenChange = (
+    nextOpen: boolean,
+    eventDetails?: { readonly reason?: string | undefined },
+  ) => {
+    if (
+      !nextOpen &&
+      (eventDetails?.reason === "outside-press" || eventDetails?.reason === "focus-out") &&
+      performance.now() - openedAtRef.current < MENU_DISMISS_GUARD_MS
+    ) {
+      return;
+    }
+    props.onOpenChange(nextOpen);
+  };
+
   return (
-    <Sheet open={props.open && props.bot !== null} onOpenChange={props.onOpenChange}>
+    <Sheet open={effectiveOpen} onOpenChange={handleOpenChange}>
       <SheetPopup
         side="right"
         className="w-[min(46rem,82vw)] max-w-none"

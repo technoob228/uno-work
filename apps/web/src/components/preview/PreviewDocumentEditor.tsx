@@ -45,6 +45,8 @@ import {
   DocumentTruncatedBanner,
 } from "../../documentBuffer/DocumentStatusPill";
 import { readEnvironmentApi } from "../../environmentApi";
+import { isPrimaryEnvironmentId } from "../../environments/http/target";
+import { useSavedEnvironmentRuntimeStore } from "../../environments/runtime/catalog";
 import { analyzeCodeForHighlight } from "../../lib/codeHighlighter";
 import { fileEditorOwnsSave } from "../../lib/editableFocus";
 import { useStore } from "../../store";
@@ -82,6 +84,45 @@ const LazySpreadsheetPreviewBody = lazy(() => import("./SpreadsheetPreviewBody")
 const LazyDocxPreviewBody = lazy(() => import("./DocxPreviewBody"));
 
 const LIVE_PREVIEW_DEBOUNCE_MS = 300;
+const COMPUTER_FILE_READ_TIMEOUT_MS = 12_000;
+export const COMPUTER_OFFLINE_LABEL = "Computer is offline or unreachable";
+
+export function formatComputerFileError(error: unknown, offline: boolean): string {
+  if (offline) return COMPUTER_OFFLINE_LABEL;
+  const raw = error instanceof Error ? error.message.trim() : "";
+  if (
+    !raw ||
+    /^no data$/i.test(raw) ||
+    /unavailable|connection lost|transport|socket|timed out|not connected|failed to fetch|offline|unreachable/i.test(
+      raw,
+    )
+  ) {
+    return COMPUTER_OFFLINE_LABEL;
+  }
+  if (/enoent|no such file/i.test(raw)) {
+    return "File not found";
+  }
+  return raw;
+}
+
+function readFileWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(
+      () => reject(new Error(COMPUTER_OFFLINE_LABEL)),
+      timeoutMs,
+    );
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
 
 interface ExtendedReadFileResult {
   readonly content: string;
@@ -572,20 +613,40 @@ export function ComputerFileBody({
     [environmentId, fullLoadMaxBytes, path],
   );
 
-  const { data, isPending, isError, error, isFetching } = useQuery<ExtendedReadFileResult | null>({
-    queryKey,
-    queryFn: async () => {
-      const api = readEnvironmentApi(environmentId);
-      if (!api) throw new Error("Computer unavailable");
-      const res = await api.filesystem.readFile({
-        path,
-        ...(fullLoadMaxBytes ? { maxBytes: fullLoadMaxBytes } : {}),
-      });
-      return res as ExtendedReadFileResult;
-    },
-    staleTime: 30_000,
-    refetchOnWindowFocus: false,
-  });
+  const savedRuntime = useSavedEnvironmentRuntimeStore((s) => s.byId[environmentId]);
+  const isRemoteEnv = !isPrimaryEnvironmentId(environmentId);
+  const envKnownOffline =
+    isRemoteEnv &&
+    (readEnvironmentApi(environmentId) === null ||
+      savedRuntime?.connectionState === "disconnected" ||
+      savedRuntime?.connectionState === "error");
+
+  const { data, isPending, isError, error, isFetching, refetch } =
+    useQuery<ExtendedReadFileResult | null>({
+      queryKey,
+      queryFn: async () => {
+        const api = readEnvironmentApi(environmentId);
+        if (!api) throw new Error(COMPUTER_OFFLINE_LABEL);
+        if (
+          isRemoteEnv &&
+          (savedRuntime?.connectionState === "disconnected" ||
+            savedRuntime?.connectionState === "error")
+        ) {
+          throw new Error(COMPUTER_OFFLINE_LABEL);
+        }
+        const res = await readFileWithTimeout(
+          api.filesystem.readFile({
+            path,
+            ...(fullLoadMaxBytes ? { maxBytes: fullLoadMaxBytes } : {}),
+          }),
+          COMPUTER_FILE_READ_TIMEOUT_MS,
+        );
+        return (res as ExtendedReadFileResult | null) ?? null;
+      },
+      staleTime: 30_000,
+      retry: 0,
+      refetchOnWindowFocus: false,
+    });
 
   const blobUrl = useMemo(() => {
     if (!data || data.encoding !== "base64") return undefined;
@@ -602,13 +663,27 @@ export function ComputerFileBody({
 
   // NEVER unmount a live/dirty editor when a background refetch fails!
   if (isPending && !data && !existingBuffer) {
+    if (envKnownOffline) {
+      return (
+        <MetadataPlaceholder
+          file={file}
+          environmentId={environmentId}
+          label={COMPUTER_OFFLINE_LABEL}
+          onRetry={() => void refetch()}
+          retrying={isFetching}
+        />
+      );
+    }
     return <LoadingFallback label="Loading file…" />;
   }
   if (isError && !data && !existingBuffer) {
     return (
       <MetadataPlaceholder
         file={file}
-        label={error instanceof Error ? error.message : "Couldn't read the file"}
+        environmentId={environmentId}
+        label={formatComputerFileError(error, envKnownOffline)}
+        onRetry={() => void refetch()}
+        retrying={isFetching}
       />
     );
   }
@@ -635,7 +710,15 @@ export function ComputerFileBody({
         />
       );
     }
-    return <MetadataPlaceholder file={file} label="No data" />;
+    return (
+      <MetadataPlaceholder
+        file={file}
+        environmentId={environmentId}
+        label={COMPUTER_OFFLINE_LABEL}
+        onRetry={() => void refetch()}
+        retrying={isFetching}
+      />
+    );
   }
 
   const canLoadFull =

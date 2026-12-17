@@ -26,7 +26,7 @@ import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { cn } from "../../lib/utils";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { FileOpenShareButton } from "./FileShareMenu";
-import { downloadPreviewFile, openFileInEditor } from "./PreviewBodyRenderers";
+import { canOpenInLocalEditor, downloadPreviewFile, openFileInEditor } from "./PreviewBodyRenderers";
 import {
   DUAL_VIEW_KINDS,
   type PreviewFile,
@@ -291,7 +291,7 @@ export function PathBar({
             environmentId={currentChatEnvironmentId}
             onOpenInEditor={openFileInEditor}
           />
-        ) : (
+        ) : canOpenInLocalEditor(file, currentChatEnvironmentId) ? (
           <Tooltip>
             <TooltipTrigger
               render={
@@ -308,7 +308,7 @@ export function PathBar({
             />
             <TooltipPopup side="bottom">Open file</TooltipPopup>
           </Tooltip>
-        )}
+        ) : null}
       </TooltipProvider>
     </div>
   );

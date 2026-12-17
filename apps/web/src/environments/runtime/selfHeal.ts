@@ -1,6 +1,9 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 
-import { isRemoteEnvironmentAuthHttpError } from "../remote/api";
+import {
+  isRemoteEnvironmentAuthHttpError,
+  isRemoteEnvironmentUnreachableError,
+} from "../remote/api";
 
 /**
  * Single-flight, backoff-gated self-healing for saved environment
@@ -117,6 +120,19 @@ export function classifyPermanentFailure(error: unknown): PermanentFailure | nul
       minStreakMs: 2 * 60_000,
     };
   }
+  // A non-timeout fetch failure against a remote auth endpoint (e.g. an edge
+  // 404 with no CORS headers -> TypeError: Failed to fetch) repeats forever if
+  // left unclassified. Confirm over a short streak while online, then stop
+  // automatic retries until the person presses Reconnect.
+  if (isRemoteEnvironmentUnreachableError(error) && !error.timedOut) {
+    return {
+      kind: "endpoint-missing",
+      message:
+        "The computer could not be reached (endpoint unavailable or blocked), so Uno Work stopped trying automatically. Press Reconnect to try again.",
+      confirmAfter: 3,
+      minStreakMs: 30_000,
+    };
+  }
   return null;
 }
 
@@ -215,7 +231,11 @@ export function noteSavedEnvironmentFailure(environmentId: EnvironmentId, error:
   if (!failure) {
     return false;
   }
-  if (failure.kind === "address-not-found" && deps?.isDeviceOnline?.() === false) {
+  if (
+    (failure.kind === "address-not-found" ||
+      (isRemoteEnvironmentUnreachableError(error) && !error.timedOut)) &&
+    deps?.isDeviceOnline?.() === false
+  ) {
     return false;
   }
   const entry = getEntry(environmentId);
