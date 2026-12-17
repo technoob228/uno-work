@@ -21,7 +21,7 @@ import { subscribeEnvironmentConnections } from "../environments/runtime";
 import { getSharedFluidBotsClient } from "../uno2/fluidBotsClient";
 import type { BotDoc } from "../uno2/types";
 import { uno2QueryKeys } from "../uno2/useUno2Data";
-import { filesQueryKeys } from "../components/files/filesApi";
+import { filesQueryKeys, tryPutFileRawWithMetadata } from "../components/files/filesApi";
 import {
   deleteDraft,
   fastContentHash,
@@ -1183,39 +1183,72 @@ export function ensureDocumentBufferLifecycle(): void {
 
 // ── Shared Save Adapters (Computer Files & BotDocs) ──────────────────────────
 
-function isConflictError(error: unknown): {
+export function isConflictError(error: unknown): {
   conflict: boolean;
   externalContent?: string;
   externalSha256?: string | null;
   externalMtimeMs?: number | null;
   externalVersion?: number | null;
 } {
-  if (typeof error !== "object" || error === null) return { conflict: false };
-  const record = error as Record<string, unknown>;
-  const status = record.status ?? record.statusCode;
-  const tag = record._tag ?? record.code ?? record.name;
-  const message = typeof record.message === "string" ? record.message.toLowerCase() : "";
-  const is409 =
-    status === 409 ||
-    tag === "ConflictError" ||
-    tag === "FilesystemConflictError" ||
-    tag === "WorkspaceFileConflictError" ||
-    message.includes("conflict") ||
-    message.includes("409");
-  if (!is409) return { conflict: false };
-  return {
-    conflict: true,
-    ...(typeof record.currentContent === "string"
-      ? { externalContent: record.currentContent }
-      : {}),
-    ...(typeof record.currentSha256 === "string" ? { externalSha256: record.currentSha256 } : {}),
-    ...(typeof record.currentMtimeMs === "number"
-      ? { externalMtimeMs: record.currentMtimeMs }
-      : {}),
-    ...(typeof record.currentVersion === "number"
-      ? { externalVersion: record.currentVersion }
-      : {}),
-  };
+  let cursor: unknown = error;
+  for (let depth = 0; depth < 4 && typeof cursor === "object" && cursor !== null; depth += 1) {
+    const record = cursor as Record<string, unknown>;
+    const status = record.status ?? record.statusCode;
+    const tag = record._tag;
+    const code = record.code;
+    const name = record.name;
+    const message = typeof record.message === "string" ? record.message.toLowerCase() : "";
+    const is409 =
+      status === 409 ||
+      code === "CONFLICT" ||
+      tag === "ConflictError" ||
+      tag === "FilesystemConflictError" ||
+      tag === "WorkspaceFileConflictError" ||
+      name === "ConflictError" ||
+      name === "FilesystemConflictError" ||
+      name === "WorkspaceFileConflictError" ||
+      message.includes("conflict") ||
+      message.includes("409");
+    if (is409) {
+      const nested =
+        typeof record.conflict === "object" && record.conflict !== null
+          ? (record.conflict as Record<string, unknown>)
+          : null;
+      const currentContent =
+        typeof record.currentContent === "string"
+          ? record.currentContent
+          : typeof nested?.currentContent === "string"
+            ? nested.currentContent
+            : undefined;
+      const currentSha256 =
+        typeof record.currentSha256 === "string"
+          ? record.currentSha256
+          : typeof nested?.currentSha256 === "string"
+            ? nested.currentSha256
+            : undefined;
+      const currentMtimeMs =
+        typeof record.currentMtimeMs === "number"
+          ? record.currentMtimeMs
+          : typeof nested?.currentMtimeMs === "number"
+            ? nested.currentMtimeMs
+            : undefined;
+      const currentVersion =
+        typeof record.currentVersion === "number"
+          ? record.currentVersion
+          : typeof nested?.currentVersion === "number"
+            ? nested.currentVersion
+            : undefined;
+      return {
+        conflict: true,
+        ...(currentContent !== undefined ? { externalContent: currentContent } : {}),
+        ...(currentSha256 !== undefined ? { externalSha256: currentSha256 } : {}),
+        ...(currentMtimeMs !== undefined ? { externalMtimeMs: currentMtimeMs } : {}),
+        ...(currentVersion !== undefined ? { externalVersion: currentVersion } : {}),
+      };
+    }
+    cursor = record.cause;
+  }
+  return { conflict: false };
 }
 
 interface ExtendedFilesystemApi {
@@ -1288,7 +1321,18 @@ export async function saveComputerTextFile(input: {
         if (typeof res.mtimeMs === "number") nextMtimeMs = res.mtimeMs;
       }
     } else {
-      return { ok: false, kind: "error", message: "Invalid write target" };
+      const rawRes = await tryPutFileRawWithMetadata(
+        input.environmentId,
+        input.path,
+        new TextEncoder().encode(input.content),
+        { expectedSha256: !input.force && input.baseSha256 ? input.baseSha256 : null },
+      );
+      if (rawRes) {
+        if (typeof rawRes.sha256 === "string") nextSha256 = rawRes.sha256;
+        if (typeof rawRes.mtimeMs === "number") nextMtimeMs = rawRes.mtimeMs;
+      } else {
+        return { ok: false, kind: "error", message: "Invalid write target" };
+      }
     }
 
     if (input.queryClient) {

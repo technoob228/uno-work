@@ -10,9 +10,11 @@ import * as XLSX from "xlsx";
 
 import { registerFileOpener } from "../files/fileOpeners";
 import {
+  FILE_PATH_CHANGED_EVENT,
   FLUSH_DOCUMENT_BUFFERS_EVENT,
   buildPrimaryRawFileUrl,
   buildRawFileUrlForTarget,
+  dispatchFilePathChanged,
   dispatchFlushDocumentBuffers,
   filesQueryKeys,
   invalidateFileMutation,
@@ -20,6 +22,7 @@ import {
   readFileBytesRange,
   resetPutRawSupportCache,
   saveFile,
+  tryPutFileRawWithMetadata,
 } from "../files/filesApi";
 import { breadcrumbs } from "../files/fileTypes";
 import { FileViewer } from "../files/FileViewer";
@@ -887,5 +890,114 @@ describe("Files 2.0 returnToPanel scope, Quick Look guard, and FileViewer resili
     );
     expect(files2Src).toContain("isEditableFocused(event.target)");
     expect(files2Src).toContain("preview.openFileForTarget(resolved.target, resolved.scope, tab)");
+
+    const dialogsSrc = readFileSync(
+      fileURLToPath(new URL("./Uno2FilesDialogs.tsx", import.meta.url)),
+      "utf8",
+    );
+    expect(dialogsSrc).toContain("dispatchFilePathChanged(");
+
+    const filesViewSrc = readFileSync(
+      fileURLToPath(new URL("../files/FilesView.tsx", import.meta.url)),
+      "utf8",
+    );
+    expect(filesViewSrc).toContain("dispatchFilePathChanged(");
+  });
+
+  it("parses Track 1 PUT /api/files/raw { entry, sha256, mtimeMs } + 409 CONFLICT JSON and dispatches uno:file-path-changed", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalWindow = globalThis.window;
+    try {
+      resetPutRawSupportCache();
+      const entry = makeEntry("/home/uno/report.md", { size: 12 });
+      globalThis.fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+        expect((init?.headers as Record<string, string>)?.["x-expected-sha256"]).toBe("sha-old");
+        return new Response(
+          JSON.stringify({
+            entry,
+            sha256: "sha-new",
+            mtimeMs: 1_700_000_555,
+            etag: 'W/"12-1700000555"',
+          }),
+          { status: 200 },
+        );
+      }) as unknown as typeof fetch;
+
+      const result = await tryPutFileRawWithMetadata(
+        hoisted.primaryEnvId,
+        "/home/uno/report.md",
+        new TextEncoder().encode("updated text"),
+        { expectedSha256: "sha-old" },
+      );
+      expect(result).toMatchObject({
+        entry: { path: "/home/uno/report.md" },
+        sha256: "sha-new",
+        mtimeMs: 1_700_000_555,
+      });
+      expect(hoisted.mockStat).not.toHaveBeenCalled();
+
+      // 409 JSON attaches code: "CONFLICT" and conflict metadata onto EnvironmentHttpError.
+      globalThis.fetch = vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: "File changed on disk since it was read.",
+              code: "CONFLICT",
+              conflict: {
+                currentSha256: "sha-disk",
+                currentMtimeMs: 1_700_000_999,
+                size: 99,
+              },
+            }),
+            { status: 409 },
+          ),
+      ) as unknown as typeof fetch;
+
+      let caught: unknown;
+      try {
+        await tryPutFileRawWithMetadata(
+          hoisted.primaryEnvId,
+          "/home/uno/report.md",
+          new TextEncoder().encode("stale edit"),
+          { expectedSha256: "sha-old" },
+        );
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toMatchObject({
+        status: 409,
+        code: "CONFLICT",
+        conflict: {
+          currentSha256: "sha-disk",
+          currentMtimeMs: 1_700_000_999,
+          size: 99,
+        },
+      });
+
+      // dispatchFilePathChanged emits CustomEvent("uno:file-path-changed", { detail }) cleanly.
+      const received: Array<{ environmentId: string; oldPath: string; newPath: string }> = [];
+      const target = new EventTarget();
+      (globalThis as unknown as { window: EventTarget }).window = target;
+      target.addEventListener(FILE_PATH_CHANGED_EVENT, (ev) => {
+        received.push(
+          (ev as CustomEvent<{ environmentId: string; oldPath: string; newPath: string }>).detail,
+        );
+      });
+      dispatchFilePathChanged({
+        environmentId: hoisted.primaryEnvId,
+        oldPath: "/home/uno/old.md",
+        newPath: "/home/uno/new.md",
+      });
+      expect(received).toEqual([
+        {
+          environmentId: hoisted.primaryEnvId,
+          oldPath: "/home/uno/old.md",
+          newPath: "/home/uno/new.md",
+        },
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+      (globalThis as unknown as { window: unknown }).window = originalWindow;
+    }
   });
 });

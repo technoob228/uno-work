@@ -37,6 +37,7 @@ import {
 import { basename, dirname, joinPath } from "./fileTypes";
 
 export const FLUSH_DOCUMENT_BUFFERS_EVENT = "uno:flush-document-buffers";
+export const FILE_PATH_CHANGED_EVENT = "uno:file-path-changed";
 
 /**
  * Ask mounted editors / document buffers to capture and flush unsaved edits
@@ -47,6 +48,32 @@ export function dispatchFlushDocumentBuffers(path?: string | null): void {
   window.dispatchEvent(
     new CustomEvent(FLUSH_DOCUMENT_BUFFERS_EVENT, {
       detail: { path: path ?? null },
+    }),
+  );
+}
+
+/**
+ * Notify open preview tabs and document buffers that a file or folder moved/renamed,
+ * so open tabs & unsaved drafts repoint seamlessly without losing state.
+ */
+export function dispatchFilePathChanged(input: {
+  readonly environmentId: EnvironmentId | null;
+  readonly oldPath: string;
+  readonly newPath: string;
+}): void {
+  if (
+    typeof window === "undefined" ||
+    input.environmentId === null ||
+    input.oldPath === input.newPath
+  )
+    return;
+  window.dispatchEvent(
+    new CustomEvent(FILE_PATH_CHANGED_EVENT, {
+      detail: {
+        environmentId: input.environmentId,
+        oldPath: input.oldPath,
+        newPath: input.newPath,
+      },
     }),
   );
 }
@@ -485,16 +512,24 @@ async function writeStaged(
   return joinPath(directory, staged);
 }
 
+export interface PutFileRawMetadata {
+  readonly entry: FilesEntry;
+  readonly sha256?: string;
+  readonly mtimeMs?: number;
+  readonly etag?: string;
+}
+
 /**
  * Fast HTTP save path (`PUT /api/files/raw?path=...`). Returns the updated
- * `FilesEntry` when supported, or `null` when the server doesn't expose PUT
- * yet (404/405 or HTTP unavailable) so the caller falls back to staged WS save.
+ * entry & CAS metadata when supported, or `null` when the server doesn't expose
+ * PUT yet (404/405 or HTTP unavailable) so the caller falls back to staged WS save.
  */
-async function tryPutFileRaw(
+export async function tryPutFileRawWithMetadata(
   environmentId: EnvironmentId,
   path: string,
   bytes: Uint8Array,
-): Promise<FilesEntry | null> {
+  options?: { readonly expectedSha256?: string | null },
+): Promise<PutFileRawMetadata | null> {
   if (putRawUnsupported.has(environmentId)) return null;
   let target: EnvironmentHttpTarget;
   try {
@@ -509,6 +544,7 @@ async function tryPutFileRaw(
   ) as ArrayBuffer;
   const headers: Record<string, string> = {
     "content-type": "application/octet-stream",
+    ...(options?.expectedSha256 ? { "x-expected-sha256": options.expectedSha256 } : {}),
   };
   const init: RequestInit =
     target.kind === "primary"
@@ -533,23 +569,74 @@ async function tryPutFileRaw(
   if (!response.ok) {
     const text = await response.text().catch(() => "");
     let message = text || `Request failed with status ${response.status}.`;
+    let code: string | undefined;
+    let conflict:
+      | {
+          readonly currentSha256?: string;
+          readonly currentMtimeMs?: number;
+          readonly size?: number;
+        }
+      | undefined;
     try {
-      const parsed = JSON.parse(text) as { readonly error?: string };
+      const parsed = JSON.parse(text) as {
+        readonly error?: string;
+        readonly code?: string;
+        readonly conflict?: {
+          readonly currentSha256?: string;
+          readonly currentMtimeMs?: number;
+          readonly size?: number;
+        };
+      };
       if (typeof parsed.error === "string" && parsed.error.length > 0) message = parsed.error;
+      if (typeof parsed.code === "string" && parsed.code.length > 0) code = parsed.code;
+      if (parsed.conflict && typeof parsed.conflict === "object") conflict = parsed.conflict;
     } catch {
       // Plain text error body.
     }
-    throw new EnvironmentHttpError(response.status, message, environmentId);
+    const err = new EnvironmentHttpError(response.status, message, environmentId);
+    if (code || conflict) {
+      Object.assign(err, {
+        ...(code ? { code } : {}),
+        ...(conflict ? { conflict } : {}),
+      });
+    }
+    throw err;
   }
   const parsed = await response.json().catch(() => null);
-  if (
-    parsed &&
-    typeof parsed === "object" &&
-    typeof (parsed as { path?: unknown }).path === "string"
-  ) {
-    return parsed as FilesEntry;
+  if (parsed && typeof parsed === "object") {
+    const record = parsed as {
+      readonly path?: unknown;
+      readonly entry?: unknown;
+      readonly sha256?: unknown;
+      readonly mtimeMs?: unknown;
+      readonly etag?: unknown;
+    };
+    if (typeof record.path === "string") {
+      return { entry: record as unknown as FilesEntry };
+    }
+    if (
+      record.entry &&
+      typeof record.entry === "object" &&
+      typeof (record.entry as { path?: unknown }).path === "string"
+    ) {
+      return {
+        entry: record.entry as FilesEntry,
+        ...(typeof record.sha256 === "string" ? { sha256: record.sha256 } : {}),
+        ...(typeof record.mtimeMs === "number" ? { mtimeMs: record.mtimeMs } : {}),
+        ...(typeof record.etag === "string" ? { etag: record.etag } : {}),
+      };
+    }
   }
-  return await filesApi(environmentId).stat({ path });
+  return { entry: await filesApi(environmentId).stat({ path }) };
+}
+
+async function tryPutFileRaw(
+  environmentId: EnvironmentId,
+  path: string,
+  bytes: Uint8Array,
+): Promise<FilesEntry | null> {
+  const result = await tryPutFileRawWithMetadata(environmentId, path, bytes);
+  return result ? result.entry : null;
 }
 
 /**

@@ -14,6 +14,7 @@ import { DriveShareDialog } from "../drive/DriveShareDialog";
 import { DeleteDialog, MoveDialog, NameDialog } from "../files/FilesDialogs";
 import { ShareDialog } from "../files/ShareDialog";
 import {
+  dispatchFilePathChanged,
   dispatchFlushDocumentBuffers,
   filesApi,
   filesListQueryOptions,
@@ -98,6 +99,11 @@ export function Uno2FilesDialogs(props: {
           const renamed = await filesApi(dialog.environmentId).rename({
             path: dialog.entry.path,
             newName: name,
+          });
+          dispatchFilePathChanged({
+            environmentId: dialog.environmentId,
+            oldPath: dialog.entry.path,
+            newPath: renamed.path,
           });
           await invalidateFileMutation(queryClient, {
             environmentId: dialog.environmentId,
@@ -260,7 +266,13 @@ function MoveFor(props: {
           paths: [props.entry.path],
           destinationPath: destination,
         });
-        props.onMoved(result.entries[0]?.path ?? props.entry.path);
+        const movedPath = result.entries[0]?.path ?? props.entry.path;
+        dispatchFilePathChanged({
+          environmentId: props.environmentId,
+          oldPath: props.entry.path,
+          newPath: movedPath,
+        });
+        props.onMoved(movedPath);
       }}
     />
   );

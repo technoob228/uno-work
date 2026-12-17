@@ -91,6 +91,7 @@ import {
 } from "./fileTypes";
 import {
   createFile,
+  dispatchFilePathChanged,
   dispatchFlushDocumentBuffers,
   downloadFile,
   filesApi,
@@ -354,6 +355,7 @@ export function FilesBrowser({
   const renameEntry = async (entry: FilesEntry, newName: string) => {
     dispatchFlushDocumentBuffers(entry.path);
     const renamed = await filesApi(environmentId).rename({ path: entry.path, newName });
+    dispatchFilePathChanged({ environmentId, oldPath: entry.path, newPath: renamed.path });
     await invalidateFileMutation(queryClient, {
       environmentId,
       paths: [entry.path, renamed.path],
@@ -369,6 +371,18 @@ export function FilesBrowser({
       paths: entries.map((entry) => entry.path),
       destinationPath: destination,
     });
+    for (let i = 0; i < entries.length; i += 1) {
+      const sourceEntry = entries[i];
+      const movedEntry =
+        result.entries[i] ?? result.entries.find((item) => item.name === sourceEntry?.name);
+      if (sourceEntry && movedEntry) {
+        dispatchFilePathChanged({
+          environmentId,
+          oldPath: sourceEntry.path,
+          newPath: movedEntry.path,
+        });
+      }
+    }
     await invalidateFileMutation(queryClient, {
       environmentId,
       paths: [...entries.map((entry) => entry.path), ...result.entries.map((entry) => entry.path)],

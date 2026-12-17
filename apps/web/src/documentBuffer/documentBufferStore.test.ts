@@ -1,6 +1,7 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import { ProjectWriteFileError, type EnvironmentId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { EnvironmentHttpError } from "../environments/http/target";
 import {
   __resetDocumentBufferStoreForTests,
   AUTOSAVE_DEBOUNCE_MS,
@@ -9,6 +10,7 @@ import {
   flushAllDocumentBuffers,
   flushDocument,
   getLiveDocumentContent,
+  isConflictError,
   markDocumentDirtyPending,
   openDocumentBuffer,
   receiveExternalDocumentContent,
@@ -370,5 +372,54 @@ describe("DocumentBufferStore", () => {
 
     // Offline retry triggers cleanly.
     retryOfflineDrafts(envId);
+  });
+
+  it("recognizes Track 1 ProjectWriteFileError CONFLICT and PUT /api/files/raw 409 JSON payloads", () => {
+    // 1. Exact Track 1 Effect Schema ProjectWriteFileError with code: "CONFLICT" & nested conflict metadata.
+    const rpcConflict = new ProjectWriteFileError({
+      message: "File changed on disk since it was read.",
+      code: "CONFLICT",
+      conflict: {
+        currentSha256: "sha-disk-99",
+        currentMtimeMs: 1_700_000_099,
+        size: 42,
+      },
+    });
+    expect(isConflictError(rpcConflict)).toEqual({
+      conflict: true,
+      externalSha256: "sha-disk-99",
+      externalMtimeMs: 1_700_000_099,
+    });
+
+    // Wrapped inside Error.cause (e.g. transport wrapper).
+    expect(isConflictError(new Error("RPC failed", { cause: rpcConflict }))).toEqual({
+      conflict: true,
+      externalSha256: "sha-disk-99",
+      externalMtimeMs: 1_700_000_099,
+    });
+
+    // Non-conflict ProjectWriteFileError must NOT be misclassified as a conflict.
+    const diskFull = new ProjectWriteFileError({
+      message: "Failed to write workspace file",
+    });
+    expect(isConflictError(diskFull)).toEqual({ conflict: false });
+
+    // 2. Track 1 PUT /api/files/raw 409 JSON error attached to EnvironmentHttpError.
+    const http409 = Object.assign(
+      new EnvironmentHttpError(409, "File changed on disk since it was read.", envId),
+      {
+        code: "CONFLICT",
+        conflict: {
+          currentSha256: "sha-raw-409",
+          currentMtimeMs: 1_700_000_123,
+          size: 88,
+        },
+      },
+    );
+    expect(isConflictError(http409)).toEqual({
+      conflict: true,
+      externalSha256: "sha-raw-409",
+      externalMtimeMs: 1_700_000_123,
+    });
   });
 });
