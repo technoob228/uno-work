@@ -52,6 +52,8 @@ import { fileEditorOwnsSave } from "../../lib/editableFocus";
 import { isMacPlatform, isWindowsPlatform } from "../../lib/utils";
 import { useStore } from "../../store";
 import type { TurnDiffSummary } from "../../types";
+import { codeEditorFits, previewKindEditsAsCode } from "../codeEditor/codeEditorPolicy";
+import { LazyCodeEditor } from "../codeEditor/LazyCodeEditor";
 import type { MarkdownDocumentEditorHandle } from "../files/openers/MarkdownDocumentEditor";
 import { ScrollArea } from "../ui/scroll-area";
 import { CodeFileView } from "./CodeFileView";
@@ -276,12 +278,15 @@ function LiveVisualSplitEditor({
   docId,
   value,
   previewOnly,
+  codeFits,
   onChange,
 }: {
   readonly file: PreviewFile;
   readonly docId: string;
   readonly value: string;
   readonly previewOnly: boolean;
+  /** The source edits in the code editor (else the plain textarea). */
+  readonly codeFits: boolean;
   readonly onChange: (next: string) => void;
 }) {
   const debounced = useDebouncedValue(value, LIVE_PREVIEW_DEBOUNCE_MS);
@@ -314,14 +319,24 @@ function LiveVisualSplitEditor({
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1 border-b border-border">{previewNode}</div>
       <div className="min-h-0 flex-1">
-        <NativeTextAreaEditor
-          docId={docId}
-          fileId={`${file.id}#source`}
-          value={value}
-          label={`Source of ${file.name}`}
-          mono
-          onChange={onChange}
-        />
+        {codeFits ? (
+          <LazyCodeEditor
+            key={docId}
+            docId={docId}
+            initialValue={value}
+            fileName={file.name}
+            label={`Source of ${file.name}`}
+          />
+        ) : (
+          <NativeTextAreaEditor
+            docId={docId}
+            fileId={`${file.id}#source`}
+            value={value}
+            label={`Source of ${file.name}`}
+            mono
+            onChange={onChange}
+          />
+        )}
       </div>
     </div>
   );
@@ -358,6 +373,11 @@ function NativeUtf8DocumentBody({
     [data.content, file.kind],
   );
   const isMinified = minifiedAnalysis?.reason === "minified-line";
+  // Code, config and markup (and Markdown or HTML source) edit in the code
+  // editor; prose `.txt` and files over 5 MB (after "Load full file") keep the
+  // plain textarea. Decided by what was loaded, never mid-typing.
+  const codeFits = useMemo(() => codeEditorFits(data.content), [data.content]);
+  const editsAsCode = codeFits && previewKindEditsAsCode(file.kind, file.name);
   const readonlyReason = data.truncated
     ? "File > 5 MB (showing beginning) — view only"
     : binary
@@ -533,14 +553,24 @@ function NativeUtf8DocumentBody({
       <div className="min-h-0 flex-1">
         {file.kind === "md" ? (
           sourceView ? (
-            <NativeTextAreaEditor
-              docId={docId}
-              fileId={`${file.id}#source`}
-              value={liveContent}
-              label={`Source of ${file.name}`}
-              mono
-              onChange={handleDraftChange}
-            />
+            codeFits ? (
+              <LazyCodeEditor
+                key={docId}
+                docId={docId}
+                initialValue={liveContent}
+                fileName={file.name}
+                label={`Source of ${file.name}`}
+              />
+            ) : (
+              <NativeTextAreaEditor
+                docId={docId}
+                fileId={`${file.id}#source`}
+                value={liveContent}
+                label={`Source of ${file.name}`}
+                mono
+                onChange={handleDraftChange}
+              />
+            )
           ) : (
             <div
               ref={mdScrollRef}
@@ -567,14 +597,18 @@ function NativeUtf8DocumentBody({
             docId={docId}
             value={liveContent}
             previewOnly={sourceView}
+            codeFits={codeFits}
             onChange={handleDraftChange}
           />
-        ) : sourceView ? (
-          <CodeFileView
-            fileId={file.id}
+        ) : editsAsCode || (codeFits && file.kind === "csv") ? (
+          // Highlighted and editable at once: no "Highlighted view" switch.
+          <LazyCodeEditor
+            key={docId}
+            docId={docId}
+            initialValue={liveContent}
             fileName={file.name}
-            content={liveContent}
             language={file.kind === "json" ? "json" : undefined}
+            label={`Contents of ${file.name}`}
           />
         ) : (
           <NativeTextAreaEditor

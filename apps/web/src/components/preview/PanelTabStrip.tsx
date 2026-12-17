@@ -31,6 +31,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 
 import { useDemoSwitch } from "../../demo/demoFlag";
 import { cn } from "../../lib/utils";
+import { previewFileHasCodeEditor } from "../codeEditor/codeEditorPolicy";
 import {
   Menu,
   MenuGroup,
@@ -327,7 +328,9 @@ export function PanelTabStrip({
     if (isTasksTab(file)) return ["Tasks and plan of this chat"];
     const lines = [scopeHint(scopeOf(file), projectName), `${kindLabel[file.kind]} — ${file.name}`];
     if (file.openedBy === "agent") lines.push("Opened by the agent");
-    if (DUAL_VIEW_KINDS.has(file.kind)) lines.push("Double-click: code ↔ preview");
+    if (DUAL_VIEW_KINDS.has(file.kind) && !previewFileHasCodeEditor(file)) {
+      lines.push("Double-click: code ↔ preview");
+    }
     if (movable(file)) lines.push("Drag to reorder or into another group · right-click → Move to");
     return lines;
   };
@@ -483,7 +486,12 @@ export function PanelTabStrip({
                               }
                             }}
                             onDoubleClick={() => {
-                              if (DUAL_VIEW_KINDS.has(file.kind)) toggleSourceView(file.id);
+                              if (
+                                DUAL_VIEW_KINDS.has(file.kind) &&
+                                !previewFileHasCodeEditor(file)
+                              ) {
+                                toggleSourceView(file.id);
+                              }
                             }}
                             onContextMenu={(event) => {
                               event.preventDefault();

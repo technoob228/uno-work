@@ -40,6 +40,8 @@ import {
 } from "../../../documentBuffer/DocumentStatusPill";
 import { fileEditorOwnsSave } from "../../../lib/editableFocus";
 import { cn } from "../../../lib/utils";
+import { codeEditorFits, filesKindEditsAsCode } from "../../codeEditor/codeEditorPolicy";
+import { LazyCodeEditor } from "../../codeEditor/LazyCodeEditor";
 import { CodeFileView } from "../../preview/CodeFileView";
 import { Button } from "../../ui/button";
 import type { FileEditorProps, FileOpener, FileViewProps } from "../fileOpeners";
@@ -267,6 +269,14 @@ function TextEditor({ source, onClose, onDirtyChange }: FileEditorProps) {
 
   const value = buffer?.draftContent ?? data ?? "";
   const dirty = buffer?.dirty ?? false;
+  // Code, config, markup and logs (and Markdown as code) edit in the code
+  // editor; prose `.txt` and minified or huge files keep the plain textarea.
+  // Decided by what was loaded, so typing a long line never swaps editors.
+  const loadedFitsCodeEditor = useMemo(() => codeEditorFits(data ?? ""), [data]);
+  const inCodeEditor =
+    !asDocument &&
+    loadedFitsCodeEditor &&
+    (isMarkdown || filesKindEditsAsCode(source.kind, source.name));
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
   const saveRef = useRef<() => Promise<void>>(async () => undefined);
@@ -293,10 +303,10 @@ function TextEditor({ source, onClose, onDirtyChange }: FileEditorProps) {
   const switchMarkdownMode = useCallback(
     (mode: MarkdownEditMode) => {
       if (mode === markdownMode) return;
-      if (markdownMode === "document") {
-        // Synchronously capture live contentEditable edits before unmounting Document mode.
-        captureDocumentSnapshot(docId);
-      } else {
+      // Synchronously capture live edits (the document's contentEditable or the
+      // code editor's last keystrokes) before the other mode mounts.
+      captureDocumentSnapshot(docId);
+      if (markdownMode !== "document") {
         setDocSwitchVersion((v) => v + 1);
       }
       setMarkdownMode(mode);
@@ -419,6 +429,27 @@ function TextEditor({ source, onClose, onDirtyChange }: FileEditorProps) {
               />
             </Suspense>
           </Paper>
+        </div>
+      ) : inCodeEditor ? (
+        <div className="flex min-h-0 flex-1">
+          <div
+            className={cn(
+              "min-w-0 flex-1",
+              previewActive && preview ? "border-r border-border" : "",
+            )}
+          >
+            <LazyCodeEditor
+              key={docId}
+              docId={docId}
+              initialValue={value}
+              fileName={source.name}
+              label={`Contents of ${source.name}`}
+              autoFocus
+            />
+          </div>
+          {previewActive && preview ? (
+            <div className="hidden min-w-0 flex-1 md:block">{preview}</div>
+          ) : null}
         </div>
       ) : (
         <div className="flex min-h-0 flex-1">
