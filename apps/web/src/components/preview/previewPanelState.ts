@@ -586,7 +586,13 @@ export function carryPanelOnChatSwitch(
     activeId !== null &&
     (activeScope === "global" || (activeScope === "project" && sameProject))
   ) {
-    if (fromOpen) return patchView(next, toKey, (view) => shownView(view, activeId));
+    if (fromOpen) {
+      const carriedEditingId = fromView.editingFileId === activeId ? activeId : null;
+      return patchView(next, toKey, (view) => ({
+        ...shownView(view, activeId),
+        ...(carriedEditingId !== null ? { editingFileId: carriedEditingId } : {}),
+      }));
+    }
     if (closedByPerson) {
       return patchView(next, toKey, (view) =>
         view.viewTouched && !view.open ? view : { ...view, open: false, viewTouched: true },

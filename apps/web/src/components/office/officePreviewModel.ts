@@ -246,7 +246,8 @@ async function previewXlsx(zip: JSZip): Promise<OfficePreviewModel | null> {
     if (token.name === "row") {
       if (token.kind === "open") {
         rowCount += 1;
-        row = rowCount <= MAX_TABLE_ROWS ? [] : null;
+        if (rowCount > MAX_TABLE_ROWS) break;
+        row = [];
       } else if (token.kind === "close" && row) {
         rows.push(Array.from(row, (entry) => entry ?? ""));
         row = null;

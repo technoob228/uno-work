@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useBlocker, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   CloudIcon,
@@ -14,6 +14,10 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FILESYSTEM_READ_FILE_HARD_MAX_BYTES, type EnvironmentId } from "@t3tools/contracts";
 
+import {
+  FLUSH_DOCUMENT_BUFFERS_EVENT,
+  FLUSH_UNSAVED_DRAFTS_EVENT,
+} from "../../documentBuffer/documentBufferStore";
 import { isElectron } from "../../env";
 import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 import { ShareDialog } from "../files/ShareDialog";
@@ -26,6 +30,7 @@ import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
 import { base64ToBytes } from "./officeBytes";
 import {
+  clearOfficeEngineProbeCache,
   createOfficeEditor,
   isOfficeEngineInstalled,
   loadDocsApi,
@@ -42,7 +47,7 @@ import {
   officeSaveTarget,
   type OfficeDocumentType,
 } from "./officeFormats";
-import { writeOfficeBytes } from "./officeSave";
+import { writeOfficeBytes, writeOfficeBytesAtomic } from "./officeSave";
 import { OfficeVersionsDialog } from "./OfficeVersionsDialog";
 import {
   fetchOfficeEngineStatus,
@@ -203,6 +208,7 @@ export function OfficeView({
   const installStatus = installStatusQuery.data;
   useEffect(() => {
     if (installStatus?.installed) {
+      clearOfficeEngineProbeCache();
       void queryClient.invalidateQueries({ queryKey: ["officeEngineInstalled"] });
     }
   }, [installStatus?.installed, queryClient]);
@@ -272,6 +278,10 @@ export function OfficeView({
   /** Resolves true when the document was saved. */
   const saveRef = useRef<() => Promise<boolean>>(async () => false);
 
+  // OOXML formats (.docx, .xlsx, .pptx) autosave in place after a short pause;
+  // legacy binaries (.doc/.xls/.ppt) save to a new OOXML file, so they keep explicit Save.
+  const autosave = saveTarget?.path === path;
+
   const savingRef = useRef(false);
   const save = useCallback(
     async (options: { force?: boolean; bytes?: Uint8Array } = {}): Promise<boolean> => {
@@ -280,10 +290,8 @@ export function OfficeView({
       if (!editor || !api || !saveTarget || savingRef.current) return false;
       savingRef.current = true;
       setSaveState({ kind: "saving" });
-      // In the Docs shell, mark the document clean before taking the snapshot:
-      // an edit made while this save runs sets it dirty again and gets its own
-      // autosave, instead of being wiped by a late "saved".
-      if (docsShell) editor.markSaved();
+      // Mark clean before exporting so edits typed during this save flip dirty back on.
+      if (autosave) editor.markSaved();
       const editsAtStart = editsRef.current;
       const markSavedAfter = () => {
         // Edits typed while saving aren't in this file: stay dirty for them.
@@ -304,17 +312,25 @@ export function OfficeView({
             force: options.force === true,
           });
           if (result.kind === "conflict") {
-            if (docsShell) setDirty(true);
+            if (autosave) setDirty(true);
             setSaveState({ kind: "conflict", mine: bytes });
             return false;
           }
           session.version = result.version;
-          if (!docsShell) editor.markSaved();
+          if (!autosave) editor.markSaved();
           markSavedAfter();
           void queryClient.invalidateQueries({ queryKey: ["files", "cloud"] });
           return true;
         }
-        await writeOfficeBytes((input) => api.projects.writeFile(input), saveTarget.path, bytes);
+        await writeOfficeBytesAtomic(
+          {
+            writeFile: (input) => api.projects.writeFile(input),
+            ...(api.files?.rename ? { rename: (input) => api.files.rename(input) } : {}),
+            ...(api.files?.delete ? { deletePaths: (input) => api.files.delete(input) } : {}),
+          },
+          saveTarget.path,
+          bytes,
+        );
         markSavedAfter();
         if (saveTarget.path !== path) {
           toastManager.add({
@@ -324,10 +340,11 @@ export function OfficeView({
           });
         }
         void queryClient.invalidateQueries({ queryKey: ["previewReadFile"] });
+        void queryClient.invalidateQueries({ queryKey: filesQueryKeys.all });
         return true;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        if (docsShell) setDirty(true);
+        if (autosave) setDirty(true);
         failedAtEditsRef.current = editsRef.current;
         setSaveState({ kind: "error", message });
         toastManager.add({ type: "error", title: "Couldn't save", description: message });
@@ -336,7 +353,7 @@ export function OfficeView({
         savingRef.current = false;
       }
     },
-    [cloud, docsShell, environmentId, path, queryClient, saveTarget],
+    [autosave, cloud, environmentId, path, queryClient, saveTarget],
   );
   saveRef.current = save;
 
@@ -449,10 +466,7 @@ export function OfficeView({
     };
   }, [bytes, docsShell, documentType, engineQuery.data, fileName, path, readOnly]);
 
-  // Docs shell saves on its own, like Google Docs: a few seconds after the
-  // last edit, into the same file. (Old .doc files would become a new .docx
-  // on every autosave, so those keep the explicit Save.)
-  const autosave = docsShell && saveTarget?.path === path;
+  // Auto-save Word, Excel, and PowerPoint (.docx/.xlsx/.pptx) after a brief pause.
   useEffect(() => {
     if (!autosave || !dirty || !editorReady) return;
     // A conflict waits for the person's choice; a failed save waits for the
@@ -480,8 +494,56 @@ export function OfficeView({
         statQuery.error instanceof Error ? statQuery.error.message : String(statQuery.error),
     });
   }, [shareOpen, statQuery.error, statQuery.isError]);
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+
+  // Flush pending Office edits seamlessly on any route change (sidebar, Back, etc.).
+  const allowNextNavigationRef = useRef(false);
+  useBlocker({
+    disabled: !dirty || !saveTarget,
+    enableBeforeUnload: false,
+    shouldBlockFn: async () => {
+      if (allowNextNavigationRef.current || !dirtyRef.current || !saveTarget) return false;
+      const saved = await saveRef.current();
+      if (saved) return false;
+      const leaveAnyway = window.confirm(
+        "Couldn't save your latest changes. Leave anyway and discard unsaved edits?",
+      );
+      if (leaveAnyway) {
+        allowNextNavigationRef.current = true;
+        return false;
+      }
+      return true;
+    },
+  });
+
+  // Also flush dirty Office edits when app-wide draft flush events fire.
+  useEffect(() => {
+    const onGlobalFlush = () => {
+      if (dirtyRef.current && saveTarget) {
+        void saveRef.current();
+      }
+    };
+    window.addEventListener(FLUSH_DOCUMENT_BUFFERS_EVENT, onGlobalFlush);
+    window.addEventListener(FLUSH_UNSAVED_DRAFTS_EVENT, onGlobalFlush);
+    return () => {
+      window.removeEventListener(FLUSH_DOCUMENT_BUFFERS_EVENT, onGlobalFlush);
+      window.removeEventListener(FLUSH_UNSAVED_DRAFTS_EVENT, onGlobalFlush);
+    };
+  }, [saveTarget]);
+
   const goToFiles = useCallback(
-    (target: string) => {
+    async (target: string) => {
+      if (dirtyRef.current && saveTarget) {
+        const saved = await saveRef.current();
+        if (!saved) {
+          const leaveAnyway = window.confirm(
+            "Couldn't save your latest changes. Leave anyway and discard unsaved edits?",
+          );
+          if (!leaveAnyway) return;
+        }
+      }
+      allowNextNavigationRef.current = true;
       if (cloud) {
         const prefix = cloudDocumentFolder(cloud.key);
         void navigate({
@@ -493,7 +555,7 @@ export function OfficeView({
       const folder = target.slice(0, Math.max(target.lastIndexOf("/"), 1));
       void navigate({ to: "/files", search: { path: folder, file: target } });
     },
-    [cloud, navigate],
+    [cloud, navigate, saveTarget],
   );
 
   /**
@@ -502,8 +564,6 @@ export function OfficeView({
    * editor per document. The tab is opened before the save so the browser
    * still counts it as the click's pop-up.
    */
-  const dirtyRef = useRef(dirty);
-  dirtyRef.current = dirty;
   const openInNewTab = useCallback(() => {
     const href = officeStandaloneHref({ path, cloud, environmentId, primaryEnvironmentId });
     const tab = window.open("", "_blank");
@@ -638,10 +698,10 @@ export function OfficeView({
             shell={shell}
             status={docsStatus}
             canSave={editorReady && saveTarget !== null && saveState.kind !== "saving"}
-            onBack={() => goToFiles(path)}
+            onBack={() => void goToFiles(path)}
             onSave={() => void save()}
             onDownload={download}
-            onShowInFiles={() => goToFiles(path)}
+            onShowInFiles={() => void goToFiles(path)}
             onVersions={documentType ? () => setVersionsOpen(true) : undefined}
             cloud={cloud ? { writable: cloudWritable } : undefined}
             onShare={environmentId && !cloud ? () => setShareOpen(true) : undefined}
@@ -657,18 +717,7 @@ export function OfficeView({
                 size="icon-xs"
                 variant="ghost"
                 aria-label="Back to Files"
-                onClick={() => {
-                  if (cloud) {
-                    const prefix = cloudDocumentFolder(cloud.key);
-                    void navigate({
-                      to: "/files",
-                      search: { cloud: "1", bucket: cloud.bucketId, ...(prefix ? { prefix } : {}) },
-                    });
-                    return;
-                  }
-                  const folder = path.slice(0, Math.max(path.lastIndexOf("/"), 1));
-                  void navigate({ to: "/files", search: { path: folder, file: path } });
-                }}
+                onClick={() => void goToFiles(path)}
               >
                 <ArrowLeftIcon />
               </Button>

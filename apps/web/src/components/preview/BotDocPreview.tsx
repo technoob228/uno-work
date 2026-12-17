@@ -1,9 +1,12 @@
 /**
- * A bot's cloud doc in the right panel (BOT_WORKSPACE_CANVAS_SPEC §2): a quiet
- * bar — what kind, the title, `v3`, Saving…/Saved, Preview ↔ Source, Edit,
- * Copy, Download — and the editor for documents, pages and code. Tables edit
- * in `TableEditor`. Saving goes to the bot service (`PATCH …/docs/:id`, as
- * `updated_by: "user"`), never to a computer: a bot doc needs no computer.
+ * A bot's cloud doc in the right panel (BOT_WORKSPACE_CANVAS_SPEC §2):
+ * Google Docs-style instant native click-to-edit backed by `DocumentBufferStore`.
+ *
+ * - Opens directly editable for markdown, html, code, and csv (zero Edit/Save gate).
+ * - 800ms debounced autosave, crash-proof `draftJournal`, `⌘S` instant flush,
+ *   and external bot-version conflict protection.
+ * - Lazy-imports `MarkdownDocumentEditor` and `TableEditor` so heavy libraries
+ *   stay out of the initial root bundle.
  *
  * @module components/preview/BotDocPreview
  */
@@ -18,73 +21,67 @@ import {
   FileCode2Icon,
   FileTextIcon,
   Loader2Icon,
-  PencilIcon,
   TableIcon,
 } from "lucide-react";
 import {
-  type RefObject,
+  Suspense,
+  lazy,
   useCallback,
+  useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 
+import {
+  flushDocument,
+  getLiveDocumentContent,
+  markDocumentDirtyPending,
+  openDocumentBuffer,
+  receiveExternalDocumentContent,
+  registerDocumentSaver,
+  registerDocumentSnapshot,
+  saveBotDocText,
+  setDocumentViewport,
+  updateDocumentDraft,
+  useDocumentBufferStore,
+} from "../../documentBuffer/documentBufferStore";
+import { botDocId } from "../../documentBuffer/draftJournal";
+import {
+  DocumentConflictBanner,
+  DocumentStatusPill,
+} from "../../documentBuffer/DocumentStatusPill";
+import { fileEditorOwnsSave } from "../../lib/editableFocus";
 import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
 import type { BotDoc, BotDocKind } from "../../uno2/types";
 import { uno2QueryKeys } from "../../uno2/useUno2Data";
-import {
-  MarkdownDocumentEditor,
-  type MarkdownDocumentEditorHandle,
-} from "../files/openers/MarkdownDocumentEditor";
-import { Button } from "../ui/button";
+import type { MarkdownDocumentEditorHandle } from "../files/openers/MarkdownDocumentEditor";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { CodeFileView } from "./CodeFileView";
 import {
   DUAL_VIEW_KINDS,
   isBotDocTab,
   type PreviewBotDocMeta,
   type PreviewFile,
-  usePreviewPane,
+  usePreviewPaneActions,
+  usePreviewPaneSelector,
 } from "./PreviewPaneContext";
 import { PreviewPinButton } from "./PreviewPinButton";
+import { attachScrollMemory } from "./previewScrollArea";
 
-// ── Save status per tab (the bar and the editor are siblings) ────────────────
+const LazyMarkdownDocumentEditor = lazy(() =>
+  import("../files/openers/MarkdownDocumentEditor").then((mod) => ({
+    default: mod.MarkdownDocumentEditor,
+  })),
+);
+const LazyCsvNativeTableEditor = lazy(() =>
+  import("./TableEditor").then((mod) => ({ default: mod.CsvNativeTableEditor })),
+);
 
-type BotDocSaveStatus = "saving" | "saved";
+const HTML_PREVIEW_DEBOUNCE_MS = 300;
 
-const saveStatusByTab = new Map<string, BotDocSaveStatus>();
-const saveStatusListeners = new Set<() => void>();
-const savedTimers = new Map<string, ReturnType<typeof setTimeout>>();
-
-function setSaveStatus(tabId: string, status: BotDocSaveStatus | null): void {
-  const timer = savedTimers.get(tabId);
-  if (timer) clearTimeout(timer);
-  savedTimers.delete(tabId);
-  if (status === null) saveStatusByTab.delete(tabId);
-  else saveStatusByTab.set(tabId, status);
-  if (status === "saved") {
-    savedTimers.set(
-      tabId,
-      setTimeout(() => setSaveStatus(tabId, null), 2_400),
-    );
-  }
-  for (const listener of saveStatusListeners) listener();
-}
-
-function subscribeSaveStatus(listener: () => void): () => void {
-  saveStatusListeners.add(listener);
-  return () => saveStatusListeners.delete(listener);
-}
-
-function useBotDocSaveStatus(tabId: string): BotDocSaveStatus | null {
-  return useSyncExternalStore(
-    subscribeSaveStatus,
-    () => saveStatusByTab.get(tabId) ?? null,
-    () => null,
-  );
-}
-
-// ── Saving ───────────────────────────────────────────────────────────────────
+// ── Saving helpers (exported for backwards compatibility & tests) ────────────
 
 /** The tab after a save: the new text, version and author, the same id. */
 export function applySavedBotDoc(file: PreviewFile, doc: BotDoc): PreviewFile {
@@ -96,19 +93,14 @@ export function applySavedBotDoc(file: PreviewFile, doc: BotDoc): PreviewFile {
   return { ...file, name: doc.title, content: doc.content, botDoc: meta };
 }
 
-/**
- * Save the person's text of a bot doc tab: PATCH it to the bot service, show
- * the new version in the tab, leave edit mode. Returns false when it failed
- * (a toast says why; the editor stays open with the text).
- */
+/** Imperative save hook for BotDoc callers (kept backwards-compatible). */
 export function useSaveBotDoc(): (file: PreviewFile, content: string) => Promise<boolean> {
-  const { updateFile, cancelEditing } = usePreviewPane();
+  const { updateFile, cancelEditing } = usePreviewPaneActions();
   const queryClient = useQueryClient();
   return useCallback(
     async (file, content) => {
       if (!isBotDocTab(file)) return false;
       const { botId, docId } = file.botDoc;
-      setSaveStatus(file.id, "saving");
       try {
         const doc = await getSharedFluidBotsClient().updateDoc(botId, docId, {
           content,
@@ -118,10 +110,8 @@ export function useSaveBotDoc(): (file: PreviewFile, content: string) => Promise
         cancelEditing();
         queryClient.setQueryData(uno2QueryKeys.botDoc(botId, docId), doc);
         void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botDocs(botId) });
-        setSaveStatus(file.id, "saved");
         return true;
       } catch (error) {
-        setSaveStatus(file.id, null);
         toastManager.add(
           stackedThreadToast({
             type: "error",
@@ -201,9 +191,10 @@ const BAR_BUTTON =
   "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground";
 
 export function BotDocPathBar({ file }: { file: PreviewFile }) {
-  const { editingFileId, startEditing, sourceViewFileIds, toggleSourceView } = usePreviewPane();
-  const status = useBotDocSaveStatus(file.id);
+  const { toggleSourceView } = usePreviewPaneActions();
+  const sourceViewFileIds = usePreviewPaneSelector((s) => s.sourceViewFileIds);
   const [copied, setCopied] = useState(false);
+
   useEffect(() => {
     if (!copied) return;
     const timeout = window.setTimeout(() => setCopied(false), 1_400);
@@ -212,14 +203,35 @@ export function BotDocPathBar({ file }: { file: PreviewFile }) {
 
   if (!isBotDocTab(file)) return null;
   const meta = file.botDoc;
+  const bufferKey = botDocId(meta.botId, meta.docId);
   const Icon = KIND_ICON[meta.docKind] ?? FileTextIcon;
-  const editing = editingFileId === file.id;
   const sourceView = sourceViewFileIds.includes(file.id);
-  const canToggleView = DUAL_VIEW_KINDS.has(file.kind) && !editing;
+  const canToggleView = DUAL_VIEW_KINDS.has(file.kind) || meta.docKind === "code";
 
   const copy = () => {
-    void navigator.clipboard?.writeText(file.content).then(() => setCopied(true));
+    const live = getLiveDocumentContent(bufferKey) ?? file.content;
+    void navigator.clipboard?.writeText(live).then(() => setCopied(true));
   };
+
+  const download = () => {
+    const live = getLiveDocumentContent(bufferKey) ?? file.content;
+    downloadText(botDocDownloadName(file.name, meta), DOWNLOAD_MIME[meta.docKind], live);
+  };
+
+  const toggleTitle =
+    meta.docKind === "html"
+      ? sourceView
+        ? "Edit"
+        : "Preview only"
+      : meta.docKind === "code"
+        ? sourceView
+          ? "Edit"
+          : "Highlighted view"
+        : sourceView
+          ? "Document"
+          : "Source";
+
+  const showEyeIcon = meta.docKind === "html" || meta.docKind === "code" ? !sourceView : sourceView;
 
   return (
     <div
@@ -231,33 +243,21 @@ export function BotDocPathBar({ file }: { file: PreviewFile }) {
       <span className="shrink-0 text-muted-foreground tabular-nums" data-testid="bot-doc-version">
         v{meta.version}
       </span>
-      <span className="ms-1 min-w-0 flex-1 truncate text-muted-foreground" aria-live="polite">
-        {status === "saving" ? "Saving…" : status === "saved" ? "Saved" : null}
+      <span className="ms-1 flex min-w-0 flex-1 items-center">
+        <DocumentStatusPill docId={bufferKey} />
       </span>
       {canToggleView ? (
         <button
           type="button"
           onClick={() => toggleSourceView(file.id)}
-          aria-label={sourceView ? "Show preview" : "Show source"}
-          title={sourceView ? "Preview" : "Source"}
+          aria-label={toggleTitle}
+          title={toggleTitle}
           className={BAR_BUTTON}
         >
-          {sourceView ? <EyeIcon className="size-3.5" /> : <CodeXmlIcon className="size-3.5" />}
+          {showEyeIcon ? <EyeIcon className="size-3.5" /> : <CodeXmlIcon className="size-3.5" />}
         </button>
       ) : null}
       <PreviewPinButton file={file} />
-      {!editing ? (
-        <button
-          type="button"
-          onClick={() => startEditing(file.id)}
-          aria-label="Edit"
-          title="Edit"
-          data-testid="bot-doc-edit"
-          className={BAR_BUTTON}
-        >
-          <PencilIcon className="size-3.5" />
-        </button>
-      ) : null}
       <button
         type="button"
         onClick={copy}
@@ -269,13 +269,7 @@ export function BotDocPathBar({ file }: { file: PreviewFile }) {
       </button>
       <button
         type="button"
-        onClick={() =>
-          downloadText(
-            botDocDownloadName(file.name, meta),
-            DOWNLOAD_MIME[meta.docKind],
-            file.content,
-          )
-        }
+        onClick={download}
         aria-label="Download"
         title="Download"
         className={BAR_BUTTON}
@@ -286,124 +280,283 @@ export function BotDocPathBar({ file }: { file: PreviewFile }) {
   );
 }
 
-// ── The editor (documents, pages, code) ──────────────────────────────────────
+// ── Native Google Docs-style BotDoc Body ─────────────────────────────────────
 
-const noop = () => {};
+function useDebouncedHtml(html: string): string {
+  const [debounced, setDebounced] = useState(html);
+  useEffect(() => {
+    if (debounced === html) return;
+    const timer = window.setTimeout(() => setDebounced(html), HTML_PREVIEW_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [debounced, html]);
+  return useDeferredValue(debounced);
+}
 
-function SourceEditor(props: {
-  readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
-  readonly initial: string;
-  readonly label: string;
-  readonly onChange?: (text: string) => void;
+function BotDocHtmlSplit({
+  file,
+  docId,
+  value,
+  previewOnly,
+  onChange,
+}: {
+  readonly file: PreviewFile;
+  readonly docId: string;
+  readonly value: string;
+  readonly previewOnly: boolean;
+  readonly onChange: (next: string) => void;
 }) {
+  const debounced = useDebouncedHtml(value);
+  if (previewOnly) {
+    return (
+      <iframe
+        title={file.name}
+        srcDoc={value}
+        sandbox=""
+        className="h-full w-full border-0 bg-white"
+      />
+    );
+  }
   return (
-    <textarea
-      ref={props.textareaRef}
-      defaultValue={props.initial}
-      spellCheck={false}
-      aria-label={props.label}
-      onChange={props.onChange ? (event) => props.onChange?.(event.target.value) : undefined}
-      className="h-full w-full resize-none border-0 bg-transparent p-4 font-mono text-xs leading-relaxed text-foreground outline-none"
-    />
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="min-h-0 flex-1 border-b border-border">
+        <iframe
+          title={file.name}
+          srcDoc={debounced}
+          sandbox=""
+          className="h-full w-full border-0 bg-white"
+        />
+      </div>
+      <div className="min-h-0 flex-1">
+        <textarea
+          value={value}
+          spellCheck={false}
+          aria-label={`Source of ${file.name}`}
+          onChange={(event) => onChange(event.target.value)}
+          onScroll={(event) =>
+            setDocumentViewport(docId, { scrollTop: event.currentTarget.scrollTop })
+          }
+          className="h-full w-full resize-none border-0 bg-background p-4 font-mono text-xs leading-relaxed text-foreground outline-none"
+        />
+      </div>
+    </div>
   );
 }
 
-export function BotDocEditableBody({ file }: { file: PreviewFile }) {
-  const { cancelEditing } = usePreviewPane();
-  const save = useSaveBotDoc();
-  const editorRef = useRef<MarkdownDocumentEditorHandle | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const [saving, setSaving] = useState(false);
-  // A page edits as source; Preview shows what it will look like.
-  const [htmlPreview, setHtmlPreview] = useState(false);
-  const [htmlDraft, setHtmlDraft] = useState(file.content);
-  const docKind = file.botDoc?.docKind ?? "code";
+export function BotDocNativeBody({
+  file,
+  sourceView = false,
+  isActive = true,
+}: {
+  readonly file: PreviewFile;
+  readonly sourceView?: boolean;
+  readonly isActive?: boolean;
+}) {
+  const { updateFile } = usePreviewPaneActions();
+  const queryClient = useQueryClient();
+  const meta = file.botDoc;
+  const bufferKey = meta ? botDocId(meta.botId, meta.docId) : `botdoc-fallback:${file.id}`;
+  const docKind: BotDocKind = meta?.docKind ?? "code";
+  const buffer = useDocumentBufferStore((s) => s.entries[bufferKey]);
 
-  const handleSave = async () => {
-    const content =
-      docKind === "markdown"
-        ? (editorRef.current?.read() ?? file.content)
-        : docKind === "html"
-          ? htmlDraft
-          : (textareaRef.current?.value ?? file.content);
-    setSaving(true);
-    try {
-      await save(file, content);
-    } finally {
-      setSaving(false);
+  const editorRef = useRef<MarkdownDocumentEditorHandle | null>(null);
+  const mdScrollRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // Initialize / reconcile buffer with BotDoc content & version.
+  const openedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!meta) return;
+    if (openedRef.current !== bufferKey) {
+      openedRef.current = bufferKey;
+      openDocumentBuffer({
+        docId: bufferKey,
+        kind: "botDoc",
+        content: file.content,
+        botId: meta.botId,
+        botDocId: meta.docId,
+        version: meta.version,
+      });
+    } else {
+      receiveExternalDocumentContent(bufferKey, {
+        content: file.content,
+        version: meta.version,
+      });
     }
-  };
+  }, [bufferKey, file.content, meta]);
+
+  // Register autosave saver.
+  useEffect(() => {
+    if (!meta || docKind === "csv") return;
+    return registerDocumentSaver(bufferKey, ({ content, baseVersion, force }) =>
+      saveBotDocText({
+        botId: meta.botId,
+        botDocId: meta.docId,
+        content,
+        baseVersion,
+        force,
+        queryClient,
+        onSaved: (savedDoc) => {
+          updateFile(file.id, (prev) => applySavedBotDoc(prev, savedDoc));
+        },
+      }),
+    );
+  }, [bufferKey, docKind, file.id, meta, queryClient, updateFile]);
+
+  const usingMarkdownEditor = docKind === "markdown" && !sourceView;
+  useEffect(() => {
+    if (!usingMarkdownEditor) return;
+    return registerDocumentSnapshot(bufferKey, () => editorRef.current?.read() ?? null);
+  }, [bufferKey, usingMarkdownEditor]);
+
+  // Flush synchronously when deactivated or unmounted.
+  const prevActiveRef = useRef(isActive);
+  useEffect(() => {
+    if (prevActiveRef.current && !isActive) {
+      void flushDocument(bufferKey, { reason: "botdoc-deactivated" });
+    }
+    prevActiveRef.current = isActive;
+  }, [bufferKey, isActive]);
+
+  useEffect(() => {
+    return () => {
+      void flushDocument(bufferKey, { reason: "botdoc-unmount" });
+    };
+  }, [bufferKey]);
+
+  // Scroll memory.
+  useLayoutEffect(() => {
+    const el = usingMarkdownEditor ? mdScrollRef.current : textareaRef.current;
+    if (!el) return;
+    const saved = useDocumentBufferStore.getState().entries[bufferKey]?.scrollTop ?? 0;
+    if (saved > 0 && el.scrollTop === 0) el.scrollTop = saved;
+    return attachScrollMemory(el, file.id);
+  }, [bufferKey, file.id, usingMarkdownEditor]);
+
+  // ⌘S immediate flush.
+  useEffect(() => {
+    if (!isActive || docKind === "csv") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "s") return;
+      if (event.shiftKey || event.altKey || !fileEditorOwnsSave()) return;
+      event.preventDefault();
+      void flushDocument(bufferKey, { reason: "cmd-s" });
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [bufferKey, docKind, isActive]);
+
+  const handleDraftChange = useCallback(
+    (next: string) => updateDocumentDraft(bufferKey, next),
+    [bufferKey],
+  );
+
+  if (!meta) return null;
+
+  if (docKind === "csv" && !sourceView) {
+    return (
+      <Suspense
+        fallback={
+          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+            <Loader2Icon className="mr-2 size-4 animate-spin" />
+            Loading table…
+          </div>
+        }
+      >
+        <LazyCsvNativeTableEditor
+          key={file.id}
+          file={file}
+          effectiveEnvironmentId={null}
+          initialContent={file.content}
+        />
+      </Suspense>
+    );
+  }
+
+  const liveContent = buffer?.draftContent ?? file.content;
 
   return (
-    <div className="flex h-full min-h-0 flex-col" data-testid="bot-doc-editor">
-      <div className="flex shrink-0 items-center justify-end gap-2 border-b border-border bg-card px-3 py-2">
-        {docKind === "html" ? (
-          <div className="me-auto flex items-center gap-0.5 rounded-md border border-border p-0.5 text-xs">
-            {(["Source", "Preview"] as const).map((label) => {
-              const active = (label === "Preview") === htmlPreview;
-              return (
-                <button
-                  key={label}
-                  type="button"
-                  onClick={() => setHtmlPreview(label === "Preview")}
-                  aria-pressed={active}
-                  className={
-                    active
-                      ? "cursor-pointer rounded px-2 py-0.5 bg-muted text-foreground"
-                      : "cursor-pointer rounded px-2 py-0.5 text-muted-foreground hover:text-foreground"
-                  }
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <span className="me-auto text-xs text-muted-foreground">
-            {docKind === "markdown" ? "Click text to change" : "Source"}
-          </span>
-        )}
-        <Button size="sm" variant="outline" onClick={cancelEditing} disabled={saving}>
-          Cancel
-        </Button>
-        <Button size="sm" onClick={() => void handleSave()} disabled={saving}>
-          {saving ? <Loader2Icon className="mr-1.5 size-3.5 animate-spin" /> : null}
-          Save
-        </Button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-auto">
+    <div
+      data-file-editor="true"
+      data-testid="bot-doc-editor"
+      className="flex h-full min-h-0 flex-col"
+    >
+      <DocumentConflictBanner docId={bufferKey} sourceLabel="bot" />
+      <div className="min-h-0 flex-1">
         {docKind === "markdown" ? (
-          <MarkdownDocumentEditor
-            ref={editorRef}
-            markdown={file.content}
-            onInput={noop}
-            label={`Contents of ${file.name}`}
-            className="px-5 py-4 focus:outline-none"
-          />
-        ) : docKind === "html" ? (
-          htmlPreview ? (
-            <iframe
-              title={file.name}
-              srcDoc={htmlDraft}
-              sandbox=""
-              className="h-full w-full border-0 bg-white"
+          sourceView ? (
+            <textarea
+              ref={textareaRef}
+              value={liveContent}
+              spellCheck={false}
+              aria-label={`Source of ${file.name}`}
+              onChange={(event) => handleDraftChange(event.target.value)}
+              onScroll={(event) =>
+                setDocumentViewport(bufferKey, { scrollTop: event.currentTarget.scrollTop })
+              }
+              className="h-full w-full resize-none border-0 bg-background p-4 font-mono text-xs leading-relaxed text-foreground outline-none"
             />
           ) : (
-            <SourceEditor
-              textareaRef={textareaRef}
-              initial={htmlDraft}
-              label={`Source of ${file.name}`}
-              onChange={setHtmlDraft}
-            />
+            <div
+              ref={mdScrollRef}
+              onScroll={(event) =>
+                setDocumentViewport(bufferKey, { scrollTop: event.currentTarget.scrollTop })
+              }
+              className="h-full overflow-y-auto"
+            >
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+                    <Loader2Icon className="mr-2 size-4 animate-spin" />
+                    Loading editor…
+                  </div>
+                }
+              >
+                <LazyMarkdownDocumentEditor
+                  key={`${bufferKey}:${buffer?.externalRevision ?? 0}`}
+                  ref={editorRef}
+                  markdown={liveContent}
+                  onInput={() => markDocumentDirtyPending(bufferKey)}
+                  label={`Contents of ${file.name}`}
+                  className="px-5 py-4 focus:outline-none"
+                />
+              </Suspense>
+            </div>
           )
+        ) : docKind === "html" ? (
+          <BotDocHtmlSplit
+            file={file}
+            docId={bufferKey}
+            value={liveContent}
+            previewOnly={sourceView}
+            onChange={handleDraftChange}
+          />
+        ) : docKind === "code" && sourceView ? (
+          <CodeFileView
+            fileId={file.id}
+            fileName={file.name}
+            content={liveContent}
+            language={meta.language}
+          />
         ) : (
-          <SourceEditor
-            textareaRef={textareaRef}
-            initial={file.content}
-            label={`Contents of ${file.name}`}
+          <textarea
+            ref={textareaRef}
+            value={liveContent}
+            spellCheck={false}
+            placeholder="Start writing…"
+            aria-label={`Contents of ${file.name}`}
+            onChange={(event) => handleDraftChange(event.target.value)}
+            onScroll={(event) =>
+              setDocumentViewport(bufferKey, { scrollTop: event.currentTarget.scrollTop })
+            }
+            className="h-full w-full resize-none border-0 bg-background p-4 font-mono text-xs leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/50"
           />
         )}
       </div>
     </div>
   );
+}
+
+/** Backwards-compatible alias for any caller rendering `BotDocEditableBody`. */
+export function BotDocEditableBody({ file }: { file: PreviewFile }) {
+  return <BotDocNativeBody key={file.id} file={file} isActive />;
 }

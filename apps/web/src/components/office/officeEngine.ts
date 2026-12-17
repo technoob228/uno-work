@@ -80,6 +80,64 @@ let apiPromise: Promise<DocsApi> | null = null;
 let engineVersion: string | null = null;
 let probePromise: Promise<OfficeEngineProbe> | null = null;
 
+const PROBE_CACHE_STORAGE_KEY = "uno:office-engine-probe:v1";
+const PROBE_CACHE_TTL_MS = 10 * 60 * 1000;
+
+interface CachedProbe {
+  readonly installed: boolean;
+  readonly version: string | null;
+  readonly checkedAt: number;
+}
+
+function readCachedProbe(): OfficeEngineProbe | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage?.getItem(PROBE_CACHE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedProbe> | null;
+    if (
+      !parsed ||
+      typeof parsed.installed !== "boolean" ||
+      typeof parsed.checkedAt !== "number" ||
+      Date.now() - parsed.checkedAt > PROBE_CACHE_TTL_MS
+    ) {
+      return null;
+    }
+    const version =
+      typeof parsed.version === "string" && VERSION_PATTERN.test(parsed.version)
+        ? parsed.version
+        : null;
+    return { installed: parsed.installed, version };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedProbe(probe: OfficeEngineProbe): void {
+  if (typeof window === "undefined") return;
+  try {
+    const payload: CachedProbe = {
+      installed: probe.installed,
+      version: probe.version,
+      checkedAt: Date.now(),
+    };
+    window.sessionStorage?.setItem(PROBE_CACHE_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage errors (private browsing / disabled storage).
+  }
+}
+
+/** Clear cached engine probe (e.g. immediately after Office installation finishes). */
+export function clearOfficeEngineProbeCache(): void {
+  probePromise = null;
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage?.removeItem(PROBE_CACHE_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
 /**
  * Where the engine is served from: `/office-engine/v/<version>/` once the
  * daemon told us the installed version (those URLs are cached for a year and
@@ -101,11 +159,20 @@ export interface OfficeEngineProbe {
 
 /**
  * Is the engine installed on this machine (the daemon serves api.js), and
- * which version. Remembers the version for every engine URL built after it.
+ * which version. Remembers the version for every engine URL built after it
+ * and caches the default probe in `sessionStorage` across navigations.
  */
 export async function probeOfficeEngine(
   fetchImpl: typeof fetch = fetch,
 ): Promise<OfficeEngineProbe> {
+  const useCache = fetchImpl === fetch;
+  if (useCache) {
+    const cached = readCachedProbe();
+    if (cached) {
+      if (cached.installed) engineVersion = cached.version;
+      return cached;
+    }
+  }
   try {
     const response = await fetchImpl(officeEngineApiUrl(null), {
       method: "HEAD",
@@ -118,7 +185,9 @@ export async function probeOfficeEngine(
     const header = response.headers.get(OFFICE_ENGINE_VERSION_HEADER);
     const version = installed && header && VERSION_PATTERN.test(header) ? header : null;
     if (installed) engineVersion = version;
-    return { installed, version };
+    const result: OfficeEngineProbe = { installed, version };
+    if (useCache) writeCachedProbe(result);
+    return result;
   } catch {
     return { installed: false, version: null };
   }
