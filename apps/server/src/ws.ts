@@ -126,6 +126,7 @@ import { ComputersRpcLayer } from "./computers/wsHandlers.ts";
 import { ChatRequestsRpcLayer } from "./chatRequests/wsHandlers.ts";
 import { TeamRpcLayer } from "./team/wsHandlers.ts";
 import { PullRequestsRpcLayer } from "./pullRequests/wsHandlers.ts";
+import { TranscriptionStreamRpcLayer } from "./unoTranscriptionWsHandlers.ts";
 import { TerminalManager } from "./terminal/Services/Manager.ts";
 import { WorkspaceEntries } from "./workspace/Services/WorkspaceEntries.ts";
 import {
@@ -3141,6 +3142,7 @@ export const makeWsRpcHandlersLayer = (
     Layer.merge(ChatRequestsRpcLayer),
     Layer.merge(TeamRpcLayer),
     Layer.merge(PullRequestsRpcLayer),
+    Layer.merge(TranscriptionStreamRpcLayer),
     Layer.provide(
       SourceControlDiscoveryLayer.layer.pipe(
         Layer.provide(

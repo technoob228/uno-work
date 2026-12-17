@@ -32,6 +32,63 @@ export class UnoTranscriptionError extends Schema.TaggedErrorClass<UnoTranscript
 ) {}
 
 /**
+ * uno.transcribeStream* — real-time word-by-word dictation over the Uno Gateway
+ * WebSocket (`GET /v1/audio/transcriptions/stream`) or OpenRouter Realtime
+ * WebSocket (`elevenlabs/scribe-v3-live`). Binary 16 kHz mono PCM chunks stream
+ * from browser → local daemon → upstream, returning live `partial` and
+ * `committed` transcript events.
+ */
+export const UNO_TRANSCRIBE_STREAM_MODEL = "elevenlabs/scribe-v3-live";
+export const UNO_TRANSCRIBE_STREAM_SAMPLE_RATE = 16_000;
+
+export const UnoTranscribeStreamSessionInput = Schema.Struct({
+  sessionId: TrimmedNonEmptyString,
+  sampleRate: Schema.Number,
+  language: Schema.optional(Schema.String),
+});
+export type UnoTranscribeStreamSessionInput = typeof UnoTranscribeStreamSessionInput.Type;
+
+export const UnoTranscribeStreamAudioInput = Schema.Struct({
+  sessionId: TrimmedNonEmptyString,
+  /** Base64-encoded 16-bit little-endian mono PCM bytes. */
+  audioBase64: Schema.String,
+});
+export type UnoTranscribeStreamAudioInput = typeof UnoTranscribeStreamAudioInput.Type;
+
+export const UnoTranscribeStreamStopInput = Schema.Struct({
+  sessionId: TrimmedNonEmptyString,
+  cancel: Schema.optional(Schema.Boolean),
+});
+export type UnoTranscribeStreamStopInput = typeof UnoTranscribeStreamStopInput.Type;
+
+export const UnoTranscribeStreamEvent = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("ready"),
+    model: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("partial"),
+    text: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("committed"),
+    text: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("done"),
+    text: Schema.String,
+    model: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("error"),
+    message: Schema.String,
+    reason: Schema.optional(Schema.Literals(["missing-api-key", "invalid-audio", "gateway"])),
+    fallbackToBatch: Schema.Boolean,
+  }),
+]);
+export type UnoTranscribeStreamEvent = typeof UnoTranscribeStreamEvent.Type;
+
+/**
  * uno.describeVideo — Loom Work (28.10): a screen recording made in Work is
  * watched by the Uno Gateway's `POST /video/describe` (speech + what was on
  * screen, one multimodal call). The browser first stages the small "agent

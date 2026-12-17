@@ -4,16 +4,33 @@
  *
  * @module components/uno2/SummonActions
  */
-import type { DesktopComputerAction, DesktopSummonBridge } from "@t3tools/contracts";
+import type {
+  DesktopComputerAction,
+  DesktopFrontmostAppInfo,
+  DesktopSummonBridge,
+  DesktopSummonCaptureResult,
+} from "@t3tools/contracts";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 
 import {
+  buildJarvisWorkspaceContext,
   describeComputerAction,
   requiresActionConfirmation,
+  streamJarvisRequest,
+  type JarvisContextTurn,
+  type JarvisDirective,
   type JarvisExecutedStepSummary,
+  type JarvisRichCard,
 } from "./jarvisContract";
+import type { BotInboxItem, BotProfile, BotTask } from "../../uno2/types";
 import type { ScreenPermissionBanner } from "./SummonChrome";
 import type { DirectReplyState } from "./SummonReplyPane";
+
+const MAX_JARVIS_LOOP_ROUNDS = 10;
+const MAX_JARVIS_LOOP_MS = 60_000;
+const MAX_CONSECUTIVE_STEP_FAILURES = 2;
+
+type ScreenCaptureSuccess = Extract<DesktopSummonCaptureResult, { ok: true }>;
 
 export interface SummonPendingAction {
   readonly action: DesktopComputerAction;
@@ -135,4 +152,209 @@ export async function runSummonActionQueue(
     }
   }
   return outcome(executed, { ok: true });
+}
+
+export async function runJarvisActionLoop(params: {
+  readonly initialDirective: JarvisDirective;
+  readonly initialText: string;
+  readonly initialModel: string;
+  readonly spokenOrTyped: string;
+  readonly originAt: number;
+  readonly stepDoneMs: number[];
+  readonly liveCards: JarvisRichCard[];
+  readonly summonBridge: DesktopSummonBridge | undefined;
+  readonly frontmostApp: DesktopFrontmostAppInfo | null;
+  readonly setFrontmostApp: (info: DesktopFrontmostAppInfo) => void;
+  readonly bots: readonly BotProfile[];
+  readonly activeBot: BotProfile | null;
+  readonly tasksByBotId: Readonly<Record<string, readonly BotTask[]>>;
+  readonly needsYouItems: readonly BotInboxItem[];
+  readonly accessibilityGranted: boolean;
+  readonly screenGranted: boolean;
+  readonly mergedHistory: readonly JarvisContextTurn[];
+  readonly executeActionQueue: (
+    steps: readonly DesktopComputerAction[],
+    options?: {
+      readonly skipFirstConfirm?: boolean;
+      readonly note?: string;
+      readonly telemetry?: { readonly baseAt: number; readonly stepDoneMs: number[] };
+    },
+  ) => Promise<SummonActionOutcome>;
+  readonly abortRef: RefObject<boolean>;
+  readonly setActionStatusLabel: Dispatch<SetStateAction<string | null>>;
+  readonly setDirectReply: Dispatch<SetStateAction<DirectReplyState | null>>;
+}): Promise<{
+  readonly finalAssistantText: string;
+  readonly allExecutedSteps: readonly JarvisExecutedStepSummary[];
+  readonly loopRounds: number;
+}> {
+  const allExecutedSteps: JarvisExecutedStepSummary[] = [];
+  let finalAssistantText = params.initialText;
+  let currentDirective = params.initialDirective;
+  let currentGoal =
+    currentDirective.kind === "plan" && currentDirective.plan.goal
+      ? currentDirective.plan.goal
+      : params.spokenOrTyped;
+  let currentRound = 1;
+  let loopRounds = 1;
+  let consecutiveFailures = 0;
+  let latestFrontmost = params.frontmostApp;
+  const loopStartedAt = Date.now();
+
+  while (!params.abortRef.current && currentRound <= MAX_JARVIS_LOOP_ROUNDS) {
+    const actionSteps: readonly DesktopComputerAction[] =
+      currentDirective.kind === "plan"
+        ? currentDirective.plan.steps
+        : currentDirective.kind === "action"
+          ? [currentDirective.action]
+          : [];
+    if (actionSteps.length === 0) break;
+
+    const planMarkedDone =
+      currentDirective.kind === "plan" ? currentDirective.plan.done !== false : true;
+    const execOutcome = await params.executeActionQueue(actionSteps, {
+      note: finalAssistantText,
+      telemetry: { baseAt: params.originAt, stepDoneMs: params.stepDoneMs },
+    });
+    allExecutedSteps.push(...execOutcome.executed);
+
+    if (
+      execOutcome.pausedForConfirm ||
+      execOutcome.cancelled ||
+      execOutcome.permissionDenied
+    ) {
+      break;
+    }
+    if (execOutcome.ok) {
+      consecutiveFailures = 0;
+      if (planMarkedDone) break;
+    } else {
+      consecutiveFailures += 1;
+      if (consecutiveFailures >= MAX_CONSECUTIVE_STEP_FAILURES) {
+        const lastFail = allExecutedSteps.at(-1);
+        const stuckNote = lastFail
+          ? `Stopped after 2 failed attempts on "${lastFail.summary}"${lastFail.error ? ` (${lastFail.error})` : ""}.`
+          : "Stopped after 2 failed attempts.";
+        finalAssistantText = finalAssistantText
+          ? `${finalAssistantText}\n${stuckNote}`
+          : stuckNote;
+        params.setDirectReply((prev) =>
+          prev ? { ...prev, text: finalAssistantText, streaming: false } : prev,
+        );
+        break;
+      }
+    }
+    if (
+      currentRound >= MAX_JARVIS_LOOP_ROUNDS ||
+      Date.now() - loopStartedAt >= MAX_JARVIS_LOOP_MS
+    ) {
+      const limitNote =
+        "Stopped at the action loop limit — tell me if you want me to continue.";
+      finalAssistantText = finalAssistantText
+        ? `${finalAssistantText}\n${limitNote}`
+        : limitNote;
+      params.setDirectReply((prev) =>
+        prev ? { ...prev, text: finalAssistantText, streaming: false } : prev,
+      );
+      break;
+    }
+
+    params.setActionStatusLabel("Checking active window…");
+    await new Promise((resolve) => window.setTimeout(resolve, 260));
+    const refreshedApp =
+      (await params.summonBridge?.getFrontmostApp?.().catch(() => null)) ?? latestFrontmost;
+    if (refreshedApp) {
+      latestFrontmost = refreshedApp;
+      params.setFrontmostApp(refreshedApp);
+    }
+
+    let observeScreen: ScreenCaptureSuccess | null = null;
+    if (
+      (!refreshedApp?.axTree || refreshedApp.axTree.length === 0) &&
+      params.screenGranted &&
+      params.summonBridge
+    ) {
+      const shot = await params.summonBridge.captureScreen("window").catch(() => null);
+      if (shot?.ok) observeScreen = shot;
+    }
+
+    currentRound += 1;
+    loopRounds = currentRound;
+    const nextContext = buildJarvisWorkspaceContext({
+      bots: params.bots,
+      activeBot: params.activeBot,
+      tasksByBotId: params.tasksByBotId,
+      needsYouItems: params.needsYouItems,
+      frontmostApp: refreshedApp,
+      canControlMac: Boolean(params.summonBridge?.executeComputerAction),
+      accessibilityGranted: params.accessibilityGranted,
+      recentTurns: [
+        ...params.mergedHistory,
+        ...(params.spokenOrTyped ? [{ role: "user" as const, text: params.spokenOrTyped }] : []),
+      ],
+    });
+
+    const followUp = await streamJarvisRequest(
+      {
+        ...(observeScreen
+          ? {
+              imageBase64: observeScreen.imageBase64,
+              imageMimeType: observeScreen.mimeType,
+              sourceTitle: observeScreen.sourceTitle,
+            }
+          : {}),
+        context: nextContext,
+        continuation: {
+          goal: currentGoal || "Complete the user's request",
+          round: currentRound,
+          executedSteps: allExecutedSteps,
+        },
+      },
+      {
+        onCard: (card) => {
+          params.liveCards.push(card);
+          params.setDirectReply((prev) => (prev ? { ...prev, cards: [...params.liveCards] } : prev));
+        },
+        onDelta: (delta) => {
+          params.setDirectReply((prev) => ({
+            text: (prev?.text ?? "") + delta,
+            model: prev?.model ?? params.initialModel,
+            ...(prev?.transcript ? { transcript: prev.transcript } : {}),
+            ...(prev?.prompt ? { prompt: prev.prompt } : {}),
+            ...(prev?.sttMs !== undefined ? { sttMs: prev.sttMs } : {}),
+            ...(prev?.ttftMs !== undefined ? { ttftMs: prev.ttftMs } : {}),
+            ...(prev?.cards ? { cards: prev.cards } : {}),
+            ...(prev?.actionSummary ? { actionSummary: prev.actionSummary } : {}),
+            streaming: true,
+          }));
+        },
+      },
+    );
+    params.setActionStatusLabel(null);
+    if (followUp.text) {
+      finalAssistantText = finalAssistantText
+        ? `${finalAssistantText}\n${followUp.text}`
+        : followUp.text;
+    }
+    params.setDirectReply((prev) =>
+      prev
+        ? {
+            ...prev,
+            text: finalAssistantText,
+            ...(params.liveCards.length > 0 ? { cards: [...params.liveCards] } : {}),
+            streaming: false,
+          }
+        : prev,
+    );
+    currentDirective = followUp.directive;
+    if (currentDirective.kind === "plan" && currentDirective.plan.goal) {
+      currentGoal = currentDirective.plan.goal;
+    }
+    if (currentDirective.kind !== "action" && currentDirective.kind !== "plan") {
+      break;
+    }
+  }
+  params.setActionStatusLabel(null);
+
+  return { finalAssistantText, allExecutedSteps, loopRounds };
 }

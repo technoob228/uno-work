@@ -209,7 +209,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     log: deps.log,
   });
 
-  const UNIFIED_HOLD_MS = 220;
+  const UNIFIED_HOLD_MS = 280;
   const shortcutTargetMap = new Map<string, DesktopSummonShortcutTarget>();
   const electronRegisteredShortcuts = new Set<string>();
   let nativeHotkeyMode: NativeHotkeyMode = "fallback";
@@ -277,29 +277,27 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       return;
     }
 
-    // Unified smart gesture (default for main Quick Bar and every bot shortcut):
-    // short tap (< 220 ms) opens/toggles in text mode; hold (>= 220 ms) immediately listens & sends on release!
+    // Dual-mode 0ms voice start: open & start microphone capture IMMEDIATELY on keydown
+    // so opening syllables are never clipped. Holding >= 280ms sends on release (push-to-talk);
+    // quick tap (< 280ms) stays open and keeps listening hands-free.
     const wasVisibleSameTarget =
       Boolean(summonWindow && !summonWindow.isDestroyed() && summonWindow.isVisible()) &&
       (botId === null || activeBotId === null || botId === activeBotId);
 
     if (!wasVisibleSameTarget) {
-      open({ botId, mode: "type", allowToggleHide: false });
+      open({ botId, mode: "voice", allowToggleHide: false });
+    } else {
+      sendSummonEvent({
+        type: "ptt-start",
+        triggeredAtMs: downAt,
+        botId,
+      });
     }
 
     const holdTimer = setTimeout(() => {
       if (!activeGesture || activeGesture.shortcut !== shortcut) return;
       activeGesture.holdStarted = true;
       activeGesture.holdTimer = null;
-      if (!summonWindow || summonWindow.isDestroyed() || !summonWindow.isVisible()) {
-        open({ botId, mode: "voice", allowToggleHide: false });
-      } else {
-        sendSummonEvent({
-          type: "ptt-start",
-          triggeredAtMs: downAt,
-          botId,
-        });
-      }
     }, UNIFIED_HOLD_MS);
 
     activeGesture = {

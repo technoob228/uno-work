@@ -424,6 +424,10 @@ import type {
   UnoPerceiveMultimodalResult,
   UnoTranscribeAudioInput,
   UnoTranscribeAudioResult,
+  UnoTranscribeStreamAudioInput,
+  UnoTranscribeStreamEvent,
+  UnoTranscribeStreamSessionInput,
+  UnoTranscribeStreamStopInput,
 } from "./transcription.ts";
 import type {
   ThreadContinueCompleteInput,
@@ -1187,6 +1191,13 @@ export interface LocalApi {
     packUnoVideoDigest: (input: VideoContextPackInput) => Promise<VideoContextPack>;
     /** Dictation: audio is transcribed server-side via the Uno Gateway. */
     transcribeAudio: (input: UnoTranscribeAudioInput) => Promise<UnoTranscribeAudioResult>;
+    /** Live streaming dictation (`elevenlabs/scribe-v3-live`) via gateway or OpenRouter realtime WS. */
+    streamTranscribeAudio: (
+      input: UnoTranscribeStreamSessionInput,
+      onEvent: (event: UnoTranscribeStreamEvent) => void,
+    ) => Promise<void>;
+    sendTranscribeAudioChunk: (input: UnoTranscribeStreamAudioInput) => Promise<void>;
+    stopTranscribeAudioStream: (input: UnoTranscribeStreamStopInput) => Promise<void>;
     /** Loom Work: a staged screen recording watched by the gateway (speech + screen). */
     describeVideo: (input: UnoDescribeVideoInput) => Promise<UnoDescribeVideoResult>;
     /** Quick Bar: a single captured screen/window frame described by the gateway. */

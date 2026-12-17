@@ -7,6 +7,8 @@ import {
   type LocalApi,
   ORCHESTRATION_WS_METHODS,
   type ServerSettingsPatch,
+  type UnoTranscribeStreamEvent,
+  type UnoTranscribeStreamSessionInput,
   WS_METHODS,
 } from "@t3tools/contracts";
 import { applyGitStatusStreamEvent } from "@t3tools/shared/git";
@@ -219,6 +221,12 @@ export interface WsRpcClient {
     readonly getUnoVideoDigest: RpcUnaryMethod<typeof WS_METHODS.unoVideoGetDigest>;
     readonly packUnoVideoDigest: RpcUnaryMethod<typeof WS_METHODS.unoVideoPackDigest>;
     readonly transcribeAudio: RpcUnaryMethod<typeof WS_METHODS.unoTranscribeAudio>;
+    readonly streamTranscribeAudio: (
+      input: UnoTranscribeStreamSessionInput,
+      onEvent: (event: UnoTranscribeStreamEvent) => void,
+    ) => Promise<void>;
+    readonly sendTranscribeAudioChunk: RpcUnaryMethod<typeof WS_METHODS.unoTranscribeStreamAudio>;
+    readonly stopTranscribeAudioStream: RpcUnaryMethod<typeof WS_METHODS.unoTranscribeStreamStop>;
     readonly describeVideo: RpcUnaryMethod<typeof WS_METHODS.unoDescribeVideo>;
     readonly describeScreen: RpcUnaryMethod<typeof WS_METHODS.unoDescribeScreen>;
     readonly perceiveMultimodal: RpcUnaryMethod<typeof WS_METHODS.unoPerceiveMultimodal>;
@@ -703,6 +711,15 @@ export function createWsRpcClient(transport: WsTransport): WsRpcClient {
         transport.request((client) => client[WS_METHODS.unoVideoPackDigest](input)),
       transcribeAudio: (input) =>
         transport.request((client) => client[WS_METHODS.unoTranscribeAudio](input)),
+      streamTranscribeAudio: (input, onEvent) =>
+        transport.requestStream(
+          (client) => client[WS_METHODS.unoTranscribeStreamSession](input),
+          onEvent,
+        ),
+      sendTranscribeAudioChunk: (input) =>
+        transport.request((client) => client[WS_METHODS.unoTranscribeStreamAudio](input)),
+      stopTranscribeAudioStream: (input) =>
+        transport.request((client) => client[WS_METHODS.unoTranscribeStreamStop](input)),
       describeVideo: (input) =>
         transport.request((client) => client[WS_METHODS.unoDescribeVideo](input)),
       describeScreen: (input) =>

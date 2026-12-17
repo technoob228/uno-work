@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   AUDIO_FALLBACK_JARVIS_MODEL,
   buildJarvisSystemPrompt,
+  cleanTranscriptText,
   DEFAULT_JARVIS_MODEL,
   JarvisDirectiveStreamParser,
   type JarvisStreamEvent,
@@ -359,7 +360,19 @@ describe("Jarvis @CARD & two-stage STT", () => {
     }
 
     expect(seenModels[0]).toBe(AUDIO_FALLBACK_JARVIS_MODEL);
+    expect(AUDIO_FALLBACK_JARVIS_MODEL).toBe("google/gemini-3.1-flash");
     expect(events.some((e) => e.type === "transcript" && e.text === "Привет")).toBe(true);
     expect(events.some((e) => e.type === "delta" && e.text === "Привет!")).toBe(true);
+  });
+
+  it("preserves spoken clock times like 10:30 while stripping bracketed and 00:xx audio timestamps", () => {
+    expect(cleanTranscriptText("Поставь встречу на 10:30")).toBe("Поставь встречу на 10:30");
+    expect(cleanTranscriptText("[00:00] Поставь встречу на 10:30 и 14:00 [00:04]")).toBe(
+      "Поставь встречу на 10:30 и 14:00",
+    );
+    expect(cleanTranscriptText("00:00 Скажи Куперу проверить деплой 00:02")).toBe(
+      "Скажи Куперу проверить деплой",
+    );
+    expect(cleanTranscriptText("Разбуди меня в 00:30")).toBe("Разбуди меня в 00:30");
   });
 });

@@ -32,25 +32,47 @@ export function resolveUnoGatewayCredentials(
     };
   }
   const configPath = process.env["UNO_WORK_STAGE_GATEWAY_CONFIG_FILE"]?.trim();
-  if (!configPath) return null;
-  try {
-    const parsed = JSON.parse(FS.readFileSync(configPath, "utf8")) as {
-      baseUrl?: unknown;
-      apiKey?: unknown;
-    };
-    const apiKey = typeof parsed.apiKey === "string" ? parsed.apiKey.trim() : "";
-    if (!apiKey) return null;
+  if (configPath) {
+    try {
+      const parsed = JSON.parse(FS.readFileSync(configPath, "utf8")) as {
+        baseUrl?: unknown;
+        apiKey?: unknown;
+      };
+      const apiKey = typeof parsed.apiKey === "string" ? parsed.apiKey.trim() : "";
+      if (apiKey) {
+        const baseUrl = (
+          typeof parsed.baseUrl === "string" && parsed.baseUrl.trim()
+            ? parsed.baseUrl.trim()
+            : UNO_GATEWAY_BASE_URL
+        ).replace(/\/+$/, "");
+        return {
+          baseUrl,
+          apiKey,
+          isOpenRouter: /openrouter\.ai/i.test(baseUrl),
+        };
+      }
+    } catch {
+      // fall through to optional env credentials
+    }
+  }
+  const envGatewayKey = process.env["UNO_GATEWAY_API_KEY"]?.trim();
+  if (envGatewayKey) {
     const baseUrl = (
-      typeof parsed.baseUrl === "string" && parsed.baseUrl.trim()
-        ? parsed.baseUrl.trim()
-        : UNO_GATEWAY_BASE_URL
+      process.env["UNO_GATEWAY_BASE_URL"]?.trim() || UNO_GATEWAY_BASE_URL
     ).replace(/\/+$/, "");
     return {
       baseUrl,
-      apiKey,
+      apiKey: envGatewayKey,
       isOpenRouter: /openrouter\.ai/i.test(baseUrl),
     };
-  } catch {
-    return null;
   }
+  const openRouterKey = process.env["OPENROUTER_API_KEY"]?.trim();
+  if (openRouterKey) {
+    return {
+      baseUrl: "https://openrouter.ai/api/v1",
+      apiKey: openRouterKey,
+      isOpenRouter: true,
+    };
+  }
+  return null;
 }

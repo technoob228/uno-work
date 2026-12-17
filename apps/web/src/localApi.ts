@@ -191,6 +191,18 @@ function createBrowserLocalApi(rpcClient?: WsRpcClient): LocalApi {
         rpcClient
           ? rpcClient.server.transcribeAudio(input)
           : Promise.reject(unavailableLocalBackendError()),
+      streamTranscribeAudio: (input, onEvent) =>
+        rpcClient
+          ? rpcClient.server.streamTranscribeAudio(input, onEvent)
+          : Promise.reject(unavailableLocalBackendError()),
+      sendTranscribeAudioChunk: (input) =>
+        rpcClient
+          ? rpcClient.server.sendTranscribeAudioChunk(input)
+          : Promise.reject(unavailableLocalBackendError()),
+      stopTranscribeAudioStream: (input) =>
+        rpcClient
+          ? rpcClient.server.stopTranscribeAudioStream(input)
+          : Promise.reject(unavailableLocalBackendError()),
       describeVideo: (input) =>
         rpcClient
           ? rpcClient.server.describeVideo(input)

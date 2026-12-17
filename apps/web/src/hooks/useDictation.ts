@@ -1,15 +1,41 @@
 /**
- * useDictation - Voice input for the chat composer.
+ * useDictation - Live word-by-word voice input for Quick Bar, chat, and Home composers.
  *
- * Records with MediaRecorder, ships the clip to the local backend
- * (`server.transcribeAudio`), which forwards it to the Uno Gateway's
- * `/audio/transcriptions`; the account API key never reaches the browser.
+ * Primary path: captures 16 kHz mono PCM via `startPcmDictationCapture` (0 ms start,
+ * zero duplicate `getUserMedia` streams) and streams chunks through the local backend
+ * (`server.streamTranscribeAudio`) to `elevenlabs/scribe-v3-live` (via Uno Gateway or
+ * OpenRouter Realtime WS). Words appear live via `onLiveUpdate` as the person speaks,
+ * and stopping finalizes cleanly without a redundant Whisper wait.
+ *
+ * Seamless fallback & Retry: if live streaming is unavailable or busy before
+ * any words land, recording continues uninterrupted and stopping ships the
+ * captured PCM as a WAV file through `onAudioClip` (if provided) or batch
+ * `server.transcribeAudio`; if that fails too, the recording stays in memory
+ * so the Retry chip can resend it.
  */
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import {
+  UNO_TRANSCRIBE_STREAM_SAMPLE_RATE,
+  type UnoTranscribeStreamEvent,
+} from "@t3tools/contracts";
 
 import { readLocalApi } from "../localApi";
-import { type DictationDraft, dictationErrorMessage, isNothingHeard } from "./dictationDraft";
+import {
+  type DictationDraft,
+  dictationErrorMessage,
+  isNothingHeard,
+  joinDictationSegments,
+} from "./dictationDraft";
+import {
+  bytesToBase64,
+  encodeWavFromPcm16,
+  hasSpeechEnergy,
+  isPcmCaptureSupported,
+  type PcmCaptureResult,
+  type PcmDictationCapture,
+  startPcmDictationCapture,
+} from "./pcmCapture";
 
 export type DictationState = "idle" | "recording" | "transcribing";
 
@@ -20,9 +46,10 @@ const RECORDER_MIME_CANDIDATES = [
   "audio/mp4",
   "audio/ogg;codecs=opus",
 ];
-
 /** Clean voice quality (~960 KB/min) suitable for both STT and editing/voiceover takes. */
 const RAW_VOICE_AUDIO_BPS = 128_000;
+const MAX_PENDING_CHUNKS = 32;
+const STOP_STREAM_SAFETY_TIMEOUT_MS = 6_000;
 
 const pickRecorderMimeType = (): string | undefined =>
   RECORDER_MIME_CANDIDATES.find((candidate) => MediaRecorder.isTypeSupported(candidate));
@@ -50,10 +77,18 @@ const blobToBase64 = (blob: Blob): Promise<string> =>
     reader.readAsDataURL(blob);
   });
 
-export const isDictationSupported = (): boolean =>
+const isMediaRecorderSupported = (): boolean =>
   typeof navigator !== "undefined" &&
   typeof navigator.mediaDevices?.getUserMedia === "function" &&
   typeof MediaRecorder !== "undefined";
+
+export const isDictationSupported = (): boolean =>
+  isPcmCaptureSupported() || isMediaRecorderSupported();
+
+const createSessionId = (): string =>
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `dict-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
 /** Raw recorded voice clip metadata + bytes exposed on stop. */
 export interface RecordedAudioClip {
@@ -71,16 +106,70 @@ interface FailedClip extends RecordedAudioClip {
   readonly captured: DictationDraft | null;
 }
 
+interface ActiveLiveTake {
+  readonly sessionId: string;
+  readonly seq: number;
+  readonly capture: PcmDictationCapture;
+  readonly startedAtIso: string;
+  readonly capturedAtStart: DictationDraft | null;
+  streamReady: boolean;
+  fallbackToBatch: boolean;
+  stopping: boolean;
+  cancelled: boolean;
+  settled: boolean;
+  doneReceived: boolean;
+  fatalError: string | null;
+  readonly committed: string[];
+  partial: string;
+  readonly pendingChunks: Uint8Array[];
+  streamPromise: Promise<void> | null;
+}
+
+function classifyMicError(err: unknown): string {
+  const name = err instanceof Error ? err.name : "";
+  if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+    return "Microphone access was denied.";
+  }
+  if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+    return "No microphone found — check input device in System Settings.";
+  }
+  return "Microphone is busy in another app — try again.";
+}
+
+async function buildWavClipFromPcm(
+  capture: PcmCaptureResult,
+  startedAtIso: string,
+): Promise<RecordedAudioClip> {
+  const endedAtIso = new Date().toISOString();
+  const blob = encodeWavFromPcm16(capture.pcmChunks, capture.sampleRate);
+  const audioBase64 = await blobToBase64(blob);
+  return {
+    audioBase64,
+    mimeType: "audio/wav",
+    fileName: "dictation.wav",
+    blob,
+    startedAtIso,
+    endedAtIso,
+    durationMs: capture.durationMs,
+  };
+}
+
 export function useDictation(callbacks: {
-  /** `captured`: the box as it was when the recording stopped (see `resolveDictationInsert`). */
+  /** `captured`: the box as it was when the recording started/stopped (see `resolveDictationInsert`). */
   readonly onTranscript: (text: string, captured: DictationDraft | null) => void;
   /** `retry`: the recording is kept and can be sent again (null: nothing to resend). */
   readonly onError: (message: string, retry: (() => void) | null) => void;
-  /** The box right now — read when the recording stops, before transcription. */
+  /** The box right now — read when recording starts/stops. */
   readonly captureDraft?: () => DictationDraft | null;
+  /** Called right when live recording begins so the composer can anchor the provisional range. */
+  readonly onLiveStart?: (captured: DictationDraft | null) => void;
+  /** Called repeatedly with combined committed + partial words while speaking. */
+  readonly onLiveUpdate?: (liveText: string) => void;
+  /** Called when a live take is cancelled or ends empty so provisional text rolls back. */
+  readonly onLiveCancel?: () => void;
   /**
-   * Optional direct-audio handler (Quick Bar native multimodal input).
-   * Return `true` if handled directly; `false` falls back to Whisper STT.
+   * Optional direct-audio fallback handler (only invoked when streaming STT did
+   * not already transcribe the take). Return `true` if handled directly.
    */
   readonly onAudioClip?: (clip: RecordedAudioClip) => Promise<boolean>;
   /**
@@ -88,11 +177,25 @@ export function useDictation(callbacks: {
    * persist the raw voice audio locally / to Uno Drive without blocking STT.
    */
   readonly onRecordedClip?: (clip: RecordedAudioClip) => void;
+  /** Optional live normalized 0..1 microphone RMS level callback. */
+  readonly onLevel?: (level: number) => void;
+  /** Optional ISO-639-1 language hint (omit for automatic bilingual detection). */
+  readonly language?: string | undefined;
+  /** Known macOS microphone permission status for synchronous 0ms deny detection. */
+  readonly micPermissionStatus?:
+    | "granted"
+    | "denied"
+    | "restricted"
+    | "not-determined"
+    | "unknown"
+    | undefined;
 }): {
   readonly state: DictationState;
   readonly start: () => Promise<void>;
   readonly stop: () => void;
   readonly cancel: () => void;
+  /** Live microphone RMS level (0..1) updated from the active capture stream (zero extra getUserMedia). */
+  readonly audioLevelRef: RefObject<number>;
   /** The last recording failed and is kept: `retry` sends it again. */
   readonly canRetry: boolean;
   readonly retry: () => void;
@@ -101,9 +204,11 @@ export function useDictation(callbacks: {
 } {
   const [state, setState] = useState<DictationState>("idle");
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const liveTakeRef = useRef<ActiveLiveTake | null>(null);
   const startingRef = useRef(false);
   const startSeqRef = useRef(0);
   const discardRef = useRef(false);
+  const audioLevelRef = useRef(0);
   const callbacksRef = useRef(callbacks);
   callbacksRef.current = callbacks;
   // A failed clip is kept (08.12: a gateway 502 used to lose the dictation).
@@ -116,6 +221,22 @@ export function useDictation(callbacks: {
     failedRef.current = clip;
     setCanRetry(clip !== null);
   }, []);
+
+  const notifyRecordedClipFromPcm = useCallback(
+    (capture: PcmCaptureResult, startedAtIso: string) => {
+      if (!callbacksRef.current.onRecordedClip || capture.pcmChunks.length === 0) return;
+      void buildWavClipFromPcm(capture, startedAtIso)
+        .then((clip) => {
+          try {
+            callbacksRef.current.onRecordedClip?.(clip);
+          } catch {
+            // Never block transcription if raw persistence hook throws synchronously.
+          }
+        })
+        .catch(() => {});
+    },
+    [],
+  );
 
   const transcribe = useCallback(
     async (clip: FailedClip) => {
@@ -154,8 +275,129 @@ export function useDictation(callbacks: {
     [keepFailed],
   );
 
+  const finishLiveTake = useCallback(
+    (take: ActiveLiveTake, text: string) => {
+      if (take.settled || take.cancelled) return;
+      take.settled = true;
+      if (liveTakeRef.current === take) {
+        liveTakeRef.current = null;
+      }
+      audioLevelRef.current = 0;
+      busyRef.current = false;
+      setState("idle");
+
+      const cleaned = text.trim();
+      if (cleaned.length === 0) {
+        callbacksRef.current.onLiveCancel?.();
+        callbacksRef.current.onError(dictationErrorMessage("No speech was recognized."), null);
+        return;
+      }
+      keepFailed(null);
+      callbacksRef.current.onTranscript(cleaned, take.capturedAtStart);
+    },
+    [keepFailed],
+  );
+
+  const stopLiveTake = useCallback(
+    async (take: ActiveLiveTake) => {
+      if (take.stopping || take.cancelled || take.settled) return;
+      take.stopping = true;
+      busyRef.current = true;
+      audioLevelRef.current = 0;
+      setState("transcribing");
+      const capture = take.capture.stop();
+      const api = readLocalApi();
+
+      if (!take.fallbackToBatch && take.streamPromise) {
+        if (take.streamReady && api) {
+          void api.server
+            .stopTranscribeAudioStream({ sessionId: take.sessionId, cancel: false })
+            .catch(() => {});
+        }
+        await Promise.race([
+          take.streamPromise,
+          new Promise<void>((resolve) => {
+            window.setTimeout(resolve, STOP_STREAM_SAFETY_TIMEOUT_MS);
+          }),
+        ]);
+      }
+
+      if (take.cancelled || take.settled) return;
+
+      const accumulated = joinDictationSegments(take.committed, take.partial);
+      if (accumulated.length > 0) {
+        notifyRecordedClipFromPcm(capture, take.startedAtIso);
+        finishLiveTake(take, accumulated);
+        return;
+      }
+
+      if (!take.fallbackToBatch && take.fatalError !== null) {
+        take.settled = true;
+        if (liveTakeRef.current === take) liveTakeRef.current = null;
+        busyRef.current = false;
+        setState("idle");
+        callbacksRef.current.onLiveCancel?.();
+        callbacksRef.current.onError(dictationErrorMessage(take.fatalError), null);
+        return;
+      }
+
+      // Seamless WAV batch fallback (e.g. OpenRouter 5-stream alpha limit or older gateway).
+      if (liveTakeRef.current === take) liveTakeRef.current = null;
+      take.settled = true;
+
+      if (!hasSpeechEnergy(capture.maxPeak) || capture.pcmChunks.length === 0) {
+        busyRef.current = false;
+        setState("idle");
+        callbacksRef.current.onLiveCancel?.();
+        callbacksRef.current.onError(dictationErrorMessage("No speech was recognized."), null);
+        return;
+      }
+
+      try {
+        const rawClip = await buildWavClipFromPcm(capture, take.startedAtIso);
+        if (take.cancelled || startSeqRef.current !== take.seq) {
+          busyRef.current = false;
+          setState("idle");
+          return;
+        }
+        try {
+          callbacksRef.current.onRecordedClip?.(rawClip);
+        } catch {
+          // Never block transcription if raw persistence hook throws.
+        }
+        if (callbacksRef.current.onAudioClip) {
+          try {
+            const handledDirectly = await callbacksRef.current.onAudioClip(rawClip);
+            if (handledDirectly) {
+              busyRef.current = false;
+              setState("idle");
+              return;
+            }
+          } catch {
+            // Fall through to batch STT fallback.
+          }
+        }
+        if (take.cancelled || startSeqRef.current !== take.seq) {
+          busyRef.current = false;
+          setState("idle");
+          return;
+        }
+        await transcribe({ ...rawClip, captured: take.capturedAtStart });
+      } catch (error) {
+        busyRef.current = false;
+        setState("idle");
+        callbacksRef.current.onLiveCancel?.();
+        callbacksRef.current.onError(
+          dictationErrorMessage(error instanceof Error ? error.message : String(error)),
+          null,
+        );
+      }
+    },
+    [finishLiveTake, notifyRecordedClipFromPcm, transcribe],
+  );
+
   const start = useCallback(async () => {
-    if (recorderRef.current || startingRef.current || busyRef.current) {
+    if (recorderRef.current || liveTakeRef.current || startingRef.current || busyRef.current) {
       return;
     }
     if (!isDictationSupported()) {
@@ -167,69 +409,235 @@ export function useDictation(callbacks: {
       );
       return;
     }
+
+    // Synchronous 0ms macOS permission pre-check when status is already known.
+    const knownMic = callbacksRef.current.micPermissionStatus;
+    if (knownMic === "denied" || knownMic === "restricted") {
+      callbacksRef.current.onError("Microphone access was denied.", null);
+      return;
+    }
+
     const mySeq = ++startSeqRef.current;
     startingRef.current = true;
     discardRef.current = false;
-    // If running in desktop app and macOS explicitly reports microphone denied/restricted,
-    // fail immediately instead of pretending to start listening.
-    const desktopSummon =
-      typeof window !== "undefined" ? window.desktopBridge?.summon : undefined;
-    if (desktopSummon?.getState) {
-      try {
-        const st = await desktopSummon.getState();
-        if (startSeqRef.current !== mySeq) {
-          startingRef.current = false;
-          return;
-        }
-        if (st.permissions.microphone === "denied" || st.permissions.microphone === "restricted") {
-          startingRef.current = false;
-          callbacksRef.current.onError("Microphone access was denied.", null);
-          return;
-        }
-      } catch {
-        // continue to getUserMedia
+
+    // Non-blocking background macOS permission check if status wasn't supplied synchronously.
+    if (knownMic === undefined) {
+      const desktopSummon =
+        typeof window !== "undefined" ? window.desktopBridge?.summon : undefined;
+      if (desktopSummon?.getState) {
+        void desktopSummon
+          .getState()
+          .then((st) => {
+            if (startSeqRef.current !== mySeq) return;
+            if (
+              st.permissions.microphone === "denied" ||
+              st.permissions.microphone === "restricted"
+            ) {
+              startSeqRef.current += 1;
+              startingRef.current = false;
+              discardRef.current = true;
+              const active = liveTakeRef.current;
+              if (active && active.seq === mySeq) {
+                active.cancelled = true;
+                active.settled = true;
+                liveTakeRef.current = null;
+                active.capture.cancel();
+                setState("idle");
+              }
+              callbacksRef.current.onError("Microphone access was denied.", null);
+            }
+          })
+          .catch(() => {});
       }
     }
+
+    const api = readLocalApi();
+    if (isPcmCaptureSupported() && api) {
+      const sessionId = createSessionId();
+      let liveTake: ActiveLiveTake | null = null;
+      let capture: PcmDictationCapture;
+      try {
+        capture = await startPcmDictationCapture({
+          sampleRate: UNO_TRANSCRIBE_STREAM_SAMPLE_RATE,
+          onLevel: (level) => {
+            audioLevelRef.current = level;
+            callbacksRef.current.onLevel?.(level);
+          },
+          onChunk: (pcmBytes) => {
+            const take = liveTake;
+            if (!take || take.cancelled || take.stopping || take.fallbackToBatch) return;
+            if (!take.streamReady) {
+              if (take.pendingChunks.length < MAX_PENDING_CHUNKS) {
+                take.pendingChunks.push(pcmBytes);
+              }
+              return;
+            }
+            void api.server
+              .sendTranscribeAudioChunk({
+                sessionId: take.sessionId,
+                audioBase64: bytesToBase64(pcmBytes),
+              })
+              .catch(() => {});
+          },
+        });
+      } catch (err) {
+        startingRef.current = false;
+        audioLevelRef.current = 0;
+        if (startSeqRef.current !== mySeq || discardRef.current) return;
+        callbacksRef.current.onError(classifyMicError(err), null);
+        return;
+      }
+
+      startingRef.current = false;
+      // If Esc, cancel, or quick abort arrived while getUserMedia was opening, drop immediately.
+      if (startSeqRef.current !== mySeq || discardRef.current) {
+        capture.cancel();
+        audioLevelRef.current = 0;
+        return;
+      }
+
+      const capturedAtStart = callbacksRef.current.captureDraft?.() ?? null;
+      const take: ActiveLiveTake = {
+        sessionId,
+        seq: mySeq,
+        capture,
+        startedAtIso: new Date(capture.startedAt).toISOString(),
+        capturedAtStart,
+        streamReady: false,
+        fallbackToBatch: false,
+        stopping: false,
+        cancelled: false,
+        settled: false,
+        doneReceived: false,
+        fatalError: null,
+        committed: [],
+        partial: "",
+        pendingChunks: [],
+        streamPromise: null,
+      };
+      liveTake = take;
+      liveTakeRef.current = take;
+      keepFailed(null);
+      setState("recording");
+      callbacksRef.current.onLiveStart?.(capturedAtStart);
+
+      const handleEvent = (event: UnoTranscribeStreamEvent) => {
+        if (take.cancelled || take.settled) return;
+        switch (event.type) {
+          case "ready": {
+            take.streamReady = true;
+            const pending = take.pendingChunks.splice(0, take.pendingChunks.length);
+            for (const chunk of pending) {
+              void api.server
+                .sendTranscribeAudioChunk({
+                  sessionId: take.sessionId,
+                  audioBase64: bytesToBase64(chunk),
+                })
+                .catch(() => {});
+            }
+            if (take.stopping) {
+              void api.server
+                .stopTranscribeAudioStream({ sessionId: take.sessionId, cancel: false })
+                .catch(() => {});
+            }
+            break;
+          }
+          case "partial": {
+            take.partial = event.text;
+            callbacksRef.current.onLiveUpdate?.(
+              joinDictationSegments(take.committed, take.partial),
+            );
+            break;
+          }
+          case "committed": {
+            if (event.text.trim().length > 0) {
+              take.committed.push(event.text.trim());
+            }
+            take.partial = "";
+            callbacksRef.current.onLiveUpdate?.(joinDictationSegments(take.committed, ""));
+            break;
+          }
+          case "done": {
+            take.doneReceived = true;
+            const finalCapture = take.capture.stop();
+            notifyRecordedClipFromPcm(finalCapture, take.startedAtIso);
+            finishLiveTake(take, event.text);
+            break;
+          }
+          case "error": {
+            if (event.fallbackToBatch) {
+              take.fallbackToBatch = true;
+              take.pendingChunks.length = 0;
+              return;
+            }
+            take.fatalError = event.message;
+            if (!take.stopping) {
+              take.settled = true;
+              if (liveTakeRef.current === take) liveTakeRef.current = null;
+              take.capture.cancel();
+              audioLevelRef.current = 0;
+              busyRef.current = false;
+              setState("idle");
+              callbacksRef.current.onLiveCancel?.();
+              callbacksRef.current.onError(dictationErrorMessage(event.message), null);
+            }
+            break;
+          }
+        }
+      };
+
+      const language = callbacksRef.current.language?.trim();
+      take.streamPromise = api.server
+        .streamTranscribeAudio(
+          {
+            sessionId,
+            sampleRate: UNO_TRANSCRIBE_STREAM_SAMPLE_RATE,
+            ...(language ? { language } : {}),
+          },
+          handleEvent,
+        )
+        .catch((error) => {
+          if (take.cancelled || take.settled || take.doneReceived) return;
+          const isMissingKey =
+            typeof error === "object" &&
+            error !== null &&
+            "reason" in error &&
+            (error as { reason?: unknown }).reason === "missing-api-key";
+          if (isMissingKey) {
+            const msg = error instanceof Error ? error.message : String(error);
+            take.fatalError = msg;
+            if (!take.stopping) {
+              take.settled = true;
+              if (liveTakeRef.current === take) liveTakeRef.current = null;
+              take.capture.cancel();
+              audioLevelRef.current = 0;
+              busyRef.current = false;
+              setState("idle");
+              callbacksRef.current.onLiveCancel?.();
+              callbacksRef.current.onError(dictationErrorMessage(msg), null);
+            }
+            return;
+          }
+          take.fallbackToBatch = true;
+          take.pendingChunks.length = 0;
+        });
+      return;
+    }
+
+    // Legacy MediaRecorder path when AudioContext is unavailable.
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch (firstErr) {
-      const name = firstErr instanceof Error ? firstErr.name : "";
-      if (name === "NotAllowedError" || name === "PermissionDeniedError") {
-        startingRef.current = false;
-        callbacksRef.current.onError("Microphone access was denied.", null);
-        return;
-      }
-      if (name === "NotFoundError" || name === "DevicesNotFoundError") {
-        startingRef.current = false;
-        callbacksRef.current.onError(
-          "No microphone found — check input device in System Settings.",
-          null,
-        );
-        return;
-      }
-      // Retry once without audio DSP constraints (helps when macOS screen recording or Continuity mic is active).
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-        });
-      } catch (retryErr) {
-        startingRef.current = false;
-        const retryName = retryErr instanceof Error ? retryErr.name : "";
-        if (retryName === "NotAllowedError" || retryName === "PermissionDeniedError") {
-          callbacksRef.current.onError("Microphone access was denied.", null);
-        } else {
-          callbacksRef.current.onError("Microphone is busy in another app — try again.", null);
-        }
-        return;
-      }
+    } catch (err) {
+      startingRef.current = false;
+      if (startSeqRef.current !== mySeq || discardRef.current) return;
+      callbacksRef.current.onError(classifyMicError(err), null);
+      return;
     }
     startingRef.current = false;
-    // If Esc or key-up arrived while getUserMedia was opening, drop the stream immediately!
     if (startSeqRef.current !== mySeq || discardRef.current) {
-      for (const track of stream.getTracks()) {
-        track.stop();
-      }
+      for (const track of stream.getTracks()) track.stop();
       return;
     }
     const mimeType = pickRecorderMimeType();
@@ -238,12 +646,12 @@ export function useDictation(callbacks: {
     const startedAtMs = Date.now();
     const startedAtIso = new Date(startedAtMs).toISOString();
     discardRef.current = false;
-    recorder.ondataavailable = (event) => {
+    recorder.addEventListener("dataavailable", (event) => {
       if (event.data.size > 0) {
         chunks.push(event.data);
       }
-    };
-    recorder.onstop = () => {
+    });
+    recorder.addEventListener("stop", () => {
       const endedAtMs = Date.now();
       const endedAtIso = new Date(endedAtMs).toISOString();
       const durationMs = Math.max(0, endedAtMs - startedAtMs);
@@ -298,36 +706,20 @@ export function useDictation(callbacks: {
           return;
         }
         try {
-          callbacksRef.current.onRecordedClip?.({
-            audioBase64: clip.audioBase64,
-            mimeType: clip.mimeType,
-            fileName: clip.fileName,
-            blob: clip.blob,
-            startedAtIso: clip.startedAtIso,
-            endedAtIso: clip.endedAtIso,
-            durationMs: clip.durationMs,
-          });
+          callbacksRef.current.onRecordedClip?.(clip);
         } catch {
           // Never block transcription if raw persistence hook throws synchronously.
         }
         if (callbacksRef.current.onAudioClip) {
           try {
-            const handledDirectly = await callbacksRef.current.onAudioClip({
-              audioBase64: clip.audioBase64,
-              mimeType: clip.mimeType,
-              fileName: clip.fileName,
-              blob: clip.blob,
-              startedAtIso: clip.startedAtIso,
-              endedAtIso: clip.endedAtIso,
-              durationMs: clip.durationMs,
-            });
+            const handledDirectly = await callbacksRef.current.onAudioClip(clip);
             if (handledDirectly) {
               busyRef.current = false;
               setState("idle");
               return;
             }
           } catch {
-            // Fall through to standard STT fallback.
+            // Fall through to batch STT fallback.
           }
         }
         if (discardRef.current || startSeqRef.current !== mySeq) {
@@ -337,29 +729,51 @@ export function useDictation(callbacks: {
         }
         await transcribe(clip);
       })();
-    };
+    });
     recorderRef.current = recorder;
     recorder.start(1000);
     setState("recording");
-  }, [transcribe]);
+  }, [finishLiveTake, keepFailed, notifyRecordedClipFromPcm, transcribe]);
 
   const stop = useCallback(() => {
-    // If key-up / stop arrives before getUserMedia even opened, abort cleanly
-    // instead of starting a background recording after release!
-    if (startingRef.current && !recorderRef.current) {
+    if (startingRef.current && !liveTakeRef.current && !recorderRef.current) {
       startSeqRef.current += 1;
       startingRef.current = false;
       discardRef.current = true;
+      audioLevelRef.current = 0;
       setState("idle");
       return;
     }
+    const liveTake = liveTakeRef.current;
+    if (liveTake) {
+      void stopLiveTake(liveTake);
+      return;
+    }
     recorderRef.current?.stop();
-  }, []);
+  }, [stopLiveTake]);
 
   const cancel = useCallback(() => {
     startSeqRef.current += 1;
     startingRef.current = false;
     discardRef.current = true;
+    audioLevelRef.current = 0;
+    const liveTake = liveTakeRef.current;
+    if (liveTake) {
+      liveTake.cancelled = true;
+      liveTake.settled = true;
+      liveTakeRef.current = null;
+      liveTake.capture.cancel();
+      const api = readLocalApi();
+      if (api) {
+        void api.server
+          .stopTranscribeAudioStream({ sessionId: liveTake.sessionId, cancel: true })
+          .catch(() => {});
+      }
+      busyRef.current = false;
+      setState("idle");
+      callbacksRef.current.onLiveCancel?.();
+      return;
+    }
     if (!recorderRef.current) {
       setState("idle");
       return;
@@ -369,7 +783,7 @@ export function useDictation(callbacks: {
 
   const retry = useCallback(() => {
     const clip = failedRef.current;
-    if (clip === null || recorderRef.current || busyRef.current) return;
+    if (clip === null || recorderRef.current || liveTakeRef.current || busyRef.current) return;
     void transcribe(clip);
   }, [transcribe]);
 
@@ -377,5 +791,21 @@ export function useDictation(callbacks: {
 
   const discardRetry = useCallback(() => keepFailed(null), [keepFailed]);
 
-  return { state, start, stop, cancel, canRetry, retry, discardRetry };
+  useEffect(
+    () => () => {
+      const liveTake = liveTakeRef.current;
+      if (!liveTake) return;
+      liveTake.cancelled = true;
+      liveTake.capture.cancel();
+      const api = readLocalApi();
+      if (api) {
+        void api.server
+          .stopTranscribeAudioStream({ sessionId: liveTake.sessionId, cancel: true })
+          .catch(() => {});
+      }
+    },
+    [],
+  );
+
+  return { state, start, stop, cancel, audioLevelRef, canRetry, retry, discardRetry };
 }

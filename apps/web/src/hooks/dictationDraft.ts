@@ -49,6 +49,137 @@ export function resolveDictationInsert(
   };
 }
 
+/** Tracks the provisional slice of text written into a composer during live dictation. */
+export interface DictationLiveAnchor {
+  readonly owner: string;
+  readonly start: number;
+  readonly end: number;
+  readonly lastInsertion: string;
+}
+
+export type DictationLiveUpdate =
+  | {
+      readonly kind: "replace";
+      readonly start: number;
+      readonly end: number;
+      readonly insertion: string;
+      readonly nextAnchor: DictationLiveAnchor;
+    }
+  | { readonly kind: "elsewhere" }
+  | { readonly kind: "noop" };
+
+/** Combine committed live segments with the current in-progress partial text. */
+export function joinDictationSegments(
+  committedSegments: readonly string[],
+  partial: string,
+): string {
+  const parts: string[] = [];
+  for (const seg of committedSegments) {
+    const trimmed = seg.trim();
+    if (trimmed.length > 0) parts.push(trimmed);
+  }
+  const trimmedPartial = partial.trim();
+  if (trimmedPartial.length > 0) {
+    const last = parts[parts.length - 1];
+    if (last === undefined || !last.endsWith(trimmedPartial)) {
+      parts.push(trimmedPartial);
+    }
+  }
+  return parts.join(" ");
+}
+
+/**
+ * Compute an in-place replacement for live streaming dictation while respecting
+ * composer ownership (never writes into another chat) and surrounding spacing.
+ */
+export function resolveLiveDictationUpdate(
+  anchor: DictationLiveAnchor | null,
+  current: DictationDraft | null,
+  transcript: string,
+): DictationLiveUpdate {
+  if (!current || (anchor && anchor.owner !== current.owner)) {
+    return { kind: "elsewhere" };
+  }
+  const words = transcript.trim();
+  const anchorIntact =
+    anchor !== null &&
+    anchor.start <= anchor.end &&
+    anchor.end <= current.text.length &&
+    current.text.slice(anchor.start, anchor.end) === anchor.lastInsertion;
+
+  if (anchorIntact) {
+    if (words.length === 0) {
+      if (anchor.lastInsertion.length === 0) return { kind: "noop" };
+      return {
+        kind: "replace",
+        start: anchor.start,
+        end: anchor.end,
+        insertion: "",
+        nextAnchor: {
+          owner: anchor.owner,
+          start: anchor.start,
+          end: anchor.start,
+          lastInsertion: "",
+        },
+      };
+    }
+    const before = current.text[anchor.start - 1];
+    const after = current.text[anchor.end];
+    const insertion = `${needsSpace(before) ? " " : ""}${words}${needsSpace(after) ? " " : ""}`;
+    if (insertion === anchor.lastInsertion) return { kind: "noop" };
+    return {
+      kind: "replace",
+      start: anchor.start,
+      end: anchor.end,
+      insertion,
+      nextAnchor: {
+        owner: anchor.owner,
+        start: anchor.start,
+        end: anchor.start + insertion.length,
+        lastInsertion: insertion,
+      },
+    };
+  }
+
+  if (words.length === 0) return { kind: "noop" };
+  const at = Math.max(0, Math.min(current.cursor, current.text.length));
+  const before = current.text[at - 1];
+  const after = current.text[at];
+  const insertion = `${needsSpace(before) ? " " : ""}${words}${needsSpace(after) ? " " : ""}`;
+  return {
+    kind: "replace",
+    start: at,
+    end: at,
+    insertion,
+    nextAnchor: {
+      owner: current.owner,
+      start: at,
+      end: at + insertion.length,
+      lastInsertion: insertion,
+    },
+  };
+}
+
+/** Roll back provisional live text when dictation is cancelled or ends empty. */
+export function resolveLiveDictationRevert(
+  anchor: DictationLiveAnchor | null,
+  current: DictationDraft | null,
+):
+  | { readonly kind: "revert"; readonly start: number; readonly end: number }
+  | { readonly kind: "noop" } {
+  if (
+    anchor &&
+    current &&
+    anchor.owner === current.owner &&
+    anchor.lastInsertion.length > 0 &&
+    anchor.end <= current.text.length &&
+    current.text.slice(anchor.start, anchor.end) === anchor.lastInsertion
+  ) {
+    return { kind: "revert", start: anchor.start, end: anchor.end };
+  }
+  return { kind: "noop" };
+}
+
 const NOTHING_HEARD = /contained no text|no speech|nothing was recorded/i;
 
 /** The voice service didn't answer (502/503/504, a dropped connection, a timeout). */

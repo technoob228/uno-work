@@ -31,8 +31,8 @@ import { resolveUnoGatewayCredentials } from "./unoStageGateway.ts";
  * always receives clean text and never drops transcripts or multi-turn memory.
  */
 export const DEFAULT_JARVIS_MODEL = "anthropic/claude-haiku-5.5";
-/** Multimodal fallback used only if `/audio/transcriptions` is unavailable. */
-export const AUDIO_FALLBACK_JARVIS_MODEL = "google/gemini-2.5-flash-lite";
+/** Multimodal fallback used only if streaming STT and `/audio/transcriptions` are unavailable. */
+export const AUDIO_FALLBACK_JARVIS_MODEL = "google/gemini-3.1-flash";
 export const JARVIS_STT_MODEL = "openai/whisper-large-v3";
 export const JARVIS_STREAM_PATH = "/api/uno/jarvis/stream";
 
@@ -97,6 +97,7 @@ export interface JarvisStreamRequestPayload {
   readonly text?: string | undefined;
   readonly audioBase64?: string | undefined;
   readonly audioMimeType?: string | undefined;
+  readonly language?: string | undefined;
   readonly imageBase64?: string | undefined;
   readonly imageMimeType?: string | undefined;
   readonly sourceTitle?: string | undefined;
@@ -168,11 +169,20 @@ export type JarvisStreamEvent =
     }
   | { readonly type: "error"; readonly message: string };
 
-function cleanTranscriptText(raw: string): string {
-  return raw
-    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+const TIME_PREPOSITION_BEFORE_RE = /(?:^|[\s,(])(?:at|by|from|until|till|around|в|во|на|с|до|к)\s*$/iu;
+
+export function cleanTranscriptText(raw: string): string {
+  let text = raw
+    .replace(/\[\s*\d{1,2}:\d{2}(?::\d{2})?\s*\]/g, " ")
+    .replace(/^\s*00:\d{2}(?::\d{2})?(?:\s+|$)/g, "");
+  const trailing = /\s+00:\d{2}(?::\d{2})?\s*$/.exec(text);
+  if (trailing) {
+    const prefix = text.slice(0, trailing.index);
+    if (!TIME_PREPOSITION_BEFORE_RE.test(prefix)) {
+      text = prefix;
+    }
+  }
+  return text.replace(/\s+/g, " ").trim();
 }
 
 function trimString(value: unknown, maxLen: number): string {
@@ -956,6 +966,7 @@ async function transcribeAudioForJarvis(input: {
   readonly apiKey: string;
   readonly audioBase64: string;
   readonly audioMimeType?: string | undefined;
+  readonly language?: string | undefined;
   readonly fetchImpl: typeof fetch;
 }): Promise<{ readonly text: string; readonly sttMs: number } | null> {
   const startedAt = Date.now();
@@ -964,6 +975,8 @@ async function transcribeAudioForJarvis(input: {
   const format = audioFormatFromMime(input.audioMimeType);
   const normalizedBase = input.baseUrl.replace(/\/+$/, "");
   const isOpenRouter = /openrouter\.ai/i.test(normalizedBase);
+  const cleanLang = (input.language ?? "").trim().toLowerCase().split(/[-_]/)[0] ?? "";
+  const validLang = cleanLang && cleanLang !== "auto" && /^[a-z]{2,3}$/.test(cleanLang) ? cleanLang : "";
 
   try {
     let response: Response;
@@ -977,6 +990,7 @@ async function transcribeAudioForJarvis(input: {
         },
         body: JSON.stringify({
           model: JARVIS_STT_MODEL,
+          ...(validLang ? { language: validLang } : {}),
           input_audio: {
             data: cleanAudio,
             format,
@@ -996,6 +1010,9 @@ async function transcribeAudioForJarvis(input: {
       );
       form.append("model", JARVIS_STT_MODEL);
       form.append("response_format", "json");
+      if (validLang) {
+        form.append("language", validLang);
+      }
       response = await input.fetchImpl(`${normalizedBase}/audio/transcriptions`, {
         method: "POST",
         headers: {
@@ -1064,6 +1081,7 @@ export async function* streamJarvisGateway(input: {
       apiKey: input.apiKey,
       audioBase64: payload.audioBase64,
       audioMimeType: payload.audioMimeType,
+      language: payload.language,
       fetchImpl,
     });
     if (sttResult) {

@@ -19,7 +19,7 @@ import {
   PointerOffIcon,
   ShieldAlertIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 
 import { cn } from "~/lib/utils";
 import { Kbd } from "../ui/kbd";
@@ -102,6 +102,7 @@ const PERMISSION_COPY: Record<
 export function SummonSlot(props: {
   readonly state: SummonSlotState;
   readonly appNameForPermissions?: string | undefined;
+  readonly audioLevelRef?: RefObject<number> | undefined;
   readonly input: ReactNode;
   readonly onStop: () => void;
   readonly onConfirm: () => void;
@@ -124,7 +125,7 @@ export function SummonSlot(props: {
           role="status"
           data-testid="summon-listening"
         >
-          <SummonVoiceWave active />
+          <SummonVoiceWave active levelRef={props.audioLevelRef} />
           <span className="min-w-0 truncate text-sm text-foreground" data-testid="summon-listening-text">
             {state.partialTranscript ? (
               state.partialTranscript

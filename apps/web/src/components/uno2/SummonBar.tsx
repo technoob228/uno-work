@@ -67,7 +67,6 @@ import {
   streamJarvisRequest,
   writePersistedJarvisTurns,
   type JarvisContextTurn,
-  type JarvisExecutedStepSummary,
   type JarvisRichCard,
 } from "./jarvisContract";
 import {
@@ -98,15 +97,15 @@ import {
   VOICE_REPLY_STORAGE_KEY,
   writePref,
 } from "./SummonPrefs";
-import { runSummonActionQueue, type SummonPendingAction } from "./SummonActions";
+import {
+  runJarvisActionLoop,
+  runSummonActionQueue,
+  type SummonPendingAction,
+} from "./SummonActions";
 import { deriveSummonSlotState, SummonSlot } from "./SummonSlot";
 import { TextAction } from "./uno2Layout";
 
 type ScreenCaptureSuccess = Extract<DesktopSummonCaptureResult, { ok: true }>;
-
-const MAX_JARVIS_LOOP_ROUNDS = 10;
-const MAX_JARVIS_LOOP_MS = 60_000;
-const MAX_CONSECUTIVE_STEP_FAILURES = 2;
 
 const SPACE_PTT_ARM_DELAY_MS = 180;
 const BOTS_UNAVAILABLE_LINE = "Боты сейчас недоступны, попробую позже";
@@ -756,8 +755,6 @@ export function SummonBar() {
           .filter(Boolean)
           .join(" ")
           .trim();
-        let finalAssistantText = result.text;
-        const allExecutedSteps: JarvisExecutedStepSummary[] = [];
 
         if (voiceReplyEnabled) {
           ttsStreamEnded = true;
@@ -789,167 +786,32 @@ export function SummonBar() {
 
         // Iterative Observe → Plan → Act → Observe loop until goal is achieved,
         // user confirmation is needed, Esc cancels, or max rounds reached.
-        let currentDirective = result.directive;
-        let currentGoal =
-          currentDirective.kind === "plan" && currentDirective.plan.goal
-            ? currentDirective.plan.goal
-            : spokenOrTyped;
-        let currentRound = 1;
-        let consecutiveFailures = 0;
-        const loopStartedAt = Date.now();
-
-        while (!planAbortRef.current && currentRound <= MAX_JARVIS_LOOP_ROUNDS) {
-          const actionSteps: readonly DesktopComputerAction[] =
-            currentDirective.kind === "plan"
-              ? currentDirective.plan.steps
-              : currentDirective.kind === "action"
-                ? [currentDirective.action]
-                : [];
-          if (actionSteps.length === 0) break;
-
-          const planMarkedDone =
-            currentDirective.kind === "plan" ? currentDirective.plan.done !== false : true;
-          const execOutcome = await executeActionQueue(actionSteps, {
-            note: finalAssistantText,
-            telemetry: { baseAt: originAt, stepDoneMs },
-          });
-          allExecutedSteps.push(...execOutcome.executed);
-
-          if (
-            execOutcome.pausedForConfirm ||
-            execOutcome.cancelled ||
-            execOutcome.permissionDenied
-          ) {
-            break;
-          }
-          if (execOutcome.ok) {
-            consecutiveFailures = 0;
-            if (planMarkedDone) break;
-          } else {
-            consecutiveFailures += 1;
-            if (consecutiveFailures >= MAX_CONSECUTIVE_STEP_FAILURES) {
-              const lastFail = allExecutedSteps.at(-1);
-              const stuckNote = lastFail
-                ? `Stopped after 2 failed attempts on "${lastFail.summary}"${lastFail.error ? ` (${lastFail.error})` : ""}.`
-                : "Stopped after 2 failed attempts.";
-              finalAssistantText = finalAssistantText
-                ? `${finalAssistantText}\n${stuckNote}`
-                : stuckNote;
-              setDirectReply((prev) =>
-                prev ? { ...prev, text: finalAssistantText, streaming: false } : prev,
-              );
-              break;
-            }
-          }
-          if (
-            currentRound >= MAX_JARVIS_LOOP_ROUNDS ||
-            Date.now() - loopStartedAt >= MAX_JARVIS_LOOP_MS
-          ) {
-            const limitNote =
-              "Stopped at the action loop limit — tell me if you want me to continue.";
-            finalAssistantText = finalAssistantText
-              ? `${finalAssistantText}\n${limitNote}`
-              : limitNote;
-            setDirectReply((prev) =>
-              prev ? { ...prev, text: finalAssistantText, streaming: false } : prev,
-            );
-            break;
-          }
-
-          // Re-observe active Mac window (AX tree; screenshot if AX empty and permitted)
-          setActionStatusLabel("Checking active window…");
-          await new Promise((resolve) => window.setTimeout(resolve, 260));
-          const refreshedApp =
-            (await summonBridge?.getFrontmostApp?.().catch(() => null)) ?? frontmostApp;
-          if (refreshedApp) setFrontmostApp(refreshedApp);
-
-          let observeScreen: ScreenCaptureSuccess | null = null;
-          if (
-            (!refreshedApp?.axTree || refreshedApp.axTree.length === 0) &&
-            summonState?.permissions.screen === "granted" &&
-            summonBridge
-          ) {
-            const shot = await summonBridge.captureScreen("window").catch(() => null);
-            if (shot?.ok) observeScreen = shot;
-          }
-
-          currentRound += 1;
-          loopRounds = currentRound;
-          const nextContext = buildJarvisWorkspaceContext({
-            bots,
-            activeBot,
-            tasksByBotId: allBotTasksQuery.data ?? {},
-            needsYouItems,
-            frontmostApp: refreshedApp,
-            canControlMac: Boolean(summonBridge?.executeComputerAction),
-            accessibilityGranted: summonState?.permissions.accessibility === "granted",
-            recentTurns: [
-              ...mergedHistory,
-              ...(spokenOrTyped ? [{ role: "user" as const, text: spokenOrTyped }] : []),
-            ],
-          });
-
-          const followUp = await streamJarvisRequest(
-            {
-              ...(observeScreen
-                ? {
-                    imageBase64: observeScreen.imageBase64,
-                    imageMimeType: observeScreen.mimeType,
-                    sourceTitle: observeScreen.sourceTitle,
-                  }
-                : {}),
-              context: nextContext,
-              continuation: {
-                goal: currentGoal || "Complete the user's request",
-                round: currentRound,
-                executedSteps: allExecutedSteps,
-              },
-            },
-            {
-              onCard: (card) => {
-                liveCards.push(card);
-                setDirectReply((prev) => (prev ? { ...prev, cards: [...liveCards] } : prev));
-              },
-              onDelta: (delta) => {
-                setDirectReply((prev) => ({
-                  text: (prev?.text ?? "") + delta,
-                  model: prev?.model ?? result.model,
-                  ...(prev?.transcript ? { transcript: prev.transcript } : {}),
-                  ...(prev?.prompt ? { prompt: prev.prompt } : {}),
-                  ...(prev?.sttMs !== undefined ? { sttMs: prev.sttMs } : {}),
-                  ...(prev?.ttftMs !== undefined ? { ttftMs: prev.ttftMs } : {}),
-                  ...(prev?.cards ? { cards: prev.cards } : {}),
-                  ...(prev?.actionSummary ? { actionSummary: prev.actionSummary } : {}),
-                  streaming: true,
-                }));
-              },
-            },
-          );
-          setActionStatusLabel(null);
-          if (followUp.text) {
-            finalAssistantText = finalAssistantText
-              ? `${finalAssistantText}\n${followUp.text}`
-              : followUp.text;
-          }
-          setDirectReply((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  text: finalAssistantText,
-                  ...(liveCards.length > 0 ? { cards: [...liveCards] } : {}),
-                  streaming: false,
-                }
-              : prev,
-          );
-          currentDirective = followUp.directive;
-          if (currentDirective.kind === "plan" && currentDirective.plan.goal) {
-            currentGoal = currentDirective.plan.goal;
-          }
-          if (currentDirective.kind !== "action" && currentDirective.kind !== "plan") {
-            break;
-          }
-        }
-        setActionStatusLabel(null);
+        const loopResult = await runJarvisActionLoop({
+          initialDirective: result.directive,
+          initialText: result.text,
+          initialModel: result.model,
+          spokenOrTyped,
+          originAt,
+          stepDoneMs,
+          liveCards,
+          summonBridge,
+          frontmostApp,
+          setFrontmostApp,
+          bots,
+          activeBot,
+          tasksByBotId: allBotTasksQuery.data ?? {},
+          needsYouItems,
+          accessibilityGranted: summonState?.permissions.accessibility === "granted",
+          screenGranted: summonState?.permissions.screen === "granted",
+          mergedHistory,
+          executeActionQueue,
+          abortRef: planAbortRef,
+          setActionStatusLabel,
+          setDirectReply,
+        });
+        const finalAssistantText = loopResult.finalAssistantText;
+        const allExecutedSteps = loopResult.allExecutedSteps;
+        loopRounds = loopResult.loopRounds;
 
         // Always persist BOTH user prompt AND assistant reply + executed Mac step results
         // so follow-up questions ("почему ты ничего не сделал?") always have full context!
@@ -1120,8 +982,20 @@ export function SummonBar() {
   sendToBotRef.current = sendToBot;
 
   const dictation = useDictation({
+    micPermissionStatus: summonState?.permissions.microphone,
+    onLiveStart: () => {
+      setPartialTranscript("");
+      setStatusError(null);
+      setPermissionBanner(null);
+    },
+    onLiveUpdate: (liveText) => {
+      setPartialTranscript(liveText);
+    },
+    onLiveCancel: () => {
+      setPartialTranscript("");
+    },
     onAudioClip: async (clip) => {
-      // Only send raw audio directly on auto-send (push-to-talk); plain click-to-dictate fills the box.
+      // Only invoked if live streaming STT failed and fell back to batch audio.
       if (!autoSendNextTranscriptRef.current) {
         return false;
       }
@@ -1133,12 +1007,13 @@ export function SummonBar() {
         screen: await grabScreenForTurn(),
       });
       if (!handled) {
-        // Fall back cleanly to Whisper STT if streaming multimodal wasn't available.
+        // Fall back cleanly to batch STT if direct audio turn failed.
         autoSendNextTranscriptRef.current = true;
       }
       return handled;
     },
     onTranscript: (text) => {
+      setPartialTranscript("");
       setStatusError(null);
       setPermissionBanner(null);
       const autoSend = autoSendNextTranscriptRef.current;
@@ -1152,6 +1027,7 @@ export function SummonBar() {
       }
     },
     onError: (message) => {
+      setPartialTranscript("");
       autoSendNextTranscriptRef.current = false;
       if (/denied|microphone/i.test(message)) {
         setPermissionBanner({
@@ -1883,6 +1759,7 @@ export function SummonBar() {
           <SummonSlot
             state={slotState}
             appNameForPermissions={summonState?.permissions.appNameForPermissions}
+            audioLevelRef={dictation.audioLevelRef}
             onStop={stopActions}
             onConfirm={runPendingAction}
             onCancelConfirm={() => {
