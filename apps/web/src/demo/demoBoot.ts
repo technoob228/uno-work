@@ -30,7 +30,7 @@ import { demoAiSourcesHandlers } from "./demoAiSourcesHandlers";
 import { applyDemoPendingUpdate, installPendingTrayReplies } from "./pendingTrayDemo";
 import { answerChatRequestsRpc, installChatRequestsDemo } from "./chatRequestsDemo";
 import { answerTeamCollabRpc, installTeamCollabDemo } from "./teamCollabDemo";
-import { answerFileRpc, demoFolderEntries } from "./demoFiles";
+import { answerFileRpc, demoFileHttpHandlers, demoFolderEntries } from "./demoFiles";
 import { answerThreadSearchRpc } from "./threadSearchDemo";
 import { demoTraceDiagnostics } from "./demoTraceDiagnostics";
 import { addSecretRequest } from "../secretRequestStore";
@@ -1951,7 +1951,7 @@ export async function startDemo(): Promise<void> {
     ),
     // The assistants base: its daemons and account answer first (assist/daemon.ts).
     ...(DEMO_ASSIST ? [...daemonHandlers(assistDaemonHooks), ...accountHandlers()] : []),
-    http.get("*/api/project-favicon", () => new HttpResponse(null, { status: 204 })),
+    ...demoFileHttpHandlers(),
     http.post("*/api/observability/v1/traces", () => new HttpResponse(null, { status: 204 })),
     http.get("*/api/self-update/status", () =>
       HttpResponse.json({ state: "idle", current: DEMO_VERSION, available: null }),

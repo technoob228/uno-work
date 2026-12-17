@@ -35,7 +35,7 @@ import {
 } from "../../documentBuffer/documentBufferStore";
 import { __resetDraftJournalForTests, fsDocId } from "../../documentBuffer/draftJournal";
 import type { BotProfile } from "../../uno2/types";
-import { uno2QueryKeys } from "../../uno2/useUno2Data";
+import { uno2QueryKeys, writeLastBotId } from "../../uno2/useUno2Data";
 import type { FileEditorProps, FileSource } from "../files/fileOpeners";
 import { textOpeners } from "../files/openers/textOpeners";
 import { HomeUniversalComposer, OPEN_CHAT_HINT } from "../uno2/HomeUniversalComposer";
@@ -169,6 +169,7 @@ describe("Home's bot chips: the second click opens the chat", () => {
   });
 
   function renderHome() {
+    writeLastBotId("cooper");
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(uno2QueryKeys.bots, [bot("cooper", "Cooper"), bot("mia", "Mia")]);
     return render(
@@ -189,7 +190,9 @@ describe("Home's bot chips: the second click opens the chat", () => {
     const mia = page.getByRole("button", { name: "Mia" });
     await mia.click();
     await expect.element(mia).toHaveAttribute("aria-current", "true");
-    await expect.element(mia).toHaveAttribute("title", OPEN_CHAT_HINT);
+    await expect.element(mia).toHaveAttribute("aria-description", OPEN_CHAT_HINT);
+    await mia.hover();
+    await expect.element(page.getByText(OPEN_CHAT_HINT)).toBeVisible();
     expect(navigate).not.toHaveBeenCalled();
 
     await page.getByLabelText("Home draft").fill("Draft the launch post");

@@ -78,6 +78,20 @@ const CAPTURE_IDLE_MS = 250;
 const VIEWPORT_SAVE_MS = 200;
 const WRAP_STORAGE_KEY = "uno:code-editor:wrap";
 
+/** The find panel speaks like the rest of the app (CodeMirror's words are lowercase). */
+const PHRASES = EditorState.phrases.of({
+  next: "Next",
+  previous: "Previous",
+  all: "All",
+  "match case": "Match case",
+  regexp: "Regex",
+  "by word": "Whole word",
+  replace: "Replace",
+  "replace all": "Replace all",
+  Replace: "Replace with",
+  close: "Close",
+});
+
 export interface CodeEditorProps {
   /** The `DocumentBufferStore` document; its owner opens it and registers the saver. */
   readonly docId: string;
@@ -203,6 +217,7 @@ export default function CodeEditor({
           highlightActiveLine(),
           highlightSelectionMatches(),
           search({ top: true }),
+          PHRASES,
           keymap.of([
             {
               key: "Alt-z",

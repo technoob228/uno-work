@@ -5,6 +5,7 @@
  * lives here as text; png/pdf/docx are real files in `public/demo-files/`.
  */
 import { WS_METHODS } from "@t3tools/contracts";
+import { HttpResponse, http } from "msw";
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
 
 import type { NormalizedWsRpcRequestBody } from "./rpcHarness";
@@ -224,15 +225,72 @@ async function readAsset(name: string, mimeType: string) {
   };
 }
 
+/** What Files saved in this session (its editors autosave), by path. */
+const savedText = new Map<string, { readonly text: string; readonly at: string }>();
+/** One modification time for the tree, so a file's source stays put between reads. */
+const TREE_MODIFIED_AT = new Date(Date.now() - 3_600_000).toISOString();
+
+function fileText(path: string): string {
+  const name = baseName(path);
+  return (
+    savedText.get(path)?.text ??
+    TEXT[name] ??
+    DEMO_TEXT[name] ??
+    PENDING_TRAY_PAGES[name] ??
+    `# ${name}\n\nA file of the mock.\n`
+  );
+}
+
+function fileEntry(path: string) {
+  return {
+    name: baseName(path),
+    path,
+    kind: "file",
+    size: new TextEncoder().encode(fileText(path)).byteLength,
+    modifiedAt: savedText.get(path)?.at ?? TREE_MODIFIED_AT,
+    hidden: baseName(path).startsWith("."),
+    isSymlink: false,
+  };
+}
+
+/**
+ * `GET /api/files/raw` of the tree's text files (Files opens them through it);
+ * null for pictures and documents, which come from `public/demo-files/`.
+ */
+export function demoRawFileText(path: string): string | null {
+  return ASSETS[baseName(path)] ? null : fileText(path);
+}
+
+/** `PUT /api/files/raw`: Files saved a text file; it reads back what was saved. */
+export function demoSaveRawFile(path: string, text: string) {
+  savedText.set(path, { text, at: new Date().toISOString() });
+  return fileEntry(path);
+}
+
+/**
+ * The computer's files over HTTP: Files opens and autosaves the tree's text
+ * files (code, Markdown) through `/api/files/raw`; projects have no favicon.
+ */
+export function demoFileHttpHandlers() {
+  return [
+    http.get("*/api/project-favicon", () => new HttpResponse(null, { status: 204 })),
+    http.get("*/api/files/raw", ({ request }) => {
+      const text = demoRawFileText(new URL(request.url).searchParams.get("path") ?? "");
+      if (text === null) return undefined;
+      return new HttpResponse(text, { headers: { "content-type": "text/plain; charset=utf-8" } });
+    }),
+    http.put("*/api/files/raw", async ({ request }) => {
+      const path = new URL(request.url).searchParams.get("path") ?? "";
+      return HttpResponse.json(demoSaveRawFile(path, await request.text()));
+    }),
+  ];
+}
+
 function readFile(path: string) {
   const name = baseName(path);
   const mime = ASSETS[name];
   if (mime) return readAsset(name, mime);
-  const text =
-    TEXT[name] ??
-    DEMO_TEXT[name] ??
-    PENDING_TRAY_PAGES[name] ??
-    `# ${name}\n\nA file of the mock.\n`;
+  const text = fileText(path);
   return {
     content: text,
     encoding: "utf8",
@@ -346,6 +404,14 @@ export function answerFileRpc(machine: DemoMachine, body: NormalizedWsRpcRequest
   switch (body._tag) {
     case WS_METHODS.filesystemReadFile:
       return readFile(String(body.path ?? ""));
+    case WS_METHODS.filesStat: {
+      const path = String(body.path ?? "");
+      const folder = demoFolderEntries(machine, path);
+      if (folder) return { ...fileEntry(path), kind: "directory", size: 0 };
+      return demoEntries(machine).some((entry) => entry.path === path)
+        ? fileEntry(path)
+        : undefined;
+    }
     case WS_METHODS.filesSearch:
       return searchEntries(machine, body);
     case WS_METHODS.filesResolveMentions:

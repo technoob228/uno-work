@@ -17,7 +17,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronDownIcon, SquareTerminalIcon } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { resolveBotProjectCwd } from "../../mediaCapture/rawMediaRuntime";
@@ -36,6 +36,7 @@ import {
 import type { PickedFolder } from "../computer/FolderChipMenu";
 import { HomeComposer, type HomeStartOptions } from "../computer/home/HomeComposer";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
 import { BotComposer } from "./BotComposer";
 import { BotModelLine } from "./AiModelPicker";
@@ -109,25 +110,41 @@ function BotTargetStrip(props: {
     >
       {visibleBots.map((entry) => {
         const main = props.value === entry.id;
-        return (
+        const face = (
+          <>
+            <BotMonogram name={entry.name} bot={entry} />
+            <span className="max-w-32 truncate">{entry.name}</span>
+          </>
+        );
+        const chip = (children: ReactNode) => (
           <button
             key={entry.id}
             type="button"
             aria-current={main ? "true" : undefined}
+            aria-description={main ? OPEN_CHAT_HINT : undefined}
             onClick={() => clickBot(entry.id)}
             data-testid="home-target-bot"
             data-bot-id={entry.id}
-            title={main ? OPEN_CHAT_HINT : `Write to ${entry.name}`}
+            title={main ? undefined : `Write to ${entry.name}`}
             className={cn(
               "inline-flex h-8 cursor-pointer items-center gap-2 rounded-full border px-2.5 pe-3 text-[0.8125rem] font-medium transition-all",
               main
-                ? "border-primary/40 bg-primary/10 text-foreground shadow-2xs"
+                ? "border-primary/40 bg-primary/10 text-foreground shadow-2xs hover:bg-primary/15"
                 : "border-border/80 bg-card/70 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground",
             )}
           >
-            <BotMonogram name={entry.name} bot={entry} />
-            <span className="max-w-32 truncate">{entry.name}</span>
+            {children}
           </button>
+        );
+        if (!main) return chip(face);
+        // The picked bot: a second click (or Enter) opens its chat, and says so.
+        return (
+          <Tooltip key={entry.id}>
+            <TooltipTrigger render={chip(face)} />
+            <TooltipPopup side="top" className="whitespace-nowrap">
+              {OPEN_CHAT_HINT}
+            </TooltipPopup>
+          </Tooltip>
         );
       })}
       {overflowBots.length > 0 ? (

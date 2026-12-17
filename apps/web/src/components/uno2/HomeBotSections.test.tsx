@@ -190,7 +190,7 @@ describe("Home's universal composer", () => {
     // The main bot is lit; a bot's chip opens its conversation (not a radio).
     expect(html).toContain('aria-current="true"');
     // The lit chip says a second click opens its chat; the others say who you'd write to.
-    expect(html).toContain(`title="${OPEN_CHAT_HINT}"`);
+    expect(html).toContain(`aria-description="${OPEN_CHAT_HINT}"`);
     expect(html).toContain('title="Write to Uno"');
     expect(html).not.toContain('role="radio"');
     // The quiet line: the model doing its work and its plan, never Sonnet.
