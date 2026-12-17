@@ -729,6 +729,10 @@ export interface RecordBotMessageItem {
   readonly sender: "user" | "bot";
   readonly text: string;
   readonly task_ids?: readonly string[];
+  /** Where it was said ("quick" = the quick bar on the Mac). */
+  readonly surface?: "quick";
+  /** Rich blocks kept with the message (e.g. `{ kind: "html", title, html }` for a picture drawn in the quick bar). */
+  readonly blocks?: ReadonlyArray<Readonly<Record<string, unknown>>>;
 }
 
 export interface RecordBotMessagesResponse {

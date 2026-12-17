@@ -149,7 +149,10 @@ export interface MacosComputerActionsController {
   readFrontmostApp: () => Promise<DesktopFrontmostAppInfo | null>;
   execute: (
     action: DesktopComputerAction,
-    options?: { readonly fallbackAppName?: string | null | undefined },
+    options?: {
+      readonly fallbackAppName?: string | null | undefined;
+      readonly userConfirmed?: boolean;
+    },
   ) => Promise<DesktopComputerActionResult>;
   clearAnnotations: () => void;
   hasActiveAnnotations: () => boolean;
@@ -440,7 +443,10 @@ export function createMacosComputerActionsController(options?: {
           : DEFAULT_ANNOTATION_DURATION_MS,
       ),
     );
-    const entry: { readonly win: BrowserWindow; readonly timer: ReturnType<typeof setTimeout> | null } = {
+    const entry: {
+      readonly win: BrowserWindow;
+      readonly timer: ReturnType<typeof setTimeout> | null;
+    } = {
       win,
       timer: setTimeout(() => {
         const idx = activeAnnotations.indexOf(entry);
@@ -478,7 +484,9 @@ export function createMacosComputerActionsController(options?: {
       const dist = Math.hypot(nowPoint.x - startPoint.x, nowPoint.y - startPoint.y);
       if (dist > EMERGENCY_MOUSE_DELTA_PX) {
         token.cancelled = true;
-        options?.log?.("[desktop] computer action aborted by mouse movement", { dist: Math.round(dist) });
+        options?.log?.("[desktop] computer action aborted by mouse movement", {
+          dist: Math.round(dist),
+        });
         return false;
       }
       await new Promise((resolve) => setTimeout(resolve, MOUSE_POLL_INTERVAL_MS));
@@ -802,7 +810,11 @@ export function createMacosComputerActionsController(options?: {
 
   async function execute(
     action: DesktopComputerAction,
-    execOptions?: { readonly fallbackAppName?: string | null | undefined },
+    execOptions?: {
+      readonly fallbackAppName?: string | null | undefined;
+      /** The person already tapped Run in the pill for this command (checked by the caller). */
+      readonly userConfirmed?: boolean;
+    },
   ): Promise<DesktopComputerActionResult> {
     if (process.platform !== "darwin") {
       return {
@@ -912,7 +924,10 @@ export function createMacosComputerActionsController(options?: {
       const cwd = resolveShellCwd(action.cwd);
       // The page already checked, but the main process does not take its word for it.
       const decision = classifyShellCommand(command, { cwd, home: OS.homedir() });
-      if (decision.kind !== "allow") {
+      if (decision.kind !== "allow" && execOptions?.userConfirmed === true) {
+        // One confirmation, not two: the person tapped Run in the pill for this command.
+        options?.log?.("[desktop] run_shell approved in the pill", { kind: decision.kind });
+      } else if (decision.kind !== "allow") {
         const confirm = options?.confirmShell ?? confirmShellCommandNatively;
         const approved = await confirm({ command, cwd, decision }).catch(() => false);
         options?.log?.("[desktop] run_shell needs approval", {
@@ -943,7 +958,9 @@ export function createMacosComputerActionsController(options?: {
         const firstLine = combined.split("\n")[0]?.slice(0, 140) ?? "";
         return {
           ok: true,
-          summary: firstLine ? `Ran \`${command}\`: ${firstLine}` : `Ran \`${command}\` (no output).`,
+          summary: firstLine
+            ? `Ran \`${command}\`: ${firstLine}`
+            : `Ran \`${command}\` (no output).`,
           ...(trimmedOutput ? { output: trimmedOutput } : {}),
           durationMs: Date.now() - startedAt,
         };
@@ -1094,9 +1111,7 @@ export function createMacosComputerActionsController(options?: {
         }
         return {
           ok: true,
-          summary: targetApp
-            ? `Typed into ${targetApp}.`
-            : "Typed into the active field.",
+          summary: targetApp ? `Typed into ${targetApp}.` : "Typed into the active field.",
           ...(targetApp ? { app: targetApp } : {}),
           durationMs: Date.now() - startedAt,
         };

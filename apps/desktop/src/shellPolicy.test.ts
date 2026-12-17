@@ -34,6 +34,16 @@ describe("shell policy (main process)", () => {
     expect(kind("git config --list")).toBe("confirm-sensitive");
   });
 
+  it("asks for whatever the pill's shared rule asks a tap for", () => {
+    // Reading files right in the home folder or outside it: the pill asks, so does main.
+    expect(kind("cat notes.txt", HOME)).toBe("confirm-sensitive");
+    expect(kind("cat /etc/hosts")).toBe("confirm-sensitive");
+    expect(kind("rg token secrets.json")).toBe("confirm-sensitive");
+    // Still silent: plain read-only commands.
+    expect(kind("pwd", HOME)).toBe("allow");
+    expect(kind("ls -la", HOME)).toBe("allow");
+  });
+
   it("denies by default anything that is not clearly read-only", () => {
     expect(kind("rm -rf build")).toBe("confirm-change");
     expect(kind("npm install")).toBe("confirm-change");

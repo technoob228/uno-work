@@ -15,6 +15,11 @@
  */
 import * as Path from "node:path";
 
+import {
+  isReadOnlyShellCommand,
+  shellCommandReadsPrivateFiles,
+} from "@t3tools/shared/jarvisShellPolicy";
+
 export type ShellPolicyDecision =
   | { readonly kind: "allow" }
   | { readonly kind: "confirm-sensitive"; readonly reason: string }
@@ -136,7 +141,9 @@ const SECRET_WORD_RE = /(secret|token|passw|private[-_]?key|api[-_]?key|keychain
 
 function splitSegments(command: string): string[] | null {
   const trimmed = command.trim();
-  if (!trimmed || trimmed.length > 600 || /[\0\r\n]/.test(trimmed)) return null;
+  if (!trimmed || trimmed.length > 600 || trimmed.includes("\0") || /[\r\n]/.test(trimmed)) {
+    return null;
+  }
   const segments: string[] = [];
   let current = "";
   let quote: "'" | '"' | null = null;
@@ -364,7 +371,23 @@ function classifySegment(segment: string, cwd: string, home: string): ShellPolic
   return { kind: "allow" };
 }
 
+/**
+ * The main process's verdict. It is this file's own check joined with the pill's
+ * shared rule (`@t3tools/shared/jarvisShellPolicy`): whatever the pill would ask a
+ * tap for, the main process asks for too, so a page that skips its check gains nothing.
+ */
 export function classifyShellCommand(
+  command: string,
+  context: { readonly cwd: string; readonly home: string },
+): ShellPolicyDecision {
+  const own = classifyOwn(command, context);
+  if (own.kind !== "allow" || isReadOnlyShellCommand(command, context.cwd)) return own;
+  return shellCommandReadsPrivateFiles(command, context.cwd)
+    ? { kind: "confirm-sensitive", reason: "it reads files in your home folder, settings or keys" }
+    : { kind: "confirm-change", reason: "it is not on the read-only list" };
+}
+
+function classifyOwn(
   command: string,
   context: { readonly cwd: string; readonly home: string },
 ): ShellPolicyDecision {

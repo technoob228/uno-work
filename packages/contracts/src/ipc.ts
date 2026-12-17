@@ -893,6 +893,11 @@ export type DesktopComputerAction =
       readonly reason?: string;
     };
 
+/** How a computer action was approved; never part of the action the model sends. */
+export interface DesktopComputerActionOptions {
+  readonly userConfirmed?: boolean;
+}
+
 export interface DesktopComputerPlan {
   readonly planId: string;
   readonly app?: string;
@@ -1076,11 +1081,22 @@ export interface DesktopSummonBridge {
   captureScreen: (mode?: DesktopSummonCaptureMode) => Promise<DesktopSummonCaptureResult>;
   openPermissionSettings: (kind: DesktopSummonPermissionKind) => Promise<boolean>;
   getFrontmostApp?: () => Promise<DesktopFrontmostAppInfo | null>;
-  executeComputerAction?: (action: DesktopComputerAction) => Promise<DesktopComputerActionResult>;
+  /**
+   * `userConfirmed` is set only by the pill's Run tap / Enter on the waiting step,
+   * never from model output: the main process then skips its own macOS dialog for
+   * that one command (it still checks the tap was a real input in the pill).
+   */
+  executeComputerAction?: (
+    action: DesktopComputerAction,
+    options?: DesktopComputerActionOptions,
+  ) => Promise<DesktopComputerActionResult>;
   cancelComputerAction?: () => Promise<void>;
   speak?: (text: string) => Promise<boolean>;
   speakStreamStart?: () => Promise<string>;
-  speakStreamDelta?: (input: { readonly sessionId: string; readonly delta: string }) => Promise<void>;
+  speakStreamDelta?: (input: {
+    readonly sessionId: string;
+    readonly delta: string;
+  }) => Promise<void>;
   speakStreamFinish?: (sessionId: string) => Promise<void>;
   stopSpeaking?: () => Promise<void>;
   logTelemetry?: (entry: DesktopJarvisTelemetryEntry) => Promise<void>;

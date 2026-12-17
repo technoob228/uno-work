@@ -15,6 +15,8 @@ export const UnoTranscribeAudioInput = Schema.Struct({
   audioBase64: TrimmedNonEmptyString.check(Schema.isMaxLength(UNO_TRANSCRIBE_MAX_BASE64_LENGTH)),
   mimeType: TrimmedNonEmptyString,
   fileName: Schema.optional(Schema.String),
+  /** ISO-639-1 hint ("ru", "en"); omitted = the model detects. */
+  language: Schema.optional(Schema.String),
 });
 export type UnoTranscribeAudioInput = typeof UnoTranscribeAudioInput.Type;
 

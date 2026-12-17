@@ -1,21 +1,42 @@
 /**
- * Compact frosted reply drawer beneath the Skydive Glass Pill:
- * shows the current question, streaming/finished reply (concise with smooth
- * scroll), rich cards, action step result, and a 1-click "Open in Uno Work" /
- * collapse footer.
+ * The reply under the Quick Bar pill — small and calm:
  *
- * `no-drag` area so text can be selected and scrolled cleanly.
+ *   what you said (one muted line)
+ *   live steps   ✓ Opened Chrome · ⟳ Going to mail.google.com
+ *   the bot's reply in compact type, at most ~5 lines, then More / Open in Uno Work
+ *   one honest result line ("Opened Gmail — it asks you to sign in…")
+ *
+ * When the pill opens again, the previous reply waits as a one-line "Last"
+ * chip (`SummonLastReplyChip`) instead of the whole conversation.
  *
  * @module components/uno2/SummonReplyPane
  */
 import type { DesktopSummonBridge } from "@t3tools/contracts";
-import { ArrowUpRightIcon, CheckIcon, ChevronUpIcon, SparklesIcon } from "lucide-react";
-import type { ReactNode, RefObject, UIEventHandler } from "react";
+import {
+  ArrowUpRightIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  CircleAlertIcon,
+  HistoryIcon,
+  LoaderCircleIcon,
+  SparklesIcon,
+  XIcon,
+} from "lucide-react";
+import {
+  type RefObject,
+  type UIEventHandler,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
+import { cn } from "~/lib/utils";
 import type { BotChoiceCard, BotChoiceOption, BotMessage, BotTask } from "../../uno2/types";
 import { BotCards } from "./BotCards";
-import { BotMessageContent, withContentKeys } from "./BotMessageContent";
-import type { JarvisContextTurn, JarvisRichCard } from "./jarvisContract";
+import type { JarvisRichCard } from "./jarvisContract";
+import type { SummonStepView } from "./SummonActions";
+import { SummonCompactText } from "./SummonCompactText";
 import { SummonRichCards } from "./SummonRichCards";
 import { TextAction } from "./uno2Layout";
 
@@ -31,39 +52,166 @@ export interface SummonReplyVisual {
 }
 
 export interface DirectReplyState {
+  /** The answer: the real bot's reply (or the fast model's when no bot is reachable). */
   readonly text: string;
   readonly model: string;
-  readonly transcript?: string;
-  readonly prompt?: string;
-  readonly streaming?: boolean;
-  readonly sttMs?: number | null;
-  readonly ttftMs?: number | null;
-  readonly totalMs?: number | null;
-  readonly delegatedBotId?: string;
-  readonly delegatedBotName?: string;
-  readonly actionSummary?: string;
-  readonly cards?: readonly JarvisRichCard[];
-  readonly visuals?: readonly SummonReplyVisual[];
+  readonly transcript?: string | undefined;
+  readonly prompt?: string | undefined;
+  /** The router's instant phrase ("Открываю почту…") — shown until there is an answer. */
+  readonly phrase?: string | undefined;
+  /** Live status from the bot ("Checking the board…"). */
+  readonly status?: string | undefined;
+  readonly fromBot?: boolean | undefined;
+  readonly streaming?: boolean | undefined;
+  /** Press → first microphone frame of the take (0 with a warm mic). */
+  readonly micMs?: number | undefined;
+  readonly sttMs?: number | null | undefined;
+  readonly ttftMs?: number | null | undefined;
+  readonly totalMs?: number | null | undefined;
+  readonly delegatedBotId?: string | undefined;
+  readonly delegatedBotName?: string | undefined;
+  readonly steps?: readonly SummonStepView[] | undefined;
+  /** One honest line about what the hands did. */
+  readonly resultLine?: string | undefined;
+  readonly cards?: readonly JarvisRichCard[] | undefined;
+  readonly visuals?: readonly SummonReplyVisual[] | undefined;
 }
 
-function stripActionRecord(text: string): string {
-  return text.replace(/\s*\[Executed on Mac:[^\]]*\]/g, "").trim() || text;
+/** ~5 lines of 13.5 px × 1.45. */
+const CLAMP_PX = 98;
+
+function normalize(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
 }
 
-function QuestionLine(props: {
+function firstLine(text: string): string {
+  return (
+    text
+      .split("\n")
+      .find((l) => l.trim())
+      ?.trim() ?? ""
+  );
+}
+
+/** Collapses the reply into the "Last" chip whenever the pill hides; a new turn opens it again. */
+export function useSummonReplyCollapse(
+  summonBridge: DesktopSummonBridge | undefined,
+  turnInFlight: boolean,
+): { readonly collapsed: boolean; readonly expand: () => void; readonly collapse: () => void } {
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    if (!summonBridge) return;
+    return summonBridge.onEvent((event) => {
+      if (event.type === "hide") setCollapsed(true);
+    });
+  }, [summonBridge]);
+  useEffect(() => {
+    if (turnInFlight) setCollapsed(false);
+  }, [turnInFlight]);
+  return { collapsed, expand: () => setCollapsed(false), collapse: () => setCollapsed(true) };
+}
+
+/** One line under the pill: the previous reply, tap to open it. */
+export function SummonLastReplyChip(props: {
   readonly text: string;
-  readonly testId?: string;
-  readonly action?: ReactNode;
+  readonly onExpand: () => void;
+  readonly onDismiss: () => void;
 }) {
   return (
-    <div className="flex items-baseline gap-2">
-      <p
-        className="min-w-0 flex-1 text-xs leading-snug font-medium text-muted-foreground [overflow-wrap:anywhere]"
-        data-testid={props.testId}
+    <div className="flex items-center gap-1 px-3 pb-1.5" data-testid="summon-last-reply">
+      <TextAction
+        className="min-w-0 flex-1 justify-start gap-1.5 py-0.5 text-start font-normal"
+        onClick={props.onExpand}
+        title="Show the last reply"
       >
-        {props.text}
-      </p>
-      {props.action}
+        <HistoryIcon className="shrink-0" />
+        <span className="min-w-0 truncate">
+          <span className="text-foreground/80">Last:</span> {props.text}
+        </span>
+      </TextAction>
+      <TextAction aria-label="Clear the last reply" onClick={props.onDismiss} className="px-1">
+        <XIcon />
+      </TextAction>
+    </div>
+  );
+}
+
+/** Text of the reply for the "Last" chip. */
+export function lastReplyLine(
+  reply: DirectReplyState | null,
+  botMessages: readonly BotMessage[],
+): string {
+  const text = reply?.text || reply?.resultLine || botMessages.at(-1)?.text || reply?.phrase || "";
+  return firstLine(text).slice(0, 160);
+}
+
+function StepList(props: { readonly steps: readonly SummonStepView[] }) {
+  if (props.steps.length === 0) return null;
+  return (
+    <ol
+      className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground"
+      data-testid="summon-steps"
+    >
+      {props.steps.map((step, index) => (
+        <li key={step.id} className="flex min-w-0 items-center gap-1" data-state={step.state}>
+          {index > 0 ? (
+            <span aria-hidden className="text-muted-foreground/50">
+              ·
+            </span>
+          ) : null}
+          {step.state === "done" ? (
+            <CheckIcon className="size-3 shrink-0 text-primary" />
+          ) : step.state === "failed" ? (
+            <CircleAlertIcon className="size-3 shrink-0 text-destructive" />
+          ) : (
+            <LoaderCircleIcon
+              className={cn(
+                "size-3 shrink-0",
+                step.state === "running" && "animate-spin text-primary",
+              )}
+            />
+          )}
+          <span className={cn("max-w-60 truncate", step.state === "running" && "text-foreground")}>
+            {step.label}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** ~5 lines, then "More"; the full thread is one tap away in the footer ("Open in Uno Work"). */
+function ClampedText(props: { readonly text: string; readonly streaming: boolean }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [overflows, setOverflows] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el) setOverflows(el.scrollHeight > CLAMP_PX + 4);
+  }, [props.text]);
+  const clamp = !expanded && overflows;
+  return (
+    <div>
+      <div
+        ref={ref}
+        style={clamp ? { maxHeight: CLAMP_PX } : undefined}
+        className={cn("summon-reply-text overflow-hidden", clamp && "summon-fade-bottom")}
+      >
+        <SummonCompactText
+          text={props.text}
+          className="text-[0.84375rem] leading-[1.45] text-foreground"
+        />
+      </div>
+      {clamp && !props.streaming ? (
+        <TextAction
+          className="mt-0.5"
+          onClick={() => setExpanded(true)}
+          data-testid="summon-reply-more"
+        >
+          <ChevronDownIcon />
+          More
+        </TextAction>
+      ) : null}
     </div>
   );
 }
@@ -72,7 +220,6 @@ export function SummonReplyPane(props: {
   readonly scrollRef: RefObject<HTMLDivElement | null>;
   readonly onScroll?: UIEventHandler<HTMLDivElement>;
   readonly maxHeightPx: number;
-  readonly priorTurns: readonly JarvisContextTurn[];
   readonly directReply: DirectReplyState | null;
   readonly exchangeUserMessage: BotMessage | null;
   readonly exchangeBotMessages: readonly BotMessage[];
@@ -87,19 +234,43 @@ export function SummonReplyPane(props: {
     text: string,
     options?: { readonly forceBotDirect?: boolean },
   ) => Promise<void>;
-  readonly onClearDirectReply: () => void;
   readonly onCollapse?: () => void;
 }) {
-  const { directReply, priorTurns } = props;
-  // Keep drawer concise: at most one brief prior exchange trail when helpful.
-  const visiblePriorTurns = priorTurns.slice(-2);
-  const question = directReply ? (directReply.transcript ?? directReply.prompt ?? null) : null;
-  const openTargetBotId = directReply?.delegatedBotId ?? props.activeBotId;
-  const timings = directReply
+  const reply = props.directReply;
+  const question = reply
+    ? (reply.transcript ?? reply.prompt ?? null)
+    : (props.exchangeUserMessage?.text ?? null);
+  const openTargetBotId = reply?.delegatedBotId ?? props.activeBotId;
+  const openWork =
+    openTargetBotId && props.summonBridge
+      ? () => void props.summonBridge?.openInMainWindow(openTargetBotId)
+      : undefined;
+  const replyText = reply?.text?.trim() ?? "";
+  // The bot's reply is already shown above; later messages and cards still appear.
+  const extraBotMessages = props.exchangeBotMessages.filter(
+    (msg) => !replyText || normalize(msg.text) !== normalize(replyText),
+  );
+  const dupCards = props.exchangeBotMessages.filter(
+    (msg) =>
+      replyText &&
+      normalize(msg.text) === normalize(replyText) &&
+      msg.cards &&
+      msg.cards.length > 0,
+  );
+  // While working: the router's first phrase or a status, shimmering. Once done,
+  // the phrase stays only if nothing better replaced it (bot text, result line).
+  const waitingLine =
+    reply && !replyText && reply.streaming ? (reply.status ?? reply.phrase ?? "Thinking…") : "";
+  const settledPhrase =
+    reply && !replyText && !reply.streaming && !reply.resultLine
+      ? (reply.phrase?.trim() ?? "")
+      : "";
+  const timings = reply
     ? [
-        typeof directReply.sttMs === "number" ? `STT ${directReply.sttMs}ms` : null,
-        typeof directReply.ttftMs === "number" ? `first ${directReply.ttftMs}ms` : null,
-        typeof directReply.totalMs === "number" ? `${directReply.totalMs}ms` : null,
+        typeof reply.micMs === "number" ? `mic ${reply.micMs}ms` : null,
+        typeof reply.sttMs === "number" ? `STT ${reply.sttMs}ms` : null,
+        typeof reply.ttftMs === "number" ? `first ${reply.ttftMs}ms` : null,
+        typeof reply.totalMs === "number" ? `${reply.totalMs}ms` : null,
       ]
         .filter(Boolean)
         .join(" · ")
@@ -110,153 +281,117 @@ export function SummonReplyPane(props: {
       ref={props.scrollRef}
       onScroll={props.onScroll}
       style={{ maxHeight: props.maxHeightPx }}
-      className="summon-scroll overflow-y-auto overscroll-contain px-3.5 pt-2.5 pb-2.5 select-text"
+      className="summon-scroll flex flex-col gap-1.5 overflow-y-auto overscroll-contain px-3.5 pt-2 pb-2.5 select-text"
       data-testid="summon-reply-pane"
     >
-      {visiblePriorTurns.length > 0 ? (
-        <div className="mb-2.5 flex flex-col gap-1 opacity-55" data-testid="summon-history-turns">
-          {withContentKeys(visiblePriorTurns, (t) => `${t.role}:${t.text}`).map(
-            ({ key, item: turn }) =>
-              turn.role === "user" ? (
-                <p key={key} className="truncate text-2xs font-medium text-muted-foreground">
-                  {turn.text}
-                </p>
-              ) : (
-                <p
-                  key={key}
-                  className="line-clamp-2 text-2xs leading-relaxed text-foreground [overflow-wrap:anywhere]"
-                >
-                  {stripActionRecord(turn.text)}
-                </p>
-              ),
-          )}
-        </div>
-      ) : null}
-
-      {directReply ? (
-        <div className="group/reply flex flex-col gap-1.5" data-testid="summon-direct-reply">
-          {question ? (
-            <QuestionLine
-              text={question}
-              testId="summon-user-bubble"
-              action={
-                !directReply.streaming && !directReply.delegatedBotId && props.activeBotName ? (
-                  <TextAction
-                    className="shrink-0 opacity-0 transition-opacity group-hover/reply:opacity-100 focus-visible:opacity-100"
-                    onClick={() => {
-                      props.onClearDirectReply();
-                      void props.onSendFollowUp(question, { forceBotDirect: true });
-                    }}
-                  >
-                    Ask {props.activeBotName}
-                  </TextAction>
-                ) : null
-              }
-            />
-          ) : null}
-
-          {directReply.text ? (
-            <div className="summon-reply-text text-[0.8125rem] leading-relaxed text-foreground">
-              <BotMessageContent text={directReply.text} />
-            </div>
-          ) : null}
-
-          {directReply.visuals && directReply.visuals.length > 0 ? (
-            <div className="flex flex-col gap-2" data-testid="summon-reply-visuals">
-              {directReply.visuals.map((visual) => (
-                <div
-                  key={visual.id}
-                  className="overflow-hidden rounded-xl border border-border/70 bg-background/60"
-                  data-testid={`summon-visual-${visual.id}`}
-                >
-                  <div className="flex items-center gap-1.5 border-b border-border/50 px-2.5 py-1 text-2xs">
-                    <SparklesIcon className="size-3 shrink-0 text-primary" />
-                    <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-                      {visual.title}
-                    </span>
-                    {!visual.loading && !visual.error && props.summonBridge?.showVisualInMainWindow ? (
-                      <TextAction
-                        onClick={() => {
-                          void props.summonBridge?.showVisualInMainWindow?.({
-                            id: visual.id,
-                            botId: visual.botId,
-                            kind: visual.kind,
-                            title: visual.title,
-                            ...(visual.imageUrl ? { imageUrl: visual.imageUrl } : {}),
-                            ...(visual.html ? { html: visual.html } : {}),
-                            openWork: true,
-                            createdAt: new Date().toISOString(),
-                          });
-                        }}
-                        data-testid={`summon-visual-open-${visual.id}`}
-                      >
-                        <ArrowUpRightIcon className="size-3" />
-                        Open in Uno Work
-                      </TextAction>
-                    ) : null}
-                  </div>
-                  {visual.loading ? (
-                    <div className="flex h-24 items-center justify-center px-3 text-xs text-muted-foreground">
-                      <span className="animate-pulse">Drawing visual…</span>
-                    </div>
-                  ) : visual.error ? (
-                    <p className="px-2.5 py-2 text-2xs text-destructive">{visual.error}</p>
-                  ) : visual.kind === "image" && visual.imageUrl ? (
-                    <div className="flex max-h-44 items-center justify-center bg-muted/25 p-1.5">
-                      <img
-                        src={visual.imageUrl}
-                        alt={visual.title}
-                        className="max-h-40 w-auto rounded-lg object-contain"
-                      />
-                    </div>
-                  ) : visual.html ? (
-                    <iframe
-                      title={visual.title}
-                      sandbox=""
-                      srcDoc={visual.html}
-                      className="h-36 w-full border-0 bg-background"
-                    />
-                  ) : null}
-                </div>
-              ))}
-            </div>
-          ) : null}
-
-          {directReply.cards && directReply.cards.length > 0 ? (
-            <SummonRichCards
-              cards={directReply.cards}
-              busy={props.busy}
-              onChooseOption={(answer) => {
-                void props.onSendFollowUp(answer);
-              }}
-            />
-          ) : null}
-
-          {directReply.actionSummary ? (
-            <p
-              className="flex items-center gap-1.5 text-2xs text-muted-foreground"
-              data-testid="summon-action-result"
-            >
-              <CheckIcon className="size-3 shrink-0 text-primary" />
-              <span className="min-w-0 truncate">{directReply.actionSummary}</span>
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-
-      {props.exchangeUserMessage && !directReply ? (
-        <div className="mb-1">
-          <QuestionLine text={props.exchangeUserMessage.text} />
-        </div>
-      ) : null}
-
-      {props.exchangeBotMessages.map((msg) => (
-        <div
-          key={msg.id}
-          className="mt-1.5 text-[0.8125rem] leading-relaxed text-foreground first:mt-0"
-          data-testid={`summon-bot-reply-${msg.id}`}
+      {question ? (
+        <p
+          className="truncate text-xs text-muted-foreground"
+          title={question}
+          data-testid="summon-user-bubble"
         >
-          {msg.text ? <BotMessageContent text={msg.text} /> : null}
+          {question}
+        </p>
+      ) : null}
+
+      {waitingLine ? (
+        <p
+          className="summon-shimmer truncate text-[0.84375rem] leading-[1.45]"
+          data-testid="summon-phrase"
+        >
+          {waitingLine}
+        </p>
+      ) : null}
+
+      {reply?.steps && reply.steps.length > 0 ? <StepList steps={reply.steps} /> : null}
+
+      {replyText || settledPhrase ? (
+        <div data-testid="summon-direct-reply">
+          <ClampedText text={replyText || settledPhrase} streaming={Boolean(reply?.streaming)} />
+        </div>
+      ) : null}
+
+      {reply?.resultLine ? (
+        <p
+          className="text-[0.84375rem] leading-[1.45] font-medium text-foreground"
+          data-testid="summon-action-result"
+        >
+          {reply.resultLine}
+        </p>
+      ) : null}
+
+      {reply?.visuals && reply.visuals.length > 0 ? (
+        <div className="flex flex-col gap-1.5" data-testid="summon-reply-visuals">
+          {reply.visuals.map((visual) => (
+            <div
+              key={visual.id}
+              className="overflow-hidden rounded-xl border border-border/70"
+              data-testid={`summon-visual-${visual.id}`}
+            >
+              <div className="flex items-center gap-1.5 px-2.5 py-1 text-xs">
+                <SparklesIcon className="size-3 shrink-0 text-primary" />
+                <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                  {visual.title}
+                </span>
+                {!visual.loading && !visual.error && props.summonBridge?.showVisualInMainWindow ? (
+                  <TextAction
+                    onClick={() => {
+                      void props.summonBridge?.showVisualInMainWindow?.({
+                        id: visual.id,
+                        botId: visual.botId,
+                        kind: visual.kind,
+                        title: visual.title,
+                        ...(visual.imageUrl ? { imageUrl: visual.imageUrl } : {}),
+                        ...(visual.html ? { html: visual.html } : {}),
+                        openWork: true,
+                        createdAt: new Date().toISOString(),
+                      });
+                    }}
+                    data-testid={`summon-visual-open-${visual.id}`}
+                  >
+                    <ArrowUpRightIcon />
+                    Open in Uno Work
+                  </TextAction>
+                ) : null}
+              </div>
+              {visual.loading ? (
+                <p className="summon-shimmer px-2.5 pb-2 text-xs">Drawing…</p>
+              ) : visual.error ? (
+                <p className="px-2.5 pb-2 text-xs text-destructive">
+                  Couldn't draw it: {visual.error}
+                </p>
+              ) : visual.kind === "image" && visual.imageUrl ? (
+                <img
+                  src={visual.imageUrl}
+                  alt={visual.title}
+                  className="max-h-40 w-full object-contain"
+                />
+              ) : visual.html ? (
+                <iframe
+                  title={visual.title}
+                  sandbox=""
+                  srcDoc={visual.html}
+                  className="h-32 w-full border-0"
+                />
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {reply?.cards && reply.cards.length > 0 ? (
+        <SummonRichCards
+          cards={reply.cards}
+          busy={props.busy}
+          onChooseOption={(answer) => void props.onSendFollowUp(answer)}
+        />
+      ) : null}
+
+      {[...dupCards, ...extraBotMessages].map((msg) => (
+        <div key={msg.id} data-testid={`summon-bot-reply-${msg.id}`}>
+          {extraBotMessages.includes(msg) && msg.text ? (
+            <ClampedText text={msg.text} streaming={false} />
+          ) : null}
           {msg.cards && msg.cards.length > 0 ? (
             <BotCards
               cards={msg.cards}
@@ -270,17 +405,15 @@ export function SummonReplyPane(props: {
         </div>
       ))}
 
-      {!directReply?.streaming ? (
-        <div className="mt-2 flex items-center gap-2.5 pt-1 text-2xs text-muted-foreground">
-          {directReply?.delegatedBotName ? (
-            <span>Passed to {directReply.delegatedBotName}</span>
+      {!reply?.streaming &&
+      (replyText || settledPhrase || reply?.resultLine || extraBotMessages.length > 0) ? (
+        <div className="flex items-center gap-3 pt-0.5 text-xs text-muted-foreground">
+          {reply?.delegatedBotName && reply.delegatedBotName !== props.activeBotName ? (
+            <span>Passed to {reply.delegatedBotName}</span>
           ) : null}
-          {openTargetBotId && props.summonBridge ? (
-            <TextAction
-              onClick={() => void props.summonBridge?.openInMainWindow(openTargetBotId)}
-              data-testid="summon-drawer-open-work"
-            >
-              <ArrowUpRightIcon className="size-3" />
+          {openWork ? (
+            <TextAction onClick={openWork} data-testid="summon-drawer-open-work">
+              <ArrowUpRightIcon />
               Open in Uno Work
             </TextAction>
           ) : null}
@@ -295,8 +428,7 @@ export function SummonReplyPane(props: {
               onClick={props.onCollapse}
               data-testid="summon-collapse-reply"
             >
-              <ChevronUpIcon className="size-3" />
-              Collapse
+              Hide
             </TextAction>
           ) : null}
         </div>

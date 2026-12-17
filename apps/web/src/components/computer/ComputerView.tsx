@@ -55,6 +55,7 @@ import { useUnoAiArrivals } from "../../unoai/useUnoAiArrivals";
 import { useSidebarDRailVisible } from "../sidebar/sidebarDState";
 import { SidebarShowButton } from "../sidebar/SidebarShowButton";
 import { useDevMode } from "../../devMode";
+import { useFeatureFlag } from "../../hooks/useFeatureFlags";
 
 /** What `/computer` (and `/` in Work 2.0) accepts: `routes/_chat.computer.tsx`. */
 interface HomeRouteSearch {

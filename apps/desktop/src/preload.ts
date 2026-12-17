@@ -158,13 +158,18 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     openPermissionSettings: (kind) =>
       ipcRenderer.invoke(SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL, kind),
     getFrontmostApp: () => ipcRenderer.invoke(SUMMON_GET_FRONTMOST_APP_CHANNEL),
-    executeComputerAction: (action) =>
-      ipcRenderer.invoke(SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL, action),
+    executeComputerAction: (action, options) =>
+      ipcRenderer.invoke(
+        SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL,
+        action,
+        options?.userConfirmed === true ? { userConfirmed: true } : undefined,
+      ),
     cancelComputerAction: () => ipcRenderer.invoke(SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL),
     speak: (text) => ipcRenderer.invoke(SUMMON_SPEAK_CHANNEL, text),
     speakStreamStart: () => ipcRenderer.invoke(SUMMON_SPEAK_STREAM_START_CHANNEL),
     speakStreamDelta: (input) => ipcRenderer.invoke(SUMMON_SPEAK_STREAM_DELTA_CHANNEL, input),
-    speakStreamFinish: (sessionId) => ipcRenderer.invoke(SUMMON_SPEAK_STREAM_FINISH_CHANNEL, sessionId),
+    speakStreamFinish: (sessionId) =>
+      ipcRenderer.invoke(SUMMON_SPEAK_STREAM_FINISH_CHANNEL, sessionId),
     stopSpeaking: () => ipcRenderer.invoke(SUMMON_STOP_SPEAKING_CHANNEL),
     logTelemetry: (entry) => ipcRenderer.invoke(SUMMON_LOG_TELEMETRY_CHANNEL, entry),
     reportReadyMetric: (openMs) => ipcRenderer.invoke(SUMMON_REPORT_READY_METRIC_CHANNEL, openMs),

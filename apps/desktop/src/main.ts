@@ -2686,7 +2686,10 @@ function registerIpcHandlers(): void {
     const height = rec ? Number(rec.height) : Number.NaN;
     const width = rec && rec.width !== undefined ? Number(rec.width) : undefined;
     if (Number.isFinite(height)) {
-      getSummonController().resize(height, width !== undefined && Number.isFinite(width) ? width : undefined);
+      getSummonController().resize(
+        height,
+        width !== undefined && Number.isFinite(width) ? width : undefined,
+      );
     }
   });
 
@@ -2704,18 +2707,21 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.removeHandler(SUMMON_OPEN_IN_MAIN_CHANNEL);
-  handleTrustedIpc(SUMMON_OPEN_IN_MAIN_CHANNEL, async (_event, rawBotId: unknown, rawOpts?: unknown) => {
-    if (typeof rawBotId === "string" && rawBotId.trim().length > 0) {
-      const opts =
-        typeof rawOpts === "object" && rawOpts !== null
-          ? (rawOpts as { focus?: unknown; keepOverlayOpen?: unknown })
-          : null;
-      getSummonController().openInMainWindow(rawBotId.trim(), {
-        ...(opts?.focus === "chat" || opts?.focus === "panel" ? { focus: opts.focus } : {}),
-        ...(opts?.keepOverlayOpen === true ? { keepOverlayOpen: true } : {}),
-      });
-    }
-  });
+  handleTrustedIpc(
+    SUMMON_OPEN_IN_MAIN_CHANNEL,
+    async (_event, rawBotId: unknown, rawOpts?: unknown) => {
+      if (typeof rawBotId === "string" && rawBotId.trim().length > 0) {
+        const opts =
+          typeof rawOpts === "object" && rawOpts !== null
+            ? (rawOpts as { focus?: unknown; keepOverlayOpen?: unknown })
+            : null;
+        getSummonController().openInMainWindow(rawBotId.trim(), {
+          ...(opts?.focus === "chat" || opts?.focus === "panel" ? { focus: opts.focus } : {}),
+          ...(opts?.keepOverlayOpen === true ? { keepOverlayOpen: true } : {}),
+        });
+      }
+    },
+  );
 
   ipcMain.removeHandler(SUMMON_SHOW_VISUAL_IN_MAIN_CHANNEL);
   handleTrustedIpc(SUMMON_SHOW_VISUAL_IN_MAIN_CHANNEL, async (_event, rawPayload: unknown) => {
@@ -2732,7 +2738,8 @@ function registerIpcHandlers(): void {
 
   ipcMain.removeHandler(SUMMON_OPEN_SETTINGS_CHANNEL);
   handleTrustedIpc(SUMMON_OPEN_SETTINGS_CHANNEL, async (_event, rawSection: unknown) => {
-    const section = typeof rawSection === "string" && rawSection.trim() ? rawSection.trim() : undefined;
+    const section =
+      typeof rawSection === "string" && rawSection.trim() ? rawSection.trim() : undefined;
     getSummonController().openSettings(section);
   });
 
@@ -2768,14 +2775,24 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.removeHandler(SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL);
-  handleTrustedIpc(SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL, async (_event, rawAction: unknown) => {
-    if (!rawAction || typeof rawAction !== "object") {
-      return { ok: false, reason: "failed", message: "Invalid computer action payload." };
-    }
-    return getSummonController().executeComputerAction(
-      rawAction as Parameters<ReturnType<typeof getSummonController>["executeComputerAction"]>[0],
-    );
-  });
+  handleTrustedIpc(
+    SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL,
+    async (event, rawAction: unknown, rawOptions: unknown) => {
+      if (!rawAction || typeof rawAction !== "object") {
+        return { ok: false, reason: "failed", message: "Invalid computer action payload." };
+      }
+      // Only the literal `true` from the pill's tap handler counts; the controller also
+      // checks it came from the pill window right after a real click / key there.
+      const userConfirmed =
+        typeof rawOptions === "object" &&
+        rawOptions !== null &&
+        (rawOptions as { userConfirmed?: unknown }).userConfirmed === true;
+      return getSummonController().executeComputerAction(
+        rawAction as Parameters<ReturnType<typeof getSummonController>["executeComputerAction"]>[0],
+        { userConfirmed, sender: event.sender },
+      );
+    },
+  );
 
   ipcMain.removeHandler(SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL);
   handleTrustedIpc(SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL, async () => {
@@ -3041,14 +3058,16 @@ function configureScreenRecording(): void {
     permission === "microphone" ||
     permission === "mediaKeySystem";
 
-  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
-    if (isOwnMediaPermission(permission)) {
-      const origin = details?.requestingUrl || webContents.getURL();
-      callback(isOwnAppOrigin(origin));
-      return;
-    }
-    callback(true);
-  });
+  session.defaultSession.setPermissionRequestHandler(
+    (webContents, permission, callback, details) => {
+      if (isOwnMediaPermission(permission)) {
+        const origin = details?.requestingUrl || webContents.getURL();
+        callback(isOwnAppOrigin(origin));
+        return;
+      }
+      callback(true);
+    },
+  );
   session.defaultSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
     if (isOwnMediaPermission(permission)) {
       return isOwnAppOrigin(requestingOrigin);

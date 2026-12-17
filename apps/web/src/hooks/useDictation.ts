@@ -21,6 +21,7 @@ import {
 } from "@t3tools/contracts";
 
 import { readLocalApi } from "../localApi";
+import { rememberDictationLanguage, resolveDictationLanguageHint } from "./dictationLanguage";
 import {
   type DictationDraft,
   dictationErrorMessage,
@@ -179,7 +180,7 @@ export function useDictation(callbacks: {
   readonly onRecordedClip?: (clip: RecordedAudioClip) => void;
   /** Optional live normalized 0..1 microphone RMS level callback. */
   readonly onLevel?: (level: number) => void;
-  /** Optional ISO-639-1 language hint (omit for automatic bilingual detection). */
+  /** ISO-639-1 hint; omitted = the hint from recent takes / locale (`resolveDictationLanguageHint`). */
   readonly language?: string | undefined;
   /** Known macOS microphone permission status for synchronous 0ms deny detection. */
   readonly micPermissionStatus?:
@@ -247,15 +248,18 @@ export function useDictation(callbacks: {
         if (!api) {
           throw new Error("Local backend API is unavailable.");
         }
+        const language = callbacksRef.current.language?.trim() || resolveDictationLanguageHint();
         const result = await api.server.transcribeAudio({
           audioBase64: clip.audioBase64,
           mimeType: clip.mimeType,
           fileName: clip.fileName,
+          ...(language ? { language } : {}),
         });
         const text = result.text.trim();
         if (text.length === 0) {
           throw new Error("No speech was recognized.");
         }
+        rememberDictationLanguage(text);
         keepFailed(null);
         callbacksRef.current.onTranscript(text, clip.captured);
       } catch (error) {
@@ -293,6 +297,7 @@ export function useDictation(callbacks: {
         return;
       }
       keepFailed(null);
+      rememberDictationLanguage(cleaned);
       callbacksRef.current.onTranscript(cleaned, take.capturedAtStart);
     },
     [keepFailed],
@@ -587,7 +592,8 @@ export function useDictation(callbacks: {
         }
       };
 
-      const language = callbacksRef.current.language?.trim();
+      // A language hint helps short phrases; without one the model detects.
+      const language = callbacksRef.current.language?.trim() || resolveDictationLanguageHint();
       take.streamPromise = api.server
         .streamTranscribeAudio(
           {

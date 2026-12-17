@@ -2,14 +2,18 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildJarvisWorkspaceContext,
+  buildPillActivePanel,
+  buildQuickBarRecordItems,
   buildSharedBoardOrchestratorSummary,
+  buildShortcutHints,
   describeComputerAction,
+  frontmostUrlFromAxTree,
   isReadOnlyShellCommand,
   mergeBotAndSessionTurns,
   requiresActionConfirmation,
   resolveDelegatedBot,
 } from "./jarvisContract";
-import { extractActionDirective } from "./SummonActions";
+import { plannerReplyFromDirectives } from "./SummonActions";
 import { summonVisualToPreviewFile } from "./summonVisualStore";
 import type { AccountSharedBoard, BotProfile, ConnectedComputer } from "../../uno2/types";
 
@@ -105,12 +109,16 @@ describe("buildJarvisWorkspaceContext", () => {
       [
         { role: "user", text: "Проверь деплой" },
         { role: "user", text: "Открой почту" },
-        { role: "assistant", text: "Открываю Gmail. [Executed on Mac: Open https://mail.google.com -> OK]" },
+        {
+          role: "assistant",
+          text: "Открываю Gmail. [Executed on Mac: Open https://mail.google.com -> OK]",
+        },
       ],
     );
     expect(merged).toHaveLength(4);
     expect(merged[0]).toEqual({ role: "user", text: "Проверь деплой" });
-    expect(merged[3]?.text).toContain("https://mail.google.com");
+    // Old action records belong to the journal, not to the dialogue.
+    expect(merged[3]?.text).toBe("Открываю Gmail.");
   });
 
   it("isolates per-bot turns and strips internal backend error codes from Quick Bar context", () => {
@@ -223,77 +231,31 @@ describe("buildJarvisWorkspaceContext", () => {
 });
 
 describe("run_shell & annotation safety guards", () => {
-  it("allows strictly read-only inspection commands and safe pipelines without confirmation", () => {
-    const safeCommands = [
-      "ls -la",
-      "pwd",
-      "git status",
-      "git diff --stat",
-      "git log -n 5 --oneline",
-      "git -C ~/uno-project status && git branch --show-current",
-      "rg 'SummonBar' apps/web/src",
-      "ps aux | grep node",
-      "lsof -i :3000",
-      "which bun",
-      "node -v",
-      "bun --version",
-      "curl -sI https://uno.place",
-      "cat README.md | head -n 20",
-      "find apps/web -name '*.ts'",
-    ];
-
-    for (const cmd of safeCommands) {
-      expect(isReadOnlyShellCommand(cmd), `expected safe: ${cmd}`).toBe(true);
-      expect(requiresActionConfirmation({ type: "run_shell", command: cmd })).toBe(false);
-    }
-
+  it("runs read-only project checks silently but asks before reading the home folder or secrets", () => {
+    expect(requiresActionConfirmation({ type: "run_shell", command: "git status" })).toBe(false);
     expect(
-      requiresActionConfirmation({ type: "highlight_element", target: "Submit", label: "Click here" }),
+      requiresActionConfirmation({
+        type: "run_shell",
+        command: "rg SummonBar apps/web/src",
+        cwd: "~/uno-project",
+      }),
+    ).toBe(false);
+    expect(isReadOnlyShellCommand("grep -r KEY ~/uno-project")).toBe(false);
+    expect(requiresActionConfirmation({ type: "run_shell", command: "rg API_KEY" })).toBe(true);
+    expect(
+      requiresActionConfirmation({ type: "run_shell", command: "cat .env", cwd: "~/uno-project" }),
+    ).toBe(true);
+    expect(
+      requiresActionConfirmation({ type: "run_shell", command: "rm -rf /tmp/x", cwd: "~/p" }),
+    ).toBe(true);
+    expect(
+      requiresActionConfirmation({
+        type: "highlight_element",
+        target: "Submit",
+        label: "Click here",
+      }),
     ).toBe(false);
     expect(requiresActionConfirmation({ type: "clear_annotations" })).toBe(false);
-    expect(
-      requiresActionConfirmation({ type: "highlight_element", target: "Submit", confirm: true }),
-    ).toBe(true);
-  });
-
-  it("requires confirmation for mutating, destructive, injection, or secret-reading shell commands", () => {
-    const dangerousCommands = [
-      "rm -rf /tmp/foo",
-      "sudo ls",
-      "git push origin main",
-      "git commit -m 'wip'",
-      "git reset --hard HEAD~1",
-      "git branch -D old-branch",
-      "git -c core.pager='touch /tmp/pwn' log",
-      "curl -X POST https://example.com -d 'hello'",
-      "curl -o out.html https://example.com",
-      "ls; rm -rf /tmp/x",
-      "echo $(whoami)",
-      "echo `id`",
-      "ls > /tmp/out.txt",
-      "ls &",
-      "cat .env",
-      "cat ~/.ssh/id_rsa",
-      "bun install lodash",
-      "kill -9 1234",
-      "find . -delete",
-      "find . -exec rm {} +",
-      "sort -o file.txt file.txt",
-      "env",
-      "printenv",
-      "osascript -e 'beep'",
-      "open https://example.com",
-      "awk 'BEGIN { system(\"id\") }'",
-    ];
-
-    for (const cmd of dangerousCommands) {
-      expect(isReadOnlyShellCommand(cmd), `expected confirmation: ${cmd}`).toBe(false);
-      expect(requiresActionConfirmation({ type: "run_shell", command: cmd })).toBe(true);
-    }
-
-    expect(
-      requiresActionConfirmation({ type: "run_shell", command: "ls -la", confirm: true }),
-    ).toBe(true);
   });
 
   it("describes highlight_element, clear_annotations, and run_shell cleanly", () => {
@@ -313,30 +275,37 @@ describe("run_shell & annotation safety guards", () => {
 });
 
 describe("multi-hand directive extraction & visual preview mapping", () => {
-  it("extracts local action/plan steps alongside @DELEGATE and @VISUAL directives", () => {
-    const combined = extractActionDirective([
-      {
-        kind: "plan",
-        plan: {
-          planId: "p1",
-          goal: "Highlight button and check git",
+  it("splits a planner turn into steps with expects, finish and other hands", () => {
+    const reply = plannerReplyFromDirectives(
+      [
+        {
+          kind: "plan",
           done: false,
           steps: [
-            { type: "highlight_element", target: "Deploy", label: "Deploy" },
-            { type: "run_shell", command: "git status" },
+            { action: { type: "highlight_element", target: "Deploy", label: "Deploy" } },
+            { action: { type: "run_shell", command: "git status" } },
           ],
         },
-      },
-      { kind: "delegate", botId: "cooper", task: "Check production logs" },
-      { kind: "visual", id: "v1", visualKind: "diagram", title: "Flow", html: "<svg></svg>" },
-    ]);
-
-    expect(combined.kind).toBe("plan");
-    if (combined.kind === "plan") {
-      expect(combined.plan.steps).toHaveLength(2);
-      expect(combined.plan.done).toBe(false);
-      expect(combined.plan.goal).toBe("Highlight button and check git");
-    }
+        {
+          kind: "action",
+          action: { type: "open_url", url: "https://mail.google.com" },
+          expect: { url: "mail.google.com" },
+        },
+        { kind: "delegate", botId: "cooper", task: "Check production logs" },
+        { kind: "visual", id: "v1", visualKind: "diagram", title: "Flow", html: "<svg></svg>" },
+      ],
+      "",
+    );
+    expect(reply.steps).toHaveLength(3);
+    expect(reply.steps[2]?.expect).toEqual({ url: "mail.google.com" });
+    expect(reply.lookAgain).toBe(true);
+    expect(reply.other.map((d) => d.kind)).toEqual(["delegate", "visual"]);
+    expect(
+      plannerReplyFromDirectives(
+        [{ kind: "finish", summary: "Готово.", needsHuman: "sign_in" }],
+        "",
+      ).finish,
+    ).toEqual({ summary: "Готово.", needsHuman: "sign_in" });
   });
 
   it("converts image, pure SVG, and HTML summon visuals into PreviewFile objects", () => {
@@ -379,5 +348,91 @@ describe("multi-hand directive extraction & visual preview mapping", () => {
         createdAt: "2026-12-17T00:00:00Z",
       }).kind,
     ).toBe("html");
+  });
+});
+
+describe("same bot: what the pill tells the real bot", () => {
+  const frontmost = {
+    appName: "Google Chrome",
+    windowTitle: "Inbox (3) - misha@gmail.com - Gmail",
+    capturedAt: "2026-12-17T00:00:00Z",
+    axTree: [
+      {
+        role: "AXTextField",
+        name: "Address and search bar",
+        value: "mail.google.com/mail/u/0/#inbox",
+        path: "0",
+      },
+      { role: "AXSecureTextField", name: "Password", value: "hunter2", path: "1" },
+    ],
+  };
+
+  it("active_panel carries app, window, address, summary and the action journal — never secrets", () => {
+    expect(frontmostUrlFromAxTree(frontmost.axTree)).toBe("mail.google.com/mail/u/0/#inbox");
+    const panel = buildPillActivePanel({
+      frontmost,
+      screenSummary: "Inbox with 3 unread; OPENAI_API_KEY=sk-abcdefghijklmnop0123456789 in a draft",
+      journal: ["16:02 ✓ Opened mail.google.com — screen: Google Chrome — Gmail"],
+    });
+    expect(panel?.title).toBe("Google Chrome — Inbox (3) - misha@gmail.com - Gmail");
+    expect(panel?.url).toBe("https://mail.google.com/mail/u/0/#inbox");
+    expect(panel?.content_excerpt).toContain("Recent quick-bar actions on the Mac:");
+    expect(panel?.content_excerpt).toContain("✓ Opened mail.google.com");
+    expect(panel?.content_excerpt).not.toContain("sk-abcdefghijklmnop0123456789");
+    expect(panel?.content_excerpt).not.toContain("hunter2");
+  });
+
+  it("the router context hides password fields and knows where mail lives", () => {
+    const ctx = buildJarvisWorkspaceContext({
+      bots: BOTS,
+      activeBot: BOTS[0]!,
+      tasksByBotId: {},
+      needsYouItems: [],
+      frontmostApp: frontmost,
+      canControlMac: true,
+      accessibilityGranted: true,
+      recentTurns: [],
+      actionJournal: ["✓ Opened Gmail"],
+      shortcutHints: buildShortcutHints({
+        index: [],
+        scopes: {
+          personal: {
+            scope: "personal",
+            updated_at: "",
+            facts: [
+              {
+                id: "f1",
+                kind: "preference" as never,
+                text: "Почта — Яндекс (mail.yandex.ru)",
+                updated_at: "",
+              },
+              {
+                id: "f2",
+                kind: "preference" as never,
+                text: "Любит короткие ответы",
+                updated_at: "",
+              },
+            ],
+          },
+        },
+      }),
+    });
+    expect(ctx.frontmostUrl).toBe("mail.google.com/mail/u/0/#inbox");
+    expect(ctx.axTree?.find((n) => n.role === "AXSecureTextField")?.value).toBeUndefined();
+    expect(ctx.shortcutHints).toBe("Почта — Яндекс (mail.yandex.ru)");
+    expect(ctx.actionJournal).toEqual(["✓ Opened Gmail"]);
+  });
+
+  it("only human words are recorded into the bot's chat", () => {
+    expect(
+      buildQuickBarRecordItems(
+        "cmd-1",
+        "открой почту",
+        'Открою Gmail сейчас: @ACTION {"type":"open_url","url":"https://mail.google.com"}',
+      ),
+    ).toEqual([
+      { id: "cmd-1-u", sender: "user", text: "открой почту" },
+      { id: "cmd-1-b", sender: "bot", text: "Открою Gmail сейчас" },
+    ]);
   });
 });

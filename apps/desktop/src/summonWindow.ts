@@ -25,6 +25,7 @@ import {
 } from "electron";
 import type {
   DesktopComputerAction,
+  DesktopComputerActionOptions,
   DesktopComputerActionResult,
   DesktopFrontmostAppInfo,
   DesktopJarvisTelemetryEntry,
@@ -71,6 +72,8 @@ export const SUMMON_BOT_UPDATED_CHANNEL = "desktop:summon-bot-updated";
 export const SUMMON_WORK_DICTATION_CHANNEL = "desktop:summon-work-dictation";
 
 const MAX_LATENCY_SAMPLES = 25;
+/** A pill "Run" tap counts only if a real click / key landed in the pill this recently. */
+const USER_CONFIRM_INPUT_WINDOW_MS = 5_000;
 const CAPTURE_HIDE_SETTLE_MS = 35;
 const CAPTURE_THUMBNAIL_SIZE = { width: 1280, height: 800 } as const;
 const CAPTURE_JPEG_QUALITY = 82;
@@ -118,7 +121,13 @@ export interface SummonController {
   captureScreen: (mode?: DesktopSummonCaptureMode) => Promise<DesktopSummonCaptureResult>;
   openPermissionSettings: (kind: DesktopSummonPermissionKind) => Promise<boolean>;
   getFrontmostApp: () => Promise<DesktopFrontmostAppInfo | null>;
-  executeComputerAction: (action: DesktopComputerAction) => Promise<DesktopComputerActionResult>;
+  executeComputerAction: (
+    action: DesktopComputerAction,
+    options?: DesktopComputerActionOptions & {
+      /** Who asked: a "user confirmed" flag counts only from the pill window. */
+      readonly sender?: Electron.WebContents;
+    },
+  ) => Promise<DesktopComputerActionResult>;
   cancelComputerAction: () => void;
   speak: (text: string) => boolean;
   speakStreamStart: () => string;
@@ -234,6 +243,8 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   let ignoreMoveEventsUntil = 0;
   let savePosTimer: ReturnType<typeof setTimeout> | null = null;
   const computerActions = createMacosComputerActionsController({ log: deps.log });
+  /** Last real click / key in the pill (browser-process input, not page script). */
+  let lastPillInputAt = 0;
   const latencySamples: number[] = [];
 
   const ttsVoice = createTtsVoiceService({
@@ -532,6 +543,8 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     });
 
     const win = new BrowserWindow({
+      // A click on the inactive pill (it shows without taking focus) acts at once.
+      acceptFirstMouse: true,
       x: bounds.x,
       y: bounds.y,
       width: bounds.width,
@@ -580,6 +593,19 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
         hotkeys.reset();
         computerActions.clearAnnotations();
         syncEscapeRegistration();
+      }
+    });
+
+    // Real input only: page script cannot fake these, so a "user confirmed" flag from the
+    // page is trusted only right after an actual tap or key press in the pill.
+    win.webContents.on("input-event", (_event, input) => {
+      if (
+        input.type === "mouseUp" ||
+        input.type === "keyUp" ||
+        input.type === "rawKeyDown" ||
+        input.type === "keyDown"
+      ) {
+        lastPillInputAt = Date.now();
       }
     });
 
@@ -1033,9 +1059,26 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
 
   async function executeComputerAction(
     action: DesktopComputerAction,
+    options?: DesktopComputerActionOptions & { readonly sender?: Electron.WebContents },
   ): Promise<DesktopComputerActionResult> {
+    let userConfirmed = false;
+    if (options?.userConfirmed === true) {
+      const fromPill =
+        summonWindow !== null &&
+        !summonWindow.isDestroyed() &&
+        options.sender === summonWindow.webContents;
+      const sinceInputMs = Date.now() - lastPillInputAt;
+      userConfirmed = fromPill && sinceInputMs <= USER_CONFIRM_INPUT_WINDOW_MS;
+      if (!userConfirmed) {
+        deps.log("[desktop] pill confirmation not trusted, asking natively", {
+          fromPill,
+          sinceInputMs,
+        });
+      }
+    }
     return await computerActions.execute(action, {
       fallbackAppName: lastExternalApp?.appName,
+      userConfirmed,
     });
   }
 
