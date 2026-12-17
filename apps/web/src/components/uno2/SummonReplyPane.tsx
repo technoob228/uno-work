@@ -36,7 +36,7 @@ import type { BotChoiceCard, BotChoiceOption, BotMessage, BotTask } from "../../
 import { BotCards } from "./BotCards";
 import type { JarvisRichCard } from "./jarvisContract";
 import type { SummonStepView } from "./SummonActions";
-import { SummonCompactText } from "./SummonCompactText";
+import { plainCompactLine, SummonCompactText } from "./SummonCompactText";
 import { SummonRichCards } from "./SummonRichCards";
 import { TextAction } from "./uno2Layout";
 
@@ -142,7 +142,7 @@ export function lastReplyLine(
   botMessages: readonly BotMessage[],
 ): string {
   const text = reply?.text || reply?.resultLine || botMessages.at(-1)?.text || reply?.phrase || "";
-  return firstLine(text).slice(0, 160);
+  return plainCompactLine(firstLine(text)).slice(0, 160);
 }
 
 function StepList(props: { readonly steps: readonly SummonStepView[] }) {
@@ -246,10 +246,23 @@ export function SummonReplyPane(props: {
       ? () => void props.summonBridge?.openInMainWindow(openTargetBotId)
       : undefined;
   const replyText = reply?.text?.trim() ?? "";
-  // The bot's reply is already shown above; later messages and cards still appear.
-  const extraBotMessages = props.exchangeBotMessages.filter(
-    (msg) => !replyText || normalize(msg.text) !== normalize(replyText),
-  );
+  const resultLine = reply?.resultLine?.trim() ?? "";
+  // Only this turn's bot messages: until the pill records an action-only turn, the stream's
+  // last exchange is still the previous one, and its answer must not show under new steps.
+  const exchangeIsThisTurn =
+    !reply ||
+    !props.exchangeUserMessage ||
+    !question ||
+    normalize(props.exchangeUserMessage.text) === normalize(question);
+  // The bot's reply and the action's result line are already shown above (the result is
+  // also recorded into the bot's history and comes back through the stream).
+  const extraBotMessages = exchangeIsThisTurn
+    ? props.exchangeBotMessages.filter(
+        (msg) =>
+          (!replyText || normalize(msg.text) !== normalize(replyText)) &&
+          (!resultLine || !normalize(msg.text).startsWith(normalize(resultLine))),
+      )
+    : [];
   const dupCards = props.exchangeBotMessages.filter(
     (msg) =>
       replyText &&

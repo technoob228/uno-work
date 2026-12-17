@@ -236,6 +236,46 @@ describe("runPillActionLoop", () => {
     expect(mac.confirmedFlags).toEqual([false, true]);
   });
 
+  it("does not call a step failed when the window can't be read (Accessibility off)", async () => {
+    // macOS without Accessibility: the app name is there, the window title is not.
+    const mac = fakeMac({ screens: [win("Telegram", ""), win("Google Chrome", "")] });
+    const result = await runPillActionLoop(
+      { goal: "go to my mail", initialSteps: [{ action: OPEN_GMAIL }], planFirst: false },
+      mac.deps,
+    );
+    expect(result.outcome).toBe("done");
+    expect(result.steps[0]?.state).toBe("done");
+    expect(result.finalLine).toContain("allow Accessibility");
+    expect(mac.planCalls).toEqual([]);
+  });
+
+  it("does not redo a step when the Mac can't say what is in front in time", async () => {
+    const mac = fakeMac({ screens: [win("Finder", "Desktop"), null] });
+    const result = await runPillActionLoop(
+      { goal: "go to my mail", initialSteps: [{ action: OPEN_GMAIL }], planFirst: false },
+      mac.deps,
+    );
+    expect(mac.executed).toEqual([OPEN_GMAIL]);
+    expect(mac.planCalls).toEqual([]);
+    expect(result.outcome).toBe("done");
+    expect(result.finalLine).toBe("Opened Gmail (couldn't check the window in time).");
+  });
+
+  it("ends honestly when the planner can't be reached", async () => {
+    const mac = fakeMac({ screens: [win("Finder", "Desktop")] });
+    const result = await runPillActionLoop(
+      { goal: "open example.com and click More information", initialSteps: [], planFirst: true },
+      {
+        ...mac.deps,
+        plan: async () => {
+          throw new Error("model not found");
+        },
+      },
+    );
+    expect(result.outcome).toBe("failed");
+    expect(result.finalLine).toBe("Couldn't look at the screen for the next step — try again.");
+  });
+
   it("waits for one tap before anything irreversible; 'no' stops it", async () => {
     const mac = fakeMac({ screens: [win("Telegram", "Chat")], confirm: false });
     const result = await runPillActionLoop(

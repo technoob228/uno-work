@@ -353,7 +353,15 @@ export function SummonBar() {
     reportSize();
     const observer = new ResizeObserver(reportSize);
     observer.observe(el);
-    return () => observer.disconnect();
+    // Each open starts the window compact; the content may not change size then (the reply
+    // already collapsed to the "Last" chip while hidden), so say the size again.
+    const stopEvents = summonBridge.onEvent((event) => {
+      if (event.type === "open" || event.type === "ptt-start") requestAnimationFrame(reportSize);
+    });
+    return () => {
+      observer.disconnect();
+      stopEvents();
+    };
   }, [pillTargetWidth, summonBridge]);
 
   // Follow the reply as it streams, unless the person scrolled up to read.

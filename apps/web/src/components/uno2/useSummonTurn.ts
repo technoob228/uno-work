@@ -43,6 +43,7 @@ import {
   buildJarvisWorkspaceContext,
   buildPillActivePanel,
   buildShortcutHints,
+  describeComputerAction,
   getJarvisOrchestratorBridge,
   type JarvisContextTurn,
   type JarvisDirective,
@@ -55,6 +56,7 @@ import {
   streamJarvisRequest,
 } from "./jarvisContract";
 import {
+  detectPillLang,
   type PillLoopResult,
   plannerReplyFromDirectives,
   runPillActionLoop,
@@ -71,6 +73,8 @@ const BOTS_UNAVAILABLE_LINE = "Bots are unavailable right now — try again in a
 const QUEUED_POLL_MS = 500;
 const QUEUED_POLL_MAX_MS = 90_000;
 const SCREEN_SUMMARY_WAIT_MS = 1_500;
+/** Longer than this, the router's "one short phrase" is an explanation, not a phrase. */
+const INSTANT_PHRASE_MAX_CHARS = 48;
 
 function emptyReply(): DirectReplyState {
   return { text: "", model: "" };
@@ -593,9 +597,18 @@ export function useSummonTurn(deps: {
       try {
         // 1) Instant fork + one phrase.
         let phrase = "";
+        // The phrase is said to the person: a router that explains its routing is cut to the default.
+        const routing = !botsUnavailable && Boolean(activeBotId);
+        const instantPhrase = (raw: string, said: string) => {
+          const clean = raw.trim();
+          // Without bots the quick bar answers itself: that text is the reply, never cut.
+          if (!routing || clean.length <= INSTANT_PHRASE_MAX_CHARS) return clean;
+          const name = activeBot?.name ?? "the bot";
+          return detectPillLang(said || clean) === "ru" ? `Спрошу у ${name}…` : `Asking ${name}…`;
+        };
         const routed = await streamJarvisRequest(
           {
-            mode: botsUnavailable || !activeBotId ? "answer" : "route",
+            mode: routing ? "route" : "answer",
             ...(typed ? { text: typed } : {}),
             ...(input.audioBase64 ? { audioBase64: input.audioBase64 } : {}),
             ...(input.audioMimeType ? { audioMimeType: input.audioMimeType } : {}),
@@ -619,13 +632,14 @@ export function useSummonTurn(deps: {
             },
             onDelta: (delta) => {
               phrase += delta;
-              patchReply({ phrase: phrase.trim(), status: undefined });
+              patchReply({ phrase: instantPhrase(phrase, typed), status: undefined });
             },
             onDirective: handleInstantDirective,
           },
         );
         phrase = routed.text;
         const words = [typed, routed.transcript].filter(Boolean).join(" ").trim();
+        phrase = instantPhrase(phrase, words);
         patchReply({ phrase, model: routed.model, ttftMs: routed.ttftMs, sttMs: routed.sttMs });
 
         // No bot reachable: the fast model's own answer is the reply.
@@ -693,9 +707,11 @@ export function useSummonTurn(deps: {
         if (converse && words) {
           jobs.push(
             (async () => {
+              // The bot answers while the pill acts: tell it the step is already in hand,
+              // so it neither refuses ("no mail connector") nor repeats it.
               const plannedLines = steps.map(
                 (s) =>
-                  `… doing now: ${s.action.type === "open_url" ? s.action.url : s.action.type}`,
+                  `… the quick bar is doing this on the Mac right now (don't refuse or repeat it): ${describeComputerAction(s.action)}`,
               );
               const activePanel = await panelFor([...journalBefore, ...plannedLines]);
               botReply = await dispatchToFluidBot(
@@ -808,10 +824,8 @@ export function useSummonTurn(deps: {
           if (finished.permission) {
             setPermissionBanner({ kind: finished.permission, message: finished.finalLine });
           }
-          // The bot's history gets one honest line (and the words, when it did not hear them already).
-          const stepSummary = finished.steps
-            .map((s) => `${s.state === "done" ? "✓" : "✗"} ${s.label}`)
-            .join(" · ");
+          // The bot's history gets one honest line (and the words, when it did not hear them
+          // already); the step details stay in the action journal the bot sees next turn.
           recordToBot(activeBotId, [
             ...(converse
               ? []
@@ -826,10 +840,7 @@ export function useSummonTurn(deps: {
             {
               id: `${commandId}-b`,
               sender: "bot",
-              text: `${finished.finalLine}${stepSummary ? `\nMac: ${stepSummary}` : ""}`.slice(
-                0,
-                4_000,
-              ),
+              text: finished.finalLine.slice(0, 4_000),
               surface: "quick",
             },
           ]);

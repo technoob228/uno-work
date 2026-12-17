@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseCompactBlocks, parseCompactInline } from "./SummonCompactText";
+import { parseCompactBlocks, parseCompactInline, plainCompactLine } from "./SummonCompactText";
 
 describe("SummonCompactText parsing", () => {
   it("links never swallow JSON around them", () => {
@@ -33,5 +33,16 @@ describe("SummonCompactText parsing", () => {
       { kind: "ul", items: ["а"] },
       { kind: "code", text: "git status" },
     ]);
+  });
+});
+
+describe("plainCompactLine", () => {
+  it("drops markdown marks for the one-line Last chip", () => {
+    expect(plainCompactLine("I navigated Chrome to **mail.google.com** (Gmail).")).toBe(
+      "I navigated Chrome to mail.google.com (Gmail).",
+    );
+    expect(plainCompactLine("- Open [the docs](https://uno.place/docs) and run `bun lint`")).toBe(
+      "Open the docs and run bun lint",
+    );
   });
 });

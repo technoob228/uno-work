@@ -76,6 +76,8 @@ describe("streamJarvisGateway", () => {
 
     const events = await run({ text: "зайди на мою почту", context: CONTEXT }, fetchImpl);
     expect(requests[0]?.["model"]).toBe(DEFAULT_JARVIS_MODEL);
+    // The router must not spend its budget thinking (it then returned no tool call at all).
+    expect(requests[0]?.["reasoning"]).toEqual({ enabled: false });
     const toolNames = ((requests[0]?.["tools"] ?? []) as Array<{ function: { name: string } }>).map(
       (t) => t.function.name,
     );
@@ -139,6 +141,7 @@ describe("streamJarvisGateway", () => {
     );
     const req = requests[0]!;
     expect(req["model"]).toBe(PLANNER_JARVIS_MODEL);
+    expect(req["reasoning"]).toBeUndefined();
     const names = (req["tools"] as Array<{ function: { name: string } }>).map(
       (t) => t.function.name,
     );

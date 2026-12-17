@@ -263,6 +263,28 @@ function appMatches(actual: string, expected: string): boolean {
   return a.includes(e) || e.includes(a);
 }
 
+/**
+ * The expectation needs the window (title, address or a UI element) but the window can't be
+ * read — no title and no UI list, which is what macOS gives without Accessibility. The app
+ * itself, when expected, must still match.
+ */
+export function canOnlyGuess(
+  expect: JarvisStepExpect,
+  after: DesktopFrontmostAppInfo | null,
+  action?: DesktopComputerAction,
+): boolean {
+  if (!expect.title && !expect.url && !expect.element) return false;
+  if (!after) return false;
+  if ((after.windowTitle ?? "").trim() || (after.axTree?.length ?? 0) > 0) return false;
+  if (expect.app) return appMatches(after.appName, expect.app);
+  // A page opened: at least a browser must be in front.
+  if (action?.type === "open_url") return BROWSER_APP_RE.test(after.appName);
+  return true;
+}
+
+const BROWSER_APP_RE =
+  /chrome|chromium|safari|firefox|arc\b|edge|brave|opera|vivaldi|orion|yandex|zen\b|ninjasurfer|browser/i;
+
 export function verifyExpect(
   expect: JarvisStepExpect,
   after: DesktopFrontmostAppInfo | null,
@@ -309,9 +331,29 @@ function finalLineFor(input: {
   readonly observed?: string | undefined;
   readonly permission?: string | undefined;
   readonly lastDoneLabel?: string | undefined;
+  /**
+   * A step ran but could not be checked: `unreadable` — the window has no title or UI list
+   * (Accessibility is off); `no-look` — the Mac did not answer "what is in front" in time.
+   */
+  readonly unchecked?: "unreadable" | "no-look" | null | undefined;
 }): string {
   const ru = input.lang === "ru";
   const t = input.target;
+  if (input.outcome === "done" && input.unchecked) {
+    const did = t
+      ? ru
+        ? `Открыл ${t}`
+        : `Opened ${t}`
+      : (input.lastDoneLabel ?? (ru ? "Сделал" : "Done"));
+    if (input.unchecked === "no-look") {
+      return ru
+        ? `${did} (проверить окно не успел).`
+        : `${did} (couldn't check the window in time).`;
+    }
+    return ru
+      ? `${did}. Проверить окно не могу — разреши Uno Work «Универсальный доступ» в настройках macOS.`
+      : `${did}. I can't see the window to check — allow Accessibility for Uno Work in macOS Settings.`;
+  }
   switch (input.outcome) {
     case "needs_human":
       if (input.needsHuman === "captcha") {
@@ -374,6 +416,8 @@ export async function runPillActionLoop(
   let target: string | null = null;
   let lastDoneLabel: string | undefined;
   let lastObserved: DesktopFrontmostAppInfo | null = null;
+  /** Some step ran but could not be checked (see `finalLineFor`). */
+  let unchecked: "unreadable" | "no-look" | null = null;
 
   const publish = () => deps.onSteps([...views]);
   const setView = (id: string, patch: Partial<SummonStepView>) => {
@@ -404,6 +448,7 @@ export async function runPillActionLoop(
         observed: observedLine(lastObserved),
         permission: extra.permission,
         lastDoneLabel,
+        unchecked,
       }),
     executed,
     journal,
@@ -422,12 +467,25 @@ export async function runPillActionLoop(
         return result("limit");
       }
       rounds += 1;
-      const reply = await deps.plan({
-        goal: input.goal,
-        round: rounds,
-        executed,
-        elapsedMs: now() - startedAt,
-      });
+      let reply: PillPlannerReply;
+      try {
+        reply = await deps.plan({
+          goal: input.goal,
+          round: rounds,
+          executed,
+          elapsedMs: now() - startedAt,
+        });
+      } catch {
+        // The planner is unreachable: end honestly instead of leaving the turn hanging.
+        journal.push("✗ couldn't look at the screen for the next step");
+        const ru = lang === "ru";
+        const head = lastDoneLabel ? `${lastDoneLabel}. ` : "";
+        return result(lastDoneLabel ? "done" : "failed", {
+          finalLine: ru
+            ? `${head}Дальше посмотреть на экран не смог — попробуй ещё раз.`
+            : `${head}Couldn't look at the screen for the next step — try again.`,
+        });
+      }
       if (deps.isAborted()) return result("cancelled");
       for (const other of reply.other) deps.onOtherDirective?.(other);
       if (reply.finish) {
@@ -503,6 +561,7 @@ export async function runPillActionLoop(
     // Check the step's expectation against the live window.
     const expect = step.expect ?? defaultExpect(action);
     let verified = true;
+    let stepUnchecked = false;
     let after: DesktopFrontmostAppInfo | null = lastObserved;
     if (expect) {
       const budget =
@@ -511,14 +570,30 @@ export async function runPillActionLoop(
           : PILL_LOOP_LIMITS.stepCheckMs;
       const deadline = now() + budget;
       verified = false;
+      let blindPolls = 0;
+      let sawWindow = false;
       while (true) {
         await sleep(PILL_LOOP_LIMITS.pollMs);
         after = await deps.observe().catch(() => null);
+        if (after) sawWindow = true;
         if (verifyExpect(expect, after)) {
           verified = true;
           break;
         }
-        if (now() >= deadline || deps.isAborted()) break;
+        // No window title and no UI list (Accessibility is off): the page can't be checked.
+        if (canOnlyGuess(expect, after, action)) blindPolls += 1;
+        if (blindPolls >= 2 || now() >= deadline || deps.isAborted()) break;
+      }
+      if (!verified && canOnlyGuess(expect, after, action)) {
+        verified = true;
+        stepUnchecked = true;
+        unchecked = "unreadable";
+      } else if (!verified && !sawWindow) {
+        // The Mac never said what is in front (slow or busy): don't redo the step blindly.
+        after = null;
+        verified = true;
+        stepUnchecked = true;
+        unchecked ??= "no-look";
       }
     } else if (
       action.type === "click_element" ||
@@ -563,8 +638,13 @@ export async function runPillActionLoop(
     failures = 0;
     target = targetName(action) ?? target;
     lastDoneLabel = doneLabel;
-    setView(id, { state: "done", label: doneLabel });
-    journal.push(`✓ ${doneLabel}${observed ? ` — screen: ${observed}` : ""}`);
+    setView(id, {
+      state: "done",
+      label: stepUnchecked ? `${doneLabel} (not checked)` : doneLabel,
+    });
+    journal.push(
+      `✓ ${doneLabel}${stepUnchecked ? " — not checked (the window couldn't be read)" : observed ? ` — screen: ${observed}` : ""}`,
+    );
 
     const needs = detectNeedsHuman(after);
     if (needs) return result("needs_human", { needsHuman: needs });

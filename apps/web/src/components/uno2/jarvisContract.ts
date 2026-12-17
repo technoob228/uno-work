@@ -546,6 +546,7 @@ export function buildPillActivePanel(input: {
       "",
       "Recent quick-bar actions on the Mac:",
       ...input.journal.slice(-MAX_JOURNAL_LINES).map((l) => `- ${l}`),
+      "Only the quick bar acts on the Mac; you cannot. Never say you did something on the Mac unless a line above shows it for this very message.",
     );
   }
   if (lines.length === 0) return undefined;

@@ -43,7 +43,8 @@ export type { JarvisStreamEvent } from "@t3tools/shared/jarvisProtocol";
 /** Instant fork + first phrase (also the bots-unavailable answerer and the HTML visual writer). */
 export const DEFAULT_JARVIS_MODEL = "anthropic/claude-haiku-5.5";
 /** The step planner: a full Flash-class model (not Lite). */
-export const PLANNER_JARVIS_MODEL = "google/gemini-3.1-flash";
+/** Must be a live gateway model id: an unknown id fails every planner call at once. */
+export const PLANNER_JARVIS_MODEL = "google/gemini-3.8-flash";
 export const JARVIS_STREAM_PATH = "/api/uno/jarvis/stream";
 
 const STREAM_TIMEOUT_MS = 32_000;
@@ -214,6 +215,21 @@ function journalLines(context: JarvisWorkspaceContextPayload | undefined): strin
     : [];
 }
 
+/**
+ * The router reads the conversation as a note, not as turns: given as chat turns, it kept
+ * answering in the bot's voice and skipped its tools (a repeated "open X and click Y" was
+ * "answered" from history instead of done again).
+ */
+function recentConversationLines(context: JarvisWorkspaceContextPayload | undefined): string[] {
+  const turns = (context?.recentTurns ?? []).slice(-MAX_RECENT_TURNS).flatMap((turn) => {
+    const clean = trimString(turn.text, 200).replace(/\s+/g, " ");
+    return clean ? [`  ${turn.role === "user" ? "Person" : "Bot"}: ${redactSecrets(clean)}`] : [];
+  });
+  return turns.length > 0
+    ? ["- Recent conversation (only to understand references; route the NEW message):", ...turns]
+    : [];
+}
+
 function permissionLines(context: JarvisWorkspaceContextPayload | undefined): string[] {
   const app = context?.permissionAppName || "Uno Work";
   const lines: string[] = [];
@@ -243,11 +259,13 @@ export function buildJarvisSystemPrompt(
     lines.push(
       `You are the instant router of the quick bar on the person's Mac. You talk for ${botName}, but you do NOT answer questions yourself — ${botName} does, with full memory.`,
       "In ONE fast reply:",
-      '1) Write ONE short phrase (2–7 words) in the person\'s language about what happens next, e.g. "Открываю почту…", "Спрошу у Cooper…", "Смотрю на экран…". Never more, never JSON, never markers like @ACTION.',
+      `1) Write ONE short phrase (2–7 words) in the language of the person's LAST message about what happens next, e.g. "Opening your mail…", "Asking Cooper…" (or in Russian "Открываю почту…", "Спрошу у Cooper…"). It is said to the person: never explain your routing; for a question or chat it is just "Asking ${botName}…" ("Спрошу у ${botName}…" in Russian). Never more, never JSON, never markers like @ACTION.`,
       "2) Call tools:",
-      "   - converse — questions, chat, advice, 'remember…', 'why didn't you…', anything about tasks, bots, memory or what is on screen. When unsure: converse.",
+      "   - converse — questions, chat, advice, 'remember…', 'why didn't you…', anything about tasks, bots, memory or what is on screen. When unsure and nothing is to be done on the Mac: converse.",
+      "   - A plain 'open / go to / show me X' on the Mac is NOT conversation: do it with the Mac tools and do NOT add converse — the step's result line answers it. Add converse only when they also ask something about it.",
+      "   - A request to DO something is done again NOW with the Mac tools, even if the history shows the same request done before — the bot only talks and cannot act on this Mac.",
       canControlMac
-        ? "   - Doing something on this Mac: call look_again — a planner looks at the screen and does it step by step. For an obvious ONE-step shortcut (open mail, calendar, a named site or app) call open_url/open_app directly with expect, and add look_again only if more steps are needed after it. highlight_on_screen when they ask where something is."
+        ? "   - Doing or checking something on this Mac: call look_again — a planner looks at the screen and does it step by step. That includes questions a silent shell command answers (which folder, what's in Downloads, is node installed, show a file such as .env): look_again, never converse — the bot cannot touch this Mac. For an obvious ONE-step shortcut (open mail, calendar, a named site or app) call open_url/open_app directly with expect, and add look_again only if more steps are needed after it. highlight_on_screen when they ask where something is."
         : "   - This Mac cannot be controlled right now: say so in the phrase if they ask to do something on it.",
       "   - show_visual when they ask to draw or show a picture/diagram; open_in_uno_work when they want to see it in Uno Work.",
       hasBots
@@ -263,10 +281,10 @@ export function buildJarvisSystemPrompt(
       SHORTCUT_TABLE,
       "Rules:",
       "- Address / app / keyboard shortcut before clicks. Only click elements that are in the UI list.",
-      "- Silent background run_shell for local checks; never open Terminal. Never read .env, keys, ~/.ssh or keychains; never type passwords.",
+      "- Silent background run_shell for local checks; never open Terminal. Read .env files, keys, ~/.ssh or keychains ONLY when the GOAL explicitly asks for that file (the person then confirms with one tap and secrets are masked); never on your own initiative; never type passwords.",
       '- finish(needs_human="sign_in") on a login page, "captcha" on a captcha, "confirm" before send/pay/delete/publish you were not explicitly told to do, "input" when you need information from the person.',
       "- If a step failed (see the journal), try ONE different way; after two failures, finish honestly.",
-      '- finish.summary: one honest sentence in the person\'s language about what is on screen now, e.g. "Открыл Gmail — просит войти. Войди, и я продолжу." Never claim success the screen does not show.',
+      '- finish.summary: one honest sentence in the language the GOAL is written in about what is on screen now, e.g. "Opened Gmail — it asks you to sign in. Sign in and I\'ll continue." (Russian GOAL: "Открыл Gmail — просит войти. Войди, и я продолжу."). Never claim success the screen does not show.',
       "- Write no other text.",
     );
   } else {
@@ -291,6 +309,7 @@ export function buildJarvisSystemPrompt(
         ]
       : []),
     ...journalLines(context),
+    ...(options.mode === "route" ? recentConversationLines(context) : []),
     ...(options.mode === "plan" ? [] : workspaceLines(context)),
   );
   if (options.hasImage) lines.push("- A screenshot of the active window is attached.");
@@ -328,6 +347,19 @@ interface GatewayChunk {
       }>;
     };
   }>;
+}
+
+/**
+ * The router and the direct answer must be instant: Claude models on the gateway think by
+ * default, and that thinking ate the whole token budget, so the router returned no tool call
+ * and a plain "do X" fell through to the bot as chat (17.12). Off for them; the planner keeps
+ * its (short, mandatory for Gemini) thinking.
+ */
+export function reasoningFor(
+  model: string,
+  mode: JarvisTurnMode,
+): { readonly reasoning?: { readonly enabled: false } } {
+  return mode !== "plan" && model.startsWith("anthropic/") ? { reasoning: { enabled: false } } : {};
 }
 
 export async function* streamJarvisGateway(input: {
@@ -385,7 +417,8 @@ export async function* streamJarvisGateway(input: {
       content: buildJarvisSystemPrompt(context, { mode: effectiveMode, hasImage }),
     },
   ];
-  if (effectiveMode !== "plan") {
+  // The direct answer (no bots reachable) continues the conversation; the router only reads it.
+  if (effectiveMode === "answer") {
     for (const turn of (context?.recentTurns ?? []).slice(-MAX_RECENT_TURNS)) {
       const clean = trimString(turn.text, 1200);
       if (clean) messages.push({ role: turn.role, content: redactSecrets(clean) });
@@ -423,6 +456,7 @@ export async function* streamJarvisGateway(input: {
         stream: true,
         temperature: effectiveMode === "plan" ? 0.1 : 0.2,
         max_tokens: MAX_TOKENS[effectiveMode],
+        ...reasoningFor(model, effectiveMode),
         messages,
         ...(tools.length > 0 ? { tools, tool_choice: "auto" } : {}),
       }),

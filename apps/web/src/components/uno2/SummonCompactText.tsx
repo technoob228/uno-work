@@ -62,6 +62,15 @@ export function parseCompactInline(text: string): Inline[] {
   return out;
 }
 
+/** One line of a reply as plain words (for the "Last:" chip): no `**`, backticks or link syntax. */
+export function plainCompactLine(line: string): string {
+  const bare = line.replace(/^\s*(?:#{1,6}\s+|[-*•]\s+|\d+[.)]\s+|>\s*)/, "");
+  return parseCompactInline(bare)
+    .map((part) => (part.kind === "link" ? part.label : part.text))
+    .join("")
+    .trim();
+}
+
 export function parseCompactBlocks(text: string): Block[] {
   const blocks: Block[] = [];
   const lines = text.replace(/\r\n/g, "\n").split("\n");
