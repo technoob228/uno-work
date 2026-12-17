@@ -26,6 +26,7 @@ import { BrowserBridgeListener } from "./preview/BrowserBridgeListener";
 import { BrowserLiveListener } from "./preview/BrowserLiveListener";
 import { ChatPanelCleanupListener } from "./preview/ChatPanelCleanupListener";
 import { FileBrowser } from "./preview/FileBrowser";
+import { isPanelSuppressedAt } from "./preview/panelSuppressed";
 import { PreviewPane } from "./preview/PreviewPane";
 import { cn } from "../lib/utils";
 import { isOfficeStandaloneLocation } from "./office/officeLinks";
@@ -59,11 +60,8 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
   const inSettings = useLocation({
     select: (location) => location.pathname.startsWith("/settings"),
   });
-  const inFiles = useLocation({
-    select: (location) => location.pathname === "/files" || location.pathname.startsWith("/files/"),
-  });
-  const inHome = useLocation({
-    select: (location) => location.pathname === "/" || location.pathname === "/computer",
+  const panelSuppressed = useLocation({
+    select: (location) => isPanelSuppressedAt(location.pathname, unoWorkV2),
   });
   // "Open in a new tab" from Office: the editor alone, no app around it.
   const officeStandalone = useLocation({
@@ -176,7 +174,7 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
         ) : (
           children
         )}
-        <PreviewPane suppressed={inSettings || (unoWorkV2 && (inFiles || inHome))} />
+        <PreviewPane suppressed={panelSuppressed} />
         <SidebarShortcutListener />
         <AppShortcuts />
         {/* Inside the provider: opening an item may close the phone sidebar. */}

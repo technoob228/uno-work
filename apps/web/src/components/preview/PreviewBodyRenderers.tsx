@@ -331,6 +331,7 @@ export function MetadataPlaceholder({
   allowOpenInEditor = false,
   onRetry,
   retrying = false,
+  actions,
 }: {
   file: PreviewFile;
   label: string;
@@ -339,6 +340,8 @@ export function MetadataPlaceholder({
   allowOpenInEditor?: boolean | undefined;
   onRetry?: (() => void) | undefined;
   retrying?: boolean | undefined;
+  /** More buttons after Retry (e.g. "Wake uno-work"). */
+  actions?: ReactNode;
 }) {
   const Icon = KIND_ICON[file.kind] ?? FileIcon;
   const allowLocalEditor = allowOpenInEditor && canOpenInLocalEditor(file, environmentId);
@@ -370,6 +373,7 @@ export function MetadataPlaceholder({
             {retrying ? "Retrying…" : "Retry"}
           </Button>
         ) : null}
+        {actions}
         {allowLocalEditor ? (
           <Button
             size="sm"

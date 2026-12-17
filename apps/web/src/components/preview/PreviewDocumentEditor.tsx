@@ -46,6 +46,7 @@ import {
 } from "../../documentBuffer/DocumentStatusPill";
 import { readEnvironmentApi } from "../../environmentApi";
 import { isPrimaryEnvironmentId } from "../../environments/http/target";
+import { reconnectSavedEnvironment } from "../../environments/runtime";
 import { useSavedEnvironmentRuntimeStore } from "../../environments/runtime/catalog";
 import { analyzeCodeForHighlight } from "../../lib/codeHighlighter";
 import { fileEditorOwnsSave } from "../../lib/editableFocus";
@@ -131,10 +132,7 @@ export function formatComputerFileError(
 
 function readFileWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = window.setTimeout(
-      () => reject(new Error(COMPUTER_OFFLINE_LABEL)),
-      timeoutMs,
-    );
+    const timer = window.setTimeout(() => reject(new Error(COMPUTER_OFFLINE_LABEL)), timeoutMs);
     promise.then(
       (value) => {
         window.clearTimeout(timer);
@@ -711,6 +709,18 @@ export function ComputerFileBody({
       refetchOnWindowFocus: false,
     });
 
+  // Retry on a computer known to be offline reconnects it first; a refetch alone
+  // would only repeat the same "offline" answer.
+  const retry = useCallback(() => {
+    if (!envKnownOffline || !savedRuntime) {
+      void refetch();
+      return;
+    }
+    void reconnectSavedEnvironment(environmentId)
+      .catch(() => undefined)
+      .finally(() => void refetch());
+  }, [envKnownOffline, environmentId, refetch, savedRuntime]);
+
   const blobUrl = useMemo(() => {
     if (!data || data.encoding !== "base64") return undefined;
     const mime =
@@ -732,7 +742,7 @@ export function ComputerFileBody({
           file={file}
           environmentId={environmentId}
           label={COMPUTER_OFFLINE_LABEL}
-          onRetry={() => void refetch()}
+          onRetry={retry}
           retrying={isFetching}
         />
       );
@@ -748,7 +758,7 @@ export function ComputerFileBody({
           path,
           isPrimaryEnvironment: !isRemoteEnv,
         })}
-        onRetry={() => void refetch()}
+        onRetry={retry}
         retrying={isFetching}
       />
     );
@@ -781,7 +791,7 @@ export function ComputerFileBody({
         file={file}
         environmentId={environmentId}
         label={COMPUTER_OFFLINE_LABEL}
-        onRetry={() => void refetch()}
+        onRetry={retry}
         retrying={isFetching}
       />
     );
