@@ -68,11 +68,13 @@ import {
   PTT_HOLD_THRESHOLD_MS,
   resolveArrowBotSwitchDelta,
   resolveSummonBot,
+  resolveSummonBotJumpIndex,
   shouldAutoSendVoice,
   shouldSuppressSummonTriggerKey,
   shouldTypeCancelListening,
   SUMMON_PILL_COMPACT_WIDTH,
   SUMMON_PILL_WIDE_WIDTH,
+  summonInputPlaceholder,
   type SummonTriggerKeyGuard,
 } from "./summonBar.logic";
 import {
@@ -193,11 +195,7 @@ export function SummonBar() {
     };
   }, []);
 
-  // Push-to-talk coordination refs
-  const pttStartedAtRef = useRef<number | null>(null);
-  const pttTriggerKeyRef = useRef<string | null>(null);
-  const botHoldTimerRef = useRef<number | null>(null);
-  const botHoldKeyRef = useRef<string | null>(null);
+  // Hotkey gesture (tap / hold / send) is decided by the desktop main process; the bar follows.
   const triggerKeyGuardRef = useRef<SummonTriggerKeyGuard | null>(null);
   const autoSendNextTranscriptRef = useRef(false);
   const spaceHoldTimerRef = useRef<number | null>(null);
@@ -605,8 +603,12 @@ export function SummonBar() {
     });
   }, [summonBridge]);
 
-  // Pin window open whenever conversation, draft, recording, transcribing, action, or drawer is active.
+  // ⌘P pins the bar: it then stays after a reply even on a click elsewhere.
+  const [userPinned, setUserPinned] = useState(false);
+  // Keep the bar while something is going on; a finished reply alone does not pin it
+  // (a click elsewhere hides it, unless the person pinned it).
   const isPinned =
+    userPinned ||
     draft.trim().length > 0 ||
     sending ||
     readingScreen ||
@@ -614,11 +616,8 @@ export function SummonBar() {
     pendingAction !== null ||
     awaitingSince !== null ||
     dictation.state !== "idle" ||
-    exchange.userMessage !== null ||
-    exchange.botMessages.length > 0 ||
-    directReply !== null ||
+    Boolean(directReply?.streaming) ||
     permissionBanner !== null ||
-    statusError !== null ||
     pickerOpen;
 
   useEffect(() => {
@@ -652,13 +651,8 @@ export function SummonBar() {
         audioPlayerRef.current?.stop();
         void summonBridge.stopSpeaking?.();
         setPickerOpen(false);
-        if (botHoldTimerRef.current !== null) {
-          window.clearTimeout(botHoldTimerRef.current);
-          botHoldTimerRef.current = null;
-        }
-        botHoldKeyRef.current = null;
-        pttStartedAtRef.current = null;
-        pttTriggerKeyRef.current = null;
+        setUserPinned(false);
+        autoSendNextTranscriptRef.current = false;
         if (dictation.state === "recording") {
           dictation.cancel();
         }
@@ -671,33 +665,25 @@ export function SummonBar() {
       }
 
       if (event.type === "ptt-hands-free") {
-        if (dictation.state === "recording") {
-          setHandsFreeListening(true);
-          pttStartedAtRef.current = null;
-          pttTriggerKeyRef.current = null;
-        }
+        if (dictation.state === "recording") setHandsFreeListening(true);
         return;
       }
 
       if (event.type === "ptt-start") {
-        setPartialTranscript("");
+        // Also sent mid-take when another bot's hotkey switches the target: keep recording.
         setHandsFreeListening(false);
-        if (seesScreen && !screenRefused && !capturedScreen) void captureScreen("window");
+        if (!event.deferReveal) {
+          if (seesScreen && !screenRefused && !capturedScreen) void captureScreen("window");
+        }
         if (event.botId && event.botId !== selectedBotId) {
           setSelectedBotId(event.botId);
           writeLastBotId(event.botId);
-          triggerBotCue();
+          if (!event.deferReveal) triggerBotCue();
         }
-        lastKeydownAtRef.current = event.triggeredAtMs;
-        triggerKeyGuardRef.current = { openedAtMs: Date.now(), triggerKey: null };
-        if (botHoldTimerRef.current !== null) {
-          window.clearTimeout(botHoldTimerRef.current);
-          botHoldTimerRef.current = null;
-        }
-        botHoldKeyRef.current = null;
         if (dictation.state === "idle") {
-          pttStartedAtRef.current = event.triggeredAtMs;
-          pttTriggerKeyRef.current = null;
+          setPartialTranscript("");
+          lastKeydownAtRef.current = event.triggeredAtMs;
+          triggerKeyGuardRef.current = { openedAtMs: Date.now(), triggerKey: null };
           void dictation.start();
         }
         return;
@@ -705,58 +691,24 @@ export function SummonBar() {
 
       if (event.type === "ptt-release") {
         setHandsFreeListening(false);
-        if (botHoldTimerRef.current !== null) {
-          window.clearTimeout(botHoldTimerRef.current);
-          botHoldTimerRef.current = null;
-        }
-        botHoldKeyRef.current = null;
-        if (dictation.state === "recording") {
-          lastKeyupAtRef.current = Date.now();
-          pttStartedAtRef.current = null;
-          pttTriggerKeyRef.current = null;
-          autoSendNextTranscriptRef.current = true;
-          dictation.stop();
-        } else {
-          // Abort if getUserMedia is still opening so a quick tap never records in the background.
-          dictation.stop();
-        }
+        lastKeyupAtRef.current = Date.now();
+        autoSendNextTranscriptRef.current = dictation.state === "recording";
+        // Also aborts a microphone that is still opening, so nothing records in the background.
+        dictation.stop();
+        return;
+      }
+
+      if (event.type === "ptt-cancel") {
+        // The hotkey was part of another shortcut (Right ⌘ + C): drop the take quietly.
+        setHandsFreeListening(false);
+        setPartialTranscript("");
+        autoSendNextTranscriptRef.current = false;
+        if (dictation.state !== "idle") dictation.cancel();
         return;
       }
 
       if (event.type === "ptt-key-up") {
-        // Released before the hold threshold → quick tap on a bot shortcut: stay in text mode.
-        if (
-          botHoldTimerRef.current !== null &&
-          (botHoldKeyRef.current === null ||
-            event.key === botHoldKeyRef.current ||
-            event.key === " ")
-        ) {
-          window.clearTimeout(botHoldTimerRef.current);
-          botHoldTimerRef.current = null;
-          botHoldKeyRef.current = null;
-          return;
-        }
-        if (
-          dictation.state === "recording" &&
-          pttStartedAtRef.current !== null &&
-          (pttTriggerKeyRef.current === null ||
-            event.key === pttTriggerKeyRef.current ||
-            event.key === " ")
-        ) {
-          const heldMs = Date.now() - pttStartedAtRef.current;
-          lastKeyupAtRef.current = Date.now();
-          if (shouldAutoSendVoice(heldMs)) {
-            pttStartedAtRef.current = null;
-            pttTriggerKeyRef.current = null;
-            autoSendNextTranscriptRef.current = true;
-            dictation.stop();
-          } else {
-            // Short tap (<280ms): stay in hands-free mode until Enter or second press.
-            setHandsFreeListening(true);
-            pttStartedAtRef.current = null;
-            pttTriggerKeyRef.current = null;
-          }
-        }
+        // Older desktop builds only; tap vs hold is decided in the main process now.
         return;
       }
 
@@ -807,43 +759,19 @@ export function SummonBar() {
         void summonBridge.reportReadyMetric(elapsedMs);
       });
 
-      if (botHoldTimerRef.current !== null) {
-        window.clearTimeout(botHoldTimerRef.current);
-        botHoldTimerRef.current = null;
-      }
-      botHoldKeyRef.current = null;
-
       // "Sees your screen": grab the window the person is looking at now, before they speak or type.
       if (event.mode !== "screen" && seesScreen && !screenRefused && !capturedScreen) {
         void captureScreen("window");
       }
 
       if (event.mode === "voice") {
-        if (dictation.state === "recording") {
-          // Second tap of the voice hotkey in hands-free mode stops and sends!
+        // The main process already decided this is a "start": open the mic (no-op if it is on).
+        if (dictation.state === "idle") {
           setHandsFreeListening(false);
-          pttStartedAtRef.current = null;
-          pttTriggerKeyRef.current = null;
-          autoSendNextTranscriptRef.current = true;
-          dictation.stop();
-        } else if (dictation.state === "idle") {
-          setHandsFreeListening(false);
-          pttStartedAtRef.current = Date.now();
-          pttTriggerKeyRef.current = event.triggerKey ?? "Alt";
           void dictation.start();
         }
       } else if (event.mode === "screen") {
         void captureScreen("window");
-      } else if (event.holdToTalkArmed && dictation.state === "idle") {
-        // Per-bot global hotkey: quick tap stays in text mode; holding past threshold starts voice PTT.
-        botHoldKeyRef.current = event.triggerKey ?? null;
-        botHoldTimerRef.current = window.setTimeout(() => {
-          botHoldTimerRef.current = null;
-          pttStartedAtRef.current = Date.now() - PTT_HOLD_THRESHOLD_MS;
-          pttTriggerKeyRef.current = botHoldKeyRef.current;
-          botHoldKeyRef.current = null;
-          void dictation.start();
-        }, PTT_HOLD_THRESHOLD_MS);
       }
     });
   }, [
@@ -933,11 +861,7 @@ export function SummonBar() {
   // Global keyboard shortcuts while the Quick Bar window is focused.
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (
-        shouldSuppressSummonTriggerKey(event, triggerKeyGuardRef.current, Date.now(), {
-          holdTriggerKey: botHoldKeyRef.current ?? pttTriggerKeyRef.current,
-        })
-      ) {
+      if (shouldSuppressSummonTriggerKey(event, triggerKeyGuardRef.current, Date.now())) {
         event.preventDefault();
         event.stopPropagation();
         return;
@@ -961,7 +885,6 @@ export function SummonBar() {
           return;
         }
         if (dictation.state === "recording") {
-          pttStartedAtRef.current = null;
           autoSendNextTranscriptRef.current = false;
           setHandsFreeListening(false);
           dictation.cancel();
@@ -977,8 +900,7 @@ export function SummonBar() {
         return;
       }
 
-      // Instant bot switching with ArrowLeft / ArrowRight when input is empty or listening,
-      // and always with Cmd+ArrowLeft / Cmd+ArrowRight!
+      // ← / → switch the bot while the field is empty (or listening); ⌘← / ⌘→ stay caret moves.
       const arrowDelta = resolveArrowBotSwitchDelta(event, {
         draft,
         isListening: dictation.state === "recording",
@@ -1004,8 +926,6 @@ export function SummonBar() {
       ) {
         event.preventDefault();
         lastKeyupAtRef.current = Date.now();
-        pttStartedAtRef.current = null;
-        pttTriggerKeyRef.current = null;
         setHandsFreeListening(false);
         autoSendNextTranscriptRef.current = true;
         dictation.stop();
@@ -1015,8 +935,6 @@ export function SummonBar() {
       // Typing characters while listening smoothly cancels mic and switches into text input!
       if (dictation.state === "recording" && shouldTypeCancelListening(event)) {
         event.preventDefault();
-        pttStartedAtRef.current = null;
-        pttTriggerKeyRef.current = null;
         autoSendNextTranscriptRef.current = false;
         setHandsFreeListening(false);
         dictation.cancel();
@@ -1079,12 +997,17 @@ export function SummonBar() {
         if (next) selectBot(next.id);
         return;
       }
-      if (mod && !event.shiftKey && !event.altKey && /^[1-9]$/.test(event.key)) {
-        const index = Number(event.key) - 1;
-        const target = bots[index];
+      if (mod && !event.shiftKey && !event.altKey && event.code === "KeyP") {
+        event.preventDefault();
+        setUserPinned((prev) => !prev);
+        return;
+      }
+      const jumpIndex = resolveSummonBotJumpIndex(event);
+      if (jumpIndex !== null) {
+        const target = bots[jumpIndex];
         if (target) {
           event.preventDefault();
-          selectBot(target.id);
+          selectBot(target.id, { preserveListening: dictation.state === "recording" });
         }
       }
     };
@@ -1106,20 +1029,6 @@ export function SummonBar() {
             autoSendNextTranscriptRef.current = true;
             dictation.stop();
           }
-        }
-      }
-      if (
-        dictation.state === "recording" &&
-        pttStartedAtRef.current !== null &&
-        (event.key === pttTriggerKeyRef.current || event.key === "Alt" || event.key === "Control")
-      ) {
-        const heldMs = Date.now() - pttStartedAtRef.current;
-        pttStartedAtRef.current = null;
-        pttTriggerKeyRef.current = null;
-        if (shouldAutoSendVoice(heldMs)) {
-          lastKeyupAtRef.current = Date.now();
-          autoSendNextTranscriptRef.current = true;
-          dictation.stop();
         }
       }
     };
@@ -1151,12 +1060,6 @@ export function SummonBar() {
 
   const onTextareaKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;
-    // Typing any key immediately confirms text mode and cancels pending hold-to-talk arm.
-    if (botHoldTimerRef.current !== null && !event.repeat) {
-      window.clearTimeout(botHoldTimerRef.current);
-      botHoldTimerRef.current = null;
-      botHoldKeyRef.current = null;
-    }
 
     // Hold Space when input is empty → Wispr Flow push-to-talk!
     if (
@@ -1373,7 +1276,7 @@ export function SummonBar() {
                 onKeyDown={onTextareaKeyDown}
                 rows={1}
                 autoFocus
-                placeholder={activeBot ? `Ask ${activeBot.name}…` : "Ask anything…"}
+                placeholder={summonInputPlaceholder(activeBot?.name ?? null, bots.length)}
                 aria-label={activeBot ? `Message ${activeBot.name}` : "Message"}
                 data-testid="summon-input"
                 className="block max-h-24 w-full resize-none bg-transparent py-2.5 ps-1 pe-1 text-[0.8125rem] leading-5 text-foreground outline-none placeholder:text-muted-foreground/75 select-text"

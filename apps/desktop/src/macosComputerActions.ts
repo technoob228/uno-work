@@ -23,13 +23,15 @@ import * as FS from "node:fs";
 import * as OS from "node:os";
 import * as Path from "node:path";
 import { promisify } from "node:util";
-import { BrowserWindow, clipboard, screen, shell, systemPreferences } from "electron";
+import { BrowserWindow, clipboard, dialog, screen, shell, systemPreferences } from "electron";
 import type {
   DesktopAxNode,
   DesktopComputerAction,
   DesktopComputerActionResult,
   DesktopFrontmostAppInfo,
 } from "@t3tools/contracts";
+
+import { buildShellEnv, classifyShellCommand, type ShellPolicyDecision } from "./shellPolicy.ts";
 
 const execFileAsync = promisify(ChildProcess.execFile);
 
@@ -317,8 +319,34 @@ function resolveShellCwd(rawCwd?: string): string {
   return home;
 }
 
+/**
+ * The person approves a command the policy did not clear — a native macOS dialog the
+ * web page cannot answer for them. Cancel is the default button.
+ */
+async function confirmShellCommandNatively(input: {
+  readonly command: string;
+  readonly cwd: string;
+  readonly decision: Exclude<ShellPolicyDecision, { kind: "allow" }>;
+}): Promise<boolean> {
+  const result = await dialog.showMessageBox({
+    type: "warning",
+    buttons: ["Don't run", "Run"],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+    message:
+      input.decision.kind === "confirm-sensitive"
+        ? "Let the bot read private files?"
+        : "Let the bot run this command?",
+    detail: `${input.command}\n\nFolder: ${input.cwd}\nWhy we ask: ${input.decision.reason}.`,
+  });
+  return result.response === 1;
+}
+
 export function createMacosComputerActionsController(options?: {
   readonly log?: (message: string, details?: Record<string, unknown>) => void;
+  /** Overrides the native confirmation (tests). */
+  readonly confirmShell?: typeof confirmShellCommandNatively;
 }): MacosComputerActionsController {
   let activeCancelToken: { cancelled: boolean } | null = null;
   let activeOverlay: BrowserWindow | null = null;
@@ -882,12 +910,30 @@ export function createMacosComputerActionsController(options?: {
         return { ok: false, reason: "failed", message: "Empty shell command." };
       }
       const cwd = resolveShellCwd(action.cwd);
+      // The page already checked, but the main process does not take its word for it.
+      const decision = classifyShellCommand(command, { cwd, home: OS.homedir() });
+      if (decision.kind !== "allow") {
+        const confirm = options?.confirmShell ?? confirmShellCommandNatively;
+        const approved = await confirm({ command, cwd, decision }).catch(() => false);
+        options?.log?.("[desktop] run_shell needs approval", {
+          kind: decision.kind,
+          approved,
+        });
+        if (!approved) {
+          return {
+            ok: false,
+            reason: "cancelled",
+            message: `Not run: ${decision.reason}, and it wasn't allowed.`,
+          };
+        }
+      }
       try {
-        const { stdout, stderr } = await execFileAsync("/bin/zsh", ["-lc", command], {
+        // No rc files, no app tokens: PATH and the basics only.
+        const { stdout, stderr } = await execFileAsync("/bin/zsh", ["-f", "-c", command], {
           cwd,
           timeout: SHELL_TIMEOUT_MS,
           maxBuffer: SHELL_MAX_BUFFER_BYTES,
-          env: process.env,
+          env: buildShellEnv(process.env),
         });
         const combined = [stdout.trim(), stderr.trim()].filter(Boolean).join("\n").trim();
         const trimmedOutput =

@@ -62,7 +62,16 @@ import {
   SettingsIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
-import { memo, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import { BotDocSidebarBlock } from "../../blocks/BotDocBlocks";
 import {
@@ -86,7 +95,7 @@ import {
 import { liveAppUrl, useConnectedMachineApps, type WidgetApp } from "../../blocks/catalog";
 import { useOpenPinnedItem } from "../../blocks/useOpenPinnedItem";
 import { useDevMode } from "../../devMode";
-import { cn } from "../../lib/utils";
+import { cn, isMacPlatform } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import { homeSectionShown } from "../../uno2/homeBlocksSync";
 import type { PinnedItem, WorkspaceBlock } from "../../uno2/types";
@@ -108,11 +117,17 @@ import { matchingSidebarPreset } from "../../uno2/workspaceUiModel";
 import { useUnifiedNeedsYouCount } from "../../uno2/useUnifiedNeedsYou";
 import { useSummonShortcuts } from "../../uno2/useSummonShortcuts";
 import { readLastBotId, useAllBotTasksMap, useFluidBots } from "../../uno2/useUno2Data";
+import {
+  botJumpBadgeLabel,
+  botJumpBadgesStore,
+  workBotOrderStore,
+} from "../../uno2/workHotkeys";
 import { formatSummonShortcutLabel } from "./summonBar.logic";
 import { ProgramIcon } from "../computer/ComputerPrograms";
 import { useOpenFullscreenFiles } from "../files/filesPanelTab";
 import { PlaceIcon, usePlaceNamesFit } from "../sidebar/SidebarDParts";
 import { sidebarDPanel } from "../sidebar/sidebarDState";
+import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SidebarContent, SidebarGroup, useSidebar } from "../ui/sidebar";
@@ -199,6 +214,8 @@ function SortableBotRow(props: {
   readonly onMoveUp: () => void;
   readonly onMoveDown: () => void;
   readonly shortcutLabel?: string;
+  /** "⌃1" while ⌃ is held: the in-app jump key for this bot. */
+  readonly jumpBadge?: string | null;
 }) {
   const { item } = props;
   const {
@@ -242,7 +259,11 @@ function SortableBotRow(props: {
       >
         <BotMonogram name={item.bot.name} bot={item.bot} />
         <span className="min-w-0 flex-1 truncate">{item.bot.name}</span>
-        {item.waitingUserCount > 0 ? (
+        {props.jumpBadge ? (
+          <Kbd className="me-0.5 shrink-0" data-testid={`uno2-bot-jump-${item.bot.id}`}>
+            {props.jumpBadge}
+          </Kbd>
+        ) : item.waitingUserCount > 0 ? (
           <span
             aria-label={`${item.waitingUserCount} waiting for you`}
             title={`${item.waitingUserCount} waiting for you`}
@@ -551,6 +572,16 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
     () => botsSummary.items.map((item) => item.bot.id),
     [botsSummary.items],
   );
+  // ⌃1…⌃9 inside Work follow exactly this order; hold ⌃ to see the numbers.
+  useEffect(() => {
+    workBotOrderStore.set(orderedBotIds);
+  }, [orderedBotIds]);
+  useEffect(() => () => workBotOrderStore.set([]), []);
+  const showJumpBadges = useSyncExternalStore(
+    botJumpBadgesStore.subscribe,
+    botJumpBadgesStore.get,
+    botJumpBadgesStore.get,
+  );
   // `/bots` opens the last bot you talked to, else Cooper — light that row.
   const defaultBotId = useMemo(
     () =>
@@ -775,6 +806,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
                   canMoveDown={index < botsSummary.items.length - 1}
                   dropEdge={dropEdge}
                   {...(shortcutLabel ? { shortcutLabel } : {})}
+                  jumpBadge={showJumpBadges ? botJumpBadgeLabel(index, isMacPlatform(navigator.platform)) : null}
                   onOpen={() => {
                     closeOverlay();
                     void navigate({ to: "/bots/$botId", params: { botId: item.bot.id } });

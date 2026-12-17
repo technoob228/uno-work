@@ -1,3 +1,6 @@
+import * as FS from "node:fs";
+import * as OS from "node:os";
+import * as Path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -8,11 +11,11 @@ import {
   keybindingToElectronAccelerator,
   normalizeSummonShortcutsConfig,
   parseMacSystemShortcutConflicts,
+  normalizeSummonShortcut,
   planSummonRegistrations,
-  resolveDualModeHotkeyDown,
-  resolveDualModeHotkeyUp,
+  classifySummonShortcut,
+  readSummonShortcutsConfig,
   resolveSummonWindowBounds,
-  shortcutFromBeforeInputEvent,
   SUMMON_WINDOW_TOP_OFFSET,
   SUMMON_WINDOW_WIDTH,
 } from "./summonShortcuts.ts";
@@ -29,12 +32,85 @@ describe("summonShortcuts", () => {
     );
     expect(keybindingToElectronAccelerator("alt+1", "darwin")).toBe("Alt+1");
     expect(keybindingToElectronAccelerator("f8", "darwin")).toBe("F8");
-    // On macOS, native hotkey helper supports bare modifiers & arbitrary single keys; non-mac rejects bare letters.
+    // Lone modifiers go to the native key monitor; a lone letter is never owned.
     expect(keybindingToElectronAccelerator("right-option", "darwin")).toBe("Native:right-option");
     expect(keybindingToElectronAccelerator("fn", "darwin")).toBe("Native:fn");
-    expect(keybindingToElectronAccelerator("k", "darwin")).toBe("Native:k");
+    expect(keybindingToElectronAccelerator("k", "darwin")).toBeNull();
+    expect(keybindingToElectronAccelerator("shift+k", "darwin")).toBeNull();
     expect(keybindingToElectronAccelerator("k", "linux")).toBeNull();
     expect(keybindingToElectronAccelerator("ctrl+", "darwin")).toBeNull();
+    expect(keybindingToElectronAccelerator("meta+/", "darwin")).toBe("Command+/");
+    expect(keybindingToElectronAccelerator("cmd+/", "darwin")).toBe("Command+/");
+  });
+
+  it("spells every shortcut one way (cmd/meta/command/super → meta) and migrates saved prefs", () => {
+    expect(normalizeSummonShortcut("cmd+/")).toBe("meta+/");
+    expect(normalizeSummonShortcut("Command+/")).toBe("meta+/");
+    expect(normalizeSummonShortcut("super+/")).toBe("meta+/");
+    expect(normalizeSummonShortcut("meta+/")).toBe("meta+/");
+    expect(normalizeSummonShortcut("shift+cmd+option+k")).toBe("alt+shift+meta+k");
+    expect(normalizeSummonShortcut("Control+Space")).toBe("ctrl+space");
+    expect(normalizeSummonShortcut("right-command")).toBe("right-cmd");
+    expect(normalizeSummonShortcut("ctrl+return")).toBe("ctrl+enter");
+    expect(classifySummonShortcut("right-cmd")).toBe("bare-modifier");
+    expect(classifySummonShortcut("meta+/")).toBe("combo");
+    expect(classifySummonShortcut("f18")).toBe("single-safe");
+    expect(classifySummonShortcut("k")).toBe("single-typing");
+
+    const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "summon-prefs-"));
+    const file = Path.join(dir, "summon-shortcuts.json");
+    FS.writeFileSync(
+      file,
+      JSON.stringify({
+        enabled: true,
+        toggleShortcut: "right-option",
+        voiceShortcut: "",
+        screenShortcut: "ctrl+shift+space",
+        botShortcuts: { cooper: ["cmd+/"], uno: ["right-cmd"] },
+        shortcutGestures: { "cmd+/": "smart" },
+      }),
+    );
+    const config = readSummonShortcutsConfig(file);
+    expect(config.botShortcuts).toEqual({ cooper: ["meta+/"], uno: ["right-cmd"] });
+    expect(config.shortcutGestures).toEqual({ "meta+/": "smart" });
+    const onDisk = JSON.parse(FS.readFileSync(file, "utf8")) as { botShortcuts: unknown };
+    expect(onDisk.botShortcuts).toEqual({ cooper: ["meta+/"], uno: ["right-cmd"] });
+    FS.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("reports lone modifiers honestly when keyboard monitoring is off, and lone letters as single-key", () => {
+    const config = normalizeSummonShortcutsConfig({
+      enabled: true,
+      toggleShortcut: "right-option",
+      voiceShortcut: "",
+      screenShortcut: "",
+      botShortcuts: { cooper: ["meta+/"], uno: ["right-cmd"], seer: ["k"] },
+    });
+    const registered: string[] = [];
+    const withoutMonitor = finalizeSummonRegistrations(
+      config,
+      (accelerator) => {
+        registered.push(accelerator);
+        return true;
+      },
+      "darwin",
+      undefined,
+      { nativeModifiers: false },
+    );
+    expect(registered).toEqual(["Command+/"]);
+    const uno = withoutMonitor.find((e) => e.target.kind === "bot" && e.target.botId === "uno");
+    expect(uno).toMatchObject({ registered: false, issue: "needs-permission" });
+    const toggle = withoutMonitor.find((e) => e.target.kind === "toggle");
+    expect(toggle).toMatchObject({ registered: false, issue: "needs-permission" });
+    const seer = withoutMonitor.find((e) => e.target.kind === "bot" && e.target.botId === "seer");
+    expect(seer).toMatchObject({ registered: false, issue: "single-key" });
+
+    const withMonitor = finalizeSummonRegistrations(config, () => true, "darwin", undefined, {
+      nativeModifiers: true,
+    });
+    expect(
+      withMonitor.find((e) => e.target.kind === "bot" && e.target.botId === "uno")?.registered,
+    ).toBe(true);
   });
 
   it("normalizes partial configs while preserving explicitly cleared shortcuts and multi-shortcuts per bot", () => {
@@ -86,65 +162,13 @@ describe("summonShortcuts", () => {
 
   it("places compact Skydive pill at top-center of the active display work area", () => {
     expect(SUMMON_WINDOW_WIDTH).toBeLessThanOrEqual(460);
-    const bounds = computeSummonBounds(
-      { x: 100, y: 25, width: 1512, height: 950 },
-      { height: 64 },
-    );
+    const bounds = computeSummonBounds({ x: 100, y: 25, width: 1512, height: 950 }, { height: 64 });
     expect(bounds).toEqual({
       x: 100 + Math.round((1512 - SUMMON_WINDOW_WIDTH) / 2),
       y: 25 + SUMMON_WINDOW_TOP_OFFSET,
       width: SUMMON_WINDOW_WIDTH,
       height: 64,
     });
-  });
-
-  it("handles dual-mode tap/hold hotkey transitions and focused before-input matching", () => {
-    // 1st press while closed → start listening at 0ms
-    expect(
-      resolveDualModeHotkeyDown({
-        isVisible: false,
-        isListening: false,
-        sameTarget: true,
-        gesture: "smart",
-      }),
-    ).toBe("start-voice");
-
-    // Quick tap (< 280ms) → keep pill open & listening hands-free
-    expect(resolveDualModeHotkeyUp({ heldMs: 110, startedByDown: "start-voice" })).toBe(
-      "keep-hands-free",
-    );
-
-    // Hold (>= 280ms) → push-to-talk release sends immediately
-    expect(resolveDualModeHotkeyUp({ heldMs: 320, startedByDown: "start-voice" })).toBe(
-      "release-send",
-    );
-
-    // 2nd press while listening hands-free for same bot → stop & send
-    expect(
-      resolveDualModeHotkeyDown({
-        isVisible: true,
-        isListening: true,
-        sameTarget: true,
-        gesture: "smart",
-      }),
-    ).toBe("stop-and-send");
-    expect(resolveDualModeHotkeyUp({ heldMs: 90, startedByDown: "stop-and-send" })).toBe("ignore");
-
-    // Pressing a different bot's shortcut while listening switches to it and keeps listening
-    expect(
-      resolveDualModeHotkeyDown({
-        isVisible: true,
-        isListening: true,
-        sameTarget: false,
-        gesture: "smart",
-      }),
-    ).toBe("start-voice");
-
-    // Focused window before-input mapping for bare Right Option & combos
-    expect(shortcutFromBeforeInputEvent({ code: "AltRight", key: "Alt", alt: true })).toBe(
-      "right-option",
-    );
-    expect(shortcutFromBeforeInputEvent({ code: "Space", key: " ", alt: true })).toBe("alt+space");
   });
 
   it("avoids macOS Control+Space and Option+Space conflicts with Right Option default", () => {
@@ -186,21 +210,15 @@ describe("summonShortcuts", () => {
   it("remembers dragged Quick Bar position and falls back safely if display disappears", () => {
     const primary = { x: 0, y: 25, width: 1440, height: 875 };
     const secondary = { x: 1440, y: 0, width: 1920, height: 1080 };
-    const restored = resolveSummonWindowBounds(
-      { x: 1620, y: 240 },
-      [primary, secondary],
-      primary,
-      { height: 160 },
-    );
+    const restored = resolveSummonWindowBounds({ x: 1620, y: 240 }, [primary, secondary], primary, {
+      height: 160,
+    });
     expect(restored.x).toBe(1620);
     expect(restored.y).toBe(240);
 
-    const fallback = resolveSummonWindowBounds(
-      { x: 1620, y: 240 },
-      [primary],
-      primary,
-      { height: 160 },
-    );
+    const fallback = resolveSummonWindowBounds({ x: 1620, y: 240 }, [primary], primary, {
+      height: 160,
+    });
     expect(fallback.x).toBe(Math.round((1440 - SUMMON_WINDOW_WIDTH) / 2));
     expect(fallback.y).toBeGreaterThanOrEqual(primary.y);
   });

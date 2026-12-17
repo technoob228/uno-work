@@ -769,7 +769,11 @@ export type DesktopSummonRegistrationIssue =
   | "invalid"
   | "duplicate"
   | "os-conflict"
-  | "system-conflict";
+  | "system-conflict"
+  /** A lone modifier (Right ⌘ / Right ⌥ / Fn) needs macOS keyboard monitoring (Input Monitoring). */
+  | "needs-permission"
+  /** A lone typing key (letter, digit, punctuation) would stop typing in every app. */
+  | "single-key";
 
 export interface DesktopSummonRegistrationEntry {
   readonly target: DesktopSummonShortcutTarget;
@@ -791,6 +795,11 @@ export interface DesktopSummonPermissions {
   readonly screen: "granted" | "denied" | "restricted" | "not-determined" | "unknown";
   readonly microphone: "granted" | "denied" | "restricted" | "not-determined" | "unknown";
   readonly accessibility?: "granted" | "denied" | "unknown";
+  /**
+   * macOS keyboard monitoring (Input Monitoring): key-up for hold-to-talk and lone-modifier
+   * hotkeys. "unavailable" when the native key helper could not start on this Mac.
+   */
+  readonly inputMonitoring?: "granted" | "denied" | "unknown" | "unavailable";
   /** Actual app name shown in macOS System Settings Privacy lists ("Electron" in unpackaged dev/test builds, "Uno Work" when packaged). */
   readonly appNameForPermissions?: string;
 }
@@ -941,8 +950,17 @@ export interface DesktopSummonState {
   readonly registrations: readonly DesktopSummonRegistrationEntry[];
   readonly metrics: DesktopSummonMetrics;
   readonly permissions: DesktopSummonPermissions;
-  /** Status of the native macOS low-level key monitor (enables Right Option, Fn, any single key, and true hold-to-talk). */
-  readonly nativeHotkeyStatus?: "active-tap" | "global-monitor" | "fallback";
+  /**
+   * Native macOS key monitor: "listen-tap" (key-up + lone modifiers work), "no-permission"
+   * (helper runs, keyboard monitoring not allowed yet), "fallback" (helper unavailable:
+   * combos only, tap to start / tap again to send). Old builds reported the other values.
+   */
+  readonly nativeHotkeyStatus?:
+    | "listen-tap"
+    | "no-permission"
+    | "fallback"
+    | "active-tap"
+    | "global-monitor";
   /** Active voice reply provider diagnostics (never contains secrets). */
   readonly ttsStatus?: {
     readonly preferredProvider: DesktopTtsProviderId;
@@ -969,12 +987,40 @@ export type DesktopSummonEvent =
     }
   | { readonly type: "hide" }
   | { readonly type: "ptt-key-up"; readonly key: string }
-  | { readonly type: "ptt-start"; readonly triggeredAtMs: number; readonly botId?: string | null }
+  | {
+      readonly type: "ptt-start";
+      readonly triggeredAtMs: number;
+      readonly botId?: string | null;
+      /**
+       * The bar stays hidden for now (a lone modifier like Right ⌘ may still turn into ⌘C):
+       * start the microphone only; an `open` follows once the press is clean, else `ptt-cancel`.
+       */
+      readonly deferReveal?: boolean;
+    }
   | { readonly type: "ptt-hands-free" }
   | { readonly type: "ptt-release" }
+  /** Drop the take silently (the hotkey turned out to be part of another shortcut). */
+  | { readonly type: "ptt-cancel" }
   | { readonly type: "stt-partial"; readonly text: string }
   | { readonly type: "tts-audio"; readonly chunk: DesktopTtsAudioChunkEvent }
   | { readonly type: "tts-stop" };
+
+/**
+ * A bot hotkey pressed while the main Uno Work window is focused: the desktop shell drives
+ * dictation in that bot's chat instead of opening the Quick Bar. `botId: null` = the chat
+ * that is open now (or the last bot).
+ */
+export interface DesktopWorkDictationCommand {
+  readonly action: "start" | "send" | "cancel" | "retarget" | "focus" | "hands-free";
+  readonly botId: string | null;
+  readonly ts: number;
+}
+
+export type DesktopSummonPermissionKind =
+  | "screen"
+  | "microphone"
+  | "accessibility"
+  | "input-monitoring";
 
 export type DesktopSummonCaptureMode = "window" | "screen";
 
@@ -1028,7 +1074,7 @@ export interface DesktopSummonBridge {
   openSettings?: (section?: string) => Promise<void>;
   notifyBotUpdated: (botId: string) => Promise<void>;
   captureScreen: (mode?: DesktopSummonCaptureMode) => Promise<DesktopSummonCaptureResult>;
-  openPermissionSettings: (kind: "screen" | "microphone" | "accessibility") => Promise<boolean>;
+  openPermissionSettings: (kind: DesktopSummonPermissionKind) => Promise<boolean>;
   getFrontmostApp?: () => Promise<DesktopFrontmostAppInfo | null>;
   executeComputerAction?: (action: DesktopComputerAction) => Promise<DesktopComputerActionResult>;
   cancelComputerAction?: () => Promise<void>;
@@ -1046,6 +1092,8 @@ export interface DesktopSummonBridge {
   onShowVisualInMain?: (listener: (payload: DesktopSummonVisualPayload) => void) => () => void;
   /** Main window listener: the Quick Bar sent a message to a bot (refresh stream). */
   onBotUpdated: (listener: (botId: string) => void) => () => void;
+  /** Main window listener: a bot hotkey while Uno Work is focused (dictate in that chat). */
+  onWorkDictation?: (listener: (command: DesktopWorkDictationCommand) => void) => () => void;
 }
 
 export interface DesktopBridge {

@@ -2,8 +2,12 @@
  * Quick Bar (global summon overlay) controller for Uno Work 2.0 desktop.
  *
  * Pre-warms a hidden frameless transparent BrowserWindow on `/summon` at app
- * boot so pressing the global hotkey shows and focuses the input in < 50 ms
- * over any macOS/desktop app, without pulling the main Uno Work window forward.
+ * boot so a global hotkey shows the bar in < 50 ms over any app, without pulling
+ * the main Uno Work window forward. Talking does not take focus from the
+ * person's app (the bar shows inactive; a click on it takes focus). Hotkeys
+ * pressed while Uno Work itself is in front dictate into that bot's chat
+ * instead (`SUMMON_WORK_DICTATION_CHANNEL`). The tap / hold gesture is decided
+ * here, in `summonGesture.ts`, never in the page.
  *
  * @module summonWindow
  */
@@ -29,35 +33,30 @@ import type {
   DesktopSummonEvent,
   DesktopSummonMetrics,
   DesktopSummonOpenMode,
+  DesktopSummonPermissionKind,
   DesktopSummonPermissions,
   DesktopSummonRegistrationEntry,
-  DesktopSummonShortcutTarget,
   DesktopSummonShortcutsConfig,
   DesktopSummonState,
   DesktopSummonVisualPayload,
+  DesktopWorkDictationCommand,
 } from "@t3tools/contracts";
 
 import {
   createMacosComputerActionsController,
   isAccessibilityGranted,
 } from "./macosComputerActions.ts";
-import { createMacosHotkeyHelper, type NativeHotkeyMode } from "./macosHotkeyHelper.ts";
+import { createMacosHotkeyHelper, type NativeHotkeyStatus } from "./macosHotkeyHelper.ts";
+import type { SummonGestureCommand, SummonGestureDestination } from "./summonGesture.ts";
+import { createSummonHotkeyDriver } from "./summonHotkeyDriver.ts";
 import { createTtsVoiceService } from "./ttsVoiceService.ts";
 
 import {
   computeSummonMaxHeight,
-  DUAL_MODE_HOLD_THRESHOLD_MS,
-  type DualModeHotkeyDownDecision,
-  finalizeSummonRegistrations,
-  normalizeSummonShortcut,
   normalizeSummonShortcutsConfig,
   parseMacSystemShortcutConflicts,
   type Point,
-  primaryReleaseKeyForAccelerator,
-  resolveDualModeHotkeyDown,
-  resolveDualModeHotkeyUp,
   resolveSummonWindowBounds,
-  shortcutFromBeforeInputEvent,
   SUMMON_WINDOW_MIN_HEIGHT,
   SUMMON_WINDOW_MIN_WIDTH,
   SUMMON_WINDOW_WIDE_WIDTH,
@@ -68,6 +67,8 @@ export const SUMMON_EVENT_CHANNEL = "desktop:summon-event";
 export const SUMMON_OPEN_BOT_IN_MAIN_CHANNEL = "desktop:summon-open-bot-in-main";
 export const SUMMON_SHOW_VISUAL_CHANNEL = "desktop:summon-show-visual";
 export const SUMMON_BOT_UPDATED_CHANNEL = "desktop:summon-bot-updated";
+/** Main window: a bot hotkey while Uno Work is focused (dictate in that chat, no Quick Bar). */
+export const SUMMON_WORK_DICTATION_CHANNEL = "desktop:summon-work-dictation";
 
 const MAX_LATENCY_SAMPLES = 25;
 const CAPTURE_HIDE_SETTLE_MS = 35;
@@ -84,6 +85,8 @@ export interface SummonControllerDeps {
   readonly isQuitting: () => boolean;
   readonly getInitialConfig: () => DesktopSummonShortcutsConfig;
   readonly persistConfig: (config: DesktopSummonShortcutsConfig) => void;
+  /** Directory of the bundled main script (`dist-electron`): the shipped key helper lives in `native/`. */
+  readonly appBaseDir: string;
   readonly isLocalBotsMode?: () => boolean;
   readonly log: (message: string, details?: Record<string, unknown>) => void;
 }
@@ -95,13 +98,15 @@ export interface SummonController {
   open: (options?: {
     readonly botId?: string | null | undefined;
     readonly mode?: DesktopSummonOpenMode | undefined;
-    readonly triggerKey?: string | undefined;
     readonly allowToggleHide?: boolean | undefined;
   }) => void;
   hide: () => void;
   resize: (height: number, width?: number) => void;
   setPinned: (pinned: boolean) => void;
-  setListening: (listening: boolean) => void;
+  /** Dictation state reported by the Quick Bar ("pill") or the Uno Work window ("work"). */
+  setListening: (listening: boolean, source?: SummonGestureDestination) => void;
+  /** The app came to the front: pick up keyboard monitoring granted meanwhile. */
+  onAppFocus: () => void;
   openInMainWindow: (
     botId: string,
     options?: { readonly focus?: "chat" | "panel"; readonly keepOverlayOpen?: boolean },
@@ -111,7 +116,7 @@ export interface SummonController {
   openSettings: (section?: string) => void;
   notifyBotUpdated: (botId: string) => void;
   captureScreen: (mode?: DesktopSummonCaptureMode) => Promise<DesktopSummonCaptureResult>;
-  openPermissionSettings: (kind: "screen" | "microphone" | "accessibility") => Promise<boolean>;
+  openPermissionSettings: (kind: DesktopSummonPermissionKind) => Promise<boolean>;
   getFrontmostApp: () => Promise<DesktopFrontmostAppInfo | null>;
   executeComputerAction: (action: DesktopComputerAction) => Promise<DesktopComputerActionResult>;
   cancelComputerAction: () => void;
@@ -134,11 +139,12 @@ function readMacSystemShortcutConflicts(): Map<string, string> {
       ["export", "com.apple.symbolichotkeys", "-"],
       { timeout: 1500, maxBuffer: 2 * 1024 * 1024 },
     );
-    const jsonText = ChildProcess.execFileSync(
-      "plutil",
-      ["-convert", "json", "-o", "-", "-"],
-      { input: plistBuf, timeout: 1500, encoding: "utf8", maxBuffer: 2 * 1024 * 1024 },
-    );
+    const jsonText = ChildProcess.execFileSync("plutil", ["-convert", "json", "-o", "-", "-"], {
+      input: plistBuf,
+      timeout: 1500,
+      encoding: "utf8",
+      maxBuffer: 2 * 1024 * 1024,
+    });
     return parseMacSystemShortcutConflicts(jsonText);
   } catch {
     return new Map();
@@ -175,7 +181,12 @@ function readSavedWindowPosition(filePath: string): Point | null {
   try {
     if (!FS.existsSync(filePath)) return null;
     const raw = JSON.parse(FS.readFileSync(filePath, "utf8")) as { x?: unknown; y?: unknown };
-    if (typeof raw.x === "number" && Number.isFinite(raw.x) && typeof raw.y === "number" && Number.isFinite(raw.y)) {
+    if (
+      typeof raw.x === "number" &&
+      Number.isFinite(raw.x) &&
+      typeof raw.y === "number" &&
+      Number.isFinite(raw.y)
+    ) {
       return { x: Math.round(raw.x), y: Math.round(raw.y) };
     }
   } catch {
@@ -187,7 +198,11 @@ function readSavedWindowPosition(filePath: string): Point | null {
 function writeSavedWindowPosition(filePath: string, pos: Point): void {
   try {
     FS.mkdirSync(Path.dirname(filePath), { recursive: true });
-    FS.writeFileSync(filePath, JSON.stringify({ x: Math.round(pos.x), y: Math.round(pos.y) }), "utf8");
+    FS.writeFileSync(
+      filePath,
+      JSON.stringify({ x: Math.round(pos.x), y: Math.round(pos.y) }),
+      "utf8",
+    );
   } catch {
     // non-fatal
   }
@@ -198,18 +213,22 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     deps.getInitialConfig(),
   );
   let registrations: DesktopSummonRegistrationEntry[] = [];
-  const registeredAccelerators = new Set<string>();
   let summonWindow: BrowserWindow | null = null;
   let loadedUrl: string | null = null;
   let currentHeight = SUMMON_WINDOW_MIN_HEIGHT;
   let currentWidth = SUMMON_WINDOW_WIDTH;
   let isPinned = false;
+  /** The Quick Bar page is recording right now. */
   let isListening = false;
   let suppressBlurUntil = 0;
   let isCapturing = false;
   let activeBotId: string | null = null;
   let pendingOpenEvent: DesktopSummonEvent | null = null;
   let lastExternalApp: DesktopFrontmostAppInfo | null = null;
+  /** Summoned while Uno Work itself was in front: the bot hears "Uno Work", not the app before it. */
+  let summonedOverWork: DesktopFrontmostAppInfo | null = null;
+  /** Escape is held globally only while the bar listens without focus. */
+  let escapeRegistered = false;
   const positionFilePath = Path.join(resolveUserDataDir(), "summon-window-position.json");
   let savedWindowPosition: Point | null = readSavedWindowPosition(positionFilePath);
   let ignoreMoveEventsUntil = 0;
@@ -227,25 +246,10 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     log: deps.log,
   });
 
-  const shortcutTargetMap = new Map<string, DesktopSummonShortcutTarget>();
-  const electronRegisteredShortcuts = new Set<string>();
-  let nativeHotkeyMode: NativeHotkeyMode = "fallback";
-  let activeGesture: {
-    shortcut: string;
-    target: DesktopSummonShortcutTarget;
-    downAt: number;
-    wasVisibleSameTarget: boolean;
-    startedByDown: DualModeHotkeyDownDecision;
-  } | null = null;
-
   function resolveUserDataDir(): string {
     const t3Home = process.env["T3CODE_HOME"]?.trim();
     if (t3Home) return Path.join(t3Home, "userdata");
     return app.getPath("userData");
-  }
-
-  function clearActiveGesture(): void {
-    activeGesture = null;
   }
 
   function sendSummonEvent(event: DesktopSummonEvent): void {
@@ -257,149 +261,197 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     summonWindow.webContents.send(SUMMON_EVENT_CHANNEL, event);
   }
 
-  function triggerShortcutDown(
-    rawShortcut: string,
-    target: DesktopSummonShortcutTarget,
-    downAt: number,
+  function sendWorkDictation(
+    action: DesktopWorkDictationCommand["action"],
+    botId: string | null,
   ): void {
-    const shortcut = normalizeSummonShortcut(rawShortcut);
-    if (activeGesture && activeGesture.shortcut === shortcut) return;
-    clearActiveGesture();
+    const main = deps.getMainWindow();
+    if (!main || main.isDestroyed()) return;
+    main.webContents.send(SUMMON_WORK_DICTATION_CHANNEL, {
+      action,
+      botId,
+      ts: Date.now(),
+    } satisfies DesktopWorkDictationCommand);
+  }
 
-    const botId = target.kind === "bot" ? target.botId : null;
-    const gesture = config.shortcutGestures?.[shortcut] ?? "smart";
+  function isSummonVisible(): boolean {
+    return Boolean(summonWindow && !summonWindow.isDestroyed() && summonWindow.isVisible());
+  }
 
-    if (target.kind === "screen") {
+  /** Where a hotkey pressed now should go: into Uno Work when its window is in front. */
+  function currentDestination(): SummonGestureDestination {
+    const main = deps.getMainWindow();
+    return main && !main.isDestroyed() && main.isFocused() ? "work" : "pill";
+  }
+
+  function executeGestureCommand(
+    command: SummonGestureCommand,
+    context: { readonly botId: string | null },
+  ): void {
+    if (command.type === "schedule-reveal") return; // the driver owns the timer
+    if (command.type === "open-screen") {
       open({ mode: "screen", allowToggleHide: false });
       return;
     }
-
-    const isVisible = Boolean(
-      summonWindow && !summonWindow.isDestroyed() && summonWindow.isVisible(),
-    );
-    const sameTarget = botId === null || activeBotId === null || botId === activeBotId;
-    const decision = resolveDualModeHotkeyDown({
-      isVisible,
-      isListening,
-      sameTarget,
-      gesture: target.kind === "voice" ? "listen" : gesture,
-    });
-
-    if (decision === "toggle-type") {
-      open({ botId, mode: "type", allowToggleHide: true });
-      return;
-    }
-
-    if (decision === "stop-and-send") {
-      // Second press while listening hands-free → immediately stop and send!
-      isListening = false;
-      sendSummonEvent({ type: "ptt-release" });
-      activeGesture = {
-        shortcut,
-        target,
-        downAt,
-        wasVisibleSameTarget: true,
-        startedByDown: decision,
-      };
-      return;
-    }
-
-    // Dual-mode 0ms voice start: immediately reveal pill and start listening!
-    isListening = true;
-    isPinned = true;
-    suppressBlurUntil = Date.now() + 450;
-
-    if (!isVisible || !sameTarget) {
-      open({ botId, mode: "voice", allowToggleHide: false });
-    } else {
-      sendSummonEvent({
-        type: "ptt-start",
-        triggeredAtMs: downAt,
-        botId,
-      });
-    }
-
-    activeGesture = {
-      shortcut,
-      target,
-      downAt,
-      wasVisibleSameTarget: isVisible && sameTarget,
-      startedByDown: decision,
-    };
-  }
-
-  function triggerShortcutUp(rawShortcut: string, upAt: number = Date.now()): void {
-    const shortcut = normalizeSummonShortcut(rawShortcut);
-    if (!activeGesture || activeGesture.shortcut !== shortcut) return;
-    const finished = activeGesture;
-    clearActiveGesture();
-
-    const releaseDecision = resolveDualModeHotkeyUp({
-      heldMs: Math.max(0, upAt - finished.downAt),
-      startedByDown: finished.startedByDown,
-      thresholdMs: DUAL_MODE_HOLD_THRESHOLD_MS,
-    });
-
-    if (releaseDecision === "release-send") {
-      isListening = false;
-      sendSummonEvent({ type: "ptt-release" });
-      return;
-    }
-    if (releaseDecision === "keep-hands-free") {
-      sendSummonEvent({ type: "ptt-hands-free" });
-    }
-  }
-
-  function triggerShortcutCancel(rawShortcut: string): void {
-    const shortcut = normalizeSummonShortcut(rawShortcut);
-    if (!activeGesture || activeGesture.shortcut !== shortcut) return;
-    const cancelled = activeGesture;
-    clearActiveGesture();
-    if (cancelled.startedByDown === "start-voice" || cancelled.startedByDown === "start-voice-hold") {
-      isListening = false;
-      if (!cancelled.wasVisibleSameTarget) {
-        hide();
-      } else {
-        sendSummonEvent({ type: "hide" });
+    if (command.destination === "work") {
+      switch (command.type) {
+        // A lone modifier waits for "clean" before the chat's mic starts.
+        case "start":
+          if (command.reveal === "now") sendWorkDictation("start", command.botId);
+          return;
+        case "reveal":
+          sendWorkDictation("start", context.botId);
+          return;
+        case "send":
+          sendWorkDictation("send", context.botId);
+          return;
+        case "cancel":
+          if (!command.neverRevealed) sendWorkDictation("cancel", context.botId);
+          return;
+        case "retarget":
+          sendWorkDictation("retarget", command.botId);
+          return;
+        case "hands-free":
+          sendWorkDictation("hands-free", context.botId);
+          return;
+        case "open-type":
+          sendWorkDictation("focus", command.botId);
+          return;
       }
     }
+    switch (command.type) {
+      case "start":
+        if (command.reveal === "now") {
+          open({
+            botId: command.botId,
+            mode: "voice",
+            allowToggleHide: false,
+            triggeredAtMs: command.ts,
+          });
+        } else {
+          // Microphone at once, bar only once the press is clean (no ⌘C surprise).
+          if (command.botId !== null) activeBotId = command.botId;
+          isListening = true;
+          ensureWindow();
+          sendSummonEvent({
+            type: "ptt-start",
+            triggeredAtMs: command.ts,
+            botId: command.botId,
+            deferReveal: true,
+          });
+        }
+        return;
+      case "reveal":
+        open({ botId: context.botId, mode: "voice", allowToggleHide: false });
+        return;
+      case "send":
+        isListening = false;
+        sendSummonEvent({ type: "ptt-release" });
+        return;
+      case "cancel":
+        isListening = false;
+        if (command.silent) {
+          sendSummonEvent({ type: "ptt-cancel" });
+          if (!command.neverRevealed) hide();
+        } else {
+          hide();
+        }
+        return;
+      case "retarget":
+        if (command.botId !== null) activeBotId = command.botId;
+        sendSummonEvent({ type: "ptt-start", triggeredAtMs: Date.now(), botId: command.botId });
+        return;
+      case "hands-free":
+        sendSummonEvent({ type: "ptt-hands-free" });
+        return;
+      case "open-type":
+        open({ botId: command.botId, mode: "type", allowToggleHide: true });
+        return;
+    }
   }
+
+  const hotkeys = createSummonHotkeyDriver({
+    registerGlobal: (accelerator, onPress) => globalShortcut.register(accelerator, onPress),
+    unregisterGlobal: (accelerator) => globalShortcut.unregister(accelerator),
+    setMonitorShortcuts: (shortcuts) => nativeHotkeyHelper.setShortcuts(shortcuts),
+    getDestination: currentDestination,
+    execute: (command, context) => {
+      executeGestureCommand(command, context);
+      syncEscapeRegistration();
+    },
+    log: deps.log,
+  });
+
+  /** Esc cancels a listening bar that does not have focus (the person's app keeps it). */
+  function syncEscapeRegistration(): void {
+    const gesture = hotkeys.getState();
+    const want =
+      gesture.phase === "listening" &&
+      gesture.destination === "pill" &&
+      isSummonVisible() &&
+      !(summonWindow?.isFocused() ?? false);
+    if (want === escapeRegistered) return;
+    if (want) {
+      try {
+        escapeRegistered = globalShortcut.register("Escape", () => {
+          hotkeys.escape();
+          syncEscapeRegistration();
+        });
+      } catch {
+        escapeRegistered = false;
+      }
+    } else {
+      try {
+        globalShortcut.unregister("Escape");
+      } catch {
+        // already gone
+      }
+      escapeRegistered = false;
+    }
+  }
+
+  let helperStatus: NativeHotkeyStatus = {
+    mode: "fallback",
+    inputMonitoring: false,
+    accessibility: false,
+  };
 
   const nativeHotkeyHelper = createMacosHotkeyHelper({
     userDataDir: resolveUserDataDir(),
+    baseDir: deps.appBaseDir,
     log: deps.log,
-    onModeChange: (nextMode) => {
-      const prevMode = nativeHotkeyMode;
-      nativeHotkeyMode = nextMode;
-      if (prevMode !== nextMode) {
-        applyRegistrations(config);
-      }
+    onStatus: (next) => {
+      const monitorChanged = (next.mode === "listen-tap") !== (helperStatus.mode === "listen-tap");
+      helperStatus = next;
+      deps.log("[desktop] hotkey monitor", { ...next });
+      if (monitorChanged) applyRegistrations(config);
     },
     onEvent: (ev) => {
       if (ev.type === "mouse-down") {
         if (computerActions.hasActiveAnnotations()) {
           computerActions.clearAnnotations();
         }
+        hideOnClickAway(ev.x, ev.y);
         return;
       }
-      const shortcut = normalizeSummonShortcut(ev.shortcut);
-      const target = shortcutTargetMap.get(shortcut);
-      if (!target) return;
-      if (ev.type === "cancel") {
-        triggerShortcutCancel(shortcut);
-        return;
-      }
-      if (ev.type === "up") {
-        triggerShortcutUp(shortcut, ev.ts);
-        return;
-      }
-      // Avoid double-triggering `down` when Electron's globalShortcut already handled this combo.
-      if (electronRegisteredShortcuts.has(shortcut)) {
-        return;
-      }
-      triggerShortcutDown(shortcut, target, ev.ts);
+      hotkeys.onMonitorEvent(ev);
+      syncEscapeRegistration();
     },
   });
+
+  /** After a reply the bar goes away on a click elsewhere, unless something keeps it open. */
+  function hideOnClickAway(x: number, y: number): void {
+    if (!summonWindow || summonWindow.isDestroyed() || !summonWindow.isVisible()) return;
+    if (isPinned || isListening || isCapturing || Date.now() < suppressBlurUntil) return;
+    if (hotkeys.getState().phase === "listening") return;
+    const bounds = summonWindow.getBounds();
+    const inside =
+      x >= bounds.x &&
+      x <= bounds.x + bounds.width &&
+      y >= bounds.y &&
+      y <= bounds.y + bounds.height;
+    if (!inside) hide();
+  }
 
   function metrics(): DesktopSummonMetrics {
     if (latencySamples.length === 0) {
@@ -418,6 +470,14 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       screen: readPermissionStatus("screen"),
       microphone: readPermissionStatus("microphone"),
       accessibility: isAccessibilityGranted() ? "granted" : "denied",
+      inputMonitoring:
+        process.platform !== "darwin"
+          ? "granted"
+          : helperStatus.mode === "fallback"
+            ? "unavailable"
+            : helperStatus.mode === "listen-tap"
+              ? "granted"
+              : "denied",
       appNameForPermissions: resolveMacPermissionAppName(),
     };
   }
@@ -428,113 +488,19 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       registrations,
       metrics: metrics(),
       permissions: permissions(),
-      nativeHotkeyStatus: nativeHotkeyMode,
+      nativeHotkeyStatus: helperStatus.mode,
       ttsStatus: ttsVoice.getStatus(),
       localBotsMode: deps.isLocalBotsMode?.() ?? false,
     };
   }
 
-  function unregisterOwnShortcuts(): void {
-    clearActiveGesture();
-    for (const accelerator of registeredAccelerators) {
-      try {
-        globalShortcut.unregister(accelerator);
-      } catch {
-        // ignore unregister errors during teardown
-      }
-    }
-    registeredAccelerators.clear();
-    electronRegisteredShortcuts.clear();
-    shortcutTargetMap.clear();
-  }
-
   function applyRegistrations(nextConfig: DesktopSummonShortcutsConfig): void {
-    unregisterOwnShortcuts();
     config = normalizeSummonShortcutsConfig(nextConfig);
-    const systemConflicts = readMacSystemShortcutConflicts();
-    const nativeShortcuts: string[] = [];
-
-    registrations = finalizeSummonRegistrations(
-      config,
-      (accelerator, target) => {
-        const isNativeOnly = accelerator.startsWith("Native:");
-        const rawShortcut = isNativeOnly
-          ? accelerator.slice("Native:".length)
-          : (() => {
-              if (target.kind === "toggle") return config.toggleShortcut;
-              if (target.kind === "voice") return config.voiceShortcut;
-              if (target.kind === "screen") return config.screenShortcut;
-              const list = config.botShortcuts[target.botId];
-              if (Array.isArray(list)) return list[target.index ?? 0] ?? "";
-              return typeof list === "string" ? list : "";
-            })();
-        const normShortcut = normalizeSummonShortcut(rawShortcut);
-        if (!normShortcut) return false;
-
-        if (isNativeOnly) {
-          if (process.platform !== "darwin") return false;
-          shortcutTargetMap.set(normShortcut, target);
-          nativeShortcuts.push(normShortcut);
-          return true;
-        }
-
-        // When CGEventTap active tap is running, handle combos natively for true down/up & swallow.
-        if (nativeHotkeyMode === "active-tap") {
-          shortcutTargetMap.set(normShortcut, target);
-          nativeShortcuts.push(normShortcut);
-          return true;
-        }
-
-        // Otherwise register combo with Electron globalShortcut (swallows keystroke cleanly)
-        // AND also track physical key-up in the native macOS global monitor for hold-to-talk!
-        try {
-          const ok = globalShortcut.register(accelerator, () => {
-            if (nativeHotkeyMode === "global-monitor") {
-              triggerShortcutDown(normShortcut, target, Date.now());
-              return;
-            }
-            const triggerKey = primaryReleaseKeyForAccelerator(accelerator);
-            if (target.kind === "toggle") {
-              open({ mode: "type", allowToggleHide: true, triggerKey });
-            } else if (target.kind === "voice") {
-              open({ mode: "voice", allowToggleHide: false, triggerKey });
-            } else if (target.kind === "screen") {
-              open({ mode: "screen", allowToggleHide: false, triggerKey });
-            } else {
-              open({
-                botId: target.botId,
-                mode: "type",
-                allowToggleHide: true,
-                triggerKey,
-                holdToTalkArmed: true,
-              });
-            }
-          });
-          if (ok) {
-            registeredAccelerators.add(accelerator);
-            electronRegisteredShortcuts.add(normShortcut);
-            shortcutTargetMap.set(normShortcut, target);
-            nativeShortcuts.push(normShortcut);
-          } else {
-            deps.log("[desktop] summon shortcut conflict with OS/app", {
-              accelerator,
-              target,
-            });
-          }
-          return ok;
-        } catch (error) {
-          deps.log("[desktop] summon shortcut registration threw", {
-            accelerator,
-            error: error instanceof Error ? error.message : String(error),
-          });
-          return false;
-        }
-      },
-      process.platform,
-      systemConflicts,
-    );
-
-    nativeHotkeyHelper.setShortcuts(nativeShortcuts);
+    registrations = hotkeys.apply(config, {
+      monitorActive: helperStatus.mode === "listen-tap",
+      systemConflicts: readMacSystemShortcutConflicts(),
+    });
+    syncEscapeRegistration();
   }
 
   function summonRouteUrl(): string | null {
@@ -608,71 +574,16 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       return { action: "deny" };
     });
 
-    // Forward key-up events (including modifier releases like Alt/Control on macOS)
-    // so push-to-talk works cleanly even when the key was initially pressed in another app.
-    // Also clear any active hotkey gesture immediately on Escape so releasing a held key
-    // after pressing Esc can never trigger `ptt-release` and send a cancelled recording!
-    win.webContents.on("before-input-event", (event, input) => {
+    // Esc inside the bar: the page cancels and hides; the gesture just ends here.
+    win.webContents.on("before-input-event", (_event, input) => {
       if (input.type === "keyDown" && input.key === "Escape") {
-        clearActiveGesture();
+        hotkeys.reset();
         computerActions.clearAnnotations();
-        return;
-      }
-      // When Accessibility is off (`global-monitor` / `fallback`), macOS NSEvent global monitor
-      // does not fire while our own Quick Bar window has focus. Mirror registered bare-modifier
-      // and combo shortcuts here so hold-to-talk release and 2nd-tap hands-free stop always work!
-      if (nativeHotkeyMode !== "active-tap") {
-        const matchedShortcut = shortcutFromBeforeInputEvent({
-          code: input.code,
-          key: input.key,
-          alt: input.alt,
-          control: input.control,
-          meta: input.meta,
-          shift: input.shift,
-        });
-        if (matchedShortcut) {
-          const target = shortcutTargetMap.get(matchedShortcut);
-          if (target) {
-            if (input.type === "keyDown" && !input.isAutoRepeat) {
-              triggerShortcutDown(matchedShortcut, target, Date.now());
-              if (!matchedShortcut.startsWith("right-") && !matchedShortcut.startsWith("left-")) {
-                event.preventDefault();
-              }
-              return;
-            }
-            if (input.type === "keyUp") {
-              triggerShortcutUp(matchedShortcut, Date.now());
-              return;
-            }
-          }
-        }
-      }
-      if (input.type !== "keyUp") return;
-      const keyToken =
-        input.code && input.code.startsWith("Numpad")
-          ? input.code
-          : input.key === "Alt" ||
-              input.key === "Control" ||
-              input.key === "Shift" ||
-              input.key === "Meta" ||
-              input.key === " " ||
-              /^F([1-9]|1[0-9]|2[0-4])$/.test(input.key) ||
-              input.key === "Home" ||
-              input.key === "End" ||
-              input.key === "PageUp" ||
-              input.key === "PageDown" ||
-              input.key === "Insert" ||
-              input.key === "PrintScreen" ||
-              input.key === "ScrollLock"
-            ? input.key
-            : null;
-      if (keyToken && !win.isDestroyed()) {
-        win.webContents.send(SUMMON_EVENT_CHANNEL, {
-          type: "ptt-key-up",
-          key: keyToken,
-        } satisfies DesktopSummonEvent);
+        syncEscapeRegistration();
       }
     });
+
+    win.on("focus", () => syncEscapeRegistration());
 
     win.on("moved", () => {
       if (Date.now() < ignoreMoveEventsUntil || win.isDestroyed()) return;
@@ -736,7 +647,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   }
 
   function hide(): void {
-    clearActiveGesture();
+    hotkeys.reset();
     isPinned = false;
     isListening = false;
     stopSpeaking();
@@ -749,18 +660,18 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       summonWindow.setOpacity(0);
       summonWindow.hide();
     }
+    syncEscapeRegistration();
   }
 
   function open(options?: {
     readonly botId?: string | null | undefined;
     readonly mode?: DesktopSummonOpenMode | undefined;
-    readonly triggerKey?: string | undefined;
-    readonly holdToTalkArmed?: boolean | undefined;
     readonly allowToggleHide?: boolean | undefined;
+    readonly triggeredAtMs?: number | undefined;
   }): void {
     const mode = options?.mode ?? "type";
     const requestedBotId = options?.botId ?? null;
-    const triggeredAtMs = Date.now();
+    const triggeredAtMs = options?.triggeredAtMs ?? Date.now();
 
     const win = ensureWindow();
     if (!win) {
@@ -781,22 +692,34 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     }
     if (mode === "voice") {
       isListening = true;
-      isPinned = true;
     }
     suppressBlurUntil = Date.now() + 450;
 
-    // Capture the external frontmost macOS app in the background right as Quick Bar opens
-    // (never blocks win.show(), so summon latency stays under ~20 ms).
     if (!win.isVisible()) {
-      void computerActions
-        .readFrontmostApp()
-        .then((info) => {
-          if (!info) return;
-          const lower = info.appName.toLowerCase();
-          if (lower === "electron" || lower.includes("uno work")) return;
-          lastExternalApp = info;
-        })
-        .catch(() => undefined);
+      // Every summon starts as the compact pill; the page grows it if it needs to.
+      currentHeight = SUMMON_WINDOW_MIN_HEIGHT;
+      currentWidth = SUMMON_WINDOW_WIDTH;
+      const main = deps.getMainWindow();
+      summonedOverWork =
+        main && !main.isDestroyed() && main.isFocused()
+          ? {
+              appName: deps.getAppDisplayName(),
+              windowTitle: main.getTitle(),
+              capturedAt: new Date().toISOString(),
+            }
+          : null;
+      // Read the person's app in the background (never blocks showing the bar).
+      if (!summonedOverWork) {
+        void computerActions
+          .readFrontmostApp()
+          .then((info) => {
+            if (!info) return;
+            const lower = info.appName.toLowerCase();
+            if (lower === "electron" || lower.includes("uno work")) return;
+            lastExternalApp = info;
+          })
+          .catch(() => undefined);
+      }
     }
 
     positionForOpen(win, currentHeight);
@@ -807,17 +730,20 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       });
     }
     win.setOpacity(1);
-    win.show();
-    win.focus();
-    win.webContents.focus();
+    if (mode === "voice") {
+      // Talking needs no keyboard: the person's app keeps focus (a click on the bar takes it).
+      if (!win.isVisible()) win.showInactive();
+    } else {
+      win.show();
+      win.focus();
+      win.webContents.focus();
+    }
 
     const event: DesktopSummonEvent = {
       type: "open",
       mode,
       botId: requestedBotId,
       triggeredAtMs,
-      ...(options?.triggerKey ? { triggerKey: options.triggerKey } : {}),
-      ...(options?.holdToTalkArmed ? { holdToTalkArmed: true } : {}),
     };
 
     if (win.webContents.isLoadingMainFrame()) {
@@ -825,6 +751,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     } else {
       win.webContents.send(SUMMON_EVENT_CHANNEL, event);
     }
+    syncEscapeRegistration();
   }
 
   function resize(height: number, width?: number): void {
@@ -870,8 +797,14 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     isPinned = pinned;
   }
 
-  function setListening(listening: boolean): void {
-    isListening = listening;
+  function setListening(listening: boolean, source: SummonGestureDestination = "pill"): void {
+    if (source === "pill") isListening = listening;
+    if (!listening) hotkeys.externalStop(source);
+    syncEscapeRegistration();
+  }
+
+  function onAppFocus(): void {
+    nativeHotkeyHelper.recheck();
   }
 
   function openInMainWindow(
@@ -945,6 +878,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
 
     const win = summonWindow && !summonWindow.isDestroyed() ? summonWindow : null;
     const wasVisible = Boolean(win?.isVisible());
+    const wasFocused = Boolean(win?.isFocused());
     isCapturing = true;
     try {
       // Hide the Quick Bar briefly so it never covers the window we are capturing.
@@ -1038,50 +972,55 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     } finally {
       if (win && !win.isDestroyed()) {
         win.setOpacity(1);
-        if (wasVisible) {
+        if (wasVisible && wasFocused) {
           win.show();
           win.focus();
           win.webContents.focus();
+        } else if (wasVisible && !win.isVisible()) {
+          win.showInactive();
         }
       }
       isCapturing = false;
     }
   }
 
-  async function openPermissionSettings(
-    kind: "screen" | "microphone" | "accessibility",
-  ): Promise<boolean> {
-    if (process.platform === "darwin") {
-      if (kind === "microphone") {
-        const status = readPermissionStatus("microphone");
-        if (status === "not-determined") {
-          try {
-            return await systemPreferences.askForMediaAccess("microphone");
-          } catch {
-            // fall through to System Settings
-          }
-        }
-      }
-      if (kind === "accessibility") {
+  async function openPermissionSettings(kind: DesktopSummonPermissionKind): Promise<boolean> {
+    if (process.platform !== "darwin") return false;
+    if (kind === "microphone") {
+      const status = readPermissionStatus("microphone");
+      if (status === "not-determined") {
         try {
-          systemPreferences.isTrustedAccessibilityClient(true);
+          return await systemPreferences.askForMediaAccess("microphone");
         } catch {
-          // fall through to System Settings pane
+          // fall through to System Settings
         }
       }
-      const pane =
-        kind === "screen"
-          ? "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
-          : kind === "accessibility"
-            ? "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-            : "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
-      await shell.openExternal(pane);
-      return true;
     }
-    return false;
+    if (kind === "accessibility") {
+      try {
+        systemPreferences.isTrustedAccessibilityClient(true);
+      } catch {
+        // fall through to System Settings pane
+      }
+    }
+    if (kind === "input-monitoring") {
+      // Puts the app into the Input Monitoring list (first time: macOS asks itself).
+      nativeHotkeyHelper.requestPermission();
+    }
+    const pane =
+      kind === "screen"
+        ? "Privacy_ScreenCapture"
+        : kind === "accessibility"
+          ? "Privacy_Accessibility"
+          : kind === "input-monitoring"
+            ? "Privacy_ListenEvent"
+            : "Privacy_Microphone";
+    await shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${pane}`);
+    return true;
   }
 
   async function getFrontmostApp(): Promise<DesktopFrontmostAppInfo | null> {
+    if (summonedOverWork) return summonedOverWork;
     const live = await computerActions.readFrontmostApp();
     if (live) {
       const lower = live.appName.toLowerCase();
@@ -1179,11 +1118,18 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
         writeSavedWindowPosition(positionFilePath, savedWindowPosition);
       }
     }
-    clearActiveGesture();
+    hotkeys.dispose();
+    if (escapeRegistered) {
+      try {
+        globalShortcut.unregister("Escape");
+      } catch {
+        // already gone
+      }
+      escapeRegistered = false;
+    }
     nativeHotkeyHelper.dispose();
     ttsVoice.dispose();
     computerActions.dispose();
-    unregisterOwnShortcuts();
     if (summonWindow && !summonWindow.isDestroyed()) {
       summonWindow.destroy();
     }
@@ -1199,6 +1145,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     resize,
     setPinned,
     setListening,
+    onAppFocus,
     openInMainWindow,
     showVisualInMainWindow,
     clearAnnotations,

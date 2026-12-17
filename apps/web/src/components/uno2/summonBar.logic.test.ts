@@ -8,6 +8,8 @@ import {
   formatSummonShortcutLabel,
   resolveArrowBotSwitchDelta,
   resolveSummonBot,
+  resolveSummonBotJumpIndex,
+  summonInputPlaceholder,
   shouldAutoSendVoice,
   shouldSuppressSummonTriggerKey,
   shouldTypeCancelListening,
@@ -54,7 +56,7 @@ describe("summonBar.logic", () => {
     expect(cycleSummonBot(bots, "cooper", -1)?.id).toBe("seer");
   });
 
-  it("supports ArrowLeft/ArrowRight bot switching when empty, listening, or with Cmd", () => {
+  it("switches bots with bare ←/→ only when the field is empty or listening", () => {
     const plain = { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
     expect(
       resolveArrowBotSwitchDelta(
@@ -74,18 +76,49 @@ describe("summonBar.logic", () => {
         { draft: "some text", isListening: false, botCount: 3 },
       ),
     ).toBeNull();
+    // ⌘← / ⌘→ keep moving the caret to line start / end, even in an empty field.
     expect(
       resolveArrowBotSwitchDelta(
         { ...plain, metaKey: true, key: "ArrowRight" },
         { draft: "some text", isListening: false, botCount: 3 },
       ),
-    ).toBe(1);
+    ).toBeNull();
+    expect(
+      resolveArrowBotSwitchDelta(
+        { ...plain, metaKey: true, key: "ArrowLeft" },
+        { draft: "", isListening: false, botCount: 3 },
+      ),
+    ).toBeNull();
+    // A field holding only spaces is not empty: ← moves the caret.
+    expect(
+      resolveArrowBotSwitchDelta(
+        { ...plain, key: "ArrowLeft" },
+        { draft: "  ", isListening: false, botCount: 3 },
+      ),
+    ).toBeNull();
     expect(
       resolveArrowBotSwitchDelta(
         { ...plain, key: "ArrowRight" },
         { draft: "", isListening: false, botCount: 1 },
       ),
     ).toBeNull();
+  });
+
+  it("jumps to bot N with ⌘1…⌘9 and hints the arrows in an empty field", () => {
+    const plain = { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+    expect(resolveSummonBotJumpIndex({ ...plain, metaKey: true, key: "2", code: "Digit2" })).toBe(
+      1,
+    );
+    // Russian layout: the key is the same physical digit.
+    expect(resolveSummonBotJumpIndex({ ...plain, metaKey: true, key: '"', code: "Digit2" })).toBe(
+      1,
+    );
+    expect(resolveSummonBotJumpIndex({ ...plain, key: "2", code: "Digit2" })).toBeNull();
+    expect(
+      resolveSummonBotJumpIndex({ ...plain, metaKey: true, key: "0", code: "Digit0" }),
+    ).toBeNull();
+    expect(summonInputPlaceholder("Cooper", 3)).toBe("Ask Cooper…   ← → bot");
+    expect(summonInputPlaceholder("Cooper", 1)).toBe("Ask Cooper…");
   });
 
   it("switches smoothly from hands-free listening to typing on printable characters", () => {

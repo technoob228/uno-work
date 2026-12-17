@@ -1,6 +1,7 @@
 /**
- * Pure shortcut normalization, Electron accelerator translation, conflict
- * planning, and Quick Bar positioning (unit-tested without Electron).
+ * Pure shortcut normalization (one canonical spelling), Electron accelerator
+ * translation, conflict planning, and Quick Bar positioning (unit-tested
+ * without Electron). The tap / hold gesture lives in `summonGesture.ts`.
  *
  * @module summonShortcuts
  */
@@ -17,8 +18,8 @@ import type {
  * Platform-aware defaults. On macOS:
  * - `Control+Space` conflicts with Input Sources (RU/EN layout switch),
  * - `Option+Space` conflicts with Spotlight/Wispr/Raycast/voice tools on many Macs.
- * `Right Option` alone has zero system/app conflicts: short tap opens/hides Quick Bar,
- * hold listens immediately and sends on release.
+ * `Right Option` alone has zero system/app conflicts: press to talk, press again to
+ * send, or hold and release (needs macOS keyboard monitoring; see summonGesture.ts).
  */
 export function defaultSummonShortcuts(
   platform: NodeJS.Platform = process.platform,
@@ -51,115 +52,6 @@ export const SUMMON_WINDOW_MIN_WIDTH = 360;
 export const SUMMON_WINDOW_MIN_HEIGHT = 64;
 export const SUMMON_WINDOW_MAX_HEIGHT = 560;
 export const SUMMON_WINDOW_TOP_OFFSET = 28;
-export const DUAL_MODE_HOLD_THRESHOLD_MS = 280;
-
-export type DualModeHotkeyDownDecision =
-  | "start-voice"
-  | "start-voice-hold"
-  | "stop-and-send"
-  | "toggle-type";
-
-export type DualModeHotkeyUpDecision = "release-send" | "keep-hands-free" | "ignore";
-
-/**
- * Pure state-machine decision for dual-mode single-key summon:
- * - Default ("smart"): 1st press starts listening immediately (0 ms).
- *   If already visible & listening for the same target, 2nd press stops & sends.
- * - "listen": always push-to-talk (release always sends).
- * - "open": toggle open/hide in text mode.
- */
-export function resolveDualModeHotkeyDown(input: {
-  readonly isVisible: boolean;
-  readonly isListening: boolean;
-  readonly sameTarget: boolean;
-  readonly gesture: DesktopSummonShortcutGesture;
-}): DualModeHotkeyDownDecision {
-  if (input.gesture === "open") return "toggle-type";
-  if (input.gesture === "listen") return "start-voice-hold";
-  if (input.isVisible && input.isListening && input.sameTarget) {
-    return "stop-and-send";
-  }
-  return "start-voice";
-}
-
-/**
- * Pure release decision for dual-mode single-key summon:
- * - Hold >= 280 ms → push-to-talk release: stop listening and immediately send.
- * - Quick tap < 280 ms → stay open and keep listening hands-free until 2nd press / Enter / Esc / typing.
- */
-export function resolveDualModeHotkeyUp(input: {
-  readonly heldMs: number;
-  readonly startedByDown: DualModeHotkeyDownDecision;
-  readonly thresholdMs?: number;
-}): DualModeHotkeyUpDecision {
-  if (input.startedByDown === "stop-and-send" || input.startedByDown === "toggle-type") {
-    return "ignore";
-  }
-  if (input.startedByDown === "start-voice-hold") {
-    return "release-send";
-  }
-  const threshold = input.thresholdMs ?? DUAL_MODE_HOLD_THRESHOLD_MS;
-  return Number.isFinite(input.heldMs) && input.heldMs >= threshold
-    ? "release-send"
-    : "keep-hands-free";
-}
-
-const BEFORE_INPUT_CODE_TO_BARE_MOD: Readonly<Record<string, string>> = {
-  AltRight: "right-option",
-  AltLeft: "left-option",
-  MetaRight: "right-cmd",
-  MetaLeft: "left-cmd",
-  ControlRight: "right-ctrl",
-  ControlLeft: "left-ctrl",
-  ShiftRight: "right-shift",
-  ShiftLeft: "left-shift",
-};
-
-/**
- * Maps an Electron `before-input-event` payload (when the Quick Bar window
- * itself has focus and macOS `global-monitor` won't fire) to a normalized
- * shortcut token (`right-option`, `alt+space`, etc.) for matching against
- * registered shortcuts.
- */
-export function shortcutFromBeforeInputEvent(input: {
-  readonly code?: string;
-  readonly key?: string;
-  readonly alt?: boolean;
-  readonly control?: boolean;
-  readonly meta?: boolean;
-  readonly shift?: boolean;
-}): string | null {
-  const code = input.code ?? "";
-  if (code in BEFORE_INPUT_CODE_TO_BARE_MOD) {
-    return BEFORE_INPUT_CODE_TO_BARE_MOD[code]!;
-  }
-  const rawKey = input.key ?? "";
-  if (rawKey === " " || code === "Space") {
-    const mods: string[] = [];
-    if (input.control) mods.push("ctrl");
-    if (input.alt) mods.push("alt");
-    if (input.shift) mods.push("shift");
-    if (input.meta) mods.push("cmd");
-    return normalizeSummonShortcut([...mods, "space"].join("+")) || null;
-  }
-  const key = rawKey.trim();
-  if (!key) return null;
-  const lowerKey = key.toLowerCase();
-  if (
-    lowerKey === "alt" ||
-    lowerKey === "control" ||
-    lowerKey === "meta" ||
-    lowerKey === "shift"
-  ) {
-    return null;
-  }
-  const mods: string[] = [];
-  if (input.control) mods.push("ctrl");
-  if (input.alt) mods.push("alt");
-  if (input.shift) mods.push("shift");
-  if (input.meta) mods.push("cmd");
-  return normalizeSummonShortcut([...mods, lowerKey].join("+")) || null;
-}
 
 const KEY_TOKEN_TO_ACCELERATOR: Readonly<Record<string, string>> = {
   space: "Space",
@@ -204,14 +96,104 @@ const KEY_TOKEN_TO_ACCELERATOR: Readonly<Record<string, string>> = {
   numdiv: "numdiv",
 };
 
-const SAFE_SINGLE_ACCELERATOR_KEYS: ReadonlySet<string> = new Set([
-  "Insert",
-  "Home",
-  "End",
-  "PageUp",
-  "PageDown",
-  "PrintScreen",
-  "Scrolllock",
+export const NATIVE_MODIFIER_SHORTCUTS: ReadonlySet<string> = new Set([
+  "right-option",
+  "left-option",
+  "right-cmd",
+  "left-cmd",
+  "right-ctrl",
+  "left-ctrl",
+  "right-shift",
+  "left-shift",
+  "fn",
+]);
+
+const MODIFIER_ORDER = ["CommandOrControl", "Control", "Alt", "Shift", "Command", "Super"] as const;
+
+/** Canonical modifier tokens, in canonical order: `mod+ctrl+alt+shift+meta+<key>`. */
+const MODIFIER_ALIASES: Readonly<Record<string, string>> = {
+  mod: "mod",
+  cmdorctrl: "mod",
+  commandorcontrol: "mod",
+  ctrl: "ctrl",
+  control: "ctrl",
+  ctl: "ctrl",
+  alt: "alt",
+  option: "alt",
+  opt: "alt",
+  shift: "shift",
+  meta: "meta",
+  cmd: "meta",
+  command: "meta",
+  super: "meta",
+  win: "meta",
+};
+const MODIFIER_RANK: Readonly<Record<string, number>> = {
+  mod: 0,
+  ctrl: 1,
+  alt: 2,
+  shift: 3,
+  meta: 4,
+};
+const KEY_ALIASES: Readonly<Record<string, string>> = {
+  return: "enter",
+  esc: "escape",
+  arrowup: "up",
+  arrowdown: "down",
+  arrowleft: "left",
+  arrowright: "right",
+};
+const BARE_MODIFIER_ALIASES: Readonly<Record<string, string>> = {
+  "right-command": "right-cmd",
+  "left-command": "left-cmd",
+  "right-meta": "right-cmd",
+  "left-meta": "left-cmd",
+  "right-alt": "right-option",
+  "left-alt": "left-option",
+  "right-control": "right-ctrl",
+  "left-control": "left-ctrl",
+};
+
+/**
+ * One spelling per shortcut everywhere (prefs, helper, Electron, the web): lower case,
+ * `cmd`/`command`/`super` → `meta`, `option` → `alt`, `control` → `ctrl`, modifiers in
+ * the order `ctrl+alt+shift+meta`. Old saved values migrate through this on read.
+ */
+export function normalizeSummonShortcut(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const lower = raw.trim().toLowerCase();
+  if (!lower) return "";
+  if (lower === " ") return "space";
+  const bare = BARE_MODIFIER_ALIASES[lower] ?? lower;
+  if (NATIVE_MODIFIER_SHORTCUTS.has(bare)) return bare;
+  const parts = lower
+    .split("+")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  const modifiers = new Set<string>();
+  const keys: string[] = [];
+  for (const part of parts) {
+    const modifier = MODIFIER_ALIASES[part];
+    if (modifier) {
+      modifiers.add(modifier);
+    } else {
+      keys.push(KEY_ALIASES[part] ?? part);
+    }
+  }
+  const orderedModifiers = [...modifiers].toSorted(
+    (a, b) => (MODIFIER_RANK[a] ?? 9) - (MODIFIER_RANK[b] ?? 9),
+  );
+  return [...orderedModifiers, ...keys].join("+");
+}
+
+const SAFE_SINGLE_KEY_TOKENS: ReadonlySet<string> = new Set([
+  "insert",
+  "home",
+  "end",
+  "pageup",
+  "pagedown",
+  "printscreen",
+  "scrolllock",
   "num0",
   "num1",
   "num2",
@@ -229,34 +211,33 @@ const SAFE_SINGLE_ACCELERATOR_KEYS: ReadonlySet<string> = new Set([
   "numdiv",
 ]);
 
-const MODIFIER_ORDER = ["CommandOrControl", "Control", "Alt", "Shift", "Command", "Super"] as const;
+export type SummonShortcutKind =
+  /** Right ⌘ / Right ⌥ / Fn alone — needs the native key monitor. */
+  | "bare-modifier"
+  /** ⌥C, ⌘/, ⌃⇧Space — Electron owns it (and keeps it out of other apps). */
+  | "combo"
+  /** F1–F24, numpad, Home/End… — safe to own alone. */
+  | "single-safe"
+  /** A letter/digit/punctuation alone (or with only ⇧): owning it breaks typing everywhere. */
+  | "single-typing"
+  | "invalid";
 
-export function normalizeSummonShortcut(raw: unknown): string {
-  if (typeof raw !== "string") return "";
-  return raw
-    .trim()
-    .toLowerCase()
-    .split("+")
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0)
-    .join("+");
+export function classifySummonShortcut(rawShortcut: string): SummonShortcutKind {
+  const normalized = normalizeSummonShortcut(rawShortcut);
+  if (!normalized) return "invalid";
+  if (NATIVE_MODIFIER_SHORTCUTS.has(normalized)) return "bare-modifier";
+  const tokens = normalized.split("+");
+  const keys = tokens.filter((token) => !(token in MODIFIER_RANK));
+  if (keys.length !== 1) return "invalid";
+  const key = keys[0]!;
+  const modifiers = tokens.filter((token) => token in MODIFIER_RANK);
+  const isSafeSingle = /^f([1-9]|1[0-9]|2[0-4])$/.test(key) || SAFE_SINGLE_KEY_TOKENS.has(key);
+  if (modifiers.length === 0) return isSafeSingle ? "single-safe" : "single-typing";
+  if (modifiers.length === 1 && modifiers[0] === "shift" && !isSafeSingle) return "single-typing";
+  return "combo";
 }
 
-export const NATIVE_MODIFIER_SHORTCUTS: ReadonlySet<string> = new Set([
-  "right-option",
-  "left-option",
-  "right-cmd",
-  "left-cmd",
-  "right-ctrl",
-  "left-ctrl",
-  "right-shift",
-  "left-shift",
-  "fn",
-]);
-
-export function listBotShortcuts(
-  entry: string | readonly string[] | undefined,
-): readonly string[] {
+export function listBotShortcuts(entry: string | readonly string[] | undefined): readonly string[] {
   if (!entry) return [];
   const rawList = typeof entry === "string" ? [entry] : entry;
   const seen = new Set<string>();
@@ -285,9 +266,7 @@ export function normalizeSummonShortcutsConfig(raw: unknown): DesktopSummonShort
     const cleanBotId = botId.trim();
     if (!cleanBotId) continue;
     const rawArr = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
-    const cleaned = listBotShortcuts(
-      rawArr.filter((v): v is string => typeof v === "string"),
-    );
+    const cleaned = listBotShortcuts(rawArr.filter((v): v is string => typeof v === "string"));
     if (cleaned.length > 0) {
       botShortcuts[cleanBotId] = cleaned;
     }
@@ -336,10 +315,10 @@ export function normalizeSummonShortcutsConfig(raw: unknown): DesktopSummonShort
 }
 
 /**
- * Translates Uno Work keybinding syntax (`ctrl+space`, `alt+1`, `mod+shift+k`,
- * `right-option`, `fn`, or single keys on macOS) into either an Electron
- * globalShortcut accelerator (`Alt+C`, `F18`) or a macOS native key descriptor
- * (`Native:right-option`, `Native:k`).
+ * Translates a canonical shortcut into an Electron globalShortcut accelerator
+ * (`Alt+C`, `Command+/`, `F18`) or, for lone modifiers on macOS, a native
+ * descriptor for the key monitor (`Native:right-cmd`). A lone typing key returns
+ * `null`: owning it would make that letter untypeable in every app.
  */
 export function keybindingToElectronAccelerator(
   rawShortcut: string,
@@ -347,100 +326,34 @@ export function keybindingToElectronAccelerator(
 ): string | null {
   const normalized = normalizeSummonShortcut(rawShortcut);
   if (!normalized) return null;
-
-  if (NATIVE_MODIFIER_SHORTCUTS.has(normalized)) {
+  const kind = classifySummonShortcut(normalized);
+  if (kind === "bare-modifier") {
     return platform === "darwin" ? `Native:${normalized}` : null;
   }
+  if (kind === "invalid" || kind === "single-typing") return null;
 
-  const tokens = normalized.split("+");
   const modifiers = new Set<string>();
-  let keyToken: string | null = null;
-
-  for (const token of tokens) {
-    if (token === "mod") {
-      modifiers.add("CommandOrControl");
-      continue;
-    }
-    if (token === "ctrl" || token === "control") {
-      modifiers.add("Control");
-      continue;
-    }
-    if (token === "alt" || token === "option") {
-      modifiers.add("Alt");
-      continue;
-    }
-    if (token === "shift") {
-      modifiers.add("Shift");
-      continue;
-    }
-    if (token === "meta" || token === "cmd" || token === "command" || token === "super") {
-      modifiers.add(platform === "darwin" ? "Command" : "Super");
-      continue;
-    }
-    if (keyToken !== null) {
-      return null;
-    }
-    keyToken = token;
+  let keyToken = "";
+  for (const token of normalized.split("+")) {
+    if (token === "mod") modifiers.add("CommandOrControl");
+    else if (token === "ctrl") modifiers.add("Control");
+    else if (token === "alt") modifiers.add("Alt");
+    else if (token === "shift") modifiers.add("Shift");
+    else if (token === "meta") modifiers.add(platform === "darwin" ? "Command" : "Super");
+    else keyToken = token;
   }
-
-  if (!keyToken) return null;
 
   let acceleratorKey: string | null = null;
   if (keyToken in KEY_TOKEN_TO_ACCELERATOR) {
     acceleratorKey = KEY_TOKEN_TO_ACCELERATOR[keyToken]!;
-  } else if (keyToken === "section") {
-    acceleratorKey = "Section";
   } else if (/^f([1-9]|1[0-9]|2[0-4])$/.test(keyToken)) {
     acceleratorKey = keyToken.toUpperCase();
   } else if (keyToken.length === 1 && /^[a-z0-9\-=[\]\\;',./`]$/.test(keyToken)) {
     acceleratorKey = keyToken.toUpperCase();
   }
-
   if (!acceleratorKey) return null;
-
-  const isFunctionKey = /^F([1-9]|1[0-9]|2[0-4])$/.test(acceleratorKey);
-  const isSafeSingleKey = isFunctionKey || SAFE_SINGLE_ACCELERATOR_KEYS.has(acceleratorKey);
-  if (modifiers.size === 0 && !isSafeSingleKey) {
-    // On macOS our native hotkey helper can bind any single key cleanly.
-    return platform === "darwin" ? `Native:${keyToken}` : null;
-  }
-
   const orderedModifiers = MODIFIER_ORDER.filter((mod) => modifiers.has(mod));
   return [...orderedModifiers, acceleratorKey].join("+");
-}
-
-const ACCELERATOR_TO_RELEASE_CODE: Readonly<Record<string, string>> = {
-  num0: "Numpad0",
-  num1: "Numpad1",
-  num2: "Numpad2",
-  num3: "Numpad3",
-  num4: "Numpad4",
-  num5: "Numpad5",
-  num6: "Numpad6",
-  num7: "Numpad7",
-  num8: "Numpad8",
-  num9: "Numpad9",
-  numdec: "NumpadDecimal",
-  numadd: "NumpadAdd",
-  numsub: "NumpadSubtract",
-  nummult: "NumpadMultiply",
-  numdiv: "NumpadDivide",
-};
-
-/** Extracts the primary modifier or single key name used for push-to-talk key-up matching. */
-export function primaryReleaseKeyForAccelerator(accelerator: string | null): string | undefined {
-  if (!accelerator) return undefined;
-  const parts = accelerator.split("+");
-  if (parts.includes("Alt")) return "Alt";
-  if (parts.includes("Control")) return "Control";
-  if (parts.includes("Command") || parts.includes("CommandOrControl") || parts.includes("Super")) {
-    return "Meta";
-  }
-  if (parts.includes("Shift")) return "Shift";
-  const last = parts.at(-1);
-  if (!last) return undefined;
-  if (last === "Space") return " ";
-  return ACCELERATOR_TO_RELEASE_CODE[last] ?? last;
 }
 
 export function summonTargetLabel(target: DesktopSummonShortcutTarget): string {
@@ -460,7 +373,7 @@ export interface PlannedSummonShortcut {
   readonly target: DesktopSummonShortcutTarget;
   readonly shortcut: string;
   readonly accelerator: string | null;
-  readonly issue?: "invalid" | "duplicate";
+  readonly issue?: "invalid" | "duplicate" | "single-key";
   readonly conflictWith?: string;
 }
 
@@ -500,7 +413,7 @@ export function planSummonRegistrations(
         target: item.target,
         shortcut: item.shortcut,
         accelerator: null,
-        issue: "invalid",
+        issue: classifySummonShortcut(item.shortcut) === "single-typing" ? "single-key" : "invalid",
       });
       continue;
     }
@@ -593,24 +506,38 @@ export function parseMacSystemShortcutConflicts(rawJson: string): Map<string, st
   return conflicts;
 }
 
-/** Resolves final registration statuses after attempting OS registration. */
+/**
+ * Resolves final registration statuses after attempting OS registration.
+ * Lone modifiers (`Native:*`) are only handed to `registerFn` when the native key
+ * monitor can see them (`nativeModifiers`); otherwise they are reported honestly
+ * as `needs-permission` instead of "registered" but dead.
+ */
 export function finalizeSummonRegistrations(
   config: DesktopSummonShortcutsConfig,
-  registerFn: (accelerator: string, target: DesktopSummonShortcutTarget) => boolean,
+  registerFn: (
+    accelerator: string,
+    target: DesktopSummonShortcutTarget,
+    shortcut: string,
+  ) => boolean,
   platform: NodeJS.Platform = process.platform,
   systemConflicts?: ReadonlyMap<string, string>,
+  options?: { readonly nativeModifiers?: boolean },
 ): DesktopSummonRegistrationEntry[] {
+  const nativeModifiers = options?.nativeModifiers ?? true;
   const plan = planSummonRegistrations(config, platform);
   return plan.map((entry) => {
+    const base = {
+      target: entry.target,
+      shortcut: entry.shortcut,
+      accelerator: entry.accelerator,
+    };
     const systemOwner =
       entry.accelerator && systemConflicts
         ? systemConflicts.get(entry.accelerator.toLowerCase())
         : undefined;
     if (!config.enabled) {
       return {
-        target: entry.target,
-        shortcut: entry.shortcut,
-        accelerator: entry.accelerator,
+        ...base,
         registered: false,
         ...(entry.issue
           ? { issue: entry.issue }
@@ -626,29 +553,26 @@ export function finalizeSummonRegistrations(
     }
     if (entry.issue || !entry.accelerator) {
       return {
-        target: entry.target,
-        shortcut: entry.shortcut,
-        accelerator: entry.accelerator,
+        ...base,
         registered: false,
         issue: entry.issue ?? "invalid",
         ...(entry.conflictWith ? { conflictWith: entry.conflictWith } : {}),
       };
     }
-    const ok = registerFn(entry.accelerator, entry.target);
+    if (entry.accelerator.startsWith("Native:") && !nativeModifiers) {
+      return { ...base, registered: false, issue: "needs-permission" as const };
+    }
+    const ok = registerFn(entry.accelerator, entry.target, entry.shortcut);
     if (!ok) {
       return {
-        target: entry.target,
-        shortcut: entry.shortcut,
-        accelerator: entry.accelerator,
+        ...base,
         registered: false,
         issue: systemOwner ? ("system-conflict" as const) : ("os-conflict" as const),
         ...(systemOwner ? { conflictWith: systemOwner } : {}),
       };
     }
     return {
-      target: entry.target,
-      shortcut: entry.shortcut,
-      accelerator: entry.accelerator,
+      ...base,
       registered: true,
       ...(systemOwner ? { issue: "system-conflict" as const, conflictWith: systemOwner } : {}),
     };
@@ -744,7 +668,17 @@ export function readSummonShortcutsConfig(filePath: string): DesktopSummonShortc
       return { ...DEFAULT_SUMMON_SHORTCUTS, botShortcuts: {}, shortcutGestures: {} };
     }
     const raw = FS.readFileSync(filePath, "utf8");
-    const parsed = normalizeSummonShortcutsConfig(JSON.parse(raw));
+    const rawJson: unknown = JSON.parse(raw);
+    const parsed = normalizeSummonShortcutsConfig(rawJson);
+    // Old spellings (`cmd+/`, `option+c`) migrate to the canonical form once, on disk too,
+    // so every reader (helper, Electron, the web) matches the same string.
+    if (JSON.stringify(parsed) !== JSON.stringify(rawJson)) {
+      try {
+        writeSummonShortcutsConfig(filePath, parsed);
+      } catch {
+        // read-only disk: the normalized copy in memory is what counts
+      }
+    }
     // Auto-migrate legacy macOS `alt+space` default (conflicted with other voice/launcher apps)
     // to conflict-free `right-option`, while preserving all user botShortcuts & customizations.
     if (

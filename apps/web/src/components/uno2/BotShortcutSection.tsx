@@ -7,8 +7,10 @@
  *   with individual remove buttons and `+ Add` capture.
  * - Any single key, bare modifier (`Right ⌥`, `Right ⌘`, `Right ⌃`, `Fn`), or
  *   modifier combination (`⌥C`, `⌥M`, `⌘/`).
- * - Unified gesture per shortcut (default: tap opens Quick Bar, hold listens &
- *   sends on release; optional override to always listen or open only).
+ * - One gesture per shortcut (default: tap talks until you press again, hold
+ *   talks while held; optional "hold to talk" or "open to type").
+ * - A one-line "allow keyboard monitoring" row when macOS hasn't allowed it:
+ *   without it only combos work, tap-to-talk only.
  *
  * Writes directly to the same Quick Bar shortcut store as Settings → App →
  * Keyboard (`useSummonShortcuts`).
@@ -23,6 +25,7 @@ import type { BotProfile } from "../../uno2/types";
 import {
   captureBareModifierFromKeyUp,
   captureSummonShortcutFromEvent,
+  KEYBOARD_MONITORING_HINT,
   describeSummonRegistrationConflict,
   findSummonRegistration,
   listBotShortcutValues,
@@ -37,9 +40,9 @@ import { Uno2Row, Uno2Section } from "./uno2Layout";
 
 const GESTURE_CYCLE: readonly DesktopSummonShortcutGesture[] = ["smart", "listen", "open"];
 const GESTURE_LABELS: Readonly<Record<DesktopSummonShortcutGesture, string>> = {
-  smart: "Tap open · Hold talk",
-  listen: "Always listen",
-  open: "Open only",
+  smart: "Tap: talk until you press again · Hold: talk while held",
+  listen: "Hold to talk",
+  open: "Open to type",
 };
 
 export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
@@ -47,7 +50,10 @@ export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
   const { bots } = useFluidBots();
   const { available, state, saving, saveShortcuts } = useSummonShortcuts();
   const [recording, setRecording] = useState(false);
-  const [hint, setHint] = useState<{ readonly text: string; readonly needsAccessibility?: boolean } | null>(null);
+  const [hint, setHint] = useState<{
+    readonly text: string;
+    readonly needsKeyboardMonitoring?: boolean;
+  } | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const sawNonModifierKeyRef = useRef(false);
 
@@ -68,9 +74,13 @@ export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
     sawNonModifierKeyRef.current = false;
     buttonRef.current?.focus();
 
-    const commitShortcut = (shortcut: string, warning?: string, needsAccessibility?: boolean) => {
+    const commitShortcut = (shortcut: string, needsKeyboardMonitoring?: boolean) => {
       setRecording(false);
-      setHint(warning ? { text: warning, ...(needsAccessibility ? { needsAccessibility: true } : {}) } : null);
+      setHint(
+        needsKeyboardMonitoring
+          ? { text: KEYBOARD_MONITORING_HINT, needsKeyboardMonitoring: true }
+          : null,
+      );
       if (!state) return;
       const existing = listBotShortcutValues(state.shortcuts.botShortcuts[bot.id]);
       if (existing.includes(shortcut)) return;
@@ -95,12 +105,7 @@ export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
     const onKeyDown = (event: KeyboardEvent) => {
       event.preventDefault();
       event.stopPropagation();
-      const captured = captureSummonShortcutFromEvent(event, undefined, {
-        accessibilityGranted: state?.permissions.accessibility === "granted",
-        ...(state?.permissions.appNameForPermissions
-          ? { permissionAppName: state.permissions.appNameForPermissions }
-          : {}),
-      });
+      const captured = captureSummonShortcutFromEvent(event);
       if (!captured.ok) {
         if (captured.reason === "cancel") {
           setRecording(false);
@@ -112,7 +117,7 @@ export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
         return;
       }
       sawNonModifierKeyRef.current = true;
-      commitShortcut(captured.shortcut, captured.warning, captured.needsAccessibility);
+      commitShortcut(captured.shortcut);
     };
 
     const onKeyUp = (event: KeyboardEvent) => {
@@ -121,7 +126,7 @@ export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
       if (!bareMod) return;
       event.preventDefault();
       event.stopPropagation();
-      commitShortcut(bareMod);
+      commitShortcut(bareMod, state?.permissions.inputMonitoring !== "granted");
     };
 
     window.addEventListener("keydown", onKeyDown, true);
@@ -135,8 +140,8 @@ export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
   if (!available) return null;
 
   const message = hint?.text ?? (!recording ? firstConflict : null);
-  const showAccessibilityButton =
-    Boolean(hint?.needsAccessibility) && state?.permissions.accessibility !== "granted";
+  const showPermissionButton =
+    Boolean(hint?.needsKeyboardMonitoring) && state?.permissions.inputMonitoring !== "granted";
 
   const handleRemove = (shortcutToRemove: string) => {
     if (!state || saving) return;
@@ -187,7 +192,7 @@ export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
                 type="button"
                 disabled={saving}
                 onClick={() => handleCycleGesture(sc)}
-                title="Click to switch gesture (Tap open / Hold talk, Always listen, Open only)"
+                title="Click to switch: tap or hold to talk · hold to talk · open to type"
                 className="whitespace-nowrap text-xs text-muted-foreground transition-colors hover:text-foreground"
               >
                 {GESTURE_LABELS[gesture]}
@@ -246,17 +251,17 @@ export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
             <TriangleAlertIcon className="mt-0.5 size-3 shrink-0" />
             <span>{message}</span>
           </div>
-          {showAccessibilityButton ? (
+          {showPermissionButton ? (
             <Button
               type="button"
               variant="outline"
               size="xs"
-              data-testid="bot-shortcut-open-accessibility"
+              data-testid="bot-shortcut-open-input-monitoring"
               onClick={() =>
-                void window.desktopBridge?.summon?.openPermissionSettings("accessibility")
+                void window.desktopBridge?.summon?.openPermissionSettings("input-monitoring")
               }
             >
-              Открыть настройки macOS
+              Allow in Settings
             </Button>
           ) : null}
         </div>
@@ -267,17 +272,38 @@ export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
 
 export function BotShortcutSection(props: { readonly bot: BotProfile }) {
   const { bot } = props;
-  const { available } = useSummonShortcuts();
+  const { available, state } = useSummonShortcuts();
   if (!available) return null;
+  const monitoring = state?.permissions.inputMonitoring;
+  const askMonitoring = monitoring === "denied" || monitoring === "unknown";
 
   return (
     <Uno2Section label="Shortcuts" testId="bot-settings-shortcut">
       <Uno2Row
         title={`Call ${bot.name} from anywhere`}
-        description="Assign one or more keys (any single key, modifier, or combo). Tap opens; hold listens."
+        description="Right ⌘, Right ⌥, an F-key or a combo like ⌥C. Press to talk, press again to send — or hold and let go. Inside Uno Work it opens this chat."
         testId="bot-shortcut-row"
         trailing={<BotShortcutPickerControl bot={bot} />}
       />
+      {askMonitoring ? (
+        <Uno2Row
+          title="Allow keyboard monitoring for hold-to-talk"
+          description="Also needed for Right ⌘ / Right ⌥ alone. Without it: combos only, tap to talk."
+          testId="bot-shortcut-input-monitoring"
+          trailing={
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() =>
+                void window.desktopBridge?.summon?.openPermissionSettings("input-monitoring")
+              }
+            >
+              Allow in Settings
+            </Button>
+          }
+        />
+      ) : null}
     </Uno2Section>
   );
 }

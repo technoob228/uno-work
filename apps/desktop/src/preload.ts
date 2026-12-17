@@ -94,6 +94,7 @@ const SUMMON_EVENT_CHANNEL = "desktop:summon-event";
 const SUMMON_OPEN_BOT_IN_MAIN_CHANNEL = "desktop:summon-open-bot-in-main";
 const SUMMON_SHOW_VISUAL_CHANNEL = "desktop:summon-show-visual";
 const SUMMON_BOT_UPDATED_CHANNEL = "desktop:summon-bot-updated";
+const SUMMON_WORK_DICTATION_CHANNEL = "desktop:summon-work-dictation";
 const SSH_PASSWORD_PROMPT_CANCELLED_RESULT = "ssh-password-prompt-cancelled";
 
 const flushUnsavedDraftListeners = new Set<() => void | Promise<void>>();
@@ -205,6 +206,18 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.on(SUMMON_BOT_UPDATED_CHANNEL, wrappedListener);
       return () => {
         ipcRenderer.removeListener(SUMMON_BOT_UPDATED_CHANNEL, wrappedListener);
+      };
+    },
+    onWorkDictation: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+        if (typeof payload !== "object" || payload === null) return;
+        const action = (payload as { action?: unknown }).action;
+        if (typeof action !== "string") return;
+        listener(payload as Parameters<typeof listener>[0]);
+      };
+      ipcRenderer.on(SUMMON_WORK_DICTATION_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(SUMMON_WORK_DICTATION_CHANNEL, wrappedListener);
       };
     },
   },

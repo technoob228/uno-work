@@ -18,9 +18,10 @@ export const SUMMON_PILL_COMPACT_WIDTH = 440;
 export const SUMMON_PILL_WIDE_WIDTH = 480;
 
 /**
- * Returns `-1` (previous bot) or `1` (next bot) for `ArrowLeft` / `ArrowRight`:
- * - Always active with Cmd/Ctrl (`⌘←` / `⌘→`) even when text is typed.
- * - Active bare (`←` / `→`) whenever the input is empty OR the mic is listening.
+ * Returns `-1` (previous bot) or `1` (next bot) for bare `←` / `→`, only while
+ * the field is empty or the mic is listening (the field is hidden then). With
+ * text in the field the arrows move the caret, and `⌘←` / `⌘→` always keep
+ * their line-start / line-end meaning.
  */
 export function resolveArrowBotSwitchDelta(
   event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
@@ -32,11 +33,25 @@ export function resolveArrowBotSwitchDelta(
 ): -1 | 1 | null {
   if (state.botCount <= 1) return null;
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return null;
-  if (event.altKey || event.shiftKey) return null;
-  const delta: -1 | 1 = event.key === "ArrowLeft" ? -1 : 1;
-  if (event.metaKey || event.ctrlKey) return delta;
-  if (state.isListening || state.draft.trim().length === 0) return delta;
-  return null;
+  if (event.altKey || event.shiftKey || event.metaKey || event.ctrlKey) return null;
+  if (!state.isListening && state.draft.length > 0) return null;
+  return event.key === "ArrowLeft" ? -1 : 1;
+}
+
+/** `⌘1` … `⌘9` (Ctrl on Windows/Linux) → bot index 0…8 in the bar. */
+export function resolveSummonBotJumpIndex(
+  event: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
+): number | null {
+  if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return null;
+  const digit =
+    /^Digit([1-9])$/.exec(event.code)?.[1] ?? (/^[1-9]$/.test(event.key) ? event.key : null);
+  return digit ? Number(digit) - 1 : null;
+}
+
+/** Placeholder with the quiet switch hint while the field is empty. */
+export function summonInputPlaceholder(botName: string | null, botCount: number): string {
+  const ask = botName ? `Ask ${botName}…` : "Ask anything…";
+  return botCount > 1 ? `${ask}   ← → bot` : ask;
 }
 
 /**
@@ -239,12 +254,7 @@ export function shouldSuppressSummonTriggerKey(
     if (!token) return false;
     const t = token.toLowerCase();
     if (MODIFIER_TRIGGER_KEYS.has(t)) return false;
-    if (
-      keyLower === t ||
-      codeLower === t ||
-      codeLower === `key${t}` ||
-      codeLower === `digit${t}`
-    ) {
+    if (keyLower === t || codeLower === t || codeLower === `key${t}` || codeLower === `digit${t}`) {
       return true;
     }
     if (

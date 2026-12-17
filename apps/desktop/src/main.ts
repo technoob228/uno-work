@@ -2696,8 +2696,11 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.removeHandler(SUMMON_SET_LISTENING_CHANNEL);
-  handleTrustedIpc(SUMMON_SET_LISTENING_CHANNEL, async (_event, rawListening: unknown) => {
-    getSummonController().setListening(rawListening === true);
+  handleTrustedIpc(SUMMON_SET_LISTENING_CHANNEL, async (event, rawListening: unknown) => {
+    const controller = getSummonController();
+    const sender = BrowserWindow.fromWebContents(event.sender);
+    const source = sender && controller.isSummonWindow(sender) ? "pill" : "work";
+    controller.setListening(rawListening === true, source);
   });
 
   ipcMain.removeHandler(SUMMON_OPEN_IN_MAIN_CHANNEL);
@@ -2753,7 +2756,9 @@ function registerIpcHandlers(): void {
         ? "microphone"
         : rawKind === "accessibility"
           ? "accessibility"
-          : "screen";
+          : rawKind === "input-monitoring"
+            ? "input-monitoring"
+            : "screen";
     return getSummonController().openPermissionSettings(kind);
   });
 
@@ -3108,6 +3113,7 @@ function getSummonController(): SummonController {
     isQuitting: () => isQuitting,
     getInitialConfig: () => readSummonShortcutsConfig(SUMMON_SHORTCUTS_PATH),
     persistConfig: (next) => writeSummonShortcutsConfig(SUMMON_SHORTCUTS_PATH, next),
+    appBaseDir: __dirname,
     isLocalBotsMode: () =>
       DESKTOP_FLAVOR === "stage" && Boolean(process.env.UNO_WORK_LOCAL_BOTS_URL?.trim()),
     log: (message, details) => console.info(message, details ?? {}),
@@ -3694,6 +3700,8 @@ app.on("before-quit", (event) => {
 // backoff timer.
 app.on("browser-window-focus", () => {
   retryUnoCodeIfTransientlyFailed("window-focus");
+  // Keyboard monitoring allowed in System Settings meanwhile: hold-to-talk without a restart.
+  summonController?.onAppFocus();
 });
 
 app

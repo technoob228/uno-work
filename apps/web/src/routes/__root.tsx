@@ -107,6 +107,7 @@ import {
   pushSummonVisual,
   summonVisualToPreviewFile,
 } from "../components/uno2/summonVisualStore";
+import { WorkHotkeysBridge } from "../components/uno2/WorkHotkeysBridge";
 import { botPanelThreadId } from "../components/uno2/useBotWorkspacePanel";
 
 export const Route = createRootRouteWithContext<{
@@ -340,6 +341,7 @@ function RootRouteScreens() {
         <WorkIntentBridge />
         <SetupTourCoach />
         {isElectron ? <SummonMainWindowBridge /> : null}
+        <WorkHotkeysBridge />
       </CommandPalette>
     </PreviewPaneProvider>
   );

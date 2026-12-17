@@ -20,6 +20,7 @@ import { isElectron } from "../../env";
 import {
   captureBareModifierFromKeyUp,
   captureSummonShortcutFromEvent,
+  KEYBOARD_MONITORING_HINT,
   describeSummonRegistrationConflict,
   findSummonRegistration,
   listBotShortcutValues,
@@ -66,8 +67,8 @@ function ShortcutCaptureRow(props: {
   readonly defaultShortcut?: string;
   readonly clearable?: boolean;
   readonly warning: string | null;
-  readonly accessibilityGranted?: boolean;
-  readonly permissionAppName?: string;
+  /** Keyboard monitoring (Input Monitoring) is on: lone modifiers and hold-to-talk work. */
+  readonly keyboardMonitoringGranted?: boolean;
   readonly disabled?: boolean;
   readonly recording: boolean;
   readonly onStartRecording: () => void;
@@ -78,7 +79,10 @@ function ShortcutCaptureRow(props: {
 }) {
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const sawNonModRef = useRef(false);
-  const [hint, setHint] = useState<{ readonly text: string; readonly needsAccessibility?: boolean } | null>(null);
+  const [hint, setHint] = useState<{
+    readonly text: string;
+    readonly needsKeyboardMonitoring?: boolean;
+  } | null>(null);
 
   useEffect(() => {
     if (!props.recording) {
@@ -90,10 +94,7 @@ function ShortcutCaptureRow(props: {
     const onKeyDown = (event: KeyboardEvent) => {
       event.preventDefault();
       event.stopPropagation();
-      const captured = captureSummonShortcutFromEvent(event, undefined, {
-        accessibilityGranted: props.accessibilityGranted === true,
-        ...(props.permissionAppName ? { permissionAppName: props.permissionAppName } : {}),
-      });
+      const captured = captureSummonShortcutFromEvent(event);
       if (!captured.ok) {
         if (captured.reason === "cancel") {
           setHint(null);
@@ -105,14 +106,7 @@ function ShortcutCaptureRow(props: {
         return;
       }
       sawNonModRef.current = true;
-      setHint(
-        captured.warning
-          ? {
-              text: captured.warning,
-              ...(captured.needsAccessibility ? { needsAccessibility: true } : {}),
-            }
-          : null,
-      );
+      setHint(null);
       props.onChoose(captured.shortcut);
     };
     const onKeyUp = (event: KeyboardEvent) => {
@@ -121,7 +115,11 @@ function ShortcutCaptureRow(props: {
       if (!bareMod) return;
       event.preventDefault();
       event.stopPropagation();
-      setHint(null);
+      setHint(
+        props.keyboardMonitoringGranted
+          ? null
+          : { text: KEYBOARD_MONITORING_HINT, needsKeyboardMonitoring: true },
+      );
       props.onChoose(bareMod);
     };
     window.addEventListener("keydown", onKeyDown, true);
@@ -193,14 +191,14 @@ function ShortcutCaptureRow(props: {
             <TriangleAlertIcon aria-hidden className="size-3 shrink-0 text-warning-foreground" />
             <span>{hint.text}</span>
           </span>
-          {hint.needsAccessibility && !props.accessibilityGranted ? (
+          {hint.needsKeyboardMonitoring && !props.keyboardMonitoringGranted ? (
             <QuietButton
               type="button"
               onClick={() =>
-                void window.desktopBridge?.summon?.openPermissionSettings("accessibility")
+                void window.desktopBridge?.summon?.openPermissionSettings("input-monitoring")
               }
             >
-              Открыть настройки macOS
+              Allow in Settings
             </QuietButton>
           ) : null}
         </div>
@@ -340,8 +338,8 @@ export function SummonShortcutsSection(props: {
         {showToggle ? (
           <ShortcutCaptureRow
             testId="summon-row-toggle"
-            label="Quick Bar (tap open · hold talk)"
-            description="Tap to open or hide at the top of your screen; hold to speak and release to send"
+            label="Quick Bar: talk to the bot"
+            description="Tap: talk until you press again · Hold: talk while held"
             shortcut={shortcuts.toggleShortcut}
             defaultShortcut={defaults.toggle}
             clearable
@@ -349,10 +347,7 @@ export function SummonShortcutsSection(props: {
               findSummonRegistration(registrations, { kind: "toggle" }),
               { bots, inAppConflicts: inAppByKey.get(shortcuts.toggleShortcut) ?? [] },
             )}
-            accessibilityGranted={state?.permissions.accessibility === "granted"}
-            {...(state?.permissions.appNameForPermissions
-              ? { permissionAppName: state.permissions.appNameForPermissions }
-              : {})}
+            keyboardMonitoringGranted={state?.permissions.inputMonitoring === "granted"}
             disabled={saving || !shortcuts.enabled}
             recording={recording === "toggle"}
             onStartRecording={() => setRecording("toggle")}
@@ -541,6 +536,12 @@ export function SummonShortcutsSection(props: {
                 description: "Click buttons and type text in other apps on command",
                 status: state.permissions.accessibility ?? "unknown",
               },
+              {
+                kind: "input-monitoring" as const,
+                label: "Keyboard monitoring",
+                description: "Allow keyboard monitoring for hold-to-talk and Right ⌘ / Right ⌥ hotkeys",
+                status: state.permissions.inputMonitoring ?? "unknown",
+              },
             ] as const
           ).map((perm) => {
             const granted = perm.status === "granted";
@@ -552,6 +553,8 @@ export function SummonShortcutsSection(props: {
                 control={
                   granted ? (
                     <span className="text-xs font-medium text-muted-foreground">Allowed</span>
+                  ) : perm.status === "unavailable" ? (
+                    <span className="text-xs text-muted-foreground">Not available in this build</span>
                   ) : (
                     <QuietButton
                       type="button"

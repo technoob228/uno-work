@@ -8,7 +8,9 @@
  * - Home & Sidebar bot shortcut tooltips
  *
  * Allows safe single-key bindings (F1–F19, numpad, Home/End/PgUp/PgDn/Insert)
- * without modifiers, while quietly asking for a modifier on typing keys.
+ * and lone modifiers (Right ⌘ / Right ⌥) without modifiers; a lone typing key
+ * (letter, digit, punctuation, or one with only ⇧) is refused — owning it would
+ * stop that key from typing in every app.
  *
  * @module uno2/useSummonShortcuts
  */
@@ -116,17 +118,17 @@ export type CapturedSummonShortcut =
   | {
       readonly ok: true;
       readonly shortcut: string;
-      readonly warning?: string;
-      readonly needsAccessibility?: boolean;
     }
   | { readonly ok: false; readonly reason: "cancel" | "modifier-only" }
   | { readonly ok: false; readonly reason: "needs-modifier"; readonly message: string };
 
-/** Human-friendly Russian explanation when a plain letter/digit key is assigned on macOS. */
-export function buildSingleKeyAccessibilityHint(keyToken: string, appName = "Uno Work"): string {
-  const display = keyToken.length === 1 ? keyToken.toUpperCase() : keyToken;
-  return `Чтобы клавиша ${display} вызывала бота и не печаталась в других программах, разреши ${appName} управление в настройках macOS.`;
-}
+/** Why a lone letter can't be a hotkey, and what works instead. */
+export const SINGLE_TYPING_KEY_MESSAGE =
+  "A single letter would stop typing in every app. Add ⌥, ⌃ or ⌘ — or use Right ⌘, Right ⌥ or an F-key.";
+
+/** Lone modifiers (Right ⌘) need macOS keyboard monitoring to be seen at all. */
+export const KEYBOARD_MONITORING_HINT =
+  "Right ⌘ / Right ⌥ alone work once Uno Work may monitor the keyboard (Input Monitoring in System Settings). Hold-to-talk needs it too.";
 
 const CODE_TO_MODIFIER_TOKEN: Readonly<Record<string, string>> = {
   AltRight: "right-option",
@@ -203,8 +205,6 @@ function keyTokenFromEvent(event: Pick<KeyboardEvent, "key" | "code">): string |
 /** Captures a global Quick Bar / bot shortcut from a DOM KeyboardEvent. */
 export function captureSummonShortcutFromEvent(
   event: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">,
-  platform: string = typeof navigator !== "undefined" ? navigator.platform : "MacIntel",
-  options?: { readonly accessibilityGranted?: boolean; readonly permissionAppName?: string },
 ): CapturedSummonShortcut {
   if (event.key === "Escape" && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
     return { ok: false, reason: "cancel" };
@@ -222,29 +222,9 @@ export function captureSummonShortcutFromEvent(
   if (event.shiftKey) modifiers.push("shift");
   if (event.metaKey) modifiers.push("meta");
 
-  if (modifiers.length === 0 && !SAFE_SINGLE_TOKENS.has(keyToken)) {
-    // On macOS native key capture supports ANY single key! Allow saving with a quiet hint
-    // if it's a normal typing character.
-    if (isMacPlatform(platform)) {
-      const needsAccessibility =
-        keyToken !== "section" && keyToken !== "`" && options?.accessibilityGranted !== true;
-      return {
-        ok: true,
-        shortcut: keyToken,
-        ...(needsAccessibility
-          ? {
-              needsAccessibility: true,
-              warning: buildSingleKeyAccessibilityHint(keyToken, options?.permissionAppName),
-            }
-          : {}),
-      };
-    }
-    const modHint = "Ctrl, Alt or Shift";
-    return {
-      ok: false,
-      reason: "needs-modifier",
-      message: `Add a modifier (${modHint}) for letters or numbers, or press F1–F19 / numpad.`,
-    };
+  const onlyShift = modifiers.length === 1 && modifiers[0] === "shift";
+  if ((modifiers.length === 0 || onlyShift) && !SAFE_SINGLE_TOKENS.has(keyToken)) {
+    return { ok: false, reason: "needs-modifier", message: SINGLE_TYPING_KEY_MESSAGE };
   }
   return {
     ok: true,
@@ -302,6 +282,12 @@ export function describeSummonRegistrationConflict(
   }
   if (entry?.issue === "invalid") {
     return "Add a modifier (⌃, ⌥, ⌘ or ⇧) for letters or numbers, or press F1–F19 / numpad.";
+  }
+  if (entry?.issue === "single-key") {
+    return SINGLE_TYPING_KEY_MESSAGE;
+  }
+  if (entry?.issue === "needs-permission") {
+    return "Not active yet: allow keyboard monitoring (Input Monitoring) for Uno Work.";
   }
   if (options?.inAppConflicts && options.inAppConflicts.length > 0) {
     return `Also used inside Uno Work for ${options.inAppConflicts.join(", ")}`;

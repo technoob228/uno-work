@@ -53,6 +53,7 @@ import { RecordingComposerCard } from "../../screenRecording/RecordingCards";
 import { appendRecordingToPrompt } from "../../screenRecording/recordingLogic";
 import { useScreenRecordingStore } from "../../screenRecording/recordingStore";
 import type { BotProfile } from "../../uno2/types";
+import { useWorkHotkeyDictation } from "../../uno2/useWorkHotkeyDictation";
 import {
   buildComposerPromptHistoryEntries,
   type ComposerPromptHistoryMessage,
@@ -351,6 +352,10 @@ export function BotComposer(props: {
     };
   }, [dictationOwner]);
 
+  // A bot hotkey pressed inside Work: "send" means the next transcript goes out by itself.
+  const takeHotkeyAutoSendRef = useRef<() => boolean>(() => false);
+  const hotkeyAutoSendAtRef = useRef<number | null>(null);
+
   const dictation = useDictation({
     captureDraft: captureDictationDraft,
     onRecordedClip: (clip) => {
@@ -368,6 +373,7 @@ export function BotComposer(props: {
       const current = draftRef.current;
       const next = current.slice(0, result.at) + result.insertion + current.slice(result.at);
       historyPosRef.current = null;
+      if (takeHotkeyAutoSendRef.current()) hotkeyAutoSendAtRef.current = Date.now();
       onDraftChangeRef.current(next);
       const caret = result.at + result.insertion.length;
       requestAnimationFrame(() => {
@@ -381,6 +387,16 @@ export function BotComposer(props: {
   const cancelDictationRef = useRef(dictation.cancel);
   cancelDictationRef.current = dictation.cancel;
   useEffect(() => () => cancelDictationRef.current(), []);
+
+  const hotkeyDictation = useWorkHotkeyDictation({
+    botId: props.botId,
+    dictationState: dictation.state,
+    startDictation: dictation.start,
+    stopDictation: dictation.stop,
+    cancelDictation: dictation.cancel,
+    focusComposer: () => textareaRef.current?.focus(),
+  });
+  takeHotkeyAutoSendRef.current = hotkeyDictation.takeAutoSend;
 
   const dictationLabel =
     dictation.state === "recording"
@@ -436,6 +452,16 @@ export function BotComposer(props: {
       }
     }
   };
+
+  // The hotkey "send": the dictated words just landed in the draft — send them.
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  useEffect(() => {
+    const at = hotkeyAutoSendAtRef.current;
+    if (at === null) return;
+    hotkeyAutoSendAtRef.current = null;
+    if (Date.now() - at < 2_000) void sendRef.current();
+  }, [props.draft]);
 
   const attachFiles = async (files: readonly File[]) => {
     if (files.length === 0) return;
