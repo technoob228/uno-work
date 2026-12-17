@@ -232,6 +232,8 @@ const SUMMON_RESIZE_CHANNEL = "desktop:summon-resize";
 const SUMMON_SET_PINNED_CHANNEL = "desktop:summon-set-pinned";
 const SUMMON_SET_LISTENING_CHANNEL = "desktop:summon-set-listening";
 const SUMMON_OPEN_IN_MAIN_CHANNEL = "desktop:summon-open-in-main";
+const SUMMON_SHOW_VISUAL_IN_MAIN_CHANNEL = "desktop:summon-show-visual-in-main";
+const SUMMON_CLEAR_ANNOTATIONS_CHANNEL = "desktop:summon-clear-annotations";
 const SUMMON_OPEN_SETTINGS_CHANNEL = "desktop:summon-open-settings";
 const SUMMON_NOTIFY_BOT_UPDATED_CHANNEL = "desktop:summon-notify-bot-updated";
 const SUMMON_CAPTURE_SCREEN_CHANNEL = "desktop:summon-capture-screen";
@@ -2698,10 +2700,30 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.removeHandler(SUMMON_OPEN_IN_MAIN_CHANNEL);
-  handleTrustedIpc(SUMMON_OPEN_IN_MAIN_CHANNEL, async (_event, rawBotId: unknown) => {
+  handleTrustedIpc(SUMMON_OPEN_IN_MAIN_CHANNEL, async (_event, rawBotId: unknown, rawOpts?: unknown) => {
     if (typeof rawBotId === "string" && rawBotId.trim().length > 0) {
-      getSummonController().openInMainWindow(rawBotId.trim());
+      const opts =
+        typeof rawOpts === "object" && rawOpts !== null
+          ? (rawOpts as { focus?: unknown; keepOverlayOpen?: unknown })
+          : null;
+      getSummonController().openInMainWindow(rawBotId.trim(), {
+        ...(opts?.focus === "chat" || opts?.focus === "panel" ? { focus: opts.focus } : {}),
+        ...(opts?.keepOverlayOpen === true ? { keepOverlayOpen: true } : {}),
+      });
     }
+  });
+
+  ipcMain.removeHandler(SUMMON_SHOW_VISUAL_IN_MAIN_CHANNEL);
+  handleTrustedIpc(SUMMON_SHOW_VISUAL_IN_MAIN_CHANNEL, async (_event, rawPayload: unknown) => {
+    if (!rawPayload || typeof rawPayload !== "object") return;
+    getSummonController().showVisualInMainWindow(
+      rawPayload as Parameters<ReturnType<typeof getSummonController>["showVisualInMainWindow"]>[0],
+    );
+  });
+
+  ipcMain.removeHandler(SUMMON_CLEAR_ANNOTATIONS_CHANNEL);
+  handleTrustedIpc(SUMMON_CLEAR_ANNOTATIONS_CHANNEL, async () => {
+    getSummonController().clearAnnotations();
   });
 
   ipcMain.removeHandler(SUMMON_OPEN_SETTINGS_CHANNEL);

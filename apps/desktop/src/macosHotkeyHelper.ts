@@ -287,9 +287,14 @@ func tryStartActiveTap() -> Bool {
     let mask = (1 << CGEventType.keyDown.rawValue)
              | (1 << CGEventType.keyUp.rawValue)
              | (1 << CGEventType.flagsChanged.rawValue)
+             | (1 << CGEventType.leftMouseDown.rawValue)
     let callback: CGEventTapCallBack = { _, type, event, _ in
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap = eventTap { CGEvent.tapEnable(tap: tap, enable: true) }
+            return Unmanaged.passUnretained(event)
+        }
+        if type == .leftMouseDown {
+            emit(["type": "mouse-down", "ts": nowMs()])
             return Unmanaged.passUnretained(event)
         }
         let code = event.getIntegerValueField(.keyboardEventKeycode)
@@ -319,7 +324,11 @@ if tryStartActiveTap() {
     emit(["type": "ready", "mode": "active-tap"])
 } else {
     // Works even WITHOUT Accessibility for bare modifiers (Right Option, Fn, etc.) and keyUp release tracking!
-    NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp]) { ev in
+    NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp, .leftMouseDown]) { ev in
+        if ev.type == .leftMouseDown {
+            emit(["type": "mouse-down", "ts": nowMs()])
+            return
+        }
         let cgType: CGEventType
         switch ev.type {
         case .flagsChanged: cgType = .flagsChanged
@@ -378,7 +387,12 @@ function ensureCompiledBinary(userDataDir: string, log: (msg: string, details?: 
 export function createMacosHotkeyHelper(deps: {
   readonly userDataDir: string;
   readonly log: (message: string, details?: Record<string, unknown>) => void;
-  readonly onEvent: (event: NativeHotkeyEvent | { readonly type: "cancel"; readonly shortcut: string; readonly ts: number }) => void;
+  readonly onEvent: (
+    event:
+      | NativeHotkeyEvent
+      | { readonly type: "cancel"; readonly shortcut: string; readonly ts: number }
+      | { readonly type: "mouse-down"; readonly ts: number },
+  ) => void;
   readonly onModeChange?: (mode: NativeHotkeyMode) => void;
 }): MacosHotkeyHelper {
   let child: ChildProcess.ChildProcess | null = null;
@@ -436,6 +450,11 @@ export function createMacosHotkeyHelper(deps: {
             deps.log("[desktop] native macOS hotkey helper ready", { mode });
             deps.onModeChange?.(mode);
             writeConfig();
+          } else if (parsed.type === "mouse-down") {
+            deps.onEvent({
+              type: "mouse-down",
+              ts: typeof parsed.ts === "number" ? parsed.ts : Date.now(),
+            });
           } else if (
             (parsed.type === "down" || parsed.type === "up" || parsed.type === "cancel") &&
             typeof parsed.shortcut === "string"

@@ -30,6 +30,7 @@ import { EconomyPresenceLive } from "./economy/EconomyPresence.ts";
 import { ServerBrowserLive } from "./serverBrowser.ts";
 import { homeSuggestionsRouteLayer } from "./homeSuggestionsHttp.ts";
 import { jarvisStreamRouteLayer } from "./jarvisStream.ts";
+import { jarvisVisualRouteLayer } from "./jarvisVisual.ts";
 import { fixWorkPrepareRouteLayer } from "./fixWork/fixWorkHttp.ts";
 import {
   selfUpdateAgentsRouteLayer,
@@ -727,6 +728,8 @@ const RuntimeServicesLive = ServerRuntimeStartupLive.pipe(
   Layer.provideMerge(RuntimeDependenciesLive),
 );
 
+const jarvisRoutesLayer = Layer.merge(jarvisStreamRouteLayer, jarvisVisualRouteLayer);
+
 export const makeRoutesLayer = Layer.mergeAll(
   authBearerBootstrapRouteLayer,
   authBootstrapRouteLayer,
@@ -767,7 +770,7 @@ export const makeRoutesLayer = Layer.mergeAll(
   selfUpdateCancelRouteLayer,
   fixWorkPrepareRouteLayer,
   homeSuggestionsRouteLayer,
-  jarvisStreamRouteLayer,
+  jarvisRoutesLayer,
   browserBridgeCommandRouteLayer,
   browserBridgeLoginRouteLayer,
   browserBridgeCommandResultRouteLayer,

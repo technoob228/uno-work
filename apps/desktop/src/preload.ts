@@ -74,6 +74,8 @@ const SUMMON_RESIZE_CHANNEL = "desktop:summon-resize";
 const SUMMON_SET_PINNED_CHANNEL = "desktop:summon-set-pinned";
 const SUMMON_SET_LISTENING_CHANNEL = "desktop:summon-set-listening";
 const SUMMON_OPEN_IN_MAIN_CHANNEL = "desktop:summon-open-in-main";
+const SUMMON_SHOW_VISUAL_IN_MAIN_CHANNEL = "desktop:summon-show-visual-in-main";
+const SUMMON_CLEAR_ANNOTATIONS_CHANNEL = "desktop:summon-clear-annotations";
 const SUMMON_OPEN_SETTINGS_CHANNEL = "desktop:summon-open-settings";
 const SUMMON_NOTIFY_BOT_UPDATED_CHANNEL = "desktop:summon-notify-bot-updated";
 const SUMMON_CAPTURE_SCREEN_CHANNEL = "desktop:summon-capture-screen";
@@ -90,6 +92,7 @@ const SUMMON_LOG_TELEMETRY_CHANNEL = "desktop:summon-log-telemetry";
 const SUMMON_REPORT_READY_METRIC_CHANNEL = "desktop:summon-report-ready-metric";
 const SUMMON_EVENT_CHANNEL = "desktop:summon-event";
 const SUMMON_OPEN_BOT_IN_MAIN_CHANNEL = "desktop:summon-open-bot-in-main";
+const SUMMON_SHOW_VISUAL_CHANNEL = "desktop:summon-show-visual";
 const SUMMON_BOT_UPDATED_CHANNEL = "desktop:summon-bot-updated";
 const SSH_PASSWORD_PROMPT_CANCELLED_RESULT = "ssh-password-prompt-cancelled";
 
@@ -143,7 +146,11 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     resize: (input) => ipcRenderer.invoke(SUMMON_RESIZE_CHANNEL, input),
     setPinned: (pinned) => ipcRenderer.invoke(SUMMON_SET_PINNED_CHANNEL, pinned),
     setListening: (listening) => ipcRenderer.invoke(SUMMON_SET_LISTENING_CHANNEL, listening),
-    openInMainWindow: (botId) => ipcRenderer.invoke(SUMMON_OPEN_IN_MAIN_CHANNEL, botId),
+    openInMainWindow: (botId, options) =>
+      ipcRenderer.invoke(SUMMON_OPEN_IN_MAIN_CHANNEL, botId, options),
+    showVisualInMainWindow: (payload) =>
+      ipcRenderer.invoke(SUMMON_SHOW_VISUAL_IN_MAIN_CHANNEL, payload),
+    clearAnnotations: () => ipcRenderer.invoke(SUMMON_CLEAR_ANNOTATIONS_CHANNEL),
     openSettings: (section) => ipcRenderer.invoke(SUMMON_OPEN_SETTINGS_CHANNEL, section),
     notifyBotUpdated: (botId) => ipcRenderer.invoke(SUMMON_NOTIFY_BOT_UPDATED_CHANNEL, botId),
     captureScreen: (mode) => ipcRenderer.invoke(SUMMON_CAPTURE_SCREEN_CHANNEL, mode),
@@ -178,6 +185,16 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.on(SUMMON_OPEN_BOT_IN_MAIN_CHANNEL, wrappedListener);
       return () => {
         ipcRenderer.removeListener(SUMMON_OPEN_BOT_IN_MAIN_CHANNEL, wrappedListener);
+      };
+    },
+    onShowVisualInMain: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+        if (typeof payload !== "object" || payload === null) return;
+        listener(payload as Parameters<typeof listener>[0]);
+      };
+      ipcRenderer.on(SUMMON_SHOW_VISUAL_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(SUMMON_SHOW_VISUAL_CHANNEL, wrappedListener);
       };
     },
     onBotUpdated: (listener) => {

@@ -375,4 +375,82 @@ describe("Jarvis @CARD & two-stage STT", () => {
     );
     expect(cleanTranscriptText("Разбуди меня в 00:30")).toBe("Разбуди меня в 00:30");
   });
+
+  it("parses multi-hand parallel directives (@PLAN with highlight_element + run_shell AND @DELEGATE + @OPEN_WORK + @VISUAL)", () => {
+    const parser = new JarvisDirectiveStreamParser({
+      defaultBotId: "cooper",
+      expectTranscript: false,
+    });
+    const streamText = [
+      '@PLAN {"plan_id":"p4","done":true,"steps":[{"do":"highlight_element","app":"Safari","target":"Settings","label":"Настройки здесь","durationMs":9000},{"do":"run_shell","command":"git status -s"}]}',
+      '@DELEGATE {"botId":"cooper","task":"Review the failing CI workflow"}',
+      '@OPEN_WORK {"botId":"cooper","focus":"panel","reason":"Show live diagram"}',
+      '@VISUAL {"id":"v1","kind":"diagram","title":"4-hand router","html":"<svg><rect width=\\"10\\" height=\\"10\\"/></svg>","openWork":true}',
+      "Подсветил настройки, проверил локальный git и отдал CI Куперу.",
+    ].join("\n");
+
+    const events = [...parser.push(streamText), ...parser.flush()];
+    const directives = events
+      .filter((e): e is Extract<JarvisStreamEvent, { type: "directive" }> => e.type === "directive")
+      .map((e) => e.directive);
+    const prose = events
+      .filter((e): e is Extract<JarvisStreamEvent, { type: "delta" }> => e.type === "delta")
+      .map((e) => e.text)
+      .join("");
+
+    expect(directives).toHaveLength(4);
+    expect(directives[0]).toEqual({
+      kind: "plan",
+      plan: {
+        planId: "p4",
+        done: true,
+        steps: [
+          {
+            type: "highlight_element",
+            app: "Safari",
+            target: "Settings",
+            label: "Настройки здесь",
+            durationMs: 9000,
+          },
+          {
+            type: "run_shell",
+            command: "git status -s",
+          },
+        ],
+      },
+    });
+    expect(directives[1]).toEqual({
+      kind: "delegate",
+      botId: "cooper",
+      task: "Review the failing CI workflow",
+    });
+    expect(directives[2]).toEqual({
+      kind: "open_work",
+      botId: "cooper",
+      focus: "panel",
+      reason: "Show live diagram",
+    });
+    expect(directives[3]).toEqual({
+      kind: "visual",
+      id: "v1",
+      visualKind: "diagram",
+      title: "4-hand router",
+      html: '<svg><rect width="10" height="10"/></svg>',
+      openWork: true,
+      botId: "cooper",
+    });
+    expect(prose).toBe("Подсветил настройки, проверил локальный git и отдал CI Куперу.");
+  });
+
+  it("prompt teaches 4-hand parallel routing, run_shell, highlight_element, @OPEN_WORK, @VISUAL without forbidding shell", () => {
+    const prompt = buildJarvisSystemPrompt(
+      { activeBotId: "cooper", activeBotName: "Cooper", canControlMac: true },
+      { hasAudio: false, hasImage: false },
+    );
+    expect(prompt).toContain("run_shell");
+    expect(prompt).toContain("highlight_element");
+    expect(prompt).toContain("@OPEN_WORK");
+    expect(prompt).toContain("@VISUAL");
+    expect(prompt).not.toContain("NEVER target Terminal/shell");
+  });
 });

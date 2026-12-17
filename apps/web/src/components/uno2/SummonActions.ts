@@ -113,7 +113,11 @@ export async function runSummonActionQueue(
     try {
       const result = await bridge.executeComputerAction(step);
       if (result.ok) {
-        executed.push({ summary: result.summary, ok: true });
+        executed.push({
+          summary: result.summary,
+          ok: true,
+          ...(result.output ? { output: result.output } : {}),
+        });
         options?.telemetry?.stepDoneMs.push(Date.now() - options.telemetry.baseAt);
         ui.setDirectReply((prev) => ({
           ...prev,
@@ -154,6 +158,40 @@ export async function runSummonActionQueue(
   return outcome(executed, { ok: true });
 }
 
+/**
+ * Combines all `action` / `plan` directives from a multi-hand turn into one
+ * executable directive so local actions still run even when `@DELEGATE`,
+ * `@OPEN_WORK`, or `@VISUAL` were emitted in the same turn.
+ */
+export function extractActionDirective(directives: readonly JarvisDirective[]): JarvisDirective {
+  const steps: DesktopComputerAction[] = [];
+  let planId = "plan-multi";
+  let goal: string | undefined;
+  let allDone = true;
+
+  for (const dir of directives) {
+    if (dir.kind === "action") {
+      steps.push(dir.action);
+    } else if (dir.kind === "plan") {
+      steps.push(...dir.plan.steps);
+      if (dir.plan.planId) planId = dir.plan.planId;
+      if (!goal && dir.plan.goal) goal = dir.plan.goal;
+      if (dir.plan.done === false) allDone = false;
+    }
+  }
+
+  if (steps.length === 0) return { kind: "answer" };
+  return {
+    kind: "plan",
+    plan: {
+      planId,
+      steps,
+      ...(goal ? { goal } : {}),
+      done: allDone,
+    },
+  };
+}
+
 export async function runJarvisActionLoop(params: {
   readonly initialDirective: JarvisDirective;
   readonly initialText: string;
@@ -169,9 +207,11 @@ export async function runJarvisActionLoop(params: {
   readonly activeBot: BotProfile | null;
   readonly tasksByBotId: Readonly<Record<string, readonly BotTask[]>>;
   readonly needsYouItems: readonly BotInboxItem[];
+  readonly orchestratorState?: string | null;
   readonly accessibilityGranted: boolean;
   readonly screenGranted: boolean;
   readonly mergedHistory: readonly JarvisContextTurn[];
+  readonly onFollowUpDirective?: (directive: JarvisDirective) => void;
   readonly executeActionQueue: (
     steps: readonly DesktopComputerAction[],
     options?: {
@@ -288,6 +328,8 @@ export async function runJarvisActionLoop(params: {
       frontmostApp: refreshedApp,
       canControlMac: Boolean(params.summonBridge?.executeComputerAction),
       accessibilityGranted: params.accessibilityGranted,
+      screenGranted: params.screenGranted,
+      ...(params.orchestratorState ? { orchestratorState: params.orchestratorState } : {}),
       recentTurns: [
         ...params.mergedHistory,
         ...(params.spokenOrTyped ? [{ role: "user" as const, text: params.spokenOrTyped }] : []),
@@ -311,6 +353,9 @@ export async function runJarvisActionLoop(params: {
         },
       },
       {
+        onDirective: (dir) => {
+          params.onFollowUpDirective?.(dir);
+        },
         onCard: (card) => {
           params.liveCards.push(card);
           params.setDirectReply((prev) => (prev ? { ...prev, cards: [...params.liveCards] } : prev));
@@ -324,6 +369,7 @@ export async function runJarvisActionLoop(params: {
             ...(prev?.sttMs !== undefined ? { sttMs: prev.sttMs } : {}),
             ...(prev?.ttftMs !== undefined ? { ttftMs: prev.ttftMs } : {}),
             ...(prev?.cards ? { cards: prev.cards } : {}),
+            ...(prev?.visuals ? { visuals: prev.visuals } : {}),
             ...(prev?.actionSummary ? { actionSummary: prev.actionSummary } : {}),
             streaming: true,
           }));
@@ -346,7 +392,7 @@ export async function runJarvisActionLoop(params: {
           }
         : prev,
     );
-    currentDirective = followUp.directive;
+    currentDirective = extractActionDirective(followUp.directives);
     if (currentDirective.kind === "plan" && currentDirective.plan.goal) {
       currentGoal = currentDirective.plan.goal;
     }

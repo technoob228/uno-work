@@ -9,7 +9,7 @@
  * @module components/uno2/SummonReplyPane
  */
 import type { DesktopSummonBridge } from "@t3tools/contracts";
-import { ArrowUpRightIcon, CheckIcon, ChevronUpIcon } from "lucide-react";
+import { ArrowUpRightIcon, CheckIcon, ChevronUpIcon, SparklesIcon } from "lucide-react";
 import type { ReactNode, RefObject, UIEventHandler } from "react";
 
 import type { BotChoiceCard, BotChoiceOption, BotMessage, BotTask } from "../../uno2/types";
@@ -18,6 +18,17 @@ import { BotMessageContent, withContentKeys } from "./BotMessageContent";
 import type { JarvisContextTurn, JarvisRichCard } from "./jarvisContract";
 import { SummonRichCards } from "./SummonRichCards";
 import { TextAction } from "./uno2Layout";
+
+export interface SummonReplyVisual {
+  readonly id: string;
+  readonly botId: string;
+  readonly kind: "image" | "html" | "diagram";
+  readonly title: string;
+  readonly loading?: boolean;
+  readonly imageUrl?: string;
+  readonly html?: string;
+  readonly error?: string;
+}
 
 export interface DirectReplyState {
   readonly text: string;
@@ -32,6 +43,7 @@ export interface DirectReplyState {
   readonly delegatedBotName?: string;
   readonly actionSummary?: string;
   readonly cards?: readonly JarvisRichCard[];
+  readonly visuals?: readonly SummonReplyVisual[];
 }
 
 function stripActionRecord(text: string): string {
@@ -146,6 +158,67 @@ export function SummonReplyPane(props: {
           {directReply.text ? (
             <div className="summon-reply-text text-[0.8125rem] leading-relaxed text-foreground">
               <BotMessageContent text={directReply.text} />
+            </div>
+          ) : null}
+
+          {directReply.visuals && directReply.visuals.length > 0 ? (
+            <div className="flex flex-col gap-2" data-testid="summon-reply-visuals">
+              {directReply.visuals.map((visual) => (
+                <div
+                  key={visual.id}
+                  className="overflow-hidden rounded-xl border border-border/70 bg-background/60"
+                  data-testid={`summon-visual-${visual.id}`}
+                >
+                  <div className="flex items-center gap-1.5 border-b border-border/50 px-2.5 py-1 text-2xs">
+                    <SparklesIcon className="size-3 shrink-0 text-primary" />
+                    <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                      {visual.title}
+                    </span>
+                    {!visual.loading && !visual.error && props.summonBridge?.showVisualInMainWindow ? (
+                      <TextAction
+                        onClick={() => {
+                          void props.summonBridge?.showVisualInMainWindow?.({
+                            id: visual.id,
+                            botId: visual.botId,
+                            kind: visual.kind,
+                            title: visual.title,
+                            ...(visual.imageUrl ? { imageUrl: visual.imageUrl } : {}),
+                            ...(visual.html ? { html: visual.html } : {}),
+                            openWork: true,
+                            createdAt: new Date().toISOString(),
+                          });
+                        }}
+                        data-testid={`summon-visual-open-${visual.id}`}
+                      >
+                        <ArrowUpRightIcon className="size-3" />
+                        Open in Uno Work
+                      </TextAction>
+                    ) : null}
+                  </div>
+                  {visual.loading ? (
+                    <div className="flex h-24 items-center justify-center px-3 text-xs text-muted-foreground">
+                      <span className="animate-pulse">Drawing visual…</span>
+                    </div>
+                  ) : visual.error ? (
+                    <p className="px-2.5 py-2 text-2xs text-destructive">{visual.error}</p>
+                  ) : visual.kind === "image" && visual.imageUrl ? (
+                    <div className="flex max-h-44 items-center justify-center bg-muted/25 p-1.5">
+                      <img
+                        src={visual.imageUrl}
+                        alt={visual.title}
+                        className="max-h-40 w-auto rounded-lg object-contain"
+                      />
+                    </div>
+                  ) : visual.html ? (
+                    <iframe
+                      title={visual.title}
+                      sandbox=""
+                      srcDoc={visual.html}
+                      className="h-36 w-full border-0 bg-background"
+                    />
+                  ) : null}
+                </div>
+              ))}
             </div>
           ) : null}
 

@@ -26,15 +26,22 @@ import {
   buildQuickBarRecordItems,
   getJarvisOrchestratorBridge,
   mergeBotAndSessionTurns,
+  requestJarvisVisual,
   resolveDelegatedBot,
   streamJarvisRequest,
   type JarvisContextTurn,
+  type JarvisDirective,
   type JarvisRichCard,
 } from "./jarvisContract";
-import { runJarvisActionLoop, type SummonActionOutcome, type SummonPendingAction } from "./SummonActions";
+import {
+  extractActionDirective,
+  runJarvisActionLoop,
+  type SummonActionOutcome,
+  type SummonPendingAction,
+} from "./SummonActions";
 import type { SummonPcmAudioPlayer } from "./summonAudioPlayer";
 import { buildScreenActivePanel } from "./summonBar.logic";
-import type { DirectReplyState } from "./SummonReplyPane";
+import type { DirectReplyState, SummonReplyVisual } from "./SummonReplyPane";
 
 export type ScreenCaptureSuccess = Extract<DesktopSummonCaptureResult, { ok: true }>;
 
@@ -51,6 +58,7 @@ export function useSummonTurn(deps: {
   readonly streamMessages: readonly BotMessage[];
   readonly tasksByBotId: Readonly<Record<string, readonly BotTask[]>>;
   readonly needsYouItems: readonly BotInboxItem[];
+  readonly orchestratorState?: string | null;
   readonly frontmostApp: DesktopFrontmostAppInfo | null;
   readonly setFrontmostApp: (info: DesktopFrontmostAppInfo) => void;
   readonly summonState: DesktopSummonState | null;
@@ -99,6 +107,7 @@ export function useSummonTurn(deps: {
     streamMessages,
     tasksByBotId,
     needsYouItems,
+    orchestratorState,
     frontmostApp,
     setFrontmostApp,
     summonState,
@@ -239,6 +248,7 @@ export function useSummonTurn(deps: {
       setPendingAction(null);
       setPickerOpen(false);
       setSending(true);
+      void summonBridge?.clearAnnotations?.();
       if (screenToAttach) setReadingScreen(true);
 
       // Card clicks or explicit "Send to bot" bypass fast perception and go directly to the bot.
@@ -312,6 +322,7 @@ export function useSummonTurn(deps: {
         ...(summonState?.permissions.appNameForPermissions
           ? { permissionAppName: summonState.permissions.appNameForPermissions }
           : {}),
+        ...(orchestratorState ? { orchestratorState } : {}),
         recentTurns: mergedHistory,
       });
 
@@ -319,6 +330,33 @@ export function useSummonTurn(deps: {
       let liveTranscript = "";
       let liveDelegatedBot: { id: string; name: string } | null = null;
       const liveCards: JarvisRichCard[] = [];
+      let liveVisuals: SummonReplyVisual[] = [];
+      const handledVisualIds = new Set<string>();
+      let openedWorkOnce = false;
+
+      const upsertLiveVisual = (next: SummonReplyVisual) => {
+        const idx = liveVisuals.findIndex((item) => item.id === next.id);
+        liveVisuals =
+          idx >= 0
+            ? liveVisuals.map((item, i) => (i === idx ? next : item))
+            : [...liveVisuals, next];
+        const snapshot = liveVisuals;
+        setDirectReply((prev) => ({
+          text: prev?.text ?? "",
+          model: prev?.model ?? "anthropic/claude-haiku-5.5",
+          ...(prev?.transcript ? { transcript: prev.transcript } : {}),
+          ...(prev?.prompt ? { prompt: prev.prompt } : {}),
+          ...(prev?.sttMs !== undefined ? { sttMs: prev.sttMs } : {}),
+          ...(prev?.ttftMs !== undefined ? { ttftMs: prev.ttftMs } : {}),
+          ...(prev?.totalMs !== undefined ? { totalMs: prev.totalMs } : {}),
+          ...(prev?.delegatedBotId ? { delegatedBotId: prev.delegatedBotId } : {}),
+          ...(prev?.delegatedBotName ? { delegatedBotName: prev.delegatedBotName } : {}),
+          ...(prev?.actionSummary ? { actionSummary: prev.actionSummary } : {}),
+          ...(prev?.cards ? { cards: prev.cards } : {}),
+          visuals: snapshot,
+          streaming: prev?.streaming ?? true,
+        }));
+      };
 
       const commandStartedAt = Date.now();
       const keydownAt = lastKeydownAtRef.current;
@@ -341,6 +379,153 @@ export function useSummonTurn(deps: {
       let ttsSessionId: string | null = null;
       let ttsStreamPendingDeltas: string[] = [];
       let ttsStreamEnded = false;
+
+      const handleTurnDirective = (directive: JarvisDirective) => {
+        setReadingScreen(false);
+        if (directive.kind === "delegate" && !delegatedOnce) {
+          delegatedOnce = true;
+          const bridge = getJarvisOrchestratorBridge();
+          const targetBot = resolveDelegatedBot(bots, directive.botId, activeBotId);
+          const resolvedId = targetBot?.id ?? activeBotId;
+          const resolvedName = targetBot?.name ?? activeBot?.name ?? "Bot";
+          if (!resolvedId || botsUnavailable) {
+            setStatusError(BOTS_UNAVAILABLE_LINE);
+            return;
+          }
+          liveDelegatedBot = { id: resolvedId, name: resolvedName };
+          const taskText =
+            directive.task.trim() ||
+            [text, liveTranscript].filter(Boolean).join(" ").trim() ||
+            "Help with my request";
+          const activePanel = screenToAttach
+            ? buildScreenActivePanel(screenToAttach, directive.screenSummary || null)
+            : undefined;
+          setCapturedScreen(null);
+          setDirectReply((prev) => ({
+            text: prev?.text ?? "",
+            model: prev?.model ?? "anthropic/claude-haiku-5.5",
+            ...(prev?.transcript ? { transcript: prev.transcript } : {}),
+            ...(prev?.prompt ? { prompt: prev.prompt } : {}),
+            ...(prev?.sttMs !== undefined ? { sttMs: prev.sttMs } : {}),
+            ...(prev?.ttftMs !== undefined ? { ttftMs: prev.ttftMs } : {}),
+            ...(prev?.cards ? { cards: prev.cards } : {}),
+            ...(liveVisuals.length > 0 ? { visuals: liveVisuals } : {}),
+            streaming: prev?.streaming ?? true,
+            delegatedBotId: resolvedId,
+            delegatedBotName: resolvedName,
+          }));
+          void (async () => {
+            const intercepted = bridge?.handleDirective
+              ? await bridge.handleDirective(directive, context).catch(() => false)
+              : false;
+            if (!intercepted) {
+              await dispatchToFluidBot(resolvedId, taskText, {
+                ...(activePanel ? { activePanel } : {}),
+                switchBot: resolvedId !== activeBotId,
+              }).catch(() => {
+                setAwaitingSince(null);
+                setOptimisticUser(null);
+                setStatusError(BOTS_UNAVAILABLE_LINE);
+              });
+            }
+          })();
+          return;
+        }
+
+        if (directive.kind === "action" || directive.kind === "plan") {
+          if (planReceivedMs === null) {
+            planReceivedMs = Date.now() - originAt;
+          }
+          return;
+        }
+
+        if (directive.kind === "open_work" && !openedWorkOnce) {
+          openedWorkOnce = true;
+          const targetBot = resolveDelegatedBot(bots, directive.botId, activeBotId);
+          const resolvedId = targetBot?.id ?? activeBotId;
+          if (resolvedId) {
+            void summonBridge?.openInMainWindow(resolvedId, {
+              ...(directive.focus ? { focus: directive.focus } : {}),
+              keepOverlayOpen: true,
+            });
+          }
+          return;
+        }
+
+        if (directive.kind === "visual" && !handledVisualIds.has(directive.id)) {
+          handledVisualIds.add(directive.id);
+          const targetBot = resolveDelegatedBot(bots, directive.botId, activeBotId);
+          const targetBotId = targetBot?.id ?? activeBotId ?? "cooper";
+          const inlineHtml = directive.html?.trim();
+          const shouldOpenWork = directive.openWork !== false;
+
+          if (
+            (directive.visualKind === "html" || directive.visualKind === "diagram") &&
+            inlineHtml
+          ) {
+            upsertLiveVisual({
+              id: directive.id,
+              botId: targetBotId,
+              kind: directive.visualKind,
+              title: directive.title,
+              html: inlineHtml,
+            });
+            void summonBridge?.showVisualInMainWindow?.({
+              id: directive.id,
+              botId: targetBotId,
+              kind: directive.visualKind,
+              title: directive.title,
+              html: inlineHtml,
+              openWork: shouldOpenWork,
+              createdAt: new Date().toISOString(),
+            });
+            return;
+          }
+
+          upsertLiveVisual({
+            id: directive.id,
+            botId: targetBotId,
+            kind: directive.visualKind,
+            title: directive.title,
+            loading: true,
+          });
+          void requestJarvisVisual({
+            kind: directive.visualKind,
+            title: directive.title,
+            ...(directive.prompt ? { prompt: directive.prompt } : {}),
+            ...(inlineHtml ? { html: inlineHtml } : {}),
+          })
+            .then((generated) => {
+              upsertLiveVisual({
+                id: directive.id,
+                botId: targetBotId,
+                kind: generated.kind,
+                title: generated.title,
+                ...(generated.imageUrl ? { imageUrl: generated.imageUrl } : {}),
+                ...(generated.html ? { html: generated.html } : {}),
+              });
+              void summonBridge?.showVisualInMainWindow?.({
+                id: directive.id,
+                botId: targetBotId,
+                kind: generated.kind,
+                title: generated.title,
+                ...(generated.imageUrl ? { imageUrl: generated.imageUrl } : {}),
+                ...(generated.html ? { html: generated.html } : {}),
+                openWork: shouldOpenWork,
+                createdAt: new Date().toISOString(),
+              });
+            })
+            .catch((error) => {
+              upsertLiveVisual({
+                id: directive.id,
+                botId: targetBotId,
+                kind: directive.visualKind,
+                title: directive.title,
+                error: error instanceof Error ? error.message : String(error),
+              });
+            });
+        }
+      };
 
       audioPlayerRef.current?.stop();
       void summonBridge?.stopSpeaking?.();
@@ -393,6 +578,7 @@ export function useSummonTurn(deps: {
                 ...(prev?.transcript ? { transcript: prev.transcript } : {}),
                 ...(prev?.prompt ? { prompt: prev.prompt } : {}),
                 ...(prev?.cards ? { cards: prev.cards } : {}),
+                ...(liveVisuals.length > 0 ? { visuals: liveVisuals } : {}),
                 streaming: true,
               }));
             },
@@ -408,6 +594,7 @@ export function useSummonTurn(deps: {
                 ...(typeof serverSttMs === "number" ? { sttMs: serverSttMs } : {}),
                 ...(prev?.ttftMs !== undefined ? { ttftMs: prev.ttftMs } : {}),
                 ...(prev?.cards ? { cards: prev.cards } : {}),
+                ...(liveVisuals.length > 0 ? { visuals: liveVisuals } : {}),
                 streaming: true,
               }));
             },
@@ -422,62 +609,12 @@ export function useSummonTurn(deps: {
                 ...(prev?.ttftMs !== undefined ? { ttftMs: prev.ttftMs } : {}),
                 ...(prev?.delegatedBotId ? { delegatedBotId: prev.delegatedBotId } : {}),
                 ...(prev?.delegatedBotName ? { delegatedBotName: prev.delegatedBotName } : {}),
+                ...(liveVisuals.length > 0 ? { visuals: liveVisuals } : {}),
                 cards: [...liveCards],
                 streaming: prev?.streaming ?? true,
               }));
             },
-            onDirective: (directive) => {
-              setReadingScreen(false);
-              if (directive.kind === "delegate" && !delegatedOnce) {
-                delegatedOnce = true;
-                const bridge = getJarvisOrchestratorBridge();
-                const targetBot = resolveDelegatedBot(bots, directive.botId, activeBotId);
-                const resolvedId = targetBot?.id ?? activeBotId;
-                const resolvedName = targetBot?.name ?? activeBot?.name ?? "Bot";
-                if (!resolvedId || botsUnavailable) {
-                  setStatusError(BOTS_UNAVAILABLE_LINE);
-                  return;
-                }
-                liveDelegatedBot = { id: resolvedId, name: resolvedName };
-                const taskText =
-                  directive.task.trim() ||
-                  [text, liveTranscript].filter(Boolean).join(" ").trim() ||
-                  "Help with my request";
-                const activePanel = screenToAttach
-                  ? buildScreenActivePanel(screenToAttach, directive.screenSummary || null)
-                  : undefined;
-                setCapturedScreen(null);
-                setDirectReply((prev) => ({
-                  text: prev?.text ?? "",
-                  model: prev?.model ?? "anthropic/claude-haiku-5.5",
-                  ...(prev?.transcript ? { transcript: prev.transcript } : {}),
-                  ...(prev?.prompt ? { prompt: prev.prompt } : {}),
-                  ...(prev?.sttMs !== undefined ? { sttMs: prev.sttMs } : {}),
-                  ...(prev?.ttftMs !== undefined ? { ttftMs: prev.ttftMs } : {}),
-                  ...(prev?.cards ? { cards: prev.cards } : {}),
-                  streaming: true,
-                  delegatedBotId: resolvedId,
-                  delegatedBotName: resolvedName,
-                }));
-                void (async () => {
-                  const intercepted = bridge?.handleDirective
-                    ? await bridge.handleDirective(directive, context).catch(() => false)
-                    : false;
-                  if (!intercepted) {
-                    await dispatchToFluidBot(resolvedId, taskText, {
-                      ...(activePanel ? { activePanel } : {}),
-                      switchBot: resolvedId !== activeBotId,
-                    }).catch(() => {
-                      setAwaitingSince(null);
-                      setOptimisticUser(null);
-                      setStatusError(BOTS_UNAVAILABLE_LINE);
-                    });
-                  }
-                })();
-              } else if (directive.kind === "action" || directive.kind === "plan") {
-                planReceivedMs = Date.now() - originAt;
-              }
-            },
+            onDirective: handleTurnDirective,
             onDelta: (delta) => {
               if (paintPromise === null) {
                 paintPromise = new Promise<void>((resolve) => {
@@ -514,6 +651,7 @@ export function useSummonTurn(deps: {
                 ...(prev?.delegatedBotId ? { delegatedBotId: prev.delegatedBotId } : {}),
                 ...(prev?.delegatedBotName ? { delegatedBotName: prev.delegatedBotName } : {}),
                 ...(prev?.cards ? { cards: prev.cards } : {}),
+                ...(liveVisuals.length > 0 ? { visuals: liveVisuals } : {}),
                 streaming: true,
               }));
             },
@@ -548,6 +686,7 @@ export function useSummonTurn(deps: {
           ttftMs: result.ttftMs,
           totalMs: result.totalMs,
           ...(liveCards.length > 0 ? { cards: [...liveCards] } : {}),
+          ...(liveVisuals.length > 0 ? { visuals: liveVisuals } : {}),
           ...(liveDelegatedBot
             ? {
                 delegatedBotId: liveDelegatedBot.id,
@@ -558,7 +697,7 @@ export function useSummonTurn(deps: {
         }));
 
         const loopResult = await runJarvisActionLoop({
-          initialDirective: result.directive,
+          initialDirective: extractActionDirective(result.directives),
           initialText: result.text,
           initialModel: result.model,
           spokenOrTyped,
@@ -572,9 +711,11 @@ export function useSummonTurn(deps: {
           activeBot,
           tasksByBotId,
           needsYouItems,
+          ...(orchestratorState ? { orchestratorState } : {}),
           accessibilityGranted: summonState?.permissions.accessibility === "granted",
           screenGranted: summonState?.permissions.screen === "granted",
           mergedHistory,
+          onFollowUpDirective: handleTurnDirective,
           executeActionQueue,
           abortRef: planAbortRef,
           setActionStatusLabel,
@@ -698,6 +839,7 @@ export function useSummonTurn(deps: {
       memoryKey,
       needsYouItems,
       onFirstTtsAudioRef,
+      orchestratorState,
       planAbortRef,
       queryClient,
       recentTurns,

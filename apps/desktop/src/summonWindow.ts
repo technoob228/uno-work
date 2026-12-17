@@ -34,6 +34,7 @@ import type {
   DesktopSummonShortcutTarget,
   DesktopSummonShortcutsConfig,
   DesktopSummonState,
+  DesktopSummonVisualPayload,
 } from "@t3tools/contracts";
 
 import {
@@ -65,6 +66,7 @@ import {
 
 export const SUMMON_EVENT_CHANNEL = "desktop:summon-event";
 export const SUMMON_OPEN_BOT_IN_MAIN_CHANNEL = "desktop:summon-open-bot-in-main";
+export const SUMMON_SHOW_VISUAL_CHANNEL = "desktop:summon-show-visual";
 export const SUMMON_BOT_UPDATED_CHANNEL = "desktop:summon-bot-updated";
 
 const MAX_LATENCY_SAMPLES = 25;
@@ -100,7 +102,12 @@ export interface SummonController {
   resize: (height: number, width?: number) => void;
   setPinned: (pinned: boolean) => void;
   setListening: (listening: boolean) => void;
-  openInMainWindow: (botId: string) => void;
+  openInMainWindow: (
+    botId: string,
+    options?: { readonly focus?: "chat" | "panel"; readonly keepOverlayOpen?: boolean },
+  ) => void;
+  showVisualInMainWindow: (payload: DesktopSummonVisualPayload) => void;
+  clearAnnotations: () => void;
   openSettings: (section?: string) => void;
   notifyBotUpdated: (botId: string) => void;
   captureScreen: (mode?: DesktopSummonCaptureMode) => Promise<DesktopSummonCaptureResult>;
@@ -369,6 +376,12 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       }
     },
     onEvent: (ev) => {
+      if (ev.type === "mouse-down") {
+        if (computerActions.hasActiveAnnotations()) {
+          computerActions.clearAnnotations();
+        }
+        return;
+      }
       const shortcut = normalizeSummonShortcut(ev.shortcut);
       const target = shortcutTargetMap.get(shortcut);
       if (!target) return;
@@ -602,6 +615,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     win.webContents.on("before-input-event", (event, input) => {
       if (input.type === "keyDown" && input.key === "Escape") {
         clearActiveGesture();
+        computerActions.clearAnnotations();
         return;
       }
       // When Accessibility is off (`global-monitor` / `fallback`), macOS NSEvent global monitor
@@ -860,14 +874,43 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     isListening = listening;
   }
 
-  function openInMainWindow(botId: string): void {
-    hide();
+  function openInMainWindow(
+    botId: string,
+    options?: { readonly focus?: "chat" | "panel"; readonly keepOverlayOpen?: boolean },
+  ): void {
+    if (!options?.keepOverlayOpen) {
+      hide();
+    } else {
+      suppressBlurUntil = Date.now() + 600;
+    }
     const main = deps.getMainWindow();
     if (!main || main.isDestroyed()) return;
     deps.revealMainWindow(main);
     if (!main.isDestroyed()) {
       main.webContents.send(SUMMON_OPEN_BOT_IN_MAIN_CHANNEL, botId);
     }
+    if (options?.keepOverlayOpen && summonWindow && !summonWindow.isDestroyed()) {
+      summonWindow.showInactive();
+    }
+  }
+
+  function showVisualInMainWindow(payload: DesktopSummonVisualPayload): void {
+    const main = deps.getMainWindow();
+    if (!main || main.isDestroyed()) return;
+    if (payload.openWork !== false) {
+      suppressBlurUntil = Date.now() + 600;
+      deps.revealMainWindow(main);
+    }
+    if (!main.isDestroyed()) {
+      main.webContents.send(SUMMON_SHOW_VISUAL_CHANNEL, payload);
+    }
+    if (summonWindow && !summonWindow.isDestroyed() && summonWindow.isVisible()) {
+      summonWindow.showInactive();
+    }
+  }
+
+  function clearAnnotations(): void {
+    computerActions.clearAnnotations();
   }
 
   function openSettings(section?: string): void {
@@ -1157,6 +1200,8 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     setPinned,
     setListening,
     openInMainWindow,
+    showVisualInMainWindow,
+    clearAnnotations,
     openSettings,
     notifyBotUpdated,
     captureScreen,

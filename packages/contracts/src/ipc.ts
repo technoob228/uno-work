@@ -851,6 +851,37 @@ export type DesktopComputerAction =
       readonly app?: string;
       readonly confirm?: boolean;
       readonly reason?: string;
+    }
+  | {
+      readonly type: "highlight_element";
+      /** AX element name/label to highlight in `app` without clicking (optional if `rect` is given). */
+      readonly target?: string;
+      /** Explicit screen coordinates `{ x, y, width, height }` to highlight with a glass ring. */
+      readonly rect?: {
+        readonly x: number;
+        readonly y: number;
+        readonly width: number;
+        readonly height: number;
+      };
+      /** Callout text displayed in the translucent glass badge next to the ring. */
+      readonly label?: string;
+      readonly app?: string;
+      /** Auto-dismiss timeout in milliseconds (default ~8000). */
+      readonly durationMs?: number;
+      readonly confirm?: boolean;
+      readonly reason?: string;
+    }
+  | {
+      readonly type: "clear_annotations";
+      readonly confirm?: boolean;
+      readonly reason?: string;
+    }
+  | {
+      readonly type: "run_shell";
+      readonly command: string;
+      readonly cwd?: string;
+      readonly confirm?: boolean;
+      readonly reason?: string;
     };
 
 export interface DesktopComputerPlan {
@@ -865,7 +896,14 @@ export interface DesktopComputerPlan {
 export interface DesktopJarvisTelemetryEntry {
   readonly commandId: string;
   readonly inputKind: "text" | "voice" | "screen" | "voice+screen";
-  readonly directiveKind?: "answer" | "delegate" | "action" | "plan" | "error";
+  readonly directiveKind?:
+    | "answer"
+    | "delegate"
+    | "action"
+    | "plan"
+    | "open_work"
+    | "visual"
+    | "error";
   readonly model?: string;
   readonly keydownMs?: number | null;
   readonly keyupMs?: number | null;
@@ -887,6 +925,8 @@ export type DesktopComputerActionResult =
       readonly summary: string;
       readonly app?: string;
       readonly target?: string;
+      /** Compact trimmed output (e.g. stdout/stderr from `run_shell`). */
+      readonly output?: string;
       readonly durationMs: number;
     }
   | {
@@ -955,6 +995,19 @@ export type DesktopSummonCaptureResult =
       readonly message: string;
     };
 
+export interface DesktopSummonVisualPayload {
+  readonly id: string;
+  readonly botId: string;
+  readonly kind: "image" | "html" | "diagram";
+  readonly title: string;
+  readonly prompt?: string;
+  readonly imageUrl?: string;
+  readonly html?: string;
+  readonly openWork?: boolean;
+  readonly focus?: "chat" | "panel";
+  readonly createdAt: string;
+}
+
 export interface DesktopSummonBridge {
   getState: () => Promise<DesktopSummonState>;
   setShortcuts: (config: DesktopSummonShortcutsConfig) => Promise<DesktopSummonState>;
@@ -966,7 +1019,12 @@ export interface DesktopSummonBridge {
   resize: (input: { readonly height: number; readonly width?: number }) => Promise<void>;
   setPinned: (pinned: boolean) => Promise<void>;
   setListening?: (listening: boolean) => Promise<void>;
-  openInMainWindow: (botId: string) => Promise<void>;
+  openInMainWindow: (
+    botId: string,
+    options?: { readonly focus?: "chat" | "panel"; readonly keepOverlayOpen?: boolean },
+  ) => Promise<void>;
+  showVisualInMainWindow?: (payload: DesktopSummonVisualPayload) => Promise<void>;
+  clearAnnotations?: () => Promise<void>;
   openSettings?: (section?: string) => Promise<void>;
   notifyBotUpdated: (botId: string) => Promise<void>;
   captureScreen: (mode?: DesktopSummonCaptureMode) => Promise<DesktopSummonCaptureResult>;
@@ -984,6 +1042,8 @@ export interface DesktopSummonBridge {
   onEvent: (listener: (event: DesktopSummonEvent) => void) => () => void;
   /** Main window listener: the Quick Bar asked to focus a bot conversation. */
   onOpenBotInMain: (listener: (botId: string) => void) => () => void;
+  /** Main window listener: the Quick Bar pushed a live image/HTML/diagram visual for a bot. */
+  onShowVisualInMain?: (listener: (payload: DesktopSummonVisualPayload) => void) => () => void;
   /** Main window listener: the Quick Bar sent a message to a bot (refresh stream). */
   onBotUpdated: (listener: (botId: string) => void) => () => void;
 }

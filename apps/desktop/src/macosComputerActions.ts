@@ -19,6 +19,9 @@
  * @module macosComputerActions
  */
 import * as ChildProcess from "node:child_process";
+import * as FS from "node:fs";
+import * as OS from "node:os";
+import * as Path from "node:path";
 import { promisify } from "node:util";
 import { BrowserWindow, clipboard, screen, shell, systemPreferences } from "electron";
 import type {
@@ -31,6 +34,12 @@ import type {
 const execFileAsync = promisify(ChildProcess.execFile);
 
 const HIGHLIGHT_DWELL_MS = 400;
+const DEFAULT_ANNOTATION_DURATION_MS = 8_000;
+const MIN_ANNOTATION_DURATION_MS = 1_500;
+const MAX_ANNOTATION_DURATION_MS = 30_000;
+const SHELL_TIMEOUT_MS = 15_000;
+const SHELL_MAX_BUFFER_BYTES = 64 * 1024;
+const SHELL_MAX_OUTPUT_CHARS = 2_400;
 const EMERGENCY_MOUSE_DELTA_PX = 20;
 const MOUSE_POLL_INTERVAL_MS = 25;
 const OSASCRIPT_TIMEOUT_MS = 5_000;
@@ -140,6 +149,8 @@ export interface MacosComputerActionsController {
     action: DesktopComputerAction,
     options?: { readonly fallbackAppName?: string | null | undefined },
   ) => Promise<DesktopComputerActionResult>;
+  clearAnnotations: () => void;
+  hasActiveAnnotations: () => boolean;
   cancel: () => void;
   speak: (text: string) => boolean;
   stopSpeaking: () => void;
@@ -210,11 +221,111 @@ function showHighlightOverlay(rect: TargetRect, label: string): BrowserWindow | 
   }
 }
 
+function showGlassAnnotationOverlay(rect: TargetRect, label: string): BrowserWindow | null {
+  try {
+    const pad = 12;
+    const badgeHeight = label.trim() ? 32 : 0;
+    const display = screen.getDisplayNearestPoint({
+      x: Math.round(rect.x + rect.width / 2),
+      y: Math.round(rect.y + rect.height / 2),
+    });
+    const placeBadgeBelow = badgeHeight > 0 && rect.y - pad - badgeHeight < display.workArea.y;
+    const x = Math.max(display.workArea.x, Math.round(rect.x - pad));
+    const y = Math.max(
+      display.workArea.y,
+      Math.round(rect.y - pad - (placeBadgeBelow ? 0 : badgeHeight)),
+    );
+    const boxW = Math.max(24, Math.round(rect.width));
+    const boxH = Math.max(20, Math.round(rect.height));
+    const width = Math.max(badgeHeight > 0 ? 220 : 64, boxW + pad * 2);
+    const height = Math.max(52, boxH + pad * 2 + badgeHeight);
+
+    const win = new BrowserWindow({
+      x,
+      y,
+      width,
+      height,
+      show: false,
+      frame: false,
+      transparent: true,
+      hasShadow: false,
+      resizable: false,
+      movable: false,
+      focusable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+    win.setIgnoreMouseEvents(true);
+    if (process.platform === "darwin") {
+      win.setAlwaysOnTop(true, "screen-saver");
+      win.setVisibleOnAllWorkspaces(true, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true,
+      });
+    }
+
+    const boxTop = placeBadgeBelow ? pad : pad + badgeHeight;
+    const badgeTop = placeBadgeBelow ? boxTop + boxH + 6 : 4;
+    const badgeHtml = label.trim()
+      ? `<div style="position:absolute;left:${pad}px;top:${badgeTop}px;display:inline-flex;align-items:center;gap:6px;max-width:${Math.max(180, width - pad * 2)}px;padding:4px 11px;border-radius:999px;background:rgba(15,23,42,0.84);backdrop-filter:blur(16px) saturate(180%);-webkit-backdrop-filter:blur(16px) saturate(180%);border:1px solid rgba(255,255,255,0.18);color:#f8fafc;font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 8px 24px rgba(0,0,0,0.32);">
+          <span style="width:6px;height:6px;border-radius:999px;background:#38bdf8;flex-shrink:0;box-shadow:0 0 8px rgba(56,189,248,0.9);"></span>
+          <span style="overflow:hidden;text-overflow:ellipsis;">${escapeHtml(label.trim())}</span>
+        </div>`
+      : "";
+    const html = `<!doctype html><html><head><style>
+      @keyframes uno-ring-pulse {
+        0%, 100% { box-shadow: 0 0 0 4px rgba(56,189,248,0.22), 0 0 18px rgba(56,189,248,0.28); }
+        50% { box-shadow: 0 0 0 7px rgba(56,189,248,0.12), 0 0 26px rgba(56,189,248,0.42); }
+      }
+      @keyframes uno-fade-in {
+        from { opacity: 0; transform: scale(0.97); }
+        to { opacity: 1; transform: scale(1); }
+      }
+    </style></head><body style="margin:0;padding:0;background:transparent;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,sans-serif;animation:uno-fade-in 180ms cubic-bezier(0.16,1,0.3,1);">
+      ${badgeHtml}
+      <div style="position:absolute;left:${pad}px;top:${boxTop}px;width:${boxW}px;height:${boxH}px;border-radius:12px;border:2px solid rgba(56,189,248,0.92);background:rgba(56,189,248,0.10);box-sizing:border-box;animation:uno-ring-pulse 2.1s ease-in-out infinite;"></div>
+    </body></html>`;
+    void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    win.showInactive();
+    return win;
+  } catch {
+    return null;
+  }
+}
+
+function resolveShellCwd(rawCwd?: string): string {
+  const home = OS.homedir();
+  const trimmed = rawCwd?.trim();
+  if (!trimmed) return home;
+  const expanded = trimmed.startsWith("~/")
+    ? Path.join(home, trimmed.slice(2))
+    : trimmed === "~"
+      ? home
+      : trimmed;
+  try {
+    if (FS.existsSync(expanded) && FS.statSync(expanded).isDirectory()) {
+      return expanded;
+    }
+  } catch {
+    // fallback to home
+  }
+  return home;
+}
+
 export function createMacosComputerActionsController(options?: {
   readonly log?: (message: string, details?: Record<string, unknown>) => void;
 }): MacosComputerActionsController {
   let activeCancelToken: { cancelled: boolean } | null = null;
   let activeOverlay: BrowserWindow | null = null;
+  const activeAnnotations: Array<{
+    readonly win: BrowserWindow;
+    readonly timer: ReturnType<typeof setTimeout> | null;
+  }> = [];
   let activeSpeechProcess: ChildProcess.ChildProcess | null = null;
 
   function stopSpeaking(): void {
@@ -270,11 +381,61 @@ export function createMacosComputerActionsController(options?: {
     activeOverlay = null;
   }
 
+  function clearAnnotations(): void {
+    while (activeAnnotations.length > 0) {
+      const entry = activeAnnotations.pop();
+      if (!entry) continue;
+      if (entry.timer) clearTimeout(entry.timer);
+      if (!entry.win.isDestroyed()) {
+        try {
+          entry.win.destroy();
+        } catch {
+          // ignore teardown errors
+        }
+      }
+    }
+  }
+
+  function hasActiveAnnotations(): boolean {
+    return activeAnnotations.some((entry) => !entry.win.isDestroyed());
+  }
+
+  function pushAnnotation(rect: TargetRect, label: string, durationMs?: number): boolean {
+    const win = showGlassAnnotationOverlay(rect, label);
+    if (!win) return false;
+    const ttl = Math.max(
+      MIN_ANNOTATION_DURATION_MS,
+      Math.min(
+        MAX_ANNOTATION_DURATION_MS,
+        typeof durationMs === "number" && Number.isFinite(durationMs)
+          ? Math.round(durationMs)
+          : DEFAULT_ANNOTATION_DURATION_MS,
+      ),
+    );
+    const entry: { readonly win: BrowserWindow; readonly timer: ReturnType<typeof setTimeout> | null } = {
+      win,
+      timer: setTimeout(() => {
+        const idx = activeAnnotations.indexOf(entry);
+        if (idx >= 0) activeAnnotations.splice(idx, 1);
+        if (!win.isDestroyed()) {
+          try {
+            win.destroy();
+          } catch {
+            // ignore
+          }
+        }
+      }, ttl),
+    };
+    activeAnnotations.push(entry);
+    return true;
+  }
+
   function cancel(): void {
     if (activeCancelToken) {
       activeCancelToken.cancelled = true;
     }
     closeOverlay();
+    clearAnnotations();
   }
 
   async function dwellWithEmergencyStop(
@@ -440,18 +601,24 @@ export function createMacosComputerActionsController(options?: {
     };
   }
 
-  async function findAndClickElement(
+  async function findAxElement(
     appName: string,
     target: string,
-    token: { cancelled: boolean },
-  ): Promise<DesktopComputerActionResult> {
-    const startedAt = Date.now();
-    // JXA script: locates first matching visible UI element in front window of target app
-    // and returns its exact bounds `{x, y, width, height, label}` BEFORE clicking.
+    includeStaticText: boolean,
+  ): Promise<{
+    found?: boolean;
+    index?: number;
+    label?: string;
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+  }> {
     const findScript = `
       function run(argv) {
         var appName = argv[0];
         var needle = argv[1].toLowerCase();
+        var includeStatic = argv[2] === "1";
         var se = Application("System Events");
         var procs = se.applicationProcesses.whose({ name: appName });
         var proc = procs.length > 0 ? procs[0] : se.applicationProcesses.whose({ frontmost: true })[0];
@@ -465,17 +632,20 @@ export function createMacosComputerActionsController(options?: {
           var el = elems[i];
           try {
             var role = String(el.role() || "");
-            if (
-              role !== "AXButton" &&
-              role !== "AXMenuButton" &&
-              role !== "AXPopUpButton" &&
-              role !== "AXCheckBox" &&
-              role !== "AXRadioButton" &&
-              role !== "AXLink" &&
-              role !== "AXTextField" &&
-              role !== "AXTextArea" &&
-              role !== "AXTab"
-            ) {
+            var interactive =
+              role === "AXButton" ||
+              role === "AXMenuButton" ||
+              role === "AXPopUpButton" ||
+              role === "AXCheckBox" ||
+              role === "AXRadioButton" ||
+              role === "AXLink" ||
+              role === "AXTextField" ||
+              role === "AXTextArea" ||
+              role === "AXTab";
+            var staticRole =
+              includeStatic &&
+              (role === "AXStaticText" || role === "AXHeading" || role === "AXGroup" || role === "AXToolbar");
+            if (!interactive && !staticRole) {
               continue;
             }
             var parts = [];
@@ -483,6 +653,9 @@ export function createMacosComputerActionsController(options?: {
             try { var n = el.name(); if (n) parts.push(String(n)); } catch (e) {}
             try { var d = el.description(); if (d) parts.push(String(d)); } catch (e) {}
             try { var h = el.help(); if (h) parts.push(String(h)); } catch (e) {}
+            if (includeStatic && role === "AXStaticText") {
+              try { var v = el.value(); if (v) parts.push(String(v)); } catch (e) {}
+            }
             var combined = parts.join(" ").trim();
             if (!combined) continue;
             var lower = combined.toLowerCase();
@@ -511,24 +684,32 @@ export function createMacosComputerActionsController(options?: {
 
     const { stdout } = await execFileAsync(
       "osascript",
-      ["-l", "JavaScript", "-e", findScript, "--", appName, target],
+      ["-l", "JavaScript", "-e", findScript, "--", appName, target, includeStaticText ? "1" : "0"],
       { timeout: OSASCRIPT_TIMEOUT_MS },
     );
 
-    let match: {
-      found?: boolean;
-      index?: number;
-      label?: string;
-      x?: number;
-      y?: number;
-      width?: number;
-      height?: number;
-    } = {};
     try {
-      match = JSON.parse(stdout.trim() || "{}") as typeof match;
+      return JSON.parse(stdout.trim() || "{}") as {
+        found?: boolean;
+        index?: number;
+        label?: string;
+        x?: number;
+        y?: number;
+        width?: number;
+        height?: number;
+      };
     } catch {
-      match = {};
+      return {};
     }
+  }
+
+  async function findAndClickElement(
+    appName: string,
+    target: string,
+    token: { cancelled: boolean },
+  ): Promise<DesktopComputerActionResult> {
+    const startedAt = Date.now();
+    const match = await findAxElement(appName, target, false);
 
     if (!match.found || typeof match.index !== "number") {
       return {
@@ -603,10 +784,154 @@ export function createMacosComputerActionsController(options?: {
       };
     }
 
+    const startedAt = Date.now();
+
+    if (action.type === "clear_annotations") {
+      clearAnnotations();
+      return {
+        ok: true,
+        summary: "Cleared screen annotations.",
+        durationMs: Date.now() - startedAt,
+      };
+    }
+
+    if (action.type === "highlight_element") {
+      try {
+        if (action.rect) {
+          const rect: TargetRect = {
+            x: Math.round(action.rect.x),
+            y: Math.round(action.rect.y),
+            width: Math.max(24, Math.round(action.rect.width)),
+            height: Math.max(20, Math.round(action.rect.height)),
+          };
+          const label = action.label?.trim() || action.target?.trim() || "";
+          const shown = pushAnnotation(rect, label, action.durationMs);
+          if (!shown) {
+            return { ok: false, reason: "failed", message: "Could not render screen annotation." };
+          }
+          return {
+            ok: true,
+            summary: label ? `Highlighted "${label}" on screen.` : "Highlighted area on screen.",
+            ...(label ? { target: label } : {}),
+            durationMs: Date.now() - startedAt,
+          };
+        }
+        const target = action.target?.trim() ?? "";
+        if (!target) {
+          return {
+            ok: false,
+            reason: "failed",
+            message: "Specify an element target or screen region to highlight.",
+          };
+        }
+        if (!isAccessibilityGranted()) {
+          return accessibilityDeniedResult();
+        }
+        const rawTargetApp = action.app?.trim() || execOptions?.fallbackAppName?.trim() || "";
+        const targetApp = rawTargetApp ? resolveMacAppName(rawTargetApp) : "";
+        if (!targetApp) {
+          return {
+            ok: false,
+            reason: "failed",
+            message: "Switch to the target app first, or name the app to highlight in.",
+          };
+        }
+        // Highlighting NEVER clicks or steals focus — find bounds directly via Accessibility!
+        const match = await findAxElement(targetApp, target, true);
+        if (
+          !match.found ||
+          typeof match.x !== "number" ||
+          typeof match.y !== "number" ||
+          typeof match.width !== "number" ||
+          typeof match.height !== "number"
+        ) {
+          return {
+            ok: false,
+            reason: "not-found",
+            message: `Couldn't locate "${target}" in ${targetApp} to highlight.`,
+          };
+        }
+        const label = action.label?.trim() || match.label || target;
+        const shown = pushAnnotation(
+          { x: match.x, y: match.y, width: match.width, height: match.height },
+          label,
+          action.durationMs,
+        );
+        if (!shown) {
+          return { ok: false, reason: "failed", message: "Could not render screen annotation." };
+        }
+        return {
+          ok: true,
+          summary: `Highlighted "${label}" in ${targetApp}.`,
+          app: targetApp,
+          target: label,
+          durationMs: Date.now() - startedAt,
+        };
+      } catch (error) {
+        const raw = error instanceof Error ? error.message : String(error);
+        if (/not allowed assistive access|1002|accessibility/i.test(raw)) {
+          return accessibilityDeniedResult();
+        }
+        return { ok: false, reason: "failed", message: `Highlight failed: ${raw}` };
+      }
+    }
+
+    if (action.type === "run_shell") {
+      const command = action.command.trim();
+      if (!command) {
+        return { ok: false, reason: "failed", message: "Empty shell command." };
+      }
+      const cwd = resolveShellCwd(action.cwd);
+      try {
+        const { stdout, stderr } = await execFileAsync("/bin/zsh", ["-lc", command], {
+          cwd,
+          timeout: SHELL_TIMEOUT_MS,
+          maxBuffer: SHELL_MAX_BUFFER_BYTES,
+          env: process.env,
+        });
+        const combined = [stdout.trim(), stderr.trim()].filter(Boolean).join("\n").trim();
+        const trimmedOutput =
+          combined.length > SHELL_MAX_OUTPUT_CHARS
+            ? `${combined.slice(0, SHELL_MAX_OUTPUT_CHARS)}\n…(truncated)`
+            : combined;
+        const firstLine = combined.split("\n")[0]?.slice(0, 140) ?? "";
+        return {
+          ok: true,
+          summary: firstLine ? `Ran \`${command}\`: ${firstLine}` : `Ran \`${command}\` (no output).`,
+          ...(trimmedOutput ? { output: trimmedOutput } : {}),
+          durationMs: Date.now() - startedAt,
+        };
+      } catch (error) {
+        const err = error as {
+          readonly message?: string;
+          readonly stdout?: string;
+          readonly stderr?: string;
+          readonly killed?: boolean;
+          readonly code?: number | string;
+        };
+        if (err.killed) {
+          return {
+            ok: false,
+            reason: "failed",
+            message: `Command timed out after ${Math.round(SHELL_TIMEOUT_MS / 1000)}s.`,
+          };
+        }
+        const detail =
+          (typeof err.stderr === "string" && err.stderr.trim()) ||
+          (typeof err.stdout === "string" && err.stdout.trim()) ||
+          err.message ||
+          "Command exited with an error.";
+        return {
+          ok: false,
+          reason: "failed",
+          message: detail.slice(0, 400),
+        };
+      }
+    }
+
     cancel();
     const token = { cancelled: false };
     activeCancelToken = token;
-    const startedAt = Date.now();
 
     try {
       if (action.type === "open_app") {
@@ -786,6 +1111,8 @@ export function createMacosComputerActionsController(options?: {
   return {
     readFrontmostApp,
     execute,
+    clearAnnotations,
+    hasActiveAnnotations,
     cancel,
     speak,
     stopSpeaking,
@@ -793,6 +1120,7 @@ export function createMacosComputerActionsController(options?: {
       cancel();
       stopSpeaking();
       closeOverlay();
+      clearAnnotations();
     },
   };
 }

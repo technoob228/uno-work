@@ -83,6 +83,7 @@ export interface JarvisWorkspaceContextPayload {
 export interface JarvisExecutedStepSummary {
   readonly summary: string;
   readonly ok: boolean;
+  readonly output?: string | undefined;
   readonly error?: string | undefined;
   readonly permission?: string | undefined;
 }
@@ -153,6 +154,22 @@ export type JarvisDirective =
   | {
       readonly kind: "plan";
       readonly plan: DesktopComputerPlan;
+    }
+  | {
+      readonly kind: "open_work";
+      readonly botId?: string | undefined;
+      readonly focus?: "chat" | "panel" | undefined;
+      readonly reason?: string | undefined;
+    }
+  | {
+      readonly kind: "visual";
+      readonly id: string;
+      readonly visualKind: "image" | "html" | "diagram";
+      readonly title: string;
+      readonly prompt?: string | undefined;
+      readonly html?: string | undefined;
+      readonly openWork?: boolean | undefined;
+      readonly botId?: string | undefined;
     };
 
 export type JarvisStreamEvent =
@@ -275,6 +292,74 @@ function normalizeComputerAction(
       ...(reason ? { reason } : {}),
     };
   }
+  if (
+    rawType === "highlight_element" ||
+    rawType === "annotate_screen" ||
+    rawType === "highlight_on_screen"
+  ) {
+    const rawTarget = raw["target"];
+    let target = trimString(rawTarget, 180);
+    if (!target && rawTarget && typeof rawTarget === "object") {
+      target = trimString((rawTarget as Record<string, unknown>)["name"], 180);
+    }
+    const rawRect = raw["rect"];
+    let rect:
+      | { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+      | undefined;
+    if (rawRect && typeof rawRect === "object") {
+      const r = rawRect as Record<string, unknown>;
+      const rx = Number(r["x"]);
+      const ry = Number(r["y"]);
+      const rw = Number(r["width"] ?? r["w"]);
+      const rh = Number(r["height"] ?? r["h"]);
+      if (
+        Number.isFinite(rx) &&
+        Number.isFinite(ry) &&
+        Number.isFinite(rw) &&
+        Number.isFinite(rh) &&
+        rw > 4 &&
+        rh > 4
+      ) {
+        rect = { x: Math.round(rx), y: Math.round(ry), width: Math.round(rw), height: Math.round(rh) };
+      }
+    }
+    if (!target && !rect) return null;
+    const label = trimString(raw["label"] ?? raw["text"], 140) || undefined;
+    const rawDuration = Number(raw["durationMs"] ?? raw["duration_ms"]);
+    const durationMs =
+      Number.isFinite(rawDuration) && rawDuration >= 1_000
+        ? Math.min(30_000, Math.round(rawDuration))
+        : undefined;
+    return {
+      type: "highlight_element",
+      ...(target ? { target } : {}),
+      ...(rect ? { rect } : {}),
+      ...(label ? { label } : {}),
+      ...(app ? { app } : {}),
+      ...(durationMs !== undefined ? { durationMs } : {}),
+      ...(confirm !== undefined ? { confirm } : {}),
+      ...(reason ? { reason } : {}),
+    };
+  }
+  if (rawType === "clear_annotations") {
+    return {
+      type: "clear_annotations",
+      ...(confirm !== undefined ? { confirm } : {}),
+      ...(reason ? { reason } : {}),
+    };
+  }
+  if (rawType === "run_shell" || rawType === "mac_shell" || rawType === "shell") {
+    const command = trimString(raw["command"] ?? raw["cmd"], 2_000);
+    if (!command) return null;
+    const cwd = trimString(raw["cwd"], 500) || undefined;
+    return {
+      type: "run_shell",
+      command,
+      ...(cwd ? { cwd } : {}),
+      ...(confirm !== undefined ? { confirm } : {}),
+      ...(reason ? { reason } : {}),
+    };
+  }
   return null;
 }
 
@@ -386,35 +471,42 @@ export function buildJarvisSystemPrompt(
   if (options.hasAudio) {
     lines.push(
       "Line 1 MUST be: @TRANSCRIPT <exact verbatim words the user spoke, plain text only, NO timestamps like 00:00>",
-      "Line 2 MUST be ONE directive line from below, optionally followed by @CARD {...}, then your concise prose response:",
+      "Next lines: ONE OR MORE directive lines from below (you CAN combine hands in parallel — e.g. @PLAN + @DELEGATE, or @OPEN_WORK + @VISUAL), optionally @CARD {...}, then your concise prose response:",
     );
   } else {
     lines.push(
-      "Line 1 MUST be ONE directive line from below, optionally followed by @CARD {...}, then your concise prose response:",
+      "Start with ONE OR MORE directive lines from below (you CAN combine multiple hands in ONE turn — e.g. @PLAN + @DELEGATE, or @OPEN_WORK + @VISUAL), optionally @CARD {...}, then your concise prose response:",
     );
   }
 
   lines.push(
+    "4-HAND PARALLEL ROUTING (Uno Work Fluid Computer):",
+    "Choose the fastest, cleanest hand — OR combine multiple hands simultaneously in one response!",
     "1) @ANSWER",
-    "   Use for conversation, direct questions, follow-ups, quick math/translations/advice, explaining the screen, OR status questions about the user's bots and tasks (e.g. 'what's going on?', 'что там у меня происходит?'). Answer directly from the conversation history, WORKSPACE CONTEXT, and/or attached screen in 1–4 crisp sentences.",
+    "   Direct conversation, explanations, quick answers, status of bots/microthreads/tasks from WORKSPACE CONTEXT & screen.",
     '2) @DELEGATE {"botId":"<id>","task":"<clear self-contained task including relevant prior context>","screenSummary":"<brief factual screen context if image attached, else empty>"}',
-    "   Use when the user asks a specific bot to do work ('скажи Куперу сделать X', 'ask Uno to…') OR asks for deep/background work (coding, editing files, searching repos/inbox/memory, deploying, creating apps/sites, reminders, deep research). Pick the exact botId from WORKSPACE CONTEXT if the user named one; otherwise use the active botId. On the next line write a crisp 1-sentence acknowledgement saying which bot took it.",
+    "   HAND 3 (Cloud Microthread / Bot): Use for coding, multi-file edits, deep research, inbox/docs/memory/deploy/cloud computer work, or when the user names a bot ('скажи Куперу…'). Can be emitted ALONGSIDE @PLAN/@ACTION/@OPEN_WORK/@VISUAL!",
+    '3) @OPEN_WORK {"botId":"<id>","focus":"chat"|"panel","reason":"<short reason>"}',
+    "   HAND 4a (Fluid Handoff): Reveals the Uno Work window right on that bot's chat/workspace while keeping the pill alive so you can keep talking seamlessly.",
+    '4) @VISUAL {"kind":"image"|"html"|"diagram","title":"<short title>","prompt":"<clear visual/image description>","html":"<optional inline HTML/SVG for instant render>","openWork":true,"botId":"<id>"}',
+    "   HAND 4b (Live Visual Canvas): Draws an image, interactive HTML preview, or SVG diagram on the fly right in the pill AND in Uno Work's right panel while you talk! Use `kind:\"image\"` with a vivid `prompt` when the user asks to draw/generate a picture; use `kind:\"diagram\"` or `kind:\"html\"` (with inline `html` or `prompt`) for live charts, architecture diagrams, mockups, or tables.",
   );
 
   if (context?.canControlMac) {
     lines.push(
-      '3) @ACTION {"type":"open_app"|"open_url"|"focus_window"|"type_text"|"press_key"|"click_element","app":"<mac app>","url":"<https://...>","text":"<for type_text>","key":"<for press_key>","modifiers":["command"],"target":"<button/field label>","confirm":false,"reason":"<short reason>"}',
-      '4) @PLAN {"plan_id":"p1","goal":"<end goal>","done":true|false,"app":"<mac app>","steps":[{"do":"open_url","url":"https://mail.google.com"}]}',
-      "   SMART SHORTCUTS FIRST: Whenever the user asks to open a browser and go to a web service or website (e.g. 'открой браузер и зайди на почту' → https://mail.google.com, 'Яндекс почта' → https://mail.yandex.ru, 'календарь' → https://calendar.google.com, 'гитхаб' → https://github.com, 'YouTube' → https://youtube.com), use `open_url` directly with `done: true` — NEVER just open an empty browser app and stop!",
-      "   MULTI-STEP LOOP: For goals requiring observation between steps (e.g. open an app, inspect its UI, then click/type), emit the first step(s) with `done: false` — the client will execute them, inspect the resulting window (app + AX tree + screen if needed), and call you right back with the observation so you can finish the goal. Set `done: true` once these steps finish the goal.",
+      '5) @ACTION {"type":"highlight_element"|"clear_annotations"|"run_shell"|"open_app"|"open_url"|"focus_window"|"type_text"|"press_key"|"click_element","app":"<mac app>","url":"<https://...>","command":"<for run_shell>","cwd":"<optional dir>","text":"<for type_text>","key":"<for press_key>","modifiers":["command"],"target":"<UI element label>","label":"<callout text for highlight_element>","rect":{"x":100,"y":100,"width":200,"height":40},"durationMs":8000,"confirm":false,"reason":"<short reason>"}',
+      '6) @PLAN {"plan_id":"p1","goal":"<end goal>","done":true|false,"app":"<mac app>","steps":[{"do":"highlight_element","app":"Safari","target":"Settings","label":"Настройки здесь"},{"do":"run_shell","command":"git status -s"}]}',
+      "   HAND 1 (On-Screen Glass Annotations & GUI): When guiding or pointing something out ('покажи где', 'где кнопка', 'обведи'), use `highlight_element` (glass ring + callout WITHOUT clicking or stealing focus!). Use `clear_annotations` to remove highlights. For web services (Gmail -> https://mail.google.com, Yandex Mail, GitHub, Calendar, YouTube), prefer `open_url` directly with `done: true`.",
+      "   HAND 2 (Silent Background Mac Shell — `run_shell`): Whenever a local Mac check or command is faster via CLI (e.g. `git status`, `git diff`, `git log -n 5`, `lsof -i :3000`, `ps`, `ls`, `rg`, reading logs, checking versions), use `run_shell` silently in the background — NEVER open Terminal.app or hijack the mouse for CLI tasks! Read-only checks execute immediately; any mutating/destructive/install/push/kill command will ask 1-click confirmation in the pill.",
+      "   MULTI-STEP LOOP: For goals needing observation after an action or `run_shell` output, set `done: false` — the client will execute the step(s), capture the shell output / refreshed window, and call you back to finish the answer.",
       context.accessibilityGranted === false
-        ? `   ACCESSIBILITY STATUS: Accessibility is currently OFF on this Mac. \`open_url\` and \`open_app\` work right now without Accessibility! Do NOT emit \`click_element\`, \`type_text\`, or \`press_key\` unless truly required — if a task requires clicking/typing inside an app and cannot be done with \`open_url\`/\`open_app\`, use @ANSWER to explain clearly in 1 Russian sentence that ${context.permissionAppName || "Uno Work"} needs Accessibility permission in macOS Settings (and do NOT blindly reopen the app).`
-        : "   ACCESSIBILITY STATUS: Accessibility is GRANTED — you can click elements, type text, press keys, and inspect the active window UI tree.",
+        ? `   ACCESSIBILITY STATUS: Accessibility is currently OFF on this Mac. \`open_url\`, \`open_app\`, \`run_shell\`, and coordinate-based \`highlight_element\` work right now without Accessibility! Only avoid AX \`click_element\`/\`type_text\`/\`press_key\` unless required (if required, explain in 1 concise sentence that ${context.permissionAppName || "Uno Work"} needs Accessibility permission in macOS Settings).`
+        : "   ACCESSIBILITY STATUS: Accessibility is GRANTED — you can highlight elements, click elements, type text, press keys, and inspect the active window UI tree.",
       context.screenGranted === false
         ? `   SCREEN VISIBILITY STATUS: Screen Recording is OFF on this Mac. NEVER say "я не вижу твой компьютер", "скриншот не приложен", or "пришлите скрин" — if the user asks what is on their screen or computer and no screenshot is attached, reply in ONE short sentence: "Чтобы я видел экран, разреши запись экрана для ${context.permissionAppName || "Uno Work"} в настройках macOS."`
         : "   SCREEN VISIBILITY STATUS: Screen visibility is available (use attached screen image, active app/window title, and AX tree directly; never ask the user to manually upload a screenshot).",
-      "   HUMAN LANGUAGE ONLY: NEVER show internal identifiers, env var names, or error codes (such as UNO_API_NOT_CONFIGURED, UNO_CONNECT_URL, UNO_CONNECT_KEY, computer:10, tsk_..., step limits, or stack traces) in your reply. Always explain in plain human words what didn't work and what to click.",
-      "   SAFETY: NEVER target Terminal/shell or password/payment fields. Set confirm=true (or risk='irreversible') for ANY irreversible action (Send/Отправить/Submit/Delete/Удалить/Pay/Оплатить/Publish/Опубликовать/Close/Quit, Return/Enter in a chat or form). On the next line write a crisp 1-sentence note.",
+      "   HUMAN LANGUAGE ONLY: NEVER show internal identifiers, env var names, or error codes (such as UNO_API_NOT_CONFIGURED, UNO_CONNECT_URL, UNO_CONNECT_KEY, computer:10, tsk_..., step limits, or stack traces) in your reply. Always explain in plain human words.",
+      "   SAFETY: NEVER target password/payment fields or dump credentials/secrets. Set confirm=true (or risk='irreversible') for ANY irreversible action (Send/Отправить/Submit/Delete/Удалить/Pay/Оплатить/Publish/Опубликовать/Close/Quit, Return/Enter in a chat/form, or mutating/destructive shell commands). Write a crisp 1-sentence note after the directive(s).",
     );
   }
 
@@ -514,18 +606,22 @@ function findBalancedJsonObjectEnd(text: string, openBraceIndex: number): number
   return -1;
 }
 
+const INLINE_CONTROL_TAGS = ["@CARD", "@OPEN_WORK", "@VISUAL"] as const;
+const MAX_INLINE_TAG_LEN = 10; // "@OPEN_WORK".length
+
 /**
  * Parses model tokens incrementally so control headers (`@TRANSCRIPT`,
- * `@ANSWER`, `@DELEGATE`, `@ACTION`, `@CARD`) are emitted cleanly and
- * all remaining prose streams with zero unnecessary buffering.
+ * `@ANSWER`, `@DELEGATE`, `@ACTION`, `@PLAN`, `@OPEN_WORK`, `@VISUAL`, `@CARD`)
+ * can be emitted cleanly — INCLUDING multiple parallel directives in one turn —
+ * while all remaining prose streams with zero unnecessary buffering.
  */
 export class JarvisDirectiveStreamParser {
   private readonly defaultBotId: string;
   private readonly expectTranscript: boolean;
   private buffer = "";
   private proseTail = "";
-  private directiveResolved = false;
-  private awaitingOptionalCard = false;
+  private inProse = false;
+  private anyDirectiveEmitted = false;
   private transcriptParts: string[] = [];
   private transcriptFlushed = false;
 
@@ -540,6 +636,27 @@ export class JarvisDirectiveStreamParser {
     if (joined) {
       this.transcriptFlushed = true;
       events.push({ type: "transcript", text: joined });
+    }
+  }
+
+  private emitInlineTag(
+    tag: (typeof INLINE_CONTROL_TAGS)[number],
+    jsonText: string,
+    events: JarvisStreamEvent[],
+  ): void {
+    if (tag === "@CARD") {
+      const card = this.parseCardLine(jsonText);
+      if (card) events.push({ type: "card", card });
+      return;
+    }
+    if (tag === "@OPEN_WORK") {
+      const directive = this.parseOpenWorkLine(jsonText);
+      if (directive) events.push({ type: "directive", directive });
+      return;
+    }
+    if (tag === "@VISUAL") {
+      const directive = this.parseVisualLine(jsonText);
+      if (directive) events.push({ type: "directive", directive });
     }
   }
 
@@ -559,9 +676,13 @@ export class JarvisDirectiveStreamParser {
         this.proseTail = this.proseTail.slice(atIdx);
       }
 
-      // proseTail now starts with "@"
-      if (this.proseTail.length < 5) {
-        if ("@CARD".startsWith(this.proseTail)) {
+      // proseTail now starts with "@": check if it could be @CARD, @OPEN_WORK, or @VISUAL.
+      const matchedTag = INLINE_CONTROL_TAGS.find((tag) => this.proseTail.startsWith(tag));
+      if (!matchedTag) {
+        const couldBePrefix =
+          this.proseTail.length < MAX_INLINE_TAG_LEN &&
+          INLINE_CONTROL_TAGS.some((tag) => tag.startsWith(this.proseTail));
+        if (couldBePrefix) {
           if (!isFinal) return;
           events.push({ type: "delta", text: this.proseTail });
           this.proseTail = "";
@@ -572,27 +693,22 @@ export class JarvisDirectiveStreamParser {
         continue;
       }
 
-      if (!this.proseTail.startsWith("@CARD")) {
-        events.push({ type: "delta", text: "@" });
-        this.proseTail = this.proseTail.slice(1);
-        continue;
-      }
-
-      if (this.proseTail.length === 5) {
+      const tagLen = matchedTag.length;
+      if (this.proseTail.length === tagLen) {
         if (!isFinal) return;
         events.push({ type: "delta", text: this.proseTail });
         this.proseTail = "";
         return;
       }
 
-      const nextChar = this.proseTail[5]!;
+      const nextChar = this.proseTail[tagLen]!;
       if (!/[\s{]/.test(nextChar)) {
-        events.push({ type: "delta", text: "@CARD" });
-        this.proseTail = this.proseTail.slice(5);
+        events.push({ type: "delta", text: matchedTag });
+        this.proseTail = this.proseTail.slice(tagLen);
         continue;
       }
 
-      let braceIdx = 5;
+      let braceIdx = tagLen;
       while (braceIdx < this.proseTail.length && /\s/.test(this.proseTail[braceIdx]!)) {
         braceIdx += 1;
       }
@@ -603,8 +719,8 @@ export class JarvisDirectiveStreamParser {
         return;
       }
       if (this.proseTail[braceIdx] !== "{") {
-        events.push({ type: "delta", text: "@CARD" });
-        this.proseTail = this.proseTail.slice(5);
+        events.push({ type: "delta", text: matchedTag });
+        this.proseTail = this.proseTail.slice(tagLen);
         continue;
       }
 
@@ -613,57 +729,93 @@ export class JarvisDirectiveStreamParser {
         if (!isFinal && this.proseTail.length < 16_384) {
           return;
         }
-        const fallbackCard = this.parseCardLine(this.proseTail.slice(braceIdx));
-        if (fallbackCard) {
-          events.push({ type: "card", card: fallbackCard });
-        }
+        this.emitInlineTag(matchedTag, this.proseTail.slice(braceIdx), events);
         this.proseTail = "";
         return;
       }
 
-      const card = this.parseCardLine(this.proseTail.slice(braceIdx, endIdx + 1));
-      if (card) {
-        events.push({ type: "card", card });
-      }
+      this.emitInlineTag(matchedTag, this.proseTail.slice(braceIdx, endIdx + 1), events);
       this.proseTail = this.proseTail.slice(endIdx + 1).replace(/^[ \t]*\r?\n?/, "");
     }
   }
 
-  private drainOptionalCard(events: JarvisStreamEvent[]): boolean {
-    while (this.awaitingOptionalCard) {
-      const trimmedStart = this.buffer.trimStart();
-      if (!trimmedStart) return true;
-      if (!trimmedStart.startsWith("@")) {
-        this.awaitingOptionalCard = false;
-        const rest = this.buffer;
-        this.buffer = "";
-        this.emitProse(rest, events);
-        return false;
+  private tryHandleControlLine(rawLine: string, events: JarvisStreamEvent[]): "handled" | "inline-answer" | "not-control" {
+    if (rawLine.startsWith("@TRANSCRIPT")) {
+      const transcript = cleanTranscriptText(rawLine.slice("@TRANSCRIPT".length));
+      if (transcript) {
+        this.transcriptParts.push(transcript);
       }
-      const nlIdx = this.buffer.indexOf("\n");
-      if (nlIdx === -1) {
-        return true;
-      }
-      const line = this.buffer.slice(0, nlIdx).trim();
-      this.buffer = this.buffer.slice(nlIdx + 1);
-      if (!line) continue;
-      if (line.startsWith("@CARD")) {
-        const card = this.parseCardLine(line.slice("@CARD".length).trim());
-        if (card) events.push({ type: "card", card });
-        continue;
-      }
-      this.awaitingOptionalCard = false;
-      const combined = line + (this.buffer ? `\n${this.buffer}` : "");
-      this.buffer = "";
-      this.emitProse(combined, events);
-      return false;
+      return "handled";
     }
-    return false;
+    if (rawLine.startsWith("@CARD")) {
+      this.flushTranscriptIfPending(events);
+      const card = this.parseCardLine(rawLine.slice("@CARD".length).trim());
+      if (card) events.push({ type: "card", card });
+      return "handled";
+    }
+    if (rawLine.startsWith("@ANSWER")) {
+      this.flushTranscriptIfPending(events);
+      this.anyDirectiveEmitted = true;
+      events.push({ type: "directive", directive: { kind: "answer" } });
+      const inlineRest = rawLine.slice("@ANSWER".length).trim();
+      if (inlineRest) {
+        this.inProse = true;
+        this.emitProse(inlineRest, events);
+        return "inline-answer";
+      }
+      return "handled";
+    }
+    if (rawLine.startsWith("@DELEGATE")) {
+      this.flushTranscriptIfPending(events);
+      this.anyDirectiveEmitted = true;
+      events.push({
+        type: "directive",
+        directive: this.parseDelegateLine(rawLine.slice("@DELEGATE".length).trim()),
+      });
+      return "handled";
+    }
+    if (rawLine.startsWith("@ACTION")) {
+      this.flushTranscriptIfPending(events);
+      this.anyDirectiveEmitted = true;
+      events.push({
+        type: "directive",
+        directive: this.parseActionLine(rawLine.slice("@ACTION".length).trim()),
+      });
+      return "handled";
+    }
+    if (rawLine.startsWith("@PLAN")) {
+      this.flushTranscriptIfPending(events);
+      this.anyDirectiveEmitted = true;
+      events.push({
+        type: "directive",
+        directive: this.parsePlanLine(rawLine.slice("@PLAN".length).trim()),
+      });
+      return "handled";
+    }
+    if (rawLine.startsWith("@OPEN_WORK")) {
+      this.flushTranscriptIfPending(events);
+      const directive = this.parseOpenWorkLine(rawLine.slice("@OPEN_WORK".length).trim());
+      if (directive) {
+        this.anyDirectiveEmitted = true;
+        events.push({ type: "directive", directive });
+      }
+      return "handled";
+    }
+    if (rawLine.startsWith("@VISUAL")) {
+      this.flushTranscriptIfPending(events);
+      const directive = this.parseVisualLine(rawLine.slice("@VISUAL".length).trim());
+      if (directive) {
+        this.anyDirectiveEmitted = true;
+        events.push({ type: "directive", directive });
+      }
+      return "handled";
+    }
+    return "not-control";
   }
 
   push(chunk: string): JarvisStreamEvent[] {
     if (!chunk) return [];
-    if (this.directiveResolved && !this.awaitingOptionalCard) {
+    if (this.inProse) {
       const events: JarvisStreamEvent[] = [];
       this.emitProse(chunk, events);
       return events;
@@ -672,18 +824,20 @@ export class JarvisDirectiveStreamParser {
     this.buffer += chunk;
     const events: JarvisStreamEvent[] = [];
 
-    if (this.directiveResolved && this.awaitingOptionalCard) {
-      this.drainOptionalCard(events);
-      return events;
-    }
-
-    while (!this.directiveResolved) {
+    while (!this.inProse) {
       const nlIdx = this.buffer.indexOf("\n");
       if (nlIdx === -1) {
         const trimmedStart = this.buffer.trimStart();
-        if (!this.expectTranscript && trimmedStart.length >= 2 && !trimmedStart.startsWith("@")) {
-          this.directiveResolved = true;
-          events.push({ type: "directive", directive: { kind: "answer" } });
+        if (
+          trimmedStart.length > 0 &&
+          !trimmedStart.startsWith("@") &&
+          (this.anyDirectiveEmitted || (!this.expectTranscript && trimmedStart.length >= 2))
+        ) {
+          if (!this.anyDirectiveEmitted) {
+            this.anyDirectiveEmitted = true;
+            events.push({ type: "directive", directive: { kind: "answer" } });
+          }
+          this.inProse = true;
           const rest = this.buffer;
           this.buffer = "";
           this.emitProse(rest, events);
@@ -698,71 +852,20 @@ export class JarvisDirectiveStreamParser {
         continue;
       }
 
-      if (rawLine.startsWith("@TRANSCRIPT")) {
-        const transcript = cleanTranscriptText(rawLine.slice("@TRANSCRIPT".length));
-        if (transcript) {
-          this.transcriptParts.push(transcript);
-        }
+      const controlResult = this.tryHandleControlLine(rawLine, events);
+      if (controlResult === "handled") {
         continue;
       }
-
-      if (rawLine.startsWith("@CARD")) {
-        this.flushTranscriptIfPending(events);
-        const card = this.parseCardLine(rawLine.slice("@CARD".length).trim());
-        if (card) events.push({ type: "card", card });
-        continue;
-      }
-
-      if (rawLine.startsWith("@ANSWER")) {
-        this.flushTranscriptIfPending(events);
-        this.directiveResolved = true;
-        events.push({ type: "directive", directive: { kind: "answer" } });
-        const inlineRest = rawLine.slice("@ANSWER".length).trim();
-        if (inlineRest) {
-          this.emitProse(inlineRest, events);
-          if (this.buffer) {
-            const rest = this.buffer;
-            this.buffer = "";
-            this.emitProse(rest, events);
-          }
-        } else {
-          this.awaitingOptionalCard = true;
-          this.drainOptionalCard(events);
+      if (controlResult === "inline-answer") {
+        if (this.buffer) {
+          const rest = this.buffer;
+          this.buffer = "";
+          this.emitProse(rest, events);
         }
         break;
       }
 
-      if (rawLine.startsWith("@DELEGATE")) {
-        this.flushTranscriptIfPending(events);
-        this.directiveResolved = true;
-        const directive = this.parseDelegateLine(rawLine.slice("@DELEGATE".length).trim());
-        events.push({ type: "directive", directive });
-        this.awaitingOptionalCard = true;
-        this.drainOptionalCard(events);
-        break;
-      }
-
-      if (rawLine.startsWith("@ACTION")) {
-        this.flushTranscriptIfPending(events);
-        this.directiveResolved = true;
-        const directive = this.parseActionLine(rawLine.slice("@ACTION".length).trim());
-        events.push({ type: "directive", directive });
-        this.awaitingOptionalCard = true;
-        this.drainOptionalCard(events);
-        break;
-      }
-
-      if (rawLine.startsWith("@PLAN")) {
-        this.flushTranscriptIfPending(events);
-        this.directiveResolved = true;
-        const directive = this.parsePlanLine(rawLine.slice("@PLAN".length).trim());
-        events.push({ type: "directive", directive });
-        this.awaitingOptionalCard = true;
-        this.drainOptionalCard(events);
-        break;
-      }
-
-      if (this.expectTranscript) {
+      if (this.expectTranscript && !this.anyDirectiveEmitted) {
         const cleaned = cleanTranscriptText(rawLine);
         if (cleaned) {
           this.transcriptParts.push(cleaned);
@@ -770,8 +873,12 @@ export class JarvisDirectiveStreamParser {
         continue;
       }
 
-      this.directiveResolved = true;
-      events.push({ type: "directive", directive: { kind: "answer" } });
+      this.flushTranscriptIfPending(events);
+      if (!this.anyDirectiveEmitted) {
+        this.anyDirectiveEmitted = true;
+        events.push({ type: "directive", directive: { kind: "answer" } });
+      }
+      this.inProse = true;
       const combined = rawLine + (this.buffer ? `\n${this.buffer}` : "");
       this.buffer = "";
       this.emitProse(combined, events);
@@ -786,82 +893,30 @@ export class JarvisDirectiveStreamParser {
     const remaining = this.buffer.trim();
     this.buffer = "";
 
-    if (this.directiveResolved && this.awaitingOptionalCard) {
-      this.awaitingOptionalCard = false;
-      if (remaining.startsWith("@CARD")) {
-        const card = this.parseCardLine(remaining.slice("@CARD".length).trim());
-        if (card) events.push({ type: "card", card });
-        this.emitProse("", events, true);
-        return events;
-      }
+    if (!this.inProse) {
       if (remaining) {
-        this.emitProse(remaining, events, true);
-      } else {
-        this.emitProse("", events, true);
-      }
-      return events;
-    }
-
-    if (!this.directiveResolved) {
-      if (remaining.startsWith("@TRANSCRIPT")) {
-        const text = cleanTranscriptText(remaining.slice("@TRANSCRIPT".length));
-        if (text) this.transcriptParts.push(text);
-        this.flushTranscriptIfPending(events);
-        this.directiveResolved = true;
-        events.push({ type: "directive", directive: { kind: "answer" } });
-        this.emitProse("", events, true);
-        return events;
-      }
-      if (remaining.startsWith("@CARD")) {
-        this.flushTranscriptIfPending(events);
-        this.directiveResolved = true;
-        events.push({ type: "directive", directive: { kind: "answer" } });
-        const card = this.parseCardLine(remaining.slice("@CARD".length).trim());
-        if (card) events.push({ type: "card", card });
-        this.emitProse("", events, true);
-        return events;
-      }
-      if (remaining.startsWith("@DELEGATE")) {
-        this.flushTranscriptIfPending(events);
-        this.directiveResolved = true;
-        events.push({
-          type: "directive",
-          directive: this.parseDelegateLine(remaining.slice("@DELEGATE".length).trim()),
-        });
-        this.emitProse("", events, true);
-        return events;
-      }
-      if (remaining.startsWith("@ACTION")) {
-        this.flushTranscriptIfPending(events);
-        this.directiveResolved = true;
-        events.push({
-          type: "directive",
-          directive: this.parseActionLine(remaining.slice("@ACTION".length).trim()),
-        });
-        this.emitProse("", events, true);
-        return events;
-      }
-      if (remaining.startsWith("@PLAN")) {
-        this.flushTranscriptIfPending(events);
-        this.directiveResolved = true;
-        events.push({
-          type: "directive",
-          directive: this.parsePlanLine(remaining.slice("@PLAN".length).trim()),
-        });
-        this.emitProse("", events, true);
-        return events;
-      }
-      if (remaining.startsWith("@ANSWER")) {
-        this.flushTranscriptIfPending(events);
-        this.directiveResolved = true;
-        events.push({ type: "directive", directive: { kind: "answer" } });
-        const rest = remaining.slice("@ANSWER".length).trim();
-        this.emitProse(rest, events, true);
-        return events;
+        const controlResult = this.tryHandleControlLine(remaining, events);
+        if (controlResult === "handled") {
+          this.flushTranscriptIfPending(events);
+          if (!this.anyDirectiveEmitted) {
+            this.anyDirectiveEmitted = true;
+            events.push({ type: "directive", directive: { kind: "answer" } });
+          }
+          this.inProse = true;
+          this.emitProse("", events, true);
+          return events;
+        }
+        if (controlResult === "inline-answer") {
+          this.emitProse("", events, true);
+          return events;
+        }
       }
       this.flushTranscriptIfPending(events);
-      this.directiveResolved = true;
-      events.push({ type: "directive", directive: { kind: "answer" } });
+      if (!this.anyDirectiveEmitted) {
+        this.anyDirectiveEmitted = true;
+        events.push({ type: "directive", directive: { kind: "answer" } });
+      }
+      this.inProse = true;
       this.emitProse(remaining, events, true);
       return events;
     }
@@ -928,6 +983,63 @@ export class JarvisDirectiveStreamParser {
       }
     }
     return { kind: "answer" };
+  }
+
+  private parseOpenWorkLine(payload: string): JarvisDirective | null {
+    const jsonStart = payload.indexOf("{");
+    const jsonEnd = payload.lastIndexOf("}");
+    if (jsonStart >= 0 && jsonEnd > jsonStart) {
+      try {
+        const parsed = JSON.parse(payload.slice(jsonStart, jsonEnd + 1)) as Record<string, unknown>;
+        const botId = trimString(parsed["botId"], 120) || this.defaultBotId || undefined;
+        const rawFocus = trimString(parsed["focus"], 20).toLowerCase();
+        const focus = rawFocus === "panel" ? "panel" : rawFocus === "chat" ? "chat" : undefined;
+        const reason = trimString(parsed["reason"], 240) || undefined;
+        return {
+          kind: "open_work",
+          ...(botId ? { botId } : {}),
+          ...(focus ? { focus } : {}),
+          ...(reason ? { reason } : {}),
+        };
+      } catch {
+        return null;
+      }
+    }
+    return {
+      kind: "open_work",
+      ...(this.defaultBotId ? { botId: this.defaultBotId } : {}),
+    };
+  }
+
+  private parseVisualLine(payload: string): JarvisDirective | null {
+    const jsonStart = payload.indexOf("{");
+    const jsonEnd = payload.lastIndexOf("}");
+    if (jsonStart < 0 || jsonEnd <= jsonStart) return null;
+    try {
+      const parsed = JSON.parse(payload.slice(jsonStart, jsonEnd + 1)) as Record<string, unknown>;
+      const rawKind = trimString(parsed["kind"], 24).toLowerCase();
+      const visualKind: "image" | "html" | "diagram" =
+        rawKind === "html" ? "html" : rawKind === "diagram" ? "diagram" : "image";
+      const prompt = trimString(parsed["prompt"], 4_000) || undefined;
+      const html = typeof parsed["html"] === "string" ? parsed["html"].trim().slice(0, 16_000) : undefined;
+      if (!prompt && !html) return null;
+      const title = trimString(parsed["title"], 140) || (visualKind === "image" ? "Generated image" : "Live visual");
+      const openWork = typeof parsed["openWork"] === "boolean" ? parsed["openWork"] : undefined;
+      const botId = trimString(parsed["botId"], 120) || this.defaultBotId || undefined;
+      const id = trimString(parsed["id"], 80) || `vis-${Date.now()}`;
+      return {
+        kind: "visual",
+        id,
+        visualKind,
+        title,
+        ...(prompt ? { prompt } : {}),
+        ...(html ? { html } : {}),
+        ...(openWork !== undefined ? { openWork } : {}),
+        ...(botId ? { botId } : {}),
+      };
+    } catch {
+      return null;
+    }
   }
 
   private parseCardLine(payload: string): JarvisRichCard | null {
@@ -1034,10 +1146,12 @@ async function transcribeAudioForJarvis(input: {
 }
 
 function formatContinuationMessage(cont: JarvisLoopContinuation): string {
-  const stepLines = cont.executedSteps.map(
-    (step, idx) =>
-      `${idx + 1}. ${step.summary} → ${step.ok ? "OK" : `FAILED (${step.error ?? "error"}${step.permission ? `, missing permission: ${step.permission}` : ""})`}`,
-  );
+  const stepLines = cont.executedSteps.map((step, idx) => {
+    const status = step.ok
+      ? `OK${step.output ? ` — output:\n${step.output.slice(0, 1_200)}` : ""}`
+      : `FAILED (${step.error ?? "error"}${step.permission ? `, missing permission: ${step.permission}` : ""})`;
+    return `${idx + 1}. ${step.summary} → ${status}`;
+  });
   return [
     `[Multi-step loop round ${cont.round}]`,
     `Original goal: ${cont.goal}`,

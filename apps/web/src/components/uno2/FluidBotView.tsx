@@ -140,6 +140,7 @@ import { BotFocusReviewPill, BotSharedBoardPanel } from "./BotSharedBoardPanel";
 import { FocusModeToggle } from "./FocusModeToggle";
 import { ActiveTasksBar, providerLabel, TASK_STATUS_LABEL } from "./BotTaskTrace";
 import { useBotWorkspaceChangeSync } from "./botPanelAutoOpen";
+import { SummonLiveVisualStrip } from "./SummonLiveVisualStrip";
 import {
   BotMonogram,
   MoreMenuTrigger,
@@ -1798,6 +1799,11 @@ export function FluidBotView(props: {
                   }}
                 />
               )}
+              <SummonLiveVisualStrip
+                botId={activeBot.id}
+                activeTabId={panel.activeTab?.id ?? null}
+                panelOpen={panel.open}
+              />
               <BotComposer
                 key={activeBot.id}
                 botId={activeBot.id}

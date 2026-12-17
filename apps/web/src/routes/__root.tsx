@@ -31,7 +31,10 @@ import { ImportProgress } from "../components/localComputer/ImportScreens";
 import { NewProjectDialog } from "../components/newProject/NewProjectDialog";
 import { ProjectUploadsPanel } from "../components/newProject/ProjectUploadsPanel";
 import { WorkIntentBridge } from "../components/newProject/uploadAndAsk";
-import { PreviewPaneProvider } from "../components/preview/PreviewPaneContext";
+import {
+  PreviewPaneProvider,
+  useOptionalPreviewPane,
+} from "../components/preview/PreviewPaneContext";
 import { LinkRequestPromptDialog } from "../components/desktop/LinkRequestPromptDialog";
 import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
 import { isElectron } from "../env";
@@ -100,6 +103,11 @@ import {
   DESKTOP_ACCOUNT_STATUS_QUERY_KEY,
   DesktopSignInGate,
 } from "../components/uno2/DesktopSignInGate";
+import {
+  pushSummonVisual,
+  summonVisualToPreviewFile,
+} from "../components/uno2/summonVisualStore";
+import { botPanelThreadId } from "../components/uno2/useBotWorkspacePanel";
 
 export const Route = createRootRouteWithContext<{
   queryClient: QueryClient;
@@ -331,6 +339,7 @@ function RootRouteScreens() {
         <ScreenRecordingBar />
         <WorkIntentBridge />
         <SetupTourCoach />
+        {isElectron ? <SummonMainWindowBridge /> : null}
       </CommandPalette>
     </PreviewPaneProvider>
   );
@@ -343,7 +352,6 @@ function RootRouteScreens() {
         <EnvironmentConnectionManagerBootstrap />
         <SshPasswordPromptDialog />
         {isElectron && primaryEnvironmentAuthenticated ? <LinkRequestPromptDialog /> : null}
-        {isElectron ? <SummonMainWindowBridge /> : null}
         <HostedStaticEnvironmentBootstrap />
         <DevModeSync />
         {primaryEnvironmentAuthenticated ? <EventRouter /> : null}
@@ -364,6 +372,7 @@ function RootRouteScreens() {
 function SummonMainWindowBridge() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const pane = useOptionalPreviewPane();
 
   useEffect(() => {
     const summon = window.desktopBridge?.summon;
@@ -375,11 +384,26 @@ function SummonMainWindowBridge() {
     const stopUpdated = summon.onBotUpdated((botId) => {
       void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(botId) });
     });
+    const stopVisual = summon.onShowVisualInMain?.((payload) => {
+      pushSummonVisual(payload);
+      const scopeId = botPanelThreadId(payload.botId);
+      pane?.openFileForTarget(
+        { projectKey: scopeId, threadId: scopeId },
+        "chat",
+        summonVisualToPreviewFile(payload),
+        "agent",
+      );
+      if (payload.openWork !== false) {
+        void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(payload.botId) });
+        void navigate({ to: "/bots/$botId", params: { botId: payload.botId } });
+      }
+    });
     return () => {
       stopOpen();
       stopUpdated();
+      stopVisual?.();
     };
-  }, [navigate, queryClient]);
+  }, [navigate, pane, queryClient]);
 
   return null;
 }

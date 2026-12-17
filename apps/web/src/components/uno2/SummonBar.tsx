@@ -40,12 +40,14 @@ import {
   type OptimisticUserMessage,
 } from "../../uno2/botStreamState";
 import { getSharedFluidBotsClient, isActiveBotTask } from "../../uno2/fluidBotsClient";
+import { useAccountSharedBoard } from "../../uno2/sharedBoardApi";
 import type { BotChoiceCard, BotChoiceOption, BotTask } from "../../uno2/types";
 import {
   readLastBotId,
   uno2QueryKeys,
   useAllBotTasksMap,
   useBotStream,
+  useConnectedComputers,
   useFluidBots,
   writeLastBotId,
 } from "../../uno2/useUno2Data";
@@ -54,6 +56,7 @@ import { choiceAnswer } from "./BotCards";
 import { DESKTOP_ACCOUNT_STATUS_QUERY_KEY } from "./DesktopSignInGate";
 import { useBotNeedsYouItems } from "./HomeBotSections";
 import {
+  buildSharedBoardOrchestratorSummary,
   describeComputerAction,
   readPersistedJarvisTurns,
   writePersistedJarvisTurns,
@@ -156,6 +159,16 @@ export function SummonBar() {
   const allBotTasksQuery = useAllBotTasksMap(bots);
   const refetchAllBotTasks = allBotTasksQuery.refetch;
   const needsYouItems = useBotNeedsYouItems(!needsUnoSignIn);
+  const sharedBoard = useAccountSharedBoard({ enabled: !needsUnoSignIn });
+  const connectedComputers = useConnectedComputers();
+  const orchestratorState = useMemo(
+    () =>
+      buildSharedBoardOrchestratorSummary({
+        board: sharedBoard.board,
+        computers: connectedComputers,
+      }),
+    [connectedComputers, sharedBoard.board],
+  );
   const totalRunningTasks = useMemo(() => {
     let count = 0;
     for (const list of Object.values(allBotTasksQuery.data ?? {})) {
@@ -313,6 +326,7 @@ export function SummonBar() {
 
   const needsWidePill =
     Boolean(directReply?.cards && directReply.cards.length > 0) ||
+    Boolean(directReply?.visuals && directReply.visuals.length > 0) ||
     exchange.botMessages.some((msg) => Boolean(msg.cards && msg.cards.length > 0));
   const pillTargetWidth = needsWidePill ? SUMMON_PILL_WIDE_WIDTH : SUMMON_PILL_COMPACT_WIDTH;
 
@@ -349,7 +363,13 @@ export function SummonBar() {
     const scroller = replyScrollRef.current;
     if (!scroller || !stickToBottomRef.current) return;
     scroller.scrollTop = scroller.scrollHeight;
-  }, [exchange.botMessages.length, awaitingSince, directReply?.text, directReply?.cards?.length]);
+  }, [
+    exchange.botMessages.length,
+    awaitingSince,
+    directReply?.text,
+    directReply?.cards?.length,
+    directReply?.visuals?.length,
+  ]);
   const handleReplyScroll = useCallback(() => {
     const scroller = replyScrollRef.current;
     if (!scroller) return;
@@ -389,6 +409,7 @@ export function SummonBar() {
     streamMessages: streamQuery.data?.messages ?? [],
     tasksByBotId: allBotTasksQuery.data ?? {},
     needsYouItems,
+    orchestratorState,
     frontmostApp,
     setFrontmostApp,
     summonState,
@@ -846,6 +867,7 @@ export function SummonBar() {
       dictation.cancel();
     }
     setPickerOpen(false);
+    void summonBridge?.clearAnnotations?.();
     void summonBridge?.hide();
   }, [dictation, summonBridge]);
 
@@ -924,6 +946,7 @@ export function SummonBar() {
         event.preventDefault();
         planAbortRef.current = true;
         void summonBridge?.stopSpeaking?.();
+        void summonBridge?.clearAnnotations?.();
         if (runningAction) {
           void summonBridge?.cancelComputerAction?.();
           return;
@@ -1229,7 +1252,10 @@ export function SummonBar() {
   const isTranscribing = dictation.state === "transcribing";
   const botShortcutsMap = summonState?.shortcuts.botShortcuts ?? {};
   const activeBotName = activeBot?.name ?? "";
-  const replyHasText = Boolean(directReply?.text) || (directReply?.cards?.length ?? 0) > 0;
+  const replyHasText =
+    Boolean(directReply?.text) ||
+    (directReply?.cards?.length ?? 0) > 0 ||
+    (directReply?.visuals?.length ?? 0) > 0;
 
   const slotState = deriveSummonSlotState({
     permissionNeed,
