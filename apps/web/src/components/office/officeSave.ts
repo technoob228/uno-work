@@ -13,6 +13,16 @@ export interface OfficeWriteFile {
   }): Promise<unknown>;
 }
 
+export interface OfficeAtomicSaveApi {
+  readonly writeFile: OfficeWriteFile;
+  readonly rename?: (input: {
+    path: string;
+    newName: string;
+    onConflict: "replace";
+  }) => Promise<unknown>;
+  readonly deletePaths?: (input: { paths: string[] }) => Promise<unknown>;
+}
+
 /** Абсолютный путь файла → (каталог, имя) для projects.writeFile. */
 export function splitWriteTarget(path: string): { cwd: string; relativePath: string } | null {
   const match = path.match(/^(.*)[\\/]([^\\/]+)$/);
@@ -23,10 +33,8 @@ export function splitWriteTarget(path: string): { cwd: string; relativePath: str
 }
 
 /**
- * Пишет байты документа обратно на машину. Первый кусок — replace, остальные —
- * append. КОСТЫЛЬ: запись не атомарна (у демона нет rename-RPC) — обрыв
- * связи посреди многокускового сохранения оставит обрезанный файл; для файлов
- * до 3 МБ (почти все docx/xlsx/pptx) это одно сообщение.
+ * Пишет байты документа напрямую кусками (используется напрямую тестами и как
+ * fallback, когда rename-RPC недоступен).
  */
 export async function writeOfficeBytes(
   writeFile: OfficeWriteFile,
@@ -48,4 +56,35 @@ export async function writeOfficeBytes(
     });
     offset += chunk.length;
   } while (offset < bytes.length);
+}
+
+/**
+ * Atomic office save: stages all chunks into a hidden temp file next to the target
+ * and replaces the target via atomic `rename(2)` (cleaning up the temp file on failure)
+ * so a dropped connection mid-save can never truncate a `.docx`/`.xlsx`/`.pptx`.
+ */
+export async function writeOfficeBytesAtomic(
+  api: OfficeAtomicSaveApi,
+  path: string,
+  bytes: Uint8Array,
+  chunkBytes = OFFICE_SAVE_CHUNK_BYTES,
+): Promise<void> {
+  const target = splitWriteTarget(path);
+  if (!target) throw new Error(`Not a valid path: ${path}`);
+  if (!api.rename) {
+    await writeOfficeBytes(api.writeFile, path, bytes, chunkBytes);
+    return;
+  }
+  const random = Math.random().toString(36).slice(2, 8);
+  const stagedName = `.${target.relativePath}.uno-saving-${random}`;
+  const stagedPath = target.cwd === "/" ? `/${stagedName}` : `${target.cwd}/${stagedName}`;
+  try {
+    await writeOfficeBytes(api.writeFile, stagedPath, bytes, chunkBytes);
+    await api.rename({ path: stagedPath, newName: target.relativePath, onConflict: "replace" });
+  } catch (error) {
+    if (api.deletePaths) {
+      await api.deletePaths({ paths: [stagedPath] }).catch(() => undefined);
+    }
+    throw error;
+  }
 }

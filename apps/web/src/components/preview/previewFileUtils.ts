@@ -1,26 +1,118 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 
+import { botDocId, fsDocId } from "../../documentBuffer/draftJournal";
 import type { PreviewFile, PreviewFileKind } from "./PreviewPaneContext";
 
+/**
+ * Computes `absolutePath` relative to `projectCwd`, strictly enforcing a path
+ * separator boundary so `/home/user/app-2/f.md` NEVER matches `/home/user/app`.
+ */
 export function computeRelativePath(absolutePath: string, projectCwd: string): string | null {
   const normalizedCwd = projectCwd.replace(/[\\/]+$/, "");
+  if (normalizedCwd.length === 0) {
+    if (projectCwd === "/" && absolutePath.startsWith("/")) {
+      return absolutePath.slice(1);
+    }
+    return null;
+  }
+  if (absolutePath === normalizedCwd) return "";
   if (!absolutePath.startsWith(normalizedCwd)) return null;
-  return absolutePath.slice(normalizedCwd.length).replace(/^[\\/]+/, "");
+  const boundary = absolutePath[normalizedCwd.length];
+  if (boundary !== "/" && boundary !== "\\") return null;
+  return absolutePath.slice(normalizedCwd.length + 1).replace(/^[\\/]+/, "");
 }
 
 export function resolveWriteTarget(
-  file: PreviewFile,
+  file: Pick<PreviewFile, "path" | "projectCwd">,
 ): { cwd: string; relativePath: string } | null {
   if (!file.path) return null;
   if (file.projectCwd) {
     const rel = computeRelativePath(file.path, file.projectCwd);
-    if (rel !== null) return { cwd: file.projectCwd, relativePath: rel };
+    if (rel !== null && rel.length > 0) return { cwd: file.projectCwd, relativePath: rel };
   }
   const match = file.path.match(/^(.*)[\\/]([^\\/]+)$/);
   if (!match) return null;
   const [, parentDir, basename] = match;
-  if (!parentDir || !basename) return null;
-  return { cwd: parentDir, relativePath: basename };
+  if (!basename) return null;
+  const cwd = parentDir === "" ? "/" : parentDir;
+  if (!cwd) return null;
+  return { cwd, relativePath: basename };
+}
+
+/**
+ * Resolves a relative Markdown link against `baseAbsolutePath`, safely decoding
+ * percent-encoded characters (spaces, Cyrillic) and preserving `#` inside filenames
+ * such as `C#.md` unless `#` starts an explicit fragment after an extension.
+ */
+export function resolveRelativeFilePath(baseAbsolutePath: string, href: string): string | null {
+  const parentMatch = baseAbsolutePath.match(/^(.*)[\\/][^\\/]+$/);
+  if (!parentMatch) return null;
+  const baseDir = parentMatch[1] ?? "";
+  let cleanHref = href.split("?")[0] ?? "";
+  // Only strip `#anchor` when `#` follows a slash/extension or starts the link, not inside `C#.md`.
+  const hashIdx = cleanHref.indexOf("#");
+  if (hashIdx === 0) return null;
+  if (hashIdx > 0) {
+    const beforeHash = cleanHref.slice(0, hashIdx);
+    const afterHash = cleanHref.slice(hashIdx + 1);
+    // Keep `#` when it is part of a filename before the extension (e.g. `C#.md`, `draft #2.md`).
+    const isFilenameHash =
+      !/\.[a-z0-9]{1,8}$/i.test(beforeHash) && /\.[a-z0-9]{1,8}$/i.test(afterHash);
+    if (!isFilenameHash) {
+      cleanHref = beforeHash;
+    }
+  }
+  if (!cleanHref) return null;
+  try {
+    cleanHref = decodeURIComponent(cleanHref);
+  } catch {
+    // Keep raw href when percent sequences are malformed.
+  }
+  const segments = `${baseDir}/${cleanHref}`.split(/[\\/]+/);
+  const resolved: string[] = [];
+  for (const seg of segments) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") {
+      resolved.pop();
+      continue;
+    }
+    resolved.push(seg);
+  }
+  if (resolved.length === 0) return null;
+  return (baseAbsolutePath.startsWith("/") ? "/" : "") + resolved.join("/");
+}
+
+/**
+ * Sniffs decoded UTF-8 text for NUL bytes or heavy control-character density so
+ * binary files misopened as text are never silently corrupted on edit/save.
+ */
+export function isLikelyBinaryContent(text: string): boolean {
+  const sampleLen = Math.min(text.length, 8_192);
+  if (sampleLen === 0) return false;
+  let suspicious = 0;
+  for (let i = 0; i < sampleLen; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 0) return true;
+    if (code < 32 && code !== 9 && code !== 10 && code !== 13 && code !== 12) {
+      suspicious += 1;
+    }
+  }
+  return suspicious / sampleLen > 0.1;
+}
+
+/** Canonical `DocumentBufferStore` key for a PreviewFile tab, or null for non-document tabs. */
+export function previewFileDocId(
+  file: Pick<PreviewFile, "botDoc" | "path" | "environmentId">,
+  fallbackEnvId: EnvironmentId | null,
+): string | null {
+  if (file.botDoc) {
+    return botDocId(file.botDoc.botId, file.botDoc.docId);
+  }
+  const env = file.environmentId ?? fallbackEnvId ?? null;
+  if (file.path && env) {
+    return fsDocId(env, file.path);
+  }
+  return null;
 }
 
 export function parseDelimitedRows(input: string, delimiter: string): string[][] {
@@ -139,19 +231,33 @@ export function previewDownloadSource(
   return null;
 }
 
-/** Kinds the panel can edit in place. */
+/** Kinds the panel can edit natively in place (including JSON, Mermaid, SVG, UTF-8 unknown). */
 export const KIND_EDITABLE: ReadonlySet<PreviewFileKind> = new Set<PreviewFileKind>([
   "md",
   "html",
   "text",
   "csv",
+  "json",
+  "mermaid",
+  "svg",
+  "unknown",
   "xlsx",
 ]);
 
+/** UTF-8 text-like kinds that open directly in the Google Docs-style native editor. */
+export const NATIVE_TEXT_EDITABLE_KINDS: ReadonlySet<PreviewFileKind> = new Set<PreviewFileKind>([
+  "md",
+  "html",
+  "text",
+  "json",
+  "mermaid",
+  "svg",
+  "unknown",
+]);
+
 /**
- * Whether the panel offers Edit for a tab. A bot's cloud doc edits without a
- * computer (it saves to the bot service); a computer's file needs a computer
- * and a project to write into.
+ * Whether the panel offers native editing for a tab. A bot's cloud doc edits without a
+ * computer (it saves to the bot service); a computer's file needs a computer and a write target.
  */
 export function canEditFile(file: PreviewFile, fallbackEnvId: EnvironmentId | null): boolean {
   if (!KIND_EDITABLE.has(file.kind)) return false;

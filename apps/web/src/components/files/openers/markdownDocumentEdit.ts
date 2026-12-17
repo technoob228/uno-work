@@ -10,8 +10,12 @@
  * list, a table…), and on save a block the person didn't touch keeps its
  * source bytes — only the touched ones are written anew. An untouched
  * document saves byte for byte as it was.
+ *
+ * `turndown` is lazy-imported via `preloadTurndown()` so it stays out of the
+ * initial root bundle; a zero-dependency fallback handles synchronous calls
+ * made before the async chunk arrives.
  */
-import TurndownService from "turndown";
+import type TurndownService from "turndown";
 
 /** Document or code: the editor the person used last, in this browser. */
 export const MARKDOWN_EDIT_MODE_KEY = "uno-work:files:markdown-edit-mode";
@@ -20,6 +24,24 @@ export type MarkdownEditMode = "document" | "code";
 
 export function parseMarkdownEditMode(raw: string | null): MarkdownEditMode {
   return raw === "code" ? "code" : "document";
+}
+
+const YAML_FRONTMATTER_RE = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/;
+
+/**
+ * Splits leading YAML frontmatter (`---\n...\n---\n`) from the markdown body so
+ * `ReactMarkdown` never renders it as `<hr>` + `<h2>` and edits preserve it byte-for-byte.
+ */
+export function extractYamlFrontmatter(markdown: string): {
+  readonly frontmatter: string;
+  readonly body: string;
+} {
+  const match = YAML_FRONTMATTER_RE.exec(markdown);
+  if (!match) return { frontmatter: "", body: markdown };
+  return {
+    frontmatter: match[0],
+    body: markdown.slice(match[0].length),
+  };
 }
 
 /** A top-level block of the source, as the document view first rendered it. */
@@ -38,6 +60,8 @@ export interface MarkdownEditedBlock {
   /** How it reads now, the same way `MarkdownSourceBlock.html` was taken. */
   readonly innerHtml: string;
   readonly outerHtml: string;
+  /** Fast path: MutationObserver confirmed this block was never mutated. */
+  readonly untouched?: boolean;
 }
 
 interface TurndownNode {
@@ -87,20 +111,17 @@ function isHeadingRow(row: TurndownNode): boolean {
 const ALIGNMENT_BORDER = { left: ":--", center: ":-:", right: "--:" } as const;
 
 let turndown: TurndownService | null = null;
+let turndownLoadPromise: Promise<TurndownService> | null = null;
 
-function turndownService(): TurndownService {
-  if (turndown) return turndown;
-  const service = new TurndownService({
+function configureTurndown(Ctor: typeof TurndownService): TurndownService {
+  const service = new Ctor({
     headingStyle: "atx",
     codeBlockStyle: "fenced",
     bulletListMarker: "-",
     emDelimiter: "*",
     hr: "---",
   });
-  // The GitHub flavour the document view renders (remark-gfm): strikethrough,
-  // task lists and tables.
   service.addRule("strikethrough", {
-    // `<strike>` is what the browser's own strikethrough command writes.
     filter: ["del", "s", "strike" as keyof HTMLElementTagNameMap],
     replacement: (content) => `~~${content}~~`,
   });
@@ -115,12 +136,10 @@ function turndownService(): TurndownService {
       return `${box.getAttribute?.("checked") != null ? "[x]" : "[ ]"}${spaced ? "" : " "}`;
     },
   });
-  // The break the browser keeps at the end of a line being typed is not a line break of the text.
   service.addRule("trailingBreak", {
     filter: (node) => node.nodeName === "BR" && node.nextSibling === null,
     replacement: () => "",
   });
-  // A footnote's mark in the text; its definition is a line of the source.
   service.addRule("footnoteReference", {
     filter: (node) => node.nodeName === "A" && node.getAttribute("data-footnote-ref") != null,
     replacement: (content, node) => {
@@ -129,7 +148,6 @@ function turndownService(): TurndownService {
       return `[^${id ? decodeURIComponent(id) : content}]`;
     },
   });
-  // Turndown's own list items read "-   item"; write them the way people do.
   service.addRule("listItem", {
     filter: "li",
     replacement: (content, node, options) => {
@@ -175,17 +193,297 @@ function turndownService(): TurndownService {
     filter: "table",
     replacement: (content) => `\n\n${content.replace(/^\n+/, "").replace(/\n{2,}/g, "\n")}\n\n`,
   });
-  turndown = service;
   return service;
+}
+
+/** Lazily loads `turndown` out of the initial root bundle and caches it for sync serialization. */
+export function preloadTurndown(): Promise<TurndownService> {
+  if (turndown) return Promise.resolve(turndown);
+  turndownLoadPromise ??= import("turndown")
+    .then((mod) => {
+      const Ctor = (mod.default ?? mod) as typeof TurndownService;
+      turndown = configureTurndown(Ctor);
+      return turndown;
+    })
+    .catch((error) => {
+      turndownLoadPromise = null;
+      throw error;
+    });
+  return turndownLoadPromise;
+}
+
+// ── Zero-dep synchronous HTML → Markdown fallback (used before async chunk resolves) ──
+
+interface MiniNode {
+  readonly kind: "element" | "text";
+  readonly tag: string;
+  readonly attrs: Record<string, string>;
+  readonly text: string;
+  readonly children: MiniNode[];
+  parent: MiniNode | null;
+}
+
+const VOID_TAGS = new Set(["BR", "HR", "IMG", "INPUT", "META", "LINK", "WBR"]);
+const HTML_ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+};
+
+function decodeHtmlEntities(input: string): string {
+  return input.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, ent: string) => {
+    if (ent[0] === "#") {
+      const code =
+        ent[1] === "x" || ent[1] === "X"
+          ? Number.parseInt(ent.slice(2), 16)
+          : Number.parseInt(ent.slice(1), 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : match;
+    }
+    return HTML_ENTITIES[ent.toLowerCase()] ?? match;
+  });
+}
+
+function parseAttributes(raw: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const attrRe = /([a-zA-Z_:][\w:.-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  for (let m = attrRe.exec(raw); m !== null; m = attrRe.exec(raw)) {
+    const name = m[1]!.toLowerCase();
+    const val = m[2] ?? m[3] ?? m[4] ?? "";
+    attrs[name] = decodeHtmlEntities(val);
+  }
+  return attrs;
+}
+
+function parseMiniHtml(html: string): MiniNode {
+  const root: MiniNode = {
+    kind: "element",
+    tag: "ROOT",
+    attrs: {},
+    text: "",
+    children: [],
+    parent: null,
+  };
+  const stack: MiniNode[] = [root];
+  const tokenRe = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*?)(\/?)>|<!--[\s\S]*?-->|([^<]+)/g;
+  for (let m = tokenRe.exec(html); m !== null; m = tokenRe.exec(html)) {
+    const parent = stack[stack.length - 1]!;
+    if (m[5] !== undefined) {
+      parent.children.push({
+        kind: "text",
+        tag: "#text",
+        attrs: {},
+        text: decodeHtmlEntities(m[5]),
+        children: [],
+        parent,
+      });
+      continue;
+    }
+    if (!m[2]) continue;
+    const closing = m[1] === "/";
+    const tag = m[2].toUpperCase();
+    const selfClosing = m[4] === "/" || VOID_TAGS.has(tag);
+    if (closing) {
+      for (let i = stack.length - 1; i >= 1; i -= 1) {
+        if (stack[i]!.tag === tag) {
+          stack.length = i;
+          break;
+        }
+      }
+      continue;
+    }
+    const node: MiniNode = {
+      kind: "element",
+      tag,
+      attrs: parseAttributes(m[3] ?? ""),
+      text: "",
+      children: [],
+      parent,
+    };
+    parent.children.push(node);
+    if (!selfClosing) stack.push(node);
+  }
+  return root;
+}
+
+function rawTextOf(node: MiniNode): string {
+  if (node.kind === "text") return node.text;
+  return node.children.map(rawTextOf).join("");
+}
+
+function miniAlignment(attrs: Record<string, string>): "left" | "center" | "right" | null {
+  const align = attrs.align ?? "";
+  const style = attrs.style ?? "";
+  const value = (
+    align ||
+    /text-align:\s*(left|center|right)/i.exec(style)?.[1] ||
+    ""
+  ).toLowerCase();
+  return value === "left" || value === "center" || value === "right" ? value : null;
+}
+
+function emitMiniNodes(nodes: ReadonlyArray<MiniNode>, inPre = false): string {
+  return nodes.map((node, index) => emitMiniNode(node, nodes[index + 1] ?? null, inPre)).join("");
+}
+
+function emitMiniNode(node: MiniNode, nextSibling: MiniNode | null, inPre: boolean): string {
+  if (node.kind === "text") {
+    return inPre ? node.text : node.text.replace(/\u00a0/g, " ");
+  }
+  const tag = node.tag;
+  if (tag === "BR") {
+    return nextSibling === null ? "" : "  \n";
+  }
+  if (tag === "HR") return "\n\n---\n\n";
+  if (tag === "INPUT" && node.attrs.type === "checkbox" && node.parent?.tag === "LI") {
+    const checked = "checked" in node.attrs;
+    const spaced = nextSibling?.kind === "text" && /^\s/.test(nextSibling.text);
+    return `${checked ? "[x]" : "[ ]"}${spaced ? "" : " "}`;
+  }
+  if (tag === "PRE") {
+    const codeChild = node.children.find(
+      (child) => child.kind === "element" && child.tag === "CODE",
+    );
+    const cls = codeChild?.attrs.class ?? "";
+    const lang = /language-([^\s]+)/.exec(cls)?.[1] ?? "";
+    const body = rawTextOf(codeChild ?? node).replace(/\n$/, "");
+    return `\n\n\`\`\`${lang}\n${body}\n\`\`\`\n\n`;
+  }
+  if (tag === "CODE") {
+    const raw = rawTextOf(node);
+    const fence = raw.includes("`") ? "``" : "`";
+    return `${fence}${raw}${fence}`;
+  }
+  if (/^H[1-6]$/.test(tag)) {
+    const level = Number(tag[1]);
+    return `\n\n${"#".repeat(level)} ${emitMiniNodes(node.children).trim()}\n\n`;
+  }
+  if (tag === "STRONG" || tag === "B") {
+    const inner = emitMiniNodes(node.children);
+    return inner ? `**${inner}**` : "";
+  }
+  if (tag === "EM" || tag === "I") {
+    const inner = emitMiniNodes(node.children);
+    return inner ? `*${inner}*` : "";
+  }
+  if (tag === "DEL" || tag === "S" || tag === "STRIKE") {
+    const inner = emitMiniNodes(node.children);
+    return inner ? `~~${inner}~~` : "";
+  }
+  if (tag === "A") {
+    const inner = emitMiniNodes(node.children);
+    if ("data-footnote-ref" in node.attrs) {
+      const href = node.attrs.href ?? "";
+      const id = /^#(?:user-content-)?fn-(.+)$/.exec(href)?.[1];
+      return `[^${id ? decodeURIComponent(id) : inner}]`;
+    }
+    const href = node.attrs.href;
+    if (!href) return inner;
+    return `[${inner}](${href})`;
+  }
+  if (tag === "SUP") {
+    return emitMiniNodes(node.children);
+  }
+  if (tag === "IMG") {
+    const alt = node.attrs.alt ?? "";
+    const src = node.attrs.src ?? "";
+    return src ? `![${alt}](${src})` : alt;
+  }
+  if (tag === "BLOCKQUOTE") {
+    const inner = emitMiniNodes(node.children).trim();
+    return `\n\n${inner
+      .split("\n")
+      .map((line) => (line.length > 0 ? `> ${line}` : ">"))
+      .join("\n")}\n\n`;
+  }
+  if (tag === "UL" || tag === "OL") {
+    const items = node.children.filter((child) => child.kind === "element" && child.tag === "LI");
+    const start = tag === "OL" ? Number(node.attrs.start ?? "1") : 1;
+    const baseNum = Number.isNaN(start) ? 1 : start;
+    const lines = items.map((item, idx) => {
+      const prefix = tag === "OL" ? `${baseNum + idx}. ` : "- ";
+      const content = emitMiniNodes(item.children);
+      const body = content
+        .replace(/^\n+/, "")
+        .replace(/\n+$/, "\n")
+        .replace(/\n/gm, `\n${" ".repeat(prefix.length)}`);
+      const trimmedEnd = body.replace(/\n+$/, "");
+      return `${prefix}${trimmedEnd}`;
+    });
+    const rendered = lines.join("\n");
+    return node.parent?.tag === "LI" ? `\n${rendered}` : `\n\n${rendered}\n\n`;
+  }
+  if (tag === "TABLE") {
+    const rows: MiniNode[] = [];
+    const collectRows = (n: MiniNode) => {
+      for (const child of n.children) {
+        if (child.kind !== "element") continue;
+        if (child.tag === "TR") rows.push(child);
+        else if (child.tag === "THEAD" || child.tag === "TBODY" || child.tag === "TFOOT") {
+          collectRows(child);
+        }
+      }
+    };
+    collectRows(node);
+    const outRows: string[] = [];
+    rows.forEach((row, rowIdx) => {
+      const cells = row.children.filter(
+        (child) => child.kind === "element" && (child.tag === "TH" || child.tag === "TD"),
+      );
+      if (cells.length === 0) return;
+      const line = cells
+        .map((cell, ci) => {
+          const text = emitMiniNodes(cell.children)
+            .trim()
+            .replace(/\s*\n+\s*/g, " ")
+            .replace(/\|/g, "\\|");
+          return `${ci === 0 ? "| " : " "}${text} |`;
+        })
+        .join("");
+      outRows.push(line);
+      const isHeader =
+        row.parent?.tag === "THEAD" || (rowIdx === 0 && cells.every((cell) => cell.tag === "TH"));
+      if (isHeader) {
+        const border = cells
+          .map((cell, ci) => {
+            const alignment = miniAlignment(cell.attrs);
+            const marker = alignment ? ALIGNMENT_BORDER[alignment] : "---";
+            return `${ci === 0 ? "| " : " "}${marker} |`;
+          })
+          .join("");
+        outRows.push(border);
+      }
+    });
+    return `\n\n${outRows.join("\n")}\n\n`;
+  }
+  if (tag === "P" || tag === "DIV") {
+    const inner = emitMiniNodes(node.children);
+    return `\n\n${inner}\n\n`;
+  }
+  return emitMiniNodes(node.children, inPre);
+}
+
+function fallbackHtmlToMarkdown(html: string): string {
+  const root = parseMiniHtml(html);
+  return emitMiniNodes(root.children)
+    .replace(/\u00a0/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 /** One block of the document view, written as markdown. */
 export function htmlBlockToMarkdown(html: string): string {
-  // The browser types a space at a line's end as a non-breaking one; the file gets plain spaces.
-  return turndownService()
-    .turndown(html)
-    .replace(/\u00a0/g, " ")
-    .trim();
+  if (turndown) {
+    return turndown
+      .turndown(html)
+      .replace(/\u00a0/g, " ")
+      .trim();
+  }
+  return fallbackHtmlToMarkdown(html);
 }
 
 /**
@@ -229,7 +527,10 @@ export function serializeEditedMarkdown(input: {
     const original = block.index === null ? undefined : blocks[block.index];
     const index =
       original !== undefined && block.index !== null && !used.has(block.index) ? block.index : null;
-    const untouched = index !== null && original !== undefined && original.html === block.innerHtml;
+    const untouched =
+      index !== null &&
+      original !== undefined &&
+      (block.untouched === true || original.html === block.innerHtml);
     const text = untouched
       ? source.slice(original.start, original.end)
       : htmlBlockToMarkdown(block.outerHtml);

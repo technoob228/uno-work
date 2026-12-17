@@ -2,12 +2,19 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vitest";
 
 import type { PreviewFile, PreviewFileKind } from "./PreviewPaneContext";
+import { detectFileKind } from "./PreviewPaneContext";
 import {
+  canEditFile,
+  computeRelativePath,
+  isLikelyBinaryContent,
   parseDelimitedRows,
   previewDownloadSource,
+  resolveRelativeFilePath,
+  resolveWriteTarget,
   serializeDelimitedRows,
   spreadsheetColumnLabel,
 } from "./previewFileUtils";
+import { resolveParentFolderTarget } from "./PreviewPathBar";
 
 describe("previewFileUtils", () => {
   it("round-trips quoted CSV fields through parse + serialize", () => {
@@ -100,5 +107,76 @@ describe("previewDownloadSource", () => {
       expect(previewDownloadSource(tab(kind, { path: "/x", content: "x" }), env)).toBeNull();
     }
     expect(previewDownloadSource(tab("pdf"), env)).toBeNull();
+  });
+});
+
+describe("path boundary, root writes, relative links, binary sniff, and parent folder", () => {
+  const env = "env-1" as EnvironmentId;
+
+  it("enforces path separator boundary in computeRelativePath (app-2 never matches app)", () => {
+    expect(computeRelativePath("/home/user/app-2/f.md", "/home/user/app")).toBeNull();
+    expect(computeRelativePath("/home/user/app/f.md", "/home/user/app")).toBe("f.md");
+    expect(computeRelativePath("/home/user/app/sub/f.md", "/home/user/app/")).toBe("sub/f.md");
+    expect(computeRelativePath("/notes.md", "/")).toBe("notes.md");
+  });
+
+  it("resolves write target for sibling app-2 directory and root-level files without corrupting path", () => {
+    expect(
+      resolveWriteTarget({ path: "/home/user/app-2/README.md", projectCwd: "/home/user/app" }),
+    ).toEqual({ cwd: "/home/user/app-2", relativePath: "README.md" });
+    expect(resolveWriteTarget({ path: "/notes.md" })).toEqual({
+      cwd: "/",
+      relativePath: "notes.md",
+    });
+  });
+
+  it("decodes spaces & Cyrillic and preserves # inside filenames in resolveRelativeFilePath", () => {
+    expect(resolveRelativeFilePath("/work/docs/index.md", "./my%20spec.md")).toBe(
+      "/work/docs/my spec.md",
+    );
+    expect(
+      resolveRelativeFilePath("/work/docs/index.md", "./%D0%BE%D1%82%D1%87%D1%91%D1%82.md"),
+    ).toBe("/work/docs/отчёт.md");
+    expect(resolveRelativeFilePath("/work/docs/index.md", "./C#.md")).toBe("/work/docs/C#.md");
+    expect(resolveRelativeFilePath("/work/docs/index.md", "./guide.md#section-2")).toBe(
+      "/work/docs/guide.md",
+    );
+    expect(resolveRelativeFilePath("/work/docs/index.md", "#local-anchor")).toBeNull();
+  });
+
+  it("detects binary NUL bytes while allowing Cyrillic & emoji UTF-8", () => {
+    expect(isLikelyBinaryContent("Привет мир 🚀\nLine 2\tindented")).toBe(false);
+    expect(isLikelyBinaryContent("ELF\u0000\u0002binary")).toBe(true);
+  });
+
+  it("navigates PathBar back button to actual parent folder instead of Home ~", () => {
+    expect(resolveParentFolderTarget("/Users/mikhail/work/docs/spec.md", "/Users/mikhail")).toBe(
+      "/Users/mikhail/work/docs",
+    );
+    expect(resolveParentFolderTarget("/Users/mikhail/notes.md", "/Users/mikhail")).toBe(
+      "/Users/mikhail",
+    );
+    expect(resolveParentFolderTarget("/rootfile.md")).toBe("/");
+  });
+
+  it("marks json, mermaid, svg, mdx, Dockerfile, Makefile, README, LICENSE as editable", () => {
+    expect(detectFileKind("guide.mdx")).toBe("md");
+    expect(detectFileKind("Dockerfile")).toBe("text");
+    expect(detectFileKind("Makefile")).toBe("text");
+    expect(detectFileKind("README")).toBe("text");
+    expect(detectFileKind("LICENSE")).toBe("text");
+    expect(detectFileKind("schema.prisma")).toBe("text");
+    for (const kind of [
+      "md",
+      "json",
+      "mermaid",
+      "svg",
+      "html",
+      "text",
+      "csv",
+      "unknown",
+    ] as const) {
+      expect(canEditFile(tab(kind, { path: `/work/a.${kind}` }), env)).toBe(true);
+    }
   });
 });
