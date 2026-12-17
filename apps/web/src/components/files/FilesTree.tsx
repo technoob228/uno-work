@@ -219,6 +219,7 @@ export const FilesTree = memo(function FilesTree(props: {
   onPickComputer: (environmentId: EnvironmentId) => void;
   onCreate: (kind: FilesCreateKind) => void;
   onUpload: (files: UploadFiles) => void;
+  panelActive?: boolean;
   children?: ReactNode;
 }) {
   const { environmentId, selectedFile, currentFolder } = props;
@@ -313,6 +314,7 @@ export const FilesTree = memo(function FilesTree(props: {
             onPickComputer={props.onPickComputer}
             onComputer={props.onOpenHome}
             onCloud={props.onOpenCloud}
+            active={props.panelActive}
           />
         </div>
         <div className="flex items-center gap-1.5">

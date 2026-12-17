@@ -113,6 +113,41 @@ const ALIGNMENT_BORDER = { left: ":--", center: ":-:", right: "--:" } as const;
 let turndown: TurndownService | null = null;
 let turndownLoadPromise: Promise<TurndownService> | null = null;
 
+const TURNDOWN_BASE_ESCAPES: readonly [RegExp, string][] = [
+  [/\\/g, "\\\\"],
+  [/\*/g, "\\*"],
+  [/^-/g, "\\-"],
+  [/^\+ /g, "\\+ "],
+  [/^(=+)/g, "\\$1"],
+  [/^(#{1,6}) /g, "\\$1 "],
+  [/`/g, "\\`"],
+  [/^~~~/g, "\\~~~"],
+  [/\[/g, "\\["],
+  [/\]/g, "\\]"],
+  [/^>/g, "\\>"],
+  [/^(\d+)\. /g, "$1\\. "],
+];
+
+/**
+ * Turndown's default `escape` replaces every `_` with `\_`, turning normal
+ * identifiers like `TYPED_VIA_KEY` or `my_var_name` into `TYPED\_VIA\_KEY`.
+ * CommonMark/GFM never treats intraword underscores as emphasis, so preserve
+ * underscores inside words/identifiers and only escape paired boundary `_..._`.
+ */
+function escapeMarkdownPreservingIdentifiers(raw: string): string {
+  const escaped = TURNDOWN_BASE_ESCAPES.reduce(
+    (accumulator, [pattern, replacement]) => accumulator.replace(pattern, replacement),
+    raw,
+  );
+  return escaped.replace(
+    /(^|[^\p{L}\p{N}])(_{1,2})([^\s_](?:[^\n]*?[^\s_])?)\2(?=$|[^\p{L}\p{N}])/gu,
+    (_match, lead: string, delimiter: string, inner: string) => {
+      const safe = delimiter.length === 2 ? "\\_\\_" : "\\_";
+      return `${lead}${safe}${inner}${safe}`;
+    },
+  );
+}
+
 function configureTurndown(Ctor: typeof TurndownService): TurndownService {
   const service = new Ctor({
     headingStyle: "atx",
@@ -121,6 +156,7 @@ function configureTurndown(Ctor: typeof TurndownService): TurndownService {
     emDelimiter: "*",
     hr: "---",
   });
+  service.escape = escapeMarkdownPreservingIdentifiers;
   service.addRule("strikethrough", {
     filter: ["del", "s", "strike" as keyof HTMLElementTagNameMap],
     replacement: (content) => `~~${content}~~`,

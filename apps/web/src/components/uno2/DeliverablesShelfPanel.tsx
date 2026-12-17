@@ -15,6 +15,7 @@
  */
 import { useNavigate } from "@tanstack/react-router";
 import {
+  ArrowLeftIcon,
   CheckIcon,
   Code2Icon,
   ExternalLinkIcon,
@@ -68,6 +69,116 @@ function kindIcon(kind: DeliverableKind): ReactNode {
   }
 }
 
+const NAMED_HTML_ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+};
+
+/** Decode HTML entities (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&#39;`, `&#x27;`, numeric) in deliverable text. */
+export function decodeDeliverableText(raw: string): string {
+  if (!raw.includes("&")) return raw;
+  return raw.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, ent: string) => {
+    if (ent[0] === "#") {
+      const code =
+        ent[1] === "x" || ent[1] === "X"
+          ? Number.parseInt(ent.slice(2), 16)
+          : Number.parseInt(ent.slice(1), 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : match;
+    }
+    return NAMED_HTML_ENTITIES[ent.toLowerCase()] ?? match;
+  });
+}
+
+export function DeliverableReaderView(props: {
+  readonly item: DeliverableItem;
+  readonly botName: string;
+  readonly monogramBot: { readonly id: string; readonly emoji?: string | null };
+  readonly ago: string | null;
+  readonly busy: boolean;
+  readonly onBack: () => void;
+  readonly onOpenBotChat: (botId: string) => void;
+  readonly onToggleReviewed: (item: DeliverableItem) => void;
+}) {
+  const { item } = props;
+  const title = decodeDeliverableText(item.title);
+  const summary = item.summary ? decodeDeliverableText(item.summary) : "";
+
+  return (
+    <div
+      className="flex min-h-0 flex-1 flex-col bg-background"
+      data-testid={`deliverable-reader-${item.id}`}
+    >
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4 py-2.5">
+        <TextAction
+          onClick={props.onBack}
+          data-testid="deliverable-reader-back"
+          className="gap-1 text-xs text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeftIcon className="size-3.5" />
+          <span>Назад к Готовому</span>
+        </TextAction>
+        <div className="flex items-center gap-2">
+          <TextAction
+            disabled={props.busy}
+            onClick={() => props.onToggleReviewed(item)}
+            data-testid={`deliverable-reader-review-${item.id}`}
+            className="px-1.5 py-1 text-xs"
+          >
+            <CheckIcon className="size-3" />
+            {item.reviewed ? "Снова новое" : "Просмотрено"}
+          </TextAction>
+          <QuietButton
+            onClick={() => props.onOpenBotChat(item.bot_id)}
+            data-testid={`deliverable-reader-chat-${item.id}`}
+            className="h-7 px-2.5 text-xs"
+          >
+            <MessageSquareIcon className="size-3" />
+            Открыть чат с {props.botName}
+          </QuietButton>
+        </div>
+      </div>
+
+      <article className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        <div className="flex items-center gap-2 text-2xs text-muted-foreground">
+          <BotMonogram name={props.botName} bot={props.monogramBot} size="sm" />
+          <span className="inline-flex items-center gap-1 font-medium text-foreground/80">
+            {kindIcon(item.kind)}
+            <span>
+              {DELIVERABLE_KIND_LABELS[item.kind]} · {props.botName}
+            </span>
+          </span>
+          {item.project ? <span className="opacity-75">· {item.project}</span> : null}
+          {props.ago ? <span className="ms-auto tabular-nums">{props.ago}</span> : null}
+        </div>
+
+        <h3 className="mt-3 text-base font-semibold leading-snug text-foreground">{title}</h3>
+
+        {summary ? (
+          <div
+            className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-foreground/90 [overflow-wrap:anywhere]"
+            data-testid="deliverable-reader-body"
+          >
+            {summary}
+          </div>
+        ) : (
+          <p
+            className="mt-3 text-xs leading-relaxed text-muted-foreground"
+            data-testid="deliverable-reader-body"
+          >
+            Подробный текст этого материала находится в переписке с ботом {props.botName}.
+          </p>
+        )}
+      </article>
+    </div>
+  );
+}
+
 /** Pure presentation body of Полка «Готовое» — testable directly without mocks. */
 export function DeliverablesShelfViewBody(props: {
   readonly items: readonly DeliverableItem[];
@@ -76,6 +187,8 @@ export function DeliverablesShelfViewBody(props: {
   readonly onlyUnreviewed: boolean;
   readonly isLoading?: boolean;
   readonly markingId?: string | null;
+  readonly readingItem?: DeliverableItem | null;
+  readonly onCloseReader?: () => void;
   readonly onChangeKind: (kind: DeliverableKind | "all") => void;
   readonly onToggleOnlyUnreviewed: (onlyUnreviewed: boolean) => void;
   readonly onOpenItem: (item: DeliverableItem) => void;
@@ -94,6 +207,31 @@ export function DeliverablesShelfViewBody(props: {
   );
 
   const nowMs = Date.now();
+
+  if (props.readingItem) {
+    const liveItem =
+      props.items.find((candidate) => candidate.id === props.readingItem!.id) ?? props.readingItem;
+    const botProfile = botById.get(liveItem.bot_id);
+    const botName = liveItem.bot_name || botProfile?.name || liveItem.bot_id;
+    const monogramBot = botProfile ?? {
+      id: liveItem.bot_id,
+      emoji: liveItem.bot_emoji ?? null,
+    };
+    const ts = Date.parse(liveItem.updated_at || liveItem.created_at);
+    const ago = Number.isFinite(ts) ? shortAgo(ts, nowMs) : null;
+    return (
+      <DeliverableReaderView
+        item={liveItem}
+        botName={botName}
+        monogramBot={monogramBot}
+        ago={ago}
+        busy={props.markingId === liveItem.id}
+        onBack={() => props.onCloseReader?.()}
+        onOpenBotChat={props.onOpenBotChat}
+        onToggleReviewed={props.onToggleReviewed}
+      />
+    );
+  }
 
   return (
     <div
@@ -208,12 +346,12 @@ export function DeliverablesShelfViewBody(props: {
                       </div>
 
                       <p className="mt-1 text-[0.8125rem] font-medium leading-snug text-foreground">
-                        {item.title}
+                        {decodeDeliverableText(item.title)}
                       </p>
 
                       {item.summary ? (
                         <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                          {item.summary}
+                          {decodeDeliverableText(item.summary)}
                         </p>
                       ) : null}
 
@@ -267,6 +405,7 @@ export function DeliverablesShelfPanel(props: { readonly onCloseOverlay: () => v
   const shelfQuery = useDeliverablesShelf({});
   const markReviewed = useMarkDeliverableReviewed();
   const [markingId, setMarkingId] = useState<string | null>(null);
+  const [readingItem, setReadingItem] = useState<DeliverableItem | null>(null);
 
   const handleOpenItem = (item: DeliverableItem) => {
     if (item.doc_id) {
@@ -280,29 +419,24 @@ export function DeliverablesShelfPanel(props: { readonly onCloseOverlay: () => v
     }
     if (item.url) {
       if (pane && !item.url.startsWith("/v1/")) {
-        pane.openAppTab(makeAppFile({ url: absoluteUrl(item.url), name: item.title }));
+        pane.openAppTab(
+          makeAppFile({ url: absoluteUrl(item.url), name: decodeDeliverableText(item.title) }),
+        );
         props.onCloseOverlay();
-      } else if (/^https?:\/\//i.test(item.url)) {
-        openExternal(item.url);
-      } else {
-        props.onCloseOverlay();
-        void navigate({
-          to: "/bots/$botId",
-          params: { botId: item.bot_id },
-          ...(item.task_id ? { search: { task: item.task_id } } : {}),
-        });
+        return;
       }
-      return;
+      if (/^https?:\/\//i.test(item.url)) {
+        openExternal(item.url);
+        return;
+      }
     }
-    props.onCloseOverlay();
-    void navigate({
-      to: "/bots/$botId",
-      params: { botId: item.bot_id },
-      ...(item.task_id ? { search: { task: item.task_id } } : {}),
-    });
+    // Deliverables without a doc_id or external/app URL (e.g. weekly reports)
+    // open cleanly in the inline reader instead of collapsing the panel to nothing.
+    setReadingItem(item);
   };
 
   const handleOpenBotChat = (botId: string) => {
+    setReadingItem(null);
     props.onCloseOverlay();
     void navigate({ to: "/bots/$botId", params: { botId } });
   };
@@ -323,6 +457,8 @@ export function DeliverablesShelfPanel(props: { readonly onCloseOverlay: () => v
       onlyUnreviewed={onlyUnreviewed}
       isLoading={shelfQuery.isLoading}
       markingId={markingId}
+      readingItem={readingItem}
+      onCloseReader={() => setReadingItem(null)}
       onChangeKind={setActiveKind}
       onToggleOnlyUnreviewed={setOnlyUnreviewed}
       onOpenItem={handleOpenItem}

@@ -72,6 +72,7 @@ import {
   dispatchFlushDocumentBuffers,
   downloadFile,
   filesStatQueryOptions,
+  isFilesEnvironmentOffline,
   recordFileOpened,
 } from "./filesApi";
 import { makeFileSource } from "./fileSource";
@@ -277,6 +278,7 @@ export function FileViewer({
 
   const Icon = FILE_KIND_ICON[kind];
   const hasEntry = entry !== null && source !== null;
+  const envOffline = !hasEntry && isFilesEnvironmentOffline(environmentId);
   const transientStatError = hasEntry && stat.isError;
   const missingFile = !hasEntry && stat.isError && isMissingFileError(stat.error);
 
@@ -451,18 +453,26 @@ export function FileViewer({
         </div>
       ) : null}
       <div className="min-h-0 flex-1">
-        {!hasEntry && stat.isPending ? (
+        {!hasEntry && stat.isPending && !envOffline ? (
           <ViewerLoading />
         ) : !hasEntry ? (
           <ViewerMessage
             kind={kind}
-            title={missingFile ? "This file isn't there anymore" : "Couldn't reach this file"}
+            title={
+              missingFile
+                ? "This file isn't there anymore"
+                : envOffline
+                  ? "Computer is offline or unreachable"
+                  : "Couldn't reach this file"
+            }
             tone="error"
           >
             <p>
-              {stat.error instanceof Error
-                ? stat.error.message
-                : "It may have been moved or deleted."}
+              {envOffline
+                ? "Switch to an online computer or retry once it reconnects."
+                : stat.error instanceof Error
+                  ? stat.error.message
+                  : "It may have been moved or deleted."}
             </p>
             <div className="mt-4 flex items-center justify-center gap-2">
               {!missingFile ? (

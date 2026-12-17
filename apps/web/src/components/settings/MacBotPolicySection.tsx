@@ -23,8 +23,14 @@ import { SettingsRow, SettingsSection } from "./settingsLayout";
 export function MacBotPolicySection(props: {
   readonly record: WorkComputerPolicyRecord;
   readonly label?: string;
+  /**
+   * When the local `ChatRequestsSettingsSection` already renders the main switch
+   * and safety summary on the same page, render only the Allowed Folders section
+   * to avoid showing duplicate Mac bot-access cards.
+   */
+  readonly foldersOnly?: boolean;
 }) {
-  const { record } = props;
+  const { record, foldersOnly = false } = props;
   const label = props.label?.trim() || record.name;
   const update = useUpdateWorkComputerPolicy();
   const [folderDraft, setFolderDraft] = useState("");
@@ -57,22 +63,31 @@ export function MacBotPolicySection(props: {
 
   return (
     <div data-testid="mac-bot-policy-section">
-      <SettingsSection title={`Bot access on ${label}`}>
-        <SettingsRow
-          title={`Allow bots on ${label}`}
-          description="Off by default (double opt-in). General tasks always run in Uno cloud; only bots you also allow in Bot Settings → Access → Computers can run macOS-specific tasks here."
-          control={
-            <Switch
-              checked={record.botExecEnabled}
-              disabled={update.isPending}
-              onCheckedChange={(checked) => save({ botExecEnabled: Boolean(checked) })}
-              aria-label={`Allow bots on ${label}`}
-              data-testid={`mac-bot-exec-toggle-${record.id}`}
-            />
-          }
-        />
+      <SettingsSection
+        title={foldersOnly ? `Allowed folders on ${label}` : `Bot access on ${label}`}
+      >
+        {!foldersOnly ? (
+          <SettingsRow
+            title={`Allow bots on ${label}`}
+            description="Off by default (double opt-in). General tasks always run in Uno cloud; only bots you also allow in Bot Settings → Access → Computers can run macOS-specific tasks here."
+            control={
+              <Switch
+                checked={record.botExecEnabled}
+                disabled={update.isPending}
+                onCheckedChange={(checked) => save({ botExecEnabled: Boolean(checked) })}
+                aria-label={`Allow bots on ${label}`}
+                data-testid={`mac-bot-exec-toggle-${record.id}`}
+              />
+            }
+          />
+        ) : null}
 
-        <div className="border-t border-border/60 px-4 py-3 sm:px-5" data-testid="mac-bot-folders">
+        <div
+          className={
+            foldersOnly ? "px-4 py-3 sm:px-5" : "border-t border-border/60 px-4 py-3 sm:px-5"
+          }
+          data-testid="mac-bot-folders"
+        >
           <div className="text-xs font-medium text-foreground">Allowed folders for bots</div>
           <p className="mt-0.5 text-2xs text-muted-foreground">
             Bots can only work inside these folders on {label}. Everything outside requires
@@ -134,12 +149,14 @@ export function MacBotPolicySection(props: {
           </form>
         </div>
 
-        <MacBotSafetySummary
-          testId={`mac-bot-policy-safety-${record.id}`}
-          {...(record.localPolicy?.alwaysBlocked
-            ? { alwaysBlocked: record.localPolicy.alwaysBlocked }
-            : {})}
-        />
+        {!foldersOnly ? (
+          <MacBotSafetySummary
+            testId={`mac-bot-policy-safety-${record.id}`}
+            {...(record.localPolicy?.alwaysBlocked
+              ? { alwaysBlocked: record.localPolicy.alwaysBlocked }
+              : {})}
+          />
+        ) : null}
       </SettingsSection>
     </div>
   );

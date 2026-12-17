@@ -26,6 +26,7 @@ import {
   resolveEnvironmentHttpTarget,
   type EnvironmentHttpTarget,
 } from "../../environments/http/target";
+import { useSavedEnvironmentRuntimeStore } from "../../environments/runtime/catalog";
 import { resolvePrimaryEnvironmentHttpUrl } from "../../environments/primary/target";
 import {
   PROJECT_UPLOAD_CHUNK_BYTES,
@@ -210,6 +211,34 @@ export function cloudListQueryOptions(
   });
 }
 
+const FILES_RPC_TIMEOUT_MS = 12_000;
+const COMPUTER_OFFLINE_MESSAGE = "Computer is offline or unreachable.";
+
+export function isFilesEnvironmentOffline(environmentId: EnvironmentId | null): boolean {
+  if (environmentId === null) return true;
+  if (isPrimaryEnvironmentId(environmentId)) return false;
+  if (readEnvironmentApi(environmentId) === null) return true;
+  const runtime = useSavedEnvironmentRuntimeStore.getState().byId[environmentId];
+  return runtime?.connectionState === "disconnected" || runtime?.connectionState === "error";
+}
+
+function withFilesRpcTimeout<T>(promise: Promise<T>, timeoutMs = FILES_RPC_TIMEOUT_MS): Promise<T> {
+  if (typeof window === "undefined") return promise;
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(COMPUTER_OFFLINE_MESSAGE)), timeoutMs);
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        window.clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 export function filesApi(environmentId: EnvironmentId | null) {
   if (environmentId === null) throw new Error("The computer isn't connected.");
   return ensureEnvironmentApi(environmentId).files;
@@ -222,10 +251,21 @@ export function filesListQueryOptions(
 ) {
   return queryOptions({
     queryKey: filesQueryKeys.list(environmentId, path, showHidden),
-    queryFn: () => filesApi(environmentId).list({ ...(path ? { path } : {}), showHidden }),
+    queryFn: () => {
+      if (isFilesEnvironmentOffline(environmentId)) {
+        return Promise.reject(new Error(COMPUTER_OFFLINE_MESSAGE));
+      }
+      return withFilesRpcTimeout(
+        filesApi(environmentId).list({ ...(path ? { path } : {}), showHidden }),
+      );
+    },
     enabled: environmentId !== null,
     staleTime: 5_000,
-    retry: 1,
+    retry: (failureCount, error) => {
+      if (failureCount >= 1) return false;
+      const msg = error instanceof Error ? error.message : String(error ?? "");
+      return !/offline|unreachable|not connected|connection lost/i.test(msg);
+    },
     refetchOnWindowFocus: true,
   });
 }
@@ -237,7 +277,14 @@ export function filesSearchQueryOptions(
 ) {
   return queryOptions({
     queryKey: filesQueryKeys.search(environmentId, path, query),
-    queryFn: () => filesApi(environmentId).search({ ...(path ? { path } : {}), query }),
+    queryFn: () => {
+      if (isFilesEnvironmentOffline(environmentId)) {
+        return Promise.reject(new Error(COMPUTER_OFFLINE_MESSAGE));
+      }
+      return withFilesRpcTimeout(
+        filesApi(environmentId).search({ ...(path ? { path } : {}), query }),
+      );
+    },
     enabled: environmentId !== null && query.trim().length > 0,
     staleTime: 10_000,
   });
@@ -246,10 +293,19 @@ export function filesSearchQueryOptions(
 export function filesStatQueryOptions(environmentId: EnvironmentId | null, path: string) {
   return queryOptions({
     queryKey: filesQueryKeys.stat(environmentId, path),
-    queryFn: () => filesApi(environmentId).stat({ path }),
+    queryFn: () => {
+      if (isFilesEnvironmentOffline(environmentId)) {
+        return Promise.reject(new Error(COMPUTER_OFFLINE_MESSAGE));
+      }
+      return withFilesRpcTimeout(filesApi(environmentId).stat({ path }));
+    },
     enabled: environmentId !== null,
     staleTime: 2_000,
-    retry: 1,
+    retry: (failureCount, error) => {
+      if (failureCount >= 1) return false;
+      const msg = error instanceof Error ? error.message : String(error ?? "");
+      return !/offline|unreachable|not connected|connection lost/i.test(msg);
+    },
   });
 }
 

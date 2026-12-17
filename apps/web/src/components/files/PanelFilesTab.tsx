@@ -10,7 +10,13 @@ import { FilesBrowser } from "./FilesView";
 import { usePanelFilesPlace, usePanelFilesStore } from "./filesPanelTab";
 import type { FilesRouteSearch } from "./filesRouteSearch";
 
-export function PanelFilesTab({ file }: { file: PreviewFile }) {
+export function PanelFilesTab({
+  file,
+  active = true,
+}: {
+  file: PreviewFile;
+  active?: boolean;
+}) {
   const { previewLayoutMode, currentChatEnvironmentId } = usePreviewPane();
   const place = usePanelFilesPlace(file.id);
   const setPlace = usePanelFilesStore((state) => state.setPlace);
@@ -26,6 +32,7 @@ export function PanelFilesTab({ file }: { file: PreviewFile }) {
         panel={{
           environmentId: file.environmentId ?? currentChatEnvironmentId,
           wide: previewLayoutMode === "focus",
+          active,
         }}
       />
     </div>

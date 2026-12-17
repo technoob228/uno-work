@@ -566,8 +566,8 @@ export function BotConnectorsSection(props: { readonly bot: BotProfile }) {
     >
       <div className="flex flex-col gap-3 px-5 py-3.5" data-testid="bot-can-use-connectors">
         <p className="text-xs text-muted-foreground" data-testid="bot-connectors-read-draft-hint">
-          Чтение и черновики по умолчанию — отправка, перезапись и удаление только с твоего
-          подтверждения.
+          Read and drafts by default — sending, overwriting, and deleting always ask for your
+          confirmation.
         </p>
 
         {connectedChoices.length > 0 ? (
@@ -610,7 +610,7 @@ export function BotConnectorsSection(props: { readonly bot: BotProfile }) {
                   </span>
                   {choice.multiAccount && choice.isDefault ? (
                     <Badge variant="secondary" size="sm" className="shrink-0">
-                      По умолчанию
+                      Default
                     </Badge>
                   ) : null}
                 </label>
@@ -709,8 +709,8 @@ export function BotComputersSection(props: {
     >
       <div className="flex flex-col gap-2.5 px-5 py-3.5">
         <p className="text-xs text-muted-foreground" data-testid="bot-run-on-cloud">
-          Обычные задачи всегда идут в облаке; Мак используется только для macOS-задач или по твоему
-          прямому запросу.
+          Routine tasks always run in Uno cloud; your Mac is only used for macOS-specific tasks or
+          when you ask directly.
         </p>
 
         <div className="flex flex-col divide-y divide-border/50 rounded-lg border border-border/70">

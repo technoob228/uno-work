@@ -95,6 +95,7 @@ import {
   dispatchFlushDocumentBuffers,
   downloadFile,
   filesApi,
+  isFilesEnvironmentOffline,
   recordFileOpened,
   filesListQueryOptions,
   filesQueryKeys,
@@ -211,6 +212,8 @@ export interface FilesInPanel {
    * is a column: one column at a time, and a file opens as another tab.
    */
   readonly wide: boolean;
+  /** False when hosted in a hidden keep-alive tab so popovers/menus close cleanly. */
+  readonly active?: boolean;
 }
 
 export function FilesBrowser({
@@ -228,11 +231,22 @@ export function FilesBrowser({
   // A link can name a computer that is gone: then Files follows the app's, as without one.
   const pickedComputer =
     computers.find((computer) => computer.environmentId === search.computer)?.environmentId ?? null;
-  const environmentId =
+  const candidateEnvironmentId =
     pickedComputer ??
     (panel
       ? (panel.environmentId ?? activeEnvironmentId ?? primaryEnvironmentId)
       : (activeEnvironmentId ?? primaryEnvironmentId));
+  // Auto-fallback to an online computer when the selected environment is offline/disconnected
+  // (e.g. stale saved box) and no specific file was requested.
+  const fallbackOnlineComputer = computers[0]?.environmentId ?? null;
+  const environmentId =
+    !search.file &&
+    candidateEnvironmentId !== null &&
+    isFilesEnvironmentOffline(candidateEnvironmentId) &&
+    fallbackOnlineComputer !== null
+      ? fallbackOnlineComputer
+      : candidateEnvironmentId;
+  const panelActive = panel?.active ?? true;
   // Every step inside Files stays on the picked computer.
   const setSearch = useCallback(
     (next: FilesRouteSearch) =>
@@ -492,7 +506,7 @@ export function FilesBrowser({
         path={search.file}
         uploads={uploads}
         embedded={splitView}
-        editInline={splitView}
+        editInline
         onUnsavedChange={setViewerUnsaved}
         startEditing={search.file === justCreated}
         onCopyPath={copyPath}
@@ -534,6 +548,7 @@ export function FilesBrowser({
         onOpenHome={() => openFolder(undefined)}
         onOpenCloud={() => setSearch({ cloud: "1" })}
         onPickComputer={pickComputer}
+        panelActive={panelActive}
         onCreate={(kind) =>
           kind === "folder" ? setDialog({ type: "newFolder" }) : void createUntitled(kind)
         }
@@ -553,6 +568,7 @@ export function FilesBrowser({
             prefix={search.prefix ?? ""}
             uploads={uploads}
             narrow={isMobile}
+            panelActive={panelActive}
             onOpenComputer={() => openFolder(undefined)}
             onPickComputer={pickComputer}
             onNavigate={(bucket, prefix) =>
@@ -604,6 +620,8 @@ export function FilesBrowser({
             onOpenFolder={openFolder}
             onPickComputer={pickComputer}
             onOpenFile={pickFile}
+            panelActive={panelActive}
+            onlineComputers={computers}
             uploads={uploads}
             onDialog={setDialog}
             onCreateFile={(kind) => void createUntitled(kind)}
@@ -749,6 +767,8 @@ function FolderBrowser({
   onCreateFile,
   onMoveInto,
   onOpenCloud,
+  panelActive = true,
+  onlineComputers = [],
 }: {
   environmentId: EnvironmentId | null;
   listing: UseQueryResult<FilesListResult>;
@@ -767,6 +787,8 @@ function FolderBrowser({
   onCreateFile: (kind: NewFileKind) => void;
   onMoveInto: (entries: FilesEntry[], destination: string) => void;
   onOpenCloud: () => void;
+  panelActive?: boolean;
+  onlineComputers?: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>;
 }) {
   const queryClient = useQueryClient();
   const [showHidden, setShowHidden] = useState(false);
@@ -1035,6 +1057,7 @@ function FolderBrowser({
             onComputer={() => onOpenFolder(undefined)}
             onCloud={() => onOpenCloud()}
             narrow={narrow}
+            active={panelActive}
           />
           {viewSwitch}
           <span className="flex-1" />
@@ -1162,20 +1185,47 @@ function FolderBrowser({
 
       {/* @container: the columns follow the width of this list, not of the window. */}
       <div ref={listScrollRef} className="@container min-h-0 flex-1 overflow-y-auto">
-        {listing.isPending ? (
+        {listing.isPending && !isFilesEnvironmentOffline(environmentId) ? (
           <div className="flex flex-col gap-2 p-5">
             {Array.from({ length: 6 }, (_, index) => (
               <Skeleton key={index} className="h-10 w-full rounded-lg" />
             ))}
           </div>
-        ) : listing.isError ? (
+        ) : listing.isError || isFilesEnvironmentOffline(environmentId) ? (
           <EmptyState
-            title="Files can't reach this folder"
-            detail={errorText(listing.error)}
+            title={
+              isFilesEnvironmentOffline(environmentId)
+                ? "Computer offline"
+                : "Files can't reach this folder"
+            }
+            detail={
+              isFilesEnvironmentOffline(environmentId)
+                ? "Switch to an online computer or retry once it reconnects."
+                : errorText(listing.error)
+            }
             action={
-              <Button size="sm" variant="outline" onClick={() => onOpenFolder(undefined)}>
-                Go to Home
-              </Button>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {onlineComputers.find((c) => c.environmentId !== environmentId) ? (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      const next = onlineComputers.find((c) => c.environmentId !== environmentId);
+                      if (next) onPickComputer(next.environmentId);
+                    }}
+                  >
+                    Switch to {onlineComputers.find((c) => c.environmentId !== environmentId)!.label}
+                  </Button>
+                ) : null}
+                <Button size="sm" variant="outline" onClick={() => void listing.refetch()}>
+                  <RefreshCwIcon />
+                  Retry
+                </Button>
+                {!isFilesEnvironmentOffline(environmentId) ? (
+                  <Button size="sm" variant="outline" onClick={() => onOpenFolder(undefined)}>
+                    Go to Home
+                  </Button>
+                ) : null}
+              </div>
             }
           />
         ) : trimmedQuery && entries.length === 0 && search.searching ? (

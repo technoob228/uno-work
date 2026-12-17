@@ -126,6 +126,7 @@ import {
 } from "./FinderChrome";
 import { ItemPreview, QuickLook } from "./FinderPreview";
 import { Uno2FilesDialogs, type Files2Dialog } from "./Uno2FilesDialogs";
+import { Uno2FilesOfflineState } from "./Uno2FilesOfflineState";
 import {
   breadcrumbsFor,
   buildPlaces,
@@ -279,13 +280,21 @@ export function Uno2FilesView() {
     () => locationFromSearch(search, lastLocation),
     [lastLocation, search],
   );
-  const location: FinderLocation = useMemo(
-    () =>
-      rawLocation.place === "computer" && !rawLocation.environmentId && hand
-        ? { ...rawLocation, environmentId: hand }
-        : rawLocation,
-    [hand, rawLocation],
-  );
+  const location: FinderLocation = useMemo(() => {
+    if (rawLocation.place !== "computer") return rawLocation;
+    if (!rawLocation.environmentId && hand) {
+      return { ...rawLocation, environmentId: hand };
+    }
+    // If restored from stale lastLocation (no explicit ?computer= or ?file= in URL)
+    // and that saved computer is offline/gone, auto-fallback to an online computer.
+    if (rawLocation.environmentId && !search.computer && !search.file && hand) {
+      const target = computers.find((c) => c.environmentId === rawLocation.environmentId);
+      if (!target || !target.online) {
+        return { place: "computer", environmentId: hand };
+      }
+    }
+    return rawLocation;
+  }, [computers, hand, rawLocation, search.computer, search.file]);
   // Lazy-enable Bot docs N+1 queries only when `docs` place is active or hovered.
   const docsEnabled = location.place === "docs" || docsRequested;
   const docs = useFinderDocs(docsEnabled);
@@ -1134,12 +1143,26 @@ export function Uno2FilesView() {
         ]
       : crumbs.map((crumb) => ({ kind: "crumb" as const, crumb }));
 
+  const selectedComputerRecord = computerEnvironment
+    ? (computers.find((c) => c.environmentId === computerEnvironment) ?? null)
+    : null;
+  const offlineComputerLabel =
+    location.place === "computer" &&
+    computerEnvironment !== null &&
+    (selectedComputerRecord ? !selectedComputerRecord.online : computers.length > 0)
+      ? (selectedComputerRecord?.label ?? "Computer")
+      : null;
+  const onlineFallbackComputer =
+    computers.find((c) => c.online && c.environmentId !== computerEnvironment) ?? null;
+
   const offlineLine =
     location.place === "projects" && project && member && !member.online
       ? `${project.name} is on ${member.environmentLabel}, which is offline.`
       : location.place === "projects" && location.projectKey && !project && projects.length > 0
         ? "This project isn't here anymore."
-        : null;
+        : offlineComputerLabel
+          ? `${offlineComputerLabel} is offline or unreachable.`
+          : null;
 
   const emptyLine = (ref: FolderRef): string => {
     switch (ref.kind) {
@@ -1550,6 +1573,7 @@ export function Uno2FilesView() {
       environmentId={environmentId}
       path={path}
       uploads={uploads}
+      editInline
       onBack={closeFile}
       {...(fileFull ? {} : { onClose: closeFile })}
       onUnsavedChange={setFileUnsaved}
@@ -1692,12 +1716,20 @@ export function Uno2FilesView() {
     }
     if (offlineLine) {
       return (
-        <div
-          className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground"
-          data-testid="files2-folder-state"
-        >
-          {offlineLine}
-        </div>
+        <Uno2FilesOfflineState
+          line={offlineLine}
+          showActions={Boolean(offlineComputerLabel)}
+          fallbackLabel={onlineFallbackComputer?.label ?? null}
+          {...(onlineFallbackComputer
+            ? {
+                onSwitchFallback: () =>
+                  go({ place: "computer", environmentId: onlineFallbackComputer.environmentId }),
+              }
+            : {})}
+          onRetry={() =>
+            void queryClient.invalidateQueries({ queryKey: ["files", "list", computerEnvironment] })
+          }
+        />
       );
     }
     if (effectiveMode === "columns") {

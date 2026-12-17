@@ -226,19 +226,38 @@ export function StepEnvironments(props: {
       </div>
 
       <Uno2Section label="Облачные вычисления" testId="onboarding-ephemeral-section">
-        <ComputePoolBar
-          pool={
-            poolQuery.data ?? {
-              monthly_cu_hours: 120,
-              always_on_reserved_cu_hours: 0,
-              used_cu_hours: 0,
-              free_cu_hours: 120,
-              ephemeral_concurrency_cap: 4,
-              reservations: [],
-              source: "fallback",
-            }
-          }
-        />
+        {poolQuery.isLoading ? (
+          <div className="flex flex-col gap-2 px-5 py-4" data-testid="onboarding-compute-pool-loading">
+            <div className="flex items-center gap-2">
+              <StatusDot tone="ok" />
+              <span className="text-sm font-medium text-foreground">
+                Эфемерные Uno ВМ включены автоматически
+              </span>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Загружаем параметры вычислительного пула…
+            </p>
+          </div>
+        ) : poolQuery.data && poolQuery.data.source === "live" ? (
+          <ComputePoolBar pool={poolQuery.data} />
+        ) : (
+          <div
+            className="flex flex-col gap-2.5 px-5 py-4"
+            data-testid="onboarding-compute-pool-unavailable"
+          >
+            <div className="flex items-center gap-2">
+              <StatusDot tone="ok" />
+              <span className="text-sm font-medium text-foreground">
+                Эфемерные Uno ВМ включены автоматически
+              </span>
+            </div>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Для сборки, тестов и фоновых задач боты поднимают чистые облачные ВМ по требованию и
+              сами гасят их после завершения. Детализация CU-часов сейчас недоступна — она появится
+              в Настройках, когда сервер обновит баланс пула.
+            </p>
+          </div>
+        )}
       </Uno2Section>
 
       <Uno2Section
@@ -287,10 +306,12 @@ export function StepEnvironments(props: {
                     <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
                       <Checkbox
                         checked={checked}
-                        disabled={!comp.environmentId}
+                        disabled={!comp.environmentId || comp.status !== "online"}
                         onCheckedChange={(val) => toggleScan(comp.id, Boolean(val))}
                       />
-                      <span>Учитывать в автонастройке</span>
+                      <span>
+                        {comp.status === "online" ? "Учитывать в автонастройке" : "Офлайн"}
+                      </span>
                     </label>
                   }
                 />
@@ -318,10 +339,12 @@ export function StepEnvironments(props: {
                     <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
                       <Checkbox
                         checked={checked}
-                        disabled={!comp.environmentId}
+                        disabled={!comp.environmentId || comp.status !== "online"}
                         onCheckedChange={(val) => toggleScan(comp.id, Boolean(val))}
                       />
-                      <span>Учитывать в автонастройке</span>
+                      <span>
+                        {comp.status === "online" ? "Учитывать в автонастройке" : "Офлайн"}
+                      </span>
                     </label>
                   }
                 />

@@ -218,16 +218,21 @@ export function useOnboardingWizard(options: {
             signal: controller.signal,
             onProgress: (ev) => {
               if (controller.signal.aborted) return;
+              const isReady = Boolean(ev.done) || ev.stage === "ready";
               setAutoSetup((prev) => ({
                 ...prev,
                 stage:
                   ev.stage === "projects"
                     ? "selecting_projects"
-                    : ev.done
+                    : isReady
                       ? "ready"
                       : "synthesizing",
                 message: ev.message ?? prev.message,
-                pct: typeof ev.pct === "number" ? Math.max(prev.pct, ev.pct) : prev.pct,
+                pct: isReady
+                  ? 100
+                  : typeof ev.pct === "number"
+                    ? Math.max(prev.pct, Math.min(100, Math.round(ev.pct)))
+                    : prev.pct,
               }));
             },
           },

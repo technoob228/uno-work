@@ -74,7 +74,7 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
   const hours = aiHoursSummary({ subscription, balance });
   const unoAiReady = Boolean(
     hours !== null ||
-    (balance && balance.balanceUsd > 0) ||
+    (balance && (balance.balanceUsd > 0 || balance.aiBalanceUsd > 0)) ||
     subscription?.status === "active" ||
     subscription?.status === "trialing" ||
     !reachable,
@@ -114,7 +114,7 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
   const scanTargets = useMemo<readonly ScanEnvironmentTarget[]>(() => {
     const idSet = new Set(selectedScanEnvIds);
     return computers.flatMap((c): ScanEnvironmentTarget[] => {
-      if (!idSet.has(c.id) || !c.environmentId) return [];
+      if (!idSet.has(c.id) || !c.environmentId || c.status !== "online") return [];
       return [
         {
           id: c.id,

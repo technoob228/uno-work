@@ -14,7 +14,12 @@
  */
 import { QueryClientContext } from "@tanstack/react-query";
 import { MoreHorizontalIcon } from "lucide-react";
-import { type ButtonHTMLAttributes, type ReactNode, useContext } from "react";
+import {
+  type ButtonHTMLAttributes,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  useContext,
+} from "react";
 
 import { SIDEBAR_SECTION_LABEL_CLASS } from "../../blocks/sidebarRow";
 import { isElectron } from "../../env";
@@ -170,14 +175,19 @@ export function Uno2Row(props: {
   readonly variant?: "list" | "setting";
   /** Allow long trailing text (e.g. model + subscription name) to take remaining width and wrap cleanly instead of truncating. */
   readonly wrapTrailing?: boolean;
-  readonly className?: string;
+  readonly onClick?: ((event: ReactMouseEvent<HTMLDivElement>) => void) | undefined;
+  readonly className?: string | undefined;
   readonly children?: ReactNode;
 }) {
   const setting = props.variant === "setting";
   const wrapTrailing = props.wrapTrailing === true;
   const TitleTag = setting ? "h3" : "div";
   return (
-    <div data-testid={props.testId} className={cn("px-5 py-3.5", props.className)}>
+    <div
+      data-testid={props.testId}
+      onClick={props.onClick}
+      className={cn("px-5 py-3.5", props.className)}
+    >
       <div
         className={cn(
           "flex gap-3.5",

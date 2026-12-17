@@ -245,6 +245,7 @@ export function CloudBrowser({
   embedded,
   onShare,
   narrow = false,
+  panelActive = true,
 }: {
   environmentId: EnvironmentId | null;
   bucketId: number | null;
@@ -253,6 +254,7 @@ export function CloudBrowser({
   onNavigate: (bucketId: number | null, prefix: string) => void;
   onOpenComputer: () => void;
   onPickComputer?: ((environmentId: EnvironmentId) => void) | undefined;
+  panelActive?: boolean;
   /** Inside another app (Uno Drive): its own leading control, a name for the root. */
   embedded?: { readonly rootLabel: string; readonly leading?: React.ReactNode };
   /** A phone or the panel's column: names of buttons give way to the path. */
@@ -368,6 +370,7 @@ export function CloudBrowser({
             onComputer={onOpenComputer}
             onCloud={() => onNavigate(null, "")}
             narrow={narrow}
+            active={panelActive}
           />
         )}
         <nav

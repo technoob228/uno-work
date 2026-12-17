@@ -14,7 +14,8 @@ import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2Icon, KeyRoundIcon, PlusIcon, SparklesIcon } from "lucide-react";
 import { useState } from "react";
 
-import { aiHoursSummary, formatAiMinutes } from "../../../account/aiHours";
+import type { AccountBalance, AccountSubscription } from "../../../account/accountOverview";
+import { type AiHoursSummary, aiHoursSummary, formatAiMinutes } from "../../../account/aiHours";
 import { formatUsd } from "../../../account/billingModel";
 import { planAccount } from "../../../uno2/aiSetup.logic";
 import { useYourAi } from "../../../uno2/useAiSetup";
@@ -30,6 +31,37 @@ export interface StepConnectAiReadiness {
   readonly canContinue: boolean;
 }
 
+export function formatUnoAiStatusLine(input: {
+  readonly hours: AiHoursSummary | null;
+  readonly balance: AccountBalance | null;
+  readonly subscription: AccountSubscription | null;
+}): string {
+  const { hours, balance, subscription } = input;
+  const activeUsd =
+    balance && balance.aiBalanceUsd > 0
+      ? balance.aiBalanceUsd
+      : balance && balance.balanceUsd > 0
+        ? balance.balanceUsd
+        : 0;
+  const hasActivePlan =
+    subscription?.status === "active" || subscription?.status === "trialing";
+
+  if (hours) {
+    if (hours.unlimited) return "Включён в тариф · безлимитное AI-время";
+    if (hours.leftMinutes !== null && hours.leftMinutes > 0) {
+      return `Включён в тариф · осталось ${formatAiMinutes(hours.leftMinutes)}`;
+    }
+    if (activeUsd > 0) return `Готово · баланс ${formatUsd(activeUsd)}`;
+    if (hours.fastUnlimited) return "Включён в тариф · Fast безлимитный";
+    if (hasActivePlan) return "Включён в ваш тариф Uno";
+    return "Готово";
+  }
+
+  if (activeUsd > 0) return `Готово · баланс ${formatUsd(activeUsd)}`;
+  if (hasActivePlan) return "Включён в ваш тариф Uno";
+  return "Доступен на вашем аккаунте Uno";
+}
+
 export function StepConnectAi(props: { readonly readiness: StepConnectAiReadiness }) {
   const nowMs = useNowTick();
   const yourAi = useYourAi(nowMs);
@@ -40,15 +72,7 @@ export function StepConnectAi(props: { readonly readiness: StepConnectAiReadines
 
   const [dialogChoice, setDialogChoice] = useState<ConnectChoice | null>(null);
 
-  const unoAiLine = hours
-    ? hours.unlimited
-      ? "Включён в тариф · безлимитное AI-время"
-      : hours.leftMinutes !== null
-        ? `Включён в тариф · осталось ${formatAiMinutes(hours.leftMinutes)}`
-        : "Включён в ваш тариф Uno"
-    : balance && balance.balanceUsd > 0
-      ? `Доступно · баланс ${formatUsd(balance.balanceUsd)}`
-      : "Доступен на вашем аккаунте Uno";
+  const unoAiLine = formatUnoAiStatusLine({ hours, balance, subscription });
 
   const hasClaude = yourAi.plans.some((p) => p.family === "claude" && p.state === "ready");
   const hasChatgpt = yourAi.plans.some((p) => p.family === "chatgpt" && p.state === "ready");

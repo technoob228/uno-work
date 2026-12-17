@@ -1,10 +1,12 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vitest";
 
+import { EnvironmentHttpError } from "../../environments/http/target";
 import {
   fetchComputePoolState,
   parseComputePoolResponse,
   parseSseEvents,
+  resetUnsupportedScanEnvironmentsForTests,
   scanAuthorizedEnvironments,
   synthesizeOnboardingProposal,
 } from "./onboardingClient";
@@ -104,6 +106,31 @@ describe("Onboarding client & contract", () => {
     expect(parsed?.reservations.map((r) => r.name)).toEqual(["uno-work"]);
   });
 
+  it("parses the live /api/v1/compute/pool contract fields (monthly_pool_cu_hours, ephemeral_used_cu_hours, reserved_cu_hours)", () => {
+    const parsed = parseComputePoolResponse({
+      monthly_pool_cu_hours: 2000,
+      always_on_reserved_cu_hours: 730,
+      ephemeral_used_cu_hours: 142.3,
+      free_cu_hours: 1127.7,
+      ephemeral_running: 3,
+      ephemeral_concurrency_cap: 15,
+      reservations: [
+        { box_id: 101, name: "harness-box", vcpu: 1, ram_mb: 1024, cu: 1, reserved_cu_hours: 730 },
+        { box_id: 395, name: "uno-work", vcpu: 2, ram_mb: 4096, cu: 2, reserved_cu_hours: 730 },
+      ],
+    });
+    expect(parsed).not.toBeNull();
+    expect(parsed?.source).toBe("live");
+    expect(parsed?.monthly_cu_hours).toBe(2000);
+    expect(parsed?.always_on_reserved_cu_hours).toBe(730);
+    expect(parsed?.used_cu_hours).toBe(142.3);
+    expect(parsed?.free_cu_hours).toBe(1127.7);
+    expect(parsed?.ephemeral_concurrency_cap).toBe(15);
+    expect(parsed?.reservations).toEqual([
+      { box_id: 395, name: "uno-work", cu_hours_per_month: 730, always_on: true },
+    ]);
+  });
+
   it("returns calm fallback Compute Pool state when account transport is unavailable", async () => {
     const pool = await fetchComputePoolState({
       alwaysOnNames: ["uno-work"],
@@ -156,6 +183,35 @@ describe("Onboarding client & contract", () => {
     );
     expect(failing.manifests).toHaveLength(0);
     expect(failing.skippedCount).toBe(1);
+
+    // Unsupported daemon (HTTP 404) → skips cleanly and caches so subsequent scans do not spam 404s
+    resetUnsupportedScanEnvironmentsForTests();
+    const env404Target = {
+      id: "cloud-404",
+      environmentId: "env-cloud-404" as EnvironmentId,
+      label: "Legacy Box",
+      kind: "cloud_vm" as const,
+    };
+    const fetch404 = vi.fn(async () => {
+      throw new EnvironmentHttpError(404, "Not Found", env404Target.environmentId);
+    });
+    const first404 = await scanAuthorizedEnvironments(
+      [env404Target],
+      { read_cli_history: true, scan_projects: true },
+      { fetchEnvJson: fetch404 },
+    );
+    expect(first404.manifests).toHaveLength(0);
+    expect(first404.skippedCount).toBe(1);
+    expect(fetch404).toHaveBeenCalledTimes(1);
+
+    const second404 = await scanAuthorizedEnvironments(
+      [env404Target],
+      { read_cli_history: true, scan_projects: true },
+      { fetchEnvJson: fetch404 },
+    );
+    expect(second404.skippedCount).toBe(1);
+    expect(fetch404).toHaveBeenCalledTimes(1);
+    resetUnsupportedScanEnvironmentsForTests();
   });
 
   it("detects missing subscriptions only for providers with >= 5 sessions not connected", () => {

@@ -5,9 +5,14 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { AwaySummary, DeliverableItem } from "../../uno2/proactive/proactiveContract";
 import type { AccountSharedBoard, BotProfile } from "../../uno2/types";
+import { Menu } from "../ui/menu";
 import { SharedBoardViewBody } from "./BotSharedBoardPanel";
-import { DeliverablesShelfViewBody } from "./DeliverablesShelfPanel";
-import { FocusModeToggleView } from "./FocusModeToggle";
+import {
+  decodeDeliverableText,
+  DeliverableReaderView,
+  DeliverablesShelfViewBody,
+} from "./DeliverablesShelfPanel";
+import { FocusModeMenuItems, FocusModeToggleView } from "./FocusModeToggle";
 import {
   PROACTIVE_REASSURANCE_TEXT,
   ProactivitySettingsSection,
@@ -83,6 +88,71 @@ describe("Wave 2 Proactivity & Deliverables UI", () => {
     expect(onHtml).toContain('aria-pressed="true"');
     expect(onHtml).toContain("58 мин");
     expect(onHtml).not.toMatch(SIDE_STRIPE_RE);
+
+    // Base UI error #31 regression: MenuGroupLabel MUST be wrapped in MenuGroup when rendered.
+    const menuHtml = renderToStaticMarkup(
+      <Menu defaultOpen>
+        <FocusModeMenuItems active onSelect={() => undefined} />
+      </Menu>,
+    );
+    expect(menuHtml).toContain('data-slot="menu-group"');
+    expect(menuHtml).toContain('data-slot="menu-label"');
+    expect(menuHtml).toContain("На 1 час");
+    expect(menuHtml).toContain("Выключить Фокус");
+  });
+
+  it("decodes HTML entities in deliverables and renders inline report reader when doc_id/url are absent", () => {
+    expect(decodeDeliverableText("Gemini &amp; Git &lt;v2&gt; &quot;OK&quot; &#39;ok&#x27;")).toBe(
+      `Gemini & Git <v2> "OK" 'ok'`,
+    );
+
+    const reportItem: DeliverableItem = {
+      id: "dlv-report",
+      kind: "report",
+      bot_id: "uno-main",
+      bot_name: "Uno",
+      title: "Отчёт: Gemini &amp; Git",
+      summary: "Ключевые изменения &amp; итоги недели &quot;Wave 2&quot;",
+      source: "task_artifact",
+      created_at: "2026-12-16T10:00:00Z",
+      reviewed: false,
+    };
+
+    const shelfHtml = renderWithQuery(
+      <DeliverablesShelfViewBody
+        items={[reportItem]}
+        bots={BOTS}
+        activeKind="all"
+        onlyUnreviewed={false}
+        onChangeKind={() => undefined}
+        onToggleOnlyUnreviewed={() => undefined}
+        onOpenItem={() => undefined}
+        onOpenBotChat={() => undefined}
+        onToggleReviewed={() => undefined}
+      />,
+    );
+    // React escapes `&` to `&amp;` once in HTML; double-encoded `&amp;amp;` would indicate raw entity text.
+    expect(shelfHtml).not.toContain("&amp;amp;");
+    expect(shelfHtml).not.toContain("&amp;quot;");
+    expect(shelfHtml).toContain("Отчёт: Gemini &amp; Git");
+
+    const readerHtml = renderWithQuery(
+      <DeliverableReaderView
+        item={reportItem}
+        botName="Uno"
+        monogramBot={{ id: "uno-main", emoji: "🧭" }}
+        ago="5 мин назад"
+        busy={false}
+        onBack={() => undefined}
+        onOpenBotChat={() => undefined}
+        onToggleReviewed={() => undefined}
+      />,
+    );
+    expect(readerHtml).toContain('data-testid="deliverable-reader-dlv-report"');
+    expect(readerHtml).toContain('data-testid="deliverable-reader-back"');
+    expect(readerHtml).toContain("Открыть чат с Uno");
+    expect(readerHtml).not.toContain("&amp;amp;");
+    expect(readerHtml).not.toMatch(SIDE_STRIPE_RE);
   });
 
   it("renders DeliverablesShelfViewBody with kind filters and applies kind filtering cleanly", () => {
