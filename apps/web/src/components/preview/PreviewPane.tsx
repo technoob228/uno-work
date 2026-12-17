@@ -47,6 +47,7 @@ import { BotSharedBoardPanel } from "../uno2/BotSharedBoardPanel";
 import { BotDocNativeBody, BotDocPathBar } from "./BotDocPreview";
 import { BrowserViews } from "./BrowserPane";
 import { CodeFileView } from "./CodeFileView";
+import { ComputerFileLocator } from "./ComputerFileLocator";
 import { LiveBrowserView } from "./LiveBrowserView";
 import { PanelLauncher } from "./PanelLauncher";
 import { PanelTabStrip } from "./PanelTabStrip";
@@ -244,19 +245,23 @@ function Body({ file, isActive }: { readonly file: PreviewFile; readonly isActiv
     );
   }
 
-  // Computer files: always read from disk and open directly editable via DocumentBufferStore.
+  // Computer files: always read from disk and open directly editable via DocumentBufferStore,
+  // from the computer that has the file (a pin or a link may name another one).
   if (file.path && effectiveEnvironmentId) {
-    const fileWithEnv =
-      file.environmentId === effectiveEnvironmentId
-        ? file
-        : { ...file, environmentId: effectiveEnvironmentId };
     return (
-      <ComputerFileBody
+      <ComputerFileLocator
         key={file.id}
-        file={fileWithEnv}
+        file={file}
         environmentId={effectiveEnvironmentId}
-        sourceView={sourceView}
-        isActive={isActive}
+        render={(environmentId) => (
+          <ComputerFileBody
+            key={`${file.id}:${environmentId}`}
+            file={file.environmentId === environmentId ? file : { ...file, environmentId }}
+            environmentId={environmentId}
+            sourceView={sourceView}
+            isActive={isActive}
+          />
+        )}
       />
     );
   }
@@ -868,142 +873,142 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
           (isAppTab(active) || isBrowserTab(active) || isLiveBrowserTab(active)) ? (
             <PreviewPinButton file={active} className="relative me-1 shrink-0" />
           ) : null}
-        {sheet ? (
-          fullScreenTarget ? (
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              onClick={openFullScreen}
-              aria-label="Open full screen"
-              title="Open full screen — leave the chat and give this the whole window"
-              data-testid="preview-open-full-screen"
-              className="relative shrink-0"
-            >
-              <ExpandIcon />
-            </Button>
-          ) : null
-        ) : chatDockOn ? (
-          <>
-            {fullScreenTarget &&
-            (fullScreenTarget.type === "files" || fullScreenTarget.type === "file") ? (
+          {sheet ? (
+            fullScreenTarget ? (
               <Button
-                size="xs"
+                size="icon-sm"
                 variant="ghost"
                 onClick={openFullScreen}
                 aria-label="Open full screen"
-                title="Open in full-screen Files"
-                data-testid="panel-files-expand"
-                className="relative shrink-0 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                title="Open full screen — leave the chat and give this the whole window"
+                data-testid="preview-open-full-screen"
+                className="relative shrink-0"
               >
-                <ExpandIcon className="size-3.5" />
-                <span className="hidden @xs/panelhead:inline">Full screen</span>
+                <ExpandIcon />
               </Button>
-            ) : (
+            ) : null
+          ) : chatDockOn ? (
+            <>
+              {fullScreenTarget &&
+              (fullScreenTarget.type === "files" || fullScreenTarget.type === "file") ? (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={openFullScreen}
+                  aria-label="Open full screen"
+                  title="Open in full-screen Files"
+                  data-testid="panel-files-expand"
+                  className="relative shrink-0 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  <ExpandIcon className="size-3.5" />
+                  <span className="hidden @xs/panelhead:inline">Full screen</span>
+                </Button>
+              ) : (
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  onClick={togglePreviewLayoutMode}
+                  aria-label={isFocusMode ? "Exit full screen" : "Full screen"}
+                  title={
+                    isFocusMode ? "Exit full screen" : "Full screen — the chat stays at the bottom"
+                  }
+                  className="relative shrink-0"
+                >
+                  {isFocusMode ? <Minimize2Icon /> : <Maximize2Icon />}
+                </Button>
+              )}
+              {fullScreenTarget ? (
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label="More ways to open"
+                        title="More ways to open"
+                        data-testid="preview-open-full-screen-menu"
+                        className="relative -ml-1 w-4 shrink-0 sm:w-4"
+                      />
+                    }
+                  >
+                    <ChevronDownIcon className="size-3" />
+                  </MenuTrigger>
+                  <MenuPopup align="end">
+                    <MenuItem onClick={togglePreviewLayoutMode}>
+                      {isFocusMode ? <Minimize2Icon /> : <Maximize2Icon />}
+                      {isFocusMode ? "Exit full screen" : "Full screen with the chat"}
+                    </MenuItem>
+                    <MenuItem onClick={openFullScreen} data-testid="preview-open-full-screen">
+                      <ExpandIcon />
+                      {fullScreenTarget.type === "app"
+                        ? "Open as an app — leave the chat"
+                        : "Open in Files — leave the chat"}
+                    </MenuItem>
+                  </MenuPopup>
+                </Menu>
+              ) : null}
+            </>
+          ) : (
+            <>
+              {fullScreenTarget ? (
+                <Button
+                  size={
+                    fullScreenTarget.type === "files" || fullScreenTarget.type === "file"
+                      ? "xs"
+                      : "icon-xs"
+                  }
+                  variant="ghost"
+                  onClick={openFullScreen}
+                  aria-label="Open full screen"
+                  title="Open full screen — move to Files"
+                  data-testid={
+                    fullScreenTarget.type === "files" || fullScreenTarget.type === "file"
+                      ? "panel-files-expand"
+                      : "preview-open-full-screen"
+                  }
+                  className="relative shrink-0 gap-1 text-xs"
+                >
+                  <ExpandIcon className="size-3.5" />
+                  {fullScreenTarget.type === "files" || fullScreenTarget.type === "file" ? (
+                    <span className="hidden sm:inline">Full screen</span>
+                  ) : null}
+                </Button>
+              ) : null}
               <Button
                 size="icon-xs"
                 variant="ghost"
                 onClick={togglePreviewLayoutMode}
-                aria-label={isFocusMode ? "Exit full screen" : "Full screen"}
-                title={
-                  isFocusMode ? "Exit full screen" : "Full screen — the chat stays at the bottom"
-                }
+                aria-label={isFocusMode ? "Show sidebar" : "Focus preview"}
+                title={isFocusMode ? "Show sidebar" : "Focus preview"}
                 className="relative shrink-0"
               >
                 {isFocusMode ? <Minimize2Icon /> : <Maximize2Icon />}
               </Button>
-            )}
-            {fullScreenTarget ? (
-              <Menu>
-                <MenuTrigger
-                  render={
-                    <Button
-                      size="icon-xs"
-                      variant="ghost"
-                      aria-label="More ways to open"
-                      title="More ways to open"
-                      data-testid="preview-open-full-screen-menu"
-                      className="relative -ml-1 w-4 shrink-0 sm:w-4"
-                    />
-                  }
-                >
-                  <ChevronDownIcon className="size-3" />
-                </MenuTrigger>
-                <MenuPopup align="end">
-                  <MenuItem onClick={togglePreviewLayoutMode}>
-                    {isFocusMode ? <Minimize2Icon /> : <Maximize2Icon />}
-                    {isFocusMode ? "Exit full screen" : "Full screen with the chat"}
-                  </MenuItem>
-                  <MenuItem onClick={openFullScreen} data-testid="preview-open-full-screen">
-                    <ExpandIcon />
-                    {fullScreenTarget.type === "app"
-                      ? "Open as an app — leave the chat"
-                      : "Open in Files — leave the chat"}
-                  </MenuItem>
-                </MenuPopup>
-              </Menu>
-            ) : null}
-          </>
-        ) : (
-          <>
-            {fullScreenTarget ? (
-              <Button
-                size={
-                  fullScreenTarget.type === "files" || fullScreenTarget.type === "file"
-                    ? "xs"
-                    : "icon-xs"
-                }
-                variant="ghost"
-                onClick={openFullScreen}
-                aria-label="Open full screen"
-                title="Open full screen — move to Files"
-                data-testid={
-                  fullScreenTarget.type === "files" || fullScreenTarget.type === "file"
-                    ? "panel-files-expand"
-                    : "preview-open-full-screen"
-                }
-                className="relative shrink-0 gap-1 text-xs"
-              >
-                <ExpandIcon className="size-3.5" />
-                {fullScreenTarget.type === "files" || fullScreenTarget.type === "file" ? (
-                  <span className="hidden sm:inline">Full screen</span>
-                ) : null}
-              </Button>
-            ) : null}
+            </>
+          )}
+          {sheet || (unoWorkV2 && botCornerClaimed && !isFocusMode) ? null : (
             <Button
               size="icon-xs"
               variant="ghost"
-              onClick={togglePreviewLayoutMode}
-              aria-label={isFocusMode ? "Show sidebar" : "Focus preview"}
-              title={isFocusMode ? "Show sidebar" : "Focus preview"}
+              onClick={() => setOpen(false)}
+              aria-label="Close panel"
               className="relative shrink-0"
             >
-              {isFocusMode ? <Minimize2Icon /> : <Maximize2Icon />}
+              <XIcon />
             </Button>
-          </>
-        )}
-        {sheet || (unoWorkV2 && botCornerClaimed && !isFocusMode) ? null : (
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            onClick={() => setOpen(false)}
-            aria-label="Close panel"
-            className="relative shrink-0"
-          >
-            <XIcon />
-          </Button>
-        )}
-        {unoWorkV2 && !sheet && !isFocusMode && paneVisible ? (
-          <>
-            {botCornerClaimed ? (
-              <span aria-hidden className="mx-1.5 h-4 w-px shrink-0 bg-border" />
-            ) : null}
-            <div
-              ref={handleCornerSlotRef}
-              data-testid="panel-corner-slot"
-              className="no-drag flex shrink-0 items-center gap-1 empty:hidden"
-            />
-          </>
-        ) : null}
+          )}
+          {unoWorkV2 && !sheet && !isFocusMode && paneVisible ? (
+            <>
+              {botCornerClaimed ? (
+                <span aria-hidden className="mx-1.5 h-4 w-px shrink-0 bg-border" />
+              ) : null}
+              <div
+                ref={handleCornerSlotRef}
+                data-testid="panel-corner-slot"
+                className="no-drag flex shrink-0 items-center gap-1 empty:hidden"
+              />
+            </>
+          ) : null}
         </div>
       </header>
       {paneVisible &&
@@ -1026,10 +1031,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
         style={isFocusMode ? { paddingBottom: `var(${CHAT_DOCK_INSET_VAR}, 0px)` } : undefined}
       >
         {showBotReview ? (
-          <BotSharedBoardPanel
-            returnLabel={underlyingTab?.name}
-            onClose={handleCloseReview}
-          />
+          <BotSharedBoardPanel returnLabel={underlyingTab?.name} onClose={handleCloseReview} />
         ) : null}
         {showLauncher ? (
           <PanelLauncher
@@ -1055,7 +1057,9 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
               data-preview-keepalive={tab.id}
               aria-hidden={!isCurrent}
               className={
-                isCurrent ? "h-full min-h-0 w-full min-w-0 overflow-hidden" : "hidden overflow-hidden"
+                isCurrent
+                  ? "h-full min-h-0 w-full min-w-0 overflow-hidden"
+                  : "hidden overflow-hidden"
               }
             >
               <Body file={tab} isActive={isCurrent} />
