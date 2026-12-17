@@ -128,7 +128,10 @@ import { TeamRpcLayer } from "./team/wsHandlers.ts";
 import { PullRequestsRpcLayer } from "./pullRequests/wsHandlers.ts";
 import { TerminalManager } from "./terminal/Services/Manager.ts";
 import { WorkspaceEntries } from "./workspace/Services/WorkspaceEntries.ts";
-import { WorkspaceFileSystem } from "./workspace/Services/WorkspaceFileSystem.ts";
+import {
+  WorkspaceFileConflictError,
+  WorkspaceFileSystem,
+} from "./workspace/Services/WorkspaceFileSystem.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import { WorkspacePathOutsideRootError } from "./workspace/Services/WorkspacePaths.ts";
 import { WorkspaceService } from "./workspaceRegistry/WorkspaceService.ts";
@@ -2415,6 +2418,13 @@ const makeWsRpcLayer = (
             WS_METHODS.projectsWriteFile,
             workspaceFileSystem.writeFile(input).pipe(
               Effect.mapError((cause) => {
+                if (Schema.is(WorkspaceFileConflictError)(cause)) {
+                  return new ProjectWriteFileError({
+                    message: cause.message,
+                    code: cause.code,
+                    conflict: cause.conflict,
+                  });
+                }
                 const message = Schema.is(WorkspacePathOutsideRootError)(cause)
                   ? "Workspace file path must stay within the project root."
                   : isDiskFullError(cause)

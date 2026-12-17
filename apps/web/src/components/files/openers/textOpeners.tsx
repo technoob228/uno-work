@@ -1,33 +1,65 @@
 /**
  * Text-like files: markdown reads as a document, text and code with syntax
- * colours; all of them (plus web pages) edit in the browser with ⌘S / Ctrl+S.
+ * colours; all of them (plus web pages) edit natively with 800ms autosave,
+ * crash-proof local draft recovery, and instant ⌘S / Ctrl+S flush.
  * Markdown edits as the document it reads as, or — the person's switch — as
- * code with a live preview next to it; HTML as source with a live preview.
+ * code with a debounced live preview next to it; HTML as source with a
+ * debounced live preview.
  */
-import { CodeIcon, ColumnsIcon, FileTextIcon, Loader2Icon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CodeIcon, ColumnsIcon, FileTextIcon } from "lucide-react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import {
+  captureDocumentSnapshot,
+  flushDocument,
+  markDocumentDirtyPending,
+  openDocumentBuffer,
+  receiveExternalDocumentContent,
+  registerDocumentSaver,
+  registerDocumentSnapshot,
+  setDocumentViewport,
+  updateDocumentDraft,
+  useDocumentBufferStore,
+  isOfflineLikeError,
+} from "../../../documentBuffer/documentBufferStore";
+import { fsDocId } from "../../../documentBuffer/draftJournal";
+import {
+  DocumentConflictBanner,
+  DocumentStatusPill,
+} from "../../../documentBuffer/DocumentStatusPill";
 import { fileEditorOwnsSave } from "../../../lib/editableFocus";
 import { cn } from "../../../lib/utils";
 import { CodeFileView } from "../../preview/CodeFileView";
 import { Button } from "../../ui/button";
-import { toastManager } from "../../ui/toast";
 import type { FileEditorProps, FileOpener, FileViewProps } from "../fileOpeners";
 import { useFileText } from "../fileSource";
 import { Paper, ViewerLoading, ViewerMessage, viewerErrorText } from "./common";
-import {
-  MarkdownDocumentEditor,
-  type MarkdownDocumentEditorHandle,
-} from "./MarkdownDocumentEditor";
+import type { MarkdownDocumentEditorHandle } from "./MarkdownDocumentEditor";
 import {
   MARKDOWN_EDIT_MODE_KEY,
   type MarkdownEditMode,
+  extractYamlFrontmatter,
   parseMarkdownEditMode,
 } from "./markdownDocumentEdit";
 
+const LazyMarkdownDocumentEditor = lazy(() =>
+  import("./MarkdownDocumentEditor").then((mod) => ({ default: mod.MarkdownDocumentEditor })),
+);
+
 const TEXT_MAX_BYTES = 10 * 1024 * 1024;
+const MD_PREVIEW_DEBOUNCE_MS = 150;
+const HTML_PREVIEW_DEBOUNCE_MS = 300;
 
 const markdownComponents: Components = {
   a({ href, children, ...rest }) {
@@ -72,7 +104,8 @@ export function normalizeMarkdownForDisplay(markdown: string): string {
 }
 
 export function MarkdownDocument({ markdown }: { markdown: string }) {
-  const normalized = useMemo(() => normalizeMarkdownForDisplay(markdown), [markdown]);
+  const { body } = useMemo(() => extractYamlFrontmatter(markdown), [markdown]);
+  const normalized = useMemo(() => normalizeMarkdownForDisplay(body), [body]);
   return (
     <div className="preview-markdown">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
@@ -82,10 +115,21 @@ export function MarkdownDocument({ markdown }: { markdown: string }) {
   );
 }
 
+function useDebouncedPreviewValue(value: string, delayMs: number, enabled: boolean): string {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    if (!enabled) return;
+    if (debounced === value) return;
+    const timer = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [debounced, delayMs, enabled, value]);
+  return useDeferredValue(debounced);
+}
+
 function MarkdownView({ source }: FileViewProps) {
   const { data, error, isPending } = useFileText(source, { keepPrevious: true });
   if (isPending && data === undefined) return <ViewerLoading />;
-  if (error) {
+  if (error && data === undefined) {
     return (
       <ViewerMessage kind="markdown" title="Couldn't open this file" tone="error">
         {viewerErrorText(error)}
@@ -97,7 +141,7 @@ function MarkdownView({ source }: FileViewProps) {
     <div className="h-full overflow-y-auto bg-muted/30">
       <Paper>
         {text.trim().length === 0 ? (
-          <p className="text-muted-foreground">This document is empty. Press Edit to write.</p>
+          <p className="italic text-muted-foreground">Empty document</p>
         ) : (
           <MarkdownDocument markdown={text} />
         )}
@@ -109,7 +153,7 @@ function MarkdownView({ source }: FileViewProps) {
 function TextView({ source }: FileViewProps) {
   const { data, error, isPending } = useFileText(source, { keepPrevious: true });
   if (isPending && data === undefined) return <ViewerLoading />;
-  if (error) {
+  if (error && data === undefined) {
     return (
       <ViewerMessage kind={source.kind} title="Couldn't open this file" tone="error">
         {viewerErrorText(error)}
@@ -121,9 +165,13 @@ function TextView({ source }: FileViewProps) {
     return (
       <div className="h-full overflow-y-auto bg-muted/30">
         <Paper>
-          <pre className="font-sans text-[15px] leading-relaxed whitespace-pre-wrap break-words text-foreground">
-            {text || "This file is empty."}
-          </pre>
+          {text.length === 0 ? (
+            <p className="italic text-muted-foreground">Empty file</p>
+          ) : (
+            <pre className="font-sans text-sm leading-relaxed whitespace-pre-wrap break-words text-foreground">
+              {text}
+            </pre>
+          )}
         </Paper>
       </div>
     );
@@ -144,94 +192,138 @@ function readMarkdownEditMode(): MarkdownEditMode {
 }
 
 function TextEditor({ source, onClose, onDirtyChange }: FileEditorProps) {
-  // The shell may keep this editor open after a save (Files → Tree edits in
-  // place): the text loaded before stays on screen while the saved version loads.
+  const docId = fsDocId(source.environmentId, source.path);
   const { data, error, isPending } = useFileText(source, { keepPrevious: true });
-  const [draft, setDraft] = useState<string | null>(null);
-  // What was just saved, until the file is read back: the draft is clean against it.
-  const [savedText, setSavedText] = useState<string | null>(null);
-  useEffect(() => setSavedText(null), [data]);
-  // The document view is typed into directly: it is rendered once from the
-  // text first loaded and must not be re-rendered under the person's caret
-  // when the file is read back after a save.
-  const [loadedText, setLoadedText] = useState<string | null>(null);
-  if (loadedText === null && data !== undefined) setLoadedText(data);
-  const [saving, setSaving] = useState(false);
+  const buffer = useDocumentBufferStore((state) => state.entries[docId]);
+
   const withPreview = source.kind === "markdown" || source.kind === "html";
   const [showPreview, setShowPreview] = useState(withPreview);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  // Markdown: the document itself by default, its code when the person switched to it.
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const isMarkdown = source.kind === "markdown";
   const [markdownMode, setMarkdownMode] = useState<MarkdownEditMode>(readMarkdownEditMode);
   const asDocument = isMarkdown && markdownMode === "document";
-  // What the document view is rendered from: the file, or the code as it stood at the switch.
-  const [documentBase, setDocumentBase] = useState<{ markdown: string; version: number } | null>(
-    null,
-  );
+  const [docSwitchVersion, setDocSwitchVersion] = useState(0);
   const documentRef = useRef<MarkdownDocumentEditorHandle | null>(null);
 
-  const value = draft ?? data ?? "";
-  const dirty = draft !== null && draft !== (savedText ?? data);
+  // Sync loaded file content into the unified DocumentBufferStore.
+  const initializedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (data === undefined) return;
+    if (initializedRef.current !== docId) {
+      initializedRef.current = docId;
+      openDocumentBuffer({
+        docId,
+        kind: "file",
+        content: data,
+        environmentId: source.environmentId,
+        path: source.path,
+      });
+    } else {
+      receiveExternalDocumentContent(docId, { content: data });
+    }
+  }, [data, docId, source.environmentId, source.path]);
+
+  // Register saver for autosave + ⌘S + lifecycle flushes.
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
+  useEffect(() => {
+    return registerDocumentSaver(docId, async ({ content }) => {
+      try {
+        await sourceRef.current.save(content);
+        return { ok: true, savedContent: content };
+      } catch (saveError) {
+        return {
+          ok: false,
+          kind: isOfflineLikeError(saveError) ? "offline" : "error",
+          message: viewerErrorText(saveError),
+        };
+      }
+    });
+  }, [docId]);
+
+  // Register synchronous snapshot reader for uncontrolled MarkdownDocumentEditor.
+  useEffect(() => {
+    if (!asDocument) return;
+    return registerDocumentSnapshot(docId, () => documentRef.current?.read() ?? null);
+  }, [asDocument, docId]);
+
+  // Flush synchronously when leaving this editor / switching files.
+  useEffect(() => {
+    return () => {
+      void flushDocument(docId, { reason: "text-editor-unmount" });
+    };
+  }, [docId]);
+
+  // Restore scroll position when returning to this document.
+  useEffect(() => {
+    const el = asDocument ? scrollContainerRef.current : textareaRef.current;
+    const savedScrollTop = useDocumentBufferStore.getState().entries[docId]?.scrollTop ?? 0;
+    if (!el || savedScrollTop <= 0) return;
+    if (el.scrollTop === 0) {
+      el.scrollTop = savedScrollTop;
+    }
+  }, [asDocument, docId]);
+
+  const value = buffer?.draftContent ?? data ?? "";
+  const dirty = buffer?.dirty ?? false;
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
-  const save = useCallback(async () => {
-    // ⌘S with nothing to save does nothing (it used to close the editor).
-    if (!dirty || saving) return;
-    setSaving(true);
-    try {
-      await source.save(value);
-      setSavedText(value);
-      toastManager.add({ type: "success", title: "Saved", description: source.name });
-      onDirtyChange(false);
-      onClose(true);
-    } catch (saveError) {
-      toastManager.add({
-        type: "error",
-        title: "Couldn't save",
-        description: viewerErrorText(saveError),
-      });
-    } finally {
-      setSaving(false);
-    }
-  }, [dirty, onClose, onDirtyChange, saving, source, value]);
+  const saveRef = useRef<() => Promise<void>>(async () => undefined);
+  saveRef.current = async () => {
+    await flushDocument(docId, { reason: "manual-cmd-s" });
+  };
 
+  // Stable keydown listener — never re-bound on keystrokes.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "s") return;
       if (event.shiftKey || event.altKey || !fileEditorOwnsSave()) return;
       event.preventDefault();
-      void save();
+      void saveRef.current();
     };
-    // Capture: nothing on the way down may take it first, or the browser's Save Page opens.
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [save]);
+  }, []);
 
   useEffect(() => {
-    if (!isPending) textareaRef.current?.focus();
-  }, [isPending]);
+    if (!isPending && !asDocument) textareaRef.current?.focus();
+  }, [asDocument, isPending]);
 
-  const switchMarkdownMode = (mode: MarkdownEditMode) => {
-    if (mode === markdownMode) return;
-    // The draft is always the markdown as it stands; the document re-renders from it.
-    if (mode === "document") {
-      setDocumentBase((current) => ({ markdown: value, version: (current?.version ?? 0) + 1 }));
-    }
-    setMarkdownMode(mode);
-    try {
-      window.localStorage.setItem(MARKDOWN_EDIT_MODE_KEY, mode);
-    } catch {
-      // Storage is off: the choice holds for this editor only.
-    }
-  };
+  const switchMarkdownMode = useCallback(
+    (mode: MarkdownEditMode) => {
+      if (mode === markdownMode) return;
+      if (markdownMode === "document") {
+        // Synchronously capture live contentEditable edits before unmounting Document mode.
+        captureDocumentSnapshot(docId);
+      } else {
+        setDocSwitchVersion((v) => v + 1);
+      }
+      setMarkdownMode(mode);
+      try {
+        window.localStorage.setItem(MARKDOWN_EDIT_MODE_KEY, mode);
+      } catch {
+        // Storage unavailable; keep mode for this session.
+      }
+    },
+    [docId, markdownMode],
+  );
+
+  // Skip computing split preview completely when in Document mode!
+  const previewActive = withPreview && !asDocument && showPreview;
+  const debouncedPreviewText = useDebouncedPreviewValue(
+    value,
+    source.kind === "html" ? HTML_PREVIEW_DEBOUNCE_MS : MD_PREVIEW_DEBOUNCE_MS,
+    previewActive,
+  );
 
   const preview = useMemo(() => {
-    if (!showPreview) return null;
+    if (!previewActive) return null;
     if (source.kind === "markdown") {
       return (
         <div className="h-full overflow-y-auto bg-muted/30">
           <Paper>
-            <MarkdownDocument markdown={value} />
+            <MarkdownDocument markdown={debouncedPreviewText} />
           </Paper>
         </div>
       );
@@ -239,15 +331,16 @@ function TextEditor({ source, onClose, onDirtyChange }: FileEditorProps) {
     return (
       <iframe
         title="Preview"
-        srcDoc={value}
+        srcDoc={debouncedPreviewText}
         sandbox="allow-scripts"
         className="h-full w-full border-0 bg-white"
       />
     );
-  }, [showPreview, source.kind, value]);
+  }, [debouncedPreviewText, previewActive, source.kind]);
 
-  if (isPending) return <ViewerLoading />;
-  if (error) {
+  // Never unmount a live/dirty editor on background refetch errors!
+  if (isPending && data === undefined && !buffer) return <ViewerLoading />;
+  if (error && data === undefined && !buffer) {
     return (
       <ViewerMessage kind={source.kind} title="Couldn't open this file" tone="error">
         {viewerErrorText(error)}
@@ -255,17 +348,17 @@ function TextEditor({ source, onClose, onDirtyChange }: FileEditorProps) {
     );
   }
 
+  const handleClose = () => {
+    void flushDocument(docId, { reason: "close-editor" }).finally(() => {
+      onClose(true);
+    });
+  };
+
   return (
-    <div data-file-editor className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-2">
-        <span className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span
-            className={cn("size-1.5 rounded-full", dirty ? "bg-warning" : "bg-success")}
-            aria-hidden
-          />
-          {dirty ? "Unsaved changes" : "All changes saved"}
-          <span className="hidden sm:inline">· ⌘S to save</span>
-        </span>
+    <div data-file-editor="true" className="flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-1.5">
+        <DocumentStatusPill docId={docId} />
+        <span className="hidden text-xs text-muted-foreground sm:inline">Auto-saves · ⌘S</span>
         <span className="flex-1" />
         {isMarkdown ? (
           <span className="flex items-center gap-0.5 rounded-lg border border-border p-0.5">
@@ -293,7 +386,7 @@ function TextEditor({ source, onClose, onDirtyChange }: FileEditorProps) {
         ) : null}
         {withPreview && !asDocument ? (
           <Button
-            size="sm"
+            size="xs"
             variant={showPreview ? "secondary" : "ghost"}
             onClick={() => setShowPreview((current) => !current)}
           >
@@ -301,25 +394,30 @@ function TextEditor({ source, onClose, onDirtyChange }: FileEditorProps) {
             Preview
           </Button>
         ) : null}
-        <Button size="sm" variant="outline" onClick={() => onClose(false)} disabled={saving}>
-          Cancel
-        </Button>
-        <Button size="sm" onClick={() => void save()} disabled={saving || !dirty}>
-          {saving ? <Loader2Icon className="animate-spin" /> : null}
-          Save
+        <Button size="xs" variant="ghost" onClick={handleClose}>
+          Done
         </Button>
       </div>
+      <DocumentConflictBanner docId={docId} />
       {asDocument ? (
-        <div className="min-h-0 flex-1 overflow-y-auto bg-muted/30">
+        <div
+          ref={scrollContainerRef}
+          onScroll={(event) =>
+            setDocumentViewport(docId, { scrollTop: event.currentTarget.scrollTop })
+          }
+          className="min-h-0 flex-1 overflow-y-auto bg-muted/30"
+        >
           <Paper>
-            <MarkdownDocumentEditor
-              key={documentBase?.version ?? 0}
-              ref={documentRef}
-              markdown={documentBase?.markdown ?? loadedText ?? data ?? ""}
-              onInput={() => setDraft(documentRef.current?.read() ?? value)}
-              label={`Contents of ${source.name}`}
-              autoFocus
-            />
+            <Suspense fallback={<ViewerLoading />}>
+              <LazyMarkdownDocumentEditor
+                key={`${docId}:${buffer?.externalRevision ?? 0}:${docSwitchVersion}`}
+                ref={documentRef}
+                markdown={value}
+                onInput={() => markDocumentDirtyPending(docId)}
+                label={`Contents of ${source.name}`}
+                autoFocus
+              />
+            </Suspense>
           </Paper>
         </div>
       ) : (
@@ -327,18 +425,21 @@ function TextEditor({ source, onClose, onDirtyChange }: FileEditorProps) {
           <textarea
             ref={textareaRef}
             value={value}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => updateDocumentDraft(docId, event.target.value)}
+            onScroll={(event) =>
+              setDocumentViewport(docId, { scrollTop: event.currentTarget.scrollTop })
+            }
             spellCheck={source.kind === "markdown" || source.kind === "text"}
             aria-label={`Contents of ${source.name}`}
             className={cn(
-              "h-full min-w-0 flex-1 resize-none border-0 bg-background p-4 text-[13px] leading-relaxed text-foreground outline-none",
+              "h-full min-w-0 flex-1 resize-none border-0 bg-background p-4 text-[0.8125rem] leading-relaxed text-foreground outline-none",
               source.kind === "text" || source.kind === "markdown"
-                ? "font-sans text-[15px]"
+                ? "font-sans text-sm"
                 : "font-mono",
-              showPreview && preview ? "border-r border-border" : "",
+              previewActive && preview ? "border-r border-border" : "",
             )}
           />
-          {showPreview && preview ? (
+          {previewActive && preview ? (
             <div className="hidden min-w-0 flex-1 md:block">{preview}</div>
           ) : null}
         </div>

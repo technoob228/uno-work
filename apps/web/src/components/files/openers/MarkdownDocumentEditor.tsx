@@ -2,6 +2,15 @@
  * A markdown file edited as the document it reads as: the rendered markdown,
  * editable in place. What it writes back, and why block by block, is in
  * `markdownDocumentEdit.ts`.
+ *
+ * Performance & reliability guarantees:
+ * - Initial markdown is frozen per mount so background refetches never trigger
+ *   React `removeChild` crashes against mutated `contentEditable` DOM.
+ * - Per-keystroke work is O(1): dirty blocks are tracked via a lightweight
+ *   `MutationObserver` + caret block tracking; Turndown serialization runs only
+ *   on explicit `read()` (debounced autosave / flush / mode switch).
+ * - `refreshTools()` is coalesced into a single `requestAnimationFrame` callback.
+ * - YAML frontmatter is preserved verbatim outside the editable tree.
  */
 import {
   BoldIcon,
@@ -40,6 +49,8 @@ import { cn } from "../../../lib/utils";
 import {
   type MarkdownEditedBlock,
   type MarkdownSourceBlock,
+  extractYamlFrontmatter,
+  preloadTurndown,
   serializeEditedMarkdown,
 } from "./markdownDocumentEdit";
 import {
@@ -103,16 +114,20 @@ function rehypeSourceOffsets() {
 }
 
 /**
- * Rendered once per source: after that the DOM belongs to the person typing
+ * Rendered once per mount: after that the DOM belongs to the person typing
  * in it, and React must not touch it again.
  */
-const FrozenDocument = memo(function FrozenDocument({ markdown }: { markdown: string }) {
-  return (
-    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSourceOffsets]}>
-      {markdown}
-    </ReactMarkdown>
-  );
-});
+const FrozenDocument = memo(
+  function FrozenDocument({ markdown }: { markdown: string }) {
+    return (
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSourceOffsets]}>
+        {markdown}
+      </ReactMarkdown>
+    );
+  },
+  // Never re-reconcile after initial mount — remount via `key` to load a new document.
+  () => true,
+);
 
 /**
  * How a block reads: its tag and what is inside. The tag counts — a paragraph
@@ -295,6 +310,14 @@ function pastePlainText(event: ClipboardEvent<HTMLDivElement>) {
   if (text.length > 0) document.execCommand("insertText", false, text);
 }
 
+function topLevelChildOf(root: HTMLElement, target: Node | null): Node | null {
+  let current: Node | null = target;
+  while (current && current.parentNode !== root) {
+    current = current.parentNode;
+  }
+  return current && current.parentNode === root ? current : null;
+}
+
 export function MarkdownDocumentEditor(props: {
   /** The source the document is rendered from; to render another, remount (`key`). */
   readonly markdown: string;
@@ -302,19 +325,54 @@ export function MarkdownDocumentEditor(props: {
   readonly autoFocus?: boolean;
   readonly className?: string;
   readonly label: string;
+  readonly placeholder?: string;
   readonly ref?: Ref<MarkdownDocumentEditorHandle>;
 }) {
-  const { markdown } = props;
+  // Freeze initial markdown for the lifetime of this mounted instance so a parent
+  // refetch can never reconcile React children over mutated `contentEditable` DOM.
+  const [initialSplit] = useState(() => extractYamlFrontmatter(props.markdown));
+  const { frontmatter, body: frozenBody } = initialSplit;
+
   const rootRef = useRef<HTMLDivElement | null>(null);
   const blocksRef = useRef<ReadonlyArray<MarkdownSourceBlock>>([]);
+  const dirtyNodesRef = useRef<Set<Node>>(new Set());
+  const observerRef = useRef<MutationObserver | null>(null);
+  const hasMutatedRef = useRef(false);
+  const [isEmpty, setIsEmpty] = useState(() => frozenBody.trim().length === 0);
 
-  // Before the person can type: remember each block's source and how it reads now.
+  // Warm the lazy Turndown serializer in the background so autosave / flush is instant.
+  useEffect(() => {
+    void preloadTurndown().catch(() => undefined);
+  }, []);
+
+  const recordMutations = useCallback((records: ReadonlyArray<MutationRecord>) => {
+    const root = rootRef.current;
+    if (!root || records.length === 0) return;
+    hasMutatedRef.current = true;
+    const dirty = dirtyNodesRef.current;
+    for (const record of records) {
+      if (record.target === root) {
+        for (const added of Array.from(record.addedNodes)) {
+          dirty.add(added);
+        }
+      } else {
+        const top = topLevelChildOf(root, record.target);
+        if (top) dirty.add(top);
+      }
+    }
+  }, []);
+
+  // Before the person can type: remember each block's source offsets and attach MutationObserver.
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
     freeCheckboxes(root);
     // New lines are paragraphs, as markdown has them (the browser's own choice is a bare <div>).
-    document.execCommand("defaultParagraphSeparator", false, "p");
+    try {
+      document.execCommand("defaultParagraphSeparator", false, "p");
+    } catch {
+      // jsdom or restricted environments may not implement execCommand.
+    }
     const blocks: MarkdownSourceBlock[] = [];
     for (const child of Array.from(root.children)) {
       if (!(child instanceof HTMLElement)) continue;
@@ -329,19 +387,52 @@ export function MarkdownDocumentEditor(props: {
       blocks.push({ start, end, html: blockSignature(child) });
     }
     blocksRef.current = blocks;
+    dirtyNodesRef.current.clear();
+    hasMutatedRef.current = false;
+
     // An empty document still needs a line to type on.
     if (root.children.length === 0) {
       const line = document.createElement("p");
       line.append(document.createElement("br"));
       root.append(line);
     }
+
+    if (typeof MutationObserver !== "undefined") {
+      const observer = new MutationObserver(recordMutations);
+      observer.observe(root, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ["checked", "href", "class", "start"],
+      });
+      observerRef.current = observer;
+    }
+
     if (props.autoFocus) root.focus();
+
+    return () => {
+      observerRef.current?.disconnect();
+      observerRef.current = null;
+    };
+    // Intentionally mount-only for this frozen instance; remount with `key` to switch documents.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [markdown]);
+  }, []);
 
   const read = useCallback((): string => {
     const root = rootRef.current;
-    if (!root) return markdown;
+    if (!root) return `${frontmatter}${frozenBody}`;
+    const observer = observerRef.current;
+    if (observer) {
+      recordMutations(observer.takeRecords());
+    }
+    // Zero-cost fast path: untouched document returns original source byte-for-byte.
+    if (!hasMutatedRef.current && dirtyNodesRef.current.size === 0) {
+      return `${frontmatter}${frozenBody}`;
+    }
+
+    const dirtyNodes = dirtyNodesRef.current;
+    const useObserverFastPath = observer !== null;
     const edited: MarkdownEditedBlock[] = [];
     for (const node of Array.from(root.childNodes)) {
       if (node.nodeType === Node.TEXT_NODE) {
@@ -352,41 +443,90 @@ export function MarkdownDocumentEditor(props: {
         continue;
       }
       if (!(node instanceof HTMLElement) || node.dataset.mdGenerated !== undefined) continue;
-      const index = node.dataset.mdBlock === undefined ? null : Number(node.dataset.mdBlock);
-      edited.push({
-        index: index === null || Number.isNaN(index) ? null : index,
-        innerHtml: blockSignature(node),
-        outerHtml: serializableHtml(node),
-      });
+      const rawIndex = node.dataset.mdBlock === undefined ? null : Number(node.dataset.mdBlock);
+      const index = rawIndex === null || Number.isNaN(rawIndex) ? null : rawIndex;
+      if (useObserverFastPath && index !== null && !dirtyNodes.has(node)) {
+        // Untouched top-level block: skip innerHTML/outerHTML DOM serialization completely.
+        edited.push({
+          index,
+          innerHtml: "",
+          outerHtml: "",
+          untouched: true,
+        });
+      } else {
+        edited.push({
+          index,
+          innerHtml: blockSignature(node),
+          outerHtml: serializableHtml(node),
+        });
+      }
     }
-    return serializeEditedMarkdown({ source: markdown, blocks: blocksRef.current, edited });
-  }, [markdown]);
+    const serializedBody = serializeEditedMarkdown({
+      source: frozenBody,
+      blocks: blocksRef.current,
+      edited,
+    });
+    return `${frontmatter}${serializedBody}`;
+  }, [frontmatter, frozenBody, recordMutations]);
 
   useImperativeHandle(props.ref, () => ({ read }), [read]);
 
-  const { onInput } = props;
+  const onInputRef = useRef(props.onInput);
+  onInputRef.current = props.onInput;
   const [tools, setTools] = useState<DocumentToolState | null>(null);
   // The link's address is typed in the toolbar: the selection it is for waits here.
   const [linkDraft, setLinkDraft] = useState<string | null>(null);
   const linkRange = useRef<Range | null>(null);
+  const toolsRafRef = useRef<number | null>(null);
 
-  const refreshTools = useCallback(() => {
-    const root = rootRef.current;
-    if (!root) return;
-    const next = readDocumentToolState(root);
-    // Out of the document (the link field, another pane): the tools keep what they showed.
-    if (next) setTools((current) => (sameToolState(current, next) ? current : next));
+  const scheduleRefreshTools = useCallback(() => {
+    if (toolsRafRef.current !== null) return;
+    if (typeof requestAnimationFrame === "undefined") {
+      const root = rootRef.current;
+      if (!root) return;
+      const next = readDocumentToolState(root);
+      if (next) setTools((current) => (sameToolState(current, next) ? current : next));
+      return;
+    }
+    toolsRafRef.current = requestAnimationFrame(() => {
+      toolsRafRef.current = null;
+      const root = rootRef.current;
+      if (!root) return;
+      const next = readDocumentToolState(root);
+      // Out of the document (the link field, another pane): the tools keep what they showed.
+      if (next) setTools((current) => (sameToolState(current, next) ? current : next));
+    });
   }, []);
 
   useEffect(() => {
-    document.addEventListener("selectionchange", refreshTools);
-    return () => document.removeEventListener("selectionchange", refreshTools);
-  }, [refreshTools]);
+    document.addEventListener("selectionchange", scheduleRefreshTools);
+    return () => {
+      document.removeEventListener("selectionchange", scheduleRefreshTools);
+      if (toolsRafRef.current !== null && typeof cancelAnimationFrame !== "undefined") {
+        cancelAnimationFrame(toolsRafRef.current);
+        toolsRafRef.current = null;
+      }
+    };
+  }, [scheduleRefreshTools]);
+
+  const markCaretBlockDirty = useCallback(() => {
+    hasMutatedRef.current = true;
+    const root = rootRef.current;
+    if (!root) return;
+    const sel = typeof window !== "undefined" ? window.getSelection() : null;
+    if (sel?.anchorNode && root.contains(sel.anchorNode)) {
+      const top = topLevelChildOf(root, sel.anchorNode);
+      if (top) dirtyNodesRef.current.add(top);
+    }
+    const emptyNow = (root.textContent ?? "").trim().length === 0;
+    setIsEmpty((prev) => (prev === emptyNow ? prev : emptyNow));
+  }, []);
 
   const changed = useCallback(() => {
-    refreshTools();
-    onInput();
-  }, [onInput, refreshTools]);
+    markCaretBlockDirty();
+    scheduleRefreshTools();
+    onInputRef.current();
+  }, [markCaretBlockDirty, scheduleRefreshTools]);
 
   const openLink = useCallback(() => {
     const root = rootRef.current;
@@ -472,16 +612,21 @@ export function MarkdownDocumentEditor(props: {
     if (!(target instanceof HTMLInputElement) || target.type !== "checkbox") return;
     if (target.checked) target.setAttribute("checked", "");
     else target.removeAttribute("checked");
+    const root = rootRef.current;
+    if (root) {
+      const top = topLevelChildOf(root, target);
+      if (top) dirtyNodesRef.current.add(top);
+    }
     changed();
   };
 
   return (
-    <>
+    <div data-file-editor="true" className="relative">
       <div
         role="toolbar"
         aria-label="Formatting"
         data-testid="markdown-document-tools"
-        className="sticky top-2 z-10 mb-4 flex flex-wrap items-center gap-0.5 rounded-lg border border-border bg-card/95 p-1 shadow-sm backdrop-blur"
+        className="sticky top-2 z-10 mb-3 flex flex-wrap items-center gap-0.5 rounded-lg border border-border bg-card/95 p-1 shadow-sm backdrop-blur"
       >
         {linkDraft === null ? (
           TOOL_GROUPS.map((group, index) => (
@@ -551,23 +696,49 @@ export function MarkdownDocumentEditor(props: {
           </form>
         )}
       </div>
-      <div
-        ref={rootRef}
-        contentEditable
-        suppressContentEditableWarning
-        role="textbox"
-        aria-multiline
-        aria-label={props.label}
-        spellCheck
-        onInput={onEditorInput}
-        onKeyDown={onEditorKeyDown}
-        onClick={onEditorClick}
-        onPaste={pastePlainText}
-        data-testid="markdown-document-editor"
-        className={cn("preview-markdown min-h-full outline-none", props.className)}
-      >
-        <FrozenDocument markdown={markdown} />
+      {frontmatter.length > 0 ? (
+        <details
+          data-testid="markdown-frontmatter"
+          className="mb-3 rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
+        >
+          <summary className="cursor-pointer select-none font-medium text-foreground/80">
+            Frontmatter
+          </summary>
+          <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap font-mono text-2xs text-muted-foreground">
+            {frontmatter.trim()}
+          </pre>
+        </details>
+      ) : null}
+      <div className="relative">
+        {isEmpty ? (
+          <div
+            aria-hidden
+            className={cn(
+              "pointer-events-none absolute inset-x-0 top-0 select-none text-sm text-muted-foreground/60",
+              props.className,
+            )}
+          >
+            {props.placeholder ?? "Start writing…"}
+          </div>
+        ) : null}
+        <div
+          ref={rootRef}
+          contentEditable
+          suppressContentEditableWarning
+          role="textbox"
+          aria-multiline
+          aria-label={props.label}
+          spellCheck
+          onInput={onEditorInput}
+          onKeyDown={onEditorKeyDown}
+          onClick={onEditorClick}
+          onPaste={pastePlainText}
+          data-testid="markdown-document-editor"
+          className={cn("preview-markdown min-h-full outline-none", props.className)}
+        >
+          <FrozenDocument markdown={frozenBody} />
+        </div>
       </div>
-    </>
+    </div>
   );
 }

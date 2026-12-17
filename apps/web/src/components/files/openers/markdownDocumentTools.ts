@@ -175,21 +175,49 @@ function newCheckbox(): HTMLInputElement {
   return box;
 }
 
-/** Every item of a to-do list has its box (Enter makes a new item without one). */
-export function ensureTaskCheckboxes(root: HTMLElement): void {
+function ensureListItemCheckbox(item: HTMLLIElement, selection: Selection | null): void {
+  item.classList.add("task-list-item");
+  if (isTaskItem(item)) return;
+  const caretAtStart =
+    selection !== null &&
+    selection.isCollapsed &&
+    item.contains(selection.anchorNode) &&
+    caretOffsetIn(item, selection) === 0;
+  const space = document.createTextNode(" ");
+  item.prepend(newCheckbox(), space);
+  // The caret stood at the item's start: typing goes after the box, not before it.
+  if (caretAtStart) selection.collapse(space, 1);
+}
+
+/**
+ * Every item of a to-do list has its box (Enter makes a new item without one).
+ * When called during typing with a live selection inside `root`, only inspects
+ * the active task list near the caret instead of scanning the whole document.
+ */
+export function ensureTaskCheckboxes(root: HTMLElement, options?: { fullScan?: boolean }): void {
+  const selection = typeof window !== "undefined" ? window.getSelection() : null;
+  if (
+    !options?.fullScan &&
+    selection &&
+    selection.rangeCount > 0 &&
+    root.contains(selection.anchorNode)
+  ) {
+    const activeList = closestIn(root, selection.anchorNode, "ul.contains-task-list");
+    if (!activeList) return;
+    const activeItem = closestIn(activeList, selection.anchorNode, "li") as HTMLLIElement | null;
+    if (activeItem && activeItem.parentElement === activeList) {
+      ensureListItemCheckbox(activeItem, selection);
+      const prev = activeItem.previousElementSibling;
+      if (prev instanceof HTMLLIElement) ensureListItemCheckbox(prev, selection);
+      return;
+    }
+    for (const child of Array.from(activeList.children)) {
+      if (child instanceof HTMLLIElement) ensureListItemCheckbox(child, selection);
+    }
+    return;
+  }
   for (const item of root.querySelectorAll<HTMLLIElement>("ul.contains-task-list > li")) {
-    item.classList.add("task-list-item");
-    if (isTaskItem(item)) continue;
-    const selection = window.getSelection();
-    const caretAtStart =
-      selection !== null &&
-      selection.isCollapsed &&
-      item.contains(selection.anchorNode) &&
-      caretOffsetIn(item, selection) === 0;
-    const space = document.createTextNode(" ");
-    item.prepend(newCheckbox(), space);
-    // The caret stood at the item's start: typing goes after the box, not before it.
-    if (caretAtStart) selection.collapse(space, 1);
+    ensureListItemCheckbox(item, selection);
   }
 }
 
@@ -375,7 +403,7 @@ function changeBlock(root: HTMLElement, kind: DocumentBlockKind): void {
     if (target === "bullet" && current === "todo") return;
     if (target === "todo" && current === "bullet") {
       list.classList.add("contains-task-list");
-      ensureTaskCheckboxes(root);
+      ensureTaskCheckboxes(root, { fullScan: true });
       return;
     }
     document.execCommand(current === "numbered" ? "insertOrderedList" : "insertUnorderedList");
@@ -404,7 +432,7 @@ function changeBlock(root: HTMLElement, kind: DocumentBlockKind): void {
       const made = closestIn(root, window.getSelection()?.anchorNode ?? null, "li")?.parentElement;
       if (!made) return;
       made.classList.add("contains-task-list");
-      ensureTaskCheckboxes(root);
+      ensureTaskCheckboxes(root, { fullScan: true });
       return;
     }
     case "code":

@@ -2,15 +2,20 @@
  * Builds the `FileSource` an opener works with, plus the hooks viewers use to
  * get at a file's bytes, text or a loadable URL.
  */
-import { FILES_RAW_ROUTE_PATH, type EnvironmentId, type FilesEntry } from "@t3tools/contracts";
+import type { EnvironmentId, FilesEntry } from "@t3tools/contracts";
 import { keepPreviousData, useQuery, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import { isPrimaryEnvironmentId } from "../../environments/http/target";
-import { resolvePrimaryEnvironmentHttpUrl } from "../../environments/primary/target";
 import type { FileSource } from "./fileOpeners";
-import { fileKindOf } from "./fileTypes";
-import { filesQueryKeys, readFileBytes, saveFile } from "./filesApi";
+import { dirname, fileKindOf } from "./fileTypes";
+import {
+  buildPrimaryRawFileUrl,
+  filesQueryKeys,
+  invalidateFileMutation,
+  readFileBytes,
+  saveFile,
+} from "./filesApi";
 
 /** Kinds whose bytes the browser can stream straight from the daemon. */
 const STREAMABLE = new Set(["image", "pdf", "video", "audio"]);
@@ -41,10 +46,7 @@ export function makeFileSource(input: {
     getUrl: async (mimeType) => {
       if (isPrimaryEnvironmentId(environmentId) && STREAMABLE.has(kind)) {
         // Same machine as the page: let the browser stream it (Range, no copy).
-        const url = resolvePrimaryEnvironmentHttpUrl(FILES_RAW_ROUTE_PATH, {
-          path: entry.path,
-          v: entry.modifiedAt,
-        });
+        const url = buildPrimaryRawFileUrl(entry.path, { v: entry.modifiedAt });
         return { url, release: () => undefined };
       }
       const url = URL.createObjectURL(new Blob([await readBytes()], { type: mimeType }));
@@ -52,18 +54,18 @@ export function makeFileSource(input: {
     },
     save: async (contents) => {
       await saveFile(environmentId, entry.path, contents);
-      await queryClient.invalidateQueries({ queryKey: filesQueryKeys.all });
+      await invalidateFileMutation(queryClient, {
+        environmentId,
+        paths: [entry.path],
+        directories: [dirname(entry.path)],
+      });
     },
   };
 }
 
-function sourceKey(source: FileSource) {
-  return [source.environmentId, source.path, source.modifiedAt] as const;
-}
-
 export function useFileBytes(source: FileSource) {
   return useQuery({
-    queryKey: ["files", "view-bytes", ...sourceKey(source)],
+    queryKey: filesQueryKeys.viewBytes(source.environmentId, source.path, source.modifiedAt),
     queryFn: () => source.readBytes(),
     staleTime: Infinity,
     gcTime: 60_000,
@@ -78,7 +80,7 @@ export function useFileBytes(source: FileSource) {
  */
 export function useFileText(source: FileSource, options: { keepPrevious?: boolean } = {}) {
   return useQuery({
-    queryKey: ["files", "view-text", ...sourceKey(source)],
+    queryKey: filesQueryKeys.viewText(source.environmentId, source.path, source.modifiedAt),
     queryFn: () => source.readText(),
     staleTime: Infinity,
     gcTime: 60_000,

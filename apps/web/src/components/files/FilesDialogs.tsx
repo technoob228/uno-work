@@ -28,7 +28,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
-import { breadcrumbs } from "./fileTypes";
+import { breadcrumbs, dirname } from "./fileTypes";
 import { filesListQueryOptions } from "./filesApi";
 
 function errorText(error: unknown): string {
@@ -228,9 +228,7 @@ export function MoveDialog({
     (entry) =>
       entry.kind === "directory" && (path === entry.path || path.startsWith(`${entry.path}/`)),
   );
-  const alreadyThere =
-    entries.length > 0 &&
-    entries.every((entry) => entry.path.slice(0, entry.path.lastIndexOf("/")) === path);
+  const alreadyThere = entries.length > 0 && entries.every((entry) => dirname(entry.path) === path);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

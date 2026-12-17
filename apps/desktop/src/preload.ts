@@ -1,6 +1,10 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { DesktopBridge } from "@t3tools/contracts";
 import { PAGE_TOOLS_PRELOAD_VERSION } from "@t3tools/contracts/pageTools";
+import {
+  FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL,
+  FLUSH_UNSAVED_DRAFTS_CHANNEL,
+} from "./quitDraftFlush.ts";
 
 const PICK_FOLDER_CHANNEL = "desktop:pick-folder";
 const READ_SKILLS_FOLDER_CHANNEL = "desktop:read-skills-folder";
@@ -87,6 +91,31 @@ const SUMMON_EVENT_CHANNEL = "desktop:summon-event";
 const SUMMON_OPEN_BOT_IN_MAIN_CHANNEL = "desktop:summon-open-bot-in-main";
 const SUMMON_BOT_UPDATED_CHANNEL = "desktop:summon-bot-updated";
 const SSH_PASSWORD_PROMPT_CANCELLED_RESULT = "ssh-password-prompt-cancelled";
+
+const flushUnsavedDraftListeners = new Set<() => void | Promise<void>>();
+ipcRenderer.on(FLUSH_UNSAVED_DRAFTS_CHANNEL, (_event, requestId: unknown) => {
+  const id =
+    typeof requestId === "string" && requestId.length > 0
+      ? requestId
+      : typeof requestId === "object" &&
+          requestId !== null &&
+          "requestId" in requestId &&
+          typeof (requestId as { requestId?: unknown }).requestId === "string" &&
+          (requestId as { requestId: string }).requestId.length > 0
+        ? (requestId as { requestId: string }).requestId
+        : null;
+  if (!id) return;
+  if (flushUnsavedDraftListeners.size === 0) {
+    ipcRenderer.send(FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL, id);
+    return;
+  }
+  const tasks = Array.from(flushUnsavedDraftListeners, (listener) =>
+    Promise.resolve().then(() => listener()),
+  );
+  void Promise.allSettled(tasks).finally(() => {
+    ipcRenderer.send(FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL, id);
+  });
+});
 
 function unwrapEnsureSshEnvironmentResult(result: unknown) {
   if (
@@ -325,6 +354,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     });
     return () => {
       ipcRenderer.removeListener(PROMPT_LINK_CHANNEL, wrappedListener);
+    };
+  },
+  onFlushUnsavedDrafts: (listener) => {
+    flushUnsavedDraftListeners.add(listener);
+    return () => {
+      flushUnsavedDraftListeners.delete(listener);
     };
   },
   onBrowserOpenUrlRequest: (listener) => {

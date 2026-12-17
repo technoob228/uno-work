@@ -149,6 +149,11 @@ import {
 import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider.ts";
 import { readSummonShortcutsConfig, writeSummonShortcutsConfig } from "./summonShortcuts.ts";
 import { createSummonController, type SummonController } from "./summonWindow.ts";
+import {
+  flushWindowsBeforeQuit,
+  isLiveFlushableWindow,
+  QUIT_DRAFT_FLUSH_TIMEOUT_MS,
+} from "./quitDraftFlush.ts";
 
 syncShellEnvironment();
 
@@ -398,6 +403,8 @@ let backendListeningDetector: ServerListeningDetector | null = null;
 let restartAttempt = 0;
 let restartTimer: ReturnType<typeof setTimeout> | null = null;
 let isQuitting = false;
+let quitDraftFlushCompleted = false;
+let quitDraftFlushInFlight: Promise<void> | null = null;
 let desktopProtocolRegistered = false;
 let aboutCommitHashCache: string | null | undefined;
 let desktopLogSink: RotatingFileSink | null = null;
@@ -1720,6 +1727,7 @@ async function installDownloadedUpdate(): Promise<{
   updateInstallInFlight = true;
   clearUpdatePollTimer();
   try {
+    await flushUnsavedDraftsBeforeQuit();
     await stopBackendAndWaitForExit();
     // Destroy all windows before launching the NSIS installer to avoid the installer finding live windows it needs to close.
     for (const win of BrowserWindow.getAllWindows()) {
@@ -3591,7 +3599,52 @@ app.on("login", (event, _webContents, _details, authInfo, callback) => {
   callback(login.username, login.password);
 });
 
-app.on("before-quit", () => {
+function flushUnsavedDraftsBeforeQuit(): Promise<void> {
+  if (quitDraftFlushCompleted) {
+    return Promise.resolve();
+  }
+  if (quitDraftFlushInFlight) {
+    return quitDraftFlushInFlight;
+  }
+  quitDraftFlushInFlight = flushWindowsBeforeQuit({
+    windows: BrowserWindow.getAllWindows(),
+    ipcMain,
+    timeoutMs: QUIT_DRAFT_FLUSH_TIMEOUT_MS,
+    isTrustedSender: (event) => isTrustedIpcSender(event as Electron.IpcMainEvent),
+  })
+    .then((result) => {
+      if (result.totalWindows > 0) {
+        writeDesktopLogHeader(
+          `quit draft flush finished acknowledged=${result.acknowledgedWindows}/${result.totalWindows} timedOut=${result.timedOut} durationMs=${result.durationMs}`,
+        );
+      }
+    })
+    .catch((error) => {
+      console.warn("[desktop] quit draft flush failed", error);
+    })
+    .finally(() => {
+      quitDraftFlushCompleted = true;
+      quitDraftFlushInFlight = null;
+    });
+  return quitDraftFlushInFlight;
+}
+
+app.on("before-quit", (event) => {
+  if (!isQuitting && !quitDraftFlushCompleted) {
+    const hasLiveWindows = BrowserWindow.getAllWindows().some(isLiveFlushableWindow);
+    if (hasLiveWindows) {
+      event.preventDefault();
+      if (!quitDraftFlushInFlight) {
+        writeDesktopLogHeader("before-quit deferred for unsaved draft flush");
+        void flushUnsavedDraftsBeforeQuit().finally(() => {
+          app.quit();
+        });
+      }
+      return;
+    }
+    quitDraftFlushCompleted = true;
+  }
+
   summonController?.dispose();
   browserProxy?.dispose();
   isQuitting = true;

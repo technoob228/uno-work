@@ -1085,6 +1085,12 @@ export interface DesktopBridge {
    * listener also gets a link that arrived before the window was ready.
    */
   onPromptLink: (listener: (appPath: string) => void) => () => void;
+  /**
+   * Fired on `before-quit` right before the desktop shell stops the local
+   * backend. Listeners should flush any pending unsaved editor drafts and
+   * resolve; the shell waits up to 1.5s before exiting.
+   */
+  onFlushUnsavedDrafts?: (listener: () => void | Promise<void>) => () => void;
 }
 
 export type UnoCodeInstallPhase =

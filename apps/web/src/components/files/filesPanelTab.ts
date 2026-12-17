@@ -24,9 +24,11 @@ import {
   isLiveBrowserTab,
   isPluginPanelTab,
   makeFilesTabFile,
+  type PreviewTabScope,
   useOptionalPreviewPane,
   usePreviewPane,
 } from "../preview/PreviewPaneContext";
+import { dispatchFlushDocumentBuffers } from "./filesApi";
 import type { FilesRouteSearch } from "./filesRouteSearch";
 
 export interface PanelFilesReturnTarget {
@@ -34,6 +36,10 @@ export interface PanelFilesReturnTarget {
   readonly pathname: string;
   readonly environmentId: EnvironmentId | null;
   readonly threadId: string | null;
+  /** Originating project key (so returning to panel restores the chat/project scope instead of Everywhere). */
+  readonly projectKey?: string | null;
+  /** Originating tab scope when expanding from the right panel. */
+  readonly scope?: PreviewTabScope | null;
 }
 
 interface PanelFilesState {
@@ -147,18 +153,18 @@ export function useOpenFullscreenFiles(): () => void {
     let transferred: FilesRouteSearch | undefined;
     if (pane) {
       const active =
-        pane.files.find((f) => f.id === pane.activeFileId) ??
-        pane.files.find((f) => isFilesTab(f));
+        pane.files.find((f) => f.id === pane.activeFileId) ?? pane.files.find((f) => isFilesTab(f));
       if (pane.open && active) {
         const activeEnvId = active.environmentId ?? pane.currentChatEnvironmentId ?? null;
         if (isFilesTab(active)) {
           const place = usePanelFilesStore.getState().byTab[active.id] ?? {};
-          const computer = place.computer ?? (activeEnvId ?? undefined);
+          const computer = place.computer ?? activeEnvId ?? undefined;
           transferred = {
             ...(place.place ? {} : { place: "computer" as const }),
             ...(computer ? { computer } : {}),
             ...place,
           };
+          dispatchFlushDocumentBuffers(active.path ?? null);
           pane.closeFile(active.id);
           pane.setOpen(false);
         } else if (
@@ -175,19 +181,22 @@ export function useOpenFullscreenFiles(): () => void {
             path: folder,
             file: active.path,
           };
+          dispatchFlushDocumentBuffers(active.path);
           pane.closeFile(active.id);
           pane.setOpen(false);
         }
       }
       if (!fromPath.startsWith("/files")) {
-        const isConversation =
-          fromPath.startsWith("/bots") || pane.currentChatThreadId !== null;
+        const isConversation = fromPath.startsWith("/bots") || pane.currentChatThreadId !== null;
+        const activeScope = active ? (pane.tabScopeById[active.id] ?? null) : null;
         usePanelFilesStore.getState().setReturnTo(
           isConversation
             ? {
                 pathname: fromPath,
                 environmentId: pane.currentChatEnvironmentId ?? null,
                 threadId: pane.currentChatThreadId ?? null,
+                projectKey: pane.currentProjectKey ?? null,
+                scope: activeScope,
               }
             : null,
         );

@@ -5,7 +5,7 @@
 import type { EnvironmentId, FilesConflictPolicy } from "@t3tools/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { CheckIcon, Loader2Icon, UploadIcon, XIcon } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import {
@@ -15,7 +15,7 @@ import {
 } from "../../projectUpload";
 import { Button } from "../ui/button";
 import { formatFileSize } from "./fileTypes";
-import { filesQueryKeys, uploadIntoFolder } from "./filesApi";
+import { invalidateFileMutation, uploadIntoFolder } from "./filesApi";
 
 export interface UploadBatch {
   readonly id: number;
@@ -58,6 +58,17 @@ export function useFilesUploads(environmentId: EnvironmentId | null) {
   const [batches, setBatches] = useState<UploadBatch[]>([]);
   const chain = useRef<Promise<unknown>>(Promise.resolve());
 
+  const hasActiveUpload = batches.some((batch) => batch.status === "uploading");
+  useEffect(() => {
+    if (!hasActiveUpload || typeof window === "undefined") return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [hasActiveUpload]);
+
   const update = useCallback((id: number, patch: Partial<UploadBatch>) => {
     setBatches((previous) =>
       previous.map((batch) => (batch.id === id ? { ...batch, ...patch } : batch)),
@@ -99,8 +110,8 @@ export function useFilesUploads(environmentId: EnvironmentId | null) {
               sentBytes: progress.sentBytes,
               completedFiles: progress.completedFiles,
             });
-            if (progress.currentPath === null) {
-              void queryClient.invalidateQueries({ queryKey: ["files", "list"] });
+            if (progress.currentPath === null && environmentId !== null) {
+              void queryClient.invalidateQueries({ queryKey: ["files", "list", environmentId] });
             }
           });
           update(id, {
@@ -118,13 +129,16 @@ export function useFilesUploads(environmentId: EnvironmentId | null) {
           update(id, { status: "failed", error: message });
           return { status: "failed", error: message };
         } finally {
-          void queryClient.invalidateQueries({ queryKey: filesQueryKeys.all });
+          if (environmentId !== null) {
+            void queryClient.invalidateQueries({ queryKey: ["files", "list", environmentId] });
+            void queryClient.invalidateQueries({ queryKey: ["files", "search", environmentId] });
+          }
         }
       });
       chain.current = run;
       return run;
     },
-    [queryClient, update],
+    [environmentId, queryClient, update],
   );
 
   const start = useCallback(
@@ -175,9 +189,15 @@ export function useFilesUploads(environmentId: EnvironmentId | null) {
             onProgress,
           }),
       });
+      if (outcome.status === "done") {
+        void invalidateFileMutation(queryClient, {
+          environmentId,
+          directories: [input.targetDir],
+        });
+      }
       return outcome.status === "done";
     },
-    [enqueue, environmentId],
+    [enqueue, environmentId, queryClient],
   );
 
   const dismiss = useCallback((id: number) => {

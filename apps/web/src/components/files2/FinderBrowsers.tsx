@@ -1,7 +1,9 @@
 /**
  * Files 2.0 — the three ways to look at a folder, as in Finder: Icons, List
- * and Columns. Each reports the order of what it shows so the arrow keys
- * walk the same order the eye does (finderModel `gridKey` / `columnsKey`).
+ * and Columns. All three are viewport-virtualized (Icons by visual row chunks,
+ * List and Columns by fixed 28px rows) so folders with 2,000+ entries render
+ * only the visible slice. Each reports the order of what it shows so the arrow
+ * keys walk the same order the eye does (finderModel `gridKey` / `columnsKey`).
  *
  * One click picks, a double click opens. In Columns a click on a folder
  * opens it in the next column at once (that's what columns are for).
@@ -12,6 +14,7 @@ import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon, Loader2Icon } from "lucid
 import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
+  type RefObject,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -21,7 +24,13 @@ import {
 import { cn } from "../../lib/utils";
 import { Skeleton } from "../ui/skeleton";
 import { formatFileSize, formatModified } from "../files/fileTypes";
-import { FinderItemIcon, ResizeHandle, useElementWidth } from "./FinderChrome";
+import { useVirtualWindow } from "../files/useProgressiveRows";
+import {
+  FinderItemIcon,
+  ResizeHandle,
+  useElementWidth,
+  type ResizeCssVarTarget,
+} from "./FinderChrome";
 import { kindLabel } from "./FinderPreview";
 import { sortItems, type SortKey } from "./finderModel";
 import type { FinderItem, FolderListing } from "./useFinderData";
@@ -30,6 +39,8 @@ export interface ItemHandlers {
   readonly onPick: (item: FinderItem) => void;
   readonly onOpen: (item: FinderItem) => void;
   readonly onMenu: (item: FinderItem, event: ReactMouseEvent) => void;
+  /** Pointer hover / down / focus prefetch so opening a file feels instant. */
+  readonly onPrefetch?: (item: FinderItem) => void;
 }
 
 export interface GridLayout {
@@ -98,22 +109,13 @@ function useReportLayout(
   }, [key, perRow]);
 }
 
-function useScrollIntoView(selected: string | null) {
-  const container = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (!selected || !container.current) return;
-    const row = container.current.querySelector<HTMLElement>(
-      `[data-item-id="${CSS.escape(selected)}"]`,
-    );
-    row?.scrollIntoView({ block: "nearest" });
-  }, [selected]);
-  return container;
-}
-
 // ── Icons ────────────────────────────────────────────────────────────────────
 
 const TILE_MIN_PX = 96;
 const TILE_GAP_PX = 8;
+const ICON_ROW_HEIGHT = 112; // 104px fixed tile + 8px gap
+const LIST_ROW_HEIGHT = 28; // h-7
+const COLUMN_ROW_HEIGHT = 28; // h-7
 
 export function IconsView(props: {
   readonly items: ReadonlyArray<FinderItem>;
@@ -122,20 +124,48 @@ export function IconsView(props: {
   readonly onLayout: (layout: GridLayout) => void;
 }) {
   const [measure, width] = useElementWidth<HTMLDivElement>();
+  const scroller = useRef<HTMLDivElement | null>(null);
   const perRow = Math.max(
     1,
     Math.floor(((width ?? 600) - 24 + TILE_GAP_PX) / (TILE_MIN_PX + TILE_GAP_PX)),
   );
   useReportLayout(props.items, perRow, props.onLayout);
-  const scroller = useScrollIntoView(props.selected);
+
+  const rowCount = Math.ceil(props.items.length / perRow);
+  const virtual = useVirtualWindow(scroller, {
+    count: rowCount,
+    rowHeight: ICON_ROW_HEIGHT,
+    overscan: 4,
+  });
+
+  const selectedIndex = useMemo(
+    () =>
+      props.selected === null
+        ? -1
+        : props.items.findIndex((candidate) => candidate.id === props.selected),
+    [props.items, props.selected],
+  );
+  const { scrollToIndex } = virtual;
+  useEffect(() => {
+    if (selectedIndex >= 0) scrollToIndex(Math.floor(selectedIndex / perRow));
+  }, [perRow, scrollToIndex, selectedIndex]);
+
+  const startItem = virtual.start * perRow;
+  const endItem = Math.min(props.items.length, virtual.end * perRow);
+  const visibleItems = props.items.slice(startItem, endItem);
+
   return (
     <div ref={scroller} className="h-full min-h-0 overflow-y-auto" data-testid="files2-icons">
       <div
         ref={measure}
-        className="grid content-start gap-2 p-3"
-        style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${TILE_MIN_PX}px, 1fr))` }}
+        className="grid content-start gap-2 px-3"
+        style={{
+          gridTemplateColumns: `repeat(${perRow}, minmax(${TILE_MIN_PX}px, 1fr))`,
+          paddingTop: virtual.topPadding + 12,
+          paddingBottom: virtual.bottomPadding + 12,
+        }}
       >
-        {props.items.map((item) => {
+        {visibleItems.map((item) => {
           const selected = item.id === props.selected;
           return (
             <button
@@ -144,15 +174,18 @@ export function IconsView(props: {
               role="option"
               aria-selected={selected}
               data-item-id={item.id}
+              onPointerEnter={() => props.handlers.onPrefetch?.(item)}
+              onPointerDown={() => props.handlers.onPrefetch?.(item)}
+              onFocus={() => props.handlers.onPrefetch?.(item)}
               onClick={() => props.handlers.onPick(item)}
               onDoubleClick={() => props.handlers.onOpen(item)}
               onContextMenu={(event) => props.handlers.onMenu(item, event)}
-              className="group/tile flex min-w-0 cursor-default flex-col items-center gap-1 rounded-lg p-1.5 outline-none"
+              className="group/tile flex h-[104px] min-w-0 cursor-default flex-col items-center gap-1 rounded-lg p-1.5 outline-none"
               title={item.where ? `${item.name} — ${item.where}` : item.name}
             >
               <span
                 className={cn(
-                  "flex size-14 items-center justify-center rounded-lg transition-colors",
+                  "flex size-14 shrink-0 items-center justify-center rounded-lg transition-colors",
                   selected ? "bg-muted" : "group-hover/tile:bg-muted/50",
                 )}
               >
@@ -234,7 +267,28 @@ export function ListView(props: {
     [props.items, props.presorted, props.sort],
   );
   useReportLayout(items, 1, props.onLayout);
-  const scroller = useScrollIntoView(props.selected);
+  const scroller = useRef<HTMLDivElement | null>(null);
+  const virtual = useVirtualWindow(scroller, {
+    count: items.length,
+    rowHeight: LIST_ROW_HEIGHT,
+    overscan: 10,
+    headerOffset: 28,
+  });
+
+  const selectedIndex = useMemo(
+    () =>
+      props.selected === null
+        ? -1
+        : items.findIndex((candidate) => candidate.id === props.selected),
+    [items, props.selected],
+  );
+  const { scrollToIndex } = virtual;
+  useEffect(() => {
+    if (selectedIndex >= 0) scrollToIndex(selectedIndex);
+  }, [scrollToIndex, selectedIndex]);
+
+  const visibleItems = items.slice(virtual.start, virtual.end);
+
   return (
     <div
       ref={scroller}
@@ -283,13 +337,21 @@ export function ListView(props: {
           </tr>
         </thead>
         <tbody>
-          {items.map((item) => {
+          {virtual.topPadding > 0 ? (
+            <tr aria-hidden>
+              <td colSpan={4} className="border-0 p-0" style={{ height: virtual.topPadding }} />
+            </tr>
+          ) : null}
+          {visibleItems.map((item, offset) => {
+            const index = virtual.start + offset;
             const selected = item.id === props.selected;
             return (
               <tr
                 key={item.id}
                 data-item-id={item.id}
                 aria-selected={selected}
+                onPointerEnter={() => props.handlers.onPrefetch?.(item)}
+                onPointerDown={() => props.handlers.onPrefetch?.(item)}
                 onClick={() => props.handlers.onPick(item)}
                 onDoubleClick={() => props.handlers.onOpen(item)}
                 onContextMenu={(event) => props.handlers.onMenu(item, event)}
@@ -297,7 +359,9 @@ export function ListView(props: {
                   "h-7 cursor-default select-none",
                   selected
                     ? "bg-muted group-focus-within/finder:bg-primary group-focus-within/finder:text-primary-foreground group-focus-within/finder:[&_svg]:text-primary-foreground"
-                    : "odd:bg-muted/25 hover:bg-muted/50",
+                    : index % 2 === 0
+                      ? "bg-muted/25 hover:bg-muted/50"
+                      : "hover:bg-muted/50",
                 )}
               >
                 <td className="overflow-hidden pr-3 pl-3">
@@ -349,6 +413,11 @@ export function ListView(props: {
               </tr>
             );
           })}
+          {virtual.bottomPadding > 0 ? (
+            <tr aria-hidden>
+              <td colSpan={4} className="border-0 p-0" style={{ height: virtual.bottomPadding }} />
+            </tr>
+          ) : null}
         </tbody>
       </table>
     </div>
@@ -362,7 +431,7 @@ export interface ColumnLayout {
   readonly folders: ReadonlySet<string>;
 }
 
-/** One column: one folder, A→Z, its picked item highlighted. */
+/** One column: one folder, A→Z, its picked item highlighted, virtualized for 2,000+ rows. */
 export function FinderColumn(props: {
   readonly listing: FolderListing;
   /** The item of this column that is open (a folder in the next column, or the picked file). */
@@ -372,6 +441,8 @@ export function FinderColumn(props: {
   readonly width: number;
   readonly onWidth: (next: number) => void;
   readonly onResetWidth: () => void;
+  /** Optional CSS custom property target so resizing updates column width at 120fps without React re-renders. */
+  readonly resizeCssVar?: ResizeCssVarTarget;
   readonly handlers: ItemHandlers;
   readonly onLayout: (layout: ColumnLayout) => void;
   readonly empty: string;
@@ -388,50 +459,77 @@ export function FinderColumn(props: {
       folders: new Set(rows.filter((row) => row.startsWith("d")).map((row) => row.slice(1))),
     });
   }, [key]);
-  const scroller = useScrollIntoView(props.picked);
+
+  const scroller = useRef<HTMLDivElement | null>(null);
+  const virtual = useVirtualWindow(scroller, {
+    count: items.length,
+    rowHeight: COLUMN_ROW_HEIGHT,
+    overscan: 10,
+  });
+
+  const pickedIndex = useMemo(
+    () =>
+      props.picked === null ? -1 : items.findIndex((candidate) => candidate.id === props.picked),
+    [items, props.picked],
+  );
+  const { scrollToIndex } = virtual;
+  useEffect(() => {
+    if (pickedIndex >= 0) scrollToIndex(pickedIndex);
+  }, [pickedIndex, scrollToIndex]);
+
+  const visibleItems = items.slice(virtual.start, virtual.end);
+  const columnStyle = props.resizeCssVar
+    ? { width: `var(${props.resizeCssVar.name}, ${props.width}px)` }
+    : { width: props.width };
+
   return (
     <>
       <div
         ref={scroller}
         className="h-full min-h-0 shrink-0 overflow-y-auto py-1"
-        style={{ width: props.width }}
+        style={columnStyle}
         data-testid={props.testId ?? "files2-column"}
       >
         {items.length === 0 ? (
           <FolderState listing={props.listing} empty={props.empty} compact />
         ) : (
-          items.map((item) => {
-            const picked = item.id === props.picked;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="option"
-                aria-selected={picked}
-                data-item-id={item.id}
-                onClick={() => props.handlers.onPick(item)}
-                onDoubleClick={() => props.handlers.onOpen(item)}
-                onContextMenu={(event) => props.handlers.onMenu(item, event)}
-                title={item.name}
-                className={cn(
-                  "mx-1 flex h-7 w-[calc(100%-0.5rem)] cursor-default items-center gap-2 rounded-md px-2 text-left text-sm select-none",
-                  picked
-                    ? props.focused
-                      ? "bg-muted group-focus-within/finder:bg-primary group-focus-within/finder:text-primary-foreground group-focus-within/finder:[&_svg]:text-primary-foreground"
-                      : "bg-muted"
-                    : "hover:bg-muted/50",
-                )}
-              >
-                <FinderItemIcon item={item} />
-                <span className={cn("min-w-0 flex-1 truncate", item.hidden && "opacity-60")}>
-                  {item.name}
-                </span>
-                {item.isFolder ? (
-                  <ChevronRightIcon className="size-3.5 shrink-0 opacity-60" />
-                ) : null}
-              </button>
-            );
-          })
+          <div style={{ paddingTop: virtual.topPadding, paddingBottom: virtual.bottomPadding }}>
+            {visibleItems.map((item) => {
+              const picked = item.id === props.picked;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="option"
+                  aria-selected={picked}
+                  data-item-id={item.id}
+                  onPointerEnter={() => props.handlers.onPrefetch?.(item)}
+                  onPointerDown={() => props.handlers.onPrefetch?.(item)}
+                  onFocus={() => props.handlers.onPrefetch?.(item)}
+                  onClick={() => props.handlers.onPick(item)}
+                  onDoubleClick={() => props.handlers.onOpen(item)}
+                  onContextMenu={(event) => props.handlers.onMenu(item, event)}
+                  title={item.name}
+                  className={cn(
+                    "mx-1 flex h-7 w-[calc(100%-0.5rem)] cursor-default items-center gap-2 rounded-md px-2 text-left text-sm select-none",
+                    picked
+                      ? props.focused
+                        ? "bg-muted group-focus-within/finder:bg-primary group-focus-within/finder:text-primary-foreground group-focus-within/finder:[&_svg]:text-primary-foreground"
+                        : "bg-muted"
+                      : "hover:bg-muted/50",
+                  )}
+                >
+                  <FinderItemIcon item={item} />
+                  <span className={cn("min-w-0 flex-1 truncate", item.hidden && "opacity-60")}>
+                    {item.name}
+                  </span>
+                  {item.isFolder ? (
+                    <ChevronRightIcon className="size-3.5 shrink-0 opacity-60" />
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
         )}
       </div>
       <ResizeHandle
@@ -441,6 +539,7 @@ export function FinderColumn(props: {
         side="left"
         onChange={props.onWidth}
         onReset={props.onResetWidth}
+        {...(props.resizeCssVar ? { cssVar: props.resizeCssVar } : { targetRef: scroller })}
         label="Column width"
       />
     </>
@@ -448,17 +547,28 @@ export function FinderColumn(props: {
 }
 
 /** The columns scroll sideways; a new column at the end comes into view. */
-export function ColumnsStrip(props: { readonly depth: string; readonly children: ReactNode }) {
-  const ref = useRef<HTMLDivElement | null>(null);
+export function ColumnsStrip(props: {
+  readonly depth: string;
+  readonly stripRef?: RefObject<HTMLDivElement | null>;
+  readonly columnWidth?: number;
+  readonly children: ReactNode;
+}) {
+  const localRef = useRef<HTMLDivElement | null>(null);
+  const ref = props.stripRef ?? localRef;
   // Only when the open folder or the picked file changes (`depth`), not on every render.
   useLayoutEffect(() => {
     const element = ref.current;
     if (element) element.scrollLeft = element.scrollWidth;
-  }, [props.depth]);
+  }, [props.depth, ref]);
   return (
     <div
       ref={ref}
       className="flex h-full min-h-0 min-w-0 overflow-x-auto overflow-y-hidden"
+      style={
+        props.columnWidth !== undefined
+          ? ({ ["--files2-col-w" as string]: `${props.columnWidth}px` } as React.CSSProperties)
+          : undefined
+      }
       data-testid="files2-columns"
     >
       {props.children}
