@@ -168,6 +168,10 @@
       "types": "./src/handoff.ts",
       "import": "./src/handoff.ts"
     },
+    "./contextFill": {
+      "types": "./src/contextFill.ts",
+      "import": "./src/contextFill.ts"
+    },
     "./noProject": {
       "types": "./src/noProject.ts",
       "import": "./src/noProject.ts"

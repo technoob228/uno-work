@@ -11,6 +11,10 @@ import {
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import {
+  CONTEXT_NEARLY_FULL_ACTIVITY_KIND,
+  CONTEXT_NEARLY_FULL_LINE,
+} from "@t3tools/shared/contextFill";
+import {
   ApprovalRequestId,
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -3188,6 +3192,59 @@ describe("ProviderRuntimeIngestion", () => {
     );
     expect(activity?.summary).toBe("Context compacted");
     expect(activity?.tone).toBe("info");
+  });
+
+  it("writes the numbers of a compaction an agent's counter showed, and the nearly-full line", async () => {
+    const harness = await createHarness();
+    const now = new Date().toISOString();
+
+    harness.emit({
+      type: "thread.state.changed",
+      eventId: asEventId("evt-agy-nearly-full"),
+      provider: ProviderDriverKind.make("antigravity"),
+      createdAt: now,
+      threadId: asThreadId("thread-1"),
+      turnId: asTurnId("turn-1"),
+      payload: { state: "context-nearly-full", detail: { usedTokens: 400_196 } },
+    });
+    harness.emit({
+      type: "thread.state.changed",
+      eventId: asEventId("evt-agy-compacted"),
+      provider: ProviderDriverKind.make("antigravity"),
+      createdAt: now,
+      threadId: asThreadId("thread-1"),
+      turnId: asTurnId("turn-1"),
+      payload: { state: "compacted", detail: { beforeTokens: 520_877, afterTokens: 27_368 } },
+    });
+
+    const thread = await waitForThread(
+      harness.readModel,
+      (entry) =>
+        entry.activities.some(
+          (activity: ProviderRuntimeTestActivity) => activity.kind === "context-compaction",
+        ) &&
+        entry.activities.some(
+          (activity: ProviderRuntimeTestActivity) =>
+            activity.kind === CONTEXT_NEARLY_FULL_ACTIVITY_KIND,
+        ),
+    );
+
+    const compaction = thread.activities.find(
+      (candidate: ProviderRuntimeTestActivity) => candidate.kind === "context-compaction",
+    );
+    expect(compaction?.summary).toBe("Context compacted");
+    expect(compaction?.payload).toMatchObject({
+      state: "compacted",
+      detail: "521k → 27k tokens",
+      beforeTokens: 520_877,
+      afterTokens: 27_368,
+    });
+    const nearlyFull = thread.activities.find(
+      (candidate: ProviderRuntimeTestActivity) =>
+        candidate.kind === CONTEXT_NEARLY_FULL_ACTIVITY_KIND,
+    );
+    expect(nearlyFull?.summary).toBe(CONTEXT_NEARLY_FULL_LINE);
+    expect(nearlyFull?.tone).toBe("info");
   });
 
   it("projects Codex task lifecycle chunks into thread activities", async () => {

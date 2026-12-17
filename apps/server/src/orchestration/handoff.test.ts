@@ -15,6 +15,7 @@ import {
   handoffHistoryBudget,
   handoffItems,
   handoffTokenCap,
+  knownContextWindow,
   isContinueSeedText,
   LEGACY_TELEGRAM_HANDOFF_PREAMBLE_START,
   resolvePendingHandoffSeed,
@@ -204,10 +205,10 @@ describe("buildModelFallbackNote", () => {
 });
 
 describe("handoff budget", () => {
-  it("defaults like T3 and clamps the override", () => {
-    expect(handoffTokenCap(undefined)).toBe(DEFAULT_HANDOFF_TOKEN_CAP);
-    expect(handoffTokenCap("")).toBe(16_000);
-    expect(handoffTokenCap("not a number")).toBe(16_000);
+  it("takes a fixed allowance only when one is set, clamped", () => {
+    expect(handoffTokenCap(undefined)).toBeUndefined();
+    expect(handoffTokenCap("")).toBeUndefined();
+    expect(handoffTokenCap("not a number")).toBeUndefined();
     expect(handoffTokenCap("10")).toBe(1_024);
     expect(handoffTokenCap("999999")).toBe(64_000);
     expect(handoffTokenCap("32000")).toBe(32_000);
@@ -215,6 +216,28 @@ describe("handoff budget", () => {
 
   it("is the cap while the window has room", () => {
     expect(handoffHistoryBudget({ tokenCap: 16_000, userText: "hi" })).toBe(16_000);
+  });
+
+  it("gives history an eighth of the new model's window", () => {
+    expect(handoffHistoryBudget({ userText: "hi" })).toBe(DEFAULT_HANDOFF_TOKEN_CAP);
+    expect(handoffHistoryBudget({ userText: "hi", contextWindow: 200_000 })).toBe(25_000);
+    expect(handoffHistoryBudget({ userText: "hi", contextWindow: 1_048_576 })).toBe(131_072);
+  });
+
+  it("charges Cyrillic like Latin, not by its bytes", () => {
+    const window = 40_000; // reserve 16k, cap 5k: the request decides
+    const latin = handoffHistoryBudget({
+      tokenCap: 64_000,
+      userText: "a".repeat(30_000),
+      contextWindow: window,
+    });
+    const cyrillic = handoffHistoryBudget({
+      tokenCap: 64_000,
+      userText: "я".repeat(30_000),
+      contextWindow: window,
+    });
+    expect(cyrillic).toBe(latin);
+    expect(latin).toBe(window - 16_000 - 10_001);
   });
 
   it("charges the request and attachments, leaves a reserve, and stops at zero", () => {
@@ -226,13 +249,38 @@ describe("handoff budget", () => {
         attachments: [{ type: "image" }],
         contextWindow: 32_000,
       }),
-    ).toBe(32_000 - 16_000 - 8_192 - 2);
+    ).toBe(32_000 - 16_000 - 8_192 - 1);
     expect(
       handoffHistoryBudget({
         tokenCap: 16_000,
-        userText: "x".repeat(200_000),
+        userText: "x".repeat(400_000),
       }),
     ).toBe(0);
+  });
+
+  it("knows the windows of models the provider doesn't describe", () => {
+    expect(knownContextWindow("gemini-4-neon")).toBe(1_048_576);
+    expect(knownContextWindow("claude-opus-5-5[1m]")).toBe(1_000_000);
+    expect(knownContextWindow("claude-sonnet-5-5")).toBe(200_000);
+    expect(knownContextWindow("gpt-5.5")).toBeUndefined();
+  });
+
+  it("carries far more than 30 items of a long Russian chat to a 1M model", () => {
+    // Neon review: 30 of 614 went over with the flat 16k charged in UTF-8 bytes.
+    const turn = "Проверил ноду, выкатил фикс, сторож зелёный. ".repeat(20); // ~900 chars
+    const messages = Array.from({ length: 614 }, (_, index) =>
+      say(`m${index}`, index % 2 === 0 ? "user" : "assistant", `${index} ${turn}`, 0),
+    );
+    const seedFor = (contextWindow: number | undefined) =>
+      buildAgentSwitchSeed({
+        threadId: "thread-1",
+        thread: { messages, activities: [] },
+        currentMessageId: "current",
+        fromAgent: "Antigravity",
+        budget: handoffHistoryBudget({ userText: "дальше", contextWindow }),
+      });
+    expect(seedFor(undefined)?.carried).toBeLessThan(60);
+    expect(seedFor(1_048_576)?.carried).toBeGreaterThan(300);
   });
 });
 
@@ -324,7 +372,8 @@ describe("selectHandoffItems", () => {
   });
 
   it("skips what doesn't fit whole, never cuts it", () => {
-    const selected = selectHandoffItems(items, 400);
+    // About a token per three characters: the two long ones cost ~105 each.
+    const selected = selectHandoffItems(items, 160);
     expect(selected.map((item) => item.text.length)).toEqual([16, 300, 15, 12]);
   });
 });
@@ -376,11 +425,12 @@ describe("buildAgentSwitchSeed", () => {
       thread: thread(400),
       currentMessageId: "none",
       fromAgent: "Codex",
-      budget: 16_000,
+      budget: 4_000,
     });
     expect(seed?.total).toBe(400);
     expect(seed?.carried).toBeLessThan(400);
-    expect(Buffer.byteLength(seed?.text ?? "")).toBeLessThanOrEqual(16_000);
+    // Three characters a token, JSON escaping included.
+    expect(JSON.stringify(seed?.text ?? "").length).toBeLessThanOrEqual(3 * 4_000);
     expect(seed?.text).toContain(`${400 - (seed?.carried ?? 0)} of 400 items are left out`);
     expect(seed?.text).toContain('threadId "thread-7"');
     // The original ask survives a long chat.

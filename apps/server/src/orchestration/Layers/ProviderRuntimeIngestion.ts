@@ -28,6 +28,7 @@ import {
 import { isAssistantConversation } from "@t3tools/shared/assistantChat";
 
 import { ProviderService } from "../../provider/Services/ProviderService.ts";
+import { threadStateNote } from "../threadStateNote.ts";
 import {
   classifyOrchestrationErrorDetail,
   normalizeUnoBillingErrorMessage,
@@ -552,21 +553,14 @@ function runtimeEventToActivities(
     }
 
     case "thread.state.changed": {
-      if (event.payload.state !== "compacted") {
-        return [];
-      }
-
+      const note = threadStateNote(event.payload);
+      if (note === null) return [];
       return [
         {
           id: event.eventId,
           createdAt: event.createdAt,
           tone: "info",
-          kind: "context-compaction",
-          summary: "Context compacted",
-          payload: {
-            state: event.payload.state,
-            ...(event.payload.detail !== undefined ? { detail: event.payload.detail } : {}),
-          },
+          ...note,
           turnId: toTurnId(event.turnId) ?? null,
           ...maybeSequence,
         },

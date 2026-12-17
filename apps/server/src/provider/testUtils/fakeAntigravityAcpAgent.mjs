@@ -10,6 +10,9 @@
 //       - `PENDING_MEDIA_REJECT`: fails once with `agy`'s real error
 //         `"Media attachments can't answer the agent's pending question; reply in text"`
 //         whenever `prompt` includes an `image` block, and echoes text-only prompts.
+//       - `USAGE:520877,27368`: one `usage_update` per number (window 1048576), as
+//         agy reports its context counter mid-turn.
+//   - `FAKE_AGY_LOAD_USAGE=520877,27368`: the same counters while `session/load` replays.
 import { createInterface } from "node:readline";
 
 if (process.argv.includes("--version")) {
@@ -20,6 +23,11 @@ if (process.argv.includes("--version")) {
 const send = (msg) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...msg })}\n`);
 const update = (sessionId, sessionUpdate) =>
   send({ method: "session/update", params: { sessionId, update: sessionUpdate } });
+const sendUsage = (sessionId, list) => {
+  for (const used of (list ?? "").split(",").filter(Boolean)) {
+    update(sessionId, { sessionUpdate: "usage_update", used: Number(used), size: 1048576 });
+  }
+};
 
 const waiting = new Map();
 let nextId = 1;
@@ -70,7 +78,10 @@ const handlers = {
   },
   authenticate: () => ({}),
   "session/new": () => sessionSetup("agy-session-1"),
-  "session/load": ({ sessionId }) => sessionSetup(sessionId),
+  "session/load": ({ sessionId }) => {
+    sendUsage(sessionId, process.env.FAKE_AGY_LOAD_USAGE);
+    return sessionSetup(sessionId);
+  },
   "session/set_mode": () => ({}),
   "session/set_config_option": () => ({
     configOptions: sessionSetup("agy-session-1").configOptions,
@@ -94,6 +105,16 @@ const handlers = {
       update(sessionId, {
         sessionUpdate: "agent_message_chunk",
         content: { type: "text", text: `TEXT_RETRY_OK:${text}` },
+      });
+      return { stopReason: "end_turn" };
+    }
+
+    const usage = /USAGE:([\d,]+)/.exec(text);
+    if (usage) {
+      sendUsage(sessionId, usage[1]);
+      update(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "usage sent" },
       });
       return { stopReason: "end_turn" };
     }

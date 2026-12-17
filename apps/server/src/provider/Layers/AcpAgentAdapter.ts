@@ -57,6 +57,11 @@ import {
   SynchronizedRef,
 } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";
+import {
+  type ContextFillState,
+  INITIAL_CONTEXT_FILL_STATE,
+  observeContextFill,
+} from "@t3tools/shared/contextFill";
 import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/schema";
 
@@ -236,6 +241,13 @@ export interface AcpAgentProfile {
   readonly shouldRetryPromptWithoutMedia?: (errorMessage: string) => boolean;
   /** True when the harness supports brain-in-the-cloud execution via `workspace_*` MCP tools. */
   readonly computerWorkspace?: boolean;
+  /**
+   * Say in the chat when its context passes the "nearly full" mark
+   * (`@t3tools/shared/contextFill`): an agent that squeezes its memory on its
+   * own and late (Antigravity). A drop of the counter reads as a compaction
+   * for every ACP agent.
+   */
+  readonly warnContextNearlyFull?: boolean;
 }
 
 export interface AcpAgentAdapterOptions {
@@ -306,6 +318,8 @@ interface SessionContext {
   lastContextMaxTokens: number | undefined;
   /** Latest usage emitted for the active turn, to avoid overwriting prompt totals with a late bare `usage_update`. */
   lastEmittedPromptUsage: { readonly usedTokens: number; readonly maxTokens?: number } | undefined;
+  /** The context counter of this session, to tell a compaction and the "nearly full" mark. */
+  contextFill: ContextFillState;
   /**
    * Tool calls of the active turn the agent has not finished. A turn that
    * fails or is cancelled leaves them running in the chat forever unless
@@ -949,6 +963,7 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
             turnContextUsedTokens: undefined,
             lastContextMaxTokens: undefined,
             lastEmittedPromptUsage: undefined,
+            contextFill: INITIAL_CONTEXT_FILL_STATE,
             openToolCalls: new Map(),
             stopped: false,
             pendingHarnessInstructions: joinNotes(
@@ -1067,6 +1082,35 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
                     if (event.usedTokens <= 0) return;
                     ctx.turnContextUsedTokens = event.usedTokens;
                     const maxTokens = event.maxTokens ?? ctx.lastContextMaxTokens;
+                    // The agent squeezes its memory without a word of its own:
+                    // the counter drops. Only in a turn — a `session/load`
+                    // replay is not the chat working.
+                    const fill = observeContextFill(ctx.contextFill, event.usedTokens);
+                    ctx.contextFill = fill.state;
+                    if (ctx.activeTurnId !== undefined && fill.compacted !== undefined) {
+                      yield* offerRuntimeEvent({
+                        type: "thread.state.changed",
+                        ...(yield* makeEventStamp()),
+                        provider: PROVIDER,
+                        threadId: ctx.threadId,
+                        turnId: ctx.activeTurnId,
+                        payload: { state: "compacted", detail: fill.compacted },
+                      });
+                    }
+                    if (
+                      ctx.activeTurnId !== undefined &&
+                      fill.nearlyFull !== undefined &&
+                      profile.warnContextNearlyFull === true
+                    ) {
+                      yield* offerRuntimeEvent({
+                        type: "thread.state.changed",
+                        ...(yield* makeEventStamp()),
+                        provider: PROVIDER,
+                        threadId: ctx.threadId,
+                        turnId: ctx.activeTurnId,
+                        payload: { state: "context-nearly-full", detail: fill.nearlyFull },
+                      });
+                    }
                     if (
                       ctx.lastEmittedPromptUsage !== undefined &&
                       ctx.lastEmittedPromptUsage.usedTokens === event.usedTokens &&

@@ -79,6 +79,7 @@ import {
   buildAgentSwitchSeed,
   handoffHistoryBudget,
   handoffTokenCap,
+  knownContextWindow,
   latestAgentSwitch,
   resolvePendingHandoffSeed,
 } from "../handoff.ts";
@@ -1442,17 +1443,17 @@ const make = Effect.gen(function* () {
     );
   });
 
-  /** The window of the model the turn runs on, when the provider says. */
+  /** The window of the model the turn runs on: the provider's word, else known by its id. */
   const contextWindowOf = (selection: ModelSelection) =>
     providerRegistry === undefined
-      ? Effect.succeed(undefined)
+      ? Effect.succeed(knownContextWindow(selection.model))
       : providerRegistry.getProviders.pipe(
           Effect.map(
             (providers) =>
               providers
                 .find((provider) => provider.instanceId === selection.instanceId)
                 ?.models.find((model) => model.slug === selection.model)?.capabilities?.metadata
-                ?.contextLength,
+                ?.contextLength ?? knownContextWindow(selection.model),
           ),
         );
 

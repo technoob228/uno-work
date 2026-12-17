@@ -282,3 +282,107 @@ it.effect(
       );
     }),
 );
+
+// Chat 09319b5e, 16.12.2026: the counter of one turn from 386k, agy's own
+// compaction 520877 → 27368 at 17:27:13–17:27:23 UTC, and on.
+const RECORDED_COUNTERS = [
+  386_896, 396_166, 400_196, 404_231, 408_270, 412_764, 433_209, 459_572, 479_922, 499_585, 508_585,
+  511_289, 520_877, 27_368, 38_309, 42_992,
+];
+
+const contextLines = (events: ReadonlyArray<ProviderRuntimeEvent>) =>
+  events.flatMap((event) =>
+    event.type === "thread.state.changed"
+      ? [{ state: event.payload.state, detail: event.payload.detail, turnId: event.turnId }]
+      : [],
+  );
+
+const runTurn = (adapter: AntigravityAdapterShape, threadId: ThreadId, input: string) =>
+  Effect.gen(function* () {
+    const eventsFiber = yield* adapter.streamEvents.pipe(
+      Stream.filter((event) => event.threadId === threadId),
+      Stream.takeUntil((event) => event.type === "turn.completed"),
+      Stream.runCollect,
+      Effect.forkChild,
+    );
+    yield* Effect.yieldNow;
+    yield* adapter.sendTurn({ threadId, input, attachments: [] });
+    return Array.from(yield* Fiber.join(eventsFiber));
+  });
+
+it.effect("tells agy's silent compaction and the nearly-full mark from its counter", () =>
+  Effect.gen(function* () {
+    const { bin, env } = yield* makeFakeAgy();
+    yield* withAdapter(bin, env, (adapter) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("agy-context-fill");
+        yield* adapter.startSession({
+          threadId,
+          provider: PROVIDER,
+          cwd: process.cwd(),
+          runtimeMode: "full-access",
+        });
+
+        const events = yield* runTurn(adapter, threadId, `USAGE:${RECORDED_COUNTERS.join(",")}`);
+        const lines = contextLines(events);
+        assert.deepEqual(
+          lines.map(({ state, detail }) => ({ state, detail })),
+          [
+            { state: "context-nearly-full", detail: { usedTokens: 400_196 } },
+            { state: "compacted", detail: { beforeTokens: 520_877, afterTokens: 27_368 } },
+          ],
+        );
+        const turnId = events.find((event) => event.type === "turn.started")?.turnId;
+        assert.isDefined(turnId);
+        assert.isTrue(lines.every((line) => line.turnId === turnId));
+        // The counter itself still goes to the chat's meter.
+        assert.isTrue(
+          events.some(
+            (event) =>
+              event.type === "thread.token-usage.updated" &&
+              event.payload.usage.usedTokens === 27_368,
+          ),
+        );
+
+        // More work after it: no second line until the next compaction.
+        const next = yield* runTurn(adapter, threadId, "USAGE:60000,180000,350000");
+        assert.deepEqual(contextLines(next), []);
+
+        yield* adapter.stopSession(threadId);
+      }),
+    );
+  }),
+);
+
+it.effect("reads no compaction into a session/load replay or a new session", () =>
+  Effect.gen(function* () {
+    const { bin, env } = yield* makeFakeAgy();
+    yield* withAdapter(bin, { ...env, FAKE_AGY_LOAD_USAGE: "520877,27368" }, (adapter) =>
+      Effect.gen(function* () {
+        const loaded = ThreadId.make("agy-context-load");
+        yield* adapter.startSession({
+          threadId: loaded,
+          provider: PROVIDER,
+          cwd: process.cwd(),
+          runtimeMode: "full-access",
+          resumeCursor: { schemaVersion: 1, sessionId: "agy-old-session" },
+        });
+        const afterLoad = yield* runTurn(adapter, loaded, "USAGE:30000,41000");
+        assert.deepEqual(contextLines(afterLoad), []);
+        yield* adapter.stopSession(loaded);
+
+        // A fresh session of a chat starts from its own small counter.
+        const fresh = ThreadId.make("agy-context-new");
+        yield* adapter.startSession({
+          threadId: fresh,
+          provider: PROVIDER,
+          cwd: process.cwd(),
+          runtimeMode: "full-access",
+        });
+        const first = yield* runTurn(adapter, fresh, "USAGE:0,22276,27912");
+        assert.deepEqual(contextLines(first), []);
+        yield* adapter.stopSession(fresh);
+      }),
+    );
+  }),
+);

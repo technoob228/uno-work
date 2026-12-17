@@ -170,25 +170,53 @@ export const buildContinueSeed = (input: ContinueSeedInput): string => {
 // As in T3 (`docs/user/portable-handoffs.md`): the history is a budgeted
 // selection, not a summary. An item goes whole or stays behind.
 
-/** Initial history allowance, T3's default; `T3CODE_CONTEXT_HANDOFF_TOKEN_CAP` changes it. */
+/** History allowance for a model of the assumed window: T3's default. */
 export const DEFAULT_HANDOFF_TOKEN_CAP = 16_000;
 const MIN_HANDOFF_TOKEN_CAP = 1_024;
 const MAX_HANDOFF_TOKEN_CAP = 64_000;
 /** The window assumed when the model's isn't known. */
 const ASSUMED_CONTEXT_WINDOW = 128_000;
+/**
+ * History gets an eighth of the new model's window: 16k of 128k (T3's
+ * default), 25k of 200k, 131k of 1M. A flat 16k carried 30 of 600–1000 items
+ * to a 1M model (Neon review, 17.12.2026).
+ */
+const HISTORY_SHARE_OF_WINDOW = 1 / 8;
 /** Left for instructions, tools and the work itself: at least this, or a quarter of the window. */
 const MIN_WORK_RESERVE = 16_000;
 const IMAGE_ALLOWANCE = 8_192;
 const FILE_ALLOWANCE = 4_096;
 
-export const handoffTokenCap = (raw: string | undefined): number => {
+/**
+ * `T3CODE_CONTEXT_HANDOFF_TOKEN_CAP`: a fixed history allowance instead of
+ * the window's share. Undefined when it isn't set.
+ */
+/**
+ * The window of a model the provider doesn't describe (only Uno's gateway
+ * lists `contextLength`), by its id: Gemini 1M (agy reports 1048576), a
+ * Claude `[1m]` 1M, other Claude 200k. Undefined: the assumed 128k.
+ */
+export const knownContextWindow = (model: string): number | undefined => {
+  if (/\[1m\]$/i.test(model)) return 1_000_000;
+  if (/gemini/i.test(model)) return 1_048_576;
+  if (/claude|opus|sonnet|haiku|fable/i.test(model)) return 200_000;
+  return undefined;
+};
+
+export const handoffTokenCap = (raw: string | undefined): number | undefined => {
   const parsed = raw === undefined || raw.trim() === "" ? Number.NaN : Number(raw);
-  if (!Number.isInteger(parsed)) return DEFAULT_HANDOFF_TOKEN_CAP;
+  if (!Number.isInteger(parsed)) return undefined;
   return Math.max(MIN_HANDOFF_TOKEN_CAP, Math.min(MAX_HANDOFF_TOKEN_CAP, parsed));
 };
 
-/** One UTF-8 byte per token, JSON escaping included: pessimistic on purpose. */
-const costOf = (text: string): number => Buffer.byteLength(JSON.stringify(text));
+/**
+ * Characters of the JSON-escaped text over three, rounded up. Tokenizers give
+ * English about four characters a token and Russian about three, so it errs
+ * on the safe side for both; counting UTF-8 bytes made Cyrillic cost double.
+ */
+const CHARACTERS_PER_TOKEN = 3;
+const costOf = (text: string): number =>
+  Math.ceil(JSON.stringify(text).length / CHARACTERS_PER_TOKEN);
 
 /**
  * Room for history in a fresh session. The person's request and attachments
@@ -196,21 +224,20 @@ const costOf = (text: string): number => Buffer.byteLength(JSON.stringify(text))
  * not a guarantee about the provider's window.
  */
 export const handoffHistoryBudget = (input: {
-  readonly tokenCap: number;
+  /** A fixed allowance (`handoffTokenCap`); by default the window's share. */
+  readonly tokenCap?: number | undefined;
   readonly userText: string;
   readonly attachments?: ReadonlyArray<Pick<ChatAttachment, "type">> | undefined;
   readonly contextWindow?: number | undefined;
 }): number => {
   const window = input.contextWindow ?? ASSUMED_CONTEXT_WINDOW;
+  const tokenCap = input.tokenCap ?? Math.floor(window * HISTORY_SHARE_OF_WINDOW);
   const attachments = (input.attachments ?? []).reduce(
     (sum, attachment) => sum + (attachment.type === "image" ? IMAGE_ALLOWANCE : FILE_ALLOWANCE),
     0,
   );
   const reserve = Math.max(MIN_WORK_RESERVE, Math.ceil(window / 4));
-  return Math.max(
-    0,
-    Math.min(input.tokenCap, window - costOf(input.userText) - attachments - reserve),
-  );
+  return Math.max(0, Math.min(tokenCap, window - costOf(input.userText) - attachments - reserve));
 };
 
 export interface HandoffItem {
