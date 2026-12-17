@@ -24,7 +24,7 @@ import {
 } from "@t3tools/contracts";
 import { Effect, Queue, Stream } from "effect";
 
-import { ServerSettingsService } from "./serverSettings.ts";
+import { ServerSettingsService, type ServerSettingsShape } from "./serverSettings.ts";
 import { stripTranscriptionHallucinations } from "./unoTranscription.ts";
 
 const CONNECT_TIMEOUT_MS = 8_000;
@@ -388,9 +388,7 @@ export const runUnoTranscriptionStream = (options: {
   );
 
 export const streamUnoAudioWithSettings = (
-  serverSettings: {
-    readonly getSettings: Effect.Effect<{ readonly uno: { readonly apiKey: string } }, unknown>;
-  },
+  serverSettings: Pick<ServerSettingsShape, "getSettings">,
   input: UnoTranscribeStreamSessionInput,
 ): Stream.Stream<UnoTranscribeStreamEvent, UnoTranscriptionError> =>
   Stream.unwrap(
