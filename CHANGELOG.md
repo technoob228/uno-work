@@ -8,6 +8,16 @@
 
 ---
 
+## v0.0.212 — 2026-12-17
+
+- **Projects that live in the cloud** (turning on account by account; everywhere else nothing changes):
+  - A version saved on one computer reaches your other computers within seconds: Work listens to the cloud instead of checking every 3 minutes, and saves 5 s after you stop typing instead of 15 s.
+  - Projects sync by default (not your home folder, system or hidden folders); a new cloud project up to 200 MB comes to your laptop by itself. A project over 1 GB asks first: keep it on all computers, or only on this one.
+  - Each computer tells the cloud which version it is on and whether it has unsent edits.
+- **Git repositories keep their own history** (with projects in the cloud): branches, commits, stash, staged and uncommitted changes travel as they are. Uno no longer adds "(Uno sync)" merge commits or branches of its own. Commits on two computers at once show up as a sibling branch for you to merge. Bringing an older version back restores the files as changes, not as a commit.
+- **`git push uno`** (with projects in the cloud) also uploads a browsable view of the files (only what changed), so the cloud can show a project's files without unpacking it.
+- **Fix:** the SDK installs each module after the ones it imports, so a sync started during an update no longer fails once.
+
 ## v0.0.211 — 2026-12-16
 
 - **Live word-by-word voice dictation & Whisper hallucination filter**:
