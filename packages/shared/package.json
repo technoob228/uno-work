@@ -263,6 +263,14 @@
     "./parallelChats": {
       "types": "./src/parallelChats.ts",
       "import": "./src/parallelChats.ts"
+    },
+    "./jarvisProtocol": {
+      "types": "./src/jarvisProtocol.ts",
+      "import": "./src/jarvisProtocol.ts"
+    },
+    "./jarvisShellPolicy": {
+      "types": "./src/jarvisShellPolicy.ts",
+      "import": "./src/jarvisShellPolicy.ts"
     }
   },
   "scripts": {

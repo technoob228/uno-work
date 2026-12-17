@@ -15,14 +15,23 @@
 import type {
   DesktopAxNode,
   DesktopComputerAction,
-  DesktopComputerPlan,
   DesktopFrontmostAppInfo,
 } from "@t3tools/contracts";
+import {
+  type JarvisDirective,
+  type JarvisRichCard,
+  type JarvisStreamEvent,
+  type JarvisTurnMode,
+  stripJarvisProtocol,
+} from "@t3tools/shared/jarvisProtocol";
+import { redactSecrets } from "@t3tools/shared/jarvisShellPolicy";
 
 import { isActiveBotTask } from "../../uno2/fluidBotsClient";
 import type {
   AccountSharedBoard,
+  BotActivePanelContext,
   BotInboxItem,
+  BotMemoryResponse,
   BotMessage,
   BotProfile,
   BotTask,
@@ -56,7 +65,10 @@ const INTERNAL_ERROR_LEAK_RE =
 
 /** Removes raw backend error codes/env names before feeding history into Quick Bar context. */
 export function sanitizeClientFacingContextText(raw: string): string {
-  return raw.replace(INTERNAL_ERROR_LEAK_RE, "").replace(/\s{2,}/g, " ").trim();
+  return raw
+    .replace(INTERNAL_ERROR_LEAK_RE, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 }
 
 export interface JarvisWorkspaceContext {
@@ -64,6 +76,8 @@ export interface JarvisWorkspaceContext {
   readonly activeBotName?: string;
   readonly frontmostApp?: string;
   readonly frontmostWindowTitle?: string;
+  /** The page address when the frontmost app is a browser (from its address bar). */
+  readonly frontmostUrl?: string;
   readonly axTree?: readonly DesktopAxNode[];
   readonly canControlMac: boolean;
   readonly accessibilityGranted: boolean;
@@ -73,6 +87,10 @@ export interface JarvisWorkspaceContext {
   readonly activeTasks: readonly JarvisContextTask[];
   readonly needsYou: readonly JarvisContextTask[];
   readonly recentTurns: readonly JarvisContextTurn[];
+  /** What the quick bar did on this Mac lately (one line each, ≤ 20). */
+  readonly actionJournal?: readonly string[];
+  /** Where the person's things live, from the bot's memory. */
+  readonly shortcutHints?: string;
   readonly orchestratorState?: string;
 }
 
@@ -82,91 +100,28 @@ export interface JarvisExecutedStepSummary {
   readonly output?: string;
   readonly error?: string;
   readonly permission?: string;
+  /** What the screen showed right after the step ("Google Chrome — Gmail"). */
+  readonly observed?: string;
 }
 
 export interface JarvisLoopContinuation {
   readonly goal: string;
   readonly round: number;
   readonly executedSteps: readonly JarvisExecutedStepSummary[];
+  readonly elapsedMs?: number;
 }
 
-export interface JarvisRichCardLink {
-  readonly label: string;
-  readonly url: string;
-  readonly description?: string;
-}
-
-export interface JarvisRichCardOption {
-  readonly label: string;
-  readonly value?: string;
-  readonly description?: string;
-  readonly recommended?: boolean;
-}
-
-export type JarvisRichCard =
-  | {
-      readonly kind: "choice";
-      readonly id: string;
-      readonly question: string;
-      readonly options: readonly JarvisRichCardOption[];
-    }
-  | {
-      readonly kind: "report";
-      readonly id: string;
-      readonly title: string;
-      readonly summary?: string;
-      readonly items?: readonly string[];
-      readonly links?: readonly JarvisRichCardLink[];
-      readonly imageUrl?: string;
-      readonly imageAlt?: string;
-    };
-
-export type JarvisDirective =
-  | { readonly kind: "answer" }
-  | {
-      readonly kind: "delegate";
-      readonly botId: string;
-      readonly task: string;
-      readonly screenSummary?: string;
-    }
-  | {
-      readonly kind: "action";
-      readonly action: DesktopComputerAction;
-    }
-  | {
-      readonly kind: "plan";
-      readonly plan: DesktopComputerPlan;
-    }
-  | {
-      readonly kind: "open_work";
-      readonly botId?: string;
-      readonly focus?: "chat" | "panel";
-      readonly reason?: string;
-    }
-  | {
-      readonly kind: "visual";
-      readonly id: string;
-      readonly visualKind: "image" | "html" | "diagram";
-      readonly title: string;
-      readonly prompt?: string;
-      readonly html?: string;
-      readonly openWork?: boolean;
-      readonly botId?: string;
-    };
-
-export type JarvisStreamEvent =
-  | { readonly type: "meta"; readonly model: string; readonly ttftMs: number }
-  | { readonly type: "transcript"; readonly text: string; readonly sttMs?: number }
-  | { readonly type: "directive"; readonly directive: JarvisDirective }
-  | { readonly type: "card"; readonly card: JarvisRichCard }
-  | { readonly type: "delta"; readonly text: string }
-  | {
-      readonly type: "done";
-      readonly totalMs: number;
-      readonly ttftMs: number | null;
-      readonly sttMs?: number | null;
-    }
-  | { readonly type: "error"; readonly message: string };
+export type {
+  JarvisDirective,
+  JarvisNeedsHuman,
+  JarvisPlannedStep,
+  JarvisRichCard,
+  JarvisRichCardLink,
+  JarvisRichCardOption,
+  JarvisStepExpect,
+  JarvisStreamEvent,
+  JarvisTurnMode,
+} from "@t3tools/shared/jarvisProtocol";
 
 const JARVIS_TURNS_STORAGE_PREFIX = "uno-work:summon:turns:";
 const MAX_PERSISTED_TURNS = 16;
@@ -178,17 +133,21 @@ export function readPersistedJarvisTurns(botId: string | null): readonly JarvisC
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (item): item is JarvisContextTurn =>
-          Boolean(item) &&
-          typeof item === "object" &&
-          ((item as { role?: unknown }).role === "user" ||
-            (item as { role?: unknown }).role === "assistant") &&
-          typeof (item as { text?: unknown }).text === "string" &&
-          (item as { text: string }).text.trim().length > 0,
-      )
-      .slice(-MAX_PERSISTED_TURNS);
+    return (
+      parsed
+        .filter(
+          (item): item is JarvisContextTurn =>
+            Boolean(item) &&
+            typeof item === "object" &&
+            ((item as { role?: unknown }).role === "user" ||
+              (item as { role?: unknown }).role === "assistant") &&
+            typeof (item as { text?: unknown }).text === "string",
+        )
+        // Older builds saved raw protocol ("Открою Gmail: @ACTION {…}") — never show or resend it.
+        .map((item) => ({ ...item, text: stripJarvisProtocol(item.text).text }))
+        .filter((item) => item.text.length > 0)
+        .slice(-MAX_PERSISTED_TURNS)
+    );
   } catch {
     return [];
   }
@@ -215,9 +174,14 @@ export function buildQuickBarRecordItems(
   assistantText: string,
 ): ReadonlyArray<{ readonly id: string; readonly sender: "user" | "bot"; readonly text: string }> {
   const safeBase = commandId.replace(/[^\w-]/g, "").slice(0, 72) || `q-${Date.now()}`;
-  const items: Array<{ readonly id: string; readonly sender: "user" | "bot"; readonly text: string }> = [];
-  const u = userText.trim().slice(0, 8000);
-  const b = assistantText.trim().slice(0, 8000);
+  const items: Array<{
+    readonly id: string;
+    readonly sender: "user" | "bot";
+    readonly text: string;
+  }> = [];
+  // Only human words reach the bot's chat — never protocol or JSON.
+  const u = stripJarvisProtocol(userText).text.slice(0, 8000);
+  const b = stripJarvisProtocol(assistantText).text.slice(0, 8000);
   if (u) items.push({ id: `${safeBase}-u`, sender: "user", text: u });
   if (b) items.push({ id: `${safeBase}-b`, sender: "bot", text: b });
   return items;
@@ -234,7 +198,7 @@ export function mergeBotAndSessionTurns(
 ): readonly JarvisContextTurn[] {
   const fromBot: JarvisContextTurn[] = [];
   for (const msg of botMessages.slice(-10)) {
-    const text = sanitizeClientFacingContextText(msg.text);
+    const text = sanitizeClientFacingContextText(stripJarvisProtocol(msg.text).text);
     if (!text) continue;
     const role: "user" | "assistant" = msg.sender === "user" ? "user" : "assistant";
     fromBot.push({ role, text: text.slice(0, 1400) });
@@ -242,7 +206,7 @@ export function mergeBotAndSessionTurns(
   const merged: JarvisContextTurn[] = [...fromBot];
   for (const turn of sessionTurns.slice(-MAX_PERSISTED_TURNS)) {
     if (activeBotId && turn.botId && turn.botId !== activeBotId) continue;
-    const clean = sanitizeClientFacingContextText(turn.text);
+    const clean = sanitizeClientFacingContextText(stripJarvisProtocol(turn.text).text);
     if (!clean) continue;
     const duplicate = merged.some(
       (existing) => existing.role === turn.role && existing.text.trim() === clean,
@@ -268,9 +232,7 @@ export interface JarvisOrchestratorBridge {
 
 let registeredBridge: JarvisOrchestratorBridge | null = null;
 
-export function registerJarvisOrchestratorBridge(
-  bridge: JarvisOrchestratorBridge | null,
-): void {
+export function registerJarvisOrchestratorBridge(bridge: JarvisOrchestratorBridge | null): void {
   registeredBridge = bridge;
 }
 
@@ -304,16 +266,14 @@ export function resolveDelegatedBot(
     );
     if (byIdOrName) return byIdOrName;
     const partial = bots.find(
-      (bot) =>
-        bot.name.toLowerCase().includes(lower) || lower.includes(bot.name.toLowerCase()),
+      (bot) => bot.name.toLowerCase().includes(lower) || lower.includes(bot.name.toLowerCase()),
     );
     if (partial) return partial;
     for (const [pattern, canonical] of BOT_NAME_ALIASES) {
       if (pattern.test(clean)) {
         const aliased = bots.find(
           (bot) =>
-            bot.id.toLowerCase().includes(canonical) ||
-            bot.name.toLowerCase().includes(canonical),
+            bot.id.toLowerCase().includes(canonical) || bot.name.toLowerCase().includes(canonical),
         );
         if (aliased) return aliased;
       }
@@ -368,9 +328,7 @@ export function buildSharedBoardOrchestratorSummary(input: {
       for (const task of notableTasks.slice(0, 6)) {
         const flag = task.needs_review ? "needs_review" : task.status;
         const summary = sanitizeClientFacingContextText(task.summary).slice(0, 90);
-        lines.push(
-          `- [${task.bot_name}] ${task.title} (${flag})${summary ? `: ${summary}` : ""}`,
-        );
+        lines.push(`- [${task.bot_name}] ${task.title} (${flag})${summary ? `: ${summary}` : ""}`);
       }
     }
   }
@@ -401,6 +359,8 @@ export function buildJarvisWorkspaceContext(input: {
   readonly screenGranted?: boolean;
   readonly permissionAppName?: string;
   readonly recentTurns: readonly JarvisContextTurn[];
+  readonly actionJournal?: readonly string[];
+  readonly shortcutHints?: string | null;
   readonly orchestratorState?: string | null;
 }): JarvisWorkspaceContext {
   const botById = new Map(input.bots.map((bot) => [bot.id, bot]));
@@ -450,13 +410,18 @@ export function buildJarvisWorkspaceContext(input: {
     .join("\n")
     .trim();
 
+  const axTree = safeAxTree(input.frontmostApp?.axTree);
+  const frontmostUrl = frontmostUrlFromAxTree(input.frontmostApp?.axTree);
   return {
-    ...(input.activeBot ? { activeBotId: input.activeBot.id, activeBotName: input.activeBot.name } : {}),
-    ...(input.frontmostApp?.appName ? { frontmostApp: input.frontmostApp.appName } : {}),
-    ...(input.frontmostApp?.windowTitle ? { frontmostWindowTitle: input.frontmostApp.windowTitle } : {}),
-    ...(input.frontmostApp?.axTree && input.frontmostApp.axTree.length > 0
-      ? { axTree: input.frontmostApp.axTree }
+    ...(input.activeBot
+      ? { activeBotId: input.activeBot.id, activeBotName: input.activeBot.name }
       : {}),
+    ...(input.frontmostApp?.appName ? { frontmostApp: input.frontmostApp.appName } : {}),
+    ...(input.frontmostApp?.windowTitle
+      ? { frontmostWindowTitle: input.frontmostApp.windowTitle }
+      : {}),
+    ...(frontmostUrl ? { frontmostUrl } : {}),
+    ...(axTree.length > 0 ? { axTree } : {}),
     canControlMac: input.canControlMac,
     accessibilityGranted: input.accessibilityGranted,
     ...(input.screenGranted !== undefined ? { screenGranted: input.screenGranted } : {}),
@@ -465,457 +430,144 @@ export function buildJarvisWorkspaceContext(input: {
     activeTasks: activeTasks.slice(0, 12),
     needsYou: needsYou.slice(0, 10),
     recentTurns: input.recentTurns.slice(-MAX_PERSISTED_TURNS),
+    ...(input.actionJournal && input.actionJournal.length > 0
+      ? { actionJournal: input.actionJournal.slice(-MAX_JOURNAL_LINES) }
+      : {}),
+    ...(input.shortcutHints?.trim() ? { shortcutHints: input.shortcutHints.trim() } : {}),
     ...(combinedOrchestratorState ? { orchestratorState: combinedOrchestratorState } : {}),
   };
 }
 
-const IRREVERSIBLE_TARGET_RE =
-  /\b(send|submit|delete|remove|trash|erase|pay|buy|purchase|checkout|confirm|deploy|publish|quit|close|sign\s*out|log\s*out|unsubscribe|reset|wipe)\b|отправ|удал|оплат|куп|закры|выйт|опублик|депло|сброс|подтверд/i;
-
-const SENSITIVE_SHELL_ARG_RE =
-  /(?:^|\/)(?:\.env(?:\.|$)|id_rsa|id_ed25519|id_ecdsa|known_hosts|credentials|\.netrc|\.npmrc|\.pypirc|\.git-credentials|secrets?\.(?:json|ya?ml|env|txt))|keychain/i;
-
-const SAFE_READONLY_SHELL_COMMANDS = new Set([
-  "ls",
-  "ll",
-  "la",
-  "pwd",
-  "stat",
-  "file",
-  "wc",
-  "head",
-  "tail",
-  "cat",
-  "bat",
-  "tree",
-  "du",
-  "df",
-  "rg",
-  "grep",
-  "egrep",
-  "fgrep",
-  "cut",
-  "sort",
-  "uniq",
-  "tr",
-  "jq",
-  "ps",
-  "lsof",
-  "pgrep",
-  "uptime",
-  "whoami",
-  "id",
-  "uname",
-  "sw_vers",
-  "hostname",
-  "date",
-  "cal",
-  "which",
-  "where",
-  "type",
-  "echo",
-  "printf",
-  "basename",
-  "dirname",
-  "realpath",
-  "readlink",
-  "md5",
-  "shasum",
-  "sha256sum",
-  "ifconfig",
-  "vm_stat",
-]);
-
-const VERSION_ONLY_RUNTIMES = new Set([
-  "node",
-  "bun",
-  "deno",
-  "python",
-  "python3",
-  "go",
-  "rustc",
-  "cargo",
-  "swift",
-  "ruby",
-  "java",
-  "javac",
-  "clang",
-  "gcc",
-  "xcodebuild",
-  "npm",
-  "pnpm",
-  "yarn",
-]);
-
-const SAFE_GIT_READONLY_SUBCOMMANDS = new Set([
-  "status",
-  "diff",
-  "log",
-  "show",
-  "rev-parse",
-  "ls-files",
-  "ls-tree",
-  "blame",
-  "shortlog",
-  "describe",
-  "name-rev",
-  "merge-base",
-  "rev-list",
-  "cat-file",
-  "count-objects",
-  "grep",
-]);
-
-const FORBIDDEN_GIT_BRANCH_FLAGS = new Set([
-  "-d",
-  "-D",
-  "-m",
-  "-M",
-  "-c",
-  "-C",
-  "-f",
-  "--delete",
-  "--move",
-  "--copy",
-  "--force",
-  "--set-upstream-to",
-  "--unset-upstream",
-  "--edit-description",
-]);
-
-const FORBIDDEN_FIND_FLAGS = new Set([
-  "-delete",
-  "-exec",
-  "-execdir",
-  "-ok",
-  "-okdir",
-  "-fprint",
-  "-fprint0",
-  "-fprintf",
-  "-fls",
-]);
-
-function splitSafeShellSegments(command: string): string[] | null {
-  const trimmed = command.trim();
-  if (!trimmed || trimmed.length > 600 || trimmed.includes("\0") || /[\r\n]/.test(trimmed)) {
-    return null;
-  }
-
-  const segments: string[] = [];
-  let current = "";
-  let quote: "'" | '"' | null = null;
-
-  for (let i = 0; i < trimmed.length; i += 1) {
-    const ch = trimmed[i]!;
-    const next = trimmed[i + 1] ?? "";
-
-    if (quote === "'") {
-      if (ch === "'") quote = null;
-      current += ch;
-      continue;
+/** Password fields never leave the Mac; other values are scrubbed of secrets. */
+function safeAxTree(nodes: readonly DesktopAxNode[] | undefined): DesktopAxNode[] {
+  if (!nodes) return [];
+  return nodes.slice(0, 80).map((node) => {
+    if (/secure|password/i.test(node.role)) {
+      const { value: _hidden, ...rest } = node;
+      return rest;
     }
-
-    if (ch === "\\" && next) {
-      current += ch + next;
-      i += 1;
-      continue;
-    }
-
-    if (quote === '"') {
-      // Disallow command substitution or variable expansion inside double quotes.
-      if (ch === "`" || (ch === "$" && (next === "(" || next === "{"))) return null;
-      if (ch === '"') quote = null;
-      current += ch;
-      continue;
-    }
-
-    if (ch === "'" || ch === '"') {
-      quote = ch;
-      current += ch;
-      continue;
-    }
-
-    // Disallow redirections, subshells, command substitution, backgrounding, semicolons.
-    if (
-      ch === ";" ||
-      ch === ">" ||
-      ch === "<" ||
-      ch === "`" ||
-      ch === "(" ||
-      ch === ")" ||
-      (ch === "$" && (next === "(" || next === "{"))
-    ) {
-      return null;
-    }
-
-    if (ch === "|") {
-      const piece = current.trim();
-      if (!piece) return null;
-      segments.push(piece);
-      current = "";
-      if (next === "|") i += 1;
-      continue;
-    }
-
-    if (ch === "&") {
-      if (next !== "&") return null;
-      const piece = current.trim();
-      if (!piece) return null;
-      segments.push(piece);
-      current = "";
-      i += 1;
-      continue;
-    }
-
-    current += ch;
-  }
-
-  if (quote !== null) return null;
-  const tail = current.trim();
-  if (!tail) return null;
-  segments.push(tail);
-  return segments.length <= 6 ? segments : null;
+    return node.value ? { ...node, value: redactSecrets(node.value) } : node;
+  });
 }
 
-function tokenizeShellSegment(segment: string): string[] | null {
-  const tokens: string[] = [];
-  let current = "";
-  let quote: "'" | '"' | null = null;
-  let hasToken = false;
-
-  for (let i = 0; i < segment.length; i += 1) {
-    const ch = segment[i]!;
-    const next = segment[i + 1] ?? "";
-    if (quote === "'") {
-      if (ch === "'") quote = null;
-      else current += ch;
-      continue;
-    }
-    if (ch === "\\" && next) {
-      current += next;
-      hasToken = true;
-      i += 1;
-      continue;
-    }
-    if (quote === '"') {
-      if (ch === '"') quote = null;
-      else current += ch;
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      quote = ch;
-      hasToken = true;
-      continue;
-    }
-    if (/\s/.test(ch)) {
-      if (hasToken) {
-        tokens.push(current);
-        current = "";
-        hasToken = false;
-      }
-      continue;
-    }
-    current += ch;
-    hasToken = true;
+/** The page address shown in a browser's address bar, if the UI tree has it. */
+export function frontmostUrlFromAxTree(nodes: readonly DesktopAxNode[] | undefined): string | null {
+  for (const node of nodes ?? []) {
+    if (!/text ?field|combo ?box/i.test(node.role)) continue;
+    const value = node.value?.trim() ?? "";
+    if (!value || value.includes(" ") || value.length > 600) continue;
+    if (/^(?:https?:\/\/)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:[/:?#].*)?$/i.test(value)) return value;
   }
-  if (quote !== null) return null;
-  if (hasToken) tokens.push(current);
-  return tokens.length > 0 ? tokens : null;
+  return null;
 }
 
-function isReadOnlyGitSegment(args: readonly string[]): boolean {
-  let idx = 0;
-  while (idx < args.length) {
-    const token = args[idx]!;
-    if (token === "-C" || token === "--git-dir" || token === "--work-tree") {
-      if (idx + 1 >= args.length) return false;
-      idx += 2;
-      continue;
-    }
-    if (token === "--no-pager" || token === "-P") {
-      idx += 1;
-      continue;
-    }
-    // Reject `git -c key=value` which can run arbitrary commands via pager/hooks.
-    if (token.startsWith("-")) return false;
-    break;
-  }
+const PLACE_FACT_RE =
+  /\b(?:e-?mail|mail|gmail|outlook|calendar|drive|docs|notion|telegram)\b|почт|ящик|календар|диск|документ|телеграм|яндекс/i;
 
-  const sub = args[idx];
-  if (!sub) return false;
-  const rest = args.slice(idx + 1);
-
-  if (SAFE_GIT_READONLY_SUBCOMMANDS.has(sub)) return true;
-  if (sub === "branch") {
-    for (const arg of rest) {
-      if (FORBIDDEN_GIT_BRANCH_FLAGS.has(arg) || !arg.startsWith("-")) return false;
+/** "Where things live" lines from the bot's memory (mail, calendar, drive…), ≤ 5. */
+export function buildShortcutHints(memory: BotMemoryResponse | null | undefined): string | null {
+  if (!memory) return null;
+  const hints: string[] = [];
+  for (const scope of Object.values(memory.scopes ?? {})) {
+    for (const fact of scope.facts ?? []) {
+      const text = fact.text?.trim();
+      if (text && PLACE_FACT_RE.test(text) && !hints.includes(text)) hints.push(text.slice(0, 160));
+      if (hints.length >= 5) break;
     }
-    return true;
+    if (hints.length >= 5) break;
   }
-  if (sub === "tag") {
-    if (rest.length === 0) return true;
-    return rest.every((arg) => arg === "-l" || arg === "--list" || !arg.startsWith("-")) &&
-      rest.some((arg) => arg === "-l" || arg === "--list");
-  }
-  if (sub === "remote") {
-    if (rest.length === 0) return true;
-    return rest[0] === "-v" || rest[0] === "--verbose" || rest[0] === "show" || rest[0] === "get-url";
-  }
-  if (sub === "stash") {
-    return rest[0] === "list" || rest[0] === "show";
-  }
-  if (sub === "config") {
-    return rest.length > 0 && (rest[0] === "--get" || rest[0] === "--get-all" || rest[0] === "--list" || rest[0] === "-l");
-  }
-  return false;
+  return hints.length > 0 ? redactSecrets(hints.join("; ")) : null;
 }
 
-function isReadOnlyCurlSegment(args: readonly string[]): boolean {
-  let hasHead = false;
-  let hasUrl = false;
-  for (let i = 0; i < args.length; i += 1) {
-    const arg = args[i]!;
-    if (arg.startsWith("@")) return false;
-    if (arg === "-I" || arg === "--head") {
-      hasHead = true;
-      continue;
-    }
-    if (/^-[sSiILf]+$/.test(arg)) {
-      if (arg.includes("I")) hasHead = true;
-      continue;
-    }
-    if (arg === "--max-time" || arg === "-m" || arg === "--connect-timeout") {
-      if (i + 1 >= args.length) return false;
-      i += 1;
-      continue;
-    }
-    if (arg === "--silent" || arg === "--location" || arg === "--fail" || arg === "--show-error") {
-      continue;
-    }
-    if (arg.startsWith("-")) {
-      // Any other flag (-X, -d, -F, -T, -o, -O, -K, -H with auth, etc.) requires confirm.
-      return false;
-    }
-    if (/^https?:\/\//i.test(arg)) {
-      hasUrl = true;
-      continue;
-    }
-    return false;
+// ---------------------------------------------------------------------------
+// Pill action journal: one line per step, shared with the bot so "why didn't
+// you do it?" has context (plan §2: last 1–2 action runs, ≤ 20 lines).
+// ---------------------------------------------------------------------------
+
+const JOURNAL_STORAGE_PREFIX = "uno-work:summon:journal:";
+const MAX_JOURNAL_LINES = 20;
+
+export function readActionJournal(botId: string | null): readonly string[] {
+  if (!botId || typeof window === "undefined") return [];
+  try {
+    const parsed = JSON.parse(
+      window.localStorage.getItem(`${JOURNAL_STORAGE_PREFIX}${botId}`) ?? "[]",
+    ) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((line): line is string => typeof line === "string").slice(-MAX_JOURNAL_LINES)
+      : [];
+  } catch {
+    return [];
   }
-  return hasHead && hasUrl;
 }
 
-function isReadOnlyShellSegment(segment: string): boolean {
-  const tokens = tokenizeShellSegment(segment);
-  if (!tokens || tokens.length === 0) return false;
-
-  const cmd = tokens[0]!;
-  // Reject env assignments (`PATH=...`), path-based execution (`./script`), or exotic tokens.
-  if (cmd.includes("=") || cmd.includes("/") || !/^[a-z0-9._-]+$/i.test(cmd)) {
-    return false;
+export function appendActionJournal(
+  botId: string | null,
+  lines: readonly string[],
+): readonly string[] {
+  if (!botId || lines.length === 0 || typeof window === "undefined")
+    return readActionJournal(botId);
+  const stamp = new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const next = [
+    ...readActionJournal(botId),
+    ...lines.map((line) => `${stamp} ${redactSecrets(line).slice(0, 240)}`),
+  ].slice(-MAX_JOURNAL_LINES);
+  try {
+    window.localStorage.setItem(`${JOURNAL_STORAGE_PREFIX}${botId}`, JSON.stringify(next));
+  } catch {
+    // ignore quota errors
   }
-  const args = tokens.slice(1);
-  if (args.some((arg) => SENSITIVE_SHELL_ARG_RE.test(arg))) {
-    return false;
-  }
-
-  if (cmd === "git") return isReadOnlyGitSegment(args);
-  if (cmd === "curl") return isReadOnlyCurlSegment(args);
-
-  if (cmd === "find") {
-    return !args.some((arg) => FORBIDDEN_FIND_FLAGS.has(arg));
-  }
-
-  if (cmd === "sort") {
-    return !args.some((arg) => arg === "-o" || arg.startsWith("--output"));
-  }
-
-  if (cmd === "sysctl") {
-    return !args.some((arg) => arg === "-w" || arg.includes("="));
-  }
-
-  if (cmd === "brew") {
-    return (
-      args.length > 0 &&
-      (args[0] === "list" ||
-        args[0] === "info" ||
-        args[0] === "outdated" ||
-        args[0] === "--version" ||
-        args[0] === "-v")
-    );
-  }
-
-  if (cmd === "gh") {
-    if (args.length === 1 && (args[0] === "--version" || args[0] === "status")) return true;
-    if (args[0] === "auth" && args[1] === "status") return true;
-    if (
-      (args[0] === "pr" || args[0] === "issue" || args[0] === "run") &&
-      (args[1] === "list" || args[1] === "status" || args[1] === "view")
-    ) {
-      return true;
-    }
-    if (args[0] === "repo" && args[1] === "view") return true;
-    return false;
-  }
-
-  if (VERSION_ONLY_RUNTIMES.has(cmd)) {
-    return (
-      args.length === 1 &&
-      (args[0] === "-v" || args[0] === "-V" || args[0] === "--version" || args[0] === "version")
-    );
-  }
-
-  return SAFE_READONLY_SHELL_COMMANDS.has(cmd);
+  return next;
 }
 
 /**
- * Default-deny safety guard for silent background `run_shell` execution on Mac.
- * Returns `true` ONLY for strictly read-only inspection / local dev status
- * commands (and safe pipelines/chains of them). Everything mutating,
- * destructive, network-writing, secret-reading, or shell-injecting returns
- * `false` so the Quick Bar pauses for explicit 1-click user confirmation.
+ * `active_panel` for a real bot turn from the pill: what is on screen (app,
+ * window, address, a short summary ≤ 2k) plus the pill's recent action journal.
  */
-export function isReadOnlyShellCommand(command: string): boolean {
-  const segments = splitSafeShellSegments(command);
-  if (!segments) return false;
-  return segments.every((segment) => isReadOnlyShellSegment(segment));
+export function buildPillActivePanel(input: {
+  readonly frontmost: DesktopFrontmostAppInfo | null;
+  readonly screenSummary?: string | null;
+  readonly sourceTitle?: string | null;
+  readonly journal: readonly string[];
+}): BotActivePanelContext | undefined {
+  const app = input.frontmost?.appName?.trim() ?? "";
+  const windowTitle = input.frontmost?.windowTitle?.trim() ?? "";
+  const url = frontmostUrlFromAxTree(input.frontmost?.axTree);
+  const summary = input.screenSummary?.trim()
+    ? redactSecrets(input.screenSummary.trim()).slice(0, 2_000)
+    : "";
+  const lines: string[] = [];
+  if (app) lines.push(`App: ${app}`);
+  if (windowTitle) lines.push(`Window: ${windowTitle}`);
+  if (url) lines.push(`Address: ${url}`);
+  if (summary) lines.push(`On screen: ${summary}`);
+  if (input.journal.length > 0) {
+    lines.push(
+      "",
+      "Recent quick-bar actions on the Mac:",
+      ...input.journal.slice(-MAX_JOURNAL_LINES).map((l) => `- ${l}`),
+    );
+  }
+  if (lines.length === 0) return undefined;
+  const title = app
+    ? windowTitle
+      ? `${app} — ${windowTitle}`
+      : app
+    : (input.sourceTitle ?? "Mac");
+  return {
+    source: url ? "url" : "app",
+    ...(url ? { url: /^https?:/i.test(url) ? url : `https://${url}` } : {}),
+    title: title.slice(0, 160),
+    kind: "screen",
+    content_excerpt: lines.join("\n").slice(0, 5_800),
+  };
 }
 
-/**
- * Strict client-side confirmation guard: irreversible desktop actions ALWAYS
- * require explicit user confirmation even if the model forgot `confirm: true`.
- */
-export function requiresActionConfirmation(action: DesktopComputerAction): boolean {
-  if (action.confirm === true) return true;
-  if (
-    action.type === "open_app" ||
-    action.type === "focus_window" ||
-    action.type === "open_url" ||
-    action.type === "highlight_element" ||
-    action.type === "clear_annotations"
-  ) {
-    return false;
-  }
-  if (action.type === "run_shell") {
-    return !isReadOnlyShellCommand(action.command);
-  }
-  if (action.type === "click_element") {
-    return IRREVERSIBLE_TARGET_RE.test(action.target);
-  }
-  if (action.type === "press_key") {
-    const key = action.key.trim().toLowerCase();
-    const mods = new Set(action.modifiers ?? []);
-    if (key === "return" || key === "enter") return true;
-    if (mods.has("command") && (key === "q" || key === "w" || key === "backspace" || key === "delete")) {
-      return true;
-    }
-    return false;
-  }
-  if (action.type === "type_text") {
-    return action.text.includes("\n");
-  }
-  return true;
-}
+export {
+  isReadOnlyShellCommand,
+  redactSecrets,
+  requiresActionConfirmation,
+} from "@t3tools/shared/jarvisShellPolicy";
 
 export function describeComputerAction(action: DesktopComputerAction): string {
   switch (action.type) {
@@ -982,11 +634,35 @@ export async function requestJarvisVisual(
   return (await response.json()) as JarvisVisualResult;
 }
 
+/** A Quick Bar turn failed; `code === "stt_failed"` means the voice could not be heard. */
+export class JarvisStreamError extends Error {
+  readonly code: string | undefined;
+  constructor(message: string, code?: string) {
+    super(message);
+    this.name = "JarvisStreamError";
+    this.code = code;
+  }
+}
+
+export interface JarvisStreamResult {
+  readonly directives: readonly JarvisDirective[];
+  /** Human text only (protocol already stripped on the server; tidied here). */
+  readonly text: string;
+  readonly transcript: string;
+  readonly cards: readonly JarvisRichCard[];
+  readonly model: string;
+  readonly ttftMs: number | null;
+  readonly sttMs: number | null;
+  readonly totalMs: number;
+}
+
 export async function streamJarvisRequest(
   payload: {
+    readonly mode?: JarvisTurnMode;
     readonly text?: string;
     readonly audioBase64?: string;
     readonly audioMimeType?: string;
+    readonly language?: string;
     readonly imageBase64?: string;
     readonly imageMimeType?: string;
     readonly sourceTitle?: string;
@@ -1000,44 +676,31 @@ export async function streamJarvisRequest(
     readonly onDirective?: (directive: JarvisDirective) => void;
     readonly onCard?: (card: JarvisRichCard) => void;
     readonly onDelta?: (text: string) => void;
-    readonly onDone?: (stats: {
-      readonly totalMs: number;
-      readonly ttftMs: number | null;
-      readonly sttMs: number | null;
-    }) => void;
     readonly signal?: AbortSignal;
-  },
-): Promise<{
-  readonly directive: JarvisDirective;
-  readonly directives: readonly JarvisDirective[];
-  readonly text: string;
-  readonly transcript: string;
-  readonly cards: readonly JarvisRichCard[];
-  readonly model: string;
-  readonly ttftMs: number | null;
-  readonly sttMs: number | null;
-  readonly totalMs: number;
-}> {
+  } = {},
+  fetchImpl: typeof fetch = fetch,
+): Promise<JarvisStreamResult> {
   const startedAt = Date.now();
-  const response = await fetch("/api/uno/jarvis/stream", {
+  const response = await fetchImpl("/api/uno/jarvis/stream", {
     method: "POST",
     headers: { "content-type": "application/json" },
     credentials: "same-origin",
     body: JSON.stringify(payload),
     ...(handlers.signal ? { signal: handlers.signal } : {}),
   });
-
   if (!response.ok || !response.body) {
     const errPayload = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(errPayload?.error ?? `Jarvis stream failed (HTTP ${response.status}).`);
+    throw new JarvisStreamError(
+      errPayload?.error ?? `Quick Bar failed (HTTP ${response.status}).`,
+      "gateway",
+    );
   }
 
-  let directive: JarvisDirective = { kind: "answer" };
   const directives: JarvisDirective[] = [];
   let fullText = "";
   let transcript = "";
   const cards: JarvisRichCard[] = [];
-  let model = "anthropic/claude-haiku-5.5";
+  let model = "";
   let ttftMs: number | null = null;
   let sttMs: number | null = null;
   let totalMs = 0;
@@ -1045,7 +708,6 @@ export async function streamJarvisRequest(
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let lineBuffer = "";
-
   try {
     while (true) {
       const { done, value } = await reader.read();
@@ -1053,45 +715,45 @@ export async function streamJarvisRequest(
       lineBuffer += decoder.decode(value, { stream: true });
       const lines = lineBuffer.split("\n");
       lineBuffer = lines.pop() ?? "";
-
       for (const rawLine of lines) {
         const line = rawLine.trim();
         if (!line.startsWith("data:")) continue;
-        const json = line.slice(5).trim();
-        if (!json) continue;
-        let event: JarvisStreamEvent | null = null;
+        let event: JarvisStreamEvent;
         try {
-          event = JSON.parse(json) as JarvisStreamEvent;
+          event = JSON.parse(line.slice(5).trim()) as JarvisStreamEvent;
         } catch {
           continue;
         }
-        if (event.type === "meta") {
-          model = event.model;
-          ttftMs = event.ttftMs;
-          handlers.onMeta?.({ model: event.model, ttftMs: event.ttftMs });
-        } else if (event.type === "transcript") {
-          transcript = event.text;
-          if (typeof event.sttMs === "number") sttMs = event.sttMs;
-          handlers.onTranscript?.(event.text, event.sttMs);
-        } else if (event.type === "directive") {
-          directives.push(event.directive);
-          if (event.directive.kind !== "answer" || directives.length === 1) {
-            directive = event.directive;
-          }
-          handlers.onDirective?.(event.directive);
-        } else if (event.type === "card") {
-          cards.push(event.card);
-          handlers.onCard?.(event.card);
-        } else if (event.type === "delta") {
-          fullText += event.text;
-          handlers.onDelta?.(event.text);
-        } else if (event.type === "done") {
-          totalMs = event.totalMs;
-          if (event.ttftMs !== null) ttftMs = event.ttftMs;
-          if (typeof event.sttMs === "number") sttMs = event.sttMs;
-          handlers.onDone?.({ totalMs: event.totalMs, ttftMs, sttMs });
-        } else if (event.type === "error") {
-          throw new Error(event.message);
+        switch (event.type) {
+          case "meta":
+            model = event.model;
+            ttftMs = event.ttftMs;
+            handlers.onMeta?.({ model: event.model, ttftMs: event.ttftMs });
+            break;
+          case "transcript":
+            transcript = event.text;
+            if (typeof event.sttMs === "number") sttMs = event.sttMs;
+            handlers.onTranscript?.(event.text, event.sttMs);
+            break;
+          case "directive":
+            directives.push(event.directive);
+            handlers.onDirective?.(event.directive);
+            break;
+          case "card":
+            cards.push(event.card);
+            handlers.onCard?.(event.card);
+            break;
+          case "delta":
+            fullText += event.text;
+            handlers.onDelta?.(event.text);
+            break;
+          case "done":
+            totalMs = event.totalMs;
+            if (event.ttftMs !== null) ttftMs = event.ttftMs;
+            if (typeof event.sttMs === "number") sttMs = event.sttMs;
+            break;
+          case "error":
+            throw new JarvisStreamError(event.message, event.code);
         }
       }
     }
@@ -1103,12 +765,16 @@ export async function streamJarvisRequest(
     }
   }
 
+  // Safety net: whatever slipped through is pulled out here too.
+  const cleaned = stripJarvisProtocol(
+    fullText,
+    payload.context.activeBotId ? { defaultBotId: payload.context.activeBotId } : {},
+  );
   return {
-    directive,
-    directives: directives.length > 0 ? directives : [{ kind: "answer" }],
-    text: fullText.trim(),
+    directives: [...directives, ...cleaned.directives],
+    text: cleaned.text,
     transcript,
-    cards,
+    cards: [...cards, ...cleaned.cards],
     model,
     ttftMs,
     sttMs,

@@ -33,6 +33,11 @@ import { refreshAccountQueries } from "../../account/unoAccount";
 import { useDevMode } from "../../devMode";
 import { isElectron } from "../../env";
 import { useDictation, isDictationSupported } from "../../hooks/useDictation";
+import {
+  holdWarmMicrophone,
+  prewarmPcmCapture,
+  releaseWarmMicrophone,
+} from "../../hooks/pcmCapture";
 import { useIsStageChannel } from "../../unoChannel";
 import {
   maxMessageSeq,
@@ -84,7 +89,13 @@ import {
   SummonSignInCard,
 } from "./SummonChrome";
 import { createSummonPcmAudioPlayer, type SummonPcmAudioPlayer } from "./summonAudioPlayer";
-import { type DirectReplyState, SummonReplyPane } from "./SummonReplyPane";
+import {
+  type DirectReplyState,
+  lastReplyLine,
+  SummonLastReplyChip,
+  SummonReplyPane,
+  useSummonReplyCollapse,
+} from "./SummonReplyPane";
 import {
   isPermissionRefused,
   readSeesScreenPref,
@@ -377,24 +388,41 @@ export function SummonBar() {
       scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24;
   }, []);
 
+  // A step waiting for the person's one tap: Run/Enter resolves it, Cancel/Esc declines.
+  const pendingResolverRef = useRef<((ok: boolean) => void) | null>(null);
+  useEffect(() => {
+    if (pendingAction?.resolve) {
+      pendingResolverRef.current = pendingAction.resolve;
+      return;
+    }
+    if (!pendingAction && pendingResolverRef.current) {
+      const decline = pendingResolverRef.current;
+      pendingResolverRef.current = null;
+      decline(false);
+    }
+  }, [pendingAction]);
+
   const executeActionQueue = useCallback(
-    (
+    async (
       steps: readonly DesktopComputerAction[],
-      options?: {
-        readonly skipFirstConfirm?: boolean;
-        readonly note?: string;
-        readonly telemetry?: { readonly baseAt: number; readonly stepDoneMs: number[] };
-      },
-    ) =>
-      runSummonActionQueue(summonBridge, steps, options, {
+      options?: { readonly skipFirstConfirm?: boolean; readonly note?: string },
+    ) => {
+      const resolver = pendingResolverRef.current;
+      if (options?.skipFirstConfirm && resolver) {
+        pendingResolverRef.current = null;
+        setPendingAction(null);
+        resolver(true);
+        return;
+      }
+      await runSummonActionQueue(summonBridge, steps, options, {
         abortRef: planAbortRef,
         setStatusError,
         setPendingAction,
         setPermissionBanner,
         setRunningAction,
         setActionStatusLabel,
-        setDirectReply,
-      }),
+      });
+    },
     [summonBridge],
   );
 
@@ -429,7 +457,8 @@ export function SummonBar() {
     setOptimisticUser,
     setAwaitingSince,
     setActionStatusLabel,
-    executeActionQueue,
+    setRunningAction,
+    setPermissionBanner,
     planAbortRef,
     lastKeydownAtRef,
     lastKeyupAtRef,
@@ -478,6 +507,8 @@ export function SummonBar() {
   const sendToBotRef = useRef(sendToBot);
   sendToBotRef.current = sendToBot;
 
+  // A take that failed while auto-sending is sent as soon as Retry hears it.
+  const retrySendRef = useRef(false);
   const dictation = useDictation({
     micPermissionStatus: summonState?.permissions.microphone,
     onLiveStart: () => {
@@ -491,30 +522,13 @@ export function SummonBar() {
     onLiveCancel: () => {
       setPartialTranscript("");
     },
-    onAudioClip: async (clip) => {
-      // Only invoked if live streaming STT failed and fell back to batch audio.
-      if (!autoSendNextTranscriptRef.current) {
-        return false;
-      }
-      autoSendNextTranscriptRef.current = false;
-      const handled = await runJarvisTurn({
-        ...(draft.trim() ? { text: draft.trim() } : {}),
-        audioBase64: clip.audioBase64,
-        audioMimeType: clip.mimeType,
-        screen: await grabScreenForTurn(),
-      });
-      if (!handled) {
-        // Fall back cleanly to batch STT if direct audio turn failed.
-        autoSendNextTranscriptRef.current = true;
-      }
-      return handled;
-    },
     onTranscript: (text) => {
       setPartialTranscript("");
       setStatusError(null);
       setPermissionBanner(null);
-      const autoSend = autoSendNextTranscriptRef.current;
+      const autoSend = autoSendNextTranscriptRef.current || retrySendRef.current;
       autoSendNextTranscriptRef.current = false;
+      retrySendRef.current = false;
       if (autoSend) {
         const combined = draft.trim() ? `${draft.trim()} ${text}` : text;
         void sendToBotRef.current(combined);
@@ -523,20 +537,53 @@ export function SummonBar() {
         textareaRef.current?.focus();
       }
     },
-    onError: (message) => {
+    onError: (message, retry) => {
       setPartialTranscript("");
+      // Never guess words: a failed take waits for Retry (and is then sent).
+      retrySendRef.current = autoSendNextTranscriptRef.current && retry !== null;
       autoSendNextTranscriptRef.current = false;
-      if (/denied|microphone/i.test(message)) {
+      if (/denied|microphone access/i.test(message)) {
         setPermissionBanner({
           kind: "microphone",
           message:
             "Microphone access is off for Uno Work. Allow it in System Settings → Privacy & Security → Microphone.",
         });
       } else {
-        setStatusError(message);
+        setStatusError(retry ? "Couldn't hear that — tap Retry." : message);
       }
     },
   });
+
+  // Microphone: the audio graph is built once; while the pill is on screen the
+  // mic stays warm so a take starts at the press with a short pre-roll.
+  const micAllowed = !isPermissionRefused(summonState?.permissions.microphone);
+  useEffect(() => {
+    prewarmPcmCapture();
+  }, []);
+  useEffect(() => {
+    if (!summonBridge || !micAllowed || summonState?.permissions.microphone !== "granted") return;
+    let held = false;
+    const hold = () => {
+      if (held) return;
+      held = true;
+      void holdWarmMicrophone();
+    };
+    const release = () => {
+      if (!held) return;
+      held = false;
+      releaseWarmMicrophone();
+    };
+    // Only real opens warm the mic: the pill window is preloaded hidden, and a
+    // mic held from app start would keep the orange dot on for nothing.
+    const stop = summonBridge.onEvent((event) => {
+      if (event.type === "open" || event.type === "ptt-start") hold();
+      else if (event.type === "hide") release();
+    });
+    return () => {
+      stop();
+      release();
+    };
+  }, [micAllowed, summonBridge, summonState?.permissions.microphone]);
 
   const dictationSupported = isDictationSupported();
 
@@ -1252,8 +1299,11 @@ export function SummonBar() {
   const isTranscribing = dictation.state === "transcribing";
   const botShortcutsMap = summonState?.shortcuts.botShortcuts ?? {};
   const activeBotName = activeBot?.name ?? "";
+  // Once the reply area shows something (the instant phrase, steps, text), the field is free again.
   const replyHasText =
     Boolean(directReply?.text) ||
+    Boolean(directReply?.phrase) ||
+    (directReply?.steps?.length ?? 0) > 0 ||
     (directReply?.cards?.length ?? 0) > 0 ||
     (directReply?.visuals?.length ?? 0) > 0;
 
@@ -1295,6 +1345,8 @@ export function SummonBar() {
       note: pendingAction.note,
     });
   }, [executeActionQueue, pendingAction]);
+
+  const replyCollapse = useSummonReplyCollapse(summonBridge, sending);
 
   if (needsUnoSignIn) {
     return (
@@ -1443,6 +1495,15 @@ export function SummonBar() {
               onClose={handleClose}
             />
           </>
+        ) : hasExchange && replyCollapse.collapsed && !sending ? (
+          <SummonLastReplyChip
+            text={lastReplyLine(directReply, exchange.botMessages)}
+            onExpand={replyCollapse.expand}
+            onDismiss={() => {
+              setDirectReply(null);
+              setSessionBaselineSeq(maxMessageSeq(streamQuery.data?.messages ?? []));
+            }}
+          />
         ) : hasExchange ? (
           <>
             <div className="summon-divider" />
@@ -1450,11 +1511,6 @@ export function SummonBar() {
               scrollRef={replyScrollRef}
               onScroll={handleReplyScroll}
               maxHeightPx={replyMaxHeight}
-              priorTurns={
-                directReply && !directReply.streaming
-                  ? recentTurns.slice(0, Math.max(0, recentTurns.length - 2))
-                  : recentTurns
-              }
               directReply={directReply}
               exchangeUserMessage={exchange.userMessage}
               exchangeBotMessages={exchange.botMessages}
@@ -1471,10 +1527,8 @@ export function SummonBar() {
                   ...(opts?.forceBotDirect ? { forceBotDirect: true } : {}),
                 });
               }}
-              onClearDirectReply={() => setDirectReply(null)}
               onCollapse={() => {
-                setDirectReply(null);
-                setSessionBaselineSeq(maxMessageSeq(streamQuery.data?.messages ?? []));
+                replyCollapse.collapse();
                 textareaRef.current?.focus();
               }}
             />

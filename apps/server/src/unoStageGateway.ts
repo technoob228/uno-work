@@ -5,9 +5,9 @@
  *
  * Reads a `0600` JSON file `{ baseUrl, apiKey }` pointed to by
  * `UNO_WORK_STAGE_GATEWAY_CONFIG_FILE` (outside the repo, never logged or
- * exposed to the renderer). When `baseUrl` is OpenRouter (no `/audio/transcriptions`
- * route), audio dictation falls back to Gemini multimodal `input_audio` via
- * `/chat/completions`.
+ * exposed to the renderer). When `baseUrl` is OpenRouter, dictation uses its
+ * `/audio/transcriptions` (Whisper, JSON `input_audio`); there is no LLM
+ * fallback — a failed take shows "Couldn't hear — retry".
  *
  * @module unoStageGateway
  */

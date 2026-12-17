@@ -2,7 +2,11 @@
  * pcmCapture - real-time 16 kHz mono PCM microphone capture for live dictation.
  *
  * Captures Float32 frames from `getUserMedia` via an inline `AudioWorklet`
- * (falling back to `ScriptProcessorNode` if AudioWorklet is unavailable),
+ * (falling back to `ScriptProcessorNode` if AudioWorklet is unavailable).
+ * The audio context and worklet are built once per page (`prewarmPcmCapture`)
+ * and the Quick Bar can keep the microphone warm while it is on screen
+ * (`holdWarmMicrophone`), so a take starts at the press with a ~350 ms
+ * pre-roll instead of losing the first words. It
  * downsamples to 16-bit signed little-endian PCM at 16 kHz, streams ~200 ms
  * chunks to the caller, exposes live normalized RMS levels via `onLevel` (so
  * visual waveforms never open a second `getUserMedia` stream), and keeps a
@@ -156,6 +160,11 @@ class UnoPcmCaptureProcessor extends AudioWorkletProcessor {
 registerProcessor("uno-pcm-capture", UnoPcmCaptureProcessor);
 `;
 
+/** Speech that starts right at the key press is kept from a warm microphone. */
+export const PCM_PRE_ROLL_MS = 350;
+/** How long the microphone stays warm after the Quick Bar hides. */
+export const WARM_MIC_LINGER_MS = 120_000;
+
 async function acquireMicrophoneStream(): Promise<MediaStream> {
   try {
     return await navigator.mediaDevices.getUserMedia({
@@ -182,37 +191,247 @@ async function acquireMicrophoneStream(): Promise<MediaStream> {
   }
 }
 
+// ---------------------------------------------------------------------------
+// One audio graph per page: the AudioContext and worklet module are built
+// once (pre-initialised), and a "warm" microphone can stay attached so the
+// next take starts at the press with a short pre-roll.
+// ---------------------------------------------------------------------------
+
+type FrameListener = (frame: Float32Array) => void;
+
+interface MicGraph {
+  readonly context: AudioContext;
+  readonly listeners: Set<FrameListener>;
+  /** Last ~PCM_PRE_ROLL_MS of frames, oldest first. */
+  readonly ring: Float32Array[];
+  ringSamples: number;
+  closed: boolean;
+  readonly close: () => void;
+}
+
+let sharedContext: AudioContext | null = null;
+let sharedWorklet: Promise<boolean> | null = null;
+let warmGraph: Promise<MicGraph> | null = null;
+let warmHolds = 0;
+let warmReleaseTimer: ReturnType<typeof setTimeout> | null = null;
+let openGraphs = 0;
+
+function getSharedContext(sampleRate: number): AudioContext {
+  if (
+    sharedContext &&
+    sharedContext.state !== "closed" &&
+    sharedContext.sampleRate === sampleRate
+  ) {
+    return sharedContext;
+  }
+  try {
+    sharedContext = new AudioContext({ sampleRate });
+  } catch {
+    sharedContext = new AudioContext();
+  }
+  sharedWorklet = null;
+  return sharedContext;
+}
+
+function ensureWorklet(context: AudioContext): Promise<boolean> {
+  if (sharedWorklet) return sharedWorklet;
+  sharedWorklet = (async () => {
+    if (!context.audioWorklet) return false;
+    const blobUrl = URL.createObjectURL(
+      new Blob([WORKLET_SOURCE], { type: "application/javascript" }),
+    );
+    try {
+      await context.audioWorklet.addModule(blobUrl);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      URL.revokeObjectURL(blobUrl);
+    }
+  })();
+  return sharedWorklet;
+}
+
+/** Builds the audio context and capture worklet ahead of time (no microphone). */
+export function prewarmPcmCapture(sampleRate: number = UNO_TRANSCRIBE_STREAM_SAMPLE_RATE): void {
+  if (!isPcmCaptureSupported()) return;
+  try {
+    const context = getSharedContext(sampleRate);
+    void ensureWorklet(context).then(() => {
+      // Built, but idle: don't keep the audio device running until a take.
+      if (openGraphs === 0 && context.state === "running") void context.suspend().catch(() => {});
+    });
+  } catch {
+    // A later start builds it the normal way.
+  }
+}
+
+async function openMicGraph(sampleRate: number): Promise<MicGraph> {
+  const stream = await acquireMicrophoneStream();
+  const context = getSharedContext(sampleRate);
+  // Counted before resuming, so an idle-suspend from a prewarm can't race it.
+  openGraphs += 1;
+  if (context.state === "suspended") await context.resume().catch(() => {});
+  const source = context.createMediaStreamSource(stream);
+  const muteGain = context.createGain();
+  muteGain.gain.value = 0;
+  muteGain.connect(context.destination);
+
+  const listeners = new Set<FrameListener>();
+  const maxRingSamples = Math.round((context.sampleRate * PCM_PRE_ROLL_MS) / 1000);
+  const graph: MicGraph = {
+    context,
+    listeners,
+    ring: [],
+    ringSamples: 0,
+    closed: false,
+    close: () => undefined,
+  };
+  const onFrame = (frame: Float32Array) => {
+    if (graph.closed || frame.length === 0) return;
+    graph.ring.push(frame);
+    graph.ringSamples += frame.length;
+    while (graph.ring.length > 1 && graph.ringSamples - graph.ring[0]!.length >= maxRingSamples) {
+      graph.ringSamples -= graph.ring.shift()!.length;
+    }
+    for (const listener of listeners) listener(frame);
+  };
+
+  let node: AudioNode;
+  let port: MessagePort | null = null;
+  const handleMessage = (event: Event) => {
+    const data = (event as MessageEvent<unknown>).data;
+    if (data instanceof Float32Array) onFrame(data);
+  };
+  if (await ensureWorklet(context)) {
+    const worklet = new AudioWorkletNode(context, "uno-pcm-capture");
+    port = worklet.port;
+    port.addEventListener("message", handleMessage);
+    port.start();
+    node = worklet;
+  } else {
+    const scriptNode = context.createScriptProcessor(2048, 1, 1);
+    scriptNode.addEventListener("audioprocess", (event: AudioProcessingEvent) => {
+      onFrame(new Float32Array(event.inputBuffer.getChannelData(0)));
+    });
+    node = scriptNode;
+  }
+  source.connect(node);
+  node.connect(muteGain);
+
+  (graph as { close: () => void }).close = () => {
+    if (graph.closed) return;
+    graph.closed = true;
+    listeners.clear();
+    if (port) {
+      port.removeEventListener("message", handleMessage);
+      port.close();
+    }
+    try {
+      source.disconnect();
+      node.disconnect();
+      muteGain.disconnect();
+    } catch {
+      // Already disconnected.
+    }
+    for (const track of stream.getTracks()) track.stop();
+    openGraphs = Math.max(0, openGraphs - 1);
+    // Idle between takes: the context stays built but stops pulling audio.
+    if (openGraphs === 0 && context.state === "running") void context.suspend().catch(() => {});
+  };
+  return graph;
+}
+
+/**
+ * Keeps the microphone open while the Quick Bar is on screen so the next
+ * take starts instantly with a pre-roll. Pair every call with
+ * `releaseWarmMicrophone`.
+ */
+export async function holdWarmMicrophone(
+  sampleRate: number = UNO_TRANSCRIBE_STREAM_SAMPLE_RATE,
+): Promise<boolean> {
+  if (!isPcmCaptureSupported()) return false;
+  warmHolds += 1;
+  if (warmReleaseTimer !== null) {
+    clearTimeout(warmReleaseTimer);
+    warmReleaseTimer = null;
+  }
+  if (!warmGraph) {
+    const opening = openMicGraph(sampleRate);
+    warmGraph = opening;
+    opening.catch(() => {
+      if (warmGraph === opening) warmGraph = null;
+    });
+  }
+  try {
+    await warmGraph;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Lets the warm microphone go after `lingerMs` (0 = now). */
+export function releaseWarmMicrophone(lingerMs: number = WARM_MIC_LINGER_MS): void {
+  warmHolds = Math.max(0, warmHolds - 1);
+  if (warmHolds > 0) return;
+  if (warmReleaseTimer !== null) clearTimeout(warmReleaseTimer);
+  const closeNow = () => {
+    warmReleaseTimer = null;
+    if (warmHolds > 0) return;
+    const pending = warmGraph;
+    warmGraph = null;
+    void pending?.then((graph) => graph.close()).catch(() => undefined);
+  };
+  if (lingerMs <= 0) closeNow();
+  else warmReleaseTimer = setTimeout(closeNow, lingerMs);
+}
+
+export function isMicrophoneWarm(): boolean {
+  return warmGraph !== null;
+}
+
+let lastFirstFrameMs: number | null = null;
+
+/** Press → first audio frame of the last take (ms), once; for the timings line. */
+export function takeLastFirstFrameMs(): number | null {
+  const ms = lastFirstFrameMs;
+  lastFirstFrameMs = null;
+  return ms;
+}
+
 export async function startPcmDictationCapture(options: {
   readonly sampleRate?: number;
   readonly chunkMs?: number;
   readonly onChunk: (pcmBytes: Uint8Array) => void;
   readonly onLevel?: (level: number) => void;
+  /** Called once with ms from this call to the first audio frame (pre-roll counts). */
+  readonly onFirstFrame?: (elapsedMs: number) => void;
 }): Promise<PcmDictationCapture> {
+  const calledAt = typeof performance !== "undefined" ? performance.now() : Date.now();
   const targetRate = options.sampleRate ?? UNO_TRANSCRIBE_STREAM_SAMPLE_RATE;
   const chunkSamples = Math.max(
     800,
     Math.round((targetRate * (options.chunkMs ?? DEFAULT_CHUNK_MS)) / 1000),
   );
 
-  const stream = await acquireMicrophoneStream();
-
-  let audioContext: AudioContext;
-  try {
-    audioContext = new AudioContext({ sampleRate: targetRate });
-  } catch {
-    audioContext = new AudioContext();
+  // A warm microphone (or one still opening) is shared; otherwise this take owns its own.
+  let graph: MicGraph | null = null;
+  let owned = false;
+  if (warmGraph) {
+    graph = await warmGraph.catch(() => null);
+    if (graph?.closed) graph = null;
   }
-  if (audioContext.state === "suspended") {
-    await audioContext.resume().catch(() => {});
+  if (!graph) {
+    graph = await openMicGraph(targetRate);
+    owned = true;
   }
-
-  const source = audioContext.createMediaStreamSource(stream);
-  const muteGain = audioContext.createGain();
-  muteGain.gain.value = 0;
-  muteGain.connect(audioContext.destination);
+  const micGraph = graph;
+  const contextRate = micGraph.context.sampleRate;
 
   const startedAt = Date.now();
   let stopped = false;
+  let firstFrameSeen = false;
   let maxPeak = 0;
   let totalStoredBytes = 0;
   const recordedChunks: Uint8Array[] = [];
@@ -231,20 +450,24 @@ export async function startPcmDictationCapture(options: {
 
   const handleFloatFrame = (frame: Float32Array) => {
     if (stopped || frame.length === 0) return;
+    if (!firstFrameSeen) {
+      firstFrameSeen = true;
+      const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+      lastFirstFrameMs = Math.round(Math.max(0, nowMs - calledAt));
+      options.onFirstFrame?.(lastFirstFrameMs);
+    }
     let framePeak = 0;
     let sumSquares = 0;
     for (let i = 0; i < frame.length; i += 1) {
-      const s = frame[i] ?? 0;
-      const a = Math.abs(s);
+      const sample = frame[i] ?? 0;
+      const a = Math.abs(sample);
       if (a > framePeak) framePeak = a;
-      sumSquares += s * s;
+      sumSquares += sample * sample;
     }
     if (framePeak > maxPeak) maxPeak = framePeak;
-    if (options.onLevel) {
-      options.onLevel(Math.min(1, Math.sqrt(sumSquares / frame.length) * 6.5));
-    }
+    options.onLevel?.(Math.min(1, Math.sqrt(sumSquares / frame.length) * 6.5));
 
-    const pcm16 = downsampleFloat32ToInt16(frame, audioContext.sampleRate, targetRate);
+    const pcm16 = downsampleFloat32ToInt16(frame, contextRate, targetRate);
     let offset = 0;
     while (offset < pcm16.length) {
       const take = Math.min(chunkSamples - accLen, pcm16.length - offset);
@@ -259,60 +482,16 @@ export async function startPcmDictationCapture(options: {
     }
   };
 
-  let processorNode: AudioNode | null = null;
-  let workletNode: AudioWorkletNode | null = null;
-  const handleWorkletMessage = (event: Event) => {
-    const data = (event as MessageEvent<unknown>).data;
-    if (data instanceof Float32Array) {
-      handleFloatFrame(data);
-    }
-  };
-
-  if (audioContext.audioWorklet) {
-    try {
-      const blob = new Blob([WORKLET_SOURCE], { type: "application/javascript" });
-      const blobUrl = URL.createObjectURL(blob);
-      try {
-        await audioContext.audioWorklet.addModule(blobUrl);
-      } finally {
-        URL.revokeObjectURL(blobUrl);
-      }
-      workletNode = new AudioWorkletNode(audioContext, "uno-pcm-capture");
-      workletNode.port.addEventListener("message", handleWorkletMessage);
-      workletNode.port.start();
-      source.connect(workletNode);
-      workletNode.connect(muteGain);
-      processorNode = workletNode;
-    } catch {
-      workletNode = null;
-    }
+  // Pre-roll: what the warm microphone heard just before the press.
+  if (!owned) {
+    for (const frame of micGraph.ring.slice()) handleFloatFrame(frame);
   }
-
-  if (!processorNode) {
-    const scriptNode = audioContext.createScriptProcessor(4096, 1, 1);
-    scriptNode.addEventListener("audioprocess", (event: AudioProcessingEvent) => {
-      handleFloatFrame(event.inputBuffer.getChannelData(0));
-    });
-    source.connect(scriptNode);
-    scriptNode.connect(muteGain);
-    processorNode = scriptNode;
-  }
+  micGraph.listeners.add(handleFloatFrame);
 
   const teardown = () => {
     options.onLevel?.(0);
-    if (workletNode) {
-      workletNode.port.removeEventListener("message", handleWorkletMessage);
-      workletNode.port.close();
-    }
-    try {
-      source.disconnect();
-      processorNode?.disconnect();
-      muteGain.disconnect();
-    } catch {
-      // Already disconnected.
-    }
-    for (const track of stream.getTracks()) track.stop();
-    void audioContext.close().catch(() => {});
+    micGraph.listeners.delete(handleFloatFrame);
+    if (owned) micGraph.close();
   };
 
   return {

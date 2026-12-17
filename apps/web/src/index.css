@@ -338,14 +338,16 @@ code {
   -webkit-app-region: no-drag;
 }
 
-/* Quick Bar (/summon): sleek macOS frosted glass floating pill (zero side stripes). */
+/*
+ * Quick Bar (/summon): a solid floating pill (zero side stripes). The window is
+ * transparent, and CSS blur cannot reach other apps behind it, so a see-through
+ * surface let busy pages bleed into the text (17.12). Keep it ~97% opaque.
+ */
 .summon-card {
   border-radius: 28px;
   border: 1px solid color-mix(in srgb, var(--foreground) 12%, transparent);
-  background: color-mix(in srgb, var(--popover) 82%, transparent);
+  background: color-mix(in srgb, var(--popover) 97%, transparent);
   color: var(--popover-foreground);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.55),
     0 14px 36px -14px rgb(0 0 0 / 0.34),
@@ -369,7 +371,7 @@ code {
 
 :root.dark .summon-card {
   border-color: color-mix(in srgb, var(--foreground) 15%, transparent);
-  background: color-mix(in srgb, var(--popover) 78%, transparent);
+  background: color-mix(in srgb, var(--popover) 97%, transparent);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.08),
     0 18px 42px -14px rgb(0 0 0 / 0.8),
@@ -462,6 +464,12 @@ code {
 
 .summon-scroll {
   scrollbar-gutter: stable;
+}
+
+/* A clamped reply fades out at the bottom instead of cutting a line in half. */
+.summon-fade-bottom {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.4rem), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 1.4rem), transparent);
 }
 
 .summon-reply-text > :last-child,
