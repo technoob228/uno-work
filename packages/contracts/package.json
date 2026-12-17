@@ -1,6 +1,6 @@
 {
   "name": "@t3tools/contracts",
-  "version": "0.0.210",
+  "version": "0.0.211",
   "private": true,
   "files": [
     "dist"
