@@ -761,7 +761,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
       ) : null}
       <header
         className={cn(
-          "relative z-40 flex h-9 shrink-0 items-center border-b border-border bg-card pr-2",
+          "relative z-40 flex h-9 min-w-0 shrink-0 items-center gap-1 overflow-hidden border-b border-border bg-card pr-2",
           unoWorkV2 && botCornerClaimed && !sheet && !isFocusMode && "h-12 pr-4 sm:pr-5",
           tabGroupsOn && "@container/panelhead",
           isFocusMode && "h-[52px] fullscreen:h-9 wco:h-[env(titlebar-area-height)]",
@@ -798,7 +798,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
         <div
           ref={tabStripRef}
           className={cn(
-            "scrollbar-hide flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pl-2",
+            "scrollbar-hide flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden pr-1 pl-2",
             isFocusMode && sidebarVisible && "pl-2",
             isFocusMode && !sidebarVisible && "pl-0 fullscreen:pl-2",
           )}
@@ -852,17 +852,21 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
               aria-label="Open in the panel"
               title="Open in the panel: browser, files, terminal, apps…"
               data-testid="panel-launcher-open"
-              className="sticky right-0 inline-flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-md bg-card text-muted-foreground before:pointer-events-none before:absolute before:inset-0 before:bg-accent before:opacity-0 hover:text-foreground hover:before:opacity-100 sm:size-6"
+              className="sticky right-0 z-10 inline-flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-md bg-card text-muted-foreground before:pointer-events-none before:absolute before:inset-0 before:bg-accent before:opacity-0 hover:text-foreground hover:before:opacity-100 sm:size-6"
             >
               <PlusIcon className="relative size-3.5" />
             </button>
           ) : null}
         </div>
-        {paneVisible &&
-        active &&
-        (isAppTab(active) || isBrowserTab(active) || isLiveBrowserTab(active)) ? (
-          <PreviewPinButton file={active} className="relative me-1" />
-        ) : null}
+        <div
+          data-testid="preview-pane-header-controls"
+          className="relative z-10 flex shrink-0 items-center gap-0.5 bg-card pl-1"
+        >
+          {paneVisible &&
+          active &&
+          (isAppTab(active) || isBrowserTab(active) || isLiveBrowserTab(active)) ? (
+            <PreviewPinButton file={active} className="relative me-1 shrink-0" />
+          ) : null}
         {sheet ? (
           fullScreenTarget ? (
             <Button
@@ -999,6 +1003,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
             />
           </>
         ) : null}
+        </div>
       </header>
       {paneVisible &&
       active &&

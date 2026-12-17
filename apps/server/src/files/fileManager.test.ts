@@ -276,6 +276,52 @@ describe("searchByName", () => {
     expect(limited.entries).toHaveLength(5);
     expect(limited.truncated).toBe(true);
   });
+
+  it("skips macOS TCC-protected directories when searching from os.homedir(), but allows explicit searches inside them", async () => {
+    fs.mkdirSync(nodePath.join(root, "Desktop"), { recursive: true });
+    fs.mkdirSync(nodePath.join(root, "Downloads"), { recursive: true });
+    fs.mkdirSync(nodePath.join(root, "projects"), { recursive: true });
+    fs.writeFileSync(nodePath.join(root, "Desktop", "uno-v35-qa-secret.md"), "tcc");
+    fs.writeFileSync(nodePath.join(root, "Downloads", "uno-v35-qa-dl.md"), "tcc");
+    fs.writeFileSync(nodePath.join(root, "uno-v35-qa-tmp.md"), "top");
+    fs.writeFileSync(nodePath.join(root, "projects", "uno-v35-qa-proj.md"), "proj");
+
+    const originalHome = process.env.HOME;
+    const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
+    const readdirSpy = vi.spyOn(fsPromises, "readdir");
+
+    process.env.HOME = root;
+    Object.defineProperty(process, "platform", {
+      value: "darwin",
+      configurable: true,
+    });
+    try {
+      const fromHome = await searchByName(root, { query: "uno-v35-qa" });
+      expect(fromHome.entries.map((entry) => entry.name)).toEqual([
+        "uno-v35-qa-proj.md",
+        "uno-v35-qa-tmp.md",
+      ]);
+      const readDirs = readdirSpy.mock.calls.map((call) => String(call[0]));
+      expect(readDirs).not.toContain(nodePath.join(root, "Desktop"));
+      expect(readDirs).not.toContain(nodePath.join(root, "Documents"));
+      expect(readDirs).not.toContain(nodePath.join(root, "Downloads"));
+
+      const insideDesktop = await searchByName(root, {
+        path: nodePath.join(root, "Desktop"),
+        query: "uno-v35-qa",
+      });
+      expect(insideDesktop.entries.map((entry) => entry.name)).toEqual(["uno-v35-qa-secret.md"]);
+    } finally {
+      if (originalHome === undefined) {
+        delete process.env.HOME;
+      } else {
+        process.env.HOME = originalHome;
+      }
+      if (originalPlatformDescriptor) {
+        Object.defineProperty(process, "platform", originalPlatformDescriptor);
+      }
+    }
+  });
 });
 
 describe("symlinked prefixes", () => {

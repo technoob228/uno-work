@@ -1907,6 +1907,7 @@ function startBackend(): void {
     env: {
       ...backendChildEnv(),
       ELECTRON_RUN_AS_NODE: "1",
+      UV_THREADPOOL_SIZE: process.env.UV_THREADPOOL_SIZE ?? "16",
     },
     stdio: captureBackendLogs
       ? ["ignore", "pipe", "pipe", "pipe"]

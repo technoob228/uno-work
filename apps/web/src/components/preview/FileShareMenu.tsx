@@ -20,6 +20,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { PreviewFile } from "./PreviewPaneContext";
 import { FileSharePopover } from "./FileSharePopover";
 import { planFileActions } from "./fileShare.logic";
+import { isMismatchedLinuxPathOnDesktop } from "./PreviewBodyRenderers";
 
 const iconButton =
   "inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40 data-popup-open:bg-accent data-popup-open:text-foreground";
@@ -36,7 +37,10 @@ export function FileOpenShareButton({
   const demoDesktop = useDemoDesktop();
   const desktop = isElectron || demoDesktop;
   const envId = file.environmentId ?? environmentId;
-  const onThisLaptop = envId !== null && isPrimaryEnvironmentId(envId);
+  const onThisLaptop =
+    envId !== null &&
+    isPrimaryEnvironmentId(envId) &&
+    !isMismatchedLinuxPathOnDesktop(file.path);
   const plan = planFileActions({ desktop, onThisLaptop });
   const availableEditors = useServerAvailableEditors();
   const [editor] = usePreferredEditor(availableEditors);

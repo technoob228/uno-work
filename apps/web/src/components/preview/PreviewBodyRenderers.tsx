@@ -32,6 +32,7 @@ import { usePrimaryEnvironmentId } from "../../environments/primary";
 import { getPrimaryEnvironmentConnection } from "../../environments/runtime";
 import { subscribeShellEvents } from "../../environments/runtime/shellEventBus";
 import { openUntrustedLinkExternally, toExternalHttpUrl } from "../../lib/externalLinks";
+import { isMacPlatform, isWindowsPlatform } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import { AppFrame } from "../apps/AppFrame";
 import { useIsNotetakerAddress } from "../apps/appConnectBridge";
@@ -292,16 +293,32 @@ export function SvgBody({
 }
 
 /**
+ * True when a Linux `/home/...` path is being inspected from a macOS or Windows
+ * desktop host — e.g. a saved cloud-computer pin opened while the local desktop
+ * environment is active. That path cannot be opened in a local macOS/Windows editor.
+ */
+export function isMismatchedLinuxPathOnDesktop(
+  filePath: string | undefined,
+  platform: string = typeof navigator !== "undefined" ? navigator.platform : "",
+): boolean {
+  if (!filePath) return false;
+  return (isMacPlatform(platform) || isWindowsPlatform(platform)) && filePath.startsWith("/home/");
+}
+
+/**
  * True only when the file actually lives on the local desktop machine where OS
  * `openInPreferredEditor` can open it — never for remote cloud boxes (e.g.
- * `/home/unowork/...` on a remote environment) or pure web sessions.
+ * `/home/unowork/...` on a remote environment or mismatched Linux path on macOS/Windows)
+ * or pure web sessions.
  */
 export function canOpenInLocalEditor(
   file: Pick<PreviewFile, "path" | "environmentId">,
   environmentId?: EnvironmentId | null,
+  options?: { readonly platform?: string | undefined },
 ): boolean {
   if (!file.path) return false;
   if (!isElectron || readLocalApi() === null) return false;
+  if (isMismatchedLinuxPathOnDesktop(file.path, options?.platform)) return false;
   const resolvedEnvId = file.environmentId ?? environmentId ?? null;
   if (!resolvedEnvId) return false;
   return isPrimaryEnvironmentId(resolvedEnvId);
@@ -311,17 +328,20 @@ export function MetadataPlaceholder({
   file,
   label,
   environmentId,
+  allowOpenInEditor = false,
   onRetry,
   retrying = false,
 }: {
   file: PreviewFile;
   label: string;
   environmentId?: EnvironmentId | null | undefined;
+  /** Only set true when the file was confirmed to exist locally (e.g. binary/unsupported format). */
+  allowOpenInEditor?: boolean | undefined;
   onRetry?: (() => void) | undefined;
   retrying?: boolean | undefined;
 }) {
   const Icon = KIND_ICON[file.kind] ?? FileIcon;
-  const allowLocalEditor = canOpenInLocalEditor(file, environmentId);
+  const allowLocalEditor = allowOpenInEditor && canOpenInLocalEditor(file, environmentId);
   return (
     <div
       className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center"

@@ -49,6 +49,7 @@ import { isPrimaryEnvironmentId } from "../../environments/http/target";
 import { useSavedEnvironmentRuntimeStore } from "../../environments/runtime/catalog";
 import { analyzeCodeForHighlight } from "../../lib/codeHighlighter";
 import { fileEditorOwnsSave } from "../../lib/editableFocus";
+import { isMacPlatform, isWindowsPlatform } from "../../lib/utils";
 import { useStore } from "../../store";
 import type { TurnDiffSummary } from "../../types";
 import type { MarkdownDocumentEditorHandle } from "../files/openers/MarkdownDocumentEditor";
@@ -86,8 +87,18 @@ const LazyDocxPreviewBody = lazy(() => import("./DocxPreviewBody"));
 const LIVE_PREVIEW_DEBOUNCE_MS = 300;
 const COMPUTER_FILE_READ_TIMEOUT_MS = 12_000;
 export const COMPUTER_OFFLINE_LABEL = "Computer is offline or unreachable";
+export const CLOUD_COMPUTER_DISCONNECTED_LABEL =
+  "This file is on a cloud computer that isn't connected right now";
 
-export function formatComputerFileError(error: unknown, offline: boolean): string {
+export function formatComputerFileError(
+  error: unknown,
+  offline: boolean,
+  options?: {
+    readonly path?: string | undefined;
+    readonly isPrimaryEnvironment?: boolean | undefined;
+    readonly platform?: string | undefined;
+  },
+): string {
   if (offline) return COMPUTER_OFFLINE_LABEL;
   const raw = error instanceof Error ? error.message.trim() : "";
   if (
@@ -99,7 +110,18 @@ export function formatComputerFileError(error: unknown, offline: boolean): strin
   ) {
     return COMPUTER_OFFLINE_LABEL;
   }
-  if (/enoent|no such file/i.test(raw)) {
+  if (/enoent|no such file|file not found/i.test(raw)) {
+    const platform =
+      options?.platform ?? (typeof navigator !== "undefined" ? navigator.platform : "");
+    const isNonLinux = isMacPlatform(platform) || isWindowsPlatform(platform);
+    if (
+      options?.isPrimaryEnvironment &&
+      isNonLinux &&
+      options.path &&
+      /^\/home\/unowork(?:\/|$)/.test(options.path)
+    ) {
+      return CLOUD_COMPUTER_DISCONNECTED_LABEL;
+    }
     return "File not found";
   }
   return raw;
@@ -456,7 +478,14 @@ function NativeUtf8DocumentBody({
   );
 
   if (binary) {
-    return <MetadataPlaceholder file={file} label="Binary file — cannot edit as text" />;
+    return (
+      <MetadataPlaceholder
+        file={file}
+        environmentId={environmentId}
+        label="Binary file — cannot edit as text"
+        allowOpenInEditor
+      />
+    );
   }
 
   const liveContent = buffer?.draftContent ?? data.content;
@@ -681,7 +710,10 @@ export function ComputerFileBody({
       <MetadataPlaceholder
         file={file}
         environmentId={environmentId}
-        label={formatComputerFileError(error, envKnownOffline)}
+        label={formatComputerFileError(error, envKnownOffline, {
+          path,
+          isPrimaryEnvironment: !isRemoteEnv,
+        })}
         onRetry={() => void refetch()}
         retrying={isFetching}
       />
@@ -805,5 +837,12 @@ export function ComputerFileBody({
     }
   }
 
-  return <MetadataPlaceholder file={file} label="This format isn't supported yet" />;
+  return (
+    <MetadataPlaceholder
+      file={file}
+      environmentId={environmentId}
+      label="This format isn't supported yet"
+      allowOpenInEditor
+    />
+  );
 }

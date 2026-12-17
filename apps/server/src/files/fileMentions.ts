@@ -19,6 +19,7 @@
  */
 import type { Dirent } from "node:fs";
 import fsPromises from "node:fs/promises";
+import os from "node:os";
 import nodePath from "node:path";
 
 import type {
@@ -28,7 +29,7 @@ import type {
   FilesResolvedMention,
 } from "@t3tools/contracts";
 
-import { SEARCH_SKIP_DIRS } from "./fileManager.ts";
+import { MACOS_HOME_TCC_SKIP_DIRS, SEARCH_SKIP_DIRS } from "./fileManager.ts";
 import { isSameOrInside } from "./filesPaths.ts";
 
 /** Folders above the chat's that a relative mention may start from. */
@@ -111,6 +112,14 @@ async function findByTail(
 ): Promise<ReadonlyMap<string, string>> {
   const found = new Map<string, string>();
   const names = new Set([...tails].map((tail) => nodePath.posix.basename(tail)));
+  const macOsHome =
+    process.platform === "darwin"
+      ? await (async () => {
+          const resolved = nodePath.resolve(os.homedir());
+          const real = await fsPromises.realpath(resolved).catch(() => resolved);
+          return { resolved, real };
+        })()
+      : null;
   const deadline = Date.now() + WALK_BUDGET_MS;
   const queue: Array<{ folder: string; depth: number }> = [{ folder: start, depth: 0 }];
   let visited = 0;
@@ -129,10 +138,16 @@ async function findByTail(
       visited += 1;
       const full = nodePath.join(folder, dirent.name);
       if (dirent.isDirectory()) {
+        const normalizedFolder = nodePath.resolve(folder);
+        const skipMacOsHomeTcc =
+          macOsHome !== null &&
+          (normalizedFolder === macOsHome.resolved || normalizedFolder === macOsHome.real) &&
+          MACOS_HOME_TCC_SKIP_DIRS.has(dirent.name);
         if (
           depth < WALK_MAX_DEPTH &&
           !dirent.name.startsWith(".") &&
-          !WALK_SKIP_DIRS.has(dirent.name)
+          !WALK_SKIP_DIRS.has(dirent.name) &&
+          !skipMacOsHomeTcc
         ) {
           queue.push({ folder: full, depth: depth + 1 });
         }

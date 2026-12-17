@@ -10,6 +10,9 @@ const resolvePrimaryEnvironmentHttpUrl =
 const getSavedEnvironmentRecord =
   vi.fn<(id: EnvironmentId) => { label: string; httpBaseUrl: string } | null>();
 const readSavedEnvironmentBearerToken = vi.fn<(id: EnvironmentId) => Promise<string | null>>();
+const getSelfHealNeedsAttention = vi.fn<
+  (id: EnvironmentId) => { kind: string; message: string } | null
+>();
 
 vi.mock("../primary", () => ({
   getPrimaryKnownEnvironment: () => getPrimaryKnownEnvironment(),
@@ -21,6 +24,9 @@ vi.mock("../primary/target", () => ({
 vi.mock("../runtime/catalog", () => ({
   getSavedEnvironmentRecord: (id: EnvironmentId) => getSavedEnvironmentRecord(id),
   readSavedEnvironmentBearerToken: (id: EnvironmentId) => readSavedEnvironmentBearerToken(id),
+}));
+vi.mock("../runtime/selfHeal", () => ({
+  getSelfHealNeedsAttention: (id: EnvironmentId) => getSelfHealNeedsAttention(id),
 }));
 
 const {
@@ -42,6 +48,7 @@ describe("resolveEnvironmentHttpTarget", () => {
       httpBaseUrl: "https://hostkey.example:3773/",
     });
     readSavedEnvironmentBearerToken.mockResolvedValue("secret-bearer");
+    getSelfHealNeedsAttention.mockReturnValue(null);
   });
 
   afterEach(() => {
@@ -78,6 +85,27 @@ describe("resolveEnvironmentHttpTarget", () => {
     expect(isEnvironmentUnavailableError(error)).toBe(true);
     expect((error as Error).message).toContain("Reconnect Hostkey");
   });
+
+  it("refuses a saved environment marked needsAttention without issuing a network fetch", async () => {
+    getSelfHealNeedsAttention.mockReturnValue({
+      kind: "endpoint-missing",
+      message: "The computer no longer answers like an Uno Work computer.",
+    });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const error = await environmentFetchJson({
+        environmentId: SAVED_ID,
+        pathname: "/api/manager/assistants",
+      }).catch((cause: unknown) => cause);
+
+      expect(isEnvironmentUnavailableError(error)).toBe(true);
+      expect((error as Error).message).toContain("no longer answers");
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("environmentFetchJson", () => {
@@ -90,6 +118,7 @@ describe("environmentFetchJson", () => {
       httpBaseUrl: "https://hostkey.example:3773/",
     });
     readSavedEnvironmentBearerToken.mockResolvedValue("secret-bearer");
+    getSelfHealNeedsAttention.mockReturnValue(null);
     resolvePrimaryEnvironmentHttpUrl.mockImplementation((pathname, searchParams) => {
       const url = new URL("http://127.0.0.1:13773/");
       url.pathname = pathname;

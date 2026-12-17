@@ -9,6 +9,7 @@ import { useQueries } from "@tanstack/react-query";
 import { memo, useMemo, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 
+import { useSavedEnvironmentRuntimeStore } from "../../environments/runtime";
 import { listStartedBy } from "../../lib/managerApi";
 import {
   selectProjectsAcrossEnvironments,
@@ -19,6 +20,7 @@ import type { SidebarThreadSummary } from "../../types";
 import { AssistantAvatar, avatarImageOf } from "../assistants/AssistantAvatar";
 import type { AssistantProfile } from "../assistants/assistantTeam.logic";
 import { useAssistantTeam } from "../assistants/useAssistantTeam";
+import { isEnvironmentPollable } from "../assistants/useAssistants";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UnoFace } from "./SidebarDParts";
 import {
@@ -58,21 +60,27 @@ export function useStartedBy(enabled: boolean): StartedByIndex {
     useShallow((state) => (enabled ? selectProjectsAcrossEnvironments(state) : [])),
   );
   const team = useAssistantTeam();
+  const runtimeById = useSavedEnvironmentRuntimeStore((state) => state.byId);
   const environmentIds = useMemo(
     () => [...new Set(threads.map((thread) => thread.environmentId))].toSorted(),
     [threads],
   );
   const lists = useQueries({
-    queries: environmentIds.map((environmentId) => ({
-      queryKey: [...STARTED_BY_KEY, environmentId],
-      queryFn: async (): Promise<EntriesResult> =>
-        (await listStartedBy({ environmentId: environmentId as EnvironmentId })).items,
-      staleTime: 5_000,
-      retry: false,
-      // An older daemon has no such route: ask it again rarely, not every 15 s.
-      refetchInterval: (query: { state: { status: string } }) =>
-        query.state.status === "error" ? 120_000 : 15_000,
-    })),
+    queries: environmentIds.map((environmentId) => {
+      const envId = environmentId as EnvironmentId;
+      const pollable = isEnvironmentPollable(envId, runtimeById[envId]?.connectionState);
+      return {
+        queryKey: [...STARTED_BY_KEY, environmentId],
+        queryFn: async (): Promise<EntriesResult> =>
+          (await listStartedBy({ environmentId: envId })).items,
+        enabled: pollable,
+        staleTime: 5_000,
+        retry: false,
+        // An older daemon has no such route: ask it again rarely, not every 15 s.
+        refetchInterval: (query: { state: { status: string } }) =>
+          !pollable ? false : query.state.status === "error" ? 120_000 : 15_000,
+      };
+    }),
     combine: (results) => results.map((result) => result.data ?? null),
   });
   // Rows are memoized: a chat whose "started by" didn't change keeps its object.
