@@ -133,7 +133,16 @@ const browserApiCors = HttpMiddleware.cors({
   // "Could not reach /api/manager/automations/25 on this environment." when
   // saving an automation, so list every method the browser-facing routes use.
   allowedMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["authorization", "b3", "traceparent", "content-type"],
+  allowedHeaders: [
+    "authorization",
+    "b3",
+    "traceparent",
+    "content-type",
+    "if-match",
+    "if-none-match",
+    "x-expected-sha256",
+  ],
+  exposedHeaders: ["etag"],
   maxAge: 600,
 });
 

@@ -1,8 +1,15 @@
 import { Schema } from "effect";
-import { PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { FILESYSTEM_PATH_MAX_LENGTH, FilesystemConflict } from "./filesystem.ts";
 
 const PROJECT_SEARCH_ENTRIES_MAX_LIMIT = 200;
-const PROJECT_WRITE_FILE_PATH_MAX_LENGTH = 512;
+const PROJECT_WRITE_FILE_PATH_MAX_LENGTH = FILESYSTEM_PATH_MAX_LENGTH;
+
+const ProjectRelativePath = Schema.String.check(
+  Schema.isNonEmpty(),
+  Schema.isPattern(/\S/),
+  Schema.isMaxLength(PROJECT_WRITE_FILE_PATH_MAX_LENGTH),
+);
 
 export const ProjectSearchEntriesInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
@@ -42,7 +49,7 @@ export type ProjectWriteFileMode = typeof ProjectWriteFileMode.Type;
 
 export const ProjectWriteFileInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
-  relativePath: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_WRITE_FILE_PATH_MAX_LENGTH)),
+  relativePath: ProjectRelativePath,
   contents: Schema.String,
   /** Defaults to utf8. Pass base64 to write binary files (e.g. xlsx). */
   encoding: Schema.optional(ProjectWriteFileEncoding),
@@ -52,18 +59,28 @@ export const ProjectWriteFileInput = Schema.Struct({
    * память целиком и не упираясь в размер одного WS-сообщения.
    */
   mode: Schema.optional(ProjectWriteFileMode),
+  /** Optimistic concurrency guard: fail with CONFLICT if current on-disk SHA-256 differs. */
+  expectedSha256: Schema.optional(TrimmedNonEmptyString),
 });
 export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
 
 export const ProjectWriteFileResult = Schema.Struct({
-  relativePath: TrimmedNonEmptyString,
+  relativePath: ProjectRelativePath,
+  mtimeMs: Schema.optional(Schema.Number),
+  sha256: Schema.optional(TrimmedNonEmptyString),
+  size: Schema.optional(NonNegativeInt),
 });
 export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
+
+export const ProjectWriteFileErrorCode = Schema.Literals(["CONFLICT"]);
+export type ProjectWriteFileErrorCode = typeof ProjectWriteFileErrorCode.Type;
 
 export class ProjectWriteFileError extends Schema.TaggedErrorClass<ProjectWriteFileError>()(
   "ProjectWriteFileError",
   {
     message: TrimmedNonEmptyString,
+    code: Schema.optional(ProjectWriteFileErrorCode),
+    conflict: Schema.optional(FilesystemConflict),
     cause: Schema.optional(Schema.Defect),
   },
 ) {}
