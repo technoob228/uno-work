@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { FileComputer } from "../navigation/fileComputer.logic";
+import type { PinnedItem } from "../uno2/types";
 
 const findComputerWithFile =
   vi.fn<(path: string, order: ReadonlyArray<string>) => Promise<string | null>>();
@@ -69,5 +70,127 @@ describe("pinnedPathComputer", () => {
     ).resolves.toBe("uno-work");
     expect(findComputerWithFile).not.toHaveBeenCalled();
     expect(likelyPathComputer({ path: "/Users/mikhail/x" }, "mac", COMPUTERS)).toBe("mac");
+  });
+});
+
+// ── A click from Home (no right panel) vs. beside a bot ───────────────────────
+
+const routerState = vi.hoisted(() => ({ pathname: "/", navigate: vi.fn() }));
+const panelSpies = vi.hoisted(() => ({
+  openFile: vi.fn(),
+  openInPanel: vi.fn(),
+  openHere: vi.fn(),
+  openExternal: vi.fn(),
+}));
+vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => routerState.navigate,
+  useLocation: (options: { select: (location: { pathname: string }) => unknown }) =>
+    options.select({ pathname: routerState.pathname }),
+}));
+vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({}) }));
+vi.mock("../components/preview/PreviewPaneContext", () => ({
+  detectFileKind: (name: string) => (name.endsWith(".md") ? "md" : "unknown"),
+  makeBotDocFile: vi.fn(),
+  makeFilesTabFile: vi.fn(),
+  useOptionalPreviewPane: () => ({
+    openFile: panelSpies.openFile,
+    currentChatThreadId: "bot:seersite",
+    currentProjectKey: "bot:seersite",
+  }),
+}));
+vi.mock("../components/uno2/usePanelOpener", () => ({
+  absoluteUrl: (url: string) => url,
+  openExternal: panelSpies.openExternal,
+  usePanelOpener: () => panelSpies.openInPanel,
+}));
+vi.mock("../navigation/useOpenApp", () => ({
+  useOpenApp: () => ({ openHere: panelSpies.openHere }),
+}));
+vi.mock("../hooks/useActiveMachine", () => ({
+  useActiveMachine: () => ({ environmentId: "mac" }),
+}));
+vi.mock("../hooks/useFeatureFlags", () => ({ useFeatureFlag: () => true }));
+vi.mock("./catalog", () => ({ liveAppUrl: () => null, useConnectedMachineApps: () => [] }));
+
+async function clickPin(pathname: string, item: PinnedItem) {
+  routerState.pathname = pathname;
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { useOpenPinnedItem } = await import("./useOpenPinnedItem");
+  let open: ((pin: PinnedItem) => void) | null = null;
+  function Probe() {
+    open = useOpenPinnedItem();
+    return null;
+  }
+  renderToStaticMarkup(createElement(Probe));
+  open!(item);
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+describe("useOpenPinnedItem — where a click lands", () => {
+  beforeEach(() => {
+    routerState.navigate.mockReset();
+    for (const spy of Object.values(panelSpies)) spy.mockReset();
+    findComputerWithFile.mockReset();
+  });
+
+  const file = {
+    id: "p1",
+    kind: "file" as const,
+    label: "CLAUDE.md",
+    path: CLAUDE_MD,
+    env_id: "uno-work",
+    created_at: "2026-12-17T00:00:00Z",
+  };
+
+  it("opens a pinned file full size in Files on Home, never into the hidden panel (17.12)", async () => {
+    await clickPin("/", file);
+    expect(panelSpies.openFile).not.toHaveBeenCalled();
+    expect(routerState.navigate).toHaveBeenCalledWith({
+      to: "/files",
+      search: {
+        computer: "uno-work",
+        path: "/home/unowork/projects/uno-engine",
+        file: CLAUDE_MD,
+      },
+    });
+  });
+
+  it("opens it in the panel beside a bot", async () => {
+    await clickPin("/bots/seersite", file);
+    expect(panelSpies.openFile).toHaveBeenCalledTimes(1);
+    expect(routerState.navigate).not.toHaveBeenCalled();
+  });
+
+  it("opens a site in a new tab on Home and in the panel beside a bot", async () => {
+    const site = {
+      id: "s1",
+      kind: "site" as const,
+      label: "Uno",
+      url: "https://uno.place",
+      created_at: "2026-12-17T00:00:00Z",
+    };
+    await clickPin("/", site);
+    expect(panelSpies.openExternal).toHaveBeenCalledWith("https://uno.place");
+    expect(panelSpies.openInPanel).not.toHaveBeenCalled();
+    await clickPin("/bots/seersite", site);
+    expect(panelSpies.openInPanel).toHaveBeenCalledWith({ url: "https://uno.place", name: "Uno" });
+  });
+
+  it("opens an app on its own screen from Home", async () => {
+    const app = {
+      id: "a1",
+      kind: "app" as const,
+      label: "Board",
+      url: "https://board.app.uno4.dev/",
+      created_at: "2026-12-17T00:00:00Z",
+    };
+    await clickPin("/", app);
+    expect(panelSpies.openHere).toHaveBeenCalledWith({
+      url: "https://board.app.uno4.dev/",
+      name: "Board",
+    });
+    expect(panelSpies.openInPanel).not.toHaveBeenCalled();
   });
 });
