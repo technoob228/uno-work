@@ -31,7 +31,6 @@
     "apps/web/src/environments/runtime/service.ts": 1,
     "apps/web/src/session-logic.test.ts": 1,
     "apps/web/src/store.ts": 1,
-    "packages/app-sdk/src/uno-sync.mjs": 1,
     "packages/contracts/src/orchestration.ts": 1,
     "packages/contracts/src/rpc.ts": 1,
     "packages/effect-acp/src/_generated/schema.gen.ts": 1,

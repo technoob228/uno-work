@@ -437,9 +437,15 @@ describe("working in someone else's project", { timeout: 120_000 }, () => {
     await ok(member, memberDir, "pull", "-q", "uno", "main");
     expect(fs.readFileSync(path.join(memberDir, "from-owner.md"), "utf8")).toBe("back\n");
 
-    // Only the routes of that project: never the Drive, never a bucket.
-    const paths = new Set(console_("member").map((call) => call.path));
-    expect([...paths].toSorted()).toEqual([`${TEAM_ROOT}/objects`, `${TEAM_ROOT}/presign`]);
+    // Only the routes of that project: never the Drive, never a bucket. This
+    // console doesn't take versions (advance): asked once, then not again.
+    const paths = console_("member").map((call) => call.path);
+    expect([...new Set(paths)].toSorted()).toEqual([
+      `${TEAM_ROOT}/advance`,
+      `${TEAM_ROOT}/objects`,
+      `${TEAM_ROOT}/presign`,
+    ]);
+    expect(paths.filter((route) => route.endsWith("/advance"))).toHaveLength(1);
   });
 
   it("sends a PUT exactly as it was signed, and works out that the storage won't overwrite", async () => {
@@ -652,11 +658,13 @@ describe("a project without a team, as before", { timeout: 120_000 }, () => {
     const owner = computer("owner", OWNER_TOKEN);
     await ownerProject(owner);
 
+    // Plus one question whether this console takes versions (it doesn't).
     const paths = new Set(console_("owner").map((call) => call.path));
     expect([...paths].toSorted()).toEqual([
       `${BUCKET_ROOT}/objects`,
       `${BUCKET_ROOT}/presign`,
       "/api/v1/drive",
+      "/api/v1/work/projects/notes/advance",
     ]);
     expect(cloud.calls.some((call) => call.path.includes("/work/team"))).toBe(false);
 

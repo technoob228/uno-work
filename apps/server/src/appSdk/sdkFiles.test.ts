@@ -6,7 +6,12 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { renderBundle } from "../../scripts/embed-app-sdk.ts";
-import { GIT_REMOTE_UNO_LAUNCHER, UNO_CLI_LAUNCHER, installSdkFiles } from "./sdkFiles.ts";
+import {
+  GIT_REMOTE_UNO_LAUNCHER,
+  UNO_CLI_LAUNCHER,
+  installSdkFiles,
+  sdkFiles,
+} from "./sdkFiles.ts";
 import { unoCliBinDir, withUnoCliOnPath } from "./unoCliPath.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
@@ -23,6 +28,23 @@ describe("embedded App SDK", () => {
 });
 
 describe("installSdkFiles", () => {
+  it("writes each module after the ones it imports (a run started meanwhile finds them)", () => {
+    const files = sdkFiles();
+    const order = files.map(([relative]) => relative);
+    for (const [relative, body] of files) {
+      if (!relative.endsWith(".mjs")) continue;
+      const imported = [...body.matchAll(/from "\.\/([\w.-]+\.mjs)"/g)].map(
+        (match) => `js/${match[1]}`,
+      );
+      for (const dependency of imported) {
+        expect(order.indexOf(dependency), `${dependency} before ${relative}`).toBeGreaterThan(-1);
+        expect(order.indexOf(dependency), `${dependency} before ${relative}`).toBeLessThan(
+          order.indexOf(relative),
+        );
+      }
+    }
+  });
+
   const homes: string[] = [];
   afterEach(() => {
     for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });

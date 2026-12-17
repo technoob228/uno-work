@@ -12,7 +12,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { FAKE_STORAGE_ENV, FAKE_TEAM_STORAGE_ENV, remoteUrl } from "./git-remote-uno.mjs";
 import {
+  MAX_BIG_PROJECT_BYTES,
   MAX_FILE_BYTES,
+  MAX_PROJECT_BYTES,
   builtFolders,
   claimSharedArrival,
   getProject,
@@ -42,7 +44,8 @@ let root = "";
 let cloud = "";
 
 /** One computer: its HOME and what the engine runs with. */
-function computer(label: string) {
+/** `track`: how a repository syncs — "legacy" (Uno's merges, the default) or "hidden". */
+function computer(label: string, track: "hidden" | "legacy" = "legacy") {
   const home = path.join(root, label);
   fs.mkdirSync(home, { recursive: true });
   const env: NodeJS.ProcessEnv = {
@@ -53,7 +56,7 @@ function computer(label: string) {
     GIT_CONFIG_GLOBAL: path.join(home, ".gitconfig"),
     [FAKE_STORAGE_ENV]: cloud,
   };
-  return { home, env, hostname: label, folder: (name: string) => path.join(home, name) };
+  return { home, env, hostname: label, track, folder: (name: string) => path.join(home, name) };
 }
 type Computer = ReturnType<typeof computer>;
 
@@ -273,6 +276,35 @@ describe("a folder without git", { timeout: 60_000 }, () => {
     // Ignoring it is enough.
     write(path.join(dir, ".gitignore"), "*.mp4\n");
     expect((await sync(a, dir)).state).toBe("synced");
+  });
+
+  it("over 1 GB it waits for the person's choice; kept everywhere, it syncs up to the ceiling", async () => {
+    const a = computer("a");
+    const dir = a.folder("big");
+    write(path.join(dir, "note.txt"), "hi\n");
+    // Sparse and all alike: no disk used, one object in git.
+    const sparse = (from: number, to: number) => {
+      for (let n = from; n < to; n += 1) {
+        const fd = fs.openSync(path.join(dir, `part-${n}.bin`), "w");
+        fs.ftruncateSync(fd, MAX_FILE_BYTES);
+        fs.closeSync(fd);
+      }
+    };
+    sparse(0, 11);
+    const asked = await sync(a, dir);
+    expect(asked).toMatchObject({ ok: false, state: "too-big", pushed: false });
+    expect(asked.tooBig).toMatchObject({ limit: MAX_PROJECT_BYTES, canAllow: true });
+    expect(asked.tooBig?.bytes).toBeGreaterThan(MAX_PROJECT_BYTES);
+
+    const kept = await syncProject({ dir, allowBig: true }, a);
+    expect(kept).toMatchObject({ ok: true, state: "synced", pushed: true });
+    expect(kept.tooBig).toBeUndefined();
+
+    // Past the ceiling even a yes can't take it.
+    sparse(11, 20);
+    const over = await syncProject({ dir, allowBig: true }, a);
+    expect(over).toMatchObject({ ok: false, state: "too-big" });
+    expect(over.tooBig).toMatchObject({ limit: MAX_BIG_PROJECT_BYTES, canAllow: false });
   });
 
   it("won't mix a different folder into a name that's taken, unless asked to (Get it here)", async () => {
@@ -643,7 +675,42 @@ describe("a folder with its own git", { timeout: 60_000 }, () => {
     return dir;
   }
 
-  it("syncs committed work, keeps its GitHub remote (never a token in it)", async () => {
+  it("hidden track: syncs the repository as it is, keeps its GitHub remote (never a token in it)", async () => {
+    const a = computer("a", "hidden");
+    const b = computer("b", "hidden");
+    const dir = repo(a, "api");
+    gitIn(dir, a.env, "remote", "add", "origin", "https://github.com/me/api.git");
+    gitIn(dir, a.env, "remote", "add", "leaky", "https://me:ghp_secret@github.com/me/api.git");
+    write(path.join(dir, "draft.txt"), "not committed\n");
+    gitIn(dir, a.env, "add", "draft.txt");
+
+    const saved = await sync(a, dir);
+    expect(saved).toMatchObject({ ok: true, state: "synced", mode: "git", name: "api" });
+    expect(gitIn(dir, a.env, "remote", "get-url", "uno")).toBe("uno::api");
+
+    const got = await getProject({ name: "api" }, b);
+    expect(got).toMatchObject({ ok: true, mode: "git" });
+    const there = path.join(b.home, "projects", "api");
+    expect(read(path.join(there, "README.md"))).toBe("api\n");
+    // What isn't committed travels as it is: staged there too.
+    expect(gitIn(there, b.env, "status", "--porcelain")).toBe("A  draft.txt");
+    expect(gitIn(there, b.env, "remote", "get-url", "origin")).toBe(
+      "https://github.com/me/api.git",
+    );
+    expect(() => gitIn(there, b.env, "remote", "get-url", "leaky")).toThrow();
+
+    // A commit on b reaches a.
+    write(path.join(there, "b.txt"), "b\n");
+    gitIn(there, b.env, "add", "-A");
+    gitIn(there, b.env, "commit", "-q", "-m", "from b");
+    expect((await sync(b, there, "api")).pushed).toBe(true);
+    expect(await sync(a, dir, "api")).toMatchObject({ state: "synced", pulled: true });
+    expect(read(path.join(dir, "b.txt"))).toBe("b\n");
+    expect(gitIn(dir, a.env, "status", "--porcelain")).toBe("");
+    expect(gitIn(dir, a.env, "log", "--format=%s")).toBe("from b\nfirst");
+  });
+
+  it("legacy: syncs committed work, keeps its GitHub remote (never a token in it)", async () => {
     const a = computer("a");
     const b = computer("b");
     const dir = repo(a, "api");
@@ -719,7 +786,46 @@ describe("a folder with its own git", { timeout: 60_000 }, () => {
     expect(fs.readdirSync(cloud)).toEqual([]);
   });
 
-  it("a key in a commit waits with everything new; taking it out of the last commit isn't enough", async () => {
+  it("hidden track: a key in a commit keeps the branch here; taking it out of the last commit isn't enough", async () => {
+    const a = computer("a", "hidden");
+    const dir = repo(a, "history");
+    expect(await sync(a, dir, "history")).toMatchObject({ pushed: true, held: [] });
+
+    write(path.join(dir, "config.json"), `{ "token": "${FAKE_KEY}" }\n`);
+    gitIn(dir, a.env, "add", "-A");
+    gitIn(dir, a.env, "commit", "-q", "-m", "add config");
+    write(path.join(dir, "config.json"), `{ "token": "gone" }\n`);
+    gitIn(dir, a.env, "add", "-A");
+    gitIn(dir, a.env, "commit", "-q", "-m", "take the key out");
+
+    const result = await sync(a, dir, "history");
+    expect(result).toMatchObject({ ok: true, pushed: false, held: ["config.json"] });
+    expect(result.message).toContain("config.json");
+    expect(result.message).not.toContain(FAKE_KEY);
+    expect(result.message).not.toMatch(/\b(git|commit|branch)\b/i);
+
+    // The cloud is untouched: a second computer gets the clean first version only.
+    const b = computer("b", "hidden");
+    await getProject({ name: "history" }, b);
+    const there = path.join(b.home, "projects", "history");
+    expect(exists(path.join(there, "config.json"))).toBe(false);
+
+    // Their commits still arrive while it waits, next to this branch (nothing is merged).
+    write(path.join(there, "from-b.md"), "b\n");
+    gitIn(there, b.env, "add", "-A");
+    gitIn(there, b.env, "commit", "-q", "-m", "b");
+    await sync(b, there, "history");
+    expect(await sync(a, dir, "history")).toMatchObject({ pulled: true, pushed: false });
+    expect(gitIn(dir, a.env, "show", "main-from-cloud:from-b.md")).toBe("b");
+
+    // History rewritten without it: it all goes.
+    gitIn(dir, a.env, "reset", "-q", "--soft", "main-from-cloud");
+    gitIn(dir, a.env, "commit", "-q", "-m", "config without the key");
+    expect(await sync(a, dir, "history")).toMatchObject({ pushed: true, held: [] });
+    expect(gitIn(dir, a.env, "branch", "--format=%(refname:short)")).toBe("main");
+  });
+
+  it("legacy: a key in a commit waits with everything new; taking it out of the last commit isn't enough", async () => {
     const a = computer("a");
     const dir = repo(a, "history");
     expect(await sync(a, dir, "history")).toMatchObject({ pushed: true, held: [] });
@@ -770,7 +876,22 @@ describe("a folder with its own git", { timeout: 60_000 }, () => {
     expect(await sync(a, dir, "cloned")).toMatchObject({ pushed: true, held: [] });
   });
 
-  it("reads new commits only once while they wait", async () => {
+  it("hidden track: reads new commits only once while they wait", async () => {
+    const a = computer("a", "hidden");
+    const dir = repo(a, "cached");
+    write(path.join(dir, "config.json"), `${FAKE_KEY}\n`);
+    gitIn(dir, a.env, "add", "-A");
+    gitIn(dir, a.env, "commit", "-q", "-m", "key");
+    await sync(a, dir, "cached");
+    const file = path.join(dir, ".git", "uno-track-held.json");
+    const tip = gitIn(dir, a.env, "rev-parse", "HEAD");
+    const first = JSON.parse(read(file)) as Record<string, string[]>;
+    expect(first[tip]).toEqual(["config.json"]);
+    fs.writeFileSync(file, JSON.stringify({ ...first, [tip]: ["from-memory.txt"] }));
+    expect((await sync(a, dir, "cached")).held).toEqual(["from-memory.txt"]);
+  });
+
+  it("legacy: reads new commits only once while they wait", async () => {
     const a = computer("a");
     const dir = repo(a, "cached");
     write(path.join(dir, "config.json"), `${FAKE_KEY}\n`);
@@ -784,7 +905,26 @@ describe("a folder with its own git", { timeout: 60_000 }, () => {
     expect((await sync(a, dir, "cached")).held).toEqual(["from-memory.txt"]);
   });
 
-  it("signs merges as the person when the repository has no author", async () => {
+  it("hidden track: never merges in the person's repository, also when it has no author of its own", async () => {
+    const a = { ...computer("a", "hidden"), person: "Misha" };
+    const dir = repo(a, "authors");
+    await sync(a, dir, "authors");
+    const b = computer("b", "hidden");
+    await getProject({ name: "authors" }, b);
+    const there = path.join(b.home, "projects", "authors");
+    write(path.join(there, "b.md"), "b\n");
+    gitIn(there, b.env, "add", "-A");
+    gitIn(there, b.env, "commit", "-q", "-m", "b");
+    await sync(b, there, "authors");
+    write(path.join(dir, "a.md"), "a\n");
+    gitIn(dir, a.env, "add", "-A");
+    gitIn(dir, a.env, "commit", "-q", "-m", "a");
+    expect(await sync(a, dir, "authors")).toMatchObject({ state: "blocked", pulled: true });
+    expect(gitIn(dir, a.env, "log", "--branches", "--merges", "--format=%an")).toBe("");
+    expect(gitIn(dir, a.env, "log", "-1", "--format=%s", "main-from-cloud")).toBe("b");
+  });
+
+  it("legacy: signs merges as the person when the repository has no author", async () => {
     const a = { ...computer("a"), person: "Misha" };
     const dir = repo(a, "authors");
     await sync(a, dir, "authors");
@@ -1026,11 +1166,11 @@ describe("a project shared with someone else", { timeout: 120_000 }, () => {
   const TEAM = 12;
 
   /** The owner on their own cloud; a colleague with a cloud of their own, working in the owner's. */
-  function people() {
-    const misha = { ...computer("misha"), person: "Misha" };
+  function people(track: "hidden" | "legacy" = "legacy") {
+    const misha = { ...computer("misha", track), person: "Misha" };
     const anyaCloud = path.join(root, "anya-cloud");
     fs.mkdirSync(anyaCloud);
-    const base = computer("anya");
+    const base = computer("anya", track);
     const anya = {
       ...base,
       person: "Anya",
@@ -1250,7 +1390,41 @@ describe("a project shared with someone else", { timeout: 120_000 }, () => {
     expect(read(path.join(notes, "plan.md"))).toBe("anya's plan\n");
   });
 
-  it("in a repository too: the one who only pulls hears who replaced their file", async () => {
+  it("hidden track: in a repository: two people's commits stay apart, each sees the other's next to theirs", async () => {
+    const { misha, anya } = people("hidden");
+    const repo = misha.folder("repo");
+    fs.mkdirSync(repo);
+    const signed = (at: Computer, name: string) => {
+      write(path.join(at.home, ".gitconfig"), `[user]\n\tname = ${name}\n\temail = t@e.co\n`);
+    };
+    signed(misha, "Misha");
+    signed(anya, "Anya");
+    const save = (at: Computer, dir: string, text: string) => {
+      write(path.join(dir, "plan.md"), text);
+      spawnSync("git", ["add", "plan.md"], { cwd: dir, env: at.env });
+      spawnSync("git", ["commit", "-q", "-m", "plan"], { cwd: dir, env: at.env });
+    };
+    spawnSync("git", ["init", "-q", "-b", "main"], { cwd: repo, env: misha.env });
+    save(misha, repo, "plan\n");
+    await syncProject({ dir: repo, name: "repo" }, misha);
+    await getProject({ name: "repo", team: TEAM }, anya);
+    const there = path.join(anya.home, "projects", "repo");
+
+    save(misha, repo, "misha's\n");
+    await syncProject({ dir: repo, name: "repo" }, misha);
+    save(anya, there, "anya's\n");
+    const anyas = await syncProject({ dir: there }, anya);
+    expect(anyas).toMatchObject({ state: "blocked", conflict: null });
+    expect(read(path.join(there, "plan.md"))).toBe("anya's\n");
+    expect(gitIn(there, anya.env, "show", "main-from-cloud:plan.md")).toBe("misha's");
+
+    const mishas = await syncProject({ dir: repo, name: "repo" }, misha);
+    expect(mishas).toMatchObject({ state: "blocked" });
+    expect(read(path.join(repo, "plan.md"))).toBe("misha's\n");
+    expect(gitIn(repo, misha.env, "show", "main-from-anya:plan.md")).toBe("anya's");
+  });
+
+  it("legacy: in a repository too: the one who only pulls hears who replaced their file", async () => {
     const { misha, anya } = people();
     const repo = misha.folder("repo");
     fs.mkdirSync(repo);

@@ -3,6 +3,8 @@ import type { Storage } from "./git-remote-uno.mjs";
 
 export declare const SYNC_DIR: string;
 export declare const MAX_PROJECT_BYTES: number;
+/** The ceiling for a project the person chose to keep everywhere (`allowBig`): 2 GiB − 128 MiB. */
+export declare const MAX_BIG_PROJECT_BYTES: number;
 export declare const MAX_FILE_BYTES: number;
 export declare const LOCK_STALE_MS: number;
 export declare const DEFAULT_EXCLUDES: ReadonlyArray<string>;
@@ -34,6 +36,21 @@ export interface ConflictRecord {
   /** Someone else's name, when another person changed the file. */
   theirsPerson?: string | null;
   at: string;
+  /**
+   * Set in a repository synced on the hidden track: the branch whose working
+   * folder changed in the same place on two computers. Nothing was overwritten:
+   * this computer keeps its version until the person picks one.
+   */
+  track?: string;
+}
+
+/** A branch with new commits on two computers: the other side, next to it. */
+export interface DivergedBranch {
+  branch: string;
+  /** The branch Uno made next to it, e.g. `feature-x-from-cloud`. */
+  neighbor: string;
+  /** Whose side it is: a computer's name, or `cloud`. */
+  from: string;
 }
 
 export interface SyncResult {
@@ -52,6 +69,22 @@ export interface SyncResult {
   message: string;
   /** The project's GitHub or GitLab side of this sync, when it has one. */
   host?: HostSync;
+  /** The cloud's version this copy last saw or saved (`seq`, the commit it shows). */
+  cloud?: { seq: number; version: string | null } | null;
+  /**
+   * State "too-big" because of the whole project's size (not one file's):
+   * `bytes` now, the `limit` it hit, and whether the person can still choose to
+   * keep it everywhere (`canAllow`: over MAX_PROJECT_BYTES, within
+   * MAX_BIG_PROJECT_BYTES, not allowed yet). Folders without git only.
+   */
+  tooBig?: { bytes: number; limit: number; canAllow: boolean };
+  /** A repository: its branches with new commits on two computers (state "blocked"). */
+  diverged?: DivergedBranch[];
+  /**
+   * A repository whose sync has waited 10 minutes or more for something that
+   * doesn't heal by itself (state "error"); null when it syncs.
+   */
+  stuck?: { since: string; reason: string } | null;
 }
 
 export interface HostSync {
@@ -80,6 +113,11 @@ export interface SyncCtx {
   person?: string | null;
   now?: () => number;
   storage?: Storage;
+  /**
+   * How a person's own repository syncs. "hidden": as it is, with Uno's state on
+   * refs/uno/*; "legacy" (default): Uno merges branches itself, as before.
+   */
+  track?: "hidden" | "legacy";
 }
 
 export declare class SyncError extends Error {
@@ -102,6 +140,12 @@ export declare function syncProject(
     skipCloud?: boolean;
     /** Someone else's project, shared with this person. */
     team?: number | null;
+    /**
+     * The person chose to keep this project everywhere though it is over
+     * MAX_PROJECT_BYTES: it syncs up to MAX_BIG_PROJECT_BYTES. Not remembered by
+     * the engine: the daemon passes it on every call for that project.
+     */
+    allowBig?: boolean;
   },
   ctx: SyncCtx,
 ): Promise<SyncResult>;
@@ -117,7 +161,7 @@ export declare function startRepository(
 ): Promise<void>;
 
 export declare function resolveConflict(
-  input: { dir: string; name: string; keep: "mine" | "theirs" | "dismiss" },
+  input: { dir: string; name: string; keep: "mine" | "theirs" | "dismiss"; allowBig?: boolean },
   ctx: SyncCtx,
 ): Promise<SyncResult>;
 
@@ -141,7 +185,13 @@ export declare function projectHistory(
 ): Promise<{ mode: "snapshot" | "git"; versions: ProjectVersion[]; more: boolean }>;
 
 export declare function restoreVersion(
-  input: { dir: string; name: string; version: string; files?: string[] | null },
+  input: {
+    dir: string;
+    name: string;
+    version: string;
+    files?: string[] | null;
+    allowBig?: boolean;
+  },
   ctx: SyncCtx,
 ): Promise<SyncResult>;
 
@@ -162,7 +212,7 @@ export declare function setLocalOnly(
 ): Promise<void>;
 
 export declare function getProject(
-  input: { name: string; dir?: string | null; team?: number | null },
+  input: { name: string; dir?: string | null; team?: number | null; allowBig?: boolean },
   ctx: SyncCtx,
 ): Promise<SyncResult>;
 

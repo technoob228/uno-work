@@ -56,6 +56,15 @@ export interface Storage {
   who: { boxId: number | null; hostname: string };
   /** Someone else's project: new objects only, nothing removed. */
   shared?: boolean;
+  /** The console behind this storage, when there is one. */
+  backend?: Backend;
+}
+
+export interface Backend {
+  /** Which console and kind of project, for remembering its answers. */
+  key: string;
+  /** Ask the console to make a state current; status 0 = no answer. */
+  advance(name: string, body: Record<string, unknown>): Promise<{ status: number; body: string }>;
 }
 
 export declare function openStorage(where: {
@@ -100,6 +109,9 @@ export interface RemoteState {
   updatedAt: string | null;
   rev: string | null;
   updatedBy: { boxId: number | null; hostname: string } | null;
+  /** The folder of the file view of `root_commit` (git-remote-uno-mirror.mjs). */
+  root_tree?: string | null;
+  root_commit?: string | null;
 }
 
 export declare function emptyState(): RemoteState;
@@ -113,6 +125,11 @@ export declare function commitState(
   before: RemoteState,
   next: Omit<RemoteState, "seq" | "rev" | "updatedAt" | "updatedBy">,
 ): Promise<{ key: string; bytes: Buffer } | null>;
+export declare function saveState(
+  input: { storage: Storage; name: string; memoryFile?: string | null; computer?: string | null },
+  before: RemoteState,
+  next: Omit<RemoteState, "seq" | "rev" | "updatedAt" | "updatedBy">,
+): Promise<{ seq: number; written?: { key: string; bytes: Buffer } } | null>;
 export declare function pushRefs(input: {
   storage: Storage;
   name: string;
@@ -122,6 +139,12 @@ export declare function pushRefs(input: {
   dryRun: boolean;
   progress: boolean;
   say: (line: string) => void;
+  /** Where this computer remembers which consoles don't take versions. */
+  memoryFile?: string | null;
+  /** Where the cloud's version this copy is on gets noted (cloudVersionFile). */
+  versionFile?: string | null;
+  /** This computer's id as a hand, when it isn't a cloud computer (UNO_COMPUTER_ID). */
+  computer?: string | null;
 }): Promise<Map<string, string>>;
 export declare function bundlePrerequisites(file: string): Promise<string[]>;
 export declare function cleanupNow(): void;

@@ -20,6 +20,14 @@
 //                                       bundles (seq zero-padded to 12; the
 //                                       highest is current; last 50 kept)
 //   .uno-git/<name>/bundles/<t>.bundle  git bundles, each on top of earlier ones
+//   .uno-git/<name>/trees/, files/      the current version as plain folders and
+//                                       files, for screens without git
+//                                       (git-remote-uno-mirror.mjs)
+//
+// A console that takes versions itself (`POST .../advance`) gets the new
+// state from the push and writes the log entry (it also writes versions of
+// its own: edits from a phone, cloud bots); a console that doesn't, and a
+// test folder, get the log entry written here, as below.
 //
 // Two computers pushing at once can't lose each other's work: a new state is
 // written only to a log entry that doesn't exist yet (If-None-Match: *), so
@@ -51,6 +59,18 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 
+import {
+  COMPUTER_ID_ENV,
+  advanceAnswer,
+  advanceMemory,
+  cloudVersionFile,
+  handId,
+  noteCloudVersion,
+  rememberAdvance,
+  rootCommitOf,
+  writeMirror,
+} from "./git-remote-uno-mirror.mjs";
+
 /** The hidden folder of the Drive bucket that holds every project. */
 export const GIT_ROOT = ".uno-git/";
 /** A project name: what follows `uno::`. */
@@ -70,6 +90,8 @@ export const BUNDLE_GC_AGE_MS = 60 * 60_000;
 export const COMMIT_DEADLINE_MS = 30 * 60_000;
 /** A transfer with no bytes moving for this long is given up. */
 export const STALL_MS = 60_000;
+/** How long the console gets to take a version before the push writes it itself. */
+const ADVANCE_TIMEOUT_MS = 20_000;
 /** Names one bundle tries in someone else's project before giving up. */
 const UPLOAD_NAMES = 3;
 /** Test-only switch: the "cloud" is this folder. */
@@ -250,11 +272,17 @@ export function machineCredentials(where, fallbacks = defaultSettingsFiles(where
  *   remove(key: string): Promise<void>,
  *   who: { boxId: number | null, hostname: string },
  *   shared?: boolean,
+ *   backend?: Backend,
  * }} Storage
  *   write: false when `ifNoneMatch` and the key already exists (nothing written).
  *   shared: someone else's project: an existing key can't be written (ObjectExists) and
  *   nothing can be removed.
  *   list: `lastModified` and `now` are storage's own clock (ms), null when it doesn't say.
+ *   backend: the console behind this storage, when there is one.
+ * @typedef {{ key: string,
+ *   advance(name: string, body: Record<string, unknown>): Promise<{ status: number, body: string }> }} Backend
+ *   key: which console and kind of project, for remembering its answers.
+ *   advance: ask the console to make a state current; status 0 = no answer.
  */
 
 /**
@@ -758,9 +786,31 @@ export function consoleStorage(creds, fetchImpl = fetch, team = null) {
     }
   };
 
+  /** @type {Backend} */
+  const backend = {
+    key: `${creds.consoleUrl} ${shared ? `team/${team}` : "own"}`,
+    advance: async (name, body) => {
+      const route = shared
+        ? `/api/v1/work/team/projects/${team}/git/advance`
+        : `/api/v1/work/projects/${encodeURIComponent(name)}/advance`;
+      try {
+        const response = await fetchImpl(`${creds.consoleUrl}${route}`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${creds.token}`, "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(ADVANCE_TIMEOUT_MS),
+        });
+        return { status: response.status, body: await response.text() };
+      } catch {
+        return { status: 0, body: "" };
+      }
+    },
+  };
+
   return {
     who: { boxId: creds.boxId, hostname: os.hostname() },
     ...(shared ? { shared } : {}),
+    backend,
     read: async (key) => {
       /** @type {Buffer[]} */
       const chunks = [];
@@ -844,8 +894,11 @@ export function consoleStorage(creds, fetchImpl = fetch, team = null) {
  *   prerequisites: string[] }} BundleEntry
  * @typedef {{ version: 1, seq: number, refs: Record<string, string>, head: string | null,
  *   bundles: BundleEntry[], updatedAt: string | null, rev: string | null,
- *   updatedBy: { boxId: number | null, hostname: string } | null }} RemoteState
+ *   updatedBy: { boxId: number | null, hostname: string } | null,
+ *   root_tree?: string | null, root_commit?: string | null }} RemoteState
  *   seq 0: no log yet (an empty project).
+ *   root_tree: the folder of the file view (git-remote-uno-mirror.mjs) of
+ *   root_commit; absent when the state has none.
  */
 
 /** @returns {RemoteState} */
@@ -907,7 +960,8 @@ export function checkState(name, raw, seq) {
     }
   }
   if (seq > 0 && raw.seq !== seq) throw damaged("log order");
-  return {
+  /** @type {RemoteState} */
+  const state = {
     ...emptyState(),
     ...raw,
     seq,
@@ -915,6 +969,10 @@ export function checkState(name, raw, seq) {
     head: raw.head ?? null,
     bundles,
   };
+  // A file view is extra: one this can't use is as good as none.
+  if (!ID_RE.test(String(raw.root_tree))) delete state.root_tree;
+  if (!ID_RE.test(String(raw.root_commit))) delete state.root_commit;
+  return state;
 }
 
 /** @param {string} name @param {Buffer} bytes @param {number} seq */
@@ -1242,8 +1300,11 @@ const megabytes = (/** @type {number} */ bytes) =>
 
 /**
  * One helper session: the commands git sends on `input`, answers on `output`.
- * @param {{ name: string, storage: () => Storage, gitDir: string,
+ * @param {{ name: string, storage: () => Storage, gitDir: string, memoryFile?: string | null,
+ *   versionFile?: string | null, computer?: string | null,
  *   input: NodeJS.ReadableStream, output: NodeJS.WritableStream, log: (line: string) => void }} io
+ *   versionFile: where the cloud's version this copy is on gets noted (git-remote-uno-mirror.mjs).
+ *   computer: this computer's id as a hand (UNO_COMPUTER_ID) when it isn't a cloud computer.
  */
 export async function serve(io) {
   const lines = readline.createInterface({ input: io.input, crlfDelay: Infinity });
@@ -1300,6 +1361,7 @@ export async function serve(io) {
         io.output.write("ok\n");
       } else if (line === "list" || line === "list for-push") {
         listed = await readRemote(store(), io.name);
+        await noteCloudVersion(io.versionFile, { seq: listed.seq, version: rootCommitOf(listed) });
         const out = Object.entries(listed.refs)
           .toSorted(([a], [b]) => a.localeCompare(b))
           .map(([ref, id]) => `${id} ${ref}\n`);
@@ -1333,6 +1395,9 @@ export async function serve(io) {
           dryRun: options.dryRun,
           progress: options.progress,
           say,
+          memoryFile: io.memoryFile ?? null,
+          versionFile: io.versionFile ?? null,
+          computer: io.computer ?? null,
         });
         io.output.write(
           `${specs
@@ -1409,12 +1474,20 @@ export async function fetchObjects(input) {
   }
 }
 
-/** The ref HEAD should name after an update. */
-function chooseHead(
-  /** @type {Record<string, string>} */ refs,
-  /** @type {string | null} */ head,
-  /** @type {string | null} */ preferred,
-) {
+/**
+ * The ref HEAD should name after an update: the branch this computer is on
+ * when the push changed it or its hidden refs (the cloud's current branch is
+ * where someone worked last, and the file view shows it), else the one HEAD
+ * named before while it exists.
+ * @param {Record<string, string>} refs
+ * @param {string | null} head
+ * @param {string | null} preferred this computer's branch (`refs/heads/<b>`)
+ * @param {string[]} [pushed] refs this push changes
+ */
+function chooseHead(refs, head, preferred, pushed = []) {
+  const name = preferred?.startsWith("refs/heads/") ? preferred.slice("refs/heads/".length) : null;
+  const ours = name ? [preferred, `refs/uno/wip/${name}`, `refs/uno/index/${name}`] : [];
+  if (preferred && refs[preferred] && pushed.some((ref) => ours.includes(ref))) return preferred;
   if (head && refs[head]) return head;
   const heads = Object.keys(refs)
     .filter((ref) => ref.startsWith("refs/heads/"))
@@ -1480,7 +1553,9 @@ async function planUpdates(specs, before, forceAll) {
  * got there first, re-read and try once more. Returns dst → error text
  * (absent = ok).
  * @param {{ storage: Storage, name: string, specs: Array<{ force: boolean, src: string, dst: string }>,
- *   tmpDir: string, force: boolean, dryRun: boolean, progress: boolean, say: (line: string) => void }} input
+ *   tmpDir: string, force: boolean, dryRun: boolean, progress: boolean, say: (line: string) => void,
+ *   memoryFile?: string | null, versionFile?: string | null, computer?: string | null }} input
+ *   memoryFile: where this computer remembers which consoles don't take versions.
  * @returns {Promise<Map<string, string>>}
  */
 export async function pushRefs(input) {
@@ -1499,57 +1574,39 @@ export async function pushRefs(input) {
       return errors;
     };
 
-    /** @type {BundleEntry | null} */
-    let entry = null;
-    // One clock reading names the bundle and starts the commit deadline.
-    const madeAt = now();
-    const tips = [...new Set(updates.flatMap((update) => (update.id ? [update.id] : [])))];
-    if (tips.length > 0) {
-      const file = await tempFile(input.tmpDir);
-      try {
-        // Only what `before` names may be left out: the cloud has all of it.
-        const exclude = [...(await presentObjects(Object.values(before.refs)))];
-        if (await createBundle(file, tips, exclude, input.progress)) {
-          const { size } = await fsp.stat(file);
-          if (size > MAX_BUNDLE_BYTES) {
-            input.say(
-              `uno: this push is ${megabytes(size)}; one push to your Uno cloud can be at most 2 GB. Keep big files (videos, datasets, archives) in Uno Drive, not in git.`,
-            );
-            return failAll("too big for the Uno cloud (over 2 GB in one push)");
-          }
-          if (input.progress) input.say(`uno: saving ${megabytes(size)} to your Uno cloud`);
-          const prerequisites = await bundlePrerequisites(file);
-          const key = await uploadBundle(input.storage, input.name, file, size, madeAt);
-          entry = {
-            key,
-            created: new Date(madeAt).toISOString(),
-            size,
-            tips: Object.fromEntries(updates.flatMap((u) => (u.id ? [[u.dst, u.id]] : []))),
-            prerequisites,
-          };
-        }
-      } finally {
-        await dropTemp(file);
-      }
-    }
-
     const refs = { ...before.refs };
     for (const update of updates) {
       if (update.id === null) delete refs[update.dst];
       else refs[update.dst] = update.id;
     }
+    const branch = (await git(["symbolic-ref", "--quiet", "HEAD"])).stdout.trim() || null;
+    const head = chooseHead(
+      refs,
+      before.head,
+      branch,
+      updates.flatMap((update) => (update.id ? [update.dst] : [])),
+    );
+    // One clock reading names the bundle and starts the commit deadline.
+    const madeAt = now();
+    const tips = [...new Set(updates.flatMap((update) => (update.id ? [update.id] : [])))];
+    // The bundle and the file view go up side by side.
+    const [entry, view] = await Promise.all([
+      tips.length > 0 ? uploadUpdates(input, before, updates, tips, madeAt) : null,
+      fileView(input, before, { refs, head }),
+    ]);
+    if (entry === "too big") return failAll("too big for the Uno cloud (over 2 GB in one push)");
     // No refs left: no bundles either (the files go with collectBundles).
     const bundles =
       Object.keys(refs).length === 0 ? [] : [...before.bundles, ...(entry ? [entry] : [])];
-    const branch = (await git(["symbolic-ref", "--quiet", "HEAD"])).stdout.trim() || null;
-    const next = { ...before, refs, bundles, head: chooseHead(refs, before.head, branch) };
+    const next = { ...before, refs, bundles, head, root_tree: null, root_commit: null, ...view };
     // Too late to name the bundle: collectBundles may already treat it as stray.
     if (entry && now() - madeAt > COMMIT_DEADLINE_MS) {
       return failAll("took too long; push again");
     }
-    const written = await commitState(input.storage, input.name, before, next);
-    if (written) {
-      await checkStorageRefusesOverwrites(input, written);
+    const saved = await saveState(input, before, next);
+    if (saved) {
+      await noteCloudVersion(input.versionFile, { seq: saved.seq, version: rootCommitOf(next) });
+      if (saved.written) await checkStorageRefusesOverwrites(input, saved.written);
       await housekeeping(input);
       return errors;
     }
@@ -1557,6 +1614,121 @@ export async function pushRefs(input) {
     // in an hour unless a state names it after all.
     if (attempt >= 2) return failAll("fetch first");
   }
+}
+
+/**
+ * The bundle of a push, uploaded: its entry, null when there was nothing new,
+ * "too big" when it is over MAX_BUNDLE_BYTES (said to the person).
+ * @param {{ storage: Storage, name: string, tmpDir: string, progress: boolean,
+ *   say: (line: string) => void }} input
+ * @param {RemoteState} before
+ * @param {Array<{ dst: string, id: string | null }>} updates
+ * @param {string[]} tips
+ * @param {number} madeAt
+ * @returns {Promise<BundleEntry | null | "too big">}
+ */
+async function uploadUpdates(input, before, updates, tips, madeAt) {
+  const file = await tempFile(input.tmpDir);
+  try {
+    // Only what `before` names may be left out: the cloud has all of it.
+    const exclude = [...(await presentObjects(Object.values(before.refs)))];
+    if (!(await createBundle(file, tips, exclude, input.progress))) return null;
+    const { size } = await fsp.stat(file);
+    if (size > MAX_BUNDLE_BYTES) {
+      input.say(
+        `uno: this push is ${megabytes(size)}; one push to your Uno cloud can be at most 2 GB. Keep big files (videos, datasets, archives) in Uno Drive, not in git.`,
+      );
+      return "too big";
+    }
+    if (input.progress) input.say(`uno: saving ${megabytes(size)} to your Uno cloud`);
+    const prerequisites = await bundlePrerequisites(file);
+    const key = await uploadBundle(input.storage, input.name, file, size, madeAt);
+    return {
+      key,
+      created: new Date(madeAt).toISOString(),
+      size,
+      tips: Object.fromEntries(updates.flatMap((u) => (u.id ? [[u.dst, u.id]] : []))),
+      prerequisites,
+    };
+  } finally {
+    await dropTemp(file);
+  }
+}
+
+/**
+ * The file view of the state a push makes (`root_tree`, `root_commit`), once
+ * the console has taken a version from this computer: the one `before` has
+ * when the shown commit didn't change, else written now. Nothing when it
+ * can't be (a commit this repository doesn't have, storage refusing): a view
+ * is extra, never a reason to fail the push.
+ * @param {{ storage: Storage, name: string, tmpDir: string, memoryFile?: string | null,
+ *   say: (line: string) => void }} input
+ * @param {RemoteState} before
+ * @param {{ refs: Record<string, string>, head: string | null }} next
+ * @returns {Promise<{ root_tree?: string, root_commit?: string }>}
+ */
+async function fileView(input, before, next) {
+  const commit = rootCommitOf(next);
+  if (!commit) return {};
+  if (commit === before.root_commit && before.root_tree) {
+    return { root_tree: before.root_tree, root_commit: commit };
+  }
+  const backend = input.storage.backend;
+  if (!backend || (await advanceMemory(input.memoryFile ?? null, backend.key)) !== "on") {
+    return {};
+  }
+  try {
+    const written = await writeMirror({
+      storage: input.storage,
+      name: input.name,
+      commit,
+      bases: [before.root_tree],
+      tmpDir: input.tmpDir,
+      isTaken: (error) => error instanceof ObjectExists,
+    });
+    return written ? { root_tree: written.tree, root_commit: commit } : {};
+  } catch (error) {
+    input.say(
+      `uno: couldn't save the file view of ${input.name} in your Uno cloud (${error instanceof Error ? error.message : String(error)}); git has everything.`,
+    );
+    return {};
+  }
+}
+
+/**
+ * Make `next` the state right after `before`: the console does it when it
+ * takes versions (it then also knows a version came), else the log entry is
+ * written here (commitState). Null when another computer got there first.
+ * @param {{ storage: Storage, name: string, memoryFile?: string | null, computer?: string | null }} input
+ * @param {RemoteState} before
+ * @param {Omit<RemoteState, "seq" | "rev" | "updatedAt" | "updatedBy">} next
+ * @returns {Promise<{ seq: number, written?: { key: string, bytes: Buffer } } | null>}
+ */
+export async function saveState(input, before, next) {
+  const backend = input.storage.backend;
+  const memory = input.memoryFile ?? null;
+  if (backend && (await advanceMemory(memory, backend.key)) !== "off") {
+    const reply = await backend.advance(input.name, {
+      from_seq: before.seq,
+      from_rev: before.rev,
+      refs: next.refs,
+      head: next.head,
+      bundles: next.bundles,
+      root_tree: next.root_tree ?? null,
+      root_commit: next.root_commit ?? null,
+      author: {
+        kind: "computer",
+        computer: handId(input.storage.who.boxId, { UNO_COMPUTER_ID: input.computer ?? "" }),
+        name: input.storage.who.hostname,
+      },
+    });
+    const answer = advanceAnswer(reply.status, reply.body);
+    if (answer.kind === "fetch-first") return null;
+    await rememberAdvance(memory, backend.key, answer.kind === "ok" ? "on" : "off", answer.forMs);
+    if (answer.kind === "ok") return { seq: answer.seq || before.seq + 1 };
+  }
+  const written = await commitState(input.storage, input.name, before, next);
+  return written ? { seq: before.seq + 1, written } : null;
 }
 
 /**
@@ -1605,6 +1777,7 @@ async function checkStorageRefusesOverwrites(input, written) {
  * prune the log, pack bundles when due, delete stray bundles. In someone
  * else's project none of them: only the owner deletes, with their own push.
  * @param {{ storage: Storage, name: string, tmpDir: string, progress: boolean,
+ *   memoryFile?: string | null, versionFile?: string | null, computer?: string | null,
  *   say: (line: string) => void }} input
  */
 async function housekeeping(input) {
@@ -1659,7 +1832,8 @@ export async function collectBundles(storage, name) {
  * Many bundles, or bundles much bigger than the last full one: name one
  * full bundle of every ref instead (only when this repository has them
  * all and isn't shallow). Old bundles stay until collectBundles' age rule.
- * @param {{ storage: Storage, name: string, state: RemoteState, tmpDir: string, progress: boolean }} input
+ * @param {{ storage: Storage, name: string, state: RemoteState, tmpDir: string, progress: boolean,
+ *   memoryFile?: string | null, versionFile?: string | null, computer?: string | null }} input
  */
 export async function compact(input) {
   const { state } = input;
@@ -1689,7 +1863,9 @@ export async function compact(input) {
       tips: { ...state.refs },
       prerequisites: [],
     };
-    if (await commitState(input.storage, input.name, state, { ...state, bundles: [packed] })) {
+    const saved = await saveState(input, state, { ...state, bundles: [packed] });
+    if (saved) {
+      await noteCloudVersion(input.versionFile, { seq: saved.seq, version: rootCommitOf(state) });
       return true;
     }
     // Another push came first: the full bundle stays for collectBundles.
@@ -1725,6 +1901,13 @@ export async function main(argv, options = {}) {
       name: address.name,
       storage: () => openStorage({ home, env, team: address.team }),
       gitDir: path.resolve(env.GIT_DIR ?? ".git"),
+      memoryFile: path.join(home, ".uno", "git-remote-uno.json"),
+      versionFile: cloudVersionFile(
+        path.resolve(env.GIT_DIR ?? ".git"),
+        address.name,
+        address.team,
+      ),
+      computer: env[COMPUTER_ID_ENV] ?? null,
       input: process.stdin,
       output: process.stdout,
       log: (line) => process.stderr.write(`${line}\n`),

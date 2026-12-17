@@ -8,8 +8,10 @@
  *   ~/.uno/sdk/python/uno_app.py
  *   ~/.uno/sdk/bin/uno         (the `uno` shell command → js/uno-cli.mjs; on agents' PATH)
  *   ~/.uno/sdk/bin/git-remote-uno  (git remotes `uno::<name>` in the person's Uno cloud →
- *                               js/git-remote-uno.mjs; gitRemoteUno.ts makes git find it anywhere)
- *   ~/.uno/sdk/js/uno-sync.mjs (projects "On all my computers": the folder sync engine)
+ *                               js/git-remote-uno.mjs + js/git-remote-uno-mirror.mjs;
+ *                               gitRemoteUno.ts makes git find it anywhere)
+ *   ~/.uno/sdk/js/uno-sync.mjs (projects "On all my computers": the folder sync engine,
+ *                               with uno-sync-base.mjs and uno-sync-track.mjs next to it)
  *   ~/.uno/sdk/daemon.json     (where this daemon's settings.json and console are, for the
  *                               helper to find the computer's key; no secrets in it)
  */
@@ -71,13 +73,19 @@ export function sdkFiles(): ReadonlyArray<readonly [string, string]> {
     ["js/uno-chat.js", APP_SDK_BUNDLE.chatComponent],
     ["python/uno_app.py", APP_SDK_BUNDLE.python],
     ["python/uno-chat.js", APP_SDK_BUNDLE.chatComponent],
-    ["js/uno-cli.mjs", APP_SDK_BUNDLE.cli],
-    [UNO_CLI_BIN, UNO_CLI_LAUNCHER],
+    // Before the helper that imports it: a push started meanwhile finds it.
+    ["js/git-remote-uno-mirror.mjs", APP_SDK_BUNDLE.gitRemoteMirror],
     ["js/git-remote-uno.mjs", APP_SDK_BUNDLE.gitRemote],
     [GIT_REMOTE_UNO_BIN, GIT_REMOTE_UNO_LAUNCHER],
     // "On all my computers" (projectSync/): the daemon imports it from here,
     // so it runs next to the helper it starts; `uno project` imports it too.
+    // What it imports goes first: a sync started meanwhile finds it.
+    ["js/uno-sync-base.mjs", APP_SDK_BUNDLE.syncBase],
+    ["js/uno-sync-track.mjs", APP_SDK_BUNDLE.syncTrack],
     ["js/uno-sync.mjs", APP_SDK_BUNDLE.sync],
+    // The `uno` command imports the helper and the sync engine: after them.
+    ["js/uno-cli.mjs", APP_SDK_BUNDLE.cli],
+    [UNO_CLI_BIN, UNO_CLI_LAUNCHER],
   ];
 }
 

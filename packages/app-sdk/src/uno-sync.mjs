@@ -14,14 +14,16 @@
 //     git-remote-uno serves. The person's folder gets no .git. Parallel chats
 //     (apps/server/src/parallelChats/) add linked worktrees and
 //     `refs/uno/parallel/*` to it; only `main` travels.
-//   - A folder with its own git: the same path on its own repository (remote
-//     `uno`, added next to its GitHub one), committed work only — Uno never
-//     commits for the person there. A project started on GitHub or GitLab from
-//     Uno Work (`startRepository`) also pulls from and pushes to that repository
-//     on each sync (`hostRemote`).
+//   - A folder with its own git: its own repository (remote `uno`, added next to
+//     its GitHub one) syncs on a hidden track (uno-sync-track.mjs): branches,
+//     commits, the stash and what isn't committed travel as they are, and Uno
+//     never commits, merges or pushes to GitHub in it. A project started on
+//     GitHub or GitLab from Uno Work for someone new to git (`startRepository`)
+//     is the exception: it keeps the way below, and pulls from and pushes to
+//     that repository on each sync (`hostRemote`).
 //
-// A sync: save local changes → fetch → fast-forward, or merge when both
-// computers changed it. Text changes in different places merge; one file
+// A folder without git, and a `hostRemote` repository: save local changes →
+// fetch → fast-forward, or merge when both computers changed it. Text changes in different places merge; one file
 // changed on both sides: the newer version wins and the other one stays in
 // the history (decision 08.10) — the conflict is recorded so the person can
 // pick "Keep mine" / "Keep theirs" afterwards. When two people did it, the
@@ -45,9 +47,7 @@
 // `uno::team/<id>/<name>` (git-remote-uno.mjs); the folder remembers that in its
 // `uno` remote, so a sync can't drift into the person's own cloud.
 
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { closeSync, openSync, writeSync } from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -55,6 +55,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   GIT_ROOT,
+  MAX_BUNDLE_BYTES,
   NAME_RE,
   UnoGitError,
   addressOf,
@@ -65,15 +66,63 @@ import {
   remoteUrl,
   slugName,
 } from "./git-remote-uno.mjs";
+import { readCloudVersion } from "./git-remote-uno-mirror.mjs";
+import {
+  DEFAULT_EXCLUDES,
+  MAX_FILE_BYTES,
+  SyncError,
+  builtFolders,
+  conflictFile,
+  entryAt,
+  exactPattern,
+  fileList,
+  gitOk,
+  heldInHistoryMessage,
+  heldMessage,
+  holdFilesWithKeys,
+  isAncestor,
+  isKeyFile,
+  keysIn,
+  keysLeavingWith,
+  lock,
+  readConflict,
+  revOf,
+  treeWith,
+  writeConflict,
+} from "./uno-sync-base.mjs";
+import {
+  afterClone,
+  isTracked,
+  pickSide,
+  restoreIntoFolder,
+  syncTracked,
+} from "./uno-sync-track.mjs";
+
+export {
+  BUILD_FOLDERS,
+  DEFAULT_EXCLUDES,
+  LOCK_STALE_MS,
+  MAX_FILE_BYTES,
+  SECRET_PATTERN,
+  SyncError,
+  builtFolders,
+  heldFromPublishMessage,
+  heldMessage,
+  isKeyFile,
+  readConflict,
+} from "./uno-sync-base.mjs";
 
 /** Snapshot repositories of folders without git: <home>/.uno/sync/<name>.git */
 export const SYNC_DIR = path.join(".uno", "sync");
 /** One synced project can be at most this big (files that sync). */
 export const MAX_PROJECT_BYTES = 1024 * 1024 * 1024;
-/** One file can be at most this big. */
-export const MAX_FILE_BYTES = 100 * 1024 * 1024;
-/** A lock older than this belongs to a sync that died. */
-export const LOCK_STALE_MS = 10 * 60_000;
+/**
+ * A project the person chose to keep everywhere though it's over
+ * MAX_PROJECT_BYTES (`allowBig`) can be at most this big: its first push is one
+ * bundle of everything, and one push to the Uno cloud can be at most
+ * MAX_BUNDLE_BYTES (2 GiB); the rest is room for git's own bytes.
+ */
+export const MAX_BIG_PROJECT_BYTES = MAX_BUNDLE_BYTES - 128 * 1024 * 1024;
 /** Conflicts looked at one by one up to this many (more: by the tips' time). */
 const MAX_CONFLICT_LOOKUPS = 500;
 /** Versions of a project shown at most at once, and files listed per version. */
@@ -81,86 +130,6 @@ const MAX_HISTORY_PAGE = 200;
 const MAX_VERSION_FILES = 30;
 /** Entries listed under "Only on this computer". */
 const MAX_LOCAL_ENTRIES = 200;
-
-/**
- * Keys by their look. The same list as SECRET_TOKEN_PATTERN in the daemon's
- * apps/server/src/secretRedaction.ts (a test keeps them equal): this file
- * runs on its own, with no imports from the daemon.
- */
-export const SECRET_PATTERN = new RegExp(
-  [
-    // Uno: gateway key, user/agent/box tokens, GPU, refresh.
-    String.raw`\b(unollm_|uno_(?:usr|agt|box|gpu|gpc|gps|gpa|cmp)_|unor_)[A-Za-z0-9_\-]{12,}`,
-    // Anthropic / OpenRouter / OpenAI project keys.
-    String.raw`\b(sk-ant-|sk-or-v1-|sk-proj-)[A-Za-z0-9_\-]{16,}`,
-    // GitHub.
-    String.raw`\b(ghp_|gho_|ghs_|ghu_|github_pat_)[A-Za-z0-9_]{20,}`,
-  ].join("|"),
-);
-/** Enough of one read kept for the next, so a key across two reads is seen whole. */
-const SCAN_OVERLAP = 96;
-
-/** Skipped only next to a project file: elsewhere a person's own folder of that name. */
-export const BUILD_FOLDERS = ["build", "dist", "out"];
-/** A file that says "software is built here" for the folder it lies in. */
-const PROJECT_FILE_RE =
-  /^(package\.json|pyproject\.toml|setup\.py|requirements\.txt|Pipfile|Cargo\.toml|go\.mod|Gemfile|composer\.json|pom\.xml|build\.gradle(\.kts)?|settings\.gradle(\.kts)?|Makefile|CMakeLists\.txt|.*\.(sln|csproj))$/;
-
-/**
- * What never travels with a project (git ignore syntax). Keys go through the
- * Uno vault; packages and builds are made again on each computer. BUILD_FOLDERS
- * join this list per folder (`excludesFor`).
- */
-export const DEFAULT_EXCLUDES = [
-  "# Kept by Uno: never synced to your other computers.",
-  "# Keys travel through the Uno vault, not in files:",
-  ".env",
-  ".env.*",
-  ".envrc",
-  "*.pem",
-  "*.key",
-  "*.p12",
-  "*.pfx",
-  "*.jks",
-  "*.keystore",
-  "*.ppk",
-  "id_rsa*",
-  "id_dsa*",
-  "id_ecdsa*",
-  "id_ed25519*",
-  ".ssh/",
-  ".aws/",
-  ".netrc",
-  ".npmrc",
-  ".pypirc",
-  "# Made again on each computer:",
-  "node_modules/",
-  ".pnpm-store/",
-  "bower_components/",
-  ".venv/",
-  "venv/",
-  "__pycache__/",
-  "*.pyc",
-  ".mypy_cache/",
-  ".pytest_cache/",
-  ".tox/",
-  ".next/",
-  ".nuxt/",
-  ".svelte-kit/",
-  ".output/",
-  ".turbo/",
-  ".parcel-cache/",
-  ".cache/",
-  "coverage/",
-  "target/",
-  ".gradle/",
-  "*.log",
-  ".DS_Store",
-  "Thumbs.db",
-  ".git/",
-  ".uno-git/",
-  ".uno-git.*",
-];
 
 /** A new repository's `.gitignore`: what never travels, examples of `.env` excepted (isKeyFile). */
 const NEW_REPOSITORY_IGNORES = [
@@ -170,15 +139,6 @@ const NEW_REPOSITORY_IGNORES = [
   "!.env.template",
 ];
 
-/** Paths a project's own git must not carry for Uno to sync it (keys). */
-const KEY_FILE_RE =
-  /(^|\/)(\.env(\..*)?|\.envrc|[^/]*\.(pem|key|p12|pfx|jks|keystore|ppk)|id_(rsa|dsa|ecdsa|ed25519)[^/]*|\.netrc|\.npmrc|\.pypirc)$/;
-
-/** True when a path (relative, "/"-separated) is a key file Uno never syncs. */
-export function isKeyFile(/** @type {string} */ relative) {
-  return KEY_FILE_RE.test(relative) && !/(^|\/)\.env\.(example|sample|template)$/.test(relative);
-}
-
 /**
  * @typedef {{ files: string[], kept: Record<string, "mine" | "theirs">, mine: string,
  *   theirs: string, theirsFrom: string | null, theirsPerson?: string | null, at: string }} ConflictRecord
@@ -186,22 +146,16 @@ export function isKeyFile(/** @type {string} */ relative) {
  * @typedef {"synced" | "conflict" | "too-big" | "blocked" | "busy" | "error" | "empty"} SyncState
  * @typedef {{ ok: boolean, name: string, dir: string, mode: "snapshot" | "git", state: SyncState,
  *   pushed: boolean, pulled: boolean, changedFiles: number, head: string | null,
- *   conflict: ConflictRecord | null, held: string[], message: string, host?: HostSync }} SyncResult
+ *   conflict: ConflictRecord | null, held: string[], message: string, host?: HostSync,
+ *   tooBig?: { bytes: number, limit: number, canAllow: boolean },
+ *   diverged?: Array<{ branch: string, neighbor: string, from: string }>,
+ *   stuck?: { since: string, reason: string } | null }} SyncResult
  * @typedef {{ remote: string, place: string, state: SyncState, pushed: boolean, pulled: boolean,
  *   message: string }} HostSync
  *   The project's GitHub or GitLab side of a sync (`hostRemote`).
  * @typedef {{ mode: "snapshot" | "git", remotes?: Record<string, string>, folderName?: string,
  *   createdBy?: string, createdAt?: string }} ProjectMeta
  */
-
-/** A failure the person can act on; `state` says which kind. */
-export class SyncError extends UnoGitError {
-  /** @param {string} message @param {SyncState} [state] */
-  constructor(message, state = "error") {
-    super(message);
-    this.state = state;
-  }
-}
 
 const metaKey = (/** @type {string} */ name) => `${GIT_ROOT}${name}/meta.json`;
 
@@ -285,9 +239,15 @@ export async function ensureHelperLauncher(/** @type {string} */ home) {
 
 /**
  * @typedef {{ home: string, env: NodeJS.ProcessEnv, hostname?: string, person?: string | null,
- *   now?: () => number, storage?: import("./git-remote-uno.mjs").Storage }} Ctx
+ *   now?: () => number, storage?: import("./git-remote-uno.mjs").Storage,
+ *   track?: "hidden" | "legacy" }} Ctx
  *   person: the name on the versions this computer saves.
+ *   track: how a person's own repository syncs. "hidden": as it is, Uno's state on
+ *   refs/uno/* (uno-sync-track.mjs); "legacy" (default): Uno merges branches itself.
  */
+
+/** A person's own repository syncs on the hidden track (else: Uno's merges, as before). */
+const hiddenTrack = (/** @type {Ctx} */ ctx) => ctx.track === "hidden";
 
 /** The environment our git runs with. */
 async function gitEnv(/** @type {Ctx} */ ctx, /** @type {Record<string, string>} */ extra = {}) {
@@ -336,68 +296,6 @@ function authorEnv(/** @type {Ctx} */ ctx) {
     GIT_COMMITTER_NAME: name,
     GIT_COMMITTER_EMAIL: "sync@uno4.me",
   };
-}
-
-/**
- * @param {string[]} args
- * @param {{ env: NodeJS.ProcessEnv, cwd: string, input?: string }} at
- * @param {string} what what failed, for the message
- */
-async function gitOk(args, at, what) {
-  const result = await git(args, at);
-  if (result.code !== 0) {
-    const reason =
-      result.stderr
-        .trim()
-        .split("\n")
-        .findLast((line) => line.trim()) ?? "";
-    throw new SyncError(`${what}: ${reason.replace(/^(fatal|error|uno): /, "")}`);
-  }
-  return result.stdout;
-}
-
-const revOf = async (/** @type {string} */ ref, /** @type {any} */ at) => {
-  const result = await git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], at);
-  return result.code === 0 ? result.stdout.trim() : null;
-};
-
-const isAncestor = async (
-  /** @type {string} */ a,
-  /** @type {string} */ b,
-  /** @type {any} */ at,
-) => (await git(["merge-base", "--is-ancestor", a, b], at)).code === 0;
-
-// ── A lock per repository ───────────────────────────────────────────────
-
-/** Take `<gitDir>/uno-sync.lock`; null when another live sync holds it. */
-async function lock(/** @type {string} */ gitDir) {
-  const file = path.join(gitDir, "uno-sync.lock");
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      const fd = openSync(file, "wx");
-      writeSync(fd, `${process.pid} ${new Date().toISOString()}\n`);
-      closeSync(fd);
-      return () => fsp.rm(file, { force: true });
-    } catch (error) {
-      if (/** @type {{ code?: string }} */ (error).code !== "EEXIST") throw error;
-      const text = await fsp.readFile(file, "utf8").catch(() => "");
-      const stats = await fsp.stat(file).catch(() => null);
-      const pid = Number(text.split(" ")[0]);
-      const alive = Number.isSafeInteger(pid) && pid > 0 && processAlive(pid);
-      if (alive && stats && Date.now() - stats.mtimeMs < LOCK_STALE_MS) return null;
-      await fsp.rm(file, { force: true });
-    }
-  }
-  return null;
-}
-
-function processAlive(/** @type {number} */ pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return /** @type {{ code?: string }} */ (error).code === "EPERM";
-  }
 }
 
 // ── Where a project's repository is ─────────────────────────────────────
@@ -458,11 +356,14 @@ const human = (/** @type {number} */ bytes) =>
 
 /**
  * Every file that would sync (tracked or new, minus excludes), with sizes.
- * Throws "too-big" before anything is hashed into the repository.
+ * Throws "too-big" before anything is hashed into the repository; over
+ * MAX_PROJECT_BYTES the error says whether the person can still choose to keep
+ * it everywhere (`tooBig.canAllow`).
  * @param {{ env: NodeJS.ProcessEnv, cwd: string }} at
  * @param {string} workTree
+ * @param {boolean} [allowBig] the person chose to keep it everywhere anyway
  */
-async function checkSize(at, workTree) {
+async function checkSize(at, workTree, allowBig = false) {
   const listed = await gitOk(
     ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
     at,
@@ -485,11 +386,15 @@ async function checkSize(at, workTree) {
       "too-big",
     );
   }
-  if (total > MAX_PROJECT_BYTES) {
-    throw new SyncError(
-      `This project is ${human(total)}; a project syncs up to ${human(MAX_PROJECT_BYTES)}. The biggest file: ${biggest?.file} (${human(biggest?.size ?? 0)}). ${advice}`,
+  const limit = allowBig ? MAX_BIG_PROJECT_BYTES : MAX_PROJECT_BYTES;
+  if (total > limit) {
+    const error = new SyncError(
+      `This project is ${human(total)}; a project syncs up to ${human(limit)}. The biggest file: ${biggest?.file} (${human(biggest?.size ?? 0)}). ${advice}`,
       "too-big",
     );
+    throw Object.assign(error, {
+      tooBig: { bytes: total, limit, canAllow: !allowBig && total <= MAX_BIG_PROJECT_BYTES },
+    });
   }
   return total;
 }
@@ -508,41 +413,6 @@ async function readLocalOnly(/** @type {string} */ gitDir) {
   } catch {
     return [];
   }
-}
-
-/** One exact path as an ignore pattern, anchored at the folder. */
-const exactPattern = (/** @type {string} */ relative) =>
-  `/${relative.replace(/[\\*?[\]]/g, "\\$&")}`;
-
-/**
- * BUILD_FOLDERS that lie next to a project file, as ignore patterns: the
- * outermost one on each path. A folder with no project file beside it is the
- * person's own and syncs.
- * @param {string[]} files every file the folder would sync, "/"-separated
- */
-export function builtFolders(files) {
-  /** @type {Set<string>} */
-  const projects = new Set();
-  for (const file of files) {
-    const slash = file.lastIndexOf("/");
-    if (PROJECT_FILE_RE.test(file.slice(slash + 1))) projects.add(file.slice(0, slash + 1));
-  }
-  /** @type {Set<string>} */
-  const built = new Set();
-  for (const file of files) {
-    const parts = file.split("/").slice(0, -1);
-    for (const [index, part] of parts.entries()) {
-      if (!BUILD_FOLDERS.includes(part)) continue;
-      const parent = parts
-        .slice(0, index)
-        .map((item) => `${item}/`)
-        .join("");
-      if (!projects.has(parent)) continue;
-      built.add(`${parent}${part}/`);
-      break;
-    }
-  }
-  return [...built].toSorted();
 }
 
 /**
@@ -575,178 +445,6 @@ async function refreshExcludes(gitDir, at) {
   if (built.length > 0) {
     await write([...fixed, "# Made again on each computer:", ...built.map(exactPattern)]);
   }
-}
-
-// ── What leaves is read first ───────────────────────────────────────────
-
-/**
- * Which of `oids` look like they hold a key. Streams `git cat-file --batch`
- * (a blob can be as big as a file can sync: no blob is ever held in memory,
- * and the daemon's loop gets a turn between reads). Text or not doesn't
- * matter: keys are ASCII, so a binary is read the same way. Any failure
- * throws: nothing leaves unread.
- * @param {string[]} oids
- * @param {{ env: NodeJS.ProcessEnv, cwd: string }} at
- * @returns {Promise<Set<string>>}
- */
-async function objectsWithKeys(oids, at) {
-  /** @type {Set<string>} */
-  const found = new Set();
-  if (oids.length === 0) return found;
-  const failed = () => new SyncError("Couldn't check the project's files before syncing.");
-  const child = spawn("git", ["cat-file", "--batch"], {
-    cwd: at.cwd,
-    env: at.env,
-    stdio: ["pipe", "pipe", "ignore"],
-  });
-  const closed = new Promise((resolve) => {
-    child.on("error", () => resolve(1));
-    child.on("close", (code) => resolve(code ?? 1));
-  });
-  child.stdin.on("error", () => {});
-  child.stdin.end(`${oids.join("\n")}\n`);
-  let header = Buffer.alloc(0);
-  /** @type {string | null} */
-  let blob = null;
-  let left = 0;
-  let newline = 0;
-  let carry = "";
-  for await (const chunk of child.stdout) {
-    let offset = 0;
-    while (offset < chunk.length) {
-      if (left > 0) {
-        const take = Math.min(left, chunk.length - offset);
-        const text = chunk.toString("latin1", offset, offset + take);
-        if (blob !== null && !found.has(blob) && SECRET_PATTERN.test(carry + text)) {
-          found.add(blob);
-        }
-        carry = (carry + text).slice(-SCAN_OVERLAP);
-        left -= take;
-        offset += take;
-        if (left === 0) newline = 1;
-        continue;
-      }
-      if (newline > 0) {
-        offset += 1;
-        newline = 0;
-        continue;
-      }
-      const end = chunk.indexOf(10, offset);
-      if (end < 0) {
-        header = Buffer.concat([header, chunk.subarray(offset)]);
-        break;
-      }
-      const line = Buffer.concat([header, chunk.subarray(offset, end)]).toString("latin1");
-      header = Buffer.alloc(0);
-      offset = end + 1;
-      const [id, kind, size] = line.split(" ");
-      if (!id || !kind || kind === "missing") throw failed();
-      blob = kind === "blob" ? id : null;
-      left = Number(size);
-      carry = "";
-      if (left === 0) newline = 1;
-    }
-  }
-  if ((await closed) !== 0 || left > 0) throw failed();
-  return found;
-}
-
-/**
- * Read what `git add -A` just staged; a file with a key goes back out of the
- * index, so it stays out of this version and the rest goes. Reads the staged
- * objects, not the files: what's read is exactly what would leave.
- * @param {{ env: NodeJS.ProcessEnv, cwd: string }} at
- * @returns {Promise<string[]>} the files held back
- */
-async function holdFilesWithKeys(at) {
-  const raw = await gitOk(
-    ["diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=d"],
-    at,
-    "Couldn't check the project's files before syncing",
-  );
-  const fields = raw.split("\0");
-  /** @type {Map<string, string[]>} */
-  const byObject = new Map();
-  for (let index = 0; index + 1 < fields.length; index += 2) {
-    const [, mode, , oid] = /** @type {string} */ (fields[index]).split(" ");
-    const file = /** @type {string} */ (fields[index + 1]);
-    if (!oid || mode === "160000") continue;
-    byObject.set(oid, [...(byObject.get(oid) ?? []), file]);
-  }
-  const flagged = await objectsWithKeys([...byObject.keys()], at);
-  const held = [...flagged].flatMap((oid) => byObject.get(oid) ?? []).toSorted();
-  if (held.length > 0) {
-    await gitOk(
-      ["--literal-pathspecs", "reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"],
-      { ...at, input: `${held.join("\0")}\0` },
-      "Couldn't check the project's files before syncing",
-    );
-  }
-  return held;
-}
-
-const scanFile = (/** @type {string} */ gitDir, /** @type {string | null} */ remote) =>
-  path.join(
-    gitDir,
-    remote ? `uno-held-${remote.replace(/[^A-Za-z0-9._-]/g, "_")}.json` : "uno-held.json",
-  );
-
-/**
- * The files with a key among the objects `revisions` name, by name or by
- * what's inside.
- * @param {string[]} revisions arguments of `git rev-list --objects`
- * @param {{ env: NodeJS.ProcessEnv, cwd: string }} at
- * @returns {Promise<string[]>}
- */
-async function keysIn(revisions, at) {
-  const listed = await gitOk(
-    ["-c", "core.quotePath=false", "rev-list", "--objects", ...revisions],
-    at,
-    "Couldn't check the project before syncing",
-  );
-  /** @type {Set<string>} */
-  const held = new Set();
-  /** @type {Map<string, string>} */
-  const byObject = new Map();
-  for (const line of listed.split("\n")) {
-    const space = line.indexOf(" ");
-    if (space <= 0) continue;
-    const file = line.slice(space + 1);
-    if (!file) continue;
-    if (isKeyFile(file)) held.add(file);
-    const oid = line.slice(0, space);
-    if (!byObject.has(oid)) byObject.set(oid, file);
-  }
-  for (const oid of await objectsWithKeys([...byObject.keys()], at)) {
-    held.add(/** @type {string} */ (byObject.get(oid)));
-  }
-  return [...held].toSorted();
-}
-
-/**
- * A repository: what would leave with `tip` — every object of the commits
- * that aren't on any remote yet (or, with `remote`, aren't on that one: a
- * GitHub repository hasn't seen what the Uno cloud has), history included (a
- * key taken out in a later commit still leaves with the earlier one). Commits
- * already there aren't read: a clone doesn't start by answering for its whole
- * past.
- * @param {string} tip @param {string} gitDir
- * @param {{ env: NodeJS.ProcessEnv, cwd: string }} at
- * @param {string | null} [remote]
- * @returns {Promise<string[]>} the files with a key (by name, or by what's inside)
- */
-async function keysLeavingWith(tip, gitDir, at, remote = null) {
-  // A held project is looked at on every sync: its answer stays until the tip moves.
-  const seen = await fsp
-    .readFile(scanFile(gitDir, remote), "utf8")
-    .then((text) => JSON.parse(text))
-    .catch(() => null);
-  if (seen?.tip === tip && Array.isArray(seen.held)) return seen.held;
-  const result = await keysIn([tip, "--not", remote ? `--remotes=${remote}` : "--remotes"], at);
-  await fsp
-    .writeFile(scanFile(gitDir, remote), JSON.stringify({ tip, held: result }))
-    .catch(() => {});
-  return result;
 }
 
 /**
@@ -799,26 +497,6 @@ export async function startRepository(input, ctx) {
   );
 }
 
-const fileList = (/** @type {string[]} */ files) =>
-  `${files.slice(0, 3).join(", ")}${files.length > 3 ? ", …" : ""}`;
-
-/** Calm, and never the value. */
-export function heldMessage(/** @type {string[]} */ files) {
-  return files.length === 1
-    ? `${files[0]} is waiting on this computer: it looks like there's a key in it. Move the key to this project's Keys and the file syncs.`
-    : `${files.length} files are waiting on this computer (${fileList(files)}): it looks like there are keys in them. Move the keys to this project's Keys and the files sync.`;
-}
-
-/** A repository can't send a file on its own: everything new waits with it. */
-function heldInHistoryMessage(/** @type {string[]} */ files) {
-  return `New versions of this project are waiting on this computer: it looks like there's a key in ${fileList(files)}. Ask the agent to take it out of the project's history; the key itself goes to this project's Keys.`;
-}
-
-/** Why a repository wasn't published. Never the value. */
-export function heldFromPublishMessage(/** @type {string[]} */ files) {
-  return `Nothing was published: it looks like there's a key in ${fileList(files)}, in the project or in its history. Move the key to this project's Keys and ask the agent to take it out of the history.`;
-}
-
 // ── The merge: newer version of a file wins, both stay in history ───────
 
 /** Seconds since 1970 of the newest commit on `tip` touching `file`. */
@@ -830,50 +508,6 @@ async function commitTimeOf(
   const args = ["log", "-1", "--format=%ct", tip, ...(file ? ["--", file] : [])];
   const out = (await git(args, at)).stdout.trim();
   return Number(out) || 0;
-}
-
-/** `git ls-tree` entry of one path at a commit, or null when it isn't there. */
-async function entryAt(
-  /** @type {string} */ commit,
-  /** @type {string} */ file,
-  /** @type {any} */ at,
-) {
-  const out = (await git(["ls-tree", "-z", commit, "--", file], at)).stdout;
-  const match = /^(\d+) (\w+) ([0-9a-f]+)\t/.exec(out);
-  if (!match || match[2] === "tree") return null;
-  return { mode: /** @type {string} */ (match[1]), oid: /** @type {string} */ (match[3]) };
-}
-
-/**
- * A tree: `base` with the given paths set to (or removed from) these entries,
- * built in a scratch index — the person's index and files are not touched.
- * @param {string} base a tree or commit
- * @param {Map<string, { mode: string, oid: string } | null>} changes
- * @param {{ env: NodeJS.ProcessEnv, cwd: string }} at
- * @param {string} gitDir
- */
-async function treeWith(base, changes, at, gitDir) {
-  const index = path.join(gitDir, "uno", `index-${process.pid}-${Date.now()}`);
-  await fsp.mkdir(path.dirname(index), { recursive: true });
-  const scratch = { ...at, env: { ...at.env, GIT_INDEX_FILE: index } };
-  try {
-    await gitOk(["read-tree", base], scratch, "Couldn't prepare the merge");
-    const input = [...changes]
-      .map(([file, entry]) =>
-        entry ? `${entry.mode} ${entry.oid}\t${file}` : `0 ${"0".repeat(40)}\t${file}`,
-      )
-      .join("\n");
-    if (input) {
-      await gitOk(
-        ["update-index", "--index-info"],
-        { ...scratch, input: `${input}\n` },
-        "Couldn't prepare the merge",
-      );
-    }
-    return (await gitOk(["write-tree"], scratch, "Couldn't prepare the merge")).trim();
-  } finally {
-    await fsp.rm(index, { force: true });
-  }
 }
 
 /**
@@ -951,32 +585,14 @@ async function moveTo(
 
 // ── Conflict record (for "Keep mine" / "Keep theirs") ───────────────────
 
-const conflictFile = (/** @type {string} */ gitDir) => path.join(gitDir, "uno-conflict.json");
-
-/** @returns {Promise<ConflictRecord | null>} */
-export async function readConflict(/** @type {string} */ gitDir) {
-  try {
-    const raw = JSON.parse(await fsp.readFile(conflictFile(gitDir), "utf8"));
-    return Array.isArray(raw?.files) && typeof raw.mine === "string" ? raw : null;
-  } catch {
-    return null;
-  }
-}
-
-/** @param {string} gitDir @param {ConflictRecord | null} record */
-async function writeConflict(gitDir, record) {
-  if (!record) {
-    await fsp.rm(conflictFile(gitDir), { force: true });
-    return;
-  }
-  await fsp.writeFile(conflictFile(gitDir), `${JSON.stringify(record, null, 2)}\n`);
-}
-
 // ── One sync ────────────────────────────────────────────────────────────
 
 /**
  * @typedef {{ dir: string, name?: string | null, adopt?: boolean, reason?: string,
- *   hostRemote?: string | null, skipCloud?: boolean, team?: number | null }} SyncInput
+ *   hostRemote?: string | null, skipCloud?: boolean, team?: number | null,
+ *   allowBig?: boolean }} SyncInput
+ *   allowBig: the person chose to keep this project everywhere though it's over
+ *   MAX_PROJECT_BYTES; it then syncs up to MAX_BIG_PROJECT_BYTES.
  *   adopt: the folder may join a cloud project with a different history (Get it here).
  *   team: the project is someone else's, shared with this person; a folder already
  *   linked to one stays linked without being told.
@@ -1025,11 +641,15 @@ export async function syncProject(input, ctx) {
     const team = input.team ?? (shared?.name === name ? shared.team : null);
     if (own) await syncGit({ ...input, team, dir: own.top, name }, own.gitDir, ctx, result);
     else await syncSnapshot({ ...input, team, dir, name }, ctx, result);
+    // The cloud's version this copy last saw or saved, as the helper noted it.
+    result.cloud = await readCloudVersion(own ? own.gitDir : snapshotGitDir(dir), name, team);
   } catch (error) {
     if (!(error instanceof UnoGitError)) throw error;
     result.ok = false;
     result.state = error instanceof SyncError ? error.state : "error";
     result.message = error.message;
+    const tooBig = /** @type {{ tooBig?: SyncResult["tooBig"] }} */ (error).tooBig;
+    if (tooBig) result.tooBig = tooBig;
   }
   return result;
 }
@@ -1088,7 +708,7 @@ async function syncSnapshot(input, ctx, result) {
   try {
     await keepOutOfOwnGit(gitDir);
     await refreshExcludes(gitDir, at);
-    await checkSize(at, input.dir);
+    await checkSize(at, input.dir, input.allowBig === true);
     await gitOk(["add", "-A"], at, "Couldn't save the project's changes");
     const held = await holdFilesWithKeys(at);
     result.held = held;
@@ -1203,7 +823,8 @@ async function pointAt(gitDir, url, at) {
 }
 
 /**
- * A folder with its own git: committed work of the current branch only.
+ * A folder with its own git: on the hidden track (uno-sync-track.mjs); with a
+ * `hostRemote`, committed work of the current branch, merged and pushed.
  * @param {SyncInput & { dir: string, name: string }} input
  * @param {string} gitDir
  * @param {Ctx} ctx
@@ -1219,12 +840,6 @@ async function syncGit(input, gitDir, ctx, result) {
     return;
   }
   try {
-    const branch = (await git(["symbolic-ref", "--quiet", "--short", "HEAD"], at)).stdout.trim();
-    if (!branch)
-      throw new SyncError(
-        "This project is on an old version. Ask the agent to go back to the latest one and it syncs.",
-        "blocked",
-      );
     const head = await revOf("HEAD", at);
     const tracked = head
       ? (await gitOk(["ls-tree", "-r", "-z", "--name-only", "HEAD"], at, "git ls-tree"))
@@ -1241,6 +856,36 @@ async function syncGit(input, gitDir, ctx, result) {
     if (!(await git(["config", "user.email"], at)).stdout.trim()) {
       Object.assign(env, authorEnv(ctx));
     }
+    if (!input.hostRemote && hiddenTrack(ctx)) {
+      // The person's own repository: their history stays theirs (uno-sync-track.mjs).
+      const linked = await linkToCloud(input, at, env, ctx, result, head);
+      if (!linked) return;
+      await syncTracked({
+        at,
+        gitDir,
+        name: input.name,
+        hostname: ctx.hostname ?? os.hostname(),
+        now: ctx.now?.() ?? Date.now(),
+        result,
+        refuseUnrelated: !linked.hadRemote && input.adopt !== true,
+        cloudHead: async () => (await readRemote(linked.storage, input.name)).head,
+        saveMeta: async () => {
+          if (linked.meta) return;
+          await writeMeta(linked.storage, input.name, {
+            mode: "git",
+            remotes: await remotesToShare(at),
+            createdBy: ctx.hostname ?? os.hostname(),
+          });
+        },
+      });
+      return;
+    }
+    const branch = (await git(["symbolic-ref", "--quiet", "--short", "HEAD"], at)).stdout.trim();
+    if (!branch)
+      throw new SyncError(
+        "This project is on an old version. Ask the agent to go back to the latest one and it syncs.",
+        "blocked",
+      );
     const dirty = (await git(["status", "--porcelain", "--untracked-files=no"], at)).stdout.trim();
     if (input.hostRemote && head) {
       await exchangeHost({
@@ -1261,36 +906,9 @@ async function syncGit(input, gitDir, ctx, result) {
       result.message = host?.message ?? "Nothing to sync yet: no version is saved.";
       return;
     }
-    const hasRemote = (await git(["remote", "get-url", "uno"], at)).code === 0;
-    const already = hasRemote ? await remoteAddress(input.dir, env) : null;
-    if (already && (already.name !== input.name || already.team !== (input.team ?? null))) {
-      throw new SyncError(`This project already syncs as "${already.name}".`, "blocked");
-    }
-    const storage = storageOf(ctx, input.team);
-    const meta = await readMeta(storage, input.name);
-    if (meta?.mode === "snapshot") {
-      throw new SyncError(
-        `"${input.name}" in your Uno cloud is a different kind of project. Turn sync off and on again to save this folder under another name.`,
-        "blocked",
-      );
-    }
-    if (!head) {
-      const remote = await readRemote(storage, input.name);
-      if (Object.keys(remote.refs).length === 0) {
-        result.ok = true;
-        result.state = "empty";
-        result.message =
-          "Nothing to sync yet: no version is saved. Ask the agent to save the first one.";
-        return;
-      }
-    }
-    if (!hasRemote) {
-      await gitOk(
-        ["remote", "add", "uno", remoteUrl(input.name, input.team)],
-        at,
-        "Couldn't add the Uno remote",
-      );
-    }
+    const linked = await linkToCloud(input, at, env, ctx, result, head);
+    if (!linked) return;
+    const { storage, meta, hadRemote: hasRemote } = linked;
     await exchange({
       at,
       gitDir,
@@ -1324,6 +942,49 @@ async function syncGit(input, gitDir, ctx, result) {
   } finally {
     await release();
   }
+}
+
+/**
+ * A repository's link to its cloud project: the `uno` remote (added the first
+ * time) and the project's meta. Null when there is nothing to sync yet
+ * (`result` says so).
+ * @param {SyncInput & { dir: string, name: string }} input
+ * @param {{ env: NodeJS.ProcessEnv, cwd: string }} at
+ * @param {NodeJS.ProcessEnv} env @param {Ctx} ctx @param {SyncResult} result
+ * @param {string | null} head
+ */
+async function linkToCloud(input, at, env, ctx, result, head) {
+  const hadRemote = (await git(["remote", "get-url", "uno"], at)).code === 0;
+  const already = hadRemote ? await remoteAddress(input.dir, env) : null;
+  if (already && (already.name !== input.name || already.team !== (input.team ?? null))) {
+    throw new SyncError(`This project already syncs as "${already.name}".`, "blocked");
+  }
+  const storage = storageOf(ctx, input.team);
+  const meta = await readMeta(storage, input.name);
+  if (meta?.mode === "snapshot") {
+    throw new SyncError(
+      `"${input.name}" in your Uno cloud is a different kind of project. Turn sync off and on again to save this folder under another name.`,
+      "blocked",
+    );
+  }
+  if (!head) {
+    const remote = await readRemote(storage, input.name);
+    if (Object.keys(remote.refs).length === 0) {
+      result.ok = true;
+      result.state = "empty";
+      result.message =
+        "Nothing to sync yet: no version is saved. Ask the agent to save the first one.";
+      return null;
+    }
+  }
+  if (!hadRemote) {
+    await gitOk(
+      ["remote", "add", "uno", remoteUrl(input.name, input.team)],
+      at,
+      "Couldn't add the Uno remote",
+    );
+  }
+  return { storage, meta, hadRemote };
 }
 
 /** The name people know a remote's host by; the remote's own name for anything else. */
@@ -1690,16 +1351,23 @@ async function theirHost(
 /**
  * After a conflict: put the chosen side's version of the conflicted files
  * back (a new version; nothing is lost) and sync. "Dismiss" = keep what won.
- * @param {{ dir: string, name: string, keep: "mine" | "theirs" | "dismiss" }} input
+ * @param {{ dir: string, name: string, keep: "mine" | "theirs" | "dismiss", allowBig?: boolean }} input
  * @param {Ctx} ctx
  * @returns {Promise<SyncResult>}
  */
 export async function resolveConflict(input, ctx) {
   const dir = path.resolve(input.dir);
   // First save what changed here meanwhile, so nothing is overwritten unseen.
-  const first = await syncProject({ dir, name: input.name, adopt: true }, ctx);
+  const first = await syncProject(
+    { dir, name: input.name, adopt: true, allowBig: input.allowBig },
+    ctx,
+  );
   if (first.state === "busy") return first;
   const { gitDir, at } = await repositoryOf(dir, ctx);
+  // A repository's own: the next sync takes the side picked; nothing is committed.
+  if (hiddenTrack(ctx) && (await pickSide(gitDir, input.keep))) {
+    return syncProject({ dir, name: input.name, adopt: true, allowBig: input.allowBig }, ctx);
+  }
   const record = await readConflict(gitDir);
   if (record && input.keep !== "dismiss") {
     const release = await lock(gitDir);
@@ -1739,7 +1407,7 @@ export async function resolveConflict(input, ctx) {
     }
   }
   await writeConflict(gitDir, null);
-  return syncProject({ dir, name: input.name, adopt: true }, ctx);
+  return syncProject({ dir, name: input.name, adopt: true, allowBig: input.allowBig }, ctx);
 }
 
 /**
@@ -1889,13 +1557,17 @@ function versionDate(/** @type {number} */ seconds) {
  * Bring a version back: the whole project, or some of its files. What is
  * there now is saved first and stays a version, so going back can be undone
  * the same way; the version brought back is a new one, on every computer.
- * @param {{ dir: string, name: string, version: string, files?: string[] | null }} input
+ * @param {{ dir: string, name: string, version: string, files?: string[] | null,
+ *   allowBig?: boolean }} input
  * @param {Ctx} ctx
  * @returns {Promise<SyncResult>}
  */
 export async function restoreVersion(input, ctx) {
   const dir = path.resolve(input.dir);
-  const first = await syncProject({ dir, name: input.name, adopt: true }, ctx);
+  const first = await syncProject(
+    { dir, name: input.name, adopt: true, allowBig: input.allowBig },
+    ctx,
+  );
   if (first.state === "busy") return first;
   const refuse = (/** @type {string} */ message, /** @type {SyncState} */ state = "blocked") => ({
     ...first,
@@ -1917,31 +1589,48 @@ export async function restoreVersion(input, ctx) {
     if (!head || !branchRef || known?.code !== 0 || !(await isAncestor(input.version, head, at))) {
       return refuse("That version isn't in this project.");
     }
-    /** @type {string} */
-    let tree;
-    /** @type {string} */
-    let message;
-    const seconds = await commitTimeOf(input.version, null, at);
-    if (files.length > 0) {
-      /** @type {Map<string, { mode: string, oid: string } | null>} */
-      const changes = new Map();
-      for (const file of /** @type {string[]} */ (files)) {
-        changes.set(file, await entryAt(input.version, file, at));
-      }
-      tree = await treeWith(head, changes, at, gitDir);
-      const what = files.length === 1 ? files[0] : `${files.length} files`;
-      message = `Brought back ${what} from ${versionDate(seconds)}`;
-    } else {
-      tree = (await gitOk(["rev-parse", `${input.version}^{tree}`], at, "git")).trim();
-      message = `Went back to ${versionDate(seconds)}`;
-    }
-    if (!(await versionFrom(tree, { head, branchRef }, message, at))) {
+    if (hiddenTrack(ctx) && (await isTracked(gitDir))) {
+      // A repository's own history stays as it is: the files come back as changes.
+      const back = await restoreIntoFolder({
+        at,
+        version: input.version,
+        files: /** @type {string[]} */ (files),
+      });
+      if (!back) return refuse("Couldn't bring that version back.", "error");
+    } else if (!(await commitVersion(input.version, files, { head, branchRef }, at, gitDir))) {
       return refuse("The folder changed meanwhile; try again in a moment.", "busy");
     }
   } finally {
     await release();
   }
-  return syncProject({ dir, name: input.name, adopt: true }, ctx);
+  return syncProject({ dir, name: input.name, adopt: true, allowBig: input.allowBig }, ctx);
+}
+
+/**
+ * A folder Uno keeps versions of: the version (or some of its files) back
+ * as a new version.
+ * @param {string} version @param {Array<string | null>} files
+ * @param {{ head: string, branchRef: string }} on
+ * @param {{ env: NodeJS.ProcessEnv, cwd: string }} at @param {string} gitDir
+ */
+async function commitVersion(version, files, on, at, gitDir) {
+  const seconds = await commitTimeOf(version, null, at);
+  if (files.length > 0) {
+    /** @type {Map<string, { mode: string, oid: string } | null>} */
+    const changes = new Map();
+    for (const file of /** @type {string[]} */ (files)) {
+      changes.set(file, await entryAt(version, file, at));
+    }
+    const what = files.length === 1 ? files[0] : `${files.length} files`;
+    return versionFrom(
+      await treeWith(on.head, changes, at, gitDir),
+      on,
+      `Brought back ${what} from ${versionDate(seconds)}`,
+      at,
+    );
+  }
+  const tree = (await gitOk(["rev-parse", `${version}^{tree}`], at, "git")).trim();
+  return versionFrom(tree, on, `Went back to ${versionDate(seconds)}`, at);
 }
 
 // ── What travels and what stays ─────────────────────────────────────────
@@ -2061,7 +1750,7 @@ export async function setLocalOnly(input, ctx) {
 /**
  * A project from the cloud on this computer: a new folder (default
  * ~/projects/<name>), or the folder it already syncs into (then: sync).
- * @param {{ name: string, dir?: string | null, team?: number | null }} input
+ * @param {{ name: string, dir?: string | null, team?: number | null, allowBig?: boolean }} input
  *   team: someone else's project, shared with this person.
  * @param {Ctx} ctx
  * @returns {Promise<SyncResult>}
@@ -2098,7 +1787,10 @@ export async function getProject(input, ctx) {
     const entries = await fsp.readdir(dir).catch(() => null);
     if ((meta?.mode ?? "git") === "snapshot") {
       await fsp.mkdir(dir, { recursive: true });
-      return syncProject({ dir, name: input.name, team, adopt: true }, { ...ctx, storage });
+      return syncProject(
+        { dir, name: input.name, team, adopt: true, allowBig: input.allowBig },
+        { ...ctx, storage },
+      );
     }
     // A git project: clone it, or sync the clone that's already here.
     const env = await gitEnv(ctx);
@@ -2122,6 +1814,7 @@ export async function getProject(input, ctx) {
     for (const [remote, url] of Object.entries(meta?.remotes ?? {})) {
       await git(["remote", "add", remote, url], { env, cwd: dir });
     }
+    if (hiddenTrack(ctx)) await afterClone({ env, cwd: dir });
     return syncProject({ dir, name: input.name, team }, { ...ctx, storage });
   } catch (error) {
     if (!(error instanceof UnoGitError)) throw error;
