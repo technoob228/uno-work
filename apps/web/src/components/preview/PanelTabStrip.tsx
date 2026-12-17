@@ -370,7 +370,7 @@ export function PanelTabStrip({
         onScroll={measureEdges}
         onDragOver={scrollWhileDragging}
         style={edges.left || edges.right ? { maskImage: fade, WebkitMaskImage: fade } : undefined}
-        className="scrollbar-hide flex min-w-0 shrink items-center gap-1.5 overflow-x-auto"
+        className="scrollbar-hide flex min-w-0 shrink items-center gap-1.5 overflow-x-auto overflow-y-hidden"
         data-testid="panel-tab-groups"
       >
         {shown.map(({ scope, files: groupFiles }) => {

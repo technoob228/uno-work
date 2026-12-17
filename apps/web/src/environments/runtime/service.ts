@@ -61,6 +61,7 @@ import {
 import { createEnvironmentConnection, type EnvironmentConnection } from "./connection";
 import { publishShellEvent } from "./shellEventBus";
 import {
+  classifyPermanentFailure,
   configureSelfHeal,
   getSelfHealNeedsAttention,
   healSavedEnvironment,
@@ -2257,7 +2258,14 @@ async function noteSavedEnvironmentServerHealth(
   environmentId: EnvironmentId,
   error: unknown,
 ): Promise<void> {
-  if (isSshAuthRequiredError(error) || isSavedEnvironmentConnectionCancelledError(error)) return;
+  if (
+    isSshAuthRequiredError(error) ||
+    isSavedEnvironmentConnectionCancelledError(error) ||
+    getSelfHealNeedsAttention(environmentId) !== null ||
+    classifyPermanentFailure(error) !== null
+  ) {
+    return;
+  }
   const record = getSavedEnvironmentRecord(environmentId);
   if (!record) return;
   const health = await probeRemoteServerHealth({ httpBaseUrl: record.httpBaseUrl });

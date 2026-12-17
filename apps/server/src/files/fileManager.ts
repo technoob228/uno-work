@@ -7,6 +7,7 @@
  */
 import type { Dirent, Stats } from "node:fs";
 import fsPromises from "node:fs/promises";
+import os from "node:os";
 import nodePath from "node:path";
 
 import { fileNameMatches, fileNameNeedles } from "@t3tools/shared/fileNameSearch";
@@ -35,6 +36,42 @@ export const SEARCH_SKIP_DIRS: ReadonlySet<string> = new Set([
   ".venv",
   "venv",
 ]);
+
+/**
+ * macOS TCC-protected top-level home subdirectories.
+ * Never entered automatically when searching from `os.homedir()`, because
+ * concurrent `readdir` calls into them can deadlock Node's libuv worker pool
+ * waiting on macOS TCC dialogs. Searching explicitly inside e.g. `~/Desktop`
+ * still works normally.
+ */
+export const MACOS_HOME_TCC_SKIP_DIRS: ReadonlySet<string> = new Set([
+  "Desktop",
+  "Documents",
+  "Downloads",
+  "Library",
+  "Movies",
+  "Music",
+  "Pictures",
+  "Applications",
+  ".Trash",
+  "Public",
+]);
+
+async function resolveMacOsHomePaths(): Promise<{ readonly resolved: string; readonly real: string } | null> {
+  if (process.platform !== "darwin") return null;
+  const resolved = nodePath.resolve(os.homedir());
+  const real = await fsPromises.realpath(resolved).catch(() => resolved);
+  return { resolved, real };
+}
+
+function isMacOsHomeDirectory(
+  directory: string,
+  homePaths: { readonly resolved: string; readonly real: string } | null,
+): boolean {
+  if (!homePaths) return false;
+  const normalized = nodePath.resolve(directory);
+  return normalized === homePaths.resolved || normalized === homePaths.real;
+}
 const SEARCH_DEFAULT_LIMIT = 200;
 const SEARCH_MAX_VISITED = 50_000;
 const SEARCH_BUDGET_MS = 2_500;
@@ -420,6 +457,7 @@ export async function searchByName(
   },
 ): Promise<FilesSearchResult> {
   const start = await resolveInsideRoot(rootReal, input.path ?? rootReal);
+  const macOsHomePaths = await resolveMacOsHomePaths();
   const needles = fileNameNeedles(input.query);
   const limit = input.limit ?? SEARCH_DEFAULT_LIMIT;
   const deadline = Date.now() + SEARCH_BUDGET_MS;
@@ -460,7 +498,11 @@ export async function searchByName(
         if (!input.showHidden && dirent.name.startsWith(".")) continue;
         const fullPath = nodePath.join(directory, dirent.name);
         // Real folders only: following symlinked folders could loop or leave the root.
-        if (dirent.isDirectory() && !SEARCH_SKIP_DIRS.has(dirent.name)) {
+        if (
+          dirent.isDirectory() &&
+          !SEARCH_SKIP_DIRS.has(dirent.name) &&
+          !(isMacOsHomeDirectory(directory, macOsHomePaths) && MACOS_HOME_TCC_SKIP_DIRS.has(dirent.name))
+        ) {
           queue.push(fullPath);
         }
         if (fileNameMatches(dirent.name, needles)) {
