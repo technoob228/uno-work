@@ -6,9 +6,11 @@ import {
   cycleSummonBot,
   extractSummonExchange,
   formatSummonShortcutLabel,
+  resolveArrowBotSwitchDelta,
   resolveSummonBot,
   shouldAutoSendVoice,
   shouldSuppressSummonTriggerKey,
+  shouldTypeCancelListening,
 } from "./summonBar.logic";
 
 const makeBot = (id: string, name: string): BotProfile => ({
@@ -50,6 +52,49 @@ describe("summonBar.logic", () => {
     expect(cycleSummonBot(bots, "cooper", 1)?.id).toBe("uno");
     expect(cycleSummonBot(bots, "seer", 1)?.id).toBe("cooper");
     expect(cycleSummonBot(bots, "cooper", -1)?.id).toBe("seer");
+  });
+
+  it("supports ArrowLeft/ArrowRight bot switching when empty, listening, or with Cmd", () => {
+    const plain = { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+    expect(
+      resolveArrowBotSwitchDelta(
+        { ...plain, key: "ArrowRight" },
+        { draft: "", isListening: false, botCount: 3 },
+      ),
+    ).toBe(1);
+    expect(
+      resolveArrowBotSwitchDelta(
+        { ...plain, key: "ArrowLeft" },
+        { draft: "some text", isListening: true, botCount: 3 },
+      ),
+    ).toBe(-1);
+    expect(
+      resolveArrowBotSwitchDelta(
+        { ...plain, key: "ArrowLeft" },
+        { draft: "some text", isListening: false, botCount: 3 },
+      ),
+    ).toBeNull();
+    expect(
+      resolveArrowBotSwitchDelta(
+        { ...plain, metaKey: true, key: "ArrowRight" },
+        { draft: "some text", isListening: false, botCount: 3 },
+      ),
+    ).toBe(1);
+    expect(
+      resolveArrowBotSwitchDelta(
+        { ...plain, key: "ArrowRight" },
+        { draft: "", isListening: false, botCount: 1 },
+      ),
+    ).toBeNull();
+  });
+
+  it("switches smoothly from hands-free listening to typing on printable characters", () => {
+    const plain = { metaKey: false, ctrlKey: false, altKey: false };
+    expect(shouldTypeCancelListening({ ...plain, key: "п" })).toBe(true);
+    expect(shouldTypeCancelListening({ ...plain, key: "a" })).toBe(true);
+    expect(shouldTypeCancelListening({ ...plain, key: " " })).toBe(false);
+    expect(shouldTypeCancelListening({ ...plain, key: "ArrowLeft" })).toBe(false);
+    expect(shouldTypeCancelListening({ ...plain, metaKey: true, key: "c" })).toBe(false);
   });
 
   it("distinguishes quick tap from push-to-talk hold", () => {

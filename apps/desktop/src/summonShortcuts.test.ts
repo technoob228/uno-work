@@ -9,7 +9,11 @@ import {
   normalizeSummonShortcutsConfig,
   parseMacSystemShortcutConflicts,
   planSummonRegistrations,
+  resolveDualModeHotkeyDown,
+  resolveDualModeHotkeyUp,
   resolveSummonWindowBounds,
+  shortcutFromBeforeInputEvent,
+  SUMMON_WINDOW_TOP_OFFSET,
   SUMMON_WINDOW_WIDTH,
 } from "./summonShortcuts.ts";
 
@@ -80,17 +84,67 @@ describe("summonShortcuts", () => {
     expect(seerResult?.issue).toBeUndefined();
   });
 
-  it("places Quick Bar at top-center of the active display work area", () => {
+  it("places compact Skydive pill at top-center of the active display work area", () => {
+    expect(SUMMON_WINDOW_WIDTH).toBeLessThanOrEqual(460);
     const bounds = computeSummonBounds(
       { x: 100, y: 25, width: 1512, height: 950 },
-      { height: 140 },
+      { height: 64 },
     );
     expect(bounds).toEqual({
       x: 100 + Math.round((1512 - SUMMON_WINDOW_WIDTH) / 2),
-      y: 25 + 56,
+      y: 25 + SUMMON_WINDOW_TOP_OFFSET,
       width: SUMMON_WINDOW_WIDTH,
-      height: 140,
+      height: 64,
     });
+  });
+
+  it("handles dual-mode tap/hold hotkey transitions and focused before-input matching", () => {
+    // 1st press while closed → start listening at 0ms
+    expect(
+      resolveDualModeHotkeyDown({
+        isVisible: false,
+        isListening: false,
+        sameTarget: true,
+        gesture: "smart",
+      }),
+    ).toBe("start-voice");
+
+    // Quick tap (< 280ms) → keep pill open & listening hands-free
+    expect(resolveDualModeHotkeyUp({ heldMs: 110, startedByDown: "start-voice" })).toBe(
+      "keep-hands-free",
+    );
+
+    // Hold (>= 280ms) → push-to-talk release sends immediately
+    expect(resolveDualModeHotkeyUp({ heldMs: 320, startedByDown: "start-voice" })).toBe(
+      "release-send",
+    );
+
+    // 2nd press while listening hands-free for same bot → stop & send
+    expect(
+      resolveDualModeHotkeyDown({
+        isVisible: true,
+        isListening: true,
+        sameTarget: true,
+        gesture: "smart",
+      }),
+    ).toBe("stop-and-send");
+    expect(resolveDualModeHotkeyUp({ heldMs: 90, startedByDown: "stop-and-send" })).toBe("ignore");
+
+    // Pressing a different bot's shortcut while listening switches to it and keeps listening
+    expect(
+      resolveDualModeHotkeyDown({
+        isVisible: true,
+        isListening: true,
+        sameTarget: false,
+        gesture: "smart",
+      }),
+    ).toBe("start-voice");
+
+    // Focused window before-input mapping for bare Right Option & combos
+    expect(shortcutFromBeforeInputEvent({ code: "AltRight", key: "Alt", alt: true })).toBe(
+      "right-option",
+    );
+    expect(shortcutFromBeforeInputEvent({ code: "Space", key: " ", alt: true })).toBe("alt+space");
   });
 
   it("avoids macOS Control+Space and Option+Space conflicts with Right Option default", () => {

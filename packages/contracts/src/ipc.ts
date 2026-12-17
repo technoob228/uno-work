@@ -930,6 +930,7 @@ export type DesktopSummonEvent =
   | { readonly type: "hide" }
   | { readonly type: "ptt-key-up"; readonly key: string }
   | { readonly type: "ptt-start"; readonly triggeredAtMs: number; readonly botId?: string | null }
+  | { readonly type: "ptt-hands-free" }
   | { readonly type: "ptt-release" }
   | { readonly type: "stt-partial"; readonly text: string }
   | { readonly type: "tts-audio"; readonly chunk: DesktopTtsAudioChunkEvent }
@@ -962,8 +963,9 @@ export interface DesktopSummonBridge {
     readonly mode?: DesktopSummonOpenMode;
   }) => Promise<void>;
   hide: () => Promise<void>;
-  resize: (input: { readonly height: number }) => Promise<void>;
+  resize: (input: { readonly height: number; readonly width?: number }) => Promise<void>;
   setPinned: (pinned: boolean) => Promise<void>;
+  setListening?: (listening: boolean) => Promise<void>;
   openInMainWindow: (botId: string) => Promise<void>;
   openSettings?: (section?: string) => Promise<void>;
   notifyBotUpdated: (botId: string) => Promise<void>;

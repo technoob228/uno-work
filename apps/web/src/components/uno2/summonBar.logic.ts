@@ -13,6 +13,45 @@ import { DEFAULT_BOT_ID } from "../../uno2/useUno2Data";
 /** Minimum hold duration (ms) for Push-to-Talk to auto-send on key release. */
 export const PTT_HOLD_THRESHOLD_MS = 280;
 
+/** Compact Skydive glass pill width (px) and gentle max width when showing rich cards/visuals. */
+export const SUMMON_PILL_COMPACT_WIDTH = 440;
+export const SUMMON_PILL_WIDE_WIDTH = 480;
+
+/**
+ * Returns `-1` (previous bot) or `1` (next bot) for `ArrowLeft` / `ArrowRight`:
+ * - Always active with Cmd/Ctrl (`⌘←` / `⌘→`) even when text is typed.
+ * - Active bare (`←` / `→`) whenever the input is empty OR the mic is listening.
+ */
+export function resolveArrowBotSwitchDelta(
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
+  state: {
+    readonly draft: string;
+    readonly isListening: boolean;
+    readonly botCount: number;
+  },
+): -1 | 1 | null {
+  if (state.botCount <= 1) return null;
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return null;
+  if (event.altKey || event.shiftKey) return null;
+  const delta: -1 | 1 = event.key === "ArrowLeft" ? -1 : 1;
+  if (event.metaKey || event.ctrlKey) return delta;
+  if (state.isListening || state.draft.trim().length === 0) return delta;
+  return null;
+}
+
+/**
+ * True when typing a character while listening hands-free should smoothly
+ * cancel the microphone and switch into text input with that character.
+ */
+export function shouldTypeCancelListening(
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey">,
+): boolean {
+  if (event.metaKey || event.ctrlKey || event.altKey) return false;
+  if (event.key.length !== 1) return false;
+  if (event.key === " ") return false;
+  return true;
+}
+
 /** Resolves which bot the Quick Bar should target. */
 export function resolveSummonBot(
   bots: readonly BotProfile[],

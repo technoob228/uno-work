@@ -38,11 +38,11 @@ export function isPermissionRefused(status: string | undefined): boolean {
   return status === "denied" || status === "restricted";
 }
 
-/** Room for the header and the slot above the reply column. */
-const BAR_CHROME_PX = 116;
+/** Room for the compact glass pill capsule above the reply drawer. */
+const BAR_CHROME_PX = 76;
 
 export function replyMaxHeightPx(): number {
   const screenHeight =
     typeof window !== "undefined" && window.screen?.availHeight ? window.screen.availHeight : 900;
-  return Math.max(180, Math.round(screenHeight * 0.6) - BAR_CHROME_PX);
+  return Math.min(380, Math.max(180, Math.round(screenHeight * 0.45) - BAR_CHROME_PX));
 }

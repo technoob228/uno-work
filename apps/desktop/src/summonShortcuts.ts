@@ -45,10 +45,121 @@ export function defaultSummonShortcuts(
 
 export const DEFAULT_SUMMON_SHORTCUTS: DesktopSummonShortcutsConfig = defaultSummonShortcuts();
 
-export const SUMMON_WINDOW_WIDTH = 744;
-export const SUMMON_WINDOW_MIN_HEIGHT = 116;
-export const SUMMON_WINDOW_MAX_HEIGHT = 760;
-export const SUMMON_WINDOW_TOP_OFFSET = 56;
+export const SUMMON_WINDOW_WIDTH = 440;
+export const SUMMON_WINDOW_WIDE_WIDTH = 480;
+export const SUMMON_WINDOW_MIN_WIDTH = 360;
+export const SUMMON_WINDOW_MIN_HEIGHT = 64;
+export const SUMMON_WINDOW_MAX_HEIGHT = 560;
+export const SUMMON_WINDOW_TOP_OFFSET = 28;
+export const DUAL_MODE_HOLD_THRESHOLD_MS = 280;
+
+export type DualModeHotkeyDownDecision =
+  | "start-voice"
+  | "start-voice-hold"
+  | "stop-and-send"
+  | "toggle-type";
+
+export type DualModeHotkeyUpDecision = "release-send" | "keep-hands-free" | "ignore";
+
+/**
+ * Pure state-machine decision for dual-mode single-key summon:
+ * - Default ("smart"): 1st press starts listening immediately (0 ms).
+ *   If already visible & listening for the same target, 2nd press stops & sends.
+ * - "listen": always push-to-talk (release always sends).
+ * - "open": toggle open/hide in text mode.
+ */
+export function resolveDualModeHotkeyDown(input: {
+  readonly isVisible: boolean;
+  readonly isListening: boolean;
+  readonly sameTarget: boolean;
+  readonly gesture: DesktopSummonShortcutGesture;
+}): DualModeHotkeyDownDecision {
+  if (input.gesture === "open") return "toggle-type";
+  if (input.gesture === "listen") return "start-voice-hold";
+  if (input.isVisible && input.isListening && input.sameTarget) {
+    return "stop-and-send";
+  }
+  return "start-voice";
+}
+
+/**
+ * Pure release decision for dual-mode single-key summon:
+ * - Hold >= 280 ms → push-to-talk release: stop listening and immediately send.
+ * - Quick tap < 280 ms → stay open and keep listening hands-free until 2nd press / Enter / Esc / typing.
+ */
+export function resolveDualModeHotkeyUp(input: {
+  readonly heldMs: number;
+  readonly startedByDown: DualModeHotkeyDownDecision;
+  readonly thresholdMs?: number;
+}): DualModeHotkeyUpDecision {
+  if (input.startedByDown === "stop-and-send" || input.startedByDown === "toggle-type") {
+    return "ignore";
+  }
+  if (input.startedByDown === "start-voice-hold") {
+    return "release-send";
+  }
+  const threshold = input.thresholdMs ?? DUAL_MODE_HOLD_THRESHOLD_MS;
+  return Number.isFinite(input.heldMs) && input.heldMs >= threshold
+    ? "release-send"
+    : "keep-hands-free";
+}
+
+const BEFORE_INPUT_CODE_TO_BARE_MOD: Readonly<Record<string, string>> = {
+  AltRight: "right-option",
+  AltLeft: "left-option",
+  MetaRight: "right-cmd",
+  MetaLeft: "left-cmd",
+  ControlRight: "right-ctrl",
+  ControlLeft: "left-ctrl",
+  ShiftRight: "right-shift",
+  ShiftLeft: "left-shift",
+};
+
+/**
+ * Maps an Electron `before-input-event` payload (when the Quick Bar window
+ * itself has focus and macOS `global-monitor` won't fire) to a normalized
+ * shortcut token (`right-option`, `alt+space`, etc.) for matching against
+ * registered shortcuts.
+ */
+export function shortcutFromBeforeInputEvent(input: {
+  readonly code?: string;
+  readonly key?: string;
+  readonly alt?: boolean;
+  readonly control?: boolean;
+  readonly meta?: boolean;
+  readonly shift?: boolean;
+}): string | null {
+  const code = input.code ?? "";
+  if (code in BEFORE_INPUT_CODE_TO_BARE_MOD) {
+    return BEFORE_INPUT_CODE_TO_BARE_MOD[code]!;
+  }
+  const rawKey = input.key ?? "";
+  if (rawKey === " " || code === "Space") {
+    const mods: string[] = [];
+    if (input.control) mods.push("ctrl");
+    if (input.alt) mods.push("alt");
+    if (input.shift) mods.push("shift");
+    if (input.meta) mods.push("cmd");
+    return normalizeSummonShortcut([...mods, "space"].join("+")) || null;
+  }
+  const key = rawKey.trim();
+  if (!key) return null;
+  const lowerKey = key.toLowerCase();
+  if (
+    lowerKey === "alt" ||
+    lowerKey === "control" ||
+    lowerKey === "meta" ||
+    lowerKey === "shift"
+  ) {
+    return null;
+  }
+  const mods: string[] = [];
+  if (input.control) mods.push("ctrl");
+  if (input.alt) mods.push("alt");
+  if (input.shift) mods.push("shift");
+  if (input.meta) mods.push("cmd");
+  return normalizeSummonShortcut([...mods, lowerKey].join("+")) || null;
+}
 
 const KEY_TOKEN_TO_ACCELERATOR: Readonly<Record<string, string>> = {
   space: "Space",
@@ -557,8 +668,11 @@ export interface Point {
 }
 
 export function computeSummonMaxHeight(workAreaHeight: number): number {
-  const target = Math.round(workAreaHeight * 0.6) + 120;
-  return Math.max(SUMMON_WINDOW_MIN_HEIGHT, Math.min(target, Math.max(SUMMON_WINDOW_MIN_HEIGHT, workAreaHeight - 32)));
+  const target = Math.min(SUMMON_WINDOW_MAX_HEIGHT, Math.round(workAreaHeight * 0.58));
+  return Math.max(
+    SUMMON_WINDOW_MIN_HEIGHT,
+    Math.min(target, Math.max(SUMMON_WINDOW_MIN_HEIGHT, workAreaHeight - 32)),
+  );
 }
 
 /** Top-center coordinates on the display under the cursor, clamped to the work area. */

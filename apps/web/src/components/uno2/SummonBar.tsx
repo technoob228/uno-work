@@ -13,9 +13,7 @@
 import type {
   DesktopComputerAction,
   DesktopFrontmostAppInfo,
-  DesktopJarvisTelemetryEntry,
   DesktopSummonCaptureMode,
-  DesktopSummonCaptureResult,
   DesktopSummonEvent,
   DesktopSummonState,
 } from "@t3tools/contracts";
@@ -35,7 +33,6 @@ import { refreshAccountQueries } from "../../account/unoAccount";
 import { useDevMode } from "../../devMode";
 import { isElectron } from "../../env";
 import { useDictation, isDictationSupported } from "../../hooks/useDictation";
-import { readLocalApi } from "../../localApi";
 import { useIsStageChannel } from "../../unoChannel";
 import {
   maxMessageSeq,
@@ -57,32 +54,29 @@ import { choiceAnswer } from "./BotCards";
 import { DESKTOP_ACCOUNT_STATUS_QUERY_KEY } from "./DesktopSignInGate";
 import { useBotNeedsYouItems } from "./HomeBotSections";
 import {
-  buildJarvisWorkspaceContext,
-  buildQuickBarRecordItems,
   describeComputerAction,
-  getJarvisOrchestratorBridge,
-  mergeBotAndSessionTurns,
   readPersistedJarvisTurns,
-  resolveDelegatedBot,
-  streamJarvisRequest,
   writePersistedJarvisTurns,
   type JarvisContextTurn,
-  type JarvisRichCard,
 } from "./jarvisContract";
 import {
-  buildScreenActivePanel,
   cycleSummonBot,
   extractSummonExchange,
   PTT_HOLD_THRESHOLD_MS,
+  resolveArrowBotSwitchDelta,
   resolveSummonBot,
   shouldAutoSendVoice,
   shouldSuppressSummonTriggerKey,
+  shouldTypeCancelListening,
+  SUMMON_PILL_COMPACT_WIDTH,
+  SUMMON_PILL_WIDE_WIDTH,
   type SummonTriggerKeyGuard,
 } from "./summonBar.logic";
 import {
   type ScreenPermissionBanner,
+  SummonBoardDot,
+  SummonBotPill,
   SummonControls,
-  SummonHeader,
   SummonMorePanel,
   SummonSignInCard,
 } from "./SummonChrome";
@@ -97,18 +91,12 @@ import {
   VOICE_REPLY_STORAGE_KEY,
   writePref,
 } from "./SummonPrefs";
-import {
-  runJarvisActionLoop,
-  runSummonActionQueue,
-  type SummonPendingAction,
-} from "./SummonActions";
+import { runSummonActionQueue, type SummonPendingAction } from "./SummonActions";
 import { deriveSummonSlotState, SummonSlot } from "./SummonSlot";
 import { TextAction } from "./uno2Layout";
-
-type ScreenCaptureSuccess = Extract<DesktopSummonCaptureResult, { ok: true }>;
+import { type ScreenCaptureSuccess, useSummonTurn } from "./useSummonTurn";
 
 const SPACE_PTT_ARM_DELAY_MS = 180;
-const BOTS_UNAVAILABLE_LINE = "Боты сейчас недоступны, попробую позже";
 const QUICK_FALLBACK_MEMORY_KEY = "__quick__";
 
 export function SummonBar() {
@@ -150,6 +138,9 @@ export function SummonBar() {
   const [runningAction, setRunningAction] = useState(false);
   const [actionStatusLabel, setActionStatusLabel] = useState<string | null>(null);
   const [partialTranscript, setPartialTranscript] = useState<string>("");
+  const [handsFreeListening, setHandsFreeListening] = useState(false);
+  const [showBotCue, setShowBotCue] = useState(false);
+  const botCueTimerRef = useRef<number | null>(null);
   const [creatingBot, setCreatingBot] = useState(false);
   const [voiceReplyEnabled, setVoiceReplyEnabled] = useState<boolean>(() => readVoiceReplyPref());
   const [seesScreen, setSeesScreen] = useState<boolean>(() => readSeesScreenPref());
@@ -289,18 +280,43 @@ export function SummonBar() {
       .catch(() => undefined);
   }, [summonBridge]);
 
+  const triggerBotCue = useCallback(() => {
+    setShowBotCue(true);
+    if (botCueTimerRef.current !== null) {
+      window.clearTimeout(botCueTimerRef.current);
+    }
+    botCueTimerRef.current = window.setTimeout(() => {
+      botCueTimerRef.current = null;
+      setShowBotCue(false);
+    }, 1_800);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (botCueTimerRef.current !== null) {
+        window.clearTimeout(botCueTimerRef.current);
+      }
+    },
+    [],
+  );
+
   // Auto-fit textarea height (skipped while hidden: it would measure 0).
   const fitTextarea = useCallback(() => {
     const el = textareaRef.current;
     if (!el || el.offsetParent === null) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 96)}px`;
   }, []);
   useLayoutEffect(() => {
     fitTextarea();
   }, [draft, fitTextarea]);
 
-  // Keep the Electron overlay window tightly fitted to the card's actual height.
+  const needsWidePill =
+    Boolean(directReply?.cards && directReply.cards.length > 0) ||
+    exchange.botMessages.some((msg) => Boolean(msg.cards && msg.cards.length > 0));
+  const pillTargetWidth = needsWidePill ? SUMMON_PILL_WIDE_WIDTH : SUMMON_PILL_COMPACT_WIDTH;
+
+  // Keep the Electron overlay window tightly fitted to the glass pill's actual size.
   useEffect(() => {
     if (!summonBridge) return;
     const el = containerRef.current;
@@ -308,14 +324,14 @@ export function SummonBar() {
     const reportSize = () => {
       const rect = el.getBoundingClientRect();
       if (rect.height > 0) {
-        void summonBridge.resize({ height: Math.ceil(rect.height) });
+        void summonBridge.resize({ height: Math.ceil(rect.height), width: pillTargetWidth });
       }
     };
     reportSize();
     const observer = new ResizeObserver(reportSize);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [summonBridge]);
+  }, [pillTargetWidth, summonBridge]);
 
   // Follow the reply as it streams, unless the person scrolled up to read.
   const stickToBottomRef = useRef(true);
@@ -362,584 +378,44 @@ export function SummonBar() {
     [summonBridge],
   );
 
-  const dispatchToFluidBot = useCallback(
-    async (
-      targetBotId: string,
-      finalText: string,
-      options?: {
-        readonly cardId?: string;
-        readonly activePanel?: ReturnType<typeof buildScreenActivePanel>;
-        readonly switchBot?: boolean;
-      },
-    ): Promise<boolean> => {
-      if (options?.switchBot && targetBotId !== activeBotId) {
-        setSelectedBotId(targetBotId);
-        writeLastBotId(targetBotId);
-        setSessionBaselineSeq(null);
-      }
-      const isSameBot = targetBotId === activeBotId;
-      const currentMaxSeq = isSameBot ? maxMessageSeq(streamQuery.data?.messages ?? []) : 0;
-      if (isSameBot) {
-        setSessionBaselineSeq((prev) => (prev === null ? currentMaxSeq : prev));
-        setOptimisticUser({
-          id: `summon-opt-${Date.now()}`,
-          text: finalText,
-          created_at: new Date().toISOString(),
-          baselineMaxSeq: currentMaxSeq,
-        });
-      }
-      setAwaitingSince(new Date().toISOString());
-
-      const client = getSharedFluidBotsClient();
-      const streamStepRef = { step: 0, text: "" };
-      const response = await client.sendMessageStream(
-        targetBotId,
-        {
-          text: finalText,
-          surface: "quick",
-          ...(options?.cardId ? { card_id: options.cardId } : {}),
-          ...(options?.activePanel ? { active_panel: options.activePanel } : {}),
-        },
-        {
-          onDelta: (step, delta) => {
-            if (step !== streamStepRef.step) {
-              streamStepRef.step = step;
-              streamStepRef.text = delta;
-            } else {
-              streamStepRef.text += delta;
-            }
-            const nextText = streamStepRef.text;
-            setDirectReply((prev) => ({
-              text: nextText,
-              model: prev?.model ?? "bot",
-              ...(prev?.prompt ? { prompt: prev.prompt } : { prompt: finalText }),
-              ...(prev?.delegatedBotId ? { delegatedBotId: prev.delegatedBotId } : {}),
-              ...(prev?.delegatedBotName ? { delegatedBotName: prev.delegatedBotName } : {}),
-              streaming: true,
-            }));
-          },
-        },
-      );
-      if (response.reply?.text) {
-        const replyText = response.reply.text;
-        setDirectReply((prev) =>
-          prev
-            ? { ...prev, text: replyText, streaming: false }
-            : { text: replyText, model: "bot", prompt: finalText, streaming: false },
-        );
-      }
-
-      writeLastBotId(targetBotId);
-      void summonBridge?.notifyBotUpdated(targetBotId);
-      await queryClient.invalidateQueries({
-        queryKey: uno2QueryKeys.botStream(targetBotId),
-      });
-
-      if (!response.queued && response.reply) {
-        setAwaitingSince(null);
-        setOptimisticUser(null);
-      }
-      return true;
-    },
-    [activeBotId, queryClient, streamQuery.data?.messages, summonBridge],
-  );
-
-  const runJarvisTurn = useCallback(
-    async (input: {
-      readonly text?: string;
-      readonly audioBase64?: string;
-      readonly audioMimeType?: string;
-      readonly screen?: ScreenCaptureSuccess | null;
-      readonly forceBotDirect?: boolean;
-      readonly cardId?: string;
-    }): Promise<boolean> => {
-      const text = input.text?.trim() ?? "";
-      const screenToAttach = input.screen ?? null;
-      const hasAudio = Boolean(input.audioBase64);
-      if ((!text && !hasAudio && !screenToAttach) || sending) {
-        return false;
-      }
-
-      setStatusError(null);
-      setPendingAction(null);
-      setPickerOpen(false);
-      setSending(true);
-      if (screenToAttach) setReadingScreen(true);
-
-      // Card clicks or explicit "Send to bot" bypass fast perception and go directly to the bot.
-      if (input.cardId || input.forceBotDirect) {
-        if (!activeBotId || botsUnavailable) {
-          setStatusError(BOTS_UNAVAILABLE_LINE);
-          setSending(false);
-          setReadingScreen(false);
-          return false;
-        }
-        const finalText = text || "What's on my screen right now?";
-        setDirectReply(null);
-        if (!input.cardId) setDraft("");
-        try {
-          let activePanel = undefined;
-          if (screenToAttach) {
-            let description: string | null = null;
-            const localApi = readLocalApi();
-            if (localApi?.server.describeScreen) {
-              try {
-                const described = await localApi.server.describeScreen({
-                  imageBase64: screenToAttach.imageBase64,
-                  mimeType: screenToAttach.mimeType,
-                  sourceTitle: screenToAttach.sourceTitle,
-                  promptHint: finalText,
-                });
-                description = described.description;
-              } catch {
-                // continue without vision summary
-              }
-            }
-            activePanel = buildScreenActivePanel(screenToAttach, description);
-            setCapturedScreen(null);
-          }
-          setReadingScreen(false);
-          return await dispatchToFluidBot(activeBotId, finalText, {
-            ...(input.cardId ? { cardId: input.cardId } : {}),
-            ...(activePanel ? { activePanel } : {}),
-          });
-        } catch {
-          setAwaitingSince(null);
-          setOptimisticUser(null);
-          setStatusError(BOTS_UNAVAILABLE_LINE);
-          return false;
-        } finally {
-          setSending(false);
-          setReadingScreen(false);
-        }
-      }
-
-      if (!hasAudio) {
-        setDraft("");
-      }
-      setDirectReply({
-        text: "",
-        model: "anthropic/claude-haiku-5.5",
-        ...(text ? { prompt: text } : {}),
-        streaming: true,
-      });
-
-      const mergedHistory = mergeBotAndSessionTurns(streamQuery.data?.messages ?? [], recentTurns);
-      const context = buildJarvisWorkspaceContext({
-        bots,
-        activeBot,
-        tasksByBotId: allBotTasksQuery.data ?? {},
-        needsYouItems,
-        frontmostApp,
-        canControlMac: Boolean(summonBridge?.executeComputerAction),
-        accessibilityGranted: summonState?.permissions.accessibility === "granted",
-        screenGranted: summonState?.permissions.screen === "granted",
-        ...(summonState?.permissions.appNameForPermissions
-          ? { permissionAppName: summonState.permissions.appNameForPermissions }
-          : {}),
-        recentTurns: mergedHistory,
-      });
-
-      let delegatedOnce = false;
-      let liveTranscript = "";
-      let liveDelegatedBot: { id: string; name: string } | null = null;
-      const liveCards: JarvisRichCard[] = [];
-
-      // Per-command latency telemetry milestones (JARVIS_ARCHITECTURE.md §7.7).
-      // For voice commands every milestone is measured relative to key release (`keyup = 0`).
-      const commandStartedAt = Date.now();
-      const keydownAt = lastKeydownAtRef.current;
-      const keyupAt = hasAudio
-        ? (lastKeyupAtRef.current ?? commandStartedAt)
-        : lastKeyupAtRef.current;
-      lastKeydownAtRef.current = null;
-      lastKeyupAtRef.current = null;
-      const originAt = hasAudio && keyupAt !== null ? keyupAt : commandStartedAt;
-      const commandId = `cmd-${commandStartedAt}`;
-      let sttMs: number | null = null;
-      let transcriptFinalMs: number | null = null;
-      let firstTokenMs: number | null = null;
-      let firstTextPaintedMs: number | null = null;
-      let firstAudioMs: number | null = null;
-      let planReceivedMs: number | null = null;
-      const stepDoneMs: number[] = [];
-      let loopRounds = 1;
-      let paintPromise: Promise<void> | null = null;
-      let ttsSessionId: string | null = null;
-      let ttsStreamPendingDeltas: string[] = [];
-      let ttsStreamEnded = false;
-
-      audioPlayerRef.current?.stop();
-      void summonBridge?.stopSpeaking?.();
-      onFirstTtsAudioRef.current = () => {
-        if (firstAudioMs === null) {
-          firstAudioMs = Date.now() - originAt;
-        }
-      };
-
-      if (voiceReplyEnabled && summonBridge?.speakStreamStart) {
-        void summonBridge
-          .speakStreamStart()
-          .then((id) => {
-            ttsSessionId = id;
-            for (const queued of ttsStreamPendingDeltas) {
-              void summonBridge.speakStreamDelta?.({ sessionId: id, delta: queued });
-            }
-            ttsStreamPendingDeltas = [];
-            if (ttsStreamEnded) {
-              void summonBridge.speakStreamFinish?.(id);
-            }
-          })
-          .catch(() => undefined);
-      }
-
-      try {
-        const result = await streamJarvisRequest(
-          {
-            ...(text ? { text } : {}),
-            ...(input.audioBase64 ? { audioBase64: input.audioBase64 } : {}),
-            ...(input.audioMimeType ? { audioMimeType: input.audioMimeType } : {}),
-            ...(screenToAttach
-              ? {
-                  imageBase64: screenToAttach.imageBase64,
-                  imageMimeType: screenToAttach.mimeType,
-                  sourceTitle: screenToAttach.sourceTitle,
-                }
-              : {}),
-            context,
-          },
-          {
-            onMeta: ({ model, ttftMs }) => {
-              setReadingScreen(false);
-              if (firstTokenMs === null) firstTokenMs = Date.now() - originAt;
-              setDirectReply((prev) => ({
-                text: prev?.text ?? "",
-                model,
-                ttftMs,
-                ...(prev?.sttMs !== undefined ? { sttMs: prev.sttMs } : {}),
-                ...(prev?.transcript ? { transcript: prev.transcript } : {}),
-                ...(prev?.prompt ? { prompt: prev.prompt } : {}),
-                ...(prev?.cards ? { cards: prev.cards } : {}),
-                streaming: true,
-              }));
-            },
-            onTranscript: (spoken, serverSttMs) => {
-              liveTranscript = spoken;
-              transcriptFinalMs = Date.now() - originAt;
-              if (typeof serverSttMs === "number") sttMs = serverSttMs;
-              setDraft("");
-              setDirectReply((prev) => ({
-                text: prev?.text ?? "",
-                model: prev?.model ?? "anthropic/claude-haiku-5.5",
-                transcript: spoken,
-                ...(typeof serverSttMs === "number" ? { sttMs: serverSttMs } : {}),
-                ...(prev?.ttftMs !== undefined ? { ttftMs: prev.ttftMs } : {}),
-                ...(prev?.cards ? { cards: prev.cards } : {}),
-                streaming: true,
-              }));
-            },
-            onCard: (card) => {
-              liveCards.push(card);
-              setDirectReply((prev) => ({
-                text: prev?.text ?? "",
-                model: prev?.model ?? "anthropic/claude-haiku-5.5",
-                ...(prev?.transcript ? { transcript: prev.transcript } : {}),
-                ...(prev?.prompt ? { prompt: prev.prompt } : {}),
-                ...(prev?.sttMs !== undefined ? { sttMs: prev.sttMs } : {}),
-                ...(prev?.ttftMs !== undefined ? { ttftMs: prev.ttftMs } : {}),
-                ...(prev?.delegatedBotId ? { delegatedBotId: prev.delegatedBotId } : {}),
-                ...(prev?.delegatedBotName ? { delegatedBotName: prev.delegatedBotName } : {}),
-                cards: [...liveCards],
-                streaming: prev?.streaming ?? true,
-              }));
-            },
-            onDirective: (directive) => {
-              setReadingScreen(false);
-              if (directive.kind === "delegate" && !delegatedOnce) {
-                delegatedOnce = true;
-                const bridge = getJarvisOrchestratorBridge();
-                const targetBot = resolveDelegatedBot(bots, directive.botId, activeBotId);
-                const resolvedId = targetBot?.id ?? activeBotId;
-                const resolvedName = targetBot?.name ?? activeBot?.name ?? "Bot";
-                if (!resolvedId || botsUnavailable) {
-                  setStatusError(BOTS_UNAVAILABLE_LINE);
-                  return;
-                }
-                liveDelegatedBot = { id: resolvedId, name: resolvedName };
-                const taskText =
-                  directive.task.trim() ||
-                  [text, liveTranscript].filter(Boolean).join(" ").trim() ||
-                  "Help with my request";
-                const activePanel = screenToAttach
-                  ? buildScreenActivePanel(screenToAttach, directive.screenSummary || null)
-                  : undefined;
-                setCapturedScreen(null);
-                setDirectReply((prev) => ({
-                  text: prev?.text ?? "",
-                  model: prev?.model ?? "anthropic/claude-haiku-5.5",
-                  ...(prev?.transcript ? { transcript: prev.transcript } : {}),
-                  ...(prev?.prompt ? { prompt: prev.prompt } : {}),
-                  ...(prev?.sttMs !== undefined ? { sttMs: prev.sttMs } : {}),
-                  ...(prev?.ttftMs !== undefined ? { ttftMs: prev.ttftMs } : {}),
-                  ...(prev?.cards ? { cards: prev.cards } : {}),
-                  streaming: true,
-                  delegatedBotId: resolvedId,
-                  delegatedBotName: resolvedName,
-                }));
-                void (async () => {
-                  const intercepted = bridge?.handleDirective
-                    ? await bridge.handleDirective(directive, context).catch(() => false)
-                    : false;
-                  if (!intercepted) {
-                    await dispatchToFluidBot(resolvedId, taskText, {
-                      ...(activePanel ? { activePanel } : {}),
-                      switchBot: resolvedId !== activeBotId,
-                    }).catch(() => {
-                      setAwaitingSince(null);
-                      setOptimisticUser(null);
-                      setStatusError(BOTS_UNAVAILABLE_LINE);
-                    });
-                  }
-                })();
-              } else if (directive.kind === "action" || directive.kind === "plan") {
-                planReceivedMs = Date.now() - originAt;
-              }
-            },
-            onDelta: (delta) => {
-              if (paintPromise === null) {
-                paintPromise = new Promise<void>((resolve) => {
-                  let done = false;
-                  const mark = () => {
-                    if (done) return;
-                    done = true;
-                    if (firstTextPaintedMs === null) {
-                      firstTextPaintedMs = Date.now() - originAt;
-                    }
-                    resolve();
-                  };
-                  requestAnimationFrame(mark);
-                  window.setTimeout(mark, 24);
-                });
-              }
-              if (voiceReplyEnabled) {
-                if (firstAudioMs === null && summonState?.ttsStatus?.activeProvider === "system") {
-                  firstAudioMs = Date.now() - originAt;
-                }
-                if (ttsSessionId) {
-                  void summonBridge?.speakStreamDelta?.({ sessionId: ttsSessionId, delta });
-                } else if (summonBridge?.speakStreamStart) {
-                  ttsStreamPendingDeltas.push(delta);
-                }
-              }
-              setDirectReply((prev) => ({
-                text: (prev?.text ?? "") + delta,
-                model: prev?.model ?? "anthropic/claude-haiku-5.5",
-                ...(prev?.transcript ? { transcript: prev.transcript } : {}),
-                ...(prev?.prompt ? { prompt: prev.prompt } : {}),
-                ...(prev?.sttMs !== undefined ? { sttMs: prev.sttMs } : {}),
-                ...(prev?.ttftMs !== undefined ? { ttftMs: prev.ttftMs } : {}),
-                ...(prev?.delegatedBotId ? { delegatedBotId: prev.delegatedBotId } : {}),
-                ...(prev?.delegatedBotName ? { delegatedBotName: prev.delegatedBotName } : {}),
-                ...(prev?.cards ? { cards: prev.cards } : {}),
-                streaming: true,
-              }));
-            },
-          },
-        );
-
-        setReadingScreen(false);
-        setCapturedScreen(null);
-        if (result.sttMs !== null && sttMs === null) sttMs = result.sttMs;
-
-        const spokenOrTyped = [text, result.transcript || liveTranscript]
-          .filter(Boolean)
-          .join(" ")
-          .trim();
-
-        if (voiceReplyEnabled) {
-          ttsStreamEnded = true;
-          if (ttsSessionId) {
-            void summonBridge?.speakStreamFinish?.(ttsSessionId);
-          } else if (!summonBridge?.speakStreamStart && result.text) {
-            if (firstAudioMs === null) firstAudioMs = Date.now() - originAt;
-            void summonBridge?.speak?.(result.text);
-          }
-        }
-
-        setDirectReply((prev) => ({
-          text: result.text || prev?.text || "",
-          model: result.model,
-          ...(result.transcript ? { transcript: result.transcript } : {}),
-          ...(text && !result.transcript ? { prompt: text } : {}),
-          sttMs,
-          ttftMs: result.ttftMs,
-          totalMs: result.totalMs,
-          ...(liveCards.length > 0 ? { cards: [...liveCards] } : {}),
-          ...(liveDelegatedBot
-            ? {
-                delegatedBotId: liveDelegatedBot.id,
-                delegatedBotName: liveDelegatedBot.name,
-              }
-            : {}),
-          streaming: false,
-        }));
-
-        // Iterative Observe → Plan → Act → Observe loop until goal is achieved,
-        // user confirmation is needed, Esc cancels, or max rounds reached.
-        const loopResult = await runJarvisActionLoop({
-          initialDirective: result.directive,
-          initialText: result.text,
-          initialModel: result.model,
-          spokenOrTyped,
-          originAt,
-          stepDoneMs,
-          liveCards,
-          summonBridge,
-          frontmostApp,
-          setFrontmostApp,
-          bots,
-          activeBot,
-          tasksByBotId: allBotTasksQuery.data ?? {},
-          needsYouItems,
-          accessibilityGranted: summonState?.permissions.accessibility === "granted",
-          screenGranted: summonState?.permissions.screen === "granted",
-          mergedHistory,
-          executeActionQueue,
-          abortRef: planAbortRef,
-          setActionStatusLabel,
-          setDirectReply,
-        });
-        const finalAssistantText = loopResult.finalAssistantText;
-        const allExecutedSteps = loopResult.allExecutedSteps;
-        loopRounds = loopResult.loopRounds;
-
-        // Always persist BOTH user prompt AND assistant reply + executed Mac step results
-        // so follow-up questions ("почему ты ничего не сделал?") always have full context!
-        const actionRecord =
-          allExecutedSteps.length > 0
-            ? ` [Executed on Mac: ${allExecutedSteps
-                .map((s) => `${s.summary} -> ${s.ok ? "OK" : `FAILED (${s.error ?? "error"})`}`)
-                .join("; ")}]`
-            : "";
-        const recordedAssistant = `${finalAssistantText}${actionRecord}`.trim();
-        const turnsToRecord: JarvisContextTurn[] = [];
-        if (spokenOrTyped) {
-          turnsToRecord.push({ role: "user", text: spokenOrTyped });
-        }
-        if (recordedAssistant) {
-          turnsToRecord.push({ role: "assistant", text: recordedAssistant });
-        }
-        appendSessionTurns(memoryKey, turnsToRecord);
-        if (!delegatedOnce && activeBotId && !botsUnavailable) {
-          const recItems = buildQuickBarRecordItems(commandId, spokenOrTyped, recordedAssistant);
-          if (recItems.length > 0) {
-            void getSharedFluidBotsClient()
-              .recordMessages(activeBotId, recItems)
-              .then(() => {
-                void summonBridge?.notifyBotUpdated(activeBotId);
-                void queryClient.invalidateQueries({
-                  queryKey: uno2QueryKeys.botStream(activeBotId),
-                });
-              })
-              .catch(() => {});
-          }
-        }
-
-        if (paintPromise) {
-          await paintPromise;
-        } else if (finalAssistantText && firstTextPaintedMs === null) {
-          firstTextPaintedMs = Date.now() - originAt;
-        }
-
-        const telemetryEntry: DesktopJarvisTelemetryEntry = {
-          commandId,
-          inputKind:
-            hasAudio && screenToAttach
-              ? "voice+screen"
-              : hasAudio
-                ? "voice"
-                : screenToAttach
-                  ? "screen"
-                  : "text",
-          directiveKind: result.directive.kind,
-          model: result.model,
-          keydownMs: keydownAt !== null ? keydownAt - originAt : null,
-          keyupMs: keyupAt !== null ? keyupAt - originAt : null,
-          sttMs,
-          transcriptFinalMs,
-          firstTokenMs:
-            firstTokenMs ??
-            (result.ttftMs !== null ? commandStartedAt - originAt + result.ttftMs : null),
-          firstTextPaintedMs,
-          firstAudioMs,
-          planReceivedMs,
-          ...(stepDoneMs.length > 0 ? { stepDoneMs } : {}),
-          ...(loopRounds > 1 ? { loopRounds } : {}),
-          totalMs: Date.now() - originAt,
-          createdAt: new Date().toISOString(),
-        };
-        void summonBridge?.logTelemetry?.(telemetryEntry);
-
-        return true;
-      } catch {
-        setReadingScreen(false);
-        // If audio stream failed, let useDictation fall back cleanly to Whisper STT.
-        if (hasAudio) {
-          setDirectReply(null);
-          return false;
-        }
-        // For typed messages, fall back to the active Fluid Bot only when bots are reachable.
-        setDirectReply(null);
-        if (!activeBotId || botsUnavailable) {
-          setStatusError(BOTS_UNAVAILABLE_LINE);
-          return false;
-        }
-        try {
-          const fallbackText = text || "What's on my screen right now?";
-          const activePanel = screenToAttach
-            ? buildScreenActivePanel(screenToAttach, null)
-            : undefined;
-          setCapturedScreen(null);
-          return await dispatchToFluidBot(
-            activeBotId,
-            fallbackText,
-            activePanel ? { activePanel } : undefined,
-          );
-        } catch {
-          setAwaitingSince(null);
-          setOptimisticUser(null);
-          setStatusError(BOTS_UNAVAILABLE_LINE);
-          return false;
-        }
-      } finally {
-        setSending(false);
-        setReadingScreen(false);
-      }
-    },
-    [
-      activeBot,
-      activeBotId,
-      allBotTasksQuery.data,
-      appendSessionTurns,
-      bots,
-      botsUnavailable,
-      dispatchToFluidBot,
-      executeActionQueue,
-      frontmostApp,
-      memoryKey,
-      needsYouItems,
-      queryClient,
-      recentTurns,
-      sending,
-      streamQuery.data?.messages,
-      summonBridge,
-      summonState?.permissions.accessibility,
-      summonState?.permissions.appNameForPermissions,
-      summonState?.permissions.screen,
-      summonState?.ttsStatus?.activeProvider,
-      voiceReplyEnabled,
-    ],
-  );
+  const { runJarvisTurn } = useSummonTurn({
+    summonBridge,
+    queryClient,
+    bots,
+    botsUnavailable,
+    activeBot,
+    activeBotId,
+    memoryKey,
+    streamMessages: streamQuery.data?.messages ?? [],
+    tasksByBotId: allBotTasksQuery.data ?? {},
+    needsYouItems,
+    frontmostApp,
+    setFrontmostApp,
+    summonState,
+    recentTurns,
+    appendSessionTurns,
+    sending,
+    setSending,
+    setReadingScreen,
+    setDraft,
+    setStatusError,
+    setPendingAction,
+    setPickerOpen,
+    setCapturedScreen,
+    setDirectReply,
+    setSelectedBotId,
+    setSessionBaselineSeq,
+    setOptimisticUser,
+    setAwaitingSince,
+    setActionStatusLabel,
+    executeActionQueue,
+    planAbortRef,
+    lastKeydownAtRef,
+    lastKeyupAtRef,
+    audioPlayerRef,
+    onFirstTtsAudioRef,
+    voiceReplyEnabled,
+  });
 
   // "Sees your screen": every turn carries the active window unless it is off.
   const screenRefused = isPermissionRefused(summonState?.permissions.screen);
@@ -1108,7 +584,7 @@ export function SummonBar() {
     });
   }, [summonBridge]);
 
-  // Pin window open whenever conversation, draft, recording, action, or screen preview is active.
+  // Pin window open whenever conversation, draft, recording, transcribing, action, or drawer is active.
   const isPinned =
     draft.trim().length > 0 ||
     sending ||
@@ -1121,11 +597,16 @@ export function SummonBar() {
     exchange.botMessages.length > 0 ||
     directReply !== null ||
     permissionBanner !== null ||
+    statusError !== null ||
     pickerOpen;
 
   useEffect(() => {
     void summonBridge?.setPinned(isPinned);
   }, [isPinned, summonBridge]);
+
+  useEffect(() => {
+    void summonBridge?.setListening?.(dictation.state === "recording");
+  }, [dictation.state, summonBridge]);
 
   // Listen to Electron main-process open / hide / push-to-talk key-up events.
   useEffect(() => {
@@ -1146,6 +627,7 @@ export function SummonBar() {
       if (event.type === "hide") {
         planAbortRef.current = true;
         setCapturedScreen(null);
+        setHandsFreeListening(false);
         audioPlayerRef.current?.stop();
         void summonBridge.stopSpeaking?.();
         setPickerOpen(false);
@@ -1167,12 +649,23 @@ export function SummonBar() {
         return;
       }
 
+      if (event.type === "ptt-hands-free") {
+        if (dictation.state === "recording") {
+          setHandsFreeListening(true);
+          pttStartedAtRef.current = null;
+          pttTriggerKeyRef.current = null;
+        }
+        return;
+      }
+
       if (event.type === "ptt-start") {
         setPartialTranscript("");
+        setHandsFreeListening(false);
         if (seesScreen && !screenRefused && !capturedScreen) void captureScreen("window");
         if (event.botId && event.botId !== selectedBotId) {
           setSelectedBotId(event.botId);
           writeLastBotId(event.botId);
+          triggerBotCue();
         }
         lastKeydownAtRef.current = event.triggeredAtMs;
         triggerKeyGuardRef.current = { openedAtMs: Date.now(), triggerKey: null };
@@ -1190,6 +683,7 @@ export function SummonBar() {
       }
 
       if (event.type === "ptt-release") {
+        setHandsFreeListening(false);
         if (botHoldTimerRef.current !== null) {
           window.clearTimeout(botHoldTimerRef.current);
           botHoldTimerRef.current = null;
@@ -1237,6 +731,7 @@ export function SummonBar() {
             dictation.stop();
           } else {
             // Short tap (<280ms): stay in hands-free mode until Enter or second press.
+            setHandsFreeListening(true);
             pttStartedAtRef.current = null;
             pttTriggerKeyRef.current = null;
           }
@@ -1262,6 +757,7 @@ export function SummonBar() {
       if (event.botId && event.botId !== selectedBotId) {
         setSelectedBotId(event.botId);
         writeLastBotId(event.botId);
+        triggerBotCue();
         setSessionBaselineSeq(null);
         setOptimisticUser(null);
         setAwaitingSince(null);
@@ -1304,11 +800,13 @@ export function SummonBar() {
       if (event.mode === "voice") {
         if (dictation.state === "recording") {
           // Second tap of the voice hotkey in hands-free mode stops and sends!
+          setHandsFreeListening(false);
           pttStartedAtRef.current = null;
           pttTriggerKeyRef.current = null;
           autoSendNextTranscriptRef.current = true;
           dictation.stop();
         } else if (dictation.state === "idle") {
+          setHandsFreeListening(false);
           pttStartedAtRef.current = Date.now();
           pttTriggerKeyRef.current = event.triggerKey ?? "Alt";
           void dictation.start();
@@ -1339,9 +837,11 @@ export function SummonBar() {
     refetchDesktopAccount,
     selectedBotId,
     summonBridge,
+    triggerBotCue,
   ]);
 
   const handleClose = useCallback(() => {
+    setHandsFreeListening(false);
     if (dictation.state === "recording") {
       dictation.cancel();
     }
@@ -1363,19 +863,25 @@ export function SummonBar() {
     textareaRef.current?.focus();
   }, [activeBotId]);
 
-  const selectBot = useCallback((botId: string) => {
-    setSelectedBotId(botId);
-    writeLastBotId(botId);
-    setPickerOpen(false);
-    setSessionBaselineSeq(null);
-    setOptimisticUser(null);
-    setAwaitingSince(null);
-    setDirectReply(null);
-    setPendingAction(null);
-    setRecentTurns(readPersistedJarvisTurns(botId));
-    setStatusError(null);
-    textareaRef.current?.focus();
-  }, []);
+  const selectBot = useCallback(
+    (botId: string, options?: { readonly preserveListening?: boolean }) => {
+      setSelectedBotId(botId);
+      writeLastBotId(botId);
+      triggerBotCue();
+      setPickerOpen(false);
+      setSessionBaselineSeq(null);
+      setOptimisticUser(null);
+      setAwaitingSince(null);
+      setDirectReply(null);
+      setPendingAction(null);
+      setRecentTurns(readPersistedJarvisTurns(botId));
+      setStatusError(null);
+      if (!options?.preserveListening) {
+        textareaRef.current?.focus();
+      }
+    },
+    [triggerBotCue],
+  );
 
   const handleCreateFirstBot = useCallback(async () => {
     if (creatingBot) return;
@@ -1434,7 +940,9 @@ export function SummonBar() {
         if (dictation.state === "recording") {
           pttStartedAtRef.current = null;
           autoSendNextTranscriptRef.current = false;
+          setHandsFreeListening(false);
           dictation.cancel();
+          handleClose();
           return;
         }
         if (pickerOpen) {
@@ -1443,6 +951,60 @@ export function SummonBar() {
           return;
         }
         handleClose();
+        return;
+      }
+
+      // Instant bot switching with ArrowLeft / ArrowRight when input is empty or listening,
+      // and always with Cmd+ArrowLeft / Cmd+ArrowRight!
+      const arrowDelta = resolveArrowBotSwitchDelta(event, {
+        draft,
+        isListening: dictation.state === "recording",
+        botCount: bots.length,
+      });
+      if (arrowDelta !== null) {
+        event.preventDefault();
+        event.stopPropagation();
+        const next = cycleSummonBot(bots, activeBotId, arrowDelta);
+        if (next) {
+          selectBot(next.id, { preserveListening: dictation.state === "recording" });
+        }
+        return;
+      }
+
+      // Enter while listening (even when textarea is hidden in listening slot) stops & sends!
+      if (
+        event.key === "Enter" &&
+        dictation.state === "recording" &&
+        !event.shiftKey &&
+        !event.metaKey &&
+        !event.ctrlKey
+      ) {
+        event.preventDefault();
+        lastKeyupAtRef.current = Date.now();
+        pttStartedAtRef.current = null;
+        pttTriggerKeyRef.current = null;
+        setHandsFreeListening(false);
+        autoSendNextTranscriptRef.current = true;
+        dictation.stop();
+        return;
+      }
+
+      // Typing characters while listening smoothly cancels mic and switches into text input!
+      if (dictation.state === "recording" && shouldTypeCancelListening(event)) {
+        event.preventDefault();
+        pttStartedAtRef.current = null;
+        pttTriggerKeyRef.current = null;
+        autoSendNextTranscriptRef.current = false;
+        setHandsFreeListening(false);
+        dictation.cancel();
+        setDraft((prev) => `${prev}${event.key}`);
+        requestAnimationFrame(() => {
+          const el = textareaRef.current;
+          if (!el) return;
+          el.focus();
+          const len = el.value.length;
+          el.setSelectionRange(len, len);
+        });
         return;
       }
 
@@ -1550,6 +1112,7 @@ export function SummonBar() {
     bots,
     deferPermission,
     dictation,
+    draft,
     executeActionQueue,
     handleClose,
     handleOpenInMain,
@@ -1672,6 +1235,7 @@ export function SummonBar() {
     permissionNeed,
     pendingActionTitle: pendingAction ? describeComputerAction(pendingAction.action) : null,
     isListening,
+    handsFree: handsFreeListening,
     partialTranscript,
     isTranscribing,
     actionStatusLabel,
@@ -1731,31 +1295,35 @@ export function SummonBar() {
   }
 
   const screenSource = capturedScreen?.sourceTitle ?? frontmostApp?.appName ?? null;
+  const isExpanded = pickerOpen || hasExchange || Boolean(statusError);
 
   return (
-    <div ref={containerRef} className="w-full p-3 select-none">
+    <div ref={containerRef} className="w-full p-2 select-none">
       <div
-        className="summon-card drag-region mx-auto flex w-full max-w-[720px] flex-col overflow-hidden"
+        className="summon-card drag-region mx-auto flex w-full flex-col overflow-hidden"
+        style={{ maxWidth: pillTargetWidth }}
+        data-expanded={isExpanded ? "true" : "false"}
+        data-listening={isListening ? "true" : "false"}
         data-testid="summon-bar"
       >
-        <SummonHeader
-          bots={bots}
-          botsLoading={botsLoading}
-          botsUnavailable={botsUnavailable}
-          activeBot={activeBot}
-          activeBotId={activeBotId}
-          onSelectBot={selectBot}
-          botShortcutsMap={botShortcutsMap}
-          totalRunningTasks={totalRunningTasks}
-          needsYouCount={needsYouItems.length}
-          moreOpen={pickerOpen}
-          onToggleMore={() => setPickerOpen((prev) => !prev)}
-          onOpenInMain={handleOpenInMain}
-          creatingBot={creatingBot}
-          onCreateFirstBot={() => void handleCreateFirstBot()}
-        />
+        <form onSubmit={handleSubmit} className="flex items-center gap-1.5 px-2 py-1">
+          <SummonBotPill
+            bots={bots}
+            botsLoading={botsLoading}
+            botsUnavailable={botsUnavailable}
+            activeBot={activeBot}
+            activeBotId={activeBotId}
+            showSwitchCue={showBotCue}
+            moreOpen={pickerOpen}
+            onToggleMore={() => setPickerOpen((prev) => !prev)}
+            onCycleBot={(delta) => {
+              const next = cycleSummonBot(bots, activeBotId, delta);
+              if (next) selectBot(next.id, { preserveListening: isListening });
+            }}
+            creatingBot={creatingBot}
+            onCreateFirstBot={() => void handleCreateFirstBot()}
+          />
 
-        <form onSubmit={handleSubmit} className="flex items-center gap-1 pe-2.5">
           <SummonSlot
             state={slotState}
             appNameForPermissions={summonState?.permissions.appNameForPermissions}
@@ -1779,14 +1347,10 @@ export function SummonBar() {
                 onKeyDown={onTextareaKeyDown}
                 rows={1}
                 autoFocus
-                placeholder={
-                  activeBot
-                    ? `Ask ${activeBot.name}, or hold Space to talk`
-                    : "Ask anything, or hold Space to talk"
-                }
+                placeholder={activeBot ? `Ask ${activeBot.name}…` : "Ask anything…"}
                 aria-label={activeBot ? `Message ${activeBot.name}` : "Message"}
                 data-testid="summon-input"
-                className="block max-h-36 w-full resize-none bg-transparent py-4 ps-4 pe-2 text-[0.9375rem] leading-6 text-foreground outline-none placeholder:text-muted-foreground/80 select-text"
+                className="block max-h-24 w-full resize-none bg-transparent py-2.5 ps-1 pe-1 text-[0.8125rem] leading-5 text-foreground outline-none placeholder:text-muted-foreground/75 select-text"
               />
             }
           />
@@ -1794,6 +1358,12 @@ export function SummonBar() {
           {dictationSupported && dictation.canRetry && dictation.state === "idle" ? (
             <DictationRetryChip onRetry={dictation.retry} onDiscard={dictation.discardRetry} />
           ) : null}
+
+          <SummonBoardDot
+            totalRunningTasks={totalRunningTasks}
+            needsYouCount={needsYouItems.length}
+            onOpenInMain={handleOpenInMain}
+          />
 
           <SummonControls
             dictationSupported={dictationSupported}
@@ -1810,15 +1380,14 @@ export function SummonBar() {
             screenMissing={screenRefused}
             screenSource={screenSource}
             onToggleScreen={toggleSeesScreen}
-            showVoiceControl={Boolean(summonBridge?.speak)}
-            voiceReplyEnabled={voiceReplyEnabled}
-            onToggleVoiceReply={toggleVoiceReply}
+            moreOpen={pickerOpen}
+            onToggleMore={() => setPickerOpen((prev) => !prev)}
           />
         </form>
 
         {statusError ? (
           <div
-            className="summon-state flex items-center gap-3 px-4 pb-3 text-xs"
+            className="summon-state flex items-center gap-2 px-3.5 pb-2 text-xs"
             role="alert"
             data-testid="summon-error"
           >
@@ -1831,7 +1400,15 @@ export function SummonBar() {
           <>
             <div className="summon-divider" />
             <SummonMorePanel
+              bots={bots}
+              activeBotId={activeBotId}
+              botShortcutsMap={botShortcutsMap}
+              onSelectBot={(botId) => selectBot(botId, { preserveListening: isListening })}
               summonBridge={summonBridge}
+              showVoiceControl={Boolean(summonBridge?.speak)}
+              voiceReplyEnabled={voiceReplyEnabled}
+              onToggleVoiceReply={toggleVoiceReply}
+              onOpenInMain={handleOpenInMain}
               hasExchange={hasExchange}
               onNewConversation={() => {
                 handleResetSession();
@@ -1856,6 +1433,7 @@ export function SummonBar() {
               exchangeUserMessage={exchange.userMessage}
               exchangeBotMessages={exchange.botMessages}
               taskById={taskById}
+              activeBotId={activeBotId}
               activeBotName={activeBotName}
               busy={sending}
               showTimings={showTimings}
@@ -1868,6 +1446,11 @@ export function SummonBar() {
                 });
               }}
               onClearDirectReply={() => setDirectReply(null)}
+              onCollapse={() => {
+                setDirectReply(null);
+                setSessionBaselineSeq(maxMessageSeq(streamQuery.data?.messages ?? []));
+                textareaRef.current?.focus();
+              }}
             />
           </>
         ) : null}

@@ -230,6 +230,7 @@ const SUMMON_OPEN_CHANNEL = "desktop:summon-open";
 const SUMMON_HIDE_CHANNEL = "desktop:summon-hide";
 const SUMMON_RESIZE_CHANNEL = "desktop:summon-resize";
 const SUMMON_SET_PINNED_CHANNEL = "desktop:summon-set-pinned";
+const SUMMON_SET_LISTENING_CHANNEL = "desktop:summon-set-listening";
 const SUMMON_OPEN_IN_MAIN_CHANNEL = "desktop:summon-open-in-main";
 const SUMMON_OPEN_SETTINGS_CHANNEL = "desktop:summon-open-settings";
 const SUMMON_NOTIFY_BOT_UPDATED_CHANNEL = "desktop:summon-notify-bot-updated";
@@ -2675,18 +2676,25 @@ function registerIpcHandlers(): void {
 
   ipcMain.removeHandler(SUMMON_RESIZE_CHANNEL);
   handleTrustedIpc(SUMMON_RESIZE_CHANNEL, async (_event, rawInput: unknown) => {
-    const height =
+    const rec =
       typeof rawInput === "object" && rawInput !== null
-        ? Number((rawInput as { height?: unknown }).height)
-        : Number.NaN;
+        ? (rawInput as { height?: unknown; width?: unknown })
+        : null;
+    const height = rec ? Number(rec.height) : Number.NaN;
+    const width = rec && rec.width !== undefined ? Number(rec.width) : undefined;
     if (Number.isFinite(height)) {
-      getSummonController().resize(height);
+      getSummonController().resize(height, width !== undefined && Number.isFinite(width) ? width : undefined);
     }
   });
 
   ipcMain.removeHandler(SUMMON_SET_PINNED_CHANNEL);
   handleTrustedIpc(SUMMON_SET_PINNED_CHANNEL, async (_event, rawPinned: unknown) => {
     getSummonController().setPinned(rawPinned === true);
+  });
+
+  ipcMain.removeHandler(SUMMON_SET_LISTENING_CHANNEL);
+  handleTrustedIpc(SUMMON_SET_LISTENING_CHANNEL, async (_event, rawListening: unknown) => {
+    getSummonController().setListening(rawListening === true);
   });
 
   ipcMain.removeHandler(SUMMON_OPEN_IN_MAIN_CHANNEL);

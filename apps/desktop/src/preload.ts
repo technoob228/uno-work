@@ -72,6 +72,7 @@ const SUMMON_OPEN_CHANNEL = "desktop:summon-open";
 const SUMMON_HIDE_CHANNEL = "desktop:summon-hide";
 const SUMMON_RESIZE_CHANNEL = "desktop:summon-resize";
 const SUMMON_SET_PINNED_CHANNEL = "desktop:summon-set-pinned";
+const SUMMON_SET_LISTENING_CHANNEL = "desktop:summon-set-listening";
 const SUMMON_OPEN_IN_MAIN_CHANNEL = "desktop:summon-open-in-main";
 const SUMMON_OPEN_SETTINGS_CHANNEL = "desktop:summon-open-settings";
 const SUMMON_NOTIFY_BOT_UPDATED_CHANNEL = "desktop:summon-notify-bot-updated";
@@ -141,6 +142,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     hide: () => ipcRenderer.invoke(SUMMON_HIDE_CHANNEL),
     resize: (input) => ipcRenderer.invoke(SUMMON_RESIZE_CHANNEL, input),
     setPinned: (pinned) => ipcRenderer.invoke(SUMMON_SET_PINNED_CHANNEL, pinned),
+    setListening: (listening) => ipcRenderer.invoke(SUMMON_SET_LISTENING_CHANNEL, listening),
     openInMainWindow: (botId) => ipcRenderer.invoke(SUMMON_OPEN_IN_MAIN_CHANNEL, botId),
     openSettings: (section) => ipcRenderer.invoke(SUMMON_OPEN_SETTINGS_CHANNEL, section),
     notifyBotUpdated: (botId) => ipcRenderer.invoke(SUMMON_NOTIFY_BOT_UPDATED_CHANNEL, botId),

@@ -1,15 +1,15 @@
 /**
- * The conversation column under the Quick Bar slot: earlier turns (thin and
- * faded), the current question, the reply as it streams, cards in the same
- * column, and the bot's own messages and cards.
+ * Compact frosted reply drawer beneath the Skydive Glass Pill:
+ * shows the current question, streaming/finished reply (concise with smooth
+ * scroll), rich cards, action step result, and a 1-click "Open in Uno Work" /
+ * collapse footer.
  *
- * It grows the bar downwards up to `maxHeightPx`, then scrolls inside. It is a
- * `no-drag` area so text can be selected and scrolled.
+ * `no-drag` area so text can be selected and scrolled cleanly.
  *
  * @module components/uno2/SummonReplyPane
  */
 import type { DesktopSummonBridge } from "@t3tools/contracts";
-import { CheckIcon } from "lucide-react";
+import { ArrowUpRightIcon, CheckIcon, ChevronUpIcon } from "lucide-react";
 import type { ReactNode, RefObject, UIEventHandler } from "react";
 
 import type { BotChoiceCard, BotChoiceOption, BotMessage, BotTask } from "../../uno2/types";
@@ -44,9 +44,9 @@ function QuestionLine(props: {
   readonly action?: ReactNode;
 }) {
   return (
-    <div className="flex items-baseline gap-3">
+    <div className="flex items-baseline gap-2">
       <p
-        className="min-w-0 flex-1 text-[0.8125rem] leading-snug font-medium text-muted-foreground [overflow-wrap:anywhere]"
+        className="min-w-0 flex-1 text-xs leading-snug font-medium text-muted-foreground [overflow-wrap:anywhere]"
         data-testid={props.testId}
       >
         {props.text}
@@ -65,6 +65,7 @@ export function SummonReplyPane(props: {
   readonly exchangeUserMessage: BotMessage | null;
   readonly exchangeBotMessages: readonly BotMessage[];
   readonly taskById: ReadonlyMap<string, BotTask>;
+  readonly activeBotId: string | null;
   readonly activeBotName: string;
   readonly busy: boolean;
   readonly showTimings: boolean;
@@ -75,16 +76,18 @@ export function SummonReplyPane(props: {
     options?: { readonly forceBotDirect?: boolean },
   ) => Promise<void>;
   readonly onClearDirectReply: () => void;
+  readonly onCollapse?: () => void;
 }) {
   const { directReply, priorTurns } = props;
-  // A thin trail of the last turns, not a wall: two exchanges at most.
-  const visiblePriorTurns = priorTurns.slice(-4);
+  // Keep drawer concise: at most one brief prior exchange trail when helpful.
+  const visiblePriorTurns = priorTurns.slice(-2);
   const question = directReply ? (directReply.transcript ?? directReply.prompt ?? null) : null;
+  const openTargetBotId = directReply?.delegatedBotId ?? props.activeBotId;
   const timings = directReply
     ? [
-        typeof directReply.sttMs === "number" ? `STT ${directReply.sttMs} ms` : null,
-        typeof directReply.ttftMs === "number" ? `first ${directReply.ttftMs} ms` : null,
-        typeof directReply.totalMs === "number" ? `total ${directReply.totalMs} ms` : null,
+        typeof directReply.sttMs === "number" ? `STT ${directReply.sttMs}ms` : null,
+        typeof directReply.ttftMs === "number" ? `first ${directReply.ttftMs}ms` : null,
+        typeof directReply.totalMs === "number" ? `${directReply.totalMs}ms` : null,
       ]
         .filter(Boolean)
         .join(" · ")
@@ -95,21 +98,21 @@ export function SummonReplyPane(props: {
       ref={props.scrollRef}
       onScroll={props.onScroll}
       style={{ maxHeight: props.maxHeightPx }}
-      className="summon-scroll overflow-y-auto overscroll-contain px-4 pt-3 pb-3.5 select-text"
+      className="summon-scroll overflow-y-auto overscroll-contain px-3.5 pt-2.5 pb-2.5 select-text"
       data-testid="summon-reply-pane"
     >
       {visiblePriorTurns.length > 0 ? (
-        <div className="mb-4 flex flex-col gap-1.5 opacity-55" data-testid="summon-history-turns">
+        <div className="mb-2.5 flex flex-col gap-1 opacity-55" data-testid="summon-history-turns">
           {withContentKeys(visiblePriorTurns, (t) => `${t.role}:${t.text}`).map(
             ({ key, item: turn }) =>
               turn.role === "user" ? (
-                <p key={key} className="truncate text-xs font-medium text-muted-foreground">
+                <p key={key} className="truncate text-2xs font-medium text-muted-foreground">
                   {turn.text}
                 </p>
               ) : (
                 <p
                   key={key}
-                  className="line-clamp-2 text-xs leading-relaxed text-foreground [overflow-wrap:anywhere]"
+                  className="line-clamp-2 text-2xs leading-relaxed text-foreground [overflow-wrap:anywhere]"
                 >
                   {stripActionRecord(turn.text)}
                 </p>
@@ -127,13 +130,13 @@ export function SummonReplyPane(props: {
               action={
                 !directReply.streaming && !directReply.delegatedBotId && props.activeBotName ? (
                   <TextAction
-                    className="opacity-0 transition-opacity group-hover/reply:opacity-100 focus-visible:opacity-100"
+                    className="shrink-0 opacity-0 transition-opacity group-hover/reply:opacity-100 focus-visible:opacity-100"
                     onClick={() => {
                       props.onClearDirectReply();
                       void props.onSendFollowUp(question, { forceBotDirect: true });
                     }}
                   >
-                    Ask {props.activeBotName} in chat
+                    Ask {props.activeBotName}
                   </TextAction>
                 ) : null
               }
@@ -141,7 +144,7 @@ export function SummonReplyPane(props: {
           ) : null}
 
           {directReply.text ? (
-            <div className="summon-reply-text text-sm leading-relaxed text-foreground">
+            <div className="summon-reply-text text-[0.8125rem] leading-relaxed text-foreground">
               <BotMessageContent text={directReply.text} />
             </div>
           ) : null}
@@ -158,41 +161,18 @@ export function SummonReplyPane(props: {
 
           {directReply.actionSummary ? (
             <p
-              className="flex items-center gap-1.5 text-xs text-muted-foreground"
+              className="flex items-center gap-1.5 text-2xs text-muted-foreground"
               data-testid="summon-action-result"
             >
-              <CheckIcon className="size-3.5 text-primary" />
-              {directReply.actionSummary}
+              <CheckIcon className="size-3 shrink-0 text-primary" />
+              <span className="min-w-0 truncate">{directReply.actionSummary}</span>
             </p>
-          ) : null}
-
-          {!directReply.streaming &&
-          (directReply.delegatedBotId || (props.showTimings && timings)) ? (
-            <div className="flex items-center gap-3 text-xs text-muted-foreground">
-              {directReply.delegatedBotId ? (
-                <>
-                  <span>Passed to {directReply.delegatedBotName ?? "bot"}</span>
-                  <TextAction
-                    onClick={() =>
-                      void props.summonBridge?.openInMainWindow(directReply.delegatedBotId!)
-                    }
-                  >
-                    Open
-                  </TextAction>
-                </>
-              ) : null}
-              {props.showTimings && timings ? (
-                <span className="ms-auto tabular-nums" data-testid="summon-timings">
-                  {timings}
-                </span>
-              ) : null}
-            </div>
           ) : null}
         </div>
       ) : null}
 
       {props.exchangeUserMessage && !directReply ? (
-        <div className="mb-1.5">
+        <div className="mb-1">
           <QuestionLine text={props.exchangeUserMessage.text} />
         </div>
       ) : null}
@@ -200,7 +180,7 @@ export function SummonReplyPane(props: {
       {props.exchangeBotMessages.map((msg) => (
         <div
           key={msg.id}
-          className="mt-2 text-sm leading-relaxed text-foreground first:mt-0"
+          className="mt-1.5 text-[0.8125rem] leading-relaxed text-foreground first:mt-0"
           data-testid={`summon-bot-reply-${msg.id}`}
         >
           {msg.text ? <BotMessageContent text={msg.text} /> : null}
@@ -216,6 +196,38 @@ export function SummonReplyPane(props: {
           ) : null}
         </div>
       ))}
+
+      {!directReply?.streaming ? (
+        <div className="mt-2 flex items-center gap-2.5 pt-1 text-2xs text-muted-foreground">
+          {directReply?.delegatedBotName ? (
+            <span>Passed to {directReply.delegatedBotName}</span>
+          ) : null}
+          {openTargetBotId && props.summonBridge ? (
+            <TextAction
+              onClick={() => void props.summonBridge?.openInMainWindow(openTargetBotId)}
+              data-testid="summon-drawer-open-work"
+            >
+              <ArrowUpRightIcon className="size-3" />
+              Open in Uno Work
+            </TextAction>
+          ) : null}
+          {props.showTimings && timings ? (
+            <span className="ms-auto tabular-nums" data-testid="summon-timings">
+              {timings}
+            </span>
+          ) : null}
+          {props.onCollapse ? (
+            <TextAction
+              className={props.showTimings && timings ? "" : "ms-auto"}
+              onClick={props.onCollapse}
+              data-testid="summon-collapse-reply"
+            >
+              <ChevronUpIcon className="size-3" />
+              Collapse
+            </TextAction>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

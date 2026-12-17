@@ -45,14 +45,21 @@ import { createTtsVoiceService } from "./ttsVoiceService.ts";
 
 import {
   computeSummonMaxHeight,
+  DUAL_MODE_HOLD_THRESHOLD_MS,
+  type DualModeHotkeyDownDecision,
   finalizeSummonRegistrations,
   normalizeSummonShortcut,
   normalizeSummonShortcutsConfig,
   parseMacSystemShortcutConflicts,
   type Point,
   primaryReleaseKeyForAccelerator,
+  resolveDualModeHotkeyDown,
+  resolveDualModeHotkeyUp,
   resolveSummonWindowBounds,
+  shortcutFromBeforeInputEvent,
   SUMMON_WINDOW_MIN_HEIGHT,
+  SUMMON_WINDOW_MIN_WIDTH,
+  SUMMON_WINDOW_WIDE_WIDTH,
   SUMMON_WINDOW_WIDTH,
 } from "./summonShortcuts.ts";
 
@@ -90,8 +97,9 @@ export interface SummonController {
     readonly allowToggleHide?: boolean | undefined;
   }) => void;
   hide: () => void;
-  resize: (height: number) => void;
+  resize: (height: number, width?: number) => void;
   setPinned: (pinned: boolean) => void;
+  setListening: (listening: boolean) => void;
   openInMainWindow: (botId: string) => void;
   openSettings: (section?: string) => void;
   notifyBotUpdated: (botId: string) => void;
@@ -186,8 +194,11 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   const registeredAccelerators = new Set<string>();
   let summonWindow: BrowserWindow | null = null;
   let loadedUrl: string | null = null;
-  let currentHeight = 148;
+  let currentHeight = SUMMON_WINDOW_MIN_HEIGHT;
+  let currentWidth = SUMMON_WINDOW_WIDTH;
   let isPinned = false;
+  let isListening = false;
+  let suppressBlurUntil = 0;
   let isCapturing = false;
   let activeBotId: string | null = null;
   let pendingOpenEvent: DesktopSummonEvent | null = null;
@@ -209,7 +220,6 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     log: deps.log,
   });
 
-  const UNIFIED_HOLD_MS = 280;
   const shortcutTargetMap = new Map<string, DesktopSummonShortcutTarget>();
   const electronRegisteredShortcuts = new Set<string>();
   let nativeHotkeyMode: NativeHotkeyMode = "fallback";
@@ -218,8 +228,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     target: DesktopSummonShortcutTarget;
     downAt: number;
     wasVisibleSameTarget: boolean;
-    holdTimer: ReturnType<typeof setTimeout> | null;
-    holdStarted: boolean;
+    startedByDown: DualModeHotkeyDownDecision;
   } | null = null;
 
   function resolveUserDataDir(): string {
@@ -229,9 +238,6 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   }
 
   function clearActiveGesture(): void {
-    if (activeGesture?.holdTimer) {
-      clearTimeout(activeGesture.holdTimer);
-    }
     activeGesture = null;
   }
 
@@ -260,31 +266,43 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       open({ mode: "screen", allowToggleHide: false });
       return;
     }
-    if (target.kind === "voice" || gesture === "listen") {
-      open({ botId, mode: "voice", allowToggleHide: false });
-      activeGesture = {
-        shortcut,
-        target,
-        downAt,
-        wasVisibleSameTarget: false,
-        holdTimer: null,
-        holdStarted: true,
-      };
-      return;
-    }
-    if (gesture === "open") {
+
+    const isVisible = Boolean(
+      summonWindow && !summonWindow.isDestroyed() && summonWindow.isVisible(),
+    );
+    const sameTarget = botId === null || activeBotId === null || botId === activeBotId;
+    const decision = resolveDualModeHotkeyDown({
+      isVisible,
+      isListening,
+      sameTarget,
+      gesture: target.kind === "voice" ? "listen" : gesture,
+    });
+
+    if (decision === "toggle-type") {
       open({ botId, mode: "type", allowToggleHide: true });
       return;
     }
 
-    // Dual-mode 0ms voice start: open & start microphone capture IMMEDIATELY on keydown
-    // so opening syllables are never clipped. Holding >= 280ms sends on release (push-to-talk);
-    // quick tap (< 280ms) stays open and keeps listening hands-free.
-    const wasVisibleSameTarget =
-      Boolean(summonWindow && !summonWindow.isDestroyed() && summonWindow.isVisible()) &&
-      (botId === null || activeBotId === null || botId === activeBotId);
+    if (decision === "stop-and-send") {
+      // Second press while listening hands-free → immediately stop and send!
+      isListening = false;
+      sendSummonEvent({ type: "ptt-release" });
+      activeGesture = {
+        shortcut,
+        target,
+        downAt,
+        wasVisibleSameTarget: true,
+        startedByDown: decision,
+      };
+      return;
+    }
 
-    if (!wasVisibleSameTarget) {
+    // Dual-mode 0ms voice start: immediately reveal pill and start listening!
+    isListening = true;
+    isPinned = true;
+    suppressBlurUntil = Date.now() + 450;
+
+    if (!isVisible || !sameTarget) {
       open({ botId, mode: "voice", allowToggleHide: false });
     } else {
       sendSummonEvent({
@@ -294,35 +312,34 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       });
     }
 
-    const holdTimer = setTimeout(() => {
-      if (!activeGesture || activeGesture.shortcut !== shortcut) return;
-      activeGesture.holdStarted = true;
-      activeGesture.holdTimer = null;
-    }, UNIFIED_HOLD_MS);
-
     activeGesture = {
       shortcut,
       target,
       downAt,
-      wasVisibleSameTarget,
-      holdTimer,
-      holdStarted: false,
+      wasVisibleSameTarget: isVisible && sameTarget,
+      startedByDown: decision,
     };
   }
 
-  function triggerShortcutUp(rawShortcut: string): void {
+  function triggerShortcutUp(rawShortcut: string, upAt: number = Date.now()): void {
     const shortcut = normalizeSummonShortcut(rawShortcut);
     if (!activeGesture || activeGesture.shortcut !== shortcut) return;
     const finished = activeGesture;
     clearActiveGesture();
 
-    if (finished.holdStarted) {
+    const releaseDecision = resolveDualModeHotkeyUp({
+      heldMs: Math.max(0, upAt - finished.downAt),
+      startedByDown: finished.startedByDown,
+      thresholdMs: DUAL_MODE_HOLD_THRESHOLD_MS,
+    });
+
+    if (releaseDecision === "release-send") {
+      isListening = false;
       sendSummonEvent({ type: "ptt-release" });
       return;
     }
-    if (finished.wasVisibleSameTarget) {
-      computerActions.cancel();
-      hide();
+    if (releaseDecision === "keep-hands-free") {
+      sendSummonEvent({ type: "ptt-hands-free" });
     }
   }
 
@@ -331,8 +348,13 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     if (!activeGesture || activeGesture.shortcut !== shortcut) return;
     const cancelled = activeGesture;
     clearActiveGesture();
-    if (cancelled.holdStarted || !cancelled.wasVisibleSameTarget) {
-      hide();
+    if (cancelled.startedByDown === "start-voice" || cancelled.startedByDown === "start-voice-hold") {
+      isListening = false;
+      if (!cancelled.wasVisibleSameTarget) {
+        hide();
+      } else {
+        sendSummonEvent({ type: "hide" });
+      }
     }
   }
 
@@ -355,7 +377,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
         return;
       }
       if (ev.type === "up") {
-        triggerShortcutUp(shortcut);
+        triggerShortcutUp(shortcut, ev.ts);
         return;
       }
       // Avoid double-triggering `down` when Electron's globalShortcut already handled this combo.
@@ -577,10 +599,39 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     // so push-to-talk works cleanly even when the key was initially pressed in another app.
     // Also clear any active hotkey gesture immediately on Escape so releasing a held key
     // after pressing Esc can never trigger `ptt-release` and send a cancelled recording!
-    win.webContents.on("before-input-event", (_event, input) => {
+    win.webContents.on("before-input-event", (event, input) => {
       if (input.type === "keyDown" && input.key === "Escape") {
         clearActiveGesture();
         return;
+      }
+      // When Accessibility is off (`global-monitor` / `fallback`), macOS NSEvent global monitor
+      // does not fire while our own Quick Bar window has focus. Mirror registered bare-modifier
+      // and combo shortcuts here so hold-to-talk release and 2nd-tap hands-free stop always work!
+      if (nativeHotkeyMode !== "active-tap") {
+        const matchedShortcut = shortcutFromBeforeInputEvent({
+          code: input.code,
+          key: input.key,
+          alt: input.alt,
+          control: input.control,
+          meta: input.meta,
+          shift: input.shift,
+        });
+        if (matchedShortcut) {
+          const target = shortcutTargetMap.get(matchedShortcut);
+          if (target) {
+            if (input.type === "keyDown" && !input.isAutoRepeat) {
+              triggerShortcutDown(matchedShortcut, target, Date.now());
+              if (!matchedShortcut.startsWith("right-") && !matchedShortcut.startsWith("left-")) {
+                event.preventDefault();
+              }
+              return;
+            }
+            if (input.type === "keyUp") {
+              triggerShortcutUp(matchedShortcut, Date.now());
+              return;
+            }
+          }
+        }
       }
       if (input.type !== "keyUp") return;
       const keyToken =
@@ -623,7 +674,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     });
 
     win.on("blur", () => {
-      if (isCapturing || isPinned) return;
+      if (isCapturing || isPinned || isListening || Date.now() < suppressBlurUntil) return;
       hide();
     });
 
@@ -663,7 +714,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
     const allWorkAreas = screen.getAllDisplays().map((d) => d.workArea);
     const bounds = resolveSummonWindowBounds(savedWindowPosition, allWorkAreas, display.workArea, {
-      width: SUMMON_WINDOW_WIDTH,
+      width: currentWidth,
       height,
     });
     ignoreMoveEventsUntil = Date.now() + 250;
@@ -673,6 +724,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   function hide(): void {
     clearActiveGesture();
     isPinned = false;
+    isListening = false;
     stopSpeaking();
     if (!summonWindow || summonWindow.isDestroyed()) return;
     if (summonWindow.isVisible()) {
@@ -713,6 +765,11 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     if (requestedBotId !== null) {
       activeBotId = requestedBotId;
     }
+    if (mode === "voice") {
+      isListening = true;
+      isPinned = true;
+    }
+    suppressBlurUntil = Date.now() + 450;
 
     // Capture the external frontmost macOS app in the background right as Quick Bar opens
     // (never blocks win.show(), so summon latency stays under ~20 ms).
@@ -756,24 +813,39 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     }
   }
 
-  function resize(height: number): void {
+  function resize(height: number, width?: number): void {
     if (!Number.isFinite(height)) return;
-    const clamped = Math.max(SUMMON_WINDOW_MIN_HEIGHT, Math.round(height));
-    currentHeight = clamped;
+    const clampedHeight = Math.max(SUMMON_WINDOW_MIN_HEIGHT, Math.round(height));
+    const clampedWidth =
+      typeof width === "number" && Number.isFinite(width)
+        ? Math.max(SUMMON_WINDOW_MIN_WIDTH, Math.min(SUMMON_WINDOW_WIDE_WIDTH, Math.round(width)))
+        : currentWidth;
+    currentHeight = clampedHeight;
+    currentWidth = clampedWidth;
     if (!summonWindow || summonWindow.isDestroyed()) return;
     const current = summonWindow.getBounds();
     const display = screen.getDisplayMatching(current);
     const maxAllowed = computeSummonMaxHeight(display.workArea.height);
-    const nextHeight = Math.max(SUMMON_WINDOW_MIN_HEIGHT, Math.min(clamped, maxAllowed));
-    if (Math.abs(current.height - nextHeight) < 2) return;
-    const maxY = Math.max(display.workArea.y + 8, display.workArea.y + display.workArea.height - nextHeight - 8);
+    const nextHeight = Math.max(SUMMON_WINDOW_MIN_HEIGHT, Math.min(clampedHeight, maxAllowed));
+    const nextWidth = Math.min(clampedWidth, Math.max(320, display.workArea.width - 24));
+    if (Math.abs(current.height - nextHeight) < 2 && Math.abs(current.width - nextWidth) < 2) {
+      return;
+    }
+    const centeredX = current.x + Math.round((current.width - nextWidth) / 2);
+    const minX = display.workArea.x + 8;
+    const maxX = Math.max(minX, display.workArea.x + display.workArea.width - nextWidth - 8);
+    const nextX = Math.round(Math.min(maxX, Math.max(minX, centeredX)));
+    const maxY = Math.max(
+      display.workArea.y + 8,
+      display.workArea.y + display.workArea.height - nextHeight - 8,
+    );
     const nextY = Math.min(current.y, maxY);
     ignoreMoveEventsUntil = Date.now() + 200;
     summonWindow.setBounds(
       {
-        x: current.x,
+        x: nextX,
         y: nextY,
-        width: current.width,
+        width: nextWidth,
         height: nextHeight,
       },
       false,
@@ -782,6 +854,10 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
 
   function setPinned(pinned: boolean): void {
     isPinned = pinned;
+  }
+
+  function setListening(listening: boolean): void {
+    isListening = listening;
   }
 
   function openInMainWindow(botId: string): void {
@@ -1079,6 +1155,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     hide,
     resize,
     setPinned,
+    setListening,
     openInMainWindow,
     openSettings,
     notifyBotUpdated,

@@ -1,11 +1,14 @@
 /**
- * Chrome of the Quick Bar (`/summon`): the header (bot faces, board status,
- * open-full, more), the three controls (mic, sees screen, voice reply), the
- * inline "more" panel and the sign-in card.
+ * Chrome of the Skydive-grade Quick Bar Glass Pill (`/summon`):
+ * - `SummonBotPill`: ultra-compact active bot avatar on the left of the capsule
+ *   with a smooth micro-badge when switching bots (`←` / `→`, `Tab`, `⌘1..9`)
+ * - `SummonBoardDot`: subtle status indicator when background bot tasks are active
+ * - `SummonControls`: compact Screen Eye + primary Mic/Stop/Send + More trigger
+ * - `SummonMorePanel`: frosted inline drawer with full bot picker, voice reply
+ *   settings, Open in Uno Work, and shortcuts
+ * - `SummonSignInCard`: compact floating glass sign-in capsule
  *
- * One layer: nothing here floats over the bar. Empty space is a window drag
- * area (`drag-region` on the card); every control is `no-drag` by the global
- * `.drag-region button` rule.
+ * Zero side stripes, zero hardcoded non-primary accents, zero px font sizes.
  *
  * @module components/uno2/SummonChrome
  */
@@ -13,6 +16,8 @@ import type { DesktopSummonBridge } from "@t3tools/contracts";
 import {
   ArrowUpIcon,
   ArrowUpRightIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   EllipsisIcon,
   EyeIcon,
   EyeOffIcon,
@@ -43,8 +48,6 @@ export interface ScreenPermissionBanner {
   readonly message: string;
 }
 
-const MAX_BOT_FACES = 8;
-
 function firstShortcutOf(entry: string | readonly string[] | undefined): string {
   if (!entry) return "";
   if (typeof entry === "string") return entry;
@@ -62,8 +65,8 @@ function Hint(props: {
   if (props.disabled) return props.children;
   return (
     <Tooltip>
-      <TooltipTrigger render={props.children} delay={400} />
-      <TooltipPopup side={props.side ?? "top"} sideOffset={6}>
+      <TooltipTrigger render={props.children} delay={360} />
+      <TooltipPopup side={props.side ?? "bottom"} sideOffset={6}>
         <span className="flex items-center gap-2 whitespace-nowrap">
           <span>{props.label}</span>
           {props.keys ? <Kbd className="h-4 min-w-4 px-1">{props.keys}</Kbd> : null}
@@ -73,29 +76,109 @@ function Hint(props: {
   );
 }
 
-export function SummonHeader(props: {
+/**
+ * Compact active bot capsule at the left edge of the pill.
+ * Reveals the bot's name + `← N/M →` micro-cue briefly on arrow/hotkey switch
+ * so switching bots feels instant without eating screen space at rest.
+ */
+export function SummonBotPill(props: {
   readonly bots: readonly BotProfile[];
   readonly botsLoading: boolean;
   readonly botsUnavailable: boolean;
   readonly activeBot: BotProfile | null;
   readonly activeBotId: string | null;
-  readonly onSelectBot: (botId: string) => void;
-  readonly botShortcutsMap: Readonly<Record<string, string | readonly string[]>>;
-  readonly totalRunningTasks: number;
-  readonly needsYouCount: number;
+  readonly showSwitchCue: boolean;
   readonly moreOpen: boolean;
   readonly onToggleMore: () => void;
-  readonly onOpenInMain: () => void;
+  readonly onCycleBot: (delta: -1 | 1) => void;
   readonly creatingBot?: boolean;
   readonly onCreateFirstBot?: () => void;
 }) {
-  const { bots, activeBot, activeBotId } = props;
-  const faces = bots.slice(0, MAX_BOT_FACES);
-  if (activeBot && !faces.some((bot) => bot.id === activeBot.id)) {
-    faces[faces.length - 1] = activeBot;
+  const { activeBot, bots, showSwitchCue } = props;
+  const activeIndex = activeBot ? bots.findIndex((b) => b.id === activeBot.id) : -1;
+  const canSwitch = bots.length > 1;
+
+  if (!activeBot) {
+    if (!props.botsLoading && !props.botsUnavailable && props.onCreateFirstBot) {
+      return (
+        <div className="flex shrink-0 items-center ps-1.5" data-testid="summon-empty-bots">
+          <TextAction
+            disabled={props.creatingBot}
+            onClick={props.onCreateFirstBot}
+            data-testid="summon-create-first-bot"
+          >
+            {props.creatingBot ? "Creating…" : "+ Bot"}
+          </TextAction>
+        </div>
+      );
+    }
+    return (
+      <span
+        className="shrink-0 ps-2 text-2xs text-muted-foreground"
+        data-testid="summon-bots-unavailable"
+      >
+        {props.botsLoading ? "…" : props.botsUnavailable ? "Offline" : "Quick"}
+      </span>
+    );
   }
 
-  const board = [
+  return (
+    <div className="flex shrink-0 items-center gap-0.5" data-testid="summon-header">
+      <Hint
+        label={canSwitch ? `${activeBot.name} · switch bots` : activeBot.name}
+        keys={canSwitch ? "← →" : undefined}
+        side="bottom"
+      >
+        <button
+          type="button"
+          aria-pressed={props.moreOpen}
+          aria-label={`Active bot: ${activeBot.name}`}
+          onClick={props.onToggleMore}
+          data-testid="summon-bot-switcher"
+          className={cn(
+            "summon-face group/bot flex h-8 cursor-pointer items-center gap-1.5 rounded-full p-0.5 outline-hidden transition-all focus-visible:ring-2 focus-visible:ring-ring",
+            showSwitchCue || props.moreOpen
+              ? "bg-muted/90 pe-2.5"
+              : "hover:bg-muted/70 hover:pe-2",
+          )}
+        >
+          <BotMonogram bot={activeBot} name={activeBot.name} size="md" />
+          <span
+            className={cn(
+              "max-w-24 truncate text-xs font-medium text-foreground transition-all",
+              showSwitchCue || props.moreOpen
+                ? "inline-block opacity-100"
+                : "hidden group-hover/bot:inline-block",
+            )}
+            data-testid="summon-active-bot-name"
+          >
+            {activeBot.name}
+          </span>
+          {showSwitchCue && canSwitch && activeIndex >= 0 ? (
+            <span
+              className="inline-flex items-center gap-0.5 text-3xs tabular-nums text-muted-foreground"
+              data-testid="summon-bot-switch-cue"
+            >
+              <ChevronLeftIcon className="size-2.5" />
+              {activeIndex + 1}/{bots.length}
+              <ChevronRightIcon className="size-2.5" />
+            </span>
+          ) : null}
+        </button>
+      </Hint>
+    </div>
+  );
+}
+
+/** Tiny glowing dot + count when bots have background tasks running or waiting for user. */
+export function SummonBoardDot(props: {
+  readonly totalRunningTasks: number;
+  readonly needsYouCount: number;
+  readonly onOpenInMain: () => void;
+}) {
+  const total = props.needsYouCount + props.totalRunningTasks;
+  if (total <= 0) return null;
+  const label = [
     props.needsYouCount > 0 ? `${props.needsYouCount} needs you` : null,
     props.totalRunningTasks > 0 ? `${props.totalRunningTasks} running` : null,
   ]
@@ -103,126 +186,30 @@ export function SummonHeader(props: {
     .join(" · ");
 
   return (
-    <div className="flex h-11 items-center gap-2 px-2.5" data-testid="summon-header">
-      <div className="flex min-w-0 items-center gap-0.5" role="group" aria-label="Bots">
-        {faces.length > 0 ? (
-          faces.map((bot) => {
-            const index = bots.indexOf(bot);
-            const selected = bot.id === activeBotId;
-            const customKey = firstShortcutOf(props.botShortcutsMap[bot.id]);
-            const keys = customKey
-              ? formatSummonShortcutLabel(customKey)
-              : index >= 0 && index < 9
-                ? `⌘${index + 1}`
-                : undefined;
-            return (
-              <Hint
-                key={bot.id}
-                label={selected ? `Talking to ${bot.name}` : bot.name}
-                keys={keys}
-                side="bottom"
-                disabled={selected}
-              >
-                <button
-                  type="button"
-                  aria-pressed={selected}
-                  aria-label={bot.name}
-                  onClick={() => props.onSelectBot(bot.id)}
-                  data-testid={selected ? "summon-bot-switcher" : `summon-bot-${bot.id}`}
-                  className={cn(
-                    "summon-face flex h-8 min-w-8 cursor-pointer items-center gap-1.5 rounded-full p-0.5 outline-hidden transition-[background-color,opacity] focus-visible:ring-2 focus-visible:ring-ring",
-                    selected ? "bg-muted pe-3" : "opacity-55 hover:bg-muted/60 hover:opacity-100",
-                  )}
-                >
-                  <BotMonogram bot={bot} name={bot.name} size="md" />
-                  {selected ? (
-                    <span className="max-w-40 truncate text-[0.8125rem] font-medium text-foreground">
-                      {bot.name}
-                    </span>
-                  ) : null}
-                </button>
-              </Hint>
-            );
-          })
-        ) : !props.botsLoading && !props.botsUnavailable && props.onCreateFirstBot ? (
-          <div className="flex items-center gap-2 ps-1.5" data-testid="summon-empty-bots">
-            <span className="text-xs text-muted-foreground">No bots yet</span>
-            <TextAction
-              disabled={props.creatingBot}
-              onClick={props.onCreateFirstBot}
-              data-testid="summon-create-first-bot"
-            >
-              {props.creatingBot ? "Creating…" : "Create first bot"}
-            </TextAction>
-          </div>
-        ) : (
-          <span
-            className="ps-1.5 text-xs text-muted-foreground"
-            data-testid="summon-bots-unavailable"
-          >
-            {props.botsLoading
-              ? "Loading bots…"
-              : props.botsUnavailable
-                ? "Bots are offline"
-                : "Quick mode"}
-          </span>
-        )}
-      </div>
-
-      {/* Empty middle: the drag handle. */}
-      <div className="min-w-4 flex-1 self-stretch" />
-
-      {board ? (
+    <Hint label={label} keys="⌘↵" side="bottom">
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs"
+        onClick={props.onOpenInMain}
+        aria-label={label}
+        data-testid="summon-board-status"
+        className="h-6 gap-1 rounded-full px-1.5 text-2xs tabular-nums text-muted-foreground hover:text-foreground"
+      >
         <span
-          className="hidden shrink-0 items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex"
-          data-testid="summon-board-status"
-        >
-          {props.needsYouCount > 0 ? (
-            <span aria-hidden className="size-1.5 rounded-full bg-primary" />
-          ) : null}
-          {board}
-        </span>
-      ) : null}
-
-      <div className="flex shrink-0 items-center">
-        {activeBot ? (
-          <Hint label="Open in Uno Work" keys="⌘↵" side="bottom">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              onClick={props.onOpenInMain}
-              aria-label="Open in Uno Work"
-              data-testid="summon-open-in-work"
-              className="text-muted-foreground hover:text-foreground"
-            >
-              <ArrowUpRightIcon className="size-4" />
-            </Button>
-          </Hint>
-        ) : null}
-        <Hint label="More" side="bottom">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label="More"
-            aria-expanded={props.moreOpen}
-            onClick={props.onToggleMore}
-            data-testid="summon-more"
-            className={cn(
-              "hover:text-foreground",
-              props.moreOpen ? "bg-accent text-foreground" : "text-muted-foreground",
-            )}
-          >
-            <EllipsisIcon className="size-4" />
-          </Button>
-        </Hint>
-      </div>
-    </div>
+          aria-hidden
+          className={cn(
+            "size-1.5 rounded-full bg-primary",
+            props.totalRunningTasks > 0 && "animate-pulse",
+          )}
+        />
+        <span>{total}</span>
+      </Button>
+    </Hint>
   );
 }
 
-/** One of the three controls: icon, visible on/off, hint with its key. */
+/** One compact icon control inside the glass pill. */
 function ControlButton(props: {
   readonly label: string;
   readonly keys?: string | undefined;
@@ -240,7 +227,7 @@ function ControlButton(props: {
       <Button
         type="button"
         variant="ghost"
-        size="icon-sm"
+        size="icon-xs"
         aria-label={props.label}
         aria-pressed={props.on}
         disabled={props.disabled}
@@ -251,7 +238,7 @@ function ControlButton(props: {
         className={cn(
           "relative rounded-full",
           props.on
-            ? "bg-primary/12 text-primary hover:bg-primary/18"
+            ? "bg-primary/14 text-primary hover:bg-primary/20"
             : "text-muted-foreground hover:text-foreground",
         )}
       >
@@ -259,7 +246,7 @@ function ControlButton(props: {
         {props.warn ? (
           <span
             aria-hidden
-            className="absolute top-1 right-1 size-1.5 rounded-full bg-destructive ring-2 ring-popover"
+            className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-destructive ring-2 ring-popover"
           />
         ) : null}
       </Button>
@@ -282,17 +269,16 @@ export function SummonControls(props: {
   readonly screenMissing: boolean;
   readonly screenSource: string | null;
   readonly onToggleScreen: () => void;
-  readonly showVoiceControl: boolean;
-  readonly voiceReplyEnabled: boolean;
-  readonly onToggleVoiceReply: () => void;
+  readonly moreOpen: boolean;
+  readonly onToggleMore: () => void;
 }) {
   const seesLabel = props.seesScreen
     ? props.screenMissing
-      ? "Sees your screen — needs permission"
+      ? "Screen view — needs permission"
       : props.screenSource
-        ? `Sees your screen · ${props.screenSource}`
+        ? `Sees screen · ${props.screenSource}`
         : "Sees your screen"
-    : "Doesn't see your screen";
+    : "Screen view off";
 
   return (
     <div className="flex shrink-0 items-center gap-0.5" data-testid="summon-controls">
@@ -305,22 +291,10 @@ export function SummonControls(props: {
           testId="summon-capture-screen"
           onClick={props.onToggleScreen}
         >
-          {props.seesScreen ? <EyeIcon className="size-4" /> : <EyeOffIcon className="size-4" />}
-        </ControlButton>
-      ) : null}
-
-      {props.showVoiceControl ? (
-        <ControlButton
-          label={props.voiceReplyEnabled ? "Speaks replies" : "Replies are silent"}
-          keys="⌘⇧M"
-          on={props.voiceReplyEnabled}
-          testId="summon-voice-reply-toggle"
-          onClick={props.onToggleVoiceReply}
-        >
-          {props.voiceReplyEnabled ? (
-            <Volume2Icon className="size-4" />
+          {props.seesScreen ? (
+            <EyeIcon className="size-3.5" />
           ) : (
-            <VolumeXIcon className="size-4" />
+            <EyeOffIcon className="size-3.5" />
           )}
         </ControlButton>
       ) : null}
@@ -333,12 +307,12 @@ export function SummonControls(props: {
             disabled={!props.canSend}
             aria-label="Send"
             data-testid="summon-send"
-            className="ms-0.5 rounded-full"
+            className="size-7 rounded-full"
           >
             {props.sending ? (
-              <LoaderCircleIcon className="size-4 animate-spin" />
+              <LoaderCircleIcon className="size-3.5 animate-spin" />
             ) : (
-              <ArrowUpIcon className="size-4" />
+              <ArrowUpIcon className="size-3.5" />
             )}
           </Button>
         </Hint>
@@ -350,15 +324,15 @@ export function SummonControls(props: {
             aria-label="Stop and send"
             onPointerDown={props.onMicPointerDown}
             data-testid="summon-mic"
-            className="ms-0.5 rounded-full"
+            className="size-7 rounded-full"
           >
-            <SquareIcon className="size-3 fill-current" />
+            <SquareIcon className="size-2.5 fill-current" />
           </Button>
         </Hint>
       ) : (
         <ControlButton
           label={props.micMissing ? "Listen — needs microphone access" : "Listen"}
-          keys="hold Space"
+          keys="Right ⌥"
           warn={props.micMissing}
           disabled={props.isTranscribing}
           testId="summon-mic"
@@ -366,19 +340,45 @@ export function SummonControls(props: {
           onPointerUp={props.onMicPointerUp}
         >
           {props.isTranscribing ? (
-            <LoaderCircleIcon className="size-4 animate-spin" />
+            <LoaderCircleIcon className="size-3.5 animate-spin" />
           ) : (
-            <MicIcon className="size-4" />
+            <MicIcon className="size-3.5" />
           )}
         </ControlButton>
       )}
+
+      <Hint label="More & bots" side="bottom">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label="More"
+          aria-expanded={props.moreOpen}
+          onClick={props.onToggleMore}
+          data-testid="summon-more"
+          className={cn(
+            "rounded-full hover:text-foreground",
+            props.moreOpen ? "bg-accent text-foreground" : "text-muted-foreground",
+          )}
+        >
+          <EllipsisIcon className="size-3.5" />
+        </Button>
+      </Hint>
     </div>
   );
 }
 
-/** "⋯" opens this in place (it grows the bar; nothing floats). */
+/** "⋯" or clicking the bot avatar opens this compact frosted drawer in place. */
 export function SummonMorePanel(props: {
+  readonly bots: readonly BotProfile[];
+  readonly activeBotId: string | null;
+  readonly botShortcutsMap: Readonly<Record<string, string | readonly string[]>>;
+  readonly onSelectBot: (botId: string) => void;
   readonly summonBridge: DesktopSummonBridge | undefined;
+  readonly showVoiceControl: boolean;
+  readonly voiceReplyEnabled: boolean;
+  readonly onToggleVoiceReply: () => void;
+  readonly onOpenInMain: () => void;
   readonly hasExchange: boolean;
   readonly onNewConversation: () => void;
   readonly onClose: () => void;
@@ -399,65 +399,128 @@ export function SummonMorePanel(props: {
   }, [pendingVoiceId, savedVoiceId]);
 
   return (
-    <div className="flex flex-col gap-3 px-4 pt-1 pb-3.5" data-testid="summon-more-panel">
-      {elevenLabsReady && props.summonBridge?.speak ? (
-        <div className="flex items-center justify-between gap-3" data-testid="summon-voice-picker">
-          <span className="text-xs text-muted-foreground">Voice</span>
-          <div className="flex items-center gap-1">
-            {ELEVENLABS_VOICE_PRESETS.map((preset) => {
-              const selected = preset.id === activeVoiceId;
+    <div className="flex flex-col gap-2.5 px-3.5 pt-2 pb-3" data-testid="summon-more-panel">
+      {props.bots.length > 0 ? (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between text-2xs text-muted-foreground">
+            <span>Bots</span>
+            <span>← → to switch</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Bots">
+            {props.bots.map((bot, index) => {
+              const selected = bot.id === props.activeBotId;
+              const customKey = firstShortcutOf(props.botShortcutsMap[bot.id]);
+              const keyLabel = customKey
+                ? formatSummonShortcutLabel(customKey)
+                : index < 9
+                  ? `⌘${index + 1}`
+                  : "";
               return (
-                <Button
-                  key={preset.id}
+                <button
+                  key={bot.id}
                   type="button"
-                  variant={selected ? "secondary" : "ghost"}
-                  size="xs"
                   aria-pressed={selected}
-                  title={preset.note}
-                  data-testid={`summon-voice-option-${preset.label.toLowerCase()}`}
-                  onClick={() => {
-                    if (!summonState?.shortcuts) return;
-                    setPendingVoiceId(preset.id);
-                    void saveShortcuts({ ...summonState.shortcuts, ttsVoiceId: preset.id }).catch(
-                      () => setPendingVoiceId(null),
-                    );
-                  }}
+                  onClick={() => props.onSelectBot(bot.id)}
+                  data-testid={`summon-bot-${bot.id}`}
+                  className={cn(
+                    "flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-1.5 pe-2.5 text-xs transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
+                    selected
+                      ? "bg-primary/14 font-medium text-foreground"
+                      : "bg-muted/55 text-muted-foreground hover:bg-muted hover:text-foreground",
+                  )}
                 >
-                  {preset.label}
-                </Button>
+                  <BotMonogram bot={bot} name={bot.name} size="sm" />
+                  <span className="max-w-24 truncate">{bot.name}</span>
+                  {keyLabel ? (
+                    <span className="text-3xs text-muted-foreground/80">{keyLabel}</span>
+                  ) : null}
+                </button>
               );
             })}
-            <TextAction
-              className="ms-2"
-              data-testid="summon-voice-preview"
-              onClick={() => void props.summonBridge?.speak?.(VOICE_PREVIEW_SAMPLE)}
-            >
-              <Volume2Icon />
-              Hear it
-            </TextAction>
           </div>
         </div>
       ) : null}
-      <div className="flex items-center justify-between gap-3">
-        {props.summonBridge?.openSettings ? (
-          <TextAction
-            onClick={() => void props.summonBridge?.openSettings?.("keyboard")}
-            data-testid="summon-open-keyboard-settings"
+
+      {props.showVoiceControl ? (
+        <div className="flex items-center justify-between gap-2">
+          <Button
+            type="button"
+            variant={props.voiceReplyEnabled ? "secondary" : "ghost"}
+            size="xs"
+            aria-pressed={props.voiceReplyEnabled}
+            onClick={props.onToggleVoiceReply}
+            data-testid="summon-voice-reply-toggle"
+            className="gap-1.5"
           >
-            Keys: Settings → Keyboard
-          </TextAction>
-        ) : (
-          <span className="text-xs text-muted-foreground">Keys: Settings → Keyboard</span>
-        )}
-        <div className="flex items-center gap-3">
+            {props.voiceReplyEnabled ? (
+              <Volume2Icon className="size-3.5 text-primary" />
+            ) : (
+              <VolumeXIcon className="size-3.5 text-muted-foreground" />
+            )}
+            <span>{props.voiceReplyEnabled ? "Voice replies on" : "Voice replies off"}</span>
+          </Button>
+          {elevenLabsReady && props.summonBridge?.speak ? (
+            <div className="flex items-center gap-0.5" data-testid="summon-voice-picker">
+              {ELEVENLABS_VOICE_PRESETS.map((preset) => {
+                const selected = preset.id === activeVoiceId;
+                return (
+                  <Button
+                    key={preset.id}
+                    type="button"
+                    variant={selected ? "secondary" : "ghost"}
+                    size="xs"
+                    aria-pressed={selected}
+                    title={preset.note}
+                    data-testid={`summon-voice-option-${preset.label.toLowerCase()}`}
+                    onClick={() => {
+                      if (!summonState?.shortcuts) return;
+                      setPendingVoiceId(preset.id);
+                      void saveShortcuts({ ...summonState.shortcuts, ttsVoiceId: preset.id }).catch(
+                        () => setPendingVoiceId(null),
+                      );
+                    }}
+                  >
+                    {preset.label}
+                  </Button>
+                );
+              })}
+              <TextAction
+                className="ms-1"
+                data-testid="summon-voice-preview"
+                onClick={() => void props.summonBridge?.speak?.(VOICE_PREVIEW_SAMPLE)}
+              >
+                Test
+              </TextAction>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="flex items-center justify-between gap-2 pt-0.5">
+        <div className="flex items-center gap-2.5">
+          {props.activeBotId ? (
+            <TextAction onClick={props.onOpenInMain} data-testid="summon-open-in-work">
+              <ArrowUpRightIcon className="size-3.5" />
+              Open in Uno Work
+            </TextAction>
+          ) : null}
+          {props.summonBridge?.openSettings ? (
+            <TextAction
+              onClick={() => void props.summonBridge?.openSettings?.("keyboard")}
+              data-testid="summon-open-keyboard-settings"
+            >
+              Shortcuts
+            </TextAction>
+          ) : null}
+        </div>
+        <div className="flex items-center gap-2.5">
           {props.hasExchange ? (
             <TextAction onClick={props.onNewConversation} data-testid="summon-new">
-              New conversation
+              Clear
             </TextAction>
           ) : null}
           <TextAction onClick={props.onClose} data-testid="summon-close">
-            Hide
-            <Kbd className="h-4 min-w-4 px-1">Esc</Kbd>
+            Hide <Kbd className="h-4 min-w-4 px-1">Esc</Kbd>
           </TextAction>
         </div>
       </div>
@@ -472,18 +535,23 @@ export function SummonSignInCard(props: {
   readonly onClose: () => void;
 }) {
   return (
-    <div ref={props.containerRef} className="w-full p-3 select-none">
+    <div ref={props.containerRef} className="w-full p-2 select-none">
       <div
-        className="summon-card drag-region mx-auto flex max-w-[720px] items-center justify-between gap-4 px-4 py-3"
+        className="summon-card drag-region mx-auto flex max-w-[440px] items-center justify-between gap-3 px-3.5 py-2.5"
         data-testid="summon-bar-sign-in"
       >
         <div className="min-w-0">
-          <p className="text-sm font-medium text-foreground">Sign in to Uno</p>
-          <p className="text-xs text-muted-foreground">Then press the key again and talk.</p>
+          <p className="text-xs font-medium text-foreground">Sign in to Uno</p>
+          <p className="text-2xs text-muted-foreground">Press your key again to talk.</p>
         </div>
-        <div className="flex shrink-0 items-center gap-3">
-          <TextAction onClick={props.onClose}>Not now</TextAction>
-          <PrimaryButton type="button" disabled={props.signingIn} onClick={props.onSignIn}>
+        <div className="flex shrink-0 items-center gap-2">
+          <TextAction onClick={props.onClose}>Later</TextAction>
+          <PrimaryButton
+            type="button"
+            className="h-7 px-3 text-xs"
+            disabled={props.signingIn}
+            onClick={props.onSignIn}
+          >
             {props.signingIn ? "Waiting…" : "Sign in"}
           </PrimaryButton>
         </div>
