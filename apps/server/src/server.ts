@@ -65,6 +65,7 @@ import { AgentMailServiceLive } from "./setupTools/AgentMailService.ts";
 import { MaterialsServiceLive } from "./setupTools/MaterialsService.ts";
 import {
   filesOfficeVersionsRouteLayer,
+  filesRawPutRouteLayer,
   filesRawRouteLayer,
   filesShareRouteLayers,
   previewSiteFileRouteLayer,
@@ -846,6 +847,7 @@ export const makeRoutesLayer = Layer.mergeAll(
   staticAndDevRouteLayer,
   websocketRpcRouteLayer,
   filesRawRouteLayer,
+  filesRawPutRouteLayer,
   filesOfficeVersionsRouteLayer,
   previewSiteIssueRouteLayer,
   previewSiteFileRouteLayer,
