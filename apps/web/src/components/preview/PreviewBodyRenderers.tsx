@@ -17,6 +17,7 @@ import {
   ListTodoIcon,
   MonitorIcon,
   PuzzleIcon,
+  RefreshCwIcon,
   TableIcon,
   WorkflowIcon,
 } from "lucide-react";
@@ -25,6 +26,8 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { openInPreferredEditor } from "../../editorPreferences";
+import { isElectron } from "../../env";
+import { isPrimaryEnvironmentId } from "../../environments/http/target";
 import { usePrimaryEnvironmentId } from "../../environments/primary";
 import { getPrimaryEnvironmentConnection } from "../../environments/runtime";
 import { subscribeShellEvents } from "../../environments/runtime/shellEventBus";
@@ -288,10 +291,42 @@ export function SvgBody({
   return <MetadataPlaceholder file={file} label="SVG content unavailable" />;
 }
 
-export function MetadataPlaceholder({ file, label }: { file: PreviewFile; label: string }) {
-  const Icon = KIND_ICON[file.kind];
+/**
+ * True only when the file actually lives on the local desktop machine where OS
+ * `openInPreferredEditor` can open it — never for remote cloud boxes (e.g.
+ * `/home/unowork/...` on a remote environment) or pure web sessions.
+ */
+export function canOpenInLocalEditor(
+  file: Pick<PreviewFile, "path" | "environmentId">,
+  environmentId?: EnvironmentId | null,
+): boolean {
+  if (!file.path) return false;
+  if (!isElectron || readLocalApi() === null) return false;
+  const resolvedEnvId = file.environmentId ?? environmentId ?? null;
+  if (!resolvedEnvId) return false;
+  return isPrimaryEnvironmentId(resolvedEnvId);
+}
+
+export function MetadataPlaceholder({
+  file,
+  label,
+  environmentId,
+  onRetry,
+  retrying = false,
+}: {
+  file: PreviewFile;
+  label: string;
+  environmentId?: EnvironmentId | null | undefined;
+  onRetry?: (() => void) | undefined;
+  retrying?: boolean | undefined;
+}) {
+  const Icon = KIND_ICON[file.kind] ?? FileIcon;
+  const allowLocalEditor = canOpenInLocalEditor(file, environmentId);
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+    <div
+      className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center"
+      data-testid="preview-metadata-placeholder"
+    >
       <div className="rounded-lg bg-muted p-3 text-muted-foreground">
         <Icon className="size-8" />
       </div>
@@ -301,21 +336,40 @@ export function MetadataPlaceholder({ file, label }: { file: PreviewFile; label:
           {file.path}
         </div>
       ) : null}
-      <div className="text-xs text-muted-foreground">{label}</div>
-      {file.path ? (
-        <Button size="sm" variant="outline" onClick={() => openFileInEditor(file.path!)}>
-          Open in editor
-        </Button>
-      ) : null}
-      {file.blobUrl ? (
-        <Button
-          size="sm"
-          variant="outline"
-          render={<a href={file.blobUrl} target="_blank" rel="noreferrer" download={file.name} />}
-        >
-          Open in another app
-        </Button>
-      ) : null}
+      <div className="max-w-xs text-xs text-muted-foreground">{label}</div>
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        {onRetry ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={retrying}
+            onClick={onRetry}
+            data-testid="preview-file-retry"
+          >
+            <RefreshCwIcon className={retrying ? "size-3.5 animate-spin" : "size-3.5"} />
+            {retrying ? "Retrying…" : "Retry"}
+          </Button>
+        ) : null}
+        {allowLocalEditor ? (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => openFileInEditor(file.path!)}
+            data-testid="preview-open-in-editor"
+          >
+            Open in editor
+          </Button>
+        ) : null}
+        {file.blobUrl ? (
+          <Button
+            size="sm"
+            variant="outline"
+            render={<a href={file.blobUrl} target="_blank" rel="noreferrer" download={file.name} />}
+          >
+            Open in another app
+          </Button>
+        ) : null}
+      </div>
     </div>
   );
 }

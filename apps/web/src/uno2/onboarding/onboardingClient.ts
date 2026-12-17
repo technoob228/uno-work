@@ -13,7 +13,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 
 import { accountRequest, accountTransport } from "../../account/unoAccount";
-import { environmentFetchJson } from "../../environments/http/target";
+import { environmentFetchJson, isEnvironmentHttpError } from "../../environments/http/target";
 import {
   buildFallbackOnboardingProposal,
   type ComputePoolReservation,
@@ -35,21 +35,39 @@ function num(value: unknown, fallback = 0): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
+function roundCuHours(value: number): number {
+  return Math.round(Math.max(0, value) * 10) / 10;
+}
+
 export function parseComputePoolResponse(raw: unknown): ComputePoolState | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
-  const monthly = num(obj["monthly_cu_hours"] ?? obj["monthlyCuHours"], -1);
-  if (monthly < 0) return null;
-  const reserved = Math.max(
-    0,
+  const monthlyRaw = num(
+    obj["monthly_pool_cu_hours"] ??
+      obj["monthlyPoolCuHours"] ??
+      obj["monthly_cu_hours"] ??
+      obj["monthlyCuHours"],
+    -1,
+  );
+  if (monthlyRaw < 0) return null;
+  const monthly = roundCuHours(monthlyRaw);
+  const reserved = roundCuHours(
     num(obj["always_on_reserved_cu_hours"] ?? obj["alwaysOnReservedCuHours"], 0),
   );
-  const used = Math.max(0, num(obj["used_cu_hours"] ?? obj["usedCuHours"], 0));
+  const used = roundCuHours(
+    num(
+      obj["ephemeral_used_cu_hours"] ??
+        obj["ephemeralUsedCuHours"] ??
+        obj["used_cu_hours"] ??
+        obj["usedCuHours"],
+      0,
+    ),
+  );
   const freeRaw = obj["free_cu_hours"] ?? obj["freeCuHours"];
   const free =
     typeof freeRaw === "number" && Number.isFinite(freeRaw)
-      ? Math.max(0, freeRaw)
-      : Math.max(0, monthly - reserved - used);
+      ? roundCuHours(freeRaw)
+      : roundCuHours(monthly - reserved - used);
   const cap = Math.max(
     1,
     num(obj["ephemeral_concurrency_cap"] ?? obj["ephemeralConcurrencyCap"], 4),
@@ -61,8 +79,13 @@ export function parseComputePoolResponse(raw: unknown): ComputePoolState | null 
       const r = item as Record<string, unknown>;
       const name = typeof r["name"] === "string" ? r["name"].trim() : "";
       if (!name) return [];
-      // Never surface invisible Token VM in user compute pool reservations.
-      if (r["is_token_vm"] === true || r["service_host"] === true || r["role"] === "harness") {
+      // Never surface invisible Token VM / harness box in user compute pool reservations.
+      if (
+        r["is_token_vm"] === true ||
+        r["service_host"] === true ||
+        r["role"] === "harness" ||
+        name.toLowerCase() === "harness-box"
+      ) {
         return [];
       }
       const boxId = typeof r["box_id"] === "number" ? r["box_id"] : undefined;
@@ -70,7 +93,15 @@ export function parseComputePoolResponse(raw: unknown): ComputePoolState | null 
         {
           ...(boxId !== undefined ? { box_id: boxId } : {}),
           name,
-          cu_hours_per_month: Math.max(0, num(r["cu_hours_per_month"] ?? r["cuHoursPerMonth"], 0)),
+          cu_hours_per_month: roundCuHours(
+            num(
+              r["reserved_cu_hours"] ??
+                r["reservedCuHours"] ??
+                r["cu_hours_per_month"] ??
+                r["cuHoursPerMonth"],
+              0,
+            ),
+          ),
           always_on: r["always_on"] !== false,
         },
       ];
@@ -210,6 +241,15 @@ export function isValidScanManifest(raw: unknown): raw is OnboardingScanManifest
   );
 }
 
+// Environments whose daemon does not expose `/api/manager/onboarding/scan`
+// (older cloud boxes returning HTTP 404/405/501) are remembered for the
+// session so re-running onboarding does not spam repeated 404 requests.
+const unsupportedScanEnvironments = new Set<string>();
+
+export function resetUnsupportedScanEnvironmentsForTests(): void {
+  unsupportedScanEnvironments.clear();
+}
+
 export async function scanEnvironmentForOnboarding(
   target: ScanEnvironmentTarget,
   consent: OnboardingScanConsent,
@@ -217,6 +257,9 @@ export async function scanEnvironmentForOnboarding(
     readonly fetchEnvJson?: typeof environmentFetchJson;
   } = {},
 ): Promise<OnboardingScanManifestV1 | null> {
+  if (unsupportedScanEnvironments.has(target.environmentId)) {
+    return null;
+  }
   const fetchJson = deps.fetchEnvJson ?? environmentFetchJson;
   try {
     const raw = await fetchJson<unknown>({
@@ -238,7 +281,14 @@ export async function scanEnvironmentForOnboarding(
       if (isValidScanManifest(inner)) return inner;
     }
     return null;
-  } catch {
+  } catch (error) {
+    if (
+      isEnvironmentHttpError(error) &&
+      (error.status === 404 || error.status === 405 || error.status === 501)
+    ) {
+      unsupportedScanEnvironments.add(target.environmentId);
+      return null;
+    }
     return null;
   }
 }

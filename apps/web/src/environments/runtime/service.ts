@@ -1299,6 +1299,10 @@ function createSavedEnvironmentClient(
         await waitBackgroundComputerAwake(environmentId, () =>
           getSavedEnvironmentRecord(environmentId),
         );
+        const blocked = getSelfHealNeedsAttention(environmentId);
+        if (blocked) {
+          throw new Error(blocked.message);
+        }
         const record = getSavedEnvironmentRecord(environmentId);
         if (!record) {
           throw new Error(`Saved environment ${environmentId} not found.`);
@@ -1414,7 +1418,7 @@ async function refreshSavedEnvironmentMetadata(
     throw new Error(`Saved environment ${environmentId} not found.`);
   }
 
-  const [serverConfig, sessionState] = await Promise.all([
+  const [configResult, sessionResult] = await Promise.allSettled([
     configHint ? Promise.resolve(configHint) : client.server.getConfig(),
     record.desktopSsh
       ? fetchDesktopSshSessionState(record.httpBaseUrl, bearerToken)
@@ -1423,6 +1427,16 @@ async function refreshSavedEnvironmentMetadata(
           bearerToken,
         }),
   ]);
+  // Prefer the HTTP/auth/unreachable error from the session check over a generic
+  // TransportConnectionLostError so self-heal can classify 404/CORS/401 cleanly.
+  if (sessionResult.status === "rejected") {
+    throw sessionResult.reason;
+  }
+  if (configResult.status === "rejected") {
+    throw configResult.reason;
+  }
+  const serverConfig = configResult.value;
+  const sessionState = sessionResult.value;
 
   const role = sessionState.authenticated ? (sessionState.role ?? roleHint ?? null) : null;
   useSavedEnvironmentRuntimeStore.getState().patch(record.environmentId, {

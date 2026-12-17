@@ -958,6 +958,15 @@ export const officeEngineRouteLayer = HttpRouter.add(
     }
     const config = yield* ServerConfig;
     const engineDir = config.officeEngineDir;
+    // Lightweight public probe that always returns HTTP 200 JSON so browsers never
+    // log noisy 404 console errors when the optional Office Engine is not installed.
+    if (url.value.pathname === `${OFFICE_ENGINE_ROUTE_PREFIX}/probe.json`) {
+      const version = yield* Effect.promise(() => officeEngineVersion(engineDir));
+      return HttpServerResponse.jsonUnsafe(
+        { installed: version !== null, version },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
     // `/office-engine/v/<version>/…` is the same file as `/office-engine/…`,
     // cached for a year: the version changes with the installed package.
     const requested = splitOfficeEngineVersion(url.value.pathname);

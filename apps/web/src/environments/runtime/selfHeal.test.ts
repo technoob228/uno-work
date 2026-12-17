@@ -58,6 +58,17 @@ describe("classifyPermanentFailure", () => {
     expect(classifyPermanentFailure(HOST_KEY_ERROR)?.kind).toBe("host-key-changed");
     expect(classifyPermanentFailure(DNS_ERROR)?.kind).toBe("address-not-found");
     expect(classifyPermanentFailure(WS_TOKEN_404)?.kind).toBe("endpoint-missing");
+    expect(
+      classifyPermanentFailure(
+        new RemoteEnvironmentUnreachableError(
+          "Could not reach https://dead-canary.uno.place/api/auth/ws-token.",
+          {
+            requestUrl: "https://dead-canary.uno.place/api/auth/ws-token",
+            timedOut: false,
+          },
+        ),
+      )?.kind,
+    ).toBe("endpoint-missing");
   });
 
   it("leaves slow and transient failures to the normal backoff", () => {

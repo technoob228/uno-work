@@ -58,10 +58,17 @@ interface EnvironmentConnectionInput extends OrchestrationHandlers {
 function createBootstrapGate() {
   let resolve: (() => void) | null = null;
   let reject: ((error: unknown) => void) | null = null;
-  let promise = new Promise<void>((nextResolve, nextReject) => {
-    resolve = nextResolve;
-    reject = nextReject;
-  });
+  const makePromise = () => {
+    const next = new Promise<void>((nextResolve, nextReject) => {
+      resolve = nextResolve;
+      reject = nextReject;
+    });
+    // Prevent unhandled rejection if reconnect() rejects this gate before
+    // any caller awaits wait() (e.g. refreshMetadata throws TransportConnectionLostError).
+    void next.catch(() => undefined);
+    return next;
+  };
+  let promise = makePromise();
 
   return {
     wait: () => promise,
@@ -76,10 +83,7 @@ function createBootstrapGate() {
       reject = null;
     },
     reset: () => {
-      promise = new Promise<void>((nextResolve, nextReject) => {
-        resolve = nextResolve;
-        reject = nextReject;
-      });
+      promise = makePromise();
     },
   };
 }

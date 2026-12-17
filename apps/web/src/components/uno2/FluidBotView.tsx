@@ -1200,11 +1200,32 @@ export function FluidBotView(props: {
   };
 
   // A sheet over the conversation, not another screen: × / Esc and you're back.
-  const openSettings = () => setSettingsOpen(true);
+  // Close the right panel first and defer opening past the closing Menu's
+  // click/mouseup/focus-restore turn so Base UI's Dialog useDismiss never
+  // immediately dismisses the sheet on the very click that triggered it.
+  const openSettingsTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (openSettingsTimerRef.current !== null) {
+        window.clearTimeout(openSettingsTimerRef.current);
+      }
+    };
+  }, []);
+  const openSettings = () => {
+    if (reviewOpen) closeReview();
+    if (panel.open) panel.setOpen(false);
+    if (openSettingsTimerRef.current !== null) {
+      window.clearTimeout(openSettingsTimerRef.current);
+    }
+    openSettingsTimerRef.current = window.setTimeout(() => {
+      openSettingsTimerRef.current = null;
+      setSettingsOpen(true);
+    }, 0);
+  };
   // Settings and Memory take the right side: close the panel and review overlay so they never collide.
   const closePanelForOverlay = useEffectEvent(() => {
     if (reviewOpen) closeReview();
-    if (panel.open) panel.toggle();
+    if (panel.open) panel.setOpen(false);
   });
   useEffect(() => {
     if (settingsOpen || memoryOpen) closePanelForOverlay();
@@ -1403,14 +1424,20 @@ export function FluidBotView(props: {
               <MenuSeparator />
             </>
           ) : null}
-          <MenuItem onClick={() => setCreateOpen(true)} data-testid="open-create-bot">
+          <MenuItem
+            onClick={() => window.setTimeout(() => setCreateOpen(true), 0)}
+            data-testid="open-create-bot"
+          >
             <PlusIcon />
             New bot
           </MenuItem>
           {baseUrl && !viaProxy ? (
             <>
               <MenuSeparator />
-              <MenuItem onClick={() => setAccessKeyOpen(true)} data-testid="open-bot-access-key">
+              <MenuItem
+                onClick={() => window.setTimeout(() => setAccessKeyOpen(true), 0)}
+                data-testid="open-bot-access-key"
+              >
                 <KeyRoundIcon />
                 Access key
               </MenuItem>

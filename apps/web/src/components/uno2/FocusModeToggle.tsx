@@ -16,7 +16,15 @@ import { BellOffIcon, CheckIcon, ClockIcon, MoonIcon } from "lucide-react";
 import { cn } from "../../lib/utils";
 import type { FocusModePreset } from "../../uno2/proactive/proactiveContract";
 import { useFocusMode } from "../../uno2/proactive/useProactive";
-import { Menu, MenuGroupLabel, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { toastManager } from "../ui/toast";
 
 const PRESETS: readonly {
@@ -27,6 +35,46 @@ const PRESETS: readonly {
   { id: "2h", label: "На 2 часа" },
   { id: "until_off", label: "До выключения" },
 ];
+
+/** Menu items inside the Focus dropdown — exported for Base UI MenuGroup regression tests. */
+export function FocusModeMenuItems(props: {
+  readonly active: boolean;
+  readonly onSelect: (preset: FocusModePreset) => void;
+}) {
+  return (
+    <>
+      <MenuGroup>
+        <MenuGroupLabel className="text-2xs font-normal leading-snug text-muted-foreground">
+          Несрочные уведомления ботов уйдут в очередь Приёмки
+        </MenuGroupLabel>
+        <MenuSeparator />
+        {PRESETS.map((preset) => (
+          <MenuItem
+            key={preset.id}
+            data-testid={`focus-preset-${preset.id}`}
+            onClick={() => props.onSelect(preset.id)}
+          >
+            <ClockIcon className="size-3.5 text-muted-foreground" />
+            <span>{preset.label}</span>
+          </MenuItem>
+        ))}
+      </MenuGroup>
+      {props.active ? (
+        <>
+          <MenuSeparator />
+          <MenuItem
+            data-testid="focus-preset-off"
+            onClick={() => props.onSelect("off")}
+            className="font-medium"
+          >
+            <CheckIcon className="size-3.5 text-primary" />
+            <span>Выключить Фокус</span>
+          </MenuItem>
+        </>
+      ) : null}
+    </>
+  );
+}
 
 /** Pure presentation control — used by both `FocusModeToggle` and Vitest tests. */
 export function FocusModeToggleView(props: {
@@ -67,33 +115,7 @@ export function FocusModeToggleView(props: {
       </MenuTrigger>
 
       <MenuPopup align="end" side="bottom" className="w-56">
-        <MenuGroupLabel className="text-2xs font-normal leading-snug text-muted-foreground">
-          Несрочные уведомления ботов уйдут в очередь Приёмки
-        </MenuGroupLabel>
-        <MenuSeparator />
-        {PRESETS.map((preset) => (
-          <MenuItem
-            key={preset.id}
-            data-testid={`focus-preset-${preset.id}`}
-            onClick={() => props.onSelect(preset.id)}
-          >
-            <ClockIcon className="size-3.5 text-muted-foreground" />
-            <span>{preset.label}</span>
-          </MenuItem>
-        ))}
-        {props.active ? (
-          <>
-            <MenuSeparator />
-            <MenuItem
-              data-testid="focus-preset-off"
-              onClick={() => props.onSelect("off")}
-              className="font-medium"
-            >
-              <CheckIcon className="size-3.5 text-primary" />
-              <span>Выключить Фокус</span>
-            </MenuItem>
-          </>
-        ) : null}
+        <FocusModeMenuItems active={props.active} onSelect={props.onSelect} />
       </MenuPopup>
     </Menu>
   );

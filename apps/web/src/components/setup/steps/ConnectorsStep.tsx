@@ -690,7 +690,7 @@ function ProviderRow({
             ) : (
               <StarIcon className="size-3.5" />
             )}
-            Сделать основным
+            Set as default
           </Button>
         ) : null}
         {onRename && !editingLabel ? (
@@ -702,7 +702,7 @@ function ProviderRow({
               setDraftLabel(connector?.label ?? connector?.account ?? "");
               setEditingLabel(true);
             }}
-            aria-label="Переименовать аккаунт"
+            aria-label="Rename account"
             data-testid={`setup-connector-rename-${connector?.id ?? meta.provider}`}
           >
             <PencilIcon className="size-3.5" />
@@ -721,7 +721,7 @@ function ProviderRow({
             ) : (
               <PlusIcon className="size-3.5" />
             )}
-            {addingAccount ? "Подключаю…" : "Добавить аккаунт"}
+            {addingAccount ? "Connecting…" : "Add account"}
           </Button>
         ) : null}
         <Button size="sm" variant="ghost" disabled={pending !== null} onClick={onDisconnect}>
@@ -775,8 +775,8 @@ function ProviderRow({
                 className="max-w-[220px]"
                 value={draftLabel}
                 onChange={(event) => setDraftLabel(event.target.value)}
-                aria-label="Название аккаунта"
-                placeholder="Например: Рабочий"
+                aria-label="Account name"
+                placeholder="e.g. Work"
                 data-testid={`setup-connector-rename-input-${connector?.id ?? meta.provider}`}
               />
               <Button
@@ -787,7 +787,7 @@ function ProviderRow({
                 data-testid={`setup-connector-rename-save-${connector?.id ?? meta.provider}`}
               >
                 <CheckIcon className="size-3.5" />
-                Сохранить
+                Save
               </Button>
               <Button
                 type="button"
@@ -808,7 +808,7 @@ function ProviderRow({
                   size="sm"
                   data-testid={`setup-connector-default-${meta.provider}`}
                 >
-                  По умолчанию
+                  Default
                 </Badge>
               ) : null}
             </span>

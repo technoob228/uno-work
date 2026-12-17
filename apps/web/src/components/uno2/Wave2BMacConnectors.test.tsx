@@ -241,7 +241,7 @@ describe("Wave 2B: UI rendering (Bot Settings Mac Opt-In, Per-Account Connectors
     expect(htmlOff).not.toContain("Coming soon for bots");
     expect(htmlOff).toContain('data-testid="bot-run-on-personal-mac"');
     expect(htmlOff).toContain('data-testid="bot-run-on-env-mac-air"');
-    expect(htmlOff).toContain("Обычные задачи всегда идут в облаке");
+    expect(htmlOff).toContain("Routine tasks always run in Uno cloud");
     expect(htmlOff).toContain('aria-checked="false"');
     expect(htmlOff).not.toMatch(/border-l-[2-9]|border-s-[2-9]|shadow-\[inset/);
 
@@ -281,10 +281,10 @@ describe("Wave 2B: UI rendering (Bot Settings Mac Opt-In, Per-Account Connectors
       </QueryClientProvider>,
     );
     expect(html).toContain('data-testid="bot-connectors-read-draft-hint"');
-    expect(html).toContain("Чтение и черновики по умолчанию");
+    expect(html).toContain("Read and drafts by default");
     expect(html).toContain('data-testid="bot-can-use-gmail:work@uno.place"');
     expect(html).toContain('data-testid="bot-can-use-gmail:personal@gmail.com"');
-    expect(html).toContain("По умолчанию");
+    expect(html).toContain("Default");
     expect(html).not.toMatch(/border-l-[2-9]|border-s-[2-9]|shadow-\[inset/);
   });
 

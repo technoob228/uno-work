@@ -5,6 +5,7 @@ import {
   type MarkdownSourceBlock,
   htmlBlockToMarkdown,
   parseMarkdownEditMode,
+  preloadTurndown,
   serializeEditedMarkdown,
 } from "./markdownDocumentEdit";
 
@@ -162,5 +163,16 @@ describe("htmlBlockToMarkdown", () => {
         '<table><thead><tr><th>Name</th><th style="text-align: right;">Price</th></tr></thead><tbody><tr><td>A | B</td><td style="text-align: right;">$5</td></tr></tbody></table>',
       ),
     ).toBe("| Name | Price |\n| --- | --: |\n| A \\| B | $5 |");
+  });
+
+  it("preserves underscores inside identifiers without backslash escaping on save", async () => {
+    await preloadTurndown();
+    expect(htmlBlockToMarkdown("<p>TYPED_VIA_KEY and my_var_name and snake_case_123</p>")).toBe(
+      "TYPED_VIA_KEY and my_var_name and snake_case_123",
+    );
+    expect(htmlBlockToMarkdown("<p>FOO_BAR_BAZ = 42</p>")).toBe("FOO_BAR_BAZ = 42");
+    expect(htmlBlockToMarkdown("<p><em>already italic</em> stays italic</p>")).toBe(
+      "*already italic* stays italic",
+    );
   });
 });

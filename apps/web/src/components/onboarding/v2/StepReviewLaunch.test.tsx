@@ -11,6 +11,7 @@ import {
   type OnboardingScanManifestV1,
 } from "../../../uno2/onboarding/onboardingContract";
 import { StepAutoSetup } from "./StepAutoSetup";
+import { formatUnoAiStatusLine } from "./StepConnectAi";
 import { StepReviewLaunch } from "./StepReviewLaunch";
 
 vi.mock("../../uno2/AddAISourceDialog", () => ({
@@ -141,6 +142,80 @@ describe("Canonical Onboarding v2 UI", () => {
     expect(html).toContain('data-testid="onboarding-open-audit"');
     expect(html).toContain("uno-project");
     expect(html).not.toMatch(SIDE_STRIPE_RE);
+
+    // Ready state fills progress bar to 100% cleanly without stalling mid-transition
+    const readyHtml = renderWithQuery(
+      <StepAutoSetup
+        consent={{ read_cli_history: true, scan_projects: true }}
+        onChangeConsent={() => undefined}
+        scanTargetCount={1}
+        status={{
+          phase: "ready",
+          stage: "ready",
+          message: "Предложение готово",
+          pct: 100,
+          scanSkipped: false,
+          source: "live",
+          error: null,
+        }}
+        manifests={[MANIFEST]}
+        providerUsage={{ claude: 10, codex: 30, antigravity: 4 }}
+        missingAiNudges={[]}
+        onDismissNudge={() => undefined}
+        onAiConnected={() => undefined}
+        quiz={createDefaultQuizAnswers()}
+        quizSubmitted
+        onUpdateQuiz={() => undefined}
+        onSubmitQuiz={() => undefined}
+        onStartAutoSetup={() => undefined}
+        onOpenReview={() => undefined}
+      />,
+    );
+    expect(readyHtml).toContain('data-testid="onboarding-progress-bar"');
+    expect(readyHtml).toContain("width:100%");
+    expect(readyHtml).toContain("100%");
+  });
+
+  it("never displays 0 min on Step 1 when Uno AI has an active dollar balance or plan", () => {
+    const withDollarBalance = formatUnoAiStatusLine({
+      hours: {
+        unlimited: false,
+        leftMinutes: 0,
+        monthlyHours: 0,
+        usedTodayMinutes: 0,
+        premiumUsd: 12.5,
+        power: null,
+      },
+      balance: {
+        email: "m@uno.place",
+        username: "misha",
+        name: "Misha",
+        balanceUsd: 25,
+        aiBalanceUsd: 12.5,
+        oneWallet: false,
+        aiHoursMinutes: 0,
+        onboardingPath: null,
+      },
+      subscription: null,
+    });
+    expect(withDollarBalance).not.toContain("0 min");
+    expect(withDollarBalance).toContain("$12.50");
+
+    const withFastUnlimited = formatUnoAiStatusLine({
+      hours: {
+        unlimited: false,
+        leftMinutes: 0,
+        monthlyHours: 10,
+        usedTodayMinutes: 0,
+        premiumUsd: 0,
+        power: null,
+        fastUnlimited: true,
+      },
+      balance: null,
+      subscription: null,
+    });
+    expect(withFastUnlimited).not.toContain("0 min");
+    expect(withFastUnlimited).toContain("Fast безлимитный");
   });
 
   it("renders Review & Launch screen with Model + Shortcut upfront and Auto-Unigit projects", () => {

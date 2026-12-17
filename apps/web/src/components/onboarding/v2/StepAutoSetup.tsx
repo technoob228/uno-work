@@ -351,6 +351,10 @@ export function StepAutoSetup(props: {
 
   const totalSessions =
     props.providerUsage.claude + props.providerUsage.codex + props.providerUsage.antigravity;
+  const progressPct =
+    props.status.phase === "ready" || props.status.stage === "ready"
+      ? 100
+      : Math.min(100, Math.max(8, Math.round(props.status.pct)));
 
   return (
     <div className="flex flex-col gap-5" data-testid="onboarding-step-autosetup-live">
@@ -379,13 +383,24 @@ export function StepAutoSetup(props: {
         <div className="flex flex-col gap-4 lg:col-span-5" data-testid="onboarding-status-rail">
           <Uno2Section
             label="Ход настройки"
-            aside={<span className="tabular-nums">{props.status.pct}%</span>}
+            aside={<span className="tabular-nums">{progressPct}%</span>}
           >
             <div className="flex flex-col gap-3 px-4 py-3.5">
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+                role="progressbar"
+                aria-label="Ход настройки"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={progressPct}
+              >
                 <div
-                  className="h-full rounded-full bg-primary transition-all duration-300"
-                  style={{ width: `${Math.min(100, Math.max(8, props.status.pct))}%` }}
+                  data-testid="onboarding-progress-bar"
+                  className={cn(
+                    "h-full rounded-full bg-primary",
+                    progressPct < 100 && "transition-[width] duration-150",
+                  )}
+                  style={{ width: `${progressPct}%` }}
                 />
               </div>
 

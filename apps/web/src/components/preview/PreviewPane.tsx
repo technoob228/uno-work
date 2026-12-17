@@ -228,7 +228,7 @@ function Body({ file, isActive }: { readonly file: PreviewFile; readonly isActiv
   if (isFilesTab(file)) {
     return (
       <Suspense fallback={<PanelTabLoading />}>
-        <LazyPanelFilesTab file={file} />
+        <LazyPanelFilesTab file={file} active={isActive} />
       </Suspense>
     );
   }
@@ -655,9 +655,12 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
           threadId: currentChatThreadId,
         });
       }
+      // Hide the panel while in full-screen /files without destroying the open tab list
+      // so returning via Back restores the user's open document tab cleanly.
       setOpen(false);
+    } else {
+      closeFile(active.id);
     }
-    closeFile(active.id);
     if (fullScreenTarget.type === "app") {
       openHere({ url: fullScreenTarget.url, name: active.name, icon: active.content || null });
       return;
@@ -724,7 +727,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
       ref={asideRef}
       aria-hidden={!paneVisible}
       className={cn(
-        "flex flex-col border-l border-border bg-background",
+        "flex flex-col overflow-hidden border-l border-border bg-background",
         paneVisible &&
           (sheet
             ? "fixed inset-0 z-50 border-l-0 pb-[env(safe-area-inset-bottom)]"
@@ -1012,7 +1015,7 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
         )
       ) : null}
       <div
-        className="relative min-h-0 flex-1"
+        className="relative min-h-0 min-w-0 flex-1 overflow-hidden"
         data-preview-pane-body="true"
         style={isFocusMode ? { paddingBottom: `var(${CHAT_DOCK_INSET_VAR}, 0px)` } : undefined}
       >
@@ -1039,13 +1042,15 @@ export function PreviewPane({ suppressed = false }: { suppressed?: boolean }) {
           />
         ) : null}
         {mountedPoolTabs.map((tab) => {
-          const isCurrent = paneVisible && active?.id === tab.id;
+          const isCurrent = paneVisible && !showBotReview && !showLauncher && active?.id === tab.id;
           return (
             <div
               key={tab.id}
               data-preview-keepalive={tab.id}
               aria-hidden={!isCurrent}
-              className={isCurrent ? "h-full min-h-0" : "hidden"}
+              className={
+                isCurrent ? "h-full min-h-0 w-full min-w-0 overflow-hidden" : "hidden overflow-hidden"
+              }
             >
               <Body file={tab} isActive={isCurrent} />
             </div>

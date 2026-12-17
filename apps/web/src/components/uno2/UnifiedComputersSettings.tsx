@@ -555,7 +555,9 @@ function ComputerListRowView(
 ) {
   const { computer, row } = props;
   const { state, needsUpdate } = computerHealth(computer, props.strained);
-  const environmentId = (computer.environmentId ?? null) as EnvironmentId | null;
+  const environmentId = (computer.environmentId ?? row?.environmentId ?? null) as
+    | EnvironmentId
+    | null;
   const online = computer.status === "online";
   const box = row?.box && !isBoxDead(row.box.status) ? row : null;
   const boxAwake = box?.status === "online";
@@ -564,6 +566,23 @@ function ComputerListRowView(
   return (
     <Uno2Row
       testId={`computer-hand-${computer.id}`}
+      className={
+        environmentId ? "cursor-pointer transition-colors hover:bg-muted/40" : undefined
+      }
+      onClick={
+        environmentId
+          ? (event) => {
+              if (
+                (event.target as HTMLElement | null)?.closest(
+                  'button, a, input, [role="menuitem"], [role="menu"]',
+                )
+              ) {
+                return;
+              }
+              props.onOpenSettings(environmentId);
+            }
+          : undefined
+      }
       leading={
         <Uno2IconTile>
           <KindIcon kind={computer.kind} />
@@ -644,6 +663,9 @@ function ComputerListRowView(
               ) : null}
             </MenuPopup>
           </Menu>
+          {environmentId ? (
+            <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground/60" aria-hidden />
+          ) : null}
         </>
       }
     />
@@ -746,7 +768,11 @@ function SelectedComputer(props: {
 
       <ChatRequestsSettingsSection environmentId={environmentId} isCloud={isCloud} />
       {!isCloud && matchedPolicy ? (
-        <MacBotPolicySection record={matchedPolicy} label={label} />
+        <MacBotPolicySection
+          record={matchedPolicy}
+          label={label}
+          foldersOnly={showsLocalBotSwitch}
+        />
       ) : !isCloud && !showsLocalBotSwitch ? (
         <SettingsSection title={`Bot access on ${label}`}>
           <SettingsRow

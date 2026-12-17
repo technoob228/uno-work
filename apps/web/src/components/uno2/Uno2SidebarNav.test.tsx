@@ -664,4 +664,13 @@ describe("the sidebar's apps", () => {
     const elecHtml = renderRail(true);
     expect(elecHtml).toContain("pt-[60px]");
   });
+
+  it("fades out the Home needs-you count badge on section hover/focus-within so it never overlaps the reorder dots button", async () => {
+    const html = renderSidebar(await seededClient());
+    const match = html.match(/<span[^>]*data-testid="uno2-home-needs-you-count"[^>]*>/);
+    expect(match).not.toBeNull();
+    expect(match![0]).toContain("group-hover/sec:opacity-0");
+    expect(match![0]).toContain("group-focus-within/sec:opacity-0");
+    expect(html).not.toMatch(SIDE_STRIPE);
+  });
 });

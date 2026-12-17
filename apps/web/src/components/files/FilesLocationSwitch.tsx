@@ -5,11 +5,12 @@
  */
 import type { EnvironmentId } from "@t3tools/contracts";
 import { ChevronDownIcon, CloudIcon, HardDriveIcon, LaptopIcon } from "lucide-react";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useMachineRows } from "../../hooks/useMachineRows";
 import { cn } from "../../lib/utils";
 import { useSpacesOn } from "../../spaces";
+import { useOptionalPreviewPane } from "../preview/PreviewPaneContext";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 
 interface FilesComputer {
@@ -48,6 +49,7 @@ export function FilesLocationSwitch({
   onComputer,
   onCloud,
   narrow = false,
+  active = true,
 }: {
   location: "computer" | "cloud";
   /** The computer Files is on. */
@@ -58,6 +60,8 @@ export function FilesLocationSwitch({
   onCloud: () => void;
   /** No room for both names (a phone, the panel's column): the open one keeps its name. */
   narrow?: boolean | undefined;
+  /** False while hosted inside a hidden keep-alive tab so popups unmount cleanly instead of floating at (0, 0). */
+  active?: boolean | undefined;
 }) {
   const computers = useFilesComputers();
   const singleName =
@@ -93,6 +97,7 @@ export function FilesLocationSwitch({
           className={item(location === "computer")}
           labelClassName={label(location === "computer")}
           selected={location === "computer"}
+          active={active}
         />
       ) : (
         <button
@@ -129,6 +134,7 @@ function ComputerMenu({
   className,
   labelClassName,
   selected,
+  active,
 }: {
   computers: ReadonlyArray<FilesComputer>;
   environmentId: EnvironmentId | null;
@@ -136,12 +142,43 @@ function ComputerMenu({
   className: string;
   labelClassName: string;
   selected: boolean;
+  active: boolean;
 }) {
   const name =
     computers.find((computer) => computer.environmentId === environmentId)?.label ?? "Computer";
+  const preview = useOptionalPreviewPane();
+  const previewOpen = preview?.open ?? true;
+  const previewActiveFileId = preview?.activeFileId ?? null;
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const [open, setOpen] = useState(false);
+
+  // Close the switcher cleanly across tab/panel/environment transitions so the
+  // portaled popup can never remain detached at screen coordinates (0, 0).
+  useEffect(() => {
+    if (!active || !previewOpen) {
+      setOpen(false);
+    }
+  }, [active, previewOpen]);
+
+  useEffect(() => {
+    setOpen(false);
+  }, [environmentId, previewActiveFileId, selected]);
+
+  const handleOpenChange = (next: boolean) => {
+    if (next) {
+      if (!active) return;
+      const rect = triggerRef.current?.getBoundingClientRect();
+      if (rect && (rect.width === 0 || rect.height === 0 || rect.right < 0 || rect.bottom < 0)) {
+        return;
+      }
+    }
+    setOpen(next);
+  };
+
   return (
-    <Menu>
+    <Menu open={open && active} onOpenChange={handleOpenChange}>
       <MenuTrigger
+        ref={triggerRef}
         role="tab"
         aria-selected={selected}
         aria-label={`Computer: ${name}`}
@@ -153,28 +190,33 @@ function ComputerMenu({
         <span className={cn(labelClassName, "min-w-0 max-w-40 truncate")}>{name}</span>
         <ChevronDownIcon className="size-3 opacity-60" />
       </MenuTrigger>
-      <MenuPopup align="start" className="min-w-56">
-        <MenuRadioGroup
-          value={environmentId ?? ""}
-          onValueChange={(value) => onPick(value as EnvironmentId)}
-        >
-          {computers.map((computer) => {
-            const Icon = computer.cloud ? CloudIcon : LaptopIcon;
-            return (
-              <MenuRadioItem
-                key={computer.environmentId}
-                value={computer.environmentId}
-                data-testid="files-computer-option"
-              >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 truncate">{computer.label}</span>
-                </span>
-              </MenuRadioItem>
-            );
-          })}
-        </MenuRadioGroup>
-      </MenuPopup>
+      {active ? (
+        <MenuPopup align="start" className="min-w-56">
+          <MenuRadioGroup
+            value={environmentId ?? ""}
+            onValueChange={(value) => {
+              setOpen(false);
+              onPick(value as EnvironmentId);
+            }}
+          >
+            {computers.map((computer) => {
+              const Icon = computer.cloud ? CloudIcon : LaptopIcon;
+              return (
+                <MenuRadioItem
+                  key={computer.environmentId}
+                  value={computer.environmentId}
+                  data-testid="files-computer-option"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 truncate">{computer.label}</span>
+                  </span>
+                </MenuRadioItem>
+              );
+            })}
+          </MenuRadioGroup>
+        </MenuPopup>
+      ) : null}
     </Menu>
   );
 }

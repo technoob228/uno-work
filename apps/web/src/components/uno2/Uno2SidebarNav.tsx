@@ -247,11 +247,11 @@ function SortableBotRow(props: {
             aria-label={`${item.waitingUserCount} waiting for you`}
             title={`${item.waitingUserCount} waiting for you`}
             data-testid={`uno2-bot-waiting-${item.bot.id}`}
-            className="me-1 size-1.5 shrink-0 rounded-full bg-foreground group-hover/bot:opacity-0"
+            className="me-1 size-1.5 shrink-0 rounded-full bg-foreground transition-opacity group-hover/bot:opacity-0 group-focus-within/bot:opacity-0"
           />
         ) : item.activeTaskCount > 0 ? (
           <span
-            className="text-xs font-normal tabular-nums text-muted-foreground group-hover/bot:opacity-0"
+            className="text-xs font-normal tabular-nums text-muted-foreground transition-opacity group-hover/bot:opacity-0 group-focus-within/bot:opacity-0"
             data-testid={`uno2-bot-tasks-${item.bot.id}`}
             title={`${item.activeTaskCount} active`}
           >
@@ -303,7 +303,7 @@ function SortableSidebarSection(props: {
       {...listeners}
       data-testid={`uno2-section-${block.id}`}
       className={cn(
-        "group/sec relative rounded-lg select-none",
+        "group/sec relative rounded-lg select-none outline-none focus-visible:ring-1 focus-visible:ring-ring",
         props.isTrailingThreads && "mt-1 border-t border-border/50 pt-2.5",
         isDragging && "z-20 bg-card/95 shadow-lg ring-1 ring-border",
       )}
@@ -313,8 +313,12 @@ function SortableSidebarSection(props: {
       {!props.hasInlineMenu ? (
         <div
           className={cn(
-            "absolute top-0.5 z-10 flex items-center",
-            block.type === "pinned" ? "end-7" : "end-1",
+            "pointer-events-none absolute z-10 flex items-center group-hover/sec:pointer-events-auto group-focus-within/sec:pointer-events-auto",
+            block.type === "places"
+              ? "inset-y-0 end-1"
+              : block.type === "pinned"
+                ? "top-0.5 end-7"
+                : "top-0.5 end-1",
           )}
         >
           <ReorderDotsMenu
@@ -324,7 +328,7 @@ function SortableSidebarSection(props: {
             onMoveUp={props.onMoveUp}
             onMoveDown={props.onMoveDown}
             testId={`uno2-section-menu-${block.id}`}
-            className="group-hover/sec:opacity-100 group-focus-within/sec:opacity-100"
+            className="pointer-events-none group-hover/sec:pointer-events-auto group-hover/sec:opacity-100 group-focus-within/sec:pointer-events-auto group-focus-within/sec:opacity-100 data-[popup-open]:pointer-events-auto"
           />
         </div>
       ) : null}
@@ -641,7 +645,7 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
       />
       {needsYouCount > 0 ? (
         <span
-          className="ms-auto inline-flex items-center gap-1.5 pe-1.5 text-xs font-medium tabular-nums text-foreground"
+          className="ms-auto inline-flex items-center gap-1.5 pe-1.5 text-xs font-medium tabular-nums text-foreground transition-opacity group-hover/sec:pointer-events-none group-hover/sec:opacity-0 group-focus-within/sec:pointer-events-none group-focus-within/sec:opacity-0"
           data-testid="uno2-home-needs-you-count"
           title={`${needsYouCount} waiting for you`}
         >

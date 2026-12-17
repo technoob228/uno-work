@@ -58,6 +58,7 @@ export function officeAccessConfig(access: OfficeAccess): {
   };
 }
 export const OFFICE_ENGINE_API_PATH = "vendor/web-apps/apps/api/documents/api.js";
+export const OFFICE_ENGINE_PROBE_PATH = "probe.json";
 
 type DownloadFn = (data: ArrayBuffer | Uint8Array, fileName: string, mime?: string) => void;
 
@@ -151,6 +152,10 @@ export function officeEngineApiUrl(version: string | null = engineVersion): stri
   return `${officeEngineBase(version)}${OFFICE_ENGINE_API_PATH}`;
 }
 
+export function officeEngineProbeUrl(): string {
+  return `${OFFICE_ENGINE_BASE}${OFFICE_ENGINE_PROBE_PATH}`;
+}
+
 export interface OfficeEngineProbe {
   readonly installed: boolean;
   /** Null from an older daemon (no versioned URLs, no compression). */
@@ -174,18 +179,53 @@ export async function probeOfficeEngine(
     }
   }
   try {
-    const response = await fetchImpl(officeEngineApiUrl(null), {
-      method: "HEAD",
+    // Prefer the lightweight HTTP 200 JSON probe so missing optional Office
+    // Engine packages never trigger noisy 404 console errors on every file view.
+    const probeResponse = await fetchImpl(officeEngineProbeUrl(), {
+      method: "GET",
       cache: "no-store",
     });
-    // An SPA fallback (desktop t3:// protocol, dev server) answers 200 with
-    // index.html for any path — only a real script counts.
-    const type = response.headers.get("content-type") ?? "";
-    const installed = response.ok && type.includes("javascript");
-    const header = response.headers.get(OFFICE_ENGINE_VERSION_HEADER);
-    const version = installed && header && VERSION_PATTERN.test(header) ? header : null;
-    if (installed) engineVersion = version;
-    const result: OfficeEngineProbe = { installed, version };
+    const probeType = probeResponse.headers.get("content-type") ?? "";
+    if (probeResponse.ok && probeType.includes("application/json")) {
+      const payload = (await probeResponse.json().catch(() => null)) as {
+        readonly installed?: unknown;
+        readonly version?: unknown;
+      } | null;
+      if (payload && typeof payload.installed === "boolean") {
+        const version =
+          payload.installed &&
+          typeof payload.version === "string" &&
+          VERSION_PATTERN.test(payload.version)
+            ? payload.version
+            : null;
+        if (payload.installed) engineVersion = version;
+        const result: OfficeEngineProbe = { installed: payload.installed, version };
+        if (useCache) writeCachedProbe(result);
+        return result;
+      }
+    }
+    // SPA fallback (desktop t3:// protocol, dev server without daemon) returns 200 text/html.
+    if (probeResponse.ok && probeType.includes("text/html")) {
+      const result: OfficeEngineProbe = { installed: false, version: null };
+      if (useCache) writeCachedProbe(result);
+      return result;
+    }
+    // Older daemon that does not serve `probe.json` yet: fall back to HEAD on api.js once.
+    if (probeResponse.status === 404) {
+      const response = await fetchImpl(officeEngineApiUrl(null), {
+        method: "HEAD",
+        cache: "no-store",
+      });
+      const type = response.headers.get("content-type") ?? "";
+      const installed = response.ok && type.includes("javascript");
+      const header = response.headers.get(OFFICE_ENGINE_VERSION_HEADER);
+      const version = installed && header && VERSION_PATTERN.test(header) ? header : null;
+      if (installed) engineVersion = version;
+      const result: OfficeEngineProbe = { installed, version };
+      if (useCache) writeCachedProbe(result);
+      return result;
+    }
+    const result: OfficeEngineProbe = { installed: false, version: null };
     if (useCache) writeCachedProbe(result);
     return result;
   } catch {

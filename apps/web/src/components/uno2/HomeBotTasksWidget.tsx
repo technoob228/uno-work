@@ -165,15 +165,44 @@ export function groupHomeTasks(input: {
   return { needsYou, inProgress, scheduled, doneThisWeek };
 }
 
-/** Focuses the nearest message composer on the screen ("+ Task" just writes to a bot). */
+let composerPulseTimer: number | null = null;
+let lastPulsedComposer: HTMLElement | null = null;
+
+const COMPOSER_PULSE_CLASSES = ["ring-2", "ring-primary/60", "transition-shadow"] as const;
+
+function clearComposerPulse() {
+  if (composerPulseTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(composerPulseTimer);
+    composerPulseTimer = null;
+  }
+  if (lastPulsedComposer) {
+    lastPulsedComposer.classList.remove(...COMPOSER_PULSE_CLASSES);
+    delete lastPulsedComposer.dataset.taskFocusPulse;
+    lastPulsedComposer = null;
+  }
+}
+
+/** Focuses and briefly highlights the nearest message composer on the screen ("+ Task" writes to a bot). */
 export function focusBotComposer(): boolean {
   if (typeof document === "undefined") return false;
   const textarea = document.querySelector<HTMLTextAreaElement>(
     '[data-testid="bot-composer"] textarea, [data-testid="home-universal-composer"] textarea',
   );
   if (!textarea) return false;
-  textarea.scrollIntoView({ behavior: "smooth", block: "center" });
+  const composerCard =
+    textarea.closest<HTMLElement>('[data-testid="bot-composer"]') ??
+    textarea.closest<HTMLElement>('[data-testid="home-universal-composer"]') ??
+    textarea;
+  composerCard.scrollIntoView({ behavior: "smooth", block: "center" });
   textarea.focus();
+  if (typeof window !== "undefined") {
+    window.requestAnimationFrame(() => textarea.focus());
+    clearComposerPulse();
+    composerCard.classList.add(...COMPOSER_PULSE_CLASSES);
+    composerCard.dataset.taskFocusPulse = "true";
+    lastPulsedComposer = composerCard;
+    composerPulseTimer = window.setTimeout(clearComposerPulse, 1200);
+  }
   return true;
 }
 
