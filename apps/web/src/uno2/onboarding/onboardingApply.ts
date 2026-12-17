@@ -218,7 +218,7 @@ export async function applyOnboardingProposal(
   };
 
   // ── Step 1: Projects → Auto-Unigit ────────────────────────────────────────
-  report("projects", "Подключаем автосинхронизацию проектов (Unigit)…", 0);
+  report("projects", "Turning on project sync…", 0);
   let syncedProjectCount = 0;
   if (deps.enableProjectSync && deps.findLocalProjectIdByPath) {
     for (const project of proposal.projects) {
@@ -237,7 +237,7 @@ export async function applyOnboardingProposal(
   }
 
   // ── Step 2: Create / Reuse Bots (idempotent, additive on rerun) ──────────
-  report("bots", "Создаём команду ботов…", 1);
+  report("bots", "Creating bots…", 1);
   let existingBots: readonly BotProfile[] = [];
   try {
     existingBots = await client.listBots();
@@ -327,7 +327,7 @@ export async function applyOnboardingProposal(
     botIdByTempId[mainBotTempId] ?? createdBotIds[0] ?? existingBots[0]?.id ?? "uno-main";
 
   // ── Step 3: Seed Memory & Quiet Starter Schedules ────────────────────────
-  report("memory_schedules", "Сохраняем память и утренние расписания…", 2);
+  report("memory_schedules", "Saving memory and schedules…", 2);
   for (const proposed of includedProposedBots) {
     const botId = botIdByTempId[proposed.temp_id];
     if (!botId) continue;
@@ -388,7 +388,7 @@ export async function applyOnboardingProposal(
   }
 
   // ── Step 4: Create Starter Doc & Optional AI Mini-Widget Doc ─────────────
-  report("starter_docs", "Создаём стартовый документ и виджеты…", 3);
+  report("starter_docs", "Creating the starter doc and widgets…", 3);
   let existingDocs: readonly { readonly id: string; readonly title: string }[] = [];
   try {
     existingDocs = await client.listDocs(mainBotId);
@@ -446,7 +446,7 @@ export async function applyOnboardingProposal(
   }
 
   // ── Step 5: Seed First Live Interactive HTML Dialog ──────────────────────
-  report("welcome_dialog", "Готовим первый интерактивный диалог…", 4);
+  report("welcome_dialog", "Preparing the first chat…", 4);
   if (typeof client.requestEndpoint === "function") {
     const htmlBlock: BotHtmlBlock = {
       kind: "html",
@@ -495,7 +495,7 @@ export async function applyOnboardingProposal(
   }
 
   // ── Step 6: Configure Workspace UI ───────────────────────────────────────
-  report("workspace_ui", "Настраиваем интерфейс и закрепления…", 5);
+  report("workspace_ui", "Setting up Home and pins…", 5);
   try {
     const currentUi = await client.getWorkspaceUI().catch(() => useWorkspaceUiStore.getState().ui);
     const nowIso = new Date().toISOString();
@@ -592,7 +592,7 @@ export async function applyOnboardingProposal(
   }
 
   // ── Step 7: Register Desktop Summon Shortcuts (Electron only) ────────────
-  report("shortcuts", "Регистрируем горячие клавиши…", 6);
+  report("shortcuts", "Saving shortcuts…", 6);
   const registerShortcut = deps.registerDesktopShortcut ?? defaultRegisterDesktopShortcut;
   for (const proposed of includedProposedBots) {
     const botId = botIdByTempId[proposed.temp_id];
@@ -606,11 +606,11 @@ export async function applyOnboardingProposal(
   }
 
   // ── Step 8: Mark Onboarding Complete ─────────────────────────────────────
-  report("complete", "Открываем рабочее пространство…", 7);
+  report("complete", "Opening your workspace…", 7);
   if (deps.completeOnboardingSettings) {
     await deps.completeOnboardingSettings();
   }
-  report("complete", "Готово", 8);
+  report("complete", "Done", 8);
 
   return {
     mainBotId,

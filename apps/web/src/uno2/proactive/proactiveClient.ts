@@ -4,8 +4,10 @@
  * or a configurable base URL (`VITE_UNO_PROACTIVE_URL` / localStorage override).
  *
  * Designed for **graceful silent fallback** whenever `uno-proactive` is not yet
- * deployed: returns local cached settings, local focus timer, and client-side
- * aggregated deliverables from `fluidBotsClient` with zero noisy errors.
+ * deployed: returns local cached settings and client-side aggregated
+ * deliverables from `fluidBotsClient` with zero noisy errors.
+ *
+ * Only used behind the `proactivity` feature flag (off by default).
  *
  * @module uno2/proactive/proactiveClient
  */
@@ -20,12 +22,10 @@ import {
   type DeliverablesShelfResult,
   filterDeliverables,
   inferDeliverableKindFromUrl,
-  isFocusModeActive,
   isTraceOrLogUrl,
   PROACTIVE_REVIEWED_STORAGE_KEY,
   PROACTIVE_SETTINGS_CACHE_KEY,
   PROACTIVE_URL_STORAGE_KEY,
-  type ProactiveFocusRuntime,
   type ProactiveSettings,
   type ProactiveSettingsPatch,
   type ProactiveSettingsResponse,
@@ -135,13 +135,6 @@ function applyLocalSettingsPatch(
       end: patch.quiet_hours.end ?? current.quiet_hours.end,
     };
   }
-  const focusUntil =
-    patch.focus_mode_until === null
-      ? undefined
-      : patch.focus_mode_until !== undefined
-        ? patch.focus_mode_until
-        : current.focus_mode_until;
-
   return {
     ...current,
     ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
@@ -154,9 +147,6 @@ function applyLocalSettingsPatch(
       ? { morning_brief_minute: patch.morning_brief_minute }
       : {}),
     quiet_hours: quietHours,
-    ...(focusUntil !== undefined
-      ? { focus_mode_until: focusUntil }
-      : { focus_mode_until: undefined }),
     ...(patch.max_interrupts_per_day !== undefined
       ? { max_interrupts_per_day: patch.max_interrupts_per_day }
       : {}),
@@ -268,15 +258,6 @@ export interface ProactiveClientOptions {
 export interface ProactiveClient {
   readonly getSettings: () => Promise<ProactiveSettingsResponse>;
   readonly patchSettings: (patch: ProactiveSettingsPatch) => Promise<ProactiveSettingsResponse>;
-  readonly setFocusMode: (input: {
-    readonly enabled?: boolean;
-    readonly minutes?: number;
-    readonly until?: string;
-  }) => Promise<{
-    readonly settings: ProactiveSettings;
-    readonly focus_mode: ProactiveFocusRuntime;
-    readonly source: "live" | "fallback";
-  }>;
   readonly getAwaySummary: (since?: string) => Promise<AwaySummary | null>;
   readonly listDeliverables: (filter?: DeliverablesFilter) => Promise<DeliverablesShelfResult>;
   readonly markDeliverableReviewed: (
@@ -336,17 +317,7 @@ export function createProactiveClient(options: ProactiveClientOptions = {}): Pro
           source: "live",
         };
       }
-      const cached = readCachedProactiveSettings();
-      return {
-        settings: cached,
-        runtime: {
-          focus_mode: {
-            active: isFocusModeActive(cached.focus_mode_until, nowMs()),
-            ...(cached.focus_mode_until ? { until: cached.focus_mode_until } : {}),
-          },
-        },
-        source: "fallback",
-      };
+      return { settings: readCachedProactiveSettings(), source: "fallback" };
     },
 
     async patchSettings(patch) {
@@ -364,52 +335,7 @@ export function createProactiveClient(options: ProactiveClientOptions = {}): Pro
       }
       const next = applyLocalSettingsPatch(readCachedProactiveSettings(), patch, nowMs());
       writeCachedProactiveSettings(next);
-      return {
-        settings: next,
-        runtime: {
-          focus_mode: {
-            active: isFocusModeActive(next.focus_mode_until, nowMs()),
-            ...(next.focus_mode_until ? { until: next.focus_mode_until } : {}),
-          },
-        },
-        source: "fallback",
-      };
-    },
-
-    async setFocusMode(input) {
-      const live = await requestLive<{
-        readonly settings?: ProactiveSettings;
-        readonly focus_mode?: ProactiveFocusRuntime;
-      }>("POST", "/v1/proactive/focus", input);
-      if (live?.settings && live.focus_mode) {
-        writeCachedProactiveSettings(live.settings);
-        return { settings: live.settings, focus_mode: live.focus_mode, source: "live" };
-      }
-
-      const refNow = nowMs();
-      let focusUntil: string | null = null;
-      if (input.enabled === false) {
-        focusUntil = null;
-      } else if (input.until) {
-        focusUntil = input.until;
-      } else {
-        const mins = Math.max(1, Math.min(24 * 60, Math.floor(input.minutes ?? 60)));
-        focusUntil = new Date(refNow + mins * 60_000).toISOString();
-      }
-      const next = applyLocalSettingsPatch(
-        readCachedProactiveSettings(),
-        { focus_mode_until: focusUntil },
-        refNow,
-      );
-      writeCachedProactiveSettings(next);
-      return {
-        settings: next,
-        focus_mode: {
-          active: isFocusModeActive(next.focus_mode_until, refNow),
-          ...(next.focus_mode_until ? { until: next.focus_mode_until } : {}),
-        },
-        source: "fallback",
-      };
+      return { settings: next, source: "fallback" };
     },
 
     async getAwaySummary(since) {

@@ -203,7 +203,7 @@ export async function registerCustomSshComputer(
   const user = input.user.trim() || "root";
   const label = input.label.trim() || host;
   const port = Number.isFinite(input.port) && input.port > 0 ? Math.floor(input.port) : 22;
-  if (!host) throw new Error("Укажите IP или хост сервера.");
+  if (!host) throw new Error("Enter the server's IP or host.");
 
   const raw = (await accountRequest("POST", "/api/v1/computers/ssh", {
     host,
@@ -475,13 +475,13 @@ export async function synthesizeOnboardingProposal(
 
   options.onProgress?.({
     stage: "bots",
-    message: "Собираем команду ботов и стартовое пространство…",
+    message: "Building your bots and workspace…",
     pct: 75,
   });
   const fallback = buildFallbackOnboardingProposal(request);
   options.onProgress?.({
     stage: "ready",
-    message: "Предложение готово к проверке",
+    message: "Ready to review",
     pct: 100,
     done: true,
     proposal: fallback,

@@ -19,6 +19,8 @@ vi.mock("../../uno2/AddAISourceDialog", () => ({
 }));
 
 const SIDE_STRIPE_RE = /border-l-[2-9]|border-s-[2-9]|border-r-[2-9]|shadow-\[inset/;
+// The app UI is English: no Russian text may leak into the wizard (16.12 wave).
+const CYRILLIC_RE = /[\u0400-\u04FF]/;
 
 const MANIFEST: OnboardingScanManifestV1 = {
   schema_version: 1,
@@ -99,6 +101,7 @@ describe("Canonical Onboarding v2 UI", () => {
     expect(html).toContain('data-testid="onboarding-setup-manually"');
     expect(html).toContain("~/.claude/projects");
     expect(html).not.toMatch(SIDE_STRIPE_RE);
+    expect(html).not.toMatch(CYRILLIC_RE);
   });
 
   it("renders Step 4 live progress rail, parallel 4-question quiz, and missing-subscription nudge", () => {
@@ -110,7 +113,7 @@ describe("Canonical Onboarding v2 UI", () => {
         status={{
           phase: "running",
           stage: "synthesizing",
-          message: "Проектируем команду…",
+          message: "Designing your bots…",
           pct: 65,
           scanSkipped: false,
           source: null,
@@ -122,7 +125,7 @@ describe("Canonical Onboarding v2 UI", () => {
           {
             provider: "codex",
             sessions_30d: 30,
-            reason: "Найдено 30 недавних сессий ChatGPT (Codex). Подключить?",
+            reason: "Found 30 recent ChatGPT (Codex) sessions. Connect?",
           },
         ]}
         onDismissNudge={() => undefined}
@@ -142,6 +145,7 @@ describe("Canonical Onboarding v2 UI", () => {
     expect(html).toContain('data-testid="onboarding-open-audit"');
     expect(html).toContain("uno-project");
     expect(html).not.toMatch(SIDE_STRIPE_RE);
+    expect(html).not.toMatch(CYRILLIC_RE);
 
     // Ready state fills progress bar to 100% cleanly without stalling mid-transition
     const readyHtml = renderWithQuery(
@@ -152,7 +156,7 @@ describe("Canonical Onboarding v2 UI", () => {
         status={{
           phase: "ready",
           stage: "ready",
-          message: "Предложение готово",
+          message: "Ready to review",
           pct: 100,
           scanSkipped: false,
           source: "live",
@@ -215,7 +219,7 @@ describe("Canonical Onboarding v2 UI", () => {
       subscription: null,
     });
     expect(withFastUnlimited).not.toContain("0 min");
-    expect(withFastUnlimited).toContain("Fast безлимитный");
+    expect(withFastUnlimited).toContain("unlimited Fast");
   });
 
   it("renders Review & Launch screen with Model + Shortcut upfront and Auto-Unigit projects", () => {
@@ -256,9 +260,12 @@ describe("Canonical Onboarding v2 UI", () => {
     expect(desktopHtml).toContain(`data-testid="review-bot-model-${proposal.bots[0]!.temp_id}"`);
     expect(desktopHtml).toContain(`data-testid="review-bot-shortcut-${proposal.bots[0]!.temp_id}"`);
     expect(desktopHtml).toContain('data-testid="review-projects-section"');
-    expect(desktopHtml).toContain("Auto-Unigit");
-    expect(desktopHtml).toContain("Секреты по запросу");
+    expect(desktopHtml).toContain("Projects to sync");
+    expect(desktopHtml).toContain("Secrets on request");
     expect(desktopHtml).not.toMatch(SIDE_STRIPE_RE);
+    expect(desktopHtml).not.toMatch(CYRILLIC_RE);
+    // What the wizard writes into bots, schedules, docs and Home is English too.
+    expect(JSON.stringify(proposal)).not.toMatch(CYRILLIC_RE);
 
     // Web hides desktop global shortcuts cleanly
     const webHtml = renderWithQuery(

@@ -131,7 +131,7 @@ export function BotPersistedInterimTag(props: {
     >
       <span className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/45 px-2 py-0.5 text-2xs text-muted-foreground">
         <span className="size-1.5 shrink-0 rounded-full bg-primary/65 animate-pulse" aria-hidden />
-        <span>В фоне</span>
+        <span>In background</span>
         {eta ? (
           <>
             <span aria-hidden>·</span>

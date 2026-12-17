@@ -136,8 +136,7 @@ import {
 import { BotMemoryDrawer } from "./BotMemoryDrawer";
 import { BotOnboardingSetupCard } from "./BotOnboardingSetupCard";
 import { BotMessageContent, withContentKeys } from "./BotMessageContent";
-import { BotFocusReviewPill, BotSharedBoardPanel } from "./BotSharedBoardPanel";
-import { FocusModeToggle } from "./FocusModeToggle";
+import { BotReviewPill, BotSharedBoardPanel } from "./BotSharedBoardPanel";
 import { ActiveTasksBar, providerLabel, TASK_STATUS_LABEL } from "./BotTaskTrace";
 import { useBotWorkspaceChangeSync } from "./botPanelAutoOpen";
 import {
@@ -472,7 +471,7 @@ function MessageItem(props: {
     }
     // Humanize raw mixed-language cancel logs ("отменено Cancelled by user: ... Branch: ...")
     if (/cancelled by user:/i.test(systemText)) {
-      systemText = /отменен/i.test(systemText) ? "Задача отменена" : "Task cancelled";
+      systemText = "Task cancelled";
     }
     return (
       <div data-testid={`bot-message-${message.id}`}>
@@ -1329,7 +1328,7 @@ export function FluidBotView(props: {
   }, [closeReview, openReview, openedPaneWithReview, panel, reviewOpen]);
 
   // If review/deliverables overlay was requested before entering this bot view
-  // (e.g. from Home's "Пока тебя не было" strip), ensure the right panel opens.
+  // (e.g. from Home's "While you were away" strip), ensure the right panel opens.
   useEffect(() => {
     if (ready && reviewOpen && panel.available && !panel.open) {
       panel.setOpen(true);
@@ -1417,7 +1416,7 @@ export function FluidBotView(props: {
               </MenuItem>
               <MenuItem onClick={toggleReviewBoard} data-testid="toggle-bot-review-board">
                 <ListChecksIcon />
-                {reviewOpen ? "Hide review & deliverables" : "Review & deliverables"}
+                {reviewOpen ? "Hide review" : "Review"}
               </MenuItem>
               <MenuSeparator />
             </>
@@ -1526,13 +1525,12 @@ export function FluidBotView(props: {
               ) : (
                 <span className="min-w-0 flex-1" />
               )}
-              <BotFocusReviewPill
+              <BotReviewPill
                 activeCount={sharedBoard.active_count}
                 waitingReviewCount={sharedBoard.waiting_review_count}
                 reviewOpen={reviewOpen}
                 onToggle={toggleReviewBoard}
               />
-              <FocusModeToggle enabled={ready} />
             </div>
           ) : (
             <h1 className="text-sm font-semibold">Bots</h1>
@@ -1865,10 +1863,10 @@ export function FluidBotView(props: {
 
       {reviewOpen && ready && !panel.available ? (
         <aside
-          aria-label="Приёмка и все боты"
+          aria-label="Review, all bots"
           className="fixed inset-y-0 right-0 z-40 w-[380px] max-w-[92vw] border-l border-border bg-background shadow-lg"
         >
-          <BotSharedBoardPanel onReturnToFocus={closeReview} />
+          <BotSharedBoardPanel onClose={closeReview} />
         </aside>
       ) : null}
 

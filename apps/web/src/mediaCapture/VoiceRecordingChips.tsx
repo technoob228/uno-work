@@ -27,9 +27,9 @@ import {
 } from "./voiceRecordingStore";
 
 function clipStatusLabel(clip: VoiceRecordingDraft): string {
-  if (clip.status === "saving-local") return "Сохраняю голос…";
-  if (clip.status === "failed") return "Аудио не сохранено";
-  return clip.inProject ? "Сохранено в проект" : "Сохранено в Recordings";
+  if (clip.status === "saving-local") return "Saving voice…";
+  if (clip.status === "failed") return "Audio not saved";
+  return clip.inProject ? "Saved to project" : "Saved to Recordings";
 }
 
 function clipTooltip(clip: VoiceRecordingDraft): string {
@@ -128,7 +128,7 @@ function VoiceRecordingPill(props: { readonly recording: ParsedVoiceRecording })
   };
 
   const locationHint = recording.localPath?.includes("/.uno/media/")
-    ? "В проекте"
+    ? "In project"
     : recording.localPath
       ? "Recordings"
       : recording.driveKey

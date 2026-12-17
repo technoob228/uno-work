@@ -10,10 +10,10 @@ const ALWAYS_BLOCKED_ITEMS: ReadonlyArray<{
   readonly label: string;
   readonly detail: string;
 }> = [
-  { label: "Keychain", detail: "пароли и сертификаты macOS" },
-  { label: "SSH-ключи", detail: "~/.ssh/id_* и приватные ключи" },
-  { label: ".env файлы", detail: "секреты и локальные токены" },
-  { label: "Docker", detail: "контейнеры и тяжёлые тесты — только в облаке" },
+  { label: "Keychain", detail: "macOS passwords and certificates" },
+  { label: "SSH keys", detail: "~/.ssh/id_* and private keys" },
+  { label: ".env files", detail: "secrets and local tokens" },
+  { label: "Docker", detail: "containers and heavy test runs — cloud only" },
 ];
 
 export function MacBotSafetySummary(props: {
@@ -32,7 +32,7 @@ export function MacBotSafetySummary(props: {
     >
       <div className="flex items-center gap-2 text-xs font-medium text-foreground">
         <ShieldAlertIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-        <span>Всегда заблокировано на Маке</span>
+        <span>Always blocked on a Mac</span>
       </div>
       <ul className="mt-2 grid gap-1.5 sm:grid-cols-2">
         {ALWAYS_BLOCKED_ITEMS.map((item) => (
@@ -47,12 +47,12 @@ export function MacBotSafetySummary(props: {
       </ul>
       {extraBlocked.length > 0 ? (
         <p className="mt-2 font-mono text-2xs text-muted-foreground">
-          Политика хоста: {extraBlocked.join(" · ")}
+          Also blocked by host policy: {extraBlocked.join(" · ")}
         </p>
       ) : null}
       <p className="mt-2 text-2xs text-muted-foreground">
-        Обычные задачи всегда идут в облаке. Выключение переключателя мгновенно останавливает
-        активные команды на Маке.
+        Regular tasks always run in the cloud. Turning the switch off stops any running Mac commands
+        right away.
       </p>
     </div>
   );

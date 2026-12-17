@@ -1,9 +1,9 @@
 /**
- * Parallel Burst ("Залп") compact group card, thin progress bar, expandable
- * slice list, and calm `В очереди #N` tag.
+ * Parallel burst ("batch") compact group card, thin progress bar, expandable
+ * slice list, and calm `Queued #N` tag.
  *
  * Replaces 2–15 cluttered child task rows with ONE calm row showing
- * `Залп: 4/6 готово` + thin progress bar, expandable on click to inspect
+ * `Batch: 4/6 done` + thin progress bar, expandable on click to inspect
  * individual slices and jump to any slice's trace.
  *
  * Zero colored side stripes; works cleanly in Light and Dark themes.
@@ -31,12 +31,12 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/men
 import { BotMonogram, StatusDot, TextAction } from "./uno2Layout";
 
 const SLICE_STATUS_LABEL: Readonly<Record<BotTask["status"], string>> = {
-  queued: "В очереди",
-  running: "В работе",
-  waiting_user: "Ждёт тебя",
-  done: "Готово",
-  failed: "Ошибка",
-  cancelled: "Остановлено",
+  queued: "Queued",
+  running: "Running",
+  waiting_user: "Needs you",
+  done: "Done",
+  failed: "Failed",
+  cancelled: "Stopped",
 };
 
 function sliceDotTone(status: BotTask["status"]): "ok" | "attention" | "off" {
@@ -45,7 +45,7 @@ function sliceDotTone(status: BotTask["status"]): "ok" | "attention" | "off" {
   return "off";
 }
 
-/** Calm muted tag (`В очереди #2`) when a task is waiting in the FIFO queue. */
+/** Calm muted tag (`Queued #2`) when a task is waiting in the FIFO queue. */
 export function QueuePositionTag(props: {
   readonly position: number | null | undefined;
   readonly className?: string;
@@ -116,14 +116,14 @@ function BurstSliceList(props: {
   if (!hasInitial && detail.isLoading) {
     return (
       <p className="py-1.5 text-xs text-muted-foreground" data-testid="burst-slices-loading">
-        Загружаю части залпа…
+        Loading parts…
       </p>
     );
   }
   if (slices.length === 0) {
     return (
       <p className="py-1 text-xs text-muted-foreground" data-testid="burst-slices-empty">
-        Детали частей пока недоступны
+        Part details aren't available yet
       </p>
     );
   }
@@ -238,7 +238,7 @@ export function BotBurstRowCard(props: {
                     {props.onOpenConversation ? (
                       <MenuItem onClick={() => props.onOpenConversation?.(props.botId)}>
                         <MessageSquareIcon />
-                        Открыть чат
+                        Open chat
                       </MenuItem>
                     ) : null}
                     {props.onCloseOrCancel ? (
@@ -249,7 +249,7 @@ export function BotBurstRowCard(props: {
                           data-testid={`burst-close-${burst.id}`}
                         >
                           <XIcon />
-                          {isRunning ? "Остановить залп" : "Закрыть"}
+                          {isRunning ? "Stop batch" : "Close"}
                         </MenuItem>
                       </>
                     ) : null}
@@ -272,7 +272,7 @@ export function BotBurstRowCard(props: {
                 onClick={() => setExpanded((prev) => !prev)}
                 className="text-2xs font-normal"
               >
-                {expanded ? "Свернуть" : `Части (${burst.total})`}
+                {expanded ? "Collapse" : `Parts (${burst.total})`}
               </TextAction>
             </div>
           ) : null}

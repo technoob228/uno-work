@@ -322,7 +322,7 @@ function SaveStatusPill({
         className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-muted/70 px-2.5 py-0.5 text-2xs text-muted-foreground"
       >
         <Loader2Icon className="size-3 animate-spin" />
-        Сохраняется…
+        Saving…
       </span>
     );
   }
@@ -333,7 +333,7 @@ function SaveStatusPill({
         className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted/60 px-2.5 py-0.5 text-2xs text-muted-foreground"
       >
         <CheckIcon className="size-3 text-success" />
-        Сохранено
+        Saved
       </span>
     );
   }
@@ -341,11 +341,11 @@ function SaveStatusPill({
     <Button
       size="xs"
       variant="outline"
-      title={errorMessage ?? "Не удалось сохранить"}
+      title={errorMessage ?? "Couldn't save"}
       onClick={onRetry}
       data-testid="sheet-save-status"
     >
-      Повторить сохранение
+      Retry
     </Button>
   );
 }

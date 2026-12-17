@@ -5,14 +5,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { AwaySummary, DeliverableItem } from "../../uno2/proactive/proactiveContract";
 import type { AccountSharedBoard, BotProfile } from "../../uno2/types";
-import { Menu } from "../ui/menu";
 import { SharedBoardViewBody } from "./BotSharedBoardPanel";
 import {
   decodeDeliverableText,
   DeliverableReaderView,
   DeliverablesShelfViewBody,
 } from "./DeliverablesShelfPanel";
-import { FocusModeMenuItems, FocusModeToggleView } from "./FocusModeToggle";
 import {
   PROACTIVE_REASSURANCE_TEXT,
   ProactivitySettingsSection,
@@ -72,35 +70,9 @@ function renderWithQuery(node: ReactNode): string {
   return renderToStaticMarkup(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
 }
 
+// Proactivity, the away strip and the Ready shelf are behind the `proactivity`
+// flag (off by default); these keep the hidden code honest for "later".
 describe("Wave 2 Proactivity & Deliverables UI", () => {
-  it("renders FocusModeToggle quietly when off and with remaining time when active", () => {
-    const offHtml = renderToStaticMarkup(
-      <FocusModeToggleView active={false} remainingLabel={null} onSelect={() => undefined} />,
-    );
-    expect(offHtml).toContain('data-testid="focus-mode-toggle"');
-    expect(offHtml).toContain("Фокус");
-    expect(offHtml).not.toContain('data-testid="focus-mode-remaining"');
-    expect(offHtml).not.toMatch(SIDE_STRIPE_RE);
-
-    const onHtml = renderToStaticMarkup(
-      <FocusModeToggleView active remainingLabel="58 мин" onSelect={() => undefined} />,
-    );
-    expect(onHtml).toContain('aria-pressed="true"');
-    expect(onHtml).toContain("58 мин");
-    expect(onHtml).not.toMatch(SIDE_STRIPE_RE);
-
-    // Base UI error #31 regression: MenuGroupLabel MUST be wrapped in MenuGroup when rendered.
-    const menuHtml = renderToStaticMarkup(
-      <Menu defaultOpen>
-        <FocusModeMenuItems active onSelect={() => undefined} />
-      </Menu>,
-    );
-    expect(menuHtml).toContain('data-slot="menu-group"');
-    expect(menuHtml).toContain('data-slot="menu-label"');
-    expect(menuHtml).toContain("На 1 час");
-    expect(menuHtml).toContain("Выключить Фокус");
-  });
-
   it("decodes HTML entities in deliverables and renders inline report reader when doc_id/url are absent", () => {
     expect(decodeDeliverableText("Gemini &amp; Git &lt;v2&gt; &quot;OK&quot; &#39;ok&#x27;")).toBe(
       `Gemini & Git <v2> "OK" 'ok'`,
@@ -150,7 +122,7 @@ describe("Wave 2 Proactivity & Deliverables UI", () => {
     );
     expect(readerHtml).toContain('data-testid="deliverable-reader-dlv-report"');
     expect(readerHtml).toContain('data-testid="deliverable-reader-back"');
-    expect(readerHtml).toContain("Открыть чат с Uno");
+    expect(readerHtml).toContain("Open chat with Uno");
     expect(readerHtml).not.toContain("&amp;amp;");
     expect(readerHtml).not.toMatch(SIDE_STRIPE_RE);
   });
@@ -169,12 +141,12 @@ describe("Wave 2 Proactivity & Deliverables UI", () => {
         onToggleReviewed={() => undefined}
       />,
     );
-    expect(allHtml).toContain("Все");
-    expect(allHtml).toContain("Доки");
-    expect(allHtml).toContain("Сайты");
-    expect(allHtml).toContain("Отчёты");
-    expect(allHtml).toContain("Медиа");
-    expect(allHtml).toContain("Код");
+    expect(allHtml).toContain("All");
+    expect(allHtml).toContain("Docs");
+    expect(allHtml).toContain("Sites");
+    expect(allHtml).toContain("Reports");
+    expect(allHtml).toContain("Media");
+    expect(allHtml).toContain("Code");
     expect(allHtml).toContain("План релиза Wave 2");
     expect(allHtml).toContain("Демо-страница");
     expect(allHtml).not.toMatch(SIDE_STRIPE_RE);
@@ -196,7 +168,7 @@ describe("Wave 2 Proactivity & Deliverables UI", () => {
     expect(sitesOnlyHtml).not.toContain("План релиза Wave 2");
   });
 
-  it("mounts Готовое tab right alongside Приёмка in SharedBoardViewBody", () => {
+  it("mounts the Ready tab right alongside Review in SharedBoardViewBody", () => {
     const emptyBoard: AccountSharedBoard = {
       updated_at: "2026-12-16T10:00:00Z",
       bots_count: 1,
@@ -212,20 +184,20 @@ describe("Wave 2 Proactivity & Deliverables UI", () => {
         activeTab="deliverables"
         deliverablesCount={2}
         onChangeTab={() => undefined}
-        deliverablesNode={<div data-testid="deliverables-slot">Полка Готовое</div>}
-        onReturnToFocus={() => undefined}
+        deliverablesNode={<div data-testid="deliverables-slot">Ready shelf</div>}
+        onClose={() => undefined}
         onOpenChat={() => undefined}
         onOpenArtifact={() => undefined}
       />,
     );
     expect(html).toContain('data-testid="right-panel-tab-review"');
     expect(html).toContain('data-testid="right-panel-tab-deliverables"');
-    expect(html).toContain("Готовое");
+    expect(html).toContain("Ready");
     expect(html).toContain('data-testid="deliverables-slot"');
     expect(html).not.toMatch(SIDE_STRIPE_RE);
   });
 
-  it("renders WhileYouWereAwayStrip only when there are updates and links to Приёмка & Готовое", () => {
+  it("renders WhileYouWereAwayStrip only when there are updates and links to Review & Ready", () => {
     const emptyHtml = renderToStaticMarkup(
       <WhileYouWereAwayStripView
         summary={null}
@@ -244,7 +216,7 @@ describe("Wave 2 Proactivity & Deliverables UI", () => {
       running_count: 0,
       new_deliverables_count: 3,
       has_updates: true,
-      headline: "Пока тебя не было",
+      headline: "While you were away",
       highlights: [],
     };
     const activeHtml = renderToStaticMarkup(
@@ -256,7 +228,8 @@ describe("Wave 2 Proactivity & Deliverables UI", () => {
       />,
     );
     expect(activeHtml).toContain('data-testid="while-you-were-away-strip"');
-    expect(activeHtml).toContain("Пока тебя не было:");
+    expect(activeHtml).toContain("While you were away:");
+    expect(activeHtml).toContain("2 done · 1 to review · 3 new on Ready");
     expect(activeHtml).toContain('data-testid="away-open-review"');
     expect(activeHtml).toContain('data-testid="away-open-deliverables"');
     expect(activeHtml).toContain('data-testid="away-dismiss"');

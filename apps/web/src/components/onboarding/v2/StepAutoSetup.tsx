@@ -98,45 +98,44 @@ export function ScanAuditDialog(props: {
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogPopup className="max-w-[540px]" data-testid="onboarding-audit-dialog">
         <DialogHeader>
-          <DialogTitle>Что было прочитано при автонастройке</DialogTitle>
+          <DialogTitle>What setup read</DialogTitle>
           <DialogDescription>
-            Передаются только короткие метаданные (названия сессий, проекты, последние коммиты).
-            Файлы <code>.env</code>, ключи, пароли и полные тексты переписок не читаются никогда.
+            Only short metadata is sent: session titles, projects, recent commits. <code>.env</code>{" "}
+            files, keys, passwords, and full chats are never read.
           </DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-col gap-4 py-2 text-xs">
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <div className="rounded-lg border border-border bg-muted/30 p-2.5">
-              <div className="text-2xs text-muted-foreground">Сессий просмотрено</div>
+              <div className="text-2xs text-muted-foreground">Sessions</div>
               <div className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">
                 {merged.totalSessionFilesPeeked}
               </div>
             </div>
             <div className="rounded-lg border border-border bg-muted/30 p-2.5">
-              <div className="text-2xs text-muted-foreground">Проектов</div>
+              <div className="text-2xs text-muted-foreground">Projects</div>
               <div className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">
                 {merged.totalProjectsInspected}
               </div>
             </div>
             <div className="rounded-lg border border-border bg-muted/30 p-2.5">
-              <div className="text-2xs text-muted-foreground">Секретов пропущено</div>
+              <div className="text-2xs text-muted-foreground">Secrets skipped</div>
               <div className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">
                 {merged.totalSensitiveSkipped + merged.totalSecretsRedacted}
               </div>
             </div>
             <div className="rounded-lg border border-border bg-muted/30 p-2.5">
-              <div className="text-2xs text-muted-foreground">Отправлено</div>
+              <div className="text-2xs text-muted-foreground">Sent</div>
               <div className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">
-                {kb} КБ
+                {kb} KB
               </div>
             </div>
           </div>
 
           {merged.environments.length === 0 ? (
             <p className="rounded-lg border border-border bg-muted/25 px-3 py-2.5 text-muted-foreground">
-              Диски и локальные истории не сканировались — конфигурация собрана только по ответам
-              квиза и подключённым сервисам.
+              Nothing was scanned. The setup uses only your answers and connected apps.
             </p>
           ) : (
             <div className="flex flex-col gap-2">
@@ -148,15 +147,15 @@ export function ScanAuditDialog(props: {
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-foreground">{env.label}</span>
                     <span className="text-2xs tabular-nums text-muted-foreground">
-                      {Math.max(1, Math.round(env.duration_ms / 100) / 10)} сек
+                      {Math.max(1, Math.round(env.duration_ms / 100) / 10)} s
                     </span>
                   </div>
                   <div className="text-2xs text-muted-foreground">
-                    Папки: {env.audit.roots_checked.join(", ") || "—"}
+                    Folders: {env.audit.roots_checked.join(", ") || "—"}
                   </div>
                   <div className="text-2xs text-muted-foreground">
-                    Сессий: {env.audit.session_files_peeked} · Проектов:{" "}
-                    {env.audit.project_dirs_inspected} · Пропущено чувствительных файлов:{" "}
+                    Sessions: {env.audit.session_files_peeked} · Projects:{" "}
+                    {env.audit.project_dirs_inspected} · Sensitive files skipped:{" "}
                     {env.audit.sensitive_files_skipped}
                   </div>
                 </div>
@@ -166,7 +165,7 @@ export function ScanAuditDialog(props: {
         </div>
 
         <DialogFooter>
-          <QuietButton onClick={() => props.onOpenChange(false)}>Закрыть</QuietButton>
+          <QuietButton onClick={() => props.onOpenChange(false)}>Close</QuietButton>
         </DialogFooter>
       </DialogPopup>
     </Dialog>
@@ -179,37 +178,37 @@ const MORNING_OPTIONS: readonly {
   readonly value: MorningBriefTimeOption;
   readonly label: string;
 }[] = [
-  { value: "09:00", label: "09:00 (Рекомендуем)" },
+  { value: "09:00", label: "09:00 (recommended)" },
   { value: "08:00", label: "08:00" },
   { value: "10:00", label: "10:00" },
-  { value: "off", label: "Выкл" },
+  { value: "off", label: "Off" },
 ];
 
 const QUIET_OPTIONS: readonly { readonly value: QuietHoursPreset; readonly label: string }[] = [
-  { value: "22:30-08:30", label: "22:30–08:30 (Рекомендуем)" },
+  { value: "22:30-08:30", label: "22:30–08:30 (recommended)" },
   { value: "21:00-09:00", label: "21:00–09:00" },
-  { value: "weekends", label: "Тихие выходные" },
-  { value: "none", label: "Без тихих часов" },
+  { value: "weekends", label: "Quiet weekends" },
+  { value: "none", label: "No quiet hours" },
 ];
 
 const SPLIT_OPTIONS: readonly { readonly value: TeamSplitPreference; readonly label: string }[] = [
-  { value: "auto", label: "Доверить ИИ (Рекомендуем)" },
-  { value: "by_project", label: "По проектам" },
-  { value: "by_role", label: "По ролям (Код · Продукт · Аналитика)" },
-  { value: "lean", label: "Компактно (Главный + 2 бота)" },
+  { value: "auto", label: "Let AI decide (recommended)" },
+  { value: "by_project", label: "By project" },
+  { value: "by_role", label: "By role (code, product, research)" },
+  { value: "lean", label: "Small (main + 2 bots)" },
 ];
 
 const FOCUS_OPTIONS: readonly { readonly value: FocusStylePreference; readonly label: string }[] = [
-  { value: "deep_focus", label: "Глубокий фокус — всё в Приёмку (Рекомендуем)" },
-  { value: "active_pair", label: "Активная пара — писать, если нужен ответ" },
+  { value: "deep_focus", label: "Deep focus: updates wait for me (recommended)" },
+  { value: "active_pair", label: "Pairing: message me when you need an answer" },
 ];
 
 const COMM_OPTIONS: readonly {
   readonly value: CommunicationStylePreference;
   readonly label: string;
 }[] = [
-  { value: "direct_brief", label: "Коротко и по делу" },
-  { value: "detailed", label: "Подробно с разбором" },
+  { value: "direct_brief", label: "Short and to the point" },
+  { value: "detailed", label: "Detailed, with reasoning" },
 ];
 
 export function StepAutoSetup(props: {
@@ -258,16 +257,15 @@ export function StepAutoSetup(props: {
       <div className="flex flex-col gap-6" data-testid="onboarding-step-autosetup-consent">
         <div>
           <h2 className="text-lg font-semibold tracking-tight text-foreground">
-            Автонастройка за пару минут
+            Set up in a couple of minutes
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Модель проанализирует названия ваших проектов и недавних CLI-сессий, чтобы предложить
-            готовый состав ботов, стартовые документы и расписания. Секреты и <code>.env</code>{" "}
-            никогда не читаются.
+            AI looks at the names of your projects and recent CLI sessions, then suggests bots,
+            starter docs, and schedules. Secrets and <code>.env</code> files are never read.
           </p>
         </div>
 
-        <Uno2Section label="Явное согласие на чтение метаданных" testId="onboarding-consent-card">
+        <Uno2Section label="What setup may read" testId="onboarding-consent-card">
           <div className="flex flex-col gap-4 px-5 py-4">
             <label className="flex cursor-pointer items-start gap-3">
               <Checkbox
@@ -282,14 +280,11 @@ export function StepAutoSetup(props: {
                 className="mt-0.5"
               />
               <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium text-foreground">
-                  Метаданные сессий CLI-агентов
-                </div>
+                <div className="text-sm font-medium text-foreground">Recent CLI sessions</div>
                 <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                  Только заголовки, рабочие папки и количество сессий из{" "}
-                  <code>~/.claude/projects</code>, <code>~/.codex/sessions</code> и{" "}
-                  <code>~/.gemini/antigravity-cli/brain</code>. Полные переписки и файлы логинов
-                  пропускаются.
+                  Only titles, folders, and session counts from <code>~/.claude/projects</code>,{" "}
+                  <code>~/.codex/sessions</code>, and <code>~/.gemini/antigravity-cli/brain</code>.
+                  Full chats and sign-in files are skipped.
                 </p>
               </div>
             </label>
@@ -308,13 +303,13 @@ export function StepAutoSetup(props: {
               />
               <div className="min-w-0 flex-1">
                 <div className="text-sm font-medium text-foreground">
-                  Верхний уровень папок с проектами
+                  Project folders (top level only)
                 </div>
                 <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                  Названия репозиториев, стек, последние 8 коммитов и короткий фрагмент README из{" "}
-                  <code>~/projects</code>, <code>~/code</code>, <code>~/Developer</code>. Файлы{" "}
-                  <code>.env</code>, ключи и личные папки (<code>~/Downloads</code>,{" "}
-                  <code>~/Desktop</code>) не затрагиваются.
+                  Repo names, stack, last 8 commits, and a short README excerpt from{" "}
+                  <code>~/projects</code>, <code>~/code</code>, <code>~/Developer</code>.{" "}
+                  <code>.env</code> files, keys, and personal folders (<code>~/Downloads</code>,{" "}
+                  <code>~/Desktop</code>) are not touched.
                 </p>
               </div>
             </label>
@@ -323,8 +318,8 @@ export function StepAutoSetup(props: {
               <ShieldCheckIcon className="size-3.5 shrink-0 text-foreground/75" />
               <span>
                 {props.scanTargetCount > 0
-                  ? `Будет проверено сред: ${props.scanTargetCount}. После старта вы сможете посмотреть отчёт «Что было прочитано».`
-                  : "Локальные среды не выбраны — автонастройка соберёт команду по вашим ответам в квизе и подключённым сервисам."}
+                  ? `${props.scanTargetCount} ${props.scanTargetCount === 1 ? "computer" : "computers"} to check. You can see what was read once it starts.`
+                  : "No computers selected. Setup will use your answers and connected apps."}
               </span>
             </div>
 
@@ -333,14 +328,14 @@ export function StepAutoSetup(props: {
                 onClick={() => props.onStartAutoSetup("quiz_only")}
                 data-testid="onboarding-setup-manually"
               >
-                Настроить вручную (только квиз)
+                Questions only
               </QuietButton>
               <PrimaryButton
                 onClick={() => props.onStartAutoSetup("scan_and_quiz")}
                 data-testid="onboarding-start-autosetup"
               >
                 <SparklesIcon />
-                Запустить автонастройку
+                Start setup
               </PrimaryButton>
             </div>
           </div>
@@ -361,11 +356,10 @@ export function StepAutoSetup(props: {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold tracking-tight text-foreground">
-            Собираем ваше рабочее пространство
+            Building your workspace
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Пока идёт анализ, ответьте на 4 быстрых вопроса — это займёт меньше минуты и настроит
-            ритм ботов под вас.
+            While it works, answer 4 quick questions. It takes under a minute.
           </p>
         </div>
         <TextAction
@@ -374,7 +368,7 @@ export function StepAutoSetup(props: {
           className="text-xs"
         >
           <EyeIcon />
-          Что было прочитано
+          What was read
         </TextAction>
       </div>
 
@@ -382,14 +376,14 @@ export function StepAutoSetup(props: {
         {/* Left/Top Status Rail */}
         <div className="flex flex-col gap-4 lg:col-span-5" data-testid="onboarding-status-rail">
           <Uno2Section
-            label="Ход настройки"
+            label="Progress"
             aside={<span className="tabular-nums">{progressPct}%</span>}
           >
             <div className="flex flex-col gap-3 px-4 py-3.5">
               <div
                 className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
                 role="progressbar"
-                aria-label="Ход настройки"
+                aria-label="Setup progress"
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={progressPct}
@@ -408,23 +402,23 @@ export function StepAutoSetup(props: {
                 {[
                   {
                     label: props.status.scanSkipped
-                      ? "Сканирование пропущено (только квиз)"
-                      : "Чтение метаданных CLI-историй",
+                      ? "Scan skipped (questions only)"
+                      : "Reading CLI session titles",
                     extra:
                       totalSessions > 0
                         ? `${props.providerUsage.claude} Claude · ${props.providerUsage.codex} Codex · ${props.providerUsage.antigravity} Antigravity`
                         : null,
                   },
                   {
-                    label: "Выбор ключевых проектов",
+                    label: "Picking key projects",
                     extra: null,
                   },
                   {
-                    label: "Проектирование команды ботов и интерфейса",
+                    label: "Designing bots and layout",
                     extra: null,
                   },
                   {
-                    label: "Готово к проверке",
+                    label: "Ready to review",
                     extra: null,
                   },
                 ].map((item, idx) => {
@@ -479,7 +473,7 @@ export function StepAutoSetup(props: {
                     data-testid="onboarding-view-proposal"
                     className="w-full"
                   >
-                    Перейти к проверке предложения
+                    Review the setup
                   </PrimaryButton>
                 </div>
               ) : null}
@@ -500,7 +494,7 @@ export function StepAutoSetup(props: {
                   <p className="text-xs leading-relaxed text-foreground">{nudge.reason}</p>
                   <button
                     type="button"
-                    aria-label="Скрыть подсказку"
+                    aria-label="Dismiss"
                     onClick={() => props.onDismissNudge(nudge.provider)}
                     className="shrink-0 cursor-pointer rounded-md p-0.5 text-muted-foreground hover:text-foreground"
                   >
@@ -512,7 +506,7 @@ export function StepAutoSetup(props: {
                     onClick={() => setNudgeConnectChoice(family)}
                     data-testid={`onboarding-nudge-connect-${nudge.provider}`}
                   >
-                    Подключить {name}
+                    Connect {name}
                   </QuietButton>
                 </div>
               </div>
@@ -523,19 +517,17 @@ export function StepAutoSetup(props: {
         {/* Right/Main 4-Question Interactive Quiz */}
         <div className="flex flex-col gap-4 lg:col-span-7" data-testid="onboarding-parallel-quiz">
           <Uno2Section
-            label="Быстрая настройка под ваш ритм"
-            aside={props.quizSubmitted ? "Ответы учтены" : "4 вопроса"}
+            label="Quick questions"
+            aside={props.quizSubmitted ? "Answers saved" : "4 questions"}
           >
             <div className="flex flex-col gap-5 px-5 py-4">
               {/* Q1: Morning Brief */}
               <div className="flex flex-col gap-2">
-                <div className="text-xs font-medium text-foreground">
-                  1. Утренний бриф и пульс дня
-                </div>
+                <div className="text-xs font-medium text-foreground">1. Morning brief</div>
                 <div
                   className="flex flex-wrap gap-1.5"
                   role="radiogroup"
-                  aria-label="Время утреннего брифа"
+                  aria-label="Morning brief time"
                 >
                   {MORNING_OPTIONS.map((opt) => (
                     <QuizPill
@@ -556,7 +548,7 @@ export function StepAutoSetup(props: {
                 {props.quiz.morning_brief_time !== "off" ? (
                   <label className="mt-1 flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/25 px-3 py-2">
                     <span className="text-xs text-muted-foreground">
-                      Включить утренний бриф и сводку на главном боте (на Uno AI Fast)
+                      Morning brief from the main bot (runs on Uno AI Fast)
                     </span>
                     <Switch
                       checked={props.quiz.enable_morning_brief}
@@ -571,9 +563,9 @@ export function StepAutoSetup(props: {
               {/* Q2: Quiet Hours */}
               <div className="flex flex-col gap-2 border-t border-border/60 pt-4">
                 <div className="text-xs font-medium text-foreground">
-                  2. Тихие часы (без несрочных уведомлений)
+                  2. Quiet hours (no non-urgent alerts)
                 </div>
-                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Тихие часы">
+                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Quiet hours">
                   {QUIET_OPTIONS.map((opt) => (
                     <QuizPill
                       key={opt.value}
@@ -590,13 +582,9 @@ export function StepAutoSetup(props: {
               {/* Q3: Bot Split Style */}
               <div className="flex flex-col gap-2 border-t border-border/60 pt-4">
                 <div className="text-xs font-medium text-foreground">
-                  3. Как разделить команду ботов?
+                  3. How should bots split the work?
                 </div>
-                <div
-                  className="flex flex-wrap gap-1.5"
-                  role="radiogroup"
-                  aria-label="Разделение ботов"
-                >
+                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Bot split">
                   {SPLIT_OPTIONS.map((opt) => (
                     <QuizPill
                       key={opt.value}
@@ -612,10 +600,8 @@ export function StepAutoSetup(props: {
 
               {/* Q4: Focus & Communication Style */}
               <div className="flex flex-col gap-2.5 border-t border-border/60 pt-4">
-                <div className="text-xs font-medium text-foreground">
-                  4. Режим фокуса и стиль ответов
-                </div>
-                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Стиль фокуса">
+                <div className="text-xs font-medium text-foreground">4. Focus and reply style</div>
+                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Focus style">
                   {FOCUS_OPTIONS.map((opt) => (
                     <QuizPill
                       key={opt.value}
@@ -627,11 +613,7 @@ export function StepAutoSetup(props: {
                     />
                   ))}
                 </div>
-                <div
-                  className="flex flex-wrap gap-1.5"
-                  role="radiogroup"
-                  aria-label="Стиль общения"
-                >
+                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Reply style">
                   {COMM_OPTIONS.map((opt) => (
                     <QuizPill
                       key={opt.value}
@@ -646,15 +628,15 @@ export function StepAutoSetup(props: {
                 <Input
                   value={props.quiz.weekly_goal ?? ""}
                   onChange={(e) => props.onUpdateQuiz({ weekly_goal: e.target.value })}
-                  placeholder="Главная цель на эту неделю? (необязательно)"
-                  aria-label="Главная цель на эту неделю"
+                  placeholder="Main goal this week (optional)"
+                  aria-label="Main goal this week"
                   data-testid="quiz-weekly-goal"
                 />
               </div>
 
               <div className="flex items-center justify-end gap-2 border-t border-border/60 pt-3">
                 <QuietButton onClick={props.onSubmitQuiz} data-testid="onboarding-quiz-apply">
-                  {props.quizSubmitted ? "Обновить по ответам" : "Применить ответы"}
+                  {props.quizSubmitted ? "Update answers" : "Apply answers"}
                 </QuietButton>
               </div>
             </div>

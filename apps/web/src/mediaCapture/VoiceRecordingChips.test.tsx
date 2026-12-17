@@ -31,7 +31,7 @@ describe("VoiceRecordingChips and VoiceRecordingMessagePills", () => {
     const html = renderToStaticMarkup(
       <VoiceRecordingChips threadKey="t1" clips={[sampleDraft()]} />,
     );
-    expect(html).toContain("Сохранено в проект");
+    expect(html).toContain("Saved to project");
     expect(html).toContain("0:42");
     expect(html).toContain("voice-recording-chip-remove");
     expect(html).not.toContain("<voice_recording");
@@ -50,7 +50,7 @@ describe("VoiceRecordingChips and VoiceRecordingMessagePills", () => {
         ]}
       />,
     );
-    expect(html).toContain("Сохранено в Recordings");
+    expect(html).toContain("Saved to Recordings");
   });
 
   it("renders sent voice pills cleanly without dumping raw XML", () => {
@@ -71,7 +71,7 @@ describe("VoiceRecordingChips and VoiceRecordingMessagePills", () => {
     );
     expect(html).toContain("voice-2026-12-16-20-15-05.webm");
     expect(html).toContain("0:42");
-    expect(html).toContain("В проекте");
+    expect(html).toContain("In project");
     expect(html).not.toContain("&lt;voice_recording");
     expect(html).not.toContain("co-director");
   });

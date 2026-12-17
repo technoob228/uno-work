@@ -1,8 +1,10 @@
 /**
- * Frontend contracts and pure logic for Wave 2 Proactivity, «Фокус»,
- * «Пока тебя не было» and Полка «Готовое» (`Deliverables / Make`).
+ * Frontend contracts and pure logic for Wave 2 Proactivity, "While you were
+ * away" and the Ready shelf (deliverables). Behind the `proactivity` feature
+ * flag (off): the uno-proactive service is not live yet.
  *
- * Mirrors `/uno-proactive/src/types.ts` and `/uno-proactive/src/deliverables.ts`.
+ * Mirrors `/uno-proactive/src/types.ts` and `/uno-proactive/src/deliverables.ts`
+ * (Focus mode left out on purpose — Misha 17.12).
  *
  * @module uno2/proactive/proactiveContract
  */
@@ -22,7 +24,6 @@ export interface ProactiveSettings {
   readonly morning_brief_hour: number;
   readonly morning_brief_minute: number;
   readonly quiet_hours: QuietHoursConfig;
-  readonly focus_mode_until?: string | undefined;
   readonly max_interrupts_per_day: number;
   readonly background_model: string;
   readonly telegram_brief_enabled: boolean;
@@ -36,22 +37,15 @@ export interface ProactiveSettingsPatch {
   readonly morning_brief_hour?: number;
   readonly morning_brief_minute?: number;
   readonly quiet_hours?: Partial<QuietHoursConfig> | string;
-  readonly focus_mode_until?: string | null;
   readonly max_interrupts_per_day?: number;
   readonly background_model?: string;
   readonly telegram_brief_enabled?: boolean;
-}
-
-export interface ProactiveFocusRuntime {
-  readonly active: boolean;
-  readonly until?: string | undefined;
 }
 
 export interface ProactiveSettingsResponse {
   readonly settings: ProactiveSettings;
   readonly runtime?: {
     readonly quiet_hours?: { readonly active: boolean };
-    readonly focus_mode?: ProactiveFocusRuntime;
   };
   readonly source: "live" | "fallback";
 }
@@ -85,12 +79,12 @@ export interface AwaySummary {
 export type DeliverableKind = "doc" | "site" | "report" | "media" | "code";
 
 export const DELIVERABLE_KIND_LABELS: Readonly<Record<DeliverableKind | "all", string>> = {
-  all: "Все",
-  doc: "Доки",
-  site: "Сайты",
-  report: "Отчёты",
-  media: "Медиа",
-  code: "Код",
+  all: "All",
+  doc: "Docs",
+  site: "Sites",
+  report: "Reports",
+  media: "Media",
+  code: "Code",
 };
 
 export interface DeliverableItem {
@@ -132,8 +126,6 @@ export interface DeliverablesShelfResult {
   readonly source?: "live" | "fallback";
 }
 
-export type FocusModePreset = "1h" | "2h" | "until_off" | "off";
-
 // ── Storage keys & Defaults ──────────────────────────────────────────────────
 
 export const PROACTIVE_URL_STORAGE_KEY = "uno2:proactive-url";
@@ -141,9 +133,6 @@ export const PROACTIVE_SETTINGS_CACHE_KEY = "uno2:proactive-settings-v1";
 export const PROACTIVE_REVIEWED_STORAGE_KEY = "uno2:deliverables-reviewed-v1";
 export const PROACTIVE_LAST_VISIT_KEY = "uno2:last-visit-at-v1";
 export const PROACTIVE_AWAY_DISMISSED_KEY = "uno2:away-dismissed-key-v1";
-
-/** Sentinel duration (24h, max allowed by /v1/proactive/focus) used for "До выключения". */
-export const FOCUS_UNTIL_OFF_MINUTES = 24 * 60;
 
 export function detectLocalTimezone(): string {
   try {
@@ -169,39 +158,6 @@ export function createDefaultProactiveSettings(): ProactiveSettings {
 }
 
 // ── Pure helpers (tested directly in Vitest) ─────────────────────────────────
-
-export function isFocusModeActive(
-  untilIso: string | null | undefined,
-  nowMs: number = Date.now(),
-): boolean {
-  if (!untilIso) return false;
-  const untilMs = Date.parse(untilIso);
-  return Number.isFinite(untilMs) && untilMs > nowMs;
-}
-
-export function formatFocusRemaining(
-  untilIso: string | null | undefined,
-  nowMs: number = Date.now(),
-): string | null {
-  if (!untilIso) return null;
-  const untilMs = Date.parse(untilIso);
-  if (!Number.isFinite(untilMs) || untilMs <= nowMs) return null;
-  const diffMin = Math.max(1, Math.ceil((untilMs - nowMs) / 60_000));
-  if (diffMin >= 12 * 60) return "до выключения";
-  if (diffMin < 60) return `${diffMin} мин`;
-  const hours = Math.floor(diffMin / 60);
-  const mins = diffMin % 60;
-  return mins === 0 ? `${hours} ч` : `${hours} ч ${mins} мин`;
-}
-
-export function focusPresetToRequest(
-  preset: FocusModePreset,
-): { readonly enabled: false } | { readonly enabled: true; readonly minutes: number } {
-  if (preset === "off") return { enabled: false };
-  if (preset === "1h") return { enabled: true, minutes: 60 };
-  if (preset === "2h") return { enabled: true, minutes: 120 };
-  return { enabled: true, minutes: FOCUS_UNTIL_OFF_MINUTES };
-}
 
 export function filterDeliverables(
   items: readonly DeliverableItem[],
@@ -276,16 +232,12 @@ export function formatAwayCompactSummary(
   summary: Pick<AwaySummary, "done_count" | "waiting_review_count" | "new_deliverables_count">,
 ): string | null {
   const parts: string[] = [];
-  if (summary.done_count > 0) parts.push(`${summary.done_count} готово`);
+  if (summary.done_count > 0) parts.push(`${summary.done_count} done`);
   if (summary.waiting_review_count > 0) {
-    parts.push(
-      summary.waiting_review_count === 1
-        ? "1 ждёт приёмки"
-        : `${summary.waiting_review_count} ждут приёмки`,
-    );
+    parts.push(`${summary.waiting_review_count} to review`);
   }
   if (summary.new_deliverables_count > 0) {
-    parts.push(`${summary.new_deliverables_count} на полке «Готовое»`);
+    parts.push(`${summary.new_deliverables_count} new on Ready`);
   }
   return parts.length > 0 ? parts.join(" · ") : null;
 }

@@ -135,7 +135,7 @@ describe("Wave 2B: Multi-account connectors logic & backwards-compatibility", ()
     expect(connectorName("gmail:work@uno.place")).toBe("Gmail & Calendar (work@uno.place)");
   });
 
-  it("handles multi-account Settings → Connectors helpers (+ Добавить аккаунт, default badge, OAuth landing)", () => {
+  it("handles multi-account Settings → Connectors helpers (Add account, default badge, OAuth landing)", () => {
     const gmailOne: SetupConnector = {
       id: 1,
       provider: "gmail",
@@ -291,7 +291,7 @@ describe("Wave 2B: UI rendering (Bot Settings Mac Opt-In, Per-Account Connectors
   it("renders MacBotSafetySummary clearly listing Keychain, SSH keys, .env and Docker always blocked", () => {
     const html = renderToStaticMarkup(<MacBotSafetySummary />);
     expect(html).toContain("Keychain");
-    expect(html).toContain("SSH-ключи");
+    expect(html).toContain("SSH keys");
     expect(html).toContain(".env");
     expect(html).toContain("Docker");
     expect(html).not.toMatch(/border-l-[2-9]|border-s-[2-9]|shadow-\[inset/);

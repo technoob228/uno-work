@@ -42,7 +42,7 @@ describe("botBursts.logic", () => {
       running: 2,
       donePercent: 67,
       failedPercent: 0,
-      label: "Залп: 4/6 готово",
+      label: "Batch: 4/6 done",
     });
 
     expect(
@@ -57,7 +57,7 @@ describe("botBursts.logic", () => {
     ).toMatchObject({
       donePercent: 60,
       failedPercent: 40,
-      label: "Залп: 3/5 готово · 2 с ошибкой",
+      label: "Batch: 3/5 done · 2 failed",
     });
   });
 
@@ -155,7 +155,13 @@ describe("botBursts.logic", () => {
         status_text: "В очереди (#2)",
       } as Pick<HumanTaskItem, "status" | "status_text" | "queue_position">),
     ).toBe(2);
-    expect(formatQueuePositionLabel(2)).toBe("В очереди #2");
+    expect(
+      humanTaskQueuePosition({
+        status: "queued",
+        status_text: formatQueuePositionLabel(3) ?? "",
+      } as Pick<HumanTaskItem, "status" | "status_text" | "queue_position">),
+    ).toBe(3);
+    expect(formatQueuePositionLabel(2)).toBe("Queued #2");
     expect(formatQueuePositionLabel(null)).toBeNull();
   });
 });

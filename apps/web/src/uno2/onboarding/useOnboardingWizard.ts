@@ -42,11 +42,11 @@ export const ONBOARDING_WIZARD_STEPS: readonly {
   readonly shortLabel: string;
   readonly title: string;
 }[] = [
-  { id: "ai", number: 1, shortLabel: "ИИ", title: "Подключите ИИ" },
-  { id: "environments", number: 2, shortLabel: "Среды", title: "Где работают боты" },
-  { id: "connectors", number: 3, shortLabel: "Сервисы", title: "Коннекторы" },
-  { id: "autosetup", number: 4, shortLabel: "Автонастройка", title: "Сборка команды" },
-  { id: "review", number: 5, shortLabel: "Запуск", title: "Проверка и запуск" },
+  { id: "ai", number: 1, shortLabel: "AI", title: "Connect AI" },
+  { id: "environments", number: 2, shortLabel: "Computers", title: "Where bots work" },
+  { id: "connectors", number: 3, shortLabel: "Connectors", title: "Connectors" },
+  { id: "autosetup", number: 4, shortLabel: "Setup", title: "Build your bots" },
+  { id: "review", number: 5, shortLabel: "Launch", title: "Review and launch" },
 ];
 
 export type AutoSetupStage =
@@ -199,7 +199,7 @@ export function useOnboardingWizard(options: {
         ...prev,
         phase: "running",
         stage: "synthesizing",
-        message: "Проектируем команду ботов и рабочее пространство…",
+        message: "Designing your bots and workspace…",
         pct: Math.max(prev.pct, 55),
         error: null,
       }));
@@ -244,7 +244,7 @@ export function useOnboardingWizard(options: {
           ...prev,
           phase: "ready",
           stage: "ready",
-          message: "Предложение готово — проверьте и запустите пространство",
+          message: "Ready. Review it and launch.",
           pct: 100,
           source: result.source,
           error: null,
@@ -279,7 +279,7 @@ export function useOnboardingWizard(options: {
         setAutoSetup({
           phase: "running",
           stage: "synthesizing",
-          message: "Собираем стартовую конфигурацию по вашим ответам…",
+          message: "Building a setup from your answers…",
           pct: 40,
           scanSkipped: true,
           source: null,
@@ -292,7 +292,7 @@ export function useOnboardingWizard(options: {
       setAutoSetup({
         phase: "running",
         stage: "scanning",
-        message: "Читаем метаданные CLI-сессий и проекты…",
+        message: "Reading session titles and projects…",
         pct: 15,
         scanSkipped: false,
         source: null,
@@ -310,7 +310,7 @@ export function useOnboardingWizard(options: {
             setAutoSetup((prev) => ({
               ...prev,
               stage: "selecting_projects",
-              message: `Найдены проекты на ${manifest.environment_label}…`,
+              message: `Found projects on ${manifest.environment_label}…`,
               pct: Math.min(50, prev.pct + 15),
             }));
           },

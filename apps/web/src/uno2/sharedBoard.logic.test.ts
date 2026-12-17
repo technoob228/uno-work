@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  formatFocusReviewStripLabel,
+  formatReviewStripLabel,
   partitionSharedBoard,
   synthesizeAccountSharedBoard,
 } from "./sharedBoard.logic";
@@ -39,13 +39,10 @@ const makeTask = (
 
 describe("sharedBoard.logic", () => {
   it("formats Focus/Review strip label cleanly and returns null when 0/0", () => {
-    expect(formatFocusReviewStripLabel(0, 0)).toBeNull();
-    expect(formatFocusReviewStripLabel(3, 2)).toBe("3 в работе · 2 ждут приёмки");
-    expect(formatFocusReviewStripLabel(1, 1)).toBe("1 в работе · 1 ждёт приёмки");
-    expect(formatFocusReviewStripLabel(2, 0)).toBe("2 в работе");
-    expect(formatFocusReviewStripLabel(0, 4)).toBe("4 ждут приёмки");
-    expect(formatFocusReviewStripLabel(0, 11)).toBe("11 ждут приёмки");
-    expect(formatFocusReviewStripLabel(0, 21)).toBe("21 ждёт приёмки");
+    expect(formatReviewStripLabel(0, 0)).toBeNull();
+    expect(formatReviewStripLabel(3, 2)).toBe("3 running · 2 to review");
+    expect(formatReviewStripLabel(2, 0)).toBe("2 running");
+    expect(formatReviewStripLabel(0, 4)).toBe("4 to review");
   });
 
   it("synthesizes AccountSharedBoard across bots as fallback when /v1/board is unavailable", () => {

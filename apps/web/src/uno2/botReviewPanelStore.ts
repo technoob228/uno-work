@@ -1,9 +1,9 @@
 /**
- * Calm Focus ("Разгон") ↔ Review ("Приёмка") / Deliverables ("Готовое")
+ * Cross-bot Review (and, behind the `proactivity` flag, the Ready shelf)
  * right-panel toggle state.
  *
  * Opening Review or Deliverables overlays the right panel without closing or
- * resetting any artifact/doc/file tab underneath, so one click ("← Разгон")
+ * resetting any artifact/doc/file tab underneath, so one click ("← Back")
  * returns cleanly to what the person was working on.
  *
  * @module uno2/botReviewPanelStore

@@ -320,7 +320,7 @@ export function createDefaultQuizAnswers(): OnboardingQuizAnswers {
     focus_style: "deep_focus",
     communication_style: "direct_brief",
     weekly_goal: "",
-    lang: "ru",
+    lang: "en",
   };
 }
 
@@ -423,7 +423,7 @@ export function detectMissingAiSuggestions(
       out.push({
         provider,
         sessions_30d: sessions,
-        reason: `Найдено ${sessions} недавних сессий ${label}. Подключить подписку, чтобы боты могли её использовать?`,
+        reason: `Found ${sessions} recent ${label} sessions. Connect the subscription so bots can use it?`,
       });
     }
   }
@@ -486,10 +486,10 @@ export function buildFallbackOnboardingProposal(
         secrets_deferred: true,
         reason:
           proj.session_count_30d > 0
-            ? `${proj.session_count_30d} недавних сессий за 30 дней`
+            ? `${proj.session_count_30d} sessions in the last 30 days`
             : proj.stack_hints.length > 0
-              ? `Стек: ${proj.stack_hints.slice(0, 3).join(", ")}`
-              : "Активный проект из рабочей папки",
+              ? `Stack: ${proj.stack_hints.slice(0, 3).join(", ")}`
+              : "Active project in your work folder",
       });
     }
   }
@@ -515,14 +515,14 @@ export function buildFallbackOnboardingProposal(
       : "Direct · Brief · Structured";
   const quietNote =
     req.quiz.quiet_hours === "none"
-      ? "Без тихих часов — можно писать в любое время по важным событиям."
+      ? "No quiet hours: message any time about important events."
       : req.quiz.quiet_hours === "weekends"
-        ? "Тихий режим по выходным: несрочные апдейты складываются в Приёмку."
-        : `Тихие часы ${req.quiz.quiet_hours}: несрочные уведомления уходят в дайджест и Приёмку.`;
+        ? "Quiet on weekends: non-urgent updates collect in Review."
+        : `Quiet hours ${req.quiz.quiet_hours}: non-urgent notifications go to the digest and Review.`;
   const focusNote =
     req.quiz.focus_style === "deep_focus"
-      ? "Режим глубокого фокуса: минимум пингов, результаты и вопросы копятся в Приёмке."
-      : "Активная пара: пингуй сразу, если нужен ответ или разблокировка.";
+      ? "Deep focus: as few pings as possible; results and questions collect in Review."
+      : "Active pairing: ping right away when you need an answer or are blocked.";
 
   const mainTempId = pickUniqueBotTempId("uno-main", existingSet);
   const projectSlugs = proposedProjects.map((p) => p.slug);
@@ -534,9 +534,9 @@ export function buildFallbackOnboardingProposal(
             name: "Morning Brief",
             cron: morningBriefToUtcCron(req.quiz.morning_brief_time),
             timezone: req.quiz.timezone,
-            label: `Ежедневно в ${req.quiz.morning_brief_time}`,
+            label: `Daily at ${req.quiz.morning_brief_time}`,
             prompt:
-              "Собери короткую утреннюю сводку: что готово за ночь, что ждёт решения в Приёмке и главные приоритеты на сегодня. Если новостей нет — промолчи.",
+              "Write a short morning summary: what got done overnight, what is waiting for a decision in Review, and the top priorities for today. If there is no news, stay silent.",
             quiet_when_empty: true,
             enabled: true,
           },
@@ -551,15 +551,15 @@ export function buildFallbackOnboardingProposal(
       kind: "preference",
       text:
         req.quiz.communication_style === "detailed"
-          ? "Предпочитает подробные разборы и аргументацию."
-          : "Предпочитает короткие ответы по делу: сначала итог, потом детали по запросу.",
+          ? "Prefers detailed breakdowns with reasoning."
+          : "Prefers short, to-the-point answers: the result first, details on request.",
     },
     ...(req.quiz.weekly_goal?.trim()
       ? [
           {
             scope: "bot" as const,
             kind: "decision" as const,
-            text: `Главная цель недели: ${req.quiz.weekly_goal.trim()}`,
+            text: `Main goal this week: ${req.quiz.weekly_goal.trim()}`,
           },
         ]
       : []),
@@ -571,14 +571,14 @@ export function buildFallbackOnboardingProposal(
       is_main: true,
       name: "Uno",
       emoji: "🧭",
-      role: "Главный координатор: утренние сводки, приоритеты и распределение задач между ботами",
+      role: "Main coordinator: morning summaries, priorities, and handing tasks to other bots",
       character,
       instruction:
-        "Ты главный бот рабочего пространства. Держи общую картину по всем проектам, собирай утреннюю сводку, маршрутизируй узкие задачи профильным ботам и соблюдай тихие часы.",
+        "You are the main bot of this workspace. Keep the big picture across all projects, put together the morning summary, route narrow tasks to the specialist bots, and respect quiet hours.",
       duties: [
-        "Утренний бриф и сводка «Пока тебя не было»",
-        "Координация задач и приоритетов недели",
-        "Контроль очереди Приёмки и готовых артефактов",
+        "Morning brief and a catch-up when you come back",
+        "Coordinate tasks and this week's priorities",
+        "Keep an eye on the Review queue and finished artifacts",
       ],
       projects: projectSlugs,
       allowed_computers: allHands,
@@ -608,11 +608,8 @@ export function buildFallbackOnboardingProposal(
         baseId: `bot-${proj.slug}`,
         name: proj.name,
         emoji: "🛠️",
-        role: `Выделенный бот проекта ${proj.name}: код, релизы и документация`,
-        duties: [
-          `Разработка и ревью изменений в ${proj.name}`,
-          "Запуск проверок и подготовка артефактов",
-        ],
+        role: `Dedicated bot for ${proj.name}: code, releases, and docs`,
+        duties: [`Build and review changes in ${proj.name}`, "Run checks and prepare artifacts"],
         projects: [proj.slug],
         connectors: req.connected_connectors.filter((c) => c === "github" || c === "notion"),
       });
@@ -620,24 +617,24 @@ export function buildFallbackOnboardingProposal(
   } else {
     specialistBlueprints.push({
       baseId: "code-uno",
-      name: "Инженер",
+      name: "Engineer",
       emoji: "⚡",
-      role: "Разработка, правки кода, тесты и пул-реквесты в изолированных облачных ВМ",
+      role: "Code changes, tests, and pull requests in isolated cloud VMs",
       duties: [
-        "Писать и проверять код в эфемерных Uno ВМ",
-        "Готовить PR, отчёты о тестах и технические заметки",
+        "Write and test code in temporary Uno VMs",
+        "Prepare PRs, test reports, and tech notes",
       ],
       projects: projectSlugs,
       connectors: req.connected_connectors.filter((c) => c === "github"),
     });
     specialistBlueprints.push({
       baseId: "research-uno",
-      name: "Аналитик",
+      name: "Analyst",
       emoji: "🔍",
-      role: "Исследования, сводки по документам, письмам и конкурентам",
+      role: "Research and summaries of docs, email, and competitors",
       duties: [
-        "Готовить структурированные отчёты и сравнения",
-        "Вытягивать главное из почты, Drive и Notion",
+        "Prepare structured reports and comparisons",
+        "Pull the key points from email, Drive, and Notion",
       ],
       projects: projectSlugs.slice(0, 3),
       connectors: req.connected_connectors.filter(
@@ -647,12 +644,12 @@ export function buildFallbackOnboardingProposal(
     if (req.quiz.team_split !== "lean") {
       specialistBlueprints.push({
         baseId: "ops-uno",
-        name: "Операционка",
+        name: "Operations",
         emoji: "📋",
-        role: "Коммуникации, календарь, контроль дедлайнов и публикация материалов",
+        role: "Communication, calendar, deadlines, and publishing",
         duties: [
-          "Следить за сроками и напоминаниями без шума",
-          "Собирать регулярные дайджесты и публиковать отчёты",
+          "Track deadlines and reminders without noise",
+          "Put together regular digests and publish reports",
         ],
         projects: projectSlugs.slice(0, 2),
         connectors: req.connected_connectors.filter(
@@ -672,7 +669,7 @@ export function buildFallbackOnboardingProposal(
       emoji: spec.emoji,
       role: spec.role,
       character,
-      instruction: `Ты профильный бот «${spec.name}». ${spec.role}. Всегда запрашивай секреты только по мере необходимости и складывай готовые артефакты аккуратно на полку.`,
+      instruction: `You are the “${spec.name}” specialist bot. ${spec.role}. Always ask for secrets only when you need them, and put finished artifacts neatly on the shelf.`,
       duties: spec.duties,
       projects: spec.projects,
       allowed_computers: allHands,
@@ -687,7 +684,7 @@ export function buildFallbackOnboardingProposal(
         {
           scope: "bot",
           kind: "convention",
-          text: "Никогда не копировать .env без явного разрешения; запрашивать секреты точечно.",
+          text: "Never copy .env files without explicit permission; ask only for the specific secrets you need.",
         },
       ],
     });
@@ -703,37 +700,37 @@ export function buildFallbackOnboardingProposal(
   }
 
   const goalLine = req.quiz.weekly_goal?.trim()
-    ? `**Фокус недели:** ${req.quiz.weekly_goal.trim()}`
-    : "**Фокус недели:** Запустить рабочее пространство и передать первые рутинные задачи ботам.";
+    ? `**This week's focus:** ${req.quiz.weekly_goal.trim()}`
+    : "**This week's focus:** Launch the workspace and hand the first routine tasks to the bots.";
 
   const projectBullets =
     proposedProjects.length > 0
       ? proposedProjects.map((p) => `- **${p.name}** (\`${p.path}\`) — ${p.reason}`).join("\n")
-      : "- Проекты можно подключить в любой момент через Unigit или в настройках бота.";
+      : "- You can add projects any time with project sync or in the bot's settings.";
 
   const starterDocContent = [
-    "# План недели и карта пространства",
+    "# Weekly plan and workspace map",
     "",
     goalLine,
     "",
-    "## Команда ботов",
+    "## Bots",
     ...bots.map((b) => `- **${b.name}** — ${b.role}`),
     "",
-    "## Активные проекты",
+    "## Active projects",
     projectBullets,
     "",
-    "## Режим работы",
+    "## How we work",
     `- ${focusNote}`,
     `- ${quietNote}`,
     req.quiz.enable_morning_brief && req.quiz.morning_brief_time !== "off"
-      ? `- Утренний бриф: каждый день в ${req.quiz.morning_brief_time} (на отдельной быстрой модели Uno AI, не тратит лимиты подписок).`
-      : "- Утренний бриф выключен (можно включить в Настройках).",
+      ? `- Morning brief: daily at ${req.quiz.morning_brief_time}, on a separate fast Uno AI model, so it doesn't use your subscription limits.`
+      : "- Morning brief is off. You can turn it on in Settings.",
   ].join("\n");
 
   const botChipsHtml = bots
     .map(
       (b) =>
-        `<button type="button" onclick="window.uno && window.uno.send('Расскажи, с чего лучше начать работу с ботом ${escapeHtml(b.name)}')" style="display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:8px;border:1px solid var(--uno-border,#e4e4e7);background:var(--uno-card,#ffffff);color:var(--uno-fg,#18181b);font-size:12px;cursor:pointer;"><span>${escapeHtml(b.name)}</span></button>`,
+        `<button type="button" onclick="window.uno && window.uno.send('How do I best start working with the ${escapeHtml(b.name)} bot?')" style="display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:8px;border:1px solid var(--uno-border,#e4e4e7);background:var(--uno-card,#ffffff);color:var(--uno-fg,#18181b);font-size:12px;cursor:pointer;"><span>${escapeHtml(b.name)}</span></button>`,
     )
     .join("");
 
@@ -741,12 +738,12 @@ export function buildFallbackOnboardingProposal(
 <html>
 <body style="margin:0;padding:14px;font-family:system-ui,-apple-system,sans-serif;background:transparent;color:var(--uno-fg,#18181b);">
   <div style="display:flex;flex-direction:column;gap:10px;">
-    <div style="font-size:13px;font-weight:600;">Пространство собрано · ${bots.length} ${bots.length === 1 ? "бот" : bots.length < 5 ? "бота" : "ботов"}</div>
-    <div style="font-size:12px;opacity:0.78;line-height:1.45;">${escapeHtml(req.quiz.weekly_goal?.trim() || "Справа открыт стартовый документ с планом недели — его можно править вместе с ботом.")}</div>
+    <div style="font-size:13px;font-weight:600;">Workspace ready · ${bots.length} ${bots.length === 1 ? "bot" : "bots"}</div>
+    <div style="font-size:12px;opacity:0.78;line-height:1.45;">${escapeHtml(req.quiz.weekly_goal?.trim() || "Your weekly plan is open on the right. You can edit it together with the bot.")}</div>
     <div style="display:flex;flex-wrap:wrap;gap:6px;">${botChipsHtml}</div>
     <div style="display:flex;flex-wrap:wrap;gap:6px;padding-top:4px;">
-      <button type="button" onclick="window.uno && window.uno.send('Собери первую сводку по моим проектам и предложи 3 следующих шага')" style="padding:7px 12px;border-radius:8px;border:none;background:var(--uno-primary,#18181b);color:var(--uno-primary-fg,#ffffff);font-size:12px;font-weight:500;cursor:pointer;">Собрать первую сводку</button>
-      <button type="button" onclick="window.uno && window.uno.send('Покажи, какие коннекторы и проекты сейчас доступны команде')" style="padding:7px 12px;border-radius:8px;border:1px solid var(--uno-border,#e4e4e7);background:transparent;color:inherit;font-size:12px;cursor:pointer;">Проверить доступы</button>
+      <button type="button" onclick="window.uno && window.uno.send('Summarize my projects and suggest 3 next steps')" style="padding:7px 12px;border-radius:8px;border:none;background:var(--uno-primary,#18181b);color:var(--uno-primary-fg,#ffffff);font-size:12px;font-weight:500;cursor:pointer;">Summarize my projects</button>
+      <button type="button" onclick="window.uno && window.uno.send('Show which connectors and projects the bots can use now')" style="padding:7px 12px;border-radius:8px;border:1px solid var(--uno-border,#e4e4e7);background:transparent;color:inherit;font-size:12px;cursor:pointer;">Check access</button>
     </div>
   </div>
 </body>
@@ -755,8 +752,8 @@ export function buildFallbackOnboardingProposal(
   const miniWidgetHtml = `<!doctype html>
 <html>
 <body style="margin:0;padding:12px;font-family:system-ui,-apple-system,sans-serif;background:transparent;color:var(--uno-fg,#18181b);">
-  <div style="font-size:12px;font-weight:600;margin-bottom:6px;">Пульс недели</div>
-  <div style="font-size:12px;opacity:0.8;line-height:1.45;">${escapeHtml(req.quiz.weekly_goal?.trim() || "Все боты готовы. Запусти задачу или проверь полку «Готовое».")}</div>
+  <div style="font-size:12px;font-weight:600;margin-bottom:6px;">This week</div>
+  <div style="font-size:12px;opacity:0.8;line-height:1.45;">${escapeHtml(req.quiz.weekly_goal?.trim() || "All bots are ready. Start a task or check finished work.")}</div>
 </body>
 </html>`;
 
@@ -783,7 +780,7 @@ export function buildFallbackOnboardingProposal(
       pinned_items: [
         {
           kind: "doc",
-          label: "План недели",
+          label: "Weekly plan",
           subtitle: "Uno",
           bot_temp_id: mainTempId,
           doc_key: "starter-dashboard",
@@ -799,18 +796,18 @@ export function buildFallbackOnboardingProposal(
       starter_widgets: [
         {
           kind: "builtin",
-          label: "Ждёт тебя",
+          label: "Needs you",
           size: "m",
           block_type: "needs-you",
         },
         {
           kind: "ai_mini_widget",
-          label: "Пульс недели",
+          label: "This week",
           size: "s",
           block_type: "bot-doc",
           html_doc: {
             key: "weekly-pulse-widget",
-            title: "Пульс недели",
+            title: "This week",
             html: miniWidgetHtml,
           },
         },
@@ -820,15 +817,15 @@ export function buildFallbackOnboardingProposal(
       main_bot_temp_id: mainTempId,
       starter_doc: {
         key: "starter-dashboard",
-        title: "План недели и карта пространства",
+        title: "Weekly plan and workspace map",
         kind: "markdown",
         content: starterDocContent,
       },
       welcome_message: {
-        text: "Рабочее пространство готово. Справа открыт ваш стартовый план — выберите быстрый шаг ниже или напишите, с чего начнём.",
+        text: "Your workspace is ready, and your starter plan is open on the right. Pick a quick step below or tell me where to start.",
         html_block: {
           id: `welcome-card-${runId}`,
-          title: "Обзор пространства",
+          title: "Workspace overview",
           html: welcomeHtml,
           height: 220,
         },

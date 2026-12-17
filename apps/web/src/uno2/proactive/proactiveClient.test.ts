@@ -5,11 +5,8 @@ import { createProactiveClient } from "./proactiveClient";
 import {
   type DeliverableItem,
   filterDeliverables,
-  focusPresetToRequest,
   formatAwayCompactSummary,
-  formatFocusRemaining,
   inferDeliverableKindFromUrl,
-  isFocusModeActive,
   isTraceOrLogUrl,
 } from "./proactiveContract";
 
@@ -54,19 +51,6 @@ const SAMPLE_ITEMS: readonly DeliverableItem[] = [
 ];
 
 describe("Proactivity contract & client", () => {
-  it("computes Focus mode active state, remaining labels, and preset payloads", () => {
-    const now = Date.parse("2026-12-16T10:00:00Z");
-    expect(isFocusModeActive("2026-12-16T10:45:00Z", now)).toBe(true);
-    expect(isFocusModeActive("2026-12-16T09:59:00Z", now)).toBe(false);
-    expect(formatFocusRemaining("2026-12-16T10:45:00Z", now)).toBe("45 мин");
-    expect(formatFocusRemaining("2026-12-16T12:00:00Z", now)).toBe("2 ч");
-    expect(formatFocusRemaining("2026-12-17T10:00:00Z", now)).toBe("до выключения");
-
-    expect(focusPresetToRequest("1h")).toEqual({ enabled: true, minutes: 60 });
-    expect(focusPresetToRequest("2h")).toEqual({ enabled: true, minutes: 120 });
-    expect(focusPresetToRequest("off")).toEqual({ enabled: false });
-  });
-
   it("filters deliverables by kind, reviewed state, bot, and query newest-first", () => {
     const all = filterDeliverables(SAMPLE_ITEMS);
     expect(all.items.map((i) => i.id)).toEqual(["d3", "d2", "d1"]);
@@ -103,13 +87,13 @@ describe("Proactivity contract & client", () => {
         waiting_review_count: 1,
         new_deliverables_count: 3,
       }),
-    ).toBe("2 готово · 1 ждёт приёмки · 3 на полке «Готовое»");
+    ).toBe("2 done · 1 to review · 3 new on Ready");
   });
 
   it("talks to live uno-proactive endpoints when configured", async () => {
     const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.endsWith("/v1/proactive/focus")) {
+      if (url.endsWith("/v1/proactive/settings")) {
         return new Response(
           JSON.stringify({
             settings: {
@@ -119,13 +103,11 @@ describe("Proactivity contract & client", () => {
               morning_brief_hour: 9,
               morning_brief_minute: 0,
               quiet_hours: { start: "22:30", end: "08:30" },
-              focus_mode_until: "2026-12-16T11:00:00Z",
               max_interrupts_per_day: 4,
               background_model: "uno/fast",
               telegram_brief_enabled: false,
               updated_at: "2026-12-16T10:00:00Z",
             },
-            focus_mode: { active: true, until: "2026-12-16T11:00:00Z" },
           }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
@@ -149,9 +131,9 @@ describe("Proactivity contract & client", () => {
       fetchImpl,
     });
 
-    const focus = await client.setFocusMode({ enabled: true, minutes: 60 });
-    expect(focus.source).toBe("live");
-    expect(focus.focus_mode.active).toBe(true);
+    const settings = await client.getSettings();
+    expect(settings.source).toBe("live");
+    expect(settings.settings.primary_bot_id).toBe("cooper");
 
     const shelf = await client.listDeliverables();
     expect(shelf.source).toBe("live");
@@ -178,11 +160,11 @@ describe("Proactivity contract & client", () => {
       now: () => nowMs,
     });
 
-    // Focus toggle works silently in fallback mode
-    const focus = await client.setFocusMode({ enabled: true, minutes: 120 });
-    expect(focus.source).toBe("fallback");
-    expect(focus.focus_mode.active).toBe(true);
-    expect(focus.focus_mode.until).toBe("2026-12-16T12:00:00.000Z");
+    // Settings save silently to the local cache in fallback mode
+    const saved = await client.patchSettings({ morning_brief_hour: 8 });
+    expect(saved.source).toBe("fallback");
+    expect(saved.settings.morning_brief_hour).toBe(8);
+    expect(saved.settings.updated_at).toBe("2026-12-16T10:00:00.000Z");
 
     // Away summary silently returns null on 404 without throwing
     expect(await client.getAwaySummary("2026-12-16T08:00:00Z")).toBeNull();
