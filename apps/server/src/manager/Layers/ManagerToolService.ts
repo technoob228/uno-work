@@ -11,6 +11,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import {
+  BOT_PROTECTED_CONFIRMATION_CODE,
   MANAGER_PROPOSAL_TTL_MINUTES,
   MANAGER_READ_THREAD_DETAIL_DEFAULT_MESSAGES,
   MANAGER_READ_THREAD_DETAIL_MAX_MESSAGE_CHARS,
@@ -37,6 +38,8 @@ import {
 } from "../Errors.ts";
 import type { ProjectionRepositoryError } from "../../persistence/Errors.ts";
 import { ManagerApprovalService } from "../Services/ManagerApprovalService.ts";
+import { ManagerComputeClient } from "../Services/ManagerComputeClient.ts";
+import { defaultVcpuForRamMb } from "./ManagerComputeClient.ts";
 import { wrapUntrustedContent } from "../../untrustedContent.ts";
 import { ManagerBudgetService } from "../Services/ManagerBudgetService.ts";
 import {
@@ -97,6 +100,7 @@ const makeManagerToolService = Effect.gen(function* () {
   const approvalService = yield* ManagerApprovalService;
   const remindersRepository = yield* RemindersRepository;
   const connectorRepository = yield* ManagerConnectorRepository;
+  const computeClient = yield* ManagerComputeClient;
 
   const getAllowedThreadShell = (caller: ManagerCaller, threadId: ThreadId) =>
     Effect.gen(function* () {
@@ -133,6 +137,11 @@ const makeManagerToolService = Effect.gen(function* () {
   const fileProposal = (
     caller: ManagerCaller,
     action: ManagerProposedAction,
+    options?: {
+      readonly forceHumanConfirmation?: boolean;
+      readonly botProtected?: boolean;
+      readonly confirmationMessage?: string;
+    },
   ): Effect.Effect<ManagerWriteReceipt, ManagerToolError> =>
     Effect.gen(function* () {
       yield* requireScope(caller, "threads:write");
@@ -152,19 +161,20 @@ const makeManagerToolService = Effect.gen(function* () {
         resolutionCommandIds: [],
       };
       yield* proposalRepository.create(proposal);
+      const forceHuman = options?.forceHumanConfirmation === true;
       yield* Effect.logInfo("manager proposal filed").pipe(
         Effect.annotateLogs({
           proposalId: proposal.proposalId,
           tokenId: caller.tokenId,
           actionKind: action.kind,
-          autoApprove: caller.autoApprove,
+          autoApprove: caller.autoApprove && !forceHuman,
+          ...(options?.botProtected ? { botProtected: true } : {}),
         }),
       );
 
-      // Auto-approve tier (in-app assistant): execute right away. The
-      // proposal row is still written and resolved as `auto:<tokenId>`, so
-      // the audit trail is identical to the manual path.
-      if (caller.autoApprove && caller.scopes.includes("threads:approve")) {
+      // Auto-approve tier (in-app assistant): execute right away unless human
+      // confirmation is mandatory (e.g. Bot-protected Persistent VM actions).
+      if (!forceHuman && caller.autoApprove && caller.scopes.includes("threads:approve")) {
         const resolved = yield* approvalService.resolve({
           proposalId: proposal.proposalId,
           decision: "approved",
@@ -182,6 +192,13 @@ const makeManagerToolService = Effect.gen(function* () {
         proposalId: proposal.proposalId,
         nonce: proposal.nonce,
         expiresAt: proposal.expiresAt,
+        ...(options?.botProtected
+          ? {
+              confirmationCode: BOT_PROTECTED_CONFIRMATION_CODE,
+              botProtected: true,
+            }
+          : {}),
+        ...(options?.confirmationMessage ? { message: options.confirmationMessage } : {}),
       } satisfies ManagerWriteReceipt;
     });
 
@@ -358,7 +375,7 @@ const makeManagerToolService = Effect.gen(function* () {
       const action = proposal.action;
       if (action.kind === "create-thread") {
         yield* requireProjectAllowed(caller, action.projectId);
-      } else {
+      } else if (action.kind !== "computer-create" && action.kind !== "computer-exec") {
         yield* getAllowedThreadShell(caller, action.threadId);
       }
       const resolved = yield* approvalService.resolve({
@@ -512,6 +529,110 @@ const makeManagerToolService = Effect.gen(function* () {
       return { cancelled };
     });
 
+  const accountOverview: ManagerToolServiceShape["accountOverview"] = (caller) =>
+    Effect.gen(function* () {
+      yield* requireScope(caller, "threads:read");
+      const [pool, computers] = yield* Effect.all([
+        computeClient.getPoolState(),
+        computeClient.listComputers(),
+      ]);
+      return { pool, computers };
+    });
+
+  const computerStatus: ManagerToolServiceShape["computerStatus"] = (caller, input) =>
+    Effect.gen(function* () {
+      yield* requireScope(caller, "threads:read");
+      if (input.boxId !== undefined) {
+        const [vm, pool] = yield* Effect.all([
+          computeClient.getComputer(input.boxId),
+          computeClient.getPoolState().pipe(Effect.catch(() => Effect.succeed(null))),
+        ]);
+        if (Option.isNone(vm)) {
+          return yield* new ManagerNotFoundError({
+            entity: "computer",
+            id: String(input.boxId),
+          });
+        }
+        return { computers: [vm.value], pool };
+      }
+      const [allComputers, pool] = yield* Effect.all([
+        computeClient.listComputers(),
+        computeClient.getPoolState().pipe(Effect.catch(() => Effect.succeed(null))),
+      ]);
+      const nameFilter = input.name?.toLowerCase();
+      const filtered =
+        nameFilter !== undefined
+          ? allComputers.filter((vm) => vm.name.toLowerCase().includes(nameFilter))
+          : allComputers;
+      return { computers: filtered, pool };
+    });
+
+  const computerCreate: ManagerToolServiceShape["computerCreate"] = (caller, input) =>
+    Effect.gen(function* () {
+      const mode = input.mode ?? "instant";
+      const vcpu = input.vcpu ?? defaultVcpuForRamMb(input.ram_mb);
+      const networkExit = input.network_exit ?? (mode === "instant" ? "any" : "account:default");
+      const botProtected = input.bot_protected ?? mode === "persistent";
+
+      // Persistent VMs reserve monthly Cloud hours and are Bot-protected by
+      // default, so bots must never spin them up without human confirmation.
+      const requiresHumanConfirmation = mode === "persistent";
+      return yield* fileProposal(
+        caller,
+        {
+          kind: "computer-create",
+          mode,
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ram_mb: input.ram_mb,
+          vcpu,
+          network_exit: networkExit,
+          bot_protected: botProtected,
+          ...(input.image !== undefined ? { image: input.image } : {}),
+          ...(input.expires_in_s !== undefined ? { expires_in_s: input.expires_in_s } : {}),
+        },
+        requiresHumanConfirmation
+          ? {
+              forceHumanConfirmation: true,
+              confirmationMessage:
+                "Creating a Persistent VM reserves monthly Cloud hours and requires explicit human confirmation.",
+            }
+          : undefined,
+      );
+    });
+
+  const computerExec: ManagerToolServiceShape["computerExec"] = (caller, input) =>
+    Effect.gen(function* () {
+      yield* requireScope(caller, "threads:write");
+      const existing = yield* computeClient.getComputer(input.boxId);
+      if (Option.isNone(existing)) {
+        return yield* new ManagerNotFoundError({
+          entity: "computer",
+          id: String(input.boxId),
+        });
+      }
+      const vm = existing.value;
+      const isBotProtected = vm.bot_protected;
+      return yield* fileProposal(
+        caller,
+        {
+          kind: "computer-exec",
+          boxId: vm.box_id,
+          vmName: vm.name,
+          vmMode: vm.vm_mode,
+          botProtected: isBotProtected,
+          command: input.command,
+          ...(input.reason !== undefined ? { reason: input.reason } : {}),
+        },
+        isBotProtected
+          ? {
+              forceHumanConfirmation: true,
+              botProtected: true,
+              confirmationMessage: `Persistent VM "${vm.name}" (box ${vm.box_id}) is Bot-protected. Human confirmation is required before running commands.`,
+            }
+          : undefined,
+      );
+    });
+
   return {
     listThreads,
     getThreadStatus,
@@ -526,6 +647,10 @@ const makeManagerToolService = Effect.gen(function* () {
     createReminder,
     listReminders,
     cancelReminder,
+    accountOverview,
+    computerStatus,
+    computerCreate,
+    computerExec,
   } satisfies ManagerToolServiceShape;
 });
 

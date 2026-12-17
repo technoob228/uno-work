@@ -4,7 +4,12 @@ import type {
   ModelSelection,
   OrchestrationCommandOrigin,
 } from "@t3tools/contracts";
-import { CommandId, MessageId, ThreadId } from "@t3tools/contracts";
+import {
+  BOT_PROTECTED_CONFIRMATION_CODE,
+  CommandId,
+  MessageId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { Duration, Effect, Layer, Option, Schedule, Schema } from "effect";
 import * as crypto from "node:crypto";
 
@@ -12,6 +17,8 @@ import { OrchestrationEngineService } from "../../orchestration/Services/Orchest
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { ManagerActionProposalRepository } from "../../persistence/Services/ManagerActionProposals.ts";
 import {
+  ManagerBotProtectedError,
+  ManagerComputeApiError,
   ManagerExecutionError,
   ManagerNotFoundError,
   ManagerProposalResolutionError,
@@ -20,6 +27,7 @@ import {
   ManagerApprovalService,
   type ManagerApprovalServiceShape,
 } from "../Services/ManagerApprovalService.ts";
+import { ManagerComputeClient } from "../Services/ManagerComputeClient.ts";
 
 const EXPIRY_SWEEP_INTERVAL = Duration.minutes(5);
 
@@ -27,13 +35,18 @@ const makeManagerApprovalService = Effect.gen(function* () {
   const proposalRepository = yield* ManagerActionProposalRepository;
   const orchestrationEngine = yield* OrchestrationEngineService;
   const projectionSnapshotQuery = yield* ProjectionSnapshotQuery;
+  const computeClient = yield* ManagerComputeClient;
 
   const makeCommandId = () => CommandId.make(`manager:${crypto.randomUUID()}`);
 
   const executeAction = (
     proposal: ManagerActionProposal,
     action: ManagerProposedAction,
-  ): Effect.Effect<ReadonlyArray<CommandId>, ManagerExecutionError> =>
+    resolvedBy: string,
+  ): Effect.Effect<
+    ReadonlyArray<CommandId>,
+    ManagerExecutionError | ManagerBotProtectedError | ManagerComputeApiError
+  > =>
     Effect.gen(function* () {
       const origin: OrchestrationCommandOrigin = {
         kind: "manager",
@@ -157,6 +170,36 @@ const makeManagerApprovalService = Effect.gen(function* () {
           );
           return [commandId];
         }
+        case "computer-create": {
+          const vm = yield* computeClient.createComputer({
+            mode: action.mode,
+            ...(action.name !== undefined ? { name: action.name } : {}),
+            ram_mb: action.ram_mb,
+            vcpu: action.vcpu,
+            network_exit: action.network_exit,
+            bot_protected: action.bot_protected,
+            ...(action.image !== undefined ? { image: action.image } : {}),
+            ...(action.expires_in_s !== undefined ? { expires_in_s: action.expires_in_s } : {}),
+          });
+          return [CommandId.make(`compute:create:${vm.box_id}`)];
+        }
+        case "computer-exec": {
+          const isAutoResolved = resolvedBy.startsWith("auto:");
+          if (action.botProtected && isAutoResolved) {
+            return yield* new ManagerBotProtectedError({
+              code: BOT_PROTECTED_CONFIRMATION_CODE,
+              boxId: action.boxId,
+              ...(action.vmName ? { vmName: action.vmName } : {}),
+            });
+          }
+          yield* computeClient.execComputer({
+            boxId: action.boxId,
+            command: action.command,
+            ...(action.reason !== undefined ? { reason: action.reason } : {}),
+            humanConfirmed: !isAutoResolved,
+          });
+          return [CommandId.make(`compute:exec:${action.boxId}`)];
+        }
         default: {
           return yield* new ManagerExecutionError({
             proposalId: proposal.proposalId,
@@ -166,7 +209,9 @@ const makeManagerApprovalService = Effect.gen(function* () {
       }
     }).pipe(
       Effect.mapError((cause) =>
-        Schema.is(ManagerExecutionError)(cause)
+        Schema.is(ManagerExecutionError)(cause) ||
+        Schema.is(ManagerBotProtectedError)(cause) ||
+        Schema.is(ManagerComputeApiError)(cause)
           ? cause
           : new ManagerExecutionError({
               proposalId: proposal.proposalId,
@@ -201,6 +246,19 @@ const makeManagerApprovalService = Effect.gen(function* () {
         return yield* new ManagerProposalResolutionError({ proposalId, reason: "expired" });
       }
 
+      if (
+        decision === "approved" &&
+        resolvedBy.startsWith("auto:") &&
+        proposal.action.kind === "computer-exec" &&
+        proposal.action.botProtected
+      ) {
+        return yield* new ManagerBotProtectedError({
+          code: BOT_PROTECTED_CONFIRMATION_CODE,
+          boxId: proposal.action.boxId,
+          ...(proposal.action.vmName ? { vmName: proposal.action.vmName } : {}),
+        });
+      }
+
       const transitioned = yield* proposalRepository.resolve({
         proposalId,
         status: decision,
@@ -215,7 +273,7 @@ const makeManagerApprovalService = Effect.gen(function* () {
       }
 
       if (decision === "approved") {
-        const commandIds = yield* executeAction(proposal, proposal.action);
+        const commandIds = yield* executeAction(proposal, proposal.action, resolvedBy);
         yield* proposalRepository.setResolutionCommands({
           proposalId,
           resolutionCommandIds: commandIds,

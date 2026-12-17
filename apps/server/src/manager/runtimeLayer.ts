@@ -8,6 +8,7 @@ import { RemindersRepositoryLive } from "../persistence/Layers/Reminders.ts";
 import { AssistantBootstrapLive, ManagerAssistantServiceLive } from "./Layers/AssistantService.ts";
 import { ManagerApprovalServiceLive } from "./Layers/ManagerApprovalService.ts";
 import { ManagerBudgetServiceLive } from "./Layers/ManagerBudgetService.ts";
+import { ManagerComputeClientLive } from "./Layers/ManagerComputeClient.ts";
 import { ManagerTokenAuthServiceLive } from "./Layers/ManagerTokenAuth.ts";
 import { ManagerToolServiceLive } from "./Layers/ManagerToolService.ts";
 import { ManagerTelegramServiceLive } from "./Layers/TelegramConnector.ts";
@@ -38,6 +39,7 @@ export const ManagerLayerLive = ManagerToolServiceLive.pipe(
   Layer.provideMerge(ManagerSlackServiceLive),
   Layer.provideMerge(ManagerApprovalServiceLive),
   Layer.provide(ManagerBudgetServiceLive),
+  Layer.provideMerge(ManagerComputeClientLive),
   Layer.provideMerge(ManagerTokenAuthServiceLive),
   Layer.provideMerge(ManagerRepositoriesLive),
 );

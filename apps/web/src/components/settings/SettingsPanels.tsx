@@ -60,6 +60,7 @@ import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
+import { AI_EXECUTION_MODE_OPTIONS } from "./aiExecutionMode";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
 import { DRIVER_OPTIONS, getDriverOption } from "./providerDriverMeta";
 import { buildProviderInstanceUpdatePatch } from "./SettingsPanels.logic";
@@ -1385,6 +1386,32 @@ export function GeneralSettingsPanel() {
           </div>
         }
       >
+        <div className="grid gap-2.5 bg-muted/20 px-4 py-3.5 sm:grid-cols-2 sm:px-5">
+          {AI_EXECUTION_MODE_OPTIONS.map((option) => (
+            <div
+              key={option.mode}
+              className="rounded-lg border border-border/80 bg-background px-3 py-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="text-xs font-medium text-foreground">{option.title}</span>
+                <span className="rounded-md border border-border/70 bg-muted/40 px-1.5 py-0.5 text-[10px] font-medium text-foreground/80">
+                  {option.shortBadge}
+                </span>
+              </div>
+              <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                {option.summary}
+              </p>
+              <div className="mt-1.5 space-y-0.5 text-[11px] text-muted-foreground">
+                {option.planTiers.map((tier) => (
+                  <div key={tier.plan}>
+                    <span className="font-medium text-foreground/85">{tier.plan}:</span>{" "}
+                    {tier.detail}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
         {rows.map((row) => {
           const driverOption = getDriverOption(row.driver);
           const liveProvider = serverProviders.find(

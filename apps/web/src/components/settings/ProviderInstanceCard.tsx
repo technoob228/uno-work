@@ -4,6 +4,7 @@ import { ChevronDownIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   isProviderDriverKind,
+  type AiExecutionMode,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
   type ProviderInstanceId,
@@ -31,6 +32,11 @@ import {
   getProviderVersionLabel,
   type ProviderStatusKey,
 } from "./providerStatus";
+import {
+  AI_EXECUTION_MODE_OPTIONS,
+  classifyAiExecutionMode,
+  getAiExecutionModePresentation,
+} from "./aiExecutionMode";
 
 const PROVIDER_ACCENT_SWATCHES = [
   "#2563eb",
@@ -478,6 +484,14 @@ export function ProviderInstanceCard({
     : null;
 
   const customModels = readConfigStringArray(instance.config, "customModels");
+  const executionMode = classifyAiExecutionMode({
+    driver: String(instance.driver),
+    executionMode: instance.executionMode,
+    auth: liveProvider?.auth,
+    environment: instance.environment,
+    config: instance.config,
+  });
+  const executionModeMeta = getAiExecutionModePresentation(executionMode);
   // Server-returned models may lag behind settings writes. Treat probe
   // models as the source for built-ins only; custom rows come directly
   // from the current instance config so add/remove reflects immediately.
@@ -485,6 +499,10 @@ export function ProviderInstanceCard({
     liveModels: liveProvider?.models,
     customModels,
   });
+
+  const updateExecutionMode = (mode: AiExecutionMode) => {
+    onUpdate({ ...instance, executionMode: mode });
+  };
 
   const updateDisplayName = (value: string) => {
     const trimmed = value.trim();
@@ -626,6 +644,15 @@ export function ProviderInstanceCard({
               )}
               {summary.detail ? <span>- {summary.detail}</span> : null}
             </p>
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <Badge
+                variant={executionMode === "api_zero_host" ? "outline" : "secondary"}
+                size="sm"
+                className="font-normal"
+              >
+                {executionModeMeta.shortBadge}
+              </Badge>
+            </div>
           </div>
           <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
             <Button
@@ -674,6 +701,56 @@ export function ProviderInstanceCard({
                 value={accentColor}
                 onCommit={updateAccentColor}
               />
+            </div>
+
+            <div className="border-t border-border/60 px-4 py-3 sm:px-5">
+              <div className="grid gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-foreground">AI execution mode</span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {executionModeMeta.hostFootprint}
+                  </span>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {AI_EXECUTION_MODE_OPTIONS.map((option) => {
+                    const selected = option.mode === executionMode;
+                    return (
+                      <button
+                        key={option.mode}
+                        type="button"
+                        onClick={() => updateExecutionMode(option.mode)}
+                        aria-pressed={selected}
+                        className={cn(
+                          "flex cursor-pointer flex-col gap-1 rounded-lg border px-3 py-2.5 text-left transition",
+                          selected
+                            ? "border-primary bg-primary/5 ring-1 ring-primary/25"
+                            : "border-border bg-background hover:border-foreground/20 hover:bg-muted/40",
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-foreground">
+                            {option.title}
+                          </span>
+                          <Badge variant={selected ? "default" : "outline"} size="sm">
+                            {option.passportLabel}
+                          </Badge>
+                        </div>
+                        <span className="text-[11px] leading-snug text-muted-foreground">
+                          {option.summary}
+                        </span>
+                        <div className="mt-1 space-y-0.5 pt-1 text-[11px] text-muted-foreground">
+                          {option.planTiers.map((tier) => (
+                            <div key={tier.plan}>
+                              <span className="font-medium text-foreground/85">{tier.plan}:</span>{" "}
+                              {tier.detail}
+                            </div>
+                          ))}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             <div className="border-t border-border/60 px-4 py-3 sm:px-5">

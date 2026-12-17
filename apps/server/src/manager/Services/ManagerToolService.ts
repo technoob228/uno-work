@@ -10,8 +10,13 @@
  * @module ManagerToolService
  */
 import type {
+  ManagerAccountOverviewResult,
   ManagerCancelReminderInput,
   ManagerCancelReminderResult,
+  ManagerComputerCreateInput,
+  ManagerComputerExecInput,
+  ManagerComputerStatusInput,
+  ManagerComputerStatusResult,
   ManagerCreateReminderInput,
   ManagerCreateReminderResult,
   ManagerCreateThreadInput,
@@ -104,6 +109,21 @@ export interface ManagerToolServiceShape {
     caller: ManagerCaller,
     input: ManagerCancelReminderInput,
   ) => Effect.Effect<ManagerCancelReminderResult, ManagerToolError>;
+  readonly accountOverview: (
+    caller: ManagerCaller,
+  ) => Effect.Effect<ManagerAccountOverviewResult, ManagerToolError>;
+  readonly computerStatus: (
+    caller: ManagerCaller,
+    input: ManagerComputerStatusInput,
+  ) => Effect.Effect<ManagerComputerStatusResult, ManagerToolError>;
+  readonly computerCreate: (
+    caller: ManagerCaller,
+    input: ManagerComputerCreateInput,
+  ) => Effect.Effect<ManagerWriteReceipt, ManagerToolError>;
+  readonly computerExec: (
+    caller: ManagerCaller,
+    input: ManagerComputerExecInput,
+  ) => Effect.Effect<ManagerWriteReceipt, ManagerToolError>;
 }
 
 export class ManagerToolService extends Context.Service<

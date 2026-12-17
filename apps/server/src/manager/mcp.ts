@@ -10,7 +10,11 @@
  * 2025-06-18 for the initialize / tools/list / tools/call / ping subset.
  */
 import {
+  COMPUTE_MIN_RAM_MB,
   ManagerCancelReminderInput,
+  ManagerComputerCreateInput,
+  ManagerComputerExecInput,
+  ManagerComputerStatusInput,
   ManagerCreateReminderInput,
   ManagerCreateThreadInput,
   ManagerGetThreadStatusInput,
@@ -299,6 +303,102 @@ export const MANAGER_MCP_TOOLS: ReadonlyArray<ToolDefinition> = [
     run: (tools, caller, args) =>
       decodeArgs(ManagerCancelReminderInput, args).pipe(
         Effect.flatMap((input) => tools.cancelReminder(caller, input)),
+      ),
+  },
+  {
+    name: "account_overview",
+    description:
+      "Read the Uno Compute 2.0 Cloud hours pool (monthly_pool_cu_hours, free_cu_hours, max_concurrent_instant_vms, plan_concurrency_unlimited, overdraft settings, reservations) and active Persistent/Instant VMs.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    run: (tools, caller, _args) => tools.accountOverview(caller),
+  },
+  {
+    name: "computer_status",
+    description:
+      "Inspect Persistent or Instant VMs (vm_mode, ram_mb, vcpu, billed_cu, bot_protected, network_exit, overflow_provider) along with the current Cloud hours pool summary.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        boxId: { type: "integer", description: "Optional numeric VM box_id to inspect." },
+        name: { type: "string", description: "Optional substring filter on VM name." },
+      },
+      additionalProperties: false,
+    },
+    run: (tools, caller, args) =>
+      decodeArgs(ManagerComputerStatusInput, args).pipe(
+        Effect.flatMap((input) => tools.computerStatus(caller, input)),
+      ),
+  },
+  {
+    name: "computer_create",
+    description:
+      "Create an Instant VM (default, auto-sleep/ephemeral) or propose creating a Persistent VM (requires explicit human confirmation). Supports fractional sizes starting from 256 MB RAM, network_exit ('any', 'account:<id>', 'clean:<cc>', 'uno_dc', 'proxy:<id>', 'none'), and bot_protected.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        mode: {
+          type: "string",
+          enum: ["instant", "persistent"],
+          description:
+            "VM mode: 'instant' (ephemeral task VM, default) or 'persistent' (Always-On).",
+        },
+        name: { type: "string", description: "Optional human-readable VM name." },
+        ram_mb: {
+          type: "integer",
+          minimum: COMPUTE_MIN_RAM_MB,
+          description:
+            "Memory in MB (256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 49152+). 256 MB = 0.25 CU, 512 MB = 0.50 CU.",
+        },
+        vcpu: {
+          type: "integer",
+          minimum: 1,
+          description: "Optional vCPU count; defaults automatically based on ram_mb.",
+        },
+        network_exit: {
+          type: "string",
+          description:
+            "Outbound network mode: 'any' (default for instant, fastest with auto-overflow), 'account:<exit_id>' (account Clean IP / proxy), 'clean:<country>', 'uno_dc', 'proxy:<id>', or 'none' (no internet).",
+        },
+        bot_protected: {
+          type: "boolean",
+          description:
+            "Require explicit human confirmation before bots can run commands on this VM. Defaults to true for persistent VMs and false for instant VMs.",
+        },
+        image: { type: "string", description: "Optional custom project image identifier." },
+        expires_in_s: {
+          type: "integer",
+          minimum: 1,
+          description: "Optional TTL in seconds for Instant VMs.",
+        },
+      },
+      required: ["ram_mb"],
+      additionalProperties: false,
+    },
+    run: (tools, caller, args) =>
+      decodeArgs(ManagerComputerCreateInput, args).pipe(
+        Effect.flatMap((input) => tools.computerCreate(caller, input)),
+      ),
+  },
+  {
+    name: "computer_exec",
+    description:
+      "Run a command on a VM. If the target VM is Bot-protected (bot_protected: true, default for Persistent VMs), this NEVER executes silently — it files a pending proposal with BOT_PROTECTED_CONFIRMATION_REQUIRED until a human confirms.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        boxId: { type: "integer", description: "Target VM box_id." },
+        command: { type: "string", description: "Shell command to run." },
+        reason: {
+          type: "string",
+          description: "Human-readable explanation shown on confirmation.",
+        },
+      },
+      required: ["boxId", "command"],
+      additionalProperties: false,
+    },
+    run: (tools, caller, args) =>
+      decodeArgs(ManagerComputerExecInput, args).pipe(
+        Effect.flatMap((input) => tools.computerExec(caller, input)),
       ),
   },
 ];

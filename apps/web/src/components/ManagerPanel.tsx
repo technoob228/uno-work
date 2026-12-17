@@ -25,12 +25,21 @@ import {
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { SidebarInset, SidebarTrigger } from "./ui/sidebar";
+import {
+  BotProtectedConfirmDialog,
+  type BotProtectedConfirmTarget,
+} from "./settings/BotProtectedConfirmDialog";
+import {
+  computeInstantVmBilledCu,
+  describeInstantVmNetworkExit,
+} from "./settings/instantVmProfile";
 
 const REFRESH_INTERVAL_MS = 10_000;
 
 function describeAction(proposal: ManagerActionProposal): {
   title: string;
   detail: string | null;
+  botProtected: boolean;
 } {
   const action = proposal.action;
   switch (action.kind) {
@@ -38,22 +47,50 @@ function describeAction(proposal: ManagerActionProposal): {
       return {
         title: `Create thread “${action.title}”`,
         detail: action.prompt,
+        botProtected: false,
       };
     case "send-turn":
       return {
         title: `Send a turn to thread ${action.threadId.slice(0, 8)}…`,
         detail: action.prompt,
+        botProtected: false,
       };
     case "interrupt-turn":
       return {
         title: `Interrupt the active turn of thread ${action.threadId.slice(0, 8)}…`,
         detail: null,
+        botProtected: false,
       };
     case "respond-to-request":
       return {
         title: `Answer approval request (${action.decision}) in thread ${action.threadId.slice(0, 8)}…`,
         detail: null,
+        botProtected: false,
       };
+    case "computer-create": {
+      const cu = computeInstantVmBilledCu(action.ram_mb, action.vcpu);
+      const ramLabel =
+        action.ram_mb >= 1024 && action.ram_mb % 1024 === 0
+          ? `${action.ram_mb / 1024} GB`
+          : `${action.ram_mb} MB`;
+      const modeLabel = action.mode === "persistent" ? "Persistent VM" : "Instant VM";
+      const network = describeInstantVmNetworkExit(action.network_exit);
+      return {
+        title: `Create ${modeLabel}${action.name ? ` “${action.name}”` : ""} (${ramLabel} · ${action.vcpu} vCPU · ${cu} CU)`,
+        detail: `Network: ${network.shortLabel} · ${action.bot_protected ? "Bot-protected" : "Unprotected"}`,
+        botProtected: action.bot_protected,
+      };
+    }
+    case "computer-exec": {
+      const vmLabel = action.vmName
+        ? `${action.vmName} (box ${action.boxId})`
+        : `box ${action.boxId}`;
+      return {
+        title: `Run command on ${action.vmMode === "persistent" ? "Persistent VM" : "Instant VM"} ${vmLabel}`,
+        detail: action.reason ? `${action.reason} — ${action.command}` : action.command,
+        botProtected: action.botProtected,
+      };
+    }
   }
 }
 
@@ -82,17 +119,39 @@ function ProposalCard({
   proposal,
   busy,
   onResolve,
+  onRequestBotProtectedConfirm,
 }: {
   proposal: ManagerActionProposal;
   busy: boolean;
   onResolve: (proposalId: ManagerProposalId, decision: "approved" | "denied") => void;
+  onRequestBotProtectedConfirm: (
+    proposalId: ManagerProposalId,
+    target: BotProtectedConfirmTarget,
+  ) => void;
 }) {
-  const { title, detail } = describeAction(proposal);
+  const { title, detail, botProtected } = describeAction(proposal);
   const isPending = proposal.status === "pending";
+  const handleApproveClick = () => {
+    if (proposal.action.kind === "computer-exec" && proposal.action.botProtected) {
+      onRequestBotProtectedConfirm(proposal.proposalId, {
+        boxId: proposal.action.boxId,
+        vmName: proposal.action.vmName,
+        command: proposal.action.command,
+        reason: proposal.action.reason,
+      });
+      return;
+    }
+    onResolve(proposal.proposalId, "approved");
+  };
   return (
     <div className="rounded-2xl border border-border/60 bg-card/40 px-4 py-3.5">
       <div className="flex items-center gap-2">
         <span className="truncate text-sm font-medium text-foreground">{title}</span>
+        {botProtected ? (
+          <Badge variant="warning" className="shrink-0">
+            Bot-protected
+          </Badge>
+        ) : null}
         <Badge variant={STATUS_BADGE[proposal.status]} className="shrink-0">
           {proposal.status}
         </Badge>
@@ -121,12 +180,8 @@ function ProposalCard({
             >
               Deny
             </Button>
-            <Button
-              size="xs"
-              disabled={busy}
-              onClick={() => onResolve(proposal.proposalId, "approved")}
-            >
-              Approve
+            <Button size="xs" disabled={busy} onClick={handleApproveClick}>
+              {botProtected ? "Review & confirm" : "Approve"}
             </Button>
           </div>
         ) : null}
@@ -143,6 +198,10 @@ export function ManagerPanel() {
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyProposalId, setBusyProposalId] = useState<ManagerProposalId | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    readonly proposalId: ManagerProposalId;
+    readonly target: BotProtectedConfirmTarget;
+  } | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -309,6 +368,9 @@ export function ManagerPanel() {
                     proposal={proposal}
                     busy={busyProposalId === proposal.proposalId}
                     onResolve={handleResolve}
+                    onRequestBotProtectedConfirm={(proposalId, target) =>
+                      setPendingConfirm({ proposalId, target })
+                    }
                   />
                 ))
               )}
@@ -325,6 +387,7 @@ export function ManagerPanel() {
                     proposal={proposal}
                     busy={false}
                     onResolve={handleResolve}
+                    onRequestBotProtectedConfirm={() => {}}
                   />
                 ))}
               </section>
@@ -332,6 +395,21 @@ export function ManagerPanel() {
           </div>
         </div>
       </div>
+
+      <BotProtectedConfirmDialog
+        open={pendingConfirm !== null}
+        target={pendingConfirm?.target ?? null}
+        busy={pendingConfirm !== null && busyProposalId === pendingConfirm.proposalId}
+        onOpenChange={(open) => {
+          if (!open) setPendingConfirm(null);
+        }}
+        onConfirm={() => {
+          if (!pendingConfirm) return;
+          const proposalId = pendingConfirm.proposalId;
+          setPendingConfirm(null);
+          handleResolve(proposalId, "approved");
+        }}
+      />
     </SidebarInset>
   );
 }

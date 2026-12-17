@@ -27,6 +27,7 @@ import { ManagerToolServiceLive } from "./Layers/ManagerToolService.ts";
 import { sanitizeUntrustedField, wrapUntrustedContent } from "../untrustedContent.ts";
 import { handleManagerMcpMessage, MANAGER_MCP_TOOLS } from "./mcp.ts";
 import { ManagerApprovalService } from "./Services/ManagerApprovalService.ts";
+import { ManagerComputeClient } from "./Services/ManagerComputeClient.ts";
 import { ManagerTokenAuthService } from "./Services/ManagerTokenAuth.ts";
 import { ManagerToolService } from "./Services/ManagerToolService.ts";
 
@@ -176,6 +177,46 @@ const makeTestLayer = (dispatched: Ref.Ref<ReadonlyArray<DispatchedCommand>>) =>
     listByThreadId: () => Effect.succeed([]),
   });
 
+  const computeClientMock = Layer.mock(ManagerComputeClient)({
+    getPoolState: () =>
+      Effect.succeed({
+        plan: "plus",
+        monthly_pool_cu_hours: 3000,
+        always_on_reserved_cu_hours: 730,
+        ephemeral_used_cu_hours: 12.5,
+        free_cu_hours: 2257.5,
+        ephemeral_running: 1,
+        ephemeral_concurrency_cap: 100,
+        plan_concurrency_unlimited: true,
+        max_concurrent_instant_vms: 100,
+        overdraft_rate_usd_per_cu_hour: 0.012,
+        overdraft_enabled: true,
+        balance_usd: 15,
+        reservations: [],
+      }),
+    listComputers: () => Effect.succeed([]),
+    getComputer: () => Effect.succeed(Option.none()),
+    createComputer: (input) =>
+      Effect.succeed({
+        box_id: 9001,
+        name: input.name ?? "instant-vm",
+        status: "running",
+        vm_mode: input.mode,
+        ram_mb: input.ram_mb,
+        vcpu: input.vcpu,
+        billed_cu: 1,
+        bot_protected: input.bot_protected,
+        network_exit: input.network_exit,
+      }),
+    execComputer: (input) =>
+      Effect.succeed({
+        box_id: input.boxId,
+        exit_code: 0,
+        stdout: "",
+        stderr: "",
+      }),
+  });
+
   const repositories = Layer.mergeAll(
     ManagerActionProposalRepositoryLive,
     ManagerCapabilityTokenRepositoryLive,
@@ -186,6 +227,7 @@ const makeTestLayer = (dispatched: Ref.Ref<ReadonlyArray<DispatchedCommand>>) =>
   return Layer.mergeAll(ManagerToolServiceLive, ManagerTokenAuthServiceLive).pipe(
     Layer.provideMerge(ManagerApprovalServiceLive),
     Layer.provide(ManagerBudgetServiceLive),
+    Layer.provideMerge(computeClientMock),
     Layer.provideMerge(repositories),
     Layer.provide(pendingApprovalsMock),
     Layer.provide(engineMock),

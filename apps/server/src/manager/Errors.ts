@@ -33,7 +33,7 @@ export class ManagerProjectNotAllowedError extends Schema.TaggedErrorClass<Manag
 export class ManagerNotFoundError extends Schema.TaggedErrorClass<ManagerNotFoundError>()(
   "ManagerNotFoundError",
   {
-    entity: Schema.Literals(["project", "thread", "proposal", "reminder"]),
+    entity: Schema.Literals(["project", "thread", "proposal", "reminder", "computer"]),
     id: Schema.String,
   },
 ) {
@@ -90,6 +90,37 @@ export class ManagerExecutionError extends Schema.TaggedErrorClass<ManagerExecut
   }
 }
 
+export class ManagerBotProtectedError extends Schema.TaggedErrorClass<ManagerBotProtectedError>()(
+  "ManagerBotProtectedError",
+  {
+    code: Schema.Literal("BOT_PROTECTED_CONFIRMATION_REQUIRED"),
+    boxId: Schema.Int,
+    vmName: Schema.optional(Schema.String),
+    detail: Schema.optional(Schema.String),
+  },
+) {
+  override get message(): string {
+    const label = this.vmName ? `${this.vmName} (box ${this.boxId})` : `box ${this.boxId}`;
+    return (
+      this.detail ??
+      `BOT_PROTECTED_CONFIRMATION_REQUIRED: Persistent VM ${label} is Bot-protected and requires explicit human confirmation before executing commands.`
+    );
+  }
+}
+
+export class ManagerComputeApiError extends Schema.TaggedErrorClass<ManagerComputeApiError>()(
+  "ManagerComputeApiError",
+  {
+    status: Schema.optional(Schema.Int),
+    code: Schema.optional(Schema.String),
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.code ? `${this.code}: ${this.detail}` : this.detail;
+  }
+}
+
 export type ManagerToolError =
   | ManagerScopeDeniedError
   | ManagerProjectNotAllowedError
@@ -98,5 +129,7 @@ export type ManagerToolError =
   | ManagerBudgetExceededError
   | ManagerProposalResolutionError
   | ManagerExecutionError
+  | ManagerBotProtectedError
+  | ManagerComputeApiError
   | ManagerRepositoryError
   | ProjectionRepositoryError;

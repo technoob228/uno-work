@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ProviderInstanceId,
   ProviderDriverKind,
+  type AiExecutionMode,
   type ProviderInstanceConfig,
 } from "@t3tools/contracts";
 
@@ -28,6 +29,7 @@ import { toastManager } from "../ui/toast";
 import { DRIVER_OPTION_BY_VALUE, DRIVER_OPTIONS } from "./providerDriverMeta";
 import { ProviderSettingsForm, deriveProviderSettingsFields } from "./ProviderSettingsForm";
 import { AnimatedHeight } from "../AnimatedHeight";
+import { AI_EXECUTION_MODE_OPTIONS, classifyAiExecutionMode } from "./aiExecutionMode";
 
 const PROVIDER_ACCENT_SWATCHES = [
   "#2563eb",
@@ -89,6 +91,10 @@ export function AddProviderInstanceDialog({ open, onOpenChange }: AddProviderIns
 
   const [wizardStep, setWizardStep] = useState(0);
   const [driver, setDriver] = useState<ProviderDriverKind>(DEFAULT_DRIVER_KIND);
+  const [executionMode, setExecutionMode] = useState<AiExecutionMode>(() =>
+    classifyAiExecutionMode({ driver: String(DEFAULT_DRIVER_KIND) }),
+  );
+  const [executionModeDirty, setExecutionModeDirty] = useState(false);
   const [label, setLabel] = useState("");
   const [accentColor, setAccentColor] = useState<string>("");
   const [instanceId, setInstanceId] = useState("");
@@ -110,6 +116,8 @@ export function AddProviderInstanceDialog({ open, onOpenChange }: AddProviderIns
   useEffect(() => {
     if (!open) return;
     setDriver(DEFAULT_DRIVER_KIND);
+    setExecutionMode(classifyAiExecutionMode({ driver: String(DEFAULT_DRIVER_KIND) }));
+    setExecutionModeDirty(false);
     setLabel("");
     setAccentColor("");
     setInstanceId("");
@@ -118,6 +126,11 @@ export function AddProviderInstanceDialog({ open, onOpenChange }: AddProviderIns
     setConfigByDriver({});
     setHasAttemptedSubmit(false);
   }, [open]);
+
+  useEffect(() => {
+    if (executionModeDirty) return;
+    setExecutionMode(classifyAiExecutionMode({ driver: String(driver) }));
+  }, [driver, executionModeDirty]);
 
   // Auto-derive the instance id from driver + label until the user types
   // in the Instance ID field directly (after which they own its value).
@@ -164,6 +177,7 @@ export function AddProviderInstanceDialog({ open, onOpenChange }: AddProviderIns
     const nextInstance: ProviderInstanceConfig = {
       driver,
       enabled: true,
+      executionMode,
       ...(label.trim().length > 0 ? { displayName: label.trim() } : {}),
       ...(normalizedAccentColor ? { accentColor: normalizedAccentColor } : {}),
       ...(hasConfig ? { config } : {}),
@@ -195,6 +209,7 @@ export function AddProviderInstanceDialog({ open, onOpenChange }: AddProviderIns
   }, [
     driver,
     driverOption,
+    executionMode,
     configByDriver,
     instanceId,
     instanceIdError,
@@ -303,6 +318,47 @@ export function AddProviderInstanceDialog({ open, onOpenChange }: AddProviderIns
                     );
                   })}
                 </RadioGroup>
+
+                <div className="mt-2 grid gap-2">
+                  <span className="text-xs font-medium text-foreground">AI execution mode</span>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {AI_EXECUTION_MODE_OPTIONS.map((option) => {
+                      const isSelected = option.mode === executionMode;
+                      return (
+                        <button
+                          key={option.mode}
+                          type="button"
+                          onClick={() => {
+                            setExecutionModeDirty(true);
+                            setExecutionMode(option.mode);
+                          }}
+                          aria-pressed={isSelected}
+                          className={cn(
+                            "flex cursor-pointer flex-col gap-1 rounded-lg border px-3 py-2.5 text-left transition",
+                            isSelected
+                              ? "border-primary bg-background shadow-sm ring-2 ring-primary/30"
+                              : "border-border bg-background hover:border-foreground/20 hover:bg-muted/40",
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-foreground">
+                              {option.title}
+                            </span>
+                            <Badge variant={isSelected ? "default" : "outline"} size="sm">
+                              {option.passportLabel}
+                            </Badge>
+                          </div>
+                          <span className="text-[11px] font-medium text-foreground/80">
+                            {option.shortBadge}
+                          </span>
+                          <span className="text-[11px] leading-snug text-muted-foreground">
+                            {option.summary}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
 
               <label className={cn("grid gap-2", wizardStep !== 1 && "hidden")}>

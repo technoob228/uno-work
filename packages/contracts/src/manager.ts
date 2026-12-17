@@ -23,6 +23,12 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import {
+  BOT_PROTECTED_CONFIRMATION_CODE,
+  ComputeNetworkExit,
+  ComputeRamMb,
+  ComputeVmMode,
+} from "./compute.ts";
+import {
   ModelSelection,
   OrchestrationLatestTurn,
   OrchestrationMessageRole,
@@ -327,11 +333,37 @@ export const ManagerProposedActionRespondToRequest = Schema.Struct({
 export type ManagerProposedActionRespondToRequest =
   typeof ManagerProposedActionRespondToRequest.Type;
 
+export const ManagerProposedActionComputerCreate = Schema.Struct({
+  kind: Schema.Literal("computer-create"),
+  mode: ComputeVmMode,
+  name: Schema.optional(TrimmedNonEmptyString),
+  ram_mb: ComputeRamMb,
+  vcpu: PositiveInt,
+  network_exit: ComputeNetworkExit,
+  bot_protected: Schema.Boolean,
+  image: Schema.optional(TrimmedNonEmptyString),
+  expires_in_s: Schema.optional(PositiveInt),
+});
+export type ManagerProposedActionComputerCreate = typeof ManagerProposedActionComputerCreate.Type;
+
+export const ManagerProposedActionComputerExec = Schema.Struct({
+  kind: Schema.Literal("computer-exec"),
+  boxId: Schema.Int,
+  vmName: Schema.optional(TrimmedNonEmptyString),
+  vmMode: ComputeVmMode,
+  botProtected: Schema.Boolean,
+  command: TrimmedNonEmptyString,
+  reason: Schema.optional(TrimmedNonEmptyString),
+});
+export type ManagerProposedActionComputerExec = typeof ManagerProposedActionComputerExec.Type;
+
 export const ManagerProposedAction = Schema.Union([
   ManagerProposedActionCreateThread,
   ManagerProposedActionSendTurn,
   ManagerProposedActionInterruptTurn,
   ManagerProposedActionRespondToRequest,
+  ManagerProposedActionComputerCreate,
+  ManagerProposedActionComputerExec,
 ]);
 export type ManagerProposedAction = typeof ManagerProposedAction.Type;
 
@@ -495,11 +527,15 @@ export const ManagerWriteReceipt = Schema.Union([
     proposalId: ManagerProposalId,
     nonce: TrimmedNonEmptyString,
     expiresAt: IsoDateTime,
+    confirmationCode: Schema.optional(Schema.Literal(BOT_PROTECTED_CONFIRMATION_CODE)),
+    botProtected: Schema.optional(Schema.Boolean),
+    message: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     status: Schema.Literal("executed"),
     proposalId: ManagerProposalId,
     commandIds: Schema.Array(CommandId),
+    result: Schema.optional(Schema.Unknown),
   }),
 ]);
 export type ManagerWriteReceipt = typeof ManagerWriteReceipt.Type;

@@ -35,6 +35,7 @@
  */
 import { Effect, Schema } from "effect";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { AiExecutionMode } from "./compute.ts";
 
 const PROVIDER_SLUG_MAX_CHARS = 64;
 /**
@@ -124,6 +125,7 @@ export const ProviderInstanceConfig = Schema.Struct({
   driver: ProviderDriverKind,
   displayName: Schema.optional(TrimmedNonEmptyString),
   accentColor: Schema.optional(TrimmedNonEmptyString),
+  executionMode: Schema.optionalKey(AiExecutionMode),
   environment: Schema.optionalKey(ProviderInstanceEnvironment),
   enabled: Schema.optionalKey(Schema.Boolean),
   config: Schema.optionalKey(Schema.Unknown),

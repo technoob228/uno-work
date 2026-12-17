@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts";
+import { AssistantComputeSettings, ComputeNetworkExit, InstantVmProfilePreset } from "./compute.ts";
 import { DEFAULT_DICTATION_CLEANUP_MODEL, DictationLanguage } from "./dictation.ts";
 import {
   DEFAULT_GIT_TEXT_GENERATION_MODEL,
@@ -604,6 +605,7 @@ export const ServerSettings = Schema.Struct({
   browser: ServerBrowserSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   uno: UnoAccountSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   dictation: DictationSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  compute: AssistantComputeSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -706,6 +708,14 @@ export const ServerSettingsPatch = Schema.Struct({
       cleanupModel: Schema.optionalKey(Schema.String),
       vocabulary: Schema.optionalKey(Schema.String),
       autoSend: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
+  compute: Schema.optionalKey(
+    Schema.Struct({
+      instantVmProfile: Schema.optionalKey(InstantVmProfilePreset),
+      defaultNetworkExit: Schema.optionalKey(ComputeNetworkExit),
+      customInstantImage: Schema.optionalKey(Schema.String),
+      requireConfirmationForBotProtected: Schema.optionalKey(Schema.Boolean),
     }),
   ),
   providers: Schema.optionalKey(
