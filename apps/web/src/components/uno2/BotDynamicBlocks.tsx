@@ -16,8 +16,10 @@
  * @module components/uno2/BotDynamicBlocks
  */
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import {
   CheckIcon,
+  ChevronRightIcon,
   Code2Icon,
   FileCode2Icon,
   FileTextIcon,
@@ -27,10 +29,11 @@ import {
   PinIcon,
   TableIcon,
 } from "lucide-react";
-import { type FormEvent, useCallback, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { isBotArtifactImagePath } from "../../uno2/botArtifactImage";
+import { earlierCardBlockIds } from "../../uno2/cardVersions";
 import { safeImageSrc } from "../../uno2/botMarkdown";
 import type {
   BotArtifactBlock,
@@ -41,8 +44,10 @@ import type {
   BotFormField,
   BotGalleryBlock,
   BotHtmlBlock,
+  BotStreamResponse,
   BotWorkspaceChangeBlock,
 } from "../../uno2/types";
+import { uno2QueryKeys } from "../../uno2/useUno2Data";
 import { findPinnedItem } from "../../uno2/workspaceUiModel";
 import { useWorkspaceUiStore } from "../../uno2/workspaceUiStore";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
@@ -670,6 +675,41 @@ function WorkspaceChangeBlockView(props: {
   );
 }
 
+// ── Earlier versions of a card ───────────────────────────────────────────────
+
+const NO_EARLIER: ReadonlySet<string> = new Set();
+
+/**
+ * The card blocks a later card of the same object replaces, read from the
+ * bot's chat already in the cache (no fetch of its own: `skipToken`).
+ */
+function useEarlierCardBlocks(botId: string | undefined): ReadonlySet<string> {
+  const stream = useQuery<BotStreamResponse>({
+    queryKey: uno2QueryKeys.botStream(botId ?? ""),
+    queryFn: skipToken,
+  });
+  const messages = stream.data?.messages;
+  return useMemo(() => (messages ? earlierCardBlockIds(messages) : NO_EARLIER), [messages]);
+}
+
+/** An earlier version of a card: one quiet line, the card itself on click. */
+function EarlierCardVersion(props: { readonly title: string; readonly children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  if (open) return <>{props.children}</>;
+  return (
+    <button
+      type="button"
+      onClick={() => setOpen(true)}
+      data-testid="bot-card-earlier-version"
+      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+    >
+      <ChevronRightIcon className="size-4 shrink-0" />
+      <span className="min-w-0 truncate">{props.title}</span>
+      <span className="shrink-0">· earlier version</span>
+    </button>
+  );
+}
+
 // ── All blocks ───────────────────────────────────────────────────────────────
 
 export function BotDynamicBlocks(props: {
@@ -683,13 +723,25 @@ export function BotDynamicBlocks(props: {
   /** Undo for a `workspace_change` card; the account's workspace undo by default. */
   readonly onUndoWorkspaceChange?: (() => Promise<unknown> | void) | undefined;
 }) {
+  const earlier = useEarlierCardBlocks(props.botId);
   if (props.blocks.length === 0) return null;
   return (
     <div className="mt-4 flex flex-col gap-3" data-testid="bot-blocks">
       {props.blocks.map((block) => {
         switch (block.kind) {
-          case "html":
-            return (
+          case "html": {
+            const view = (
+              <HtmlBlockView
+                block={block}
+                onSendPrompt={props.onSendPrompt}
+                onOpenDoc={props.onOpenDoc}
+              />
+            );
+            return earlier.has(block.id) ? (
+              <EarlierCardVersion key={block.id} title={block.title}>
+                {view}
+              </EarlierCardVersion>
+            ) : (
               <HtmlBlockView
                 key={block.id}
                 block={block}
@@ -697,8 +749,17 @@ export function BotDynamicBlocks(props: {
                 onOpenDoc={props.onOpenDoc}
               />
             );
-          case "form":
-            return <FormBlockView key={block.id} block={block} onSendPrompt={props.onSendPrompt} />;
+          }
+          case "form": {
+            const view = <FormBlockView block={block} onSendPrompt={props.onSendPrompt} />;
+            return earlier.has(block.id) ? (
+              <EarlierCardVersion key={block.id} title={block.title}>
+                {view}
+              </EarlierCardVersion>
+            ) : (
+              <FormBlockView key={block.id} block={block} onSendPrompt={props.onSendPrompt} />
+            );
+          }
           case "board":
             return <BoardBlockView key={block.id} block={block} />;
           case "gallery":
