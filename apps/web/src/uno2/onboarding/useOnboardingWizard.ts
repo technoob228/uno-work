@@ -17,6 +17,7 @@ import {
 } from "./onboardingApply";
 import {
   scanAuthorizedEnvironments,
+  type ScanEnvironmentOutcome,
   type ScanEnvironmentTarget,
   synthesizeOnboardingProposal,
 } from "./onboardingClient";
@@ -63,6 +64,7 @@ export interface AutoSetupStatus {
   readonly message: string;
   readonly pct: number;
   readonly scanSkipped: boolean;
+  readonly scanOutcomes?: readonly ScanEnvironmentOutcome[];
   readonly source: "live" | "fallback" | null;
   readonly error: string | null;
 }
@@ -73,6 +75,7 @@ const INITIAL_AUTO_SETUP_STATUS: AutoSetupStatus = {
   message: "",
   pct: 0,
   scanSkipped: false,
+  scanOutcomes: [],
   source: null,
   error: null,
 };
@@ -300,7 +303,7 @@ export function useOnboardingWizard(options: {
       });
 
       const liveManifests: OnboardingScanManifestV1[] = [];
-      const { manifests: scanned } = await scanAuthorizedEnvironments(
+      const { manifests: scanned, outcomes } = await scanAuthorizedEnvironments(
         runInput.scanTargets,
         consent,
         {
@@ -317,6 +320,7 @@ export function useOnboardingWizard(options: {
         },
       );
       setManifests(scanned);
+      setAutoSetup((prev) => ({ ...prev, scanOutcomes: outcomes }));
       await runSynthesis(runInput, scanned);
     },
     [consent, runSynthesis],

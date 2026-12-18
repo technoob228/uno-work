@@ -246,6 +246,72 @@ describe("Onboarding client & contract", () => {
     expect(capturedBodies[0]).not.toHaveProperty("scan_projects");
   });
 
+  it("times out slow computers independently, keeps fast manifests, and quietly skips 404 daemons", async () => {
+    resetUnsupportedScanEnvironmentsForTests();
+    const fastTarget = {
+      id: "mac-fast",
+      environmentId: "env-mac-fast" as EnvironmentId,
+      label: "Mikhail Mac",
+      kind: "mac" as const,
+    };
+    const slowTarget = {
+      id: "box-slow",
+      environmentId: "env-box-slow" as EnvironmentId,
+      label: "Slow Box",
+      kind: "cloud_vm" as const,
+    };
+    const legacyTarget = {
+      id: "box-legacy",
+      environmentId: "env-box-legacy" as EnvironmentId,
+      label: "Legacy Box",
+      kind: "cloud_vm" as const,
+    };
+
+    let slowSignalAborted = false;
+    const fetchEnvJson = vi.fn(
+      async (req: { readonly environmentId: EnvironmentId; readonly signal?: AbortSignal }) => {
+        if (req.environmentId === fastTarget.environmentId) {
+          return {
+            ...SAMPLE_MANIFEST,
+            environment_id: fastTarget.id,
+            environment_label: fastTarget.label,
+          };
+        }
+        if (req.environmentId === legacyTarget.environmentId) {
+          throw new EnvironmentHttpError(404, "Not Found", legacyTarget.environmentId);
+        }
+        req.signal?.addEventListener("abort", () => {
+          slowSignalAborted = true;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        return {
+          ...SAMPLE_MANIFEST,
+          environment_id: slowTarget.id,
+          environment_label: slowTarget.label,
+        };
+      },
+    ) as unknown as NonNullable<Parameters<typeof scanAuthorizedEnvironments>[2]>["fetchEnvJson"];
+
+    const res = await scanAuthorizedEnvironments(
+      [fastTarget, slowTarget, legacyTarget],
+      { read_cli_history: true, scan_projects: true },
+      {
+        ...(fetchEnvJson ? { fetchEnvJson } : {}),
+        timeoutMs: 30,
+      },
+    );
+
+    expect(res.manifests.map((m) => m.environment_label)).toEqual(["Mikhail Mac"]);
+    expect(res.skippedCount).toBe(2);
+    expect(slowSignalAborted).toBe(true);
+    expect(res.outcomes.map((o) => [o.target.id, o.status])).toEqual([
+      ["mac-fast", "ok"],
+      ["box-slow", "timeout"],
+      ["box-legacy", "unsupported"],
+    ]);
+    resetUnsupportedScanEnvironmentsForTests();
+  });
+
   it("detects missing subscriptions only for providers with >= 5 sessions not connected", () => {
     const nudges = detectMissingAiSuggestions([SAMPLE_MANIFEST], new Set(["claude"]));
     // Claude is connected, Antigravity has only 3 sessions, Codex has 42 and isn't connected

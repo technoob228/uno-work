@@ -247,21 +247,42 @@ export function isValidScanManifest(raw: unknown): raw is OnboardingScanManifest
 // session so re-running onboarding does not spam repeated 404 requests.
 const unsupportedScanEnvironments = new Set<string>();
 
+/** Per-computer client timeout (just above the server's 25 s scan budget). */
+export const DEFAULT_SCAN_ENVIRONMENT_TIMEOUT_MS = 30_000;
+
+export type ScanEnvironmentOutcomeStatus = "ok" | "unsupported" | "timeout" | "error";
+
+export interface ScanEnvironmentOutcome {
+  readonly target: ScanEnvironmentTarget;
+  readonly status: ScanEnvironmentOutcomeStatus;
+  readonly manifest?: OnboardingScanManifestV1;
+}
+
 export function resetUnsupportedScanEnvironmentsForTests(): void {
   unsupportedScanEnvironments.clear();
 }
 
-export async function scanEnvironmentForOnboarding(
+const SCAN_TIMEOUT_SENTINEL = Symbol("scan-timeout");
+
+export async function scanEnvironmentOutcomeForOnboarding(
   target: ScanEnvironmentTarget,
   consent: OnboardingScanConsent,
   deps: {
     readonly fetchEnvJson?: typeof environmentFetchJson;
+    readonly timeoutMs?: number;
   } = {},
-): Promise<OnboardingScanManifestV1 | null> {
+): Promise<ScanEnvironmentOutcome> {
   if (unsupportedScanEnvironments.has(target.environmentId)) {
-    return null;
+    return { target, status: "unsupported" };
   }
   const fetchJson = deps.fetchEnvJson ?? environmentFetchJson;
+  const timeoutMs =
+    typeof deps.timeoutMs === "number" && Number.isFinite(deps.timeoutMs) && deps.timeoutMs > 0
+      ? deps.timeoutMs
+      : DEFAULT_SCAN_ENVIRONMENT_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
   try {
     const body: OnboardingScanRequestV1 = {
       consent: true,
@@ -271,28 +292,60 @@ export async function scanEnvironmentForOnboarding(
       environment_label: target.label,
       environment_kind: target.kind,
     };
-    const raw = await fetchJson<unknown>({
+    const requestPromise = fetchJson<unknown>({
       environmentId: target.environmentId,
       pathname: "/api/manager/onboarding/scan",
       method: "POST",
       body,
+      signal: controller.signal,
     });
-    if (isValidScanManifest(raw)) return raw;
+    // Prevent an unhandled rejection if the timeout wins first and the request rejects later.
+    void requestPromise.catch(() => undefined);
+
+    const timeoutPromise = new Promise<typeof SCAN_TIMEOUT_SENTINEL>((resolve) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        resolve(SCAN_TIMEOUT_SENTINEL);
+      }, timeoutMs);
+    });
+
+    const raw = await Promise.race([requestPromise, timeoutPromise]);
+    if (raw === SCAN_TIMEOUT_SENTINEL) {
+      return { target, status: "timeout" };
+    }
+    if (isValidScanManifest(raw)) return { target, status: "ok", manifest: raw };
     if (raw && typeof raw === "object" && "manifest" in raw) {
       const inner = (raw as { manifest?: unknown }).manifest;
-      if (isValidScanManifest(inner)) return inner;
+      if (isValidScanManifest(inner)) return { target, status: "ok", manifest: inner };
     }
-    return null;
+    return { target, status: "error" };
   } catch (error) {
     if (
       isEnvironmentHttpError(error) &&
       (error.status === 404 || error.status === 405 || error.status === 501)
     ) {
       unsupportedScanEnvironments.add(target.environmentId);
-      return null;
+      return { target, status: "unsupported" };
     }
-    return null;
+    if (controller.signal.aborted) {
+      return { target, status: "timeout" };
+    }
+    return { target, status: "error" };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
+}
+
+export async function scanEnvironmentForOnboarding(
+  target: ScanEnvironmentTarget,
+  consent: OnboardingScanConsent,
+  deps: {
+    readonly fetchEnvJson?: typeof environmentFetchJson;
+    readonly timeoutMs?: number;
+  } = {},
+): Promise<OnboardingScanManifestV1 | null> {
+  const outcome = await scanEnvironmentOutcomeForOnboarding(target, consent, deps);
+  return outcome.manifest ?? null;
 }
 
 export async function scanAuthorizedEnvironments(
@@ -301,34 +354,36 @@ export async function scanAuthorizedEnvironments(
   options: {
     readonly onManifest?: (manifest: OnboardingScanManifestV1) => void;
     readonly fetchEnvJson?: typeof environmentFetchJson;
+    readonly timeoutMs?: number;
   } = {},
 ): Promise<{
   readonly manifests: readonly OnboardingScanManifestV1[];
   readonly skippedCount: number;
+  readonly outcomes: readonly ScanEnvironmentOutcome[];
 }> {
   if (!consent.read_cli_history && !consent.scan_projects) {
-    return { manifests: [], skippedCount: targets.length };
+    return { manifests: [], skippedCount: targets.length, outcomes: [] };
   }
   const manifests: OnboardingScanManifestV1[] = [];
   let skippedCount = 0;
 
-  await Promise.all(
+  const outcomes = await Promise.all(
     targets.map(async (target) => {
-      const manifest = await scanEnvironmentForOnboarding(
-        target,
-        consent,
-        options.fetchEnvJson ? { fetchEnvJson: options.fetchEnvJson } : {},
-      );
-      if (manifest) {
-        manifests.push(manifest);
-        options.onManifest?.(manifest);
+      const outcome = await scanEnvironmentOutcomeForOnboarding(target, consent, {
+        ...(options.fetchEnvJson ? { fetchEnvJson: options.fetchEnvJson } : {}),
+        ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      });
+      if (outcome.manifest) {
+        manifests.push(outcome.manifest);
+        options.onManifest?.(outcome.manifest);
       } else {
         skippedCount += 1;
       }
+      return outcome;
     }),
   );
 
-  return { manifests, skippedCount };
+  return { manifests, skippedCount, outcomes };
 }
 
 // ── SSE Parser + Frontier-Model Synthesis (Step 4 Phase 2) ───────────────────

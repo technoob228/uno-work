@@ -289,4 +289,71 @@ describe("Canonical Onboarding v2 UI", () => {
     );
     expect(webHtml).not.toContain(`data-testid="review-bot-shortcut-${proposal.bots[0]!.temp_id}"`);
   });
+
+  it("shows one calm line of scanned computers on the review screen without warnings", () => {
+    const secondManifest: OnboardingScanManifestV1 = {
+      ...MANIFEST,
+      environment_id: "cloud-1",
+      environment_label: "uno-work",
+      environment_kind: "cloud_vm",
+    };
+    const quiz = createDefaultQuizAnswers();
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [MANIFEST, secondManifest],
+      quiz,
+      connected_ai_sources: [],
+      connected_environments: [
+        { id: "mac-1", label: "Mikhail Mac", kind: "mac" },
+        { id: "cloud-1", label: "uno-work", kind: "cloud_vm" },
+      ],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+    const selections = buildInitialReviewSelections(proposal);
+    const setup = autoSetup([], DEFAULT_ACCOUNT_AI_PREFS);
+
+    const scannedHtml = renderWithQuery(
+      <StepReviewLaunch
+        proposal={proposal}
+        selections={selections}
+        manifests={[MANIFEST, secondManifest]}
+        accountSetup={setup}
+        aiPlans={[]}
+        shortcutConflicts={{}}
+        launching={false}
+        applyProgress={null}
+        onUpdateBot={() => undefined}
+        onPickBotModel={() => undefined}
+        onToggleProject={() => undefined}
+        onToggleWidget={() => undefined}
+        onTogglePin={() => undefined}
+        onLaunch={() => undefined}
+      />,
+    );
+    expect(scannedHtml).toContain('data-testid="review-scanned-computers"');
+    expect(scannedHtml).toContain("Scanned from Mikhail Mac, uno-work");
+    expect(scannedHtml).not.toMatch(SIDE_STRIPE_RE);
+    expect(scannedHtml).not.toMatch(CYRILLIC_RE);
+
+    const emptyHtml = renderWithQuery(
+      <StepReviewLaunch
+        proposal={proposal}
+        selections={selections}
+        manifests={[]}
+        accountSetup={setup}
+        aiPlans={[]}
+        shortcutConflicts={{}}
+        launching={false}
+        applyProgress={null}
+        onUpdateBot={() => undefined}
+        onPickBotModel={() => undefined}
+        onToggleProject={() => undefined}
+        onToggleWidget={() => undefined}
+        onTogglePin={() => undefined}
+        onLaunch={() => undefined}
+      />,
+    );
+    expect(emptyHtml).toContain('data-testid="review-scanned-computers"');
+    expect(emptyHtml).toContain("Built from your answers");
+  });
 });

@@ -327,6 +327,20 @@ function ProposedBotCard(props: {
 
 // ── Main Review & Launch Screen ──────────────────────────────────────────────
 
+export function formatScannedComputersLine(
+  manifests: readonly OnboardingScanManifestV1[],
+): string {
+  const labels: string[] = [];
+  const seen = new Set<string>();
+  for (const manifest of manifests) {
+    const label = manifest.environment_label.trim();
+    if (!label || seen.has(label)) continue;
+    seen.add(label);
+    labels.push(label);
+  }
+  return labels.length > 0 ? `Scanned from ${labels.join(", ")}` : "Built from your answers";
+}
+
 export function StepReviewLaunch(props: {
   readonly proposal: OnboardingProposalV1;
   readonly selections: OnboardingReviewSelections;
@@ -372,6 +386,9 @@ export function StepReviewLaunch(props: {
             {props.launching && props.applyProgress
               ? `${props.applyProgress.label} (${props.applyProgress.completedSteps}/${props.applyProgress.totalSteps})`
               : "These are normal settings. You can change any bot or widget later."}
+          </p>
+          <p className="mt-0.5 text-2xs text-muted-foreground" data-testid="review-scanned-computers">
+            {formatScannedComputersLine(props.manifests)}
           </p>
         </div>
         <div className="flex items-center gap-2">
