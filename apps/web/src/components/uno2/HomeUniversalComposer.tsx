@@ -17,18 +17,19 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronDownIcon, SquareTerminalIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { resolveBotProjectCwd } from "../../mediaCapture/rawMediaRuntime";
 import { selectEnvironmentState, useStore } from "../../store";
 import { markBotAwaitingReply, maxBotMessageSeq } from "../../uno2/botStreamState";
-import { resolveDefaultBotId } from "../../uno2/sidebar2.logic";
-import { useWorkspaceUiStore } from "../../uno2/workspaceUiStore";
+import { buildSidebarBotsSummary, resolveDefaultBotId } from "../../uno2/sidebar2.logic";
+import { selectBotOrder, useWorkspaceUiStore } from "../../uno2/workspaceUiStore";
 import type { BotProfile, BotStreamResponse } from "../../uno2/types";
 import {
   readLastBotId,
   uno2QueryKeys,
+  useAllBotTasksMap,
   useBotMutations,
   useFluidBots,
   writeLastBotId,
@@ -46,6 +47,8 @@ import { BotMonogram } from "./uno2Layout";
 
 /** The menu's value for the v1 composer. */
 export const DIRECT_THREAD = "direct";
+
+const NO_BOTS: readonly BotProfile[] = [];
 
 /** Max bots shown directly as one-click tabs before folding extras into a tidy overflow menu. */
 const VISIBLE_BOT_TABS = 4;
@@ -78,6 +81,8 @@ function BotTargetStrip(props: {
   readonly value: string;
   readonly botShortcuts?: Readonly<Record<string, string | readonly string[]>>;
   readonly botsConnecting?: boolean;
+  /** Nobody is signed in to Uno here: say so instead of "Connecting…" forever. */
+  readonly botsSignInNeeded?: boolean;
   readonly botsUnavailable: boolean;
   readonly onSelectBot: (botId: string) => void;
   readonly onOpenBot: (botId: string) => void;
@@ -200,7 +205,9 @@ function BotTargetStrip(props: {
         <span className="hidden sm:inline">Direct thread</span>
         <span className="sm:hidden">Direct</span>
       </button>
-      {props.botsConnecting ? (
+      {props.botsSignInNeeded ? (
+        <span className="text-xs text-muted-foreground">Sign in to Uno to see your bots</span>
+      ) : props.botsConnecting ? (
         <span className="text-xs text-muted-foreground">Connecting your bots…</span>
       ) : props.botsUnavailable ? (
         <span className="text-xs text-muted-foreground">Bots unreachable</span>
@@ -217,13 +224,27 @@ export function HomeUniversalComposer(props: {
 }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { bots, isLoading, isError, connecting, authRequired } = useFluidBots();
+  const { bots, isLoading, isError, connecting, signInNeeded, authRequired } = useFluidBots();
   const { state: summonState } = useSummonShortcuts();
   const envProjectById = useStore(
     (state) => selectEnvironmentState(state, props.environmentId).projectById,
   );
   const { sendMessage } = useBotMutations();
-  const liveBots = isError || authRequired || connecting ? [] : bots;
+  const botsReady = !(isError || authRequired || connecting);
+  const readyBots = useMemo(() => (botsReady ? bots : NO_BOTS), [bots, botsReady]);
+  // The same order as the sidebar (saved order, then Cooper, Uno, who waits…):
+  // the chips, the sidebar and the Quick Bar never disagree (night QA 18.12).
+  const botOrder = useWorkspaceUiStore(selectBotOrder);
+  const botTasks = useAllBotTasksMap(readyBots);
+  const liveBots = useMemo(
+    () =>
+      buildSidebarBotsSummary({
+        bots: readyBots,
+        tasksByBotId: botTasks.data ?? {},
+        botOrder,
+      }).items.map((item) => item.bot),
+    [botOrder, botTasks.data, readyBots],
+  );
   const [direct, setDirect] = useState(false);
   const [selectedBotId, setSelectedBotId] = useState<string | null>(() => readLastBotId());
   const [draft, setDraft] = useState("");
@@ -269,6 +290,7 @@ export function HomeUniversalComposer(props: {
         ? { botShortcuts: summonState.shortcuts.botShortcuts }
         : {})}
       botsConnecting={connecting}
+      botsSignInNeeded={signInNeeded}
       botsUnavailable={!connecting && (isError || authRequired)}
       onSelectBot={selectBot}
       onOpenBot={openBotChat}
