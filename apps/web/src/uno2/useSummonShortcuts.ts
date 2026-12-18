@@ -287,7 +287,7 @@ export function describeSummonRegistrationConflict(
     return SINGLE_TYPING_KEY_MESSAGE;
   }
   if (entry?.issue === "needs-permission") {
-    return "Not active yet: allow keyboard monitoring (Input Monitoring) for Uno Work.";
+    return "Works once Input Monitoring is allowed in macOS Settings.";
   }
   if (options?.inAppConflicts && options.inAppConflicts.length > 0) {
     return `Also used inside Uno Work for ${options.inAppConflicts.join(", ")}`;
