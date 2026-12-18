@@ -653,11 +653,15 @@ export interface DesktopUnoAccountRequest {
   /** Console API path, e.g. `/api/v1/boxes`. The main process allowlists it. */
   readonly path: string;
   readonly body?: unknown;
+  /** Extra headers the main process passes on (only `Idempotency-Key`). */
+  readonly headers?: Readonly<Record<string, string>>;
 }
 
 export interface DesktopUnoAccountResponse {
   readonly status: number;
   readonly body: unknown;
+  /** Seconds from the console's `Retry-After` header, when it sent one. */
+  readonly retryAfterS?: number;
 }
 
 export interface DesktopUnoAccountStreamEvent {

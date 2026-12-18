@@ -35,6 +35,7 @@ import { FILE_KIND_LABEL, formatFileSize, formatModified } from "../files/fileTy
 import { MarkdownDocument } from "../files/openers/textOpeners";
 import { FinderItemIcon } from "./FinderChrome";
 import type { FinderItem } from "./useFinderData";
+import { cloudFileQueryOptions } from "./useCloudProjects";
 
 /** Pictures up to this size are drawn in the preview; bigger ones show their icon. */
 const IMAGE_PREVIEW_MAX_BYTES = 15 * 1024 * 1024;
@@ -173,6 +174,17 @@ function usePreviewContent(
     staleTime: 5 * 60_000,
     retry: 0,
   });
+
+  // A cloud project's file: one read gives the text or a link the browser draws.
+  const cloud = item.target.type === "cloud" && !item.isFolder ? item.target : null;
+  const cloudFile = useQuery({
+    ...cloudFileQueryOptions(cloud?.ref ?? "", cloud?.path ?? "", null),
+    enabled: cloud !== null && (image || text || maybeText),
+  });
+  if (cloudFile.data?.content != null) {
+    return { image: null, text: cloudFile.data.content.slice(0, TEXT_PREVIEW_CHARS) };
+  }
+  if (cloudFile.data?.url && image) return { image: cloudFile.data.url, text: null };
 
   if (primaryImageUrl) return { image: primaryImageUrl, text: null };
   if (remoteImageUrl) return { image: remoteImageUrl, text: null };

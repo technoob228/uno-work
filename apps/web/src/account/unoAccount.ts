@@ -85,14 +85,25 @@ type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
  */
 export class AccountHttpError extends ControlPlaneHttpError {
   readonly body: unknown;
-  constructor(status: number, message: string, body: unknown) {
+  /** The console's `Retry-After`, in ms, when it sent one. */
+  readonly retryAfterMs: number | null;
+  constructor(status: number, message: string, body: unknown, retryAfterMs: number | null = null) {
     super(status, message);
     this.name = "AccountHttpError";
     this.body = body;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
-function errorFrom(status: number, body: unknown): Error {
+/** Whole seconds of a `Retry-After` header (an HTTP date is ignored) in ms, else null. */
+function retryAfterMsOf(seconds: string | number | null | undefined): number | null {
+  if (typeof seconds === "number")
+    return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : null;
+  if (!seconds || !/^\d{1,6}$/.test(seconds.trim())) return null;
+  return Number(seconds.trim()) * 1000;
+}
+
+function errorFrom(status: number, body: unknown, retryAfterMs: number | null = null): Error {
   if (status === 401) return new AccountSignInRequiredError();
   // After "Stop everything & report" nothing wakes the computers in the
   // background (Settings → Security); the server says so in plain words.
@@ -102,7 +113,7 @@ function errorFrom(status: number, body: unknown): Error {
     (body as { error?: unknown }).error === "SECURITY_HOLD" &&
     typeof (body as { detail?: unknown }).detail === "string"
   ) {
-    return new AccountHttpError(status, (body as { detail: string }).detail, body);
+    return new AccountHttpError(status, (body as { detail: string }).detail, body, retryAfterMs);
   }
   const detail =
     typeof body === "string" ? body : body && typeof body === "object" ? JSON.stringify(body) : "";
@@ -110,6 +121,7 @@ function errorFrom(status: number, body: unknown): Error {
     status,
     detail ? `${status}: ${detail.slice(0, 200)}` : `HTTP ${status}`,
     body,
+    retryAfterMs,
   );
 }
 
@@ -122,11 +134,17 @@ function errorFrom(status: number, body: unknown): Error {
 const AUTH_ME_REUSE_MS = 2_000;
 let authMeShared: { readonly at: number; readonly answer: Promise<unknown> } | null = null;
 
+/** Extra request headers the console reads (only `Idempotency-Key` today). */
+export interface AccountRequestOptions {
+  readonly headers?: Readonly<Record<string, string>>;
+}
+
 /** One call to the console API as the signed-in person. */
 export async function accountRequest(
   method: Method,
   path: string,
   body?: unknown,
+  options?: AccountRequestOptions,
 ): Promise<unknown> {
   if (method === "GET" && path === "/auth/me" && body === undefined) {
     const now = Date.now();
@@ -142,7 +160,7 @@ export async function accountRequest(
     // Callers read the profile; each gets its own copy to be safe.
     return authMeShared.answer.then((me) => (me === null ? me : structuredClone(me)));
   }
-  return sendAccountRequest(method, path, body);
+  return sendAccountRequest(method, path, body, options);
 }
 
 /** Forget the shared /auth/me answer (sign-in changed, tests). */
@@ -151,7 +169,13 @@ export function resetAccountAuthMeCache(): void {
 }
 
 /** Query roots that hold answers from the Uno account (menus, Settings, Security, computers, Work 2.0). */
-const ACCOUNT_QUERY_ROOTS = [["workspace"], ["account"], ["computers"], ["myComputer"], ["uno2"]] as const;
+const ACCOUNT_QUERY_ROOTS = [
+  ["workspace"],
+  ["account"],
+  ["computers"],
+  ["myComputer"],
+  ["uno2"],
+] as const;
 
 /**
  * The interface signed in or out: forget the shared /auth/me answer and every
@@ -173,12 +197,25 @@ export async function refreshAccountQueries(
   );
 }
 
-async function sendAccountRequest(method: Method, path: string, body?: unknown): Promise<unknown> {
+async function sendAccountRequest(
+  method: Method,
+  path: string,
+  body?: unknown,
+  options?: AccountRequestOptions,
+): Promise<unknown> {
   const transport = accountTransport();
+  const extraHeaders = options?.headers;
   if (transport === "desktop") {
     const bridge = window.desktopBridge!.unoAccount!;
-    const result = await bridge.request({ method, path, ...(body === undefined ? {} : { body }) });
-    if (result.status < 200 || result.status >= 300) throw errorFrom(result.status, result.body);
+    const result = await bridge.request({
+      method,
+      path,
+      ...(body === undefined ? {} : { body }),
+      ...(extraHeaders ? { headers: extraHeaders } : {}),
+    });
+    if (result.status < 200 || result.status >= 300) {
+      throw errorFrom(result.status, result.body, retryAfterMsOf(result.retryAfterS));
+    }
     return result.body;
   }
   if (transport === "work-proxy") {
@@ -186,6 +223,7 @@ async function sendAccountRequest(method: Method, path: string, body?: unknown):
       method,
       credentials: "same-origin",
       headers: {
+        ...extraHeaders,
         "X-Uno-Account": "1",
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },
@@ -198,7 +236,9 @@ async function sendAccountRequest(method: Method, path: string, body?: unknown):
     } catch {
       // keep text
     }
-    if (!response.ok) throw errorFrom(response.status, parsed);
+    if (!response.ok) {
+      throw errorFrom(response.status, parsed, retryAfterMsOf(response.headers.get("retry-after")));
+    }
     return parsed;
   }
   throw new AccountUnavailableError();

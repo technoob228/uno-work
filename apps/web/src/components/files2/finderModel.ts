@@ -263,6 +263,8 @@ export function prefixesOf(prefix: string): string[] {
 export type FolderRef =
   | { readonly kind: "projects" }
   | { readonly kind: "fs"; readonly environmentId: string; readonly path: string | null }
+  /** A folder of a project in the account's cloud: `path` from the project's top, "/" — the top. */
+  | { readonly kind: "cloud"; readonly ref: string; readonly path: string }
   | { readonly kind: "drive"; readonly prefix: string }
   | { readonly kind: "docs" }
   | { readonly kind: "botDocs"; readonly botId: string }
@@ -273,6 +275,8 @@ export function folderRefKey(ref: FolderRef): string {
   switch (ref.kind) {
     case "fs":
       return `fs:${ref.environmentId}:${ref.path ?? "~"}`;
+    case "cloud":
+      return `cloud:${ref.ref}:${ref.path}`;
     case "drive":
       return `drive:${ref.prefix}`;
     case "botDocs":
@@ -282,9 +286,46 @@ export function folderRefKey(ref: FolderRef): string {
   }
 }
 
+/** What an empty folder of each place says. */
+export function emptyFolderLine(ref: FolderRef): string {
+  switch (ref.kind) {
+    case "projects":
+      return "No projects yet.";
+    case "drive":
+      return "Nothing in Uno Drive yet. Drop files here.";
+    case "docs":
+      return "Bots haven't written any docs yet.";
+    case "botDocs":
+      return "No docs.";
+    case "recents":
+      return "Nothing opened lately.";
+    case "shared":
+      return "Nothing is shared by link.";
+    case "fs":
+    case "cloud":
+      return "Empty folder";
+  }
+}
+
+/** A folder of the open cloud project ("/" — its top) as a location. */
+export function cloudFolderIn(projectKey: string | undefined, path: string): FinderLocation {
+  return {
+    place: "projects",
+    ...(projectKey ? { projectKey } : {}),
+    ...(path !== "/" ? { path } : {}),
+  };
+}
+
 export interface ChainContext {
-  /** The open project's folder and computer (Projects place). */
-  readonly project?: { readonly environmentId: string; readonly root: string } | null;
+  /**
+   * The open project (Projects place): its folder and computer, or — read
+   * from the account's cloud — its `cloudRef`, with paths from its top ("/").
+   */
+  readonly project?: {
+    readonly environmentId: string;
+    readonly root: string;
+    readonly cloudRef?: string;
+  } | null;
   /** The computer's home folder, once its first listing told it. */
   readonly homePath?: string | null;
 }
@@ -305,15 +346,15 @@ export function columnChain(
       const path =
         location.path && isUnder(location.path, project.root) ? location.path : project.root;
       const paths = foldersBetween(project.root, path);
+      const cloudRef = project.cloudRef;
       return {
         folders: [
           { kind: "projects" },
           ...paths.map(
-            (folder): FolderRef => ({
-              kind: "fs",
-              environmentId: project.environmentId,
-              path: folder,
-            }),
+            (folder): FolderRef =>
+              cloudRef !== undefined
+                ? { kind: "cloud", ref: cloudRef, path: folder }
+                : { kind: "fs", environmentId: project.environmentId, path: folder },
           ),
         ],
         links: [location.projectKey, ...paths.slice(1)],
@@ -403,6 +444,8 @@ export function locationOfFolder(
         environmentId: folder.environmentId,
         ...(folder.path ? { path: folder.path } : {}),
       };
+    case "cloud":
+      return cloudFolderIn(location.projectKey, folder.path);
     case "drive":
       return { place: "drive", prefix: folder.prefix };
     case "docs":
@@ -450,6 +493,9 @@ export function breadcrumbsFor(
         const path = folder.path ?? "";
         return path.slice(path.replace(/\/+$/, "").lastIndexOf("/") + 1) || path;
       }
+      case "cloud":
+        if (index === 1) return names.projectName ?? "Project";
+        return folder.path.slice(folder.path.lastIndexOf("/") + 1) || folder.path;
       case "drive":
         return folder.prefix ? (folder.prefix.split("/").findLast(Boolean) ?? "") : "Uno Drive";
       case "docs":
