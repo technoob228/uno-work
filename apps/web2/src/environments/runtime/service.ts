@@ -1,0 +1,2580 @@
+import {
+  type AuthSessionRole,
+  type DesktopSshEnvironmentBootstrap,
+  type DesktopSshEnvironmentTarget,
+  type DesktopSshTunnelState,
+  type EnvironmentId,
+  type OrchestrationEvent,
+  type OrchestrationShellSnapshot,
+  type OrchestrationShellStreamEvent,
+  type OrchestrationThreadStreamItem,
+  type ServerConfig,
+  type TerminalEvent,
+  ThreadId,
+} from "@t3tools/contracts";
+import { coalesceOrchestrationMessageDeltas } from "@t3tools/shared/orchestrationEvents";
+import { type QueryClient } from "@tanstack/react-query";
+import { Throttler } from "@tanstack/react-pacer";
+import {
+  createKnownEnvironment,
+  getKnownEnvironmentWsBaseUrl,
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime";
+
+import {
+  markPromotedDraftThreadByRef,
+  markPromotedDraftThreadsByRef,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
+import { accountTransport, interfaceUnoCloud } from "~/account/unoAccount";
+import { ensureLocalApi } from "~/localApi";
+import { collectActiveTerminalThreadIds } from "~/lib/terminalStateCleanup";
+import { deriveOrchestrationBatchEffects } from "~/orchestrationEventEffects";
+import { projectQueryKeys } from "~/lib/projectReactQuery";
+import { providerQueryKeys } from "~/lib/providerReactQuery";
+import { getPrimaryKnownEnvironment } from "../primary";
+import {
+  bootstrapRemoteBearerSession,
+  fetchRemoteEnvironmentDescriptor,
+  fetchRemoteSessionState,
+  isRemoteEnvironmentAuthHttpError,
+  resolveRemoteWebSocketConnectionUrl,
+  probeRemoteServerHealth,
+} from "../remote/api";
+import { resolveRemotePairingTarget } from "../remote/target";
+import {
+  getSavedEnvironmentRecord,
+  hasSavedEnvironmentRegistryHydrated,
+  listSavedEnvironmentRecords,
+  persistSavedEnvironmentRecord,
+  readSavedEnvironmentBearerToken,
+  removeSavedEnvironmentBearerToken,
+  type SavedEnvironmentRecord,
+  toPersistedSavedEnvironmentRecord,
+  useSavedEnvironmentRegistryStore,
+  useSavedEnvironmentRuntimeStore,
+  waitForSavedEnvironmentRegistryHydration,
+  writeSavedEnvironmentBearerToken,
+} from "./catalog";
+import { createEnvironmentConnection, type EnvironmentConnection } from "./connection";
+import { publishShellEvent } from "./shellEventBus";
+import {
+  classifyPermanentFailure,
+  configureSelfHeal,
+  getSelfHealNeedsAttention,
+  healSavedEnvironment,
+  isSavedEnvironmentAccessExpiredError,
+  markSelfHealAuthRequired,
+  noteSavedEnvironmentFailure,
+  noteSavedEnvironmentHealthy,
+  resetSelfHeal,
+  SavedEnvironmentAccessExpiredError,
+} from "./selfHeal";
+import {
+  useStore,
+  selectProjectsAcrossEnvironments,
+  selectSidebarThreadSummaryByRef,
+  selectThreadByRef,
+  selectThreadsAcrossEnvironments,
+} from "~/store";
+import { useQueuedMessageStore } from "~/queuedMessageStore";
+import { useTerminalStateStore } from "~/terminalStateStore";
+import { useUiStateStore } from "~/uiStateStore";
+import type { WsProtocolCloseContext } from "../../rpc/protocol";
+import { getServerConfig } from "../../rpc/serverState";
+import { recordWsConnectionOpened } from "../../rpc/wsConnectionState";
+import { WsTransport } from "../../rpc/wsTransport";
+import { backgroundComputerMayDial, waitBackgroundComputerAwake } from "./backgroundComputers";
+import { PRIMARY_GATE_KEY, releaseEconomyGate, waitEconomyGate } from "../../rpc/economyGate";
+import { createWsRpcClient, type WsRpcClient } from "../../rpc/wsRpcClient";
+import { appendVersionMismatchHint, resolveServerConfigVersionMismatch } from "../../versionSkew";
+import {
+  deriveLogicalProjectKeyFromSettings,
+  derivePhysicalProjectKey,
+} from "../../logicalProject";
+import { getClientSettings } from "~/hooks/useSettings";
+import { installThreadReadStateSync, mergeServerThreadReadState } from "../../threadReadStateSync";
+
+type EnvironmentServiceState = {
+  readonly queryClient: QueryClient;
+  readonly queryInvalidationThrottler: Throttler<() => void>;
+  refCount: number;
+  stop: () => void;
+};
+
+type ThreadDetailSubscriptionEntry = {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  unsubscribe: () => void;
+  unsubscribeConnectionListener: (() => void) | null;
+  refCount: number;
+  lastAccessedAt: number;
+  evictionTimeoutId: ReturnType<typeof setTimeout> | null;
+  /**
+   * Highest sequence of this chat's detail the store holds (snapshot sequence
+   * or last applied event). Resume cursor for the next subscribe; events at
+   * or below it are duplicates and are dropped.
+   */
+  lastAppliedSequence: number;
+};
+
+const environmentConnections = new Map<EnvironmentId, EnvironmentConnection>();
+class SavedEnvironmentConnectionCancelledError extends Error {
+  constructor(environmentId: EnvironmentId) {
+    super(`Saved environment ${environmentId} connection was cancelled.`);
+    this.name = "SavedEnvironmentConnectionCancelledError";
+  }
+}
+
+function isSavedEnvironmentConnectionCancelledError(
+  error: unknown,
+): error is SavedEnvironmentConnectionCancelledError {
+  return error instanceof SavedEnvironmentConnectionCancelledError;
+}
+
+interface PendingSavedEnvironmentConnection {
+  cancelled: boolean;
+  readonly promise: Promise<EnvironmentConnection>;
+}
+
+const pendingSavedEnvironmentConnections = new Map<
+  EnvironmentId,
+  PendingSavedEnvironmentConnection
+>();
+/**
+ * Saved environments whose daemon refused the stored session with a 401. The
+ * stored token is signed with its own expiry, so once refused it never works
+ * again: the next reconnect must get a new one instead of retrying the dead one.
+ */
+const rejectedSavedCredentials = new Set<EnvironmentId>();
+/** Failed automatic renewals in a row, per cloud computer. */
+const unoBoxAccessRenewFailures = new Map<EnvironmentId, number>();
+const pendingUnoBoxAccessRenewals = new Map<EnvironmentId, Promise<void>>();
+/**
+ * Automatic renewals in a row before the computer is left for the person
+ * (self-heal backoff spaces them 1s, 2s, 4s… apart). A manual Reconnect starts
+ * the count over.
+ */
+const UNO_BOX_ACCESS_RENEW_MAX_FAILURES = 5;
+const environmentConnectionListeners = new Set<() => void>();
+const threadDetailSubscriptions = new Map<string, ThreadDetailSubscriptionEntry>();
+const lastAppliedProjectionVersionByEnvironment = new Map<
+  EnvironmentId,
+  {
+    readonly sequence: number;
+    readonly updatedAt: string | null;
+  }
+>();
+
+let activeService: EnvironmentServiceState | null = null;
+let needsProviderInvalidation = false;
+let lastBrowserHiddenAt: number | null = null;
+let lastBrowserResumeReconnectAt = Number.NEGATIVE_INFINITY;
+
+// Thread detail subscription cache policy:
+// - Active consumers keep a subscription retained via refCount.
+// - Released subscriptions stay warm for a longer idle TTL to avoid churn
+//   while moving around the UI.
+// - Threads with active work or pending user action are sticky and are never
+//   evicted while they remain non-idle.
+// - Capacity eviction only targets idle cached subscriptions.
+// An unused (refCount 0, idle) thread keeps its live detail subscription -
+// server-side stream + full thread state in the renderer - this long. Upstream
+// keeps idle thread state 5 minutes (THREAD_SNAPSHOT_IDLE_TTL_MS, d7cf8aaa8d);
+// was 15 min / 32 threads here. Running threads are never evicted.
+const THREAD_DETAIL_SUBSCRIPTION_IDLE_EVICTION_MS = 5 * 60 * 1000;
+const MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS = 12;
+const BROWSER_RESUME_RECONNECT_COOLDOWN_MS = 2_000;
+/** Hidden at least this long: a healthy-looking socket gets a liveness probe. */
+const BROWSER_RESUME_PROBE_AFTER_MS = 15_000;
+const INITIAL_SERVER_CONFIG_SNAPSHOT_WAIT_MS = 150;
+const NOOP = () => undefined;
+const SSH_HTTP_STATUS_RE = /^\[ssh_http:(\d+)\]\s/u;
+
+function createDeferredPromise<T>() {
+  let resolve: ((value: T) => void) | null = null;
+  const promise = new Promise<T>((nextResolve) => {
+    resolve = nextResolve;
+  });
+
+  return {
+    promise,
+    resolve: (value: T) => {
+      resolve?.(value);
+      resolve = null;
+    },
+  };
+}
+
+async function waitForConfigSnapshot(
+  promise: Promise<ServerConfig>,
+  timeoutMs: number,
+): Promise<ServerConfig | null> {
+  return await new Promise<ServerConfig | null>((resolve) => {
+    const timeoutId = globalThis.setTimeout(() => resolve(null), timeoutMs);
+    promise.then(
+      (config) => {
+        clearTimeout(timeoutId);
+        resolve(config);
+      },
+      () => {
+        clearTimeout(timeoutId);
+        resolve(null);
+      },
+    );
+  });
+}
+
+function createSavedEnvironmentSyncScheduler() {
+  let activeSync: Promise<void> | null = null;
+  let queued = false;
+
+  const run = async (): Promise<void> => {
+    do {
+      queued = false;
+      await syncSavedEnvironmentConnections(listSavedEnvironmentRecords());
+    } while (queued);
+  };
+
+  return () => {
+    if (activeSync) {
+      queued = true;
+      return activeSync;
+    }
+
+    activeSync = run()
+      .catch(() => undefined)
+      .finally(() => {
+        activeSync = null;
+      });
+
+    return activeSync;
+  };
+}
+function compareAppliedProjectionVersion(
+  left: { readonly sequence: number; readonly updatedAt: string | null },
+  right: { readonly sequence: number; readonly updatedAt: string | null },
+): number {
+  if (left.sequence !== right.sequence) {
+    return left.sequence - right.sequence;
+  }
+
+  const leftUpdatedAt = left.updatedAt ?? "";
+  const rightUpdatedAt = right.updatedAt ?? "";
+  if (leftUpdatedAt === rightUpdatedAt) {
+    return 0;
+  }
+
+  return leftUpdatedAt < rightUpdatedAt ? -1 : 1;
+}
+
+function toAppliedProjectionVersion(
+  snapshot: Pick<OrchestrationShellSnapshot, "snapshotSequence" | "updatedAt">,
+): {
+  readonly sequence: number;
+  readonly updatedAt: string;
+} {
+  return {
+    sequence: snapshot.snapshotSequence,
+    updatedAt: snapshot.updatedAt,
+  };
+}
+
+export function shouldApplyProjectionSnapshot(input: {
+  readonly current: {
+    readonly sequence: number;
+    readonly updatedAt: string | null;
+  } | null;
+  readonly next: Pick<OrchestrationShellSnapshot, "snapshotSequence" | "updatedAt">;
+}): boolean {
+  if (input.current === null) {
+    return true;
+  }
+
+  return compareAppliedProjectionVersion(input.current, toAppliedProjectionVersion(input.next)) < 0;
+}
+
+export function shouldApplyProjectionEvent(input: {
+  readonly current: {
+    readonly sequence: number;
+    readonly updatedAt: string | null;
+  } | null;
+  readonly sequence: number;
+}): boolean {
+  if (input.current === null) {
+    return true;
+  }
+
+  return input.sequence > input.current.sequence;
+}
+
+function readLastAppliedProjectionVersion(environmentId: EnvironmentId): {
+  readonly sequence: number;
+  readonly updatedAt: string | null;
+} | null {
+  return lastAppliedProjectionVersionByEnvironment.get(environmentId) ?? null;
+}
+
+function markAppliedProjectionSnapshot(
+  environmentId: EnvironmentId,
+  snapshot: Pick<OrchestrationShellSnapshot, "snapshotSequence" | "updatedAt">,
+): void {
+  const nextVersion = toAppliedProjectionVersion(snapshot);
+  const currentVersion = readLastAppliedProjectionVersion(environmentId);
+  if (
+    currentVersion !== null &&
+    compareAppliedProjectionVersion(currentVersion, nextVersion) >= 0
+  ) {
+    return;
+  }
+
+  lastAppliedProjectionVersionByEnvironment.set(environmentId, nextVersion);
+}
+
+function markAppliedProjectionEvent(environmentId: EnvironmentId, sequence: number): void {
+  const currentVersion = readLastAppliedProjectionVersion(environmentId);
+  if (currentVersion !== null && sequence <= currentVersion.sequence) {
+    return;
+  }
+
+  lastAppliedProjectionVersionByEnvironment.set(environmentId, {
+    sequence,
+    updatedAt: currentVersion?.updatedAt ?? null,
+  });
+}
+function getThreadDetailSubscriptionKey(environmentId: EnvironmentId, threadId: ThreadId): string {
+  return scopedThreadKey(scopeThreadRef(environmentId, threadId));
+}
+
+function clearThreadDetailSubscriptionEviction(
+  entry: ThreadDetailSubscriptionEntry,
+): ThreadDetailSubscriptionEntry {
+  if (entry.evictionTimeoutId !== null) {
+    clearTimeout(entry.evictionTimeoutId);
+    entry.evictionTimeoutId = null;
+  }
+  return entry;
+}
+
+function isNonIdleThreadDetailSubscription(entry: ThreadDetailSubscriptionEntry): boolean {
+  const threadRef = scopeThreadRef(entry.environmentId, entry.threadId);
+  const state = useStore.getState();
+  const sidebarThread = selectSidebarThreadSummaryByRef(state, threadRef);
+
+  // Prefer shell/sidebar state first because it carries the coarse thread
+  // readiness flags used throughout the UI (pending approvals/input/plan).
+  if (sidebarThread) {
+    if (
+      sidebarThread.hasPendingApprovals ||
+      sidebarThread.hasPendingUserInput ||
+      sidebarThread.hasActionableProposedPlan
+    ) {
+      return true;
+    }
+
+    const orchestrationStatus = sidebarThread.session?.orchestrationStatus;
+    if (
+      orchestrationStatus &&
+      orchestrationStatus !== "idle" &&
+      orchestrationStatus !== "stopped"
+    ) {
+      return true;
+    }
+
+    if (sidebarThread.latestTurn?.state === "running") {
+      return true;
+    }
+  }
+
+  const thread = selectThreadByRef(state, threadRef);
+  if (!thread) {
+    return false;
+  }
+
+  const orchestrationStatus = thread.session?.orchestrationStatus;
+  return (
+    Boolean(
+      orchestrationStatus && orchestrationStatus !== "idle" && orchestrationStatus !== "stopped",
+    ) ||
+    thread.latestTurn?.state === "running" ||
+    thread.pendingSourceProposedPlan !== undefined
+  );
+}
+
+function shouldEvictThreadDetailSubscription(entry: ThreadDetailSubscriptionEntry): boolean {
+  return entry.refCount === 0 && !isNonIdleThreadDetailSubscription(entry);
+}
+
+function attachThreadDetailSubscription(entry: ThreadDetailSubscriptionEntry): boolean {
+  if (entry.unsubscribeConnectionListener !== null) {
+    entry.unsubscribeConnectionListener();
+    entry.unsubscribeConnectionListener = null;
+  }
+  if (entry.unsubscribe !== NOOP) {
+    return true;
+  }
+
+  const connection = readEnvironmentConnection(entry.environmentId);
+  if (!connection) {
+    return false;
+  }
+
+  entry.unsubscribe = connection.client.orchestration.subscribeThread(
+    { threadId: entry.threadId },
+    (item) => applyThreadDetailStreamItem(entry, item),
+    {
+      resumeFrom: () => (entry.lastAppliedSequence > 0 ? entry.lastAppliedSequence : null),
+      // After a reconnect only chats someone is looking at (or that are
+      // working / waiting for the person) re-subscribe right away. Idle cached
+      // chats stay parked and resume from their cursor when opened again.
+      shouldResubscribe: () => !shouldEvictThreadDetailSubscription(entry),
+      onSuspended: () => {
+        entry.unsubscribe = NOOP;
+      },
+    },
+  );
+  return true;
+}
+
+export function applyThreadDetailStreamItem(
+  entry: Pick<ThreadDetailSubscriptionEntry, "environmentId" | "lastAppliedSequence">,
+  item: OrchestrationThreadStreamItem,
+): void {
+  switch (item.kind) {
+    case "snapshot":
+      useStore.getState().syncServerThreadDetail(item.snapshot.thread, entry.environmentId);
+      entry.lastAppliedSequence = item.snapshot.snapshotSequence;
+      return;
+    case "resumed":
+      entry.lastAppliedSequence = Math.max(entry.lastAppliedSequence, item.sequence);
+      return;
+    case "event":
+      if (item.event.sequence <= entry.lastAppliedSequence) {
+        return;
+      }
+      applyEnvironmentThreadDetailEvent(item.event, entry.environmentId);
+      entry.lastAppliedSequence = item.event.sequence;
+      return;
+  }
+}
+
+function watchThreadDetailSubscriptionConnection(entry: ThreadDetailSubscriptionEntry): void {
+  if (entry.unsubscribeConnectionListener !== null) {
+    return;
+  }
+
+  entry.unsubscribeConnectionListener = subscribeEnvironmentConnections(() => {
+    if (attachThreadDetailSubscription(entry)) {
+      entry.lastAccessedAt = Date.now();
+    }
+  });
+  attachThreadDetailSubscription(entry);
+}
+
+function disposeThreadDetailSubscriptionByKey(key: string): boolean {
+  const entry = threadDetailSubscriptions.get(key);
+  if (!entry) {
+    return false;
+  }
+
+  clearThreadDetailSubscriptionEviction(entry);
+  entry.unsubscribeConnectionListener?.();
+  entry.unsubscribeConnectionListener = null;
+  threadDetailSubscriptions.delete(key);
+  entry.unsubscribe();
+  entry.unsubscribe = NOOP;
+  return true;
+}
+
+function disposeThreadDetailSubscriptionsForEnvironment(environmentId: EnvironmentId): void {
+  for (const [key, entry] of threadDetailSubscriptions) {
+    if (entry.environmentId === environmentId) {
+      disposeThreadDetailSubscriptionByKey(key);
+    }
+  }
+}
+
+function detachThreadDetailSubscriptionsForEnvironment(environmentId: EnvironmentId): void {
+  for (const entry of threadDetailSubscriptions.values()) {
+    if (entry.environmentId !== environmentId) {
+      continue;
+    }
+    entry.unsubscribe();
+    entry.unsubscribe = NOOP;
+    watchThreadDetailSubscriptionConnection(entry);
+  }
+}
+
+function attachThreadDetailSubscriptionsForEnvironment(environmentId: EnvironmentId): void {
+  for (const entry of threadDetailSubscriptions.values()) {
+    if (entry.environmentId === environmentId) {
+      attachThreadDetailSubscription(entry);
+    }
+  }
+}
+
+function reconcileThreadDetailSubscriptionsForEnvironment(
+  environmentId: EnvironmentId,
+  threadIds: ReadonlyArray<ThreadId>,
+): void {
+  const activeThreadIds = new Set(threadIds);
+  for (const [key, entry] of threadDetailSubscriptions) {
+    if (entry.environmentId === environmentId && !activeThreadIds.has(entry.threadId)) {
+      disposeThreadDetailSubscriptionByKey(key);
+    }
+  }
+}
+
+function scheduleThreadDetailSubscriptionEviction(entry: ThreadDetailSubscriptionEntry): void {
+  clearThreadDetailSubscriptionEviction(entry);
+  if (!shouldEvictThreadDetailSubscription(entry)) {
+    return;
+  }
+
+  entry.evictionTimeoutId = setTimeout(() => {
+    const currentEntry = threadDetailSubscriptions.get(
+      getThreadDetailSubscriptionKey(entry.environmentId, entry.threadId),
+    );
+    if (!currentEntry) {
+      return;
+    }
+
+    currentEntry.evictionTimeoutId = null;
+    if (!shouldEvictThreadDetailSubscription(currentEntry)) {
+      return;
+    }
+    disposeThreadDetailSubscriptionByKey(
+      getThreadDetailSubscriptionKey(entry.environmentId, entry.threadId),
+    );
+  }, THREAD_DETAIL_SUBSCRIPTION_IDLE_EVICTION_MS);
+}
+
+function evictIdleThreadDetailSubscriptionsToCapacity(): void {
+  if (threadDetailSubscriptions.size <= MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS) {
+    return;
+  }
+
+  const idleEntries = [...threadDetailSubscriptions.entries()]
+    .filter(([, entry]) => shouldEvictThreadDetailSubscription(entry))
+    .toSorted(([, left], [, right]) => left.lastAccessedAt - right.lastAccessedAt);
+
+  for (const [key] of idleEntries) {
+    if (threadDetailSubscriptions.size <= MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS) {
+      return;
+    }
+    disposeThreadDetailSubscriptionByKey(key);
+  }
+}
+
+function reconcileThreadDetailSubscriptionEvictionState(
+  entry: ThreadDetailSubscriptionEntry,
+): void {
+  clearThreadDetailSubscriptionEviction(entry);
+  if (!shouldEvictThreadDetailSubscription(entry)) {
+    // A chat parked after a reconnect started working (or now waits for the
+    // person): bring its live detail back.
+    if (
+      entry.unsubscribe === NOOP &&
+      entry.unsubscribeConnectionListener === null &&
+      threadDetailSubscriptions.get(
+        getThreadDetailSubscriptionKey(entry.environmentId, entry.threadId),
+      ) === entry
+    ) {
+      if (!attachThreadDetailSubscription(entry)) {
+        watchThreadDetailSubscriptionConnection(entry);
+      }
+    }
+    return;
+  }
+
+  scheduleThreadDetailSubscriptionEviction(entry);
+}
+
+function reconcileThreadDetailSubscriptionEvictionForThread(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): void {
+  const entry = threadDetailSubscriptions.get(
+    getThreadDetailSubscriptionKey(environmentId, threadId),
+  );
+  if (!entry) {
+    return;
+  }
+
+  reconcileThreadDetailSubscriptionEvictionState(entry);
+}
+
+function reconcileThreadDetailSubscriptionEvictionForEnvironment(
+  environmentId: EnvironmentId,
+): void {
+  for (const entry of threadDetailSubscriptions.values()) {
+    if (entry.environmentId === environmentId) {
+      reconcileThreadDetailSubscriptionEvictionState(entry);
+    }
+  }
+  evictIdleThreadDetailSubscriptionsToCapacity();
+}
+
+export function retainThreadDetailSubscription(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): () => void {
+  const key = getThreadDetailSubscriptionKey(environmentId, threadId);
+  const existing = threadDetailSubscriptions.get(key);
+  if (existing) {
+    clearThreadDetailSubscriptionEviction(existing);
+    existing.refCount += 1;
+    existing.lastAccessedAt = Date.now();
+    if (!attachThreadDetailSubscription(existing)) {
+      watchThreadDetailSubscriptionConnection(existing);
+    }
+    let released = false;
+    return () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      existing.refCount = Math.max(0, existing.refCount - 1);
+      existing.lastAccessedAt = Date.now();
+      if (existing.refCount === 0) {
+        reconcileThreadDetailSubscriptionEvictionState(existing);
+        evictIdleThreadDetailSubscriptionsToCapacity();
+      }
+    };
+  }
+
+  const entry: ThreadDetailSubscriptionEntry = {
+    environmentId,
+    threadId,
+    unsubscribe: NOOP,
+    unsubscribeConnectionListener: null,
+    refCount: 1,
+    lastAccessedAt: Date.now(),
+    evictionTimeoutId: null,
+    lastAppliedSequence: 0,
+  };
+  threadDetailSubscriptions.set(key, entry);
+  if (!attachThreadDetailSubscription(entry)) {
+    watchThreadDetailSubscriptionConnection(entry);
+  }
+  evictIdleThreadDetailSubscriptionsToCapacity();
+
+  let released = false;
+  return () => {
+    if (released) {
+      return;
+    }
+    released = true;
+    entry.refCount = Math.max(0, entry.refCount - 1);
+    entry.lastAccessedAt = Date.now();
+    if (entry.refCount === 0) {
+      reconcileThreadDetailSubscriptionEvictionState(entry);
+      evictIdleThreadDetailSubscriptionsToCapacity();
+    }
+  };
+}
+
+function emitEnvironmentConnectionRegistryChange() {
+  for (const listener of environmentConnectionListeners) {
+    listener();
+  }
+}
+
+function getRuntimeErrorFields(error: unknown) {
+  return {
+    lastError: error instanceof Error ? error.message : String(error),
+    lastErrorAt: new Date().toISOString(),
+  } as const;
+}
+
+function isoNow(): string {
+  return new Date().toISOString();
+}
+
+function readSshHttpErrorStatus(error: unknown): number | null {
+  if (!(error instanceof Error)) {
+    return null;
+  }
+
+  const match = SSH_HTTP_STATUS_RE.exec(error.message);
+  if (!match) {
+    return null;
+  }
+
+  const parsed = Number.parseInt(match[1] ?? "", 10);
+  return Number.isInteger(parsed) ? parsed : null;
+}
+
+function isSshHttpAuthError(error: unknown, status: number): boolean {
+  return readSshHttpErrorStatus(error) === status;
+}
+
+function isDesktopSshTargetEqual(
+  left: DesktopSshEnvironmentTarget | undefined,
+  right: DesktopSshEnvironmentTarget | undefined,
+): boolean {
+  if (!left || !right) {
+    return false;
+  }
+
+  return (
+    left.alias === right.alias &&
+    left.hostname === right.hostname &&
+    left.username === right.username &&
+    left.port === right.port
+  );
+}
+
+function findSavedEnvironmentRecordByDesktopSshTarget(
+  target: DesktopSshEnvironmentTarget | undefined,
+): SavedEnvironmentRecord | null {
+  if (!target) {
+    return null;
+  }
+
+  return (
+    listSavedEnvironmentRecords().find((record) =>
+      isDesktopSshTargetEqual(record.desktopSsh, target),
+    ) ?? null
+  );
+}
+
+function buildSavedEnvironmentRegistryById(
+  records: ReadonlyArray<SavedEnvironmentRecord>,
+): Record<EnvironmentId, SavedEnvironmentRecord> {
+  return Object.fromEntries(records.map((record) => [record.environmentId, record])) as Record<
+    EnvironmentId,
+    SavedEnvironmentRecord
+  >;
+}
+
+type SavedEnvironmentRegistrySnapshot = ReadonlyMap<EnvironmentId, SavedEnvironmentRecord | null>;
+
+function snapshotSavedEnvironmentRegistry(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): SavedEnvironmentRegistrySnapshot {
+  return new Map(
+    environmentIds.map((environmentId) => [
+      environmentId,
+      getSavedEnvironmentRecord(environmentId) ?? null,
+    ]),
+  );
+}
+
+async function persistSavedEnvironmentRegistryRollback(
+  snapshot: SavedEnvironmentRegistrySnapshot,
+): Promise<void> {
+  const byId = buildSavedEnvironmentRegistryById(listSavedEnvironmentRecords());
+  for (const [environmentId, record] of snapshot) {
+    if (record) {
+      byId[environmentId] = record;
+      continue;
+    }
+    delete byId[environmentId];
+  }
+  const records = Object.values(byId);
+  await ensureLocalApi().persistence.setSavedEnvironmentRegistry(
+    records.map((entry) => toPersistedSavedEnvironmentRecord(entry)),
+  );
+  useSavedEnvironmentRegistryStore.setState({
+    byId,
+  });
+}
+
+export class SshAuthRequiredError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SshAuthRequiredError";
+  }
+}
+
+export function isSshAuthRequiredError(error: unknown): boolean {
+  if (error instanceof SshAuthRequiredError) {
+    return true;
+  }
+  const message = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    message.includes("permission denied (") ||
+    message.includes("authentication failed") ||
+    message.includes("authentication cancelled") ||
+    message.includes("too many authentication failures")
+  );
+}
+
+async function resolveDesktopSshEnvironmentBootstrap(
+  target: DesktopSshEnvironmentTarget,
+  options?: { readonly issuePairingToken?: boolean; readonly nonInteractive?: boolean },
+): Promise<DesktopSshEnvironmentBootstrap> {
+  const desktopBridge = window.desktopBridge;
+  if (!desktopBridge) {
+    throw new Error("SSH launch is only available in the desktop app.");
+  }
+
+  const bootstrap = await desktopBridge.ensureSshEnvironment(target, options);
+  // The desktop bridge reports a cancelled/unavailable password prompt as a
+  // typed result instead of an exception; surface it as an auth failure so
+  // callers (and self-healing) can distinguish it from transport errors.
+  if (
+    typeof bootstrap === "object" &&
+    bootstrap !== null &&
+    (bootstrap as { type?: unknown }).type === "ssh-password-prompt-cancelled"
+  ) {
+    throw new SshAuthRequiredError(
+      (bootstrap as { message?: string }).message ??
+        `SSH authentication is required for ${target.alias || target.hostname}.`,
+    );
+  }
+  return bootstrap;
+}
+
+function getDesktopSshBridge() {
+  const desktopBridge = window.desktopBridge;
+  if (!desktopBridge) {
+    throw new Error("SSH launch is only available in the desktop app.");
+  }
+  return desktopBridge;
+}
+
+async function fetchDesktopSshEnvironmentDescriptor(httpBaseUrl: string) {
+  return await getDesktopSshBridge().fetchSshEnvironmentDescriptor(httpBaseUrl);
+}
+
+async function bootstrapDesktopSshBearerSession(httpBaseUrl: string, credential: string) {
+  return await getDesktopSshBridge().bootstrapSshBearerSession(httpBaseUrl, credential);
+}
+
+async function fetchDesktopSshSessionState(httpBaseUrl: string, bearerToken: string) {
+  return await getDesktopSshBridge().fetchSshSessionState(httpBaseUrl, bearerToken);
+}
+
+async function resolveDesktopSshWebSocketConnectionUrl(
+  wsBaseUrl: string,
+  httpBaseUrl: string,
+  bearerToken: string,
+) {
+  const issued = await getDesktopSshBridge().issueSshWebSocketToken(httpBaseUrl, bearerToken);
+  const url = new URL(wsBaseUrl, window.location.origin);
+  url.searchParams.set("wsToken", issued.token);
+  return url.toString();
+}
+
+async function prepareSavedEnvironmentRecordForConnection(
+  record: SavedEnvironmentRecord,
+  options?: { readonly issuePairingToken?: boolean; readonly nonInteractive?: boolean },
+): Promise<{
+  readonly record: SavedEnvironmentRecord;
+  readonly pairingToken: string | null;
+  readonly remotePort: number | null;
+  readonly remoteServerKind: "external" | "managed" | null;
+}> {
+  if (!record.desktopSsh) {
+    return {
+      record,
+      pairingToken: null,
+      remotePort: null,
+      remoteServerKind: null,
+    };
+  }
+
+  const bootstrap = await resolveDesktopSshEnvironmentBootstrap(record.desktopSsh, options);
+  const nextRecord: SavedEnvironmentRecord = {
+    ...record,
+    httpBaseUrl: bootstrap.httpBaseUrl,
+    wsBaseUrl: bootstrap.wsBaseUrl,
+    desktopSsh: bootstrap.target,
+  };
+
+  if (
+    nextRecord.httpBaseUrl !== record.httpBaseUrl ||
+    nextRecord.wsBaseUrl !== record.wsBaseUrl ||
+    !isDesktopSshTargetEqual(nextRecord.desktopSsh, record.desktopSsh)
+  ) {
+    await persistSavedEnvironmentRecord(nextRecord);
+    useSavedEnvironmentRegistryStore.getState().upsert(nextRecord);
+  }
+
+  return {
+    record: nextRecord,
+    pairingToken: bootstrap.pairingToken,
+    remotePort: bootstrap.remotePort ?? null,
+    remoteServerKind: bootstrap.remoteServerKind ?? null,
+  };
+}
+
+async function issueDesktopSshBearerSession(
+  record: SavedEnvironmentRecord,
+  options?: { readonly nonInteractive?: boolean },
+): Promise<{
+  readonly record: SavedEnvironmentRecord;
+  readonly bearerToken: string;
+  readonly role: AuthSessionRole | null;
+}> {
+  const registrySnapshot = snapshotSavedEnvironmentRegistry([record.environmentId]);
+  const prepared = await prepareSavedEnvironmentRecordForConnection(record, {
+    issuePairingToken: true,
+    ...(options?.nonInteractive === undefined ? {} : { nonInteractive: options.nonInteractive }),
+  });
+  if (!prepared.pairingToken) {
+    await persistSavedEnvironmentRegistryRollback(registrySnapshot);
+    throw new Error("Desktop SSH launch did not return a pairing token.");
+  }
+
+  const bearerSession = await bootstrapDesktopSshBearerSession(
+    prepared.record.httpBaseUrl,
+    prepared.pairingToken,
+  ).catch(async (error) => {
+    await persistSavedEnvironmentRegistryRollback(registrySnapshot);
+    const detail = [
+      `local ${prepared.record.httpBaseUrl}`,
+      `remote port ${prepared.remotePort ?? "unknown"}`,
+      prepared.remoteServerKind ? `remote server ${prepared.remoteServerKind}` : null,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`${message} (${detail})`);
+  });
+  const didPersistBearerToken = await writeSavedEnvironmentBearerToken(
+    prepared.record.environmentId,
+    bearerSession.sessionToken,
+  );
+  if (!didPersistBearerToken) {
+    await persistSavedEnvironmentRegistryRollback(registrySnapshot);
+    throw new Error("Unable to persist saved environment credentials.");
+  }
+
+  return {
+    record: prepared.record,
+    bearerToken: bearerSession.sessionToken,
+    role: bearerSession.role ?? null,
+  };
+}
+
+function setRuntimeConnecting(environmentId: EnvironmentId) {
+  const runtime = useSavedEnvironmentRuntimeStore.getState().byId?.[environmentId];
+  useSavedEnvironmentRuntimeStore.getState().patch(environmentId, {
+    connectionState: runtime?.lastSynchronizedAt ? "reconnecting" : "connecting",
+    connectedAt: null,
+    lastError: null,
+    lastErrorAt: null,
+  });
+}
+
+function setRuntimeReconnecting(environmentId: EnvironmentId, lastError?: string | null) {
+  useSavedEnvironmentRuntimeStore.getState().patch(environmentId, {
+    connectionState: "reconnecting",
+    connectedAt: null,
+    ...(lastError === undefined ? {} : { lastError, lastErrorAt: lastError ? isoNow() : null }),
+  });
+}
+
+function setRuntimeConnected(environmentId: EnvironmentId) {
+  const connectedAt = isoNow();
+  useSavedEnvironmentRuntimeStore.getState().patch(environmentId, {
+    connectionState: "connected",
+    authState: "authenticated",
+    connectedAt,
+    disconnectedAt: null,
+    lastSynchronizedAt: connectedAt,
+    lastError: null,
+    lastErrorAt: null,
+    serverNotRespondingSince: null,
+  });
+  noteSavedEnvironmentHealthy(environmentId);
+  useSavedEnvironmentRegistryStore.getState().markConnected(environmentId, connectedAt);
+}
+
+function setRuntimeDisconnected(environmentId: EnvironmentId, reason?: string | null) {
+  useSavedEnvironmentRuntimeStore.getState().patch(environmentId, {
+    connectionState: "disconnected",
+    connectedAt: null,
+    disconnectedAt: isoNow(),
+    ...(reason && reason.trim().length > 0
+      ? {
+          lastError: reason,
+          lastErrorAt: isoNow(),
+        }
+      : {}),
+  });
+}
+
+function setRuntimeError(environmentId: EnvironmentId, error: unknown) {
+  useSavedEnvironmentRuntimeStore.getState().patch(environmentId, {
+    connectionState: "error",
+    connectedAt: null,
+    ...getRuntimeErrorFields(error),
+  });
+}
+
+function syncProjectUiFromStore() {
+  const projects = selectProjectsAcrossEnvironments(useStore.getState());
+  const clientSettings = getClientSettings();
+  useUiStateStore.getState().syncProjects(
+    projects.map((project) => ({
+      key: derivePhysicalProjectKey(project),
+      logicalKey: deriveLogicalProjectKeyFromSettings(project, clientSettings),
+      cwd: project.cwd,
+    })),
+  );
+}
+
+function syncThreadUiFromStore() {
+  const threads = selectThreadsAcrossEnvironments(useStore.getState());
+  useUiStateStore.getState().syncThreads(
+    threads.map((thread) => ({
+      key: scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+      seedVisitedAt: thread.updatedAt ?? thread.createdAt,
+    })),
+  );
+  markPromotedDraftThreadsByRef(
+    threads.map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
+  );
+}
+
+function reconcileSnapshotDerivedState() {
+  syncProjectUiFromStore();
+  syncThreadUiFromStore();
+
+  const threads = selectThreadsAcrossEnvironments(useStore.getState());
+  const activeThreadKeys = collectActiveTerminalThreadIds({
+    snapshotThreads: threads.map((thread) => ({
+      key: scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+      deletedAt: null,
+      archivedAt: thread.archivedAt,
+    })),
+    draftThreadKeys: useComposerDraftStore.getState().listDraftThreadKeys(),
+  });
+  useTerminalStateStore.getState().removeOrphanedTerminalStates(activeThreadKeys);
+}
+
+export function shouldApplyTerminalEvent(input: {
+  serverThreadArchivedAt: string | null | undefined;
+  hasDraftThread: boolean;
+}): boolean {
+  if (input.serverThreadArchivedAt !== undefined) {
+    return input.serverThreadArchivedAt === null;
+  }
+
+  return input.hasDraftThread;
+}
+
+function applyRecoveredEventBatch(
+  events: ReadonlyArray<OrchestrationEvent>,
+  environmentId: EnvironmentId,
+) {
+  if (events.length === 0) {
+    return;
+  }
+
+  const batchEffects = deriveOrchestrationBatchEffects(events);
+  const uiEvents = coalesceOrchestrationMessageDeltas(events);
+  const needsProjectUiSync = events.some(
+    (event) =>
+      event.type === "project.created" ||
+      event.type === "project.meta-updated" ||
+      event.type === "project.deleted",
+  );
+
+  if (batchEffects.needsProviderInvalidation) {
+    needsProviderInvalidation = true;
+    void activeService?.queryInvalidationThrottler.maybeExecute();
+  }
+
+  useStore.getState().applyOrchestrationEvents(uiEvents, environmentId);
+  if (needsProjectUiSync) {
+    const projects = selectProjectsAcrossEnvironments(useStore.getState());
+    const clientSettings = getClientSettings();
+    useUiStateStore.getState().syncProjects(
+      projects.map((project) => ({
+        key: derivePhysicalProjectKey(project),
+        logicalKey: deriveLogicalProjectKeyFromSettings(project, clientSettings),
+        cwd: project.cwd,
+      })),
+    );
+  }
+
+  const needsThreadUiSync = events.some(
+    (event) => event.type === "thread.created" || event.type === "thread.deleted",
+  );
+  if (needsThreadUiSync) {
+    const threads = selectThreadsAcrossEnvironments(useStore.getState());
+    useUiStateStore.getState().syncThreads(
+      threads.map((thread) => ({
+        key: scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+        seedVisitedAt: thread.updatedAt ?? thread.createdAt,
+      })),
+    );
+  }
+
+  const draftStore = useComposerDraftStore.getState();
+  for (const threadId of batchEffects.promoteDraftThreadIds) {
+    markPromotedDraftThreadByRef(scopeThreadRef(environmentId, threadId));
+  }
+  for (const threadId of batchEffects.clearDeletedThreadIds) {
+    draftStore.clearDraftThread(scopeThreadRef(environmentId, threadId));
+    useUiStateStore
+      .getState()
+      .clearThreadUi(scopedThreadKey(scopeThreadRef(environmentId, threadId)));
+  }
+  for (const event of events) {
+    if (event.type === "project.deleted") {
+      draftStore.clearProjectDraftThreadId(scopeProjectRef(environmentId, event.payload.projectId));
+    }
+  }
+  for (const threadId of batchEffects.removeTerminalStateThreadIds) {
+    useTerminalStateStore.getState().removeTerminalState(scopeThreadRef(environmentId, threadId));
+  }
+
+  reconcileThreadDetailSubscriptionEvictionForEnvironment(environmentId);
+}
+
+export function applyEnvironmentThreadDetailEvent(
+  event: OrchestrationEvent,
+  environmentId: EnvironmentId,
+) {
+  applyRecoveredEventBatch([event], environmentId);
+}
+
+function applyShellEvent(event: OrchestrationShellStreamEvent, environmentId: EnvironmentId) {
+  if (
+    !shouldApplyProjectionEvent({
+      current: readLastAppliedProjectionVersion(environmentId),
+      sequence: event.sequence,
+    })
+  ) {
+    return;
+  }
+
+  const threadId =
+    event.kind === "thread-upserted"
+      ? event.thread.id
+      : event.kind === "thread-removed"
+        ? event.threadId
+        : null;
+  const threadRef = threadId ? scopeThreadRef(environmentId, threadId) : null;
+  const previousThread = threadRef ? selectThreadByRef(useStore.getState(), threadRef) : undefined;
+
+  // Read marks first: a summary built below then already has the server readAt,
+  // so a read-state-only upsert leaves the app store untouched.
+  if (event.kind === "thread-upserted") mergeServerThreadReadState(environmentId, [event.thread]);
+  const stateBefore = useStore.getState();
+  stateBefore.applyShellEvent(event, environmentId);
+  markAppliedProjectionEvent(environmentId, event.sequence);
+  // Fire-after-commit: наблюдатели (мост панельных плагинов) видят уже
+  // применённое событие и ничего не блокируют.
+  publishShellEvent({
+    event,
+    environmentId,
+    removedThreadProjectId: previousThread?.projectId ?? null,
+  });
+  if (event.kind === "thread-upserted" && useStore.getState() === stateBefore) {
+    // Nothing the app renders changed — typically only the server read mark
+    // moved (often our own thread.visit coming back). Stop: the UI syncs and
+    // subscription upkeep below re-rendered the sidebar and the open chat for
+    // nothing (bench 29.10, +2 commits per opened chat).
+    return;
+  }
+
+  switch (event.kind) {
+    case "project-upserted":
+    case "project-removed":
+      syncProjectUiFromStore();
+      return;
+    case "thread-upserted":
+      syncThreadUiFromStore();
+      if (!previousThread && threadRef) {
+        markPromotedDraftThreadByRef(threadRef);
+      }
+      if (previousThread?.archivedAt === null && event.thread.archivedAt !== null && threadRef) {
+        useTerminalStateStore.getState().removeTerminalState(threadRef);
+      }
+      reconcileThreadDetailSubscriptionEvictionForThread(environmentId, event.thread.id);
+      evictIdleThreadDetailSubscriptionsToCapacity();
+      return;
+    case "thread-removed":
+      if (threadRef) {
+        disposeThreadDetailSubscriptionByKey(scopedThreadKey(threadRef));
+        useComposerDraftStore.getState().clearDraftThread(threadRef);
+        useQueuedMessageStore.getState().clearThread(scopedThreadKey(threadRef));
+        useUiStateStore.getState().clearThreadUi(scopedThreadKey(threadRef));
+        useTerminalStateStore.getState().removeTerminalState(threadRef);
+      }
+      syncThreadUiFromStore();
+      return;
+  }
+}
+
+function createEnvironmentConnectionHandlers() {
+  installThreadReadStateSync();
+  return {
+    applyShellEvent,
+    readShellResumeCursor: (environmentId: EnvironmentId) => {
+      const version = readLastAppliedProjectionVersion(environmentId);
+      return version !== null && version.sequence > 0 ? version.sequence : null;
+    },
+    markShellResumed: (sequence: number, environmentId: EnvironmentId) => {
+      markAppliedProjectionEvent(environmentId, sequence);
+      reconcileThreadDetailSubscriptionEvictionForEnvironment(environmentId);
+    },
+    syncShellSnapshot: (snapshot: OrchestrationShellSnapshot, environmentId: EnvironmentId) => {
+      if (
+        !shouldApplyProjectionSnapshot({
+          current: readLastAppliedProjectionVersion(environmentId),
+          next: snapshot,
+        })
+      ) {
+        return;
+      }
+
+      mergeServerThreadReadState(environmentId, snapshot.threads);
+      useStore.getState().syncServerShellSnapshot(snapshot, environmentId);
+      markAppliedProjectionSnapshot(environmentId, snapshot);
+      reconcileThreadDetailSubscriptionsForEnvironment(
+        environmentId,
+        snapshot.threads.map((thread) => thread.id),
+      );
+      reconcileThreadDetailSubscriptionEvictionForEnvironment(environmentId);
+      reconcileSnapshotDerivedState();
+    },
+    applyTerminalEvent: (event: TerminalEvent, environmentId: EnvironmentId) => {
+      const threadRef = scopeThreadRef(environmentId, ThreadId.make(event.threadId));
+      const serverThread = selectThreadByRef(useStore.getState(), threadRef);
+      const hasDraftThread =
+        useComposerDraftStore.getState().getDraftThreadByRef(threadRef) !== null;
+      if (
+        !shouldApplyTerminalEvent({
+          serverThreadArchivedAt: serverThread?.archivedAt,
+          hasDraftThread,
+        })
+      ) {
+        return;
+      }
+      useTerminalStateStore.getState().applyTerminalEvent(threadRef, event);
+    },
+  };
+}
+
+function createPrimaryEnvironmentClient(
+  knownEnvironment: ReturnType<typeof getPrimaryKnownEnvironment>,
+) {
+  const wsBaseUrl = getKnownEnvironmentWsBaseUrl(knownEnvironment);
+  if (!wsBaseUrl) {
+    throw new Error(
+      `Unable to resolve websocket URL for ${knownEnvironment?.label ?? "primary environment"}.`,
+    );
+  }
+  const connectionLabel = knownEnvironment?.label ?? null;
+
+  return createWsRpcClient(
+    new WsTransport(
+      // Economy mode: while the computer sleeps and the person is away, wait
+      // here instead of dialing — a reconnect would wake it (economyGate.ts).
+      async () => {
+        await waitEconomyGate(PRIMARY_GATE_KEY);
+        return wsBaseUrl;
+      },
+      {
+        getConnectionLabel: () => connectionLabel,
+        getVersionMismatchHint: () =>
+          resolveServerConfigVersionMismatch(getServerConfig())?.hint ?? null,
+        // The raw socket can be open while shell/thread subscriptions are still
+        // stale. The environment connection marks it connected after snapshot.
+        markConnectedOnOpen: false,
+      },
+    ),
+  );
+}
+
+function createSavedEnvironmentClient(
+  environmentId: EnvironmentId,
+  bearerToken: string,
+): WsRpcClient {
+  useSavedEnvironmentRuntimeStore.getState().ensure(environmentId);
+
+  return createWsRpcClient(
+    new WsTransport(
+      async () => {
+        await waitEconomyGate(environmentId);
+        await waitBackgroundComputerAwake(environmentId, () =>
+          getSavedEnvironmentRecord(environmentId),
+        );
+        const blocked = getSelfHealNeedsAttention(environmentId);
+        if (blocked) {
+          throw new Error(blocked.message);
+        }
+        const record = getSavedEnvironmentRecord(environmentId);
+        if (!record) {
+          throw new Error(`Saved environment ${environmentId} not found.`);
+        }
+        try {
+          return record.desktopSsh
+            ? await resolveDesktopSshWebSocketConnectionUrl(
+                record.wsBaseUrl,
+                record.httpBaseUrl,
+                bearerToken,
+              )
+            : await resolveRemoteWebSocketConnectionUrl({
+                wsBaseUrl: record.wsBaseUrl,
+                httpBaseUrl: record.httpBaseUrl,
+                bearerToken,
+              });
+        } catch (error) {
+          // The daemon refused the stored session itself: remember it, so the
+          // heal run below renews the access instead of retrying this token.
+          if (
+            !record.desktopSsh &&
+            isRemoteEnvironmentAuthHttpError(error) &&
+            error.status === 401
+          ) {
+            rejectedSavedCredentials.add(environmentId);
+          }
+          // A ws token that cannot be issued usually means the forwarded port
+          // is dead — WS-level retries cannot fix that. Escalate to the full
+          // heal path (re-ensures the tunnel) and keep the failure visible —
+          // unless the failure is permanent (auth endpoint gone, address
+          // gone): then automatic retries stop until a manual reconnect.
+          if (!noteSavedEnvironmentFailure(environmentId, error)) {
+            void healSavedEnvironment(environmentId, "ws-token-issue-failed");
+          }
+          throw error;
+        }
+      },
+      {
+        getConnectionLabel: () => getSavedEnvironmentRecord(environmentId)?.label ?? null,
+        getVersionMismatchHint: () =>
+          resolveServerConfigVersionMismatch(
+            useSavedEnvironmentRuntimeStore.getState().byId[environmentId]?.serverConfig,
+          )?.hint ?? null,
+        // Saved environments expose per-environment runtime state. Letting
+        // them mutate the global atom makes one remote socket masquerade as
+        // the primary connection (or disconnect it).
+        trackGlobalConnectionState: false,
+        onAttempt: () => {
+          setRuntimeConnecting(environmentId);
+        },
+        onError: (message: string) => {
+          const mismatch = resolveServerConfigVersionMismatch(
+            useSavedEnvironmentRuntimeStore.getState().byId[environmentId]?.serverConfig,
+          );
+          useSavedEnvironmentRuntimeStore.getState().patch(environmentId, {
+            connectionState: "error",
+            connectedAt: null,
+            lastError: appendVersionMismatchHint(message, mismatch),
+            lastErrorAt: isoNow(),
+          });
+        },
+        onHeartbeatTimeout: () => {
+          const mismatch = resolveServerConfigVersionMismatch(
+            useSavedEnvironmentRuntimeStore.getState().byId[environmentId]?.serverConfig,
+          );
+          useSavedEnvironmentRuntimeStore.getState().patch(environmentId, {
+            connectionState: "error",
+            connectedAt: null,
+            lastError: appendVersionMismatchHint("WebSocket heartbeat timed out.", mismatch),
+            lastErrorAt: isoNow(),
+          });
+        },
+        onClose: (
+          details: { readonly code: number; readonly reason: string },
+          context: WsProtocolCloseContext,
+        ) => {
+          if (context.intentional) {
+            return;
+          }
+          setRuntimeDisconnected(
+            environmentId,
+            appendVersionMismatchHint(
+              details.reason,
+              resolveServerConfigVersionMismatch(
+                useSavedEnvironmentRuntimeStore.getState().byId[environmentId]?.serverConfig,
+              ),
+            ),
+          );
+        },
+      },
+      {
+        onRecoveryFailed: (consecutiveFailures) => {
+          // WS-level recovery keeps failing: after three dead attempts assume
+          // the transport target itself is gone and escalate to a full heal.
+          if (consecutiveFailures >= 3) {
+            void healSavedEnvironment(environmentId, "transport-recovery-failed");
+          }
+        },
+      },
+    ),
+  );
+}
+
+async function refreshSavedEnvironmentMetadata(
+  environmentId: EnvironmentId,
+  bearerToken: string,
+  client: WsRpcClient,
+  roleHint?: AuthSessionRole | null,
+  configHint?: ServerConfig | null,
+): Promise<{ readonly role: AuthSessionRole | null }> {
+  const record = getSavedEnvironmentRecord(environmentId);
+  if (!record) {
+    throw new Error(`Saved environment ${environmentId} not found.`);
+  }
+
+  const [configResult, sessionResult] = await Promise.allSettled([
+    configHint ? Promise.resolve(configHint) : client.server.getConfig(),
+    record.desktopSsh
+      ? fetchDesktopSshSessionState(record.httpBaseUrl, bearerToken)
+      : fetchRemoteSessionState({
+          httpBaseUrl: record.httpBaseUrl,
+          bearerToken,
+        }),
+  ]);
+  // Prefer the HTTP/auth/unreachable error from the session check over a generic
+  // TransportConnectionLostError so self-heal can classify 404/CORS/401 cleanly.
+  if (sessionResult.status === "rejected") {
+    throw sessionResult.reason;
+  }
+  if (configResult.status === "rejected") {
+    throw configResult.reason;
+  }
+  const serverConfig = configResult.value;
+  const sessionState = sessionResult.value;
+
+  const role = sessionState.authenticated ? (sessionState.role ?? roleHint ?? null) : null;
+  useSavedEnvironmentRuntimeStore.getState().patch(record.environmentId, {
+    authState: sessionState.authenticated ? "authenticated" : "requires-auth",
+    descriptor: serverConfig.environment,
+    serverConfig,
+    role,
+  });
+  useSavedEnvironmentRegistryStore
+    .getState()
+    .rename(record.environmentId, serverConfig.environment.label);
+  return { role };
+}
+
+function registerConnection(connection: EnvironmentConnection): EnvironmentConnection {
+  const existing = environmentConnections.get(connection.environmentId);
+  if (existing && existing !== connection) {
+    throw new Error(`Environment ${connection.environmentId} already has an active connection.`);
+  }
+  environmentConnections.set(connection.environmentId, connection);
+  attachThreadDetailSubscriptionsForEnvironment(connection.environmentId);
+  emitEnvironmentConnectionRegistryChange();
+  return connection;
+}
+
+async function removeConnection(environmentId: EnvironmentId): Promise<boolean> {
+  const connection = environmentConnections.get(environmentId);
+  if (!connection) {
+    return false;
+  }
+
+  // The applied version is kept: the store still holds this environment's
+  // data, so the replacement connection resumes from it instead of
+  // re-downloading every chat. It is dropped with the data
+  // (removeSavedEnvironment).
+  environmentConnections.delete(environmentId);
+  emitEnvironmentConnectionRegistryChange();
+  detachThreadDetailSubscriptionsForEnvironment(environmentId);
+  await connection.dispose();
+  return true;
+}
+
+function createPrimaryEnvironmentConnection(): EnvironmentConnection {
+  const knownEnvironment = getPrimaryKnownEnvironment();
+  if (!knownEnvironment?.environmentId) {
+    throw new Error("Unable to resolve the primary environment.");
+  }
+
+  const existing = environmentConnections.get(knownEnvironment.environmentId);
+  if (existing) {
+    return existing;
+  }
+
+  return registerConnection(
+    createEnvironmentConnection({
+      kind: "primary",
+      knownEnvironment,
+      client: createPrimaryEnvironmentClient(knownEnvironment),
+      onSynchronized: () => {
+        const mismatch = resolveServerConfigVersionMismatch(getServerConfig());
+        recordWsConnectionOpened({
+          connectionLabel: knownEnvironment.label,
+          versionMismatchHint: mismatch?.hint ?? null,
+        });
+      },
+      ...createEnvironmentConnectionHandlers(),
+    }),
+  );
+}
+
+function maybeCreatePrimaryEnvironmentConnection(): EnvironmentConnection | null {
+  return getPrimaryKnownEnvironment()?.environmentId ? createPrimaryEnvironmentConnection() : null;
+}
+
+async function ensureSavedEnvironmentConnection(
+  record: SavedEnvironmentRecord,
+  options?: {
+    readonly client?: WsRpcClient;
+    readonly bearerToken?: string;
+    readonly role?: AuthSessionRole | null;
+    readonly serverConfig?: ServerConfig | null;
+    /**
+     * Set once we have already traded a client-only session for a fresh one,
+     * so a daemon that keeps handing out client sessions loops at most once.
+     */
+    readonly didRetryForOwnerRole?: boolean;
+  },
+): Promise<EnvironmentConnection> {
+  const existing = environmentConnections.get(record.environmentId);
+  if (existing) {
+    return existing;
+  }
+
+  const pending = pendingSavedEnvironmentConnections.get(record.environmentId);
+  if (pending) {
+    return pending.promise;
+  }
+
+  const pendingEntry: PendingSavedEnvironmentConnection = {
+    cancelled: false,
+    promise: Promise.resolve().then(async () => {
+      // A background computer is never woken by its own connection. A fresh
+      // pairing (a bearer token in hand) just heard from it.
+      if (
+        record.autoConnected === true &&
+        options?.bearerToken === undefined &&
+        !(await backgroundComputerMayDial(record))
+      ) {
+        setRuntimeDisconnected(record.environmentId);
+        throw new SavedEnvironmentConnectionCancelledError(record.environmentId);
+      }
+      let activeRecord = record;
+      let roleHint = options?.role ?? null;
+      let bearerToken =
+        options?.bearerToken ?? (await readSavedEnvironmentBearerToken(record.environmentId));
+      if (!bearerToken) {
+        if (record.desktopSsh) {
+          const issued = await issueDesktopSshBearerSession(record);
+          activeRecord = issued.record;
+          bearerToken = issued.bearerToken;
+          roleHint = issued.role;
+        } else {
+          useSavedEnvironmentRuntimeStore.getState().patch(record.environmentId, {
+            authState: "requires-auth",
+            role: null,
+            connectionState: "disconnected",
+            lastError: "Saved environment is missing its saved credential. Pair it again.",
+            lastErrorAt: isoNow(),
+          });
+          throw new SavedEnvironmentAccessExpiredError(
+            "Saved environment is missing its saved credential.",
+          );
+        }
+      } else {
+        const prepared = await prepareSavedEnvironmentRecordForConnection(record);
+        activeRecord = prepared.record;
+      }
+
+      const activeBearerToken = bearerToken;
+      const client =
+        options?.client ??
+        createSavedEnvironmentClient(activeRecord.environmentId, activeBearerToken);
+      const initialConfigSnapshot = createDeferredPromise<ServerConfig>();
+      const knownEnvironment = createKnownEnvironment({
+        id: activeRecord.environmentId,
+        label: activeRecord.label,
+        source: "manual",
+        target: {
+          httpBaseUrl: activeRecord.httpBaseUrl,
+          wsBaseUrl: activeRecord.wsBaseUrl,
+        },
+      });
+      const connection = createEnvironmentConnection({
+        kind: "saved",
+        knownEnvironment: {
+          ...knownEnvironment,
+          environmentId: activeRecord.environmentId,
+        },
+        client,
+        refreshMetadata: async () => {
+          await refreshSavedEnvironmentMetadata(
+            activeRecord.environmentId,
+            activeBearerToken,
+            client,
+          );
+        },
+        onConfigSnapshot: (config) => {
+          initialConfigSnapshot.resolve(config);
+          useSavedEnvironmentRuntimeStore.getState().patch(activeRecord.environmentId, {
+            descriptor: config.environment,
+            serverConfig: config,
+          });
+        },
+        onConfigEvent: (event) => {
+          const runtimeStore = useSavedEnvironmentRuntimeStore.getState();
+          const current = runtimeStore.byId?.[activeRecord.environmentId]?.serverConfig;
+          if (!current) return;
+          if (event.type === "providerStatuses") {
+            runtimeStore.patch(activeRecord.environmentId, {
+              serverConfig: { ...current, providers: event.payload.providers },
+            });
+          } else if (event.type === "settingsUpdated") {
+            runtimeStore.patch(activeRecord.environmentId, {
+              serverConfig: { ...current, settings: event.payload.settings },
+            });
+          } else if (event.type === "keybindingsUpdated") {
+            runtimeStore.patch(activeRecord.environmentId, {
+              serverConfig: {
+                ...current,
+                keybindings: event.payload.keybindings,
+                issues: event.payload.issues,
+              },
+            });
+          }
+        },
+        onWelcome: (payload) => {
+          useSavedEnvironmentRuntimeStore.getState().patch(activeRecord.environmentId, {
+            descriptor: payload.environment,
+          });
+        },
+        onSynchronizing: () => {
+          setRuntimeReconnecting(activeRecord.environmentId);
+        },
+        onSynchronized: () => {
+          setRuntimeConnected(activeRecord.environmentId);
+        },
+        ...createEnvironmentConnectionHandlers(),
+      });
+
+      try {
+        try {
+          const initialServerConfig =
+            options?.serverConfig ??
+            (await waitForConfigSnapshot(
+              initialConfigSnapshot.promise,
+              INITIAL_SERVER_CONFIG_SNAPSHOT_WAIT_MS,
+            ));
+          const refreshed = await refreshSavedEnvironmentMetadata(
+            activeRecord.environmentId,
+            activeBearerToken,
+            client,
+            roleHint,
+            initialServerConfig,
+          );
+
+          // A stored session predating the owner-role pairing fix reads fine
+          // but is refused by every manager and orchestration route. Trade it
+          // for a fresh one instead of letting settings writes fail with 403.
+          if (
+            refreshed.role !== "owner" &&
+            activeRecord.desktopSsh &&
+            !options?.didRetryForOwnerRole
+          ) {
+            const upgradedRecord = activeRecord;
+            await removeSavedEnvironmentBearerToken(upgradedRecord.environmentId);
+            const issued = await issueDesktopSshBearerSession(upgradedRecord);
+            await connection.dispose().catch(() => undefined);
+            pendingSavedEnvironmentConnections.delete(upgradedRecord.environmentId);
+            return await ensureSavedEnvironmentConnection(issued.record, {
+              bearerToken: issued.bearerToken,
+              role: issued.role,
+              serverConfig: options?.serverConfig ?? null,
+              didRetryForOwnerRole: true,
+            });
+          }
+        } catch (error) {
+          const isAuthError = activeRecord.desktopSsh
+            ? isSshHttpAuthError(error, 401)
+            : isRemoteEnvironmentAuthHttpError(error) && error.status === 401;
+          if (!isAuthError) {
+            throw error;
+          }
+          if (!activeRecord.desktopSsh) {
+            await removeSavedEnvironmentBearerToken(activeRecord.environmentId);
+            rejectedSavedCredentials.add(activeRecord.environmentId);
+            throw new SavedEnvironmentAccessExpiredError(
+              "Saved environment credential expired. Pair it again.",
+              { cause: error },
+            );
+          }
+
+          const issued = await issueDesktopSshBearerSession(activeRecord);
+          activeRecord = issued.record;
+          bearerToken = issued.bearerToken;
+          roleHint = issued.role;
+          await connection.dispose().catch(() => undefined);
+          pendingSavedEnvironmentConnections.delete(activeRecord.environmentId);
+          return await ensureSavedEnvironmentConnection(activeRecord, {
+            bearerToken,
+            role: roleHint,
+            serverConfig: options?.serverConfig ?? null,
+          });
+        }
+        if (
+          pendingEntry.cancelled ||
+          pendingSavedEnvironmentConnections.get(activeRecord.environmentId) !== pendingEntry
+        ) {
+          await connection.dispose().catch(() => undefined);
+          throw new SavedEnvironmentConnectionCancelledError(activeRecord.environmentId);
+        }
+        registerConnection(connection);
+        return connection;
+      } catch (error) {
+        if (error instanceof SavedEnvironmentConnectionCancelledError) {
+          throw error;
+        }
+        setRuntimeError(activeRecord.environmentId, error);
+        const removed = await removeConnection(activeRecord.environmentId).catch(() => false);
+        if (!removed) {
+          await connection.dispose().catch(() => undefined);
+        }
+        throw error;
+      }
+    }),
+  };
+
+  pendingSavedEnvironmentConnections.set(record.environmentId, pendingEntry);
+  return await pendingEntry.promise.finally(() => {
+    if (pendingSavedEnvironmentConnections.get(record.environmentId) === pendingEntry) {
+      pendingSavedEnvironmentConnections.delete(record.environmentId);
+    }
+  });
+}
+
+async function syncSavedEnvironmentConnections(
+  records: ReadonlyArray<SavedEnvironmentRecord>,
+): Promise<void> {
+  const expectedEnvironmentIds = new Set(records.map((record) => record.environmentId));
+  const staleEnvironmentIds = [...environmentConnections.values()]
+    .filter((connection) => connection.kind === "saved")
+    .map((connection) => connection.environmentId)
+    .filter((environmentId) => !expectedEnvironmentIds.has(environmentId));
+
+  await Promise.all(
+    staleEnvironmentIds.map((environmentId) => disconnectSavedEnvironment(environmentId)),
+  );
+  await Promise.all(
+    records
+      // Stopped for a permanent failure: only a manual reconnect retries.
+      .filter((record) => getSelfHealNeedsAttention(record.environmentId) === null)
+      .map((record) =>
+        ensureSavedEnvironmentConnection(record).catch((error) => {
+          if (
+            record.unoBoxId !== undefined &&
+            isSavedCredentialRejected(record.environmentId, error)
+          ) {
+            return recoverRejectedSavedCredential(record, error, { interactive: false }).catch(
+              () => undefined,
+            );
+          }
+          return undefined;
+        }),
+      ),
+  );
+}
+
+function stopActiveService() {
+  activeService?.stop();
+  activeService = null;
+}
+
+export type BrowserResumeAction = "skip" | "probe" | "reconnect" | "heal";
+
+/**
+ * What a browser resume (visibilitychange / pageshow) does to one connection.
+ * A socket with recent inbound traffic is never touched: on a slow link a
+ * forced reconnect costs a full resync and was itself a reconnect trigger.
+ * After a long background stretch a quiet socket is probed, and reconnected
+ * only if the probe gets no answer.
+ */
+export function decideBrowserResumeAction(input: {
+  readonly kind: "primary" | "saved";
+  readonly savedRuntimeState: string | null | undefined;
+  readonly transportHealthy: boolean;
+  readonly hasRecentInbound: boolean;
+  readonly longBackground: boolean;
+}): BrowserResumeAction {
+  // Saved environments that are not connected need the full heal path (it
+  // re-ensures a possibly dead ssh tunnel); a bare WS reconnect against a
+  // dead forwarded port would spin forever.
+  if (input.kind === "saved" && input.savedRuntimeState !== "connected") {
+    return "heal";
+  }
+  if (!input.transportHealthy) {
+    return "reconnect";
+  }
+  if (input.hasRecentInbound) {
+    return "skip";
+  }
+  return input.longBackground ? "probe" : "skip";
+}
+
+function recoverConnectionAfterBrowserResume(
+  connection: EnvironmentConnection,
+  reason: string,
+): void {
+  if (connection.kind === "saved") {
+    void healSavedEnvironment(connection.environmentId, `browser-resume:${reason}`, {
+      immediate: true,
+    });
+    return;
+  }
+  void connection.reconnect().catch((error) => {
+    console.warn("Environment reconnect after browser resume failed", {
+      environmentId: connection.environmentId,
+      reason,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  });
+}
+
+function reconnectEnvironmentConnectionsAfterBrowserResume(
+  reason: string,
+  options: { readonly longBackground: boolean; readonly savedOnly?: boolean },
+): void {
+  const now = Date.now();
+  if (now - lastBrowserResumeReconnectAt < BROWSER_RESUME_RECONNECT_COOLDOWN_MS) {
+    return;
+  }
+  lastBrowserResumeReconnectAt = now;
+
+  for (const connection of environmentConnections.values()) {
+    if (options.savedOnly && connection.kind !== "saved") {
+      continue;
+    }
+    const action = decideBrowserResumeAction({
+      kind: connection.kind,
+      savedRuntimeState:
+        connection.kind === "saved"
+          ? useSavedEnvironmentRuntimeStore.getState().byId[connection.environmentId]
+              ?.connectionState
+          : null,
+      transportHealthy: connection.isConnectionHealthy(),
+      hasRecentInbound: connection.hasRecentInbound(),
+      longBackground: options.longBackground,
+    });
+    switch (action) {
+      case "skip":
+        break;
+      case "heal":
+      case "reconnect":
+        // Only this (down) connection retries now; the self-heal backoff
+        // ladders of every other environment are left alone.
+        recoverConnectionAfterBrowserResume(connection, reason);
+        break;
+      case "probe":
+        void connection.probeLiveness().then((alive) => {
+          if (alive || environmentConnections.get(connection.environmentId) !== connection) {
+            return;
+          }
+          recoverConnectionAfterBrowserResume(connection, `${reason}:probe-failed`);
+        });
+        break;
+    }
+  }
+}
+
+function findSavedEnvironmentIdBySshTarget(
+  target: DesktopSshEnvironmentTarget,
+): EnvironmentId | null {
+  for (const record of listSavedEnvironmentRecords()) {
+    if (record.desktopSsh && isDesktopSshTargetEqual(record.desktopSsh, target)) {
+      return record.environmentId;
+    }
+  }
+  return null;
+}
+
+/**
+ * Desktop tunnel supervisor events are the push-based primary trigger for
+ * self-healing: the desktop already respawned (or gave up on) the tunnel, the
+ * renderer just has to follow — refresh persisted ports and reconnect the WS.
+ */
+function subscribeDesktopSshTunnelState(): () => void {
+  if (typeof window === "undefined") {
+    return NOOP;
+  }
+  const bridge = window.desktopBridge;
+  if (!bridge?.onSshTunnelState) {
+    return NOOP;
+  }
+
+  return bridge.onSshTunnelState((state: DesktopSshTunnelState) => {
+    const environmentId = findSavedEnvironmentIdBySshTarget(state.target);
+    if (!environmentId) {
+      return;
+    }
+    switch (state.state) {
+      case "reconnecting":
+        setRuntimeReconnecting(environmentId, state.error);
+        break;
+      case "down":
+        // Entry closed on the desktop side (disconnect or teardown); the
+        // disconnect flow already updates runtime state. Nothing to heal.
+        break;
+      case "auth-required":
+        markSelfHealAuthRequired(environmentId);
+        useSavedEnvironmentRuntimeStore.getState().patch(environmentId, {
+          connectionState: "error",
+          lastError: "SSH authentication is required. Reconnect manually to enter the password.",
+          lastErrorAt: isoNow(),
+        });
+        break;
+      case "up":
+        void healSavedEnvironment(environmentId, "tunnel-up", { immediate: true });
+        break;
+    }
+  });
+}
+
+function subscribeBrowserResumeReconnects(): () => void {
+  if (typeof document === "undefined" || typeof window === "undefined") {
+    return NOOP;
+  }
+
+  const handleVisibilityChange = () => {
+    if (document.visibilityState === "hidden") {
+      lastBrowserHiddenAt = Date.now();
+      return;
+    }
+    if (document.visibilityState === "visible" && lastBrowserHiddenAt !== null) {
+      const hiddenDurationMs = Date.now() - lastBrowserHiddenAt;
+      lastBrowserHiddenAt = null;
+      reconnectEnvironmentConnectionsAfterBrowserResume("visibilitychange", {
+        longBackground: hiddenDurationMs >= BROWSER_RESUME_PROBE_AFTER_MS,
+      });
+    }
+  };
+
+  const handlePageShow = (event: PageTransitionEvent) => {
+    if (event.persisted || lastBrowserHiddenAt !== null) {
+      const hiddenDurationMs =
+        lastBrowserHiddenAt === null ? 0 : Math.max(0, Date.now() - lastBrowserHiddenAt);
+      lastBrowserHiddenAt = null;
+      reconnectEnvironmentConnectionsAfterBrowserResume("pageshow", {
+        longBackground: event.persisted || hiddenDurationMs >= BROWSER_RESUME_PROBE_AFTER_MS,
+      });
+    }
+  };
+
+  // The network came back (Wi-Fi switch, VPN, laptop off a dead hotspot):
+  // sockets opened on the old network may look alive but are dead, and saved
+  // environments may be sitting in a long self-heal backoff. Upstream t3code
+  // 990bb0b689 (idea: no dead time on the path back to reachability).
+  // Goes through the same decision as a long background stretch (0.0.163):
+  // a down saved computer heals now (immediate, skips its backoff), a quiet
+  // one is probed and reconnected only if the probe gets no answer, and one
+  // with recent traffic is left alone - no forced reconnect storm on a slow
+  // link. A local (primary) socket is untouched: the network change does not
+  // affect 127.0.0.1, and WebSocketConnectionSurface handles it when down.
+  const handleOnline = () => {
+    reconnectEnvironmentConnectionsAfterBrowserResume("online", {
+      longBackground: true,
+      savedOnly: true,
+    });
+  };
+
+  document.addEventListener("visibilitychange", handleVisibilityChange);
+  window.addEventListener("pageshow", handlePageShow);
+  window.addEventListener("online", handleOnline);
+  return () => {
+    document.removeEventListener("visibilitychange", handleVisibilityChange);
+    window.removeEventListener("pageshow", handlePageShow);
+    window.removeEventListener("online", handleOnline);
+  };
+}
+
+export function subscribeEnvironmentConnections(listener: () => void): () => void {
+  environmentConnectionListeners.add(listener);
+  return () => {
+    environmentConnectionListeners.delete(listener);
+  };
+}
+
+export function listEnvironmentConnections(): ReadonlyArray<EnvironmentConnection> {
+  return [...environmentConnections.values()];
+}
+
+export function readEnvironmentConnection(
+  environmentId: EnvironmentId,
+): EnvironmentConnection | null {
+  return environmentConnections.get(environmentId) ?? null;
+}
+
+export function requireEnvironmentConnection(environmentId: EnvironmentId): EnvironmentConnection {
+  const connection = readEnvironmentConnection(environmentId);
+  if (!connection) {
+    throw new Error(`No websocket client registered for environment ${environmentId}.`);
+  }
+  return connection;
+}
+
+export function getPrimaryEnvironmentConnection(): EnvironmentConnection {
+  return createPrimaryEnvironmentConnection();
+}
+
+export async function disconnectSavedEnvironment(environmentId: EnvironmentId): Promise<void> {
+  const record = getSavedEnvironmentRecord(environmentId);
+  const pendingConnection = pendingSavedEnvironmentConnections.get(environmentId);
+  if (pendingConnection) {
+    pendingConnection.cancelled = true;
+    pendingSavedEnvironmentConnections.delete(environmentId);
+  }
+  const connection = environmentConnections.get(environmentId);
+
+  if (connection?.kind === "saved") {
+    await removeConnection(environmentId).catch(() => false);
+  }
+  setRuntimeDisconnected(environmentId);
+
+  if (record?.desktopSsh && typeof window !== "undefined") {
+    await window.desktopBridge?.disconnectSshEnvironment(record.desktopSsh);
+    await removeSavedEnvironmentBearerToken(environmentId);
+  }
+}
+
+function isSavedCredentialRejected(environmentId: EnvironmentId, error: unknown): boolean {
+  return (
+    rejectedSavedCredentials.has(environmentId) ||
+    isSavedEnvironmentAccessExpiredError(error) ||
+    (isRemoteEnvironmentAuthHttpError(error) && error.status === 401)
+  );
+}
+
+function describeRenewFailure(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.trim() || "unknown error";
+}
+
+/**
+ * Pairs a cloud computer again through the Uno account: the account's daemon
+ * (the primary environment) mints a one-time link, and pairing with it stores
+ * a fresh session and reconnects. Same steps as the Connect button, minus the
+ * wake — a computer that just answered "session expired" is awake.
+ */
+function renewUnoBoxAccess(record: SavedEnvironmentRecord, unoBoxId: number): Promise<void> {
+  const pending = pendingUnoBoxAccessRenewals.get(record.environmentId);
+  if (pending) {
+    return pending;
+  }
+  const run = (async () => {
+    const link = await (async () => {
+      if (accountTransport() !== "none") {
+        try {
+          return await interfaceUnoCloud.connectBox({ boxId: unoBoxId });
+        } catch (accountError) {
+          const primary = maybeCreatePrimaryEnvironmentConnection();
+          if (!primary) throw accountError;
+          return primary.client.unoCloud.connectBox({ boxId: unoBoxId });
+        }
+      }
+      const primary = maybeCreatePrimaryEnvironmentConnection();
+      if (!primary) {
+        throw new Error("No Uno account connection is available to renew the access.");
+      }
+      return primary.client.unoCloud.connectBox({ boxId: unoBoxId });
+    })();
+    // An attempt still in flight holds the refused session; pairing must not
+    // join it.
+    const stalePending = pendingSavedEnvironmentConnections.get(record.environmentId);
+    if (stalePending) {
+      stalePending.cancelled = true;
+      pendingSavedEnvironmentConnections.delete(record.environmentId);
+    }
+    const renewed = await addSavedEnvironment({
+      label: record.label,
+      pairingUrl: link.url,
+      unoBoxId,
+      background: record.autoConnected === true,
+    });
+    // A computer rebuilt from an image answers under a new id: the old record
+    // can never connect again, so it goes the way a replaced ssh record does.
+    if (renewed.environmentId !== record.environmentId) {
+      await removeSavedEnvironment(record.environmentId);
+    }
+  })().finally(() => {
+    if (pendingUnoBoxAccessRenewals.get(record.environmentId) === run) {
+      pendingUnoBoxAccessRenewals.delete(record.environmentId);
+    }
+  });
+  pendingUnoBoxAccessRenewals.set(record.environmentId, run);
+  return run;
+}
+
+/**
+ * A saved session lives 30 days on the daemon and is then refused for good.
+ * For a cloud computer the Uno account can simply issue a new one, so the
+ * person never has to remove the computer and connect it again. Returns true
+ * when the access was renewed and the environment is connected. Throws
+ * `SavedEnvironmentAccessExpiredError` when nothing more can be done without
+ * the person, which stops automatic retries (see selfHeal).
+ */
+async function recoverRejectedSavedCredential(
+  record: SavedEnvironmentRecord,
+  error: unknown,
+  options: { readonly interactive: boolean },
+): Promise<boolean> {
+  const environmentId = record.environmentId;
+  if (record.desktopSsh || !isSavedCredentialRejected(environmentId, error)) {
+    return false;
+  }
+  if (record.unoBoxId === undefined) {
+    // Paired by hand: only a new pairing link from that computer helps.
+    throw isSavedEnvironmentAccessExpiredError(error)
+      ? error
+      : new SavedEnvironmentAccessExpiredError(
+          "Saved environment credential expired. Pair it again.",
+          { cause: error },
+        );
+  }
+  if (options.interactive) {
+    unoBoxAccessRenewFailures.delete(environmentId);
+  } else if (
+    (unoBoxAccessRenewFailures.get(environmentId) ?? 0) >= UNO_BOX_ACCESS_RENEW_MAX_FAILURES
+  ) {
+    throw new SavedEnvironmentAccessExpiredError(
+      `Uno Work could not renew its access to ${record.label}.`,
+      { cause: error },
+    );
+  }
+
+  try {
+    await renewUnoBoxAccess(record, record.unoBoxId);
+  } catch (renewError) {
+    if (isSavedEnvironmentConnectionCancelledError(renewError)) {
+      return true;
+    }
+    const failures = (unoBoxAccessRenewFailures.get(environmentId) ?? 0) + 1;
+    unoBoxAccessRenewFailures.set(environmentId, failures);
+    if (options.interactive || failures >= UNO_BOX_ACCESS_RENEW_MAX_FAILURES) {
+      throw new SavedEnvironmentAccessExpiredError(
+        `Uno Work could not renew its access to ${record.label}: ${describeRenewFailure(renewError)}`,
+        { cause: renewError },
+      );
+    }
+    // Leave it to the next heal run (backoff applies) to try again.
+    throw renewError;
+  }
+  rejectedSavedCredentials.delete(environmentId);
+  unoBoxAccessRenewFailures.delete(environmentId);
+  return true;
+}
+
+async function performSavedEnvironmentReconnect(
+  environmentId: EnvironmentId,
+  options: { readonly interactive: boolean },
+): Promise<void> {
+  const record = getSavedEnvironmentRecord(environmentId);
+  if (!record) {
+    throw new Error("Saved environment not found.");
+  }
+  const nonInteractive = !options.interactive;
+  if (record.autoConnected === true && !(await backgroundComputerMayDial(record))) return;
+
+  const connection = environmentConnections.get(environmentId);
+  if (!connection) {
+    setRuntimeConnecting(environmentId);
+    try {
+      if (!record.desktopSsh && rejectedSavedCredentials.has(environmentId)) {
+        // The stored session was already refused: do not try it again.
+        throw new SavedEnvironmentAccessExpiredError(
+          "Saved environment credential expired. Pair it again.",
+        );
+      }
+      await ensureSavedEnvironmentConnection(record);
+      return;
+    } catch (error) {
+      if (isSavedEnvironmentConnectionCancelledError(error)) {
+        return;
+      }
+      try {
+        if (await recoverRejectedSavedCredential(record, error, options)) {
+          return;
+        }
+      } catch (recoveryError) {
+        setRuntimeError(environmentId, recoveryError);
+        throw recoveryError;
+      }
+      setRuntimeError(environmentId, error);
+      throw error;
+    }
+  }
+
+  setRuntimeConnecting(environmentId);
+  try {
+    if (record.desktopSsh) {
+      await prepareSavedEnvironmentRecordForConnection(record, { nonInteractive });
+    } else if (rejectedSavedCredentials.has(environmentId)) {
+      // This connection holds a session the daemon already refused; asking it
+      // to reconnect would only repeat the refusal.
+      throw new SavedEnvironmentAccessExpiredError(
+        "Saved environment credential expired. Pair it again.",
+      );
+    }
+    await connection.reconnect();
+  } catch (error) {
+    if (record.desktopSsh) {
+      try {
+        const issued = await issueDesktopSshBearerSession(
+          getSavedEnvironmentRecord(environmentId) ?? record,
+          { nonInteractive },
+        );
+        await removeConnection(environmentId).catch(() => false);
+        await ensureSavedEnvironmentConnection(issued.record, {
+          bearerToken: issued.bearerToken,
+          role: issued.role,
+        });
+        return;
+      } catch (recoveryError) {
+        if (isSavedEnvironmentConnectionCancelledError(recoveryError)) {
+          return;
+        }
+        setRuntimeError(environmentId, recoveryError);
+        throw recoveryError;
+      }
+    }
+    try {
+      if (await recoverRejectedSavedCredential(record, error, options)) {
+        return;
+      }
+    } catch (recoveryError) {
+      setRuntimeError(environmentId, recoveryError);
+      throw recoveryError;
+    }
+    setRuntimeError(environmentId, error);
+    throw error;
+  }
+}
+
+/**
+ * A reconnect failed: ask Uno Work on that computer how it is. 11.11, box 395:
+ * the computer answered, Uno Work's database there had stopped, and the app
+ * retried ~2,500 times over 3 hours showing only "No connection". Its own
+ * health check says which it is, so the person sees that Uno Work there is
+ * stuck (and can restart it) instead of a network problem.
+ */
+async function noteSavedEnvironmentServerHealth(
+  environmentId: EnvironmentId,
+  error: unknown,
+): Promise<void> {
+  if (
+    isSshAuthRequiredError(error) ||
+    isSavedEnvironmentConnectionCancelledError(error) ||
+    getSelfHealNeedsAttention(environmentId) !== null ||
+    classifyPermanentFailure(error) !== null
+  ) {
+    return;
+  }
+  const record = getSavedEnvironmentRecord(environmentId);
+  if (!record) return;
+  const health = await probeRemoteServerHealth({ httpBaseUrl: record.httpBaseUrl });
+  const store = useSavedEnvironmentRuntimeStore.getState();
+  const since = store.byId[environmentId]?.serverNotRespondingSince ?? null;
+  if (health.kind === "not-responding") {
+    console.warn(
+      `Uno Work on saved environment ${environmentId} answers, but its database does not: ${health.detail}`,
+    );
+    if (since === null) store.patch(environmentId, { serverNotRespondingSince: isoNow() });
+    return;
+  }
+  if (since !== null) store.patch(environmentId, { serverNotRespondingSince: null });
+}
+
+async function reconnectAndDiagnose(
+  environmentId: EnvironmentId,
+  options: { readonly interactive: boolean },
+): Promise<void> {
+  try {
+    await performSavedEnvironmentReconnect(environmentId, options);
+  } catch (error) {
+    await noteSavedEnvironmentServerHealth(environmentId, error).catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * The person opened (or reconnected) a computer Uno Work had connected by
+ * itself: from here on it is a computer like any other.
+ */
+export function adoptBackgroundComputer(environmentId: EnvironmentId): void {
+  const record = getSavedEnvironmentRecord(environmentId);
+  if (record?.autoConnected !== true) return;
+  const { autoConnected: _autoConnected, ...adopted } = record;
+  useSavedEnvironmentRegistryStore.getState().upsert(adopted);
+  releaseEconomyGate(environmentId);
+}
+
+export async function reconnectSavedEnvironment(environmentId: EnvironmentId): Promise<void> {
+  // A manual reconnect re-arms self-healing: auth prompts are allowed again
+  // and the backoff ladder starts over.
+  resetSelfHeal(environmentId);
+  adoptBackgroundComputer(environmentId);
+  await reconnectAndDiagnose(environmentId, { interactive: true });
+}
+
+configureSelfHeal({
+  performReconnect: (environmentId) => reconnectAndDiagnose(environmentId, { interactive: false }),
+  isAuthRequiredError: isSshAuthRequiredError,
+  onAuthRequired: (environmentId) => {
+    useSavedEnvironmentRuntimeStore.getState().patch(environmentId, {
+      connectionState: "error",
+      lastError: "SSH authentication is required. Reconnect manually to enter the password.",
+      lastErrorAt: isoNow(),
+    });
+  },
+  onNeedsAttention: (environmentId, failure) => {
+    console.warn(
+      `Saved environment ${environmentId} needs attention (${failure.kind}); automatic reconnects stopped`,
+    );
+    // Dispose the live transport too: its own socket retries would otherwise
+    // keep failing in the background. Reconnect builds a fresh connection.
+    void removeConnection(environmentId)
+      .catch(() => false)
+      .finally(() => {
+        useSavedEnvironmentRuntimeStore.getState().patch(environmentId, {
+          connectionState: "error",
+          connectedAt: null,
+          lastError: failure.message,
+          lastErrorAt: isoNow(),
+        });
+      });
+  },
+  isDeviceOnline: () => typeof navigator === "undefined" || navigator.onLine !== false,
+});
+
+/**
+ * Remove always removes (Misha 10.11: "хочу просто их убрать — почему ошибки?").
+ * Disconnecting an ssh computer also stops Uno Work on it over ssh; a computer
+ * that is gone, renamed its address or changed its host key refuses that, and
+ * the refusal used to abort the removal — the dead computer could never leave
+ * the list. Stopping it is a courtesy: on failure the record goes anyway.
+ */
+export async function removeSavedEnvironment(environmentId: EnvironmentId): Promise<void> {
+  try {
+    await disconnectSavedEnvironment(environmentId);
+  } catch (error) {
+    console.warn("Removing a computer that could not be disconnected", {
+      environmentId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  resetSelfHeal(environmentId);
+  disposeThreadDetailSubscriptionsForEnvironment(environmentId);
+  useSavedEnvironmentRegistryStore.getState().remove(environmentId);
+  useSavedEnvironmentRuntimeStore.getState().clear(environmentId);
+  useStore.getState().removeEnvironmentState(environmentId);
+  lastAppliedProjectionVersionByEnvironment.delete(environmentId);
+  rejectedSavedCredentials.delete(environmentId);
+  unoBoxAccessRenewFailures.delete(environmentId);
+  await removeSavedEnvironmentBearerToken(environmentId);
+}
+
+export async function addSavedEnvironment(input: {
+  readonly label: string;
+  readonly pairingUrl?: string;
+  readonly host?: string;
+  readonly pairingCode?: string;
+  readonly desktopSsh?: DesktopSshEnvironmentTarget;
+  /** The Uno box this connection reaches, when it came from the Uno account. */
+  readonly unoBoxId?: number;
+  /**
+   * Uno Work connects it by itself, not the person (accountComputers/). A
+   * computer the person already has stays theirs, with its own name.
+   */
+  readonly background?: boolean;
+}): Promise<SavedEnvironmentRecord> {
+  const resolvedTarget = resolveRemotePairingTarget({
+    ...(input.pairingUrl !== undefined ? { pairingUrl: input.pairingUrl } : {}),
+    ...(input.host !== undefined ? { host: input.host } : {}),
+    ...(input.pairingCode !== undefined ? { pairingCode: input.pairingCode } : {}),
+  });
+  const descriptor = input.desktopSsh
+    ? await fetchDesktopSshEnvironmentDescriptor(resolvedTarget.httpBaseUrl)
+    : await fetchRemoteEnvironmentDescriptor({
+        httpBaseUrl: resolvedTarget.httpBaseUrl,
+      });
+  const environmentId = descriptor.environmentId;
+  const registrySnapshot = snapshotSavedEnvironmentRegistry([environmentId]);
+  const existingRecord =
+    getSavedEnvironmentRecord(environmentId) ??
+    findSavedEnvironmentRecordByDesktopSshTarget(input.desktopSsh);
+  const staleDesktopSshRecord =
+    existingRecord && existingRecord.environmentId !== environmentId ? existingRecord : null;
+
+  const bearerSession = input.desktopSsh
+    ? await bootstrapDesktopSshBearerSession(resolvedTarget.httpBaseUrl, resolvedTarget.credential)
+    : await bootstrapRemoteBearerSession({
+        httpBaseUrl: resolvedTarget.httpBaseUrl,
+        credential: resolvedTarget.credential,
+      });
+
+  const unoBoxId = input.unoBoxId ?? existingRecord?.unoBoxId;
+  const autoConnected =
+    input.background === true && (existingRecord === null || existingRecord.autoConnected === true);
+  const record: SavedEnvironmentRecord = {
+    environmentId,
+    label:
+      (input.background === true ? existingRecord?.label : undefined) ||
+      input.label.trim() ||
+      existingRecord?.label ||
+      descriptor.label,
+    wsBaseUrl: resolvedTarget.wsBaseUrl,
+    httpBaseUrl: resolvedTarget.httpBaseUrl,
+    createdAt: existingRecord?.createdAt ?? isoNow(),
+    lastConnectedAt: isoNow(),
+    ...((input.desktopSsh ?? existingRecord?.desktopSsh)
+      ? { desktopSsh: input.desktopSsh ?? existingRecord?.desktopSsh }
+      : {}),
+    ...(unoBoxId !== undefined ? { unoBoxId } : {}),
+    ...(autoConnected ? { autoConnected } : {}),
+  };
+
+  await persistSavedEnvironmentRecord(record);
+  const didPersistBearerToken = await writeSavedEnvironmentBearerToken(
+    environmentId,
+    bearerSession.sessionToken,
+  );
+  if (!didPersistBearerToken) {
+    await persistSavedEnvironmentRegistryRollback(registrySnapshot);
+    throw new Error("Unable to persist saved environment credentials.");
+  }
+  // The session just issued replaces whatever was refused before.
+  rejectedSavedCredentials.delete(environmentId);
+  useSavedEnvironmentRegistryStore.getState().upsert(record);
+  // It just answered: a gate held while it slept must not stop the connection.
+  releaseEconomyGate(environmentId);
+  if (staleDesktopSshRecord) {
+    await removeSavedEnvironment(staleDesktopSshRecord.environmentId);
+  }
+  await removeConnection(environmentId).catch(() => false);
+  await ensureSavedEnvironmentConnection(record, {
+    bearerToken: bearerSession.sessionToken,
+    role: bearerSession.role,
+  });
+  return record;
+}
+
+export async function connectDesktopSshEnvironment(
+  target: DesktopSshEnvironmentTarget,
+  options?: { label?: string },
+): Promise<SavedEnvironmentRecord> {
+  const bootstrap = await resolveDesktopSshEnvironmentBootstrap(target, {
+    issuePairingToken: true,
+  });
+  if (!bootstrap.pairingToken) {
+    throw new Error("Desktop SSH launch did not return a pairing token.");
+  }
+
+  return await addSavedEnvironment({
+    label: options?.label?.trim() || bootstrap.target.alias,
+    host: bootstrap.httpBaseUrl,
+    pairingCode: bootstrap.pairingToken,
+    desktopSsh: bootstrap.target,
+  }).catch((error) => {
+    const detail = [
+      `local ${bootstrap.httpBaseUrl}`,
+      `remote port ${bootstrap.remotePort ?? "unknown"}`,
+      bootstrap.remoteServerKind ? `remote server ${bootstrap.remoteServerKind}` : null,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`${message} (${detail})`);
+  });
+}
+
+export async function ensureEnvironmentConnectionBootstrapped(
+  environmentId: EnvironmentId,
+): Promise<void> {
+  await environmentConnections.get(environmentId)?.ensureBootstrapped();
+}
+
+export function startEnvironmentConnectionService(queryClient: QueryClient): () => void {
+  if (activeService?.queryClient === queryClient) {
+    activeService.refCount += 1;
+    return () => {
+      if (!activeService || activeService.queryClient !== queryClient) {
+        return;
+      }
+      activeService.refCount -= 1;
+      if (activeService.refCount === 0) {
+        stopActiveService();
+      }
+    };
+  }
+
+  stopActiveService();
+  needsProviderInvalidation = false;
+  const queryInvalidationThrottler = new Throttler(
+    () => {
+      if (!needsProviderInvalidation) {
+        return;
+      }
+      needsProviderInvalidation = false;
+      void queryClient.invalidateQueries({ queryKey: providerQueryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: projectQueryKeys.all });
+    },
+    {
+      wait: 100,
+      leading: false,
+      trailing: true,
+    },
+  );
+  const requestSavedEnvironmentSync = createSavedEnvironmentSyncScheduler();
+
+  maybeCreatePrimaryEnvironmentConnection();
+
+  const unsubscribeSavedEnvironments = useSavedEnvironmentRegistryStore.subscribe(() => {
+    if (!hasSavedEnvironmentRegistryHydrated()) {
+      return;
+    }
+    void requestSavedEnvironmentSync();
+  });
+
+  void waitForSavedEnvironmentRegistryHydration()
+    .then(() => requestSavedEnvironmentSync())
+    .catch(() => undefined);
+
+  const unsubscribeBrowserResumeReconnects = subscribeBrowserResumeReconnects();
+  const unsubscribeSshTunnelState = subscribeDesktopSshTunnelState();
+
+  activeService = {
+    queryClient,
+    queryInvalidationThrottler,
+    refCount: 1,
+    stop: () => {
+      unsubscribeSavedEnvironments();
+      unsubscribeBrowserResumeReconnects();
+      unsubscribeSshTunnelState();
+      queryInvalidationThrottler.cancel();
+    },
+  };
+
+  return () => {
+    if (!activeService || activeService.queryClient !== queryClient) {
+      return;
+    }
+    activeService.refCount -= 1;
+    if (activeService.refCount === 0) {
+      stopActiveService();
+    }
+  };
+}
+
+export async function resetEnvironmentServiceForTests(): Promise<void> {
+  stopActiveService();
+  lastBrowserHiddenAt = null;
+  lastBrowserResumeReconnectAt = Number.NEGATIVE_INFINITY;
+  lastAppliedProjectionVersionByEnvironment.clear();
+  pendingSavedEnvironmentConnections.clear();
+  rejectedSavedCredentials.clear();
+  unoBoxAccessRenewFailures.clear();
+  pendingUnoBoxAccessRenewals.clear();
+  for (const key of Array.from(threadDetailSubscriptions.keys())) {
+    disposeThreadDetailSubscriptionByKey(key);
+  }
+  await Promise.all(
+    [...environmentConnections.keys()].map((environmentId) => removeConnection(environmentId)),
+  );
+}

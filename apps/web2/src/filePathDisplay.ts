@@ -1,0 +1,68 @@
+import { splitPathAndPosition } from "./terminal-links";
+
+function normalizePathSeparators(path: string): string {
+  return path.replaceAll("\\", "/");
+}
+
+function canonicalizeWindowsDrivePath(path: string): string {
+  return /^\/[A-Za-z]:\//.test(path) ? path.slice(1) : path;
+}
+
+function trimTrailingPathSeparators(path: string): string {
+  return path.replace(/[\\/]+$/, "");
+}
+
+function basenameOfPath(path: string): string {
+  const separatorIndex = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
+}
+
+function stripRelativePrefixes(path: string): string {
+  return path.replace(/^\.\/+/, "").replace(/^\/+/, "");
+}
+
+/** `/home/<user>` or `/Users/<user>` at the start of an absolute path. */
+const UNIX_HOME_PREFIX = /^\/(?:home|Users)\/[^/]+(?=\/|$)/;
+
+export function formatWorkspaceRelativePath(
+  pathWithPosition: string,
+  workspaceRoot: string | undefined,
+): string {
+  const { path, line, column } = splitPathAndPosition(pathWithPosition);
+  const normalizedPath = canonicalizeWindowsDrivePath(normalizePathSeparators(path));
+
+  let displayPath = normalizedPath;
+  if (workspaceRoot) {
+    const normalizedWorkspaceRoot = canonicalizeWindowsDrivePath(
+      normalizePathSeparators(trimTrailingPathSeparators(workspaceRoot)),
+    );
+    const workspaceLabel = basenameOfPath(normalizedWorkspaceRoot);
+    const pathForCompare = normalizedPath.toLowerCase();
+    const workspaceForCompare = normalizedWorkspaceRoot.toLowerCase();
+    const workspaceWithSeparator = `${workspaceForCompare}/`;
+    const workspaceLabelWithSeparator = `${workspaceLabel.toLowerCase()}/`;
+
+    if (pathForCompare === workspaceForCompare) {
+      displayPath = workspaceLabel;
+    } else if (pathForCompare.startsWith(workspaceWithSeparator)) {
+      const relativeSuffix = normalizedPath.slice(normalizedWorkspaceRoot.length + 1);
+      displayPath = `${workspaceLabel}/${relativeSuffix}`;
+    } else if (!normalizedPath.startsWith("/")) {
+      const relativePath = stripRelativePrefixes(normalizedPath);
+      displayPath = pathForCompare.startsWith(workspaceLabelWithSeparator)
+        ? normalizedPath
+        : `${workspaceLabel}/${relativePath}`;
+    }
+  }
+
+  // Not inside the workspace (or the chat has none): a path in the person's
+  // home reads `~/projects/site/index.html`, the way Files and the agent's
+  // own words spell it — not `/home/unowork/projects/…` in one row and
+  // `~/projects/…` in the next.
+  if (displayPath === normalizedPath) {
+    displayPath = displayPath.replace(UNIX_HOME_PREFIX, "~");
+  }
+
+  if (!line) return displayPath;
+  return `${displayPath}:${line}${column ? `:${column}` : ""}`;
+}

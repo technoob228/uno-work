@@ -1,0 +1,993 @@
+/**
+ * One Quick Bar turn: the pill is a window into a real dialogue with the
+ * selected bot, plus hands on the Mac.
+ *
+ * 1. The words show at once, a fast router (native tool calls) decides in
+ *    ~1 s: conversation, doing something on the Mac, a picture, Uno Work, a
+ *    cloud microthread — or several at once — and says one short phrase.
+ * 2. Conversation goes to the REAL bot (same history as Work and Telegram)
+ *    with `active_panel` = what is on screen + the pill's recent actions.
+ *    Its reply streams in; a queued reply is polled every 0.5 s.
+ * 3. Doing runs the look → 1–3 steps → look loop (`SummonActions`) with a
+ *    live step list and an honest last line, which is then written quietly
+ *    into the bot's history (`messages/record`, no new bot turn).
+ *
+ * @module components/uno2/useSummonTurn
+ */
+import type {
+  DesktopComputerAction,
+  DesktopFrontmostAppInfo,
+  DesktopJarvisTelemetryEntry,
+  DesktopSummonBridge,
+  DesktopSummonCaptureResult,
+  DesktopSummonState,
+} from "@t3tools/contracts";
+import type { QueryClient } from "@tanstack/react-query";
+import { type Dispatch, type RefObject, type SetStateAction, useCallback } from "react";
+
+import { takeLastFirstFrameMs } from "../../hooks/pcmCapture";
+import { readLocalApi } from "../../localApi";
+import { maxMessageSeq, type OptimisticUserMessage } from "../../uno2/botStreamState";
+import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
+import type {
+  BotInboxItem,
+  BotMemoryResponse,
+  BotMessage,
+  BotProfile,
+  BotTask,
+  RecordBotMessageItem,
+} from "../../uno2/types";
+import { uno2QueryKeys, writeLastBotId } from "../../uno2/useUno2Data";
+import {
+  appendActionJournal,
+  buildJarvisWorkspaceContext,
+  buildPillActivePanel,
+  buildShortcutHints,
+  describeComputerAction,
+  getJarvisOrchestratorBridge,
+  type JarvisContextTurn,
+  type JarvisDirective,
+  type JarvisPlannedStep,
+  JarvisStreamError,
+  mergeBotAndSessionTurns,
+  readActionJournal,
+  requestJarvisVisual,
+  resolveDelegatedBot,
+  streamJarvisRequest,
+} from "./jarvisContract";
+import {
+  detectPillLang,
+  type PillLoopResult,
+  plannerReplyFromDirectives,
+  runPillActionLoop,
+  type SummonPendingAction,
+} from "./SummonActions";
+import type { SummonPcmAudioPlayer } from "./summonAudioPlayer";
+import type { ScreenPermissionBanner } from "./SummonChrome";
+import type { DirectReplyState, SummonReplyVisual } from "./SummonReplyPane";
+import { runPillCommand } from "./summonExactCommand";
+import { visualToChatBlock } from "./summonVisualStore";
+
+export type ScreenCaptureSuccess = Extract<DesktopSummonCaptureResult, { ok: true }>;
+
+const BOTS_UNAVAILABLE_LINE = "Bots are unavailable right now — try again in a moment.";
+const QUEUED_POLL_MS = 500;
+const QUEUED_POLL_MAX_MS = 90_000;
+const SCREEN_SUMMARY_WAIT_MS = 1_500;
+/** Longer than this, the router's "one short phrase" is an explanation, not a phrase. */
+const INSTANT_PHRASE_MAX_CHARS = 48;
+
+function emptyReply(): DirectReplyState {
+  return { text: "", model: "" };
+}
+
+/** A short "what is on screen" from the window's UI list — no extra model call. */
+function screenSummaryFromAx(frontmost: DesktopFrontmostAppInfo | null): string | null {
+  const nodes = (frontmost?.axTree ?? []).filter((n) => !/secure|password/i.test(n.role));
+  if (nodes.length < 4) return null;
+  const parts: string[] = [];
+  for (const n of nodes.slice(0, 80)) {
+    const label = [n.name, n.value].filter(Boolean).join(": ").trim();
+    if (label && !parts.includes(label)) parts.push(label.slice(0, 80));
+  }
+  return parts.join(" · ").slice(0, 2_000) || null;
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([
+    promise.catch(() => fallback),
+    new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
+  ]);
+}
+
+export function useSummonTurn(deps: {
+  readonly summonBridge: DesktopSummonBridge | undefined;
+  readonly queryClient: QueryClient;
+  readonly bots: readonly BotProfile[];
+  readonly botsUnavailable: boolean;
+  readonly activeBot: BotProfile | null;
+  readonly activeBotId: string | null;
+  readonly memoryKey: string;
+  readonly streamMessages: readonly BotMessage[];
+  readonly tasksByBotId: Readonly<Record<string, readonly BotTask[]>>;
+  readonly needsYouItems: readonly BotInboxItem[];
+  readonly orchestratorState?: string | null;
+  readonly frontmostApp: DesktopFrontmostAppInfo | null;
+  readonly setFrontmostApp: (info: DesktopFrontmostAppInfo) => void;
+  readonly summonState: DesktopSummonState | null;
+  readonly recentTurns: readonly JarvisContextTurn[];
+  readonly appendSessionTurns: (
+    botId: string | null,
+    nextEntries: readonly JarvisContextTurn[],
+  ) => void;
+  readonly sending: boolean;
+  readonly setSending: Dispatch<SetStateAction<boolean>>;
+  readonly setReadingScreen: Dispatch<SetStateAction<boolean>>;
+  readonly setDraft: Dispatch<SetStateAction<string>>;
+  readonly setStatusError: Dispatch<SetStateAction<string | null>>;
+  readonly setPendingAction: Dispatch<SetStateAction<SummonPendingAction | null>>;
+  readonly setPermissionBanner: Dispatch<SetStateAction<ScreenPermissionBanner | null>>;
+  readonly setPickerOpen: Dispatch<SetStateAction<boolean>>;
+  readonly setCapturedScreen: Dispatch<SetStateAction<ScreenCaptureSuccess | null>>;
+  readonly setDirectReply: Dispatch<SetStateAction<DirectReplyState | null>>;
+  readonly setSelectedBotId: Dispatch<SetStateAction<string | null>>;
+  readonly setSessionBaselineSeq: Dispatch<SetStateAction<number | null>>;
+  readonly setOptimisticUser: Dispatch<SetStateAction<OptimisticUserMessage | null>>;
+  readonly setAwaitingSince: Dispatch<SetStateAction<string | null>>;
+  readonly setActionStatusLabel: Dispatch<SetStateAction<string | null>>;
+  readonly setRunningAction: Dispatch<SetStateAction<boolean>>;
+  readonly planAbortRef: RefObject<boolean>;
+  readonly lastKeydownAtRef: RefObject<number | null>;
+  readonly lastKeyupAtRef: RefObject<number | null>;
+  readonly audioPlayerRef: RefObject<SummonPcmAudioPlayer | null>;
+  readonly onFirstTtsAudioRef: RefObject<(() => void) | null>;
+  readonly voiceReplyEnabled: boolean;
+}) {
+  const {
+    summonBridge,
+    queryClient,
+    bots,
+    botsUnavailable,
+    activeBot,
+    activeBotId,
+    memoryKey,
+    streamMessages,
+    tasksByBotId,
+    needsYouItems,
+    orchestratorState,
+    frontmostApp,
+    setFrontmostApp,
+    summonState,
+    recentTurns,
+    appendSessionTurns,
+    sending,
+    setSending,
+    setReadingScreen,
+    setDraft,
+    setStatusError,
+    setPendingAction,
+    setPermissionBanner,
+    setPickerOpen,
+    setCapturedScreen,
+    setDirectReply,
+    setSelectedBotId,
+    setSessionBaselineSeq,
+    setOptimisticUser,
+    setAwaitingSince,
+    setActionStatusLabel,
+    setRunningAction,
+    planAbortRef,
+    lastKeydownAtRef,
+    lastKeyupAtRef,
+    audioPlayerRef,
+    onFirstTtsAudioRef,
+    voiceReplyEnabled,
+  } = deps;
+
+  const patchReply = useCallback(
+    (
+      patch: Partial<DirectReplyState> | ((prev: DirectReplyState) => Partial<DirectReplyState>),
+    ) => {
+      setDirectReply((prev) => {
+        const base = prev ?? emptyReply();
+        return { ...base, ...(typeof patch === "function" ? patch(base) : patch) };
+      });
+    },
+    [setDirectReply],
+  );
+
+  /** Speaks streamed text when voice replies are on (ElevenLabs stream or the system voice). */
+  const startSpeech = useCallback(() => {
+    if (!voiceReplyEnabled || !summonBridge) return null;
+    audioPlayerRef.current?.stop();
+    void summonBridge.stopSpeaking?.();
+    let sessionId: string | null = null;
+    let ended = false;
+    const pending: string[] = [];
+    if (summonBridge.speakStreamStart) {
+      void summonBridge
+        .speakStreamStart()
+        .then((id) => {
+          sessionId = id;
+          for (const delta of pending.splice(0))
+            void summonBridge.speakStreamDelta?.({ sessionId: id, delta });
+          if (ended) void summonBridge.speakStreamFinish?.(id);
+        })
+        .catch(() => undefined);
+    }
+    let whole = "";
+    return {
+      push(delta: string) {
+        whole += delta;
+        if (sessionId) void summonBridge.speakStreamDelta?.({ sessionId, delta });
+        else if (summonBridge.speakStreamStart) pending.push(delta);
+      },
+      finish() {
+        ended = true;
+        if (sessionId) void summonBridge.speakStreamFinish?.(sessionId);
+        else if (!summonBridge.speakStreamStart && whole.trim()) void summonBridge.speak?.(whole);
+      },
+    };
+  }, [audioPlayerRef, summonBridge, voiceReplyEnabled]);
+
+  /** Waits for a queued bot reply by reading its feed every 0.5 s. */
+  const pollForBotReply = useCallback(
+    async (botId: string, afterSeq: number): Promise<BotMessage | null> => {
+      const client = getSharedFluidBotsClient();
+      const deadline = Date.now() + QUEUED_POLL_MAX_MS;
+      while (Date.now() < deadline && !planAbortRef.current) {
+        await new Promise((r) => setTimeout(r, QUEUED_POLL_MS));
+        const feed = await client.getStream(botId, { limit: 12 }).catch(() => null);
+        if (feed?.live_interim?.text) patchReply({ status: feed.live_interim.text });
+        const reply = feed?.messages.find(
+          (m) => m.sender === "bot" && m.seq > afterSeq && m.text.trim(),
+        );
+        if (reply) return reply;
+      }
+      return null;
+    },
+    [patchReply, planAbortRef],
+  );
+
+  /**
+   * Sends words to a real bot and streams its answer into the pill.
+   * `mirror: false` = a task handed to another bot (the pill only says "passed").
+   */
+  const dispatchToFluidBot = useCallback(
+    async (
+      targetBotId: string,
+      finalText: string,
+      options?: {
+        readonly cardId?: string;
+        readonly activePanel?: ReturnType<typeof buildPillActivePanel>;
+        readonly switchBot?: boolean;
+        readonly mirror?: boolean;
+      },
+    ): Promise<string> => {
+      if (options?.switchBot && targetBotId !== activeBotId) {
+        setSelectedBotId(targetBotId);
+        writeLastBotId(targetBotId);
+        setSessionBaselineSeq(null);
+      }
+      const mirror = options?.mirror !== false;
+      const isSameBot = targetBotId === activeBotId;
+      const currentMaxSeq = isSameBot ? maxMessageSeq(streamMessages) : 0;
+      if (isSameBot) {
+        setSessionBaselineSeq((prev) => (prev === null ? currentMaxSeq : prev));
+        setOptimisticUser({
+          id: `summon-opt-${Date.now()}`,
+          text: finalText,
+          created_at: new Date().toISOString(),
+          baselineMaxSeq: currentMaxSeq,
+        });
+      }
+      setAwaitingSince(new Date().toISOString());
+      const speech = mirror ? startSpeech() : null;
+
+      const step = { n: -1, text: "" };
+      const response = await getSharedFluidBotsClient().sendMessageStream(
+        targetBotId,
+        {
+          text: finalText,
+          surface: "quick",
+          ...(options?.cardId ? { card_id: options.cardId } : {}),
+          ...(options?.activePanel ? { active_panel: options.activePanel } : {}),
+        },
+        {
+          onDelta: (n, delta) => {
+            if (!mirror) return;
+            if (n !== step.n) {
+              step.n = n;
+              step.text = delta;
+            } else {
+              step.text += delta;
+            }
+            speech?.push(delta);
+            const text = step.text;
+            patchReply({ text, fromBot: true, status: undefined, streaming: true });
+          },
+          onInterim: (interim) => {
+            if (mirror && interim.text) patchReply({ status: interim.text });
+          },
+        },
+      );
+
+      let replyText = response.reply?.text ?? "";
+      if (!replyText && (response.queued || !response.reply) && mirror) {
+        patchReply({ status: "Waiting for the bot…" });
+        const late = await pollForBotReply(
+          targetBotId,
+          response.user_message?.seq ?? currentMaxSeq,
+        );
+        replyText = late?.text ?? "";
+      }
+      speech?.finish();
+      if (mirror && replyText) {
+        patchReply({ text: replyText, fromBot: true, status: undefined, streaming: false });
+      }
+
+      writeLastBotId(targetBotId);
+      void summonBridge?.notifyBotUpdated(targetBotId);
+      void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(targetBotId) });
+      setAwaitingSince(null);
+      setOptimisticUser(null);
+      return replyText;
+    },
+    [
+      activeBotId,
+      patchReply,
+      pollForBotReply,
+      queryClient,
+      setAwaitingSince,
+      setOptimisticUser,
+      setSelectedBotId,
+      setSessionBaselineSeq,
+      startSpeech,
+      streamMessages,
+      summonBridge,
+    ],
+  );
+
+  /** Writes lines into a bot's history without starting a bot turn. */
+  const recordToBot = useCallback(
+    (botId: string, items: readonly RecordBotMessageItem[]) => {
+      if (items.length === 0 || botsUnavailable) return;
+      void getSharedFluidBotsClient()
+        .recordMessages(botId, items)
+        .then(() => {
+          void summonBridge?.notifyBotUpdated(botId);
+          void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.botStream(botId) });
+        })
+        .catch(() => undefined);
+    },
+    [botsUnavailable, queryClient, summonBridge],
+  );
+
+  const shortcutHintsFor = useCallback(
+    (botId: string | null): string | null => {
+      if (!botId) return null;
+      const key = uno2QueryKeys.botMemory(botId);
+      const cached = queryClient.getQueryData<BotMemoryResponse>(key);
+      if (!cached) {
+        void queryClient
+          .prefetchQuery({
+            queryKey: key,
+            queryFn: () => getSharedFluidBotsClient().getMemory(botId),
+            staleTime: 10 * 60_000,
+          })
+          .catch(() => undefined);
+      }
+      return buildShortcutHints(cached);
+    },
+    [queryClient],
+  );
+
+  const runJarvisTurn = useCallback(
+    async (input: {
+      readonly text?: string;
+      readonly audioBase64?: string;
+      readonly audioMimeType?: string;
+      readonly language?: string;
+      readonly screen?: ScreenCaptureSuccess | null;
+      readonly forceBotDirect?: boolean;
+      readonly cardId?: string;
+    }): Promise<boolean> => {
+      const typed = input.text?.trim() ?? "";
+      const screen = input.screen ?? null;
+      const hasAudio = Boolean(input.audioBase64);
+      if ((!typed && !hasAudio && !screen) || sending) return false;
+
+      planAbortRef.current = false;
+      setStatusError(null);
+      setPendingAction(null);
+      setPickerOpen(false);
+      setSending(true);
+      void summonBridge?.clearAnnotations?.();
+      if (!hasAudio) setDraft("");
+
+      const commandStartedAt = Date.now();
+      const keydownAt = lastKeydownAtRef.current;
+      const keyupAt = lastKeyupAtRef.current;
+      lastKeydownAtRef.current = null;
+      lastKeyupAtRef.current = null;
+      const originAt = keyupAt ?? commandStartedAt;
+      const commandId = `q-${commandStartedAt}`;
+      const stepDoneMs: number[] = [];
+      let firstTokenMs: number | null = null;
+      let planReceivedMs: number | null = null;
+      let firstAudioMs: number | null = null;
+      onFirstTtsAudioRef.current = () => {
+        if (firstAudioMs === null) firstAudioMs = Date.now() - originAt;
+      };
+
+      const journalBefore = readActionJournal(activeBotId);
+      const screenSummaryPromise: Promise<string | null> = (() => {
+        const fromAx = screenSummaryFromAx(frontmostApp);
+        if (fromAx) return Promise.resolve(fromAx);
+        const describe = readLocalApi()?.server.describeScreen;
+        if (!screen || !describe) return Promise.resolve(null);
+        return describe({
+          imageBase64: screen.imageBase64,
+          mimeType: screen.mimeType,
+          sourceTitle: screen.sourceTitle,
+          promptHint: typed || "What is on screen?",
+        })
+          .then((r) => r.description)
+          .catch(() => null);
+      })();
+      const panelFor = async (journal: readonly string[]) =>
+        buildPillActivePanel({
+          frontmost: frontmostApp,
+          screenSummary: await withTimeout(screenSummaryPromise, SCREEN_SUMMARY_WAIT_MS, null),
+          sourceTitle: screen?.sourceTitle ?? null,
+          journal,
+        });
+
+      // Card taps and "Ask the bot" go straight to the bot.
+      if (input.cardId || input.forceBotDirect) {
+        if (!activeBotId || botsUnavailable) {
+          setStatusError(BOTS_UNAVAILABLE_LINE);
+          setSending(false);
+          return false;
+        }
+        setDirectReply({ ...emptyReply(), prompt: typed, streaming: true });
+        try {
+          const activePanel = await panelFor(journalBefore);
+          await dispatchToFluidBot(activeBotId, typed || "What's on my screen right now?", {
+            ...(input.cardId ? { cardId: input.cardId } : {}),
+            ...(activePanel ? { activePanel } : {}),
+          });
+          return true;
+        } catch {
+          setAwaitingSince(null);
+          setOptimisticUser(null);
+          setStatusError(BOTS_UNAVAILABLE_LINE);
+          return false;
+        } finally {
+          setCapturedScreen(null);
+          setSending(false);
+        }
+      }
+
+      const micMs = takeLastFirstFrameMs();
+      setDirectReply({
+        ...emptyReply(),
+        ...(typed ? { prompt: typed } : {}),
+        ...(micMs !== null ? { micMs } : {}),
+        streaming: true,
+        status: "Thinking…",
+      });
+
+      const contextFor = (frontmost: DesktopFrontmostAppInfo | null, journal: readonly string[]) =>
+        buildJarvisWorkspaceContext({
+          bots: botsUnavailable ? [] : bots,
+          activeBot,
+          tasksByBotId,
+          needsYouItems,
+          frontmostApp: frontmost,
+          canControlMac: Boolean(summonBridge?.executeComputerAction),
+          accessibilityGranted: summonState?.permissions.accessibility === "granted",
+          screenGranted: summonState?.permissions.screen === "granted",
+          ...(summonState?.permissions.appNameForPermissions
+            ? { permissionAppName: summonState.permissions.appNameForPermissions }
+            : {}),
+          ...(orchestratorState ? { orchestratorState } : {}),
+          recentTurns: mergeBotAndSessionTurns(streamMessages, recentTurns, activeBotId).slice(-8),
+          actionJournal: journal,
+          shortcutHints: shortcutHintsFor(activeBotId),
+        });
+
+      const liveVisuals: SummonReplyVisual[] = [];
+      const handledVisualIds = new Set<string>();
+      let openedWork = false;
+      const upsertVisual = (next: SummonReplyVisual) => {
+        const idx = liveVisuals.findIndex((v) => v.id === next.id);
+        if (idx >= 0) liveVisuals[idx] = next;
+        else liveVisuals.push(next);
+        patchReply({ visuals: [...liveVisuals] });
+      };
+
+      /** open_work / visual act at once, even mid-stream; the rest waits for the router. */
+      let appCommandsRun = 0;
+      const handleInstantDirective = (directive: JarvisDirective) => {
+        if (directive.kind === "app_command") {
+          appCommandsRun += 1;
+          void runPillCommand(summonBridge, { id: directive.id, args: directive.args }, typed, {
+            botId: activeBotId,
+            stopLocally: () => {},
+            fromBrain: true,
+          }).then((run) => {
+            patchReply({
+              resultLine: run.result.ok
+                ? `Done: ${run.result.summary}`
+                : `Couldn't ${directive.id.replace(/^[a-z]+\./, "").replace(/_/g, " ")}`,
+            });
+          });
+          return;
+        }
+        if (directive.kind === "open_work" && !openedWork) {
+          openedWork = true;
+          const target = resolveDelegatedBot(bots, directive.botId, activeBotId);
+          const id = target?.id ?? activeBotId;
+          if (id) {
+            void summonBridge?.openInMainWindow(id, {
+              ...(directive.focus ? { focus: directive.focus } : {}),
+              keepOverlayOpen: true,
+            });
+          }
+          return;
+        }
+        if (directive.kind !== "visual" || handledVisualIds.has(directive.id)) return;
+        handledVisualIds.add(directive.id);
+        const target = resolveDelegatedBot(bots, directive.botId, activeBotId);
+        const botId = target?.id ?? activeBotId;
+        if (!botId) return;
+        const openWork = directive.openWork === true;
+        const show = (v: {
+          kind: SummonReplyVisual["kind"];
+          title: string;
+          imageUrl?: string;
+          html?: string;
+        }) => {
+          upsertVisual({ id: directive.id, botId, ...v });
+          void summonBridge?.showVisualInMainWindow?.({
+            id: directive.id,
+            botId,
+            kind: v.kind,
+            title: v.title,
+            ...(v.imageUrl ? { imageUrl: v.imageUrl } : {}),
+            ...(v.html ? { html: v.html } : {}),
+            openWork,
+            createdAt: new Date().toISOString(),
+          });
+          // Keep the picture in the bot's chat so it survives a reload.
+          void visualToChatBlock({ id: directive.id, ...v }).then((block) => {
+            if (!block) return;
+            recordToBot(botId, [
+              {
+                id: `vis-${directive.id}`.replace(/[^\w-]/g, "").slice(0, 80),
+                sender: "bot",
+                text: v.title,
+                surface: "quick",
+                blocks: [block],
+              },
+            ]);
+          });
+        };
+        const inlineHtml = directive.html?.trim();
+        if ((directive.visualKind === "html" || directive.visualKind === "diagram") && inlineHtml) {
+          show({ kind: directive.visualKind, title: directive.title, html: inlineHtml });
+          return;
+        }
+        upsertVisual({
+          id: directive.id,
+          botId,
+          kind: directive.visualKind,
+          title: directive.title,
+          loading: true,
+        });
+        void requestJarvisVisual({
+          kind: directive.visualKind,
+          title: directive.title,
+          ...(directive.prompt ? { prompt: directive.prompt } : {}),
+          ...(inlineHtml ? { html: inlineHtml } : {}),
+        })
+          .then((g) =>
+            show({
+              kind: g.kind,
+              title: g.title,
+              ...(g.imageUrl ? { imageUrl: g.imageUrl } : {}),
+              ...(g.html ? { html: g.html } : {}),
+            }),
+          )
+          .catch((error: unknown) =>
+            upsertVisual({
+              id: directive.id,
+              botId,
+              kind: directive.visualKind,
+              title: directive.title,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+          );
+      };
+
+      try {
+        // 1) Instant fork + one phrase.
+        let phrase = "";
+        // The phrase is said to the person: a router that explains its routing is cut to the default.
+        const routing = !botsUnavailable && Boolean(activeBotId);
+        const instantPhrase = (raw: string, said: string) => {
+          const clean = raw.trim();
+          // Without bots the quick bar answers itself: that text is the reply, never cut.
+          if (!routing || clean.length <= INSTANT_PHRASE_MAX_CHARS) return clean;
+          const name = activeBot?.name ?? "the bot";
+          return detectPillLang(said || clean) === "ru" ? `Спрошу у ${name}…` : `Asking ${name}…`;
+        };
+        const routed = await streamJarvisRequest(
+          {
+            mode: routing ? "route" : "answer",
+            ...(typed ? { text: typed } : {}),
+            ...(input.audioBase64 ? { audioBase64: input.audioBase64 } : {}),
+            ...(input.audioMimeType ? { audioMimeType: input.audioMimeType } : {}),
+            ...(input.language ? { language: input.language } : {}),
+            ...((botsUnavailable || !activeBotId) && screen
+              ? {
+                  imageBase64: screen.imageBase64,
+                  imageMimeType: screen.mimeType,
+                  sourceTitle: screen.sourceTitle,
+                }
+              : {}),
+            context: contextFor(frontmostApp, journalBefore),
+          },
+          {
+            onMeta: () => {
+              if (firstTokenMs === null) firstTokenMs = Date.now() - originAt;
+            },
+            onTranscript: (spoken) => {
+              setDraft("");
+              patchReply({ transcript: spoken });
+            },
+            onDelta: (delta) => {
+              phrase += delta;
+              patchReply({ phrase: instantPhrase(phrase, typed), status: undefined });
+            },
+            onDirective: handleInstantDirective,
+          },
+        );
+        phrase = routed.text;
+        const words = [typed, routed.transcript].filter(Boolean).join(" ").trim();
+        phrase = instantPhrase(phrase, words);
+        patchReply({ phrase, model: routed.model, ttftMs: routed.ttftMs, sttMs: routed.sttMs });
+
+        // No bot reachable: the fast model's own answer is the reply.
+        if (botsUnavailable || !activeBotId) {
+          patchReply({ text: phrase, phrase: undefined, status: undefined, streaming: false });
+          appendSessionTurns(memoryKey, [
+            ...(words ? [{ role: "user" as const, text: words }] : []),
+            ...(phrase ? [{ role: "assistant" as const, text: phrase }] : []),
+          ]);
+          return true;
+        }
+
+        const directives = routed.directives;
+        const steps: JarvisPlannedStep[] = [];
+        let lookAgain = false;
+        let converse = false;
+        const delegates: Array<Extract<JarvisDirective, { kind: "delegate" }>> = [];
+        for (const d of directives) {
+          if (d.kind === "converse" || d.kind === "answer") converse = true;
+          else if (d.kind === "action")
+            steps.push({ action: d.action, ...(d.expect ? { expect: d.expect } : {}) });
+          else if (d.kind === "plan") {
+            steps.push(...d.steps);
+            if (d.done === false) lookAgain = true;
+          } else if (d.kind === "look_again") lookAgain = true;
+          else if (d.kind === "delegate") delegates.push(d);
+        }
+        const doesSomething =
+          steps.length > 0 ||
+          lookAgain ||
+          delegates.length > 0 ||
+          handledVisualIds.size > 0 ||
+          appCommandsRun > 0 ||
+          openedWork;
+        // The router said nothing actionable: that is conversation.
+        if (!doesSomething) converse = true;
+        if (steps.length > 0 || lookAgain) planReceivedMs = Date.now() - originAt;
+
+        const jobs: Promise<unknown>[] = [];
+
+        // 2) Microthreads / other bots.
+        for (const d of delegates) {
+          const target = resolveDelegatedBot(bots, d.botId, activeBotId);
+          if (!target) continue;
+          if (target.id === activeBotId && converse) continue; // the conversation already carries it
+          patchReply({ delegatedBotId: target.id, delegatedBotName: target.name });
+          const bridge = getJarvisOrchestratorBridge();
+          jobs.push(
+            (async () => {
+              const intercepted = bridge?.handleDirective
+                ? await bridge
+                    .handleDirective(d, contextFor(frontmostApp, journalBefore))
+                    .catch(() => false)
+                : false;
+              if (intercepted) return;
+              await dispatchToFluidBot(target.id, d.task || words, {
+                mirror: target.id === activeBotId,
+                switchBot: false,
+              });
+            })().catch(() => setStatusError(BOTS_UNAVAILABLE_LINE)),
+          );
+        }
+
+        // 3) The real bot answers (same history as Work and Telegram).
+        let botReply = "";
+        if (converse && words) {
+          jobs.push(
+            (async () => {
+              // The bot answers while the pill acts: tell it the step is already in hand,
+              // so it neither refuses ("no mail connector") nor repeats it.
+              const plannedLines = steps.map(
+                (s) =>
+                  `… the quick bar is doing this on the Mac right now (don't refuse or repeat it): ${describeComputerAction(s.action)}`,
+              );
+              const activePanel = await panelFor([...journalBefore, ...plannedLines]);
+              botReply = await dispatchToFluidBot(
+                activeBotId,
+                words,
+                activePanel ? { activePanel } : undefined,
+              );
+            })().catch(() => {
+              setAwaitingSince(null);
+              setOptimisticUser(null);
+              setStatusError(BOTS_UNAVAILABLE_LINE);
+            }),
+          );
+        }
+
+        // 4) Hands on the Mac.
+        let loop: PillLoopResult | null = null;
+        if (
+          (steps.length > 0 || lookAgain) &&
+          summonBridge?.executeComputerAction &&
+          summonBridge.getFrontmostApp
+        ) {
+          const bridge = summonBridge;
+          jobs.push(
+            runPillActionLoop(
+              { goal: words, initialSteps: steps, planFirst: lookAgain || steps.length === 0 },
+              {
+                observe: async () => {
+                  const info = await bridge.getFrontmostApp!().catch(() => null);
+                  if (info) setFrontmostApp(info);
+                  return info;
+                },
+                execute: async (action: DesktopComputerAction, options) => {
+                  setRunningAction(true);
+                  try {
+                    return await bridge.executeComputerAction!(action, options);
+                  } finally {
+                    setRunningAction(false);
+                  }
+                },
+                confirm: (action) =>
+                  new Promise<boolean>((resolve) => {
+                    setActionStatusLabel(null);
+                    setPendingAction({ action, remainingSteps: [], note: phrase, resolve });
+                  }),
+                plan: async ({ goal, round, executed, elapsedMs }) => {
+                  setActionStatusLabel("Looking at the screen…");
+                  const frontmost = await bridge.getFrontmostApp!().catch(() => null);
+                  if (frontmost) setFrontmostApp(frontmost);
+                  let shot: ScreenCaptureSuccess | null = null;
+                  if (
+                    (!frontmost?.axTree || frontmost.axTree.length === 0) &&
+                    summonState?.permissions.screen === "granted"
+                  ) {
+                    const r = await bridge.captureScreen("window").catch(() => null);
+                    if (r?.ok) shot = r;
+                  }
+                  const res = await streamJarvisRequest({
+                    mode: "plan",
+                    context: contextFor(frontmost, readActionJournal(activeBotId)),
+                    continuation: { goal, round, executedSteps: executed, elapsedMs },
+                    ...(shot
+                      ? {
+                          imageBase64: shot.imageBase64,
+                          imageMimeType: shot.mimeType,
+                          sourceTitle: shot.sourceTitle,
+                        }
+                      : {}),
+                  });
+                  return plannerReplyFromDirectives(res.directives, res.text);
+                },
+                onSteps: (views) => {
+                  patchReply({ steps: views });
+                  const running = views.find((v) => v.state === "running");
+                  setActionStatusLabel(running ? `${running.label}…` : null);
+                },
+                onOtherDirective: (d) => {
+                  if (d.kind === "delegate") {
+                    const target = resolveDelegatedBot(bots, d.botId, activeBotId);
+                    if (target) {
+                      void dispatchToFluidBot(target.id, d.task, { mirror: false }).catch(
+                        () => undefined,
+                      );
+                    }
+                  } else {
+                    handleInstantDirective(d);
+                  }
+                },
+                onStepDone: () => stepDoneMs.push(Date.now() - originAt),
+                isAborted: () => planAbortRef.current === true,
+              },
+            ).then((r) => {
+              loop = r;
+            }),
+          );
+        }
+
+        await Promise.all(jobs);
+        setActionStatusLabel(null);
+        setCapturedScreen(null);
+
+        const finished = loop as PillLoopResult | null;
+        if (finished) {
+          patchReply({ resultLine: finished.finalLine, steps: finished.steps });
+          appendActionJournal(activeBotId, [
+            `Asked: ${words.slice(0, 120)}`,
+            ...finished.journal,
+            `Result: ${finished.finalLine}`,
+          ]);
+          if (finished.permission) {
+            setPermissionBanner({ kind: finished.permission, message: finished.finalLine });
+          }
+          // The bot's history gets one honest line (and the words, when it did not hear them
+          // already); the step details stay in the action journal the bot sees next turn.
+          recordToBot(activeBotId, [
+            ...(converse
+              ? []
+              : [
+                  {
+                    id: `${commandId}-u`,
+                    sender: "user" as const,
+                    text: words,
+                    surface: "quick" as const,
+                  },
+                ]),
+            {
+              id: `${commandId}-b`,
+              sender: "bot",
+              text: finished.finalLine.slice(0, 4_000),
+              surface: "quick",
+            },
+          ]);
+          if (!converse) {
+            const speech = startSpeech();
+            speech?.push(finished.finalLine);
+            speech?.finish();
+          }
+        } else if (!converse && (handledVisualIds.size > 0 || openedWork || delegates.length > 0)) {
+          // Pictures / Uno Work / microthreads only: keep the exchange in the bot's history.
+          recordToBot(activeBotId, [
+            { id: `${commandId}-u`, sender: "user", text: words, surface: "quick" },
+            ...(phrase
+              ? [
+                  {
+                    id: `${commandId}-b`,
+                    sender: "bot" as const,
+                    text: phrase,
+                    surface: "quick" as const,
+                  },
+                ]
+              : []),
+          ]);
+        }
+
+        const answer = botReply || finished?.finalLine || phrase;
+        patchReply({ streaming: false, status: undefined, totalMs: Date.now() - originAt });
+        appendSessionTurns(memoryKey, [
+          ...(words ? [{ role: "user" as const, text: words }] : []),
+          ...(answer ? [{ role: "assistant" as const, text: answer }] : []),
+        ]);
+
+        const telemetry: DesktopJarvisTelemetryEntry = {
+          commandId,
+          inputKind:
+            hasAudio && screen ? "voice+screen" : hasAudio ? "voice" : screen ? "screen" : "text",
+          directiveKind: finished
+            ? "plan"
+            : converse
+              ? "answer"
+              : delegates.length > 0
+                ? "delegate"
+                : "visual",
+          model: routed.model,
+          keydownMs: keydownAt !== null ? keydownAt - originAt : null,
+          keyupMs: keyupAt !== null ? keyupAt - originAt : null,
+          sttMs: routed.sttMs,
+          firstTokenMs,
+          firstAudioMs,
+          planReceivedMs,
+          ...(stepDoneMs.length > 0 ? { stepDoneMs } : {}),
+          ...(finished && finished.rounds > 0 ? { loopRounds: finished.rounds } : {}),
+          totalMs: Date.now() - originAt,
+          createdAt: new Date().toISOString(),
+        };
+        void summonBridge?.logTelemetry?.(telemetry);
+        return true;
+      } catch (error) {
+        setActionStatusLabel(null);
+        if (error instanceof JarvisStreamError && error.code === "stt_failed") {
+          setDirectReply(null);
+          setStatusError("Couldn't hear that — try again.");
+          return false;
+        }
+        // The router is down: talk to the bot directly rather than fail.
+        if (activeBotId && !botsUnavailable && typed) {
+          try {
+            const activePanel = await panelFor(journalBefore);
+            await dispatchToFluidBot(activeBotId, typed, activePanel ? { activePanel } : undefined);
+            patchReply({ streaming: false, phrase: undefined });
+            return true;
+          } catch {
+            // fall through
+          }
+        }
+        setDirectReply(null);
+        setAwaitingSince(null);
+        setOptimisticUser(null);
+        setStatusError(BOTS_UNAVAILABLE_LINE);
+        return false;
+      } finally {
+        setSending(false);
+        setReadingScreen(false);
+        setRunningAction(false);
+      }
+    },
+    [
+      activeBot,
+      activeBotId,
+      appendSessionTurns,
+      bots,
+      botsUnavailable,
+      dispatchToFluidBot,
+      frontmostApp,
+      lastKeydownAtRef,
+      lastKeyupAtRef,
+      memoryKey,
+      needsYouItems,
+      onFirstTtsAudioRef,
+      orchestratorState,
+      patchReply,
+      planAbortRef,
+      recentTurns,
+      recordToBot,
+      sending,
+      setActionStatusLabel,
+      setAwaitingSince,
+      setCapturedScreen,
+      setDirectReply,
+      setDraft,
+      setFrontmostApp,
+      setOptimisticUser,
+      setPendingAction,
+      setPickerOpen,
+      setReadingScreen,
+      setPermissionBanner,
+      setRunningAction,
+      setSending,
+      setStatusError,
+      shortcutHintsFor,
+      startSpeech,
+      streamMessages,
+      summonBridge,
+      summonState?.permissions.accessibility,
+      summonState?.permissions.appNameForPermissions,
+      summonState?.permissions.screen,
+      tasksByBotId,
+    ],
+  );
+
+  return { runJarvisTurn };
+}

@@ -1,0 +1,134 @@
+/**
+ * The Fluid Bots client surface (`/v1/bots/*`, `/v1/inbox`, `/v1/workspace/ui`), shared by the live
+ * HTTP client (`fluidBotsClient.ts`) and the local demo store
+ * (`fluidBotsDemo.ts`) so both stay exactly interchangeable.
+ *
+ * @module uno2/fluidBotsApi
+ */
+import type {
+  AccountSharedBoard,
+  BotBurst,
+  BotBurstDetailResponse,
+  BotDoc,
+  BotDocSummary,
+  BotInboxResponse,
+  BotMemoryResponse,
+  BotProfile,
+  BotSchedule,
+  BotStreamResponse,
+  BotTask,
+  BotTaskDetailResponse,
+  CreateBotDocInput,
+  CreateBotInput,
+  CreateBotScheduleInput,
+  CreateMemoryFactInput,
+  DistillMemoryResponse,
+  ImportHermesInput,
+  KnowledgeProjectsResponse,
+  MemoryFact,
+  RecordBotMessageItem,
+  RecordBotMessagesResponse,
+  RunBotScheduleResponse,
+  SendBotMessageInput,
+  SendBotMessageResponse,
+  SteerTaskInput,
+  TaskTraceResponse,
+  UpdateBotDocInput,
+  UpdateBotInput,
+  UpdateBotScheduleInput,
+  VoiceInterimUpdate,
+  WorkspaceUIPatch,
+  WorkspaceUISettings,
+  WorkspaceUIUndoResponse,
+} from "./types";
+
+export type ClientTransportMode = "live" | "demo" | "auth_required";
+
+export interface FluidBotsClient {
+  readonly getMode: () => ClientTransportMode;
+  readonly getBaseUrl: () => string | null;
+  readonly getApiKey: () => string | null;
+  readonly listBots: () => Promise<readonly BotProfile[]>;
+  readonly createBot: (input: CreateBotInput) => Promise<BotProfile>;
+  readonly updateBot: (botId: string, patch: UpdateBotInput) => Promise<BotProfile>;
+  readonly deleteBot: (botId: string) => Promise<void>;
+  readonly getStream: (
+    botId: string,
+    params?: { readonly limit?: number; readonly before?: number },
+  ) => Promise<BotStreamResponse>;
+  readonly sendMessage: (
+    botId: string,
+    input: SendBotMessageInput,
+    /** `onDelta` / `onInterim`: ask for the reply via SSE (words + 2s interim status updates). */
+    options?: {
+      readonly onDelta?: (step: number, delta: string) => void;
+      readonly onInterim?: (interim: VoiceInterimUpdate) => void;
+    },
+  ) => Promise<SendBotMessageResponse>;
+  readonly sendMessageStream: (
+    botId: string,
+    input: SendBotMessageInput,
+    callbacks?: {
+      readonly onDelta?: (step: number, delta: string) => void;
+      readonly onInterim?: (interim: VoiceInterimUpdate) => void;
+    },
+  ) => Promise<SendBotMessageResponse>;
+  readonly recordMessages: (
+    botId: string,
+    items: readonly RecordBotMessageItem[],
+  ) => Promise<RecordBotMessagesResponse>;
+  readonly listTasks: (botId: string) => Promise<readonly BotTask[]>;
+  readonly listBursts?: (botId: string) => Promise<readonly BotBurst[]>;
+  readonly getBurst?: (botId: string, burstId: string) => Promise<BotBurstDetailResponse>;
+  readonly getSharedBoard?: (params?: {
+    readonly status?: "all";
+    readonly limit?: number;
+    readonly hours?: number;
+  }) => Promise<AccountSharedBoard>;
+  readonly getTask: (botId: string, taskId: string) => Promise<BotTaskDetailResponse>;
+  readonly getTaskTrace: (botId: string, taskId: string) => Promise<TaskTraceResponse>;
+  readonly steerTask: (botId: string, taskId: string, input: SteerTaskInput) => Promise<BotTask>;
+  readonly getMemory: (botId: string) => Promise<BotMemoryResponse>;
+  readonly addMemoryFact: (botId: string, input: CreateMemoryFactInput) => Promise<MemoryFact>;
+  readonly deleteMemoryFact: (botId: string, factId: string, scope: string) => Promise<void>;
+  readonly distillMemory: (botId: string) => Promise<DistillMemoryResponse>;
+  readonly listSchedules: (botId: string) => Promise<readonly BotSchedule[]>;
+  readonly createSchedule: (botId: string, input: CreateBotScheduleInput) => Promise<BotSchedule>;
+  readonly updateSchedule: (
+    botId: string,
+    scheduleId: string,
+    patch: UpdateBotScheduleInput,
+  ) => Promise<BotSchedule>;
+  readonly deleteSchedule: (botId: string, scheduleId: string) => Promise<void>;
+  readonly runScheduleNow: (botId: string, scheduleId: string) => Promise<RunBotScheduleResponse>;
+  /** Collaborative cloud docs (`/v1/bots/{botId}/docs`): GET, POST, PATCH, DELETE — never PUT. */
+  readonly listDocs: (botId: string) => Promise<readonly BotDocSummary[]>;
+  readonly createDoc: (botId: string, input: CreateBotDocInput) => Promise<BotDoc>;
+  readonly getDoc: (botId: string, docId: string) => Promise<BotDoc>;
+  readonly updateDoc: (botId: string, docId: string, patch: UpdateBotDocInput) => Promise<BotDoc>;
+  readonly deleteDoc: (botId: string, docId: string) => Promise<void>;
+  readonly getInbox: () => Promise<BotInboxResponse>;
+  readonly dismissInboxItem: (itemId: string) => Promise<void>;
+  readonly importHermes: (input: ImportHermesInput) => Promise<BotProfile>;
+  /** The account-wide workspace UI (`/v1/workspace/ui`): GET, PATCH, POST — never PUT. */
+  readonly getWorkspaceUI: () => Promise<WorkspaceUISettings>;
+  readonly patchWorkspaceUI: (patch: WorkspaceUIPatch) => Promise<WorkspaceUISettings>;
+  readonly undoWorkspaceUI: () => Promise<WorkspaceUIUndoResponse>;
+  readonly resetWorkspaceUI: () => Promise<WorkspaceUISettings>;
+  /** Auto-indexed projects from Claude/Codex/Gemini chats & git (`/v1/knowledge/projects`). */
+  readonly getKnowledgeProjects: () => Promise<KnowledgeProjectsResponse>;
+  /**
+   * Low-level JSON call using the active client's transport (desktop account
+   * bridge, same-origin `/_bots` proxy with `X-Uno-Account: 1`, or direct key).
+   */
+  readonly requestEndpoint?: <T>(path: string, init?: RequestInit) => Promise<T>;
+}
+
+export function isActiveBotTask(task: Pick<BotTask, "status">): boolean {
+  return task.status === "queued" || task.status === "running" || task.status === "waiting_user";
+}
+
+/** `task:<botId>:<taskId>` — the inbox id of a task outcome. */
+export function inboxItemIdFor(botId: string, taskId: string): string {
+  return `task:${botId}:${taskId}`;
+}
