@@ -21,13 +21,26 @@ import {
   useDocumentBufferStore,
 } from "./documentBufferStore";
 
+/**
+ * Whose copy the draft disagrees with, from the buffer key: a cloud file
+ * (`cloud:…`), a bot's doc (`botDoc::…`) or a file on a computer.
+ */
+export function conflictSourceLine(docId: string): string {
+  if (docId.startsWith("cloud:")) return "Conflict with the cloud copy";
+  if (docId.startsWith("botDoc::")) return "Conflict with the bot's copy";
+  return "Conflict on disk";
+}
+
 /** Compact status pill placed inside the document header bar (PathBar / BotDocPathBar / TextEditor). */
 export function DocumentStatusPill({
   docId,
   className,
+  conflictLabel,
 }: {
   readonly docId: string | null;
   readonly className?: string;
+  /** Names the other side of a conflict ("Conflict with Anna's edit"); by default from the key. */
+  readonly conflictLabel?: string;
 }) {
   const entry = useDocumentBufferStore((state) => (docId ? state.entries[docId] : undefined));
   if (!entry) return null;
@@ -105,7 +118,7 @@ export function DocumentStatusPill({
         )}
       >
         <AlertTriangleIcon className="size-3" aria-hidden />
-        <span>Conflict on disk</span>
+        <span>{conflictLabel ?? conflictSourceLine(entry.docId)}</span>
       </span>
     );
   }
