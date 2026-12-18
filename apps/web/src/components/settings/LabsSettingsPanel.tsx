@@ -11,6 +11,7 @@ import { useFeatureFlagOverrides, useSetFeatureFlag } from "../../hooks/useFeatu
 import { useIsStageChannel } from "../../unoChannel";
 import { Switch } from "../ui/switch";
 import { PromptSuggestionsRow } from "./PromptSuggestionsRow";
+import { Uno2SwitchRow } from "./Uno2SwitchRow";
 import {
   SettingResetButton,
   SettingsPageContainer,
@@ -34,6 +35,7 @@ export function LabsSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection title="Beta">
         <PromptSuggestionsRow />
+        <Uno2SwitchRow />
       </SettingsSection>
       <SettingsSection title={stage ? "Feature flags · stage" : "Feature flags"}>
         {FEATURE_FLAGS.filter(
