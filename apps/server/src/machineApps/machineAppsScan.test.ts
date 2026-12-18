@@ -275,6 +275,24 @@ describe("scanMachineApps", () => {
     expect(apps.map((a) => a.id)).toEqual(["port:5173"]);
   });
 
+  it("keeps a person's Electron app and any page titled Uno Work on a cloud computer", async () => {
+    const probe = fakeProbe({
+      platform: "linux",
+      run: async (command) =>
+        command === "ss"
+          ? { ok: false, stdout: "" }
+          : command === "lsof"
+            ? { ok: true, stdout: "p21\ncelectron\nn*:5800\np22\ncnode\nn*:5801\n" }
+            : { ok: false, stdout: "" },
+      probeHttp: async (port) => ({
+        http: true,
+        title: port === 5800 ? "My desktop app" : "Uno Work",
+      }),
+    });
+    const apps = await scanMachineApps(probe, { manifests: [], manifestIcons: new Map() });
+    expect(apps.map((a) => a.id).toSorted()).toEqual(["port:5800", "port:5801"]);
+  });
+
   it("survives a machine with none of the tools", async () => {
     const probe = fakeProbe({ run: async () => ({ ok: false, stdout: "" }) });
     expect(await scanMachineApps(probe, { manifests: [], manifestIcons: new Map() })).toEqual([]);
