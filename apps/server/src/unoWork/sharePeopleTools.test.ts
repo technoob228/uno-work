@@ -218,6 +218,19 @@ describe("site_publish with people", () => {
   });
 });
 
+describe("site_publish again without a list", () => {
+  it("says the site still opens only for its people", async () => {
+    const { deps } = makeDeps({
+      publishAccess: { mode: "people", emails: [], domains: ["acme.com"] },
+    });
+    const result = await run("site_publish", deps, { path: "~/deck", slug: "deck" });
+    if (result._tag !== "Success") throw new Error(failureText(result));
+    expect(String((result.success as Record<string, unknown>)["note"])).toMatch(
+      /still opens only for its list of people/,
+    );
+  });
+});
+
 describe("site_set_access", () => {
   it("puts the list and says when it replaced the password", async () => {
     const { deps, seen } = makeDeps({
@@ -251,12 +264,17 @@ describe("site_set_access", () => {
     const { deps, seen } = makeDeps({ console: () => ({ status: 204, body: null }) });
     const result = await run("site_set_access", deps, { slug: "deck", remove: true });
     expect(result._tag).toBe("Success");
-    expect(seen.console[0]).toMatchObject({ method: "DELETE", path: "/api/v1/deploys/deck/access" });
+    expect(seen.console[0]).toMatchObject({
+      method: "DELETE",
+      path: "/api/v1/deploys/deck/access",
+    });
     expect(seen.approvals[0]?.sensitive).toBe(true);
   });
 
   it("console errors come back as what to do", async () => {
-    const reply = (error: string, status = 400) => () => ({ status, body: { error } });
+    const reply =
+      (error: string, status = 400) =>
+      () => ({ status, body: { error } });
     const cases: Array<[string, RegExp]> = [
       ["PUBLIC_EMAIL_DOMAIN", /public mail service/],
       ["EMPTY_ACCESS", /at least one email/],

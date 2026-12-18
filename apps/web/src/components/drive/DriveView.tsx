@@ -6,6 +6,7 @@
  * over everything, recent files, share links that work while the computer
  * sleeps, and Telegram: send a file to the bot, it lands here.
  */
+import { describeSharePeople } from "@t3tools/shared/sharePeople";
 import type { FilesDriveFile } from "@t3tools/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
@@ -381,6 +382,13 @@ export function DriveView() {
                   : "No end date"}{" "}
                 · {share.downloads} {share.downloads === 1 ? "open" : "opens"}
                 {share.hasPassword ? " · password" : ""}
+                {share.access === "people"
+                  ? ` · only ${describeSharePeople({
+                      emailsCount: share.emails?.length ?? 0,
+                      emails: share.emails ?? [],
+                      domains: share.domains ?? [],
+                    })}`
+                  : ""}
                 {share.createdVia === "telegram"
                   ? " · from Telegram"
                   : share.createdVia === "agent"

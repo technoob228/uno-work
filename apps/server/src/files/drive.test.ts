@@ -171,7 +171,9 @@ describe("Uno Drive client", () => {
             id: 9,
             key: "a.pdf",
             url: "https://console.uno4.dev/api/v1/drive/d/tok",
-            ...(people ? { access: "people", emails: body["emails"], domains: body["domains"] } : {}),
+            ...(people
+              ? { access: "people", emails: body["emails"], domains: body["domains"] }
+              : {}),
           };
         },
         "PUT /api/v1/drive/shares/9/access": (init) => ({
@@ -187,7 +189,11 @@ describe("Uno Drive client", () => {
       domains: ["@beta.io"],
     });
     expect(bodies[0]).toMatchObject({ emails: ["ana@acme.com"], domains: ["beta.io"] });
-    expect(share).toMatchObject({ access: "people", emails: ["ana@acme.com"], domains: ["beta.io"] });
+    expect(share).toMatchObject({
+      access: "people",
+      emails: ["ana@acme.com"],
+      domains: ["beta.io"],
+    });
     await expect(
       driveShareCreate(consoleAnswer(false), { key: "a.pdf", emails: ["ana@acme.com"] }),
     ).rejects.toThrow("can't limit");

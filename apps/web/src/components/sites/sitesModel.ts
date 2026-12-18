@@ -4,6 +4,7 @@
  * spelled for a person. Pure, so it is tested directly.
  */
 import type { UnoWorkSite } from "@t3tools/contracts";
+import { describeSharePeople } from "@t3tools/shared/sharePeople";
 
 export interface SiteRow {
   readonly slug: string;
@@ -11,6 +12,8 @@ export interface SiteRow {
   /** `our-cafe-bot.uno4.me` — what the person reads. */
   readonly host: string;
   readonly hasPassword: boolean;
+  /** Who can open it, when the console says (18.12); absent: by `hasPassword`. */
+  readonly access?: UnoWorkSite["access"];
   /** "Updated 3 days ago"-ready ISO time; null = unknown. */
   readonly updatedAt: string | null;
   /** The chat on this computer that published it; null = made elsewhere. */
@@ -40,27 +43,55 @@ export function siteRows(sites: ReadonlyArray<UnoWorkSite>): SiteRow[] {
       url: site.url,
       host: siteLabel(site),
       hasPassword: site.hasPassword,
+      ...(site.access ? { access: site.access } : {}),
       updatedAt: site.updatedAt,
       madeIn: site.madeIn ?? null,
     }))
     .toSorted((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
 }
 
+type SiteAccessOf = Pick<SiteRow, "hasPassword"> & { readonly access?: SiteRow["access"] };
+
+/** Who can open a site: the console's `access`, or `hasPassword` from an older console. */
+export function siteAccessMode(row: SiteAccessOf): "public" | "password" | "people" {
+  return row.access?.mode ?? (row.hasPassword ? "password" : "public");
+}
+
 /**
  * The pill on a site's row. Every listed site is on the internet, so one
  * "Live" on each row said nothing: the pill tells who can open it — anyone
- * ("Live") or only people with the password ("Password").
+ * ("Live"), only people with the password ("Password") or only the listed
+ * people ("People", 18.12).
  */
-export function siteStatus(row: Pick<SiteRow, "hasPassword">): {
-  readonly label: "Live" | "Password";
+export function siteStatus(row: SiteAccessOf): {
+  readonly label: "Live" | "Password" | "People";
   readonly locked: boolean;
 } {
-  return row.hasPassword ? { label: "Password", locked: true } : { label: "Live", locked: false };
+  switch (siteAccessMode(row)) {
+    case "people":
+      return { label: "People", locked: true };
+    case "password":
+      return { label: "Password", locked: true };
+    case "public":
+      return { label: "Live", locked: false };
+  }
 }
 
-/** The status pill's tooltip: who can open the site. */
-export function siteStatusTitle(row: Pick<SiteRow, "hasPassword">): string {
-  return row.hasPassword ? "Opens only with its password" : "Anyone with the link can open it";
+/** The status pill's tooltip: who can open the site ("3 people · acme.com"). */
+export function siteStatusTitle(row: SiteAccessOf): string {
+  switch (siteAccessMode(row)) {
+    case "people": {
+      const who = describeSharePeople({
+        emailsCount: row.access?.emailsCount ?? 0,
+        domains: row.access?.domains ?? [],
+      });
+      return who ? `Only ${who}` : "Only the listed people";
+    }
+    case "password":
+      return "Opens only with its password";
+    case "public":
+      return "Anyone with the link can open it";
+  }
 }
 
 /**

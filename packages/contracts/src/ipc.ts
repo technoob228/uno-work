@@ -679,6 +679,10 @@ export interface DesktopUnoDriveShareFileInput {
   expiresInHours?: number;
   /** The visitor enters it before the file opens; absent = no password. */
   password?: string;
+  /** Only these people open it (Uno sign-in by email); not with a password. */
+  emails?: ReadonlyArray<string>;
+  /** Everyone with an email at these company domains. */
+  domains?: ReadonlyArray<string>;
 }
 
 export type DesktopUnoDriveShareFileResult =
@@ -690,6 +694,8 @@ export interface DesktopUnoDriveBridge {
   shareLocalFile: (input: DesktopUnoDriveShareFileInput) => Promise<DesktopUnoDriveShareFileResult>;
   /** This app passes `password` on (0.0.195+); older ones would drop it. */
   readonly sharePassword?: boolean;
+  /** This app passes `emails` / `domains` on (share-people, 18.12); older ones would drop them. */
+  readonly sharePeople?: boolean;
 }
 
 /** What the desktop app knows about Uno's helper on this computer (`~/.uno-connect`). */

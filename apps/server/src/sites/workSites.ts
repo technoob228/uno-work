@@ -204,7 +204,10 @@ const accessFailure = (message: string): UnoWorkSiteAccess => ({
 });
 
 /** A console answer about a site's access → the screen's view, in plain words when it failed. */
-function accessReply(reply: { readonly status: number; readonly body: unknown }): UnoWorkSiteAccess {
+function accessReply(reply: {
+  readonly status: number;
+  readonly body: unknown;
+}): UnoWorkSiteAccess {
   if (reply.status >= 200 && reply.status < 300) {
     const view = parseSiteAccessView(reply.body);
     if (view === null) return accessFailure("Uno didn't say who can open this site.");
@@ -280,7 +283,14 @@ export async function workSiteAccess(
       const view = accessReply(reply);
       return view.ok
         ? view
-        : { ok: true, mode: "public", emails: [], domains: [], replacedPassword: false, message: null };
+        : {
+            ok: true,
+            mode: "public",
+            emails: [],
+            domains: [],
+            replacedPassword: false,
+            message: null,
+          };
     }
     return accessReply(reply);
   } catch {

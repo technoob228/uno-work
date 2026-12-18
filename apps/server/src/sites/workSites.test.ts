@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  listWorkSites,
-  parseWorkSites,
-  unpublishWorkSite,
-  workSiteAccess,
-} from "./workSites.ts";
+import { listWorkSites, parseWorkSites, unpublishWorkSite, workSiteAccess } from "./workSites.ts";
 
 describe("work sites", () => {
   it("keeps hosting's live address, a custom domain first, and drops rows without a slug", () => {
@@ -118,46 +113,85 @@ describe("who can open a site (Sites screen)", () => {
 
   it("lists a people site with its count and domains", () => {
     const parsed = parseWorkSites({
-      deploys: [{ slug: "deck", access: { mode: "people", emails_count: 3, domains: ["acme.com"] } }],
+      deploys: [
+        { slug: "deck", access: { mode: "people", emails_count: 3, domains: ["acme.com"] } },
+      ],
     });
-    expect(parsed.sites[0]?.access).toEqual({ mode: "people", emailsCount: 3, domains: ["acme.com"] });
+    expect(parsed.sites[0]?.access).toEqual({
+      mode: "people",
+      emailsCount: 3,
+      domains: ["acme.com"],
+    });
   });
 
   it("reads, sets (cleaned list) and removes", async () => {
     const read = answer(200, { mode: "people", emails: ["a@acme.com"], domains: [] });
-    expect(await workSiteAccess(settings, "deck", undefined, { baseUrl: "https://c", fetchImpl: read.fetchImpl })).toMatchObject({
+    expect(
+      await workSiteAccess(settings, "deck", undefined, {
+        baseUrl: "https://c",
+        fetchImpl: read.fetchImpl,
+      }),
+    ).toMatchObject({
       ok: true,
       mode: "people",
       emails: ["a@acme.com"],
     });
-    expect(read.calls[0]).toMatchObject({ url: "https://c/api/v1/deploys/deck/access", method: "GET" });
+    expect(read.calls[0]).toMatchObject({
+      url: "https://c/api/v1/deploys/deck/access",
+      method: "GET",
+    });
 
-    const set = answer(200, { mode: "people", emails: ["a@acme.com"], domains: ["acme.com"], replaced_password: true });
+    const set = answer(200, {
+      mode: "people",
+      emails: ["a@acme.com"],
+      domains: ["acme.com"],
+      replaced_password: true,
+    });
     const result = await workSiteAccess(
       settings,
       "deck",
       { emails: ["A@Acme.com"], domains: ["@acme.com"] },
       { baseUrl: "https://c", fetchImpl: set.fetchImpl },
     );
-    expect(set.calls[0]).toMatchObject({ method: "PUT", body: { emails: ["a@acme.com"], domains: ["acme.com"] } });
+    expect(set.calls[0]).toMatchObject({
+      method: "PUT",
+      body: { emails: ["a@acme.com"], domains: ["acme.com"] },
+    });
     expect(result.replacedPassword).toBe(true);
 
     const removed = answer(204, null);
     expect(
-      await workSiteAccess(settings, "deck", { emails: [], domains: [], remove: true }, { baseUrl: "https://c", fetchImpl: removed.fetchImpl }),
+      await workSiteAccess(
+        settings,
+        "deck",
+        { emails: [], domains: [], remove: true },
+        { baseUrl: "https://c", fetchImpl: removed.fetchImpl },
+      ),
     ).toMatchObject({ ok: true, mode: "public" });
     expect(removed.calls[0]?.method).toBe("DELETE");
   });
 
   it("says what is wrong in words, before and after the console", async () => {
     const never = answer(200, {});
-    const gmail = await workSiteAccess(settings, "deck", { emails: [], domains: ["gmail.com"] }, { fetchImpl: never.fetchImpl });
+    const gmail = await workSiteAccess(
+      settings,
+      "deck",
+      { emails: [], domains: ["gmail.com"] },
+      { fetchImpl: never.fetchImpl },
+    );
     expect(gmail).toMatchObject({ ok: false });
     expect(gmail.message).toMatch(/public mail service/);
     expect(never.calls).toEqual([]);
     const refused = answer(400, { error: "EMPTY_ACCESS" });
     expect(
-      (await workSiteAccess(settings, "deck", { emails: ["a@acme.com"], domains: [] }, { baseUrl: "https://c", fetchImpl: refused.fetchImpl })).message,
+      (
+        await workSiteAccess(
+          settings,
+          "deck",
+          { emails: ["a@acme.com"], domains: [] },
+          { baseUrl: "https://c", fetchImpl: refused.fetchImpl },
+        )
+      ).message,
     ).toMatch(/at least one/);
   });
 });

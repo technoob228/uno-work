@@ -86,7 +86,9 @@ describe("Uno Work environment brief", () => {
     expect(sites).toMatch(/Only certain people \(their emails or your company\\?'s domain\)/);
     expect(sites).toMatch(/they need no Uno account or payment/);
     expect(sites).toMatch(/Uno sends no invitations/);
-    expect(buildUnoWorkGuide("computer")).toMatch(/only certain people or a company: its `emails`\/`domains`/);
+    expect(buildUnoWorkGuide("computer")).toMatch(
+      /only certain people or a company: its `emails`\/`domains`/,
+    );
     for (const name of ["site_publish", "report_publish", "drive_share_link", "site_set_access"]) {
       const tool = UNO_WORK_TOOLS.find((entry) => entry.name === name)!;
       expect(tool.description, name).toMatch(/names who should see it/);

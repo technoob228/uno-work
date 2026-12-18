@@ -29,6 +29,13 @@ describe("sites screen model", () => {
   it("the status pill says who can open the site, not the same word on every row", () => {
     expect(siteStatus({ hasPassword: false })).toEqual({ label: "Live", locked: false });
     expect(siteStatus({ hasPassword: true })).toEqual({ label: "Password", locked: true });
+    // Only the listed people (18.12): the console's access wins over hasPassword.
+    const people = {
+      hasPassword: false,
+      access: { mode: "people" as const, emailsCount: 3, domains: ["acme.com"] },
+    };
+    expect(siteStatus(people)).toEqual({ label: "People", locked: true });
+    expect(siteStatusTitle(people)).toBe("Only 3 people · acme.com");
   });
 
   it("lists newest first with a readable address", () => {

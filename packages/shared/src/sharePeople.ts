@@ -66,9 +66,12 @@ const PUBLIC_EMAIL_DOMAINS: ReadonlySet<string> = new Set([
   "126.com",
   "tutanota.com",
   "fastmail.com",
+  // Every Uno computer has a mailbox there (the agent's own): never a company.
+  "uno4.me",
 ]);
 
-const DOMAIN_PATTERN = /^(?=.{3,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+const DOMAIN_PATTERN =
+  /^(?=.{3,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 const EMAIL_LOCAL_PATTERN = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}$/;
 
 export function isPublicEmailDomain(domain: string): boolean {
@@ -136,9 +139,12 @@ export function addShareEntries(list: SharePeople, text: string): ParsedShareEnt
  * Lists given separately (the agent's `emails` and `domains`) → one clean
  * list, or what is wrong with it in words a person and a model can act on.
  */
-export function normalizeSharePeople(
-  input: { readonly emails?: ReadonlyArray<string>; readonly domains?: ReadonlyArray<string> },
-): { readonly ok: true; readonly people: SharePeople } | { readonly ok: false; readonly problem: string } {
+export function normalizeSharePeople(input: {
+  readonly emails?: ReadonlyArray<string>;
+  readonly domains?: ReadonlyArray<string>;
+}):
+  | { readonly ok: true; readonly people: SharePeople }
+  | { readonly ok: false; readonly problem: string } {
   const emails: string[] = [];
   const domains: string[] = [];
   for (const raw of input.emails ?? []) {
@@ -217,6 +223,8 @@ export function sharePeopleErrorMessage(code: string, detail = ""): string | nul
       return "A password and a list of people don't go together: pick one.";
     case "PEOPLE_ACCESS_ON":
       return "It opens only for a list of people now.";
+    case "SHARE_PASSWORD_ON":
+      return "This link has a password, so it can't get a list of people: make a new link for them.";
     case "TOO_MANY_EMAILS":
       return `At most ${SHARE_PEOPLE_MAX_EMAILS} addresses: use the company domain instead.`;
     case "TOO_MANY_DOMAINS":

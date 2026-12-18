@@ -14,9 +14,7 @@ import {
 
 describe("parseShareEntries: one field for addresses and domains", () => {
   it("splits, lowercases, tells emails from domains and drops repeats", () => {
-    expect(
-      parseShareEntries("Ana@Acme.com, @acme.com; bob@x.io\nacme.com  ana@acme.com"),
-    ).toEqual({
+    expect(parseShareEntries("Ana@Acme.com, @acme.com; bob@x.io\nacme.com  ana@acme.com")).toEqual({
       emails: ["ana@acme.com", "bob@x.io"],
       domains: ["acme.com"],
       invalid: [],

@@ -2890,8 +2890,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
   {
     name: "drive_share_link",
     group: "files",
-    description:
-      `Make a link to one Uno Drive file (key from drive_find) that works even while this computer sleeps: anyone with it can download, or only the people you list. Expires after expiresInHours (default 7 days, max 90 days); the person can turn it off in Uno Drive → Shared links. ${PEOPLE_RULE} With password (4-72 characters) the visitor must enter it before the file opens; give the password separately from the link. In Ask mode the person approves it first; with a domain always. To send someone a file (a file of this computer: drive_save it first); a report for the person themselves goes out with report_publish.`,
+    description: `Make a link to one Uno Drive file (key from drive_find) that works even while this computer sleeps: anyone with it can download, or only the people you list. Expires after expiresInHours (default 7 days, max 90 days); the person can turn it off in Uno Drive → Shared links. ${PEOPLE_RULE} With password (4-72 characters) the visitor must enter it before the file opens; give the password separately from the link. In Ask mode the person approves it first; with a domain always. To send someone a file (a file of this computer: drive_save it first); a report for the person themselves goes out with report_publish.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -2936,7 +2935,10 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
           expiresAt: share.expiresAt,
           hasPassword: share.hasPassword,
           ...(people
-            ? peopleResult({ emails: share.emails ?? people.emails, domains: share.domains ?? people.domains })
+            ? peopleResult({
+                emails: share.emails ?? people.emails,
+                domains: share.domains ?? people.domains,
+              })
             : {}),
         };
       }),
@@ -4255,8 +4257,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
   {
     name: "site_publish",
     group: "sites",
-    description:
-      `Publish a static website from a folder (with index.html) or a single HTML file (published with its folder) to a public https address on Uno. Anyone can open it, unless you pass a password or people. It runs without asking — just do it when the person wants a site (they can Unpublish it in Apps & sites; you can with site_unpublish). Only built pages go up (a dist/ or public/ folder of a project; keys and .env never do); the result lists files that were left out — tell the person in one line which stayed on the computer, and stop there: never suggest a way to get a key or secret file published (renaming, moving, packing it). Only if the person says on their own that such a file holds no secrets, help with it. Republishing the same slug updates the site. ${PEOPLE_RULE} A page that is personal by nature (a schedule, notes, family or client details) and nobody named is the one case to ask first, once, with show_card choice: everyone, with a password, or only certain people (emails or a company domain); pass the answer right here (\`password\` or \`protect: true\`, or emails/domains), so the site is protected from its first second — not afterwards. The result's \`openUrl\` opens a protected site without typing the password: give the person that link and don't write the password in the chat. A landing page, a business site or a menu goes up open without the question, and a password is never set silently. A big site can take a few minutes: the call waits until it is live. After publishing a site with a form, say that new entries arrive at the person's email and give them \`entriesUrl\` from the result.`,
+    description: `Publish a static website from a folder (with index.html) or a single HTML file (published with its folder) to a public https address on Uno. Anyone can open it, unless you pass a password or people. It runs without asking — just do it when the person wants a site (they can Unpublish it in Apps & sites; you can with site_unpublish). Only built pages go up (a dist/ or public/ folder of a project; keys and .env never do); the result lists files that were left out — tell the person in one line which stayed on the computer, and stop there: never suggest a way to get a key or secret file published (renaming, moving, packing it). Only if the person says on their own that such a file holds no secrets, help with it. Republishing the same slug updates the site. ${PEOPLE_RULE} A page that is personal by nature (a schedule, notes, family or client details) and nobody named is the one case to ask first, once, with show_card choice: everyone, with a password, or only certain people (emails or a company domain); pass the answer right here (\`password\` or \`protect: true\`, or emails/domains), so the site is protected from its first second — not afterwards. The result's \`openUrl\` opens a protected site without typing the password: give the person that link and don't write the password in the chat. A landing page, a business site or a menu goes up open without the question, and a password is never set silently. A big site can take a few minutes: the call waits until it is live. After publishing a site with a form, say that new entries arrive at the person's email and give them \`entriesUrl\` from the result.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -4337,14 +4338,21 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
           ? yield* withOpenLink(deps, site, password)
           : site;
         const shared = people ? peopleResult(people) : null;
+        // Republished without a list: hosting keeps the site's people.
+        const keptPeople = !people && !password && site.access?.mode === "people";
         const notes = [
           ...(shared ? [shared.note] : opened.note ? [opened.note] : []),
+          ...(keptPeople
+            ? [
+                "This site still opens only for its list of people (sites_list shows it; site_set_access changes it). Don't call it public.",
+              ]
+            : []),
           // The moment the agent decides what to say about the files left out.
           ...((site.skippedCount ?? 0) > 0 ? [SITE_SKIPPED_NOTE] : []),
         ];
         return {
           ...opened,
-          ...(shared ? { ...shared, access: shared.access } : {}),
+          ...shared,
           ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
           // Where the person sees every form entry of this site (flows v2, C5).
           entriesUrl: siteEntriesUrl(site.slug),
@@ -4562,8 +4570,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
   {
     name: "report_publish",
     group: "sites",
-    description:
-      `Publish a Markdown or HTML file as a private page made for a phone, for anything longer than one phone screen: write the result to a .md file, call this, and give the link as a word inside your text: [отчёт](url). The link opens at once, without a password, for 24 hours; after that the person signs in with their Uno account or site_open_link makes a new one. For other people: ${PEOPLE_RULE} Then the link is the page's plain address and never expires. Never name the file or its path to the person. Takes the files send_file may send; the same file from the same chat updates its report and keeps its people. For any other file use send_file.`,
+    description: `Publish a Markdown or HTML file as a private page made for a phone, for anything longer than one phone screen: write the result to a .md file, call this, and give the link as a word inside your text: [отчёт](url). The link opens at once, without a password, for 24 hours; after that the person signs in with their Uno account or site_open_link makes a new one. For other people: ${PEOPLE_RULE} Then the link is the page's plain address and never expires. Never name the file or its path to the person. Takes the files send_file may send; the same file from the same chat updates its report and keeps its people. For any other file use send_file.`,
     inputSchema: {
       type: "object",
       properties: {

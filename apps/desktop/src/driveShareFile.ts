@@ -23,6 +23,7 @@
  */
 import * as Path from "node:path";
 
+import { normalizeSharePeople, sharePeopleErrorMessage } from "@t3tools/shared/sharePeople";
 import { parseDriveShare } from "@t3tools/shared/unoDrive";
 
 /** The console's cap for one upload through the upload address. */
@@ -36,6 +37,9 @@ export interface DriveShareFileInput {
   readonly expiresInHours?: number | undefined;
   /** The visitor enters it before the file opens; "" / absent = none. */
   readonly password?: string | undefined;
+  /** Only these people open it (Uno sign-in by email); not with a password. */
+  readonly emails?: ReadonlyArray<string> | undefined;
+  readonly domains?: ReadonlyArray<string> | undefined;
 }
 
 export type DriveShareFileResult =
@@ -145,6 +149,8 @@ function consoleProblem(status: number, body: unknown, what: string): string {
   }
   if (status === 429 || code === "RATE_LIMITED") return "Too many tries. Wait a bit and try again.";
   if (code === "INVALID_PASSWORD") return "The password must be 4 to 72 characters.";
+  const people = sharePeopleErrorMessage(code);
+  if (people !== null) return people;
   if (status === 413 || code === "TOO_LARGE")
     return "This file is too big to share (2 GB at most).";
   return `${what} didn't work (the console answered ${status}). Try again.`;
@@ -187,6 +193,19 @@ export async function shareLocalFileViaDrive(
     Math.max(Math.trunc(input.expiresInHours ?? DEFAULT_EXPIRES_IN_HOURS), 1),
     MAX_EXPIRES_IN_HOURS,
   );
+  // Only listed people (share-people, 18.12): checked before anything is uploaded.
+  let people: { emails: ReadonlyArray<string>; domains: ReadonlyArray<string> } | null = null;
+  if ((input.emails?.length ?? 0) > 0 || (input.domains?.length ?? 0) > 0) {
+    if (password !== "") {
+      return { ok: false, error: "A link opens by a password or for a list of people, not both." };
+    }
+    const checked = normalizeSharePeople({
+      emails: input.emails ?? [],
+      domains: input.domains ?? [],
+    });
+    if (!checked.ok) return { ok: false, error: checked.problem };
+    people = checked.people;
+  }
 
   const link = await deps.accountRequest({
     method: "POST",
@@ -227,7 +246,12 @@ export async function shareLocalFileViaDrive(
   const shared = await deps.accountRequest({
     method: "POST",
     path: "/api/v1/drive/shares",
-    body: { key, expires_in_hours: hours, ...(password !== "" ? { password } : {}) },
+    body: {
+      key,
+      expires_in_hours: hours,
+      ...(password !== "" ? { password } : {}),
+      ...(people ? { emails: people.emails, domains: people.domains } : {}),
+    },
   });
   if (shared.status !== 200 && shared.status !== 201) {
     return { ok: false, error: consoleProblem(shared.status, shared.body, "Making the link") };
@@ -240,6 +264,13 @@ export async function shareLocalFileViaDrive(
     return {
       ok: false,
       error: "Uno can't protect Cloud storage links with a password yet. Try again later.",
+    };
+  }
+  // The same for a list of people: an older console would make an open link.
+  if (people && share.access !== "people") {
+    return {
+      ok: false,
+      error: "Uno can't limit Cloud storage links to specific people yet. Try again later.",
     };
   }
   return { ok: true, key, url: share.url, expiresAt: share.expiresAt };

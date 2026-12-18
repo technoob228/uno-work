@@ -219,7 +219,11 @@ interface DeployResponse {
   readonly has_password?: boolean;
   readonly ip_allowlist?: ReadonlyArray<string>;
   /** fishcode share-people (18.12): who can open the site. */
-  readonly access?: { readonly mode?: string; readonly emails?: ReadonlyArray<string>; readonly domains?: ReadonlyArray<string> };
+  readonly access?: {
+    readonly mode?: string;
+    readonly emails?: ReadonlyArray<string>;
+    readonly domains?: ReadonlyArray<string>;
+  };
   readonly access_mode?: string;
   readonly tool?: string;
   readonly error?: string;
@@ -304,6 +308,10 @@ function deployErrorMessage(status: number, body: DeployResponse | null): string
   }
   if (code === INTERRUPTED) {
     return "Uno Hosting restarted while publishing this site and it didn't go live. Publish it again.";
+  }
+  // A password on a site open to listed people (fishcode share-people).
+  if (code === "PEOPLE_ACCESS_ON") {
+    return "This site opens only for a list of people, so it takes no password. Publish it without one (the list stays), or open it to everyone first.";
   }
   const people = sharePeopleErrorMessage(code, body?.message ?? "");
   if (people !== null) return people;

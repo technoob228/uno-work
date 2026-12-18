@@ -37,6 +37,7 @@ import {
   demoBrowserLiveUnary,
   demoMachineApps,
   demoSiteHandlers,
+  answerSiteAccessRpc,
   demoWorkSites,
   loadAgentFrame,
 } from "./demoBrowser";
@@ -326,7 +327,7 @@ function resolveUnary(machine: DemoMachine, body: NormalizedWsRpcRequestBody): u
     if (lcAnswer !== undefined) return lcAnswer;
   }
   // p4/p8: reading files of seeded tabs, links and Cloud storage (demoFiles.ts).
-  const fileAnswer = answerFileRpc(machine, body);
+  const fileAnswer = answerFileRpc(machine, body) ?? answerSiteAccessRpc(String(tag), body);
   if (fileAnswer !== undefined) return fileAnswer;
   // Assistants D: each computer's own vault — list + the account form's upsert.
   if (DEMO_ASSIST) {

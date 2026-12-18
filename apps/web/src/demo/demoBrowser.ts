@@ -10,6 +10,7 @@ import {
   type BrowserLiveState,
   type UnoMachineApp,
   type UnoMachineApps,
+  type UnoWorkSiteAccess,
   type UnoWorkSites,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -159,6 +160,73 @@ export function demoSiteOpenUrl(url: string): string {
 
 const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
 
+/** Who can open each demo site (share-people, 18.12): changed by "Who can open". */
+const demoSitesAccess = new Map<
+  string,
+  { mode: "public" | "password" | "people"; emails: string[]; domains: string[] }
+>([
+  ["fieldnote", { mode: "public", emails: [], domains: [] }],
+  ["landing-3flows", { mode: "password", emails: [], domains: [] }],
+  ["misha-week-1015", { mode: "password", emails: [], domains: [] }],
+  [
+    "acme-pitch",
+    {
+      mode: "people",
+      emails: ["ana@acme.com", "li@acme.com", "sam@partner.io"],
+      domains: ["acme.com"],
+    },
+  ],
+]);
+
+export function demoSiteAccess(slug: string): UnoWorkSiteAccess {
+  const access = demoSitesAccess.get(slug) ?? { mode: "public", emails: [], domains: [] };
+  return { ok: true, ...access, replacedPassword: false, message: null };
+}
+
+export function demoSetSiteAccess(input: {
+  slug: string;
+  emails?: ReadonlyArray<string>;
+  domains?: ReadonlyArray<string>;
+  remove?: boolean;
+}): UnoWorkSiteAccess {
+  const before = demoSitesAccess.get(input.slug)?.mode;
+  const next =
+    input.remove === true
+      ? { mode: "public" as const, emails: [], domains: [] }
+      : {
+          mode: "people" as const,
+          emails: [...(input.emails ?? [])],
+          domains: [...(input.domains ?? [])],
+        };
+  demoSitesAccess.set(input.slug, next);
+  return {
+    ok: true,
+    ...next,
+    replacedPassword: before === "password" && next.mode === "people",
+    message: null,
+  };
+}
+
+/** "Who can open" on the Sites screen (`uno.sites.access` / `uno.sites.setAccess`); undefined: not these. */
+export function answerSiteAccessRpc(
+  tag: string,
+  body: NormalizedWsRpcRequestBody,
+): UnoWorkSiteAccess | undefined {
+  if (tag === WS_METHODS.workSiteAccess) return demoSiteAccess(String(body.slug ?? ""));
+  if (tag !== WS_METHODS.workSiteSetAccess) return undefined;
+  return demoSetSiteAccess(
+    body as unknown as { slug: string; emails?: string[]; domains?: string[]; remove?: boolean },
+  );
+}
+
+const accessOf = (slug: string) => {
+  const access = demoSitesAccess.get(slug) ?? { mode: "public" as const, emails: [], domains: [] };
+  return {
+    hasPassword: access.mode === "password",
+    access: { mode: access.mode, emailsCount: access.emails.length, domains: access.domains },
+  };
+};
+
 export function demoWorkSites(): UnoWorkSites {
   return {
     availability: "ok",
@@ -167,16 +235,24 @@ export function demoWorkSites(): UnoWorkSites {
         slug: "fieldnote",
         url: "https://fieldnote.uno4.me/",
         customDomain: null,
-        hasPassword: false,
+        ...accessOf("fieldnote"),
         sizeBytes: 182_000,
         updatedAt: hoursAgo(1),
         madeIn: { threadId: "l-copy", title: "Landing copy — three flows" },
       },
       {
+        slug: "acme-pitch",
+        url: "https://acme-pitch.uno4.me/",
+        customDomain: null,
+        ...accessOf("acme-pitch"),
+        sizeBytes: 240_000,
+        updatedAt: hoursAgo(3),
+      },
+      {
         slug: "landing-3flows",
         url: "https://landing-3flows.uno4.me/",
         customDomain: null,
-        hasPassword: true,
+        ...accessOf("landing-3flows"),
         sizeBytes: 640_000,
         updatedAt: hoursAgo(5),
       },
@@ -184,7 +260,7 @@ export function demoWorkSites(): UnoWorkSites {
         slug: "misha-week-1015",
         url: "https://misha-week-1015.uno4.me/",
         customDomain: null,
-        hasPassword: true,
+        ...accessOf("misha-week-1015"),
         sizeBytes: 96_000,
         updatedAt: hoursAgo(26),
       },
