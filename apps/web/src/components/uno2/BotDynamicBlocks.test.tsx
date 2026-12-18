@@ -364,11 +364,18 @@ describe("earlier versions of a card", () => {
       ],
       active_tasks: [],
     });
-    const earlier = html(<BotDynamicBlocks blocks={[scheme("s1", 1)]} botId="b1" />, client);
+    const earlier = html(
+      <BotDynamicBlocks blocks={[scheme("s1", 1)]} botId="b1" messageId="m1" />,
+      client,
+    );
     expect(earlier).toContain('data-testid="bot-card-earlier-version"');
     expect(earlier).toContain("earlier version");
+    expect(earlier).toContain('aria-expanded="false"');
     expect(earlier).not.toContain("<iframe");
-    const current = html(<BotDynamicBlocks blocks={[scheme("s2", 2)]} botId="b1" />, client);
+    const current = html(
+      <BotDynamicBlocks blocks={[scheme("s2", 2)]} botId="b1" messageId="m2" />,
+      client,
+    );
     expect(current).not.toContain("earlier version");
   });
 });

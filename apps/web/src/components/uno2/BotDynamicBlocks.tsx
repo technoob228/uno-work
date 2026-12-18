@@ -33,7 +33,7 @@ import { type FormEvent, type ReactNode, useCallback, useMemo, useRef, useState 
 
 import { cn } from "../../lib/utils";
 import { isBotArtifactImagePath } from "../../uno2/botArtifactImage";
-import { earlierCardBlockIds } from "../../uno2/cardVersions";
+import { cardBlockRef, earlierCardBlockIds } from "../../uno2/cardVersions";
 import { safeImageSrc } from "../../uno2/botMarkdown";
 import type {
   BotArtifactBlock,
@@ -695,18 +695,21 @@ function useEarlierCardBlocks(botId: string | undefined): ReadonlySet<string> {
 /** An earlier version of a card: one quiet line, the card itself on click. */
 function EarlierCardVersion(props: { readonly title: string; readonly children: ReactNode }) {
   const [open, setOpen] = useState(false);
-  if (open) return <>{props.children}</>;
   return (
-    <button
-      type="button"
-      onClick={() => setOpen(true)}
-      data-testid="bot-card-earlier-version"
-      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-    >
-      <ChevronRightIcon className="size-4 shrink-0" />
-      <span className="min-w-0 truncate">{props.title}</span>
-      <span className="shrink-0">· earlier version</span>
-    </button>
+    <div className="flex flex-col gap-2">
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        data-testid="bot-card-earlier-version"
+        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+      >
+        <ChevronRightIcon className={cn("size-4 shrink-0 transition-transform", open && "rotate-90")} />
+        <span className="min-w-0 truncate">{props.title}</span>
+        <span className="shrink-0">· earlier version</span>
+      </button>
+      {open ? props.children : null}
+    </div>
   );
 }
 
@@ -716,6 +719,8 @@ export function BotDynamicBlocks(props: {
   readonly blocks: readonly BotBlock[];
   /** The bot whose message this is: its docs can be pinned. */
   readonly botId?: string | undefined;
+  /** The message the blocks belong to: places a card among its earlier versions. */
+  readonly messageId?: string | undefined;
   readonly onSendPrompt?: BotPromptSender | undefined;
   readonly onOpenDoc?: ((docId: string) => void) | undefined;
   /** The doc shown in the right panel now: its card says so instead of offering to open. */
@@ -723,7 +728,11 @@ export function BotDynamicBlocks(props: {
   /** Undo for a `workspace_change` card; the account's workspace undo by default. */
   readonly onUndoWorkspaceChange?: (() => Promise<unknown> | void) | undefined;
 }) {
-  const earlier = useEarlierCardBlocks(props.botId);
+  const earlierAll = useEarlierCardBlocks(props.botId);
+  const messageId = props.messageId;
+  // Without its message a block can't be placed: it stays as it is.
+  const isEarlier = (blockId: string) =>
+    messageId !== undefined && earlierAll.has(cardBlockRef(messageId, blockId));
   if (props.blocks.length === 0) return null;
   return (
     <div className="mt-4 flex flex-col gap-3" data-testid="bot-blocks">
@@ -737,7 +746,7 @@ export function BotDynamicBlocks(props: {
                 onOpenDoc={props.onOpenDoc}
               />
             );
-            return earlier.has(block.id) ? (
+            return isEarlier(block.id) ? (
               <EarlierCardVersion key={block.id} title={block.title}>
                 {view}
               </EarlierCardVersion>
@@ -752,7 +761,8 @@ export function BotDynamicBlocks(props: {
           }
           case "form": {
             const view = <FormBlockView block={block} onSendPrompt={props.onSendPrompt} />;
-            return earlier.has(block.id) ? (
+            // A form still being filled in is never folded away (its input would go).
+            return block.submitted && isEarlier(block.id) ? (
               <EarlierCardVersion key={block.id} title={block.title}>
                 {view}
               </EarlierCardVersion>

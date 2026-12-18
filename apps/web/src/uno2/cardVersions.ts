@@ -18,19 +18,29 @@ function cardRef(block: BotBlock): { key: string; version: number } | null {
   return { key: raw.card_key.trim(), version: raw.card_version };
 }
 
-/** Ids of the card blocks that a later card of the same object replaces. */
+/**
+ * Where a block sits: its message and its own id. A reshown card may carry the
+ * same block id as the copy above it ("back to the scheme", or `html-0` in
+ * every message), so the block id alone can't tell them apart.
+ */
+export function cardBlockRef(messageId: string, blockId: string): string {
+  return `${messageId}\u0000${blockId}`;
+}
+
+/** The card blocks (`cardBlockRef`) that a later card of the same object replaces. */
 export function earlierCardBlockIds(messages: readonly BotMessage[]): ReadonlySet<string> {
   const ordered = messages.toSorted((a, b) => a.seq - b.seq);
   const newestBelow = new Map<string, number>();
   const earlier = new Set<string>();
   for (let m = ordered.length - 1; m >= 0; m--) {
-    const blocks = ordered[m]!.blocks ?? [];
+    const message = ordered[m]!;
+    const blocks = message.blocks ?? [];
     for (let b = blocks.length - 1; b >= 0; b--) {
       const block = blocks[b]!;
       const ref = cardRef(block);
       if (!ref) continue;
       const seen = newestBelow.get(ref.key);
-      if (seen !== undefined && seen >= ref.version) earlier.add(block.id);
+      if (seen !== undefined && seen >= ref.version) earlier.add(cardBlockRef(message.id, block.id));
       if (seen === undefined || ref.version > seen) newestBelow.set(ref.key, ref.version);
     }
   }
