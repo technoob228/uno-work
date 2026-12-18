@@ -95,14 +95,7 @@ export function BotOnboardingSetupCard(props: {
             Click what {bot.name} should use — saved automatically and editable anytime in Settings.
           </p>
         </div>
-        <TextAction
-          disabled={props.skipping === true}
-          onClick={props.onSkip}
-          data-testid="bot-onboarding-card-skip"
-          className="shrink-0 text-xs text-muted-foreground hover:text-foreground"
-        >
-          {props.skipping ? "Skipping…" : "Skip setup"}
-        </TextAction>
+        {/* "Skip setup" lives once, next to the message box (night QA 18.12). */}
       </div>
 
       <div className="flex flex-col gap-3.5 border-t border-border/60 pt-3.5">
