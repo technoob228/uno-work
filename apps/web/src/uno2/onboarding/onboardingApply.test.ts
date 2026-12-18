@@ -49,6 +49,10 @@ const MANIFEST: OnboardingScanManifestV1 = {
 describe("applyOnboardingProposal & wizard state helpers", () => {
   it("writes strictly to standard primitives with allowed_secrets={} and is idempotent on retry", async () => {
     const demo = createDemoFluidBotsStore();
+    // Start from an empty workspace (brand-new user with no pre-existing bots)
+    for (const seeded of await demo.listBots()) {
+      await demo.deleteBot(seeded.id);
+    }
     const recordEndpoint = vi.fn(async () => ({ ok: true }));
     const botsClient = {
       ...demo,
@@ -768,6 +772,64 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       } else {
         (globalThis as { window?: unknown }).window = prevWindow;
       }
+    }
+  });
+
+  it("does not add docs/widget/welcome to an existing main bot or overwrite bot order and Home layout on rerun=false", async () => {
+    const demo = createDemoFluidBotsStore();
+    await demo.patchWorkspaceUI({
+      preset: "minimal",
+      bot_order: ["cooper", "uno"],
+    });
+    const uiBefore = await demo.getWorkspaceUI();
+
+    const recordEndpoint = vi.fn(async () => ({ ok: true }));
+    const botsClient = {
+      ...demo,
+      requestEndpoint: recordEndpoint as unknown as NonNullable<typeof demo.requestEndpoint>,
+    };
+    const createDocSpy = vi.spyOn(botsClient, "createDoc");
+    const patchUiSpy = vi.spyOn(botsClient, "patchWorkspaceUI");
+
+    const quiz = createDefaultQuizAnswers();
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [MANIFEST],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [{ id: "env-box-395", label: "uno-work", kind: "cloud_vm", box_id: 395 }],
+      connected_connectors: [],
+      existing_bot_ids: ["cooper", "uno"],
+    });
+    const selections = buildInitialReviewSelections(proposal);
+
+    const res = await applyOnboardingProposal({
+      proposal,
+      selections,
+      quiz,
+      manifests: [MANIFEST],
+      rerun: false,
+      deps: {
+        botsClient,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    // Existing main bot "uno" must NOT get starter doc, mini-widget doc, or welcome dialog
+    expect(res.starterDocId).toBeNull();
+    expect(res.widgetDocId).toBeNull();
+    expect(createDocSpy.mock.calls.filter(([id]) => id === "uno")).toHaveLength(0);
+    expect(
+      recordEndpoint.mock.calls.filter(([path]) => String(path).includes("/v1/bots/uno/")),
+    ).toHaveLength(0);
+
+    // Preset, Home blocks, and existing bot_order MUST NOT be changed when bots already existed
+    const uiAfter = await botsClient.getWorkspaceUI();
+    expect(uiAfter.preset).toBe("minimal");
+    expect(uiAfter.home).toEqual(uiBefore.home);
+    expect(uiAfter.bot_order.slice(0, 2)).toEqual(["cooper", "uno"]);
+    for (const call of patchUiSpy.mock.calls) {
+      expect(call[0]).not.toHaveProperty("preset");
+      expect(call[0]).not.toHaveProperty("home");
     }
   });
 });

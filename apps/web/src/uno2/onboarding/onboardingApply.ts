@@ -527,9 +527,12 @@ export async function applyOnboardingProposal(
     createdBotIds.push(targetBot.id);
   }
 
+  const hadExistingBots = existingBots.length > 0;
   const mainBotTempId = proposal.first_dialog.main_bot_temp_id;
   const mainBotId =
     botIdByTempId[mainBotTempId] ?? createdBotIds[0] ?? existingBots[0]?.id ?? "uno-main";
+  const mainBotWasCreated = newlyCreatedBotIds.has(mainBotId);
+  const preserveExistingWorkspace = rerun || hadExistingBots;
 
   // ── Step 3: Seed Memory & Quiet Starter Schedules ────────────────────────
   report("memory_schedules", "Saving memory and schedules…", 2);
@@ -593,10 +596,10 @@ export async function applyOnboardingProposal(
   }
 
   // ── Step 4: Create Starter Doc & Optional AI Mini-Widget Doc ─────────────
+  // Only bots created in this run receive starter docs, mini-widgets, and the welcome dialog.
   report("starter_docs", "Creating the starter doc and widgets…", 3);
-  const skipMainBotArtifactsOnRerun = rerun && !newlyCreatedBotIds.has(mainBotId);
   let existingDocs: readonly { readonly id: string; readonly title: string }[] = [];
-  if (!skipMainBotArtifactsOnRerun) {
+  if (mainBotWasCreated) {
     try {
       existingDocs = await client.listDocs(mainBotId);
     } catch {
@@ -606,7 +609,7 @@ export async function applyOnboardingProposal(
 
   let starterDocId: string | null = null;
   const starterSpec = proposal.first_dialog.starter_doc;
-  if (!skipMainBotArtifactsOnRerun) {
+  if (mainBotWasCreated) {
     const existingStarterDoc = existingDocs.find(
       (d) => d.title.trim().toLowerCase() === starterSpec.title.trim().toLowerCase(),
     );
@@ -632,7 +635,7 @@ export async function applyOnboardingProposal(
     const key = w.html_doc?.key ?? `${w.block_type}:${idx}`;
     return w.kind === "ai_mini_widget" && w.html_doc && selections.includedWidgets[key] !== false;
   });
-  if (!skipMainBotArtifactsOnRerun && aiMiniWidget?.html_doc) {
+  if (mainBotWasCreated && aiMiniWidget?.html_doc) {
     const existingWidgetDoc = existingDocs.find(
       (d) => d.title.trim().toLowerCase() === aiMiniWidget.html_doc!.title.trim().toLowerCase(),
     );
@@ -657,7 +660,7 @@ export async function applyOnboardingProposal(
 
   // ── Step 5: Seed First Live Interactive HTML Dialog ──────────────────────
   report("welcome_dialog", "Preparing the first chat…", 4);
-  if (!skipMainBotArtifactsOnRerun && typeof client.requestEndpoint === "function") {
+  if (mainBotWasCreated && typeof client.requestEndpoint === "function") {
     const htmlBlock: BotHtmlBlock = {
       kind: "html",
       id: proposal.first_dialog.welcome_message.html_block.id,
@@ -761,6 +764,8 @@ export async function applyOnboardingProposal(
     const existingHome = currentUi.home ?? [];
     const addedHomeBlocks: WorkspaceBlock[] = [];
     if (
+      !preserveExistingWorkspace &&
+      mainBotWasCreated &&
       widgetDocId &&
       aiMiniWidget &&
       !existingHome.some((b) => b.type === "bot-doc" && b.doc_id === widgetDocId)
@@ -776,20 +781,28 @@ export async function applyOnboardingProposal(
     }
 
     const existingOrder = currentUi.bot_order ?? existingBots.map((b) => b.id);
-    const orderedBots = rerun
-      ? Array.from(new Set([...existingOrder, ...createdBotIds]))
+    const newlyCreatedIdsList = createdBotIds.filter((id) => newlyCreatedBotIds.has(id));
+    const orderedBots = preserveExistingWorkspace
+      ? Array.from(new Set([...existingOrder, ...newlyCreatedIdsList]))
       : Array.from(new Set([mainBotId, ...createdBotIds, ...existingOrder]));
+    const orderChanged =
+      !preserveExistingWorkspace ||
+      orderedBots.length !== existingOrder.length ||
+      orderedBots.some((id, idx) => id !== existingOrder[idx]);
+    const pinsAdded = mergedPins.length > existingPins.length;
 
-    const patch: WorkspaceUIPatch = {
-      ...(rerun ? {} : { preset: proposal.workspace_ui.preset }),
-      bot_order: orderedBots,
-      pinned_items: mergedPins,
-      ...(addedHomeBlocks.length > 0 ? { home: [...existingHome, ...addedHomeBlocks] } : {}),
-      summary: "Workspace set up by Uno Auto-Setup",
-    };
+    if (!preserveExistingWorkspace || orderChanged || pinsAdded || addedHomeBlocks.length > 0) {
+      const patch: WorkspaceUIPatch = {
+        ...(preserveExistingWorkspace ? {} : { preset: proposal.workspace_ui.preset }),
+        ...(orderChanged ? { bot_order: orderedBots } : {}),
+        ...(pinsAdded || !preserveExistingWorkspace ? { pinned_items: mergedPins } : {}),
+        ...(addedHomeBlocks.length > 0 ? { home: [...existingHome, ...addedHomeBlocks] } : {}),
+        summary: "Workspace set up by Uno Auto-Setup",
+      };
 
-    await client.patchWorkspaceUI(patch);
-    await (deps.refreshUi ? deps.refreshUi() : refreshWorkspaceUI());
+      await client.patchWorkspaceUI(patch);
+      await (deps.refreshUi ? deps.refreshUi() : refreshWorkspaceUI());
+    }
   } catch (err) {
     warnings.push(
       `Workspace UI patch skipped: ${err instanceof Error ? err.message : String(err)}`,
@@ -797,7 +810,7 @@ export async function applyOnboardingProposal(
   }
 
   // Best-effort sync of proactive settings (Morning Brief + Quiet Hours + Primary Bot)
-  if (deps.syncProactivePreferences) {
+  if (deps.syncProactivePreferences && (mainBotWasCreated || !hadExistingBots)) {
     await deps.syncProactivePreferences({ primaryBotId: mainBotId, quiz }).catch(() => undefined);
   }
 
