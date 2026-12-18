@@ -175,4 +175,9 @@ describe("registry", () => {
     expect(spokenUrl("gmail точка com")).toBe("https://gmail.com/");
     expect(spokenUrl("почту")).toBeNull();
   });
+
+  it('"Сохрани её" saves (live run 18.12)', () => {
+    expect(matchExactCommand("Сохрани её.", {})?.id).toBe("doc.mark_version");
+    expect(matchExactCommand("Сохраним отчёт до пятницы", {})).toBeNull();
+  });
 });
