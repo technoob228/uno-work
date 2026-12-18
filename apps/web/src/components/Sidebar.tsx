@@ -233,6 +233,7 @@ import { HandedChatLines } from "./sidebar/HandedChatLines";
 import { useEnvironmentIdByBoxId } from "../hooks/useHandToComputers";
 import { SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { SidebarSetupRow } from "./sidebar/SidebarSetupRow";
+import { threadDisplayTitle } from "./sidebar/threadDisplayTitle";
 import { SidebarEmptyProjects, useSetupProjectPreview } from "./sidebar/SidebarEmptyProjects";
 import { SidebarMyUnoRow } from "./sidebar/SidebarMyUnoRow";
 import { ProjectRenameDialog, type ProjectRenameTarget } from "./sidebar/ProjectRenameDialog";
@@ -1249,7 +1250,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   ) : (
     <span
       data-testid={`thread-title-${thread.id}`}
-      title={thread.title}
+      title={threadDisplayTitle(thread.title)}
       className={cn(
         "min-w-0 flex-1 truncate text-sm",
         shouldRecede ? "font-normal" : "font-medium",
@@ -1271,7 +1272,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             ),
       )}
     >
-      {thread.title}
+      {threadDisplayTitle(thread.title)}
     </span>
   );
 
@@ -1454,7 +1455,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             ) : (
               <span
                 data-testid={`thread-title-${thread.id}`}
-                title={thread.title}
+                title={threadDisplayTitle(thread.title)}
                 className={cn(
                   // Basis = its text, so it gives way last: the computer's
                   // name shrinks before the title does (25.11).
@@ -1467,7 +1468,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   markWantsPerson && "font-medium",
                 )}
               >
-                {thread.title}
+                {threadDisplayTitle(thread.title)}
               </span>
             )}
             {/* Pinned chats lead the list (T65): a quiet pin says why; Unpin
@@ -1918,8 +1919,8 @@ const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props: {
             className="size-4 shrink-0"
           />
         ) : null}
-        <span className="min-w-0 flex-1 truncate" title={thread.title}>
-          {thread.title}
+        <span className="min-w-0 flex-1 truncate" title={threadDisplayTitle(thread.title)}>
+          {threadDisplayTitle(thread.title)}
         </span>
         <span className="shrink-0 text-xs text-muted-foreground/55 tabular-nums">
           {threadTimeLabel(thread)}
