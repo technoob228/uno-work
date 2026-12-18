@@ -95,6 +95,9 @@ const SUMMON_OPEN_BOT_IN_MAIN_CHANNEL = "desktop:summon-open-bot-in-main";
 const SUMMON_SHOW_VISUAL_CHANNEL = "desktop:summon-show-visual";
 const SUMMON_BOT_UPDATED_CHANNEL = "desktop:summon-bot-updated";
 const SUMMON_WORK_DICTATION_CHANNEL = "desktop:summon-work-dictation";
+const SUMMON_RUN_APP_COMMAND_CHANNEL = "desktop:summon-run-app-command";
+const SUMMON_APP_COMMAND_CHANNEL = "desktop:summon-app-command";
+const SUMMON_APP_COMMAND_RESULT_CHANNEL = "desktop:summon-app-command-result";
 const SSH_PASSWORD_PROMPT_CANCELLED_RESULT = "ssh-password-prompt-cancelled";
 
 const flushUnsavedDraftListeners = new Set<() => void | Promise<void>>();
@@ -151,6 +154,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.invoke(SUMMON_OPEN_IN_MAIN_CHANNEL, botId, options),
     showVisualInMainWindow: (payload) =>
       ipcRenderer.invoke(SUMMON_SHOW_VISUAL_IN_MAIN_CHANNEL, payload),
+    runAppCommandInMain: (request) => ipcRenderer.invoke(SUMMON_RUN_APP_COMMAND_CHANNEL, request),
     clearAnnotations: () => ipcRenderer.invoke(SUMMON_CLEAR_ANNOTATIONS_CHANNEL),
     openSettings: (section) => ipcRenderer.invoke(SUMMON_OPEN_SETTINGS_CHANNEL, section),
     notifyBotUpdated: (botId) => ipcRenderer.invoke(SUMMON_NOTIFY_BOT_UPDATED_CHANNEL, botId),
@@ -201,6 +205,35 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.on(SUMMON_SHOW_VISUAL_CHANNEL, wrappedListener);
       return () => {
         ipcRenderer.removeListener(SUMMON_SHOW_VISUAL_CHANNEL, wrappedListener);
+      };
+    },
+    onAppCommand: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+        if (typeof payload !== "object" || payload === null) return;
+        const { requestId, acceptBy, ...request } = payload as {
+          requestId?: unknown;
+          acceptBy?: unknown;
+        } & Record<string, unknown>;
+        if (typeof requestId !== "string" || typeof request.id !== "string") return;
+        // Accepted only well before the pill gives up, so a command never runs twice.
+        const accept = () => {
+          if (typeof acceptBy !== "number" || Date.now() > acceptBy) return false;
+          ipcRenderer.send(SUMMON_APP_COMMAND_RESULT_CHANNEL, requestId, { accepted: true });
+          return true;
+        };
+        void listener(request as unknown as Parameters<typeof listener>[0], accept)
+          .catch((error: unknown) => ({
+            ok: false as const,
+            reason: "failed" as const,
+            message: error instanceof Error ? error.message : String(error),
+          }))
+          .then((result) => {
+            ipcRenderer.send(SUMMON_APP_COMMAND_RESULT_CHANNEL, requestId, result);
+          });
+      };
+      ipcRenderer.on(SUMMON_APP_COMMAND_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(SUMMON_APP_COMMAND_CHANNEL, wrappedListener);
       };
     },
     onBotUpdated: (listener) => {

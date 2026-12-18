@@ -109,6 +109,7 @@ import {
 } from "./SummonPrefs";
 import { runSummonActionQueue, type SummonPendingAction } from "./SummonActions";
 import { deriveSummonSlotState, SummonSlot } from "./SummonSlot";
+import { pillCommandHandled, pillExactCommand, runPillCommand } from "./summonExactCommand";
 import { TextAction } from "./uno2Layout";
 import { type ScreenCaptureSuccess, useSummonTurn } from "./useSummonTurn";
 
@@ -500,6 +501,40 @@ export function SummonBar() {
       },
     ): Promise<boolean> => {
       if (!rawText.trim() && !capturedScreen && !options?.cardId) return false;
+      // An exact phrase runs in Uno Work at once; anything else is the brain's.
+      const command = options?.cardId || capturedScreen ? null : pillExactCommand(rawText, bots);
+      if (command) {
+        // A slow window (a new document in the cloud): show it is under way, not an empty bar.
+        const progress = setTimeout(() => {
+          setDirectReply({
+            text: "",
+            status: "Working on it in Uno Work…",
+            model: "app",
+            transcript: rawText.trim(),
+          });
+        }, 400);
+        const run = await runPillCommand(summonBridge, command, rawText.trim(), {
+          botId: activeBotId,
+          stopLocally: () => {
+            planAbortRef.current = true;
+            setActionStatusLabel(null);
+            audioPlayerRef.current?.stop();
+            void summonBridge?.stopSpeaking?.();
+            void summonBridge?.cancelComputerAction?.();
+          },
+        }).finally(() => clearTimeout(progress));
+        if (pillCommandHandled(run)) {
+          setDraft("");
+          setStatusError(null);
+          setDirectReply({
+            text: run.result.ok ? `Done: ${run.result.summary}` : "Stopped",
+            model: "app",
+            transcript: rawText.trim(),
+            totalMs: run.ms,
+          });
+          return true;
+        }
+      }
       return await runJarvisTurn({
         text: rawText,
         screen: options?.includeScreen === false ? null : await grabScreenForTurn(),
@@ -507,7 +542,7 @@ export function SummonBar() {
         ...(options?.forceBotDirect ? { forceBotDirect: true } : {}),
       });
     },
-    [capturedScreen, grabScreenForTurn, runJarvisTurn],
+    [activeBotId, bots, capturedScreen, grabScreenForTurn, runJarvisTurn, summonBridge],
   );
 
   const sendToBotRef = useRef(sendToBot);

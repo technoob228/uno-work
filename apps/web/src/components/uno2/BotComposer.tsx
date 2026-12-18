@@ -37,6 +37,11 @@ import {
 } from "react";
 
 import { type DictationDraft, resolveDictationInsert } from "../../hooks/dictationDraft";
+import {
+  isChatVoiceCommand,
+  isSpokenStop,
+  routeSpokenPhrase,
+} from "../../appCommands/spokenPhrase";
 import { isDictationSupported, useDictation } from "../../hooks/useDictation";
 import { appendQuotesToPrompt, type ChatQuote, quoteSummary } from "../../lib/chatQuotes";
 import { cn } from "../../lib/utils";
@@ -256,6 +261,8 @@ export function BotComposer(props: {
   readonly onDraftChange: (draft: string) => void;
   readonly busy: boolean;
   readonly onSend: (text: string) => Promise<boolean>;
+  /** "Стоп" said into this chat: stop the bot's running work; false when nothing ran. */
+  readonly onVoiceStop?: (() => boolean) | undefined;
   /** First in the footer: optional extra control. */
   readonly toolbarStart?: ReactNode;
   readonly placeholder?: string;
@@ -354,6 +361,8 @@ export function BotComposer(props: {
 
   // A bot hotkey pressed inside Work: "send" means the next transcript goes out by itself.
   const takeHotkeyAutoSendRef = useRef<() => boolean>(() => false);
+  const onVoiceStopRef = useRef(props.onVoiceStop);
+  onVoiceStopRef.current = props.onVoiceStop;
   const hotkeyAutoSendAtRef = useRef<number | null>(null);
 
   const dictation = useDictation({
@@ -368,6 +377,24 @@ export function BotComposer(props: {
       });
     },
     onTranscript: (words, captured) => {
+      // "Стоп." stops what the bot is doing; with nothing running it is a reply to the bot.
+      if (isSpokenStop(words) && onVoiceStopRef.current?.() === true) {
+        takeHotkeyAutoSendRef.current();
+        return;
+      }
+      // "Сделай документ про…", "открой документ…", "закрой панель": done now, not typed.
+      // Everything else («Файлы.», «Отмени.», «Сохрани.») is said to the bot.
+      if (
+        routeSpokenPhrase(words, {
+          source: "voice",
+          botId: props.botId ?? null,
+          phraseAt: performance.now(),
+          allow: isChatVoiceCommand,
+        })
+      ) {
+        takeHotkeyAutoSendRef.current();
+        return;
+      }
       const result = resolveDictationInsert(captured, captureDictationDraft(), words);
       if (result.kind !== "insert") return;
       const current = draftRef.current;

@@ -117,7 +117,8 @@ describe("summonBar.logic", () => {
     expect(
       resolveSummonBotJumpIndex({ ...plain, metaKey: true, key: "0", code: "Digit0" }),
     ).toBeNull();
-    expect(summonInputPlaceholder("Cooper", 3)).toBe("Ask Cooper…   ← → bot");
+    expect(summonInputPlaceholder("Cooper", 3)).toBe("Ask Cooper…");
+    expect(summonInputPlaceholder("A very long bot name indeed", 3)).toBe("Ask A very long bot n…");
     expect(summonInputPlaceholder("Cooper", 1)).toBe("Ask Cooper…");
   });
 

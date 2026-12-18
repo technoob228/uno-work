@@ -22,6 +22,8 @@ import {
 
 import { readLocalApi } from "../localApi";
 import { rememberDictationLanguage, resolveDictationLanguageHint } from "./dictationLanguage";
+import { retryWithoutLanguageHint } from "./dictationRetry";
+import { stripPhantomLines } from "./dictationPhantoms";
 import {
   type DictationDraft,
   dictationErrorMessage,
@@ -166,6 +168,12 @@ export function useDictation(callbacks: {
   readonly onLiveStart?: (captured: DictationDraft | null) => void;
   /** Called repeatedly with combined committed + partial words while speaking. */
   readonly onLiveUpdate?: (liveText: string) => void;
+  /**
+   * The same live words, split: segments the stream has committed (after its
+   * own silence) and the words still being heard. Document dictation needs the
+   * split to tell a finished phrase from one in progress.
+   */
+  readonly onSegments?: (committed: readonly string[], partial: string) => void;
   /** Called when a live take is cancelled or ends empty so provisional text rolls back. */
   readonly onLiveCancel?: () => void;
   /**
@@ -255,7 +263,12 @@ export function useDictation(callbacks: {
           fileName: clip.fileName,
           ...(language ? { language } : {}),
         });
-        const text = result.text.trim();
+        let text = stripPhantomLines(result.text).trim();
+        // Heard nothing with the language hint, though there was a voice: an English phrase
+        // after Russian takes. Only then, once more without the hint, silently.
+        if (text.length === 0 && language) {
+          text = await retryWithoutLanguageHint(api, clip);
+        }
         if (text.length === 0) {
           throw new Error("No speech was recognized.");
         }
@@ -290,7 +303,7 @@ export function useDictation(callbacks: {
       busyRef.current = false;
       setState("idle");
 
-      const cleaned = text.trim();
+      const cleaned = stripPhantomLines(text).trim();
       if (cleaned.length === 0) {
         callbacksRef.current.onLiveCancel?.();
         callbacksRef.current.onError(dictationErrorMessage("No speech was recognized."), null);
@@ -549,18 +562,23 @@ export function useDictation(callbacks: {
             break;
           }
           case "partial": {
-            take.partial = event.text;
+            // A stock line the model invents on silence never shows while nothing else was heard.
+            take.partial = take.committed.length === 0 ? stripPhantomLines(event.text) : event.text;
             callbacksRef.current.onLiveUpdate?.(
               joinDictationSegments(take.committed, take.partial),
             );
+            callbacksRef.current.onSegments?.(take.committed, take.partial);
             break;
           }
           case "committed": {
-            if (event.text.trim().length > 0) {
-              take.committed.push(event.text.trim());
+            // Segments stay as heard; only a take that is wholly a stock line is dropped at the end.
+            const segment = event.text.trim();
+            if (segment.length > 0) {
+              take.committed.push(segment);
             }
             take.partial = "";
             callbacksRef.current.onLiveUpdate?.(joinDictationSegments(take.committed, ""));
+            callbacksRef.current.onSegments?.(take.committed, "");
             break;
           }
           case "done": {

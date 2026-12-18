@@ -24,6 +24,8 @@ import {
   systemPreferences,
 } from "electron";
 import type {
+  DesktopAppCommandRequest,
+  DesktopAppCommandResult,
   DesktopComputerAction,
   DesktopComputerActionOptions,
   DesktopComputerActionResult,
@@ -70,6 +72,16 @@ export const SUMMON_SHOW_VISUAL_CHANNEL = "desktop:summon-show-visual";
 export const SUMMON_BOT_UPDATED_CHANNEL = "desktop:summon-bot-updated";
 /** Main window: a bot hotkey while Uno Work is focused (dictate in that chat, no Quick Bar). */
 export const SUMMON_WORK_DICTATION_CHANNEL = "desktop:summon-work-dictation";
+/** Main window: run an exact command the Quick Bar heard; the answer comes back on the result channel. */
+export const SUMMON_APP_COMMAND_CHANNEL = "desktop:summon-app-command";
+export const SUMMON_APP_COMMAND_RESULT_CHANNEL = "desktop:summon-app-command-result";
+/** The window answers in milliseconds; past this the pill sends the phrase to the brain instead. */
+/** The window must take the command within this, else the phrase goes to the brain. */
+const APP_COMMAND_TIMEOUT_MS = 3_000;
+/** The window accepts only this long before the pill gives up (IPC is ms; a margin anyway). */
+const APP_COMMAND_ACCEPT_MARGIN_MS = 500;
+/** A taken command that never reports back: the pill stops waiting, the brain is not asked. */
+const APP_COMMAND_RUN_LIMIT_MS = 60_000;
 
 const MAX_LATENCY_SAMPLES = 25;
 /** A pill "Run" tap counts only if a real click / key landed in the pill this recently. */
@@ -91,6 +103,8 @@ export interface SummonControllerDeps {
   /** Directory of the bundled main script (`dist-electron`): the shipped key helper lives in `native/`. */
   readonly appBaseDir: string;
   readonly isLocalBotsMode?: () => boolean;
+  /** A test copy next to the person's apps: no global keys at all (their keys stay theirs). */
+  readonly disableGlobalHotkeys?: boolean;
   readonly log: (message: string, details?: Record<string, unknown>) => void;
 }
 
@@ -115,6 +129,10 @@ export interface SummonController {
     options?: { readonly focus?: "chat" | "panel"; readonly keepOverlayOpen?: boolean },
   ) => void;
   showVisualInMainWindow: (payload: DesktopSummonVisualPayload) => void;
+  /** An exact command from the pill, run by the Uno Work window (spec §4.8). */
+  runAppCommandInMain: (request: DesktopAppCommandRequest) => Promise<DesktopAppCommandResult>;
+  /** The Uno Work window answered a `runAppCommandInMain`; ignored from any other sender. */
+  resolveAppCommand: (sender: Electron.WebContents, requestId: unknown, result: unknown) => void;
   clearAnnotations: () => void;
   openSettings: (section?: string) => void;
   notifyBotUpdated: (botId: string) => void;
@@ -397,6 +415,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   function syncEscapeRegistration(): void {
     const gesture = hotkeys.getState();
     const want =
+      !deps.disableGlobalHotkeys &&
       gesture.phase === "listening" &&
       gesture.destination === "pill" &&
       isSummonVisible() &&
@@ -830,6 +849,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   }
 
   function onAppFocus(): void {
+    if (deps.disableGlobalHotkeys) return;
     nativeHotkeyHelper.recheck();
   }
 
@@ -866,6 +886,86 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     if (summonWindow && !summonWindow.isDestroyed() && summonWindow.isVisible()) {
       summonWindow.showInactive();
     }
+  }
+
+  const pendingAppCommands = new Map<
+    string,
+    { readonly accept: () => void; readonly done: (result: DesktopAppCommandResult) => void }
+  >();
+  let appCommandSeq = 0;
+
+  function runAppCommandInMain(request: DesktopAppCommandRequest): Promise<DesktopAppCommandResult> {
+    const main = deps.getMainWindow();
+    if (!main || main.isDestroyed()) return Promise.resolve({ ok: false, reason: "no-window" });
+    appCommandSeq += 1;
+    const requestId = `cmd-${Date.now()}-${appCommandSeq}`;
+    const sentAt = Date.now();
+    return new Promise<DesktopAppCommandResult>((resolve) => {
+      // Not taken in time: the phrase goes to the brain (and the window will refuse it).
+      let timer = setTimeout(() => {
+        pendingAppCommands.delete(requestId);
+        resolve({ ok: false, reason: "timeout" });
+      }, APP_COMMAND_TIMEOUT_MS);
+      const accept = () => {
+        // Taken: from now on only the window's own result counts, however long it takes.
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          pendingAppCommands.delete(requestId);
+          resolve({ ok: true, summary: "Still working in Uno Work" });
+        }, APP_COMMAND_RUN_LIMIT_MS);
+      };
+      const done = (result: DesktopAppCommandResult) => {
+        clearTimeout(timer);
+        pendingAppCommands.delete(requestId);
+        if (result.ok && request.reveal && !main.isDestroyed()) {
+          suppressBlurUntil = Date.now() + 600;
+          deps.revealMainWindow(main);
+          if (summonWindow && !summonWindow.isDestroyed() && summonWindow.isVisible()) {
+            summonWindow.showInactive();
+          }
+        }
+        resolve(result);
+      };
+      pendingAppCommands.set(requestId, { accept, done });
+      main.webContents.send(SUMMON_APP_COMMAND_CHANNEL, {
+        requestId,
+        acceptBy: sentAt + APP_COMMAND_TIMEOUT_MS - APP_COMMAND_ACCEPT_MARGIN_MS,
+        ...request,
+      });
+    });
+  }
+
+  function resolveAppCommand(sender: Electron.WebContents, requestId: unknown, raw: unknown): void {
+    const main = deps.getMainWindow();
+    if (!main || main.isDestroyed() || sender !== main.webContents) return;
+    if (typeof requestId !== "string") return;
+    const pending = pendingAppCommands.get(requestId);
+    if (!pending || !raw || typeof raw !== "object") return;
+    const result = raw as {
+      ok?: unknown;
+      summary?: unknown;
+      reason?: unknown;
+      message?: unknown;
+      accepted?: unknown;
+    };
+    if (result.accepted === true) {
+      pending.accept();
+      return;
+    }
+    const done = pending.done;
+    if (result.ok === true) {
+      done({ ok: true, summary: typeof result.summary === "string" ? result.summary : "" });
+      return;
+    }
+    const reason =
+      result.reason === "no-handler" || result.reason === "timeout" || result.reason === "no-window"
+        ? result.reason
+        : "failed";
+    done({
+      ok: false,
+      reason,
+      ...(typeof result.message === "string" ? { message: result.message } : {}),
+    });
   }
 
   function clearAnnotations(): void {
@@ -1137,15 +1237,17 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   }
 
   function warmUp(): void {
-    nativeHotkeyHelper.start();
-    applyRegistrations(config);
+    if (!deps.disableGlobalHotkeys) {
+      nativeHotkeyHelper.start();
+      applyRegistrations(config);
+    }
     ensureWindow();
   }
 
   function setShortcuts(nextConfig: DesktopSummonShortcutsConfig): DesktopSummonState {
     const normalized = normalizeSummonShortcutsConfig(nextConfig);
     deps.persistConfig(normalized);
-    applyRegistrations(normalized);
+    if (!deps.disableGlobalHotkeys) applyRegistrations(normalized);
     return getState();
   }
 
@@ -1191,6 +1293,8 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     onAppFocus,
     openInMainWindow,
     showVisualInMainWindow,
+    runAppCommandInMain,
+    resolveAppCommand,
     clearAnnotations,
     openSettings,
     notifyBotUpdated,

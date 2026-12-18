@@ -582,6 +582,7 @@ function NativeUtf8DocumentBody({
                   key={`${docId}:${buffer?.externalRevision ?? 0}`}
                   ref={mdEditorRef}
                   markdown={liveContent}
+                  docId={docId}
                   onInput={() => markDocumentDirtyPending(docId)}
                   label={`Contents of ${file.name}`}
                   className="px-5 py-4 focus:outline-none"

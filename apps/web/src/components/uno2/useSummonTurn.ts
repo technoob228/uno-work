@@ -65,6 +65,7 @@ import {
 import type { SummonPcmAudioPlayer } from "./summonAudioPlayer";
 import type { ScreenPermissionBanner } from "./SummonChrome";
 import type { DirectReplyState, SummonReplyVisual } from "./SummonReplyPane";
+import { runPillCommand } from "./summonExactCommand";
 import { visualToChatBlock } from "./summonVisualStore";
 
 export type ScreenCaptureSuccess = Extract<DesktopSummonCaptureResult, { ok: true }>;
@@ -507,7 +508,23 @@ export function useSummonTurn(deps: {
       };
 
       /** open_work / visual act at once, even mid-stream; the rest waits for the router. */
+      let appCommandsRun = 0;
       const handleInstantDirective = (directive: JarvisDirective) => {
+        if (directive.kind === "app_command") {
+          appCommandsRun += 1;
+          void runPillCommand(summonBridge, { id: directive.id, args: directive.args }, typed, {
+            botId: activeBotId,
+            stopLocally: () => {},
+            fromBrain: true,
+          }).then((run) => {
+            patchReply({
+              resultLine: run.result.ok
+                ? `Done: ${run.result.summary}`
+                : `Couldn't ${directive.id.replace(/^[a-z]+\./, "").replace(/_/g, " ")}`,
+            });
+          });
+          return;
+        }
         if (directive.kind === "open_work" && !openedWork) {
           openedWork = true;
           const target = resolveDelegatedBot(bots, directive.botId, activeBotId);
@@ -672,6 +689,7 @@ export function useSummonTurn(deps: {
           lookAgain ||
           delegates.length > 0 ||
           handledVisualIds.size > 0 ||
+          appCommandsRun > 0 ||
           openedWork;
         // The router said nothing actionable: that is conversation.
         if (!doesSomething) converse = true;

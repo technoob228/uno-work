@@ -148,7 +148,11 @@ import {
 } from "./browserPopups.ts";
 import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider.ts";
 import { readSummonShortcutsConfig, writeSummonShortcutsConfig } from "./summonShortcuts.ts";
-import { createSummonController, type SummonController } from "./summonWindow.ts";
+import {
+  createSummonController,
+  SUMMON_APP_COMMAND_RESULT_CHANNEL,
+  type SummonController,
+} from "./summonWindow.ts";
 import {
   flushWindowsBeforeQuit,
   isLiveFlushableWindow,
@@ -233,6 +237,7 @@ const SUMMON_SET_PINNED_CHANNEL = "desktop:summon-set-pinned";
 const SUMMON_SET_LISTENING_CHANNEL = "desktop:summon-set-listening";
 const SUMMON_OPEN_IN_MAIN_CHANNEL = "desktop:summon-open-in-main";
 const SUMMON_SHOW_VISUAL_IN_MAIN_CHANNEL = "desktop:summon-show-visual-in-main";
+const SUMMON_RUN_APP_COMMAND_CHANNEL = "desktop:summon-run-app-command";
 const SUMMON_CLEAR_ANNOTATIONS_CHANNEL = "desktop:summon-clear-annotations";
 const SUMMON_OPEN_SETTINGS_CHANNEL = "desktop:summon-open-settings";
 const SUMMON_NOTIFY_BOT_UPDATED_CHANNEL = "desktop:summon-notify-bot-updated";
@@ -1412,6 +1417,9 @@ function resolveIconPath(ext: "ico" | "icns" | "png"): string | null {
  * lose their Chromium profile data (localStorage, cookies, sessions).
  */
 function resolveUserDataPath(): string {
+  // A dev test copy (voice acceptance, 18.12) keeps its own Chromium profile.
+  const devProfile = isDevelopment ? process.env.UNO_WORK_DEV_USER_DATA_DIR?.trim() : undefined;
+  if (devProfile) return devProfile;
   const appDataBase =
     process.platform === "win32"
       ? process.env.APPDATA || Path.join(OS.homedir(), "AppData", "Roaming")
@@ -2744,6 +2752,31 @@ function registerIpcHandlers(): void {
     );
   });
 
+  ipcMain.removeHandler(SUMMON_RUN_APP_COMMAND_CHANNEL);
+  handleTrustedIpc(SUMMON_RUN_APP_COMMAND_CHANNEL, async (_event, raw: unknown) => {
+    if (!raw || typeof raw !== "object") return { ok: false, reason: "failed" };
+    const input = raw as Record<string, unknown>;
+    if (typeof input.id !== "string" || typeof input.phrase !== "string") {
+      return { ok: false, reason: "failed" };
+    }
+    return getSummonController().runAppCommandInMain({
+      id: input.id,
+      args:
+        input.args && typeof input.args === "object"
+          ? (input.args as Record<string, unknown>)
+          : {},
+      phrase: input.phrase,
+      botId: typeof input.botId === "string" ? input.botId : null,
+      reveal: input.reveal === true,
+      ...(input.fromBrain === true ? { fromBrain: true } : {}),
+    });
+  });
+
+  ipcMain.removeAllListeners(SUMMON_APP_COMMAND_RESULT_CHANNEL);
+  onTrustedIpc(SUMMON_APP_COMMAND_RESULT_CHANNEL, (event, requestId: unknown, result: unknown) => {
+    getSummonController().resolveAppCommand(event.sender, requestId, result);
+  });
+
   ipcMain.removeHandler(SUMMON_CLEAR_ANNOTATIONS_CHANNEL);
   handleTrustedIpc(SUMMON_CLEAR_ANNOTATIONS_CHANNEL, async () => {
     getSummonController().clearAnnotations();
@@ -3148,6 +3181,7 @@ function getSummonController(): SummonController {
     appBaseDir: __dirname,
     isLocalBotsMode: () =>
       DESKTOP_FLAVOR === "stage" && Boolean(process.env.UNO_WORK_LOCAL_BOTS_URL?.trim()),
+    disableGlobalHotkeys: isDevelopment && process.env.UNO_WORK_DEV_NO_GLOBAL_HOTKEYS === "1",
     log: (message, details) => console.info(message, details ?? {}),
   });
   return summonController;

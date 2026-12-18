@@ -21,6 +21,7 @@ import {
   ItalicIcon,
   LinkIcon,
   ListChecksIcon,
+  MicIcon,
   ListIcon,
   ListOrderedIcon,
   PilcrowIcon,
@@ -45,6 +46,9 @@ import {
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { runAppCommand } from "../../../appCommands/commandBus";
+import { useDocumentDictationStore } from "../../../appCommands/documentDictationStore";
+import { registerLiveDocument, stripDraftWords } from "../../../documentBuffer/liveDocumentEditor";
 import { cn } from "../../../lib/utils";
 import {
   type MarkdownEditedBlock,
@@ -134,7 +138,8 @@ const FrozenDocument = memo(
  * made a heading keeps its text and its place, and is still a changed block.
  */
 function blockSignature(element: HTMLElement): string {
-  return `${element.tagName}\n${element.innerHTML}`;
+  // Words still being heard (grey) are not part of the document.
+  return `${element.tagName}\n${stripDraftWords(element).innerHTML}`;
 }
 
 /**
@@ -288,7 +293,8 @@ function keepSelection(event: MouseEvent) {
 }
 
 /** The node's HTML with what lives only in properties (a ticked checkbox) written out. */
-function serializableHtml(element: HTMLElement): string {
+function serializableHtml(fullElement: HTMLElement): string {
+  const element = stripDraftWords(fullElement);
   const boxes = element.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
   if (boxes.length === 0) return element.outerHTML;
   const clone = element.cloneNode(true) as HTMLElement;
@@ -327,6 +333,8 @@ export function MarkdownDocumentEditor(props: {
   readonly label: string;
   readonly placeholder?: string;
   readonly ref?: Ref<MarkdownDocumentEditorHandle>;
+  /** Buffer key, so voice commands reach this document (`liveDocumentEditor.ts`). */
+  readonly docId?: string;
 }) {
   // Freeze initial markdown for the lifetime of this mounted instance so a parent
   // refetch can never reconcile React children over mutated `contentEditable` DOM.
@@ -338,6 +346,9 @@ export function MarkdownDocumentEditor(props: {
   const dirtyNodesRef = useRef<Set<Node>>(new Set());
   const observerRef = useRef<MutationObserver | null>(null);
   const hasMutatedRef = useRef(false);
+  // Voice edits this document through the live registry; it calls back here.
+  const liveChangedRef = useRef<() => void>(() => undefined);
+  const noteCaretRef = useRef<() => void>(() => undefined);
   const [isEmpty, setIsEmpty] = useState(() => frozenBody.trim().length === 0);
 
   // Warm the lazy Turndown serializer in the background so autosave / flush is instant.
@@ -411,7 +422,17 @@ export function MarkdownDocumentEditor(props: {
 
     if (props.autoFocus) root.focus();
 
+    const live = registerLiveDocument({
+      docId: props.docId ?? null,
+      title: props.label,
+      root,
+      changed: () => liveChangedRef.current(),
+    });
+    noteCaretRef.current = live.noteCaret;
+
     return () => {
+      live.unregister();
+      noteCaretRef.current = () => undefined;
       observerRef.current?.disconnect();
       observerRef.current = null;
     };
@@ -499,9 +520,13 @@ export function MarkdownDocumentEditor(props: {
   }, []);
 
   useEffect(() => {
-    document.addEventListener("selectionchange", scheduleRefreshTools);
+    const onSelection = () => {
+      noteCaretRef.current();
+      scheduleRefreshTools();
+    };
+    document.addEventListener("selectionchange", onSelection);
     return () => {
-      document.removeEventListener("selectionchange", scheduleRefreshTools);
+      document.removeEventListener("selectionchange", onSelection);
       if (toolsRafRef.current !== null && typeof cancelAnimationFrame !== "undefined") {
         cancelAnimationFrame(toolsRafRef.current);
         toolsRafRef.current = null;
@@ -527,6 +552,30 @@ export function MarkdownDocumentEditor(props: {
     scheduleRefreshTools();
     onInputRef.current();
   }, [markCaretBlockDirty, scheduleRefreshTools]);
+
+  // A voice edit may land anywhere (not only at the DOM caret): the observer
+  // marks the blocks it touched; this keeps emptiness, tools and autosave right.
+  liveChangedRef.current = () => {
+    hasMutatedRef.current = true;
+    const root = rootRef.current;
+    if (root) {
+      const emptyNow = (root.textContent ?? "").trim().length === 0;
+      setIsEmpty((prev) => (prev === emptyNow ? prev : emptyNow));
+    }
+    scheduleRefreshTools();
+    onInputRef.current();
+  };
+
+  const dictating = useDocumentDictationStore((state) => state.wanted);
+  const toggleDictation = useCallback(() => {
+    // This document is the one voice writes into.
+    noteCaretRef.current();
+    void runAppCommand(
+      "doc.dictate",
+      { on: !useDocumentDictationStore.getState().wanted },
+      { source: "button", quiet: true },
+    );
+  }, []);
 
   const openLink = useCallback(() => {
     const root = rootRef.current;
@@ -584,6 +633,12 @@ export function MarkdownDocumentEditor(props: {
   const onEditorKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const root = rootRef.current;
     if (!root) return;
+    // ⌘⇧D: dictation on/off, in the browser too.
+    if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "d") {
+      event.preventDefault();
+      toggleDictation();
+      return;
+    }
     if (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
       if (insertCodeNewline(root) || leaveEmptyTaskItem(root)) {
         event.preventDefault();
@@ -655,6 +710,25 @@ export function MarkdownDocumentEditor(props: {
               })}
             </span>
           ))
+        ) : null}
+        {linkDraft === null ? (
+          <span className="ml-auto flex items-center gap-0.5">
+            <button
+              type="button"
+              title={`${dictating ? "Stop dictation" : "Dictate"} · ${MOD}${SHIFT}D, or say “dictate”`}
+              aria-label={dictating ? "Stop dictation" : "Dictate"}
+              aria-pressed={dictating}
+              data-testid="markdown-tool-dictate"
+              onMouseDown={keepSelection}
+              onClick={toggleDictation}
+              className={cn(
+                "grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+                dictating ? "bg-accent text-foreground" : "",
+              )}
+            >
+              <MicIcon className={cn("size-4", dictating ? "animate-pulse" : "")} />
+            </button>
+          </span>
         ) : (
           <form
             className="flex min-w-0 flex-1 items-center gap-1.5 px-1"

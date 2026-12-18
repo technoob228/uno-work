@@ -9,6 +9,7 @@
  */
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 
+import { liveDocumentHasFocus } from "../documentBuffer/liveDocumentEditor";
 import type { DictationState } from "../hooks/useDictation";
 import {
   isWorkDictationSignalFor,
@@ -45,6 +46,8 @@ export function useWorkHotkeyDictation(input: {
     switch (next.action) {
       case "start":
       case "retarget":
+        // The document on screen has the cursor: dictation goes there (DocumentDictationHost).
+        if (liveDocumentHasFocus()) return;
         current.focusComposer();
         autoSendRef.current = false;
         if (current.dictationState === "idle") {

@@ -14,6 +14,13 @@
  */
 import type { DesktopComputerAction } from "@t3tools/contracts";
 
+import {
+  type AppCommandId,
+  appCommandIdFromToolName,
+  appCommandToolName,
+  appCommandToolSpecs,
+} from "./appCommands.ts";
+
 /** What must be true right after a step (checked by the pill against the live window). */
 export interface JarvisStepExpect {
   /** Frontmost app name contains this. */
@@ -110,7 +117,29 @@ export type JarvisDirective =
       readonly html?: string;
       readonly openWork?: boolean;
       readonly botId?: string;
+    }
+  /** A command from the app's registry (spec §4.8): the Uno Work window runs it at once. */
+  | {
+      readonly kind: "app_command";
+      readonly id: AppCommandId;
+      readonly args: Readonly<Record<string, unknown>>;
     };
+
+/**
+ * Registry commands the quick bar's brain may call. Document edits by block
+ * stay with the bot (it sees the text); dictation commands are voice-only.
+ */
+export const BRAIN_APP_COMMANDS: readonly AppCommandId[] = [
+  "nav.open",
+  "nav.bot",
+  "panel.open",
+  "panel.close",
+  "doc.new",
+  "doc.open",
+  "doc.mark_version",
+  // No "app.undo": the undo stack is the whole app's, so the brain would take back whatever
+  // came last ("Отмени отправку письма" → the last heading). Undo is the person's: ⌘Z / "Отмени".
+];
 
 export type JarvisStreamEvent =
   | {
@@ -489,6 +518,12 @@ export function directiveFromToolCall(
     args = rec(rawArgs) ?? {};
   }
   const tool = name.trim().toLowerCase();
+  const appCommand = appCommandIdFromToolName(tool);
+  if (appCommand) {
+    return BRAIN_APP_COMMANDS.includes(appCommand)
+      ? { kind: "app_command", id: appCommand, args }
+      : null;
+  }
   switch (tool) {
     case "converse":
     case "talk_to_bot":
@@ -764,7 +799,13 @@ export function jarvisToolsFor(
   names.push("open_in_uno_work", "show_visual");
   if (options.hasBots) names.push("start_microthread");
   if (mode === "plan") names.push("finish");
-  return names.map((name) => ALL_TOOLS[name]);
+  const appTools =
+    mode === "route"
+      ? appCommandToolSpecs().filter((spec) =>
+          BRAIN_APP_COMMANDS.some((id) => appCommandToolName(id) === spec.function.name),
+        )
+      : [];
+  return [...names.map((name) => ALL_TOOLS[name]), ...appTools];
 }
 
 // ---------------------------------------------------------------------------
