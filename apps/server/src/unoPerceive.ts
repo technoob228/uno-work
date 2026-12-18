@@ -29,13 +29,7 @@ export const DEFAULT_NATIVE_PERCEIVE_MODEL = "google/gemini-3.1-flash-lite";
 const PERCEIVE_TIMEOUT_MS = 25_000;
 const MAX_SUMMARY_CHARS = 5_000;
 
-const NATIVE_MULTIMODAL_PATTERNS = [
-  /gemini/i,
-  /neon/i,
-  /gpt-6\.3-astra/i,
-  /astra/i,
-  /qwen.*omni/i,
-];
+const NATIVE_MULTIMODAL_PATTERNS = [/gemini/i, /neon/i, /gpt-6\.3-astra/i, /astra/i, /qwen.*omni/i];
 
 /** True when a model identifier natively accepts audio + vision in one turn. */
 export function supportsNativeAudioVision(model: string | undefined): boolean {
@@ -88,7 +82,9 @@ export function parsePerceiveJson(
   try {
     const parsed = JSON.parse(raw.slice(start, end + 1)) as Record<string, unknown>;
     const str = (key: string) =>
-      typeof parsed[key] === "string" ? (parsed[key] as string).trim().slice(0, MAX_SUMMARY_CHARS) : "";
+      typeof parsed[key] === "string"
+        ? (parsed[key] as string).trim().slice(0, MAX_SUMMARY_CHARS)
+        : "";
     const transcript = str("transcript");
     const reply = str("reply");
     const screenSummary = str("screen_summary") || str("screenSummary");
@@ -209,7 +205,8 @@ export async function postPerceiveMultimodal(input: {
   if (!response.ok) {
     const errorBody: unknown = await response.json().catch(() => null);
     const said = readGatewayErrorMessage(errorBody);
-    const unsupported = response.status === 400 || response.status === 404 || response.status === 422;
+    const unsupported =
+      response.status === 400 || response.status === 404 || response.status === 422;
     throw new UnoPerceiveMultimodalError({
       message: said ?? `Direct multimodal perception failed (HTTP ${response.status}).`,
       reason: unsupported ? "unsupported-model" : "gateway",

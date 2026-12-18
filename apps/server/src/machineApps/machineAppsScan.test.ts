@@ -256,19 +256,24 @@ describe("scanMachineApps", () => {
         command === "lsof"
           ? {
               ok: true,
-              stdout: [
-                "p10\ncnode\nn*:5173",
-                "p11\ncElectron\nn127.0.0.1:9229",
-                "p12\ncGoogle\\x20Chrome\nn127.0.0.1:9222",
-                "p13\ncUno Work 2.0 \nn127.0.0.1:3774",
-                "p14\ncnode\nn127.0.0.1:9230",
-              ].join("\n") + "\n",
+              stdout:
+                [
+                  "p10\ncnode\nn*:5173",
+                  "p11\ncElectron\nn127.0.0.1:9229",
+                  "p12\ncGoogle\\x20Chrome\nn127.0.0.1:9222",
+                  "p13\ncUno Work 2.0 \nn127.0.0.1:3774",
+                  "p14\ncnode\nn127.0.0.1:9230",
+                ].join("\n") + "\n",
             }
           : { ok: false, stdout: "" },
       probeHttp: async (port) => ({
         http: true,
         title:
-          port === 5173 ? "Vite App" : port === 9230 ? "Content shell remote debugging" : "Uno Work",
+          port === 5173
+            ? "Vite App"
+            : port === 9230
+              ? "Content shell remote debugging"
+              : "Uno Work",
       }),
     });
     const apps = await scanMachineApps(probe, { manifests: [], manifestIcons: new Map() });

@@ -265,9 +265,7 @@ export const jarvisVisualRouteLayer = HttpRouter.add(
     );
   }).pipe(
     Effect.catchTag("AuthError", (error) =>
-      Effect.succeed(
-        HttpServerResponse.jsonUnsafe({ error: error.message }, { status: 401 }),
-      ),
+      Effect.succeed(HttpServerResponse.jsonUnsafe({ error: error.message }, { status: 401 })),
     ),
     Effect.catch((cause) =>
       Effect.succeed(

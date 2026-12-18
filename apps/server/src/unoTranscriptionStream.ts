@@ -227,7 +227,8 @@ export const runUnoTranscriptionStream = (options: {
       Effect.sync(() => {
         const { apiKey, input } = options;
         const isOpenRouter =
-          options.isOpenRouter ?? Boolean(options.baseUrl && /openrouter\.ai/i.test(options.baseUrl));
+          options.isOpenRouter ??
+          Boolean(options.baseUrl && /openrouter\.ai/i.test(options.baseUrl));
         const wsFactory = options.wsFactory ?? defaultWebSocketFactory;
         const sampleRate = input.sampleRate || UNO_TRANSCRIBE_STREAM_SAMPLE_RATE;
 
@@ -488,7 +489,10 @@ export const runUnoTranscriptionStream = (options: {
               case "openrouter.keepalive":
                 break;
               default: {
-                if (isScribeErrorType(msgType) || (typeof msg.error === "string" && msg.error.trim())) {
+                if (
+                  isScribeErrorType(msgType) ||
+                  (typeof msg.error === "string" && msg.error.trim())
+                ) {
                   const detail =
                     (typeof msg.error === "string" && msg.error.trim()) ||
                     (typeof msg.message === "string" && msg.message.trim()) ||

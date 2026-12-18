@@ -57,7 +57,10 @@ export const MACOS_HOME_TCC_SKIP_DIRS: ReadonlySet<string> = new Set([
   "Public",
 ]);
 
-async function resolveMacOsHomePaths(): Promise<{ readonly resolved: string; readonly real: string } | null> {
+async function resolveMacOsHomePaths(): Promise<{
+  readonly resolved: string;
+  readonly real: string;
+} | null> {
   if (process.platform !== "darwin") return null;
   const resolved = nodePath.resolve(os.homedir());
   const real = await fsPromises.realpath(resolved).catch(() => resolved);
@@ -501,7 +504,10 @@ export async function searchByName(
         if (
           dirent.isDirectory() &&
           !SEARCH_SKIP_DIRS.has(dirent.name) &&
-          !(isMacOsHomeDirectory(directory, macOsHomePaths) && MACOS_HOME_TCC_SKIP_DIRS.has(dirent.name))
+          !(
+            isMacOsHomeDirectory(directory, macOsHomePaths) &&
+            MACOS_HOME_TCC_SKIP_DIRS.has(dirent.name)
+          )
         ) {
           queue.push(fullPath);
         }

@@ -27,13 +27,14 @@ describe("generateJarvisVisual", () => {
   });
 
   it("synthesizes diagram HTML via chat completions and strips markdown fences", async () => {
-    const fetchMock = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          choices: [{ message: { content: "```html\n<div><svg></svg></div>\n```" } }],
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      ),
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: "```html\n<div><svg></svg></div>\n```" } }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
     );
 
     const res = await generateJarvisVisual({
@@ -54,25 +55,26 @@ describe("generateJarvisVisual", () => {
   });
 
   it("generates an image via OpenRouter multimodal message.images response", async () => {
-    const fetchMock = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          choices: [
-            {
-              message: {
-                content: "Here is your visual.",
-                images: [
-                  {
-                    type: "image_url",
-                    image_url: { url: "data:image/png;base64,iVBORw0KGgo=" },
-                  },
-                ],
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: "Here is your visual.",
+                  images: [
+                    {
+                      type: "image_url",
+                      image_url: { url: "data:image/png;base64,iVBORw0KGgo=" },
+                    },
+                  ],
+                },
               },
-            },
-          ],
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      ),
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
     );
 
     const res = await generateJarvisVisual({
@@ -99,14 +101,15 @@ describe("generateJarvisVisual", () => {
   it("generates an image via Uno Gateway /images/generations and returns a data URL", async () => {
     // Minimal PNG header bytes so avatarFormat detects PNG cleanly
     const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
-    const fetchMock = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          data: [{ b64_json: pngHeader.toString("base64") }],
-          model: "imagen-fast",
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      ),
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: [{ b64_json: pngHeader.toString("base64") }],
+            model: "imagen-fast",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
     );
 
     const res = await generateJarvisVisual({
