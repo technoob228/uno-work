@@ -166,11 +166,13 @@ const ALLOWED: ReadonlyArray<{ method: string; pattern: RegExp; query?: RegExp }
   { method: "POST", pattern: /^\/api\/v1\/ai\/sources\/token-vm\/session$/ },
   {
     method: "PATCH",
-    pattern: /^\/api\/v1\/ai\/sources\/(?!(?:policy|chat|scoped-tokens|token-vm)$)[A-Za-z0-9_-]{1,64}$/,
+    pattern:
+      /^\/api\/v1\/ai\/sources\/(?!(?:policy|chat|scoped-tokens|token-vm)$)[A-Za-z0-9_-]{1,64}$/,
   },
   {
     method: "DELETE",
-    pattern: /^\/api\/v1\/ai\/sources\/(?!(?:policy|chat|scoped-tokens|token-vm)$)[A-Za-z0-9_-]{1,64}$/,
+    pattern:
+      /^\/api\/v1\/ai\/sources\/(?!(?:policy|chat|scoped-tokens|token-vm)$)[A-Za-z0-9_-]{1,64}$/,
   },
   {
     method: "GET",
@@ -247,6 +249,27 @@ const ALLOWED: ReadonlyArray<{ method: string; pattern: RegExp; query?: RegExp }
     method: "DELETE",
     pattern: /^\/api\/v1\/work\/proactive\/v1\/[A-Za-z0-9_./:%-]{1,256}$/,
     query: /^[A-Za-z0-9_=&.%+-]{0,512}$/,
+  },
+  // Projects living in the account's cloud (fishcode work_projects.go): Files
+  // reads and writes them with every computer off. `advance` and `hands` are
+  // for computers only and are not here.
+  { method: "GET", pattern: /^\/api\/v1\/work\/projects$/ },
+  { method: "POST", pattern: /^\/api\/v1\/work\/projects$/ },
+  {
+    method: "GET",
+    pattern:
+      /^\/api\/v1\/work\/projects\/(?:[a-z0-9][a-z0-9._-]{0,63}|~[1-9][0-9]{0,14})(?:\/(?:tree|file|versions))?$/,
+    query: /^[A-Za-z0-9_=&.%+~-]{0,2048}$/,
+  },
+  {
+    method: "POST",
+    pattern:
+      /^\/api\/v1\/work\/projects\/(?:[a-z0-9][a-z0-9._-]{0,63}|~[1-9][0-9]{0,14})\/(?:changes|restore|versions\/[0-9a-f]{40}\/mark)$/,
+  },
+  {
+    method: "DELETE",
+    pattern:
+      /^\/api\/v1\/work\/projects\/(?:[a-z0-9][a-z0-9._-]{0,63}|~[1-9][0-9]{0,14})\/versions\/[0-9a-f]{40}\/mark$/,
   },
   // Uno Work 2.0 Wave 2 Canonical Onboarding (compute pool, BYOS SSH, workspace synthesis).
   { method: "POST", pattern: /^\/api\/v1\/work\/onboarding\/synthesize$/ },
@@ -477,18 +500,25 @@ export class UnoAccountService {
         ? `${directBots.url}${input.path.slice("/api/v1/work/bots".length)}`
         : `${this.consoleUrl}${input.path}`;
     const authToken = localBotsUrl
-      ? (this.deps.localBotsKey?.trim() || "")
+      ? this.deps.localBotsKey?.trim() || ""
       : directBots
         ? directBots.key
         : account.token;
+    const idempotencyKey = input.headers?.["Idempotency-Key"];
     const headers: Record<string, string> = {
       ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
       ...(input.body === undefined ? {} : { "Content-Type": "application/json" }),
+      // The only extra header passed on: the console replays a retried write.
+      ...(typeof idempotencyKey === "string" && /^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)
+        ? { "Idempotency-Key": idempotencyKey }
+        : {}),
     };
     let response: Response;
     try {
       const signal =
-        isBotsRoute && typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+        isBotsRoute &&
+        typeof AbortSignal !== "undefined" &&
+        typeof AbortSignal.timeout === "function"
           ? AbortSignal.timeout(input.method === "GET" ? 8_000 : 25_000)
           : undefined;
       response = await this.deps.fetch(targetUrl, {
@@ -556,7 +586,7 @@ export class UnoAccountService {
         ? `${directBots.url}${input.path.slice("/api/v1/work/bots".length)}`
         : `${this.consoleUrl}${input.path}`;
     const authToken = localBotsUrl
-      ? (this.deps.localBotsKey?.trim() || "")
+      ? this.deps.localBotsKey?.trim() || ""
       : directBots
         ? directBots.key
         : account.token;

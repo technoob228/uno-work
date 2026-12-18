@@ -35,7 +35,11 @@ import {
   filesSharesQueryOptions,
 } from "../files/filesApi";
 import { fileKindOf, NATURAL_COLLATOR, type FileKind } from "../files/fileTypes";
+import type { CloudProject, CloudTreeEntry } from "../../uno2/projectStoreClient";
+import { isElectron } from "../../env";
+import { cloudChildPath, cloudOnlyKey, joinCloudProjects, opensFromCloud } from "./cloudProjects";
 import { isRecentsNoiseFile, type FolderRef } from "./finderModel";
+import { cloudTreeQueryOptions, useCloudProjects } from "./useCloudProjects";
 
 // ── Items ────────────────────────────────────────────────────────────────────
 
@@ -47,6 +51,13 @@ export type ItemTarget =
       readonly entry: FilesEntry;
     }
   | { readonly type: "project"; readonly project: FinderProject }
+  /** A file or folder of a project in the cloud; `path` from the project's top ("/docs/a.md"). */
+  | {
+      readonly type: "cloud";
+      readonly ref: string;
+      readonly path: string;
+      readonly entry: CloudTreeEntry;
+    }
   | { readonly type: "drive"; readonly key: string; readonly folder: boolean }
   | { readonly type: "bot"; readonly bot: BotProfile }
   | { readonly type: "doc"; readonly bot: BotProfile; readonly doc: BotDocSummary }
@@ -140,12 +151,21 @@ export interface FinderProject {
   readonly updatedAt: string | null;
   /** Every computer the project is on, the one to open first at the top. */
   readonly members: ReadonlyArray<FinderProjectMember>;
+  /** The project in the account's cloud; null — not there, or the cloud isn't open here. */
+  readonly cloud: CloudProject | null;
 }
 
-/** One entry per project, whatever computers it lives on; A→Z. */
-export function useFinderProjects(
-  computers: ReadonlyArray<FinderComputer>,
-): ReadonlyArray<FinderProject> {
+/**
+ * One entry per project, whatever computers it lives on, and the projects that
+ * are only in the account's cloud; A→Z. `cloudPending`: the cloud's first
+ * answer is on its way (a project link may point at a cloud-only project).
+ */
+export function useFinderProjects(computers: ReadonlyArray<FinderComputer>): {
+  readonly projects: ReadonlyArray<FinderProject>;
+  readonly cloudOpen: boolean;
+  readonly cloudPending: boolean;
+} {
+  const cloud = useCloudProjects();
   const projects = useStore(useShallow(selectProjectsAcrossEnvironments));
   const groupingMode = useSettings((settings) => settings.sidebarProjectGroupingMode);
   const groupingOverrides = useSettings((settings) => settings.sidebarProjectGroupingOverrides);
@@ -163,34 +183,64 @@ export function useFinderProjects(
       primaryEnvironmentId: primary,
       resolveEnvironmentLabel: (id) => byId.get(id)?.label ?? null,
     });
-    return groups
-      .map((group): FinderProject => {
-        const members = group.memberProjects
-          .map(
-            (member): FinderProjectMember => ({
-              projectId: member.id,
-              environmentId: member.environmentId,
-              environmentLabel: byId.get(member.environmentId)?.label ?? "Computer",
-              root: member.cwd,
-              name: member.name,
-              online: byId.get(member.environmentId)?.online ?? false,
-            }),
-          )
-          // Online first; this page's Work first among them.
-          .toSorted(
-            (a, b) =>
-              Number(b.online) - Number(a.online) ||
-              Number(b.environmentId === primary) - Number(a.environmentId === primary),
-          );
-        return {
-          key: group.projectKey,
-          name: group.displayName,
-          updatedAt: group.updatedAt ?? null,
-          members,
-        };
-      })
-      .toSorted((a, b) => NATURAL_COLLATOR.compare(a.name, b.name));
-  }, [computers, groupingMode, groupingOverrides, primary, projects]);
+    const local = groups.map((group): Omit<FinderProject, "cloud"> => {
+      const members = group.memberProjects
+        .map(
+          (member): FinderProjectMember => ({
+            projectId: member.id,
+            environmentId: member.environmentId,
+            environmentLabel: byId.get(member.environmentId)?.label ?? "Computer",
+            root: member.cwd,
+            name: member.name,
+            online: byId.get(member.environmentId)?.online ?? false,
+          }),
+        )
+        // Online first; this page's Work first among them.
+        .toSorted(
+          (a, b) =>
+            Number(b.online) - Number(a.online) ||
+            Number(b.environmentId === primary) - Number(a.environmentId === primary),
+        );
+      return {
+        key: group.projectKey,
+        name: group.displayName,
+        updatedAt: group.updatedAt ?? null,
+        members,
+      };
+    });
+    const joined = joinCloudProjects(local, cloud.projects, (entry) => ({
+      key: cloudOnlyKey(entry.ref),
+      name: entry.title,
+      updatedAt: entry.head?.at ?? null,
+      members: [],
+    })).toSorted((a, b) => NATURAL_COLLATOR.compare(a.name, b.name));
+    return {
+      projects: joined,
+      cloudOpen: cloud.projects !== null,
+      cloudPending: cloud.isPending,
+    };
+  }, [
+    cloud.isPending,
+    cloud.projects,
+    computers,
+    groupingMode,
+    groupingOverrides,
+    primary,
+    projects,
+  ]);
+}
+
+/**
+ * The project's cloud entry when it opens from the cloud (web and phone: always
+ * once it is there; desktop: unless its working copy is on this computer).
+ */
+export function useCloudSource(project: FinderProject | null): CloudProject | null {
+  const primary = usePrimaryEnvironmentId();
+  return useMemo(() => {
+    if (!project?.cloud) return null;
+    const localHere = project.members.some((member) => member.environmentId === primary);
+    return opensFromCloud({ inCloud: true, desktop: isElectron, localHere }) ? project.cloud : null;
+  }, [primary, project]);
 }
 
 /** The computer a project opens on: the one asked for, else the first online. */
@@ -253,12 +303,27 @@ export function projectItem(project: FinderProject): FinderItem {
     isFolder: true,
     kind: "project",
     size: null,
-    modifiedAt: project.updatedAt,
+    modifiedAt: project.cloud?.head?.at ?? project.updatedAt,
     target: { type: "project", project },
   };
 }
 
 const EMPTY: ReadonlyArray<FinderItem> = [];
+
+function cloudItem(ref: string, folder: string, entry: CloudTreeEntry): FinderItem {
+  const isFolder = entry.kind === "dir";
+  const path = cloudChildPath(folder, entry.name);
+  return {
+    id: path,
+    name: entry.name,
+    isFolder,
+    kind: fileKindOf(entry.name, isFolder),
+    size: isFolder ? null : entry.size,
+    modifiedAt: null,
+    hidden: entry.name.startsWith("."),
+    target: { type: "cloud", ref, path, entry },
+  };
+}
 
 /** The items of one folder of any place. */
 export function useFolderListing(
@@ -285,6 +350,14 @@ export function useFolderListing(
     ...cloudListQueryOptions(input.hand, bucketId ?? 0, ref.kind === "drive" ? ref.prefix : ""),
     enabled: ref.kind === "drive" && input.hand !== null && bucketId !== null,
   });
+  const cloudRef = ref.kind === "cloud" ? ref.ref : "";
+  const cloudVersion =
+    input.projects.find((project) => project.cloud?.ref === cloudRef)?.cloud?.head?.version ?? null;
+  const cloudTree = useQuery({
+    ...cloudTreeQueryOptions(cloudRef, ref.kind === "cloud" ? ref.path : "/", cloudVersion),
+    enabled: ref.kind === "cloud",
+    placeholderData: keepPreviousData,
+  });
 
   return useMemo((): FolderListing => {
     switch (ref.kind) {
@@ -295,6 +368,17 @@ export function useFolderListing(
           error: null,
           homePath: null,
         };
+      case "cloud": {
+        const entries = cloudTree.data?.entries ?? [];
+        return {
+          items: entries
+            .map((entry) => cloudItem(ref.ref, ref.path, entry))
+            .filter((item) => input.showHidden || !item.hidden),
+          isPending: cloudTree.isPending && cloudTree.data === undefined,
+          error: cloudTree.error,
+          homePath: null,
+        };
+      }
       case "fs": {
         const entries = fs.data?.entries ?? [];
         return {
@@ -401,6 +485,9 @@ export function useFolderListing(
     }
   }, [
     bucketId,
+    cloudTree.data,
+    cloudTree.error,
+    cloudTree.isPending,
     drive.data,
     drive.error,
     drive.isPending,

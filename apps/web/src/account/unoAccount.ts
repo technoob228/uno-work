@@ -122,11 +122,17 @@ function errorFrom(status: number, body: unknown): Error {
 const AUTH_ME_REUSE_MS = 2_000;
 let authMeShared: { readonly at: number; readonly answer: Promise<unknown> } | null = null;
 
+/** Extra request headers the console reads (only `Idempotency-Key` today). */
+export interface AccountRequestOptions {
+  readonly headers?: Readonly<Record<string, string>>;
+}
+
 /** One call to the console API as the signed-in person. */
 export async function accountRequest(
   method: Method,
   path: string,
   body?: unknown,
+  options?: AccountRequestOptions,
 ): Promise<unknown> {
   if (method === "GET" && path === "/auth/me" && body === undefined) {
     const now = Date.now();
@@ -142,7 +148,7 @@ export async function accountRequest(
     // Callers read the profile; each gets its own copy to be safe.
     return authMeShared.answer.then((me) => (me === null ? me : structuredClone(me)));
   }
-  return sendAccountRequest(method, path, body);
+  return sendAccountRequest(method, path, body, options);
 }
 
 /** Forget the shared /auth/me answer (sign-in changed, tests). */
@@ -151,7 +157,13 @@ export function resetAccountAuthMeCache(): void {
 }
 
 /** Query roots that hold answers from the Uno account (menus, Settings, Security, computers, Work 2.0). */
-const ACCOUNT_QUERY_ROOTS = [["workspace"], ["account"], ["computers"], ["myComputer"], ["uno2"]] as const;
+const ACCOUNT_QUERY_ROOTS = [
+  ["workspace"],
+  ["account"],
+  ["computers"],
+  ["myComputer"],
+  ["uno2"],
+] as const;
 
 /**
  * The interface signed in or out: forget the shared /auth/me answer and every
@@ -173,11 +185,22 @@ export async function refreshAccountQueries(
   );
 }
 
-async function sendAccountRequest(method: Method, path: string, body?: unknown): Promise<unknown> {
+async function sendAccountRequest(
+  method: Method,
+  path: string,
+  body?: unknown,
+  options?: AccountRequestOptions,
+): Promise<unknown> {
   const transport = accountTransport();
+  const extraHeaders = options?.headers;
   if (transport === "desktop") {
     const bridge = window.desktopBridge!.unoAccount!;
-    const result = await bridge.request({ method, path, ...(body === undefined ? {} : { body }) });
+    const result = await bridge.request({
+      method,
+      path,
+      ...(body === undefined ? {} : { body }),
+      ...(extraHeaders ? { headers: extraHeaders } : {}),
+    });
     if (result.status < 200 || result.status >= 300) throw errorFrom(result.status, result.body);
     return result.body;
   }
@@ -186,6 +209,7 @@ async function sendAccountRequest(method: Method, path: string, body?: unknown):
       method,
       credentials: "same-origin",
       headers: {
+        ...extraHeaders,
         "X-Uno-Account": "1",
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },

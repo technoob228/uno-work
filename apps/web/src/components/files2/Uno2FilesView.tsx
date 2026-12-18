@@ -123,6 +123,9 @@ import {
   writeStoredJson,
   type ResizeCssVarTarget,
 } from "./FinderChrome";
+import type { CloudProject } from "../../uno2/projectStoreClient";
+import { CloudFileViewer } from "./CloudFileViewer";
+import { CLOUD_ROOT, unsentEditsLine } from "./cloudProjects";
 import { FinderItemViewer } from "./FinderItemViewer";
 import { QuickLook } from "./FinderPreview";
 import { Uno2FilesDialogs, type Files2Dialog } from "./Uno2FilesDialogs";
@@ -146,6 +149,8 @@ import {
   type FinderKeyAction,
   type FinderLocation,
   type FinderViewMode,
+  cloudFolderIn,
+  emptyFolderLine,
   type FolderRef,
   type PlaceEntry,
 } from "./finderModel";
@@ -154,6 +159,7 @@ import {
   useFinderComputers,
   useFinderDocs,
   useFinderHand,
+  useCloudSource,
   useFinderProjects,
   useFolderListing,
   useRecents,
@@ -241,7 +247,7 @@ export function Uno2FilesView() {
   // ── Data ──
   const computers = useFinderComputers();
   const hand = useFinderHand(computers);
-  const projects = useFinderProjects(computers);
+  const { projects, cloudPending } = useFinderProjects(computers);
   const projectsByKey = useMemo(
     () => new Map(projects.map((project) => [project.key, project])),
     [projects],
@@ -303,7 +309,9 @@ export function Uno2FilesView() {
     location.place === "projects" && location.projectKey
       ? (projectsByKey.get(location.projectKey) ?? null)
       : null;
-  const member = projectMemberFor(project, location.environmentId);
+  const cloudSource = useCloudSource(project);
+  const cloudRef = cloudSource?.ref ?? null;
+  const member = cloudSource ? null : projectMemberFor(project, location.environmentId);
   const computerEnvironment =
     location.place === "computer"
       ? ((location.environmentId ?? null) as EnvironmentId | null)
@@ -317,10 +325,14 @@ export function Uno2FilesView() {
   const homeRootPath = home.data?.rootPath ?? null;
   const context: ChainContext = useMemo(
     () => ({
-      project: memberEnvId && memberRoot ? { environmentId: memberEnvId, root: memberRoot } : null,
+      project: cloudRef
+        ? { environmentId: "", root: CLOUD_ROOT, cloudRef }
+        : memberEnvId && memberRoot
+          ? { environmentId: memberEnvId, root: memberRoot }
+          : null,
       homePath: homeRootPath,
     }),
-    [homeRootPath, memberEnvId, memberRoot],
+    [cloudRef, homeRootPath, memberEnvId, memberRoot],
   );
   const chain = useMemo(() => columnChain(location, context), [context, location]);
   const current = chain.folders[chain.folders.length - 1]!;
@@ -339,7 +351,7 @@ export function Uno2FilesView() {
         : computerEnvironment
   ) as EnvironmentId | null;
 
-  const openFile = search.file && fileEnvironment ? search.file : null;
+  const openFile = search.file && (fileEnvironment || cloudRef) ? search.file : null;
   const openFileRef = useRef(openFile);
   openFileRef.current = openFile;
 
@@ -643,6 +655,8 @@ export function Uno2FilesView() {
     [location.environmentId, location.place, projects],
   );
 
+  const cloudFolderLocation = (path: string) => cloudFolderIn(location.projectKey, path);
+
   const folderLocation = (item: FinderItem): FinderLocation | null => {
     const target = item.target;
     switch (target.type) {
@@ -652,6 +666,8 @@ export function Uno2FilesView() {
         return item.isFolder ? locationOfFsPath(target.environmentId, target.path) : null;
       case "drive":
         return target.folder ? { place: "drive", prefix: target.key } : null;
+      case "cloud":
+        return item.isFolder ? cloudFolderLocation(target.path) : null;
       case "bot":
         return { place: "docs", botId: target.bot.id };
       case "share":
@@ -718,6 +734,11 @@ export function Uno2FilesView() {
         setPlace(searchFromLocation(folder, target.share.path));
         return;
       }
+      case "cloud":
+        if (openFile && openFile !== target.path) flushOpenFile();
+        setOpenNonFsItem(null);
+        setPlace(searchFromLocation(cloudFolderLocation(parentOf(target.path)), target.path));
+        return;
       case "drive":
         flushOpenFile();
         if (search.file) setPlace(searchFromLocation(location));
@@ -1117,9 +1138,11 @@ export function Uno2FilesView() {
   // ── Pieces ──
   // Breadcrumbs always reflect the opened file's own folder (never a stale subfolder from columns/URL).
   const crumbLocation =
-    openFile && fileEnvironment && location.place !== "recents" && location.place !== "shared"
-      ? locationOfFsPath(fileEnvironment, parentOf(openFile))
-      : location;
+    openFile && cloudRef
+      ? cloudFolderLocation(parentOf(openFile))
+      : openFile && fileEnvironment && location.place !== "recents" && location.place !== "shared"
+        ? locationOfFsPath(fileEnvironment, parentOf(openFile))
+        : location;
   const crumbs = breadcrumbsFor(crumbLocation, context, {
     projectName: project?.name ?? null,
     computerName: computerEnvironment ? computerLabel(computerEnvironment) : null,
@@ -1158,30 +1181,15 @@ export function Uno2FilesView() {
   const offlineLine =
     location.place === "projects" && project && member && !member.online
       ? `${project.name} is on ${member.environmentLabel}, which is offline.`
-      : location.place === "projects" && location.projectKey && !project && projects.length > 0
+      : location.place === "projects" &&
+          location.projectKey &&
+          !project &&
+          projects.length > 0 &&
+          !cloudPending
         ? "This project isn't here anymore."
         : offlineComputerLabel
           ? `${offlineComputerLabel} is offline or unreachable.`
           : null;
-
-  const emptyLine = (ref: FolderRef): string => {
-    switch (ref.kind) {
-      case "projects":
-        return "No projects yet.";
-      case "drive":
-        return "Nothing in Uno Drive yet. Drop files here.";
-      case "docs":
-        return "Bots haven't written any docs yet.";
-      case "botDocs":
-        return "No docs.";
-      case "recents":
-        return "Nothing opened lately.";
-      case "shared":
-        return "Nothing is shared by link.";
-      case "fs":
-        return "Empty folder";
-    }
-  };
 
   const previewActions = (item: FinderItem) => {
     const actions = itemActions(item).filter((action) =>
@@ -1330,7 +1338,8 @@ export function Uno2FilesView() {
       hand) as EnvironmentId | null;
     const targetPath = openFile;
     const folderPath = fsHere?.path ?? (targetPath ? parentOf(targetPath) : undefined);
-    if (envId) {
+    // A cloud file has no place on a computer: back to the panel as it was.
+    if (envId && !cloudRef) {
       const resolved = resolveReturnToPanelTarget(returnTo, preview.currentProjectKey);
       const filesTab = makeFilesTabFile(envId, resolved.target.threadId);
       const nextPlace: FilesRouteSearch = {
@@ -1347,6 +1356,7 @@ export function Uno2FilesView() {
     usePanelFilesStore.getState().setReturnTo(null);
     router.history.push(backPath);
   }, [
+    cloudRef,
     fileEnvironment,
     flushOpenFile,
     fsHere?.environmentId,
@@ -1589,6 +1599,16 @@ export function Uno2FilesView() {
     />
   );
 
+  const cloudViewer = (path: string, source: CloudProject) => (
+    <CloudFileViewer
+      key={`${source.ref}:${path}`}
+      cloudRef={source.ref}
+      path={path}
+      version={source.head?.version ?? null}
+      onClose={closeFile}
+    />
+  );
+
   const nonFsViewer = (item: FinderItem) => (
     <FinderItemViewer
       item={item}
@@ -1616,11 +1636,13 @@ export function Uno2FilesView() {
   const content = (() => {
     if (hasOpenPreview) {
       const rightPane =
-        openFile && fileEnvironment
-          ? fileViewer(openFile, fileEnvironment)
-          : openNonFsItem
-            ? nonFsViewer(openNonFsItem)
-            : null;
+        openFile && cloudSource
+          ? cloudViewer(openFile, cloudSource)
+          : openFile && fileEnvironment
+            ? fileViewer(openFile, fileEnvironment)
+            : openNonFsItem
+              ? nonFsViewer(openNonFsItem)
+              : null;
       if (fileFull) {
         return (
           <div className="h-full min-w-0" data-files2-viewer data-testid="files2-file">
@@ -1662,7 +1684,7 @@ export function Uno2FilesView() {
                   const byId = new Map(openListListing.items.map((item) => [item.id, item]));
                   openListItems.current = layout.ids.flatMap((id) => byId.get(id) ?? []);
                 }}
-                empty={emptyLine(
+                empty={emptyFolderLine(
                   flat ? { kind: location.place === "shared" ? "shared" : "recents" } : current,
                 )}
                 testId="files2-open-list-items"
@@ -1717,7 +1739,7 @@ export function Uno2FilesView() {
                   resizeCssVar={columnsCssVar}
                   handlers={handlersFor(index)}
                   onItems={(items) => reportColumn(index, items)}
-                  empty={emptyLine(folder)}
+                  empty={emptyFolderLine(folder)}
                   testId={`files2-column-${index}`}
                 />
               ))}
@@ -1735,7 +1757,7 @@ export function Uno2FilesView() {
           empty={
             trimmedQuery
               ? `Nothing called “${trimmedQuery}”.`
-              : emptyLine(
+              : emptyFolderLine(
                   flat ? { kind: location.place === "shared" ? "shared" : "recents" } : current,
                 )
           }
@@ -1771,7 +1793,9 @@ export function Uno2FilesView() {
   })();
 
   const status = (() => {
-    if (search.file) return null;
+    // Edits a computer that is off still holds: one quiet line, nothing to do.
+    const unsent = cloudSource ? unsentEditsLine(cloudSource.hands) : null;
+    if (search.file) return unsent;
     const count = (flat ? flatListing : listing).items.length;
     const parts: string[] = [];
     if (effectiveMode !== "columns" || flat)
@@ -1780,6 +1804,7 @@ export function Uno2FilesView() {
       parts.push(formatQuota(driveState.data.usedBytes, driveState.data.quotaBytes));
     }
     if (showHidden) parts.push("Hidden files shown");
+    if (unsent) parts.push(unsent);
     return parts.length > 0 ? parts.join(" · ") : null;
   })();
 
