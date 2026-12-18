@@ -6,6 +6,8 @@ import {
   cloudChildPath,
   joinCloudProjects,
   chooseProjectSource,
+  cloudProjectForPath,
+  projectKeyMap,
   screenAuthorName,
   slugName,
   unsentEditsLine,
@@ -124,6 +126,38 @@ describe("projects in the cloud and on computers", () => {
     expect(cloudChildPath("/docs", "a.md")).toBe("/docs/a.md");
     expect(cloudApiPath("/docs/a.md")).toBe("docs/a.md");
     expect(cloudApiPath("/")).toBe("");
+  });
+});
+
+describe("a pin on a computer that is off", () => {
+  const list = [cloud("uno-engine"), cloud("notes"), cloud("~4", { name: "team" })];
+
+  it("finds the project of a pinned path and the path from its top", () => {
+    expect(cloudProjectForPath("/home/unowork/projects/uno-engine/CLAUDE.md", list)).toEqual({
+      ref: "uno-engine",
+      path: "/CLAUDE.md",
+    });
+    expect(cloudProjectForPath("/Users/m/Notes/docs/a.md", list)).toEqual({
+      ref: "notes",
+      path: "/docs/a.md",
+    });
+    expect(cloudProjectForPath("/home/uno/projects/uno-engine", list, "folder")).toEqual({
+      ref: "uno-engine",
+      path: "/",
+    });
+  });
+
+  it("no project, a shared one or the file's own name: nothing", () => {
+    expect(cloudProjectForPath("/home/uno/other/a.md", list)).toBeNull();
+    expect(cloudProjectForPath("/home/uno/team/a.md", list)).toBeNull();
+    expect(cloudProjectForPath("/home/uno/notes", list)).toBeNull();
+  });
+
+  it("a link by the cloud key finds the project joined with a computer", () => {
+    const byKey = projectKeyMap([
+      { ...local("k1", "uno-engine", "/p/uno-engine"), cloud: cloud("uno-engine") },
+    ]);
+    expect(byKey.get("cloud:uno-engine")?.key).toBe("k1");
   });
 });
 

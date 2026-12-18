@@ -12,6 +12,9 @@
  *   file open, on the computer that has it;
  * - `folder` — beside a chat or a bot, the panel's Files tab at that folder;
  *   else the Files screen there;
+ * - a `file` or `folder` of a project on a computer that is off or not
+ *   connected: Files with that project read from the account's cloud (the
+ *   cloud first, `files2/cloudProjects`), when the cloud has it;
  * - `site` — a panel tab; without a panel, a new browser tab;
  * - `app` — its live address on a connected computer (the pin's own `url` as
  *   a fallback), in a panel tab; without a panel, the app's own screen.
@@ -44,6 +47,8 @@ import { pinnedWidgetId } from "../navigation/pins";
 import { useOpenApp } from "../navigation/useOpenApp";
 import { computerFileTab } from "../navigation/useOpenComputerFile";
 import { findComputerWithFile, useFileComputers } from "../navigation/useFileComputers";
+import { cloudOnlyKey, cloudProjectForPath } from "../components/files2/cloudProjects";
+import { cloudProjectsQueryOptions } from "../components/files2/useCloudProjects";
 import { getSharedFluidBotsClient } from "../uno2/fluidBotsClient";
 import type { PinnedItem } from "../uno2/types";
 import { DEFAULT_BOT_ID, readLastBotId, uno2QueryKeys } from "../uno2/useUno2Data";
@@ -153,6 +158,48 @@ export function useOpenPinnedItem(): (item: PinnedItem) => void {
             search: { ...(computer ? { computer } : {}), ...search },
           }),
       );
+
+    /** The pin's own computer is known and off or not connected (not still connecting). */
+    const computerAway = () => {
+      const own = item.env_id
+        ? current.computers.find((computer) => computer.environmentId === item.env_id)
+        : undefined;
+      return own !== undefined && !own.reachable && !own.connecting;
+    };
+    /** Files with the pinned path's project read from the cloud; false when the cloud hasn't it. */
+    const openFromCloud = async (path: string, kind: "file" | "folder"): Promise<boolean> => {
+      try {
+        const cloud = await current.queryClient.fetchQuery(cloudProjectsQueryOptions());
+        const target = cloud ? cloudProjectForPath(path, cloud, kind) : null;
+        if (!target) return false;
+        void current.navigate({
+          to: "/files",
+          search: {
+            place: "projects",
+            project: cloudOnlyKey(target.ref),
+            ...(kind === "file"
+              ? { path: dirname(target.path), file: target.path }
+              : { path: target.path }),
+          },
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    if ((item.kind === "file" || item.kind === "folder") && item.path && computerAway()) {
+      const kind = item.kind;
+      void openFromCloud(item.path, kind).then((opened) => {
+        if (!opened)
+          openInFiles(
+            kind === "file"
+              ? { path: dirname(item.path!), file: item.path! }
+              : { path: item.path! },
+          );
+      });
+      return;
+    }
 
     switch (item.kind) {
       case "doc": {

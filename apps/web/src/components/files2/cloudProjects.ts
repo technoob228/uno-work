@@ -102,6 +102,57 @@ export function joinCloudProjects<T extends LocalProjectLike>(
 export const cloudOnlyKey = (ref: string) => `cloud:${ref}`;
 
 /**
+ * Projects by key; a project in the cloud is also found by its cloud key
+ * (`cloud:<ref>`), so a link made while its computer was off still opens it.
+ */
+export function projectKeyMap<
+  T extends { readonly key: string; readonly cloud: CloudProject | null },
+>(projects: ReadonlyArray<T>): Map<string, T> {
+  const byKey = new Map(projects.map((project) => [project.key, project]));
+  for (const project of projects) {
+    const alias = project.cloud ? cloudOnlyKey(project.cloud.ref) : null;
+    if (alias && !byKey.has(alias)) byKey.set(alias, project);
+  }
+  return byKey;
+}
+
+/**
+ * The cloud project a path on a computer belongs to, and the path from the
+ * project's top: `/home/uno/projects/uno-engine/docs/a.md` → uno-engine,
+ * `/docs/a.md`. The folder is matched by the name Uno Git gives it — first the
+ * one right under a `projects` folder, else the deepest folder that matches.
+ */
+export function cloudProjectForPath(
+  path: string,
+  cloud: ReadonlyArray<CloudProject>,
+  kind: "file" | "folder" = "file",
+): { readonly ref: string; readonly path: string } | null {
+  const byName = new Map(
+    cloud
+      .filter((project) => !project.ref.startsWith("~"))
+      .map((project) => [project.name, project]),
+  );
+  const parts = path.split("/").filter(Boolean);
+  const at = (index: number) => {
+    const slug = slugName(parts[index] ?? "");
+    const match = slug ? byName.get(slug) : undefined;
+    return match ? { ref: match.ref, path: `/${parts.slice(index + 1).join("/")}` } : null;
+  };
+  for (let index = 1; index < parts.length; index += 1) {
+    if (parts[index - 1] === "projects") {
+      const found = at(index);
+      if (found) return found;
+    }
+  }
+  // A file's own name is never the project.
+  for (let index = parts.length - (kind === "file" ? 2 : 1); index >= 0; index -= 1) {
+    const found = at(index);
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
  * Where a project is read from. The cloud first; quietly a computer instead
  * when the cloud is known to be behind one that is on:
  * - desktop: the working copy on this very computer (these are the hands);
