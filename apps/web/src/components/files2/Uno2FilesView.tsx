@@ -128,6 +128,7 @@ import { CloudFileViewer } from "./CloudFileViewer";
 import { CLOUD_ROOT, projectStatusLine } from "./cloudProjects";
 import { CloudVersionsButton } from "./CloudVersionsButton";
 import { FinderItemViewer } from "./FinderItemViewer";
+import { FinderNewProjectButton } from "./FinderNewProjectButton";
 import { QuickLook } from "./FinderPreview";
 import { Uno2FilesDialogs, type Files2Dialog } from "./Uno2FilesDialogs";
 import { Uno2FilesOfflineState } from "./Uno2FilesOfflineState";
@@ -1325,6 +1326,8 @@ export function Uno2FilesView() {
         </MenuItem>
       </MenuPopup>
     </Menu>
+  ) : location.place === "projects" && !location.projectKey ? (
+    <FinderNewProjectButton />
   ) : null;
 
   const shareProject =

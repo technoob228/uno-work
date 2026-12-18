@@ -218,7 +218,7 @@ export function NewProjectDialog() {
         <DialogHeader>
           <DialogTitle>{copy.title}</DialogTitle>
           <DialogDescription>{copy.description}</DialogDescription>
-          {step === "empty" ? null : (
+          {step === "empty" || (step === "choose" && cloudNew) ? null : (
             <p
               className="flex items-center gap-1.5 text-xs text-muted-foreground"
               data-testid="new-project-machine"
