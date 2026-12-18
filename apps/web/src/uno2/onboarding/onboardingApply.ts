@@ -18,7 +18,12 @@
  *
  * @module uno2/onboarding/onboardingApply
  */
-import type { DesktopSummonBridge, ProjectId } from "@t3tools/contracts";
+import type {
+  DesktopSummonBridge,
+  DesktopSummonRegistrationEntry,
+  DesktopSummonShortcutsConfig,
+  ProjectId,
+} from "@t3tools/contracts";
 
 import {
   type AiPick,
@@ -164,9 +169,131 @@ function resolveBotRoutingRules(
   return rules.length > 0 ? rules : undefined;
 }
 
-function buildInitialReviewSelections(proposal: OnboardingProposalV1): OnboardingReviewSelections {
+const SHORTCUT_MODIFIER_ALIASES: Readonly<Record<string, string>> = {
+  mod: "mod",
+  cmdorctrl: "mod",
+  commandorcontrol: "mod",
+  ctrl: "ctrl",
+  control: "ctrl",
+  ctl: "ctrl",
+  alt: "alt",
+  option: "alt",
+  opt: "alt",
+  shift: "shift",
+  meta: "meta",
+  cmd: "meta",
+  command: "meta",
+  super: "meta",
+  win: "meta",
+};
+const SHORTCUT_MODIFIER_RANK: Readonly<Record<string, number>> = {
+  mod: 0,
+  ctrl: 1,
+  alt: 2,
+  shift: 3,
+  meta: 4,
+};
+const SHORTCUT_KEY_ALIASES: Readonly<Record<string, string>> = {
+  return: "enter",
+  esc: "escape",
+  arrowup: "up",
+  arrowdown: "down",
+  arrowleft: "left",
+  arrowright: "right",
+};
+const SHORTCUT_BARE_ALIASES: Readonly<Record<string, string>> = {
+  "right-command": "right-cmd",
+  "left-command": "left-cmd",
+  "right-meta": "right-cmd",
+  "left-meta": "left-cmd",
+  "right-alt": "right-option",
+  "left-alt": "left-option",
+  "right-control": "right-ctrl",
+  "left-control": "left-ctrl",
+};
+const NATIVE_MODIFIER_KEYS = new Set([
+  "right-option",
+  "left-option",
+  "right-cmd",
+  "left-cmd",
+  "right-ctrl",
+  "left-ctrl",
+  "right-shift",
+  "left-shift",
+  "fn",
+]);
+
+/** Canonical spelling matching `apps/desktop/src/summonShortcuts.ts:normalizeSummonShortcut`. */
+export function normalizeOnboardingShortcut(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const lower = raw.trim().toLowerCase();
+  if (!lower) return "";
+  if (lower === " ") return "space";
+  const bare = SHORTCUT_BARE_ALIASES[lower] ?? lower;
+  if (NATIVE_MODIFIER_KEYS.has(bare)) return bare;
+  const parts = lower
+    .split("+")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  const modifiers = new Set<string>();
+  const keys: string[] = [];
+  for (const part of parts) {
+    const modifier = SHORTCUT_MODIFIER_ALIASES[part];
+    if (modifier) {
+      modifiers.add(modifier);
+    } else {
+      keys.push(SHORTCUT_KEY_ALIASES[part] ?? part);
+    }
+  }
+  const orderedModifiers = [...modifiers].toSorted(
+    (a, b) => (SHORTCUT_MODIFIER_RANK[a] ?? 9) - (SHORTCUT_MODIFIER_RANK[b] ?? 9),
+  );
+  return [...orderedModifiers, ...keys].join("+");
+}
+
+/** Collects every occupied canonical shortcut from desktop summon settings (global + all bots). */
+export function collectOccupiedSummonShortcuts(
+  config: DesktopSummonShortcutsConfig | null | undefined,
+): ReadonlySet<string> {
+  const occupied = new Set<string>();
+  if (!config) return occupied;
+  const add = (raw: unknown) => {
+    const clean = normalizeOnboardingShortcut(raw);
+    if (clean) occupied.add(clean);
+  };
+  add(config.toggleShortcut);
+  add(config.voiceShortcut);
+  add(config.screenShortcut);
+  for (const binding of Object.values(config.botShortcuts ?? {})) {
+    if (typeof binding === "string") {
+      add(binding);
+    } else if (Array.isArray(binding)) {
+      for (const item of binding) add(item);
+    }
+  }
+  return occupied;
+}
+
+function buildInitialReviewSelections(
+  proposal: OnboardingProposalV1,
+  options?: { readonly occupiedShortcuts?: ReadonlySet<string> },
+): OnboardingReviewSelections {
+  const takenShortcuts = new Set<string>();
+  for (const raw of options?.occupiedShortcuts ?? []) {
+    const clean = normalizeOnboardingShortcut(raw);
+    if (clean) takenShortcuts.add(clean);
+  }
   const bots: Record<string, OnboardingBotReviewOverride> = {};
   for (const bot of proposal.bots) {
+    let shortcut = bot.recommended_shortcut;
+    if (shortcut) {
+      const normalized = normalizeOnboardingShortcut(shortcut);
+      if (!normalized || takenShortcuts.has(normalized)) {
+        shortcut = null;
+      } else {
+        takenShortcuts.add(normalized);
+      }
+    }
     bots[bot.temp_id] = {
       included: true,
       name: bot.name,
@@ -175,7 +302,7 @@ function buildInitialReviewSelections(proposal: OnboardingProposalV1): Onboardin
       allowed_computers: bot.allowed_computers,
       connectors: bot.connectors,
       modelPick: null,
-      shortcut: bot.recommended_shortcut,
+      shortcut,
     };
   }
   const projectAutoUnigit: Record<string, boolean> = {};
@@ -286,6 +413,26 @@ function buildBotWorkspacePaths(
   return out;
 }
 
+function isRefusedBotRegistration(
+  entry: DesktopSummonRegistrationEntry | undefined,
+  shortcutsEnabled: boolean,
+): boolean {
+  if (!entry) return false;
+  if (
+    entry.issue === "invalid" ||
+    entry.issue === "duplicate" ||
+    entry.issue === "os-conflict" ||
+    entry.issue === "system-conflict" ||
+    entry.issue === "single-key"
+  ) {
+    return true;
+  }
+  if (shortcutsEnabled && !entry.registered && entry.issue !== "needs-permission") {
+    return true;
+  }
+  return false;
+}
+
 export async function registerDesktopBotShortcutsViaBridge(
   entries: ReadonlyArray<{ readonly botId: string; readonly shortcut: string }>,
   summonOverride?: Pick<DesktopSummonBridge, "getState" | "setShortcuts"> | null,
@@ -303,30 +450,61 @@ export async function registerDesktopBotShortcutsViaBridge(
   const currentState = await summon.getState();
   if (!currentState?.shortcuts) return;
 
+  const occupied = new Set(collectOccupiedSummonShortcuts(currentState.shortcuts));
   const nextBotShortcuts: Record<string, string | readonly string[]> = {
     ...currentState.shortcuts.botShortcuts,
   };
-  let changed = false;
+  const attemptedByBotId = new Map<string, string>();
+
   for (const { botId, shortcut } of entries) {
-    const clean = shortcut.trim().toLowerCase();
+    const clean = normalizeOnboardingShortcut(shortcut);
     if (!botId || !clean) continue;
     const existing = nextBotShortcuts[botId];
     const existingList =
       typeof existing === "string"
-        ? [existing.trim().toLowerCase()].filter(Boolean)
+        ? [normalizeOnboardingShortcut(existing)].filter(Boolean)
         : Array.isArray(existing)
-          ? existing.map((s) => s.trim().toLowerCase()).filter(Boolean)
+          ? existing.map((s) => normalizeOnboardingShortcut(s)).filter(Boolean)
           : [];
-    // Never overwrite a bot's existing shortcut binding.
+    // Never overwrite a bot's existing shortcut binding, and never steal an occupied key.
     if (existingList.length > 0) continue;
+    if (occupied.has(clean)) continue;
     nextBotShortcuts[botId] = [clean];
-    changed = true;
+    occupied.add(clean);
+    attemptedByBotId.set(botId, clean);
   }
-  if (!changed) return;
+  if (attemptedByBotId.size === 0) return;
 
-  await summon.setShortcuts({
+  const savedState = await summon.setShortcuts({
     ...currentState.shortcuts,
     botShortcuts: nextBotShortcuts,
+  });
+
+  // Verify registration results: if any new bot's shortcut was refused by Electron/OS
+  // or flagged as duplicate/invalid, remove it so the new bot is left without a shortcut.
+  const registrations = Array.isArray(savedState?.registrations) ? savedState.registrations : [];
+  if (registrations.length === 0) return;
+  const shortcutsEnabled = savedState.shortcuts?.enabled !== false;
+  const refusedBotIds: string[] = [];
+  for (const botId of attemptedByBotId.keys()) {
+    const reg = registrations.find(
+      (r) => r.target.kind === "bot" && r.target.botId === botId,
+    );
+    if (isRefusedBotRegistration(reg, shortcutsEnabled)) {
+      refusedBotIds.push(botId);
+    }
+  }
+  if (refusedBotIds.length === 0) return;
+
+  const rolledBackBotShortcuts: Record<string, string | readonly string[]> = {
+    ...savedState.shortcuts.botShortcuts,
+  };
+  for (const botId of refusedBotIds) {
+    delete rolledBackBotShortcuts[botId];
+  }
+  await summon.setShortcuts({
+    ...savedState.shortcuts,
+    botShortcuts: rolledBackBotShortcuts,
   });
 }
 

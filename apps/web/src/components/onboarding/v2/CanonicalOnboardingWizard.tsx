@@ -29,6 +29,7 @@ import type { ConnectedComputer } from "../../../uno2/types";
 import { botHandIdForComputer } from "../../../uno2/useUno2Computers";
 import {
   applyOnboardingProposal,
+  collectOccupiedSummonShortcuts,
   type OnboardingApplyProgress,
 } from "../../../uno2/onboarding/onboardingApply";
 import {
@@ -48,7 +49,7 @@ import {
 } from "../../../uno2/onboarding/useOnboardingWizard";
 import { getSharedProactiveClient } from "../../../uno2/proactive/proactiveClient";
 import { useAccountAiSetup } from "../../../uno2/useAiSetup";
-import { SUMMON_STATE_QUERY_KEY } from "../../../uno2/useSummonShortcuts";
+import { SUMMON_STATE_QUERY_KEY, useSummonShortcuts } from "../../../uno2/useSummonShortcuts";
 import { uno2QueryKeys, useFluidBots, useWorkConnectors } from "../../../uno2/useUno2Data";
 import { UnoIcon } from "../../Icons";
 import { accountReachable, balanceQuery, subscriptionQuery } from "../../myuno/myUnoQueries";
@@ -95,6 +96,11 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
   const computers = useVisibleComputers();
   const { connectors } = useWorkConnectors();
   const { data: existingBots } = useFluidBots();
+  const summon = useSummonShortcuts();
+  const occupiedShortcuts = useMemo(
+    () => collectOccupiedSummonShortcuts(summon.state?.shortcuts),
+    [summon.state?.shortcuts],
+  );
   const storeProjects = useStore(useShallow(selectProjectsAcrossEnvironments));
   const primaryServerConfig = useServerConfig();
 
@@ -127,7 +133,7 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
     return set;
   }, [aiAccount.yourAi.plans]);
 
-  const wizard = useOnboardingWizard({ connectedFamilies });
+  const wizard = useOnboardingWizard({ connectedFamilies, occupiedShortcuts });
   const [launching, setLaunching] = useState(false);
   const [applyProgress, setApplyProgress] = useState<OnboardingApplyProgress | null>(null);
 
