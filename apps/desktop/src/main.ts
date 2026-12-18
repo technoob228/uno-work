@@ -2183,7 +2183,12 @@ function registerIpcHandlers(): void {
   handleTrustedIpc(UNO_ACCOUNT_SIGN_OUT_CHANNEL, async () => unoAccount.signOut());
   ipcMain.removeHandler(UNO_ACCOUNT_REQUEST_CHANNEL);
   handleTrustedIpc(UNO_ACCOUNT_REQUEST_CHANNEL, async (_event, raw: unknown) => {
-    const input = raw as { method?: unknown; path?: unknown; body?: unknown } | null;
+    const input = raw as {
+      method?: unknown;
+      path?: unknown;
+      body?: unknown;
+      headers?: unknown;
+    } | null;
     const method = input?.method;
     const path = input?.path;
     if (
@@ -2196,10 +2201,18 @@ function registerIpcHandlers(): void {
     ) {
       return { status: 400, body: { error: "INVALID_REQUEST" } };
     }
+    // Only the idempotency key goes on (the service checks its form): the
+    // console refuses a project write without one.
+    const idempotencyKey = (input?.headers as { "Idempotency-Key"?: unknown } | undefined)?.[
+      "Idempotency-Key"
+    ];
     return unoAccount.request({
       method,
       path,
       ...(input?.body === undefined ? {} : { body: input.body }),
+      ...(typeof idempotencyKey === "string"
+        ? { headers: { "Idempotency-Key": idempotencyKey } }
+        : {}),
     });
   });
   ipcMain.removeHandler(UNO_ACCOUNT_STREAM_START_CHANNEL);
