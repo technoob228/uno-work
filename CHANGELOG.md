@@ -15,6 +15,7 @@
   - **In the interface.** "Only specific people" in the share windows for Drive and files; a People badge and a "Who can open" dialog in Sites.
   - A public mail domain (gmail.com and the like) can't be used as a company domain: list the addresses instead. Uno sends no invitations: you send the link yourself.
   - Not yet: editing a document together for a list of people. Edit links for Office files work as before.
+- **App icon:** the Uno Work icon in the macOS Dock is now the same size as the icons next to it.
 
 ## v0.0.212 — 2026-12-17
 
