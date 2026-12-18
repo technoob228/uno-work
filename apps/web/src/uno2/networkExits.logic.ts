@@ -445,7 +445,7 @@ function accountProxyExit(proxy: AccountProxy, snapshot: AccountNetworkSnapshot)
   return {
     id: `proxy:${proxy.id}`,
     kind: "own_proxy",
-    label: proxy.name || `${proxy.host}:${proxy.port}`,
+    label: exitDisplayName(proxy.name) || `${proxy.host}:${proxy.port}`,
     country: proxy.country || null,
     city: null,
     ip: proxy.exitIp || null,
@@ -534,10 +534,9 @@ export function automaticHeadline(
     const dcUsed = exits.some(
       (exit) => exit.kind === "uno_datacenter" && (exit.usedBy?.length ?? 0) > 0,
     );
-    base =
-      cleanUnused && dcUsed
-        ? `${who} the Uno data center. ${clean.label} is ready to use.`
-        : `${who} ${clean.label}.`;
+    // As it is now (night QA 18.12): "Germany is ready to use" beside a
+    // Germany row that says "Not used" read like a contradiction.
+    base = cleanUnused && dcUsed ? `${who} the Uno data center.` : `${who} ${clean.label}.`;
   } else {
     const busiest = uno
       .filter((exit) => (exit.usedBy?.length ?? 0) > 0)
@@ -613,10 +612,24 @@ export function addressBadgeWords(exit: NetworkExitView): string {
   if (badgeSaysDown(exit)) return "Not answering";
   if (exit.addressType !== "unknown" || !exit.check?.ok) return ADDRESS_BADGE[exit.addressType];
   const country = countryLabel(exit.check.country ?? exit.country);
-  if (country && exit.label.toLowerCase().includes(country.toLowerCase())) {
-    return "Working";
-  }
+  const named = country !== null && exit.label.toLowerCase().includes(country.toLowerCase());
+  // An exit nothing uses has no "Working" to report (night QA 18.12): no badge,
+  // or just the country when the name doesn't say it.
+  if (isUnusedExit(exit)) return named || !country ? "" : country;
+  if (named) return "Working";
   return country ? `Working · ${country}` : "Working";
+}
+
+function isUnusedExit(exit: NetworkExitView): boolean {
+  return !exit.usedByEverything && exit.usedBy !== null && exit.usedBy.length === 0;
+}
+
+/**
+ * A proxy's name as the person sees it: the provider's "(ISP #6)" numbering is
+ * for their dashboard, not for us ("Germany (ISP #6)" → "Germany").
+ */
+export function exitDisplayName(name: string): string {
+  return name.replace(/\s*\(?\bISP\s*#\s*\d+\)?/gi, "").replace(/\s{2,}/g, " ").trim();
 }
 
 /** The badge itself carries the outage: an unclassified address that is down now. */

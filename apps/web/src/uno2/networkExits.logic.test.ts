@@ -5,6 +5,7 @@ import type { AccountNetworkSnapshot } from "./accountNetworkClient";
 import {
   addressBadgeCaption,
   addressBadgeWords,
+  exitDisplayName,
   AUTOMATIC,
   automaticHeadline,
   buildNetworkModel,
@@ -212,7 +213,7 @@ describe("one list of the account's exits", () => {
       0,
     );
     expect(headline).toBe(
-      "Your computers, bots and AI go online through the Uno data center. Germany is ready to use.",
+      "Your computers, bots and AI go online through the Uno data center.",
     );
   });
 
@@ -822,5 +823,13 @@ describe("switching a cloud computer (1b)", () => {
       { kind: "daemon", change: { enabled: false } },
       { kind: "box-address", boxId: 1, country: "FR" },
     ]);
+  });
+});
+
+describe("exitDisplayName", () => {
+  it("drops the provider's ISP numbering", () => {
+    expect(exitDisplayName("Germany (ISP #6)")).toBe("Germany");
+    expect(exitDisplayName("US Virginia ISP #5")).toBe("US Virginia");
+    expect(exitDisplayName("Office proxy")).toBe("Office proxy");
   });
 });
