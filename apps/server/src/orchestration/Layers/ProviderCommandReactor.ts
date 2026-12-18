@@ -83,6 +83,8 @@ import {
   latestAgentSwitch,
   resolvePendingHandoffSeed,
 } from "../handoff.ts";
+import { contextCarryCommand, prepareContextCarry } from "../contextCarry.ts";
+import { readTaskNotes, taskNotePath } from "../../provider/taskNotes.ts";
 import { increment, orchestrationEventsProcessedTotal } from "../../observability/Metrics.ts";
 import { ProviderAdapterRequestError } from "../../provider/Errors.ts";
 import { classifyOrchestrationErrorDetail as classifyProviderErrorDetail } from "../../provider/unoBilling.ts";
@@ -1367,6 +1369,11 @@ const make = Effect.gen(function* () {
       promptText,
       attachments: message.attachments,
     });
+    // A long Antigravity chat: a fresh session, or the notes back after a compaction.
+    const carry =
+      agentSwitch === null && pendingHandoffSeed === null
+        ? yield* contextCarryForTurn(thread, message.id, promptText, message.attachments)
+        : null;
     // A chat holding a stranger's text stays in Ask on any agent it moves to.
     if (agentSwitch?.narrowToAsk === true) {
       yield* orchestrationEngine.dispatch({
@@ -1379,8 +1386,13 @@ const make = Effect.gen(function* () {
     }
     const sendTurnRequest = yield* buildSendTurnRequestForThread({
       threadId: event.payload.threadId,
-      messageText: applyHandoffSeed(pendingHandoffSeed ?? agentSwitch?.seed ?? null, promptText),
-      ...(agentSwitch?.seed != null ? { carriesHistory: true } : {}),
+      messageText: applyHandoffSeed(
+        pendingHandoffSeed ?? agentSwitch?.seed ?? carry?.carry.text ?? null,
+        promptText,
+      ),
+      ...(agentSwitch?.seed != null || carry?.plan.kind === "fresh-session"
+        ? { carriesHistory: true }
+        : {}),
       ...(message.attachments !== undefined ? { attachments: message.attachments } : {}),
       ...(event.payload.modelSelection !== undefined
         ? { modelSelection: event.payload.modelSelection }
@@ -1397,6 +1409,10 @@ const make = Effect.gen(function* () {
       return;
     }
 
+    if (carry !== null) {
+      const command = contextCarryCommand(thread.id, carry);
+      yield* orchestrationEngine.dispatch(command).pipe(Effect.ignoreCause({ log: true }));
+    }
     // Once the new session is up: a start that failed moved nothing. The
     // daemon's clock, as `agentSwitchStillOwed` compares it with the replies.
     if (agentSwitch?.line != null) {
@@ -1511,6 +1527,9 @@ const make = Effect.gen(function* () {
           contextWindow: yield* contextWindowOf(selection),
         }),
         holdsOutsideText,
+        taskNotes: yield* Effect.promise(() =>
+          readTaskNotes(taskNotePath(serverConfig.stateDir, thread.id)),
+        ),
       });
       if (!moved) return { seed: seed?.text ?? null, line: null, narrowToAsk: false };
       const message = thread.messages.find((entry) => entry.id === input.currentMessageId);
@@ -1533,6 +1552,30 @@ const make = Effect.gen(function* () {
             : {}),
         } satisfies AgentSwitchActivityPayload,
       };
+    }).pipe(Effect.orElseSucceed(() => null));
+
+  /** See contextCarry.ts: only Antigravity chats, never a bot's (microthreads). */
+  const contextCarryForTurn = (
+    thread: OrchestrationThread,
+    currentMessageId: string,
+    userText: string,
+    attachments: ReadonlyArray<ChatAttachment> | undefined,
+  ) =>
+    Effect.gen(function* () {
+      const instance = thread.session?.providerInstanceId;
+      if (isAssistantConversation(thread) || instance == null) return null;
+      if ((yield* agentName(instance)).driverKind !== "antigravity") return null;
+      const contextWindow = yield* contextWindowOf(thread.modelSelection);
+      const budgetTokens = handoffHistoryBudget({ userText, attachments, contextWindow });
+      const { stateDir } = serverConfig;
+      const prepared = yield* Effect.promise(() =>
+        prepareContextCarry({ thread, currentMessageId, stateDir, budgetTokens, env: process.env }),
+      );
+      if (prepared?.plan.kind === "fresh-session") {
+        yield* providerService.stopSession({ threadId: thread.id, forgetResume: true });
+        sessionStartSelections.delete(thread.id);
+      }
+      return prepared;
     }).pipe(Effect.orElseSucceed(() => null));
 
   /**

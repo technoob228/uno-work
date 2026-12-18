@@ -2306,6 +2306,72 @@ describe("ProviderCommandReactor", () => {
     expect(thread?.messages.at(-1)?.text).toBe("second");
   });
 
+  it("goes on in a fresh Antigravity session past the mark: the person's words carried, a hidden sensor", async () => {
+    const harness = await createHarness();
+    const now = new Date().toISOString();
+    const agy = { instanceId: "antigravity", model: "gemini-4-neon" } as const;
+    await sendInThread(harness, {
+      tag: "long-1",
+      text: "Тёмный фон, цены в евро.",
+      createdAt: now,
+      ...agy,
+    });
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    const stopsBefore = harness.stopSession.mock.calls.length;
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.activity.append",
+        commandId: CommandId.make("cmd-usage-205k"),
+        threadId: ThreadId.make("thread-1"),
+        activity: {
+          id: EventId.make("activity-usage-205k"),
+          tone: "info",
+          kind: "context-window.updated",
+          summary: "Context window updated",
+          payload: { usedTokens: 205_000, maxTokens: 1_048_576 },
+          turnId: null,
+          createdAt: new Date().toISOString(),
+        },
+        createdAt: new Date().toISOString(),
+      }),
+    );
+
+    await sendInThread(harness, { tag: "long-2", text: "Дальше форма.", createdAt: now, ...agy });
+    await waitFor(() => harness.sendTurn.mock.calls.length === 2);
+
+    expect(harness.stopSession.mock.calls.slice(stopsBefore)).toEqual([
+      [{ threadId: "thread-1", forgetResume: true }],
+    ]);
+    const started = harness.startSession.mock.calls.at(-1)?.[1] as
+      | { resumeCursor?: unknown }
+      | undefined;
+    expect(started?.resumeCursor).toBeUndefined();
+    const input =
+      (harness.sendTurn.mock.calls[1]?.[0] as { input?: string } | undefined)?.input ?? "";
+    expect(input).toContain("fresh session of yours");
+    expect(input).toContain("User: Тёмный фон, цены в евро.");
+    expect(input.endsWith("Дальше форма.")).toBe(true);
+
+    await waitFor(
+      async () =>
+        (await threadOf(harness))?.activities.some(
+          (activity) => activity.kind === "context.fresh-session",
+        ) ?? false,
+    );
+    const sensor = (await threadOf(harness))?.activities.find(
+      (activity) => activity.kind === "context.fresh-session",
+    );
+    expect(sensor?.payload).toMatchObject({ contextTokens: 205_000, notesFound: false });
+
+    // Settled: the next turn goes on in the same fresh session.
+    await sendInThread(harness, { tag: "long-3", text: "Ок.", createdAt: now, ...agy });
+    await waitFor(() => harness.sendTurn.mock.calls.length === 3);
+    expect(harness.stopSession.mock.calls.length).toBe(stopsBefore + 1);
+    const third =
+      (harness.sendTurn.mock.calls[2]?.[0] as { input?: string } | undefined)?.input ?? "";
+    expect(third).not.toContain("<uno-work-context>");
+  });
+
   it("moves a chat whose session already stopped, and still carries the history", async () => {
     const harness = await createHarness();
     const now = new Date().toISOString();

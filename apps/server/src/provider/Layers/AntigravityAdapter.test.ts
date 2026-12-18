@@ -54,7 +54,11 @@ const makeFakeAgy = () =>
 const withAdapter = <A, E>(
   bin: string,
   env: NodeJS.ProcessEnv,
-  use: (adapter: AntigravityAdapterShape, attachmentsDir: string) => Effect.Effect<A, E>,
+  use: (
+    adapter: AntigravityAdapterShape,
+    attachmentsDir: string,
+    stateDir: string,
+  ) => Effect.Effect<A, E>,
 ) =>
   Effect.gen(function* () {
     const config = yield* Effect.service(ServerConfig);
@@ -64,7 +68,7 @@ const withAdapter = <A, E>(
       displayName: "Antigravity",
       environment: env,
     });
-    return yield* use(adapter, config.attachmentsDir);
+    return yield* use(adapter, config.attachmentsDir, config.stateDir);
   }).pipe(
     Effect.scoped,
     Effect.provide(
@@ -310,7 +314,7 @@ const runTurn = (adapter: AntigravityAdapterShape, threadId: ThreadId, input: st
     return Array.from(yield* Fiber.join(eventsFiber));
   });
 
-it.effect("tells agy's silent compaction and the nearly-full mark from its counter", () =>
+it.effect("tells agy's silent compaction from its counter", () =>
   Effect.gen(function* () {
     const { bin, env } = yield* makeFakeAgy();
     yield* withAdapter(bin, env, (adapter) =>
@@ -327,10 +331,7 @@ it.effect("tells agy's silent compaction and the nearly-full mark from its count
         const lines = contextLines(events);
         assert.deepEqual(
           lines.map(({ state, detail }) => ({ state, detail })),
-          [
-            { state: "context-nearly-full", detail: { usedTokens: 400_196 } },
-            { state: "compacted", detail: { beforeTokens: 520_877, afterTokens: 27_368 } },
-          ],
+          [{ state: "compacted", detail: { beforeTokens: 520_877, afterTokens: 27_368 } }],
         );
         const turnId = events.find((event) => event.type === "turn.started")?.turnId;
         assert.isDefined(turnId);
@@ -344,7 +345,7 @@ it.effect("tells agy's silent compaction and the nearly-full mark from its count
           ),
         );
 
-        // More work after it: no second line until the next compaction.
+        // More work after it: no second compaction.
         const next = yield* runTurn(adapter, threadId, "USAGE:60000,180000,350000");
         assert.deepEqual(contextLines(next), []);
 
@@ -385,4 +386,56 @@ it.effect("reads no compaction into a session/load replay or a new session", () 
       }),
     );
   }),
+);
+
+it.effect(
+  "puts the brief and the chat's task notes in agy's system prompt, and lets it keep the notes",
+  () =>
+    Effect.gen(function* () {
+      const { bin, env } = yield* makeFakeAgy();
+      yield* withAdapter(bin, env, (adapter, _attachmentsDir, stateDir) =>
+        Effect.gen(function* () {
+          const threadId = ThreadId.make("agy-task-notes");
+          yield* adapter.startSession({
+            threadId,
+            provider: PROVIDER,
+            cwd: process.cwd(),
+            runtimeMode: "approval-required",
+          });
+          const notePath = path.join(stateDir, "task-notes", "agy-task-notes.md");
+
+          const meta = textOf(yield* runTurn(adapter, threadId, "SHOW_META"));
+          assert.isTrue(meta.startsWith("META:"));
+          const append = (
+            JSON.parse(meta.slice("META:".length)) as {
+              antigravity: { systemPrompt: { append: string } };
+            }
+          ).antigravity.systemPrompt.append;
+          assert.include(append, `Keep this chat's task notes in ${notePath}`);
+          assert.include(append, "hand wide reading and searching");
+
+          // The notes: yes without a card, even in approval-required.
+          const own = yield* runTurn(adapter, threadId, `EDIT_FILE:${notePath}`);
+          assert.include(textOf(own), '"optionId":"allow"');
+          assert.isFalse(own.some((event) => event.type === "request.opened"));
+
+          // Anything else still asks the person.
+          const other = path.join(stateDir, "task-notes", "another-chat.md");
+          const eventsFiber = yield* adapter.streamEvents.pipe(
+            Stream.filter((event) => event.threadId === threadId),
+            Stream.takeUntil((event) => event.type === "request.opened"),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* Effect.yieldNow;
+          yield* adapter
+            .sendTurn({ threadId, input: `EDIT_FILE:${other}`, attachments: [] })
+            .pipe(Effect.forkChild);
+          const asked = Array.from(yield* Fiber.join(eventsFiber));
+          assert.isTrue(asked.some((event) => event.type === "request.opened"));
+
+          yield* adapter.stopSession(threadId);
+        }),
+      );
+    }),
 );

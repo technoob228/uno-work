@@ -64,8 +64,6 @@ const RuntimeThreadState = Schema.Literals([
   "archived",
   "closed",
   "compacted",
-  /** The context passed the "nearly full" mark (`@t3tools/shared/contextFill`). */
-  "context-nearly-full",
   "error",
 ]);
 export type RuntimeThreadState = typeof RuntimeThreadState.Type;

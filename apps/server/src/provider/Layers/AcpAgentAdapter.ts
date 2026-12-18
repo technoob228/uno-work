@@ -65,6 +65,8 @@ import {
 import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/schema";
 
+import { mkdir } from "node:fs/promises";
+
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { ServerConfig } from "../../config.ts";
 import {
@@ -100,6 +102,12 @@ import {
 import type { ComputerWorkspacePlan } from "../Services/ComputerWorkspacePolicy.ts";
 import { type AcpToolCallState, parsePermissionRequest } from "../acp/AcpRuntimeModel.ts";
 import { makeAcpNativeLoggers } from "../acp/AcpNativeLogging.ts";
+import {
+  permissionTouchesOnlyTaskNotes,
+  taskNotePath,
+  taskNotePathVariants,
+  taskNotesBrief,
+} from "../taskNotes.ts";
 import {
   applyCustomHarnessModel,
   autoApprovedPermissionOption,
@@ -242,12 +250,12 @@ export interface AcpAgentProfile {
   /** True when the harness supports brain-in-the-cloud execution via `workspace_*` MCP tools. */
   readonly computerWorkspace?: boolean;
   /**
-   * Say in the chat when its context passes the "nearly full" mark
-   * (`@t3tools/shared/contextFill`): an agent that squeezes its memory on its
-   * own and late (Antigravity). A drop of the counter reads as a compaction
-   * for every ACP agent.
+   * The agent's system-prompt addition on `session/new` as `_meta`
+   * (Antigravity: `{ antigravity: { systemPrompt: { append } } }`). With it,
+   * the Uno Work brief and the chat's task notes (`provider/taskNotes.ts`)
+   * ride there instead of on the first prompt, where a compaction loses them.
    */
-  readonly warnContextNearlyFull?: boolean;
+  readonly systemPromptMeta?: (text: string) => Record<string, unknown>;
 }
 
 export interface AcpAgentAdapterOptions {
@@ -674,6 +682,29 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
               ? yield* Effect.promise(() => pickAuthMethod(sessionEnvironment))
               : pickAuthMethod;
 
+          // The brief and the chat's task notes ride in the system prompt where
+          // the agent has one: a compaction keeps that, not a first prompt.
+          const notePath =
+            profile.systemPromptMeta !== undefined
+              ? taskNotePath(serverConfig.stateDir, input.threadId)
+              : undefined;
+          const workspaceNote = input.computerWorkspace
+            ? acpWorkspaceOptions(input.computerWorkspace).note
+            : undefined;
+          const systemPromptText =
+            notePath !== undefined
+              ? joinNotes(options.harnessInstructions, workspaceNote, taskNotesBrief(notePath))
+              : undefined;
+          const notePaths =
+            notePath !== undefined
+              ? yield* Effect.promise(async () => {
+                  await mkdir(nodePath.dirname(notePath), { recursive: true }).catch(
+                    () => undefined,
+                  );
+                  return taskNotePathVariants(notePath);
+                })
+              : undefined;
+
           const acp = yield* makeCustomAcpRuntime({
             childProcessSpawner,
             command: executable.command,
@@ -684,6 +715,9 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
             ...(mcpServers.length > 0 ? { mcpServers } : {}),
             ...(authMethodId ? { authMethodId } : {}),
             ...(profile.initializeMeta ? { initializeMeta: profile.initializeMeta } : {}),
+            ...(profile.systemPromptMeta !== undefined && systemPromptText !== undefined
+              ? { newSessionMeta: profile.systemPromptMeta(systemPromptText) }
+              : {}),
             ...(profile.cancelMeta ? { cancelMeta: profile.cancelMeta } : {}),
             ...(profile.sessionLoadTimeoutMs !== undefined
               ? { sessionLoadTimeoutMs: profile.sessionLoadTimeoutMs }
@@ -758,6 +792,13 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
                       ? undefined
                       : profile.userInputResponse?.(params, resolved);
                   return response ?? { outcome: { outcome: "cancelled" as const } };
+                }
+                // The chat's own task notes, in Work's data: never a card.
+                if (notePaths !== undefined && permissionTouchesOnlyTaskNotes(params, notePaths)) {
+                  const allow = optionOfKinds(params, ["allow_once", "allow_always"]);
+                  if (allow !== undefined) {
+                    return { outcome: { outcome: "selected" as const, optionId: allow } };
+                  }
                 }
                 if (input.computerWorkspace !== undefined) {
                   if (isAcpUnoWorkToolPermission(params)) {
@@ -966,14 +1007,19 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
             contextFill: INITIAL_CONTEXT_FILL_STATE,
             openToolCalls: new Map(),
             stopped: false,
-            pendingHarnessInstructions: joinNotes(
-              resumeSessionId !== undefined && started.sessionId === resumeSessionId
-                ? undefined
-                : options.harnessInstructions,
-              input.computerWorkspace
-                ? acpWorkspaceOptions(input.computerWorkspace).note
-                : undefined,
-            ),
+            // A resumed session has the brief already; a system prompt holds
+            // it (the computer note again on a resume: sessions from before).
+            pendingHarnessInstructions:
+              systemPromptText !== undefined
+                ? resumeSessionId !== undefined && started.sessionId === resumeSessionId
+                  ? workspaceNote
+                  : undefined
+                : joinNotes(
+                    resumeSessionId !== undefined && started.sessionId === resumeSessionId
+                      ? undefined
+                      : options.harnessInstructions,
+                    workspaceNote,
+                  ),
             computerWorkspace: input.computerWorkspace,
           };
 
@@ -1084,7 +1130,8 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
                     const maxTokens = event.maxTokens ?? ctx.lastContextMaxTokens;
                     // The agent squeezes its memory without a word of its own:
                     // the counter drops. Only in a turn — a `session/load`
-                    // replay is not the chat working.
+                    // replay is not the chat working. The next turn hands the
+                    // person's words and the task notes back (contextCarry.ts).
                     const fill = observeContextFill(ctx.contextFill, event.usedTokens);
                     ctx.contextFill = fill.state;
                     if (ctx.activeTurnId !== undefined && fill.compacted !== undefined) {
@@ -1095,20 +1142,6 @@ export function makeAcpAgentAdapter(profile: AcpAgentProfile, options: AcpAgentA
                         threadId: ctx.threadId,
                         turnId: ctx.activeTurnId,
                         payload: { state: "compacted", detail: fill.compacted },
-                      });
-                    }
-                    if (
-                      ctx.activeTurnId !== undefined &&
-                      fill.nearlyFull !== undefined &&
-                      profile.warnContextNearlyFull === true
-                    ) {
-                      yield* offerRuntimeEvent({
-                        type: "thread.state.changed",
-                        ...(yield* makeEventStamp()),
-                        provider: PROVIDER,
-                        threadId: ctx.threadId,
-                        turnId: ctx.activeTurnId,
-                        payload: { state: "context-nearly-full", detail: fill.nearlyFull },
                       });
                     }
                     if (

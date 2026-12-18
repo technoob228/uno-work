@@ -371,6 +371,11 @@ export const buildAgentSwitchSeed = (input: {
   readonly budget: number;
   /** The chat holds a stranger's text (`automations/outsideThreads.ts`). */
   readonly holdsOutsideText?: boolean;
+  /**
+   * The chat's task notes (`provider/taskNotes.ts`): the whole task in short,
+   * ahead of the history that fits.
+   */
+  readonly taskNotes?: string | null;
 }): AgentSwitchSeed | null => {
   const items = handoffItems(input.thread, input.currentMessageId);
   if (items.length === 0) return null;
@@ -391,7 +396,11 @@ export const buildAgentSwitchSeed = (input: {
     omitted === 0
       ? "This is the whole chat."
       : `${omitted} of ${items.length} items are left out. To read the chat's saved messages, call chat_status with threadId "${input.threadId}", limit up to 100, and before set to how many of the newest messages to skip; a message marked truncated goes on with textOffset. Commands and plans aren't in there.`;
-  const header = (omitted: number) => [opening, ...rules, omissionNote(omitted)].join(" ");
+  const notes =
+    input.taskNotes != null && input.taskNotes.length > 0
+      ? `\n\nThe earlier agent's task notes for this chat (the goal, the person's requirements, decisions, what is done and left):\n<task-notes>\n${input.taskNotes}\n</task-notes>`
+      : "";
+  const header = (omitted: number) => [opening, ...rules, omissionNote(omitted)].join(" ") + notes;
   // At its longest, so the counts can't push the seed past the budget.
   const selected = selectHandoffItems(
     items,

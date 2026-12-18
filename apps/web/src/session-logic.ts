@@ -26,10 +26,7 @@ import {
   agentSwitchLine,
   readAgentSwitch,
 } from "@t3tools/shared/handoff";
-import {
-  CONTEXT_NEARLY_FULL_ACTIVITY_KIND,
-  CONTEXT_NEARLY_FULL_LINE,
-} from "@t3tools/shared/contextFill";
+import { isContextCarryActivityKind } from "@t3tools/shared/contextFill";
 import {
   HTML_RENDER_ACTIVITY_KIND,
   readHtmlRenderReference,
@@ -648,7 +645,7 @@ export function deriveWorkLogEntries(
     .filter((activity) => activity.kind !== HTML_RENDER_ACTIVITY_KIND)
     .filter((activity) => activity.kind !== AGENT_SWITCH_ACTIVITY_KIND)
     .filter((activity) => activity.kind !== PARALLEL_CHATS_ACTIVITY_KIND)
-    .filter((activity) => activity.kind !== CONTEXT_NEARLY_FULL_ACTIVITY_KIND)
+    .filter((activity) => !isContextCarryActivityKind(activity.kind))
     .filter((activity) => activity.summary !== "Checkpoint captured")
     .filter((activity) => !isPlanBoundaryToolActivity(activity))
     .filter((activity) => !isClaudeBookkeepingWarning(activity))
@@ -702,24 +699,13 @@ export function deriveApprovalExpiredEntries(
 
 /**
  * Quiet centre lines: where the chat moved to another agent, every time it
- * did, what happened to its work next to another chat (parallel chats:
- * "Joins the project when the other chat finishes." and the like), and that
- * its memory is nearly full (`@t3tools/shared/contextFill`).
+ * did, and what happened to its work next to another chat (parallel chats:
+ * "Joins the project when the other chat finishes." and the like).
  */
 export function deriveAgentSwitchEntries(
   activities: ReadonlyArray<OrchestrationThreadActivity>,
 ): Extract<TimelineEntry, { kind: "agent-switch" }>[] {
   return activities.flatMap((activity) => {
-    if (activity.kind === CONTEXT_NEARLY_FULL_ACTIVITY_KIND) {
-      return [
-        {
-          id: `context-nearly-full:${activity.id}`,
-          kind: "agent-switch" as const,
-          createdAt: activity.createdAt,
-          text: CONTEXT_NEARLY_FULL_LINE,
-        },
-      ];
-    }
     if (activity.kind === PARALLEL_CHATS_ACTIVITY_KIND) {
       const line = readParallelChatsLine(activity.payload);
       return line === null

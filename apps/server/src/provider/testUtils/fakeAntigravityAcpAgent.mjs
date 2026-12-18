@@ -12,6 +12,9 @@
 //         whenever `prompt` includes an `image` block, and echoes text-only prompts.
 //       - `USAGE:520877,27368`: one `usage_update` per number (window 1048576), as
 //         agy reports its context counter mid-turn.
+//       - `SHOW_META`: replies with the `_meta` its `session/new` got.
+//       - `EDIT_FILE:<path>`: asks permission to edit that file (agy 1.6.0's shape) and
+//         replies `PERMISSION:<outcome>`.
 //   - `FAKE_AGY_LOAD_USAGE=520877,27368`: the same counters while `session/load` replays.
 import { createInterface } from "node:readline";
 
@@ -39,6 +42,7 @@ const ask = (method, params) =>
   });
 
 let formElicitationAdvertised = false;
+let newSessionMeta = null;
 let receivedSessionCancel = false;
 
 const sessionSetup = (sessionId) => ({
@@ -77,7 +81,10 @@ const handlers = {
     };
   },
   authenticate: () => ({}),
-  "session/new": () => sessionSetup("agy-session-1"),
+  "session/new": (params) => {
+    newSessionMeta = params?._meta ?? null;
+    return sessionSetup("agy-session-1");
+  },
   "session/load": ({ sessionId }) => {
     sendUsage(sessionId, process.env.FAKE_AGY_LOAD_USAGE);
     return sessionSetup(sessionId);
@@ -105,6 +112,38 @@ const handlers = {
       update(sessionId, {
         sessionUpdate: "agent_message_chunk",
         content: { type: "text", text: `TEXT_RETRY_OK:${text}` },
+      });
+      return { stopReason: "end_turn" };
+    }
+
+    if (text.includes("SHOW_META")) {
+      update(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: `META:${JSON.stringify(newSessionMeta)}` },
+      });
+      return { stopReason: "end_turn" };
+    }
+
+    const editFile = /EDIT_FILE:(\S+)/.exec(text);
+    if (editFile) {
+      const result = await ask("session/request_permission", {
+        sessionId,
+        toolCall: {
+          toolCallId: "call_edit",
+          kind: "edit",
+          title: `File ${editFile[1]}`,
+          status: "pending",
+          locations: [{ path: editFile[1] }],
+          rawInput: { Path: editFile[1], Replacement: "x", Target: "y" },
+        },
+        options: [
+          { optionId: "allow", name: "Allow", kind: "allow_once" },
+          { optionId: "reject", name: "Reject", kind: "reject_once" },
+        ],
+      });
+      update(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: `PERMISSION:${JSON.stringify(result?.outcome ?? null)}` },
       });
       return { stopReason: "end_turn" };
     }

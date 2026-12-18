@@ -2116,31 +2116,4 @@ describe("deriveAgentSwitchEntries", () => {
   it("ignores a payload it can't read", () => {
     expect(deriveAgentSwitchEntries([{ ...moved("a1", {}), payload: { to: 1 } }])).toEqual([]);
   });
-
-  it("says the chat's memory is nearly full as a quiet line, not a step", () => {
-    const nearlyFull = {
-      ...moved("n1", {}),
-      kind: "context-window.nearly-full",
-      summary: "This chat’s memory is nearly full. Start the next big task in a new chat.",
-      payload: { detail: { usedTokens: 400_196 } },
-      turnId: TurnId.make("turn-1"),
-    };
-    expect(deriveAgentSwitchEntries([nearlyFull]).map((entry) => entry.text)).toEqual([
-      "This chat’s memory is nearly full. Start the next big task in a new chat.",
-    ]);
-    expect(deriveWorkLogEntries([nearlyFull], "every-turn")).toEqual([]);
-  });
-
-  it("shows the numbers of a compaction an agent's counter showed in its row", () => {
-    const compacted = {
-      ...moved("c1", {}),
-      kind: "context-compaction",
-      summary: "Context compacted",
-      payload: { state: "compacted", detail: "521k → 27k tokens" },
-      turnId: TurnId.make("turn-1"),
-    };
-    expect(deriveWorkLogEntries([compacted], "every-turn")).toMatchObject([
-      { label: "Context compacted", detail: "521k → 27k tokens", tone: "info" },
-    ]);
-  });
 });

@@ -1,16 +1,11 @@
 /**
- * The chat's line for a provider's `thread.state.changed`: a compaction
- * ("Context compacted", with the numbers when an agent's counter showed it —
- * Antigravity has no event of its own) and the "nearly full" line
- * (`@t3tools/shared/contextFill`). Null: nothing for the chat.
+ * The chat's line for a provider's `thread.state.changed`: a compaction,
+ * "Context compacted" as Claude's. An agent without an event of its own
+ * (Antigravity: its counter fell) leaves its before/after in the payload for
+ * the daemon's sensors (`contextCarry.ts`), not in the line.
  */
 import type { ThreadStateChangedPayload } from "@t3tools/contracts";
-import {
-  CONTEXT_NEARLY_FULL_ACTIVITY_KIND,
-  CONTEXT_NEARLY_FULL_LINE,
-  formatCompactionTokens,
-  readContextCompactionDetail,
-} from "@t3tools/shared/contextFill";
+import { readContextCompactionDetail } from "@t3tools/shared/contextFill";
 
 export interface ThreadStateNote {
   readonly kind: string;
@@ -19,14 +14,6 @@ export interface ThreadStateNote {
 }
 
 export function threadStateNote(payload: ThreadStateChangedPayload): ThreadStateNote | null {
-  const detail = payload.detail !== undefined ? { detail: payload.detail } : {};
-  if (payload.state === "context-nearly-full") {
-    return {
-      kind: CONTEXT_NEARLY_FULL_ACTIVITY_KIND,
-      summary: CONTEXT_NEARLY_FULL_LINE,
-      payload: detail,
-    };
-  }
   if (payload.state !== "compacted") return null;
   const fromCounter = readContextCompactionDetail(payload.detail);
   return {
@@ -34,12 +21,11 @@ export function threadStateNote(payload: ThreadStateChangedPayload): ThreadState
     summary: "Context compacted",
     payload: {
       state: payload.state,
-      ...(fromCounter === null
-        ? detail
-        : {
-            detail: formatCompactionTokens(fromCounter.beforeTokens, fromCounter.afterTokens),
-            ...fromCounter,
-          }),
+      ...(fromCounter !== null
+        ? fromCounter
+        : payload.detail !== undefined
+          ? { detail: payload.detail }
+          : {}),
     },
   };
 }

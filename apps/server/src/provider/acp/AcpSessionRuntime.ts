@@ -121,6 +121,12 @@ export interface AcpSessionRuntimeOptions {
    * which it silently denies what its Auto mode refuses instead of asking).
    */
   readonly initializeMeta?: Record<string, unknown>;
+  /**
+   * `_meta` of `session/new` (Antigravity: the system-prompt addition,
+   * `{ antigravity: { systemPrompt: { append } } }`; agy keeps it through
+   * `session/load`, so a loaded session doesn't need it again).
+   */
+  readonly newSessionMeta?: Record<string, unknown>;
   /** `_meta` of `session/cancel` (Grok CLI: `{ cancelTrigger: "ctrl_c" }`). */
   readonly cancelMeta?: Record<string, unknown>;
   /**
@@ -636,6 +642,7 @@ const makeAcpSessionRuntime = (
           const createPayload = {
             cwd: options.cwd,
             mcpServers,
+            ...(options.newSessionMeta ? { _meta: options.newSessionMeta } : {}),
           } satisfies EffectAcpSchema.NewSessionRequest;
           const created = yield* runLoggedRequest(
             "session/new",
@@ -649,6 +656,7 @@ const makeAcpSessionRuntime = (
         const createPayload = {
           cwd: options.cwd,
           mcpServers,
+          ...(options.newSessionMeta ? { _meta: options.newSessionMeta } : {}),
         } satisfies EffectAcpSchema.NewSessionRequest;
         const created = yield* runLoggedRequest(
           "session/new",

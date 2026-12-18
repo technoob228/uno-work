@@ -128,8 +128,9 @@ export function antigravityProfile(
     extractElicitationForm: extractAntigravityElicitationForm,
     shouldRetryPromptWithoutMedia: isAntigravityPendingQuestionMediaError,
     computerWorkspace: true,
-    // agy squeezes a chat on its own at ~520k of 1M, mid-turn (16 times in 9 chats, 12.2026).
-    warnContextNearlyFull: true,
+    // agy keeps it through /compact and session/load (live, agy 1.6.0, 17.12.2026);
+    // `_meta.systemPrompt.append` (Claude's ACP form) it ignores.
+    systemPromptMeta: (text) => ({ antigravity: { systemPrompt: { append: text } } }),
   };
 }
 
