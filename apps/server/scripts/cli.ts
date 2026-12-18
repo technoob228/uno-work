@@ -8,7 +8,10 @@ import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 
 import {
   DEVELOPMENT_ICON_OVERRIDES,
+  DEVELOPMENT_ICON_OVERRIDES_WEB2,
   PUBLISH_ICON_OVERRIDES,
+  PUBLISH_ICON_OVERRIDES_WEB2,
+  type IconOverride,
 } from "../../../scripts/lib/brand-assets.ts";
 import { resolveCatalogDependencies } from "../../../scripts/lib/resolve-catalog.ts";
 import rootPackageJson from "../../../package.json" with { type: "json" };
@@ -59,12 +62,14 @@ interface PublishIconBackup {
 const applyPublishIconOverrides = Effect.fn("applyPublishIconOverrides")(function* (
   repoRoot: string,
   serverDir: string,
+  overrides: ReadonlyArray<IconOverride> = PUBLISH_ICON_OVERRIDES,
+  label = "dist/client",
 ) {
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
   const backups: PublishIconBackup[] = [];
 
-  for (const override of PUBLISH_ICON_OVERRIDES) {
+  for (const override of overrides) {
     const sourcePath = path.join(repoRoot, override.sourceRelativePath);
     const targetPath = path.join(serverDir, override.targetRelativePath);
     const backupPath = `${targetPath}.publish-bak`;
@@ -85,7 +90,7 @@ const applyPublishIconOverrides = Effect.fn("applyPublishIconOverrides")(functio
     backups.push({ targetPath, backupPath });
   }
 
-  yield* Effect.log("[cli] Applied publish icon overrides to dist/client");
+  yield* Effect.log(`[cli] Applied publish icon overrides to ${label}`);
   return backups as ReadonlyArray<PublishIconBackup>;
 });
 
@@ -104,11 +109,13 @@ const restorePublishIconOverrides = Effect.fn("restorePublishIconOverrides")(fun
 const applyDevelopmentIconOverrides = Effect.fn("applyDevelopmentIconOverrides")(function* (
   repoRoot: string,
   serverDir: string,
+  overrides: ReadonlyArray<IconOverride> = DEVELOPMENT_ICON_OVERRIDES,
+  label = "dist/client",
 ) {
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
 
-  for (const override of DEVELOPMENT_ICON_OVERRIDES) {
+  for (const override of overrides) {
     const sourcePath = path.join(repoRoot, override.sourceRelativePath);
     const targetPath = path.join(serverDir, override.targetRelativePath);
 
@@ -126,7 +133,7 @@ const applyDevelopmentIconOverrides = Effect.fn("applyDevelopmentIconOverrides")
     yield* fs.copyFile(sourcePath, targetPath);
   }
 
-  yield* Effect.log("[cli] Applied development icon overrides to dist/client");
+  yield* Effect.log(`[cli] Applied development icon overrides to ${label}`);
 });
 
 // ---------------------------------------------------------------------------
@@ -160,11 +167,38 @@ const buildCmd = Command.make(
       const clientTarget = path.join(serverDir, "dist/client");
 
       if (yield* fs.exists(webDist)) {
+        if (yield* fs.exists(clientTarget)) {
+          yield* fs.remove(clientTarget, { recursive: true });
+        }
         yield* fs.copy(webDist, clientTarget);
-        yield* applyDevelopmentIconOverrides(repoRoot, serverDir);
+        yield* applyDevelopmentIconOverrides(
+          repoRoot,
+          serverDir,
+          DEVELOPMENT_ICON_OVERRIDES,
+          "dist/client",
+        );
         yield* Effect.log("[cli] Bundled web app into dist/client");
       } else {
         yield* Effect.logWarning("[cli] Web dist not found — skipping client bundle.");
+      }
+
+      const web2Dist = path.join(repoRoot, "apps/web2/dist");
+      const client2Target = path.join(serverDir, "dist/client2");
+
+      if (yield* fs.exists(web2Dist)) {
+        if (yield* fs.exists(client2Target)) {
+          yield* fs.remove(client2Target, { recursive: true });
+        }
+        yield* fs.copy(web2Dist, client2Target);
+        yield* applyDevelopmentIconOverrides(
+          repoRoot,
+          serverDir,
+          DEVELOPMENT_ICON_OVERRIDES_WEB2,
+          "dist/client2",
+        );
+        yield* Effect.log("[cli] Bundled web2 app into dist/client2");
+      } else {
+        yield* Effect.logWarning("[cli] Web2 dist not found — skipping client2 bundle.");
       }
 
       // Network's tunnel engine and exit (native/uno-net, Go): dist/native/<platform>-<arch>/.
@@ -258,7 +292,22 @@ const publishCmd = Command.make(
           yield* fs.writeFileString(packageJsonPath, `${JSON.stringify(pkg, null, 2)}\n`);
           yield* Effect.log("[cli] Prepared package.json for publish");
 
-          const iconBackups = yield* applyPublishIconOverrides(repoRoot, serverDir);
+          const iconBackups = [
+            ...(yield* applyPublishIconOverrides(
+              repoRoot,
+              serverDir,
+              PUBLISH_ICON_OVERRIDES,
+              "dist/client",
+            )),
+            ...((yield* fs.exists(path.join(serverDir, "dist/client2/index.html")))
+              ? yield* applyPublishIconOverrides(
+                  repoRoot,
+                  serverDir,
+                  PUBLISH_ICON_OVERRIDES_WEB2,
+                  "dist/client2",
+                )
+              : []),
+          ];
           return { iconBackups };
         }),
         // Use: npm publish

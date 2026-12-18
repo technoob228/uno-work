@@ -4,7 +4,11 @@ import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
 import serverPackageJson from "../apps/server/package.json" with { type: "json" };
 
-import { BRAND_ASSET_PATHS, PUBLISH_ICON_OVERRIDES } from "./lib/brand-assets.ts";
+import {
+  BRAND_ASSET_PATHS,
+  PUBLISH_ICON_OVERRIDES,
+  PUBLISH_ICON_OVERRIDES_WEB2,
+} from "./lib/brand-assets.ts";
 import { getDefaultBuildArch } from "./lib/build-target-arch.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 
@@ -833,6 +837,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     serverDist: path.join(repoRoot, "apps/server/dist"),
   };
   const bundledClientEntry = path.join(distDirs.serverDist, "client/index.html");
+  const bundledClient2Entry = path.join(distDirs.serverDist, "client2/index.html");
 
   if (!options.skipBuild) {
     yield* Effect.log("[desktop-artifact] Building desktop/server/web artifacts...");
@@ -846,10 +851,12 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     );
   }
 
-  // build:desktop wires DEV-brand favicons into apps/server/dist/client; for
-  // packaged artifacts we want the production-brand icons instead.
-  yield* Effect.log("[desktop-artifact] Applying production icon overrides to dist/client...");
-  for (const override of PUBLISH_ICON_OVERRIDES) {
+  // build:desktop wires DEV-brand favicons into apps/server/dist/client and
+  // apps/server/dist/client2; for packaged artifacts we want the production-brand icons.
+  yield* Effect.log(
+    "[desktop-artifact] Applying production icon overrides to dist/client and dist/client2...",
+  );
+  for (const override of [...PUBLISH_ICON_OVERRIDES, ...PUBLISH_ICON_OVERRIDES_WEB2]) {
     const sourcePath = path.join(repoRoot, override.sourceRelativePath);
     const targetPath = path.join(repoRoot, "apps/server", override.targetRelativePath);
     if (!(yield* fs.exists(sourcePath))) {
@@ -882,8 +889,14 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
       message: `Missing bundled server client at ${bundledClientEntry}. Run 'bun run build:desktop' first.`,
     });
   }
+  if (!(yield* fs.exists(bundledClient2Entry))) {
+    return yield* new BuildScriptError({
+      message: `Missing bundled Uno 2.0 client at ${bundledClient2Entry}. Run 'bun run build:desktop' first.`,
+    });
+  }
 
   yield* validateBundledClientAssets(path.dirname(bundledClientEntry));
+  yield* validateBundledClientAssets(path.dirname(bundledClient2Entry));
 
   yield* fs.makeDirectory(path.join(stageAppDir, "apps/desktop"), { recursive: true });
   yield* fs.makeDirectory(path.join(stageAppDir, "apps/server"), { recursive: true });
