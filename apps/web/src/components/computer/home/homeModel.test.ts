@@ -211,6 +211,41 @@ describe("attentionThreads", () => {
     const skipped = new Set(["env-1:q", "env-1:a"]);
     expect(attentionThreads(threads, NOW, skipped).map((t) => t.id)).toEqual(["a"]);
   });
+
+  it("counts an agent's chat only while its agent is there or it called the person", () => {
+    const session = (orchestrationStatus: string) =>
+      ({ status: "closed", orchestrationStatus }) as unknown as HomeThread["session"];
+    const threads = [
+      // Night QA 18.12: six-week-old chats agents started, sessions stopped.
+      thread("agent-stopped", {
+        hasPendingApprovals: true,
+        startedBy: "agent",
+        spawnedByThreadId: "parent" as HomeThread["id"],
+        session: session("stopped"),
+        updatedAt: minutesAgo(1),
+      }),
+      thread("agent-no-session", { hasPendingUserInput: true, startedBy: "app", updatedAt: minutesAgo(2) }),
+      thread("agent-live", {
+        hasPendingApprovals: true,
+        startedBy: "agent",
+        session: session("running"),
+        updatedAt: minutesAgo(3),
+      }),
+      thread("agent-called", {
+        hasPendingUserInput: true,
+        startedBy: "assistant",
+        session: session("stopped"),
+        personCalledAt: minutesAgo(10),
+        updatedAt: minutesAgo(4),
+      }),
+      thread("mine-stopped", { hasPendingApprovals: true, session: session("stopped"), updatedAt: minutesAgo(5) }),
+    ];
+    expect(attentionThreads(threads, NOW).map((t) => t.id)).toEqual([
+      "agent-live",
+      "mine-stopped",
+      "agent-called",
+    ]);
+  });
 });
 
 describe("recentThreads", () => {

@@ -8,6 +8,7 @@ import { isAssistantProjectId } from "@t3tools/contracts";
 import { threadKey } from "../../../inbox/inboxActions.logic";
 import { canOfferChatDone } from "../../../inbox/openRequests.logic";
 import { resolveSidebarThreadStatus } from "../../Sidebar.logic";
+import { isAgentStartedChat, isPersonCallPending } from "../../Sidebar.owner";
 import { isYourTurn } from "../../Sidebar.yourTurn";
 import type { SidebarThreadSummary } from "../../../types";
 
@@ -244,6 +245,22 @@ export function pickContinueItems<I extends ContinueInboxItem>(
  * newest first. A question skipped for now (`skippedQuestions`: its Inbox
  * item is snoozed, keys `environmentId:threadId`) stays out until it wakes.
  */
+/** Session states in which an agent is still there to act on the answer. */
+const LIVE_SESSION = new Set(["idle", "starting", "running", "ready"]);
+
+/**
+ * A chat an agent, Uno or an app started waits for the person only while its
+ * agent is still there to go on, or when the agent called them in. Night QA
+ * 18.12: Misha's "12 waiting for you" were twelve chats agents had started six
+ * weeks earlier, sessions long stopped, their approvals no longer answerable.
+ * A chat the person started always counts.
+ */
+export function agentChatStillWaits(thread: HomeThread): boolean {
+  if (!isAgentStartedChat(thread)) return true;
+  if (isPersonCallPending(thread)) return true;
+  return thread.session !== null && LIVE_SESSION.has(thread.session.orchestrationStatus);
+}
+
 export function attentionThreads(
   threads: ReadonlyArray<HomeThread>,
   now: number,
@@ -253,6 +270,7 @@ export function attentionThreads(
     .filter(
       (thread) =>
         isHomeVisibleThread(thread, now) &&
+        agentChatStillWaits(thread) &&
         (thread.hasPendingApprovals ||
           (thread.hasPendingUserInput &&
             !skippedQuestions.has(threadKey(thread.environmentId, thread.id)))),

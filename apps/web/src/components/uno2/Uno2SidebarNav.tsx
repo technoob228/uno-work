@@ -493,6 +493,13 @@ function TopBarPinnedApps(props: {
   );
 }
 
+/** Brings a Needs you block into view (the sidebar's or Home's). */
+function scrollToTestId(testId: string): void {
+  document
+    .querySelector(`[data-testid="${testId}"]`)
+    ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
 export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   readonly workbenchSlot: ReactNode;
   readonly onNewThread: () => void;
@@ -685,7 +692,14 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
           type="button"
           onClick={() => {
             closeOverlay();
-            void navigate({ to: "/" });
+            // To the Needs you that is on: Home's section, else the sidebar's block.
+            if (homeHasNeedsYou) {
+              void navigate({ to: "/" }).then(() =>
+                requestAnimationFrame(() => scrollToTestId("home-needs-you-section")),
+              );
+            } else {
+              scrollToTestId("block-needs-you");
+            }
           }}
           // On hover it steps aside for the reorder dots instead of fading out: it
           // stays a button you can click (it was see-through and dead under the mouse).
