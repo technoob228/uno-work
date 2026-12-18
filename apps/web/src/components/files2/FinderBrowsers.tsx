@@ -22,6 +22,7 @@ import {
 } from "react";
 
 import { cn } from "../../lib/utils";
+import { isCloudPreparing, isCloudTooBig } from "../../uno2/projectStoreClient";
 import { Skeleton } from "../ui/skeleton";
 import { formatFileSize, formatModified } from "../files/fileTypes";
 import { useVirtualWindow } from "../files/useProgressiveRows";
@@ -56,6 +57,21 @@ export function FolderState(props: {
   readonly action?: ReactNode;
 }) {
   if (props.listing.isPending) {
+    const line = props.listing.pendingLine ?? null;
+    if (line) {
+      return (
+        <div
+          className={cn(
+            "flex items-center justify-center gap-2 text-muted-foreground",
+            props.compact ? "px-3 py-6 text-xs" : "p-10 text-sm",
+          )}
+          data-testid="files2-folder-preparing"
+        >
+          <Loader2Icon className="size-4 animate-spin" />
+          {line}
+        </div>
+      );
+    }
     return props.compact ? (
       <div className="flex flex-col gap-1.5 p-2">
         {Array.from({ length: 5 }, (_, index) => (
@@ -84,8 +100,13 @@ export function FolderState(props: {
   );
 }
 
+/** A project whose history is past the cloud's limits, with no computer on. */
+export const TOO_BIG_LINE = "This project opens only on a computer for now.";
+
 /** One short line for a person, whatever went wrong underneath. */
 export function errorLine(error: unknown): string {
+  if (isCloudTooBig(error)) return TOO_BIG_LINE;
+  if (isCloudPreparing(error)) return "Still preparing the project. Try again in a few minutes.";
   const message = error instanceof Error ? error.message : "";
   if (message === "offline" || /not connected|isn't connected/i.test(message)) {
     return "Can't reach it right now. Try again in a moment.";

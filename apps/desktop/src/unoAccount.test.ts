@@ -4,7 +4,7 @@ import * as Path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { UnoAccountService, isAllowedAccountRequest } from "./unoAccount.ts";
+import { UnoAccountService, isAllowedAccountRequest, retryAfterSeconds } from "./unoAccount.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -365,5 +365,15 @@ describe("UnoAccountService", () => {
     const res = await service.request({ method: "GET", path: "/api/v1/work/bots/v1/bots" });
     expect(res.status).toBe(200);
     expect(seen).toEqual([{ url: "http://127.0.0.1:8787/v1/bots", auth: undefined }]);
+  });
+});
+
+describe("Retry-After of the console", () => {
+  it("passes whole seconds, ignores a date or junk", () => {
+    expect(retryAfterSeconds("5")).toBe(5);
+    expect(retryAfterSeconds(" 12 ")).toBe(12);
+    expect(retryAfterSeconds("Wed, 21 Oct 2026 07:28:00 GMT")).toBeNull();
+    expect(retryAfterSeconds("-1")).toBeNull();
+    expect(retryAfterSeconds(null)).toBeNull();
   });
 });

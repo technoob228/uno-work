@@ -10,10 +10,13 @@
  * Files then keeps working through the computers, as before, with no error on
  * the screen.
  *
- * Busy answers are waited out quietly: after a computer pushes, the console may
- * answer reads with `429 RATE_LIMITED` for a while, `409 MIRROR_NOT_READY`
- * while it lays a version's files out, `503 TRY_AGAIN` when the project was
- * busy. The person sees the folder loading a little longer, never the error.
+ * Busy answers are waited out quietly (by the console's `Retry-After` when it
+ * sends one): after a computer pushes, the console may answer reads with `429
+ * RATE_LIMITED` for a while, `503 TRY_AGAIN` when the project was busy. The
+ * person sees the folder loading a little longer, never the error. A read of a
+ * version the cloud is still laying out (`409 MIRROR_NOT_READY`) is waited out
+ * by its query with "Preparing the project…"; a history past the cloud's limits
+ * (`422 HISTORY_TOO_LARGE`) is read through a computer instead.
  *
  * The console speaks snake_case; answers are read leniently.
  *
@@ -367,6 +370,43 @@ export function isCloudBusy(error: unknown): boolean {
   return false;
 }
 
+/**
+ * The cloud is still laying this version's files out (`409 MIRROR_NOT_READY`,
+ * comes back with `Retry-After`): reads wait for it with a calm "Preparing the
+ * project…" (the query retries, see `cloudQueryRetry`), never the error.
+ */
+export function isCloudPreparing(error: unknown): boolean {
+  return statusOf(error) === 409 && cloudErrorCode(error) === "MIRROR_NOT_READY";
+}
+
+/**
+ * The project's history is past what the cloud unpacks (`422
+ * HISTORY_TOO_LARGE`): retrying won't help. Read it through a computer that is
+ * on; with none on, it opens only on a computer for now.
+ */
+export function isCloudTooBig(error: unknown): boolean {
+  return statusOf(error) === 422 && cloudErrorCode(error) === "HISTORY_TOO_LARGE";
+}
+
+/** How long the console asked to wait, within 1–30 s; null when it didn't say. */
+export function cloudRetryAfterMs(error: unknown): number | null {
+  const ms = error instanceof AccountHttpError ? error.retryAfterMs : null;
+  return ms === null ? null : Math.min(30_000, Math.max(1_000, ms));
+}
+
+/** Tries of a read while the cloud prepares a project: several minutes with its pauses. */
+const PREPARING_TRIES = 40;
+
+/** react-query `retry` of cloud reads: only "still preparing" is waited out there. */
+export function cloudQueryRetry(failureCount: number, error: unknown): boolean {
+  return isCloudPreparing(error) && failureCount < PREPARING_TRIES;
+}
+
+/** react-query `retryDelay` of cloud reads: the console's `Retry-After`, else 3 s. */
+export function cloudQueryRetryDelay(_failureCount: number, error: unknown): number {
+  return cloudRetryAfterMs(error) ?? 3_000;
+}
+
 /** Pauses between quiet retries: about 50 s in all, longer than the console's ~30 s busy spell. */
 export const CLOUD_RETRY_DELAYS_MS: ReadonlyArray<number> = [
   1_000, 2_000, 3_000, 5_000, 8_000, 10_000, 10_000, 10_000,
@@ -397,8 +437,11 @@ async function call(
       const delay = CLOUD_RETRY_DELAYS_MS[attempt];
       // Writes retry only with their idempotency key: the console replays the first answer.
       const safe = method === "GET" || idempotencyKey !== undefined;
+      // A read of a project still being prepared goes back to its query, which
+      // shows "Preparing the project…" while it waits.
+      if (method === "GET" && isCloudPreparing(error)) throw error;
       if (!safe || delay === undefined || !isCloudBusy(error)) throw error;
-      await sleepImpl(delay);
+      await sleepImpl(cloudRetryAfterMs(error) ?? delay);
     }
   }
 }

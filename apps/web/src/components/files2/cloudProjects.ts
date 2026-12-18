@@ -3,11 +3,13 @@
  * entry is, where a project opens from, the paths of a cloud folder and the
  * one quiet line about edits still on a computer.
  *
- * The rule (Misha 17.12, "the project's state does not depend on computers,
- * it just is"): with the cloud open for the account, the web and the phone read
- * every project from the cloud and never through a computer; the desktop app
- * reads a project from this very computer when its working copy is here
- * (these are the hands), else from the cloud too.
+ * The rule (Misha 17–18.12, "the project's state does not depend on computers,
+ * it just is"): the cloud is the source and is read first; nothing about
+ * computers is shown. Quietly, a computer that is on is read instead when the
+ * cloud can't serve the project (no answer in time, a history past its limits)
+ * or is known to be behind it (an older Work there that doesn't report, edits
+ * not yet sent). With every computer off: the cloud, plus one quiet line about
+ * edits still on one. The desktop app reads its own working copy here.
  *
  * @module components/files2/cloudProjects
  */

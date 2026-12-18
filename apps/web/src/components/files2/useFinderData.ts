@@ -16,7 +16,7 @@ import {
   type FilesShare,
 } from "@t3tools/contracts";
 import { keepPreviousData, useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { usePrimaryEnvironmentId } from "../../environments/primary";
@@ -35,7 +35,11 @@ import {
   filesSharesQueryOptions,
 } from "../files/filesApi";
 import { fileKindOf, NATURAL_COLLATOR, type FileKind } from "../files/fileTypes";
-import type { CloudProject, CloudTreeEntry } from "../../uno2/projectStoreClient";
+import {
+  isCloudTooBig,
+  type CloudProject,
+  type CloudTreeEntry,
+} from "../../uno2/projectStoreClient";
 import { isElectron } from "../../env";
 import {
   CLOUD_PROBE_MS,
@@ -45,7 +49,7 @@ import {
   joinCloudProjects,
 } from "./cloudProjects";
 import { isRecentsNoiseFile, type FolderRef } from "./finderModel";
-import { cloudTreeQueryOptions, useCloudProjects } from "./useCloudProjects";
+import { cloudTreeQueryOptions, preparingLine, useCloudProjects } from "./useCloudProjects";
 
 // ── Items ────────────────────────────────────────────────────────────────────
 
@@ -88,6 +92,8 @@ export interface FinderItem {
 export interface FolderListing {
   readonly items: ReadonlyArray<FinderItem>;
   readonly isPending: boolean;
+  /** What the wait is, when it is more than loading ("Preparing the project…"). */
+  readonly pendingLine?: string | null;
   readonly error: unknown;
   /** fs: the computer's home folder, as its listing says. */
   readonly homePath: string | null;
@@ -236,8 +242,29 @@ export function useFinderProjects(computers: ReadonlyArray<FinderComputer>): {
   ]);
 }
 
-/** Projects whose cloud copy didn't answer in time this session: read from a computer. */
-const cloudTooSlow = new Set<string>();
+/**
+ * Projects the cloud can't serve this session — it didn't show the top in time,
+ * or its history is past what the cloud unpacks: read from a computer that is on.
+ */
+const cloudSkipped = new Set<string>();
+const cloudSkipListeners = new Set<() => void>();
+
+/** Read this project through a computer that is on, from now on in this session. */
+export function skipCloudFor(ref: string): void {
+  if (!ref || cloudSkipped.has(ref)) return;
+  cloudSkipped.add(ref);
+  for (const listener of cloudSkipListeners) listener();
+}
+
+function useCloudSkipped(ref: string): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      cloudSkipListeners.add(listener);
+      return () => cloudSkipListeners.delete(listener);
+    },
+    () => cloudSkipped.has(ref),
+  );
+}
 
 /**
  * The project's cloud entry when it is read from the cloud, else null (read
@@ -260,28 +287,24 @@ export function useCloudSource(project: FinderProject | null): CloudProject | nu
     });
   }, [cloud, computerOn, primary, project]);
   const key = cloud?.ref ?? "";
-  const probing = source === "cloud" && computerOn && !cloudTooSlow.has(key);
+  const skipped = useCloudSkipped(key);
+  const probing = source === "cloud" && computerOn && !skipped;
   const top = useQuery({
     ...cloudTreeQueryOptions(key, "/", cloud?.head?.version ?? null),
     enabled: probing,
   });
-  const [, setGaveUp] = useState(0);
   const settled = top.data !== undefined;
   useEffect(() => {
     if (!probing || settled) return;
-    const giveUp = () => {
-      cloudTooSlow.add(key);
-      setGaveUp((count) => count + 1);
-    };
     if (top.isError) {
-      giveUp();
+      skipCloudFor(key);
       return;
     }
-    const timer = setTimeout(giveUp, CLOUD_PROBE_MS);
+    const timer = setTimeout(() => skipCloudFor(key), CLOUD_PROBE_MS);
     return () => clearTimeout(timer);
   }, [key, probing, settled, top.isError]);
   if (source !== "cloud" || !cloud) return null;
-  if (computerOn && (cloudTooSlow.has(key) || top.isError)) return null;
+  if (computerOn && (skipped || top.isError)) return null;
   return cloud;
 }
 
@@ -400,6 +423,12 @@ export function useFolderListing(
     enabled: ref.kind === "cloud",
     placeholderData: keepPreviousData,
   });
+  // A folder deeper in the project may be past the cloud's limits: the whole
+  // project then goes through a computer that is on (none on: one calm line).
+  const tooBig = ref.kind === "cloud" && isCloudTooBig(cloudTree.error);
+  useEffect(() => {
+    if (tooBig) skipCloudFor(cloudRef);
+  }, [cloudRef, tooBig]);
 
   return useMemo((): FolderListing => {
     switch (ref.kind) {
@@ -417,6 +446,7 @@ export function useFolderListing(
             .map((entry) => cloudItem(ref.ref, ref.path, entry))
             .filter((item) => input.showHidden || !item.hidden),
           isPending: cloudTree.isPending && cloudTree.data === undefined,
+          pendingLine: preparingLine(cloudTree.failureReason),
           error: cloudTree.error,
           homePath: null,
         };
@@ -529,6 +559,7 @@ export function useFolderListing(
     bucketId,
     cloudTree.data,
     cloudTree.error,
+    cloudTree.failureReason,
     cloudTree.isPending,
     drive.data,
     drive.error,

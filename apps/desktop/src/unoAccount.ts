@@ -305,6 +305,12 @@ function defaultDeviceName(): string {
   return (OS.hostname().replace(/\.local$/i, "") || "this computer").slice(0, 64);
 }
 
+/** Whole seconds of a `Retry-After` header (an HTTP date is ignored), else null. */
+export function retryAfterSeconds(header: string | null): number | null {
+  if (!header || !/^\d{1,6}$/.test(header.trim())) return null;
+  return Number(header.trim());
+}
+
 export class UnoAccountService {
   private signInInFlight: Promise<DesktopUnoAccountStatus> | null = null;
   private cancelSignIn: (() => void) | null = null;
@@ -551,7 +557,8 @@ export class UnoAccountService {
     // A revoked or deleted token: forget it so the app offers "Sign in" again.
     // Never wipe the desktop login on a bots upstream 401.
     if (response.status === 401 && !input.path.startsWith("/api/v1/work/bots/")) this.write(null);
-    return { status: response.status, body };
+    const retryAfterS = retryAfterSeconds(response.headers.get("retry-after"));
+    return { status: response.status, body, ...(retryAfterS === null ? {} : { retryAfterS }) };
   }
 
   /**

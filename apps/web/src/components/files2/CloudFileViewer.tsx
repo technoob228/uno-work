@@ -7,7 +7,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { DownloadIcon, Loader2Icon, XIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 
 import { fileKindOf, formatFileSize } from "../files/fileTypes";
 import { MarkdownDocument } from "../files/openers/textOpeners";
@@ -16,7 +16,10 @@ import { DocumentStatusPill } from "../../documentBuffer/DocumentStatusPill";
 import { useDocumentBufferStore } from "../../documentBuffer/documentBufferStore";
 import { cloudDocId } from "./cloudProjectSave";
 import { CloudTextEditor } from "./CloudTextEditor";
-import { cloudFileQueryOptions } from "./useCloudProjects";
+import { isCloudPreparing, isCloudTooBig } from "../../uno2/projectStoreClient";
+import { errorLine } from "./FinderBrowsers";
+import { cloudFileQueryOptions, preparingLine } from "./useCloudProjects";
+import { skipCloudFor } from "./useFinderData";
 
 /** Texts edited in place; every save is a new version in the cloud. */
 const EDITABLE: ReadonlySet<string> = new Set(["markdown", "text", "code", "csv", "other"]);
@@ -41,6 +44,12 @@ export function CloudFileViewer(props: {
   const kind = fileKindOf(name);
   const file = useQuery(cloudFileQueryOptions(props.cloudRef, props.path, props.version));
   const data = file.data;
+  // Past the cloud's limits: the project goes through a computer that is on.
+  const tooBig = isCloudTooBig(file.error);
+  useEffect(() => {
+    if (tooBig) skipCloudFor(props.cloudRef);
+  }, [props.cloudRef, tooBig]);
+  const preparing = preparingLine(file.failureReason);
 
   const download = () => {
     if (data?.url) {
@@ -60,14 +69,17 @@ export function CloudFileViewer(props: {
   let body: ReactNode;
   if (file.isPending) {
     body = (
-      <div className="flex h-full items-center justify-center text-muted-foreground">
+      <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
         <Loader2Icon className="size-4 animate-spin" />
+        {preparing}
       </div>
     );
   } else if (!data) {
     body = (
       <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
-        Couldn't open this file. Try again in a moment.
+        {tooBig || isCloudPreparing(file.error)
+          ? errorLine(file.error)
+          : "Couldn't open this file. Try again in a moment."}
       </div>
     );
   } else if (data.content !== null) {

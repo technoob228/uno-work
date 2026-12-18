@@ -660,6 +660,8 @@ export interface DesktopUnoAccountRequest {
 export interface DesktopUnoAccountResponse {
   readonly status: number;
   readonly body: unknown;
+  /** Seconds from the console's `Retry-After` header, when it sent one. */
+  readonly retryAfterS?: number;
 }
 
 export interface DesktopUnoAccountStreamEvent {

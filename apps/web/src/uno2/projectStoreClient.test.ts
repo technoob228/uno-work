@@ -12,10 +12,12 @@ vi.mock("../account/unoAccount", () => {
   class AccountHttpError extends Error {
     readonly status: number;
     readonly body: unknown;
-    constructor(status: number, message: string, body: unknown) {
+    readonly retryAfterMs: number | null;
+    constructor(status: number, message: string, body: unknown, retryAfterMs: number | null = null) {
       super(message);
       this.status = status;
       this.body = body;
+      this.retryAfterMs = retryAfterMs;
     }
   }
   class AccountSignInRequiredError extends Error {}
@@ -39,7 +41,12 @@ vi.mock("../account/unoAccount", () => {
 const client = await import("./projectStoreClient");
 const { AccountHttpError, AccountSignInRequiredError } =
   (await import("../account/unoAccount")) as unknown as {
-    AccountHttpError: new (status: number, message: string, body: unknown) => Error;
+    AccountHttpError: new (
+      status: number,
+      message: string,
+      body: unknown,
+      retryAfterMs?: number | null,
+    ) => Error;
     AccountSignInRequiredError: new () => Error;
   };
 
@@ -118,11 +125,13 @@ describe("projects in the account's cloud", () => {
     expect(slept).toEqual([]);
   });
 
-  it("waits out a busy console quietly (429 after a push, mirror not ready)", async () => {
+  it("waits out a busy console quietly (429 after a push, a busy project)", async () => {
     script.answers.push(
       refuse(429, "RATE_LIMITED"),
-      refuse(409, "MIRROR_NOT_READY"),
       refuse(503, "TRY_AGAIN"),
+      () => {
+        throw new AccountHttpError(429, "429", { error: "RATE_LIMITED" }, 7_000);
+      },
       answer({
         version: "abc",
         path: "docs",
@@ -133,8 +142,32 @@ describe("projects in the account's cloud", () => {
     expect(tree.entries).toEqual([
       { name: "a.md", kind: "file", size: 4, id: "f1", mode: "100644", large: false },
     ]);
-    expect(slept).toEqual([1_000, 2_000, 3_000]);
+    // The console's Retry-After wins over the built-in pause.
+    expect(slept).toEqual([1_000, 2_000, 7_000]);
     expect(calls[0]?.path).toBe("/api/v1/work/projects/notes/tree?path=docs");
+  });
+
+  it("hands a project still being prepared back to its query, which waits by Retry-After", async () => {
+    script.answers.push(() => {
+      throw new AccountHttpError(409, "409", { error: "MIRROR_NOT_READY" }, 4_000);
+    });
+    const failure = await client.readCloudTree("notes", "").catch((error: unknown) => error);
+    expect(client.isCloudPreparing(failure)).toBe(true);
+    expect(slept).toEqual([]);
+    expect(client.cloudQueryRetry(3, failure)).toBe(true);
+    expect(client.cloudQueryRetry(40, failure)).toBe(false);
+    expect(client.cloudQueryRetryDelay(1, failure)).toBe(4_000);
+    expect(
+      client.cloudQueryRetryDelay(1, new AccountHttpError(409, "409", { error: "MIRROR_NOT_READY" })),
+    ).toBe(3_000);
+  });
+
+  it("a history past the cloud's limits is not retried", async () => {
+    script.answers.push(refuse(422, "HISTORY_TOO_LARGE"));
+    const failure = await client.readCloudTree("big", "").catch((error: unknown) => error);
+    expect(client.isCloudTooBig(failure)).toBe(true);
+    expect(client.cloudQueryRetry(0, failure)).toBe(false);
+    expect(slept).toEqual([]);
   });
 
   it("gives up after about 50 seconds of busy answers", async () => {

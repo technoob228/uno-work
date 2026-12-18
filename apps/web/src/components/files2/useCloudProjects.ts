@@ -8,6 +8,9 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 
 import {
+  cloudQueryRetry,
+  cloudQueryRetryDelay,
+  isCloudPreparing,
   listCloudProjects,
   readCloudFile,
   readCloudTree,
@@ -59,6 +62,8 @@ export const cloudTreeQueryOptions = (ref: string, path: string, version: string
     queryKey: cloudQueryKeys.tree(ref, path, version),
     queryFn: () => readCloudTree(ref, cloudApiPath(path), version ?? undefined),
     staleTime: version ? Number.POSITIVE_INFINITY : 10_000,
+    retry: cloudQueryRetry,
+    retryDelay: cloudQueryRetryDelay,
   });
 
 export const cloudFileQueryOptions = (ref: string, path: string, version: string | null) =>
@@ -67,4 +72,11 @@ export const cloudFileQueryOptions = (ref: string, path: string, version: string
     queryFn: () => readCloudFile(ref, cloudApiPath(path), version ?? undefined),
     // Signed links live 15 minutes; text of a fixed version never changes.
     staleTime: version ? 10 * 60_000 : 10_000,
+    retry: cloudQueryRetry,
+    retryDelay: cloudQueryRetryDelay,
   });
+
+/** The calm line while the cloud prepares a project (`409 MIRROR_NOT_READY`), else null. */
+export function preparingLine(failureReason: unknown): string | null {
+  return isCloudPreparing(failureReason) ? "Preparing the project…" : null;
+}
