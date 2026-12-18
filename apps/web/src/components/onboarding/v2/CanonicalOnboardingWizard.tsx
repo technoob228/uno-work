@@ -205,6 +205,7 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
         proposal: wizard.proposal,
         selections: wizard.selections,
         quiz: wizard.quiz,
+        manifests: wizard.manifests,
         rerun,
         onProgress: setApplyProgress,
         deps: {
@@ -306,6 +307,7 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
     rerun,
     storeProjects,
     updateSettings,
+    wizard.manifests,
     wizard.proposal,
     wizard.quiz,
     wizard.selections,

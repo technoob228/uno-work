@@ -43,6 +43,7 @@ import type {
   OnboardingProposalV1,
   OnboardingProposedBot,
   OnboardingQuizAnswers,
+  OnboardingScanManifestV1,
 } from "./onboardingContract";
 
 export interface OnboardingBotReviewOverride {
@@ -107,6 +108,7 @@ export interface ApplyOnboardingProposalInput {
   readonly proposal: OnboardingProposalV1;
   readonly selections: OnboardingReviewSelections;
   readonly quiz: OnboardingQuizAnswers;
+  readonly manifests?: readonly OnboardingScanManifestV1[];
   readonly rerun?: boolean;
   readonly onProgress?: (progress: OnboardingApplyProgress) => void;
   readonly deps?: OnboardingApplyDeps;
@@ -194,6 +196,42 @@ function normalizeBotKey(name: string): string {
   return name.trim().toLowerCase();
 }
 
+function buildProjectPathBySlug(
+  proposal: OnboardingProposalV1,
+  manifests: readonly OnboardingScanManifestV1[] | undefined,
+): Map<string, string> {
+  const bySlug = new Map<string, string>();
+  for (const manifest of manifests ?? []) {
+    for (const proj of manifest.projects) {
+      const dir = proj.path.trim();
+      if (proj.slug && dir && !bySlug.has(proj.slug)) {
+        bySlug.set(proj.slug, dir);
+      }
+    }
+  }
+  for (const proj of proposal.projects) {
+    const dir = proj.path.trim();
+    if (proj.slug && dir) {
+      bySlug.set(proj.slug, dir);
+    }
+  }
+  return bySlug;
+}
+
+function buildBotWorkspacePaths(
+  projectSlugs: readonly string[],
+  pathBySlug: ReadonlyMap<string, string>,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const slug of projectSlugs) {
+    const dir = pathBySlug.get(slug);
+    if (dir) {
+      out[slug] = dir;
+    }
+  }
+  return out;
+}
+
 export async function registerDesktopBotShortcutsViaBridge(
   entries: ReadonlyArray<{ readonly botId: string; readonly shortcut: string }>,
   summonOverride?: Pick<DesktopSummonBridge, "getState" | "setShortcuts"> | null,
@@ -240,10 +278,11 @@ export async function registerDesktopBotShortcutsViaBridge(
 export async function applyOnboardingProposal(
   input: ApplyOnboardingProposalInput,
 ): Promise<ApplyOnboardingProposalResult> {
-  const { proposal, selections, quiz, rerun = false, onProgress } = input;
+  const { proposal, selections, quiz, manifests, rerun = false, onProgress } = input;
   const deps = input.deps ?? {};
   const client = deps.botsClient ?? getSharedFluidBotsClient();
   const warnings: string[] = [];
+  const projectPathBySlug = buildProjectPathBySlug(proposal, manifests);
 
   const report = (stage: OnboardingApplyStage, label: string, completedSteps: number) => {
     onProgress?.({ stage, label, completedSteps, totalSteps: TOTAL_APPLY_STEPS });
@@ -310,6 +349,8 @@ export async function applyOnboardingProposal(
     );
 
     const existingMatch = existingByName.get(normalizeBotKey(name));
+    const workspacePaths = buildBotWorkspacePaths(projects, projectPathBySlug);
+    const hasWorkspacePaths = Object.keys(workspacePaths).length > 0;
     let targetBot: BotProfile;
 
     if (existingMatch && !rerun) {
@@ -317,7 +358,7 @@ export async function applyOnboardingProposal(
       targetBot = existingMatch;
       untouchedExistingBotIds.add(existingMatch.id);
     } else if (existingMatch && rerun) {
-      // Explicit rerun: reuse existing bot and only add missing projects/computers;
+      // Explicit rerun: reuse existing bot and only add missing projects/computers/workspace_paths;
       // never overwrite role/instruction/connectors or clear allowed_secrets.
       targetBot = existingMatch;
       const existingProjects = existingMatch.projects ?? [];
@@ -328,10 +369,22 @@ export async function applyOnboardingProposal(
       const mergedComputers = Array.from(new Set([...existingComputers, ...allowedComputers]));
       const addedComputers = mergedComputers.length > existingComputers.length;
 
-      if (addedProjects || addedComputers) {
+      const existingWorkspacePaths = existingMatch.workspace_paths ?? {};
+      const addedWorkspacePaths: Record<string, string> = {};
+      for (const [slug, dirPath] of Object.entries(workspacePaths)) {
+        if (!existingWorkspacePaths[slug]) {
+          addedWorkspacePaths[slug] = dirPath;
+        }
+      }
+      const hasAddedWorkspacePaths = Object.keys(addedWorkspacePaths).length > 0;
+
+      if (addedProjects || addedComputers || hasAddedWorkspacePaths) {
         await client.updateBot(existingMatch.id, {
           ...(addedProjects ? { projects: mergedProjects } : {}),
           ...(addedComputers ? { allowed_computers: mergedComputers } : {}),
+          ...(hasAddedWorkspacePaths
+            ? { workspace_paths: { ...existingWorkspacePaths, ...addedWorkspacePaths } }
+            : {}),
         });
       }
     } else {
@@ -353,6 +406,7 @@ export async function applyOnboardingProposal(
         role,
         instruction: proposed.instruction,
         projects,
+        ...(hasWorkspacePaths ? { workspace_paths: workspacePaths } : {}),
         allowed_computers: allowedComputers,
         default_hand: proposed.default_hand || "ephemeral",
         connectors,

@@ -441,4 +441,82 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     expect(unoAfterRerun?.allowed_computers).toContain("computer:existing-box");
     expect(unoAfterRerun?.allowed_computers).toContain("computer:mac-1");
   });
+
+  it("writes workspace_paths (project slug -> folder) from scan results onto new bots and additively on rerun", async () => {
+    const demo = createDemoFluidBotsStore();
+    await demo.updateBot("uno", {
+      projects: ["uno-project"],
+      workspace_paths: { "uno-project": "~/custom/uno-project" },
+    });
+
+    const manifestWithTwo: OnboardingScanManifestV1 = {
+      ...MANIFEST,
+      projects: [
+        ...MANIFEST.projects,
+        {
+          slug: "extra-repo",
+          name: "extra-repo",
+          path: "/Users/mikhail/code/extra-repo",
+          auto_sync_eligible: true,
+          session_count_30d: 4,
+          git_remote: "github.com/uno/extra-repo",
+          stack_hints: ["Go"],
+          recent_commits: [],
+          readme_excerpt: null,
+        },
+      ],
+    };
+
+    const quiz = createDefaultQuizAnswers();
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [manifestWithTwo],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [{ id: "mac-1", label: "MacBook", kind: "mac" }],
+      connected_connectors: [],
+      existing_bot_ids: ["uno"],
+    });
+    const selections = buildInitialReviewSelections(proposal);
+
+    const first = await applyOnboardingProposal({
+      proposal,
+      selections,
+      quiz,
+      manifests: [manifestWithTwo],
+      rerun: false,
+      deps: {
+        botsClient: demo,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    const engineerProposed = proposal.bots.find((b) => !b.is_main);
+    expect(engineerProposed).toBeDefined();
+    const engineerId = first.botIdByTempId[engineerProposed!.temp_id];
+    const botsAfterFirst = await demo.listBots();
+    const engineer = botsAfterFirst.find((b) => b.id === engineerId);
+    expect(engineer?.workspace_paths).toEqual({
+      "uno-project": "/Users/mikhail/uno-project",
+      "extra-repo": "/Users/mikhail/code/extra-repo",
+    });
+
+    // Explicit rerun adds missing workspace_paths on existing bot without overwriting existing path
+    await applyOnboardingProposal({
+      proposal,
+      selections,
+      quiz,
+      manifests: [manifestWithTwo],
+      rerun: true,
+      deps: {
+        botsClient: demo,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    const unoAfterRerun = (await demo.listBots()).find((b) => b.id === "uno");
+    expect(unoAfterRerun?.workspace_paths).toEqual({
+      "uno-project": "~/custom/uno-project",
+      "extra-repo": "/Users/mikhail/code/extra-repo",
+    });
+  });
 });
