@@ -204,4 +204,14 @@ describe("DictationPlanner", () => {
       }),
     ]);
   });
+
+  it('a drawn-out vowel after a command ("Сохрани е.") is not text (live run 18.12)', () => {
+    const p = planner();
+    p.update(["Текст."], "Сохрани.");
+    p.pause();
+    expect(notDraft(p.update(["Текст.", "Сохрани е."], ""))).toEqual([]);
+    expect(notDraft(p.update(["Текст.", "Сохрани е.", "И дальше."], ""))).toEqual([
+      { type: "text", text: "И дальше." },
+    ]);
+  });
 });

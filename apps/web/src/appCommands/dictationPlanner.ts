@@ -86,6 +86,8 @@ export class DictationPlanner {
     readonly end: number;
     readonly key: string;
   } | null = null;
+  /** Where the last command's words ended and its last word ("Сохрани"), for the stretch below. */
+  private lastCommand: { readonly end: number; readonly word: string } | null = null;
   /** A command run on words that may still change; their change rolls it back. */
   private speculation: Speculation | null = null;
 
@@ -182,6 +184,7 @@ export class DictationPlanner {
       actions.push({ type: "brain", botId: kind.botId, text: kind.text });
       return actions;
     }
+    this.lastCommand = { end, word: this.words[end - 1] ?? "" };
     const harmless = HARMLESS_ON_DRAFT.has(kind.command.id);
     const reversible = harmless || (this.options.undoable?.(kind.command.id) ?? true);
     if (mayChange && reversible) {
@@ -285,8 +288,27 @@ export class DictationPlanner {
     return actions;
   }
 
+  /**
+   * A drawn-out last vowel the stream writes as its own word right after a
+   * command ("Сохрани-и" → "Сохрани е."): not text.
+   */
+  private isStretchAfterCommand(upTo: number): boolean {
+    const last = this.lastCommand;
+    if (!last || this.handled !== last.end || upTo - this.handled !== 1) return false;
+    const letters = (word: string) => word.toLowerCase().replace(/[^\p{L}]/gu, "");
+    const word = this.words[this.handled] ?? "";
+    const tail = letters(word);
+    if (tail.length === 0 || tail.length > 2) return false;
+    // The same letters, or a lone vowel as a "sentence" of its own ("е.").
+    return letters(last.word).endsWith(tail) || /^[аеёиоуыэюяaeiou]+[.!?…]$/iu.test(word);
+  }
+
   private placeText(upTo: number): DictationAction[] {
     if (upTo <= this.handled) return [];
+    if (this.isStretchAfterCommand(upTo)) {
+      this.handled = upTo;
+      return [];
+    }
     const text = this.words.slice(this.handled, upTo).join(" ");
     this.handled = upTo;
     return text.length > 0 ? [{ type: "text", text }] : [];
