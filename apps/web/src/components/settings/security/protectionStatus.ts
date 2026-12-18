@@ -32,3 +32,17 @@ export function securityRowDescription(status: ProtectionStatus): string {
     ? "Cut computers off the internet, the red button, and who got in."
     : "Who got into your computers and what is open to the internet.";
 }
+
+/**
+ * What a failed read or change of Protection says to a person: never the
+ * server's raw "403: {\"error\":\"NOT_ALLOWED\"}" (night QA 18.12).
+ */
+export function protectionErrorText(error: unknown): string {
+  if (error instanceof AccountHttpError && (error.status === 401 || error.status === 403)) {
+    return "This sign-in can't see protection settings. They're in Uno Console.";
+  }
+  if (error instanceof AccountHttpError && error.status >= 500) {
+    return "Uno didn't answer. Try again in a minute.";
+  }
+  return error instanceof Error && error.message ? error.message : "Something went wrong.";
+}

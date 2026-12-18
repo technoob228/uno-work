@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AccountHttpError, accountRequest } from "../../../account/unoAccount";
-import { protectionNotEnabled, protectionStatus, securityRowDescription } from "./protectionStatus";
+import {
+  protectionErrorText,
+  protectionNotEnabled,
+  protectionStatus,
+  securityRowDescription,
+} from "./protectionStatus";
 
 const failed = (error: unknown) => ({ isSuccess: false, isError: true, error });
 
@@ -51,5 +56,21 @@ describe("SECURITY_HOLD", () => {
     expect(error).toBeInstanceOf(AccountHttpError);
     expect((error as AccountHttpError).message).toBe(detail);
     expect((error as AccountHttpError).status).toBe(409);
+  });
+});
+
+describe("protectionErrorText", () => {
+  it("never shows the server's raw answer for a sign-in that can't read Protection", () => {
+    const text = protectionErrorText(
+      new AccountHttpError(403, '403: {"error":"NOT_ALLOWED"}', { error: "NOT_ALLOWED" }),
+    );
+    expect(text).not.toContain("NOT_ALLOWED");
+    expect(text).toContain("Uno Console");
+  });
+
+  it("says Uno didn't answer on a server error", () => {
+    expect(protectionErrorText(new AccountHttpError(502, "502: bad gateway", null))).toBe(
+      "Uno didn't answer. Try again in a minute.",
+    );
   });
 });

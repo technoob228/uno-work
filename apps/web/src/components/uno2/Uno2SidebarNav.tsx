@@ -542,10 +542,16 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
   const homeHasNeedsYou = useWorkspaceUiStore((state) =>
     homeSectionShown(state.ui.home, "needs-you"),
   );
+  // The count is a door to Needs you, so it shows only where Needs you does
+  // (Misha 14.12: hidden by default); a bare number that opens nothing is noise.
+  const needsYouBlockShown =
+    homeHasNeedsYou ||
+    sidebarBlocks.some((block) => block.type === "needs-you" && block.hidden !== true);
+  const shownNeedsYouCount = needsYouBlockShown ? needsYouCount : 0;
   const placesRow = useRef<HTMLElement>(null);
   const placeNameFits = usePlaceNamesFit(
     placesRow,
-    `${NAV_ITEMS.map((item) => item.id).join(" ")}:${pinnedAppItems.length}:${needsYouCount > 0 ? 1 : 0}`,
+    `${NAV_ITEMS.map((item) => item.id).join(" ")}:${pinnedAppItems.length}:${shownNeedsYouCount > 0 ? 1 : 0}`,
   );
   const preset = useWorkspaceUiStore((state) => state.ui.preset);
   const uiVersion = useWorkspaceUiStore((state) => state.ui.version);
@@ -667,22 +673,29 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
       <TopBarPinnedApps
         pins={pinnedAppItems}
         apps={connectedApps}
-        maxInline={needsYouCount > 0 ? 3 : 4}
+        maxInline={shownNeedsYouCount > 0 ? 3 : 4}
         onOpen={(pin) => {
           closeOverlay();
           openPinnedItem(pin);
         }}
         onUnpin={unpinItem}
       />
-      {needsYouCount > 0 ? (
-        <span
-          className="ms-auto inline-flex items-center gap-1.5 pe-1.5 text-xs font-medium tabular-nums text-foreground transition-opacity group-hover/sec:pointer-events-none group-hover/sec:opacity-0 group-focus-within/sec:pointer-events-none group-focus-within/sec:opacity-0"
+      {shownNeedsYouCount > 0 ? (
+        <button
+          type="button"
+          onClick={() => {
+            closeOverlay();
+            void navigate({ to: "/" });
+          }}
+          // On hover it steps aside for the reorder dots instead of fading out: it
+          // stays a button you can click (it was see-through and dead under the mouse).
+          className="ms-auto inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium tabular-nums text-foreground transition-[margin] hover:bg-sidebar-row-hover group-hover/sec:me-7 group-focus-within/sec:me-7"
           data-testid="uno2-home-needs-you-count"
-          title={`${needsYouCount} waiting for you`}
+          title={`${shownNeedsYouCount} waiting for you`}
         >
           <span aria-hidden className="size-1.5 rounded-full bg-foreground" />
-          {needsYouCount}
-        </span>
+          {shownNeedsYouCount}
+        </button>
       ) : null}
     </nav>
   );
@@ -727,7 +740,19 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
         />
       </div>
 
-      {botsConnecting ? (
+      {botsQuery.signInNeeded && bots.length === 0 ? (
+        <button
+          type="button"
+          onClick={() => {
+            closeOverlay();
+            void navigate({ to: "/settings/account" });
+          }}
+          data-testid="uno2-bots-sign-in-uno"
+          className={cn(ROW_CLASS, "text-muted-foreground hover:bg-sidebar-row-hover")}
+        >
+          <span className="min-w-0 flex-1 truncate">Sign in to Uno to see your bots</span>
+        </button>
+      ) : botsConnecting ? (
         <div
           className="flex h-[var(--uno-row-h,2rem)] items-center gap-2 px-2 text-xs text-muted-foreground"
           data-testid="uno2-bots-connecting"

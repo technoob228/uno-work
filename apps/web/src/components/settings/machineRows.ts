@@ -96,6 +96,18 @@ export function isImageBuildHostname(label: string): boolean {
   return /^uno-?work-golden(-v\d+)?-build$/i.test(label.trim());
 }
 
+/**
+ * Placeholder names older Work versions stored in the registry instead of a
+ * computer's own ("This machine", "This Mac", "Local"). They never identify a
+ * computer — and in the browser there is no "this" computer at all (Misha
+ * 14.12) — so a row is called by the box's or the daemon's own name instead.
+ */
+export function isGenericMachineLabel(label: string): boolean {
+  return /^(?:this[\s-]+(?:machine|computer|mac|device|pc)|local(?:[\s-]+(?:machine|computer))?|localhost)$/i.test(
+    label.trim(),
+  );
+}
+
 export function registryIdForBox(boxId: number): EnvironmentId {
   return `uno-box-${boxId}` as EnvironmentId;
 }
@@ -202,10 +214,18 @@ export function buildMachineRows(sources: MachineRowSources): ReadonlyArray<Mach
     readonly box: UnoBox | null;
     readonly descriptor: MachineKindDescriptorHint | null;
   }): string => {
-    if (!input.box) return input.label;
     const label = input.label.trim();
     const daemonLabel = input.descriptor?.label?.trim() ?? null;
-    if (label.length === 0 || label === daemonLabel || isImageBuildHostname(label)) {
+    if (!input.box) {
+      if (!isGenericMachineLabel(label)) return input.label;
+      return daemonLabel && !isGenericMachineLabel(daemonLabel) ? daemonLabel : "Computer";
+    }
+    if (
+      label.length === 0 ||
+      label === daemonLabel ||
+      isImageBuildHostname(label) ||
+      isGenericMachineLabel(label)
+    ) {
       return input.box.name;
     }
     return input.label;

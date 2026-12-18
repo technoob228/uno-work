@@ -78,6 +78,25 @@ export function sanitizeHumanTaskText(raw: string | undefined): string | undefin
   return cleaned || undefined;
 }
 
+/**
+ * A task's one-line text for a row (Home's Tasks): sanitized like
+ * {@link sanitizeHumanTaskText}, and the bot's markdown markers taken out, so a
+ * reply that starts with "**Resend …**" reads as "Resend …" (night QA 18.12).
+ */
+export function plainHumanTaskLine(raw: string | undefined): string | undefined {
+  const clean = sanitizeHumanTaskText(raw);
+  if (!clean) return undefined;
+  const plain = clean
+    .replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1")
+    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "$2")
+    .replace(/(^|[\s(])\*(?=\S)([^*]*?\S)\*(?=[\s).,;:!?]|$)/g, "$1$2")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^\s*(?:#{1,6}\s+|[-*+]\s+|>\s+)/, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return plain || undefined;
+}
+
 export function filterHumanTaskLinks(
   links: readonly string[] | undefined,
 ): readonly string[] | undefined {

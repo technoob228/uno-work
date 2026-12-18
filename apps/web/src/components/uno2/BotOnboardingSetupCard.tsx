@@ -7,7 +7,7 @@
  * @module components/uno2/BotOnboardingSetupCard
  */
 import { SlidersHorizontalIcon } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import { useSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
@@ -17,7 +17,7 @@ import { computerState } from "../../uno2/computerState.logic";
 import type { BotProfile } from "../../uno2/types";
 import { useBotAiSetup } from "../../uno2/useAiSetup";
 import { botHandIdForComputer, classifyComputerForBot } from "../../uno2/useUno2Computers";
-import { useWorkConnectors } from "../../uno2/useUno2Data";
+import { useBotStream, useWorkConnectors } from "../../uno2/useUno2Data";
 import { toastManager } from "../ui/toast";
 import { AiRolePicker, botDefaultPick, modelSaveErrorText } from "./AiModelPicker";
 import { computerAllowed, toggleComputerAccess } from "./botProfile.logic";
@@ -82,6 +82,33 @@ export function BotOnboardingSetupCard(props: {
     void save({ connectors: next });
   };
 
+  // Once the person talks to the bot the card folds to one line: it sits under
+  // the newest message, and at full size it pushed the conversation off the
+  // screen (night QA 18.12). The same stream query as the chat — no new fetch.
+  const stream = useBotStream(bot.id);
+  const personTalked = (stream.data?.messages ?? []).some((message) => message.sender === "user");
+  const [expanded, setExpanded] = useState(false);
+  if (personTalked && !expanded) {
+    return (
+      <section
+        className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-2.5"
+        data-testid="bot-onboarding-setup-card-folded"
+        aria-label={`Quick setup for ${bot.name}`}
+      >
+        <span className="min-w-0 truncate text-xs text-muted-foreground">
+          {bot.name}'s setup is saved. Change it any time.
+        </span>
+        <TextAction
+          onClick={() => setExpanded(true)}
+          data-testid="bot-onboarding-setup-card-expand"
+          className="shrink-0 text-xs"
+        >
+          Edit
+        </TextAction>
+      </section>
+    );
+  }
+
   return (
     <section
       className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-4"
@@ -95,14 +122,7 @@ export function BotOnboardingSetupCard(props: {
             Click what {bot.name} should use — saved automatically and editable anytime in Settings.
           </p>
         </div>
-        <TextAction
-          disabled={props.skipping === true}
-          onClick={props.onSkip}
-          data-testid="bot-onboarding-card-skip"
-          className="shrink-0 text-xs text-muted-foreground hover:text-foreground"
-        >
-          {props.skipping ? "Skipping…" : "Skip setup"}
-        </TextAction>
+        {/* "Skip setup" lives once, next to the message box (night QA 18.12). */}
       </div>
 
       <div className="flex flex-col gap-3.5 border-t border-border/60 pt-3.5">

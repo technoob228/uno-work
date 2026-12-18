@@ -603,6 +603,19 @@ function SessionEndedCard() {
   );
 }
 
+/** Nobody is signed in to Uno here (never, or the sign-in ran out): say so, once. */
+function SignInToUnoCard(props: { readonly onSignIn: () => void }) {
+  return (
+    <div
+      className="mx-auto mt-[14vh] flex max-w-[420px] flex-col items-center gap-3 text-center"
+      data-testid="bot-sign-in-to-uno"
+    >
+      <p className="text-base text-foreground">Sign in to Uno to see your bots.</p>
+      <PrimaryButton onClick={props.onSignIn}>Sign in</PrimaryButton>
+    </div>
+  );
+}
+
 // ── Screen ───────────────────────────────────────────────────────────────────
 
 export function FluidBotView(props: {
@@ -631,6 +644,7 @@ export function FluidBotView(props: {
     isFetching,
     error: botsError,
     connecting,
+    signInNeeded,
     authRequired,
     keyRejected,
     baseUrl,
@@ -1585,6 +1599,8 @@ export function FluidBotView(props: {
                 >
                   <p className="text-sm text-muted-foreground">Connecting your bots…</p>
                 </div>
+              ) : signInNeeded && !activeBot ? (
+                <SignInToUnoCard onSignIn={() => void navigate({ to: "/settings/account" })} />
               ) : authRequired ? (
                 viaProxy ? (
                   <SessionEndedCard />

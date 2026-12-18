@@ -127,6 +127,9 @@ export function normalizeBotName(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return "";
   if (trimmed !== trimmed.toLocaleLowerCase()) return trimmed;
+  // Only a name made of plain words ("fusion" → "Fusion"); a handle the person
+  // typed on purpose ("qa-night-2331", "dev2") stays as typed (night QA 18.12).
+  if (!/^[\p{L} ]+$/u.test(trimmed)) return trimmed;
   return trimmed.charAt(0).toLocaleUpperCase() + trimmed.slice(1);
 }
 

@@ -195,7 +195,9 @@ export const SidebarDAccountMenu = memo(function SidebarDAccountMenu(props: {
         >
           <div className="px-2 py-1.5 leading-tight">
             <p className="truncate text-sm font-medium">
-              {accountFirst ? displayLabel : props.computerName}
+              {/* Work 2.0: the menu is the account's, titled like its button — not by
+                  the computer (night QA 18.12: "Shubaduba4th" opened "MacBook Air (2)"). */}
+              {accountFirst || unoWorkV2 ? displayLabel : props.computerName}
             </p>
             {who ? <p className="truncate text-xs text-muted-foreground">{who}</p> : null}
           </div>

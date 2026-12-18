@@ -665,12 +665,25 @@ describe("the sidebar's apps", () => {
     expect(elecHtml).toContain("pt-[60px]");
   });
 
-  it("fades out the Home needs-you count badge on section hover/focus-within so it never overlaps the reorder dots button", async () => {
+  it("shows no bare needs-you count while Needs you is hidden (night QA 18.12)", async () => {
     const html = renderSidebar(await seededClient());
-    const match = html.match(/<span[^>]*data-testid="uno2-home-needs-you-count"[^>]*>/);
+    expect(html).not.toContain('data-testid="uno2-home-needs-you-count"');
+  });
+
+  it("moves the needs-you count aside on section hover (still clickable) so it never overlaps the reorder dots button", async () => {
+    setWorkspaceState((state) => ({
+      ui: {
+        ...state.ui,
+        home: [{ id: "home-needs-you", type: "needs-you" as const, label: "Needs you" }, ...state.ui.home],
+      },
+    }));
+    const html = renderSidebar(await seededClient());
+    const match = html.match(/<button[^>]*data-testid="uno2-home-needs-you-count"[^>]*>/);
     expect(match).not.toBeNull();
-    expect(match![0]).toContain("group-hover/sec:opacity-0");
-    expect(match![0]).toContain("group-focus-within/sec:opacity-0");
+    expect(match![0]).toContain("group-hover/sec:me-7");
+    expect(match![0]).toContain("group-focus-within/sec:me-7");
+    expect(match![0]).not.toContain("pointer-events-none");
+    expect(match![0]).not.toContain("opacity-0");
     expect(html).not.toMatch(SIDE_STRIPE);
   });
 });

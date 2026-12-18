@@ -26,6 +26,7 @@ import {
 } from "../account/unoAccount";
 import { isWebApp } from "../webMode";
 import { botReplyEventOf, isEventStream, readBotReplyStream } from "./botReplyStream";
+import { decodeExcerptEntities } from "./docExcerpt";
 import type { FluidBotsClient } from "./fluidBotsApi";
 import { createDemoFluidBotsStore } from "./fluidBotsDemo";
 import type {
@@ -969,7 +970,10 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
       >(`${bot(botId)}/docs`, { method: "GET" }, async () => ({
         docs: await demo.listDocs(botId),
       }));
-      return Array.isArray(data) ? data : ((data as { docs?: BotDocSummary[] }).docs ?? []);
+      const docs = Array.isArray(data) ? data : ((data as { docs?: BotDocSummary[] }).docs ?? []);
+      return docs.map((doc) =>
+        doc.excerpt ? { ...doc, excerpt: decodeExcerptEntities(doc.excerpt) } : doc,
+      );
     },
     async createDoc(botId, input) {
       const data = await requestJson<Envelope<"doc", BotDoc>>(

@@ -121,10 +121,29 @@ function retryUnlessAuth(failureCount: number, error: unknown): boolean {
 // access key is used by the very next fetch.
 
 /** `enabled: false` — nothing is read (a v1 screen that also renders with Work 2.0 off). */
+/**
+ * How many times in a row the console refused the bot list with 401 (nobody
+ * signed in to Uno). Any other answer starts the count over, so an old blip at
+ * start-up plus one new refusal is not "sign in" (review 18.12).
+ */
+let signInRefusalsInARow = 0;
+
+async function listBotsCountingRefusals() {
+  try {
+    const bots = await getSharedFluidBotsClient().listBots();
+    signInRefusalsInARow = 0;
+    return bots;
+  } catch (error) {
+    signInRefusalsInARow =
+      isFluidBotsConnectingError(error) && error.status === 401 ? signInRefusalsInARow + 1 : 0;
+    throw error;
+  }
+}
+
 export function useFluidBots(options: { readonly enabled?: boolean } = {}) {
   const query = useQuery({
     queryKey: uno2QueryKeys.bots,
-    queryFn: () => getSharedFluidBotsClient().listBots(),
+    queryFn: listBotsCountingRefusals,
     staleTime: 15_000,
     retry: retryUnlessAuth,
     refetchInterval: (q) => (isFluidBotsConnectingError(q.state.error) ? 5_000 : false),
@@ -134,6 +153,13 @@ export function useFluidBots(options: { readonly enabled?: boolean } = {}) {
   const baseUrl = client.getBaseUrl();
   const desktopAccountProxy = isDesktopAccountBotsBaseUrl(baseUrl);
   const connecting = isFluidBotsConnectingError(query.error);
+  // The console keeps answering 401: nobody is signed in to Uno here (never
+  // signed in, or the sign-in ran out). Not "connecting" — that would spin
+  // forever (night QA 18.12). Two refusals in a row, so a start-up blip isn't it.
+  const signInNeeded =
+    isFluidBotsConnectingError(query.error) &&
+    query.error.status === 401 &&
+    signInRefusalsInARow >= 2;
   const authError =
     !desktopAccountProxy && isFluidBotsAuthRequiredError(query.error) ? query.error : null;
   return {
@@ -142,7 +168,8 @@ export function useFluidBots(options: { readonly enabled?: boolean } = {}) {
     mode: client.getMode(),
     baseUrl,
     hasApiKey: client.getApiKey() !== null,
-    connecting,
+    connecting: connecting && !signInNeeded,
+    signInNeeded,
     authRequired: authError !== null,
     keyRejected: authError?.keyRejected ?? false,
   };

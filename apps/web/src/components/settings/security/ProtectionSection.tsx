@@ -75,7 +75,7 @@ import {
   plural,
   stoppable,
 } from "./protectionModel";
-import { protectionNotEnabled } from "./protectionStatus";
+import { protectionErrorText, protectionNotEnabled } from "./protectionStatus";
 import { protectionKey, useProtection } from "./useProtection";
 
 function statusWord(status: string): string {
@@ -85,9 +85,7 @@ function statusWord(status: string): string {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
-function errorText(error: unknown): string {
-  return error instanceof Error && error.message ? error.message : "Something went wrong.";
-}
+const errorText = protectionErrorText;
 
 export function ProtectionSection() {
   const queryClient = useQueryClient();

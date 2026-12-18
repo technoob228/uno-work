@@ -103,6 +103,21 @@ const INFRA_PROCESSES = new Set([
   "launchd",
 ]);
 
+/**
+ * A browser's or an Electron app's remote-debugging port, and Uno Work's own
+ * windows: tools on the machine, not the person's programs (night QA 18.12:
+ * a Mac's Apps listed "Content shell remote debugging" twice, Electron, Google
+ * Chrome and Uno Work twice). `lsof` cuts the name at 15 characters and may
+ * spell a space as `\x20`.
+ */
+const TOOL_PROCESS = /^(?:electron|google(?:\s|\\x20)chrome|chromium|brave(?:\s|\\x20)browser|microsoft(?:\s|\\x20)edge|uno(?:\s|\\x20)work)/i;
+const DEBUGGER_PAGE_TITLE = /^(?:content shell remote debugging|inspectable pages|devtools|uno work(?: 2\.0)?(?: — test)?)$/i;
+
+export function isToolListener(processName: string | null, title: string | null): boolean {
+  if (title && DEBUGGER_PAGE_TITLE.test(title.trim())) return true;
+  return processName !== null && TOOL_PROCESS.test(processName.trim());
+}
+
 /** System ports below 1024 are infrastructure, except the web ones. */
 function isSystemPort(port: number): boolean {
   return port < 1024 && port !== 80 && port !== 443;
@@ -589,6 +604,7 @@ export async function scanMachineApps(
     if (!http && l.loopbackOnly) continue;
     // On a Mac every chat app listens on something; only web pages count there.
     if (!http && probe.platform === "darwin") continue;
+    if (isToolListener(l.process, probeResult?.title ?? null)) continue;
     const known = knownSoftware(l.process ?? "");
     apps.push(
       withDefaults({

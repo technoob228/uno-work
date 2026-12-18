@@ -34,6 +34,7 @@ import { humanTaskQueuePosition } from "../../uno2/botBursts.logic";
 import { describeCron, formatRelativeTime } from "../../uno2/botSchedules.logic";
 import {
   filterHumanTaskLinks,
+  plainHumanTaskLine,
   sanitizeHumanTaskText,
   synthesizeHumanTasks,
   useHumanTaskActions,
@@ -289,7 +290,7 @@ function TaskItemRow(props: {
           botEmoji={item.bot.emoji}
           botProfile={props.botProfile}
           burst={burst}
-          summary={sanitizeHumanTaskText(item.result_line)}
+          summary={plainHumanTaskLine(item.result_line)}
           showBot={props.showBot}
           busy={closeOrCancelBurst.isPending}
           onOpenConversation={props.onOpenConversation}
@@ -309,9 +310,9 @@ function TaskItemRow(props: {
       ? item.needs_from_user.options
       : null;
 
-  const cleanResultLine = sanitizeHumanTaskText(item.result_line);
+  const cleanResultLine = plainHumanTaskLine(item.result_line);
   const cleanResultLinks = filterHumanTaskLinks(item.result_links);
-  const cleanQuestion = sanitizeHumanTaskText(item.needs_from_user?.question);
+  const cleanQuestion = plainHumanTaskLine(item.needs_from_user?.question);
 
   const detailLine = needsYou
     ? cleanQuestion || cleanResultLine || (props.showBot ? item.bot.name : "")
