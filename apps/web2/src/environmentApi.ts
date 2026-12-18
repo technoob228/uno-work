@@ -223,6 +223,8 @@ export function createEnvironmentApi(rpcClient: WsRpcClient): EnvironmentApi {
       providerAccountRemove: (input) => rpcClient.unoComputer.providerAccountRemove(input),
       workSites: () => rpcClient.unoComputer.workSites(),
       workSiteUnpublish: (input) => rpcClient.unoComputer.workSiteUnpublish(input),
+      workSiteAccess: (input) => rpcClient.unoComputer.workSiteAccess(input),
+      workSiteSetAccess: (input) => rpcClient.unoComputer.workSiteSetAccess(input),
       localMetrics: () => rpcClient.unoComputer.localMetrics(),
       resizeOptions: (input) => rpcClient.unoComputer.resizeOptions(input),
       resize: rpcClient.unoComputer.resize,

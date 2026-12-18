@@ -5,7 +5,12 @@
  * the model picker. Nothing switches between accounts by itself: at the limit
  * a chat offers "Continue with <account>", and that button is the only way.
  */
-import type { EnvironmentId, ProviderAuthDriver, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  type EnvironmentId,
+  type ProviderAuthDriver,
+  type ProviderInstanceId,
+} from "@t3tools/contracts";
 import { isSecondAccountInstance } from "@t3tools/shared/planLimitRules";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -119,7 +124,7 @@ function AddAccountDialog({
     setBusy(true);
     try {
       const result = await ensureEnvironmentApi(environmentId).unoComputer.providerAccountAdd({
-        driver,
+        driver: ProviderDriverKind.make(driver),
         name: name.trim(),
       });
       await refreshEnvironmentProviders(environmentId, result.instanceId).catch(() => undefined);

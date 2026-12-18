@@ -1,0 +1,12 @@
+diff --git a/apps/web2/src/components/settings/customHarnessForm.ts b/apps/web2/src/components/settings/customHarnessForm.ts
+--- a/apps/web2/src/components/settings/customHarnessForm.ts
++++ b/apps/web2/src/components/settings/customHarnessForm.ts
+@@ -175,6 +175,8 @@
+     customDirectory: draft.workingDirectory === "custom" ? draft.customDirectory.trim() : "",
+     installCommand: install.ok ? [...install.value] : [],
+     detectCommand: detect.ok ? [...detect.value] : [],
++    limitsCommand: [],
++    limitsUrl: "",
+     models: parseModelsText(draft.modelsText),
+     authMethodId: draft.authMethodId.trim(),
+     icon: cleanHarnessIcon(draft.icon),

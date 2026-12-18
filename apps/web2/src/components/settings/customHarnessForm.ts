@@ -175,6 +175,8 @@ export function buildHarnessInstance(draft: HarnessDraft): BuildHarnessResult {
     customDirectory: draft.workingDirectory === "custom" ? draft.customDirectory.trim() : "",
     installCommand: install.ok ? [...install.value] : [],
     detectCommand: detect.ok ? [...detect.value] : [],
+    limitsCommand: [],
+    limitsUrl: "",
     models: parseModelsText(draft.modelsText),
     authMethodId: draft.authMethodId.trim(),
     icon: cleanHarnessIcon(draft.icon),

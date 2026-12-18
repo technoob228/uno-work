@@ -444,6 +444,8 @@ export interface WsRpcClient {
     >;
     readonly workSites: () => ReturnType<RpcUnaryMethod<typeof WS_METHODS.workSites>>;
     readonly workSiteUnpublish: RpcUnaryMethod<typeof WS_METHODS.workSiteUnpublish>;
+    readonly workSiteAccess: RpcUnaryMethod<typeof WS_METHODS.workSiteAccess>;
+    readonly workSiteSetAccess: RpcUnaryMethod<typeof WS_METHODS.workSiteSetAccess>;
     readonly resizeOptions: (
       input?: RpcInput<typeof WS_METHODS.unoComputerResizeOptions>,
     ) => ReturnType<RpcUnaryMethod<typeof WS_METHODS.unoComputerResizeOptions>>;
@@ -1045,6 +1047,10 @@ export function createWsRpcClient(transport: WsTransport): WsRpcClient {
       workSites: () => transport.request((client) => client[WS_METHODS.workSites]({})),
       workSiteUnpublish: (input) =>
         transport.request((client) => client[WS_METHODS.workSiteUnpublish](input)),
+      workSiteAccess: (input) =>
+        transport.request((client) => client[WS_METHODS.workSiteAccess](input)),
+      workSiteSetAccess: (input) =>
+        transport.request((client) => client[WS_METHODS.workSiteSetAccess](input)),
       localMetrics: () =>
         transport.request((client) => client[WS_METHODS.unoComputerLocalMetrics]({})),
       resizeOptions: (input) =>

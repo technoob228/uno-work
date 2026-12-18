@@ -1,0 +1,35 @@
+diff --git a/apps/web2/src/environmentApi.ts b/apps/web2/src/environmentApi.ts
+--- a/apps/web2/src/environmentApi.ts
++++ b/apps/web2/src/environmentApi.ts
+@@ -223,6 +223,8 @@
+       providerAccountRemove: (input) => rpcClient.unoComputer.providerAccountRemove(input),
+       workSites: () => rpcClient.unoComputer.workSites(),
+       workSiteUnpublish: (input) => rpcClient.unoComputer.workSiteUnpublish(input),
++      workSiteAccess: (input) => rpcClient.unoComputer.workSiteAccess(input),
++      workSiteSetAccess: (input) => rpcClient.unoComputer.workSiteSetAccess(input),
+       localMetrics: () => rpcClient.unoComputer.localMetrics(),
+       resizeOptions: (input) => rpcClient.unoComputer.resizeOptions(input),
+       resize: rpcClient.unoComputer.resize,
+diff --git a/apps/web2/src/rpc/wsRpcClient.ts b/apps/web2/src/rpc/wsRpcClient.ts
+--- a/apps/web2/src/rpc/wsRpcClient.ts
++++ b/apps/web2/src/rpc/wsRpcClient.ts
+@@ -444,6 +444,8 @@
+     >;
+     readonly workSites: () => ReturnType<RpcUnaryMethod<typeof WS_METHODS.workSites>>;
+     readonly workSiteUnpublish: RpcUnaryMethod<typeof WS_METHODS.workSiteUnpublish>;
++    readonly workSiteAccess: RpcUnaryMethod<typeof WS_METHODS.workSiteAccess>;
++    readonly workSiteSetAccess: RpcUnaryMethod<typeof WS_METHODS.workSiteSetAccess>;
+     readonly resizeOptions: (
+       input?: RpcInput<typeof WS_METHODS.unoComputerResizeOptions>,
+     ) => ReturnType<RpcUnaryMethod<typeof WS_METHODS.unoComputerResizeOptions>>;
+@@ -1045,6 +1047,10 @@
+       workSites: () => transport.request((client) => client[WS_METHODS.workSites]({})),
+       workSiteUnpublish: (input) =>
+         transport.request((client) => client[WS_METHODS.workSiteUnpublish](input)),
++      workSiteAccess: (input) =>
++        transport.request((client) => client[WS_METHODS.workSiteAccess](input)),
++      workSiteSetAccess: (input) =>
++        transport.request((client) => client[WS_METHODS.workSiteSetAccess](input)),
+       localMetrics: () =>
+         transport.request((client) => client[WS_METHODS.unoComputerLocalMetrics]({})),
+       resizeOptions: (input) =>
