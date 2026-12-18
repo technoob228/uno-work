@@ -157,7 +157,13 @@ export interface FilesServiceShape {
   readonly publishGeneratedSite: (input: {
     readonly html: string;
     readonly slug: string;
-    readonly password: string;
+    /** A random password (opened by a key link), or… */
+    readonly password?: string;
+    /** …only these people, signed in with Uno by email (no password, no key link). */
+    readonly people?: {
+      readonly emails: ReadonlyArray<string>;
+      readonly domains: ReadonlyArray<string>;
+    };
     readonly fallbackSlug?: string;
   }) => Effect.Effect<FilesPublishSiteResult, FilesError>;
   /** Owner download route: a file path resolved inside the root. */
@@ -468,6 +474,8 @@ export const makeFilesService = (
               slug: input.slug,
               password: input.password,
               ipAllowlist: input.ipAllowlist,
+              accessEmails: input.accessEmails,
+              accessDomains: input.accessDomains,
               apiKey,
             }),
           "Publishing didn't work.",
@@ -478,6 +486,7 @@ export const makeFilesService = (
           bytes: result.sizeBytes,
           password: result.hasPassword === true,
           ipAllowlist: result.ipAllowlist?.length ?? 0,
+          people: result.access?.mode === "people",
         });
         return result;
       });
@@ -498,7 +507,14 @@ export const makeFilesService = (
             const page = nodePath.join(folder, "index.html");
             await fsPromises.writeFile(page, input.html, { mode: 0o600 });
             const publish = (slug: string) =>
-              publishToUnoHosting({ path: page, slug, password: input.password, apiKey });
+              publishToUnoHosting({
+                path: page,
+                slug,
+                password: input.password,
+                accessEmails: input.people?.emails,
+                accessDomains: input.people?.domains,
+                apiKey,
+              });
             try {
               return await publish(input.slug);
             } catch (error) {

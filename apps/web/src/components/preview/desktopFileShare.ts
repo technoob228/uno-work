@@ -33,6 +33,17 @@ export function desktopWouldDropPassword(
   return Boolean(password) && bridge.sharePassword !== true;
 }
 
+/** A link for listed people, but the desktop app is too old to pass the list on (pure, for tests). */
+export function desktopWouldDropPeople(
+  input: { readonly emails?: ReadonlyArray<string>; readonly domains?: ReadonlyArray<string> },
+  bridge: { readonly sharePeople?: boolean },
+): boolean {
+  return (
+    ((input.emails?.length ?? 0) > 0 || (input.domains?.length ?? 0) > 0) &&
+    bridge.sharePeople !== true
+  );
+}
+
 /** The desktop app's uploader for a file on this computer, or null (the daemon does it). */
 export function desktopShareLocalFile(environmentId: EnvironmentId | null): ShareLocalFile | null {
   const drive = typeof window === "undefined" ? undefined : window.desktopBridge?.unoDrive;
@@ -46,5 +57,7 @@ export function desktopShareLocalFile(environmentId: EnvironmentId | null): Shar
     // An app before 0.0.195 would drop the password and make an open link.
     desktopWouldDropPassword(input.password, drive)
       ? { ok: false, error: "Update Uno Work to share Cloud storage links with a password." }
-      : drive.shareLocalFile(input);
+      : desktopWouldDropPeople(input, drive)
+        ? { ok: false, error: "Update Uno Work to share with specific people." }
+        : drive.shareLocalFile(input);
 }

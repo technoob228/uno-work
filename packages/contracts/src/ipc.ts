@@ -307,6 +307,9 @@ import type {
   UnoMachineAppActionInput,
   UnoMachineApps,
   UnoWorkSites,
+  UnoWorkSiteAccess,
+  UnoWorkSiteAccessInput,
+  UnoWorkSiteSetAccessInput,
   UnoWorkSiteUnpublishInput,
   UnoWorkSiteUnpublishResult,
 } from "./unoComputer.ts";
@@ -676,10 +679,28 @@ export interface DesktopUnoDriveShareFileInput {
   expiresInHours?: number;
   /** The visitor enters it before the file opens; absent = no password. */
   password?: string;
+  /** Only these people open it (Uno sign-in by email); not with a password. */
+  emails?: ReadonlyArray<string>;
+  /** Everyone with an email at these company domains. */
+  domains?: ReadonlyArray<string>;
 }
 
 export type DesktopUnoDriveShareFileResult =
-  | { ok: true; key: string; url: string; expiresAt: string | null }
+  | {
+      ok: true;
+      key: string;
+      url: string;
+      expiresAt: string | null;
+      /** The link's id (Uno Drive → Shared links); absent from older apps. */
+      id?: number;
+      /**
+       * Who opens it, as the console answered. "Only these people" is shown
+       * only when this says `people` (absent: an older app or console).
+       */
+      access?: "link" | "password" | "people";
+      emails?: ReadonlyArray<string>;
+      domains?: ReadonlyArray<string>;
+    }
   | { ok: false; error: string };
 
 export interface DesktopUnoDriveBridge {
@@ -687,6 +708,8 @@ export interface DesktopUnoDriveBridge {
   shareLocalFile: (input: DesktopUnoDriveShareFileInput) => Promise<DesktopUnoDriveShareFileResult>;
   /** This app passes `password` on (0.0.195+); older ones would drop it. */
   readonly sharePassword?: boolean;
+  /** This app passes `emails` / `domains` on (share-people, 18.12); older ones would drop them. */
+  readonly sharePeople?: boolean;
 }
 
 /** What the desktop app knows about Uno's helper on this computer (`~/.uno-connect`). */
@@ -1272,6 +1295,10 @@ export interface EnvironmentApi {
     workSites: () => Promise<UnoWorkSites>;
     /** Take one of the person's sites off the internet (their click, with a confirm). */
     workSiteUnpublish: (input: UnoWorkSiteUnpublishInput) => Promise<UnoWorkSiteUnpublishResult>;
+    /** Who can open a site: everyone, by password, or listed people. */
+    workSiteAccess: (input: UnoWorkSiteAccessInput) => Promise<UnoWorkSiteAccess>;
+    /** Open a site only to listed people, change them, or open it to all (`remove`). */
+    workSiteSetAccess: (input: UnoWorkSiteSetAccessInput) => Promise<UnoWorkSiteAccess>;
     localMetrics: () => Promise<UnoComputerLocalMetrics>;
     resizeOptions: (input?: UnoComputerTargetInput) => Promise<UnoComputerResizeOptions>;
     resize: (input: UnoComputerResizeInput) => Promise<UnoComputerResizeResult>;

@@ -15,6 +15,7 @@ import fsPromises from "node:fs/promises";
 import nodePath from "node:path";
 
 import type { FilesPublishSiteResult } from "@t3tools/contracts";
+import { parseShareAccessMode, sharePeopleErrorMessage } from "@t3tools/shared/sharePeople";
 
 import { controlPlaneBaseUrl } from "../workspaceRegistry/unoCloudParse.ts";
 import { FilesPathError } from "./filesPaths.ts";
@@ -217,6 +218,13 @@ interface DeployResponse {
   readonly left_out?: number;
   readonly has_password?: boolean;
   readonly ip_allowlist?: ReadonlyArray<string>;
+  /** fishcode share-people (18.12): who can open the site. */
+  readonly access?: {
+    readonly mode?: string;
+    readonly emails?: ReadonlyArray<string>;
+    readonly domains?: ReadonlyArray<string>;
+  };
+  readonly access_mode?: string;
   readonly tool?: string;
   readonly error?: string;
   readonly message?: string;
@@ -279,6 +287,11 @@ function deployErrorMessage(status: number, body: DeployResponse | null): string
   if (status === 403) {
     return "This computer isn't allowed to publish sites yet. Reopen it from the Uno console to refresh its access, then try again.";
   }
+  // A password on a site open to listed people (fishcode share-people): a
+  // 409 too, but the site is the person's own — not a name that is taken.
+  if (code === "PEOPLE_ACCESS_ON") {
+    return "This site opens only for a list of people, so it takes no password: nothing was published. Publish it without a password (the list stays), or switch the site from its people to a password first.";
+  }
   if (status === 409 || code === "SLUG_ERROR") {
     return "That site name is taken. Pick another one.";
   }
@@ -301,6 +314,8 @@ function deployErrorMessage(status: number, body: DeployResponse | null): string
   if (code === INTERRUPTED) {
     return "Uno Hosting restarted while publishing this site and it didn't go live. Publish it again.";
   }
+  const people = sharePeopleErrorMessage(code, body?.message ?? "");
+  if (people !== null) return people;
   return body?.message ?? `Uno Hosting answered ${status}.`;
 }
 
@@ -476,6 +491,9 @@ export async function publishToUnoHosting(input: {
   readonly password?: string | undefined;
   /** Only these IPs/CIDRs may open it: sent with the upload. */
   readonly ipAllowlist?: ReadonlyArray<string> | undefined;
+  /** Only these people (Uno sign-in by email) may open it: sent with the upload. */
+  readonly accessEmails?: ReadonlyArray<string> | undefined;
+  readonly accessDomains?: ReadonlyArray<string> | undefined;
   readonly apiKey: string;
   readonly baseUrl?: string;
   readonly fetchImpl?: typeof fetch;
@@ -518,6 +536,15 @@ export async function publishToUnoHosting(input: {
     throw new FilesPathError("invalid_name", "A site password is 10–128 characters.");
   }
   const ipAllowlist = (input.ipAllowlist ?? []).map((entry) => entry.trim()).filter(Boolean);
+  const accessEmails = (input.accessEmails ?? []).map((entry) => entry.trim()).filter(Boolean);
+  const accessDomains = (input.accessDomains ?? []).map((entry) => entry.trim()).filter(Boolean);
+  const people = accessEmails.length > 0 || accessDomains.length > 0;
+  if (people && password.length > 0) {
+    throw new FilesPathError(
+      "invalid_name",
+      "A site opens by a password or for a list of people, not both.",
+    );
+  }
 
   const form = new FormData();
   form.append("slug", slug);
@@ -525,6 +552,8 @@ export async function publishToUnoHosting(input: {
   // new files) is served, so a protected site is never open for a moment.
   if (password.length > 0) form.append("password", password);
   if (ipAllowlist.length > 0) form.append("ip_allowlist", ipAllowlist.join(","));
+  if (accessEmails.length > 0) form.append("access_emails", accessEmails.join(","));
+  if (accessDomains.length > 0) form.append("access_domains", accessDomains.join(","));
   form.append("async", "1");
   for (const file of files) {
     const bytes = await fsPromises.readFile(file.absolutePath);
@@ -582,5 +611,24 @@ export async function publishToUnoHosting(input: {
         ? { hasPassword: body.has_password }
         : {}),
     ...(allowlist !== undefined && allowlist.length > 0 ? { ipAllowlist: [...allowlist] } : {}),
+    ...deployAccess(body),
+  };
+}
+
+/**
+ * Who can open the site as hosting answered — its lists, never the ones that
+ * were sent (a list hosting didn't echo stays empty, and the caller reads the
+ * site's access back before saying who opens it). No `access` in the answer
+ * (a console before share-people): absent.
+ */
+function deployAccess(body: DeployResponse | null): Pick<FilesPublishSiteResult, "access"> {
+  const mode = parseShareAccessMode(body?.access?.mode ?? body?.access_mode);
+  if (mode === null) return {};
+  return {
+    access: {
+      mode,
+      emails: [...(body?.access?.emails ?? [])],
+      domains: [...(body?.access?.domains ?? [])],
+    },
   };
 }

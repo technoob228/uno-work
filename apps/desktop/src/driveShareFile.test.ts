@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   contentTypeFor,
+  handleDriveShareFileIpc,
   isUploadAddress,
   shareablePathProblem,
   shareLocalFileViaDrive,
@@ -35,6 +36,9 @@ function deps(overrides: Partial<DriveShareFileDeps> = {}) {
         };
       }
       return { status: 404, body: null };
+    },
+    revokeShare: async (id) => {
+      calls.push({ method: "DELETE", path: `/api/v1/drive/shares/${id}` });
     },
     inspect: async (path) => ({ realPath: path, isFile: true, size: 1234 }),
     upload: async (input) => {
@@ -94,6 +98,7 @@ describe("shareLocalFileViaDrive", () => {
       key: "Shared/report.pdf",
       url: "https://console.uno4.dev/d/tok",
       expiresAt: expect.stringContaining("2026-10-23"),
+      id: 7,
     });
     expect(calls).toEqual([
       { method: "POST", path: "/api/v1/drive/upload-link", body: { folder: "Shared" } },
@@ -238,5 +243,94 @@ describe("shareLocalFileViaDrive", () => {
   it("guesses a content type hint", () => {
     expect(contentTypeFor("Deck.PPTX")).toContain("presentationml");
     expect(contentTypeFor("noext")).toBe("application/octet-stream");
+  });
+});
+
+describe("handleDriveShareFileIpc (share-people)", () => {
+  const path = Path.join(HOME, "Documents", "report.pdf");
+  /** A console that answers the share with this access; records every call. */
+  function console_(answer: Record<string, unknown>) {
+    const made = deps({
+      accountRequest: async (input) => {
+        made.calls.push(input);
+        if (input.path === "/api/v1/drive/upload-link") {
+          return { status: 200, body: { url: UPLOAD } };
+        }
+        return {
+          status: 201,
+          body: {
+            id: 7,
+            key: "Shared/report.pdf",
+            url: "https://console.uno4.dev/d/tok",
+            ...answer,
+          },
+        };
+      },
+    });
+    return made;
+  }
+
+  it("passes emails and domains from the window on and returns the console's access", async () => {
+    const made = console_({ access: "people", emails: ["ana@acme.com"], domains: ["acme.com"] });
+    const result = await handleDriveShareFileIpc(made.value, {
+      path,
+      expiresInHours: 24,
+      emails: ["Ana@Acme.com"],
+      domains: ["acme.com"],
+    });
+    expect(result).toEqual({
+      ok: true,
+      key: "Shared/report.pdf",
+      url: "https://console.uno4.dev/d/tok",
+      expiresAt: null,
+      id: 7,
+      access: "people",
+      emails: ["ana@acme.com"],
+      domains: ["acme.com"],
+    });
+    const share = made.calls.find((call) => call.path === "/api/v1/drive/shares");
+    expect(share?.body).toMatchObject({
+      expires_in_hours: 24,
+      emails: ["ana@acme.com"],
+      domains: ["acme.com"],
+    });
+  });
+
+  it("revokes a link the console didn't limit to the people and says so", async () => {
+    const made = console_({ access: "link" });
+    const result = await handleDriveShareFileIpc(made.value, { path, emails: ["ana@acme.com"] });
+    expect(result).toEqual({ ok: false, error: expect.stringContaining("specific people") });
+    expect(made.calls).toContainEqual({ method: "DELETE", path: "/api/v1/drive/shares/7" });
+
+    // An older console says nothing about access: the same.
+    const old = console_({});
+    expect(await handleDriveShareFileIpc(old.value, { path, emails: ["ana@acme.com"] })).toEqual({
+      ok: false,
+      error: expect.stringContaining("specific people"),
+    });
+    expect(old.calls).toContainEqual({ method: "DELETE", path: "/api/v1/drive/shares/7" });
+  });
+
+  it("refuses unreadable lists before uploading anything", async () => {
+    const made = console_({ access: "people" });
+    for (const bad of [{ emails: "ana@acme.com" }, { domains: [1] }, { emails: [null] }]) {
+      expect(await handleDriveShareFileIpc(made.value, { path, ...bad })).toEqual({
+        ok: false,
+        error: expect.stringContaining("list of people"),
+      });
+    }
+    expect(made.calls).toEqual([]);
+    expect(made.uploads).toEqual([]);
+    expect(await handleDriveShareFileIpc(made.value, null)).toEqual({
+      ok: false,
+      error: "No file to share.",
+    });
+  });
+
+  it("without people the link is as before", async () => {
+    const made = console_({ access: "link" });
+    const result = await handleDriveShareFileIpc(made.value, { path });
+    expect(result).toMatchObject({ ok: true, access: "link" });
+    expect(made.calls.some((call) => call.method === "DELETE")).toBe(false);
   });
 });

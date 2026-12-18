@@ -348,6 +348,25 @@ export function answerFileRpc(machine: DemoMachine, body: NormalizedWsRpcRequest
           downloadLimitBytes: 50_000_000,
         },
       };
+    case WS_METHODS.filesDriveRecent:
+      // A few files to share from Uno Drive → Recent (share-people shots).
+      return {
+        smart: false,
+        files: [
+          {
+            key: "Shared/q4-pitch-acme.pdf",
+            name: "q4-pitch-acme.pdf",
+            size: 2_480_000,
+            modifiedAt: iso(-3_600_000),
+          },
+          {
+            key: "Reports/october.md",
+            name: "october.md",
+            size: 18_400,
+            modifiedAt: iso(-86_400_000),
+          },
+        ],
+      };
     case WS_METHODS.filesCloudState:
       return {
         available: true,
@@ -390,6 +409,10 @@ export function answerFileRpc(machine: DemoMachine, body: NormalizedWsRpcRequest
         createdVia: "app",
         createdAt: iso(0),
         hasPassword: typeof body.password === "string" && body.password !== "",
+        ...((Array.isArray(body.emails) && body.emails.length > 0) ||
+        (Array.isArray(body.domains) && body.domains.length > 0)
+          ? { access: "people", emails: body.emails ?? [], domains: body.domains ?? [] }
+          : {}),
       }));
     default:
       return undefined;

@@ -10,6 +10,7 @@ import type {
   FilesDriveTelegramChat,
 } from "@t3tools/contracts";
 
+import { sharePeopleErrorMessage } from "./sharePeople.ts";
 import { controlPlaneErrorStatus } from "./unoCloud.ts";
 
 type Json = Record<string, unknown>;
@@ -133,7 +134,19 @@ export function parseDriveShare(raw: unknown): FilesDriveShare {
     createdVia: str(record["created_via"]) || "app",
     createdAt: dateOrNull(record["created_at"]),
     hasPassword: record["has_password"] === true,
+    ...driveShareAccess(record),
   };
+}
+
+/** share-people (18.12): `access` and its lists; absent from an older console. */
+function driveShareAccess(record: Record<string, unknown>): Partial<FilesDriveShare> {
+  const access = record["access"];
+  if (access !== "link" && access !== "password" && access !== "people") return {};
+  const list = (value: unknown) =>
+    Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+  return access === "people"
+    ? { access, emails: list(record["emails"]), domains: list(record["domains"]) }
+    : { access };
 }
 
 /** The console's `{"error": CODE, "detail": "…"}` out of a ControlPlaneHttpError message. */
@@ -162,6 +175,8 @@ export function describeDriveError(cause: unknown): string {
   if (code === "NOT_FOUND") return "That file or link doesn't exist anymore.";
   if (code === "INVALID_KEY") return "That file name isn't valid.";
   if (code === "INVALID_PASSWORD") return "The password must be 4 to 72 characters.";
+  const people = sharePeopleErrorMessage(code, detail);
+  if (people !== null) return people;
   if (status === 401)
     return "The Uno console didn't accept this computer's key. Reconnect it in Settings.";
   if (status === 403) return "This computer's key isn't allowed to use Cloud storage.";

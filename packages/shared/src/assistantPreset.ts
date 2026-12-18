@@ -291,6 +291,7 @@ const OUTWARD_TOOLS: Readonly<Record<string, AsksFirstCategory>> = {
   site_open_link: "sites",
   site_unpublish: "sites",
   site_set_password: "sites",
+  site_set_access: "sites",
   site_forms_set: "sites",
   app_deploy: "internet",
   app_show_on_internet: "internet",

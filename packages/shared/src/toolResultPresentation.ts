@@ -362,6 +362,24 @@ function named(prefix: string, name: string | undefined, fallback: string): stri
   return name ? `${prefix} ${name}` : fallback;
 }
 
+const listed = (args: Readonly<Record<string, unknown>>, key: string) =>
+  Array.isArray(args[key]) && (args[key] as unknown[]).length > 0;
+
+/**
+ * `site_set_access` by what the call did (review 18.12): open to everyone,
+ * people added, people taken off, the list replaced, or only a look.
+ */
+function siteAccessPrefix(args: Readonly<Record<string, unknown>>): string {
+  if (args["everyone"] === true || args["remove"] === true) return "Opened to everyone: site";
+  if (listed(args, "emails") || listed(args, "domains")) return "Set the list of people for site";
+  const adds = listed(args, "add");
+  const removes = listed(args, "remove");
+  if (adds && removes) return "Changed who can open site";
+  if (adds) return "Added people to site";
+  if (removes) return "Removed people from site";
+  return "Checked who can open site";
+}
+
 const appName = (context: LabelContext) =>
   text(context.result, "name") ?? text(context.args, "name", "appId", "id");
 const siteName = (context: LabelContext) =>
@@ -715,6 +733,11 @@ const UNO_WORK_TOOL_LABELS: Readonly<Record<string, ToolLabels>> = {
         "Changed the site password",
       ),
     "The site password wasn't changed",
+  ],
+  site_set_access: [
+    "Changing who can open the site…",
+    (c) => named(siteAccessPrefix(c.args), text(c.args, "slug"), "Changed who can open the site"),
+    "Who can open the site wasn't changed",
   ],
   site_open_link: [
     "Making a link to the site…",

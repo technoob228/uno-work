@@ -91,6 +91,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   unoDrive: {
     shareLocalFile: (input) => ipcRenderer.invoke(UNO_DRIVE_SHARE_FILE_CHANNEL, input),
     sharePassword: true,
+    sharePeople: true,
   },
   // Computers lifecycle: this computer becomes one of the person's computers.
   connectHelper: {

@@ -422,3 +422,37 @@ describe("describeToolActivity", () => {
     ).toBeUndefined();
   });
 });
+
+describe("site_set_access lines say what the call did (review 18.12)", () => {
+  const line = (rawInput: Record<string, unknown>) => {
+    const text = wrapped("mcp__uno_work__site_set_access", JSON.stringify({ result: "{}" }));
+    return describeToolActivity({
+      summary: "Tool",
+      kind: "tool.completed",
+      payload: {
+        itemType: "dynamic_tool_call",
+        detail: text.slice(0, 300),
+        data: {
+          toolCallId: "tc-access",
+          kind: "other",
+          rawInput,
+          rawOutput: text,
+          content: [{ type: "content", content: { type: "text", text } }],
+        },
+      },
+    })?.label;
+  };
+
+  it.each([
+    [{ slug: "deck", everyone: true }, "Opened to everyone: site deck"],
+    [{ slug: "deck", add: ["bob@acme.com"] }, "Added people to site deck"],
+    [{ slug: "deck", remove: ["bob@acme.com"] }, "Removed people from site deck"],
+    [
+      { slug: "deck", emails: ["ana@acme.com"], replace: true },
+      "Set the list of people for site deck",
+    ],
+    [{ slug: "deck" }, "Checked who can open site deck"],
+  ])("%j → %s", (rawInput, label) => {
+    expect(line(rawInput)).toBe(label);
+  });
+});

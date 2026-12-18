@@ -23,9 +23,10 @@ import {
   LockIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
+import { FileSharePopover } from "../preview/FileSharePopover";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import {
@@ -342,6 +343,9 @@ export function ShareDialog({
   // The last link made with a password, so both can be copied together —
   // the password isn't kept anywhere else once the form resets.
   const [justCreated, setJustCreated] = useState<{ url: string; password: string } | null>(null);
+  // "Only specific people" goes through Uno Drive (the panel's share popover, 18.12).
+  const [peopleOpen, setPeopleOpen] = useState(false);
+  const peopleAnchor = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (open) {
       setAccess("view");
@@ -536,7 +540,31 @@ export function ShareDialog({
             {create.error ? (
               <p className="text-xs text-destructive">{errorText(create.error)}</p>
             ) : null}
+            {isFolder ? null : (
+              <button
+                ref={peopleAnchor}
+                type="button"
+                data-testid="share-specific-people"
+                onClick={() => setPeopleOpen(true)}
+                className="self-start text-left text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+              >
+                Only for specific people? Share a Cloud storage copy by email or company domain
+              </button>
+            )}
           </section>
+          {isFolder ? null : (
+            <FileSharePopover
+              open={peopleOpen}
+              onOpenChange={setPeopleOpen}
+              anchor={peopleAnchor.current}
+              environmentId={environmentId}
+              path={entry.path}
+              name={entry.name}
+              route="cloud-copy"
+              computerName="This computer"
+              initialAudience="people"
+            />
+          )}
 
           {canPublish ? <PublishSection environmentId={environmentId} entry={entry} /> : null}
         </DialogPanel>

@@ -274,6 +274,13 @@ export const FilesPublishSiteInput = Schema.Struct({
   password: Schema.optional(Schema.String.check(Schema.isMinLength(10), Schema.isMaxLength(128))),
   /** Only these IPs or networks (CIDR) may open the site. Sent with the upload. */
   ipAllowlist: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /**
+   * Only these people may open it (they sign in with Uno by that email): the
+   * addresses and company domains (`acme.com`). Sent with the upload; not
+   * together with `password`.
+   */
+  accessEmails: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  accessDomains: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
 });
 export type FilesPublishSiteInput = typeof FilesPublishSiteInput.Type;
 
@@ -297,6 +304,14 @@ export const FilesPublishSiteResult = Schema.Struct({
   hasPassword: Schema.optional(Schema.Boolean),
   /** The networks that may open the site, when it is limited to some. */
   ipAllowlist: Schema.optional(Schema.Array(Schema.String)),
+  /** Only the listed people open it (as Uno Hosting answered or as asked). */
+  access: Schema.optional(
+    Schema.Struct({
+      mode: Schema.Literals(["public", "password", "people"]),
+      emails: Schema.Array(Schema.String),
+      domains: Schema.Array(Schema.String),
+    }),
+  ),
 });
 export type FilesPublishSiteResult = typeof FilesPublishSiteResult.Type;
 
@@ -613,6 +628,14 @@ export const FilesDriveShare = Schema.Struct({
   createdAt: Schema.NullOr(Schema.String),
   /** The link asks for a password (the console keeps only its hash). */
   hasPassword: Schema.Boolean,
+  /**
+   * Who opens it: anyone with the link, with its password, or only the listed
+   * people (signed in with Uno by that email). Absent: an older console (link
+   * or password, by `hasPassword`).
+   */
+  access: Schema.optional(Schema.Literals(["link", "password", "people"])),
+  emails: Schema.optional(Schema.Array(Schema.String)),
+  domains: Schema.optional(Schema.Array(Schema.String)),
 });
 export type FilesDriveShare = typeof FilesDriveShare.Type;
 
@@ -622,6 +645,10 @@ export const FilesDriveShareCreateInput = Schema.Struct({
   expiresInHours: Schema.optional(NonNegativeInt),
   /** The visitor enters it before the file opens (4–72 bytes); absent = none. */
   password: Schema.optional(Schema.String),
+  /** Only these people open it (Uno sign-in by email); not together with `password`. */
+  emails: Schema.optional(Schema.Array(Schema.String)),
+  /** Everyone with an email at these company domains (`acme.com`). */
+  domains: Schema.optional(Schema.Array(Schema.String)),
 });
 export type FilesDriveShareCreateInput = typeof FilesDriveShareCreateInput.Type;
 

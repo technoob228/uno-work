@@ -1,8 +1,10 @@
 /**
  * Who can open a site, the same pill everywhere a site is listed: "Live"
- * (anyone with the link) or "Password" with a lock.
+ * (anyone with the link), "Password" with a lock, or "People" (only the
+ * listed emails and company domains; the tooltip says who).
  */
-import { LockIcon } from "lucide-react";
+import type { UnoWorkSite } from "@t3tools/contracts";
+import { LockIcon, UsersIcon } from "lucide-react";
 
 import { cn } from "../../lib/utils";
 import { siteStatus, siteStatusTitle } from "./sitesModel";
@@ -11,7 +13,7 @@ export function SiteStatusPill({
   site,
   className,
 }: {
-  site: { readonly hasPassword: boolean };
+  site: { readonly hasPassword: boolean; readonly access?: UnoWorkSite["access"] };
   className?: string;
 }) {
   const status = siteStatus(site);
@@ -27,7 +29,11 @@ export function SiteStatusPill({
         className,
       )}
     >
-      {status.locked ? <LockIcon className="size-3 shrink-0" /> : null}
+      {status.label === "People" ? (
+        <UsersIcon className="size-3 shrink-0" />
+      ) : status.locked ? (
+        <LockIcon className="size-3 shrink-0" />
+      ) : null}
       {status.label}
     </span>
   );

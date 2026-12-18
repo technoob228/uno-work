@@ -114,7 +114,7 @@ import {
 } from "./credentialsAccountSync.ts";
 import { ServerRuntimeStartup } from "./serverRuntimeStartup.ts";
 import { redactServerSettingsForClient, ServerSettingsService } from "./serverSettings.ts";
-import { listWorkSites, unpublishWorkSite } from "./sites/workSites.ts";
+import { listWorkSites, unpublishWorkSite, workSiteAccess } from "./sites/workSites.ts";
 import {
   PersonalAiRequestError,
   fetchPersonalAiModels,
@@ -2217,6 +2217,35 @@ const makeWsRpcLayer = (
               Effect.flatMap((settings) =>
                 Effect.promise(() =>
                   unpublishWorkSite(settings, input.slug, { home: os.homedir() }),
+                ),
+              ),
+              Effect.mapError((cause) => new UnoCloudRpcError({ message: String(cause) })),
+            ),
+            { "rpc.aggregate": "uno-cloud" },
+          ),
+        [WS_METHODS.workSiteAccess]: (input) =>
+          observeRpcEffect(
+            WS_METHODS.workSiteAccess,
+            serverSettings.getSettings.pipe(
+              Effect.flatMap((settings) =>
+                Effect.promise(() => workSiteAccess(settings, input.slug)),
+              ),
+              Effect.mapError((cause) => new UnoCloudRpcError({ message: String(cause) })),
+            ),
+            { "rpc.aggregate": "uno-cloud" },
+          ),
+        [WS_METHODS.workSiteSetAccess]: (input) =>
+          observeRpcEffect(
+            WS_METHODS.workSiteSetAccess,
+            serverSettings.getSettings.pipe(
+              Effect.flatMap((settings) =>
+                Effect.promise(() =>
+                  workSiteAccess(settings, input.slug, {
+                    emails: input.emails,
+                    domains: input.domains,
+                    remove: input.remove,
+                    add: input.add,
+                  }),
                 ),
               ),
               Effect.mapError((cause) => new UnoCloudRpcError({ message: String(cause) })),

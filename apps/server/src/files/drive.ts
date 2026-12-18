@@ -19,6 +19,8 @@ import type {
   FilesDriveTelegramLink,
 } from "@t3tools/contracts";
 
+import { normalizeSharePeople } from "@t3tools/shared/sharePeople";
+
 import { fetchControlPlaneJson } from "../workspaceRegistry/unoCloudParse.ts";
 import {
   describeDriveError,
@@ -100,11 +102,27 @@ export async function driveShareCreate(
     readonly expiresInHours?: number | undefined;
     readonly via?: "app" | "agent";
     readonly password?: string | undefined;
+    /** Only these people (Uno sign-in by email); not with a password. */
+    readonly emails?: ReadonlyArray<string> | undefined;
+    readonly domains?: ReadonlyArray<string> | undefined;
   },
 ): Promise<FilesDriveShare> {
   const password = input.password ?? "";
   if (password !== "" && !validDriveSharePassword(password)) {
     throw new CloudError("The password must be 4 to 72 characters.");
+  }
+  const askedPeople = (input.emails?.length ?? 0) > 0 || (input.domains?.length ?? 0) > 0;
+  let people: { emails: ReadonlyArray<string>; domains: ReadonlyArray<string> } | null = null;
+  if (askedPeople) {
+    if (password !== "") {
+      throw new CloudError("A link opens by a password or for a list of people, not both.");
+    }
+    const checked = normalizeSharePeople({
+      emails: input.emails ?? [],
+      domains: input.domains ?? [],
+    });
+    if (!checked.ok) throw new CloudError(checked.problem);
+    people = checked.people;
   }
   const share = parseDriveShare(
     await call(deps, "/api/v1/drive/shares", {
@@ -114,16 +132,24 @@ export async function driveShareCreate(
         expires_in_hours: input.expiresInHours ?? 0,
         via: input.via ?? "app",
         ...(password !== "" ? { password } : {}),
+        ...(people ? { emails: people.emails, domains: people.domains } : {}),
       }),
     }),
   );
   if (!share.url) throw new CloudError("The console didn't return a link.");
-  // An older console ignores the password: don't hand out an open link (its
-  // address is never shown again, so nobody can use it).
-  if (password !== "" && !share.hasPassword) {
-    throw new CloudError(
-      "Uno can't protect Cloud storage links with a password yet. Try again later.",
-    );
+  // "Only these people" / "with a password" is said only when the console
+  // answers so. An older console ignores the list or the password: that link
+  // would open for anyone, so it is taken back at once (its address was never
+  // shown) and the call fails.
+  const unprotected =
+    people && share.access !== "people"
+      ? "Uno can't limit Cloud storage links to specific people yet. Try again later."
+      : password !== "" && !share.hasPassword
+        ? "Uno can't protect Cloud storage links with a password yet. Try again later."
+        : null;
+  if (unprotected !== null) {
+    if (share.id > 0) await driveShareRevoke(deps, share.id).catch(() => undefined);
+    throw new CloudError(unprotected);
   }
   return share;
 }

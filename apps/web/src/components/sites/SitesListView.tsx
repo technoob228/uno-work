@@ -7,7 +7,8 @@
  * - Sites: the person's sites on Uno Hosting, read by this computer's daemon
  *   (`uno.sites.list`, the console's `/api/v1/work/sites` with the machine's
  *   token), so it works on the computer's direct address too. Each site: its
- *   address, who can open it ("Live" or "Password" with a lock), Open, Copy
+ *   address, who can open it ("Live", "Password" or "People" — a click on it
+ *   changes that, SiteAccessDialog), Open, Copy
  *   link, "Change with Uno", "Made in chat …" (one click back to the chat that published
  *   it, when it was made on this computer) and Unpublish (asks first; the
  *   person's own Uno session takes it down — `unpublishSite.ts`).
@@ -55,6 +56,7 @@ import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SiteAccessDialog } from "./SiteAccessDialog";
 import { SiteStatusPill } from "./SiteStatusPill";
 import { unpublishSite } from "./unpublishSite";
 import { useWorkSites } from "./useWorkSites";
@@ -188,6 +190,7 @@ function SitesList({
   const madeInTitle = (row: SiteRow): string | null =>
     row.madeIn ? threadTitles[row.madeIn.threadId] || row.madeIn.title || "Chat" : null;
   const [confirming, setConfirming] = useState<SiteRow | null>(null);
+  const [accessOf, setAccessOf] = useState<SiteRow | null>(null);
   const unpublish = useMutation({
     mutationFn: (row: SiteRow) => unpublishSite(environmentId, row.slug),
     onSuccess: (result, row) => {
@@ -278,10 +281,19 @@ function SitesList({
                 : null
             }
             onChange={() => void launchers.sendToUno(changeSitePrompt(row))}
+            onAccess={() => setAccessOf(row)}
             onUnpublish={() => setConfirming(row)}
           />
         ))}
       </ul>
+      <SiteAccessDialog
+        environmentId={environmentId}
+        site={accessOf}
+        onOpenChange={(open) => {
+          if (!open) setAccessOf(null);
+        }}
+        onAskUno={(prompt) => void launchers.sendToUno(prompt)}
+      />
       <Dialog
         open={confirming !== null}
         onOpenChange={(open) => {
@@ -326,6 +338,7 @@ function SiteItem({
   madeInTitle,
   onOpenChat,
   onChange,
+  onAccess,
   onUnpublish,
 }: {
   row: SiteRow;
@@ -334,6 +347,8 @@ function SiteItem({
   /** Opens that chat; null when the chat is gone (the line stays as text). */
   onOpenChat: (() => void) | null;
   onChange: () => void;
+  /** "Who can open": everyone, password or listed people. */
+  onAccess: () => void;
   onUnpublish: () => void;
 }) {
   const subline = siteSubline(row);
@@ -373,7 +388,16 @@ function SiteItem({
           )
         ) : null}
       </div>
-      <SiteStatusPill site={row} />
+      {/* The pill says who can open it; a click changes that (18.12). */}
+      <button
+        type="button"
+        onClick={onAccess}
+        aria-label={`Who can open ${row.host}`}
+        data-testid="site-access"
+        className="shrink-0 cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring hover:opacity-80"
+      >
+        <SiteStatusPill site={row} />
+      </button>
       {/* C5: where the site's form entries are — the console's Forms tab, a new tab. */}
       <Button
         size="xs"

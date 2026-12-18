@@ -1336,6 +1336,29 @@ describe("telling and showing", () => {
     }
   });
 
+  it("a site for listed people opens in the panel by its address: no key link, no error (18.12)", async () => {
+    const sites = {
+      deploys: [
+        // A console with share-people: the list says who opens it; no password.
+        { slug: "team-site", has_password: false, access: { mode: "people", emails_count: 2 } },
+        // Even if an older field said "password", people wins: no key link for it.
+        { slug: "mixed", has_password: true, access: { mode: "people", emails_count: 1 } },
+      ],
+    };
+    const { deps, recorded } = makeDeps({
+      console: (request) =>
+        request.path.endsWith("/open-link")
+          ? { status: 409, body: { error: "PEOPLE_ACCESS_ON" } }
+          : { status: 200, body: sites },
+    });
+    for (const url of ["https://team-site.uno4.me/", "https://mixed.uno4.me/"]) {
+      const result = await run("open_in_panel", deps, { url });
+      expect(result._tag, url).toBe("Success");
+      expect(recorded.bridge.at(-1)).toMatchObject({ body: { url } });
+    }
+    expect(recorded.console.some((request) => request.path.endsWith("/open-link"))).toBe(false);
+  });
+
   it("opens an app of this computer by its id", async () => {
     const { deps, recorded } = makeDeps();
     const result = await run("open_in_panel", deps, { appId: "notes", path: "/widget" });
@@ -2204,6 +2227,10 @@ describe("sites: password and forms", () => {
           deploys: [
             { slug: "team-site", has_password: true, url: "https://team-site.uno4.me" },
             { slug: "no-url" },
+            {
+              slug: "acme-deck",
+              access: { mode: "people", emails_count: 3, domains: ["acme.com"] },
+            },
           ],
         },
       }),
@@ -2216,6 +2243,7 @@ describe("sites: password and forms", () => {
           slug: "team-site",
           url: "https://team-site.uno4.me/",
           hasPassword: true,
+          access: "password",
           customDomain: null,
           sizeBytes: null,
           updatedAt: null,
@@ -2224,6 +2252,18 @@ describe("sites: password and forms", () => {
           slug: "no-url",
           url: "https://no-url.uno4.me/",
           hasPassword: false,
+          access: "public",
+          customDomain: null,
+          sizeBytes: null,
+          updatedAt: null,
+        },
+        {
+          slug: "acme-deck",
+          url: "https://acme-deck.uno4.me/",
+          hasPassword: false,
+          access: "people",
+          people: 3,
+          domains: ["acme.com"],
           customDomain: null,
           sizeBytes: null,
           updatedAt: null,
@@ -2470,7 +2510,7 @@ describe("report_publish", () => {
     options: Parameters<typeof makeDeps>[0] = {},
     publishFails = false,
   ): ReturnType<typeof makeDeps> & {
-    published: { html: string; slug: string; password: string }[];
+    published: Parameters<NonNullable<UnoWorkToolDeps["reports"]>["publish"]>[0][];
   } => {
     const made = makeDeps({
       console: () => ({
@@ -2479,7 +2519,7 @@ describe("report_publish", () => {
       }),
       ...options,
     });
-    const published: { html: string; slug: string; password: string }[] = [];
+    const published: Parameters<NonNullable<UnoWorkToolDeps["reports"]>["publish"]>[0][] = [];
     const deps: UnoWorkToolDeps = {
       ...made.deps,
       reports: {
@@ -2518,7 +2558,7 @@ describe("report_publish", () => {
       slug: page!.slug,
       title: "Итоги",
     });
-    expect(JSON.stringify(result.success)).not.toContain(page!.password);
+    expect(JSON.stringify(result.success)).not.toContain(page!.password!);
     expect(recorded.console[0]).toMatchObject({ body: { ttl_seconds: 86_400 } });
     const [entry] = await readReports(home);
     expect(entry).toMatchObject({ slug: page!.slug, url: "https://r-x.uno4.me/?k=abc" });
