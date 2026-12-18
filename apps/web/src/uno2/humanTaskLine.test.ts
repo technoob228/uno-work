@@ -15,6 +15,8 @@ describe("plainHumanTaskLine", () => {
 
   it("keeps arithmetic and lone stars", () => {
     expect(plainHumanTaskLine("2 * 3 = 6, rated 5*")).toBe("2 * 3 = 6, rated 5*");
+    expect(plainHumanTaskLine("Fixed __init__ in my_mod.py")).toBe("Fixed __init__ in my_mod.py");
+    expect(plainHumanTaskLine("__Done today__, merged")).toBe("Done today, merged");
     expect(plainHumanTaskLine("")).toBeUndefined();
   });
 });

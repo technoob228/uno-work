@@ -88,7 +88,9 @@ export function plainHumanTaskLine(raw: string | undefined): string | undefined 
   if (!clean) return undefined;
   const plain = clean
     .replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1")
-    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "$2")
+    .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "$1")
+    // `__two words__` only: `__init__` (one identifier) is a name, not emphasis.
+    .replace(/(^|[^\w])__(?=\S)([^_]*?\s[^_]*?\S)__(?!\w)/g, "$1$2")
     .replace(/(^|[\s(])\*(?=\S)([^*]*?\S)\*(?=[\s).,;:!?]|$)/g, "$1$2")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/^\s*(?:#{1,6}\s+|[-*+]\s+|>\s+)/, "")
