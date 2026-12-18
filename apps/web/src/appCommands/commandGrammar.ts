@@ -436,7 +436,14 @@ export function matchExactCommand(
     .replace(/^[«"“]+|[»"”]+$/g, "");
   const newDoc = NEW_DOC_RE.exec(raw);
   if (newDoc) {
-    const title = cleanArgument(newDoc[1] ?? newDoc[2] ?? "");
+    // "…по продажам и пришли мне": the request after the topic is the bot's (it gets the
+    // whole phrase), not part of the title.
+    const title = cleanArgument(
+      (newDoc[1] ?? newDoc[2] ?? "").replace(
+        /\s*,?\s+(?:и|а потом|потом|затем|and|then|and then)\s+(?:пришли|отправь|скинь|покажи|пошли|перешли|send|show|share|email|mail)(?=\s|$).*$/iu,
+        "",
+      ),
+    );
     return { id: "doc.new", args: title ? { title: capitalize(title) } : {} };
   }
   const heading = HEADING_RE.exec(raw);

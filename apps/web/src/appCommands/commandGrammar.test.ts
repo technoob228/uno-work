@@ -185,6 +185,16 @@ describe("registry", () => {
     expect(spokenUrl("https://example.md")).toBe("https://example.md/");
   });
 
+  it("the title ends where a request to the bot starts", () => {
+    expect(matchExactCommand("Сделай документ по продажам и пришли мне", {})).toEqual({
+      id: "doc.new",
+      args: { title: "Продажам" },
+    });
+    expect(matchExactCommand("Make a doc about sales and send it to me", {})?.args).toEqual({
+      title: "Sales",
+    });
+  });
+
   it("«открой README.md» opens the document or goes to the brain, never a site", () => {
     expect(matchExactCommand("Открой README.md", {})).toBeNull();
     expect(matchExactCommand("open package.json", {})).toBeNull();
