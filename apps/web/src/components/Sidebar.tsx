@@ -312,6 +312,7 @@ import {
   isComputerDimmed,
   chatPassesFilters,
   chatProjectFilterAction,
+  dProjectDisplayName,
   livePicks,
   orderDProjectKeys,
   passes,
@@ -2822,7 +2823,7 @@ export default function Sidebar() {
   }, [dGroupOf, dProjectInfo, dProjectSortOrder, threads]);
   const dProjectName = useCallback(
     (key: string) =>
-      key === HOME_FOLDER_GROUP_KEY ? HOME_FOLDER_GROUP_NAME : (dProjectInfo.get(key)?.name ?? key),
+      dProjectDisplayName(key, dProjectInfo.get(key)?.name),
     [dProjectInfo],
   );
   const dPickedProjectNames = useMemo(

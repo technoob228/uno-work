@@ -48,6 +48,7 @@ import { toastManager } from "../ui/toast";
 import { BotBurstRowCard, QueuePositionTag } from "./BotBurstCard";
 import { ChoiceOptions, choiceAnswer } from "./BotCards";
 import { BotMonogram, TextAction } from "./uno2Layout";
+import { requestNewTaskHint } from "../../uno2/newTaskHint";
 
 export interface HomeTaskRow {
   readonly bot: BotProfile;
@@ -213,6 +214,7 @@ export function HomeTasksHeaderAction() {
   return (
     <TextAction
       onClick={() => {
+        requestNewTaskHint();
         if (!focusBotComposer()) {
           void navigate({ to: "/bots" });
         }

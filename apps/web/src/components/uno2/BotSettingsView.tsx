@@ -18,7 +18,7 @@ export const BOT_SETTINGS_TABS = [
   { id: "role", label: "Role & AI" },
   { id: "access", label: "Access" },
   { id: "connections", label: "Connections" },
-  { id: "schedules", label: "Schedules" },
+  { id: "schedules", label: "Recurring" },
 ] as const;
 
 export type BotSettingsTab = BotSettingsSectionTab;

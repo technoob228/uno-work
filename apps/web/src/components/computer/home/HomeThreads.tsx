@@ -58,6 +58,7 @@ import {
   threadActivityAt,
   type HomeThread,
 } from "./homeModel";
+import { threadDisplayTitle } from "../../sidebar/threadDisplayTitle";
 
 /** Every chat summary, with when the person last opened it. */
 export function useHomeThreads(): { threads: HomeThread[]; now: number } {
@@ -270,7 +271,7 @@ export function ContinueCards({
                 />
               ) : null}
             </div>
-            <div className="truncate text-sm font-medium">{thread.title}</div>
+            <div className="truncate text-sm font-medium">{threadDisplayTitle(thread.title)}</div>
             {line ? (
               <span className="line-clamp-2 text-xs text-muted-foreground">{line}</span>
             ) : null}
@@ -334,11 +335,11 @@ function ApprovalRow({ thread, onOpen }: { thread: HomeThread; onOpen: () => voi
               ?
             </>
           ) : (
-            thread.title
+            threadDisplayTitle(thread.title)
           )}
         </span>
         <span className="block truncate text-xs text-muted-foreground">
-          {question ? thread.title : "Wants your OK to go on"}
+          {question ? threadDisplayTitle(thread.title) : "Wants your OK to go on"}
         </span>
       </button>
       <span className="flex shrink-0 items-center gap-1.5">
@@ -414,7 +415,7 @@ function QuestionRow({
           <MessageCircleQuestionIcon />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium">{thread.title}</span>
+          <span className="block truncate text-sm font-medium">{threadDisplayTitle(thread.title)}</span>
           <span className="block truncate text-xs text-muted-foreground">Asked you a question</span>
         </span>
       </button>
@@ -517,7 +518,7 @@ export function RecentChatsWidget({
               )}
               aria-hidden
             />
-            <span className="min-w-0 flex-1 truncate">{thread.title}</span>
+            <span className="min-w-0 flex-1 truncate">{threadDisplayTitle(thread.title)}</span>
             <span className="shrink-0 text-[11px] text-muted-foreground">
               {shortAgo(threadActivityAt(thread), now)}
             </span>

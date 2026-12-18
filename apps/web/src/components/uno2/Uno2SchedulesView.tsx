@@ -107,7 +107,7 @@ export function Uno2SchedulesView() {
           className={PRIMARY_BUTTON_CLASS}
         >
           <PlusIcon />
-          New schedule
+          New recurring task
         </MenuTrigger>
         <MenuPopup align="end" side="bottom" className="min-w-44">
           {bots.map((bot) => (
@@ -137,7 +137,7 @@ export function Uno2SchedulesView() {
       }
     >
       <Uno2PageHeader
-        title="Schedules"
+        title="Recurring"
         description="What your bots start by themselves."
         action={newSchedule}
       />
@@ -146,7 +146,7 @@ export function Uno2SchedulesView() {
           className="pt-[6vh] text-center text-[15px] text-muted-foreground"
           data-testid="schedules-empty"
         >
-          Nothing scheduled yet. Ask a bot: “every Friday, send me the digest”.
+          Nothing recurring yet. Ask a bot: “every Friday, send me the digest”.
         </p>
       ) : (
         withSchedules.map((group) => (

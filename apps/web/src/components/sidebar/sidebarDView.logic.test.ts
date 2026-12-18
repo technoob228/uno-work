@@ -22,6 +22,8 @@ import {
   sortDComputers,
   toggleFilter,
   toggleLevel,
+  dProjectDisplayName,
+  HOME_FOLDER_GROUP_KEY,
 } from "./sidebarDView.logic";
 import { resolveStatusOrder } from "./sidebarD.logic";
 
@@ -375,5 +377,15 @@ describe("project and computer order (the old sidebar's settings)", () => {
     expect(sort("activity")).toEqual(["mac", "prod", "work", "box"]);
     expect(sort("name")).toEqual(["prod", "mac", "box", "work"]);
     expect(sort("manual")).toEqual(["work", "box", "mac", "prod"]);
+  });
+});
+
+describe("dProjectDisplayName", () => {
+  it("never shows a project's internal key as its name", () => {
+    const key = "19a92dd5-1581-4c3e-9d2a-000000000000:f3e21f60-0000-4000-8000-000000000000";
+    expect(dProjectDisplayName(key, undefined)).toBe("Other chats");
+    expect(dProjectDisplayName(key, "  ")).toBe("Other chats");
+    expect(dProjectDisplayName(key, "landing")).toBe("landing");
+    expect(dProjectDisplayName(HOME_FOLDER_GROUP_KEY, undefined)).toBe("Home folder");
   });
 });

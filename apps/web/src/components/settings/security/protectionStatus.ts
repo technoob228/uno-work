@@ -34,13 +34,25 @@ export function securityRowDescription(status: ProtectionStatus): string {
 }
 
 /**
+ * Protection the person's sign-in may not see (403): the section stays out of
+ * sight instead of an error nobody can act on (review 18.12).
+ */
+export function protectionNotForThisSignIn(error: unknown): boolean {
+  return error instanceof AccountHttpError && error.status === 403;
+}
+
+/** Nobody is signed in to Uno here (401): offer to sign in. */
+export function protectionNeedsSignIn(error: unknown): boolean {
+  return error instanceof AccountHttpError && error.status === 401;
+}
+
+/**
  * What a failed read or change of Protection says to a person: never the
  * server's raw "403: {\"error\":\"NOT_ALLOWED\"}" (night QA 18.12).
  */
 export function protectionErrorText(error: unknown): string {
-  if (error instanceof AccountHttpError && (error.status === 401 || error.status === 403)) {
-    return "This sign-in can't see protection settings. They're in Uno Console.";
-  }
+  if (protectionNeedsSignIn(error)) return "Sign in to Uno to see how your computers are protected.";
+  if (protectionNotForThisSignIn(error)) return "This sign-in can't change protection.";
   if (error instanceof AccountHttpError && error.status >= 500) {
     return "Uno didn't answer. Try again in a minute.";
   }

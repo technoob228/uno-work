@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AccountHttpError, accountRequest } from "../../../account/unoAccount";
 import {
   protectionErrorText,
+  protectionNeedsSignIn,
   protectionNotEnabled,
+  protectionNotForThisSignIn,
   protectionStatus,
   securityRowDescription,
 } from "./protectionStatus";
@@ -60,12 +62,19 @@ describe("SECURITY_HOLD", () => {
 });
 
 describe("protectionErrorText", () => {
-  it("never shows the server's raw answer for a sign-in that can't read Protection", () => {
-    const text = protectionErrorText(
-      new AccountHttpError(403, '403: {"error":"NOT_ALLOWED"}', { error: "NOT_ALLOWED" }),
-    );
-    expect(text).not.toContain("NOT_ALLOWED");
-    expect(text).toContain("Uno Console");
+  it("never shows the server's raw answer", () => {
+    const forbidden = new AccountHttpError(403, '403: {"error":"NOT_ALLOWED"}', {
+      error: "NOT_ALLOWED",
+    });
+    expect(protectionErrorText(forbidden)).not.toContain("NOT_ALLOWED");
+    expect(protectionNotForThisSignIn(forbidden)).toBe(true);
+  });
+
+  it("offers to sign in on 401, never sends the person to the console", () => {
+    const signedOut = new AccountHttpError(401, "401: unauthorized", null);
+    expect(protectionNeedsSignIn(signedOut)).toBe(true);
+    expect(protectionErrorText(signedOut)).toContain("Sign in");
+    expect(protectionErrorText(signedOut)).not.toContain("Console");
   });
 
   it("says Uno didn't answer on a server error", () => {

@@ -33,6 +33,7 @@ import {
 } from "../files/filesApi";
 import { FILE_KIND_LABEL, formatFileSize, formatModified } from "../files/fileTypes";
 import { MarkdownDocument } from "../files/openers/textOpeners";
+import { decodeExcerptEntities } from "../../uno2/docExcerpt";
 import { FinderItemIcon } from "./FinderChrome";
 import type { FinderItem } from "./useFinderData";
 import { cloudFileQueryOptions } from "./useCloudProjects";
@@ -190,7 +191,9 @@ function usePreviewContent(
   if (remoteImageUrl) return { image: remoteImageUrl, text: null };
   if (typeof textPreview.data === "string") return { image: null, text: textPreview.data };
   if (driveImage.data) return { image: driveImage.data.url, text: null };
-  if (item.target.type === "doc") return { image: null, text: item.target.doc.excerpt || null };
+  if (item.target.type === "doc") {
+    return { image: null, text: decodeExcerptEntities(item.target.doc.excerpt) || null };
+  }
   return { image: null, text: null };
 }
 

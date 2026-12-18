@@ -75,6 +75,7 @@ import {
   isFromAssistant,
 } from "../../assistant/assistantChat.logic";
 import { useAssistantConversations } from "../../assistant/useAssistantConversations";
+import { threadDisplayTitle } from "../sidebar/threadDisplayTitle";
 
 /** Leaves without a "⋯" entry: no action, and the sidebar names it. */
 const HEADER_FOLD_SILENT = ["project"] as const;
@@ -250,7 +251,7 @@ export const ChatHeader = memo(function ChatHeader({
     ? ASSISTANT_CHAT_NAME
     : assistantConversation
       ? `${ASSISTANT_CHAT_NAME} · ${assistantConversationLabel(assistantConversation)}`
-      : activeThreadTitle;
+      : threadDisplayTitle(activeThreadTitle);
   const [continueDialogOpen, setContinueDialogOpen] = useState(false);
   // A draft has nothing to carry yet: no files were touched, no history exists.
   // Desktop app only (Misha 11.10): Uno Work in the browser is one cloud
@@ -286,7 +287,7 @@ export const ChatHeader = memo(function ChatHeader({
           </TooltipProvider>
         )}
         {teammate && !devMode ? (
-          <TeammateChatHeadline member={teammate} title={activeThreadTitle} />
+          <TeammateChatHeadline member={teammate} title={threadDisplayTitle(activeThreadTitle)} />
         ) : isAssistantChat && !devMode ? (
           // Sidebar D: Uno's face, name and where it answers; its settings are
           // the chips on the right (AssistantChatHeaderActions).

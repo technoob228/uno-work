@@ -88,14 +88,14 @@ export function NewScheduleDialog(props: {
         enabled: true,
         ...(project ? { project } : {}),
       });
-      toastManager.add({ type: "success", title: `Scheduled “${name.trim()}”` });
+      toastManager.add({ type: "success", title: `“${name.trim()}” will repeat` });
       props.onOpenChange(false);
       setName("");
       setPrompt("");
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: "Schedule not saved",
+        title: "Recurring task not saved",
         description: errorText(error),
       });
     }
@@ -107,7 +107,7 @@ export function NewScheduleDialog(props: {
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogPopup className="max-w-[480px]" data-testid="new-schedule-dialog">
         <DialogHeader>
-          <DialogTitle>New schedule</DialogTitle>
+          <DialogTitle>New recurring task</DialogTitle>
           <DialogDescription>
             {props.bot.name} starts this task on its own, at the time you pick.
           </DialogDescription>
@@ -230,7 +230,7 @@ export function NewScheduleDialog(props: {
             disabled={create.isPending || !valid}
             data-testid="schedule-save"
           >
-            {create.isPending ? "Saving…" : "Save schedule"}
+            {create.isPending ? "Saving…" : "Save"}
           </PrimaryButton>
         </DialogFooter>
       </DialogPopup>

@@ -116,7 +116,7 @@ describe("Bot settings", () => {
     expect(html).toContain("Role &amp; AI");
     expect(html).toContain("Access");
     expect(html).toContain("Connections");
-    expect(html).toContain("Schedules");
+    expect(html).toContain("Recurring");
     expect(html).toContain('data-testid="bot-settings-face"');
     expect(html).toContain('data-testid="bot-settings-name"');
     expect(html).toContain('value="Cooper"');

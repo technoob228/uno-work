@@ -17,6 +17,7 @@ import { useEffect, useRef } from "react";
 import { create } from "zustand";
 
 import { cn } from "../../lib/utils";
+import { decodeExcerptEntities } from "../../uno2/docExcerpt";
 import { useBotDocs } from "../../uno2/useUno2Data";
 import { BotDocKindIcon } from "./BotDynamicBlocks";
 
@@ -116,7 +117,9 @@ export function BotPanelDocsSection(props: {
                   {doc.title}
                 </span>
                 {doc.excerpt ? (
-                  <span className="truncate text-xs text-muted-foreground">{doc.excerpt}</span>
+                  <span className="truncate text-xs text-muted-foreground">
+                    {decodeExcerptEntities(doc.excerpt)}
+                  </span>
                 ) : null}
               </span>
             </button>

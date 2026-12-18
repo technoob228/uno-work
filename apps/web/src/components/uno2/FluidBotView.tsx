@@ -1862,10 +1862,10 @@ export function FluidBotView(props: {
                 onRemoveQuote={(id) => setQuotes((prev) => prev.filter((item) => item.id !== id))}
                 docked={isFocusMode}
               />
-              {isFocusMode ? null : (
-                <div className="flex items-center justify-between gap-2">
-                  <BotModelLine bot={activeBot} placement="above-box" />
-                  {activeBot.onboarding?.status === "in_progress" ? (
+              {isFocusMode ? (
+                // The setup card lives in the hidden stream: in focus the dock offers the skip.
+                activeBot.onboarding?.status === "in_progress" ? (
+                  <div className="flex justify-end px-3 pb-2">
                     <TextAction
                       disabled={onboardingActions.skip.isPending}
                       onClick={() => void onboardingActions.skip.mutateAsync(activeBot.id)}
@@ -1874,7 +1874,11 @@ export function FluidBotView(props: {
                     >
                       {onboardingActions.skip.isPending ? "Skipping…" : "Skip setup"}
                     </TextAction>
-                  ) : null}
+                  </div>
+                ) : null
+              ) : (
+                <div className="flex items-center justify-between gap-2">
+                  <BotModelLine bot={activeBot} placement="above-box" />
                 </div>
               )}
             </div>

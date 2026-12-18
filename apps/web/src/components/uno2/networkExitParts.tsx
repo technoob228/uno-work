@@ -47,6 +47,8 @@ export function AddressBadge(props: { readonly exit: NetworkExitView }) {
   const type = props.exit.addressType;
   const down = badgeSaysDown(props.exit);
   const caption = addressBadgeCaption(props.exit);
+  const words = addressBadgeWords(props.exit);
+  if (!words) return null;
   const badge = (
     <span
       className={cn(
@@ -59,7 +61,7 @@ export function AddressBadge(props: { readonly exit: NetworkExitView }) {
       )}
       data-testid="network-exit-badge"
     >
-      {addressBadgeWords(props.exit)}
+      {words}
     </span>
   );
   if (!caption) return badge;
