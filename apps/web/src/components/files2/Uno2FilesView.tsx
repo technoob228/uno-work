@@ -125,7 +125,7 @@ import {
 } from "./FinderChrome";
 import type { CloudProject } from "../../uno2/projectStoreClient";
 import { CloudFileViewer } from "./CloudFileViewer";
-import { CLOUD_ROOT, projectStatusLine } from "./cloudProjects";
+import { CLOUD_ROOT, projectKeyMap, projectStatusLine } from "./cloudProjects";
 import { CloudVersionsButton } from "./CloudVersionsButton";
 import { FinderItemViewer } from "./FinderItemViewer";
 import { FinderNewProjectButton } from "./FinderNewProjectButton";
@@ -250,10 +250,7 @@ export function Uno2FilesView() {
   const computers = useFinderComputers();
   const hand = useFinderHand(computers);
   const { projects, cloudPending } = useFinderProjects(computers);
-  const projectsByKey = useMemo(
-    () => new Map(projects.map((project) => [project.key, project])),
-    [projects],
-  );
+  const projectsByKey = useMemo(() => projectKeyMap(projects), [projects]);
   const driveState = useQuery(driveStateQueryOptions(hand));
   const driveBucket = driveState.data?.available ? driveState.data.bucketId : null;
   const computerLabel = useCallback(
