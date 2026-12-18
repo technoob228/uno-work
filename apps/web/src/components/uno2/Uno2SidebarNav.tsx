@@ -687,7 +687,9 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
             closeOverlay();
             void navigate({ to: "/" });
           }}
-          className="ms-auto inline-flex cursor-pointer items-center gap-1.5 rounded-md pe-1.5 text-xs font-medium tabular-nums text-foreground transition-opacity group-hover/sec:pointer-events-none group-hover/sec:opacity-0 group-focus-within/sec:pointer-events-none group-focus-within/sec:opacity-0"
+          // On hover it steps aside for the reorder dots instead of fading out: it
+          // stays a button you can click (it was see-through and dead under the mouse).
+          className="ms-auto inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium tabular-nums text-foreground transition-[margin] hover:bg-sidebar-row-hover group-hover/sec:me-7 group-focus-within/sec:me-7"
           data-testid="uno2-home-needs-you-count"
           title={`${shownNeedsYouCount} waiting for you`}
         >
