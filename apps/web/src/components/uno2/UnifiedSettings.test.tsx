@@ -408,15 +408,13 @@ describe("Settings → Computers (Work 2.0)", () => {
     expect(html).not.toMatch(/[А-Яа-яЁё]/);
   });
 
-  it("offers connecting your own Mac or PC here, once the account has it", () => {
+  it("has one way to connect a computer: no second link, no tab named after one Mac", () => {
     machineRows.rows = [MAC_ROW];
-    expect(render(<UnifiedComputersSettings tab="all" machine={undefined} />)).not.toContain(
-      'data-testid="settings-connect-own-computer"',
-    );
     myComputers.enabled = true;
     const html = render(<UnifiedComputersSettings tab="all" machine={undefined} />);
-    expect(html).toContain('data-testid="settings-connect-own-computer"');
-    expect(html).toContain("Connect your own Mac or PC");
+    expect(html).not.toContain('data-testid="settings-connect-own-computer"');
+    expect(html).not.toContain("Connect your own Mac or PC");
+    expect(html).not.toContain('data-testid="settings-computers-tabs"');
   });
 
   it("keeps the sidebar's computer options here, folded (not in App → General)", () => {
