@@ -23,6 +23,8 @@ import { cn, newCommandId, newProjectId } from "../../../lib/utils";
 import { readEnvironmentApi } from "../../../environmentApi";
 import { selectProjectsAcrossEnvironments, useStore } from "../../../store";
 import { useVisibleComputers } from "../../../uno2/baseHosts";
+import type { ConnectedComputer } from "../../../uno2/types";
+import { botHandIdForComputer } from "../../../uno2/useUno2Computers";
 import {
   applyOnboardingProposal,
   type OnboardingApplyProgress,
@@ -56,6 +58,21 @@ function mapComputerKind(kind: string): OnboardingEnvironmentKind {
   if (kind === "mac") return "mac";
   if (kind === "vps") return "vps";
   return "cloud_vm";
+}
+
+export function buildConnectedOnboardingEnvironments(
+  computers: readonly Pick<
+    ConnectedComputer,
+    "id" | "name" | "kind" | "boxId" | "source" | "connectedViaHelper" | "helperComputerId" | "aliasIds"
+  >[],
+): readonly OnboardingConnectedEnvRef[] {
+  return computers.map((c) => ({
+    id: c.id,
+    label: c.name,
+    kind: mapComputerKind(c.kind),
+    ...(typeof c.boxId === "number" ? { box_id: c.boxId } : {}),
+    bot_hand_id: botHandIdForComputer(c),
+  }));
 }
 
 export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
@@ -151,13 +168,7 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
   }, [aiAccount.yourAi.plans, unoAiReady]);
 
   const connectedEnvironments = useMemo<readonly OnboardingConnectedEnvRef[]>(
-    () =>
-      computers.map((c) => ({
-        id: c.id,
-        label: c.name,
-        kind: mapComputerKind(c.kind),
-        ...(typeof c.boxId === "number" ? { box_id: c.boxId } : {}),
-      })),
+    () => buildConnectedOnboardingEnvironments(computers),
     [computers],
   );
 

@@ -164,6 +164,8 @@ export interface OnboardingConnectedEnvRef {
   readonly label: string;
   readonly kind: OnboardingEnvironmentKind;
   readonly box_id?: number | undefined;
+  /** Bot-compatible hand id (`computer:<boxId>` or `computer:<helperId>`), or `null` when unreachable by cloud bots. */
+  readonly bot_hand_id?: string | null | undefined;
 }
 
 export interface OnboardingSynthesizeRequestV1 {
@@ -470,6 +472,29 @@ function pickUniqueBotTempId(base: string, existingIds: ReadonlySet<string>): st
   return `${base}-${Date.now().toString(36)}`;
 }
 
+const LOCAL_ENV_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Resolves the `allowed_computers` hand id for an environment using the same
+ * rule as the rest of Uno Work (`computer:<boxId>` for cloud boxes,
+ * `computer:<helperId>` for helper-connected Macs, and `null` for local
+ * computers without a connected helper).
+ */
+export function resolveConnectedEnvBotHandId(env: OnboardingConnectedEnvRef): string | null {
+  if (env.bot_hand_id === null) return null;
+  if (typeof env.bot_hand_id === "string") {
+    const trimmed = env.bot_hand_id.trim();
+    if (!trimmed) return null;
+    const rawId = trimmed.startsWith("computer:") ? trimmed.slice("computer:".length) : trimmed;
+    if (!rawId || LOCAL_ENV_UUID_RE.test(rawId)) return null;
+    return `computer:${rawId}`;
+  }
+  if (typeof env.box_id === "number" && Number.isFinite(env.box_id)) {
+    return `computer:${env.box_id}`;
+  }
+  return null;
+}
+
 /**
  * Deterministic local/fallback proposal generator used when the backend
  * `/api/v1/work/onboarding/synthesize` endpoint isn't deployed yet or fails.
@@ -503,7 +528,10 @@ export function buildFallbackOnboardingProposal(
     }
   }
 
-  const allHands = ["ephemeral", ...req.connected_environments.map((env) => `computer:${env.id}`)];
+  const computerHands = req.connected_environments
+    .map((env) => resolveConnectedEnvBotHandId(env))
+    .filter((hand): hand is string => hand !== null);
+  const allHands = Array.from(new Set(["ephemeral", ...computerHands]));
   const primarySource = req.connected_ai_sources[0];
   const defaultModelRec: OnboardingProposedModelRecommendation = {
     ...(primarySource

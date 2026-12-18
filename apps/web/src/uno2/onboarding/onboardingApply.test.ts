@@ -375,7 +375,9 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       manifests: [MANIFEST],
       quiz: { ...quiz, team_split: "lean" },
       connected_ai_sources: [],
-      connected_environments: [{ id: "mac-1", label: "MacBook", kind: "mac" }],
+      connected_environments: [
+        { id: "env-box-395", label: "uno-work", kind: "cloud_vm", box_id: 395 },
+      ],
       connected_connectors: ["gmail"],
       existing_bot_ids: ["uno"],
     });
@@ -439,7 +441,7 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     });
     expect(unoAfterRerun?.projects).toEqual(["existing-proj", "uno-project"]);
     expect(unoAfterRerun?.allowed_computers).toContain("computer:existing-box");
-    expect(unoAfterRerun?.allowed_computers).toContain("computer:mac-1");
+    expect(unoAfterRerun?.allowed_computers).toContain("computer:395");
   });
 
   it("writes workspace_paths (project slug -> folder) from scan results onto new bots and additively on rerun", async () => {

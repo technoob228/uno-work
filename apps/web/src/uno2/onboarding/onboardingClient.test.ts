@@ -537,4 +537,82 @@ describe("Onboarding client & contract", () => {
     expect(fetchEnvJson).toHaveBeenCalledTimes(4);
     client.resetUnsupportedScanEnvironmentsForTests();
   });
+
+  it("uses bot hand ids (box number / helper id) in fallback proposals and excludes local computers without a helper", async () => {
+    const { buildConnectedOnboardingEnvironments } = await import(
+      "../../components/onboarding/v2/CanonicalOnboardingWizard"
+    );
+    const computers = [
+      {
+        id: "11111111-2222-4333-8444-555555555555",
+        name: "uno-work",
+        kind: "cloud_vm" as const,
+        status: "online" as const,
+        protocol: "uno-hand/v1",
+        capabilities: ["exec", "files"],
+        environmentId: "11111111-2222-4333-8444-555555555555",
+        boxId: 395,
+        source: "daemon" as const,
+      },
+      {
+        id: "22222222-3333-4444-8555-666666666666",
+        name: "Local Mac without helper",
+        kind: "mac" as const,
+        status: "online" as const,
+        protocol: "uno-hand/v1",
+        capabilities: ["exec", "files"],
+        environmentId: "22222222-3333-4444-8555-666666666666",
+        boxId: null,
+        source: "daemon" as const,
+      },
+      {
+        id: "33333333-4444-4555-8666-777777777777",
+        name: "Mikhail Mac (helper)",
+        kind: "mac" as const,
+        status: "online" as const,
+        protocol: "uno-hand/v1",
+        capabilities: ["exec", "files"],
+        environmentId: "33333333-4444-4555-8666-777777777777",
+        boxId: null,
+        source: "daemon" as const,
+        connectedViaHelper: true,
+        helperComputerId: "mac-mikhail",
+      },
+    ];
+
+    const connectedEnvironments = buildConnectedOnboardingEnvironments(computers);
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [SAMPLE_MANIFEST],
+      quiz: createDefaultQuizAnswers(),
+      connected_ai_sources: [],
+      connected_environments: connectedEnvironments,
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+
+    for (const bot of proposal.bots) {
+      expect(bot.allowed_computers).toEqual([
+        "ephemeral",
+        "computer:395",
+        "computer:mac-mikhail",
+      ]);
+      expect(bot.allowed_computers).not.toContain("computer:11111111-2222-4333-8444-555555555555");
+      expect(bot.allowed_computers).not.toContain("computer:22222222-3333-4444-8555-666666666666");
+      expect(bot.allowed_computers).not.toContain("computer:33333333-4444-4555-8666-777777777777");
+    }
+
+    // Direct call without bot_hand_id also resolves box_id and drops local-only environments
+    const directProposal = buildFallbackOnboardingProposal({
+      manifests: [],
+      quiz: createDefaultQuizAnswers(),
+      connected_ai_sources: [],
+      connected_environments: [
+        { id: "env-box-42", label: "Cloud", kind: "cloud_vm", box_id: 42 },
+        { id: "local-only-uuid", label: "Local", kind: "mac" },
+      ],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+    expect(directProposal.bots[0]?.allowed_computers).toEqual(["ephemeral", "computer:42"]);
+  });
 });
