@@ -22,6 +22,7 @@ import {
 
 import { readLocalApi } from "../localApi";
 import { rememberDictationLanguage, resolveDictationLanguageHint } from "./dictationLanguage";
+import { stripPhantomLines } from "./dictationPhantoms";
 import {
   type DictationDraft,
   dictationErrorMessage,
@@ -261,7 +262,7 @@ export function useDictation(callbacks: {
           fileName: clip.fileName,
           ...(language ? { language } : {}),
         });
-        const text = result.text.trim();
+        const text = stripPhantomLines(result.text).trim();
         if (text.length === 0) {
           throw new Error("No speech was recognized.");
         }
@@ -296,7 +297,7 @@ export function useDictation(callbacks: {
       busyRef.current = false;
       setState("idle");
 
-      const cleaned = text.trim();
+      const cleaned = stripPhantomLines(text).trim();
       if (cleaned.length === 0) {
         callbacksRef.current.onLiveCancel?.();
         callbacksRef.current.onError(dictationErrorMessage("No speech was recognized."), null);
@@ -555,7 +556,8 @@ export function useDictation(callbacks: {
             break;
           }
           case "partial": {
-            take.partial = event.text;
+            // Stock lines the model invents on silence never show (dictationPhantoms.ts).
+            take.partial = stripPhantomLines(event.text);
             callbacksRef.current.onLiveUpdate?.(
               joinDictationSegments(take.committed, take.partial),
             );
@@ -563,8 +565,9 @@ export function useDictation(callbacks: {
             break;
           }
           case "committed": {
-            if (event.text.trim().length > 0) {
-              take.committed.push(event.text.trim());
+            const segment = stripPhantomLines(event.text).trim();
+            if (segment.length > 0) {
+              take.committed.push(segment);
             }
             take.partial = "";
             callbacksRef.current.onLiveUpdate?.(joinDictationSegments(take.committed, ""));

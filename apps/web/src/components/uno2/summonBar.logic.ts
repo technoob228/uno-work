@@ -49,9 +49,16 @@ export function resolveSummonBotJumpIndex(
 }
 
 /** Placeholder with the quiet switch hint while the field is empty. */
-export function summonInputPlaceholder(botName: string | null, botCount: number): string {
-  const ask = botName ? `Ask ${botName}…` : "Ask anything…";
-  return botCount > 1 ? `${ask}   ← → bot` : ask;
+/**
+ * One short line: the pill is narrow and the field is one row, so a longer
+ * hint wrapped and was cut (night pass 18.12). Switching bots (← →) is shown
+ * by the bot's own hint and the More panel.
+ */
+export function summonInputPlaceholder(botName: string | null, _botCount: number): string {
+  if (!botName) return "Ask anything…";
+  // A long name is cut, with one "…" for both.
+  const name = botName.length > 18 ? botName.slice(0, 17).trimEnd() : botName;
+  return `Ask ${name}…`;
 }
 
 /**
