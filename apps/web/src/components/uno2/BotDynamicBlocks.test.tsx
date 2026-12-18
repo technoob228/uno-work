@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -16,6 +17,7 @@ import {
 } from "./BotDynamicBlocks";
 import { BotMessageContent } from "./BotMessageContent";
 import { getSharedFluidBotsClient } from "../../uno2/fluidBotsClient";
+import { uno2QueryKeys } from "../../uno2/useUno2Data";
 import { resetWorkspaceUiStoreForTests, useWorkspaceUiStore } from "../../uno2/workspaceUiStore";
 
 // The sandboxed page reads the app's theme colors from the live DOM.
@@ -28,7 +30,8 @@ vi.mock("../../hooks/useHtmlRenderTheme", async () => {
   };
 });
 
-const html = (node: ReactNode) => renderToStaticMarkup(<>{node}</>);
+const html = (node: ReactNode, client: QueryClient = new QueryClient()) =>
+  renderToStaticMarkup(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
 const SIDE_STRIPE = /border-l-[2-9]|border-s-[2-9]|shadow-\[inset/;
 
 describe("bot Markdown: tables and images", () => {
@@ -346,5 +349,33 @@ describe("workspace_change block", () => {
     const out = html(<BotDynamicBlocks blocks={[{ ...change, undone: true }]} />);
     expect(out).toContain('data-testid="bot-workspace-change-undone"');
     expect(out).not.toContain('data-testid="bot-workspace-change-undo"');
+  });
+});
+
+describe("earlier versions of a card", () => {
+  it("folds a card a later version replaces into one quiet line", () => {
+    const scheme = (id: string, version: number): BotBlock =>
+      ({ kind: "html", id, title: "Booking scheme", html: "<p>v</p>", card_key: "scheme", card_version: version }) as BotBlock;
+    const client = new QueryClient();
+    client.setQueryData(uno2QueryKeys.botStream("b1"), {
+      messages: [
+        { seq: 1, id: "m1", sender: "bot", text: "", created_at: "", blocks: [scheme("s1", 1)] },
+        { seq: 2, id: "m2", sender: "bot", text: "", created_at: "", blocks: [scheme("s2", 2)] },
+      ],
+      active_tasks: [],
+    });
+    const earlier = html(
+      <BotDynamicBlocks blocks={[scheme("s1", 1)]} botId="b1" messageId="m1" />,
+      client,
+    );
+    expect(earlier).toContain('data-testid="bot-card-earlier-version"');
+    expect(earlier).toContain("earlier version");
+    expect(earlier).toContain('aria-expanded="false"');
+    expect(earlier).not.toContain("<iframe");
+    const current = html(
+      <BotDynamicBlocks blocks={[scheme("s2", 2)]} botId="b1" messageId="m2" />,
+      client,
+    );
+    expect(current).not.toContain("earlier version");
   });
 });

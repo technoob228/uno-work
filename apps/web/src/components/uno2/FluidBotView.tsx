@@ -441,6 +441,7 @@ function MessageItem(props: {
         <BotDynamicBlocks
           blocks={message.blocks ?? []}
           botId={props.botId}
+          messageId={message.id}
           onSendPrompt={props.onSendPrompt}
           onOpenDoc={props.onOpenDoc}
           openDocId={props.openDocId}

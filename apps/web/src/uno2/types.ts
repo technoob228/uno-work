@@ -421,12 +421,18 @@ export interface BotHtmlBlock {
   readonly html: string;
   readonly height?: number;
   readonly open_in_panel_doc_id?: string;
+  /** Conversation-card key and version: same key = same object, version grows on edits. */
+  readonly card_key?: string;
+  readonly card_version?: number;
 }
 
 export interface BotFormBlock {
   readonly kind: "form";
   readonly id: string;
   readonly title: string;
+  /** Conversation-card key and version (see BotHtmlBlock). */
+  readonly card_key?: string;
+  readonly card_version?: number;
   readonly description?: string;
   readonly submit_label?: string;
   readonly fields: readonly BotFormField[];
