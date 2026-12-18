@@ -753,7 +753,7 @@ export function GeneralSettingsPanel({
     return (
       <Page>
         {before}
-        <SettingsSection title="General">{themeRow}</SettingsSection>
+        {/* Theme lives in Appearance → Mode (night QA 18.12: one setting, one place). */}
         <NotificationsSection />
         <AboutSection simple={simple} />
       </Page>
