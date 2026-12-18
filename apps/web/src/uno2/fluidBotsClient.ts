@@ -44,6 +44,7 @@ import type {
   DistillMemoryResponse,
   KnowledgeProjectsResponse,
   MemoryFact,
+  OnboardingApplyJournal,
   RecordBotMessageItem,
   RecordBotMessagesResponse,
   RunBotScheduleResponse,
@@ -133,6 +134,24 @@ export class FluidBotsConnectingError extends Error {
 
 export function isFluidBotsConnectingError(error: unknown): error is FluidBotsConnectingError {
   return error instanceof FluidBotsConnectingError;
+}
+
+/**
+ * Thrown strictly when a reachable older Fluid Bots service returns HTTP 404
+ * for `/v1/workspace/onboarding-journal` because the route is not deployed yet.
+ */
+export class OnboardingJournalEndpointUnsupportedError extends Error {
+  readonly status = 404;
+  constructor() {
+    super("Onboarding journal endpoint is not available on this bot service yet.");
+    this.name = "OnboardingJournalEndpointUnsupportedError";
+  }
+}
+
+export function isOnboardingJournalEndpointUnsupportedError(
+  error: unknown,
+): error is OnboardingJournalEndpointUnsupportedError {
+  return error instanceof OnboardingJournalEndpointUnsupportedError;
 }
 
 /** True when desktop routes Fluid Bots through the console with the signed-in desktop token. */
@@ -1061,6 +1080,56 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         () => demo.resetWorkspaceUI(),
       );
       return unwrap(data, "ui");
+    },
+    async getOnboardingJournal() {
+      try {
+        const data = await requestJson<
+          { readonly journal?: OnboardingApplyJournal | null } | OnboardingApplyJournal | null
+        >(
+          "/v1/workspace/onboarding-journal",
+          { method: "GET" },
+          async () => ({ journal: (await demo.getOnboardingJournal?.()) ?? null }),
+        );
+        if (data === null || data === undefined) return null;
+        if (typeof data === "object" && "journal" in data) {
+          return data.journal ?? null;
+        }
+        return data as OnboardingApplyJournal;
+      } catch (error) {
+        if (
+          (error instanceof FluidBotsConnectingError && error.status === 404) ||
+          (error instanceof Error && /^HTTP 404\b/.test(error.message))
+        ) {
+          throw new OnboardingJournalEndpointUnsupportedError();
+        }
+        throw error;
+      }
+    },
+    async saveOnboardingJournal(journal) {
+      // PATCH, never PUT: the `/_bots` proxy forwards GET / POST / PATCH / DELETE only.
+      try {
+        const data = await requestJson<
+          { readonly journal?: OnboardingApplyJournal } | OnboardingApplyJournal
+        >(
+          "/v1/workspace/onboarding-journal",
+          { method: "PATCH", body: JSON.stringify({ journal }) },
+          async () => ({
+            journal: (await demo.saveOnboardingJournal?.(journal)) ?? journal,
+          }),
+        );
+        if (data && typeof data === "object" && "journal" in data && data.journal) {
+          return data.journal;
+        }
+        return data as OnboardingApplyJournal;
+      } catch (error) {
+        if (
+          (error instanceof FluidBotsConnectingError && error.status === 404) ||
+          (error instanceof Error && /^HTTP 404\b/.test(error.message))
+        ) {
+          throw new OnboardingJournalEndpointUnsupportedError();
+        }
+        throw error;
+      }
     },
     async getKnowledgeProjects() {
       const data = await requestJson<Partial<KnowledgeProjectsResponse>>(

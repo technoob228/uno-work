@@ -26,6 +26,7 @@ import type {
   ImportHermesInput,
   KnowledgeProjectsResponse,
   MemoryFact,
+  OnboardingApplyJournal,
   RecordBotMessageItem,
   RecordBotMessagesResponse,
   RunBotScheduleResponse,
@@ -115,6 +116,11 @@ export interface FluidBotsClient {
   readonly patchWorkspaceUI: (patch: WorkspaceUIPatch) => Promise<WorkspaceUISettings>;
   readonly undoWorkspaceUI: () => Promise<WorkspaceUIUndoResponse>;
   readonly resetWorkspaceUI: () => Promise<WorkspaceUISettings>;
+  /** Account-wide onboarding apply journal (`onboarding:apply:v1`, `/v1/workspace/onboarding-journal`). */
+  readonly getOnboardingJournal?: () => Promise<OnboardingApplyJournal | null>;
+  readonly saveOnboardingJournal?: (
+    journal: OnboardingApplyJournal,
+  ) => Promise<OnboardingApplyJournal>;
   /** Auto-indexed projects from Claude/Codex/Gemini chats & git (`/v1/knowledge/projects`). */
   readonly getKnowledgeProjects: () => Promise<KnowledgeProjectsResponse>;
   /**

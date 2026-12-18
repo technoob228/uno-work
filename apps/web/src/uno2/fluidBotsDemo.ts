@@ -24,6 +24,7 @@ import type {
   BotSchedule,
   BotTask,
   MemoryFact,
+  OnboardingApplyJournal,
   SendBotMessageInput,
   WorkspaceLook,
   WorkspaceUIPatch,
@@ -333,6 +334,7 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
   };
   let workspaceUI = createDefaultWorkspaceUI();
   let workspaceHistory: WorkspaceUISettings[] = [];
+  let onboardingJournal: OnboardingApplyJournal | null = null;
   const patchWorkspace = (patch: WorkspaceUIPatch): ApplyWorkspaceUIPatchResult => {
     const result = applyWorkspaceUIPatch(workspaceUI, patch);
     if (!result.mutated) return result;
@@ -963,6 +965,13 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
         summary,
         changed_by: { kind: "reset", label: "You", summary },
       }).ui;
+    },
+    async getOnboardingJournal() {
+      return onboardingJournal ? structuredClone(onboardingJournal) : null;
+    },
+    async saveOnboardingJournal(journal) {
+      onboardingJournal = structuredClone(journal);
+      return structuredClone(onboardingJournal);
     },
     async getKnowledgeProjects() {
       return { projects: [], total_chunks: 0, updated_at: new Date().toISOString() };

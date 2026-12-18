@@ -1239,3 +1239,41 @@ export interface WorkspaceUIUndoResponse {
   readonly ui: WorkspaceUISettings;
   readonly undone: boolean;
 }
+
+// ── Onboarding apply journal (`onboarding:apply:v1`, `/v1/workspace/onboarding-journal`) ─
+
+export type OnboardingBotStepKey =
+  | "profile"
+  | "projects"
+  | "memory"
+  | "schedules"
+  | "docs"
+  | "welcome"
+  | "shortcut";
+
+export type OnboardingBotJournalStatus =
+  | "in_progress"
+  | "applied"
+  | "skipped_existing_name"
+  | "skipped_by_user";
+
+export interface OnboardingBotJournalEntry {
+  readonly proposal_key: string;
+  readonly bot_id: string | null;
+  readonly bot_name: string;
+  readonly status: OnboardingBotJournalStatus;
+  readonly completed_steps: readonly OnboardingBotStepKey[];
+  readonly starter_doc_id?: string | null | undefined;
+  readonly widget_doc_id?: string | null | undefined;
+  readonly updated_at: string;
+}
+
+export interface OnboardingApplyJournal {
+  readonly schema_version: 1;
+  readonly run_id: string;
+  readonly bots: Readonly<Record<string, OnboardingBotJournalEntry>>;
+  readonly projects_done: boolean;
+  readonly workspace_ui_done: boolean;
+  readonly completed_at: string | null;
+  readonly updated_at: string;
+}
