@@ -13,7 +13,12 @@ vi.mock("../account/unoAccount", () => {
     readonly status: number;
     readonly body: unknown;
     readonly retryAfterMs: number | null;
-    constructor(status: number, message: string, body: unknown, retryAfterMs: number | null = null) {
+    constructor(
+      status: number,
+      message: string,
+      body: unknown,
+      retryAfterMs: number | null = null,
+    ) {
       super(message);
       this.status = status;
       this.body = body;
@@ -158,7 +163,10 @@ describe("projects in the account's cloud", () => {
     expect(client.cloudQueryRetry(40, failure)).toBe(false);
     expect(client.cloudQueryRetryDelay(1, failure)).toBe(4_000);
     expect(
-      client.cloudQueryRetryDelay(1, new AccountHttpError(409, "409", { error: "MIRROR_NOT_READY" })),
+      client.cloudQueryRetryDelay(
+        1,
+        new AccountHttpError(409, "409", { error: "MIRROR_NOT_READY" }),
+      ),
     ).toBe(3_000);
   });
 

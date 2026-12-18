@@ -97,7 +97,8 @@ export class AccountHttpError extends ControlPlaneHttpError {
 
 /** Whole seconds of a `Retry-After` header (an HTTP date is ignored) in ms, else null. */
 function retryAfterMsOf(seconds: string | number | null | undefined): number | null {
-  if (typeof seconds === "number") return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : null;
+  if (typeof seconds === "number")
+    return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : null;
   if (!seconds || !/^\d{1,6}$/.test(seconds.trim())) return null;
   return Number(seconds.trim()) * 1000;
 }
