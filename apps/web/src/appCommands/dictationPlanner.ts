@@ -58,14 +58,18 @@ interface Speculation {
 /** Speech-to-text after a long silence commits the segment: that silence is ≥ 1 s. */
 const COMMIT_PAUSE_MS = 1_000;
 
+/** A word that ends a sentence: speech-to-text puts the stop where the speaker paused. */
+const SENTENCE_END = /[.!?…]["»”)]*$/u;
+
 export class DictationPlanner {
   private words: string[] = [];
   private committedWords = 0;
   /** Words placed in the document or spent on commands/brain. */
   private handled = 0;
-  /** Where the current phrase starts (the last pause). */
+  /** Where the current phrase starts: the last real pause (silence in the microphone). */
   private boundary = 0;
   private lastDraft = "";
+  /** A command run on words that may still change; their change rolls it back. */
   private speculation: Speculation | null = null;
 
   constructor(
@@ -73,21 +77,19 @@ export class DictationPlanner {
       readonly context: () => GrammarContext;
       /** Rule (в): true once → the next phrase goes to the brain. */
       readonly takeNextToBrain: () => boolean;
+      /** Whether a command has a way back (only those may run on words that may change). */
+      readonly undoable?: (id: AppCommandId) => boolean;
     },
   ) {}
 
   /** New words from the stream. Returns what to do now. */
   update(committed: readonly string[], partial: string): DictationAction[] {
-    const committedText = committed.join(" ");
-    const committedWords = wordsOf(committedText);
+    const committedWords = wordsOf(committed.join(" "));
     this.words = [...committedWords, ...wordsOf(partial)];
     const actions: DictationAction[] = [];
     actions.push(...this.checkSpeculation());
     // The stream committed the command's words after its own silence: confirmed.
-    if (this.speculation && committedWords.length >= this.speculation.end) {
-      this.boundary = Math.max(this.boundary, this.speculation.end);
-      this.speculation = null;
-    }
+    if (this.speculation && committedWords.length >= this.speculation.end) this.confirm();
     if (committedWords.length > this.committedWords) {
       const end = committedWords.length;
       this.committedWords = end;
@@ -96,6 +98,21 @@ export class DictationPlanner {
     if (!this.speculation) actions.push(...this.speculate());
     actions.push(...this.draftAction());
     return actions;
+  }
+
+  /**
+   * Where the phrase ending at `end` starts: after the last real pause, the
+   * last sentence end inside it, or what is already placed — whichever is later.
+   */
+  private phraseStart(end: number): number {
+    let start = Math.max(this.handled, this.boundary);
+    for (let i = end - 2; i >= start; i -= 1) {
+      if (SENTENCE_END.test(this.words[i] ?? "")) {
+        start = i + 1;
+        break;
+      }
+    }
+    return start;
   }
 
   private phraseKey(start: number, end: number): string {
@@ -107,25 +124,57 @@ export class DictationPlanner {
       .trim();
   }
 
-  /** Words still being heard that are, as a whole, a fixed command: run it now. */
-  private speculate(): DictationAction[] {
-    const start = Math.max(this.boundary, this.handled);
-    const end = this.words.length;
-    if (end <= start) return [];
-    const phrase = this.words.slice(start, end).join(" ");
-    const kind = classifyDictationPhrase(phrase, {
+  private classify(start: number, end: number, pauseAfterMs: number, toBrain = false) {
+    return classifyDictationPhrase(this.words.slice(start, end).join(" "), {
       context: this.options.context(),
-      pauseAfterMs: COMMAND_PAUSE_MS,
+      pauseAfterMs,
+      nextPhraseToBrain: toBrain,
     });
-    if (kind.kind !== "command" || !SPECULATIVE.has(kind.command.id)) return [];
+  }
+
+  /** Text before the phrase, then the command (or the brain) — the order of speech. */
+  private apply(
+    start: number,
+    end: number,
+    kind: Exclude<ReturnType<DictationPlanner["classify"]>, { kind: "text" }>,
+    mayChange: boolean,
+  ): DictationAction[] {
     const actions = this.placeText(start);
     this.handled = end;
-    this.speculation = { start, end, key: this.phraseKey(start, end), commandId: kind.command.id };
-    actions.push({ type: "command", command: kind.command, phrase, speculative: true });
+    const phrase = this.words.slice(start, end).join(" ");
+    if (kind.kind === "brain") {
+      this.boundary = Math.max(this.boundary, end);
+      actions.push({ type: "brain", botId: kind.botId, text: kind.text });
+      return actions;
+    }
+    const reversible = this.options.undoable?.(kind.command.id) ?? true;
+    if (mayChange && reversible) {
+      this.speculation = { start, end, key: this.phraseKey(start, end), commandId: kind.command.id };
+      actions.push({ type: "command", command: kind.command, phrase, speculative: true });
+    } else {
+      this.boundary = Math.max(this.boundary, end);
+      actions.push({ type: "command", command: kind.command, phrase });
+    }
     return actions;
   }
 
-  /** More words after a speculative command, or different ones: it was not a command. */
+  private confirm(): void {
+    if (!this.speculation) return;
+    this.boundary = Math.max(this.boundary, this.speculation.end);
+    this.speculation = null;
+  }
+
+  /** Words still being heard that are, as a whole, a fixed command: run it now. */
+  private speculate(): DictationAction[] {
+    const end = this.words.length;
+    const start = this.phraseStart(end);
+    if (end <= start) return [];
+    const kind = this.classify(start, end, COMMAND_PAUSE_MS);
+    if (kind.kind !== "command" || !SPECULATIVE.has(kind.command.id)) return [];
+    return this.apply(start, end, kind, true);
+  }
+
+  /** More words after a command run on changing words, or different ones: it was not one. */
   private checkSpeculation(): DictationAction[] {
     const speculation = this.speculation;
     if (!speculation) return [];
@@ -138,42 +187,32 @@ export class DictationPlanner {
     return [{ type: "rollback", commandId: speculation.commandId }];
   }
 
-  /** No new words for `COMMAND_PAUSE_MS`: the phrase so far is complete. */
+  /**
+   * A real pause (the host checks: no voice in the microphone for 0.4 s and no
+   * new words for 0.3 s): the phrase so far is complete.
+   */
   pause(): DictationAction[] {
     if (this.speculation) {
-      // Confirmed: nothing more was said.
-      this.boundary = Math.max(this.boundary, this.speculation.end);
-      this.speculation = null;
+      this.confirm();
       return [];
     }
     const end = this.words.length;
-    if (end <= this.boundary) return [];
-    const phraseStart = Math.max(this.boundary, this.handled);
-    this.boundary = end;
-    const phrase = this.words.slice(phraseStart, end).join(" ");
-    const kind = classifyDictationPhrase(phrase, {
-      context: this.options.context(),
-      pauseAfterMs: COMMAND_PAUSE_MS,
-      nextPhraseToBrain: false,
-    });
-    if (kind.kind === "text") return [];
-    // A command (or an address to the bot) after a pause: the words before it go in first.
-    const actions = this.placeText(phraseStart);
-    this.handled = end;
-    actions.push(
-      kind.kind === "command"
-        ? { type: "command", command: kind.command, phrase }
-        : { type: "brain", botId: kind.botId, text: kind.text },
-    );
+    if (end <= Math.max(this.boundary, this.handled)) return [];
+    const start = this.phraseStart(end);
+    const kind = this.classify(start, end, COMMAND_PAUSE_MS);
+    if (kind.kind === "text") {
+      this.boundary = end;
+      return [];
+    }
+    // The stream may still revise these words: a reversible command waits for confirmation.
+    const actions = this.apply(start, end, kind, end > this.committedWords);
     actions.push(...this.draftAction());
     return actions;
   }
 
   /** The take is over: `finalText` is everything heard. */
   finish(finalText: string | null): DictationAction[] {
-    const confirmed = this.speculation;
-    this.speculation = null;
-    if (confirmed) this.boundary = Math.max(this.boundary, confirmed.end);
+    this.confirm();
     if (finalText !== null) {
       const finalWords = wordsOf(finalText);
       // The final text replaces the stream's words when it covers them.
@@ -188,28 +227,12 @@ export class DictationPlanner {
   /** Words up to `end` are final and followed by a pause. */
   private settle(end: number, pauseMs: number): DictationAction[] {
     if (end <= this.handled) return [];
-    const phraseStart = Math.max(this.boundary, this.handled);
-    const actions: DictationAction[] = [];
-    if (phraseStart < end) {
-      const phrase = this.words.slice(phraseStart, end).join(" ");
-      const kind = classifyDictationPhrase(phrase, {
-        context: this.options.context(),
-        pauseAfterMs: pauseMs,
-        nextPhraseToBrain: this.options.takeNextToBrain(),
-      });
-      if (kind.kind !== "text") {
-        actions.push(...this.placeText(phraseStart));
-        this.handled = end;
-        this.boundary = Math.max(this.boundary, end);
-        actions.push(
-          kind.kind === "command"
-            ? { type: "command", command: kind.command, phrase }
-            : { type: "brain", botId: kind.botId, text: kind.text },
-        );
-        return actions;
-      }
+    const start = this.phraseStart(end);
+    if (start < end) {
+      const kind = this.classify(start, end, pauseMs, this.options.takeNextToBrain());
+      if (kind.kind !== "text") return this.apply(start, end, kind, false);
     }
-    actions.push(...this.placeText(end));
+    const actions = this.placeText(end);
     this.boundary = Math.max(this.boundary, end);
     return actions;
   }

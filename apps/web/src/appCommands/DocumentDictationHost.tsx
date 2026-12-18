@@ -9,6 +9,7 @@
  *
  * @module appCommands/DocumentDictationHost
  */
+import { appCommandSpec } from "@t3tools/shared/appCommands";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
 import { toastManager } from "../components/ui/toast";
@@ -30,6 +31,8 @@ import { currentGrammarContext } from "./spokenPhrase";
 import { median, recordVoiceMetric } from "./voiceMetrics";
 
 const SPEECH_LEVEL = 0.1;
+/** Words unchanged this long after the voice stopped: the stream has caught up. */
+const WORDS_SETTLED_MS = 300;
 const MAX_RESTARTS_WITHOUT_WORDS = 2;
 
 /** The last 400 events, no words kept elsewhere: live checks read `window.__unoDictationTrace`. */
@@ -144,13 +147,22 @@ export function DocumentDictationHost() {
     clearPauseTimer();
     pauseTimerRef.current = window.setTimeout(() => {
       pauseTimerRef.current = null;
-      const voiceAgo = now() - (lastVoiceAtRef.current ?? 0);
-      if (voiceAgo < COMMAND_PAUSE_MS) {
-        schedulePause(COMMAND_PAUSE_MS - voiceAgo + 10);
+      // Speech-to-text lags the voice by ~0.2–0.3 s: the words must also have settled.
+      const at = now();
+      const voiceAgo = at - (lastVoiceAtRef.current ?? 0);
+      const wordsAgo = at - (lastWordAtRef.current ?? 0);
+      const wait = Math.max(COMMAND_PAUSE_MS - voiceAgo, WORDS_SETTLED_MS - wordsAgo);
+      if (wait > 0) {
+        schedulePause(wait + 10);
         return;
       }
       const current = plannerRef.current;
-      trace({ pause: true, voiceAgo: Math.round(voiceAgo), maxLevel: Math.round(maxLevelRef.current * 100) / 100 });
+      trace({
+        pause: true,
+        voiceAgo: Math.round(voiceAgo),
+        wordsAgo: Math.round(wordsAgo),
+        maxLevel: Math.round(maxLevelRef.current * 100) / 100,
+      });
       maxLevelRef.current = 0;
       if (current) run(current.pause(), now());
     }, delay);
@@ -184,6 +196,7 @@ export function DocumentDictationHost() {
     onLiveStart: () => {
       lastSegmentsRef.current = "";
       plannerRef.current = new DictationPlanner({
+        undoable: (id) => appCommandSpec(id).undoable,
         context: currentGrammarContext,
         takeNextToBrain: () => {
           const store = useDocumentDictationStore.getState();

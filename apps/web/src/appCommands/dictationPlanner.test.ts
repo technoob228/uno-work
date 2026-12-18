@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { appCommandSpec } from "@t3tools/shared/appCommands";
+
 import { type DictationAction, DictationPlanner } from "./dictationPlanner";
 
 const bots = [{ id: "b-uno", name: "Uno" }];
@@ -8,6 +10,7 @@ function planner(nextToBrain = false) {
   let flag = nextToBrain;
   return new DictationPlanner({
     context: () => ({ botNames: bots }),
+    undoable: (id) => appCommandSpec(id).undoable,
     takeNextToBrain: () => {
       const value = flag;
       flag = false;
@@ -30,10 +33,17 @@ describe("DictationPlanner", () => {
   });
 
   it("a command after a pause runs at once on the draft words, the text before it first", () => {
+    // The sentence end the stream wrote marks where the speaker paused.
     const p = planner();
-    p.update([], "Цены растут. Новый абзац.");
-    // No pause was seen before "Новый": the whole stretch is one phrase, and it is text.
-    expect(notDraft(p.pause())).toEqual([]);
+    expect(notDraft(p.update([], "Цены растут. Новый абзац."))).toEqual([
+      { type: "text", text: "Цены растут." },
+      {
+        type: "command",
+        command: { id: "doc.new_paragraph", args: {} },
+        phrase: "Новый абзац.",
+        speculative: true,
+      },
+    ]);
 
     const q = planner();
     q.update([], "Цены растут.");
@@ -72,7 +82,34 @@ describe("DictationPlanner", () => {
         type: "command",
         command: { id: "doc.heading", args: { text: "Цели на январь", level: 2 } },
         phrase: "Заголовок: цели на январь.",
+        // The stream may still revise the words: a later change rolls the heading back.
+        speculative: true,
       },
+    ]);
+    expect(notDraft(p.update([], "Заголовок: цели на январь и февраль."))).toEqual([
+      { type: "rollback", commandId: "doc.heading" },
+    ]);
+  });
+
+  it("a command after a sentence end in one committed segment", () => {
+    const p = planner();
+    expect(
+      notDraft(p.update(["Это лишнее предложение. Удали последнее предложение."], "")),
+    ).toEqual([
+      { type: "text", text: "Это лишнее предложение." },
+      {
+        type: "command",
+        command: { id: "doc.delete_last", args: { unit: "sentence" } },
+        phrase: "Удали последнее предложение.",
+      },
+    ]);
+  });
+
+  it("a command without a way back is never run on words that may change", () => {
+    const p = planner();
+    p.update([], "Отмени.");
+    expect(notDraft(p.pause())).toEqual([
+      { type: "command", command: { id: "app.undo", args: {} }, phrase: "Отмени." },
     ]);
   });
 
