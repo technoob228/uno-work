@@ -228,6 +228,8 @@ jobs:
         run: |
           test -f apps/desktop/dist-electron/preload.cjs
           grep -nE "desktopBridge|getLocalEnvironmentBootstrap|PICK_FOLDER_CHANNEL|wsUrl" apps/desktop/dist-electron/preload.cjs
+      - name: Uno Work 2.0 switch E2E (classic -> 2.0 -> classic)
+        run: node scripts/uno2-switch-e2e.mjs
 
   release_smoke:
     name: Release Smoke
