@@ -106,6 +106,7 @@ import {
 } from "./catalog";
 import { QuickPinPopover } from "./QuickPinPopover";
 import { SIDEBAR_ROW_CLASS, SIDEBAR_SECTION_LABEL_CLASS, sidebarRowStateClass } from "./sidebarRow";
+import { threadDisplayTitle } from "../components/sidebar/threadDisplayTitle";
 
 const MODIFIERS = [restrictToVerticalAxis, restrictToFirstScrollableAncestor];
 
@@ -206,7 +207,7 @@ export const NeedsYouSidebarBlock = memo(function NeedsYouSidebarBlock() {
           className={cn(SIDEBAR_ROW_CLASS, sidebarRowStateClass(false))}
         >
           <MessageCircleQuestionIcon className="size-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate">{thread.title}</span>
+          <span className="min-w-0 flex-1 truncate">{threadDisplayTitle(thread.title)}</span>
         </button>
       </li>
     )),

@@ -330,6 +330,7 @@ import {
 } from "../queuedMessageStore";
 import { QueuedMessagesList } from "./chat/QueuedMessagesList";
 import { selfUpdateBannerItem, useSelfUpdate } from "../selfUpdate/SelfUpdateNotice";
+import { threadDisplayTitle } from "./sidebar/threadDisplayTitle";
 
 const IMAGE_ONLY_BOOTSTRAP_PROMPT =
   "[User attached one or more files or images without additional text. Respond using the conversation context and the attachment(s).]";
@@ -5508,7 +5509,7 @@ export default function ChatView(props: ChatViewProps) {
                 // Another chat opened while folded starts from what it has on screen.
                 key={activeThread.id}
                 variant={chatDockVariant}
-                title={activeThread.title}
+                title={threadDisplayTitle(activeThread.title)}
                 status={focusChatStatus}
                 messages={focusPreviewMessages}
                 pendingApproval={activePendingApproval}

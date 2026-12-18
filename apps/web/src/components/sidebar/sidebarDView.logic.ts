@@ -144,6 +144,18 @@ export function levelsForPreset(preset: SidebarDPreset, byComputer: boolean): Si
 /** The pseudo-project of chats outside any project folder. */
 export const HOME_FOLDER_GROUP_KEY = "home-folder";
 export const HOME_FOLDER_GROUP_NAME = "Home folder";
+/** Chats whose project this app doesn't know (gone, or not synced yet). */
+export const UNKNOWN_PROJECT_GROUP_NAME = "Other chats";
+
+/**
+ * A project row's name. Night QA 18.12: a chat whose project the app didn't
+ * know showed its internal key ("19a92dd5-…:f3e21f60-…") as the folder name.
+ */
+export function dProjectDisplayName(key: string, knownName: string | undefined): string {
+  if (key === HOME_FOLDER_GROUP_KEY) return HOME_FOLDER_GROUP_NAME;
+  const name = knownName?.trim();
+  return name ? name : UNKNOWN_PROJECT_GROUP_NAME;
+}
 
 /**
  * A multi-pick filter (projects or computers): null = all. Toggling one when
