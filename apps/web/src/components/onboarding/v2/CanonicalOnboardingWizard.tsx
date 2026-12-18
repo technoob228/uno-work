@@ -29,6 +29,10 @@ import {
   applyOnboardingProposal,
   type OnboardingApplyProgress,
 } from "../../../uno2/onboarding/onboardingApply";
+import {
+  buildComputerEnvironmentMap,
+  createOnboardingProjectSyncDeps,
+} from "../../../uno2/onboarding/onboardingProjectSync";
 import type { ScanEnvironmentTarget } from "../../../uno2/onboarding/onboardingClient";
 import type {
   OnboardingConnectedAiSourceRef,
@@ -200,18 +204,35 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
     ],
   );
 
+  const availableComputerEnvMap = useMemo(
+    () => buildComputerEnvironmentMap(computers),
+    [computers],
+  );
+
+  const unavailableSyncProjects = useMemo(() => {
+    if (!wizard.proposal) return [];
+    const missing: string[] = [];
+    const seen = new Set<string>();
+    for (const proj of wizard.proposal.projects) {
+      if (availableComputerEnvMap.has(proj.environment_id)) continue;
+      if (seen.has(proj.name)) continue;
+      seen.add(proj.name);
+      missing.push(proj.name);
+    }
+    return missing;
+  }, [availableComputerEnvMap, wizard.proposal]);
+
   const handleLaunch = useCallback(async () => {
     if (!wizard.proposal || !wizard.selections || launching) return;
     setLaunching(true);
     try {
-      const projectEnvById = new Map(storeProjects.map((p) => [p.id, p.environmentId] as const));
-      const computerEnvById = new Map<string, EnvironmentId>();
-      for (const comp of computers) {
-        if (!comp.environmentId) continue;
-        const envId = comp.environmentId as EnvironmentId;
-        computerEnvById.set(comp.id, envId);
-        computerEnvById.set(envId, envId);
-      }
+      const projectSyncDeps = createOnboardingProjectSyncDeps({
+        storeProjects,
+        computers,
+        readEnvApi: readEnvironmentApi,
+        createProjectId: newProjectId,
+        createCommandId: newCommandId,
+      });
       const result = await applyOnboardingProposal({
         proposal: wizard.proposal,
         selections: wizard.selections,
@@ -222,48 +243,7 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
         deps: {
           accountAiSetup: aiAccount.setup,
           aiPlans: aiAccount.plans,
-          findLocalProjectIdByPath: (projectPath, environmentId) => {
-            const normalized = projectPath.replace(/\/+$/, "");
-            const targetEnvId = environmentId ? computerEnvById.get(environmentId) : undefined;
-            const exact = targetEnvId
-              ? storeProjects.find(
-                  (p) =>
-                    p.environmentId === targetEnvId && p.cwd.replace(/\/+$/, "") === normalized,
-                )
-              : undefined;
-            const match =
-              exact ?? storeProjects.find((p) => p.cwd.replace(/\/+$/, "") === normalized);
-            return match ? match.id : null;
-          },
-          createLocalProject: async ({ path: projectPath, title, environmentId }) => {
-            const envId =
-              computerEnvById.get(environmentId) ??
-              useStore.getState().activeEnvironmentId ??
-              (computers.find((c) => Boolean(c.environmentId))?.environmentId as
-                | EnvironmentId
-                | undefined);
-            if (!envId) return null;
-            const envApi = readEnvironmentApi(envId);
-            if (!envApi) return null;
-            const projectId = newProjectId();
-            await envApi.orchestration.dispatchCommand({
-              type: "project.create",
-              commandId: newCommandId(),
-              projectId,
-              title,
-              workspaceRoot: projectPath,
-              createdAt: new Date().toISOString(),
-            });
-            projectEnvById.set(projectId, envId);
-            return projectId;
-          },
-          enableProjectSync: async (projectId) => {
-            const envId = projectEnvById.get(projectId);
-            if (!envId) return;
-            const envApi = readEnvironmentApi(envId);
-            if (!envApi) return;
-            await envApi.projectSync.setEnabled({ projectId, enabled: true });
-          },
+          ...projectSyncDeps,
           syncProactivePreferences: async ({ primaryBotId, quiz }) => {
             // The proactive service is not live yet: nothing would read these.
             if (!proactivityEnabled) return;
@@ -452,6 +432,7 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
               proposal={wizard.proposal}
               selections={wizard.selections}
               manifests={wizard.manifests}
+              unavailableSyncProjects={unavailableSyncProjects}
               accountSetup={aiAccount.setup}
               aiPlans={aiAccount.plans}
               shortcutConflicts={wizard.shortcutConflicts}

@@ -121,6 +121,7 @@ export interface ApplyOnboardingProposalResult {
   readonly createdBotIds: readonly string[];
   readonly botIdByTempId: Readonly<Record<string, string>>;
   readonly syncedProjectCount: number;
+  readonly skippedProjects: readonly string[];
   readonly warnings: readonly string[];
 }
 
@@ -294,6 +295,7 @@ export async function applyOnboardingProposal(
   // ── Step 1: Projects → Auto-Unigit ────────────────────────────────────────
   report("projects", "Turning on project sync…", 0);
   let syncedProjectCount = 0;
+  const skippedProjects: string[] = [];
   if (deps.enableProjectSync && (deps.findLocalProjectIdByPath || deps.createLocalProject)) {
     for (const project of proposal.projects ?? []) {
       const projectPath = typeof project?.path === "string" ? project.path.trim() : "";
@@ -310,10 +312,17 @@ export async function applyOnboardingProposal(
             environmentId: project.environment_id,
           });
         }
-        if (!localProjectId) continue;
+        if (!localProjectId) {
+          skippedProjects.push(project.name);
+          warnings.push(
+            `Project sync skipped for ${project.name}: target computer is not available`,
+          );
+          continue;
+        }
         await deps.enableProjectSync(localProjectId);
         syncedProjectCount += 1;
       } catch (err) {
+        skippedProjects.push(project.name);
         warnings.push(
           `Project sync skipped for ${project.name}: ${err instanceof Error ? err.message : String(err)}`,
         );
@@ -727,7 +736,11 @@ export async function applyOnboardingProposal(
   if (deps.completeOnboardingSettings) {
     await deps.completeOnboardingSettings();
   }
-  report("complete", "Done", 8);
+  report(
+    "complete",
+    skippedProjects.length > 0 ? `Done · skipped sync for ${skippedProjects.join(", ")}` : "Done",
+    8,
+  );
 
   return {
     mainBotId,
@@ -736,6 +749,7 @@ export async function applyOnboardingProposal(
     createdBotIds,
     botIdByTempId,
     syncedProjectCount,
+    skippedProjects,
     warnings,
   };
 }

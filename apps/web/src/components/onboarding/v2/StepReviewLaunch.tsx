@@ -329,6 +329,7 @@ function ProposedBotCard(props: {
 
 export function formatScannedComputersLine(
   manifests: readonly OnboardingScanManifestV1[],
+  skippedProjectNames: readonly string[] = [],
 ): string {
   const labels: string[] = [];
   const seen = new Set<string>();
@@ -339,13 +340,19 @@ export function formatScannedComputersLine(
     seen.add(label);
     labels.push(label);
   }
-  return labels.length > 0 ? `Scanned from ${labels.join(", ")}` : "Built from your answers";
+  const base =
+    labels.length > 0 ? `Scanned from ${labels.join(", ")}` : "Built from your answers";
+  const skipped = skippedProjectNames.map((n) => n.trim()).filter(Boolean);
+  return skipped.length > 0
+    ? `${base} · Sync skipped for ${skipped.join(", ")}`
+    : base;
 }
 
 export function StepReviewLaunch(props: {
   readonly proposal: OnboardingProposalV1;
   readonly selections: OnboardingReviewSelections;
   readonly manifests: readonly OnboardingScanManifestV1[];
+  readonly unavailableSyncProjects?: readonly string[];
   readonly accountSetup: AiSetup;
   readonly aiPlans: readonly YourAiPlan[];
   readonly shortcutConflicts: Readonly<Record<string, readonly string[]>>;
@@ -389,7 +396,7 @@ export function StepReviewLaunch(props: {
               : "These are normal settings. You can change any bot or widget later."}
           </p>
           <p className="mt-0.5 text-2xs text-muted-foreground" data-testid="review-scanned-computers">
-            {formatScannedComputersLine(props.manifests)}
+            {formatScannedComputersLine(props.manifests, props.unavailableSyncProjects)}
           </p>
         </div>
         <div className="flex items-center gap-2">
