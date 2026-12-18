@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
 import {
   CommandId,
   CorrelationId,
@@ -20,12 +24,15 @@ import {
 } from "../orchestration/Layers/ProjectionPipeline.ts";
 import { OrchestrationProjectionPipeline } from "../orchestration/Services/ProjectionPipeline.ts";
 import { OrchestrationEventStoreLive } from "../persistence/Layers/OrchestrationEventStore.ts";
+import * as NodeSqliteClient from "../persistence/NodeSqliteClient.ts";
 import { SqlitePersistenceMemory } from "../persistence/Layers/Sqlite.ts";
 import { OrchestrationEventStore } from "../persistence/Services/OrchestrationEventStore.ts";
 import {
   compactThreadMessages,
+  enableIncrementalAutoVacuumOnStartup,
   foldMessageEvents,
   readCompactionWatermarks,
+  readVacuumStatus,
   runCompactionPass,
 } from "./databaseCompaction.ts";
 
@@ -436,6 +443,46 @@ layer("database compaction", (it) => {
         SELECT COUNT(*) AS count FROM orchestration_command_receipts
       `;
       assert.strictEqual(left[0]?.count, commands.length - 2);
+    }),
+  );
+});
+
+describe("enableIncrementalAutoVacuumOnStartup", () => {
+  it.effect("migrates a legacy auto_vacuum=NONE database on disk to INCREMENTAL", () =>
+    Effect.gen(function* () {
+      const dir = mkdtempSync(path.join(os.tmpdir(), "uno-vacuum-test-"));
+      const dbPath = path.join(dir, "state.sqlite");
+      try {
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`PRAGMA auto_vacuum = NONE;`;
+          yield* sql`PRAGMA journal_mode = WAL;`;
+          yield* sql`CREATE TABLE scratch (id INTEGER PRIMARY KEY, body TEXT);`;
+          yield* sql`INSERT INTO scratch (body) VALUES (${"x".repeat(64_000)});`;
+          yield* sql`DELETE FROM scratch;`;
+
+          const before = yield* readVacuumStatus(sql);
+          assert.strictEqual(before.autoVacuumMode, 0);
+          assert.isAbove(before.reclaimableBytes, 0);
+
+          const deferred = yield* enableIncrementalAutoVacuumOnStartup(sql, dbPath, {
+            maxLiveBytes: 1,
+          });
+          assert.strictEqual(deferred.status, "deferred-too-large");
+
+          const migrated = yield* enableIncrementalAutoVacuumOnStartup(sql, dbPath);
+          assert.strictEqual(migrated.status, "migrated");
+
+          const after = yield* readVacuumStatus(sql);
+          assert.strictEqual(after.autoVacuumMode, 2);
+          assert.strictEqual(after.reclaimableBytes, 0);
+
+          const second = yield* enableIncrementalAutoVacuumOnStartup(sql, dbPath);
+          assert.strictEqual(second.status, "already-incremental");
+        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     }),
   );
 });

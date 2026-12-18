@@ -51,8 +51,10 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { Context, Duration, Effect, Layer, Schedule } from "effect";
+import { Context, Duration, Effect, Layer, Option, Schedule } from "effect";
 
+import { ServerConfig } from "../config.ts";
+import { listCleanableProviderLogs } from "../maintenance/providerLogPruning.ts";
 import { MachineAppsService } from "../machineApps/MachineAppsService.ts";
 import { parseDockerPs } from "../machineApps/discoveryParsers.ts";
 import { resolveManifestDir } from "../machineApps/manifestDir.ts";
@@ -258,7 +260,8 @@ export const CLEAN_TARGETS: ReadonlyArray<CleanTarget> = [
   {
     id: "old-logs",
     label: "Old logs",
-    description: "npm's error logs and the output logs of apps registered in ~/.uno/apps.",
+    description:
+      "npm's error logs, old Uno Work provider logs, and the output logs of apps registered in ~/.uno/apps.",
     mode: "logs",
     paths: (home) => [path.join(home, ".npm", "_logs"), resolveManifestDir(home)],
   },
@@ -287,6 +290,8 @@ export interface ComputerResourcesOptions {
   readonly exec?: typeof execCommand;
   /** Tests turn the history sampler off. */
   readonly background?: boolean;
+  /** Directory with per-thread provider logs (`<stateDir>/logs/provider`). */
+  readonly providerLogsDir?: string;
 }
 
 interface DiskScan {
@@ -309,6 +314,7 @@ export const makeComputerResourcesService = (options: ComputerResourcesOptions =
     const platform = options.platform ?? process.platform;
     const home = options.home ?? os.homedir();
     const exec = options.exec ?? execCommand;
+    const providerLogsDir = options.providerLogsDir;
     const selfUid = typeof process.getuid === "function" ? process.getuid() : -1;
     const selfPid = process.pid;
 
@@ -889,6 +895,9 @@ export const makeComputerResourcesService = (options: ComputerResourcesOptions =
       } catch {
         // None.
       }
+      if (providerLogsDir) {
+        files.push(...(await listCleanableProviderLogs(providerLogsDir)));
+      }
       return files;
     };
 
@@ -1168,12 +1177,21 @@ export const makeComputerResourcesService = (options: ComputerResourcesOptions =
               throw new ActionError("Docker didn't clean up.");
           } else if (target.mode === "logs") {
             const files = await logFiles();
+            const realProviderLogsDir = providerLogsDir
+              ? await realpath(providerLogsDir).catch(() => providerLogsDir)
+              : null;
             freed = await sizeOfFiles(files);
             for (const file of files) {
               const s = await lstat(file).catch(() => null);
               if (!s?.isFile()) continue;
               const resolved = await realpath(file).catch(() => null);
-              if (!resolved || !isInside(realHome, resolved)) continue;
+              if (
+                !resolved ||
+                (!isInside(realHome, resolved) &&
+                  !(realProviderLogsDir !== null && isInside(realProviderLogsDir, resolved)))
+              ) {
+                continue;
+              }
               // App logs are open by running apps: empty them rather than delete.
               if (file.endsWith(".log") && file.includes(`${path.sep}.uno${path.sep}`)) {
                 await truncate(resolved, 0).catch(() => undefined);
@@ -1357,7 +1375,12 @@ export const makeComputerResourcesService = (options: ComputerResourcesOptions =
 
 export const ComputerResourcesServiceLive = Layer.effect(
   ComputerResourcesService,
-  makeComputerResourcesService(),
+  Effect.gen(function* () {
+    const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
+    return yield* makeComputerResourcesService(
+      config !== undefined ? { providerLogsDir: config.providerLogsDir } : {},
+    );
+  }),
 );
 
 function clampPct(n: number): number {

@@ -15,8 +15,11 @@ import { Effect, Exit, Logger, Scope, SynchronizedRef } from "effect";
 import { toSafeThreadAttachmentSegment } from "../../attachmentStore.ts";
 import { redactSecretsDeep } from "../../secretRedaction.ts";
 
-const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
-const DEFAULT_MAX_FILES = 10;
+// Keep per-thread logs compact (up to 4 MB per thread instead of 100 MB);
+// streaming fragments are already dropped and `providerLogPruning` enforces a
+// directory-wide cap + age limit.
+export const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
+export const DEFAULT_MAX_FILES = 2;
 const DEFAULT_BATCH_WINDOW_MS = 200;
 const GLOBAL_THREAD_SEGMENT = "_global";
 const LOG_SCOPE = "provider-observability";

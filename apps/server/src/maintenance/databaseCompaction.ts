@@ -18,6 +18,7 @@
  * snapshot anyway. Freed pages go back to SQLite, so the file stops growing;
  * it shrinks with `doctor`, which needs the app closed for its VACUUM.
  */
+import { statfsSync } from "node:fs";
 import { Effect } from "effect";
 import type * as SqlClient from "effect/unstable/sql/SqlClient";
 
@@ -25,6 +26,16 @@ import type * as SqlClient from "effect/unstable/sql/SqlClient";
 export const COMPACTION_KEEP_RECENT_EVENTS = 200_000;
 export const COMPACTION_KEEP_MESSAGE_EVENTS_DAYS = 7;
 export const COMPACTION_KEEP_ACTIVITY_EVENTS_DAYS = 30;
+
+/**
+ * Startup auto-migration from `auto_vacuum = NONE` to `INCREMENTAL` is capped
+ * to databases that VACUUM in a few seconds (well below desktop boot timeout).
+ * Larger legacy databases warn in `DatabaseCompactor` and shrink via `doctor --fix`.
+ */
+export const AUTO_VACUUM_STARTUP_MAX_LIVE_BYTES = 512 * 1024 * 1024;
+export const AUTO_VACUUM_STARTUP_MIN_RECLAIMABLE_BYTES = 32 * 1024 * 1024;
+export const AUTO_VACUUM_STARTUP_SMALL_DB_BYTES = 64 * 1024 * 1024;
+const AUTO_VACUUM_MIN_DISK_HEADROOM_BYTES = 256 * 1024 * 1024;
 
 const SCAN_PAGE_EVENTS = 5_000;
 const FOLD_BATCH_EVENTS = 2_000;
@@ -405,6 +416,123 @@ export const runCompactionPass = Effect.fn("DatabaseCompaction.pass")(function* 
     result.removedReceipts += done.removedReceipts;
   }
   return result satisfies CompactionResult;
+});
+
+export interface VacuumStatus {
+  readonly autoVacuumMode: number;
+  readonly totalBytes: number;
+  readonly reclaimableBytes: number;
+  readonly liveBytes: number;
+}
+
+export const readVacuumStatus = Effect.fn("DatabaseCompaction.readVacuumStatus")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  const modeRows = yield* sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum`;
+  const pagesRows = yield* sql<{ readonly page_count: number }>`PRAGMA page_count`;
+  const freeRows = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
+  const sizeRows = yield* sql<{ readonly page_size: number }>`PRAGMA page_size`;
+  const pageSize = sizeRows[0]?.page_size ?? 0;
+  const totalBytes = (pagesRows[0]?.page_count ?? 0) * pageSize;
+  const reclaimableBytes = (freeRows[0]?.freelist_count ?? 0) * pageSize;
+  return {
+    autoVacuumMode: modeRows[0]?.auto_vacuum ?? 0,
+    totalBytes,
+    reclaimableBytes,
+    liveBytes: Math.max(0, totalBytes - reclaimableBytes),
+  } satisfies VacuumStatus;
+});
+
+export interface EnableIncrementalVacuumOptions {
+  readonly maxLiveBytes?: number;
+  readonly minReclaimableBytes?: number;
+  readonly smallDbBytes?: number;
+  readonly freeDiskBytes?: () => number;
+}
+
+export type EnableIncrementalVacuumResult =
+  | { readonly status: "already-incremental" }
+  | {
+      readonly status: "migrated";
+      readonly beforeBytes: number;
+      readonly reclaimableBytes: number;
+    }
+  | {
+      readonly status: "deferred-too-large";
+      readonly liveBytes: number;
+      readonly reclaimableBytes: number;
+    }
+  | { readonly status: "skipped"; readonly reason: "memory" | "below-threshold" | "low-disk" };
+
+/**
+ * `PRAGMA auto_vacuum = INCREMENTAL` only takes effect on an existing database
+ * after a VACUUM. Migrates small/medium existing databases once at startup so
+ * `shrinkIncrementally` actually returns freed pages to the OS.
+ */
+export const enableIncrementalAutoVacuumOnStartup = Effect.fn(
+  "DatabaseCompaction.enableIncrementalAutoVacuumOnStartup",
+)(function* (
+  sql: SqlClient.SqlClient,
+  dbPath: string,
+  options: EnableIncrementalVacuumOptions = {},
+): Effect.fn.Return<EnableIncrementalVacuumResult> {
+  if (dbPath === ":memory:") {
+    return { status: "skipped", reason: "memory" };
+  }
+
+  const status = yield* readVacuumStatus(sql);
+  if (status.autoVacuumMode === 2) {
+    return { status: "already-incremental" };
+  }
+  if (status.totalBytes === 0) {
+    yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
+    return { status: "already-incremental" };
+  }
+
+  const maxLiveBytes = options.maxLiveBytes ?? AUTO_VACUUM_STARTUP_MAX_LIVE_BYTES;
+  const minReclaimableBytes =
+    options.minReclaimableBytes ?? AUTO_VACUUM_STARTUP_MIN_RECLAIMABLE_BYTES;
+  const smallDbBytes = options.smallDbBytes ?? AUTO_VACUUM_STARTUP_SMALL_DB_BYTES;
+
+  if (status.liveBytes > maxLiveBytes) {
+    return {
+      status: "deferred-too-large",
+      liveBytes: status.liveBytes,
+      reclaimableBytes: status.reclaimableBytes,
+    };
+  }
+
+  if (status.liveBytes > smallDbBytes && status.reclaimableBytes < minReclaimableBytes) {
+    return { status: "skipped", reason: "below-threshold" };
+  }
+
+  const freeDiskBytes =
+    options.freeDiskBytes !== undefined
+      ? options.freeDiskBytes()
+      : (() => {
+          try {
+            const stats = statfsSync(dbPath);
+            return Number(stats.bavail ?? stats.bfree) * Number(stats.bsize);
+          } catch {
+            return 0;
+          }
+        })();
+
+  if (freeDiskBytes < status.liveBytes * 1.5 + AUTO_VACUUM_MIN_DISK_HEADROOM_BYTES) {
+    return { status: "skipped", reason: "low-disk" };
+  }
+
+  yield* sql`PRAGMA temp_store = FILE;`;
+  yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
+  yield* sql`VACUUM;`;
+  yield* sql`PRAGMA wal_checkpoint(TRUNCATE);`;
+  yield* sql`PRAGMA temp_store = MEMORY;`;
+
+  return {
+    status: "migrated",
+    beforeBytes: status.totalBytes,
+    reclaimableBytes: status.reclaimableBytes,
+  };
 });
 
 /** With incremental auto_vacuum, gives freed pages back to the disk a few at a time. */
