@@ -18,7 +18,7 @@
  *
  * @module uno2/onboarding/onboardingApply
  */
-import type { ProjectId } from "@t3tools/contracts";
+import type { DesktopSummonBridge, ProjectId } from "@t3tools/contracts";
 
 import {
   type AiPick,
@@ -186,23 +186,47 @@ function normalizeBotKey(name: string): string {
   return name.trim().toLowerCase();
 }
 
-async function defaultRegisterDesktopShortcut(botId: string, shortcut: string): Promise<void> {
-  if (typeof window === "undefined") return;
-  const bridge = window.desktopBridge as
-    | (Record<string, unknown> & {
-        summon?: {
-          setBotShortcut?: (botId: string, shortcut: string) => Promise<unknown>;
-          registerBot?: (input: { botId: string; shortcut: string }) => Promise<unknown>;
-        };
-      })
-    | undefined;
-  const summon = bridge?.summon;
-  if (!summon) return;
-  if (typeof summon.setBotShortcut === "function") {
-    await summon.setBotShortcut(botId, shortcut);
-  } else if (typeof summon.registerBot === "function") {
-    await summon.registerBot({ botId, shortcut });
+export async function registerDesktopBotShortcutsViaBridge(
+  entries: ReadonlyArray<{ readonly botId: string; readonly shortcut: string }>,
+  summonOverride?: Pick<DesktopSummonBridge, "getState" | "setShortcuts"> | null,
+): Promise<void> {
+  if (entries.length === 0) return;
+  const summon =
+    summonOverride ?? (typeof window !== "undefined" ? window.desktopBridge?.summon : undefined);
+  if (
+    !summon ||
+    typeof summon.getState !== "function" ||
+    typeof summon.setShortcuts !== "function"
+  ) {
+    return;
   }
+  const currentState = await summon.getState();
+  if (!currentState?.shortcuts) return;
+
+  const nextBotShortcuts: Record<string, string | readonly string[]> = {
+    ...currentState.shortcuts.botShortcuts,
+  };
+  let changed = false;
+  for (const { botId, shortcut } of entries) {
+    const clean = shortcut.trim().toLowerCase();
+    if (!botId || !clean) continue;
+    const existing = nextBotShortcuts[botId];
+    const existingList =
+      typeof existing === "string"
+        ? [existing.trim().toLowerCase()]
+        : Array.isArray(existing)
+          ? existing.map((s) => s.trim().toLowerCase()).filter(Boolean)
+          : [];
+    if (existingList.length === 1 && existingList[0] === clean) continue;
+    nextBotShortcuts[botId] = [clean];
+    changed = true;
+  }
+  if (!changed) return;
+
+  await summon.setShortcuts({
+    ...currentState.shortcuts,
+    botShortcuts: nextBotShortcuts,
+  });
 }
 
 export async function applyOnboardingProposal(
@@ -593,13 +617,24 @@ export async function applyOnboardingProposal(
 
   // ── Step 7: Register Desktop Summon Shortcuts (Electron only) ────────────
   report("shortcuts", "Saving shortcuts…", 6);
-  const registerShortcut = deps.registerDesktopShortcut ?? defaultRegisterDesktopShortcut;
+  const shortcutEntries: Array<{ readonly botId: string; readonly shortcut: string }> = [];
   for (const proposed of includedProposedBots) {
     const botId = botIdByTempId[proposed.temp_id];
     const shortcut = selections.bots[proposed.temp_id]?.shortcut?.trim();
     if (!botId || !shortcut) continue;
+    shortcutEntries.push({ botId, shortcut });
+  }
+  if (deps.registerDesktopShortcut) {
+    for (const entry of shortcutEntries) {
+      try {
+        await deps.registerDesktopShortcut(entry.botId, entry.shortcut);
+      } catch {
+        // Shortcuts are Desktop-only enhancement; never fail onboarding.
+      }
+    }
+  } else if (shortcutEntries.length > 0) {
     try {
-      await registerShortcut(botId, shortcut);
+      await registerDesktopBotShortcutsViaBridge(shortcutEntries);
     } catch {
       // Shortcuts are Desktop-only enhancement; never fail onboarding.
     }

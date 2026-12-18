@@ -232,4 +232,77 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       } as KeyboardEvent),
     ).toBeNull();
   });
+
+  it("registers chosen bot shortcuts through desktopBridge.summon.setShortcuts while preserving existing config", async () => {
+    const demo = createDemoFluidBotsStore();
+    const currentConfig = {
+      enabled: true,
+      toggleShortcut: "right-option",
+      voiceShortcut: "",
+      screenShortcut: "ctrl+shift+space",
+      botShortcuts: { cooper: ["alt+c"] } as Record<string, string | readonly string[]>,
+      shortcutGestures: {},
+    };
+    const getState = vi.fn(async () => ({
+      shortcuts: currentConfig,
+      registrations: [],
+      metrics: { lastOpenMs: null, avgOpenMs: null, sampleCount: 0 },
+      permissions: { screen: "granted" as const, microphone: "granted" as const },
+    }));
+    const setShortcuts = vi.fn(async (next: typeof currentConfig) => ({
+      shortcuts: next,
+      registrations: [],
+      metrics: { lastOpenMs: null, avgOpenMs: null, sampleCount: 0 },
+      permissions: { screen: "granted" as const, microphone: "granted" as const },
+    }));
+
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      desktopBridge: {
+        summon: { getState, setShortcuts },
+      },
+    };
+
+    try {
+      const quiz = createDefaultQuizAnswers();
+      const proposal = buildFallbackOnboardingProposal({
+        manifests: [MANIFEST],
+        quiz: { ...quiz, team_split: "lean" },
+        connected_ai_sources: [],
+        connected_environments: [{ id: "mac-1", label: "MacBook", kind: "mac" }],
+        connected_connectors: [],
+        existing_bot_ids: [],
+      });
+      const selections = buildInitialReviewSelections(proposal);
+
+      const res = await applyOnboardingProposal({
+        proposal,
+        selections,
+        quiz,
+        rerun: false,
+        deps: {
+          botsClient: demo,
+          refreshUi: async () => undefined,
+        },
+      });
+
+      expect(getState).toHaveBeenCalledTimes(1);
+      expect(setShortcuts).toHaveBeenCalledTimes(1);
+      const savedConfig = setShortcuts.mock.calls[0]?.[0];
+      expect(savedConfig?.toggleShortcut).toBe("right-option");
+      expect(savedConfig?.screenShortcut).toBe("ctrl+shift+space");
+      expect(savedConfig?.botShortcuts["cooper"]).toEqual(["alt+c"]);
+      const engineerBot = proposal.bots.find((b) => !b.is_main);
+      expect(engineerBot).toBeDefined();
+      const engineerId = res.botIdByTempId[engineerBot!.temp_id];
+      expect(engineerId).toBeTruthy();
+      expect(savedConfig?.botShortcuts[engineerId!]).toEqual(["alt+2"]);
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+    }
+  });
 });
