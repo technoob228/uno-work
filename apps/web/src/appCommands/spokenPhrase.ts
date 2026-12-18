@@ -6,11 +6,17 @@
  *
  * @module appCommands/spokenPhrase
  */
-import { appCommandSpec } from "@t3tools/shared/appCommands";
+import type { DesktopAppCommandRequest, DesktopAppCommandResult } from "@t3tools/contracts";
+import { appCommandSpec, isAppCommandId } from "@t3tools/shared/appCommands";
 
 import { alreadyDoneNote, sendToBrain } from "./brainBridge";
 import { type GrammarContext, matchExactCommand, type MatchedCommand } from "./commandGrammar";
-import { currentAppCommandBot, hasAppCommandHandler, runAppCommand } from "./commandBus";
+import {
+  type AppCommandOutcome,
+  currentAppCommandBot,
+  hasAppCommandHandler,
+  runAppCommand,
+} from "./commandBus";
 
 let grammarContext: () => GrammarContext = () => ({});
 
@@ -31,6 +37,42 @@ export function runnableSpokenCommand(phrase: string): MatchedCommand | null {
 }
 
 /**
+ * Run an exact command heard in a phrase; `doc.new` and the like then go to
+ * the brain too, with a note that the app already did its part.
+ */
+export async function runSpokenCommand(
+  command: MatchedCommand,
+  phrase: string,
+  options: {
+    readonly source: "voice" | "pill";
+    readonly botId?: string | null;
+    /** `performance.now()` when the phrase was final. */
+    readonly phraseAt?: number;
+    /** False when the brain itself asked for the command. */
+    readonly toBrain?: boolean;
+  },
+): Promise<AppCommandOutcome> {
+  const botId = options.botId ?? currentAppCommandBot();
+  const { outcome } = await runAppCommand(command.id, command.args, {
+    source: options.source,
+    phrase,
+    botId,
+    ...(options.phraseAt !== undefined ? { phraseAt: options.phraseAt } : {}),
+  });
+  if (outcome.ok && botId && options.toBrain !== false && appCommandSpec(command.id).alsoToBrain) {
+    const note = alreadyDoneNote([outcome.summary]);
+    const panel = outcome.brainPanel;
+    void sendToBrain(botId, {
+      text: phrase,
+      activePanel: panel
+        ? { ...panel, content_excerpt: `${note}\n\n${panel.content_excerpt ?? ""}`.trim() }
+        : { source: "app", title: "Uno Work", content_excerpt: note },
+    });
+  }
+  return outcome;
+}
+
+/**
  * Run the phrase if it is an exact command. Returns true when it was one (the
  * caller then does not put the words in the composer or send them itself).
  */
@@ -45,22 +87,26 @@ export function routeSpokenPhrase(
 ): boolean {
   const command = runnableSpokenCommand(phrase);
   if (!command) return false;
-  const botId = options.botId ?? currentAppCommandBot();
-  void runAppCommand(command.id, command.args, {
-    source: options.source,
-    phrase,
-    botId,
-    ...(options.phraseAt !== undefined ? { phraseAt: options.phraseAt } : {}),
-  }).then(({ outcome }) => {
-    if (!outcome.ok || !botId || !appCommandSpec(command.id).alsoToBrain) return;
-    const note = alreadyDoneNote([outcome.summary]);
-    const panel = outcome.brainPanel;
-    void sendToBrain(botId, {
-      text: phrase,
-      activePanel: panel
-        ? { ...panel, content_excerpt: `${note}\n\n${panel.content_excerpt ?? ""}`.trim() }
-        : { source: "app", title: "Uno Work", content_excerpt: note },
-    });
-  });
+  void runSpokenCommand(command, phrase, options);
   return true;
+}
+
+/**
+ * The Uno Work window's side of a Quick Bar command: the pill matched the
+ * phrase, this window owns the places, the panel and the open document.
+ * `no-handler` sends the phrase back to the brain.
+ */
+export async function answerPillCommand(
+  request: DesktopAppCommandRequest,
+): Promise<DesktopAppCommandResult> {
+  if (!isAppCommandId(request.id)) return { ok: false, reason: "failed", message: "Unknown command" };
+  if (!hasAppCommandHandler(request.id)) return { ok: false, reason: "no-handler" };
+  const outcome = await runSpokenCommand(
+    { id: request.id, args: request.args },
+    request.phrase,
+    { source: "pill", botId: request.botId, toBrain: request.fromBrain !== true },
+  );
+  return outcome.ok
+    ? { ok: true, summary: outcome.summary }
+    : { ok: false, reason: "failed", message: outcome.reason };
 }

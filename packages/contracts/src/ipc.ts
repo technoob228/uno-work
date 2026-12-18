@@ -1065,6 +1065,28 @@ export interface DesktopSummonVisualPayload {
   readonly createdAt: string;
 }
 
+/** An exact spoken command the Quick Bar recognised; the main window runs it (spec §4.8). */
+export interface DesktopAppCommandRequest {
+  /** An `AppCommandId` from `@t3tools/shared/appCommands`. */
+  readonly id: string;
+  readonly args: Readonly<Record<string, unknown>>;
+  readonly phrase: string;
+  readonly botId: string | null;
+  /** Bring Uno Work to the front once the command ran (places, documents). */
+  readonly reveal: boolean;
+  /** The quick bar's brain called it: the phrase is already the brain's, don't pass it on again. */
+  readonly fromBrain?: boolean;
+}
+
+export type DesktopAppCommandResult =
+  | { readonly ok: true; readonly summary: string }
+  | {
+      readonly ok: false;
+      /** `no-handler`: nothing on screen runs it now, the phrase goes to the brain. */
+      readonly reason: "no-handler" | "failed" | "timeout" | "no-window";
+      readonly message?: string;
+    };
+
 export interface DesktopSummonBridge {
   getState: () => Promise<DesktopSummonState>;
   setShortcuts: (config: DesktopSummonShortcutsConfig) => Promise<DesktopSummonState>;
@@ -1081,6 +1103,8 @@ export interface DesktopSummonBridge {
     options?: { readonly focus?: "chat" | "panel"; readonly keepOverlayOpen?: boolean },
   ) => Promise<void>;
   showVisualInMainWindow?: (payload: DesktopSummonVisualPayload) => Promise<void>;
+  /** Quick Bar: run an exact command in the Uno Work window, without a model. */
+  runAppCommandInMain?: (request: DesktopAppCommandRequest) => Promise<DesktopAppCommandResult>;
   clearAnnotations?: () => Promise<void>;
   openSettings?: (section?: string) => Promise<void>;
   notifyBotUpdated: (botId: string) => Promise<void>;
@@ -1112,6 +1136,10 @@ export interface DesktopSummonBridge {
   onOpenBotInMain: (listener: (botId: string) => void) => () => void;
   /** Main window listener: the Quick Bar pushed a live image/HTML/diagram visual for a bot. */
   onShowVisualInMain?: (listener: (payload: DesktopSummonVisualPayload) => void) => () => void;
+  /** Main window listener: run an exact command from the Quick Bar and answer with its result. */
+  onAppCommand?: (
+    listener: (request: DesktopAppCommandRequest) => Promise<DesktopAppCommandResult>,
+  ) => () => void;
   /** Main window listener: the Quick Bar sent a message to a bot (refresh stream). */
   onBotUpdated: (listener: (botId: string) => void) => () => void;
   /** Main window listener: a bot hotkey while Uno Work is focused (dictate in that chat). */

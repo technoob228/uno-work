@@ -148,7 +148,11 @@ import {
 } from "./browserPopups.ts";
 import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider.ts";
 import { readSummonShortcutsConfig, writeSummonShortcutsConfig } from "./summonShortcuts.ts";
-import { createSummonController, type SummonController } from "./summonWindow.ts";
+import {
+  createSummonController,
+  SUMMON_APP_COMMAND_RESULT_CHANNEL,
+  type SummonController,
+} from "./summonWindow.ts";
 import {
   flushWindowsBeforeQuit,
   isLiveFlushableWindow,
@@ -233,6 +237,7 @@ const SUMMON_SET_PINNED_CHANNEL = "desktop:summon-set-pinned";
 const SUMMON_SET_LISTENING_CHANNEL = "desktop:summon-set-listening";
 const SUMMON_OPEN_IN_MAIN_CHANNEL = "desktop:summon-open-in-main";
 const SUMMON_SHOW_VISUAL_IN_MAIN_CHANNEL = "desktop:summon-show-visual-in-main";
+const SUMMON_RUN_APP_COMMAND_CHANNEL = "desktop:summon-run-app-command";
 const SUMMON_CLEAR_ANNOTATIONS_CHANNEL = "desktop:summon-clear-annotations";
 const SUMMON_OPEN_SETTINGS_CHANNEL = "desktop:summon-open-settings";
 const SUMMON_NOTIFY_BOT_UPDATED_CHANNEL = "desktop:summon-notify-bot-updated";
@@ -2742,6 +2747,31 @@ function registerIpcHandlers(): void {
     getSummonController().showVisualInMainWindow(
       rawPayload as Parameters<ReturnType<typeof getSummonController>["showVisualInMainWindow"]>[0],
     );
+  });
+
+  ipcMain.removeHandler(SUMMON_RUN_APP_COMMAND_CHANNEL);
+  handleTrustedIpc(SUMMON_RUN_APP_COMMAND_CHANNEL, async (_event, raw: unknown) => {
+    if (!raw || typeof raw !== "object") return { ok: false, reason: "failed" };
+    const input = raw as Record<string, unknown>;
+    if (typeof input.id !== "string" || typeof input.phrase !== "string") {
+      return { ok: false, reason: "failed" };
+    }
+    return getSummonController().runAppCommandInMain({
+      id: input.id,
+      args:
+        input.args && typeof input.args === "object"
+          ? (input.args as Record<string, unknown>)
+          : {},
+      phrase: input.phrase,
+      botId: typeof input.botId === "string" ? input.botId : null,
+      reveal: input.reveal === true,
+      ...(input.fromBrain === true ? { fromBrain: true } : {}),
+    });
+  });
+
+  ipcMain.removeAllListeners(SUMMON_APP_COMMAND_RESULT_CHANNEL);
+  onTrustedIpc(SUMMON_APP_COMMAND_RESULT_CHANNEL, (event, requestId: unknown, result: unknown) => {
+    getSummonController().resolveAppCommand(event.sender, requestId, result);
   });
 
   ipcMain.removeHandler(SUMMON_CLEAR_ANNOTATIONS_CHANNEL);

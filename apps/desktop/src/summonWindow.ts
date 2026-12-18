@@ -24,6 +24,8 @@ import {
   systemPreferences,
 } from "electron";
 import type {
+  DesktopAppCommandRequest,
+  DesktopAppCommandResult,
   DesktopComputerAction,
   DesktopComputerActionOptions,
   DesktopComputerActionResult,
@@ -70,6 +72,11 @@ export const SUMMON_SHOW_VISUAL_CHANNEL = "desktop:summon-show-visual";
 export const SUMMON_BOT_UPDATED_CHANNEL = "desktop:summon-bot-updated";
 /** Main window: a bot hotkey while Uno Work is focused (dictate in that chat, no Quick Bar). */
 export const SUMMON_WORK_DICTATION_CHANNEL = "desktop:summon-work-dictation";
+/** Main window: run an exact command the Quick Bar heard; the answer comes back on the result channel. */
+export const SUMMON_APP_COMMAND_CHANNEL = "desktop:summon-app-command";
+export const SUMMON_APP_COMMAND_RESULT_CHANNEL = "desktop:summon-app-command-result";
+/** The window answers in milliseconds; past this the pill sends the phrase to the brain instead. */
+const APP_COMMAND_TIMEOUT_MS = 3_000;
 
 const MAX_LATENCY_SAMPLES = 25;
 /** A pill "Run" tap counts only if a real click / key landed in the pill this recently. */
@@ -115,6 +122,10 @@ export interface SummonController {
     options?: { readonly focus?: "chat" | "panel"; readonly keepOverlayOpen?: boolean },
   ) => void;
   showVisualInMainWindow: (payload: DesktopSummonVisualPayload) => void;
+  /** An exact command from the pill, run by the Uno Work window (spec §4.8). */
+  runAppCommandInMain: (request: DesktopAppCommandRequest) => Promise<DesktopAppCommandResult>;
+  /** The Uno Work window answered a `runAppCommandInMain`; ignored from any other sender. */
+  resolveAppCommand: (sender: Electron.WebContents, requestId: unknown, result: unknown) => void;
   clearAnnotations: () => void;
   openSettings: (section?: string) => void;
   notifyBotUpdated: (botId: string) => void;
@@ -868,6 +879,57 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     }
   }
 
+  const pendingAppCommands = new Map<string, (result: DesktopAppCommandResult) => void>();
+  let appCommandSeq = 0;
+
+  function runAppCommandInMain(request: DesktopAppCommandRequest): Promise<DesktopAppCommandResult> {
+    const main = deps.getMainWindow();
+    if (!main || main.isDestroyed()) return Promise.resolve({ ok: false, reason: "no-window" });
+    appCommandSeq += 1;
+    const requestId = `cmd-${Date.now()}-${appCommandSeq}`;
+    return new Promise<DesktopAppCommandResult>((resolve) => {
+      const timer = setTimeout(() => {
+        pendingAppCommands.delete(requestId);
+        resolve({ ok: false, reason: "timeout" });
+      }, APP_COMMAND_TIMEOUT_MS);
+      pendingAppCommands.set(requestId, (result) => {
+        clearTimeout(timer);
+        pendingAppCommands.delete(requestId);
+        if (result.ok && request.reveal && !main.isDestroyed()) {
+          suppressBlurUntil = Date.now() + 600;
+          deps.revealMainWindow(main);
+          if (summonWindow && !summonWindow.isDestroyed() && summonWindow.isVisible()) {
+            summonWindow.showInactive();
+          }
+        }
+        resolve(result);
+      });
+      main.webContents.send(SUMMON_APP_COMMAND_CHANNEL, { requestId, ...request });
+    });
+  }
+
+  function resolveAppCommand(sender: Electron.WebContents, requestId: unknown, raw: unknown): void {
+    const main = deps.getMainWindow();
+    if (!main || main.isDestroyed() || sender !== main.webContents) return;
+    if (typeof requestId !== "string") return;
+    const done = pendingAppCommands.get(requestId);
+    if (!done || !raw || typeof raw !== "object") return;
+    const result = raw as { ok?: unknown; summary?: unknown; reason?: unknown; message?: unknown };
+    if (result.ok === true) {
+      done({ ok: true, summary: typeof result.summary === "string" ? result.summary : "" });
+      return;
+    }
+    const reason =
+      result.reason === "no-handler" || result.reason === "timeout" || result.reason === "no-window"
+        ? result.reason
+        : "failed";
+    done({
+      ok: false,
+      reason,
+      ...(typeof result.message === "string" ? { message: result.message } : {}),
+    });
+  }
+
   function clearAnnotations(): void {
     computerActions.clearAnnotations();
   }
@@ -1191,6 +1253,8 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     onAppFocus,
     openInMainWindow,
     showVisualInMainWindow,
+    runAppCommandInMain,
+    resolveAppCommand,
     clearAnnotations,
     openSettings,
     notifyBotUpdated,

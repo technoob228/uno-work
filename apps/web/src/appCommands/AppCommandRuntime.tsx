@@ -41,7 +41,7 @@ import {
   setCurrentAppCommandBot,
 } from "./commandBus";
 import { useDocumentDictationStore } from "./documentDictationStore";
-import { setGrammarContextProvider } from "./spokenPhrase";
+import { answerPillCommand, setGrammarContextProvider } from "./spokenPhrase";
 
 function lastBotId(): string | null {
   try {
@@ -174,6 +174,9 @@ export function AppCommandRuntime() {
   const botRef = useRef(currentBot);
   botRef.current = currentBot;
   useEffect(() => setCurrentAppCommandBot(currentBot), [currentBot]);
+
+  // The Quick Bar heard an exact command: this window runs it (places, panel, the open document).
+  useEffect(() => window.desktopBridge?.summon?.onAppCommand?.(answerPillCommand), []);
 
   // Names the grammar may hear: the person's bots and the current bot's documents.
   useEffect(() => {
