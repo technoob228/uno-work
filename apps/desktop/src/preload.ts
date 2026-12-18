@@ -1,6 +1,15 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { DesktopBridge } from "@t3tools/contracts";
 import { PAGE_TOOLS_PRELOAD_VERSION } from "@t3tools/contracts/pageTools";
+import {
+  FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL,
+  FLUSH_UNSAVED_DRAFTS_CHANNEL,
+} from "./quitDraftFlush.ts";
+import {
+  UNO2_CHANGED_CHANNEL,
+  UNO2_GET_ENABLED_CHANNEL,
+  UNO2_SET_ENABLED_CHANNEL,
+} from "./uno2Switch.ts";
 
 const PICK_FOLDER_CHANNEL = "desktop:pick-folder";
 const READ_SKILLS_FOLDER_CHANNEL = "desktop:read-skills-folder";
@@ -29,6 +38,8 @@ const UNO_ACCOUNT_STATUS_CHANNEL = "desktop:uno-account-status";
 const UNO_ACCOUNT_SIGN_IN_CHANNEL = "desktop:uno-account-sign-in";
 const UNO_ACCOUNT_SIGN_OUT_CHANNEL = "desktop:uno-account-sign-out";
 const UNO_ACCOUNT_REQUEST_CHANNEL = "desktop:uno-account-request";
+const UNO_ACCOUNT_STREAM_START_CHANNEL = "desktop:uno-account-stream-start";
+const UNO_ACCOUNT_STREAM_EVENT_CHANNEL = "desktop:uno-account-stream-event";
 const UNO_DRIVE_SHARE_FILE_CHANNEL = "desktop:uno-drive-share-file";
 const CONNECT_HELPER_STATE_CHANNEL = "desktop:connect-helper-state";
 const CONNECT_HELPER_INSTALL_CHANNEL = "desktop:connect-helper-install";
@@ -61,7 +72,64 @@ const BROWSER_CLEAR_DATA_CHANNEL = "desktop:browser-clear-data";
 const BROWSER_OPEN_URL_CHANNEL = "desktop:browser-open-url";
 const PROMPT_LINK_CHANNEL = "desktop:prompt-link";
 const PROMPT_LINK_TAKE_CHANNEL = "desktop:prompt-link-take";
+const SUMMON_GET_STATE_CHANNEL = "desktop:summon-get-state";
+const SUMMON_SET_SHORTCUTS_CHANNEL = "desktop:summon-set-shortcuts";
+const SUMMON_OPEN_CHANNEL = "desktop:summon-open";
+const SUMMON_HIDE_CHANNEL = "desktop:summon-hide";
+const SUMMON_RESIZE_CHANNEL = "desktop:summon-resize";
+const SUMMON_SET_PINNED_CHANNEL = "desktop:summon-set-pinned";
+const SUMMON_SET_LISTENING_CHANNEL = "desktop:summon-set-listening";
+const SUMMON_OPEN_IN_MAIN_CHANNEL = "desktop:summon-open-in-main";
+const SUMMON_SHOW_VISUAL_IN_MAIN_CHANNEL = "desktop:summon-show-visual-in-main";
+const SUMMON_CLEAR_ANNOTATIONS_CHANNEL = "desktop:summon-clear-annotations";
+const SUMMON_OPEN_SETTINGS_CHANNEL = "desktop:summon-open-settings";
+const SUMMON_NOTIFY_BOT_UPDATED_CHANNEL = "desktop:summon-notify-bot-updated";
+const SUMMON_CAPTURE_SCREEN_CHANNEL = "desktop:summon-capture-screen";
+const SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL = "desktop:summon-open-permission-settings";
+const SUMMON_GET_FRONTMOST_APP_CHANNEL = "desktop:summon-get-frontmost-app";
+const SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL = "desktop:summon-execute-computer-action";
+const SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL = "desktop:summon-cancel-computer-action";
+const SUMMON_SPEAK_CHANNEL = "desktop:summon-speak";
+const SUMMON_SPEAK_STREAM_START_CHANNEL = "desktop:summon-speak-stream-start";
+const SUMMON_SPEAK_STREAM_DELTA_CHANNEL = "desktop:summon-speak-stream-delta";
+const SUMMON_SPEAK_STREAM_FINISH_CHANNEL = "desktop:summon-speak-stream-finish";
+const SUMMON_STOP_SPEAKING_CHANNEL = "desktop:summon-stop-speaking";
+const SUMMON_LOG_TELEMETRY_CHANNEL = "desktop:summon-log-telemetry";
+const SUMMON_REPORT_READY_METRIC_CHANNEL = "desktop:summon-report-ready-metric";
+const SUMMON_EVENT_CHANNEL = "desktop:summon-event";
+const SUMMON_OPEN_BOT_IN_MAIN_CHANNEL = "desktop:summon-open-bot-in-main";
+const SUMMON_SHOW_VISUAL_CHANNEL = "desktop:summon-show-visual";
+const SUMMON_BOT_UPDATED_CHANNEL = "desktop:summon-bot-updated";
+const SUMMON_WORK_DICTATION_CHANNEL = "desktop:summon-work-dictation";
+const SUMMON_RUN_APP_COMMAND_CHANNEL = "desktop:summon-run-app-command";
+const SUMMON_APP_COMMAND_CHANNEL = "desktop:summon-app-command";
+const SUMMON_APP_COMMAND_RESULT_CHANNEL = "desktop:summon-app-command-result";
 const SSH_PASSWORD_PROMPT_CANCELLED_RESULT = "ssh-password-prompt-cancelled";
+
+const flushUnsavedDraftListeners = new Set<() => void | Promise<void>>();
+ipcRenderer.on(FLUSH_UNSAVED_DRAFTS_CHANNEL, (_event, requestId: unknown) => {
+  const id =
+    typeof requestId === "string" && requestId.length > 0
+      ? requestId
+      : typeof requestId === "object" &&
+          requestId !== null &&
+          "requestId" in requestId &&
+          typeof (requestId as { requestId?: unknown }).requestId === "string" &&
+          (requestId as { requestId: string }).requestId.length > 0
+        ? (requestId as { requestId: string }).requestId
+        : null;
+  if (!id) return;
+  if (flushUnsavedDraftListeners.size === 0) {
+    ipcRenderer.send(FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL, id);
+    return;
+  }
+  const tasks = Array.from(flushUnsavedDraftListeners, (listener) =>
+    Promise.resolve().then(() => listener()),
+  );
+  void Promise.allSettled(tasks).finally(() => {
+    ipcRenderer.send(FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL, id);
+  });
+});
 
 function unwrapEnsureSshEnvironmentResult(result: unknown) {
   if (
@@ -80,11 +148,154 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
 }
 
 contextBridge.exposeInMainWorld("desktopBridge", {
+  uno2: {
+    getEnabled: () => ipcRenderer.invoke(UNO2_GET_ENABLED_CHANNEL),
+    setEnabled: (enabled) => ipcRenderer.invoke(UNO2_SET_ENABLED_CHANNEL, enabled),
+    onChanged: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, enabled: unknown) => {
+        if (typeof enabled === "boolean") listener(enabled);
+      };
+      ipcRenderer.on(UNO2_CHANGED_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(UNO2_CHANGED_CHANNEL, wrappedListener);
+      };
+    },
+  },
+  summon: {
+    getState: () => ipcRenderer.invoke(SUMMON_GET_STATE_CHANNEL),
+    setShortcuts: (config) => ipcRenderer.invoke(SUMMON_SET_SHORTCUTS_CHANNEL, config),
+    open: (options) => ipcRenderer.invoke(SUMMON_OPEN_CHANNEL, options),
+    hide: () => ipcRenderer.invoke(SUMMON_HIDE_CHANNEL),
+    resize: (input) => ipcRenderer.invoke(SUMMON_RESIZE_CHANNEL, input),
+    setPinned: (pinned) => ipcRenderer.invoke(SUMMON_SET_PINNED_CHANNEL, pinned),
+    setListening: (listening) => ipcRenderer.invoke(SUMMON_SET_LISTENING_CHANNEL, listening),
+    openInMainWindow: (botId, options) =>
+      ipcRenderer.invoke(SUMMON_OPEN_IN_MAIN_CHANNEL, botId, options),
+    showVisualInMainWindow: (payload) =>
+      ipcRenderer.invoke(SUMMON_SHOW_VISUAL_IN_MAIN_CHANNEL, payload),
+    runAppCommandInMain: (request) => ipcRenderer.invoke(SUMMON_RUN_APP_COMMAND_CHANNEL, request),
+    clearAnnotations: () => ipcRenderer.invoke(SUMMON_CLEAR_ANNOTATIONS_CHANNEL),
+    openSettings: (section) => ipcRenderer.invoke(SUMMON_OPEN_SETTINGS_CHANNEL, section),
+    notifyBotUpdated: (botId) => ipcRenderer.invoke(SUMMON_NOTIFY_BOT_UPDATED_CHANNEL, botId),
+    captureScreen: (mode) => ipcRenderer.invoke(SUMMON_CAPTURE_SCREEN_CHANNEL, mode),
+    openPermissionSettings: (kind) =>
+      ipcRenderer.invoke(SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL, kind),
+    getFrontmostApp: () => ipcRenderer.invoke(SUMMON_GET_FRONTMOST_APP_CHANNEL),
+    executeComputerAction: (action, options) =>
+      ipcRenderer.invoke(
+        SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL,
+        action,
+        options?.userConfirmed === true ? { userConfirmed: true } : undefined,
+      ),
+    cancelComputerAction: () => ipcRenderer.invoke(SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL),
+    speak: (text) => ipcRenderer.invoke(SUMMON_SPEAK_CHANNEL, text),
+    speakStreamStart: () => ipcRenderer.invoke(SUMMON_SPEAK_STREAM_START_CHANNEL),
+    speakStreamDelta: (input) => ipcRenderer.invoke(SUMMON_SPEAK_STREAM_DELTA_CHANNEL, input),
+    speakStreamFinish: (sessionId) =>
+      ipcRenderer.invoke(SUMMON_SPEAK_STREAM_FINISH_CHANNEL, sessionId),
+    stopSpeaking: () => ipcRenderer.invoke(SUMMON_STOP_SPEAKING_CHANNEL),
+    logTelemetry: (entry) => ipcRenderer.invoke(SUMMON_LOG_TELEMETRY_CHANNEL, entry),
+    reportReadyMetric: (openMs) => ipcRenderer.invoke(SUMMON_REPORT_READY_METRIC_CHANNEL, openMs),
+    onEvent: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+        if (typeof payload !== "object" || payload === null) return;
+        listener(payload as Parameters<typeof listener>[0]);
+      };
+      ipcRenderer.on(SUMMON_EVENT_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(SUMMON_EVENT_CHANNEL, wrappedListener);
+      };
+    },
+    onOpenBotInMain: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, botId: unknown) => {
+        if (typeof botId !== "string" || botId.length === 0) return;
+        listener(botId);
+      };
+      ipcRenderer.on(SUMMON_OPEN_BOT_IN_MAIN_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(SUMMON_OPEN_BOT_IN_MAIN_CHANNEL, wrappedListener);
+      };
+    },
+    onShowVisualInMain: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+        if (typeof payload !== "object" || payload === null) return;
+        listener(payload as Parameters<typeof listener>[0]);
+      };
+      ipcRenderer.on(SUMMON_SHOW_VISUAL_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(SUMMON_SHOW_VISUAL_CHANNEL, wrappedListener);
+      };
+    },
+    onAppCommand: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+        if (typeof payload !== "object" || payload === null) return;
+        const { requestId, acceptBy, ...request } = payload as {
+          requestId?: unknown;
+          acceptBy?: unknown;
+        } & Record<string, unknown>;
+        if (typeof requestId !== "string" || typeof request.id !== "string") return;
+        // Accepted only well before the pill gives up, so a command never runs twice.
+        const accept = () => {
+          if (typeof acceptBy !== "number" || Date.now() > acceptBy) return false;
+          ipcRenderer.send(SUMMON_APP_COMMAND_RESULT_CHANNEL, requestId, { accepted: true });
+          return true;
+        };
+        void listener(request as unknown as Parameters<typeof listener>[0], accept)
+          .catch((error: unknown) => ({
+            ok: false as const,
+            reason: "failed" as const,
+            message: error instanceof Error ? error.message : String(error),
+          }))
+          .then((result) => {
+            ipcRenderer.send(SUMMON_APP_COMMAND_RESULT_CHANNEL, requestId, result);
+          });
+      };
+      ipcRenderer.on(SUMMON_APP_COMMAND_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(SUMMON_APP_COMMAND_CHANNEL, wrappedListener);
+      };
+    },
+    onBotUpdated: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, botId: unknown) => {
+        if (typeof botId !== "string" || botId.length === 0) return;
+        listener(botId);
+      };
+      ipcRenderer.on(SUMMON_BOT_UPDATED_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(SUMMON_BOT_UPDATED_CHANNEL, wrappedListener);
+      };
+    },
+    onWorkDictation: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+        if (typeof payload !== "object" || payload === null) return;
+        const action = (payload as { action?: unknown }).action;
+        if (typeof action !== "string") return;
+        listener(payload as Parameters<typeof listener>[0]);
+      };
+      ipcRenderer.on(SUMMON_WORK_DICTATION_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(SUMMON_WORK_DICTATION_CHANNEL, wrappedListener);
+      };
+    },
+  },
   unoAccount: {
     status: () => ipcRenderer.invoke(UNO_ACCOUNT_STATUS_CHANNEL),
     signIn: () => ipcRenderer.invoke(UNO_ACCOUNT_SIGN_IN_CHANNEL),
     signOut: () => ipcRenderer.invoke(UNO_ACCOUNT_SIGN_OUT_CHANNEL),
     request: (input) => ipcRenderer.invoke(UNO_ACCOUNT_REQUEST_CHANNEL, input),
+    streamStart: (input) => ipcRenderer.invoke(UNO_ACCOUNT_STREAM_START_CHANNEL, input),
+    onStreamEvent: (listener) => {
+      const wrapped = (
+        _event: Electron.IpcRendererEvent,
+        payload: Parameters<typeof listener>[0],
+      ) => {
+        listener(payload);
+      };
+      ipcRenderer.on(UNO_ACCOUNT_STREAM_EVENT_CHANNEL, wrapped);
+      return () => {
+        ipcRenderer.removeListener(UNO_ACCOUNT_STREAM_EVENT_CHANNEL, wrapped);
+      };
+    },
   },
   // Comment / Debug in the panel browser come from our page preload (w0139).
   pageTools: { version: PAGE_TOOLS_PRELOAD_VERSION },
@@ -233,6 +444,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     });
     return () => {
       ipcRenderer.removeListener(PROMPT_LINK_CHANNEL, wrappedListener);
+    };
+  },
+  onFlushUnsavedDrafts: (listener) => {
+    flushUnsavedDraftListeners.add(listener);
+    return () => {
+      flushUnsavedDraftListeners.delete(listener);
     };
   },
   onBrowserOpenUrlRequest: (listener) => {
