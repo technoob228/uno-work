@@ -519,4 +519,51 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       "extra-repo": "/Users/mikhail/code/extra-repo",
     });
   });
+
+  it("drops projects missing path in manifests and proposals without crashing apply", async () => {
+    const demo = createDemoFluidBotsStore();
+    const quiz = createDefaultQuizAnswers();
+    const baseProposal = buildFallbackOnboardingProposal({
+      manifests: [MANIFEST],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [{ id: "mac-1", label: "MacBook", kind: "mac" }],
+      connected_connectors: [],
+      existing_bot_ids: ["uno"],
+    });
+    const brokenManifest = {
+      ...MANIFEST,
+      projects: [
+        { ...MANIFEST.projects[0]!, slug: "no-path", path: undefined as unknown as string },
+        ...MANIFEST.projects,
+      ],
+    };
+    const brokenProposal = {
+      ...baseProposal,
+      projects: [
+        { ...baseProposal.projects[0]!, slug: "no-path", path: undefined as unknown as string },
+        ...baseProposal.projects,
+      ],
+    };
+    const selections = buildInitialReviewSelections(brokenProposal);
+    const enableProjectSync = vi.fn(async () => undefined);
+
+    await expect(
+      applyOnboardingProposal({
+        proposal: brokenProposal,
+        selections,
+        quiz,
+        manifests: [brokenManifest],
+        rerun: false,
+        deps: {
+          botsClient: demo,
+          findLocalProjectIdByPath: (p) =>
+            p === "/Users/mikhail/uno-project" ? ("proj-1" as ProjectId) : null,
+          enableProjectSync,
+          refreshUi: async () => undefined,
+        },
+      }),
+    ).resolves.toMatchObject({ syncedProjectCount: 1 });
+    expect(enableProjectSync).toHaveBeenCalledTimes(1);
+  });
 });

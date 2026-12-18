@@ -356,4 +356,14 @@ describe("Canonical Onboarding v2 UI", () => {
     expect(emptyHtml).toContain('data-testid="review-scanned-computers"');
     expect(emptyHtml).toContain("Built from your answers");
   });
+
+  it("ignores manifests missing environment_label without crashing the review screen", async () => {
+    const { formatScannedComputersLine } = await import("./StepReviewLaunch");
+    const brokenManifest = {
+      ...MANIFEST,
+      environment_label: undefined as unknown as string,
+    };
+    expect(() => formatScannedComputersLine([brokenManifest, MANIFEST])).not.toThrow();
+    expect(formatScannedComputersLine([brokenManifest, MANIFEST])).toBe("Scanned from Mikhail Mac");
+  });
 });

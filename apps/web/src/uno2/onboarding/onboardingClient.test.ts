@@ -387,4 +387,82 @@ describe("Onboarding client & contract", () => {
     });
     expect(byProj.bots.some((b) => b.name === "uno-project")).toBe(true);
   });
+
+  it("drops incomplete scan manifests (missing environment_label) and projects without path on entry", async () => {
+    const missingLabelTarget = {
+      id: "box-nolabel",
+      environmentId: "env-box-nolabel" as EnvironmentId,
+      label: "No Label Box",
+      kind: "cloud_vm" as const,
+    };
+    const partialProjectsTarget = {
+      id: "mac-partial",
+      environmentId: "env-mac-partial" as EnvironmentId,
+      label: "Mac Partial",
+      kind: "mac" as const,
+    };
+
+    const fetchEnvJson = vi.fn(async (req: { readonly environmentId: EnvironmentId }) => {
+      if (req.environmentId === missingLabelTarget.environmentId) {
+        const { environment_label: _omitted, ...withoutLabel } = SAMPLE_MANIFEST;
+        return withoutLabel;
+      }
+      return {
+        ...SAMPLE_MANIFEST,
+        environment_id: "mac-partial",
+        environment_label: "Mac Partial",
+        projects: [
+          { slug: "broken-no-path", name: "Broken", auto_sync_eligible: true },
+          { slug: "empty-path", name: "Empty", path: "   ", auto_sync_eligible: true },
+          SAMPLE_MANIFEST.projects[0],
+        ],
+      };
+    }) as unknown as NonNullable<Parameters<typeof scanAuthorizedEnvironments>[2]>["fetchEnvJson"];
+
+    const scanRes = await scanAuthorizedEnvironments(
+      [missingLabelTarget, partialProjectsTarget],
+      { read_cli_history: true, scan_projects: true },
+      fetchEnvJson ? { fetchEnvJson } : {},
+    );
+
+    expect(scanRes.manifests).toHaveLength(1);
+    expect(scanRes.manifests[0]?.environment_label).toBe("Mac Partial");
+    expect(scanRes.manifests[0]?.projects.map((p) => p.slug)).toEqual(["uno-project"]);
+    expect(scanRes.outcomes.map((o) => [o.target.id, o.status])).toEqual([
+      ["box-nolabel", "error"],
+      ["mac-partial", "ok"],
+    ]);
+
+    const baseProposal = buildFallbackOnboardingProposal({
+      manifests: [SAMPLE_MANIFEST],
+      quiz: createDefaultQuizAnswers(),
+      connected_ai_sources: [],
+      connected_environments: [{ id: "mac-1", label: "Mac", kind: "mac" }],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+    const malformedProposal = {
+      ...baseProposal,
+      projects: [
+        { slug: "missing-path", name: "Missing", environment_id: "mac-1", auto_unigit: true },
+        baseProposal.projects[0],
+      ],
+    };
+
+    const { isValidScanManifest, sanitizeOnboardingProposal } = await import("./onboardingClient");
+    const { environment_label: _dropped, ...manifestNoLabel } = SAMPLE_MANIFEST;
+    expect(isValidScanManifest(manifestNoLabel)).toBe(false);
+
+    const sanitized = sanitizeOnboardingProposal(malformedProposal);
+    expect(sanitized).not.toBeNull();
+    expect(sanitized?.projects.map((p) => p.slug)).toEqual(["uno-project"]);
+
+    // Proposal with no valid bots is rejected
+    expect(
+      sanitizeOnboardingProposal({
+        ...baseProposal,
+        bots: [{ temp_id: "", name: "" }],
+      }),
+    ).toBeNull();
+  });
 });

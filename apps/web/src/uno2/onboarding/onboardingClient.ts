@@ -230,16 +230,124 @@ export interface ScanEnvironmentTarget {
   readonly kind: OnboardingEnvironmentKind;
 }
 
+function nonEmptyString(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 export function isValidScanManifest(raw: unknown): raw is OnboardingScanManifestV1 {
   if (!raw || typeof raw !== "object") return false;
   const m = raw as Record<string, unknown>;
   return (
     m["schema_version"] === 1 &&
-    typeof m["environment_id"] === "string" &&
+    nonEmptyString(m["environment_id"]) !== null &&
+    nonEmptyString(m["environment_label"]) !== null &&
     Array.isArray(m["provider_usage"]) &&
     Array.isArray(m["projects"]) &&
     Boolean(m["scan_audit"] && typeof m["scan_audit"] === "object")
   );
+}
+
+export function sanitizeScanManifest(raw: unknown): OnboardingScanManifestV1 | null {
+  if (!isValidScanManifest(raw)) return null;
+  const m = raw as unknown as Record<string, unknown>;
+  const environmentId = nonEmptyString(m["environment_id"]);
+  const environmentLabel = nonEmptyString(m["environment_label"]);
+  if (!environmentId || !environmentLabel) return null;
+
+  const rawProjects = Array.isArray(m["projects"]) ? m["projects"] : [];
+  const projects = rawProjects.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const p = entry as Record<string, unknown>;
+    const slug = nonEmptyString(p["slug"]);
+    const name = nonEmptyString(p["name"]);
+    const dirPath = nonEmptyString(p["path"]);
+    if (!slug || !name || !dirPath) return [];
+    return [
+      {
+        slug,
+        name,
+        path: dirPath,
+        auto_sync_eligible: Boolean(p["auto_sync_eligible"]),
+        session_count_30d: num(p["session_count_30d"], 0),
+        git_remote: typeof p["git_remote"] === "string" ? p["git_remote"] : null,
+        stack_hints: Array.isArray(p["stack_hints"])
+          ? p["stack_hints"].filter((s): s is string => typeof s === "string")
+          : [],
+        recent_commits: Array.isArray(p["recent_commits"])
+          ? p["recent_commits"].flatMap((c) => {
+              if (!c || typeof c !== "object") return [];
+              const rec = c as Record<string, unknown>;
+              if (typeof rec["date"] !== "string" || typeof rec["subject"] !== "string") return [];
+              return [{ date: rec["date"], subject: rec["subject"] }];
+            })
+          : [],
+        readme_excerpt: typeof p["readme_excerpt"] === "string" ? p["readme_excerpt"] : null,
+      },
+    ];
+  });
+
+  const rawUsage = Array.isArray(m["provider_usage"]) ? m["provider_usage"] : [];
+  const provider_usage = rawUsage.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const u = entry as Record<string, unknown>;
+    const provider = u["provider"];
+    if (provider !== "claude" && provider !== "codex" && provider !== "antigravity") return [];
+    return [
+      {
+        provider,
+        sessions_30d: num(u["sessions_30d"], 0),
+        sessions_scanned: num(u["sessions_scanned"], 0),
+        last_active_at: typeof u["last_active_at"] === "string" ? u["last_active_at"] : null,
+      },
+    ];
+  });
+
+  const rawSessions = Array.isArray(m["recent_sessions"]) ? m["recent_sessions"] : [];
+  const recent_sessions = rawSessions.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const s = entry as Record<string, unknown>;
+    const provider = s["provider"];
+    if (provider !== "claude" && provider !== "codex" && provider !== "antigravity") return [];
+    if (typeof s["title"] !== "string" || typeof s["last_active_at"] !== "string") return [];
+    return [
+      {
+        provider,
+        title: s["title"],
+        cwd: typeof s["cwd"] === "string" ? s["cwd"] : null,
+        last_active_at: s["last_active_at"],
+      },
+    ];
+  });
+
+  const rawAudit = m["scan_audit"] as Record<string, unknown>;
+  const environmentKind: OnboardingEnvironmentKind =
+    m["environment_kind"] === "mac" || m["environment_kind"] === "vps"
+      ? m["environment_kind"]
+      : "cloud_vm";
+
+  return {
+    schema_version: 1,
+    environment_id: environmentId,
+    environment_label: environmentLabel,
+    environment_kind: environmentKind,
+    scanned_at: typeof m["scanned_at"] === "string" ? m["scanned_at"] : "",
+    duration_ms: num(m["duration_ms"], 0),
+    provider_usage,
+    recent_sessions,
+    projects,
+    scan_audit: {
+      roots_checked: Array.isArray(rawAudit["roots_checked"])
+        ? rawAudit["roots_checked"].filter((r): r is string => typeof r === "string")
+        : [],
+      session_files_peeked: num(rawAudit["session_files_peeked"], 0),
+      project_dirs_inspected: num(rawAudit["project_dirs_inspected"], 0),
+      sensitive_files_skipped: num(rawAudit["sensitive_files_skipped"], 0),
+      secrets_redacted_count: num(rawAudit["secrets_redacted_count"], 0),
+      payload_bytes: num(rawAudit["payload_bytes"], 0),
+    },
+  };
 }
 
 // Environments whose daemon does not expose `/api/manager/onboarding/scan`
@@ -313,10 +421,11 @@ export async function scanEnvironmentOutcomeForOnboarding(
     if (raw === SCAN_TIMEOUT_SENTINEL) {
       return { target, status: "timeout" };
     }
-    if (isValidScanManifest(raw)) return { target, status: "ok", manifest: raw };
+    const directManifest = sanitizeScanManifest(raw);
+    if (directManifest) return { target, status: "ok", manifest: directManifest };
     if (raw && typeof raw === "object" && "manifest" in raw) {
-      const inner = (raw as { manifest?: unknown }).manifest;
-      if (isValidScanManifest(inner)) return { target, status: "ok", manifest: inner };
+      const innerManifest = sanitizeScanManifest((raw as { manifest?: unknown }).manifest);
+      if (innerManifest) return { target, status: "ok", manifest: innerManifest };
     }
     return { target, status: "error" };
   } catch (error) {
@@ -418,16 +527,281 @@ export function parseSseEvents(chunk: string): {
   return { events, rest };
 }
 
-function isValidProposal(raw: unknown): raw is OnboardingProposalV1 {
-  if (!raw || typeof raw !== "object") return false;
+export function sanitizeOnboardingProposal(raw: unknown): OnboardingProposalV1 | null {
+  if (!raw || typeof raw !== "object") return null;
   const p = raw as Record<string, unknown>;
-  return (
-    p["schema_version"] === 1 &&
-    typeof p["run_id"] === "string" &&
-    Array.isArray(p["bots"]) &&
-    p["bots"].length > 0 &&
-    Boolean(p["first_dialog"] && typeof p["first_dialog"] === "object")
-  );
+  const runId = nonEmptyString(p["run_id"]);
+  if (p["schema_version"] !== 1 || !runId || !Array.isArray(p["bots"])) {
+    return null;
+  }
+  const firstDialogRaw = p["first_dialog"];
+  if (!firstDialogRaw || typeof firstDialogRaw !== "object") return null;
+  const fd = firstDialogRaw as Record<string, unknown>;
+  const starterDocRaw = fd["starter_doc"];
+  const welcomeMsgRaw = fd["welcome_message"];
+  if (!starterDocRaw || typeof starterDocRaw !== "object") return null;
+  if (!welcomeMsgRaw || typeof welcomeMsgRaw !== "object") return null;
+  const sd = starterDocRaw as Record<string, unknown>;
+  const wm = welcomeMsgRaw as Record<string, unknown>;
+  const htmlBlockRaw = wm["html_block"];
+  if (
+    nonEmptyString(sd["title"]) === null ||
+    typeof sd["content"] !== "string" ||
+    !htmlBlockRaw ||
+    typeof htmlBlockRaw !== "object"
+  ) {
+    return null;
+  }
+
+  const workspaceUiRaw = p["workspace_ui"];
+  if (!workspaceUiRaw || typeof workspaceUiRaw !== "object") return null;
+  const wui = workspaceUiRaw as Record<string, unknown>;
+
+  const rawProjects = Array.isArray(p["projects"]) ? p["projects"] : [];
+  const projects = rawProjects.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const proj = entry as Record<string, unknown>;
+    const slug = nonEmptyString(proj["slug"]);
+    const name = nonEmptyString(proj["name"]);
+    const dirPath = nonEmptyString(proj["path"]);
+    const envId = nonEmptyString(proj["environment_id"]);
+    if (!slug || !name || !dirPath || !envId) return [];
+    return [
+      {
+        slug,
+        name,
+        environment_id: envId,
+        path: dirPath,
+        auto_unigit: Boolean(proj["auto_unigit"]),
+        secrets_deferred: true as const,
+        reason: typeof proj["reason"] === "string" ? proj["reason"] : "",
+      },
+    ];
+  });
+
+  const bots = p["bots"].flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const b = entry as Record<string, unknown>;
+    const tempId = nonEmptyString(b["temp_id"]);
+    const name = nonEmptyString(b["name"]);
+    if (!tempId || !name) return [];
+    const recRaw =
+      b["model_recommendation"] && typeof b["model_recommendation"] === "object"
+        ? (b["model_recommendation"] as Record<string, unknown>)
+        : {};
+    const stringArray = (val: unknown) =>
+      Array.isArray(val) ? val.filter((s): s is string => typeof s === "string" && s.trim().length > 0) : [];
+    const rawSchedules = Array.isArray(b["starter_schedules"]) ? b["starter_schedules"] : [];
+    const starter_schedules = rawSchedules.flatMap((s) => {
+      if (!s || typeof s !== "object") return [];
+      const rec = s as Record<string, unknown>;
+      if (nonEmptyString(rec["name"]) === null || nonEmptyString(rec["cron"]) === null) return [];
+      return [
+        {
+          name: String(rec["name"]).trim(),
+          cron: String(rec["cron"]).trim(),
+          timezone: typeof rec["timezone"] === "string" ? rec["timezone"] : "UTC",
+          label: typeof rec["label"] === "string" ? rec["label"] : "",
+          prompt: typeof rec["prompt"] === "string" ? rec["prompt"] : "",
+          quiet_when_empty: true as const,
+          enabled: rec["enabled"] !== false,
+        },
+      ];
+    });
+    const rawFacts = Array.isArray(b["initial_memory_facts"]) ? b["initial_memory_facts"] : [];
+    const initial_memory_facts = rawFacts.flatMap((f) => {
+      if (!f || typeof f !== "object") return [];
+      const rec = f as Record<string, unknown>;
+      const text = nonEmptyString(rec["text"]);
+      if (!text) return [];
+      const scope =
+        typeof rec["scope"] === "string" &&
+        (rec["scope"] === "bot" || rec["scope"].startsWith("project:"))
+          ? (rec["scope"] as "bot" | `project:${string}`)
+          : ("bot" as const);
+      const kind =
+        rec["kind"] === "decision" ||
+        rec["kind"] === "preference" ||
+        rec["kind"] === "fact" ||
+        rec["kind"] === "convention"
+          ? rec["kind"]
+          : ("fact" as const);
+      return [{ scope, kind, text }];
+    });
+
+    return [
+      {
+        temp_id: tempId,
+        is_main: Boolean(b["is_main"]),
+        name,
+        emoji: typeof b["emoji"] === "string" && b["emoji"].trim() ? b["emoji"] : "🤖",
+        role: typeof b["role"] === "string" ? b["role"] : "",
+        character: typeof b["character"] === "string" ? b["character"] : "",
+        instruction: typeof b["instruction"] === "string" ? b["instruction"] : "",
+        duties: stringArray(b["duties"]),
+        projects: stringArray(b["projects"]),
+        allowed_computers: stringArray(b["allowed_computers"]),
+        default_hand:
+          typeof b["default_hand"] === "string" && b["default_hand"].trim()
+            ? b["default_hand"]
+            : "ephemeral",
+        connectors: stringArray(b["connectors"]),
+        secrets_policy: "ask_on_demand" as const,
+        model_recommendation: {
+          ...(typeof recRaw["chat_source_id"] === "string"
+            ? { chat_source_id: recRaw["chat_source_id"] }
+            : {}),
+          ...(typeof recRaw["chat_model"] === "string" ? { chat_model: recRaw["chat_model"] } : {}),
+          ...(typeof recRaw["work_source_id"] === "string"
+            ? { work_source_id: recRaw["work_source_id"] }
+            : {}),
+          ...(typeof recRaw["work_model"] === "string" ? { work_model: recRaw["work_model"] } : {}),
+          ...(recRaw["work_effort"] === "low" ||
+          recRaw["work_effort"] === "medium" ||
+          recRaw["work_effort"] === "high" ||
+          recRaw["work_effort"] === "max"
+            ? { work_effort: recRaw["work_effort"] }
+            : {}),
+          background_role: "uno_ai_fast" as const,
+        },
+        recommended_shortcut:
+          typeof b["recommended_shortcut"] === "string" && b["recommended_shortcut"].trim()
+            ? b["recommended_shortcut"].trim()
+            : null,
+        starter_schedules,
+        initial_memory_facts,
+      },
+    ];
+  });
+
+  if (bots.length === 0) return null;
+
+  const rawPins = Array.isArray(wui["pinned_items"]) ? wui["pinned_items"] : [];
+  const pinned_items = rawPins.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const pin = entry as Record<string, unknown>;
+    const kind = pin["kind"];
+    const label = nonEmptyString(pin["label"]);
+    if ((kind !== "doc" && kind !== "folder" && kind !== "site") || !label) return [];
+    if (kind === "folder" && nonEmptyString(pin["path"]) === null) return [];
+    return [
+      {
+        kind,
+        label,
+        ...(typeof pin["subtitle"] === "string" ? { subtitle: pin["subtitle"] } : {}),
+        ...(typeof pin["bot_temp_id"] === "string" ? { bot_temp_id: pin["bot_temp_id"] } : {}),
+        ...(typeof pin["doc_key"] === "string" ? { doc_key: pin["doc_key"] } : {}),
+        ...(typeof pin["path"] === "string" ? { path: pin["path"].trim() } : {}),
+        ...(typeof pin["env_id"] === "string" ? { env_id: pin["env_id"] } : {}),
+      },
+    ];
+  });
+
+  const rawWidgets = Array.isArray(wui["starter_widgets"]) ? wui["starter_widgets"] : [];
+  const starter_widgets = rawWidgets.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const w = entry as Record<string, unknown>;
+    const kind = w["kind"] === "ai_mini_widget" ? "ai_mini_widget" : "builtin";
+    const label = nonEmptyString(w["label"]);
+    const blockType = w["block_type"];
+    if (
+      !label ||
+      (blockType !== "threads" &&
+        blockType !== "apps" &&
+        blockType !== "needs-you" &&
+        blockType !== "bot-doc")
+    ) {
+      return [];
+    }
+    const size = w["size"] === "s" || w["size"] === "l" ? w["size"] : "m";
+    const htmlDocRaw =
+      w["html_doc"] && typeof w["html_doc"] === "object"
+        ? (w["html_doc"] as Record<string, unknown>)
+        : null;
+    const html_doc =
+      htmlDocRaw &&
+      nonEmptyString(htmlDocRaw["key"]) &&
+      nonEmptyString(htmlDocRaw["title"]) &&
+      typeof htmlDocRaw["html"] === "string"
+        ? {
+            key: String(htmlDocRaw["key"]).trim(),
+            title: String(htmlDocRaw["title"]).trim(),
+            html: htmlDocRaw["html"],
+          }
+        : undefined;
+    return [
+      {
+        kind: kind as "builtin" | "ai_mini_widget",
+        label,
+        size: size as "s" | "m" | "l",
+        block_type: blockType,
+        ...(html_doc ? { html_doc } : {}),
+      },
+    ];
+  });
+
+  const rawMissing = Array.isArray(p["missing_ai_suggestions"]) ? p["missing_ai_suggestions"] : [];
+  const missing_ai_suggestions = rawMissing.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const item = entry as Record<string, unknown>;
+    const provider = item["provider"];
+    if (provider !== "claude" && provider !== "codex" && provider !== "antigravity") return [];
+    return [
+      {
+        provider,
+        sessions_30d: num(item["sessions_30d"], 0),
+        reason: typeof item["reason"] === "string" ? item["reason"] : "",
+      },
+    ];
+  });
+
+  const hb = htmlBlockRaw as Record<string, unknown>;
+  const preset =
+    wui["preset"] === "founder" ||
+    wui["preset"] === "developer" ||
+    wui["preset"] === "minimal"
+      ? wui["preset"]
+      : "default";
+  const genRaw =
+    p["generated_by"] && typeof p["generated_by"] === "object"
+      ? (p["generated_by"] as Record<string, unknown>)
+      : {};
+
+  return {
+    schema_version: 1,
+    run_id: runId,
+    generated_by: {
+      provider: typeof genRaw["provider"] === "string" ? genRaw["provider"] : "uno",
+      model: typeof genRaw["model"] === "string" ? genRaw["model"] : "uno/smart",
+    },
+    missing_ai_suggestions,
+    projects,
+    bots,
+    workspace_ui: {
+      preset,
+      pinned_items,
+      starter_widgets,
+    },
+    first_dialog: {
+      main_bot_temp_id:
+        nonEmptyString(fd["main_bot_temp_id"]) ?? bots[0]!.temp_id,
+      starter_doc: {
+        key: nonEmptyString(sd["key"]) ?? "starter-dashboard",
+        title: String(sd["title"]).trim(),
+        kind: sd["kind"] === "html" ? "html" : "markdown",
+        content: String(sd["content"]),
+      },
+      welcome_message: {
+        text: typeof wm["text"] === "string" ? wm["text"] : "",
+        html_block: {
+          id: nonEmptyString(hb["id"]) ?? `welcome-${runId}`,
+          title: typeof hb["title"] === "string" ? hb["title"] : "Workspace overview",
+          html: typeof hb["html"] === "string" ? hb["html"] : "",
+          height: num(hb["height"], 220),
+        },
+      },
+    },
+  };
 }
 
 export interface SynthesizeOnboardingResult {
@@ -483,11 +857,13 @@ export async function synthesizeOnboardingProposal(
             buffer = parsed.rest;
             for (const ev of parsed.events) {
               options.onProgress?.(ev);
-              if (ev.done && isValidProposal(ev.proposal)) {
-                proposal = ev.proposal;
+              const sanitizedMain = ev.done ? sanitizeOnboardingProposal(ev.proposal) : null;
+              if (sanitizedMain) {
+                proposal = sanitizedMain;
               }
-              if (isValidProposal(ev.fallback_proposal)) {
-                fallbackProposal = ev.fallback_proposal;
+              const sanitizedFallback = sanitizeOnboardingProposal(ev.fallback_proposal);
+              if (sanitizedFallback) {
+                fallbackProposal = sanitizedFallback;
               }
             }
           }
@@ -495,8 +871,10 @@ export async function synthesizeOnboardingProposal(
             const tail = parseSseEvents(`${buffer}\n\n`);
             for (const ev of tail.events) {
               options.onProgress?.(ev);
-              if (ev.done && isValidProposal(ev.proposal)) proposal = ev.proposal;
-              if (isValidProposal(ev.fallback_proposal)) fallbackProposal = ev.fallback_proposal;
+              const sanitizedMain = ev.done ? sanitizeOnboardingProposal(ev.proposal) : null;
+              if (sanitizedMain) proposal = sanitizedMain;
+              const sanitizedFallback = sanitizeOnboardingProposal(ev.fallback_proposal);
+              if (sanitizedFallback) fallbackProposal = sanitizedFallback;
             }
           }
           if (proposal) return { proposal, source: "live" };
@@ -504,9 +882,10 @@ export async function synthesizeOnboardingProposal(
         } else {
           const raw = (await response.json().catch(() => null)) as Record<string, unknown> | null;
           const candidate = raw && "proposal" in raw ? raw["proposal"] : raw;
-          if (isValidProposal(candidate)) {
-            options.onProgress?.({ stage: "ready", pct: 100, done: true, proposal: candidate });
-            return { proposal: candidate, source: "live" };
+          const sanitized = sanitizeOnboardingProposal(candidate);
+          if (sanitized) {
+            options.onProgress?.({ stage: "ready", pct: 100, done: true, proposal: sanitized });
+            return { proposal: sanitized, source: "live" };
           }
         }
       }
@@ -521,9 +900,10 @@ export async function synthesizeOnboardingProposal(
         request,
       )) as Record<string, unknown> | null;
       const candidate = raw && "proposal" in raw ? raw["proposal"] : raw;
-      if (isValidProposal(candidate)) {
-        options.onProgress?.({ stage: "ready", pct: 100, done: true, proposal: candidate });
-        return { proposal: candidate, source: "live" };
+      const sanitized = sanitizeOnboardingProposal(candidate);
+      if (sanitized) {
+        options.onProgress?.({ stage: "ready", pct: 100, done: true, proposal: sanitized });
+        return { proposal: sanitized, source: "live" };
       }
     } catch {
       // Fall through to deterministic fallback below.

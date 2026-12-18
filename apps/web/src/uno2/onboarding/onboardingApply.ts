@@ -202,17 +202,20 @@ function buildProjectPathBySlug(
 ): Map<string, string> {
   const bySlug = new Map<string, string>();
   for (const manifest of manifests ?? []) {
+    if (!manifest || !Array.isArray(manifest.projects)) continue;
     for (const proj of manifest.projects) {
-      const dir = proj.path.trim();
-      if (proj.slug && dir && !bySlug.has(proj.slug)) {
-        bySlug.set(proj.slug, dir);
+      const slug = typeof proj?.slug === "string" ? proj.slug.trim() : "";
+      const dir = typeof proj?.path === "string" ? proj.path.trim() : "";
+      if (slug && dir && !bySlug.has(slug)) {
+        bySlug.set(slug, dir);
       }
     }
   }
-  for (const proj of proposal.projects) {
-    const dir = proj.path.trim();
-    if (proj.slug && dir) {
-      bySlug.set(proj.slug, dir);
+  for (const proj of proposal.projects ?? []) {
+    const slug = typeof proj?.slug === "string" ? proj.slug.trim() : "";
+    const dir = typeof proj?.path === "string" ? proj.path.trim() : "";
+    if (slug && dir) {
+      bySlug.set(slug, dir);
     }
   }
   return bySlug;
@@ -292,14 +295,17 @@ export async function applyOnboardingProposal(
   report("projects", "Turning on project sync…", 0);
   let syncedProjectCount = 0;
   if (deps.enableProjectSync && (deps.findLocalProjectIdByPath || deps.createLocalProject)) {
-    for (const project of proposal.projects) {
-      if (!selections.projectAutoUnigit[project.slug]) continue;
+    for (const project of proposal.projects ?? []) {
+      const projectPath = typeof project?.path === "string" ? project.path.trim() : "";
+      const projectSlug = typeof project?.slug === "string" ? project.slug.trim() : "";
+      if (!projectPath || !projectSlug) continue;
+      if (!selections.projectAutoUnigit[projectSlug]) continue;
       try {
         let localProjectId =
-          deps.findLocalProjectIdByPath?.(project.path, project.environment_id) ?? null;
+          deps.findLocalProjectIdByPath?.(projectPath, project.environment_id) ?? null;
         if (!localProjectId && deps.createLocalProject) {
           localProjectId = await deps.createLocalProject({
-            path: project.path,
+            path: projectPath,
             title: project.name,
             environmentId: project.environment_id,
           });

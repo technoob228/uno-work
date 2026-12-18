@@ -333,7 +333,8 @@ export function formatScannedComputersLine(
   const labels: string[] = [];
   const seen = new Set<string>();
   for (const manifest of manifests) {
-    const label = manifest.environment_label.trim();
+    const label =
+      typeof manifest?.environment_label === "string" ? manifest.environment_label.trim() : "";
     if (!label || seen.has(label)) continue;
     seen.add(label);
     labels.push(label);
