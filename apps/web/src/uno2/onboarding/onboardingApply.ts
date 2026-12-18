@@ -313,11 +313,12 @@ export async function registerDesktopBotShortcutsViaBridge(
     const existing = nextBotShortcuts[botId];
     const existingList =
       typeof existing === "string"
-        ? [existing.trim().toLowerCase()]
+        ? [existing.trim().toLowerCase()].filter(Boolean)
         : Array.isArray(existing)
           ? existing.map((s) => s.trim().toLowerCase()).filter(Boolean)
           : [];
-    if (existingList.length === 1 && existingList[0] === clean) continue;
+    // Never overwrite a bot's existing shortcut binding.
+    if (existingList.length > 0) continue;
     nextBotShortcuts[botId] = [clean];
     changed = true;
   }
@@ -413,7 +414,7 @@ export async function applyOnboardingProposal(
 
   const botIdByTempId: Record<string, string> = {};
   const createdBotIds: string[] = [];
-  const untouchedExistingBotIds = new Set<string>();
+  const newlyCreatedBotIds = new Set<string>();
   const claimedKeysInRun = new Set<string>();
 
   for (const proposed of includedProposedBots) {
@@ -445,7 +446,6 @@ export async function applyOnboardingProposal(
       // Never modify an existing bot outside an explicit rerun.
       claimedKeysInRun.add(requestedKey);
       targetBot = unambiguousExisting;
-      untouchedExistingBotIds.add(unambiguousExisting.id);
     } else if (unambiguousExisting && rerun) {
       // Explicit rerun: reuse existing bot and build additive patch from fresh bot data;
       // never overwrite role/instruction/connectors or clear allowed_secrets.
@@ -520,6 +520,7 @@ export async function applyOnboardingProposal(
         ...(routingRules ? { routing_rules: routingRules } : {}),
       });
       targetBot = updated ?? targetBot;
+      newlyCreatedBotIds.add(targetBot.id);
     }
 
     botIdByTempId[proposed.temp_id] = targetBot.id;
@@ -534,7 +535,7 @@ export async function applyOnboardingProposal(
   report("memory_schedules", "Saving memory and schedules…", 2);
   for (const proposed of includedProposedBots) {
     const botId = botIdByTempId[proposed.temp_id];
-    if (!botId || untouchedExistingBotIds.has(botId)) continue;
+    if (!botId || !newlyCreatedBotIds.has(botId)) continue;
 
     // Idempotent memory check
     let existingFactTexts = new Set<string>();
@@ -593,31 +594,36 @@ export async function applyOnboardingProposal(
 
   // ── Step 4: Create Starter Doc & Optional AI Mini-Widget Doc ─────────────
   report("starter_docs", "Creating the starter doc and widgets…", 3);
+  const skipMainBotArtifactsOnRerun = rerun && !newlyCreatedBotIds.has(mainBotId);
   let existingDocs: readonly { readonly id: string; readonly title: string }[] = [];
-  try {
-    existingDocs = await client.listDocs(mainBotId);
-  } catch {
-    existingDocs = [];
+  if (!skipMainBotArtifactsOnRerun) {
+    try {
+      existingDocs = await client.listDocs(mainBotId);
+    } catch {
+      existingDocs = [];
+    }
   }
 
   let starterDocId: string | null = null;
   const starterSpec = proposal.first_dialog.starter_doc;
-  const existingStarterDoc = existingDocs.find(
-    (d) => d.title.trim().toLowerCase() === starterSpec.title.trim().toLowerCase(),
-  );
-  if (existingStarterDoc && !rerun) {
-    starterDocId = existingStarterDoc.id;
-  } else {
-    try {
-      const created = await client.createDoc(mainBotId, {
-        title: starterSpec.title,
-        kind: starterSpec.kind,
-        content: starterSpec.content,
-        updated_by: "bot",
-      });
-      starterDocId = created.id;
-    } catch (err) {
-      warnings.push(`Starter doc skipped: ${err instanceof Error ? err.message : String(err)}`);
+  if (!skipMainBotArtifactsOnRerun) {
+    const existingStarterDoc = existingDocs.find(
+      (d) => d.title.trim().toLowerCase() === starterSpec.title.trim().toLowerCase(),
+    );
+    if (existingStarterDoc && !rerun) {
+      starterDocId = existingStarterDoc.id;
+    } else {
+      try {
+        const created = await client.createDoc(mainBotId, {
+          title: starterSpec.title,
+          kind: starterSpec.kind,
+          content: starterSpec.content,
+          updated_by: "bot",
+        });
+        starterDocId = created.id;
+      } catch (err) {
+        warnings.push(`Starter doc skipped: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
   }
 
@@ -626,7 +632,7 @@ export async function applyOnboardingProposal(
     const key = w.html_doc?.key ?? `${w.block_type}:${idx}`;
     return w.kind === "ai_mini_widget" && w.html_doc && selections.includedWidgets[key] !== false;
   });
-  if (aiMiniWidget?.html_doc) {
+  if (!skipMainBotArtifactsOnRerun && aiMiniWidget?.html_doc) {
     const existingWidgetDoc = existingDocs.find(
       (d) => d.title.trim().toLowerCase() === aiMiniWidget.html_doc!.title.trim().toLowerCase(),
     );
@@ -651,7 +657,7 @@ export async function applyOnboardingProposal(
 
   // ── Step 5: Seed First Live Interactive HTML Dialog ──────────────────────
   report("welcome_dialog", "Preparing the first chat…", 4);
-  if (typeof client.requestEndpoint === "function") {
+  if (!skipMainBotArtifactsOnRerun && typeof client.requestEndpoint === "function") {
     const htmlBlock: BotHtmlBlock = {
       kind: "html",
       id: proposal.first_dialog.welcome_message.html_block.id,
@@ -801,7 +807,7 @@ export async function applyOnboardingProposal(
   for (const proposed of includedProposedBots) {
     const botId = botIdByTempId[proposed.temp_id];
     const shortcut = selections.bots[proposed.temp_id]?.shortcut?.trim();
-    if (!botId || !shortcut || untouchedExistingBotIds.has(botId)) continue;
+    if (!botId || !shortcut || !newlyCreatedBotIds.has(botId)) continue;
     shortcutEntries.push({ botId, shortcut });
   }
   if (deps.registerDesktopShortcut) {

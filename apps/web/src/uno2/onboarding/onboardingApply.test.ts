@@ -676,4 +676,98 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     expect(opsAfter?.projects).toContain("concurrently-added-proj");
     expect(opsAfter?.projects).toContain("uno-project");
   });
+
+  it("does not touch existing bot memory, schedules, shortcuts, docs, or welcome message on rerun=true", async () => {
+    const demo = createDemoFluidBotsStore();
+    const recordEndpoint = vi.fn(async () => ({ ok: true }));
+    const botsClient = {
+      ...demo,
+      requestEndpoint: recordEndpoint as unknown as NonNullable<typeof demo.requestEndpoint>,
+    };
+    const addMemorySpy = vi.spyOn(botsClient, "addMemoryFact");
+    const createScheduleSpy = vi.spyOn(botsClient, "createSchedule");
+    const createDocSpy = vi.spyOn(botsClient, "createDoc");
+
+    const currentConfig = {
+      enabled: true,
+      toggleShortcut: "right-option",
+      voiceShortcut: "",
+      screenShortcut: "",
+      botShortcuts: { uno: ["alt+u"] } as Record<string, string | readonly string[]>,
+      shortcutGestures: {},
+    };
+    const getState = vi.fn(async () => ({
+      shortcuts: currentConfig,
+      registrations: [],
+      metrics: { lastOpenMs: null, avgOpenMs: null, sampleCount: 0 },
+      permissions: { screen: "granted" as const, microphone: "granted" as const },
+    }));
+    const setShortcuts = vi.fn(async (next: typeof currentConfig) => ({
+      shortcuts: next,
+      registrations: [],
+      metrics: { lastOpenMs: null, avgOpenMs: null, sampleCount: 0 },
+      permissions: { screen: "granted" as const, microphone: "granted" as const },
+    }));
+
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      desktopBridge: { summon: { getState, setShortcuts } },
+    };
+
+    try {
+      const quiz = createDefaultQuizAnswers();
+      const proposal = buildFallbackOnboardingProposal({
+        manifests: [MANIFEST],
+        quiz: { ...quiz, team_split: "lean" },
+        connected_ai_sources: [],
+        connected_environments: [
+          { id: "env-box-395", label: "uno-work", kind: "cloud_vm", box_id: 395 },
+        ],
+        connected_connectors: [],
+        existing_bot_ids: ["uno"],
+      });
+      const selections = buildInitialReviewSelections(proposal);
+
+      const res = await applyOnboardingProposal({
+        proposal,
+        selections,
+        quiz,
+        manifests: [MANIFEST],
+        rerun: true,
+        deps: {
+          botsClient,
+          refreshUi: async () => undefined,
+        },
+      });
+
+      // Existing bot "uno" must NOT get memory facts, schedules, docs, welcome dialog, or shortcut changes
+      expect(addMemorySpy.mock.calls.filter(([id]) => id === "uno")).toHaveLength(0);
+      expect(createScheduleSpy.mock.calls.filter(([id]) => id === "uno")).toHaveLength(0);
+      expect(createDocSpy.mock.calls.filter(([id]) => id === "uno")).toHaveLength(0);
+      expect(
+        recordEndpoint.mock.calls.filter(([path]) => String(path).includes("/v1/bots/uno/")),
+      ).toHaveLength(0);
+
+      // Existing shortcut for "uno" MUST remain ["alt+u"], untouched
+      const savedConfig = setShortcuts.mock.calls[0]?.[0];
+      expect(savedConfig?.botShortcuts["uno"]).toEqual(["alt+u"]);
+
+      // Existing bot "uno" still received additive project, computer, and workspace_paths
+      const unoAfter = (await botsClient.listBots()).find((b) => b.id === "uno");
+      expect(unoAfter?.projects).toContain("uno-project");
+      expect(unoAfter?.allowed_computers).toContain("computer:395");
+
+      // Newly created specialist bot in the same rerun STILL got its memory & shortcut
+      const engineerTemp = proposal.bots.find((b) => !b.is_main)!;
+      const engineerId = res.botIdByTempId[engineerTemp.temp_id]!;
+      expect(addMemorySpy.mock.calls.some(([id]) => id === engineerId)).toBe(true);
+      expect(savedConfig?.botShortcuts[engineerId]).toEqual(["alt+2"]);
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+    }
+  });
 });
