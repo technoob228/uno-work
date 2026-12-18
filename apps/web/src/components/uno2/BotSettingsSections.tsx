@@ -55,12 +55,12 @@ export function BotSchedulesSection(props: { readonly bot: BotProfile }) {
   return (
     <>
       <Uno2Section
-        label="Schedules"
+        label="Recurring"
         testId="bot-settings-schedules"
         aside={
           <TextAction onClick={() => setOpen(true)} data-testid="bot-settings-new-schedule">
             <PlusIcon />
-            New schedule
+            New recurring task
           </TextAction>
         }
       >
@@ -68,7 +68,7 @@ export function BotSchedulesSection(props: { readonly bot: BotProfile }) {
           <p className="px-5 py-3.5 text-[13px] text-muted-foreground">Loading…</p>
         ) : schedules.length === 0 ? (
           <p className="px-5 py-3.5 text-[13px] text-muted-foreground">
-            Nothing scheduled. {props.bot.name} can also set one up when you ask in chat.
+            Nothing recurring yet. {props.bot.name} can also set one up when you ask in chat.
           </p>
         ) : (
           schedules.map((schedule) => (
