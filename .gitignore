@@ -5,7 +5,7 @@ node_modules
 *.log
 *.tsbuildinfo
 apps/*/dist
-apps/web/dist-lite
+apps/*/dist-lite
 .astro
 packages/*/dist
 .env
@@ -22,6 +22,9 @@ release-mock/
 apps/web/.playwright
 apps/web/playwright-report
 apps/web/src/components/__screenshots__
+apps/web2/.playwright
+apps/web2/playwright-report
+apps/web2/src/components/__screenshots__
 .vitest-*
 __screenshots__/
 .tanstack
@@ -33,3 +36,5 @@ dist-tarball/
 # Demo builds (VITE_DEMO=…, demo-e2e/build-demo.sh) and flow screenshots
 apps/web/dist-demo
 apps/web/demo-e2e/shots
+apps/web2/dist-demo
+apps/web2/demo-e2e/shots

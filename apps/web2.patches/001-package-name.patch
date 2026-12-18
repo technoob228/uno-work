@@ -1,0 +1,10 @@
+diff --git a/apps/web2/package.json b/apps/web2/package.json
+--- a/apps/web2/package.json
++++ b/apps/web2/package.json
+@@ -1,5 +1,5 @@
+ {
+-  "name": "@t3tools/web",
++  "name": "@t3tools/web2",
+   "version": "0.0.205",
+   "private": true,
+   "type": "module",
