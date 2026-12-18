@@ -68,7 +68,7 @@ describe("DictationPlanner", () => {
     const p = planner();
     p.update([], "Новый абзац");
     const actions = notDraft(p.update([], "Новый абзац истории компании"));
-    expect(actions).toEqual([{ type: "rollback", commandId: "doc.new_paragraph" }]);
+    expect(actions).toEqual([{ type: "rollback", commandId: "doc.new_paragraph", undo: true }]);
     expect(notDraft(p.update(["Новый абзац истории компании."], ""))).toEqual([
       { type: "text", text: "Новый абзац истории компании." },
     ]);
@@ -88,7 +88,7 @@ describe("DictationPlanner", () => {
       },
     ]);
     expect(notDraft(p.update([], "Заголовок: цели на январь и февраль."))).toEqual([
-      { type: "rollback", commandId: "doc.heading" },
+      { type: "rollback", commandId: "doc.heading", undo: true },
     ]);
   });
 
@@ -159,6 +159,21 @@ describe("DictationPlanner", () => {
     expect(p.finish(null)).toEqual([
       { type: "text", text: "второе" },
       { type: "draft", text: "" },
+    ]);
+  });
+
+  it("saving runs on the draft at once; if the words go on, they come back as text, nothing is undone", () => {
+    const p = planner();
+    expect(notDraft(p.update([], "Сохрани"))).toEqual([
+      {
+        type: "command",
+        command: { id: "doc.mark_version", args: {} },
+        phrase: "Сохрани",
+        speculative: true,
+      },
+    ]);
+    expect(notDraft(p.update([], "Сохрани отчёт как черновик"))).toEqual([
+      { type: "rollback", commandId: "doc.mark_version", undo: false },
     ]);
   });
 });

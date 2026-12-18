@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { lastUnitStart } from "./liveDocumentEditor";
+import { fitSpokenText, lastUnitStart } from "./liveDocumentEditor";
 import { applyDocumentOps, applyMarkdownOps, splitMarkdownBlocks } from "./documentOps";
 import {
   __resetDocumentBufferStoreForTests,
@@ -101,5 +101,15 @@ describe("lastUnitStart", () => {
     expect(lastUnitStart("Мы запускаемся в январе. Продажи растут!  ", "sentence")).toBe(25);
     expect(lastUnitStart("One sentence only", "sentence")).toBe(0);
     expect(lastUnitStart("delete this word", "word")).toBe(12);
+  });
+});
+
+describe("fitSpokenText", () => {
+  it("no space before punctuation, no second full stop", () => {
+    expect(fitSpokenText("Мы растём", "Это лишнее предложение .")).toBe(" Это лишнее предложение.");
+    expect(fitSpokenText("Цена остаётся прежней.", ". Продажи растут")).toBe(" Продажи растут");
+    expect(fitSpokenText("Цена остаётся прежней.", ".")).toBe("");
+    expect(fitSpokenText("", "Начало")).toBe("Начало");
+    expect(fitSpokenText("слово", ", и ещё")).toBe(", и ещё");
   });
 });

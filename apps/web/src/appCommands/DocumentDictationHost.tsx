@@ -115,7 +115,7 @@ export function DocumentDictationHost() {
             commandId: action.commandId,
             source: "dictation",
           });
-          void runAppCommand("app.undo", {}, { source: "dictation", quiet: true });
+          if (action.undo) void runAppCommand("app.undo", {}, { source: "dictation", quiet: true });
           break;
         case "brain": {
           const botId = action.botId ?? currentAppCommandBot();

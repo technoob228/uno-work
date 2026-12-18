@@ -33,7 +33,8 @@ export type DictationAction =
       readonly speculative?: boolean;
     }
   /** The speculative command was wrong (the phrase went on or changed): undo it. */
-  | { readonly type: "rollback"; readonly commandId: string }
+  /** `undo: false` — the command left nothing to undo; only its words come back as text. */
+  | { readonly type: "rollback"; readonly commandId: string; readonly undo: boolean }
   | { readonly type: "brain"; readonly botId: string | null; readonly text: string };
 
 function wordsOf(text: string): string[] {
@@ -46,7 +47,14 @@ function wordsOf(text: string): string[] {
  * the pause or the stream's commit confirms them, more words roll them back.
  * Phrases with an argument ("заголовок: …") wait for the pause.
  */
-const SPECULATIVE = new Set<AppCommandId>(["doc.new_paragraph", "doc.delete_last", "panel.close"]);
+const SPECULATIVE = new Set<AppCommandId>([
+  "doc.new_paragraph",
+  "doc.delete_last",
+  "panel.close",
+  "doc.mark_version",
+]);
+/** Harmless to run on words that may change, with nothing to undo (saving a version). */
+const HARMLESS_ON_DRAFT = new Set<AppCommandId>(["doc.mark_version"]);
 
 interface Speculation {
   readonly start: number;
@@ -147,7 +155,8 @@ export class DictationPlanner {
       actions.push({ type: "brain", botId: kind.botId, text: kind.text });
       return actions;
     }
-    const reversible = this.options.undoable?.(kind.command.id) ?? true;
+    const harmless = HARMLESS_ON_DRAFT.has(kind.command.id);
+    const reversible = harmless || (this.options.undoable?.(kind.command.id) ?? true);
     if (mayChange && reversible) {
       this.speculation = {
         start,
@@ -189,7 +198,13 @@ export class DictationPlanner {
     if (same) return [];
     this.speculation = null;
     this.handled = speculation.start;
-    return [{ type: "rollback", commandId: speculation.commandId }];
+    return [
+      {
+        type: "rollback",
+        commandId: speculation.commandId,
+        undo: !HARMLESS_ON_DRAFT.has(speculation.commandId),
+      },
+    ];
   }
 
   /**

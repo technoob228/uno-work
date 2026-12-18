@@ -280,6 +280,16 @@ function withLeadingSpace(before: string, text: string): string {
   return ` ${text}`;
 }
 
+/**
+ * Spoken words as they sit in the text: no space before punctuation (the
+ * stream sends a lone "." between segments) and no second full stop after one.
+ */
+export function fitSpokenText(before: string, text: string): string {
+  let words = text.replace(/\s+([.,!?;:…)»”])/gu, "$1");
+  if (/[.!?…]["»”)]*\s*$/u.test(before)) words = words.replace(/^\.+\s*/u, "");
+  return words.length === 0 ? "" : withLeadingSpace(before, words);
+}
+
 /** A `<br>` that only keeps an empty line open goes once there is text. */
 function removeLonelyBreak(range: Range): void {
   const container =
@@ -316,13 +326,17 @@ export function insertFinalText(doc: LiveDocument, text: string): void {
   removeLonelyBreak(range);
   const probe = doc.root.ownerDocument.createTextNode("");
   range.insertNode(probe);
-  const node = doc.root.ownerDocument.createTextNode(
-    withLeadingSpace(textBeforeNode(probe), words),
-  );
+  const piece = fitSpokenText(textBeforeNode(probe), words);
+  if (piece.length === 0) {
+    probe.remove();
+    doc.changed();
+    return;
+  }
+  const node = doc.root.ownerDocument.createTextNode(piece);
   probe.replaceWith(node);
   node.parentNode?.normalize();
   // `normalize` may merge it into a neighbour: find the end by the range again.
-  caretAfterInsertedText(doc, node, words);
+  caretAfterInsertedText(doc, node, piece.trim());
   doc.changed();
 }
 
