@@ -336,7 +336,7 @@ function daemonExits(
         break;
       }
       case "config": {
-        const carrier = exit.protocols[0];
+        const carrier = exit.linkProtocol ?? exit.protocols[0];
         const type: ExitType =
           carrier === "amneziawg" || isLinkType(carrier) ? carrier : "wireguard";
         // The daemon keeps each config's last check (its own, used or not).

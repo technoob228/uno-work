@@ -29,7 +29,7 @@ import {
   type PooledPlan,
 } from "../../planRoom/planRoom.logic";
 import { usePlanComputers } from "../../planRoom/usePlanComputers";
-import { AntigravityIcon, ClaudeAI, OpenAI } from "../Icons";
+import { ClaudeAI, OpenAI } from "../Icons";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
@@ -131,12 +131,7 @@ export const AiPlansSection = memo(function AiPlansSection(props: {
   return (
     <SettingsSection title="Your AI plans">
       {plans.map((plan) => {
-        const Icon =
-          plan.provider === "claude"
-            ? ClaudeAI
-            : plan.provider === "antigravity"
-              ? AntigravityIcon
-              : OpenAI;
+        const Icon = plan.provider === "claude" ? ClaudeAI : OpenAI;
         return (
           <SettingsRow
             key={plan.provider}

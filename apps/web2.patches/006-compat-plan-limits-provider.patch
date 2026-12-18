@@ -1,0 +1,90 @@
+diff --git a/apps/web2/src/components/computer/home/PlanLimitsAccountBlock.tsx b/apps/web2/src/components/computer/home/PlanLimitsAccountBlock.tsx
+--- a/apps/web2/src/components/computer/home/PlanLimitsAccountBlock.tsx
++++ b/apps/web2/src/components/computer/home/PlanLimitsAccountBlock.tsx
+@@ -2,7 +2,7 @@
+ import type { PlanLimitsAccount, PlanLimitsWindow } from "@t3tools/contracts";
+ 
+ import { cn } from "../../../lib/utils";
+-import { AntigravityIcon, ClaudeAI, OpenAI } from "../../Icons";
++import { ClaudeAI, OpenAI } from "../../Icons";
+ import { Meter } from "../computerUi";
+ import {
+   planAccountTitle,
+@@ -53,12 +53,7 @@
+   account: PlanLimitsAccount;
+   now: number;
+ }) {
+-  const Icon =
+-    account.provider === "claude"
+-      ? ClaudeAI
+-      : account.provider === "antigravity"
+-        ? AntigravityIcon
+-        : OpenAI;
++  const Icon = account.provider === "claude" ? ClaudeAI : OpenAI;
+   const stale = planStaleText(account, now);
+   const problem = planProblemText(account);
+   const note = [stale, problem].filter(Boolean).join(". ");
+diff --git a/apps/web2/src/components/computer/home/planLimitsModel.ts b/apps/web2/src/components/computer/home/planLimitsModel.ts
+--- a/apps/web2/src/components/computer/home/planLimitsModel.ts
++++ b/apps/web2/src/components/computer/home/planLimitsModel.ts
+@@ -13,14 +13,12 @@
+ const PROVIDER_NAME: Record<PlanLimitsAccount["provider"], string> = {
+   claude: "Claude",
+   chatgpt: "ChatGPT",
+-  antigravity: "Antigravity",
+ };
+ 
+ /** The agent that renews the sign-in when it runs. */
+ const AGENT_NAME: Record<PlanLimitsAccount["provider"], string> = {
+   claude: "Claude",
+   chatgpt: "Codex",
+-  antigravity: "Antigravity",
+ };
+ 
+ /** "Claude Max 20x", "ChatGPT Plus", "Claude". */
+diff --git a/apps/web2/src/components/settings/AiPlansSection.tsx b/apps/web2/src/components/settings/AiPlansSection.tsx
+--- a/apps/web2/src/components/settings/AiPlansSection.tsx
++++ b/apps/web2/src/components/settings/AiPlansSection.tsx
+@@ -29,7 +29,7 @@
+   type PooledPlan,
+ } from "../../planRoom/planRoom.logic";
+ import { usePlanComputers } from "../../planRoom/usePlanComputers";
+-import { AntigravityIcon, ClaudeAI, OpenAI } from "../Icons";
++import { ClaudeAI, OpenAI } from "../Icons";
+ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+ import { Switch } from "../ui/switch";
+ import { toastManager } from "../ui/toast";
+@@ -131,12 +131,7 @@
+   return (
+     <SettingsSection title="Your AI plans">
+       {plans.map((plan) => {
+-        const Icon =
+-          plan.provider === "claude"
+-            ? ClaudeAI
+-            : plan.provider === "antigravity"
+-              ? AntigravityIcon
+-              : OpenAI;
++        const Icon = plan.provider === "claude" ? ClaudeAI : OpenAI;
+         return (
+           <SettingsRow
+             key={plan.provider}
+diff --git a/apps/web2/src/planRoom/planRoom.logic.ts b/apps/web2/src/planRoom/planRoom.logic.ts
+--- a/apps/web2/src/planRoom/planRoom.logic.ts
++++ b/apps/web2/src/planRoom/planRoom.logic.ts
+@@ -54,7 +54,6 @@
+ export const PLAN_PROVIDER_NAME: Readonly<Record<PlanProvider, string>> = {
+   claude: "Claude",
+   chatgpt: "ChatGPT",
+-  antigravity: "Antigravity",
+ };
+ 
+ /** The first wall ahead; on a tie the whole plan's, it says more than one model's. */
+@@ -315,7 +314,7 @@
+       }
+     }
+   }
+-  const providers: PlanProvider[] = ["claude", "chatgpt", "antigravity"];
++  const providers: PlanProvider[] = ["claude", "chatgpt"];
+   return providers.flatMap((provider): PooledPlan[] => {
+     const accounts = [...byKey.values()]
+       .filter((entry) => entry.account.provider === provider)

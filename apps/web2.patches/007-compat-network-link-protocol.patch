@@ -1,0 +1,77 @@
+diff --git a/apps/web2/src/components/sidebar/SidebarDNetworkButton.tsx b/apps/web2/src/components/sidebar/SidebarDNetworkButton.tsx
+--- a/apps/web2/src/components/sidebar/SidebarDNetworkButton.tsx
++++ b/apps/web2/src/components/sidebar/SidebarDNetworkButton.tsx
+@@ -296,7 +296,7 @@
+   const proxy = exit.kind === "proxy";
+   // A config brings its own protocol; with another one chosen it can't be picked.
+   const carries = exit.kind !== "config" || exitCarries(exit, props.protocol);
+-  const own = exit.kind === "config" ? (exit.protocols[0] ?? null) : null;
++  const own = exit.kind === "config" ? (exit.linkProtocol ?? exit.protocols[0] ?? null) : null;
+   const sub = proxy
+     ? !exit.online
+       ? "Doesn't answer"
+diff --git a/apps/web2/src/lib/networkApi.ts b/apps/web2/src/lib/networkApi.ts
+--- a/apps/web2/src/lib/networkApi.ts
++++ b/apps/web2/src/lib/networkApi.ts
+@@ -29,6 +29,7 @@
+   NetworkAddressType,
+   NetworkChangeInput,
+   NetworkExit,
++  NetworkLinkProtocol,
+   NetworkProtocol,
+   NetworkProxyCheck,
+   NetworkProxyInput,
+@@ -139,7 +140,7 @@
+ };
+ 
+ /** A protocol choice or what carries an exit (share links included: VLESS, Hysteria2, …). */
+-export const PROTOCOL_LABEL: Record<NetworkProtocol | NetworkTransport, string> = {
++export const PROTOCOL_LABEL: Record<NetworkProtocol | NetworkTransport | NetworkLinkProtocol, string> = {
+   auto: "Auto",
+   wireguard: "WireGuard",
+   amneziawg: "AmneziaWG",
+@@ -160,7 +161,8 @@
+ /** "Auto · WireGuard" while auto has picked one; else the chosen protocol. */
+ export function protocolSummary(state: NetworkState): string {
+   if (state.protocol !== "auto") return PROTOCOL_LABEL[state.protocol];
+-  return state.activeProtocol ? `Auto · ${PROTOCOL_LABEL[state.activeProtocol]}` : "Auto";
++  const active = state.activeLinkProtocol ?? state.activeProtocol;
++  return active ? `Auto · ${PROTOCOL_LABEL[active]}` : "Auto";
+ }
+ 
+ /** Can this exit carry that protocol (auto: anything)? */
+diff --git a/apps/web2/src/uno2/networkExits.logic.test.ts b/apps/web2/src/uno2/networkExits.logic.test.ts
+--- a/apps/web2/src/uno2/networkExits.logic.test.ts
++++ b/apps/web2/src/uno2/networkExits.logic.test.ts
+@@ -312,7 +312,8 @@
+       id: "config-cd34",
+       kind: "config",
+       label: "Frankfurt home",
+-      protocols: ["vless"],
++      protocols: [],
++      linkProtocol: "vless",
+       address: "203.0.113.10",
+       country: "DE",
+       latencyMs: 80,
+@@ -322,7 +323,8 @@
+       id: "config-ef56",
+       kind: "config",
+       label: "Tokyo",
+-      protocols: ["hysteria2"],
++      protocols: [],
++      linkProtocol: "hysteria2",
+       online: false,
+       removable: true,
+     });
+diff --git a/apps/web2/src/uno2/networkExits.logic.ts b/apps/web2/src/uno2/networkExits.logic.ts
+--- a/apps/web2/src/uno2/networkExits.logic.ts
++++ b/apps/web2/src/uno2/networkExits.logic.ts
+@@ -336,7 +336,7 @@
+         break;
+       }
+       case "config": {
+-        const carrier = exit.protocols[0];
++        const carrier = exit.linkProtocol ?? exit.protocols[0];
+         const type: ExitType =
+           carrier === "amneziawg" || isLinkType(carrier) ? carrier : "wireguard";
+         // The daemon keeps each config's last check (its own, used or not).

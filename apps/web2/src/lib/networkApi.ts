@@ -29,6 +29,7 @@ import type {
   NetworkAddressType,
   NetworkChangeInput,
   NetworkExit,
+  NetworkLinkProtocol,
   NetworkProtocol,
   NetworkProxyCheck,
   NetworkProxyInput,
@@ -139,7 +140,7 @@ export const ADDRESS_TYPE_LABEL: Record<NetworkAddressType, string> = {
 };
 
 /** A protocol choice or what carries an exit (share links included: VLESS, Hysteria2, …). */
-export const PROTOCOL_LABEL: Record<NetworkProtocol | NetworkTransport, string> = {
+export const PROTOCOL_LABEL: Record<NetworkProtocol | NetworkTransport | NetworkLinkProtocol, string> = {
   auto: "Auto",
   wireguard: "WireGuard",
   amneziawg: "AmneziaWG",
@@ -160,7 +161,8 @@ export const PROTOCOL_HINT: Record<NetworkProtocol, string> = {
 /** "Auto · WireGuard" while auto has picked one; else the chosen protocol. */
 export function protocolSummary(state: NetworkState): string {
   if (state.protocol !== "auto") return PROTOCOL_LABEL[state.protocol];
-  return state.activeProtocol ? `Auto · ${PROTOCOL_LABEL[state.activeProtocol]}` : "Auto";
+  const active = state.activeLinkProtocol ?? state.activeProtocol;
+  return active ? `Auto · ${PROTOCOL_LABEL[active]}` : "Auto";
 }
 
 /** Can this exit carry that protocol (auto: anything)? */

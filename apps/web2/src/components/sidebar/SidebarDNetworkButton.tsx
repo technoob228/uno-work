@@ -296,7 +296,7 @@ function ExitRow(props: {
   const proxy = exit.kind === "proxy";
   // A config brings its own protocol; with another one chosen it can't be picked.
   const carries = exit.kind !== "config" || exitCarries(exit, props.protocol);
-  const own = exit.kind === "config" ? (exit.protocols[0] ?? null) : null;
+  const own = exit.kind === "config" ? (exit.linkProtocol ?? exit.protocols[0] ?? null) : null;
   const sub = proxy
     ? !exit.online
       ? "Doesn't answer"
