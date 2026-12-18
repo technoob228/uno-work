@@ -106,12 +106,13 @@ function PlanLimits(props: { readonly plan: YourAiPlan }) {
       {windows.map((window) => (
         <span
           key={window.label}
-          className="flex w-36 items-center gap-2 text-2xs text-muted-foreground tabular-nums"
+          className="flex w-52 items-center gap-2 text-2xs text-muted-foreground tabular-nums"
           title={`${window.label}: ${window.usedPercent}% used`}
         >
-          <span className="w-24 shrink-0 truncate">{window.label}</span>
+          {/* The meter gets ~80 px: at w-36 it was 4 px and 46% read as a dot (night QA 18.12). */}
+          <span className="w-20 shrink-0 truncate">{window.label}</span>
           <Meter value={window.usedPercent} className="h-1 flex-1" />
-          {window.usedPercent}%
+          <span className="w-8 shrink-0 text-right">{window.usedPercent}%</span>
         </span>
       ))}
     </span>
