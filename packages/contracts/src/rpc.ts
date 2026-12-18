@@ -2905,6 +2905,12 @@ export const WsTranscriptionStreamRpcGroup = RpcGroup.make(
   WsUnoTranscribeStreamStopRpc,
 );
 
+/** Screen description and multimodal perception (Uno Work 2.0), apart from WsMainRpcGroup to stay below TS recursion limits. */
+export const WsUnoVisionRpcGroup = RpcGroup.make(
+  WsUnoDescribeScreenRpc,
+  WsUnoPerceiveMultimodalRpc,
+);
+
 export const WsMainRpcGroup = RpcGroup.make(
   WsServerGetConfigRpc,
   WsServerProbeRpc,
@@ -3065,8 +3071,6 @@ export const WsMainRpcGroup = RpcGroup.make(
   WsUnoVideoPackDigestRpc,
   WsUnoTranscribeAudioRpc,
   WsUnoDescribeVideoRpc,
-  WsUnoDescribeScreenRpc,
-  WsUnoPerceiveMultimodalRpc,
   WsSourceControlLookupRepositoryRpc,
   WsSourceControlCloneRepositoryRpc,
   WsSourceControlPublishRepositoryRpc,
@@ -3154,4 +3158,5 @@ export const WsRpcGroup = WsMainRpcGroup.merge(
   WsComputersRpcGroup,
   WsPullRequestsRpcGroup,
   WsTranscriptionStreamRpcGroup,
+  WsUnoVisionRpcGroup,
 );

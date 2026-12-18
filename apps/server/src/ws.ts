@@ -128,6 +128,7 @@ import { ChatRequestsRpcLayer } from "./chatRequests/wsHandlers.ts";
 import { TeamRpcLayer } from "./team/wsHandlers.ts";
 import { PullRequestsRpcLayer } from "./pullRequests/wsHandlers.ts";
 import { TranscriptionStreamRpcLayer } from "./unoTranscriptionWsHandlers.ts";
+import { UnoVisionRpcLayer } from "./unoVisionWsHandlers.ts";
 import { TerminalManager } from "./terminal/Services/Manager.ts";
 import { WorkspaceEntries } from "./workspace/Services/WorkspaceEntries.ts";
 import {
@@ -221,8 +222,6 @@ import {
   packUnoVideoDigest,
 } from "./unoVideoGateway.ts";
 import { transcribeUnoAudio } from "./unoTranscription.ts";
-import { perceiveUnoMultimodal } from "./unoPerceive.ts";
-import { describeUnoScreen } from "./unoScreenDescribe.ts";
 import { describeUnoVideo } from "./unoVideoDescribe.ts";
 
 function isThreadDetailEvent(event: OrchestrationEvent): event is Extract<
@@ -2405,14 +2404,6 @@ const makeWsRpcLayer = (
           observeRpcEffect(WS_METHODS.unoDescribeVideo, describeUnoVideo(input), {
             "rpc.aggregate": "uno",
           }),
-        [WS_METHODS.unoDescribeScreen]: (input) =>
-          observeRpcEffect(WS_METHODS.unoDescribeScreen, describeUnoScreen(input), {
-            "rpc.aggregate": "uno",
-          }),
-        [WS_METHODS.unoPerceiveMultimodal]: (input) =>
-          observeRpcEffect(WS_METHODS.unoPerceiveMultimodal, perceiveUnoMultimodal(input), {
-            "rpc.aggregate": "uno",
-          }),
         [WS_METHODS.sourceControlLookupRepository]: (input) =>
           observeRpcEffect(
             WS_METHODS.sourceControlLookupRepository,
@@ -3182,6 +3173,7 @@ export const makeWsRpcHandlersLayer = (
     Layer.merge(TeamRpcLayer),
     Layer.merge(PullRequestsRpcLayer),
     Layer.merge(TranscriptionStreamRpcLayer),
+    Layer.merge(UnoVisionRpcLayer),
     Layer.provide(
       SourceControlDiscoveryLayer.layer.pipe(
         Layer.provide(
