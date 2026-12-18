@@ -216,9 +216,11 @@ describe("native tool calls", () => {
     expect(plan).toContain("click");
     expect(plan).toContain("finish");
     expect(plan).not.toContain("converse");
-    expect(names(jarvisToolsFor("route", { canControlMac: false, hasBots: false }))).toEqual([
-      "open_in_uno_work",
-      "show_visual",
-    ]);
+    // The app's own commands (app_*) come on top when routing: jarvisAppCommands.test.ts.
+    expect(
+      names(jarvisToolsFor("route", { canControlMac: false, hasBots: false })).filter(
+        (name) => !name.startsWith("app_"),
+      ),
+    ).toEqual(["open_in_uno_work", "show_visual"]);
   });
 });
