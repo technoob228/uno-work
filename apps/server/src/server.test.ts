@@ -2059,7 +2059,10 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
           "authorization",
           "b3",
           "content-type",
+          "if-match",
+          "if-none-match",
           "traceparent",
+          "x-expected-sha256",
         ]);
       }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
@@ -3034,7 +3037,10 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
         "authorization",
         "b3",
         "content-type",
+        "if-match",
+        "if-none-match",
         "traceparent",
+        "x-expected-sha256",
       ]);
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
@@ -3649,6 +3655,51 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
         "Workspace file path must stay within the project root.",
       );
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect(
+    "routes websocket rpc projects.writeFile conflict errors with structured metadata",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const workspaceDir = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-ws-project-conflict-",
+        });
+
+        yield* buildAppUnderTest();
+
+        const wsUrl = yield* getWsServerUrl("/ws");
+        const result = yield* Effect.scoped(
+          withWsRpcClient(wsUrl, (client) =>
+            Effect.gen(function* () {
+              const first = yield* client[WS_METHODS.projectsWriteFile]({
+                cwd: workspaceDir,
+                relativePath: "doc.md",
+                contents: "v1",
+              });
+              yield* client[WS_METHODS.projectsWriteFile]({
+                cwd: workspaceDir,
+                relativePath: "doc.md",
+                contents: "v2",
+                expectedSha256: first.sha256,
+              });
+              return yield* client[WS_METHODS.projectsWriteFile]({
+                cwd: workspaceDir,
+                relativePath: "doc.md",
+                contents: "v3-stale",
+                expectedSha256: first.sha256,
+              }).pipe(Effect.result);
+            }),
+          ),
+        );
+
+        assertTrue(result._tag === "Failure");
+        assertTrue(result.failure._tag === "ProjectWriteFileError");
+        assert.equal(result.failure.code, "CONFLICT");
+        assertTrue(result.failure.conflict !== undefined);
+        assert.equal(result.failure.conflict.size, 2);
+        assert.equal(result.failure.conflict.currentSha256.length, 64);
+      }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
   it.effect("routes websocket rpc shell.openInEditor", () =>
