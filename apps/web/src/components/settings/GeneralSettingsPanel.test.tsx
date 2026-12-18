@@ -1,6 +1,6 @@
 /**
  * App → General in parts (Work 2.0, Misha 14.12 "App — всё равно немало"):
- * theme, notifications and the version up front; the sidebar and chat
+ * notifications and the version up front (the theme lives in Appearance); the sidebar and chat
  * confirmations in their own part (folded by the App page). v1 (no `part`)
  * keeps the whole panel.
  */
@@ -34,9 +34,10 @@ const render = (node: ReactNode) =>
   );
 
 describe("App → General in parts (Work 2.0)", () => {
-  it("shows theme, notifications and the version up front, nothing about chats", () => {
+  it("shows notifications and the version up front; theme lives in Appearance, nothing about chats", () => {
     const html = render(<GeneralSettingsPanel simple embedded part="essentials" />);
-    expect(html).toContain("Theme");
+    // Night QA 18.12: one place for the theme — App → Appearance → Mode.
+    expect(html).not.toContain("Theme");
     expect(html).toContain('data-testid="notifications-stub"');
     expect(html).toContain("Version");
     expect(html).toContain('data-testid="settings-update-everything"');
