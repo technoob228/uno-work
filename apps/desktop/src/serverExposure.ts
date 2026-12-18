@@ -141,6 +141,7 @@ export function resolveDesktopCoreAdvertisedEndpoints(
   const endpoints: AdvertisedEndpoint[] = [
     createDesktopEndpoint({
       id: `desktop-loopback:${input.port}`,
+      // this-computer-ok: desktop only — the app's own loopback address, never a computer's name
       label: "This machine",
       httpBaseUrl: input.exposure.localHttpUrl,
       reachability: "loopback",

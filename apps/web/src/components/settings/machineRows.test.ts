@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { EnvironmentId, UnoBox, WorkspaceMachine } from "@t3tools/contracts";
 
-import { boxStatus, buildMachineRows, formatRelativeTime, registryIdForBox } from "./machineRows";
+import {
+  boxStatus,
+  buildMachineRows,
+  formatRelativeTime,
+  isGenericMachineLabel,
+  registryIdForBox,
+} from "./machineRows";
 
 const NOW = Date.parse("2026-09-11T12:00:00.000Z");
 const primary = "env-local" as EnvironmentId;
@@ -53,7 +59,8 @@ describe("buildMachineRows", () => {
       projectNamesByEnvironmentId: new Map(),
       now: NOW,
     });
-    expect(rows.map((row) => row.label)).toEqual(["This machine", "Zed"]);
+    // The registry's placeholder is never shown: no box, no daemon name → "Computer".
+    expect(rows.map((row) => row.label)).toEqual(["Computer", "Zed"]);
     expect(rows[0]).toMatchObject({ isPrimary: true, status: "online", kind: "computer" });
     expect(rows[1]?.kind).toBe("server");
   });
@@ -397,6 +404,47 @@ describe("formatRelativeTime", () => {
         now: NOW,
       });
       expect(others(rows)[0]?.label).toBe("Work laptop");
+    });
+
+    it("never shows a placeholder like 'This machine' (live web v40, 18.12)", () => {
+      const rows = buildMachineRows({
+        primaryEnvironmentId: primary,
+        descriptorById: { [newBox]: { label: "This machine", unoBoxId: 395 } },
+        registryMachines: [],
+        savedEnvironments: [
+          { environmentId: newBox, label: "This machine", lastConnectedAt: null, unoBoxId: 395 },
+        ],
+        connectionStateById: {},
+        boxes: [box({ id: 395, name: "uno-work" })],
+        projectNamesByEnvironmentId: new Map(),
+        now: NOW,
+      });
+      expect(others(rows)[0]?.label).toBe("uno-work");
+    });
+
+    it("names a placeholder with no box by the daemon's own name", () => {
+      const rows = buildMachineRows({
+        primaryEnvironmentId: primary,
+        descriptorById: { [newBox]: { label: "mikhails-mbp" } },
+        registryMachines: [],
+        savedEnvironments: [
+          { environmentId: newBox, label: "This Mac", lastConnectedAt: null },
+        ],
+        connectionStateById: {},
+        boxes: [],
+        projectNamesByEnvironmentId: new Map(),
+        now: NOW,
+      });
+      expect(others(rows)[0]?.label).toBe("mikhails-mbp");
+    });
+
+    it("tells placeholders from real names", () => {
+      for (const label of ["This machine", "this computer", "This Mac", "Local", "localhost"]) {
+        expect(isGenericMachineLabel(label), label).toBe(true);
+      }
+      for (const label of ["uno-work", "Mikhail's MacBook Air (2)", "Machine room", "Local studio"]) {
+        expect(isGenericMachineLabel(label), label).toBe(false);
+      }
     });
   });
 });

@@ -12,6 +12,14 @@
 //   /* this-computer-ok: desktop only — причина */   (или // this-computer-ok: …)
 //
 //   node scripts/check-no-this-computer.mjs [папка ...]   (по умолчанию apps/web/src)
+//
+// Вторая проверка (ночь 18.12: «This machine» в Resources живого веба) — имена.
+// Слово в интерфейс может прийти не текстом веба, а данными: сервер или
+// десктоп дают компьютеру имя-заглушку («label: "This machine"»), оно
+// записывается в реестр аккаунта и потом показывается как имя. Поэтому в
+// apps/server/src, apps/desktop/src и packages ищутся присваивания имени
+// (label / name / title / displayName) такой заглушке. Старые записи в реестре
+// веб прячет сам: machineRows.isGenericMachineLabel.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
@@ -153,6 +161,33 @@ for (const root of roots) {
       if (MARKER.test(lines[ln]) || MARKER.test(lines[ln - 1] ?? "")) continue;
       bad.push(
         `${rel}:${ln + 1}: «${m[0].replace(/\s+/g, " ")}» — ${lines[ln].trim().slice(0, 120)}`,
+      );
+    }
+  }
+}
+
+// Имена-заглушки в данных сервера и десктопа (см. шапку).
+const NAME_PLACEHOLDER =
+  /\b(?:label|name|title|displayName)\s*[:=]\s*["'`]this[\s-]+(?:machine|computer|mac|device)["'`]/gi;
+const NAME_ROOTS = process.argv.slice(2).length
+  ? []
+  : ["apps/server/src", "apps/desktop/src", "packages"].filter((root) => {
+      try {
+        return statSync(root).isDirectory();
+      } catch {
+        return false;
+      }
+    });
+for (const root of NAME_ROOTS) {
+  for (const file of walk(root, [])) {
+    const text = readFileSync(file, "utf8");
+    const lines = text.split("\n");
+    const stripped = stripComments(text);
+    for (const m of stripped.matchAll(NAME_PLACEHOLDER)) {
+      const ln = stripped.slice(0, m.index).split("\n").length - 1;
+      if (MARKER.test(lines[ln]) || MARKER.test(lines[ln - 1] ?? "")) continue;
+      bad.push(
+        `${relative(process.cwd(), file)}:${ln + 1}: имя-заглушка «${m[0]}» — компьютер называется своим именем`,
       );
     }
   }
