@@ -286,7 +286,10 @@ function withLeadingSpace(before: string, text: string): string {
  */
 export function fitSpokenText(before: string, text: string): string {
   let words = text.replace(/\s+([.,!?;:…)»”])/gu, "$1");
-  if (/[.!?…]["»”)]*\s*$/u.test(before)) words = words.replace(/^\.+\s*/u, "");
+  if (/[.!?…]["»”)]*\s*$/u.test(before) || before.trim().length === 0) {
+    // After a full stop, or at the start of a paragraph: no stray stop.
+    words = words.replace(/^[.,]+\s*/u, "");
+  }
   return words.length === 0 ? "" : withLeadingSpace(before, words);
 }
 

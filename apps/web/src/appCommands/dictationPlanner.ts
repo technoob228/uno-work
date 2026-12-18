@@ -53,8 +53,15 @@ const SPECULATIVE = new Set<AppCommandId>([
   "panel.close",
   "doc.mark_version",
 ]);
-/** Harmless to run on words that may change, with nothing to undo (saving a version). */
-const HARMLESS_ON_DRAFT = new Set<AppCommandId>(["doc.mark_version"]);
+/**
+ * Harmless to run on words that may change, with nothing to undo: saving a
+ * version (at once), stopping (at a pause; never on the first draft word —
+ * "Стоп-кран…" is text). If the words go on ("Stop" → "Stop dictation"), they
+ * are read again as one phrase.
+ */
+const HARMLESS_ON_DRAFT = new Set<AppCommandId>(["doc.mark_version", "app.stop"]);
+/** "Heading." — the stream ends a sentence after the keyword; the heading's words follow. */
+const HEADING_WORD = /^(?:заголовок|подзаголовок|heading|header|subheading|title)[.!…]$/iu;
 
 interface Speculation {
   readonly start: number;
@@ -144,7 +151,8 @@ export class DictationPlanner {
     let start = Math.max(this.handled, this.boundary, this.draftBoundary?.end ?? 0);
     if (start >= end) start = Math.max(this.handled, this.boundary);
     for (let i = end - 2; i >= start; i -= 1) {
-      if (SENTENCE_END.test(this.words[i] ?? "")) {
+      const word = this.words[i] ?? "";
+      if (SENTENCE_END.test(word) && !HEADING_WORD.test(word)) {
         start = i + 1;
         break;
       }
@@ -298,7 +306,9 @@ export class DictationPlanner {
     const letters = (word: string) => word.toLowerCase().replace(/[^\p{L}]/gu, "");
     const word = this.words[this.handled] ?? "";
     const tail = letters(word);
-    if (tail.length === 0 || tail.length > 2) return false;
+    // A full stop of its own ("Новый абзац ." committed apart).
+    if (tail.length === 0) return /^[.,!?…]+$/u.test(word);
+    if (tail.length > 2) return false;
     // The same letters, or a lone vowel as a "sentence" of its own ("е.").
     return letters(last.word).endsWith(tail) || /^[аеёиоуыэюяaeiou]+[.!?…]$/iu.test(word);
   }

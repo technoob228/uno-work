@@ -111,5 +111,7 @@ describe("fitSpokenText", () => {
     expect(fitSpokenText("Цена остаётся прежней.", ".")).toBe("");
     expect(fitSpokenText("", "Начало")).toBe("Начало");
     expect(fitSpokenText("слово", ", и ещё")).toBe(", и ещё");
+    // A new paragraph never starts with a stray stop.
+    expect(fitSpokenText("", ". Продажи растут")).toBe("Продажи растут");
   });
 });

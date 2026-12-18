@@ -214,4 +214,35 @@ describe("DictationPlanner", () => {
       { type: "text", text: "И дальше." },
     ]);
   });
+
+  it('"Stop" at a pause, then "dictation": one phrase, dictation off (live run 18.12)', () => {
+    const p = planner();
+    p.update(["Text."], "Stop");
+    expect(notDraft(p.pause())).toEqual([
+      { type: "command", command: { id: "app.stop", args: {} }, phrase: "Stop", speculative: true },
+    ]);
+    const actions = notDraft(p.update(["Text."], "Stop dictation."));
+    expect(actions[0]).toEqual({ type: "rollback", commandId: "app.stop", undo: false });
+    expect(notDraft(p.pause())).toEqual([
+      expect.objectContaining({ command: { id: "doc.dictate", args: { on: false } } }),
+    ]);
+  });
+
+  it('"Heading. January goals." is a heading, the stop after the keyword is not a sentence end', () => {
+    const p = planner();
+    p.update(["Text."], "Heading. January goals.");
+    expect(notDraft(p.pause())).toEqual([
+      expect.objectContaining({
+        type: "command",
+        command: expect.objectContaining({ id: "doc.heading" }),
+      }),
+    ]);
+  });
+
+  it("a stray full stop committed apart after a command is not text", () => {
+    const p = planner();
+    p.update(["Цена прежней."], "Новый абзац");
+    p.pause();
+    expect(notDraft(p.update(["Цена прежней.", "Новый абзац ."], ""))).toEqual([]);
+  });
 });

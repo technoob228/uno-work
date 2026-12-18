@@ -273,7 +273,7 @@ const NEW_DOC_RE =
   /^(?:новый документ|создай документ|создай новый документ|сделай документ|сделай новый документ|открой новый документ|new document|new doc|create a document|create a new document|create document|make a document|make a doc|make a new document|start a document|start a new document)(?:\s+(?:про|о|об|по|на тему|под названием|с названием|для|about|on|for|called|titled|named)\s+(.+)|\s*[:—–-]\s*(.+))?$/iu;
 
 const HEADING_RE =
-  /^(главный заголовок|заголовок первого уровня|заголовок второго уровня|заголовок третьего уровня|подзаголовок|заголовок|main heading|title|heading one|heading 1|heading two|heading 2|heading three|heading 3|subheading|sub heading|heading|header)\s*(?:[:,—–-]\s*|\s+)(.+)$/iu;
+  /^(главный заголовок|заголовок первого уровня|заголовок второго уровня|заголовок третьего уровня|подзаголовок|заголовок|main heading|title|heading one|heading 1|heading two|heading 2|heading three|heading 3|subheading|sub heading|heading|header)\s*(?:[:,.—–-]\s*|\s+)(.+)$/iu;
 
 /**
  * "Заголовок у статьи длинный" is a sentence about a heading, not a heading:
