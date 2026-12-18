@@ -44,37 +44,16 @@ export function subscribeLiveDocuments(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-/**
- * Last use per document, kept across re-registration: an editor that reloads (the bot
- * saved its version) is the same document, not a newly used one.
- */
-const lastUseByDoc = new Map<string, number>();
-
-function markUsed(entry: LiveDocument): void {
-  entry.focusedAt = Date.now();
-  if (entry.docId) lastUseByDoc.set(entry.docId, entry.focusedAt);
-}
-
-export function registerLiveDocument(
-  input: LiveDocumentRegistration & {
-    /** Opened with the cursor in it (a document just made): that is a use. */
-    readonly focused?: boolean;
-  },
-): {
+export function registerLiveDocument(input: LiveDocumentRegistration): {
   readonly unregister: () => void;
   readonly noteCaret: () => void;
-  /** The person picked this document for voice (its Dictate button). */
-  readonly use: () => void;
 } {
-  const { focused, ...registration } = input;
   const entry: LiveDocument = {
-    ...registration,
+    ...input,
     token: Symbol(input.title),
-    // Mounting is not using: only a click, typing, the cursor or Dictate make it the target.
-    focusedAt: (input.docId ? lastUseByDoc.get(input.docId) : undefined) ?? 0,
+    focusedAt: Date.now(),
     caret: null,
   };
-  if (focused) markUsed(entry);
   live.push(entry);
   emit();
   return {
@@ -90,37 +69,19 @@ export function registerLiveDocument(
       const range = selection.getRangeAt(0);
       if (!entry.root.contains(range.startContainer)) return;
       entry.caret = range.cloneRange();
-      markUsed(entry);
+      entry.focusedAt = Date.now();
     },
-    use: () => markUsed(entry),
   };
 }
 
-/** On screen: attached and laid out (a hidden mounted tab has no boxes). */
-function onScreen(root: HTMLElement): boolean {
-  if (!root.isConnected) return false;
-  return typeof root.getClientRects !== "function" || root.getClientRects().length > 0;
-}
-
-/**
- * The document voice edits: the visible one with the focus; else the visible one the
- * person used last (cursor, typing, Dictate); a fresh mount alone never wins over that.
- */
+/** The document voice edits: the one used last that is still on screen. */
 export function activeLiveDocument(): LiveDocument | null {
-  const visible = live.filter((entry) => onScreen(entry.root));
-  const active = typeof document === "undefined" ? null : document.activeElement;
-  const focused = active ? visible.find((entry) => entry.root.contains(active)) : undefined;
-  if (focused) return focused;
   let best: LiveDocument | null = null;
-  for (const entry of visible) {
+  for (const entry of live) {
+    if (!entry.root.isConnected) continue;
     if (!best || entry.focusedAt >= best.focusedAt) best = entry;
   }
   return best;
-}
-
-export function __resetLiveDocumentsForTests(): void {
-  live.length = 0;
-  lastUseByDoc.clear();
 }
 
 export function liveDocumentHasFocus(): boolean {
@@ -692,4 +653,8 @@ export function deleteLast(doc: LiveDocument, unit: "word" | "sentence" | "parag
     block.append(doc.root.ownerDocument.createElement("br"));
   doc.changed();
   return true;
+}
+
+export function __resetLiveDocumentsForTests(): void {
+  live.length = 0;
 }
