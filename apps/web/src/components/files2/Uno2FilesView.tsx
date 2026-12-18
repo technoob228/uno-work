@@ -52,7 +52,6 @@ import {
   Trash2Icon,
   UploadIcon,
   UsersIcon,
-  XIcon,
 } from "lucide-react";
 import {
   type MouseEvent as ReactMouseEvent,
@@ -124,7 +123,8 @@ import {
   writeStoredJson,
   type ResizeCssVarTarget,
 } from "./FinderChrome";
-import { ItemPreview, QuickLook } from "./FinderPreview";
+import { FinderItemViewer } from "./FinderItemViewer";
+import { QuickLook } from "./FinderPreview";
 import { Uno2FilesDialogs, type Files2Dialog } from "./Uno2FilesDialogs";
 import { Uno2FilesOfflineState } from "./Uno2FilesOfflineState";
 import {
@@ -1589,59 +1589,20 @@ export function Uno2FilesView() {
     />
   );
 
-  const nonFsViewer = (item: FinderItem) => {
-    const target = item.target;
-    return (
-      <div className="flex h-full min-h-0 flex-col">
-        <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
-          <div className="min-w-0 flex-1 truncate text-sm font-medium">{item.name}</div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {target.type === "drive" ? (
-              <Button size="sm" variant="outline" onClick={() => void openDriveFile(target.key)}>
-                <DownloadIcon />
-                Open
-              </Button>
-            ) : target.type === "doc" ? (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  void navigate({
-                    to: "/bots/$botId",
-                    params: { botId: target.bot.id },
-                    search: { doc: target.doc.id },
-                  })
-                }
-              >
-                <FolderOpenIcon />
-                Open in bot
-              </Button>
-            ) : null}
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Close"
-              title="Close (Esc)"
-              onClick={closeFile}
-            >
-              <XIcon />
-            </Button>
-          </div>
-        </header>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <ItemPreview
-            key={item.id}
-            item={item}
-            hand={hand}
-            driveBucket={driveBucket}
-            details={projectDetails(item)}
-            actions={previewActions(item)}
-            large
-          />
-        </div>
-      </div>
-    );
-  };
+  const nonFsViewer = (item: FinderItem) => (
+    <FinderItemViewer
+      item={item}
+      hand={hand}
+      driveBucket={driveBucket}
+      details={projectDetails(item)}
+      actions={previewActions(item)}
+      onOpenDriveFile={(key) => void openDriveFile(key)}
+      onOpenInBot={(bot, doc) =>
+        void navigate({ to: "/bots/$botId", params: { botId: bot.id }, search: { doc: doc.id } })
+      }
+      onClose={closeFile}
+    />
+  );
 
   const openListCssVar: ResizeCssVarTarget = useMemo(
     () => ({ elementRef: openListContainerRef, name: "--files2-open-list-w" }),
