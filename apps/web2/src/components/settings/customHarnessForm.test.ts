@@ -98,11 +98,47 @@ describe("draftFromInstance round-trip", () => {
       draft({ commandLine: `node "/My Agents/agent.mjs" --acp`, modelsText: "a = A" }),
     );
     if (!built.ok) throw new Error("expected ok");
+    expect(built.config.limitsCommand).toEqual([]);
+    expect(built.config.limitsUrl).toBe("");
     const back = draftFromInstance(built.instance, built.config);
     expect(back.commandLine).toBe(`node '/My Agents/agent.mjs' --acp`);
     expect(back.modelsText).toBe("a = A");
     const rebuilt = buildHarnessInstance(back);
     expect(rebuilt.ok && rebuilt.config).toEqual(built.config);
+  });
+
+  it("preserves limitsCommand, limitsUrl, and other release fields when editing an existing harness", () => {
+    const built = buildHarnessInstance(draft({ name: "Kimi" }));
+    if (!built.ok) throw new Error("expected ok");
+    const existingConfig = {
+      ...built.config,
+      limitsCommand: ["kimi", "usage", "--json"],
+      limitsUrl: "https://example.com/limits",
+      futureReleaseFlag: true,
+    };
+    const existingInstance = {
+      ...built.instance,
+      accentColor: "#ff5500",
+      networkExitId: "proxy",
+      environment: [{ name: "OLD_VAR", value: "1", sensitive: false }],
+      config: existingConfig,
+    } as typeof built.instance;
+
+    const editDraft = draftFromInstance(existingInstance, existingConfig);
+    const renamed = buildHarnessInstance(
+      { ...editDraft, name: "Kimi Renamed", env: [] },
+      existingInstance,
+    );
+    expect(renamed.ok).toBe(true);
+    if (!renamed.ok) return;
+
+    expect(renamed.instance.displayName).toBe("Kimi Renamed");
+    expect(renamed.config.limitsCommand).toEqual(["kimi", "usage", "--json"]);
+    expect(renamed.config.limitsUrl).toBe("https://example.com/limits");
+    expect((renamed.config as Record<string, unknown>).futureReleaseFlag).toBe(true);
+    expect(renamed.instance.accentColor).toBe("#ff5500");
+    expect(renamed.instance.networkExitId).toBe("proxy");
+    expect(renamed.instance.environment).toBeUndefined();
   });
 });
 

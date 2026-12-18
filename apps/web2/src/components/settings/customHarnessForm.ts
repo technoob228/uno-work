@@ -132,7 +132,10 @@ export type BuildHarnessResult =
   | { readonly ok: false; readonly errors: Partial<Record<HarnessDraftField, string>> };
 
 /** Draft → `providerInstances` entry, or per-field errors. */
-export function buildHarnessInstance(draft: HarnessDraft): BuildHarnessResult {
+export function buildHarnessInstance(
+  draft: HarnessDraft,
+  previous?: ProviderInstanceConfig,
+): BuildHarnessResult {
   const errors: Partial<Record<HarnessDraftField, string>> = {};
   const name = cleanHarnessText(draft.name, 40);
   if (!name) errors.name = "Give the harness a name.";
@@ -167,7 +170,20 @@ export function buildHarnessInstance(draft: HarnessDraft): BuildHarnessResult {
     seen.add(variable.name);
   }
 
+  const previousConfig =
+    previous?.config && typeof previous.config === "object" && !Array.isArray(previous.config)
+      ? (previous.config as Partial<CustomHarnessSettings> & Record<string, unknown>)
+      : undefined;
+  const preservedLimitsCommand =
+    Array.isArray(previousConfig?.limitsCommand) &&
+    previousConfig.limitsCommand.every((entry): entry is string => typeof entry === "string")
+      ? [...previousConfig.limitsCommand]
+      : [];
+  const preservedLimitsUrl =
+    typeof previousConfig?.limitsUrl === "string" ? previousConfig.limitsUrl : "";
+
   const config: CustomHarnessSettings = {
+    ...previousConfig,
     enabled: draft.enabled,
     command,
     args: [...args],
@@ -175,8 +191,8 @@ export function buildHarnessInstance(draft: HarnessDraft): BuildHarnessResult {
     customDirectory: draft.workingDirectory === "custom" ? draft.customDirectory.trim() : "",
     installCommand: install.ok ? [...install.value] : [],
     detectCommand: detect.ok ? [...detect.value] : [],
-    limitsCommand: [],
-    limitsUrl: "",
+    limitsCommand: preservedLimitsCommand,
+    limitsUrl: preservedLimitsUrl,
     models: parseModelsText(draft.modelsText),
     authMethodId: draft.authMethodId.trim(),
     icon: cleanHarnessIcon(draft.icon),
@@ -199,10 +215,12 @@ export function buildHarnessInstance(draft: HarnessDraft): BuildHarnessResult {
       ? { name: variable.name, value: "", sensitive: true, valueRedacted: true }
       : { name: variable.name, value: variable.value, sensitive: variable.secret },
   );
+  const { environment: _previousEnvironment, ...previousInstanceFields } = previous ?? {};
   return {
     ok: true,
     config,
     instance: {
+      ...previousInstanceFields,
       driver: ProviderDriverKind.make(CUSTOM_HARNESS_DRIVER_KIND),
       displayName: name,
       enabled: draft.enabled,

@@ -129,7 +129,8 @@ export function CustomHarnessDialog({
     }
   }, [open, initialDraft]);
 
-  const built = useMemo(() => buildHarnessInstance(draft), [draft]);
+  const previous = editing ? settings?.providerInstances[editing] : undefined;
+  const built = useMemo(() => buildHarnessInstance(draft, previous), [draft, previous]);
   const errors: Partial<Record<HarnessDraftField, string>> =
     showErrors && !built.ok ? built.errors : {};
   const update = (patch: Partial<HarnessDraft>) =>
@@ -173,11 +174,7 @@ export function CustomHarnessDialog({
     setSaving(true);
     const existing = new Set(Object.keys(settings.providerInstances));
     const id = editing ?? ProviderInstanceId.make(newHarnessInstanceId(draft.name, existing));
-    const previous = editing ? settings.providerInstances[editing] : undefined;
-    const instance: ProviderInstanceConfig = {
-      ...built.instance,
-      ...(previous?.accentColor ? { accentColor: previous.accentColor } : {}),
-    };
+    const instance: ProviderInstanceConfig = built.instance;
     try {
       await updateSettings({
         providerInstances: { ...settings.providerInstances, [id]: instance },
