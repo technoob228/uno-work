@@ -30,6 +30,8 @@ import {
 import { unoCloudStateQueryOptions } from "../lib/workspaceReactQuery";
 import {
   buildNetworkModel,
+  daemonCheckExitId,
+  daemonRemoveChange,
   type NetworkAssignment,
   type NetworkExitView,
   type NetworkModel,
@@ -201,8 +203,9 @@ export function useNetworkExits() {
         await refreshAccount();
         return;
       }
-      if (exit.ref.source !== "daemon" || !exit.ref.local) return;
-      await send(exit.kind === "own_proxy" ? { proxy: null } : { removeExitId: exit.id });
+      const change = daemonRemoveChange(exit);
+      if (!change) return;
+      await send(change);
     },
   });
 
@@ -213,15 +216,9 @@ export function useNetworkExits() {
         await refreshAccount();
         return;
       }
-      if (exit.ref.source !== "daemon") return;
-      if (exit.kind === "own_proxy") {
-        await checkNetworkProxy({ environmentId: environmentId! });
-      } else if (exit.kind === "own_tunnel" && exit.checkable) {
-        // A config or a share link, used or not: the daemon keeps what it saw.
-        await checkNetworkProxy({ environmentId: environmentId!, exitId: exit.id });
-      } else {
-        return;
-      }
+      const exitId = daemonCheckExitId(exit);
+      if (!exitId) return;
+      await checkNetworkProxy({ environmentId: environmentId!, exitId });
       await queryClient.invalidateQueries({ queryKey: key });
     },
   });
