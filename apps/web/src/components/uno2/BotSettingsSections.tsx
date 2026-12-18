@@ -441,19 +441,14 @@ function TelegramGroupsAndAccessSection(props: {
   );
 }
 
-/** Connections tab body: Telegram (with group chats & access) + upcoming channels like Slack. */
+/**
+ * Connections tab body: Telegram (with group chats & access). Slack shows up
+ * here when it works — no "coming soon" row meanwhile (night QA 18.12).
+ */
 export function BotConnectionsSection(props: { readonly bot: BotProfile }) {
   return (
     <div className="flex flex-col gap-7" data-testid="bot-settings-connections">
       <BotTelegramSection bot={props.bot} />
-      <Uno2Section label="Slack">
-        <Uno2Row
-          leading={<StatusDot tone="off" />}
-          title="Slack workspace"
-          description="Connect this bot to Slack channels and DMs — coming soon."
-          testId="bot-slack-coming-soon"
-        />
-      </Uno2Section>
     </div>
   );
 }
