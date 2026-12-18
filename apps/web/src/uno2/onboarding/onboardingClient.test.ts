@@ -653,4 +653,252 @@ describe("Onboarding client & contract", () => {
     );
     expect(res.manifests.map((m) => m.environment_id)).toEqual(["first-target", "second-target"]);
   });
+
+  it("drops server-proposed projects whose (computer, path) pair was not in the scans (Finding 1)", async () => {
+    const { sanitizeOnboardingProposal } = await import("./onboardingClient");
+    const manifestA: OnboardingScanManifestV1 = {
+      ...SAMPLE_MANIFEST,
+      environment_id: "comp-a",
+      environment_label: "MacBook",
+      environment_kind: "mac",
+      home_dir: "/Users/mikhail",
+      projects: [
+        {
+          ...SAMPLE_MANIFEST.projects[0]!,
+          slug: "uno-project",
+          name: "uno-project",
+          path: "/Users/mikhail/projects/uno-project",
+        },
+      ],
+    };
+    const manifestB: OnboardingScanManifestV1 = {
+      ...SAMPLE_MANIFEST,
+      environment_id: "comp-b",
+      environment_label: "uno-work",
+      environment_kind: "cloud_vm",
+      home_dir: "/home/unowork",
+      projects: [],
+    };
+    const base = buildFallbackOnboardingProposal({
+      manifests: [manifestA],
+      quiz: createDefaultQuizAnswers(),
+      connected_ai_sources: [],
+      connected_environments: [
+        { id: "comp-a", label: "MacBook", kind: "mac", bot_hand_id: "computer:mac-helper" },
+        { id: "comp-b", label: "uno-work", kind: "cloud_vm", box_id: 395 },
+      ],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+
+    const serverProposal = {
+      ...base,
+      projects: [
+        // Valid: found on comp-a
+        {
+          slug: "uno-project",
+          name: "uno-project",
+          environment_id: "comp-a",
+          path: "/Users/mikhail/projects/uno-project",
+          auto_unigit: true,
+          secrets_deferred: true,
+          reason: "Scanned on A",
+        },
+        // Invalid: path came from comp-a, but server returned it under comp-b!
+        {
+          slug: "wrong-computer",
+          name: "uno-project",
+          environment_id: "comp-b",
+          path: "/Users/mikhail/projects/uno-project",
+          auto_unigit: true,
+          secrets_deferred: true,
+          reason: "Wrong computer",
+        },
+        // Invalid: hallucinated path not in any scan
+        {
+          slug: "hallucinated",
+          name: "ghost",
+          environment_id: "comp-a",
+          path: "/Users/mikhail/projects/ghost",
+          auto_unigit: true,
+          secrets_deferred: true,
+          reason: "Not scanned",
+        },
+      ],
+    };
+
+    const sanitized = sanitizeOnboardingProposal(serverProposal, {
+      manifests: [manifestA, manifestB],
+      connectedEnvironments: [
+        { id: "comp-a", label: "MacBook", kind: "mac", bot_hand_id: "computer:mac-helper" },
+        { id: "comp-b", label: "uno-work", kind: "cloud_vm", box_id: 395 },
+      ],
+    });
+
+    expect(sanitized).not.toBeNull();
+    expect(sanitized?.projects.map((p) => [p.environment_id, p.path])).toEqual([
+      ["comp-a", "/Users/mikhail/projects/uno-project"],
+    ]);
+  });
+
+  it("translates server environment ids in allowed_computers to bot hand ids and drops untranslatable/helperless ones (Finding 2)", async () => {
+    const { sanitizeOnboardingProposal } = await import("./onboardingClient");
+    const connectedEnvironments = [
+      {
+        id: "11111111-2222-4333-8444-555555555555",
+        label: "uno-work",
+        kind: "cloud_vm" as const,
+        box_id: 395,
+        bot_hand_id: "computer:395",
+      },
+      {
+        id: "22222222-3333-4444-8555-666666666666",
+        label: "Mikhail Mac",
+        kind: "mac" as const,
+        bot_hand_id: "computer:mac-mikhail",
+      },
+      {
+        id: "33333333-4444-4555-8666-777777777777",
+        label: "Helperless Mac",
+        kind: "mac" as const,
+        bot_hand_id: null,
+      },
+    ];
+    const base = buildFallbackOnboardingProposal({
+      manifests: [],
+      quiz: createDefaultQuizAnswers(),
+      connected_ai_sources: [],
+      connected_environments: connectedEnvironments,
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+
+    // Backend returns raw environment IDs and unknown IDs
+    const serverProposal = {
+      ...base,
+      bots: base.bots.map((bot) => ({
+        ...bot,
+        allowed_computers: [
+          "ephemeral",
+          "11111111-2222-4333-8444-555555555555",
+          "22222222-3333-4444-8555-666666666666",
+          "33333333-4444-4555-8666-777777777777", // helperless local Mac -> must be dropped
+          "unknown-env-id", // not connected -> must be dropped
+        ],
+        default_hand: "33333333-4444-4555-8666-777777777777",
+      })),
+    };
+
+    const sanitized = sanitizeOnboardingProposal(serverProposal, {
+      manifests: [],
+      connectedEnvironments,
+    });
+
+    expect(sanitized).not.toBeNull();
+    for (const bot of sanitized!.bots) {
+      expect(bot.allowed_computers).toEqual([
+        "ephemeral",
+        "computer:395",
+        "computer:mac-mikhail",
+      ]);
+      expect(bot.default_hand).toBe("ephemeral");
+    }
+  });
+
+  it("enforces strict boolean true for schedule enabled and project auto_unigit (Finding 5)", async () => {
+    const { sanitizeOnboardingProposal } = await import("./onboardingClient");
+    const base = buildFallbackOnboardingProposal({
+      manifests: [SAMPLE_MANIFEST],
+      quiz: createDefaultQuizAnswers(),
+      connected_ai_sources: [],
+      connected_environments: [{ id: "mac-1", label: "Mac", kind: "mac", bot_hand_id: "computer:mac-1" }],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+
+    const malformed = {
+      ...base,
+      projects: [
+        { ...base.projects[0]!, auto_unigit: "false" },
+        { ...base.projects[1]!, auto_unigit: undefined },
+      ],
+      bots: base.bots.map((bot, idx) =>
+        idx === 0
+          ? {
+              ...bot,
+              starter_schedules: [
+                { name: "Missing enabled", cron: "0 9 * * *", timezone: "UTC", label: "9am", prompt: "hi" },
+                { name: "String false", cron: "0 10 * * *", timezone: "UTC", label: "10am", prompt: "hi", enabled: "false" },
+                { name: "True schedule", cron: "0 11 * * *", timezone: "UTC", label: "11am", prompt: "hi", enabled: true },
+              ],
+            }
+          : bot,
+      ),
+    };
+
+    const sanitized = sanitizeOnboardingProposal(malformed, {
+      manifests: [SAMPLE_MANIFEST],
+      connectedEnvironments: [{ id: "mac-1", label: "Mac", kind: "mac", bot_hand_id: "computer:mac-1" }],
+    });
+
+    expect(sanitized).not.toBeNull();
+    expect(sanitized!.projects.every((p) => p.auto_unigit === false)).toBe(true);
+    const schedules = sanitized!.bots[0]!.starter_schedules;
+    expect(schedules.find((s) => s.name === "Missing enabled")?.enabled).toBe(false);
+    expect(schedules.find((s) => s.name === "String false")?.enabled).toBe(false);
+    expect(schedules.find((s) => s.name === "True schedule")?.enabled).toBe(true);
+  });
+
+  it("requires exactly one main bot and disambiguates duplicate bot temp_ids on entry (Finding 6)", async () => {
+    const { sanitizeOnboardingProposal } = await import("./onboardingClient");
+    const base = buildFallbackOnboardingProposal({
+      manifests: [],
+      quiz: createDefaultQuizAnswers(),
+      connected_ai_sources: [],
+      connected_environments: [],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+
+    // 1. Zero main bots -> rejected
+    expect(
+      sanitizeOnboardingProposal({
+        ...base,
+        bots: base.bots.map((b) => ({ ...b, is_main: false })),
+      }),
+    ).toBeNull();
+
+    // 2. Two main bots -> rejected
+    expect(
+      sanitizeOnboardingProposal({
+        ...base,
+        bots: base.bots.map((b, i) => ({ ...b, is_main: i < 2 })),
+      }),
+    ).toBeNull();
+
+    // 3. String "false" for is_main is NOT treated as true
+    expect(
+      sanitizeOnboardingProposal({
+        ...base,
+        bots: base.bots.map((b) => ({ ...b, is_main: "false" })),
+      }),
+    ).toBeNull();
+
+    // 4. Duplicate temp_ids are disambiguated uniquely and first_dialog points to the main bot
+    const dupIds = sanitizeOnboardingProposal({
+      ...base,
+      bots: [
+        { ...base.bots[0]!, temp_id: "dup-bot", is_main: true },
+        { ...base.bots[1]!, temp_id: "dup-bot", is_main: false },
+        { ...base.bots[1]!, temp_id: "DUP-BOT", is_main: false, name: "Analyst" },
+      ],
+      first_dialog: {
+        ...base.first_dialog,
+        main_bot_temp_id: "nonexistent-id",
+      },
+    });
+    expect(dupIds).not.toBeNull();
+    expect(dupIds!.bots.map((b) => b.temp_id)).toEqual(["dup-bot", "dup-bot-2", "DUP-BOT-3"]);
+    expect(dupIds!.first_dialog.main_bot_temp_id).toBe("dup-bot");
+  });
 });

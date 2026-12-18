@@ -339,7 +339,7 @@ function buildInitialReviewSelections(
   const projectAutoUnigit: Record<string, boolean> = {};
   for (const proj of proposal.projects) {
     const key = onboardingProjectSelectionKey(proj);
-    projectAutoUnigit[key] = proj.auto_unigit;
+    projectAutoUnigit[key] = proj.auto_unigit === true;
   }
   const includedWidgets: Record<string, boolean> = {};
   proposal.workspace_ui.starter_widgets.forEach((widget, idx) => {

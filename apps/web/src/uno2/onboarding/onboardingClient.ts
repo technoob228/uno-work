@@ -19,6 +19,7 @@ import {
   type ComputePoolReservation,
   type ComputePoolState,
   type OnboardingCliProvider,
+  type OnboardingConnectedEnvRef,
   type OnboardingEnvironmentKind,
   type OnboardingMissingAiSuggestion,
   type OnboardingProposalV1,
@@ -34,8 +35,13 @@ import {
   type OnboardingSynthesizeSseEvent,
   type RegisterSshComputerInput,
   type RegisterSshComputerResponse,
+  resolveConnectedEnvBotHandId,
   type SshPublicKeyResponse,
 } from "./onboardingContract";
+import {
+  normalizeOnboardingProjectPath,
+  onboardingProjectCanonicalKey,
+} from "./onboardingPaths";
 
 // ── Compute Pool (Step 2) ────────────────────────────────────────────────────
 
@@ -276,7 +282,7 @@ export function sanitizeScanManifest(raw: unknown): OnboardingScanManifestV1 | n
         slug,
         name,
         path: dirPath,
-        auto_sync_eligible: Boolean(p["auto_sync_eligible"]),
+        auto_sync_eligible: p["auto_sync_eligible"] === true,
         session_count_30d: num(p["session_count_30d"], 0),
         git_remote: typeof p["git_remote"] === "string" ? p["git_remote"] : null,
         stack_hints: Array.isArray(p["stack_hints"])
@@ -570,7 +576,80 @@ export function parseSseEvents(chunk: string): {
   return { events, rest };
 }
 
-export function sanitizeOnboardingProposal(raw: unknown): OnboardingProposalV1 | null {
+export interface SanitizeOnboardingProposalContext {
+  readonly manifests?: readonly OnboardingScanManifestV1[];
+  readonly connectedEnvironments?: readonly OnboardingConnectedEnvRef[];
+}
+
+const RAW_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function buildComputerHandTranslator(
+  connectedEnvironments: readonly OnboardingConnectedEnvRef[] | undefined,
+): (rawId: string) => string | null {
+  if (!connectedEnvironments) {
+    return (rawId) => {
+      const trimmed = rawId.trim();
+      if (!trimmed) return null;
+      if (trimmed === "ephemeral" || trimmed === "spark") return trimmed;
+      if (trimmed.startsWith("computer:")) {
+        const inner = trimmed.slice("computer:".length).trim();
+        if (!inner || RAW_UUID_RE.test(inner)) return null;
+        return `computer:${inner}`;
+      }
+      return null;
+    };
+  }
+
+  const map = new Map<string, string | null>();
+  for (const env of connectedEnvironments) {
+    const handId = resolveConnectedEnvBotHandId(env);
+    const cleanId = env.id.trim();
+    if (cleanId) {
+      map.set(cleanId, handId);
+      map.set(`computer:${cleanId}`, handId);
+    }
+    if (handId) {
+      map.set(handId, handId);
+      const bare = handId.slice("computer:".length);
+      if (bare) map.set(bare, handId);
+    }
+  }
+
+  return (rawId) => {
+    const trimmed = rawId.trim();
+    if (!trimmed) return null;
+    if (trimmed === "ephemeral" || trimmed === "spark") return trimmed;
+    if (map.has(trimmed)) {
+      return map.get(trimmed) ?? null;
+    }
+    return null;
+  };
+}
+
+function disambiguateTempId(rawId: string, usedLower: Set<string>): string {
+  const base = rawId.trim();
+  const baseLower = base.toLowerCase();
+  if (!usedLower.has(baseLower)) {
+    usedLower.add(baseLower);
+    return base;
+  }
+  for (let n = 2; n < 1000; n += 1) {
+    const candidate = `${base}-${n}`;
+    const lower = candidate.toLowerCase();
+    if (!usedLower.has(lower)) {
+      usedLower.add(lower);
+      return candidate;
+    }
+  }
+  const fallback = `${base}-${Date.now().toString(36)}`;
+  usedLower.add(fallback.toLowerCase());
+  return fallback;
+}
+
+export function sanitizeOnboardingProposal(
+  raw: unknown,
+  context?: SanitizeOnboardingProposalContext,
+): OnboardingProposalV1 | null {
   if (!raw || typeof raw !== "object") return null;
   const p = raw as Record<string, unknown>;
   const runId = nonEmptyString(p["run_id"]);
@@ -600,6 +679,37 @@ export function sanitizeOnboardingProposal(raw: unknown): OnboardingProposalV1 |
   if (!workspaceUiRaw || typeof workspaceUiRaw !== "object") return null;
   const wui = workspaceUiRaw as Record<string, unknown>;
 
+  // Build scanned (computer, path) index when manifests context is supplied (Finding 1).
+  const hasManifestContext = context?.manifests !== undefined;
+  const scannedProjectKeys = new Set<string>();
+  const manifestInfoByEnv = new Map<
+    string,
+    { readonly homeDir?: string; readonly environmentKind?: string }
+  >();
+  if (hasManifestContext) {
+    for (const manifest of context.manifests ?? []) {
+      if (!manifest) continue;
+      const envId = typeof manifest.environment_id === "string" ? manifest.environment_id.trim() : "";
+      if (!envId) continue;
+      const homeDir =
+        typeof manifest.home_dir === "string" && manifest.home_dir.trim()
+          ? manifest.home_dir.trim()
+          : undefined;
+      manifestInfoByEnv.set(envId, {
+        ...(homeDir ? { homeDir } : {}),
+        environmentKind: manifest.environment_kind,
+      });
+      for (const scanned of manifest.projects ?? []) {
+        if (typeof scanned?.path !== "string") continue;
+        const key = onboardingProjectCanonicalKey(envId, scanned.path, {
+          homeDir,
+          environmentKind: manifest.environment_kind,
+        });
+        if (key) scannedProjectKeys.add(key);
+      }
+    }
+  }
+
   const rawProjects = Array.isArray(p["projects"]) ? p["projects"] : [];
   const projects = rawProjects.flatMap((entry) => {
     if (!entry || typeof entry !== "object") return [];
@@ -609,25 +719,46 @@ export function sanitizeOnboardingProposal(raw: unknown): OnboardingProposalV1 |
     const dirPath = nonEmptyString(proj["path"]);
     const envId = nonEmptyString(proj["environment_id"]);
     if (!slug || !name || !dirPath || !envId) return [];
+
+    let finalPath = dirPath;
+    if (hasManifestContext) {
+      const envInfo = manifestInfoByEnv.get(envId);
+      const key = onboardingProjectCanonicalKey(envId, dirPath, {
+        homeDir: envInfo?.homeDir,
+        environmentKind: envInfo?.environmentKind,
+      });
+      if (!key || !scannedProjectKeys.has(key)) {
+        return [];
+      }
+      const normalized = normalizeOnboardingProjectPath(dirPath, envInfo?.homeDir);
+      if (!normalized) return [];
+      finalPath = normalized;
+    }
+
     return [
       {
         slug,
         name,
         environment_id: envId,
-        path: dirPath,
-        auto_unigit: Boolean(proj["auto_unigit"]),
+        path: finalPath,
+        auto_unigit: proj["auto_unigit"] === true,
         secrets_deferred: true as const,
         reason: typeof proj["reason"] === "string" ? proj["reason"] : "",
       },
     ];
   });
 
+  const translateComputerHand = buildComputerHandTranslator(context?.connectedEnvironments);
+  const usedTempIds = new Set<string>();
+
   const bots: OnboardingProposedBot[] = p["bots"].flatMap((entry): OnboardingProposedBot[] => {
     if (!entry || typeof entry !== "object") return [];
     const b = entry as Record<string, unknown>;
-    const tempId = nonEmptyString(b["temp_id"]);
+    const rawTempId = nonEmptyString(b["temp_id"]);
     const name = nonEmptyString(b["name"]);
-    if (!tempId || !name) return [];
+    if (!rawTempId || !name) return [];
+    const tempId = disambiguateTempId(rawTempId, usedTempIds);
+
     const recRaw =
       b["model_recommendation"] && typeof b["model_recommendation"] === "object"
         ? (b["model_recommendation"] as Record<string, unknown>)
@@ -655,7 +786,7 @@ export function sanitizeOnboardingProposal(raw: unknown): OnboardingProposalV1 |
           label: typeof rec["label"] === "string" ? rec["label"] : "",
           prompt: typeof rec["prompt"] === "string" ? rec["prompt"] : "",
           quiet_when_empty: true as const,
-          enabled: rec["enabled"] !== false,
+          enabled: rec["enabled"] === true,
         },
       ];
     });
@@ -680,10 +811,20 @@ export function sanitizeOnboardingProposal(raw: unknown): OnboardingProposalV1 |
       return [{ scope, kind, text }];
     });
 
+    const allowedComputers = Array.from(
+      new Set(
+        stringArray(b["allowed_computers"])
+          .map((rawComp) => translateComputerHand(rawComp))
+          .filter((hand): hand is string => hand !== null),
+      ),
+    );
+    const rawDefaultHand = nonEmptyString(b["default_hand"]);
+    const translatedDefaultHand = rawDefaultHand ? translateComputerHand(rawDefaultHand) : null;
+
     return [
       {
         temp_id: tempId,
-        is_main: Boolean(b["is_main"]),
+        is_main: b["is_main"] === true,
         name,
         emoji: typeof b["emoji"] === "string" && b["emoji"].trim() ? b["emoji"] : "🤖",
         role: typeof b["role"] === "string" ? b["role"] : "",
@@ -691,11 +832,8 @@ export function sanitizeOnboardingProposal(raw: unknown): OnboardingProposalV1 |
         instruction: typeof b["instruction"] === "string" ? b["instruction"] : "",
         duties: stringArray(b["duties"]),
         projects: stringArray(b["projects"]),
-        allowed_computers: stringArray(b["allowed_computers"]),
-        default_hand:
-          typeof b["default_hand"] === "string" && b["default_hand"].trim()
-            ? b["default_hand"]
-            : "ephemeral",
+        allowed_computers: allowedComputers,
+        default_hand: translatedDefaultHand ?? "ephemeral",
         connectors: stringArray(b["connectors"]),
         secrets_policy: "ask_on_demand" as const,
         model_recommendation: {
@@ -720,7 +858,10 @@ export function sanitizeOnboardingProposal(raw: unknown): OnboardingProposalV1 |
     ];
   });
 
-  if (bots.length === 0) return null;
+  // Require exactly one main bot on entry (Finding 6).
+  const mainBots = bots.filter((b) => b.is_main === true);
+  if (bots.length === 0 || mainBots.length !== 1) return null;
+  const mainBot = mainBots[0]!;
 
   const rawPins = Array.isArray(wui["pinned_items"]) ? wui["pinned_items"] : [];
   const pinned_items: OnboardingProposedPinnedItem[] = rawPins.flatMap(
@@ -730,7 +871,19 @@ export function sanitizeOnboardingProposal(raw: unknown): OnboardingProposalV1 |
       const kind = pin["kind"];
       const label = nonEmptyString(pin["label"]);
       if ((kind !== "doc" && kind !== "folder" && kind !== "site") || !label) return [];
-      if (kind === "folder" && nonEmptyString(pin["path"]) === null) return [];
+      if (kind === "folder") {
+        const pinPath = nonEmptyString(pin["path"]);
+        if (!pinPath) return [];
+        const pinEnvId = nonEmptyString(pin["env_id"]);
+        if (hasManifestContext && pinEnvId) {
+          const envInfo = manifestInfoByEnv.get(pinEnvId);
+          const key = onboardingProjectCanonicalKey(pinEnvId, pinPath, {
+            homeDir: envInfo?.homeDir,
+            environmentKind: envInfo?.environmentKind,
+          });
+          if (!key || !scannedProjectKeys.has(key)) return [];
+        }
+      }
       return [
         {
           kind: kind as "doc" | "folder" | "site",
@@ -836,8 +989,7 @@ export function sanitizeOnboardingProposal(raw: unknown): OnboardingProposalV1 |
       starter_widgets,
     },
     first_dialog: {
-      main_bot_temp_id:
-        nonEmptyString(fd["main_bot_temp_id"]) ?? bots[0]!.temp_id,
+      main_bot_temp_id: mainBot.temp_id,
       starter_doc: {
         key: nonEmptyString(sd["key"]) ?? "starter-dashboard",
         title: String(sd["title"]).trim(),
@@ -878,6 +1030,10 @@ export async function synthesizeOnboardingProposal(
 ): Promise<SynthesizeOnboardingResult> {
   const transport = accountTransport();
   const fetchFn = options.fetchImpl ?? globalThis.fetch;
+  const sanitizeContext: SanitizeOnboardingProposalContext = {
+    manifests: request.manifests,
+    connectedEnvironments: request.connected_environments,
+  };
 
   if (transport === "work-proxy" && typeof fetchFn === "function") {
     try {
@@ -910,11 +1066,16 @@ export async function synthesizeOnboardingProposal(
             buffer = parsed.rest;
             for (const ev of parsed.events) {
               options.onProgress?.(ev);
-              const sanitizedMain = ev.done ? sanitizeOnboardingProposal(ev.proposal) : null;
+              const sanitizedMain = ev.done
+                ? sanitizeOnboardingProposal(ev.proposal, sanitizeContext)
+                : null;
               if (sanitizedMain) {
                 proposal = sanitizedMain;
               }
-              const sanitizedFallback = sanitizeOnboardingProposal(ev.fallback_proposal);
+              const sanitizedFallback = sanitizeOnboardingProposal(
+                ev.fallback_proposal,
+                sanitizeContext,
+              );
               if (sanitizedFallback) {
                 fallbackProposal = sanitizedFallback;
               }
@@ -924,9 +1085,14 @@ export async function synthesizeOnboardingProposal(
             const tail = parseSseEvents(`${buffer}\n\n`);
             for (const ev of tail.events) {
               options.onProgress?.(ev);
-              const sanitizedMain = ev.done ? sanitizeOnboardingProposal(ev.proposal) : null;
+              const sanitizedMain = ev.done
+                ? sanitizeOnboardingProposal(ev.proposal, sanitizeContext)
+                : null;
               if (sanitizedMain) proposal = sanitizedMain;
-              const sanitizedFallback = sanitizeOnboardingProposal(ev.fallback_proposal);
+              const sanitizedFallback = sanitizeOnboardingProposal(
+                ev.fallback_proposal,
+                sanitizeContext,
+              );
               if (sanitizedFallback) fallbackProposal = sanitizedFallback;
             }
           }
@@ -935,7 +1101,7 @@ export async function synthesizeOnboardingProposal(
         } else {
           const raw = (await response.json().catch(() => null)) as Record<string, unknown> | null;
           const candidate = raw && "proposal" in raw ? raw["proposal"] : raw;
-          const sanitized = sanitizeOnboardingProposal(candidate);
+          const sanitized = sanitizeOnboardingProposal(candidate, sanitizeContext);
           if (sanitized) {
             options.onProgress?.({ stage: "ready", pct: 100, done: true, proposal: sanitized });
             return { proposal: sanitized, source: "live" };
@@ -953,7 +1119,7 @@ export async function synthesizeOnboardingProposal(
         request,
       )) as Record<string, unknown> | null;
       const candidate = raw && "proposal" in raw ? raw["proposal"] : raw;
-      const sanitized = sanitizeOnboardingProposal(candidate);
+      const sanitized = sanitizeOnboardingProposal(candidate, sanitizeContext);
       if (sanitized) {
         options.onProgress?.({ stage: "ready", pct: 100, done: true, proposal: sanitized });
         return { proposal: sanitized, source: "live" };
