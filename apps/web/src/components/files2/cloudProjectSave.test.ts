@@ -147,6 +147,24 @@ describe("saving a cloud file", () => {
   });
 });
 
+describe("a save that fails", () => {
+  it("never shows the console's own words", async () => {
+    noteCloudBase(docId, "v1", "f1");
+    const save = vi.fn(async () => {
+      throw new Error('400: {"error":"IDEMPOTENCY_KEY_REQUIRED"}');
+    });
+    const saver = makeCloudSaver(
+      { ref: "notes", path: "/README.md", author: { kind: "screen", name: "Edited in Uno Work" } },
+      { save, read: vi.fn() } as never,
+    );
+    expect(await saver(ctx("hello"))).toEqual({
+      ok: false,
+      kind: "error",
+      message: "Couldn't save. Trying again soon.",
+    });
+  });
+});
+
 describe("what the person reads", () => {
   it("names who acted, a machine only when nothing else is known", () => {
     expect(conflictLine({ kind: "bot", name: "Cooper", computer: null })).toBe(

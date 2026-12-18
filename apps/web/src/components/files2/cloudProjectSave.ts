@@ -14,6 +14,7 @@
  *
  * @module components/files2/cloudProjectSave
  */
+import { AccountSignInRequiredError } from "../../account/unoAccount";
 import type { SaveDocContext, SaveDocResult } from "../../documentBuffer/documentBufferStore";
 import {
   type CloudAuthor,
@@ -106,10 +107,14 @@ export function makeCloudSaver(
         ],
       });
     } catch (error) {
+      // Never the console's own words on the screen: the draft is kept, saving retries.
       return {
         ok: false,
         kind: "error",
-        message: error instanceof Error ? error.message : "Couldn't save. Trying again soon.",
+        message:
+          error instanceof AccountSignInRequiredError
+            ? "Sign in with Uno to save it. Your text is kept."
+            : "Couldn't save. Trying again soon.",
       };
     }
     if (result.ok) {
