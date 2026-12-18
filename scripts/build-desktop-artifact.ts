@@ -610,7 +610,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       buildResources: "apps/desktop/resources",
     },
     // Network's tunnel engine (uno-net) is a program the daemon starts: it can't run from inside app.asar.
-    asarUnpack: ["apps/server/dist/native/**"],
+    // Same for the macOS hotkey helper (hold-to-talk, Right ⌘) the desktop shell starts.
+    asarUnpack: ["apps/server/dist/native/**", "apps/desktop/dist-electron/native/**"],
   };
   const updateChannel = resolveDesktopUpdateChannel(version);
   const publishConfig = resolveGitHubPublishConfig(updateChannel);
@@ -863,6 +864,15 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     if (!(yield* fs.exists(dir))) {
       return yield* new BuildScriptError({
         message: `Missing ${label} at ${dir}. Run 'bun run build:desktop' first.`,
+      });
+    }
+  }
+
+  if (options.platform === "mac") {
+    const hotkeyHelper = path.join(distDirs.desktopDist, "native/uno-hotkey-helper");
+    if (!(yield* fs.exists(hotkeyHelper))) {
+      return yield* new BuildScriptError({
+        message: `Missing macOS hotkey helper at ${hotkeyHelper}: build on a Mac with Xcode command line tools (apps/desktop/scripts/build-hotkey-helper.ts). Without it customers get no hold-to-talk and no Right ⌘ hotkeys.`,
       });
     }
   }
