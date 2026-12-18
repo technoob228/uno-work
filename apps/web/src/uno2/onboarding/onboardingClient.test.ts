@@ -465,4 +465,76 @@ describe("Onboarding client & contract", () => {
       }),
     ).toBeNull();
   });
+
+  it("expires the unsupported-scan cache after TTL and resets it when cleared", async () => {
+    const client = await import("./onboardingClient");
+    client.resetUnsupportedScanEnvironmentsForTests();
+    let clock = 1_000_000;
+    let shouldFail = true;
+    const target = {
+      id: "box-upgraded",
+      environmentId: "env-box-upgraded" as EnvironmentId,
+      label: "Upgraded Box",
+      kind: "cloud_vm" as const,
+    };
+    const fetchEnvJson = vi.fn(async () => {
+      if (shouldFail) {
+        throw new EnvironmentHttpError(404, "Not Found", target.environmentId);
+      }
+      return {
+        ...SAMPLE_MANIFEST,
+        environment_id: target.id,
+        environment_label: target.label,
+      };
+    }) as unknown as NonNullable<Parameters<typeof scanAuthorizedEnvironments>[2]>["fetchEnvJson"];
+
+    // 1. Initial 404 is cached
+    const first = await scanAuthorizedEnvironments(
+      [target],
+      { read_cli_history: true, scan_projects: true },
+      { ...(fetchEnvJson ? { fetchEnvJson } : {}), now: () => clock },
+    );
+    expect(first.skippedCount).toBe(1);
+    expect(fetchEnvJson).toHaveBeenCalledTimes(1);
+
+    // 2. Within TTL (9 minutes later) -> still skipped without HTTP call
+    shouldFail = false;
+    clock += 9 * 60 * 1000;
+    const cached = await scanAuthorizedEnvironments(
+      [target],
+      { read_cli_history: true, scan_projects: true },
+      { ...(fetchEnvJson ? { fetchEnvJson } : {}), now: () => clock },
+    );
+    expect(cached.skippedCount).toBe(1);
+    expect(fetchEnvJson).toHaveBeenCalledTimes(1);
+
+    // 3. Past TTL (10 minutes + 1 ms from initial 404) -> retries and succeeds
+    clock += 60 * 1000 + 1;
+    const afterExpiry = await scanAuthorizedEnvironments(
+      [target],
+      { read_cli_history: true, scan_projects: true },
+      { ...(fetchEnvJson ? { fetchEnvJson } : {}), now: () => clock },
+    );
+    expect(afterExpiry.manifests).toHaveLength(1);
+    expect(fetchEnvJson).toHaveBeenCalledTimes(2);
+
+    // 4. Explicit clear (called on new wizard launch) resets cache immediately
+    shouldFail = true;
+    await scanAuthorizedEnvironments(
+      [target],
+      { read_cli_history: true, scan_projects: true },
+      { ...(fetchEnvJson ? { fetchEnvJson } : {}), now: () => clock },
+    );
+    expect(fetchEnvJson).toHaveBeenCalledTimes(3);
+    shouldFail = false;
+    client.clearUnsupportedScanCache();
+    const afterClear = await scanAuthorizedEnvironments(
+      [target],
+      { read_cli_history: true, scan_projects: true },
+      { ...(fetchEnvJson ? { fetchEnvJson } : {}), now: () => clock },
+    );
+    expect(afterClear.manifests).toHaveLength(1);
+    expect(fetchEnvJson).toHaveBeenCalledTimes(4);
+    client.resetUnsupportedScanEnvironmentsForTests();
+  });
 });

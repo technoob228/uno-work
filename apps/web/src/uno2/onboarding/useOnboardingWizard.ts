@@ -7,7 +7,7 @@
  *
  * @module uno2/onboarding/useOnboardingWizard
  */
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { AiPick } from "../aiSetup.logic";
 import {
@@ -16,6 +16,7 @@ import {
   type OnboardingReviewSelections,
 } from "./onboardingApply";
 import {
+  clearUnsupportedScanCache,
   scanAuthorizedEnvironments,
   type ScanEnvironmentOutcome,
   type ScanEnvironmentTarget,
@@ -162,6 +163,12 @@ export function useOnboardingWizard(options: {
   quizRef.current = quiz;
   const abortRef = useRef<AbortController | null>(null);
   const lastRunInputRef = useRef<StartAutoSetupInput | null>(null);
+
+  // Reset the unsupported-scan cache whenever a fresh wizard session mounts so
+  // recently upgraded daemons are retried on the new run.
+  useEffect(() => {
+    clearUnsupportedScanCache();
+  }, []);
 
   const stepIndex = ONBOARDING_WIZARD_STEPS.findIndex((s) => s.id === step);
 

@@ -351,9 +351,11 @@ export function sanitizeScanManifest(raw: unknown): OnboardingScanManifestV1 | n
 }
 
 // Environments whose daemon does not expose `/api/manager/onboarding/scan`
-// (older cloud boxes returning HTTP 404/405/501) are remembered for the
-// session so re-running onboarding does not spam repeated 404 requests.
-const unsupportedScanEnvironments = new Set<string>();
+// (older cloud boxes returning HTTP 404/405/501) are remembered temporarily so
+// repeated scans do not spam 404 requests, while expiring after 10 minutes or
+// when a new wizard run starts.
+export const DEFAULT_UNSUPPORTED_SCAN_CACHE_TTL_MS = 10 * 60 * 1000;
+const unsupportedScanEnvironments = new Map<string, number>();
 
 /** Per-computer client timeout (just above the server's 25 s scan budget). */
 export const DEFAULT_SCAN_ENVIRONMENT_TIMEOUT_MS = 30_000;
@@ -366,8 +368,12 @@ export interface ScanEnvironmentOutcome {
   readonly manifest?: OnboardingScanManifestV1;
 }
 
-export function resetUnsupportedScanEnvironmentsForTests(): void {
+export function clearUnsupportedScanCache(): void {
   unsupportedScanEnvironments.clear();
+}
+
+export function resetUnsupportedScanEnvironmentsForTests(): void {
+  clearUnsupportedScanCache();
 }
 
 const SCAN_TIMEOUT_SENTINEL = Symbol("scan-timeout");
@@ -378,10 +384,23 @@ export async function scanEnvironmentOutcomeForOnboarding(
   deps: {
     readonly fetchEnvJson?: typeof environmentFetchJson;
     readonly timeoutMs?: number;
+    readonly now?: () => number;
+    readonly unsupportedCacheTtlMs?: number;
   } = {},
 ): Promise<ScanEnvironmentOutcome> {
-  if (unsupportedScanEnvironments.has(target.environmentId)) {
-    return { target, status: "unsupported" };
+  const nowFn = deps.now ?? Date.now;
+  const cacheTtlMs =
+    typeof deps.unsupportedCacheTtlMs === "number" &&
+    Number.isFinite(deps.unsupportedCacheTtlMs) &&
+    deps.unsupportedCacheTtlMs >= 0
+      ? deps.unsupportedCacheTtlMs
+      : DEFAULT_UNSUPPORTED_SCAN_CACHE_TTL_MS;
+  const cachedExpiresAt = unsupportedScanEnvironments.get(target.environmentId);
+  if (cachedExpiresAt !== undefined) {
+    if (nowFn() < cachedExpiresAt) {
+      return { target, status: "unsupported" };
+    }
+    unsupportedScanEnvironments.delete(target.environmentId);
   }
   const fetchJson = deps.fetchEnvJson ?? environmentFetchJson;
   const timeoutMs =
@@ -433,7 +452,9 @@ export async function scanEnvironmentOutcomeForOnboarding(
       isEnvironmentHttpError(error) &&
       (error.status === 404 || error.status === 405 || error.status === 501)
     ) {
-      unsupportedScanEnvironments.add(target.environmentId);
+      if (cacheTtlMs > 0) {
+        unsupportedScanEnvironments.set(target.environmentId, nowFn() + cacheTtlMs);
+      }
       return { target, status: "unsupported" };
     }
     if (controller.signal.aborted) {
@@ -451,6 +472,8 @@ export async function scanEnvironmentForOnboarding(
   deps: {
     readonly fetchEnvJson?: typeof environmentFetchJson;
     readonly timeoutMs?: number;
+    readonly now?: () => number;
+    readonly unsupportedCacheTtlMs?: number;
   } = {},
 ): Promise<OnboardingScanManifestV1 | null> {
   const outcome = await scanEnvironmentOutcomeForOnboarding(target, consent, deps);
@@ -464,6 +487,8 @@ export async function scanAuthorizedEnvironments(
     readonly onManifest?: (manifest: OnboardingScanManifestV1) => void;
     readonly fetchEnvJson?: typeof environmentFetchJson;
     readonly timeoutMs?: number;
+    readonly now?: () => number;
+    readonly unsupportedCacheTtlMs?: number;
   } = {},
 ): Promise<{
   readonly manifests: readonly OnboardingScanManifestV1[];
@@ -481,6 +506,10 @@ export async function scanAuthorizedEnvironments(
       const outcome = await scanEnvironmentOutcomeForOnboarding(target, consent, {
         ...(options.fetchEnvJson ? { fetchEnvJson: options.fetchEnvJson } : {}),
         ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+        ...(options.now ? { now: options.now } : {}),
+        ...(options.unsupportedCacheTtlMs !== undefined
+          ? { unsupportedCacheTtlMs: options.unsupportedCacheTtlMs }
+          : {}),
       });
       if (outcome.manifest) {
         manifests.push(outcome.manifest);
