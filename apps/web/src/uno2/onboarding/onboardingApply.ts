@@ -66,7 +66,10 @@ import {
   proposalKeyForBot,
   upsertBotJournalEntry,
 } from "./onboardingJournal";
-import { normalizeOnboardingProjectPath } from "./onboardingProjectSync";
+import {
+  normalizeOnboardingProjectPath,
+  onboardingProjectCanonicalKey,
+} from "./onboardingPaths";
 
 export interface OnboardingBotReviewOverride {
   readonly included: boolean;
@@ -375,24 +378,32 @@ function buildProjectPathBySlug(
   manifests: readonly OnboardingScanManifestV1[] | undefined,
 ): Map<string, string> {
   const homeDirByEnv = new Map<string, string>();
+  const envKindByEnv = new Map<string, string>();
   for (const manifest of manifests ?? []) {
     if (!manifest) continue;
     const envId = typeof manifest.environment_id === "string" ? manifest.environment_id.trim() : "";
     const homeDir = typeof manifest.home_dir === "string" ? manifest.home_dir.trim() : "";
     if (envId && homeDir) homeDirByEnv.set(envId, homeDir);
+    if (envId && manifest.environment_kind) envKindByEnv.set(envId, manifest.environment_kind);
   }
 
-  // Track every distinct (computer, normalizedPath) seen per slug. Because
-  // BotProfile.workspace_paths is a flat `Record<slug, path>` without a
-  // per-computer dimension, any slug present on multiple computers or multiple
-  // distinct folders is ambiguous and must NOT be written into workspace_paths.
+  // Track every distinct (computer, comparablePath) seen per slug using the exact
+  // same canonical path helper as project sync. Because BotProfile.workspace_paths
+  // is a flat `Record<slug, path>` without a per-computer dimension, any slug
+  // present on multiple computers or multiple distinct folders is ambiguous and
+  // must NOT be written into workspace_paths.
   const entriesBySlug = new Map<string, Map<string, string>>();
   const record = (slug: string, environmentId: string, rawPath: string) => {
     const cleanSlug = slug.trim();
     const cleanEnv = environmentId.trim();
-    const cleanPath = normalizeOnboardingProjectPath(rawPath, homeDirByEnv.get(cleanEnv));
-    if (!cleanSlug || !cleanPath) return;
-    const pairKey = `${cleanEnv}::${cleanPath}`;
+    const homeDir = homeDirByEnv.get(cleanEnv);
+    const environmentKind = envKindByEnv.get(cleanEnv);
+    const cleanPath = normalizeOnboardingProjectPath(rawPath, homeDir);
+    const pairKey = onboardingProjectCanonicalKey(cleanEnv, rawPath, {
+      homeDir,
+      environmentKind,
+    });
+    if (!cleanSlug || !cleanPath || !pairKey) return;
     let map = entriesBySlug.get(cleanSlug);
     if (!map) {
       map = new Map<string, string>();

@@ -10,6 +10,8 @@ import {
 } from "./onboardingContract";
 import {
   createOnboardingProjectSyncDeps,
+  normalizeOnboardingProjectPath,
+  onboardingProjectCanonicalKey,
   type OnboardingLocalProjectRecord,
   type OnboardingSyncEnvironmentApi,
 } from "./onboardingProjectSync";
@@ -421,5 +423,247 @@ describe("same-name projects across different computers (Finding 7)", () => {
       "unique-cloud": "/home/unowork/unique-cloud",
     });
     expect(engineer?.workspace_paths).not.toHaveProperty("app");
+  });
+});
+
+describe("path normalization edge cases & sync counter accuracy (Findings 7 & 9)", () => {
+  it("preserves network UNC paths (//server/share/x) and bare drive paths (C:) and rejects unexpandable ~ without home_dir", () => {
+    expect(normalizeOnboardingProjectPath("//server/share/x/")).toBe("//server/share/x");
+    expect(normalizeOnboardingProjectPath("//server/share//sub/")).toBe("//server/share/sub");
+    expect(normalizeOnboardingProjectPath("\\\\server\\share\\x\\")).toBe("\\\\server\\share\\x");
+    expect(normalizeOnboardingProjectPath("C:")).toBe("C:");
+    expect(normalizeOnboardingProjectPath("C:work")).toBe("C:work");
+    expect(normalizeOnboardingProjectPath("C:\\")).toBe("C:\\");
+
+    // Without explicit homeDir, ~ paths return "" (never left unexpanded, never guessed)
+    expect(normalizeOnboardingProjectPath("~/projects/app")).toBe("");
+    expect(normalizeOnboardingProjectPath("~")).toBe("");
+    expect(normalizeOnboardingProjectPath("~/projects/app", "/Users/me")).toBe(
+      "/Users/me/projects/app",
+    );
+
+    // Case-insensitive on macOS and Windows; case-sensitive on Linux (cloud_vm)
+    expect(
+      onboardingProjectCanonicalKey("mac-1", "/Users/me/Code", { environmentKind: "mac" }),
+    ).toBe(onboardingProjectCanonicalKey("mac-1", "/Users/me/code", { environmentKind: "mac" }));
+    expect(onboardingProjectCanonicalKey("win-1", "C:\\Work\\App")).toBe(
+      onboardingProjectCanonicalKey("win-1", "c:\\work\\app"),
+    );
+    expect(
+      onboardingProjectCanonicalKey("box-1", "/home/me/Code", { environmentKind: "cloud_vm" }),
+    ).not.toBe(
+      onboardingProjectCanonicalKey("box-1", "/home/me/code", { environmentKind: "cloud_vm" }),
+    );
+  });
+
+  it("matches /Users/me/Code and /Users/me/code on macOS without creating a duplicate or dropping workspace_paths", async () => {
+    const demo = createDemoFluidBotsStore();
+    const envMac = "env-mac" as EnvironmentId;
+    const apiMac: OnboardingSyncEnvironmentApi = {
+      orchestration: { dispatchCommand: vi.fn(async () => ({})) },
+      projectSync: { setEnabled: vi.fn(async () => ({})) },
+    };
+
+    const manifestMac: OnboardingScanManifestV1 = {
+      ...makeManifest("comp-mac", "MacBook", "/Users/me/code"),
+      environment_kind: "mac",
+      home_dir: "/Users/me",
+    };
+
+    const syncDeps = createOnboardingProjectSyncDeps({
+      storeProjects: [
+        { id: "proj-existing-mac" as ProjectId, environmentId: envMac, cwd: "/Users/me/Code" },
+      ],
+      computers: [{ id: "comp-mac", environmentId: envMac, kind: "mac" }],
+      manifests: [manifestMac],
+      readEnvApi: (envId) => (envId === envMac ? apiMac : undefined),
+      createProjectId: () => "proj-dup-should-not-happen" as ProjectId,
+      createCommandId: () => "cmd-dup" as CommandId,
+    });
+
+    const quiz = createDefaultQuizAnswers();
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [manifestMac],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [
+        { id: "comp-mac", label: "MacBook", kind: "mac", bot_hand_id: "computer:mac-helper" },
+      ],
+      connected_connectors: [],
+      existing_bot_ids: ["uno"],
+    });
+    // Also inject a case-variant entry to verify workspace_paths deduplicates on macOS too
+    const proposalWithCaseVariant = {
+      ...proposal,
+      projects: [
+        ...proposal.projects,
+        { ...proposal.projects[0]!, path: "/Users/me/Code" },
+      ],
+    };
+    const selections = buildInitialReviewSelections(proposalWithCaseVariant);
+
+    const res = await applyOnboardingProposal({
+      proposal: proposalWithCaseVariant,
+      selections,
+      quiz,
+      manifests: [manifestMac],
+      rerun: false,
+      deps: {
+        botsClient: demo,
+        ...syncDeps,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    expect(apiMac.orchestration.dispatchCommand).not.toHaveBeenCalled();
+    expect(apiMac.projectSync.setEnabled).toHaveBeenCalledTimes(1);
+    expect(apiMac.projectSync.setEnabled).toHaveBeenCalledWith({
+      projectId: "proj-existing-mac",
+      enabled: true,
+    });
+    expect(res.syncedProjectCount).toBe(1);
+
+    const engineerProposed = proposal.bots.find((b) => !b.is_main)!;
+    const engineer = (await demo.listBots()).find(
+      (b) => b.id === res.botIdByTempId[engineerProposed.temp_id],
+    );
+    expect(engineer?.workspace_paths).toEqual({ app: "/Users/me/code" });
+  });
+
+  it("never guesses home_dir from another project on an older scanner; skips ~ projects in both sync and workspace_paths", async () => {
+    const demo = createDemoFluidBotsStore();
+    const envMac = "env-mac" as EnvironmentId;
+    const apiMac: OnboardingSyncEnvironmentApi = {
+      orchestration: { dispatchCommand: vi.fn(async () => ({})) },
+      projectSync: { setEnabled: vi.fn(async () => ({})) },
+    };
+
+    // Older scanner: NO home_dir in manifest, even though store has another user's project path!
+    const oldScannerManifest: OnboardingScanManifestV1 = {
+      ...makeManifest("comp-mac", "MacBook", "~/secret-app"),
+      environment_kind: "mac",
+    };
+
+    const syncDeps = createOnboardingProjectSyncDeps({
+      storeProjects: [
+        {
+          id: "proj-other-user" as ProjectId,
+          environmentId: envMac,
+          cwd: "/Users/other-person/something",
+        },
+      ],
+      computers: [{ id: "comp-mac", environmentId: envMac, kind: "mac" }],
+      manifests: [oldScannerManifest],
+      readEnvApi: (envId) => (envId === envMac ? apiMac : undefined),
+      createProjectId: () => "proj-bad" as ProjectId,
+      createCommandId: () => "cmd-bad" as CommandId,
+    });
+
+    expect(syncDeps.findLocalProjectIdByPath?.("~/secret-app", "comp-mac")).toBeNull();
+    await expect(
+      syncDeps.createLocalProject?.({
+        path: "~/secret-app",
+        title: "secret-app",
+        environmentId: "comp-mac",
+      }),
+    ).resolves.toBeNull();
+
+    // Direct proposal with unexpandable ~ path is skipped during apply and omitted from workspace_paths
+    const quiz = createDefaultQuizAnswers();
+    const baseProposal = buildFallbackOnboardingProposal({
+      manifests: [],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [{ id: "comp-mac", label: "MacBook", kind: "mac" }],
+      connected_connectors: [],
+      existing_bot_ids: ["uno"],
+    });
+    const proposalWithTilde = {
+      ...baseProposal,
+      projects: [
+        {
+          slug: "secret-app",
+          name: "secret-app",
+          environment_id: "comp-mac",
+          path: "~/secret-app",
+          auto_unigit: true,
+          secrets_deferred: true as const,
+          reason: "Old scanner",
+        },
+      ],
+      bots: baseProposal.bots.map((b) => ({ ...b, projects: ["secret-app"] })),
+    };
+    const selections = buildInitialReviewSelections(proposalWithTilde);
+
+    const res = await applyOnboardingProposal({
+      proposal: proposalWithTilde,
+      selections,
+      quiz,
+      manifests: [oldScannerManifest],
+      deps: {
+        botsClient: demo,
+        ...syncDeps,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    expect(apiMac.orchestration.dispatchCommand).not.toHaveBeenCalled();
+    expect(apiMac.projectSync.setEnabled).not.toHaveBeenCalled();
+    expect(res.syncedProjectCount).toBe(0);
+    expect(res.skippedProjects).toEqual(["secret-app"]);
+    const engineerProposed = proposalWithTilde.bots.find((b) => !b.is_main)!;
+    const engineer = (await demo.listBots()).find(
+      (b) => b.id === res.botIdByTempId[engineerProposed.temp_id],
+    );
+    expect(engineer?.workspace_paths ?? {}).not.toHaveProperty("secret-app");
+  });
+
+  it("does not count a project as synced when its computer disconnects before enableProjectSync runs", async () => {
+    const demo = createDemoFluidBotsStore();
+    const envA = "env-a" as EnvironmentId;
+    let connected = true;
+    const apiA: OnboardingSyncEnvironmentApi = {
+      orchestration: { dispatchCommand: vi.fn(async () => ({})) },
+      projectSync: { setEnabled: vi.fn(async () => ({})) },
+    };
+
+    const syncDeps = createOnboardingProjectSyncDeps({
+      storeProjects: [{ id: "proj-on-a" as ProjectId, environmentId: envA, cwd: "/code/app" }],
+      computers: [{ id: "comp-a", environmentId: envA, kind: "cloud_vm" }],
+      readEnvApi: (envId) => (connected && envId === envA ? apiA : undefined),
+      createProjectId: () => "proj-unused" as ProjectId,
+      createCommandId: () => "cmd-unused" as CommandId,
+    });
+
+    // Computer disconnects right before apply enables sync
+    connected = false;
+
+    const manifestA = makeManifest("comp-a", "Box A", "/code/app");
+    const quiz = createDefaultQuizAnswers();
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [manifestA],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [{ id: "comp-a", label: "Box A", kind: "cloud_vm", box_id: 1 }],
+      connected_connectors: [],
+      existing_bot_ids: ["uno"],
+    });
+    const selections = buildInitialReviewSelections(proposal);
+
+    const res = await applyOnboardingProposal({
+      proposal,
+      selections,
+      quiz,
+      manifests: [manifestA],
+      deps: {
+        botsClient: demo,
+        ...syncDeps,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    expect(apiA.projectSync.setEnabled).not.toHaveBeenCalled();
+    expect(res.syncedProjectCount).toBe(0);
+    expect(res.skippedProjects).toEqual(["app"]);
   });
 });

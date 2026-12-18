@@ -9,6 +9,11 @@
  * @module uno2/onboarding/onboardingContract
  */
 
+import {
+  normalizeOnboardingProjectPath,
+  onboardingProjectComparisonPath,
+} from "./onboardingPaths";
+
 // ── Scanner wire schema (POST /api/manager/onboarding/scan) ──────────────────
 
 export type OnboardingCliProvider = "claude" | "codex" | "antigravity";
@@ -473,38 +478,18 @@ function pickUniqueBotTempId(base: string, existingIds: ReadonlySet<string>): st
   return `${base}-${Date.now().toString(36)}`;
 }
 
-function normalizeContractPath(rawPath: string, homeDir?: string | null): string {
-  const trimmed = rawPath.trim();
-  if (!trimmed) return "";
-  const cleanHome =
-    typeof homeDir === "string" && homeDir.trim().length > 0
-      ? homeDir.trim().replace(/[\\/]+$/, "")
-      : null;
-  let expanded = trimmed;
-  if (cleanHome) {
-    if (trimmed === "~") {
-      expanded = cleanHome;
-    } else if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
-      const sep = cleanHome.includes("\\") ? "\\" : "/";
-      const rest = trimmed.slice(2).replace(/^[\\/]+/, "");
-      expanded = rest ? `${cleanHome}${sep}${rest}` : cleanHome;
-    }
-  }
-  if (expanded === "/" || expanded === "\\") return expanded;
-  const collapsed = /^[a-zA-Z]:[\\/]/.test(expanded)
-    ? `${expanded.slice(0, 2)}\\${expanded.slice(3).replace(/[\\/]+/g, "\\")}`
-    : expanded.replace(/\/+/g, "/");
-  const stripped = collapsed.replace(/[\\/]+$/, "");
-  return stripped || (collapsed.startsWith("\\") ? "\\" : "/");
-}
-
 /** Stable selection key distinguishing same-slug projects across computers by `(computer, path)`. */
 export function onboardingProjectSelectionKey(
   project: Pick<OnboardingProposedProject, "environment_id" | "path">,
   homeDir?: string | null,
+  environmentKind?: string | null,
 ): string {
   const envId = typeof project.environment_id === "string" ? project.environment_id.trim() : "";
-  const dir = typeof project.path === "string" ? normalizeContractPath(project.path, homeDir) : "";
+  const dir =
+    typeof project.path === "string"
+      ? onboardingProjectComparisonPath(project.path, { homeDir, environmentKind }) ||
+        project.path.trim()
+      : "";
   return `${envId}::${dir}`;
 }
 
@@ -545,9 +530,12 @@ export function buildFallbackOnboardingProposal(
 
   for (const manifest of req.manifests) {
     for (const proj of manifest.projects) {
+      const normalizedPath = normalizeOnboardingProjectPath(proj.path, manifest.home_dir);
+      if (!normalizedPath) continue;
       const projKey = onboardingProjectSelectionKey(
-        { environment_id: manifest.environment_id, path: proj.path },
+        { environment_id: manifest.environment_id, path: normalizedPath },
         manifest.home_dir,
+        manifest.environment_kind,
       );
       if (seenProjectKeys.has(projKey) || proposedProjects.length >= 6) continue;
       seenProjectKeys.add(projKey);
@@ -555,8 +543,8 @@ export function buildFallbackOnboardingProposal(
         slug: proj.slug,
         name: proj.name,
         environment_id: manifest.environment_id,
-        path: proj.path,
-        auto_unigit: proj.auto_sync_eligible,
+        path: normalizedPath,
+        auto_unigit: proj.auto_sync_eligible === true,
         secrets_deferred: true,
         reason:
           proj.session_count_30d > 0
