@@ -159,11 +159,15 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       },
     });
 
+    const existingNames = new Set(existingBefore.map((b) => b.name.trim().toLowerCase()));
+    const newlyProposedCount = proposal.bots.filter(
+      (b) => !existingNames.has(b.name.trim().toLowerCase()),
+    ).length;
     const botsAfter = await demo.listBots();
     for (const id of existingIds) {
       expect(botsAfter.some((b) => b.id === id)).toBe(true);
     }
-    expect(botsAfter.length).toBe(existingBefore.length + proposal.bots.length);
+    expect(botsAfter.length).toBe(existingBefore.length + newlyProposedCount);
   });
 
   it("enforces Step 1 AI hard gate and detects duplicate shortcuts cleanly", () => {
@@ -352,5 +356,89 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     expect(enableProjectSync).toHaveBeenCalledWith("proj-created-1");
     expect(callOrder).toEqual(["create:/Users/mikhail/uno-project", "sync:proj-created-1"]);
     expect(res.syncedProjectCount).toBe(1);
+  });
+
+  it("never modifies an existing bot on rerun=false and only adds projects/computers without clearing secrets on rerun=true", async () => {
+    const demo = createDemoFluidBotsStore();
+    await demo.updateBot("uno", {
+      role: "My custom founder role",
+      instruction: "Keep my custom instruction intact",
+      projects: ["existing-proj"],
+      allowed_computers: ["computer:existing-box"],
+      connectors: ["notion", "slack"],
+      allowed_secrets: { "existing-proj": ["STRIPE_KEY", "DB_URL"] },
+    });
+    const updateBotSpy = vi.spyOn(demo, "updateBot");
+
+    const quiz = createDefaultQuizAnswers();
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [MANIFEST],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [{ id: "mac-1", label: "MacBook", kind: "mac" }],
+      connected_connectors: ["gmail"],
+      existing_bot_ids: ["uno"],
+    });
+    const selections = buildInitialReviewSelections(proposal);
+
+    // 1. Not an explicit rerun: existing bot "Uno" must not be touched at all
+    await applyOnboardingProposal({
+      proposal,
+      selections,
+      quiz,
+      rerun: false,
+      deps: {
+        botsClient: demo,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    const unoCallsFirst = updateBotSpy.mock.calls.filter(([botId]) => botId === "uno");
+    expect(unoCallsFirst).toHaveLength(0);
+    const unoAfterFirst = (await demo.listBots()).find((b) => b.id === "uno");
+    expect(unoAfterFirst?.role).toBe("My custom founder role");
+    expect(unoAfterFirst?.instruction).toBe("Keep my custom instruction intact");
+    expect(unoAfterFirst?.projects).toEqual(["existing-proj"]);
+    expect(unoAfterFirst?.allowed_computers).toEqual(["computer:existing-box"]);
+    expect(unoAfterFirst?.connectors).toEqual(["notion", "slack"]);
+    expect(unoAfterFirst?.allowed_secrets).toEqual({
+      "existing-proj": ["STRIPE_KEY", "DB_URL"],
+    });
+
+    updateBotSpy.mockClear();
+
+    // 2. Explicit rerun=true: only add missing projects/computers, never overwrite fields or clear secrets
+    await applyOnboardingProposal({
+      proposal,
+      selections,
+      quiz,
+      rerun: true,
+      deps: {
+        botsClient: demo,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    const botsAfterRerun = await demo.listBots();
+    expect(botsAfterRerun.some((b) => b.name === "Uno (New)")).toBe(false);
+
+    const unoCallsRerun = updateBotSpy.mock.calls.filter(([botId]) => botId === "uno");
+    expect(unoCallsRerun).toHaveLength(1);
+    const rerunPatch = unoCallsRerun[0]?.[1];
+    expect(rerunPatch).not.toHaveProperty("allowed_secrets");
+    expect(rerunPatch).not.toHaveProperty("role");
+    expect(rerunPatch).not.toHaveProperty("instruction");
+    expect(rerunPatch).not.toHaveProperty("connectors");
+
+    const unoAfterRerun = botsAfterRerun.find((b) => b.id === "uno");
+    expect(unoAfterRerun?.role).toBe("My custom founder role");
+    expect(unoAfterRerun?.instruction).toBe("Keep my custom instruction intact");
+    expect(unoAfterRerun?.connectors).toEqual(["notion", "slack"]);
+    expect(unoAfterRerun?.allowed_secrets).toEqual({
+      "existing-proj": ["STRIPE_KEY", "DB_URL"],
+    });
+    expect(unoAfterRerun?.projects).toEqual(["existing-proj", "uno-project"]);
+    expect(unoAfterRerun?.allowed_computers).toContain("computer:existing-box");
+    expect(unoAfterRerun?.allowed_computers).toContain("computer:mac-1");
   });
 });

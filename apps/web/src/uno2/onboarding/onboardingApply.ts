@@ -293,6 +293,7 @@ export async function applyOnboardingProposal(
 
   const botIdByTempId: Record<string, string> = {};
   const createdBotIds: string[] = [];
+  const untouchedExistingBotIds = new Set<string>();
 
   for (const proposed of includedProposedBots) {
     const override = selections.bots[proposed.temp_id];
@@ -312,23 +313,27 @@ export async function applyOnboardingProposal(
     let targetBot: BotProfile;
 
     if (existingMatch && !rerun) {
-      // Idempotent retry of the same onboarding run: reuse existing bot by name.
+      // Never modify an existing bot outside an explicit rerun.
       targetBot = existingMatch;
+      untouchedExistingBotIds.add(existingMatch.id);
     } else if (existingMatch && rerun) {
-      // Rerun safety: never overwrite or delete an existing real bot; create a new additive name.
-      const uniqueName = `${name} (New)`;
-      targetBot = await client.createBot({
-        name: uniqueName,
-        emoji: proposed.emoji,
-        role,
-        projects,
-        allowed_computers: allowedComputers,
-        character: proposed.character,
-        duties: proposed.duties,
-        ...(routingRules ? { routing_rules: routingRules } : {}),
-        start_onboarding: false,
-        lang: quiz.lang,
-      });
+      // Explicit rerun: reuse existing bot and only add missing projects/computers;
+      // never overwrite role/instruction/connectors or clear allowed_secrets.
+      targetBot = existingMatch;
+      const existingProjects = existingMatch.projects ?? [];
+      const mergedProjects = Array.from(new Set([...existingProjects, ...projects]));
+      const addedProjects = mergedProjects.length > existingProjects.length;
+
+      const existingComputers = existingMatch.allowed_computers ?? [];
+      const mergedComputers = Array.from(new Set([...existingComputers, ...allowedComputers]));
+      const addedComputers = mergedComputers.length > existingComputers.length;
+
+      if (addedProjects || addedComputers) {
+        await client.updateBot(existingMatch.id, {
+          ...(addedProjects ? { projects: mergedProjects } : {}),
+          ...(addedComputers ? { allowed_computers: mergedComputers } : {}),
+        });
+      }
     } else {
       targetBot = await client.createBot({
         name,
@@ -342,21 +347,22 @@ export async function applyOnboardingProposal(
         start_onboarding: false,
         lang: quiz.lang,
       });
-    }
 
-    // Apply full primitive patch strictly enforcing allowed_secrets: {} invariant.
-    await client.updateBot(targetBot.id, {
-      role,
-      instruction: proposed.instruction,
-      projects,
-      allowed_computers: allowedComputers,
-      default_hand: proposed.default_hand || "ephemeral",
-      connectors,
-      allowed_secrets: {},
-      character: proposed.character,
-      duties: proposed.duties,
-      ...(routingRules ? { routing_rules: routingRules } : {}),
-    });
+      // Apply full primitive patch strictly enforcing allowed_secrets: {} on new bots.
+      await client.updateBot(targetBot.id, {
+        role,
+        instruction: proposed.instruction,
+        projects,
+        allowed_computers: allowedComputers,
+        default_hand: proposed.default_hand || "ephemeral",
+        connectors,
+        allowed_secrets: {},
+        character: proposed.character,
+        duties: proposed.duties,
+        ...(routingRules ? { routing_rules: routingRules } : {}),
+      });
+      existingByName.set(normalizeBotKey(targetBot.name), targetBot);
+    }
 
     botIdByTempId[proposed.temp_id] = targetBot.id;
     createdBotIds.push(targetBot.id);
@@ -370,7 +376,7 @@ export async function applyOnboardingProposal(
   report("memory_schedules", "Saving memory and schedules…", 2);
   for (const proposed of includedProposedBots) {
     const botId = botIdByTempId[proposed.temp_id];
-    if (!botId) continue;
+    if (!botId || untouchedExistingBotIds.has(botId)) continue;
 
     // Idempotent memory check
     let existingFactTexts = new Set<string>();
@@ -637,7 +643,7 @@ export async function applyOnboardingProposal(
   for (const proposed of includedProposedBots) {
     const botId = botIdByTempId[proposed.temp_id];
     const shortcut = selections.bots[proposed.temp_id]?.shortcut?.trim();
-    if (!botId || !shortcut) continue;
+    if (!botId || !shortcut || untouchedExistingBotIds.has(botId)) continue;
     shortcutEntries.push({ botId, shortcut });
   }
   if (deps.registerDesktopShortcut) {
