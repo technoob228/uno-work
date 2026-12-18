@@ -19,7 +19,7 @@ import {
   appCommandIdFromToolName,
   appCommandToolName,
   appCommandToolSpecs,
-} from "./appCommands";
+} from "./appCommands.ts";
 
 /** What must be true right after a step (checked by the pill against the live window). */
 export interface JarvisStepExpect {

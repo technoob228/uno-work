@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { directiveFromToolCall, jarvisToolsFor } from "./jarvisProtocol";
+import { directiveFromToolCall, jarvisToolsFor } from "./jarvisProtocol.ts";
 
 describe("registry commands for the quick bar's brain", () => {
   it("offers the app's own commands when routing, not when planning on the Mac", () => {
