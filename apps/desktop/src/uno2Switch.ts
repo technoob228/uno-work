@@ -35,7 +35,9 @@ export function readUno2EnabledFromFile(settingsPath: string): boolean {
     }
     const raw = FS.readFileSync(settingsPath, "utf8");
     const parsed = JSON.parse(raw) as Record<string, unknown> | null;
-    return parsed !== null && typeof parsed === "object" && parsed[UNO2_ENABLED_SETTING_KEY] === true;
+    return (
+      parsed !== null && typeof parsed === "object" && parsed[UNO2_ENABLED_SETTING_KEY] === true
+    );
   } catch {
     return false;
   }

@@ -2761,10 +2761,7 @@ function registerIpcHandlers(): void {
     const height = rec ? Number(rec.height) : Number.NaN;
     const width = rec && rec.width !== undefined ? Number(rec.width) : undefined;
     if (Number.isFinite(height)) {
-      controller.resize(
-        height,
-        width !== undefined && Number.isFinite(width) ? width : undefined,
-      );
+      controller.resize(height, width !== undefined && Number.isFinite(width) ? width : undefined);
     }
   });
 
@@ -2822,9 +2819,7 @@ function registerIpcHandlers(): void {
     return controller.runAppCommandInMain({
       id: input.id,
       args:
-        input.args && typeof input.args === "object"
-          ? (input.args as Record<string, unknown>)
-          : {},
+        input.args && typeof input.args === "object" ? (input.args as Record<string, unknown>) : {},
       phrase: input.phrase,
       botId: typeof input.botId === "string" ? input.botId : null,
       reveal: input.reveal === true,
