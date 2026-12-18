@@ -34,6 +34,7 @@ export function LabsSettingsPanel() {
       <SettingsSection title={stage ? "Feature flags · stage" : "Feature flags"}>
         {FEATURE_FLAGS.filter(
           (flag) =>
+            flag.key !== "unoWorkV2" &&
             !RETIRED_FEATURE_FLAGS.has(flag.key) &&
             // Stage-only work (0.0.139 Labs) isn't offered on the release channel.
             (stage || (flag as FeatureFlagDefinition).stageDefault === undefined),

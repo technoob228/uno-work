@@ -1,0 +1,38 @@
+diff --git a/apps/web2/src/components/settings/LabsSettingsPanel.tsx b/apps/web2/src/components/settings/LabsSettingsPanel.tsx
+index 39cf8916cdf..379964b1c3f 100644
+--- a/apps/web2/src/components/settings/LabsSettingsPanel.tsx
++++ b/apps/web2/src/components/settings/LabsSettingsPanel.tsx
+@@ -34,6 +34,7 @@ export function LabsSettingsPanel() {
+       <SettingsSection title={stage ? "Feature flags · stage" : "Feature flags"}>
+         {FEATURE_FLAGS.filter(
+           (flag) =>
++            flag.key !== "unoWorkV2" &&
+             !RETIRED_FEATURE_FLAGS.has(flag.key) &&
+             // Stage-only work (0.0.139 Labs) isn't offered on the release channel.
+             (stage || (flag as FeatureFlagDefinition).stageDefault === undefined),
+diff --git a/apps/web2/src/featureFlags.test.ts b/apps/web2/src/featureFlags.test.ts
+index f5aeb1ec924..f34120130ee 100644
+--- a/apps/web2/src/featureFlags.test.ts
++++ b/apps/web2/src/featureFlags.test.ts
+@@ -17,7 +17,7 @@ describe("feature flags", () => {
+     expect(resolveFeatureFlag({}, "inboxSections")).toBe(true);
+     expect(resolveFeatureFlag(undefined, "allMachinesSidebar")).toBe(false);
+     expect(resolveFeatureFlag({}, "unoWorkV2")).toBe(true);
+-    expect(resolveFeatureFlag({ unoWorkV2: false }, "unoWorkV2")).toBe(false);
++    expect(resolveFeatureFlag({ unoWorkV2: false }, "unoWorkV2")).toBe(true);
+     expect(resolveFeatureFlag({ unoWorkV2: false }, "unoWorkV2", true)).toBe(true);
+   });
+ 
+diff --git a/apps/web2/src/featureFlags.ts b/apps/web2/src/featureFlags.ts
+index 069604eaca3..b6e68aa895a 100644
+--- a/apps/web2/src/featureFlags.ts
++++ b/apps/web2/src/featureFlags.ts
+@@ -233,7 +233,7 @@ export function resolveFeatureFlag(
+   key: FeatureFlagKey,
+   stage = isStageChannel(),
+ ): boolean {
+-  if (key === "unoWorkV2" && stage) return true;
++  if (key === "unoWorkV2") return true;
+   const legacyKey = LEGACY_FEATURE_FLAG_KEYS[key];
+   return (
+     stored?.[key] ??

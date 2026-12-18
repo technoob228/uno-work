@@ -1,9 +1,23 @@
+import { readFileSync } from "node:fs";
 import tailwindcss from "@tailwindcss/vite";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import babel from "@rolldown/plugin-babel";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import { defineConfig } from "vite";
 import pkg from "./package.json" with { type: "json" };
+
+const appVersion = (() => {
+  try {
+    const raw = readFileSync(new URL("../server/package.json", import.meta.url), "utf8");
+    const parsed = JSON.parse(raw) as { version?: unknown };
+    if (typeof parsed.version === "string" && parsed.version.trim().length > 0) {
+      return parsed.version.trim();
+    }
+  } catch {
+    // fallback to package.json version
+  }
+  return pkg.version;
+})();
 
 const port = Number(process.env.PORT ?? 5734);
 const host = process.env.HOST?.trim() || "localhost";
@@ -82,7 +96,7 @@ export default defineConfig(({ mode }) => {
       // In dev mode, tell the web app where the WebSocket server lives
       "import.meta.env.VITE_WS_URL": JSON.stringify(configuredWsUrl ?? ""),
       "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(configuredHostedAppUrl ?? ""),
-      "import.meta.env.APP_VERSION": JSON.stringify(pkg.version),
+      "import.meta.env.APP_VERSION": JSON.stringify(appVersion),
       "import.meta.env.VITE_UNO_WORK_LITE": JSON.stringify(lite ? "1" : ""),
     },
     resolve: {
@@ -124,6 +138,7 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       outDir: lite ? "dist-lite" : "dist",
+      assetsDir: "assets2",
       emptyOutDir: true,
       sourcemap: buildSourcemap,
       rollupOptions: {
