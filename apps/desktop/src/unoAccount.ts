@@ -123,8 +123,9 @@ const ALLOWED: ReadonlyArray<{ method: string; pattern: RegExp; query?: RegExp }
   // copy through a one-time upload address and links to it (driveShareFile.ts).
   { method: "GET", pattern: /^\/api\/v1\/drive$/ },
   { method: "POST", pattern: /^\/api\/v1\/drive\/(upload-link|shares)$/ },
-  // A link the console didn't protect as asked is taken back at once.
-  { method: "DELETE", pattern: /^\/api\/v1\/drive\/shares\/\d+$/ },
+  // A link the console didn't protect as asked is taken back at once — by the
+  // main process itself (`revokeDriveShare`), never from the window: here it
+  // would let the window revoke any Drive link of the account (review 18.12).
   // "Connect my computer" and the computers lifecycle (CONTRACT.md §4): the
   // person's own computers — list, pairing, its state, mode / name, remove —
   // and deleting a cloud computer from its menu (the console refuses the
@@ -311,6 +312,20 @@ export class UnoAccountService {
     if (!isAllowedAccountRequest(input.method, input.path)) {
       return { status: 403, body: { error: "NOT_ALLOWED" } };
     }
+    return this.send(input);
+  }
+
+  /**
+   * Main process only (driveShareFile.ts): takes back the Drive link the
+   * share handler itself just made when the console didn't protect it as
+   * asked. Not reachable from the window.
+   */
+  async revokeDriveShare(id: number): Promise<DesktopUnoAccountResponse> {
+    if (!Number.isSafeInteger(id) || id <= 0) return { status: 400, body: { error: "BAD_ID" } };
+    return this.send({ method: "DELETE", path: `/api/v1/drive/shares/${id}` });
+  }
+
+  private async send(input: DesktopUnoAccountRequest): Promise<DesktopUnoAccountResponse> {
     const account = this.read();
     if (!account) return { status: 401, body: { error: "NOT_SIGNED_IN" } };
     const response = await this.deps.fetch(`${this.consoleUrl}${input.path}`, {

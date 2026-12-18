@@ -9,6 +9,7 @@ import {
   siteAccessSaveOutcome,
   siteOpenPrompt,
   sitePasswordPrompt,
+  sitePeopleAddedOnly,
 } from "./siteAccessModel";
 
 const listed = { emails: ["ana@acme.com", "bob@beta.io"], domains: ["acme.com"] };
@@ -195,5 +196,33 @@ describe("Ask Uno prompts", () => {
     );
     expect(sitePasswordPrompt(row, "public")).not.toContain("people");
     expect(siteOpenPrompt(row)).toContain("Remove the password from my site https://team.uno4.me");
+  });
+});
+
+describe("sitePeopleAddedOnly (review 18.12)", () => {
+  const loaded = { mode: "people" as const, emails: ["ana@acme.com"], domains: ["beta.io"] };
+
+  it("only additions: those added, sent as a change", () => {
+    expect(
+      sitePeopleAddedOnly(loaded, {
+        emails: ["Ana@Acme.com", "bob@acme.com"],
+        domains: ["beta.io"],
+      }),
+    ).toEqual({ emails: ["bob@acme.com"], domains: [] });
+  });
+
+  it("someone taken off, no list yet, or nothing new: the whole list", () => {
+    expect(sitePeopleAddedOnly(loaded, { emails: ["bob@acme.com"], domains: ["beta.io"] })).toBe(
+      null,
+    );
+    expect(
+      sitePeopleAddedOnly(
+        { mode: "password", emails: [], domains: [] },
+        { emails: ["bob@acme.com"], domains: [] },
+      ),
+    ).toBe(null);
+    expect(sitePeopleAddedOnly(loaded, { emails: ["ana@acme.com"], domains: ["beta.io"] })).toBe(
+      null,
+    );
   });
 });

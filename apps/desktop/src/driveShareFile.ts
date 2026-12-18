@@ -61,10 +61,15 @@ export interface DriveShareFileDeps {
   readonly homeDir: string;
   /** Account call with the desktop token (UnoAccountService.request). */
   readonly accountRequest: (input: {
-    readonly method: "GET" | "POST" | "DELETE";
+    readonly method: "GET" | "POST";
     readonly path: string;
     readonly body?: unknown;
   }) => Promise<{ readonly status: number; readonly body: unknown }>;
+  /**
+   * Takes back the link this very call just made (`UnoAccountService.revokeDriveShare`):
+   * the main process only, never the window's account requests (review 18.12).
+   */
+  readonly revokeShare: (id: number) => Promise<unknown>;
   /** realpath + stat of the file. */
   readonly inspect: (
     path: string,
@@ -299,7 +304,7 @@ export async function shareLocalFileViaDrive(
 async function revokeShare(deps: DriveShareFileDeps, id: number): Promise<void> {
   if (!(id > 0)) return;
   try {
-    await deps.accountRequest({ method: "DELETE", path: `/api/v1/drive/shares/${Math.trunc(id)}` });
+    await deps.revokeShare(Math.trunc(id));
   } catch {
     // Its address was never shown: nobody has it.
   }

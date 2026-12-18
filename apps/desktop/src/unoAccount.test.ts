@@ -135,6 +135,9 @@ describe("UnoAccountService", () => {
       body: { error: "NOT_ALLOWED" },
     });
     expect(isAllowedAccountRequest("GET", "/api/v1/boxes/12")).toBe(true);
+    // Taking back a Drive link is the main process's own step, never the window's (review 18.12).
+    expect(isAllowedAccountRequest("DELETE", "/api/v1/drive/shares/7")).toBe(false);
+    expect(isAllowedAccountRequest("POST", "/api/v1/drive/shares")).toBe(true);
     expect(isAllowedAccountRequest("POST", "/api/v1/boxes/12/delete")).toBe(false);
     expect(isAllowedAccountRequest("POST", "/api/v1/work/port-preview")).toBe(true);
     expect(isAllowedAccountRequest("GET", "/api/v1/work/port-preview")).toBe(false);

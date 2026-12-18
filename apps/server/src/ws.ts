@@ -2244,6 +2244,7 @@ const makeWsRpcLayer = (
                     emails: input.emails,
                     domains: input.domains,
                     remove: input.remove,
+                    add: input.add,
                   }),
                 ),
               ),

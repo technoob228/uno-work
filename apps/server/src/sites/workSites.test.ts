@@ -194,4 +194,61 @@ describe("who can open a site (Sites screen)", () => {
       ).message,
     ).toMatch(/at least one/);
   });
+
+  it("only additions go as a PATCH; a console without it gets the whole list (review 18.12)", async () => {
+    const patched = answer(200, {
+      mode: "people",
+      emails: ["a@acme.com", "b@acme.com"],
+      domains: [],
+    });
+    const result = await workSiteAccess(
+      settings,
+      "deck",
+      {
+        emails: ["a@acme.com", "b@acme.com"],
+        domains: [],
+        add: { emails: ["B@Acme.com"], domains: [] },
+      },
+      { baseUrl: "https://c", fetchImpl: patched.fetchImpl },
+    );
+    expect(result).toMatchObject({ ok: true, emails: ["a@acme.com", "b@acme.com"] });
+    expect(patched.calls).toEqual([
+      {
+        url: "https://c/api/v1/deploys/deck/access",
+        method: "PATCH",
+        body: { add_emails: ["b@acme.com"], add_domains: [] },
+      },
+    ]);
+
+    const calls: string[] = [];
+    const oldConsole = (async (_url: string, init?: RequestInit) => {
+      calls.push(init?.method ?? "GET");
+      return init?.method === "PATCH"
+        ? new Response("404 page not found", { status: 404 })
+        : new Response(JSON.stringify({ mode: "people", emails: ["a@acme.com"], domains: [] }));
+    }) as unknown as typeof fetch;
+    await workSiteAccess(
+      settings,
+      "deck",
+      { emails: ["a@acme.com"], domains: [], add: { emails: ["a@acme.com"], domains: [] } },
+      { baseUrl: "https://c", fetchImpl: oldConsole },
+    );
+    expect(calls).toEqual(["PATCH", "PUT"]);
+  });
+
+  it("a server without the feature says so, not 'reopen from the console'", async () => {
+    for (const [status, body] of [
+      [403, { error: "WORK_MACHINE_ROUTE_RESTRICTED" }],
+      [404, "404 page not found"],
+    ] as const) {
+      const old = answer(status, body);
+      const result = await workSiteAccess(settings, "deck", undefined, {
+        baseUrl: "https://c",
+        fetchImpl: old.fetchImpl,
+      });
+      expect(result.message).toBe(
+        "Sharing with specific people isn't available on this server yet.",
+      );
+    }
+  });
 });

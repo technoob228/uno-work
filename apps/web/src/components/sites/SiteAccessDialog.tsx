@@ -35,6 +35,7 @@ import {
   siteAccessSaveOutcome,
   siteOpenPrompt,
   sitePasswordPrompt,
+  sitePeopleAddedOnly,
 } from "./siteAccessModel";
 import type { SiteRow } from "./sitesModel";
 
@@ -84,14 +85,22 @@ export function SiteAccessDialog({
     if (view.mode === "people") setPeople({ emails: view.emails, domains: view.domains });
   }, [current.data, resetPeople, setPeople]);
 
+  const loaded: LoadedSiteAccess | null =
+    current.data?.ok && current.data.mode !== null
+      ? { mode: current.data.mode, emails: current.data.emails, domains: current.data.domains }
+      : null;
   const save = useMutation({
-    mutationFn: (input: { remove: boolean }) =>
-      ensureEnvironmentApi(environmentId!).unoComputer.workSiteSetAccess({
+    mutationFn: (input: { remove: boolean }) => {
+      // Only additions: a change that keeps the guests already signed in.
+      const added = input.remove ? null : sitePeopleAddedOnly(loaded, people.final);
+      return ensureEnvironmentApi(environmentId!).unoComputer.workSiteSetAccess({
         slug: slug!,
         emails: input.remove ? [] : [...people.final.emails],
         domains: input.remove ? [] : [...people.final.domains],
         ...(input.remove ? { remove: true } : {}),
-      }),
+        ...(added ? { add: { emails: [...added.emails], domains: [...added.domains] } } : {}),
+      });
+    },
     onSuccess: (result: UnoWorkSiteAccess, input) => {
       void queryClient.invalidateQueries({ queryKey: ["uno-sites", environmentId] });
       void queryClient.invalidateQueries({ queryKey: ["uno-site-access", environmentId, slug] });
@@ -116,10 +125,6 @@ export function SiteAccessDialog({
     setConfirming(false);
   }, [slug, resetSave]);
 
-  const loaded: LoadedSiteAccess | null =
-    current.data?.ok && current.data.mode !== null
-      ? { mode: current.data.mode, emails: current.data.emails, domains: current.data.domains }
-      : null;
   const was = loaded?.mode ?? null;
   const saveOutcome =
     save.data && save.variables

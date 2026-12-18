@@ -895,12 +895,18 @@ export type UnoWorkSiteAccessInput = typeof UnoWorkSiteAccessInput.Type;
 /**
  * Set the listed people (`emails`, `domains`), or `remove` them: the site
  * opens for everyone again (`uno.sites.setAccess`, the person's own click).
+ * `add`: only these were added to the site's list (nobody taken off) — sent
+ * as a change that keeps the guests already signed in; `emails`/`domains`
+ * still carry the whole list for a console without that change.
  */
 export const UnoWorkSiteSetAccessInput = Schema.Struct({
   slug: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
   emails: Schema.Array(Schema.String),
   domains: Schema.Array(Schema.String),
   remove: Schema.optional(Schema.Boolean),
+  add: Schema.optional(
+    Schema.Struct({ emails: Schema.Array(Schema.String), domains: Schema.Array(Schema.String) }),
+  ),
 });
 export type UnoWorkSiteSetAccessInput = typeof UnoWorkSiteSetAccessInput.Type;
 

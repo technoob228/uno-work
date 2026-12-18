@@ -49,6 +49,30 @@ function normalizedList(list: ReadonlyArray<string>): string[] {
   return [...new Set(list.map((entry) => entry.trim().toLowerCase().replace(/^@/, "")))].toSorted();
 }
 
+/**
+ * Only people added to the site's list, nobody taken off: those added (sent
+ * as a change that keeps the guests already signed in). null: the list lost
+ * someone, the site has no list yet, or nothing was added — the whole list
+ * goes then (review 18.12).
+ */
+export function sitePeopleAddedOnly(
+  loaded: LoadedSiteAccess | null,
+  next: SharePeople,
+): SharePeople | null {
+  if (loaded?.mode !== "people") return null;
+  const had = { emails: normalizedList(loaded.emails), domains: normalizedList(loaded.domains) };
+  const now = { emails: normalizedList(next.emails), domains: normalizedList(next.domains) };
+  const lost =
+    had.emails.some((email) => !now.emails.includes(email)) ||
+    had.domains.some((domain) => !now.domains.includes(domain));
+  if (lost) return null;
+  const added = {
+    emails: now.emails.filter((email) => !had.emails.includes(email)),
+    domains: now.domains.filter((domain) => !had.domains.includes(domain)),
+  };
+  return added.emails.length + added.domains.length > 0 ? added : null;
+}
+
 /** Same addresses and domains, whatever the case and order. */
 export function sameSharePeople(a: SharePeople, b: SharePeople): boolean {
   const same = (x: ReadonlyArray<string>, y: ReadonlyArray<string>) => {

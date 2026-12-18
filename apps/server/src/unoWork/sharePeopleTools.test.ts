@@ -12,7 +12,13 @@ import { asksFirstCategory } from "@t3tools/shared/assistantPreset";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { readReports } from "../sites/reports.ts";
+import {
+  MAX_PEOPLE_REPORTS,
+  MAX_REPORTS,
+  readReports,
+  recordReport,
+  type ReportEntry,
+} from "../sites/reports.ts";
 import type { ConsoleReply, ConsoleRequest } from "./consoleClient.ts";
 import { outsideTextAsks } from "./policy.ts";
 import {
@@ -334,6 +340,57 @@ describe("site_publish with people", () => {
     expect(seen.console[0]).toMatchObject({ method: "GET", path: "/api/v1/deploys/deck/access" });
   });
 
+  it("over a password site: asks first, and the result says the password is gone", async () => {
+    const { deps, seen } = makeDeps({
+      console: () => view("password"),
+      publishAccess: { mode: "people", emails: ["ana@acme.com"], domains: [] },
+    });
+    const result = await run("site_publish", deps, {
+      path: "~/deck",
+      slug: "deck",
+      emails: ["ana@acme.com"],
+    });
+    if (result._tag !== "Success") throw new Error(failureText(result));
+    expect(seen.approvals).toEqual([
+      { tool: "site_publish", title: "Publish site “deck”", sensitive: true },
+    ]);
+    expect(result.success).toMatchObject({ access: "people", replacedPassword: true });
+  });
+
+  it("an open site gets its list without a question and with no password line", async () => {
+    const { deps, seen } = makeDeps({
+      console: () => view("public"),
+      publishAccess: { mode: "people", emails: ["ana@acme.com"], domains: [] },
+    });
+    const result = await run("site_publish", deps, {
+      path: "~/deck",
+      slug: "deck",
+      emails: ["ana@acme.com"],
+    });
+    if (result._tag !== "Success") throw new Error(failureText(result));
+    expect(seen.approvals).toEqual([]);
+    expect(result.success).not.toHaveProperty("passwordNote");
+  });
+
+  it("the publish answer said people: a failed read of the lists never takes the new site down", async () => {
+    const { deps, seen } = makeDeps({
+      console: (request) =>
+        request.method === "GET" && request.path.includes("zz-access-probe")
+          ? { status: 404, body: { error: "NOT_FOUND" } }
+          : request.method === "GET"
+            ? { status: 502, body: "bad gateway" }
+            : { status: 200, body: {} },
+      // "people" with lists it didn't fill in.
+      publishAccess: { mode: "people", emails: [], domains: [] },
+    });
+    const result = await run("site_publish", deps, { path: "~/deck", emails: ["ana@acme.com"] });
+    if (result._tag !== "Success") throw new Error(failureText(result));
+    expect(result.success).toMatchObject({ access: "people", emails: ["ana@acme.com"] });
+    expect(seen.console.some((r) => r.method === "DELETE")).toBe(false);
+    // One read and one more try, for the lists only.
+    expect(seen.console.filter((r) => r.path === "/api/v1/deploys/deck/access")).toHaveLength(2);
+  });
+
   it("again with someone new on its list asks the person; with fewer people it doesn't", async () => {
     const { deps, seen } = makeDeps({
       console: () => view("people", ["ana@acme.com", "bob@acme.com"]),
@@ -527,6 +584,59 @@ describe("site_set_access", () => {
     expect(result.success).toMatchObject({ access: "people", replacedPassword: true });
     expect(seen.approvals).toHaveLength(1);
     expect(seen.approvals[0]!.title).toContain("everyone at acme.com");
+  });
+
+  it("add on a site without a list goes as the whole list (PUT), never PATCH (review 18.12)", async () => {
+    const { deps, seen } = makeDeps({
+      console: (request) =>
+        request.method === "GET"
+          ? view("public")
+          : request.method === "PATCH"
+            ? { status: 409, body: { error: "PEOPLE_ACCESS_OFF" } }
+            : view("people", ["bob@acme.com"]),
+    });
+    const result = await run("site_set_access", deps, { slug: "deck", add: ["bob@acme.com"] });
+    if (result._tag !== "Success") throw new Error(failureText(result));
+    const changes = seen.console.filter((r) => r.method !== "GET");
+    expect(changes).toEqual([
+      {
+        method: "PUT",
+        path: "/api/v1/deploys/deck/access",
+        body: { emails: ["bob@acme.com"], domains: [] },
+      },
+    ]);
+    // An open site → a list narrows the circle: no question.
+    expect(seen.approvals).toEqual([]);
+  });
+
+  it("the list dropped between the read and the PATCH: a plain answer, nothing else sent", async () => {
+    const { deps, seen } = makeDeps({
+      console: (request) =>
+        request.method === "PATCH"
+          ? { status: 409, body: { error: "PEOPLE_ACCESS_OFF" } }
+          : view("people", ["ana@acme.com", "bob@acme.com"]),
+    });
+    const result = await run("site_set_access", deps, { slug: "deck", remove: ["bob@acme.com"] });
+    expect(result._tag).toBe("Failure");
+    expect(failureText(result)).toMatch(/no longer has a list of people/);
+    expect(seen.console.filter((r) => r.method === "PUT")).toEqual([]);
+  });
+
+  it("a password site switched to a list asks, and says the password is gone (review 18.12)", async () => {
+    const { deps, seen } = makeDeps({
+      console: (request) =>
+        request.method === "GET" ? view("password") : view("people", ["ana@acme.com"]),
+    });
+    const result = await run("site_set_access", deps, { slug: "deck", emails: ["ana@acme.com"] });
+    if (result._tag !== "Success") throw new Error(failureText(result));
+    expect(seen.approvals).toEqual([
+      expect.objectContaining({ tool: "site_set_access", sensitive: true }),
+    ]);
+    // The console didn't say replaced_password: the line is there anyway.
+    expect(result.success).toMatchObject({ replacedPassword: true });
+    expect(String((result.success as Record<string, unknown>)["passwordNote"])).toMatch(
+      /password is gone/,
+    );
   });
 
   it("couldn't read who opens it: an added address counts as widening and asks", async () => {
@@ -797,6 +907,112 @@ describe("report_publish with people", () => {
     expect(seen.reports[1]).toMatchObject({ slug });
     expect(seen.reports[1]).not.toHaveProperty("password");
     expect(again.success).toMatchObject({ access: "people", url: `https://${slug}.uno4.me/` });
+  });
+
+  /** `count` old reports of another chat, their key links dead (shared later or not). */
+  async function oldReports(home: string, count: number, over: Partial<ReportEntry> = {}) {
+    for (let index = 0; index < count; index += 1) {
+      const slug = `r-o${String(index).padStart(9, "0")}`;
+      await recordReport(home, {
+        slug,
+        threadId: "old-thread",
+        title: `Old ${index}`,
+        source: `/old/${index}.md`,
+        url: `https://${slug}.uno4.me/?k=x`,
+        expiresAtMs: 1,
+        createdAtMs: 1,
+        ...over,
+      });
+    }
+  }
+
+  it("a dead report shared later with people never gives its slug to a new report (review 18.12)", async () => {
+    const { deps, seen, home, access } = hosting();
+    await oldReports(home, MAX_REPORTS);
+    // The oldest was shared with Bob later (site_set_access): this computer doesn't know.
+    access.set("r-o000000000", { mode: "people", emails: ["bob@other.com"], domains: [] });
+    access.set("r-o000000001", { mode: "password", emails: [], domains: [] });
+    writeFileSync(path.join(home, "new.md"), "# New");
+    const result = await run("report_publish", deps, { path: "new.md" });
+    if (result._tag !== "Success") throw new Error(failureText(result));
+    // Not Bob's page: the next dead slug, with a password and a key link.
+    expect(seen.reports[0]).toMatchObject({ slug: "r-o000000001" });
+    expect(seen.reports[0]).toHaveProperty("password");
+    expect(result.success).not.toHaveProperty("emails");
+    expect(access.get("r-o000000000")?.emails).toEqual(["bob@other.com"]);
+    // Bob's report is kept as a page for people now.
+    const bob = (await readReports(home)).find((entry) => entry.slug === "r-o000000000");
+    expect(bob).toMatchObject({ expiresAtMs: null, people: { emails: ["bob@other.com"] } });
+  });
+
+  it("a dead slug hosting can't be asked about isn't reused", async () => {
+    const { deps, seen, home } = hosting();
+    await oldReports(home, MAX_REPORTS);
+    const answer = deps.console!.request;
+    (deps.console as { request: typeof answer }).request = (request) =>
+      request.method === "GET" && /\/r-o\d{9}\//.test(request.path)
+        ? Effect.succeed({ status: 503, body: {} })
+        : answer(request);
+    writeFileSync(path.join(home, "new.md"), "# New");
+    const result = await run("report_publish", deps, { path: "new.md" });
+    if (result._tag !== "Success") throw new Error(failureText(result));
+    expect(String(seen.reports[0]!["slug"])).not.toMatch(/^r-o\d{9}$/);
+    expect(seen.reports[0]).not.toHaveProperty("fallbackSlug");
+  });
+
+  it("an old report from the same file in another chat is never updated in place", async () => {
+    const { deps, seen, home, access } = hosting();
+    await oldReports(home, 1, { source: path.join(home, "same.md"), expiresAtMs: 9e15 });
+    access.set("r-o000000000", { mode: "people", emails: ["bob@other.com"], domains: [] });
+    writeFileSync(path.join(home, "same.md"), "# Same");
+    const result = await run("report_publish", deps, { path: "same.md" });
+    if (result._tag !== "Success") throw new Error(failureText(result));
+    expect(seen.reports[0]!["slug"]).not.toBe("r-o000000000");
+    expect(seen.reports[0]).toHaveProperty("password");
+  });
+
+  it("reports shared later count toward the cap: no way around it", async () => {
+    const { deps, home, access } = hosting();
+    await oldReports(home, MAX_REPORTS);
+    for (let index = 0; index < MAX_PEOPLE_REPORTS; index += 1) {
+      access.set(`r-o${String(index).padStart(9, "0")}`, {
+        mode: "people",
+        emails: ["bob@other.com"],
+        domains: [],
+      });
+    }
+    writeFileSync(path.join(home, "new.md"), "# New");
+    // Each publish asks about a few dead slugs and marks those for people.
+    for (let round = 0; round < MAX_PEOPLE_REPORTS; round += 1) {
+      writeFileSync(path.join(home, `p${round}.md`), "# P");
+      await run("report_publish", deps, { path: `p${round}.md` });
+      if ((await readReports(home)).filter((e) => e.people).length >= MAX_PEOPLE_REPORTS) break;
+    }
+    expect((await readReports(home)).filter((e) => e.people)).toHaveLength(MAX_PEOPLE_REPORTS);
+    const refused = await run("report_publish", deps, {
+      path: "new.md",
+      emails: ["ana@acme.com"],
+    });
+    expect(refused._tag).toBe("Failure");
+    expect(failureText(refused)).toMatch(/reports for listed people/);
+  });
+
+  it("a new report hosting didn't confirm is taken down and leaves no line behind", async () => {
+    const { deps, seen, home } = hosting();
+    writeFileSync(path.join(home, "report.md"), "# Q3");
+    const publish = deps.reports!.publish;
+    // Hosting ignores the list (an older one) and the read-back fails.
+    (deps.reports as { publish: typeof publish }).publish = (input) =>
+      publish({ html: input.html, slug: input.slug }).pipe(
+        Effect.map((site) => ({ ...site, access: { mode: "public" } as never })),
+      );
+    const result = await run("report_publish", deps, {
+      path: "report.md",
+      emails: ["ana@acme.com"],
+    });
+    expect(result._tag).toBe("Failure");
+    expect(seen.console.some((request) => request.method === "DELETE")).toBe(true);
+    expect(await readReports(home)).toEqual([]);
   });
 
   it("a people report switched to a password in Sites goes back to a key link", async () => {

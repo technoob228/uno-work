@@ -110,7 +110,9 @@ const parsePeople = (raw: unknown): Pick<ReportEntry, "people"> => {
   const record = raw as Record<string, unknown>;
   const emails = stringsOf(record["emails"]);
   const domains = stringsOf(record["domains"]);
-  return emails.length > 0 || domains.length > 0 ? { people: { emails, domains } } : {};
+  // Kept even with empty lists: hosting said "people" (a list it didn't
+  // show), and the slug must never go to another report.
+  return { people: { emails, domains } };
 };
 
 /** Oldest first. */
@@ -206,22 +208,67 @@ export const peopleReportsFull = (entries: ReadonlyArray<ReportEntry>): string |
 
 /**
  * The slug a new report goes to, and the one to fall back on at the account's
- * limit. The same file from the same chat updates its report (same address).
+ * limit. The same file from the same chat updates its report (same address):
+ * `updating`, and only then. A dead report's slug (`reused`, or the
+ * fallback) is someone else's old page: the caller asks hosting first and
+ * never gives away a slug that hosting says opens for listed people
+ * (`markReportPeople`, `skip`) — review 18.12.
  */
 export const pickReportSlug = (
   entries: ReadonlyArray<ReportEntry>,
   input: { readonly threadId: string; readonly source: string; readonly nowMs: number },
   makeSlug: () => string = newReportSlug,
-): { readonly slug: string; readonly fallbackSlug: string | undefined } => {
+  skip: ReadonlySet<string> = new Set(),
+): {
+  readonly slug: string;
+  readonly fallbackSlug: string | undefined;
+  readonly updating: boolean;
+  /** A dead report's slug this pick would reuse (as `slug` or `fallbackSlug`). */
+  readonly dead: string | undefined;
+} => {
   const same = entries.findLast(
     (entry) => entry.threadId === input.threadId && entry.source === input.source,
   );
-  if (same !== undefined) return { slug: same.slug, fallbackSlug: undefined };
-  const dead = entries.find((entry) => linkIsDead(entry, input.nowMs))?.slug;
-  if (dead !== undefined && entries.length >= MAX_REPORTS) {
-    return { slug: dead, fallbackSlug: undefined };
+  if (same !== undefined) {
+    return { slug: same.slug, fallbackSlug: undefined, updating: true, dead: undefined };
   }
-  return { slug: makeSlug(), fallbackSlug: dead };
+  const dead = entries.find(
+    (entry) => linkIsDead(entry, input.nowMs) && !skip.has(entry.slug),
+  )?.slug;
+  if (dead !== undefined && entries.length >= MAX_REPORTS) {
+    return { slug: dead, fallbackSlug: undefined, updating: false, dead };
+  }
+  return { slug: makeSlug(), fallbackSlug: dead, updating: false, dead };
+};
+
+/**
+ * A report hosting says opens for listed people (shared later, e.g. with
+ * site_set_access): kept as such, so its slug is never given to another
+ * report and it counts toward {@link MAX_PEOPLE_REPORTS}. Returns the list
+ * as it is now.
+ */
+export const markReportPeople = async (
+  home: string,
+  slug: string,
+  people: { readonly emails: ReadonlyArray<string>; readonly domains: ReadonlyArray<string> },
+): Promise<ReadonlyArray<ReportEntry>> => {
+  await inTurn(async () => {
+    const entries = await readReports(home);
+    if (!entries.some((entry) => entry.slug === slug)) return;
+    await write(
+      home,
+      entries.map((entry) =>
+        entry.slug === slug
+          ? {
+              ...entry,
+              expiresAtMs: null,
+              people: { emails: [...people.emails], domains: [...people.domains] },
+            }
+          : entry,
+      ),
+    );
+  }).catch(() => undefined);
+  return readReports(home);
 };
 
 /** The latest report a chat published since `sinceMs`, with a live link. */

@@ -76,6 +76,8 @@ import {
   buildReportPage,
   isReportSource,
   newReportPassword,
+  markReportPeople,
+  newReportSlug,
   pickReportSlug,
   readReports,
   recordReport,
@@ -83,6 +85,7 @@ import {
   REPORT_MAX_BYTES,
   forgetReport,
   peopleReportsFull,
+  type ReportEntry,
 } from "../sites/reports.ts";
 import {
   APP_TYPE_TELEGRAM_BOT,
@@ -154,6 +157,7 @@ import {
   peopleResult,
   PEOPLE_NO_PASSWORD_NOTE,
   PEOPLE_TO_PASSWORD_UNSUPPORTED_MESSAGE,
+  PASSWORD_REPLACED_NOTE,
   probeSiteAccess,
   requirePeopleMode,
   sharePeopleTools,
@@ -1638,7 +1642,11 @@ const OWN_SITE_PANEL_LINK_TTL_SECONDS = 10 * 60;
 const ownSitePanelLink = (
   deps: UnoWorkToolDeps,
   url: string,
-): Effect.Effect<{ readonly url: string; readonly frontPageOnly: boolean } | null> =>
+): Effect.Effect<
+  | { readonly url: string; readonly frontPageOnly: boolean; readonly people?: undefined }
+  | { readonly people: true }
+  | null
+> =>
   Effect.gen(function* () {
     const slug = siteSlugOfUrl(url);
     if (slug === null || !deps.console) return null;
@@ -1650,7 +1658,8 @@ const ownSitePanelLink = (
     const site = parseWorkSites(body, { withReports: true }).sites.find((s) => s.slug === slug);
     // A site for listed people takes no key link (hosting refuses one): its
     // plain address, where the person signs in like everyone on the list.
-    if (site?.access?.mode === "people" || !site?.hasPassword) return null;
+    if (site?.access?.mode === "people") return { people: true as const };
+    if (!site?.hasPassword) return null;
     const link = yield* openSiteLink(deps, slug, OWN_SITE_PANEL_LINK_TTL_SECONDS);
     const asked = new URL(url);
     // The key link lands on the front page.
@@ -1670,6 +1679,47 @@ interface SiteAccess {
 }
 
 /** report_publish of a report that hosting keeps for a list of people. */
+/** How many dead reports one publish asks hosting about before it takes a new slug. */
+const DEAD_REPORT_PROBES = 3;
+
+/**
+ * `pickReportSlug` with hosting asked about any dead report's slug first
+ * (review 18.12): a report shared later (site_set_access) is unknown to this
+ * computer's list, and its slug must never go to another report — the new
+ * one would inherit its people. Hosting says "people": the entry is marked
+ * (it counts toward the cap) and another slug is tried; hosting didn't
+ * answer: the dead slug isn't reused. Returns the list as it is now.
+ */
+const pickCheckedReportSlug = (
+  deps: UnoWorkToolDeps,
+  entries: ReadonlyArray<ReportEntry>,
+  input: { readonly threadId: string; readonly source: string; readonly nowMs: number },
+): Effect.Effect<{
+  readonly slug: string;
+  readonly fallbackSlug: string | undefined;
+  readonly updating: boolean;
+  readonly entries: ReadonlyArray<ReportEntry>;
+}> =>
+  Effect.gen(function* () {
+    let current = entries;
+    const skip = new Set<string>();
+    for (let tries = 0; tries < DEAD_REPORT_PROBES; tries += 1) {
+      const pick = pickReportSlug(current, input, newReportSlug, skip);
+      if (pick.updating || pick.dead === undefined) return { ...pick, entries: current };
+      const probe = yield* probeSiteAccess(deps, pick.dead);
+      if (probe.kind === "site" && probe.view.mode === "people") {
+        const view = probe.view;
+        current = yield* Effect.promise(() => markReportPeople(deps.home, pick.dead!, view));
+        skip.add(pick.dead);
+        continue;
+      }
+      if (probe.kind === "unknown") break;
+      return { ...pick, entries: current };
+    }
+    // Not checked: a new slug, nothing to fall back on.
+    return { slug: newReportSlug(), fallbackSlug: undefined, updating: false, entries: current };
+  });
+
 const PEOPLE_REPORT_KEPT_NOTE =
   "Updated at the same address; it still opens only for its list of people (as Uno says now), so there is no key link.";
 
@@ -3649,7 +3699,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
             path: "/api/browser/open",
             body: {
               ...(url !== undefined
-                ? { url: ownSite?.url ?? url }
+                ? { url: (ownSite?.people ? undefined : ownSite?.url) ?? url }
                 : { file: resolveUserPath(file!, deps) }),
               ...(str(args, "scope") ? { scope: str(args, "scope") } : {}),
             },
@@ -3700,7 +3750,18 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
         if (url !== undefined && shownApp?.notRunning) {
           return { ok: true, opened: url, note: shownApp.notRunning };
         }
-        if (url !== undefined && ownSite) {
+        if (url !== undefined && ownSite?.people) {
+          // Where the page went is decided by code (decideBrowserOpenUrlTarget):
+          // on a cloud computer an internet address opens in its own browser.
+          return {
+            ok: true,
+            opened: url,
+            note: deps.hostedMachine
+              ? "This page opens only for its list of people. On this cloud computer it opened in the computer's own browser, not on the person's screen: give the person its address — they open it and sign in with their email."
+              : "This page opens only for its list of people: the panel asks the person to sign in with their email first, as everyone on the list does.",
+          };
+        }
+        if (url !== undefined && ownSite && !ownSite.people) {
           return {
             ok: true,
             opened: url,
@@ -4388,8 +4449,12 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
           ? yield* confirmSitePeople(deps, site, {
               createdNow: before?.kind === "none",
               fail: toolError,
+              known: people,
             })
           : null;
+        // A list took the place of the site's password (review 18.12).
+        const passwordGone =
+          confirmed !== null && before?.kind === "site" && before.view.mode === "password";
         // The agent gets a link that opens the site, so no password lands in a chat.
         const opened: typeof site & SiteAccess = password
           ? yield* withOpenLink(deps, site, password)
@@ -4411,6 +4476,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
           ...opened,
           ...shared,
           ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
+          ...(passwordGone ? { replacedPassword: true, passwordNote: PASSWORD_REPLACED_NOTE } : {}),
           // Where the person sees every form entry of this site (flows v2, C5).
           entriesUrl: siteEntriesUrl(site.slug),
         };
@@ -4708,13 +4774,14 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
         const resolved = yield* deps.reports.resolveFile(str(args, "path")!);
         if (!resolved.ok) return null;
         const entries = yield* Effect.promise(() => readReports(deps.home));
-        const { slug } = pickReportSlug(entries, {
+        const { slug, updating } = pickReportSlug(entries, {
           threadId: deps.caller.threadId,
           source: resolved.path,
           nowMs: Date.now(),
         });
-        // A report not published before is a first publication.
-        if (!entries.some((entry) => entry.slug === slug)) return null;
+        // Only the same file from the same chat updates a report; anything else
+        // is a first publication (a page for people never reuses a slug).
+        if (!updating) return null;
         return wideningLevel(yield* probeSiteAccess(deps, slug), people, "This report");
       }),
     approvalTitle: (args) => `Publish a report: “${str(args, "title") ?? str(args, "path")}”`,
@@ -4758,13 +4825,15 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
         );
         const nowMs = Date.now();
         const threadId = deps.caller.threadId;
-        const entries = yield* Effect.promise(() => readReports(deps.home));
-        const { slug, fallbackSlug } = pickReportSlug(entries, { threadId, source: file, nowMs });
         const named = yield* peopleOfArgs(args, { password: false, fail: toolError });
+        const { slug, fallbackSlug, updating, entries } = yield* pickCheckedReportSlug(
+          deps,
+          yield* Effect.promise(() => readReports(deps.home)),
+          { threadId, source: file, nowMs },
+        );
         // The same report again (this chat, this file): who opens it is what
         // hosting says now, not this computer's list — the person may have
         // changed it in Sites or with site_set_access (review 18.12).
-        const updating = entries.some((entry) => entry.slug === slug);
         const before = named !== null || updating ? yield* probeSiteAccess(deps, slug) : null;
         if (named !== null) {
           yield* requirePeopleMode(before!, toolError);
@@ -4773,8 +4842,9 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
             if (full !== null) return yield* toolError(full);
           }
         }
+        // Only its own report keeps people: a new report never inherits a list.
         const keepPeople =
-          named === null && before?.kind === "site" && before.view.mode === "people";
+          named === null && updating && before?.kind === "site" && before.view.mode === "people";
         if (named === null && updating && !keepPeople && before?.kind === "unknown") {
           const recorded = entries.find((entry) => entry.slug === slug);
           if (recorded?.people) {
@@ -4799,10 +4869,30 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
         const entry = { slug: site.slug, threadId, title: page.title, source: file };
         if (named !== null || keepPeople) {
           // Its plain address, for good: the people sign in with their email.
+          const createdNow = !updating || before?.kind === "none" || site.slug !== slug;
           const people = yield* confirmSitePeople(deps, site, {
-            createdNow: before?.kind === "none" || site.slug !== slug,
+            createdNow,
             fail: toolError,
+            known: named ?? (before?.kind === "site" ? before.view : undefined),
+            // Closed at once: no line left that points at a page that isn't there.
+            onClosed: (closed) =>
+              Effect.promise(() =>
+                closed === "removed"
+                  ? forgetReport(deps.home, site.slug)
+                  : recordReport(deps.home, {
+                      ...entry,
+                      url: "",
+                      expiresAtMs: nowMs,
+                      createdAtMs: nowMs,
+                    }),
+              ),
           });
+          // A report that was opened by a key link now opens for the list.
+          const passwordGone =
+            named !== null &&
+            updating &&
+            before?.kind === "site" &&
+            before.view.mode === "password";
           yield* Effect.promise(() =>
             recordReport(deps.home, {
               ...entry,
@@ -4822,6 +4912,9 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
               ? {
                   note: `${PEOPLE_REPORT_KEPT_NOTE} ${peopleResult(people).note}`,
                 }
+              : {}),
+            ...(passwordGone
+              ? { replacedPassword: true, passwordNote: PASSWORD_REPLACED_NOTE }
               : {}),
           };
         }

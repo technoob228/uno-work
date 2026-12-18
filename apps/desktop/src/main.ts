@@ -2180,6 +2180,7 @@ function registerIpcHandlers(): void {
         consoleUrl: UNO_CONSOLE_URL,
         homeDir: OS.homedir(),
         accountRequest: (request) => unoAccount.request(request),
+        revokeShare: (id) => unoAccount.revokeDriveShare(id),
         inspect: nodeInspectFile,
         upload: nodeUploadFile,
       },

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   buildReportPage,
   forgetReport,
+  markReportPeople,
   MAX_PEOPLE_REPORTS,
   peopleReportsFull,
   isReportSlug,
@@ -61,12 +62,28 @@ describe("pickReportSlug", () => {
     expect(pickReportSlug([], input, () => "r-aaaaaaaaaa")).toEqual({
       slug: "r-aaaaaaaaaa",
       fallbackSlug: undefined,
+      updating: false,
+      dead: undefined,
     });
   });
 
   it("updates the same file's report from the same chat", () => {
     const entries = [entry({ source: "/a/new.md", slug: "r-bbbbbbbbbb" })];
-    expect(pickReportSlug(entries, input).slug).toBe("r-bbbbbbbbbb");
+    expect(pickReportSlug(entries, input)).toMatchObject({ slug: "r-bbbbbbbbbb", updating: true });
+  });
+
+  it("a reused dead slug is not an update, and a skipped one isn't reused (review 18.12)", () => {
+    const entries = Array.from({ length: MAX_REPORTS }, (_, index) =>
+      entry({ slug: `r-${String(index).padStart(10, "0")}` }),
+    );
+    expect(pickReportSlug(entries, input)).toMatchObject({
+      slug: "r-0000000000",
+      updating: false,
+      dead: "r-0000000000",
+    });
+    expect(pickReportSlug(entries, input, newReportSlug, new Set(["r-0000000000"])).slug).toBe(
+      "r-0000000001",
+    );
   });
 
   it("keeps a dead link's slug to fall back on at the account's limit", () => {
@@ -74,6 +91,8 @@ describe("pickReportSlug", () => {
     expect(pickReportSlug(entries, input, () => "r-aaaaaaaaaa")).toEqual({
       slug: "r-aaaaaaaaaa",
       fallbackSlug: "r-cccccccccc",
+      updating: false,
+      dead: "r-cccccccccc",
     });
   });
 
@@ -108,7 +127,12 @@ describe("reports for listed people: kept, never recycled, capped (18.12)", () =
       forPeople(999, { expiresAtMs: 1 }),
     ];
     const picked = pickReportSlug(entries, input, () => "r-aaaaaaaaaa");
-    expect(picked).toEqual({ slug: "r-aaaaaaaaaa", fallbackSlug: undefined });
+    expect(picked).toEqual({
+      slug: "r-aaaaaaaaaa",
+      fallbackSlug: undefined,
+      updating: false,
+      dead: undefined,
+    });
   });
 
   it("a dead password report's slug is still recycled among them", () => {
@@ -135,6 +159,23 @@ describe("reports for listed people: kept, never recycled, capped (18.12)", () =
     await recordReport(home, forPeople(2));
     await forgetReport(home, "r-p000000001");
     expect((await readReports(home)).map((report) => report.slug)).toEqual(["r-p000000002"]);
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it("a dead report hosting says is for people is kept as such and counts (review 18.12)", async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), "uno-reports-"));
+    for (let index = 0; index < MAX_PEOPLE_REPORTS - 1; index += 1) {
+      await recordReport(home, forPeople(index));
+    }
+    await recordReport(home, entry({ slug: "r-dead000000", expiresAtMs: 1_000 }));
+    expect(peopleReportsFull(await readReports(home))).toBeNull();
+    // Hosting answered "people" with a list it didn't show: still kept.
+    const after = await markReportPeople(home, "r-dead000000", { emails: [], domains: [] });
+    const marked = after.find((report) => report.slug === "r-dead000000");
+    expect(marked?.people).toEqual({ emails: [], domains: [] });
+    expect(marked?.expiresAtMs).toBeNull();
+    expect(pickReportSlug(after, input, () => "r-aaaaaaaaaa").slug).toBe("r-aaaaaaaaaa");
+    expect(peopleReportsFull(after)).not.toBeNull();
     await rm(home, { recursive: true, force: true });
   });
 });

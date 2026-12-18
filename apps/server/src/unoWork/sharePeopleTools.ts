@@ -130,6 +130,10 @@ export function peopleOfArgs(
     : Effect.fail(options.fail(`${checked.problem} Nothing was changed.`));
 }
 
+/** The line the agent passes on whenever a list took a password's place. */
+export const PASSWORD_REPLACED_NOTE =
+  "The password is gone: the old password and the links that opened it no longer work. Tell the person in one line.";
+
 /** What the agent reads after limiting something to people (the lists as the console answered). */
 export function peopleResult(people: SharePeople) {
   return {
@@ -326,6 +330,14 @@ export function wideningLevel(
       detail: `Couldn't read who can open ${what} now, so this may let more people in.`,
     };
   }
+  // A password swapped for a list changes the circle: the listed people come
+  // in without it, whoever has the password is out (review 18.12).
+  if (probe.view.mode === "password") {
+    return {
+      level: "sensitive",
+      detail: `${what} opens with its password now; this swaps it for ${describeList(next) || "a list of people"}: whoever has the password or an old link loses access.`,
+    };
+  }
   if (probe.view.mode !== "people") return null;
   const added = addedSharePeople(probe.view, next);
   if (added.emails.length === 0 && added.domains.length === 0) return null;
@@ -388,20 +400,47 @@ export function confirmSitePeople(
         }
       | undefined;
   },
-  options: { readonly createdNow: boolean; readonly fail: (message: string) => UnoWorkToolError },
+  options: {
+    readonly createdNow: boolean;
+    readonly fail: (message: string) => UnoWorkToolError;
+    /** The lists to show when hosting confirmed the mode but a read of them failed. */
+    readonly known?: SharePeople | undefined;
+    /** A site this call created was closed (or couldn't be): for the reports registry. */
+    readonly onClosed?: (closed: "removed" | "locked" | "failed") => Effect.Effect<void>;
+  },
 ): Effect.Effect<SharePeople, UnoWorkToolError> {
   const { fail } = options;
   const answered = site.access;
-  const fromAnswer =
-    answered?.mode === "people" && answered.emails !== undefined && answered.domains !== undefined
-      ? { emails: answered.emails, domains: answered.domains }
+  const listsOf = (view: {
+    readonly emails?: ReadonlyArray<string>;
+    readonly domains?: ReadonlyArray<string>;
+  }): SharePeople | null =>
+    view.emails !== undefined &&
+    view.domains !== undefined &&
+    view.emails.length + view.domains.length > 0
+      ? { emails: view.emails, domains: view.domains }
       : null;
-  if (fromAnswer !== null && fromAnswer.emails.length + fromAnswer.domains.length > 0) {
-    return Effect.succeed(fromAnswer);
-  }
-  return readSiteAccess(deps, site.slug, fail).pipe(
-    Effect.map((view): SharePeople | null => (view.mode === "people" ? view : null)),
+  // A read can fail once on a busy console: one more try before deciding.
+  const read = readSiteAccess(deps, site.slug, fail).pipe(
+    Effect.catch(() => readSiteAccess(deps, site.slug, fail)),
+    Effect.map((view): SiteAccessView | null => view),
     Effect.orElseSucceed(() => null),
+  );
+  if (answered?.mode === "people") {
+    const lists = listsOf(answered);
+    if (lists !== null) return Effect.succeed(lists);
+    // The publish answer already said "people": a read is only for the lists,
+    // and a failed one never takes the site down (review 18.12).
+    return read.pipe(
+      Effect.map(
+        (view): SharePeople =>
+          (view?.mode === "people" ? listsOf(view) : null) ??
+          options.known ?? { emails: [], domains: [] },
+      ),
+    );
+  }
+  return read.pipe(
+    Effect.map((view): SharePeople | null => (view?.mode === "people" ? view : null)),
     Effect.flatMap((people) => {
       if (people !== null) return Effect.succeed<SharePeople>(people);
       if (!options.createdNow) {
@@ -412,6 +451,7 @@ export function confirmSitePeople(
         );
       }
       return closeUnconfirmedSite(deps, site.slug).pipe(
+        Effect.tap((closed) => options.onClosed?.(closed) ?? Effect.void),
         Effect.flatMap((closed) =>
           Effect.fail(
             fail(
@@ -694,15 +734,27 @@ export function sharePeopleTools(kit: SharePeopleToolKit): ReadonlyArray<UnoWork
                 body: { emails: people.emails, domains: people.domains },
               })
               .pipe(Effect.flatMap((reply) => accessReply(reply, slug, "PUT", fail)));
-          const view = namesPeople(args)
-            ? yield* put()
-            : yield* console_
-                .request({ method: "PATCH", path: sitePath(slug), body: patchBody(args) })
-                .pipe(
-                  Effect.flatMap((reply) =>
-                    patchUnsupported(reply) ? put() : accessReply(reply, slug, "PATCH", fail),
-                  ),
-                );
+          // A site without a list takes one only by PUT (PATCH there is 409
+          // PEOPLE_ACCESS_OFF): the list computed above, whole.
+          const view =
+            namesPeople(args) || current.mode !== "people"
+              ? yield* put()
+              : yield* console_
+                  .request({ method: "PATCH", path: sitePath(slug), body: patchBody(args) })
+                  .pipe(
+                    Effect.flatMap((reply) => {
+                      if (patchUnsupported(reply)) return put();
+                      // The list was dropped between the read and this change.
+                      if (reply.status === 409 && errorCode(reply.body) === "PEOPLE_ACCESS_OFF") {
+                        return Effect.fail(
+                          fail(
+                            `“${slug}” no longer has a list of people: it was changed somewhere else just now. Nothing was changed. Look again (site_set_access with only slug) and tell the person what you see before changing anything.`,
+                          ),
+                        );
+                      }
+                      return accessReply(reply, slug, "PATCH", fail);
+                    }),
+                  );
           if (view.mode !== "people") {
             return yield* fail(
               `Uno didn't confirm that “${slug}” opens only for these people (it says ${view.mode}). Don't tell the person it does.`,
@@ -714,12 +766,8 @@ export function sharePeopleTools(kit: SharePeopleToolKit): ReadonlyArray<UnoWork
             url: siteUrl(args),
             ...shared,
             note: [shared.note, notListedNote].filter(Boolean).join(" "),
-            ...(view.replacedPassword
-              ? {
-                  replacedPassword: true,
-                  passwordNote:
-                    "The site's password is gone: the old password and open links no longer work. Tell the person in one line.",
-                }
+            ...(view.replacedPassword || current.mode === "password"
+              ? { replacedPassword: true, passwordNote: PASSWORD_REPLACED_NOTE }
               : {}),
           };
         }),

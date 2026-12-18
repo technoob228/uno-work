@@ -37,6 +37,9 @@ function deps(overrides: Partial<DriveShareFileDeps> = {}) {
       }
       return { status: 404, body: null };
     },
+    revokeShare: async (id) => {
+      calls.push({ method: "DELETE", path: `/api/v1/drive/shares/${id}` });
+    },
     inspect: async (path) => ({ realPath: path, isFile: true, size: 1234 }),
     upload: async (input) => {
       uploads.push(input);
@@ -122,7 +125,6 @@ describe("shareLocalFileViaDrive", () => {
           if (input.path === "/api/v1/drive/upload-link") {
             return { status: 200, body: { url: UPLOAD } };
           }
-          if (input.method === "DELETE") return { status: 204, body: null };
           shares.push(input.body as Record<string, unknown>);
           return {
             status: 201,
@@ -254,7 +256,6 @@ describe("handleDriveShareFileIpc (share-people)", () => {
         if (input.path === "/api/v1/drive/upload-link") {
           return { status: 200, body: { url: UPLOAD } };
         }
-        if (input.method === "DELETE") return { status: 204, body: null };
         return {
           status: 201,
           body: {

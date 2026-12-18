@@ -194,6 +194,19 @@ export async function unpublishWorkSite(
 
 const SITE_SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
+const errorCode = (body: unknown): string => {
+  const code = record(body)?.["error"];
+  return typeof code === "string" ? code : "";
+};
+
+const PEOPLE_NOT_AVAILABLE = "Sharing with specific people isn't available on this server yet.";
+
+/** The access route itself is missing (405, the router's plain 404, a computer's route list). */
+const peopleRouteMissing = (status: number, code: string): boolean =>
+  status === 405 ||
+  (status === 404 && code !== "NOT_FOUND") ||
+  (status === 403 && code === "WORK_MACHINE_ROUTE_RESTRICTED");
+
 const accessFailure = (message: string): UnoWorkSiteAccess => ({
   ok: false,
   mode: null,
@@ -230,6 +243,9 @@ function accessReply(reply: {
         : "";
   const known = sharePeopleErrorMessage(code, detail);
   if (known !== null) return accessFailure(known);
+  // A console before share-people: the route isn't on a computer's list, or
+  // the router doesn't know it (review 18.12: not "reopen from the console").
+  if (peopleRouteMissing(reply.status, code)) return accessFailure(PEOPLE_NOT_AVAILABLE);
   if (reply.status === 401 || reply.status === 403) {
     return accessFailure(
       "This computer can't change your sites yet. Reopen it from the Uno console to refresh its access.",
@@ -253,6 +269,10 @@ export async function workSiteAccess(
     readonly emails: ReadonlyArray<string>;
     readonly domains: ReadonlyArray<string>;
     readonly remove?: boolean | undefined;
+    /** Only these were added (nobody off the list): a PATCH, guests stay signed in. */
+    readonly add?:
+      | { readonly emails: ReadonlyArray<string>; readonly domains: ReadonlyArray<string> }
+      | undefined;
   },
   options: { readonly fetchImpl?: typeof fetch; readonly baseUrl?: string } = {},
 ): Promise<UnoWorkSiteAccess> {
@@ -268,8 +288,29 @@ export async function workSiteAccess(
     if (!people.ok) return accessFailure(people.problem);
     body = { emails: people.people.emails, domains: people.people.domains };
   }
+  const added =
+    set?.add !== undefined && set.remove !== true ? normalizeSharePeople(set.add) : null;
   try {
     const path = `/api/v1/deploys/${encodeURIComponent(clean)}/access`;
+    const base = {
+      baseUrl: options.baseUrl ?? controlPlaneBaseUrl(),
+      token,
+      ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    };
+    // Adding people to a list: a change hosting merges, without signing
+    // out the guests already in (fishcode PATCH …/access). A console without
+    // it gets the whole list (PUT) below.
+    if (added?.ok) {
+      const patched = await consoleRequest({
+        method: "PATCH",
+        path,
+        body: { add_emails: added.people.emails, add_domains: added.people.domains },
+        ...base,
+      });
+      if (!peopleRouteMissing(patched.status, errorCode(patched.body))) {
+        return accessReply(patched);
+      }
+    }
     const reply = await consoleRequest({
       method: set === undefined ? "GET" : set.remove === true ? "DELETE" : "PUT",
       path,

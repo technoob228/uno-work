@@ -284,6 +284,8 @@ export function sharePeopleErrorMessage(code: string, detail = ""): string | nul
       return "A password and a list of people don't go together: pick one.";
     case "PEOPLE_ACCESS_ON":
       return "It opens only for a list of people now.";
+    case "PEOPLE_ACCESS_OFF":
+      return "It has no list of people right now (it was just changed somewhere else): look at who opens it and try again.";
     case "SHARE_PASSWORD_ON":
       return "This link has a password, so it can't get a list of people: make a new link for them.";
     case "TOO_MANY_EMAILS":
