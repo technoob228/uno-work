@@ -75,7 +75,12 @@ import {
   plural,
   stoppable,
 } from "./protectionModel";
-import { protectionErrorText, protectionNotEnabled } from "./protectionStatus";
+import {
+  protectionErrorText,
+  protectionNeedsSignIn,
+  protectionNotEnabled,
+  protectionNotForThisSignIn,
+} from "./protectionStatus";
 import { protectionKey, useProtection } from "./useProtection";
 
 function statusWord(status: string): string {
@@ -89,6 +94,7 @@ const errorText = protectionErrorText;
 
 export function ProtectionSection() {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const query = useProtection();
   const setIsolation = useMutation({
     mutationFn: async (body: IsolationBody) =>
@@ -106,6 +112,23 @@ export function ProtectionSection() {
   const [confirmIsolate, setConfirmIsolate] = useState<IsolationBody | null>(null);
 
   if (query.isError && protectionNotEnabled(query.error)) return <ProtectionNotOn />;
+  // A sign-in that may not see Protection: no section rather than a dead error.
+  if (query.isError && protectionNotForThisSignIn(query.error)) return null;
+  if (query.isError && protectionNeedsSignIn(query.error)) {
+    return (
+      <SettingsSection title="Protection">
+        <SettingsRow
+          title="Sign in to Uno"
+          description={errorText(query.error)}
+          control={
+            <Button size="xs" variant="outline" onClick={() => void navigate({ to: "/settings/account" })}>
+              Sign in
+            </Button>
+          }
+        />
+      </SettingsSection>
+    );
+  }
   if (query.isError) {
     return (
       <SettingsSection title="Protection">
