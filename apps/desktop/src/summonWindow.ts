@@ -98,6 +98,8 @@ export interface SummonControllerDeps {
   /** Directory of the bundled main script (`dist-electron`): the shipped key helper lives in `native/`. */
   readonly appBaseDir: string;
   readonly isLocalBotsMode?: () => boolean;
+  /** A test copy next to the person's apps: no global keys at all (their keys stay theirs). */
+  readonly disableGlobalHotkeys?: boolean;
   readonly log: (message: string, details?: Record<string, unknown>) => void;
 }
 
@@ -408,6 +410,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   function syncEscapeRegistration(): void {
     const gesture = hotkeys.getState();
     const want =
+      !deps.disableGlobalHotkeys &&
       gesture.phase === "listening" &&
       gesture.destination === "pill" &&
       isSummonVisible() &&
@@ -841,6 +844,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   }
 
   function onAppFocus(): void {
+    if (deps.disableGlobalHotkeys) return;
     nativeHotkeyHelper.recheck();
   }
 
@@ -1199,15 +1203,17 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   }
 
   function warmUp(): void {
-    nativeHotkeyHelper.start();
-    applyRegistrations(config);
+    if (!deps.disableGlobalHotkeys) {
+      nativeHotkeyHelper.start();
+      applyRegistrations(config);
+    }
     ensureWindow();
   }
 
   function setShortcuts(nextConfig: DesktopSummonShortcutsConfig): DesktopSummonState {
     const normalized = normalizeSummonShortcutsConfig(nextConfig);
     deps.persistConfig(normalized);
-    applyRegistrations(normalized);
+    if (!deps.disableGlobalHotkeys) applyRegistrations(normalized);
     return getState();
   }
 

@@ -1417,6 +1417,9 @@ function resolveIconPath(ext: "ico" | "icns" | "png"): string | null {
  * lose their Chromium profile data (localStorage, cookies, sessions).
  */
 function resolveUserDataPath(): string {
+  // A dev test copy (voice acceptance, 18.12) keeps its own Chromium profile.
+  const devProfile = isDevelopment ? process.env.UNO_WORK_DEV_USER_DATA_DIR?.trim() : undefined;
+  if (devProfile) return devProfile;
   const appDataBase =
     process.platform === "win32"
       ? process.env.APPDATA || Path.join(OS.homedir(), "AppData", "Roaming")
@@ -3178,6 +3181,7 @@ function getSummonController(): SummonController {
     appBaseDir: __dirname,
     isLocalBotsMode: () =>
       DESKTOP_FLAVOR === "stage" && Boolean(process.env.UNO_WORK_LOCAL_BOTS_URL?.trim()),
+    disableGlobalHotkeys: isDevelopment && process.env.UNO_WORK_DEV_NO_GLOBAL_HOTKEYS === "1",
     log: (message, details) => console.info(message, details ?? {}),
   });
   return summonController;
