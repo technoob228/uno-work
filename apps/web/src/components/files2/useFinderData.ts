@@ -16,7 +16,7 @@ import {
   type FilesShare,
 } from "@t3tools/contracts";
 import { keepPreviousData, useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { usePrimaryEnvironmentId } from "../../environments/primary";
@@ -37,7 +37,13 @@ import {
 import { fileKindOf, NATURAL_COLLATOR, type FileKind } from "../files/fileTypes";
 import type { CloudProject, CloudTreeEntry } from "../../uno2/projectStoreClient";
 import { isElectron } from "../../env";
-import { cloudChildPath, cloudOnlyKey, joinCloudProjects, opensFromCloud } from "./cloudProjects";
+import {
+  CLOUD_PROBE_MS,
+  chooseProjectSource,
+  cloudChildPath,
+  cloudOnlyKey,
+  joinCloudProjects,
+} from "./cloudProjects";
 import { isRecentsNoiseFile, type FolderRef } from "./finderModel";
 import { cloudTreeQueryOptions, useCloudProjects } from "./useCloudProjects";
 
@@ -230,17 +236,53 @@ export function useFinderProjects(computers: ReadonlyArray<FinderComputer>): {
   ]);
 }
 
+/** Projects whose cloud copy didn't answer in time this session: read from a computer. */
+const cloudTooSlow = new Set<string>();
+
 /**
- * The project's cloud entry when it opens from the cloud (web and phone: always
- * once it is there; desktop: unless its working copy is on this computer).
+ * The project's cloud entry when it is read from the cloud, else null (read
+ * through a computer, as before). The cloud first (`chooseProjectSource`);
+ * with a computer on, the cloud must show the project's top within
+ * `CLOUD_PROBE_MS`, else the computer is read — quietly, for this session.
  */
 export function useCloudSource(project: FinderProject | null): CloudProject | null {
   const primary = usePrimaryEnvironmentId();
-  return useMemo(() => {
-    if (!project?.cloud) return null;
-    const localHere = project.members.some((member) => member.environmentId === primary);
-    return opensFromCloud({ inCloud: true, desktop: isElectron, localHere }) ? project.cloud : null;
-  }, [primary, project]);
+  const cloud = project?.cloud ?? null;
+  const computerOn = project?.members.some((member) => member.online) ?? false;
+  const source = useMemo(() => {
+    if (!project || !cloud) return "computer";
+    return chooseProjectSource({
+      inCloud: true,
+      desktop: isElectron,
+      localHere: project.members.some((member) => member.environmentId === primary),
+      computerOn,
+      hands: cloud.hands,
+    });
+  }, [cloud, computerOn, primary, project]);
+  const key = cloud?.ref ?? "";
+  const probing = source === "cloud" && computerOn && !cloudTooSlow.has(key);
+  const top = useQuery({
+    ...cloudTreeQueryOptions(key, "/", cloud?.head?.version ?? null),
+    enabled: probing,
+  });
+  const [, setGaveUp] = useState(0);
+  const settled = top.data !== undefined;
+  useEffect(() => {
+    if (!probing || settled) return;
+    const giveUp = () => {
+      cloudTooSlow.add(key);
+      setGaveUp((count) => count + 1);
+    };
+    if (top.isError) {
+      giveUp();
+      return;
+    }
+    const timer = setTimeout(giveUp, CLOUD_PROBE_MS);
+    return () => clearTimeout(timer);
+  }, [key, probing, settled, top.isError]);
+  if (source !== "cloud" || !cloud) return null;
+  if (computerOn && (cloudTooSlow.has(key) || top.isError)) return null;
+  return cloud;
 }
 
 /** The computer a project opens on: the one asked for, else the first online. */

@@ -16,12 +16,13 @@
  */
 import type { SaveDocContext, SaveDocResult } from "../../documentBuffer/documentBufferStore";
 import {
+  type CloudAuthor,
   readCloudFile,
   saveCloudChanges,
   type CloudAuthorKind,
   type CloudSaveResult,
 } from "../../uno2/projectStoreClient";
-import { cloudApiPath } from "./cloudProjects";
+import { cloudApiPath, keyRefusedLine } from "./cloudProjects";
 
 /** The buffer id of a cloud project's file. */
 export const cloudDocId = (ref: string, path: string) => `cloud:${ref}:${path}`;
@@ -32,7 +33,11 @@ interface CloudDocState {
   /** The file's id in that version ("" — no file yet). */
   fileId: string;
   /** Set by a conflict: their version and their file, for "Keep mine". */
-  theirs: { readonly version: string; readonly fileId: string; readonly by: string } | null;
+  theirs: {
+    readonly version: string;
+    readonly fileId: string;
+    readonly by: CloudAuthor | null;
+  } | null;
 }
 
 const docs = new Map<string, CloudDocState>();
@@ -55,13 +60,11 @@ export function takeCloudTheirs(docId: string): void {
   state.theirs = null;
 }
 
-/** Who changed the place in a conflict ("uno-work", "Bot Code"); null — unknown. */
-export function cloudConflictBy(docId: string): string | null {
-  return docs.get(docId)?.theirs?.by || null;
+/** Who changed the place in a conflict; null — unknown. */
+export function cloudConflictBy(docId: string): CloudAuthor | null {
+  return docs.get(docId)?.theirs?.by ?? null;
 }
 
-export const KEY_REFUSED_TEXT =
-  "This looks like a key, so it stays out of the project. Put it in the project's keys instead.";
 export const PATH_REFUSED_TEXT =
   "Uno never keeps this file in the cloud (keys, .env, build folders).";
 
@@ -135,7 +138,7 @@ export function makeCloudSaver(
       if (!theirs || theirs.content == null) {
         return { ok: false, kind: "error", message: "Couldn't save. Trying again soon." };
       }
-      state.theirs = { version: head.version, fileId: mine.theirsId, by: head.by?.name ?? "" };
+      state.theirs = { version: head.version, fileId: mine.theirsId, by: head.by };
       return {
         ok: false,
         kind: "conflict",
@@ -146,7 +149,7 @@ export function makeCloudSaver(
     return {
       ok: false,
       kind: "error",
-      message: result.kind === "key" ? KEY_REFUSED_TEXT : PATH_REFUSED_TEXT,
+      message: result.kind === "key" ? keyRefusedLine(ctx.content) : PATH_REFUSED_TEXT,
     };
   };
 }

@@ -15,7 +15,7 @@ import {
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { cloudConflictBy, takeCloudTheirs } from "./cloudProjectSave";
-import { lineDiff } from "./cloudProjects";
+import { conflictLine, lineDiff } from "./cloudProjects";
 
 export function CloudConflictChoice(props: { readonly docId: string }) {
   const entry = useDocumentBufferStore((state) => state.entries[props.docId]);
@@ -32,9 +32,7 @@ export function CloudConflictChoice(props: { readonly docId: string }) {
   return (
     <div className="shrink-0 border-b border-border bg-muted/50" data-testid="cloud-conflict">
       <div className="flex flex-wrap items-center gap-2 px-4 py-2 text-sm">
-        <span className="min-w-0 flex-1">
-          {by ? `This part was just changed by ${by}.` : "This part was just changed elsewhere."}
-        </span>
+        <span className="min-w-0 flex-1">{conflictLine(by)}</span>
         <Button size="xs" variant="ghost" onClick={() => setComparing((open) => !open)}>
           {comparing ? "Hide" : "Compare"}
         </Button>

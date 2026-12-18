@@ -5,12 +5,11 @@ import {
   __resetCloudDocsForTests,
   cloudConflictBy,
   cloudDocId,
-  KEY_REFUSED_TEXT,
   makeCloudSaver,
   noteCloudBase,
   takeCloudTheirs,
 } from "./cloudProjectSave";
-import { lineDiff } from "./cloudProjects";
+import { conflictLine, keyRefusedLine, lineDiff } from "./cloudProjects";
 
 const docId = cloudDocId("notes", "/README.md");
 const ctx = (content: string, force = false) => ({
@@ -104,7 +103,7 @@ describe("saving a cloud file", () => {
       externalContent: "their line",
       externalSha256: "f2",
     });
-    expect(cloudConflictBy(docId)).toBe("uno-work");
+    expect(cloudConflictBy(docId)).toMatchObject({ kind: "computer", name: "uno-work" });
     expect(await saver(ctx("my line", true))).toEqual({ ok: true });
     expect((save.mock.calls[1] as unknown[])[1]).toMatchObject({
       baseVersion: "v2",
@@ -143,8 +142,29 @@ describe("saving a cloud file", () => {
     expect(await saver(ctx("sk-live-…"))).toEqual({
       ok: false,
       kind: "error",
-      message: KEY_REFUSED_TEXT,
+      message: keyRefusedLine("sk-live-…"),
     });
+  });
+});
+
+describe("what the person reads", () => {
+  it("names who acted, a machine only when nothing else is known", () => {
+    expect(conflictLine({ kind: "bot", name: "Cooper", computer: null })).toBe(
+      "Cooper just changed this part.",
+    );
+    expect(
+      conflictLine({ kind: "screen", name: "Edited in the browser (iPhone)", computer: null }),
+    ).toBe("You just changed this part on another device.");
+    expect(conflictLine({ kind: "computer", name: "uno-work", computer: "box-1" })).toBe(
+      "This part was just changed on uno-work.",
+    );
+    expect(conflictLine(null)).toBe("This part was just changed elsewhere.");
+  });
+
+  it("points at the line with the key", () => {
+    expect(keyRefusedLine("a\nb ghp_Ab3dEf6hIj9kLm2nOp5qRs8tUv1w\nc")).toBe(
+      "Line 2 has a key (ghp_Ab…), so it isn't saved yet. Take the key out to save; keys go in the project's keys.",
+    );
   });
 });
 

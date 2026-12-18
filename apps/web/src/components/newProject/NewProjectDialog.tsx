@@ -154,6 +154,7 @@ import {
   projectDestinations,
   type ProjectDestination,
 } from "./newProject.logic";
+import { CloudEmptyStep, useCloudNewProject } from "./CloudNewProject";
 import { RepoAccessNotice, useRepoClone } from "./repoAccess";
 
 const SOURCE_COPY: Record<
@@ -208,6 +209,8 @@ export function NewProjectDialog() {
   const home = useHomeFolderPath(environmentId);
   const machineLabel = useMachineLabel(environmentId);
   const copy = dialogCopy(wording, step);
+  // The web makes an empty project in the account's cloud: no computer needed.
+  const cloudNew = useCloudNewProject() && wording === "project";
 
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? undefined : close())}>
@@ -234,16 +237,25 @@ export function NewProjectDialog() {
                     key={source}
                     source={source}
                     primary={source === "upload"}
+                    body={
+                      source === "empty" && cloudNew
+                        ? "Starts empty, kept in your Uno cloud"
+                        : undefined
+                    }
                     onClick={() => setStep(source as NewProjectStep)}
                   />
                 ),
               )}
             </div>
-            <p className="mt-3 text-xs text-muted-foreground" data-testid="new-project-where">
-              New folders go to <span className="font-mono text-foreground">~/projects</span> on the
-              computer.
-            </p>
+            {cloudNew ? null : (
+              <p className="mt-3 text-xs text-muted-foreground" data-testid="new-project-where">
+                New folders go to <span className="font-mono text-foreground">~/projects</span> on
+                the computer.
+              </p>
+            )}
           </DialogPanel>
+        ) : step === "empty" && cloudNew ? (
+          <CloudEmptyStep onBack={() => setStep("choose")} onDone={close} />
         ) : environmentId === null || home === null ? (
           <DialogPanel>
             <BackToOptions onBack={() => setStep("choose")} />
@@ -400,12 +412,15 @@ function SourceCard({
   source,
   primary = false,
   onClick,
+  body: bodyOverride,
 }: {
   source: Exclude<NewProjectSource, "template">;
   primary?: boolean;
   onClick: () => void;
+  body?: string | undefined;
 }) {
-  const { title, body, Icon } = SOURCE_COPY[source];
+  const { title, body: copyBody, Icon } = SOURCE_COPY[source];
+  const body = bodyOverride ?? copyBody;
   return (
     <button
       type="button"

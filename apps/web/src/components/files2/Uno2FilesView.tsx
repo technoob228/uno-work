@@ -125,7 +125,8 @@ import {
 } from "./FinderChrome";
 import type { CloudProject } from "../../uno2/projectStoreClient";
 import { CloudFileViewer } from "./CloudFileViewer";
-import { CLOUD_ROOT, unsentEditsLine } from "./cloudProjects";
+import { CLOUD_ROOT, projectStatusLine } from "./cloudProjects";
+import { CloudVersionsButton } from "./CloudVersionsButton";
 import { FinderItemViewer } from "./FinderItemViewer";
 import { QuickLook } from "./FinderPreview";
 import { Uno2FilesDialogs, type Files2Dialog } from "./Uno2FilesDialogs";
@@ -1539,6 +1540,13 @@ export function Uno2FilesView() {
             <span className={cn(width < 900 && "sr-only")}>Share</span>
           </Button>
         ) : null}
+        {cloudSource && project && !hasOpenPreview ? (
+          <CloudVersionsButton
+            cloudRef={cloudSource.ref}
+            projectName={project.name}
+            compact={width < 900}
+          />
+        ) : null}
         {hasOpenPreview ? null : viewSwitch}
         <div className={cn("relative", hasOpenPreview && "hidden")}>
           <SearchIcon className="pointer-events-none absolute top-1/2 left-2 z-10 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -1794,7 +1802,7 @@ export function Uno2FilesView() {
 
   const status = (() => {
     // Edits a computer that is off still holds: one quiet line, nothing to do.
-    const unsent = cloudSource ? unsentEditsLine(cloudSource.hands) : null;
+    const unsent = cloudSource ? projectStatusLine(cloudSource) : null;
     if (search.file) return unsent;
     const count = (flat ? flatListing : listing).items.length;
     const parts: string[] = [];

@@ -5,7 +5,7 @@ import {
   cloudApiPath,
   cloudChildPath,
   joinCloudProjects,
-  opensFromCloud,
+  chooseProjectSource,
   screenAuthorName,
   slugName,
   unsentEditsLine,
@@ -73,11 +73,32 @@ describe("projects in the cloud and on computers", () => {
     expect(joined).toEqual([{ ...local("k1", "a", "/a"), cloud: null }]);
   });
 
-  it("opens from the cloud in the web always, in the desktop app unless the copy is here", () => {
-    expect(opensFromCloud({ inCloud: true, desktop: false, localHere: true })).toBe(true);
-    expect(opensFromCloud({ inCloud: true, desktop: true, localHere: false })).toBe(true);
-    expect(opensFromCloud({ inCloud: true, desktop: true, localHere: true })).toBe(false);
-    expect(opensFromCloud({ inCloud: false, desktop: false, localHere: false })).toBe(false);
+  it("reads from the cloud first, quietly from a computer when the cloud is behind it", () => {
+    const base = { inCloud: true, desktop: false, localHere: false, computerOn: true, hands: [] };
+    // Every computer off: the cloud.
+    expect(chooseProjectSource({ ...base, computerOn: false })).toBe("cloud");
+    // A computer on with an older Work (it doesn't report to the cloud): the computer.
+    expect(chooseProjectSource(base)).toBe("computer");
+    // A computer on that reports, nothing unsent: the cloud.
+    expect(chooseProjectSource({ ...base, hands: [hand({ online: true })] })).toBe("cloud");
+    // It has edits not yet in the cloud: the computer.
+    expect(
+      chooseProjectSource({
+        ...base,
+        hands: [hand({ online: true, dirtySince: "2026-12-18T10:00:00Z" })],
+      }),
+    ).toBe("computer");
+    // Desktop with the copy here: here.
+    expect(
+      chooseProjectSource({
+        ...base,
+        desktop: true,
+        localHere: true,
+        hands: [hand({ online: true })],
+      }),
+    ).toBe("computer");
+    // Not in the cloud: as before.
+    expect(chooseProjectSource({ ...base, inCloud: false, computerOn: false })).toBe("computer");
   });
 
   it("says one quiet line about edits on a computer that is off, none for one that is on", () => {

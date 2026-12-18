@@ -11,7 +11,7 @@
  *
  * @module components/files2/cloudProjects
  */
-import type { CloudHand, CloudProject } from "../../uno2/projectStoreClient";
+import type { CloudAuthor, CloudHand, CloudProject } from "../../uno2/projectStoreClient";
 
 /** The top of a cloud project in Files' paths. */
 export const CLOUD_ROOT = "/";
@@ -100,18 +100,32 @@ export function joinCloudProjects<T extends LocalProjectLike>(
 export const cloudOnlyKey = (ref: string) => `cloud:${ref}`;
 
 /**
- * Whether a project opens from the cloud. Desktop: not when its working copy
- * is on this computer (`localHere`). Everywhere else: whenever it is in the
- * cloud — never through some other computer.
+ * Where a project is read from. The cloud first; quietly a computer instead
+ * when the cloud is known to be behind one that is on:
+ * - desktop: the working copy on this very computer (these are the hands);
+ * - a computer is on but no computer reports to the cloud (an older Work
+ *   there: the cloud may lag minutes, uncommitted work never arrives);
+ * - a computer that is on says it has edits not yet in the cloud.
+ * With no computer on, always the cloud. (A cloud that doesn't answer is the
+ * caller's other fallback: `CLOUD_PROBE_MS`.)
  */
-export function opensFromCloud(input: {
+export function chooseProjectSource(input: {
   readonly inCloud: boolean;
   readonly desktop: boolean;
   readonly localHere: boolean;
-}): boolean {
-  if (!input.inCloud) return false;
-  return !(input.desktop && input.localHere);
+  readonly computerOn: boolean;
+  readonly hands: ReadonlyArray<CloudHand>;
+}): "cloud" | "computer" {
+  if (!input.inCloud) return "computer";
+  if (input.desktop && input.localHere) return "computer";
+  if (!input.computerOn) return "cloud";
+  const reporting = input.hands.filter((hand) => hand.online);
+  if (reporting.length === 0) return "computer";
+  return reporting.some((hand) => hand.dirtySince !== null) ? "computer" : "cloud";
 }
+
+/** The cloud gets this long to show a project's top before a computer that is on is read instead. */
+export const CLOUD_PROBE_MS = 6_000;
 
 function clock(iso: string, now: Date): string {
   const at = new Date(iso);
@@ -204,4 +218,71 @@ export function lineDiff(theirs: string, mine: string): DiffRow[] {
   for (; i < a.length; i += 1) rows.push({ kind: "theirs", text: a[i]! });
   for (; j < b.length; j += 1) rows.push({ kind: "mine", text: b[j]! });
   return rows;
+}
+
+/**
+ * Who changed the place in a conflict, by who acted — never a machine, unless
+ * nothing else is known: a bot by its name, the person as "you on another
+ * device", a computer's name only when the version doesn't say who worked there.
+ */
+export function conflictLine(by: CloudAuthor | null): string {
+  if (by?.kind === "bot" && by.name) return `${by.name} just changed this part.`;
+  if (by?.kind === "person" || by?.kind === "screen") {
+    return "You just changed this part on another device.";
+  }
+  if (by?.kind === "computer" && by.name) return `This part was just changed on ${by.name}.`;
+  return "This part was just changed elsewhere.";
+}
+
+/**
+ * The keys the cloud refuses (the same list as `SECRET_PATTERN` of the app SDK's
+ * sync): used only to point at the line, the cloud decides.
+ */
+const KEY_PATTERN = new RegExp(
+  [
+    String.raw`\b(unollm_|uno_(?:usr|agt|box|gpu|gpc|gps|gpa|cmp)_|unor_)[A-Za-z0-9_\-]{12,}`,
+    String.raw`\b(sk-ant-|sk-or-v1-|sk-proj-)[A-Za-z0-9_\-]{16,}`,
+    String.raw`\b(ghp_|gho_|ghs_|ghu_|github_pat_)[A-Za-z0-9_]{20,}`,
+  ].join("|"),
+);
+
+/** Why a text with a key isn't saved, and what to take out. */
+export function keyRefusedLine(content: string): string {
+  const lines = content.split("\n");
+  const index = lines.findIndex((line) => KEY_PATTERN.test(line));
+  const match = index >= 0 ? KEY_PATTERN.exec(lines[index]!) : null;
+  const where = match
+    ? `Line ${index + 1} has a key (${match[0].slice(0, 6)}…)`
+    : "This text has a key";
+  return `${where}, so it isn't saved yet. Take the key out to save; keys go in the project's keys.`;
+}
+
+/** One line of a version in Versions: who, in the person's words. */
+export function versionWhoLine(version: {
+  readonly by: CloudAuthor | null;
+  readonly restoredFrom: string | null;
+}): string {
+  const by = version.by;
+  const who =
+    by?.kind === "bot" && by.name
+      ? by.name
+      : by?.kind === "screen"
+        ? by.name.replace(/^Edited in /, "You in ") || "You"
+        : by?.kind === "person"
+          ? "You"
+          : by?.kind === "computer" && by.name
+            ? by.name
+            : "Saved";
+  return version.restoredFrom ? `${who} · restored an earlier version` : who;
+}
+
+/**
+ * The one status line of a project from the cloud: "Needs you" when something
+ * stops it, else the quiet line about edits on a computer that is off. Text a
+ * computer wrote is shown as text only.
+ */
+export function projectStatusLine(project: CloudProject, now: Date = new Date()): string | null {
+  const problem = project.problem ?? project.hands.find((hand) => hand.problem)?.problem ?? null;
+  if (problem) return problem.detail ? `Needs you: ${problem.detail}` : "Needs you";
+  return unsentEditsLine(project.hands, now);
 }
