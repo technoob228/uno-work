@@ -341,7 +341,8 @@ function headingLevel(word: string): number {
 
 /**
  * Zones a spoken host may end with when the person did not say "точка"/"dot"
- * or "http": "открой README.md" is a file, never https://readme.md/.
+ * or "http": "открой README.md" is a file, never https://readme.md/. No zone that
+ * is also a file or app extension (.app, .ai, .me, .md, .sh…).
  */
 const KNOWN_ZONES = new Set([
   "com",
@@ -350,10 +351,7 @@ const KNOWN_ZONES = new Set([
   "ru",
   "io",
   "dev",
-  "app",
-  "ai",
   "co",
-  "me",
   "place",
   "xyz",
   "info",

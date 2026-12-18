@@ -179,6 +179,9 @@ describe("registry", () => {
     expect(spokenUrl("package.json")).toBeNull();
     expect(spokenUrl("plan.md")).toBeNull();
     expect(spokenUrl("uno.place")).toBe("https://uno.place/");
+    expect(spokenUrl("notes.app")).toBeNull();
+    expect(spokenUrl("logo.ai")).toBeNull();
+    expect(spokenUrl("uno точка app")).toBe("https://uno.app/");
     expect(spokenUrl("https://example.md")).toBe("https://example.md/");
   });
 

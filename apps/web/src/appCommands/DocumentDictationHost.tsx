@@ -355,16 +355,16 @@ export function DocumentDictationHost() {
     }
   }, [signal]);
 
-  // Esc while dictating into the document: cancel the take, write nothing of it.
+  // Esc in the document while dictating: cancel the take, write nothing of it. Only there,
+  // and the key still reaches everything else (⌘K, a dialog close on the same press).
   useEffect(() => {
     if (!wanted) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      event.preventDefault();
+      if (event.key !== "Escape" || event.defaultPrevented || !liveDocumentHasFocus()) return;
       useDocumentDictationStore.getState().cancelTake();
     };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, [wanted]);
 
   return null;
