@@ -15,49 +15,67 @@ import { ServerConfig } from "../config.ts";
 import { SqlitePersistenceMemory } from "../persistence/Layers/Sqlite.ts";
 import { FilesService } from "./FilesService.ts";
 import { FilesRecentService, makeFilesRecentService } from "./FilesRecentService.ts";
+import { invalidateFilesRecentCache } from "./filesCaches.ts";
 import { statPath } from "./fileManager.ts";
 import { FilesError } from "@t3tools/contracts";
 
-const makeFixture = Effect.gen(function* () {
-  const sandbox = fs.realpathSync(fs.mkdtempSync(nodePath.join(os.tmpdir(), "uno-files-recent-")));
-  yield* Effect.addFinalizer(() =>
-    Effect.sync(() => fs.rmSync(sandbox, { recursive: true, force: true })),
-  );
-  const home = nodePath.join(sandbox, "home");
-  const project = nodePath.join(home, "project");
-  fs.mkdirSync(nodePath.join(project, "docs"), { recursive: true });
-  fs.writeFileSync(nodePath.join(home, "notes.md"), "# notes");
-  fs.writeFileSync(nodePath.join(project, "docs", "plan.md"), "# plan");
-  fs.writeFileSync(nodePath.join(project, ".env"), "SECRET=1");
-  const stateFile = nodePath.join(sandbox, "state", "files-recent.json");
+const makeFixture = (options: { readonly now?: () => number } = {}) =>
+  Effect.gen(function* () {
+    const sandbox = fs.realpathSync(
+      fs.mkdtempSync(nodePath.join(os.tmpdir(), "uno-files-recent-")),
+    );
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => fs.rmSync(sandbox, { recursive: true, force: true })),
+    );
+    const home = nodePath.join(sandbox, "home");
+    const project = nodePath.join(home, "project");
+    fs.mkdirSync(nodePath.join(project, "docs"), { recursive: true });
+    fs.writeFileSync(nodePath.join(home, "notes.md"), "# notes");
+    fs.writeFileSync(nodePath.join(project, "docs", "plan.md"), "# plan");
+    fs.writeFileSync(nodePath.join(project, ".env"), "SECRET=1");
+    const stateFile = nodePath.join(sandbox, "state", "files-recent.json");
 
-  const filesLayer = Layer.mock(FilesService)({
-    rootPath: Effect.succeed(home),
-    stat: ({ path }) =>
-      Effect.tryPromise({
-        try: () => statPath(home, path),
-        catch: (cause) => new FilesError({ message: "gone", cause }),
-      }),
+    let statCalls = 0;
+    const filesLayer = Layer.mock(FilesService)({
+      rootPath: Effect.succeed(home),
+      stat: ({ path }) =>
+        Effect.tryPromise({
+          try: () => {
+            statCalls += 1;
+            return statPath(home, path);
+          },
+          catch: (cause) => new FilesError({ message: "gone", cause }),
+        }),
+    });
+    const configLayer = Layer.succeed(ServerConfig, { stateDir: sandbox } as never);
+    const layer = Layer.effect(
+      FilesRecentService,
+      makeFilesRecentService({ filePath: stateFile, ...(options.now ? { now: options.now } : {}) }),
+    ).pipe(
+      Layer.provideMerge(SqlitePersistenceMemory),
+      Layer.provide(filesLayer),
+      Layer.provide(configLayer),
+    );
+    const context = yield* Layer.build(layer);
+    const recent = yield* Effect.service(FilesRecentService).pipe(Effect.provide(context));
+    const sql = yield* Effect.service(SqlClient.SqlClient).pipe(Effect.provide(context));
+    return {
+      home,
+      project,
+      stateFile,
+      recent,
+      sql,
+      getStatCalls: () => statCalls,
+      resetStatCalls: () => {
+        statCalls = 0;
+      },
+    };
   });
-  const configLayer = Layer.succeed(ServerConfig, { stateDir: sandbox } as never);
-  const layer = Layer.effect(
-    FilesRecentService,
-    makeFilesRecentService({ filePath: stateFile }),
-  ).pipe(
-    Layer.provideMerge(SqlitePersistenceMemory),
-    Layer.provide(filesLayer),
-    Layer.provide(configLayer),
-  );
-  const context = yield* Layer.build(layer);
-  const recent = yield* Effect.service(FilesRecentService).pipe(Effect.provide(context));
-  const sql = yield* Effect.service(SqlClient.SqlClient).pipe(Effect.provide(context));
-  return { home, project, stateFile, recent, sql };
-});
 
 it.effect("lists opened files and agents' changes, newest first, only existing ones", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { home, project, stateFile, recent, sql } = yield* makeFixture;
+      const { home, project, stateFile, recent, sql } = yield* makeFixture();
 
       assert.deepStrictEqual(yield* recent.record({ path: nodePath.join(home, "notes.md") }), {
         recorded: true,
@@ -105,6 +123,52 @@ it.effect("lists opened files and agents' changes, newest first, only existing o
         stored.items.map((item) => item.path),
         [nodePath.join(home, "notes.md")],
       );
+    }),
+  ),
+);
+
+it.effect("memoizes list() for 10s and invalidates on record(), file writes, and TTL expiry", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      let currentTime = 1_700_000_000_000;
+      const { home, project, recent, getStatCalls, resetStatCalls } = yield* makeFixture({
+        now: () => currentTime,
+      });
+
+      yield* recent.record({ path: nodePath.join(home, "notes.md") });
+      resetStatCalls();
+
+      // First list() populates memo via stat().
+      const first = yield* recent.list({});
+      assert.equal(first.items.length, 1);
+      assert.isAbove(getStatCalls(), 0);
+
+      // Second list() within 10s hits memo with zero stat syscalls.
+      resetStatCalls();
+      currentTime += 5_000;
+      const second = yield* recent.list({});
+      assert.equal(second.items.length, 1);
+      assert.equal(getStatCalls(), 0);
+
+      // record() immediately invalidates the memo.
+      yield* recent.record({ path: nodePath.join(project, "docs", "plan.md") });
+      resetStatCalls();
+      const afterRecord = yield* recent.list({});
+      assert.equal(afterRecord.items.length, 2);
+      assert.isAbove(getStatCalls(), 0);
+
+      // External file write invalidation immediately invalidates the memo.
+      resetStatCalls();
+      invalidateFilesRecentCache();
+      const afterWrite = yield* recent.list({});
+      assert.equal(afterWrite.items.length, 2);
+      assert.isAbove(getStatCalls(), 0);
+
+      // After 10s TTL elapses, list() refreshes again.
+      resetStatCalls();
+      currentTime += 10_001;
+      yield* recent.list({});
+      assert.isAbove(getStatCalls(), 0);
     }),
   ),
 );

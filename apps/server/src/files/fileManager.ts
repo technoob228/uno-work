@@ -7,6 +7,7 @@
  */
 import type { Dirent, Stats } from "node:fs";
 import fsPromises from "node:fs/promises";
+import os from "node:os";
 import nodePath from "node:path";
 
 import { fileNameMatches, fileNameNeedles } from "@t3tools/shared/fileNameSearch";
@@ -17,6 +18,7 @@ import type {
   FilesSearchResult,
 } from "@t3tools/contracts";
 
+import { invalidateFilesRecentCache } from "./filesCaches.ts";
 import {
   FilesPathError,
   isHiddenPath,
@@ -34,11 +36,108 @@ export const SEARCH_SKIP_DIRS: ReadonlySet<string> = new Set([
   ".venv",
   "venv",
 ]);
+
+/**
+ * macOS TCC-protected top-level home subdirectories.
+ * Never entered automatically when searching from `os.homedir()`, because
+ * concurrent `readdir` calls into them can deadlock Node's libuv worker pool
+ * waiting on macOS TCC dialogs. Searching explicitly inside e.g. `~/Desktop`
+ * still works normally.
+ */
+export const MACOS_HOME_TCC_SKIP_DIRS: ReadonlySet<string> = new Set([
+  "Desktop",
+  "Documents",
+  "Downloads",
+  "Library",
+  "Movies",
+  "Music",
+  "Pictures",
+  "Applications",
+  ".Trash",
+  "Public",
+]);
+
+async function resolveMacOsHomePaths(): Promise<{ readonly resolved: string; readonly real: string } | null> {
+  if (process.platform !== "darwin") return null;
+  const resolved = nodePath.resolve(os.homedir());
+  const real = await fsPromises.realpath(resolved).catch(() => resolved);
+  return { resolved, real };
+}
+
+function isMacOsHomeDirectory(
+  directory: string,
+  homePaths: { readonly resolved: string; readonly real: string } | null,
+): boolean {
+  if (!homePaths) return false;
+  const normalized = nodePath.resolve(directory);
+  return normalized === homePaths.resolved || normalized === homePaths.real;
+}
 const SEARCH_DEFAULT_LIMIT = 200;
 const SEARCH_MAX_VISITED = 50_000;
 const SEARCH_BUDGET_MS = 2_500;
+const SEARCH_READDIR_CONCURRENCY = 16;
+const SEARCH_STAT_CONCURRENCY = 16;
 
-function toEntry(rootReal: string, fullPath: string, stats: Stats, isSymlink: boolean): FilesEntry {
+/** Module-level collator so sorting doesn't rebuild Intl.Collator per comparison. */
+const ENTRY_NAME_COLLATOR = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: "base",
+});
+
+const LIST_CACHE_TTL_MS = 5_000;
+const LIST_CACHE_MAX_ENTRIES = 256;
+
+interface CachedFolderListing {
+  readonly rootReal: string;
+  readonly mtimeMs: number;
+  readonly ctimeMs: number;
+  readonly cachedAt: number;
+  readonly entries: ReadonlyArray<FilesEntry>;
+}
+
+const listFolderCache = new Map<string, CachedFolderListing>();
+
+function listCacheKey(directory: string, showHidden: boolean): string {
+  return `${directory}\0${showHidden ? "1" : "0"}`;
+}
+
+/**
+ * Drop cached `listFolder` entries for `directory` (and any cached child
+ * folders under it), or clear the entire cache when called with no argument.
+ */
+export function invalidateListFolderCache(directory?: string): void {
+  if (directory === undefined) {
+    listFolderCache.clear();
+    return;
+  }
+  const normalized = nodePath.resolve(directory);
+  listFolderCache.delete(listCacheKey(normalized, false));
+  listFolderCache.delete(listCacheKey(normalized, true));
+  const prefix = normalized.endsWith(nodePath.sep) ? normalized : `${normalized}${nodePath.sep}`;
+  for (const key of listFolderCache.keys()) {
+    if (key.startsWith(prefix)) {
+      listFolderCache.delete(key);
+    }
+  }
+}
+
+function storeListCache(key: string, value: CachedFolderListing): void {
+  listFolderCache.delete(key);
+  listFolderCache.set(key, value);
+  if (listFolderCache.size > LIST_CACHE_MAX_ENTRIES) {
+    const oldest = listFolderCache.keys().next().value;
+    if (oldest !== undefined) {
+      listFolderCache.delete(oldest);
+    }
+  }
+}
+
+export function toFilesEntry(
+  rootReal: string,
+  fullPath: string,
+  stats: Stats,
+  isSymlink: boolean,
+): FilesEntry {
   const isDirectory = stats.isDirectory();
   return {
     name: nodePath.basename(fullPath),
@@ -55,7 +154,7 @@ function toEntry(rootReal: string, fullPath: string, stats: Stats, isSymlink: bo
 /** Entry for a path that is already resolved inside the root. */
 export async function statResolved(rootReal: string, resolved: string): Promise<FilesEntry> {
   const stats = await fsPromises.stat(resolved);
-  return toEntry(rootReal, resolved, stats, false);
+  return toFilesEntry(rootReal, resolved, stats, false);
 }
 
 async function entryForDirent(
@@ -68,11 +167,11 @@ async function entryForDirent(
     if (dirent.isSymbolicLink()) {
       // Show the link as what it points to; a dangling link is left out.
       const stats = await fsPromises.stat(fullPath);
-      return toEntry(rootReal, fullPath, stats, true);
+      return toFilesEntry(rootReal, fullPath, stats, true);
     }
     if (!dirent.isFile() && !dirent.isDirectory()) return null; // sockets, fifos, devices
     const stats = await fsPromises.lstat(fullPath);
-    return toEntry(rootReal, fullPath, stats, false);
+    return toFilesEntry(rootReal, fullPath, stats, false);
   } catch {
     return null;
   }
@@ -90,6 +189,7 @@ async function mapLimited<T, R>(
   limit: number,
   fn: (item: T) => Promise<R>,
 ): Promise<R[]> {
+  if (items.length === 0) return [];
   const results = Array.from<R>({ length: items.length });
   let next = 0;
   const worker = async () => {
@@ -105,7 +205,7 @@ async function mapLimited<T, R>(
 function sortEntries(entries: FilesEntry[]): FilesEntry[] {
   return entries.toSorted((left, right) => {
     if (left.kind !== right.kind) return left.kind === "directory" ? -1 : 1;
-    return left.name.localeCompare(right.name, undefined, { numeric: true, sensitivity: "base" });
+    return ENTRY_NAME_COLLATOR.compare(left.name, right.name);
   });
 }
 
@@ -118,6 +218,29 @@ export async function listFolder(
   if (!stats.isDirectory()) {
     throw new FilesPathError("not_a_folder", "This is a file, not a folder.");
   }
+
+  const showHidden = input.showHidden === true;
+  const cacheKey = listCacheKey(directory, showHidden);
+  const now = Date.now();
+  const cached = listFolderCache.get(cacheKey);
+  if (
+    cached &&
+    cached.rootReal === rootReal &&
+    cached.mtimeMs === stats.mtimeMs &&
+    cached.ctimeMs === stats.ctimeMs &&
+    now - cached.cachedAt < LIST_CACHE_TTL_MS
+  ) {
+    // Refresh LRU recency.
+    listFolderCache.delete(cacheKey);
+    listFolderCache.set(cacheKey, cached);
+    return {
+      path: directory,
+      rootPath: rootReal,
+      parentPath: directory === rootReal ? null : nodePath.dirname(directory),
+      entries: [...cached.entries],
+    };
+  }
+
   let dirents: Dirent[];
   try {
     dirents = await fsPromises.readdir(directory, { withFileTypes: true });
@@ -127,19 +250,26 @@ export async function listFolder(
       `Can't open this folder${cause instanceof Error && "code" in cause ? ` (${String((cause as NodeJS.ErrnoException).code)})` : ""}.`,
     );
   }
-  const visible = input.showHidden
-    ? dirents
-    : dirents.filter((dirent) => !dirent.name.startsWith("."));
+  const visible = showHidden ? dirents : dirents.filter((dirent) => !dirent.name.startsWith("."));
   const entries = (
     await mapLimited(visible, LIST_STAT_CONCURRENCY, (dirent) =>
       entryForDirent(rootReal, directory, dirent),
     )
   ).filter((entry): entry is FilesEntry => entry !== null);
+  const sorted = sortEntries(entries);
+  storeListCache(cacheKey, {
+    rootReal,
+    mtimeMs: stats.mtimeMs,
+    ctimeMs: stats.ctimeMs,
+    cachedAt: Date.now(),
+    entries: sorted,
+  });
+
   return {
     path: directory,
     rootPath: rootReal,
     parentPath: directory === rootReal ? null : nodePath.dirname(directory),
-    entries: sortEntries(entries),
+    entries: [...sorted],
   };
 }
 
@@ -162,6 +292,7 @@ export async function createFolder(
     }
     throw cause;
   }
+  invalidateListFolderCache(parent);
   return statResolved(rootReal, destination);
 }
 
@@ -246,6 +377,10 @@ export async function renameEntry(
   }
   const destination = nodePath.join(nodePath.dirname(source), name);
   const landed = await placeAt(source, destination, input.onConflict ?? "fail");
+  invalidateListFolderCache(nodePath.dirname(source));
+  invalidateListFolderCache(source);
+  invalidateListFolderCache(nodePath.dirname(landed));
+  invalidateFilesRecentCache();
   return { from: source, entry: await statResolved(rootReal, landed) };
 }
 
@@ -282,8 +417,12 @@ export async function moveEntries(
       nodePath.join(destinationDir, nodePath.basename(source)),
       input.onConflict ?? "keepBoth",
     );
+    invalidateListFolderCache(nodePath.dirname(source));
+    invalidateListFolderCache(source);
     moved.push({ from: source, entry: await statResolved(rootReal, landed) });
   }
+  invalidateListFolderCache(destinationDir);
+  invalidateFilesRecentCache();
   return moved;
 }
 
@@ -301,7 +440,10 @@ export async function deleteEntries(
   }
   for (const target of resolved) {
     await fsPromises.rm(target, { recursive: true, force: true });
+    invalidateListFolderCache(nodePath.dirname(target));
+    invalidateListFolderCache(target);
   }
+  invalidateFilesRecentCache();
   return resolved;
 }
 
@@ -315,37 +457,95 @@ export async function searchByName(
   },
 ): Promise<FilesSearchResult> {
   const start = await resolveInsideRoot(rootReal, input.path ?? rootReal);
+  const macOsHomePaths = await resolveMacOsHomePaths();
   const needles = fileNameNeedles(input.query);
   const limit = input.limit ?? SEARCH_DEFAULT_LIMIT;
   const deadline = Date.now() + SEARCH_BUDGET_MS;
   const results: FilesEntry[] = [];
   const queue: string[] = [start];
+  let head = 0;
   let visited = 0;
   let truncated = false;
 
-  while (queue.length > 0) {
+  while (head < queue.length) {
     if (results.length >= limit || visited >= SEARCH_MAX_VISITED || Date.now() > deadline) {
       truncated = true;
       break;
     }
-    const directory = queue.shift()!;
-    let dirents: Dirent[];
-    try {
-      dirents = await fsPromises.readdir(directory, { withFileTypes: true });
-    } catch {
-      continue;
+
+    const batchEnd = Math.min(queue.length, head + SEARCH_READDIR_CONCURRENCY);
+    const batch = queue.slice(head, batchEnd);
+    head = batchEnd;
+
+    const direntLists = await Promise.all(
+      batch.map((directory) =>
+        fsPromises.readdir(directory, { withFileTypes: true }).catch(() => null),
+      ),
+    );
+
+    const waveMatches: Array<{ readonly directory: string; readonly dirent: Dirent }> = [];
+    for (let batchIndex = 0; batchIndex < batch.length; batchIndex += 1) {
+      const directory = batch[batchIndex]!;
+      const dirents = direntLists[batchIndex];
+      if (!dirents) continue;
+
+      for (const dirent of dirents) {
+        if (visited >= SEARCH_MAX_VISITED || Date.now() > deadline) {
+          truncated = true;
+          break;
+        }
+        visited += 1;
+        if (!input.showHidden && dirent.name.startsWith(".")) continue;
+        const fullPath = nodePath.join(directory, dirent.name);
+        // Real folders only: following symlinked folders could loop or leave the root.
+        if (
+          dirent.isDirectory() &&
+          !SEARCH_SKIP_DIRS.has(dirent.name) &&
+          !(isMacOsHomeDirectory(directory, macOsHomePaths) && MACOS_HOME_TCC_SKIP_DIRS.has(dirent.name))
+        ) {
+          queue.push(fullPath);
+        }
+        if (fileNameMatches(dirent.name, needles)) {
+          waveMatches.push({ directory, dirent });
+        }
+      }
+      if (truncated) break;
     }
-    for (const dirent of dirents) {
-      visited += 1;
-      if (!input.showHidden && dirent.name.startsWith(".")) continue;
-      const fullPath = nodePath.join(directory, dirent.name);
-      // Real folders only: following symlinked folders could loop or leave the root.
-      if (dirent.isDirectory() && !SEARCH_SKIP_DIRS.has(dirent.name)) queue.push(fullPath);
-      if (!fileNameMatches(dirent.name, needles)) continue;
-      const entry = await entryForDirent(rootReal, directory, dirent);
-      if (entry) results.push(entry);
-      if (results.length >= limit) break;
+
+    if (waveMatches.length > 0 && results.length < limit) {
+      // Stat matches in bounded parallel chunks so we never over-stat thousands
+      // of matches past `limit` while still staying fast on large result sets.
+      let matchCursor = 0;
+      while (matchCursor < waveMatches.length && results.length < limit) {
+        const remaining = limit - results.length;
+        const chunkSize = Math.min(
+          waveMatches.length - matchCursor,
+          Math.max(remaining, SEARCH_STAT_CONCURRENCY),
+        );
+        const chunk = waveMatches.slice(matchCursor, matchCursor + chunkSize);
+        matchCursor += chunkSize;
+
+        const entries = await mapLimited(chunk, SEARCH_STAT_CONCURRENCY, ({ directory, dirent }) =>
+          entryForDirent(rootReal, directory, dirent),
+        );
+        for (let i = 0; i < entries.length; i += 1) {
+          const entry = entries[i];
+          if (!entry) continue;
+          if (results.length < limit) {
+            results.push(entry);
+          } else {
+            truncated = true;
+            break;
+          }
+        }
+        if (results.length >= limit && matchCursor < waveMatches.length) {
+          truncated = true;
+          break;
+        }
+      }
     }
+
+    if (truncated) break;
   }
 
   return { entries: sortEntries(results), truncated };

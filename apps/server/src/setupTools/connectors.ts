@@ -38,12 +38,17 @@ export interface ConnectorToolDescriptor {
 
 /** One connector as the console reports it (camelCased). */
 export interface ConsoleConnector {
+  readonly id?: number;
   readonly provider: string;
   readonly name: string;
   readonly description: string;
   readonly available: boolean;
   readonly connected: boolean;
   readonly account: string | null;
+  readonly accountKey?: string | null;
+  readonly accountEmail?: string | null;
+  readonly accountLabel?: string | null;
+  readonly isDefault?: boolean;
   readonly connectedAt: string | null;
   /** The provider refused the grant (expired, revoked): sign in again. */
   readonly needsReconnect: boolean;
@@ -52,16 +57,37 @@ export interface ConsoleConnector {
 
 /** `GET /api/manager/connectors` — one row per connector. */
 export interface ManagerConnectorView {
+  readonly id?: number;
   readonly provider: string;
   readonly name: string;
   readonly description: string;
   readonly available: boolean;
   readonly connected: boolean;
   readonly account: string | null;
+  readonly accountKey?: string | null;
+  readonly accountEmail?: string | null;
+  readonly accountLabel?: string | null;
+  readonly isDefault?: boolean;
   readonly connectedAt: string | null;
   /** Listed as connected, but the provider refused it: the row says Reconnect. */
   readonly needsReconnect: boolean;
   readonly toolCount: number;
+}
+
+export interface StartConnectorOptions {
+  readonly connectorId?: number | undefined;
+  readonly accountLabel?: string | undefined;
+}
+
+export interface RemoveConnectorSelector {
+  readonly connectorId?: number | undefined;
+  readonly accountKey?: string | undefined;
+  readonly account?: string | undefined;
+}
+
+export interface UpdateConnectorMetaInput {
+  readonly accountLabel?: string | undefined;
+  readonly isDefault?: boolean | undefined;
 }
 
 /**
@@ -221,13 +247,26 @@ export function parseConsoleConnectors(raw: unknown): ReadonlyArray<ConsoleConne
     const tools = Array.isArray(record["tools"])
       ? record["tools"].map(parseTool).filter((tool) => tool !== null)
       : [];
+    const id =
+      typeof record["id"] === "number" && Number.isInteger(record["id"]) && record["id"] > 0
+        ? record["id"]
+        : undefined;
+    const accountKey = "account_key" in record ? strOrNull(record["account_key"]) : undefined;
+    const accountEmail = "account_email" in record ? strOrNull(record["account_email"]) : undefined;
+    const accountLabel = "account_label" in record ? strOrNull(record["account_label"]) : undefined;
+    const isDefault = typeof record["is_default"] === "boolean" ? record["is_default"] : undefined;
     out.push({
+      ...(id !== undefined ? { id } : {}),
       provider,
       name: str(record["name"]) || provider,
       description: str(record["description"]),
       available: record["available"] === true,
       connected: record["connected"] === true,
       account: strOrNull(record["account"]),
+      ...(accountKey !== undefined ? { accountKey } : {}),
+      ...(accountEmail !== undefined ? { accountEmail } : {}),
+      ...(accountLabel !== undefined ? { accountLabel } : {}),
+      ...(isDefault !== undefined ? { isDefault } : {}),
       connectedAt: strOrNull(record["connected_at"]),
       needsReconnect: record["needs_reconnect"] === true,
       tools,
@@ -238,12 +277,17 @@ export function parseConsoleConnectors(raw: unknown): ReadonlyArray<ConsoleConne
 
 export function toManagerConnectorView(connector: ConsoleConnector): ManagerConnectorView {
   return {
+    ...(connector.id !== undefined ? { id: connector.id } : {}),
     provider: connector.provider,
     name: connector.name,
     description: connector.description,
     available: connector.available,
     connected: connector.connected,
     account: connector.account,
+    ...(connector.accountKey !== undefined ? { accountKey: connector.accountKey } : {}),
+    ...(connector.accountEmail !== undefined ? { accountEmail: connector.accountEmail } : {}),
+    ...(connector.accountLabel !== undefined ? { accountLabel: connector.accountLabel } : {}),
+    ...(connector.isDefault !== undefined ? { isDefault: connector.isDefault } : {}),
     connectedAt: connector.connectedAt,
     needsReconnect: connector.needsReconnect,
     toolCount: connector.tools.length,
@@ -291,8 +335,16 @@ function consoleErrorCode(body: unknown): string | null {
 export interface ConnectorsClient {
   /** The Setup screen's list. `force` skips the 30 s cache. */
   readonly list: (options?: { readonly force?: boolean }) => Promise<ManagerConnectorsList>;
-  readonly start: (provider: string) => Promise<{ readonly authorizeUrl: string }>;
-  readonly remove: (provider: string) => Promise<void>;
+  readonly start: (
+    provider: string,
+    options?: StartConnectorOptions,
+  ) => Promise<{ readonly authorizeUrl: string }>;
+  readonly remove: (provider: string, selector?: RemoveConnectorSelector) => Promise<void>;
+  readonly updateById: (
+    id: number,
+    patch: UpdateConnectorMetaInput,
+  ) => Promise<Record<string, unknown>>;
+  readonly removeById: (id: number) => Promise<void>;
   /** Connected providers' tools for the `uno-work` MCP server. Never throws. */
   readonly tools: () => Promise<ReadonlyArray<ConnectorTool>>;
   readonly call: (input: {
@@ -328,7 +380,7 @@ export function makeConnectorsClient(deps: ConnectorsClientDeps): ConnectorsClie
 
   const request = async (
     creds: ConnectorCredentials,
-    method: "GET" | "POST" | "DELETE",
+    method: "GET" | "POST" | "PATCH" | "DELETE",
     path: string,
     body: unknown,
     timeoutMs: number,
@@ -450,13 +502,25 @@ export function makeConnectorsClient(deps: ConnectorsClientDeps): ConnectorsClie
     return connectedTools(fetched ?? stale);
   };
 
-  const start: ConnectorsClient["start"] = async (provider) => {
+  const start: ConnectorsClient["start"] = async (provider, options) => {
     const creds = await requireCredentials();
+    const payload: Record<string, unknown> = {};
+    if (
+      options?.connectorId !== undefined &&
+      Number.isInteger(options.connectorId) &&
+      options.connectorId > 0
+    ) {
+      payload["connector_id"] = options.connectorId;
+    }
+    const label = options?.accountLabel?.trim();
+    if (label && label.length > 0) {
+      payload["account_label"] = label;
+    }
     const reply = await request(
       creds,
       "POST",
       `/work/connectors/${encodeURIComponent(provider)}/start`,
-      {},
+      payload,
       requestTimeoutMs,
     );
     invalidate();
@@ -475,7 +539,18 @@ export function makeConnectorsClient(deps: ConnectorsClientDeps): ConnectorsClie
       );
     }
     if (reply.status === 404) {
-      throw new ConnectorsError(404, "unknown_connector", `Unknown connector: ${provider}.`);
+      throw new ConnectorsError(
+        404,
+        consoleErrorCode(reply.body) ?? "unknown_connector",
+        `Unknown connector: ${provider}.`,
+      );
+    }
+    if (reply.status === 400 || reply.status === 403) {
+      throw new ConnectorsError(
+        reply.status,
+        consoleErrorCode(reply.body) ?? "invalid_request",
+        `The Uno console answered ${reply.status}.`,
+      );
     }
     if (reply.status < 200 || reply.status >= 300) {
       throw new ConnectorsError(
@@ -491,18 +566,104 @@ export function makeConnectorsClient(deps: ConnectorsClientDeps): ConnectorsClie
     return { authorizeUrl };
   };
 
-  const remove: ConnectorsClient["remove"] = async (provider) => {
+  const remove: ConnectorsClient["remove"] = async (provider, selector) => {
     const creds = await requireCredentials();
+    const qs = new URLSearchParams();
+    if (
+      selector?.connectorId !== undefined &&
+      Number.isInteger(selector.connectorId) &&
+      selector.connectorId > 0
+    ) {
+      qs.set("connector_id", String(selector.connectorId));
+    }
+    const accountKey = selector?.accountKey?.trim();
+    if (accountKey) qs.set("account_key", accountKey);
+    const account = selector?.account?.trim();
+    if (account) qs.set("account", account);
+    const suffix = qs.toString();
     const reply = await request(
       creds,
       "DELETE",
-      `/work/connectors/${encodeURIComponent(provider)}`,
+      `/work/connectors/${encodeURIComponent(provider)}${suffix ? `?${suffix}` : ""}`,
       undefined,
       requestTimeoutMs,
     );
     invalidate();
     // Already gone is what the person wanted.
     if (reply.status === 404) return;
+    if (reply.status === 400 || reply.status === 403) {
+      throw new ConnectorsError(
+        reply.status,
+        consoleErrorCode(reply.body) ?? "invalid_request",
+        `The Uno console answered ${reply.status}.`,
+      );
+    }
+    if (reply.status < 200 || reply.status >= 300) {
+      throw new ConnectorsError(
+        502,
+        consoleErrorCode(reply.body) ?? "console_error",
+        `The Uno console answered ${reply.status}.`,
+      );
+    }
+  };
+
+  const updateById: ConnectorsClient["updateById"] = async (id, patch) => {
+    const creds = await requireCredentials();
+    const payload: Record<string, unknown> = {};
+    if (patch.accountLabel !== undefined) payload["account_label"] = patch.accountLabel.trim();
+    if (patch.isDefault !== undefined) payload["is_default"] = patch.isDefault;
+    const reply = await request(
+      creds,
+      "PATCH",
+      `/work/connectors/by-id/${encodeURIComponent(String(id))}`,
+      payload,
+      requestTimeoutMs,
+    );
+    invalidate();
+    if (reply.status === 400 || reply.status === 403 || reply.status === 404) {
+      throw new ConnectorsError(
+        reply.status,
+        consoleErrorCode(reply.body) ?? (reply.status === 404 ? "not_found" : "invalid_request"),
+        `The Uno console answered ${reply.status}.`,
+      );
+    }
+    if (reply.status === 503) {
+      throw new ConnectorsError(
+        503,
+        "connector_not_configured",
+        "This connector isn't set up on the Uno console yet.",
+      );
+    }
+    if (reply.status < 200 || reply.status >= 300) {
+      throw new ConnectorsError(
+        502,
+        consoleErrorCode(reply.body) ?? "console_error",
+        `The Uno console answered ${reply.status}.`,
+      );
+    }
+    return reply.body !== null && typeof reply.body === "object" && !Array.isArray(reply.body)
+      ? (reply.body as Record<string, unknown>)
+      : { ok: true };
+  };
+
+  const removeById: ConnectorsClient["removeById"] = async (id) => {
+    const creds = await requireCredentials();
+    const reply = await request(
+      creds,
+      "DELETE",
+      `/work/connectors/by-id/${encodeURIComponent(String(id))}`,
+      undefined,
+      requestTimeoutMs,
+    );
+    invalidate();
+    if (reply.status === 404) return;
+    if (reply.status === 400 || reply.status === 403) {
+      throw new ConnectorsError(
+        reply.status,
+        consoleErrorCode(reply.body) ?? "invalid_request",
+        `The Uno console answered ${reply.status}.`,
+      );
+    }
     if (reply.status < 200 || reply.status >= 300) {
       throw new ConnectorsError(
         502,
@@ -557,5 +718,5 @@ export function makeConnectorsClient(deps: ConnectorsClientDeps): ConnectorsClie
     };
   };
 
-  return { list, start, remove, tools, call, invalidate };
+  return { list, start, remove, updateById, removeById, tools, call, invalidate };
 }
