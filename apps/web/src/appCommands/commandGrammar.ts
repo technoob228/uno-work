@@ -30,6 +30,8 @@ export function normalizePhrase(raw: string): string {
       // Speech-to-text writes a drawn-out or broken-off word with a hyphen: "отмени-и", "с- сохрани".
       .replace(/(\p{L})-\1+(?=$|[\s.,!?…])/gu, "$1")
       .replace(/(^|\s)\p{L}{1,3}-(?=\s)/gu, "$1")
+      // …and glues a short command to the next word: "стоп-диктовка".
+      .replace(/(^|\s)(стоп|stop)-(?=\p{L})/gu, "$1$2 ")
       .replace(/ё/g, "е")
       .replace(/[«»"“”„'`]/g, "")
       .replace(/[\s ]+/g, " ")

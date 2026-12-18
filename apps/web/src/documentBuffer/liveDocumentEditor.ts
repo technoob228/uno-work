@@ -553,6 +553,22 @@ function textBeforeCaret(doc: LiveDocument, block: HTMLElement): string {
   return holder.textContent ?? "";
 }
 
+/** For the dictation trace: the text right around the voice cursor. */
+export function caretContext(doc: LiveDocument): {
+  readonly before: string;
+  readonly after: string;
+} {
+  const range = caretRange(doc);
+  const node = range.startContainer;
+  const value =
+    node.nodeType === Node.TEXT_NODE ? (node.nodeValue ?? "") : (node.textContent ?? "");
+  const offset = node.nodeType === Node.TEXT_NODE ? range.startOffset : value.length;
+  return {
+    before: value.slice(Math.max(0, offset - 24), offset),
+    after: value.slice(offset, offset + 12),
+  };
+}
+
 export function lastUnitStart(text: string, unit: "word" | "sentence"): number {
   const trimmed = text.replace(/\s+$/, "");
   if (trimmed.length === 0) return 0;

@@ -15,6 +15,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { toastManager } from "../components/ui/toast";
 import {
   activeLiveDocument,
+  caretContext,
   insertFinalText,
   liveDocumentHasFocus,
   type LiveDocument,
@@ -92,6 +93,7 @@ export function DocumentDictationHost() {
           break;
         case "text":
           insertFinalText(doc, action.text);
+          trace({ caret: caretContext(doc) });
           break;
         case "command": {
           const { id, args } = action.command;

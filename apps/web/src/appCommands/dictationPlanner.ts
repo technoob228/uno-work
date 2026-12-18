@@ -77,6 +77,15 @@ export class DictationPlanner {
   /** Where the current phrase starts: the last real pause (silence in the microphone). */
   private boundary = 0;
   private lastDraft = "";
+  /**
+   * A pause heard while the words were still a draft ("Новый об…"): it counts
+   * as the phrase's start only while those words stay as they were.
+   */
+  private draftBoundary: {
+    readonly start: number;
+    readonly end: number;
+    readonly key: string;
+  } | null = null;
   /** A command run on words that may still change; their change rolls it back. */
   private speculation: Speculation | null = null;
 
@@ -94,6 +103,7 @@ export class DictationPlanner {
   update(committed: readonly string[], partial: string): DictationAction[] {
     const committedWords = wordsOf(committed.join(" "));
     this.words = [...committedWords, ...wordsOf(partial)];
+    this.checkDraftBoundary(committedWords.length);
     const actions: DictationAction[] = [];
     actions.push(...this.checkSpeculation());
     // The stream committed the command's words after its own silence: confirmed.
@@ -108,12 +118,29 @@ export class DictationPlanner {
     return actions;
   }
 
+  /** The draft words before a pause changed: that pause was inside the phrase. */
+  private checkDraftBoundary(committedCount: number): void {
+    const soft = this.draftBoundary;
+    if (!soft) return;
+    const same = this.words.length >= soft.end && this.phraseKey(soft.start, soft.end) === soft.key;
+    if (!same) {
+      this.draftBoundary = null;
+      return;
+    }
+    if (committedCount >= soft.end) {
+      // The stream kept those words: the pause was real.
+      this.boundary = Math.max(this.boundary, soft.end);
+      this.draftBoundary = null;
+    }
+  }
+
   /**
    * Where the phrase ending at `end` starts: after the last real pause, the
    * last sentence end inside it, or what is already placed — whichever is later.
    */
   private phraseStart(end: number): number {
-    let start = Math.max(this.handled, this.boundary);
+    let start = Math.max(this.handled, this.boundary, this.draftBoundary?.end ?? 0);
+    if (start >= end) start = Math.max(this.handled, this.boundary);
     for (let i = end - 2; i >= start; i -= 1) {
       if (SENTENCE_END.test(this.words[i] ?? "")) {
         start = i + 1;
@@ -221,7 +248,8 @@ export class DictationPlanner {
     const start = this.phraseStart(end);
     const kind = this.classify(start, end, COMMAND_PAUSE_MS);
     if (kind.kind === "text") {
-      this.boundary = end;
+      if (end <= this.committedWords) this.boundary = end;
+      else this.draftBoundary = { start, end, key: this.phraseKey(start, end) };
       return [];
     }
     // The stream may still revise these words: a reversible command waits for confirmation.

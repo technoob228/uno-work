@@ -176,4 +176,32 @@ describe("DictationPlanner", () => {
       { type: "rollback", commandId: "doc.mark_version", undo: false },
     ]);
   });
+
+  it("a pause heard while the words were still changing does not split the phrase (live run 18.12)", () => {
+    const p = planner();
+    p.update(["Цена остаётся прежней."], "");
+    p.update(["Цена остаётся прежней."], "Новый об");
+    expect(notDraft(p.pause())).toEqual([]);
+    expect(notDraft(p.update(["Цена остаётся прежней."], "Новый абзац."))).toEqual([
+      {
+        type: "command",
+        command: { id: "doc.new_paragraph", args: {} },
+        phrase: "Новый абзац.",
+        speculative: true,
+      },
+    ]);
+  });
+
+  it('"Стоп-диктовка" the stream writes with a hyphen is the command', () => {
+    const p = planner();
+    p.update(["Текст."], "");
+    p.update(["Текст."], "Стоп-диктовка.");
+    const actions = notDraft(p.pause());
+    expect(actions).toEqual([
+      expect.objectContaining({
+        type: "command",
+        command: { id: "doc.dictate", args: { on: false } },
+      }),
+    ]);
+  });
 });
