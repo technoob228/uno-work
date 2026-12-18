@@ -73,8 +73,12 @@ interface UndoEntry {
   readonly canUndo?: () => boolean;
   readonly phrase?: string;
   readonly insertAsText?: (text: string) => void;
+  readonly source: AppCommandSource;
   readonly at: number;
 }
+
+/** Said, not clicked: "Отмени" takes back only these, never a ⌘K jump or a button. */
+const SPOKEN_SOURCES = new Set<AppCommandSource>(["voice", "dictation", "pill"]);
 
 const MAX_UNDO = 50;
 const undoStack: UndoEntry[] = [];
@@ -140,7 +144,12 @@ function showToast(title: string, action: { label: string; run: () => void } | n
 }
 
 async function runUndo(context: AppCommandContext, asText: boolean): Promise<AppCommandOutcome> {
-  const entry = undoStack.at(-1);
+  // By voice: the last thing done by voice (a ⌘K jump in between is not "the last thing said").
+  const spoken = SPOKEN_SOURCES.has(context.source);
+  const index = spoken
+    ? undoStack.findLastIndex((item) => SPOKEN_SOURCES.has(item.source))
+    : undoStack.length - 1;
+  const entry = index >= 0 ? undoStack[index] : undefined;
   if (!entry) return { ok: false, reason: "Nothing to undo" };
   if (entry.canUndo && !entry.canUndo()) {
     // The document moved on since: undoing would take newer words with it.
@@ -151,7 +160,7 @@ async function runUndo(context: AppCommandContext, asText: boolean): Promise<App
     }
     return { ok: false, reason };
   }
-  undoStack.pop();
+  undoStack.splice(index, 1);
   await entry.undo();
   if (entry.redo) redoStack.push(entry);
   const afterMs = now() - entry.at;
@@ -246,6 +255,7 @@ export async function runAppCommand(
       ...(outcome.canUndo ? { canUndo: outcome.canUndo } : {}),
       ...(context.phrase ? { phrase: context.phrase } : {}),
       ...(context.insertAsText ? { insertAsText: context.insertAsText } : {}),
+      source: context.source,
       at: appliedAt,
     });
     if (undoStack.length > MAX_UNDO) undoStack.shift();

@@ -44,7 +44,5 @@ export function stripPhantomLines(text: string): string {
   if (isPhantomSentence(text)) return "";
   // "Субтитры сделал А. Егорова" has a dot inside the name: split only where a sentence ends.
   const sentences = text.match(/[^.!?…]+(?:[.!?…]+["»”)]*|$)/gu) ?? [text];
-  return sentences.every((sentence) => !sentence.trim() || isPhantomSentence(sentence))
-    ? ""
-    : text;
+  return sentences.every((sentence) => !sentence.trim() || isPhantomSentence(sentence)) ? "" : text;
 }

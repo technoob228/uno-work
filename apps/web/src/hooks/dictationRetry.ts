@@ -11,11 +11,15 @@ import { stripPhantomLines } from "./dictationPhantoms";
  * into other languages.
  */
 export async function retryWithoutLanguageHint(
-  api: { readonly server: { readonly transcribeAudio: (input: {
-    readonly audioBase64: string;
-    readonly mimeType: string;
-    readonly fileName: string;
-  }) => Promise<{ readonly text: string }> } },
+  api: {
+    readonly server: {
+      readonly transcribeAudio: (input: {
+        readonly audioBase64: string;
+        readonly mimeType: string;
+        readonly fileName: string;
+      }) => Promise<{ readonly text: string }>;
+    };
+  },
   clip: { readonly audioBase64: string; readonly mimeType: string; readonly fileName: string },
 ): Promise<string> {
   return api.server

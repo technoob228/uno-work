@@ -411,7 +411,7 @@ export function useDictation(callbacks: {
         );
       }
     },
-    [finishLiveTake, keepFailed, notifyRecordedClipFromPcm, transcribe],
+    [finishLiveTake, notifyRecordedClipFromPcm, transcribe],
   );
 
   const start = useCallback(async () => {
@@ -563,8 +563,7 @@ export function useDictation(callbacks: {
           }
           case "partial": {
             // A stock line the model invents on silence never shows while nothing else was heard.
-            take.partial =
-              take.committed.length === 0 ? stripPhantomLines(event.text) : event.text;
+            take.partial = take.committed.length === 0 ? stripPhantomLines(event.text) : event.text;
             callbacksRef.current.onLiveUpdate?.(
               joinDictationSegments(take.committed, take.partial),
             );

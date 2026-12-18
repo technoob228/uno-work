@@ -75,7 +75,13 @@ describe("the window's side of a pill command", () => {
   it("takes the command before running it", async () => {
     const accept = vi.fn(() => true);
     const result = await answerPillCommand(
-      { id: "nav.open", args: { place: "files" }, phrase: "открой файлы", botId: null, reveal: true },
+      {
+        id: "nav.open",
+        args: { place: "files" },
+        phrase: "открой файлы",
+        botId: null,
+        reveal: true,
+      },
       accept,
     );
     expect(accept).toHaveBeenCalledOnce();
@@ -96,7 +102,13 @@ describe("the window's side of a pill command", () => {
     __resetAppCommandBusForTests();
     const accept = vi.fn(() => true);
     const result = await answerPillCommand(
-      { id: "doc.heading", args: { text: "x" }, phrase: "заголовок: x", botId: null, reveal: false },
+      {
+        id: "doc.heading",
+        args: { text: "x" },
+        phrase: "заголовок: x",
+        botId: null,
+        reveal: false,
+      },
       accept,
     );
     expect(result).toEqual({ ok: false, reason: "no-handler" });

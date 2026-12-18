@@ -35,8 +35,7 @@ export const useDocumentDictationStore = create<DocumentDictationState>((set) =>
   error: null,
   nextPhraseToBrain: false,
   discardTake: false,
-  setWanted: (wanted) =>
-    set({ wanted, ...(wanted ? { error: null, discardTake: false } : {}) }),
+  setWanted: (wanted) => set({ wanted, ...(wanted ? { error: null, discardTake: false } : {}) }),
   cancelTake: () => set({ wanted: false, discardTake: true }),
   setPhase: (phase) => set({ phase }),
   setDraft: (draft) => set({ draft }),
