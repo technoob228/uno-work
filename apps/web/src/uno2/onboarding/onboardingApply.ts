@@ -39,12 +39,14 @@ import type {
   WorkspaceUIPatch,
 } from "../types";
 import { refreshWorkspaceUI, useWorkspaceUiStore } from "../workspaceUiStore";
-import type {
-  OnboardingProposalV1,
-  OnboardingProposedBot,
-  OnboardingQuizAnswers,
-  OnboardingScanManifestV1,
+import {
+  onboardingProjectSelectionKey,
+  type OnboardingProposalV1,
+  type OnboardingProposedBot,
+  type OnboardingQuizAnswers,
+  type OnboardingScanManifestV1,
 } from "./onboardingContract";
+import { normalizeOnboardingProjectPath } from "./onboardingProjectSync";
 
 export interface OnboardingBotReviewOverride {
   readonly included: boolean;
@@ -178,7 +180,8 @@ function buildInitialReviewSelections(proposal: OnboardingProposalV1): Onboardin
   }
   const projectAutoUnigit: Record<string, boolean> = {};
   for (const proj of proposal.projects) {
-    projectAutoUnigit[proj.slug] = proj.auto_unigit;
+    const key = onboardingProjectSelectionKey(proj);
+    projectAutoUnigit[key] = proj.auto_unigit;
   }
   const includedWidgets: Record<string, boolean> = {};
   proposal.workspace_ui.starter_widgets.forEach((widget, idx) => {
@@ -201,22 +204,54 @@ function buildProjectPathBySlug(
   proposal: OnboardingProposalV1,
   manifests: readonly OnboardingScanManifestV1[] | undefined,
 ): Map<string, string> {
-  const bySlug = new Map<string, string>();
+  const homeDirByEnv = new Map<string, string>();
+  for (const manifest of manifests ?? []) {
+    if (!manifest) continue;
+    const envId = typeof manifest.environment_id === "string" ? manifest.environment_id.trim() : "";
+    const homeDir = typeof manifest.home_dir === "string" ? manifest.home_dir.trim() : "";
+    if (envId && homeDir) homeDirByEnv.set(envId, homeDir);
+  }
+
+  // Track every distinct (computer, normalizedPath) seen per slug. Because
+  // BotProfile.workspace_paths is a flat `Record<slug, path>` without a
+  // per-computer dimension, any slug present on multiple computers or multiple
+  // distinct folders is ambiguous and must NOT be written into workspace_paths.
+  const entriesBySlug = new Map<string, Map<string, string>>();
+  const record = (slug: string, environmentId: string, rawPath: string) => {
+    const cleanSlug = slug.trim();
+    const cleanEnv = environmentId.trim();
+    const cleanPath = normalizeOnboardingProjectPath(rawPath, homeDirByEnv.get(cleanEnv));
+    if (!cleanSlug || !cleanPath) return;
+    const pairKey = `${cleanEnv}::${cleanPath}`;
+    let map = entriesBySlug.get(cleanSlug);
+    if (!map) {
+      map = new Map<string, string>();
+      entriesBySlug.set(cleanSlug, map);
+    }
+    if (!map.has(pairKey)) {
+      map.set(pairKey, cleanPath);
+    }
+  };
+
   for (const manifest of manifests ?? []) {
     if (!manifest || !Array.isArray(manifest.projects)) continue;
+    const envId = typeof manifest.environment_id === "string" ? manifest.environment_id : "";
     for (const proj of manifest.projects) {
-      const slug = typeof proj?.slug === "string" ? proj.slug.trim() : "";
-      const dir = typeof proj?.path === "string" ? proj.path.trim() : "";
-      if (slug && dir && !bySlug.has(slug)) {
-        bySlug.set(slug, dir);
-      }
+      if (typeof proj?.slug !== "string" || typeof proj?.path !== "string") continue;
+      record(proj.slug, envId, proj.path);
     }
   }
   for (const proj of proposal.projects ?? []) {
-    const slug = typeof proj?.slug === "string" ? proj.slug.trim() : "";
-    const dir = typeof proj?.path === "string" ? proj.path.trim() : "";
-    if (slug && dir) {
-      bySlug.set(slug, dir);
+    if (typeof proj?.slug !== "string" || typeof proj?.path !== "string") continue;
+    const envId = typeof proj.environment_id === "string" ? proj.environment_id : "";
+    record(proj.slug, envId, proj.path);
+  }
+
+  const bySlug = new Map<string, string>();
+  for (const [slug, pairs] of entriesBySlug.entries()) {
+    if (pairs.size === 1) {
+      const onlyPath = pairs.values().next().value;
+      if (onlyPath) bySlug.set(slug, onlyPath);
     }
   }
   return bySlug;
@@ -302,7 +337,12 @@ export async function applyOnboardingProposal(
       const projectPath = typeof project?.path === "string" ? project.path.trim() : "";
       const projectSlug = typeof project?.slug === "string" ? project.slug.trim() : "";
       if (!projectPath || !projectSlug) continue;
-      if (!selections.projectAutoUnigit[projectSlug]) continue;
+      const projectKey = onboardingProjectSelectionKey(project);
+      const selected =
+        projectKey in selections.projectAutoUnigit
+          ? Boolean(selections.projectAutoUnigit[projectKey])
+          : Boolean(selections.projectAutoUnigit[projectSlug]);
+      if (!selected) continue;
       try {
         let localProjectId =
           deps.findLocalProjectIdByPath?.(projectPath, project.environment_id) ?? null;

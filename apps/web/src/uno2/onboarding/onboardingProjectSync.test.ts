@@ -317,3 +317,109 @@ describe("onboarding project path normalization and deduplication (Finding 6)", 
     expect(res.syncedProjectCount).toBe(1);
   });
 });
+
+describe("same-name projects across different computers (Finding 7)", () => {
+  it("distinguishes same-slug projects by (computer, path), keeps both in proposal, and omits ambiguous workspace_paths", async () => {
+    const demo = createDemoFluidBotsStore();
+    const envA = "env-mac-a" as EnvironmentId;
+    const envB = "env-box-b" as EnvironmentId;
+    const apiA: OnboardingSyncEnvironmentApi = {
+      orchestration: { dispatchCommand: vi.fn(async () => ({})) },
+      projectSync: { setEnabled: vi.fn(async () => ({})) },
+    };
+    const apiB: OnboardingSyncEnvironmentApi = {
+      orchestration: { dispatchCommand: vi.fn(async () => ({})) },
+      projectSync: { setEnabled: vi.fn(async () => ({})) },
+    };
+
+    const manifestA: OnboardingScanManifestV1 = {
+      ...makeManifest("comp-a", "MacBook", "/Users/x/app"),
+      environment_kind: "mac",
+      home_dir: "/Users/x",
+    };
+    const manifestB: OnboardingScanManifestV1 = {
+      ...makeManifest("comp-b", "uno-work", "/home/unowork/app"),
+      environment_kind: "cloud_vm",
+      home_dir: "/home/unowork",
+      projects: [
+        ...makeManifest("comp-b", "uno-work", "/home/unowork/app").projects,
+        {
+          slug: "unique-cloud",
+          name: "unique-cloud",
+          path: "/home/unowork/unique-cloud",
+          auto_sync_eligible: true,
+          session_count_30d: 5,
+          git_remote: "github.com/uno/unique-cloud",
+          stack_hints: ["Go"],
+          recent_commits: [],
+          readme_excerpt: null,
+        },
+      ],
+    };
+
+    const quiz = createDefaultQuizAnswers();
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [manifestA, manifestB],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [
+        { id: "comp-a", label: "MacBook", kind: "mac", bot_hand_id: "computer:mac-a" },
+        { id: "comp-b", label: "uno-work", kind: "cloud_vm", box_id: 395 },
+      ],
+      connected_connectors: [],
+      existing_bot_ids: ["uno"],
+    });
+
+    // Both "app" projects (on comp-a and comp-b) must survive in the proposal
+    const appProjects = proposal.projects.filter((p) => p.slug === "app");
+    expect(appProjects).toHaveLength(2);
+    expect(appProjects.map((p) => [p.environment_id, p.path])).toEqual([
+      ["comp-a", "/Users/x/app"],
+      ["comp-b", "/home/unowork/app"],
+    ]);
+
+    const selections = buildInitialReviewSelections(proposal);
+    let seq = 1;
+    const syncDeps = createOnboardingProjectSyncDeps({
+      storeProjects: [],
+      computers: [
+        { id: "comp-a", environmentId: envA },
+        { id: "comp-b", environmentId: envB },
+      ],
+      manifests: [manifestA, manifestB],
+      readEnvApi: (envId) => (envId === envA ? apiA : envId === envB ? apiB : undefined),
+      createProjectId: () => `proj-${seq++}` as ProjectId,
+      createCommandId: () => `cmd-${seq}` as CommandId,
+    });
+
+    const res = await applyOnboardingProposal({
+      proposal,
+      selections,
+      quiz,
+      manifests: [manifestA, manifestB],
+      rerun: false,
+      deps: {
+        botsClient: demo,
+        ...syncDeps,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    // Both comp-a (/Users/x/app) and comp-b (/home/unowork/app + /home/unowork/unique-cloud) synced independently
+    expect(apiA.orchestration.dispatchCommand).toHaveBeenCalledTimes(1);
+    expect(apiB.orchestration.dispatchCommand).toHaveBeenCalledTimes(2);
+    expect(res.syncedProjectCount).toBe(3);
+
+    // On newly created specialist bot: unambiguous "unique-cloud" is in workspace_paths,
+    // while ambiguous "app" (present on both comp-a and comp-b) MUST NOT be written
+    const engineerProposed = proposal.bots.find((b) => !b.is_main);
+    expect(engineerProposed).toBeDefined();
+    const engineer = (await demo.listBots()).find(
+      (b) => b.id === res.botIdByTempId[engineerProposed!.temp_id],
+    );
+    expect(engineer?.workspace_paths).toEqual({
+      "unique-cloud": "/home/unowork/unique-cloud",
+    });
+    expect(engineer?.workspace_paths).not.toHaveProperty("app");
+  });
+});

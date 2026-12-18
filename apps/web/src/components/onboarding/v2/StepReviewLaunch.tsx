@@ -44,10 +44,11 @@ import type {
   OnboardingBotReviewOverride,
   OnboardingReviewSelections,
 } from "../../../uno2/onboarding/onboardingApply";
-import type {
-  OnboardingProposalV1,
-  OnboardingProposedBot,
-  OnboardingScanManifestV1,
+import {
+  onboardingProjectSelectionKey,
+  type OnboardingProposalV1,
+  type OnboardingProposedBot,
+  type OnboardingScanManifestV1,
 } from "../../../uno2/onboarding/onboardingContract";
 import { shortcutFromKeyboardEvent } from "../../../uno2/onboarding/useOnboardingWizard";
 import { Checkbox } from "../../ui/checkbox";
@@ -374,9 +375,12 @@ export function StepReviewLaunch(props: {
     (b) => b.is_main || props.selections.bots[b.temp_id]?.included !== false,
   ).length;
   const specialistCount = Math.max(0, includedBotsCount - 1);
-  const includedProjectsCount = props.proposal.projects.filter(
-    (p) => props.selections.projectAutoUnigit[p.slug],
-  ).length;
+  const includedProjectsCount = props.proposal.projects.filter((p) => {
+    const key = onboardingProjectSelectionKey(p);
+    return key in props.selections.projectAutoUnigit
+      ? Boolean(props.selections.projectAutoUnigit[key])
+      : Boolean(props.selections.projectAutoUnigit[p.slug]);
+  }).length;
 
   return (
     <div className="flex flex-col gap-6" data-testid="onboarding-step-review">
@@ -460,17 +464,21 @@ export function StepReviewLaunch(props: {
             </p>
             <div className="flex flex-col gap-2">
               {props.proposal.projects.map((project) => {
-                const checked = Boolean(props.selections.projectAutoUnigit[project.slug]);
+                const projectKey = onboardingProjectSelectionKey(project);
+                const checked =
+                  projectKey in props.selections.projectAutoUnigit
+                    ? Boolean(props.selections.projectAutoUnigit[projectKey])
+                    : Boolean(props.selections.projectAutoUnigit[project.slug]);
                 return (
                   <label
-                    key={project.slug}
+                    key={projectKey}
                     className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-border/70 bg-background px-3 py-2"
                     data-testid={`review-project-${project.slug}`}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       <Checkbox
                         checked={checked}
-                        onCheckedChange={(val) => props.onToggleProject(project.slug, Boolean(val))}
+                        onCheckedChange={(val) => props.onToggleProject(projectKey, Boolean(val))}
                       />
                       <FolderGit2Icon className="size-3.5 shrink-0 text-muted-foreground" />
                       <div className="min-w-0">

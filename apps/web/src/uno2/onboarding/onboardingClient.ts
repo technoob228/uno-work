@@ -500,7 +500,6 @@ export async function scanAuthorizedEnvironments(
   if (!consent.read_cli_history && !consent.scan_projects) {
     return { manifests: [], skippedCount: targets.length, outcomes: [] };
   }
-  const manifests: OnboardingScanManifestV1[] = [];
   let skippedCount = 0;
 
   const outcomes = await Promise.all(
@@ -514,7 +513,6 @@ export async function scanAuthorizedEnvironments(
           : {}),
       });
       if (outcome.manifest) {
-        manifests.push(outcome.manifest);
         options.onManifest?.(outcome.manifest);
       } else {
         skippedCount += 1;
@@ -522,6 +520,9 @@ export async function scanAuthorizedEnvironments(
       return outcome;
     }),
   );
+
+  // Preserve target order deterministically regardless of which daemon responded first.
+  const manifests = outcomes.flatMap((o) => (o.manifest ? [o.manifest] : []));
 
   return { manifests, skippedCount, outcomes };
 }

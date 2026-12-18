@@ -615,4 +615,42 @@ describe("Onboarding client & contract", () => {
     });
     expect(directProposal.bots[0]?.allowed_computers).toEqual(["ephemeral", "computer:42"]);
   });
+
+  it("returns scanned manifests in deterministic target order regardless of response timing", async () => {
+    resetUnsupportedScanEnvironmentsForTests();
+    const targetSlow = {
+      id: "first-target",
+      environmentId: "env-first" as EnvironmentId,
+      label: "First",
+      kind: "mac" as const,
+    };
+    const targetFast = {
+      id: "second-target",
+      environmentId: "env-second" as EnvironmentId,
+      label: "Second",
+      kind: "cloud_vm" as const,
+    };
+    const fetchEnvJson = vi.fn(async (req: { readonly environmentId: EnvironmentId }) => {
+      if (req.environmentId === targetSlow.environmentId) {
+        await new Promise((r) => setTimeout(r, 25));
+        return {
+          ...SAMPLE_MANIFEST,
+          environment_id: targetSlow.id,
+          environment_label: targetSlow.label,
+        };
+      }
+      return {
+        ...SAMPLE_MANIFEST,
+        environment_id: targetFast.id,
+        environment_label: targetFast.label,
+      };
+    }) as unknown as NonNullable<Parameters<typeof scanAuthorizedEnvironments>[2]>["fetchEnvJson"];
+
+    const res = await scanAuthorizedEnvironments(
+      [targetSlow, targetFast],
+      { read_cli_history: true, scan_projects: true },
+      fetchEnvJson ? { fetchEnvJson } : {},
+    );
+    expect(res.manifests.map((m) => m.environment_id)).toEqual(["first-target", "second-target"]);
+  });
 });
