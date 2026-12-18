@@ -44,6 +44,7 @@ import { BotModelLine } from "./AiModelPicker";
 import { useSummonShortcuts } from "../../uno2/useSummonShortcuts";
 import { formatSummonShortcutLabel } from "./summonBar.logic";
 import { BotMonogram } from "./uno2Layout";
+import { newTaskPlaceholder, useNewTaskHint } from "../../uno2/newTaskHint";
 
 /** The menu's value for the v1 composer. */
 export const DIRECT_THREAD = "direct";
@@ -224,6 +225,7 @@ export function HomeUniversalComposer(props: {
 }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [taskHint, clearTaskHint] = useNewTaskHint();
   const { bots, isLoading, isError, connecting, signInNeeded, authRequired } = useFluidBots();
   const { state: summonState } = useSummonShortcuts();
   const envProjectById = useStore(
@@ -319,6 +321,7 @@ export function HomeUniversalComposer(props: {
 
   const send = async (text: string): Promise<boolean> => {
     if (!text.trim()) return false;
+    clearTaskHint();
     const cachedStream = queryClient.getQueryData<BotStreamResponse>(
       uno2QueryKeys.botStream(bot.id),
     );
@@ -346,12 +349,19 @@ export function HomeUniversalComposer(props: {
   };
 
   return (
-    <div className="flex flex-col gap-2.5" data-testid="home-universal-composer">
+    <div
+      className="flex flex-col gap-2.5"
+      data-testid="home-universal-composer"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) clearTaskHint();
+      }}
+    >
       {targetStrip}
       <BotComposer
         key={bot.id}
         botId={bot.id}
         botName={bot.name}
+        {...(taskHint ? { placeholder: newTaskPlaceholder(bot.name) } : {})}
         environmentId={props.environmentId}
         projectCwd={
           resolveBotProjectCwd(bot, props.environmentId, Object.values(envProjectById)) ??
