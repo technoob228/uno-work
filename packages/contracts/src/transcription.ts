@@ -15,6 +15,8 @@ export const UnoTranscribeAudioInput = Schema.Struct({
   audioBase64: TrimmedNonEmptyString.check(Schema.isMaxLength(UNO_TRANSCRIBE_MAX_BASE64_LENGTH)),
   mimeType: TrimmedNonEmptyString,
   fileName: Schema.optional(Schema.String),
+  /** ISO-639-1 hint ("ru", "en"); omitted = the model detects. */
+  language: Schema.optional(Schema.String),
 });
 export type UnoTranscribeAudioInput = typeof UnoTranscribeAudioInput.Type;
 
@@ -33,9 +35,10 @@ export class UnoTranscriptionError extends Schema.TaggedErrorClass<UnoTranscript
 
 /**
  * uno.transcribeStream* — real-time word-by-word dictation over the Uno Gateway
- * WebSocket (`GET /v1/audio/transcriptions/stream`). Binary 16 kHz mono PCM
- * chunks stream from browser → local daemon → gateway → ElevenLabs Scribe v3
- * Live, returning live `partial` and `committed` transcript events.
+ * WebSocket (`GET /v1/audio/transcriptions/stream`) or OpenRouter Realtime
+ * WebSocket (`elevenlabs/scribe-v3-live`). Binary 16 kHz mono PCM chunks stream
+ * from browser → local daemon → upstream, returning live `partial` and
+ * `committed` transcript events.
  */
 export const UNO_TRANSCRIBE_STREAM_MODEL = "elevenlabs/scribe-v3-live";
 export const UNO_TRANSCRIBE_STREAM_SAMPLE_RATE = 16_000;
@@ -165,6 +168,83 @@ export class UnoDescribeVideoError extends Schema.TaggedErrorClass<UnoDescribeVi
     message: Schema.String,
     reason: Schema.optional(
       Schema.Literals(["missing-api-key", "invalid-path", "too-large", "unsupported", "gateway"]),
+    ),
+  },
+) {}
+
+/**
+ * uno.describeScreen — Quick Bar screen vision: a single captured screen or
+ * active window JPEG is summarized server-side through the Uno Gateway so bots
+ * see what is on screen without exposing the account API key to the renderer.
+ */
+export const UNO_DESCRIBE_SCREEN_MAX_BASE64_LENGTH = 8_000_000;
+
+export const UnoDescribeScreenInput = Schema.Struct({
+  imageBase64: TrimmedNonEmptyString.check(
+    Schema.isMaxLength(UNO_DESCRIBE_SCREEN_MAX_BASE64_LENGTH),
+  ),
+  mimeType: TrimmedNonEmptyString,
+  sourceTitle: Schema.optional(Schema.String),
+  promptHint: Schema.optional(Schema.String),
+});
+export type UnoDescribeScreenInput = typeof UnoDescribeScreenInput.Type;
+
+export const UnoDescribeScreenResult = Schema.Struct({
+  description: Schema.String,
+});
+export type UnoDescribeScreenResult = typeof UnoDescribeScreenResult.Type;
+
+export class UnoDescribeScreenError extends Schema.TaggedErrorClass<UnoDescribeScreenError>()(
+  "UnoDescribeScreenError",
+  {
+    message: Schema.String,
+    reason: Schema.optional(Schema.Literals(["missing-api-key", "invalid-image", "gateway"])),
+  },
+) {}
+
+/**
+ * uno.perceiveMultimodal — Direct audio + screen perception for Quick Bar.
+ * Sends raw voice audio (`input_audio`) and/or screen frame (`image_url`) in a
+ * single call to a native multimodal model on the Uno Gateway, avoiding a
+ * separate STT + screenshot-description round-trip when supported.
+ */
+export const UnoPerceiveMultimodalInput = Schema.Struct({
+  text: Schema.optional(Schema.String),
+  audioBase64: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(UNO_TRANSCRIBE_MAX_BASE64_LENGTH)),
+  ),
+  audioMimeType: Schema.optional(TrimmedNonEmptyString),
+  imageBase64: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(UNO_DESCRIBE_SCREEN_MAX_BASE64_LENGTH)),
+  ),
+  imageMimeType: Schema.optional(TrimmedNonEmptyString),
+  sourceTitle: Schema.optional(Schema.String),
+  /** Optional model override (e.g. bot's Chatting model if natively multimodal). */
+  model: Schema.optional(TrimmedNonEmptyString),
+});
+export type UnoPerceiveMultimodalInput = typeof UnoPerceiveMultimodalInput.Type;
+
+export const UnoPerceiveMultimodalResult = Schema.Struct({
+  /** "native" when audio/screen went straight to the multimodal model. */
+  mode: Schema.Literals(["native"]),
+  model: Schema.String,
+  /** Verbatim speech heard by the model ("" when no audio was sent). */
+  transcript: Schema.String,
+  /** Short direct answer for simple questions, or "" when work is handed to the bot. */
+  reply: Schema.String,
+  /** Structured visual summary when screen was attached (for bot handoff context). */
+  screenSummary: Schema.String,
+  /** True when the request requires the bot's tools, memory, files, or background work. */
+  needsBotWork: Schema.Boolean,
+});
+export type UnoPerceiveMultimodalResult = typeof UnoPerceiveMultimodalResult.Type;
+
+export class UnoPerceiveMultimodalError extends Schema.TaggedErrorClass<UnoPerceiveMultimodalError>()(
+  "UnoPerceiveMultimodalError",
+  {
+    message: Schema.String,
+    reason: Schema.optional(
+      Schema.Literals(["missing-api-key", "unsupported-model", "invalid-media", "gateway"]),
     ),
   },
 ) {}

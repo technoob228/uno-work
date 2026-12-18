@@ -421,8 +421,12 @@ import type {
   VideoDigest,
 } from "./video.ts";
 import type {
+  UnoDescribeScreenInput,
+  UnoDescribeScreenResult,
   UnoDescribeVideoInput,
   UnoDescribeVideoResult,
+  UnoPerceiveMultimodalInput,
+  UnoPerceiveMultimodalResult,
   UnoTranscribeAudioInput,
   UnoTranscribeAudioResult,
   UnoTranscribeStreamAudioInput,
@@ -654,11 +658,24 @@ export interface DesktopUnoAccountRequest {
   /** Console API path, e.g. `/api/v1/boxes`. The main process allowlists it. */
   readonly path: string;
   readonly body?: unknown;
+  /** Extra headers the main process passes on (only `Idempotency-Key`). */
+  readonly headers?: Readonly<Record<string, string>>;
 }
 
 export interface DesktopUnoAccountResponse {
   readonly status: number;
   readonly body: unknown;
+  /** Seconds from the console's `Retry-After` header, when it sent one. */
+  readonly retryAfterS?: number;
+}
+
+export interface DesktopUnoAccountStreamEvent {
+  readonly streamId: string;
+  readonly chunk?: string;
+  readonly status?: number;
+  readonly contentType?: string;
+  readonly done?: boolean;
+  readonly error?: string;
 }
 
 /**
@@ -670,6 +687,10 @@ export interface DesktopUnoAccountBridge {
   signIn: () => Promise<DesktopUnoAccountStatus>;
   signOut: () => Promise<DesktopUnoAccountStatus>;
   request: (input: DesktopUnoAccountRequest) => Promise<DesktopUnoAccountResponse>;
+  /** Opens a streaming (SSE) request through the main-process account proxy. */
+  streamStart?: (input: DesktopUnoAccountRequest) => Promise<{ readonly streamId: string }>;
+  /** Receives chunks and completion events for streams opened via `streamStart`. */
+  onStreamEvent?: (listener: (event: DesktopUnoAccountStreamEvent) => void) => () => void;
 }
 
 /** "Share with a link…" for a file on this computer (desktop, w0139). */
@@ -738,7 +759,428 @@ export interface DesktopConnectHelperBridge {
   install: (input: DesktopConnectHelperInstallInput) => Promise<DesktopConnectHelperInstallResult>;
 }
 
+export type DesktopSummonShortcutGesture = "smart" | "listen" | "open";
+export type DesktopTtsProviderId = "auto" | "elevenlabs" | "system";
+
+export interface DesktopTtsAudioChunkEvent {
+  readonly sessionId: string;
+  readonly pcmBase64: string;
+  readonly sampleRate: number;
+  readonly isFinal: boolean;
+}
+
+/** Global Quick Bar (summon overlay) shortcut configuration persisted by the desktop shell. */
+export interface DesktopSummonShortcutsConfig {
+  readonly enabled: boolean;
+  /** Opens or hides the Quick Bar (tap to open, hold to listen; e.g. "right-option"). Empty disables. */
+  readonly toggleShortcut: string;
+  /** Opens the Quick Bar listening immediately / push-to-talk (optional secondary shortcut). Empty disables. */
+  readonly voiceShortcut: string;
+  /** Opens the Quick Bar with the current screen attached (e.g. "ctrl+shift+space"). Empty disables. */
+  readonly screenShortcut: string;
+  /** Per-bot global shortcuts (`botId` → one or more shortcuts, e.g. `{ cooper: ["alt+c", "alt+m"] }`). */
+  readonly botShortcuts: Readonly<Record<string, string | readonly string[]>>;
+  /** Optional per-shortcut gesture override (`normalizedShortcut` → "smart" | "listen" | "open"). Default is "smart". */
+  readonly shortcutGestures?: Readonly<Record<string, DesktopSummonShortcutGesture>>;
+  /** Preferred voice reply provider ("auto" uses ElevenLabs when key configured, else macOS system voice). */
+  readonly ttsProvider?: DesktopTtsProviderId;
+  /** Preferred ElevenLabs voice ID (same voice handles both Russian and English). */
+  readonly ttsVoiceId?: string;
+}
+
+export type DesktopSummonShortcutTarget =
+  | { readonly kind: "toggle" }
+  | { readonly kind: "voice" }
+  | { readonly kind: "screen" }
+  | { readonly kind: "bot"; readonly botId: string; readonly index?: number };
+
+export type DesktopSummonRegistrationIssue =
+  | "invalid"
+  | "duplicate"
+  | "os-conflict"
+  | "system-conflict"
+  /** A lone modifier (Right ⌘ / Right ⌥ / Fn) needs macOS keyboard monitoring (Input Monitoring). */
+  | "needs-permission"
+  /** A lone typing key (letter, digit, punctuation) would stop typing in every app. */
+  | "single-key";
+
+export interface DesktopSummonRegistrationEntry {
+  readonly target: DesktopSummonShortcutTarget;
+  readonly shortcut: string;
+  readonly accelerator: string | null;
+  readonly registered: boolean;
+  readonly issue?: DesktopSummonRegistrationIssue;
+  /** Human label of the conflicting target when `issue === "duplicate"`. */
+  readonly conflictWith?: string;
+}
+
+export interface DesktopSummonMetrics {
+  readonly lastOpenMs: number | null;
+  readonly avgOpenMs: number | null;
+  readonly sampleCount: number;
+}
+
+export interface DesktopSummonPermissions {
+  readonly screen: "granted" | "denied" | "restricted" | "not-determined" | "unknown";
+  readonly microphone: "granted" | "denied" | "restricted" | "not-determined" | "unknown";
+  readonly accessibility?: "granted" | "denied" | "unknown";
+  /**
+   * macOS keyboard monitoring (Input Monitoring): key-up for hold-to-talk and lone-modifier
+   * hotkeys. "unavailable" when the native key helper could not start on this Mac.
+   */
+  readonly inputMonitoring?: "granted" | "denied" | "unknown" | "unavailable";
+  /** Actual app name shown in macOS System Settings Privacy lists ("Electron" in unpackaged dev/test builds, "Uno Work" when packaged). */
+  readonly appNameForPermissions?: string;
+}
+
+export interface DesktopAxNode {
+  readonly role: string;
+  readonly name: string;
+  readonly value?: string;
+  readonly path: string;
+}
+
+export interface DesktopFrontmostAppInfo {
+  readonly appName: string;
+  readonly windowTitle: string;
+  readonly axTree?: readonly DesktopAxNode[];
+  readonly capturedAt: string;
+}
+
+export type DesktopComputerAction =
+  | {
+      readonly type: "open_app";
+      readonly app: string;
+      readonly confirm?: boolean;
+      readonly reason?: string;
+    }
+  | {
+      readonly type: "open_url";
+      readonly url: string;
+      readonly confirm?: boolean;
+      readonly reason?: string;
+    }
+  | {
+      readonly type: "focus_window";
+      readonly app: string;
+      readonly target?: string;
+      readonly confirm?: boolean;
+      readonly reason?: string;
+    }
+  | {
+      readonly type: "type_text";
+      readonly text: string;
+      readonly app?: string;
+      readonly confirm?: boolean;
+      readonly reason?: string;
+    }
+  | {
+      readonly type: "press_key";
+      readonly key: string;
+      readonly modifiers?: readonly ("command" | "shift" | "option" | "control")[];
+      readonly app?: string;
+      readonly confirm?: boolean;
+      readonly reason?: string;
+    }
+  | {
+      readonly type: "click_element";
+      readonly target: string;
+      readonly role?: string;
+      readonly app?: string;
+      readonly confirm?: boolean;
+      readonly reason?: string;
+    }
+  | {
+      readonly type: "highlight_element";
+      /** AX element name/label to highlight in `app` without clicking (optional if `rect` is given). */
+      readonly target?: string;
+      /** Explicit screen coordinates `{ x, y, width, height }` to highlight with a glass ring. */
+      readonly rect?: {
+        readonly x: number;
+        readonly y: number;
+        readonly width: number;
+        readonly height: number;
+      };
+      /** Callout text displayed in the translucent glass badge next to the ring. */
+      readonly label?: string;
+      readonly app?: string;
+      /** Auto-dismiss timeout in milliseconds (default ~8000). */
+      readonly durationMs?: number;
+      readonly confirm?: boolean;
+      readonly reason?: string;
+    }
+  | {
+      readonly type: "clear_annotations";
+      readonly confirm?: boolean;
+      readonly reason?: string;
+    }
+  | {
+      readonly type: "run_shell";
+      readonly command: string;
+      readonly cwd?: string;
+      readonly confirm?: boolean;
+      readonly reason?: string;
+    };
+
+/** How a computer action was approved; never part of the action the model sends. */
+export interface DesktopComputerActionOptions {
+  readonly userConfirmed?: boolean;
+}
+
+export interface DesktopComputerPlan {
+  readonly planId: string;
+  readonly app?: string;
+  readonly goal?: string;
+  /** True when executing these steps completes the user's goal without another observe-plan round. */
+  readonly done?: boolean;
+  readonly steps: readonly DesktopComputerAction[];
+}
+
+export interface DesktopJarvisTelemetryEntry {
+  readonly commandId: string;
+  readonly inputKind: "text" | "voice" | "screen" | "voice+screen";
+  readonly directiveKind?:
+    | "answer"
+    | "delegate"
+    | "action"
+    | "plan"
+    | "open_work"
+    | "visual"
+    | "error";
+  readonly model?: string;
+  readonly keydownMs?: number | null;
+  readonly keyupMs?: number | null;
+  readonly sttMs?: number | null;
+  readonly transcriptFinalMs?: number | null;
+  readonly firstTokenMs?: number | null;
+  readonly firstTextPaintedMs?: number | null;
+  readonly firstAudioMs?: number | null;
+  readonly planReceivedMs?: number | null;
+  readonly stepDoneMs?: readonly number[];
+  readonly loopRounds?: number;
+  readonly totalMs?: number | null;
+  readonly createdAt: string;
+  /** App command / dictation timings (`appCommands/voiceMetrics.ts`), no words. */
+  readonly voice?: Readonly<Record<string, unknown>>;
+}
+
+export type DesktopComputerActionResult =
+  | {
+      readonly ok: true;
+      readonly summary: string;
+      readonly app?: string;
+      readonly target?: string;
+      /** Compact trimmed output (e.g. stdout/stderr from `run_shell`). */
+      readonly output?: string;
+      readonly durationMs: number;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: "permission-denied" | "cancelled" | "not-found" | "unsupported" | "failed";
+      readonly permission?: "accessibility" | "screen";
+      readonly message: string;
+    };
+
+export interface DesktopSummonState {
+  readonly shortcuts: DesktopSummonShortcutsConfig;
+  readonly registrations: readonly DesktopSummonRegistrationEntry[];
+  readonly metrics: DesktopSummonMetrics;
+  readonly permissions: DesktopSummonPermissions;
+  /**
+   * Native macOS key monitor: "listen-tap" (key-up + lone modifiers work), "no-permission"
+   * (helper runs, keyboard monitoring not allowed yet), "fallback" (helper unavailable:
+   * combos only, tap to start / tap again to send). Old builds reported the other values.
+   */
+  readonly nativeHotkeyStatus?:
+    | "listen-tap"
+    | "no-permission"
+    | "fallback"
+    | "active-tap"
+    | "global-monitor";
+  /** Active voice reply provider diagnostics (never contains secrets). */
+  readonly ttsStatus?: {
+    readonly preferredProvider: DesktopTtsProviderId;
+    readonly activeProvider: "elevenlabs" | "system";
+    readonly elevenLabsConfigured: boolean;
+    readonly voiceId: string;
+  };
+  /** True only when a stage/debug build is explicitly pointed at a local dev bots server. */
+  readonly localBotsMode?: boolean;
+}
+
+export type DesktopSummonOpenMode = "type" | "voice" | "screen";
+
+export type DesktopSummonEvent =
+  | {
+      readonly type: "open";
+      readonly mode: DesktopSummonOpenMode;
+      readonly botId?: string | null;
+      readonly triggeredAtMs: number;
+      /** Electron accelerator modifiers that triggered the open (for push-to-talk release detection). */
+      readonly triggerKey?: string;
+      /** True when a shortcut opened in smart tap/hold mode: quick tap types, holding starts voice push-to-talk. */
+      readonly holdToTalkArmed?: boolean;
+    }
+  | { readonly type: "hide" }
+  | { readonly type: "ptt-key-up"; readonly key: string }
+  | {
+      readonly type: "ptt-start";
+      readonly triggeredAtMs: number;
+      readonly botId?: string | null;
+      /**
+       * The bar stays hidden for now (a lone modifier like Right ⌘ may still turn into ⌘C):
+       * start the microphone only; an `open` follows once the press is clean, else `ptt-cancel`.
+       */
+      readonly deferReveal?: boolean;
+    }
+  | { readonly type: "ptt-hands-free" }
+  | { readonly type: "ptt-release" }
+  /** Drop the take silently (the hotkey turned out to be part of another shortcut). */
+  | { readonly type: "ptt-cancel" }
+  | { readonly type: "stt-partial"; readonly text: string }
+  | { readonly type: "tts-audio"; readonly chunk: DesktopTtsAudioChunkEvent }
+  | { readonly type: "tts-stop" };
+
+/**
+ * A bot hotkey pressed while the main Uno Work window is focused: the desktop shell drives
+ * dictation in that bot's chat instead of opening the Quick Bar. `botId: null` = the chat
+ * that is open now (or the last bot).
+ */
+export interface DesktopWorkDictationCommand {
+  readonly action: "start" | "send" | "cancel" | "retarget" | "focus" | "hands-free";
+  readonly botId: string | null;
+  readonly ts: number;
+}
+
+export type DesktopSummonPermissionKind =
+  | "screen"
+  | "microphone"
+  | "accessibility"
+  | "input-monitoring";
+
+export type DesktopSummonCaptureMode = "window" | "screen";
+
+export type DesktopSummonCaptureResult =
+  | {
+      readonly ok: true;
+      readonly mode: DesktopSummonCaptureMode;
+      readonly sourceTitle: string;
+      readonly width: number;
+      readonly height: number;
+      readonly mimeType: "image/jpeg";
+      readonly imageBase64: string;
+      readonly capturedAt: string;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: "permission-denied" | "no-source" | "failed";
+      readonly message: string;
+    };
+
+export interface DesktopSummonVisualPayload {
+  readonly id: string;
+  readonly botId: string;
+  readonly kind: "image" | "html" | "diagram";
+  readonly title: string;
+  readonly prompt?: string;
+  readonly imageUrl?: string;
+  readonly html?: string;
+  readonly openWork?: boolean;
+  readonly focus?: "chat" | "panel";
+  readonly createdAt: string;
+}
+
+/** An exact spoken command the Quick Bar recognised; the main window runs it (spec §4.8). */
+export interface DesktopAppCommandRequest {
+  /** An `AppCommandId` from `@t3tools/shared/appCommands`. */
+  readonly id: string;
+  readonly args: Readonly<Record<string, unknown>>;
+  readonly phrase: string;
+  readonly botId: string | null;
+  /** Bring Uno Work to the front once the command ran (places, documents). */
+  readonly reveal: boolean;
+  /** The quick bar's brain called it: the phrase is already the brain's, don't pass it on again. */
+  readonly fromBrain?: boolean;
+}
+
+export type DesktopAppCommandResult =
+  | { readonly ok: true; readonly summary: string }
+  | {
+      readonly ok: false;
+      /** `no-handler`: nothing on screen runs it now, the phrase goes to the brain. */
+      readonly reason: "no-handler" | "failed" | "timeout" | "no-window";
+      readonly message?: string;
+    };
+
+export interface DesktopSummonBridge {
+  getState: () => Promise<DesktopSummonState>;
+  setShortcuts: (config: DesktopSummonShortcutsConfig) => Promise<DesktopSummonState>;
+  open: (options?: {
+    readonly botId?: string | null;
+    readonly mode?: DesktopSummonOpenMode;
+  }) => Promise<void>;
+  hide: () => Promise<void>;
+  resize: (input: { readonly height: number; readonly width?: number }) => Promise<void>;
+  setPinned: (pinned: boolean) => Promise<void>;
+  setListening?: (listening: boolean) => Promise<void>;
+  openInMainWindow: (
+    botId: string,
+    options?: { readonly focus?: "chat" | "panel"; readonly keepOverlayOpen?: boolean },
+  ) => Promise<void>;
+  showVisualInMainWindow?: (payload: DesktopSummonVisualPayload) => Promise<void>;
+  /** Quick Bar: run an exact command in the Uno Work window, without a model. */
+  runAppCommandInMain?: (request: DesktopAppCommandRequest) => Promise<DesktopAppCommandResult>;
+  clearAnnotations?: () => Promise<void>;
+  openSettings?: (section?: string) => Promise<void>;
+  notifyBotUpdated: (botId: string) => Promise<void>;
+  captureScreen: (mode?: DesktopSummonCaptureMode) => Promise<DesktopSummonCaptureResult>;
+  openPermissionSettings: (kind: DesktopSummonPermissionKind) => Promise<boolean>;
+  getFrontmostApp?: () => Promise<DesktopFrontmostAppInfo | null>;
+  /**
+   * `userConfirmed` is set only by the pill's Run tap / Enter on the waiting step,
+   * never from model output: the main process then skips its own macOS dialog for
+   * that one command (it still checks the tap was a real input in the pill).
+   */
+  executeComputerAction?: (
+    action: DesktopComputerAction,
+    options?: DesktopComputerActionOptions,
+  ) => Promise<DesktopComputerActionResult>;
+  cancelComputerAction?: () => Promise<void>;
+  speak?: (text: string) => Promise<boolean>;
+  speakStreamStart?: () => Promise<string>;
+  speakStreamDelta?: (input: {
+    readonly sessionId: string;
+    readonly delta: string;
+  }) => Promise<void>;
+  speakStreamFinish?: (sessionId: string) => Promise<void>;
+  stopSpeaking?: () => Promise<void>;
+  logTelemetry?: (entry: DesktopJarvisTelemetryEntry) => Promise<void>;
+  reportReadyMetric: (openMs: number) => Promise<void>;
+  onEvent: (listener: (event: DesktopSummonEvent) => void) => () => void;
+  /** Main window listener: the Quick Bar asked to focus a bot conversation. */
+  onOpenBotInMain: (listener: (botId: string) => void) => () => void;
+  /** Main window listener: the Quick Bar pushed a live image/HTML/diagram visual for a bot. */
+  onShowVisualInMain?: (listener: (payload: DesktopSummonVisualPayload) => void) => () => void;
+  /** Main window listener: run an exact command from the Quick Bar and answer with its result. */
+  onAppCommand?: (
+    listener: (
+      request: DesktopAppCommandRequest,
+      /**
+       * Call before running: true = the pill now waits for this window and will not give
+       * the phrase to the brain; false = too late, the pill gave up — do not run it.
+       */
+      accept: () => boolean,
+    ) => Promise<DesktopAppCommandResult>,
+  ) => () => void;
+  /** Main window listener: the Quick Bar sent a message to a bot (refresh stream). */
+  onBotUpdated: (listener: (botId: string) => void) => () => void;
+  /** Main window listener: a bot hotkey while Uno Work is focused (dictate in that chat). */
+  onWorkDictation?: (listener: (command: DesktopWorkDictationCommand) => void) => () => void;
+}
+
 export interface DesktopBridge {
+  /** Global Quick Bar overlay & shortcuts (Work 2.0). */
+  summon?: DesktopSummonBridge;
   /** Absent before the computers lifecycle wave (0.0.180). */
   connectHelper?: DesktopConnectHelperBridge;
   /** Absent in desktop builds before 0.0.70. */
@@ -841,6 +1283,12 @@ export interface DesktopBridge {
    * listener also gets a link that arrived before the window was ready.
    */
   onPromptLink: (listener: (appPath: string) => void) => () => void;
+  /**
+   * Fired on `before-quit` right before the desktop shell stops the local
+   * backend. Listeners should flush any pending unsaved editor drafts and
+   * resolve; the shell waits up to 1.5s before exiting.
+   */
+  onFlushUnsavedDrafts?: (listener: () => void | Promise<void>) => () => void;
 }
 
 export type UnoCodeInstallPhase =
@@ -937,7 +1385,7 @@ export interface LocalApi {
     packUnoVideoDigest: (input: VideoContextPackInput) => Promise<VideoContextPack>;
     /** Dictation: audio is transcribed server-side via the Uno Gateway. */
     transcribeAudio: (input: UnoTranscribeAudioInput) => Promise<UnoTranscribeAudioResult>;
-    /** Live dictation: real-time word-by-word stream via Uno Gateway WebSocket. */
+    /** Live streaming dictation (`elevenlabs/scribe-v3-live`) via Uno Gateway or OpenRouter realtime WS. */
     streamTranscribeAudio: (
       input: UnoTranscribeStreamSessionInput,
       onEvent: (event: UnoTranscribeStreamEvent) => void,
@@ -946,6 +1394,12 @@ export interface LocalApi {
     stopTranscribeAudioStream: (input: UnoTranscribeStreamStopInput) => Promise<void>;
     /** Loom Work: a staged screen recording watched by the gateway (speech + screen). */
     describeVideo: (input: UnoDescribeVideoInput) => Promise<UnoDescribeVideoResult>;
+    /** Quick Bar: a single captured screen/window frame described by the gateway. */
+    describeScreen?: (input: UnoDescribeScreenInput) => Promise<UnoDescribeScreenResult>;
+    /** Quick Bar: native audio + screen perception in a single multimodal call (falls back if unavailable). */
+    perceiveMultimodal?: (
+      input: UnoPerceiveMultimodalInput,
+    ) => Promise<UnoPerceiveMultimodalResult>;
   };
   /**
    * Credentials vault. Website logins managed from Settings instead of being
