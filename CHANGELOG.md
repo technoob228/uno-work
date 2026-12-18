@@ -8,6 +8,14 @@
 
 ---
 
+## v0.0.213 — 2026-12-18
+
+- **Share with specific people.** A site, a report or an Uno Drive link can now be open only to the people you name: a list of email addresses, a company domain (`@acme.com`), or both. They sign in with their email and a one-time code (or Google). No Uno account or payment is needed; signing in creates a free account.
+  - **The agent does it for you.** Say who should see the page ("share it with ana@acme.com", "everyone at Acme") and the agent publishes it for those people instead of setting a password. New in the tools: people lists in `site_publish`, `report_publish` and `drive_share_link`, and `site_set_access` to see, add or remove people later. Adding a person to a page that is already restricted, sharing with a whole domain, and opening a page to everyone always ask you first.
+  - **In the interface.** "Only specific people" in the share windows for Drive and files; a People badge and a "Who can open" dialog in Sites.
+  - A public mail domain (gmail.com and the like) can't be used as a company domain: list the addresses instead. Uno sends no invitations: you send the link yourself.
+  - Not yet: editing a document together for a list of people. Edit links for Office files work as before.
+
 ## v0.0.212 — 2026-12-17
 
 - **Projects that live in the cloud** (turning on account by account; everywhere else nothing changes):
