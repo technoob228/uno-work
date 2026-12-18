@@ -8,12 +8,18 @@ import { resolveDesktopAppBranding } from "./appBranding.ts";
 import { readDesktopSettings, writeDesktopSettings } from "./desktopSettings.ts";
 import {
   configureUno2Switch,
+  createUno2EligibilityChecker,
   createUno2RuntimeGate,
   createUno2Switch,
   isUno2Enabled,
   onUno2EnabledChange,
   readUno2EnabledFromFile,
+  readUno2StateFromFile,
+  resolveDesktopMainWindowUrl,
+  resolveDesktopStaticDirs,
+  resolveDesktopSummonBaseUrl,
   resolveUno2DisplayNameOverride,
+  selectDesktopStaticRoot,
   setUno2Enabled,
   type Uno2SummonLifecycle,
 } from "./uno2Switch.ts";
@@ -285,5 +291,219 @@ describe("createUno2RuntimeGate", () => {
 
     gate.dispose();
     expect(summonSpy.dispose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("first-enable tracking", () => {
+  it("marks firstEnablePending only on the first switch-on and survives writeDesktopSettings", () => {
+    const settingsPath = makeSettingsPath();
+    const sw = createUno2Switch(settingsPath);
+    expect(sw.getState()).toEqual({ enabled: false, firstEnablePending: false });
+
+    sw.setUno2Enabled(true);
+    expect(sw.getState()).toEqual({ enabled: true, firstEnablePending: true });
+    expect(readUno2StateFromFile(settingsPath)).toEqual({
+      enabled: true,
+      hasEverBeenEnabled: true,
+      firstEnablePending: true,
+    });
+
+    // Release settings writes preserve first-enable fields.
+    writeDesktopSettings(settingsPath, {
+      serverExposureMode: "local-only",
+      tailscaleServeEnabled: false,
+      tailscaleServePort: 443,
+      updateChannel: "latest",
+      updateChannelConfiguredByUser: false,
+    });
+    expect(readUno2StateFromFile(settingsPath)).toEqual({
+      enabled: true,
+      hasEverBeenEnabled: true,
+      firstEnablePending: true,
+    });
+
+    sw.acknowledgeFirstEnable();
+    expect(sw.getState()).toEqual({ enabled: true, firstEnablePending: false });
+
+    // Turning off and on a second time does not re-trigger firstEnablePending.
+    sw.setUno2Enabled(false);
+    expect(sw.getState()).toEqual({ enabled: false, firstEnablePending: false });
+    sw.setUno2Enabled(true);
+    expect(sw.getState()).toEqual({ enabled: true, firstEnablePending: false });
+  });
+});
+
+describe("desktop static directory and URL selection", () => {
+  it("resolves both bundled client and client2 directories with web/web2 fallbacks", () => {
+    const root = FS.mkdtempSync(Path.join(OS.tmpdir(), "uno2-static-dirs-"));
+    tempDirs.push(root);
+
+    FS.mkdirSync(Path.join(root, "apps/web/dist"), { recursive: true });
+    FS.writeFileSync(Path.join(root, "apps/web/dist/index.html"), "web");
+    FS.mkdirSync(Path.join(root, "apps/web2/dist"), { recursive: true });
+    FS.writeFileSync(Path.join(root, "apps/web2/dist/index.html"), "web2");
+    expect(resolveDesktopStaticDirs(root)).toEqual({
+      classic: Path.join(root, "apps/web/dist"),
+      uno2: Path.join(root, "apps/web2/dist"),
+    });
+
+    // Bundled server dist/client and dist/client2 take precedence.
+    FS.mkdirSync(Path.join(root, "apps/server/dist/client"), { recursive: true });
+    FS.writeFileSync(Path.join(root, "apps/server/dist/client/index.html"), "client");
+    FS.mkdirSync(Path.join(root, "apps/server/dist/client2"), { recursive: true });
+    FS.writeFileSync(Path.join(root, "apps/server/dist/client2/index.html"), "client2");
+    expect(resolveDesktopStaticDirs(root)).toEqual({
+      classic: Path.join(root, "apps/server/dist/client"),
+      uno2: Path.join(root, "apps/server/dist/client2"),
+    });
+  });
+
+  it("selects static roots cleanly and separates /assets/ from /assets2/", () => {
+    const classicRoot = "/app/dist/client";
+    const uno2Root = "/app/dist/client2";
+
+    expect(
+      selectDesktopStaticRoot({
+        requestUrl: "t3://app/",
+        uno2Enabled: false,
+        classicRoot,
+        uno2Root,
+      }),
+    ).toBe(classicRoot);
+
+    expect(
+      selectDesktopStaticRoot({
+        requestUrl: "t3://app/",
+        uno2Enabled: true,
+        classicRoot,
+        uno2Root,
+      }),
+    ).toBe(uno2Root);
+
+    expect(
+      selectDesktopStaticRoot({
+        requestUrl: "t3://app/assets/main-AAAA1111.js",
+        uno2Enabled: true,
+        classicRoot,
+        uno2Root,
+      }),
+    ).toBe(classicRoot);
+
+    expect(
+      selectDesktopStaticRoot({
+        requestUrl: "t3://app/assets2/main-BBBB2222.js",
+        uno2Enabled: false,
+        classicRoot,
+        uno2Root,
+      }),
+    ).toBe(uno2Root);
+
+    expect(
+      selectDesktopStaticRoot({
+        requestUrl: "t3://app/?uno2=1",
+        uno2Enabled: false,
+        classicRoot,
+        uno2Root,
+      }),
+    ).toBe(uno2Root);
+  });
+
+  it("resolves main window URLs (release untouched when off) and always points summon to 2.0", () => {
+    expect(
+      resolveDesktopMainWindowUrl({
+        isDevelopment: false,
+        uno2Enabled: false,
+        firstEnablePending: false,
+        backendHttpUrl: "http://127.0.0.1:3773",
+      }),
+    ).toBe("http://127.0.0.1:3773");
+
+    expect(
+      resolveDesktopMainWindowUrl({
+        isDevelopment: false,
+        uno2Enabled: true,
+        firstEnablePending: true,
+        backendHttpUrl: "http://127.0.0.1:3773",
+      }),
+    ).toBe("http://127.0.0.1:3773/?uno2=1&uno2First=1");
+
+    expect(
+      resolveDesktopMainWindowUrl({
+        isDevelopment: false,
+        uno2Enabled: true,
+        firstEnablePending: false,
+        backendHttpUrl: "http://127.0.0.1:3773",
+      }),
+    ).toBe("http://127.0.0.1:3773/?uno2=1");
+
+    expect(
+      resolveDesktopSummonBaseUrl({
+        isDevelopment: false,
+        backendHttpUrl: "http://127.0.0.1:3773",
+      }),
+    ).toBe("http://127.0.0.1:3773/?uno2=1");
+  });
+});
+
+describe("createUno2EligibilityChecker", () => {
+  it("returns false when not signed in and never probes the console", async () => {
+    const requestAccount = vi.fn(async () => ({ status: 200, body: { ok: true } }));
+    const checker = createUno2EligibilityChecker({
+      env: {},
+      getAccountStatus: () => ({ signedIn: false, email: null }),
+      requestAccount,
+    });
+
+    expect(await checker.check()).toBe(false);
+    expect(requestAccount).not.toHaveBeenCalled();
+  });
+
+  it("caches console 404 (not allowed) and 200 (allowed) for the session and resets on sign-in change", async () => {
+    let status = 404;
+    const requestAccount = vi.fn(async () => ({ status, body: {} }));
+    const checker = createUno2EligibilityChecker({
+      env: {},
+      getAccountStatus: () => ({ signedIn: true, email: "user@example.com" }),
+      requestAccount,
+    });
+
+    expect(await checker.check()).toBe(false);
+    expect(await checker.check()).toBe(false);
+    expect(requestAccount).toHaveBeenCalledTimes(1);
+
+    // After sign-in/sign-out reset, probes again and caches allowed=true.
+    checker.reset();
+    status = 200;
+    expect(await checker.check()).toBe(true);
+    expect(await checker.check()).toBe(true);
+    expect(requestAccount).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not cache transient local network failures (BOTS_UNAVAILABLE)", async () => {
+    const requestAccount = vi
+      .fn()
+      .mockResolvedValueOnce({ status: 503, body: { error: "BOTS_UNAVAILABLE" } })
+      .mockResolvedValueOnce({ status: 200, body: { ok: true } });
+    const checker = createUno2EligibilityChecker({
+      env: {},
+      getAccountStatus: () => ({ signedIn: true, email: "user@example.com" }),
+      requestAccount,
+    });
+
+    expect(await checker.check()).toBe(false);
+    expect(await checker.check()).toBe(true);
+    expect(requestAccount).toHaveBeenCalledTimes(2);
+  });
+
+  it("forces eligibility when UNO_WORK_ALLOW_UNO2=1 is set in env", async () => {
+    const requestAccount = vi.fn(async () => ({ status: 404, body: {} }));
+    const checker = createUno2EligibilityChecker({
+      env: { UNO_WORK_ALLOW_UNO2: "1" },
+      getAccountStatus: () => ({ signedIn: false, email: null }),
+      requestAccount,
+    });
+
+    expect(await checker.check()).toBe(true);
+    expect(requestAccount).not.toHaveBeenCalled();
   });
 });

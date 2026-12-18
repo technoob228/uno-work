@@ -120,23 +120,29 @@ export function writeDesktopSettings(settingsPath: string, settings: DesktopSett
   const directory = Path.dirname(settingsPath);
   const tempPath = `${settingsPath}.${process.pid}.${Date.now()}.tmp`;
   FS.mkdirSync(directory, { recursive: true });
-  let preservedUno2Enabled: boolean | undefined;
+  let preservedUno2Fields: Record<string, boolean> = {};
   try {
     if (FS.existsSync(settingsPath)) {
       const parsed = JSON.parse(FS.readFileSync(settingsPath, "utf8")) as {
         readonly uno2Enabled?: unknown;
+        readonly uno2HasEverBeenEnabled?: unknown;
+        readonly uno2FirstEnablePending?: unknown;
       };
       if (typeof parsed?.uno2Enabled === "boolean") {
-        preservedUno2Enabled = parsed.uno2Enabled;
+        preservedUno2Fields.uno2Enabled = parsed.uno2Enabled;
+      }
+      if (typeof parsed?.uno2HasEverBeenEnabled === "boolean") {
+        preservedUno2Fields.uno2HasEverBeenEnabled = parsed.uno2HasEverBeenEnabled;
+      }
+      if (typeof parsed?.uno2FirstEnablePending === "boolean") {
+        preservedUno2Fields.uno2FirstEnablePending = parsed.uno2FirstEnablePending;
       }
     }
   } catch {
     // ignore corrupt existing file
   }
   const payload =
-    preservedUno2Enabled === undefined
-      ? settings
-      : { ...settings, uno2Enabled: preservedUno2Enabled };
+    Object.keys(preservedUno2Fields).length === 0 ? settings : { ...settings, ...preservedUno2Fields };
   FS.writeFileSync(tempPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
   FS.renameSync(tempPath, settingsPath);
 }

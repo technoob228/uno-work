@@ -165,10 +165,18 @@ import {
 } from "./quitDraftFlush.ts";
 import {
   configureUno2Switch,
+  createUno2EligibilityChecker,
   createUno2RuntimeGate,
+  resolveDesktopMainWindowUrl,
+  resolveDesktopStaticDirs,
+  resolveDesktopSummonBaseUrl,
   resolveUno2DisplayNameOverride,
+  selectDesktopStaticRoot,
+  UNO2_ACK_FIRST_ENABLE_CHANNEL,
   UNO2_CHANGED_CHANNEL,
+  UNO2_GET_ELIGIBILITY_CHANNEL,
   UNO2_GET_ENABLED_CHANNEL,
+  UNO2_GET_STATE_CHANNEL,
   UNO2_SET_ENABLED_CHANNEL,
 } from "./uno2Switch.ts";
 
@@ -295,13 +303,44 @@ const DESKTOP_IDENTITY = resolveDesktopIdentity({
 const BASE_DIR = DESKTOP_IDENTITY.baseDir;
 const STATE_DIR = Path.join(BASE_DIR, "userdata");
 const DESKTOP_SETTINGS_PATH = Path.join(STATE_DIR, "desktop-settings.json");
+function resolveMainWindowTargetUrl(): string {
+  const state = uno2Runtime.getState();
+  return resolveDesktopMainWindowUrl({
+    isDevelopment,
+    uno2Enabled: state.enabled,
+    firstEnablePending: state.firstEnablePending,
+    backendHttpUrl,
+    devServerUrl: isDevelopment ? resolveDesktopDevServerUrl() : undefined,
+    devServerUrl2: process.env.VITE_DEV_SERVER_URL_2?.trim(),
+  });
+}
+
+function reloadMainWindowForUno2Switch(): void {
+  const win = getNonSummonWindow();
+  if (!win || win.isDestroyed()) return;
+  const targetUrl = resolveMainWindowTargetUrl();
+  if (!targetUrl) return;
+  void win.loadURL(targetUrl).catch((error) => {
+    console.error("[desktop] failed to reload main window after Uno 2.0 switch", {
+      targetUrl,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  });
+}
+
 const uno2Switch = configureUno2Switch(DESKTOP_SETTINGS_PATH);
 const uno2Runtime = createUno2RuntimeGate<SummonController>({
   switchController: uno2Switch,
   createSummonController: () =>
     createSummonController({
       preloadPath: Path.join(__dirname, "preload.cjs"),
-      getAppBaseUrl: () => (isDevelopment ? resolveDesktopDevServerUrl() : backendHttpUrl || null),
+      getAppBaseUrl: () =>
+        resolveDesktopSummonBaseUrl({
+          isDevelopment,
+          backendHttpUrl,
+          devServerUrl: isDevelopment ? resolveDesktopDevServerUrl() : undefined,
+          devServerUrl2: process.env.VITE_DEV_SERVER_URL_2?.trim(),
+        }),
       getMainWindow: () => getNonSummonWindow(),
       revealMainWindow: (win) => revealWindow(win),
       openSettingsInMainWindow: (section) => {
@@ -329,6 +368,9 @@ const uno2Runtime = createUno2RuntimeGate<SummonController>({
         win.webContents.send(UNO2_CHANGED_CHANNEL, enabled);
       }
     }
+    setImmediate(() => {
+      reloadMainWindowForUno2Switch();
+    });
   },
   getBackendThreadpoolSize: () => process.env.UV_THREADPOOL_SIZE ?? "16",
 });
@@ -1169,19 +1211,11 @@ function resolveBackendCwd(): string {
 }
 
 function resolveDesktopStaticDir(): string | null {
-  const appRoot = resolveAppRoot();
-  const candidates = [
-    Path.join(appRoot, "apps/server/dist/client"),
-    Path.join(appRoot, "apps/web/dist"),
-  ];
+  return resolveDesktopStaticDirs(resolveAppRoot()).classic;
+}
 
-  for (const candidate of candidates) {
-    if (FS.existsSync(Path.join(candidate, "index.html"))) {
-      return candidate;
-    }
-  }
-
-  return null;
+function resolveDesktopStaticDir2(): string | null {
+  return resolveDesktopStaticDirs(resolveAppRoot()).uno2;
 }
 
 function resolveDesktopStaticPath(staticRoot: string, requestUrl: string): string {
@@ -1241,16 +1275,28 @@ function registerDesktopProtocol(): void {
     );
   }
 
-  const staticRootResolved = Path.resolve(staticRoot);
-  const staticRootPrefix = `${staticRootResolved}${Path.sep}`;
-  const fallbackIndex = Path.join(staticRootResolved, "index.html");
+  const classicRootResolved = Path.resolve(staticRoot);
+  const uno2Root = resolveDesktopStaticDir2();
+  const uno2RootResolved = uno2Root ? Path.resolve(uno2Root) : null;
 
   protocol.registerFileProtocol(DESKTOP_SCHEME, (request, callback) => {
+    const selectedRoot = selectDesktopStaticRoot({
+      requestUrl: request.url,
+      uno2Enabled: uno2Runtime.isEnabled(),
+      classicRoot: classicRootResolved,
+      uno2Root: uno2RootResolved,
+    });
+    if (!selectedRoot) {
+      callback({ error: -6 });
+      return;
+    }
+    const rootPrefix = `${selectedRoot}${Path.sep}`;
+    const fallbackIndex = Path.join(selectedRoot, "index.html");
     try {
-      const candidate = resolveDesktopStaticPath(staticRootResolved, request.url);
+      const candidate = resolveDesktopStaticPath(selectedRoot, request.url);
       const resolvedCandidate = Path.resolve(candidate);
       const isInRoot =
-        resolvedCandidate === fallbackIndex || resolvedCandidate.startsWith(staticRootPrefix);
+        resolvedCandidate === fallbackIndex || resolvedCandidate.startsWith(rootPrefix);
       const isAssetRequest = isStaticAssetRequest(request.url);
 
       if (!isInRoot || !FS.existsSync(resolvedCandidate)) {
@@ -2231,11 +2277,18 @@ function registerIpcHandlers(): void {
     ...(localBotsUrl ? { localBotsUrl } : {}),
     ...(localBotsKey ? { localBotsKey } : {}),
   });
+  const uno2Eligibility = createUno2EligibilityChecker({
+    env: process.env,
+    getAccountStatus: () => unoAccount.status(),
+    requestAccount: (req) => unoAccount.request(req),
+    hasUno2Bundle: () => isDevelopment || resolveDesktopStaticDir2() !== null,
+  });
   ipcMain.removeHandler(UNO_ACCOUNT_STATUS_CHANNEL);
   handleTrustedIpc(UNO_ACCOUNT_STATUS_CHANNEL, async () => unoAccount.status());
   ipcMain.removeHandler(UNO_ACCOUNT_SIGN_IN_CHANNEL);
   handleTrustedIpc(UNO_ACCOUNT_SIGN_IN_CHANNEL, async () => {
     const status = await unoAccount.signIn();
+    uno2Eligibility.reset();
     const window = getNonSummonWindow();
     if (window) {
       revealWindow(window);
@@ -2243,7 +2296,11 @@ function registerIpcHandlers(): void {
     return status;
   });
   ipcMain.removeHandler(UNO_ACCOUNT_SIGN_OUT_CHANNEL);
-  handleTrustedIpc(UNO_ACCOUNT_SIGN_OUT_CHANNEL, async () => unoAccount.signOut());
+  handleTrustedIpc(UNO_ACCOUNT_SIGN_OUT_CHANNEL, async () => {
+    const status = await unoAccount.signOut();
+    uno2Eligibility.reset();
+    return status;
+  });
   ipcMain.removeHandler(UNO_ACCOUNT_REQUEST_CHANNEL);
   handleTrustedIpc(UNO_ACCOUNT_REQUEST_CHANNEL, async (_event, raw: unknown) => {
     const input = raw as {
@@ -2716,6 +2773,17 @@ function registerIpcHandlers(): void {
   handleTrustedIpc(UNO2_SET_ENABLED_CHANNEL, async (_event, rawEnabled: unknown) =>
     uno2Runtime.setEnabled(rawEnabled === true),
   );
+
+  ipcMain.removeHandler(UNO2_GET_STATE_CHANNEL);
+  handleTrustedIpc(UNO2_GET_STATE_CHANNEL, async () => uno2Runtime.getState());
+
+  ipcMain.removeHandler(UNO2_GET_ELIGIBILITY_CHANNEL);
+  handleTrustedIpc(UNO2_GET_ELIGIBILITY_CHANNEL, async () => uno2Eligibility.check());
+
+  ipcMain.removeHandler(UNO2_ACK_FIRST_ENABLE_CHANNEL);
+  handleTrustedIpc(UNO2_ACK_FIRST_ENABLE_CHANNEL, async () => {
+    uno2Runtime.acknowledgeFirstEnable();
+  });
 
   ipcMain.removeHandler(SUMMON_GET_STATE_CHANNEL);
   handleTrustedIpc(SUMMON_GET_STATE_CHANNEL, async () => {
@@ -3667,15 +3735,15 @@ function createWindow(): BrowserWindow {
       if (window.isDestroyed()) {
         return;
       }
-      void window.loadURL(isDevelopment ? resolveDesktopDevServerUrl() : backendHttpUrl);
+      void window.loadURL(resolveMainWindowTargetUrl());
     }, RENDERER_RECOVERY_RELOAD_DELAY_MS);
   });
 
   if (isDevelopment) {
-    void window.loadURL(resolveDesktopDevServerUrl());
+    void window.loadURL(resolveMainWindowTargetUrl());
     window.webContents.openDevTools({ mode: "detach" });
   } else {
-    void window.loadURL(backendHttpUrl);
+    void window.loadURL(resolveMainWindowTargetUrl());
   }
 
   window.on("closed", () => {

@@ -6,8 +6,11 @@ import {
   FLUSH_UNSAVED_DRAFTS_CHANNEL,
 } from "./quitDraftFlush.ts";
 import {
+  UNO2_ACK_FIRST_ENABLE_CHANNEL,
   UNO2_CHANGED_CHANNEL,
+  UNO2_GET_ELIGIBILITY_CHANNEL,
   UNO2_GET_ENABLED_CHANNEL,
+  UNO2_GET_STATE_CHANNEL,
   UNO2_SET_ENABLED_CHANNEL,
 } from "./uno2Switch.ts";
 
@@ -151,6 +154,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   uno2: {
     getEnabled: () => ipcRenderer.invoke(UNO2_GET_ENABLED_CHANNEL),
     setEnabled: (enabled) => ipcRenderer.invoke(UNO2_SET_ENABLED_CHANNEL, enabled),
+    getState: () => ipcRenderer.invoke(UNO2_GET_STATE_CHANNEL),
+    getEligibility: () => ipcRenderer.invoke(UNO2_GET_ELIGIBILITY_CHANNEL),
+    acknowledgeFirstEnable: () => ipcRenderer.invoke(UNO2_ACK_FIRST_ENABLE_CHANNEL),
     onChanged: (listener) => {
       const wrappedListener = (_event: Electron.IpcRendererEvent, enabled: unknown) => {
         if (typeof enabled === "boolean") listener(enabled);

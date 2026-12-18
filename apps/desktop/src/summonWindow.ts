@@ -537,7 +537,13 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     const base = deps.getAppBaseUrl();
     if (!base) return null;
     // Desktop renderer uses TanStack Router hash history (`createHashHistory`).
-    return `${base.replace(/\/+$/, "")}/#/summon`;
+    try {
+      const url = new URL(base);
+      url.hash = "/summon";
+      return url.toString();
+    } catch {
+      return `${base.replace(/\/+$/, "")}/#/summon`;
+    }
   }
 
   function ensureWindow(): BrowserWindow | null {

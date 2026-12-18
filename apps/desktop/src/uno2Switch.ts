@@ -12,39 +12,73 @@
 import * as FS from "node:fs";
 import * as Path from "node:path";
 
+import type {
+  DesktopUno2State,
+  DesktopUnoAccountRequest,
+  DesktopUnoAccountResponse,
+  DesktopUnoAccountStatus,
+} from "@t3tools/contracts";
+import {
+  isUno2BotsProbeEligible,
+  isUno2ForceAllowedByEnv,
+  UNO2_DESKTOP_BOTS_PROBE_PATH,
+  UNO2_FIRST_ENABLE_QUERY_PARAM,
+} from "@t3tools/shared/uno2Eligibility";
+
 import type { DesktopFlavor } from "./desktopFlavor.ts";
 
 export const UNO2_ENABLED_SETTING_KEY = "uno2Enabled";
+export const UNO2_HAS_EVER_BEEN_ENABLED_KEY = "uno2HasEverBeenEnabled";
+export const UNO2_FIRST_ENABLE_PENDING_KEY = "uno2FirstEnablePending";
+
 export const UNO2_GET_ENABLED_CHANNEL = "desktop:uno2-get-enabled";
 export const UNO2_SET_ENABLED_CHANNEL = "desktop:uno2-set-enabled";
 export const UNO2_CHANGED_CHANNEL = "desktop:uno2-changed";
+export const UNO2_GET_STATE_CHANNEL = "desktop:uno2-get-state";
+export const UNO2_GET_ELIGIBILITY_CHANNEL = "desktop:uno2-get-eligibility";
+export const UNO2_ACK_FIRST_ENABLE_CHANNEL = "desktop:uno2-ack-first-enable";
 
 export type Uno2EnabledListener = (enabled: boolean) => void;
+
+export interface PersistedUno2State {
+  readonly enabled: boolean;
+  readonly hasEverBeenEnabled: boolean;
+  readonly firstEnablePending: boolean;
+}
 
 export interface Uno2SwitchController {
   readonly isUno2Enabled: () => boolean;
   readonly setUno2Enabled: (value: boolean) => boolean;
+  readonly getState: () => DesktopUno2State;
+  readonly acknowledgeFirstEnable: () => void;
   readonly onUno2EnabledChange: (listener: Uno2EnabledListener) => () => void;
   readonly reload: () => boolean;
 }
 
-export function readUno2EnabledFromFile(settingsPath: string): boolean {
+export function readUno2StateFromFile(settingsPath: string): PersistedUno2State {
   try {
     if (!FS.existsSync(settingsPath)) {
-      return false;
+      return { enabled: false, hasEverBeenEnabled: false, firstEnablePending: false };
     }
     const raw = FS.readFileSync(settingsPath, "utf8");
     const parsed = JSON.parse(raw) as Record<string, unknown> | null;
-    return (
-      parsed !== null && typeof parsed === "object" && parsed[UNO2_ENABLED_SETTING_KEY] === true
-    );
+    if (parsed === null || typeof parsed !== "object") {
+      return { enabled: false, hasEverBeenEnabled: false, firstEnablePending: false };
+    }
+    const enabled = parsed[UNO2_ENABLED_SETTING_KEY] === true;
+    const hasEverBeenEnabled = parsed[UNO2_HAS_EVER_BEEN_ENABLED_KEY] === true || enabled;
+    const firstEnablePending = parsed[UNO2_FIRST_ENABLE_PENDING_KEY] === true;
+    return { enabled, hasEverBeenEnabled, firstEnablePending };
   } catch {
-    return false;
+    return { enabled: false, hasEverBeenEnabled: false, firstEnablePending: false };
   }
 }
 
-export function writeUno2EnabledToFile(settingsPath: string, enabled: boolean): void {
-  const normalized = Boolean(enabled);
+export function readUno2EnabledFromFile(settingsPath: string): boolean {
+  return readUno2StateFromFile(settingsPath).enabled;
+}
+
+export function writeUno2StateToFile(settingsPath: string, state: PersistedUno2State): void {
   let existing: Record<string, unknown> = {};
   try {
     if (FS.existsSync(settingsPath)) {
@@ -59,7 +93,9 @@ export function writeUno2EnabledToFile(settingsPath: string, enabled: boolean): 
 
   const next: Record<string, unknown> = {
     ...existing,
-    [UNO2_ENABLED_SETTING_KEY]: normalized,
+    [UNO2_ENABLED_SETTING_KEY]: Boolean(state.enabled),
+    [UNO2_HAS_EVER_BEEN_ENABLED_KEY]: Boolean(state.hasEverBeenEnabled),
+    [UNO2_FIRST_ENABLE_PENDING_KEY]: Boolean(state.firstEnablePending),
   };
   const directory = Path.dirname(settingsPath);
   const tempPath = `${settingsPath}.uno2.${process.pid}.${Date.now()}.tmp`;
@@ -68,8 +104,19 @@ export function writeUno2EnabledToFile(settingsPath: string, enabled: boolean): 
   FS.renameSync(tempPath, settingsPath);
 }
 
+export function writeUno2EnabledToFile(settingsPath: string, enabled: boolean): void {
+  const prev = readUno2StateFromFile(settingsPath);
+  const nextEnabled = Boolean(enabled);
+  const isFirstEnable = nextEnabled && !prev.hasEverBeenEnabled;
+  writeUno2StateToFile(settingsPath, {
+    enabled: nextEnabled,
+    hasEverBeenEnabled: prev.hasEverBeenEnabled || nextEnabled,
+    firstEnablePending: isFirstEnable ? true : prev.firstEnablePending,
+  });
+}
+
 export function createUno2Switch(settingsPath: string): Uno2SwitchController {
-  let enabled = readUno2EnabledFromFile(settingsPath);
+  let state = readUno2StateFromFile(settingsPath);
   const listeners = new Set<Uno2EnabledListener>();
 
   const emit = (next: boolean): void => {
@@ -83,15 +130,31 @@ export function createUno2Switch(settingsPath: string): Uno2SwitchController {
   };
 
   return {
-    isUno2Enabled: () => enabled,
+    isUno2Enabled: () => state.enabled,
+    getState: () => ({
+      enabled: state.enabled,
+      firstEnablePending: state.firstEnablePending,
+    }),
     setUno2Enabled: (value: boolean) => {
-      const next = Boolean(value);
-      writeUno2EnabledToFile(settingsPath, next);
-      if (next !== enabled) {
-        enabled = next;
-        emit(next);
+      const nextEnabled = Boolean(value);
+      const isFirstEnable = nextEnabled && !state.hasEverBeenEnabled;
+      const nextState: PersistedUno2State = {
+        enabled: nextEnabled,
+        hasEverBeenEnabled: state.hasEverBeenEnabled || nextEnabled,
+        firstEnablePending: isFirstEnable ? true : state.firstEnablePending,
+      };
+      writeUno2StateToFile(settingsPath, nextState);
+      const changed = nextState.enabled !== state.enabled;
+      state = nextState;
+      if (changed) {
+        emit(nextState.enabled);
       }
-      return enabled;
+      return state.enabled;
+    },
+    acknowledgeFirstEnable: () => {
+      if (!state.firstEnablePending) return;
+      state = { ...state, firstEnablePending: false };
+      writeUno2StateToFile(settingsPath, state);
     },
     onUno2EnabledChange: (listener: Uno2EnabledListener) => {
       listeners.add(listener);
@@ -100,12 +163,13 @@ export function createUno2Switch(settingsPath: string): Uno2SwitchController {
       };
     },
     reload: () => {
-      const next = readUno2EnabledFromFile(settingsPath);
-      if (next !== enabled) {
-        enabled = next;
-        emit(next);
+      const next = readUno2StateFromFile(settingsPath);
+      const changed = next.enabled !== state.enabled;
+      state = next;
+      if (changed) {
+        emit(next.enabled);
       }
-      return enabled;
+      return state.enabled;
     },
   };
 }
@@ -151,6 +215,221 @@ export function resolveUno2DisplayNameOverride(input: {
   return trimmed ? trimmed : undefined;
 }
 
+export interface DesktopStaticDirs {
+  readonly classic: string | null;
+  readonly uno2: string | null;
+}
+
+/**
+ * Resolves both bundled UI static directories (release `client` and 2.0 `client2`)
+ * under the desktop app root, falling back to monorepo `apps/web/dist` and
+ * `apps/web2/dist` in unpackaged runs.
+ */
+export function resolveDesktopStaticDirs(appRoot: string): DesktopStaticDirs {
+  const pickFirstExisting = (candidates: ReadonlyArray<string>): string | null => {
+    for (const candidate of candidates) {
+      if (FS.existsSync(Path.join(candidate, "index.html"))) {
+        return candidate;
+      }
+    }
+    return null;
+  };
+  return {
+    classic: pickFirstExisting([
+      Path.join(appRoot, "apps/server/dist/client"),
+      Path.join(appRoot, "apps/web/dist"),
+    ]),
+    uno2: pickFirstExisting([
+      Path.join(appRoot, "apps/server/dist/client2"),
+      Path.join(appRoot, "apps/web2/dist"),
+    ]),
+  };
+}
+
+/**
+ * Selects which static root directory serves a desktop `t3://` protocol request.
+ * Explicit `/assets/` vs `/assets2/` paths stay pinned to their own bundle.
+ */
+export function selectDesktopStaticRoot(input: {
+  readonly requestUrl: string;
+  readonly uno2Enabled: boolean;
+  readonly classicRoot: string;
+  readonly uno2Root: string | null;
+}): string | null {
+  try {
+    const url = new URL(input.requestUrl);
+    if (url.pathname.startsWith("/assets2/")) {
+      return input.uno2Root;
+    }
+    if (url.pathname.startsWith("/assets/")) {
+      return input.classicRoot;
+    }
+    const override = url.searchParams.get("uno2");
+    if (override === "0") {
+      return input.classicRoot;
+    }
+    if (override === "1" && input.uno2Root) {
+      return input.uno2Root;
+    }
+  } catch {
+    // malformed URL falls back to active switch state
+  }
+  return input.uno2Enabled && input.uno2Root ? input.uno2Root : input.classicRoot;
+}
+
+/**
+ * Computes the URL that Electron's main BrowserWindow loads.
+ *
+ * When Uno 2.0 is disabled in packaged mode, returns `backendHttpUrl` untouched
+ * (identical to release). When enabled, appends `?uno2=1` (plus `&uno2First=1`
+ * while the first-enable transition is pending).
+ */
+export function resolveDesktopMainWindowUrl(input: {
+  readonly isDevelopment: boolean;
+  readonly uno2Enabled: boolean;
+  readonly firstEnablePending: boolean;
+  readonly backendHttpUrl: string;
+  readonly devServerUrl?: string | undefined;
+  readonly devServerUrl2?: string | undefined;
+}): string {
+  if (input.isDevelopment) {
+    const base =
+      input.uno2Enabled && input.devServerUrl2?.trim()
+        ? input.devServerUrl2.trim()
+        : (input.devServerUrl ?? "");
+    if (!input.uno2Enabled || !input.firstEnablePending || !base) {
+      return base;
+    }
+    try {
+      const url = new URL(base);
+      url.searchParams.set(UNO2_FIRST_ENABLE_QUERY_PARAM, "1");
+      return url.toString();
+    } catch {
+      return base;
+    }
+  }
+
+  if (!input.uno2Enabled) {
+    return input.backendHttpUrl;
+  }
+
+  try {
+    const url = new URL(input.backendHttpUrl);
+    url.searchParams.set("uno2", "1");
+    if (input.firstEnablePending) {
+      url.searchParams.set(UNO2_FIRST_ENABLE_QUERY_PARAM, "1");
+    }
+    return url.toString();
+  } catch {
+    return input.backendHttpUrl;
+  }
+}
+
+/**
+ * Computes the base URL for the Quick Bar (`#/summon`) window — always Uno 2.0.
+ */
+export function resolveDesktopSummonBaseUrl(input: {
+  readonly isDevelopment: boolean;
+  readonly backendHttpUrl: string;
+  readonly devServerUrl?: string | undefined;
+  readonly devServerUrl2?: string | undefined;
+}): string | null {
+  if (input.isDevelopment) {
+    const candidate = input.devServerUrl2?.trim() || input.devServerUrl?.trim() || "";
+    return candidate || null;
+  }
+  if (!input.backendHttpUrl) {
+    return null;
+  }
+  try {
+    const url = new URL(input.backendHttpUrl);
+    url.searchParams.set("uno2", "1");
+    return url.toString();
+  } catch {
+    return input.backendHttpUrl;
+  }
+}
+
+export interface Uno2EligibilityCheckerDeps {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly getAccountStatus: () => DesktopUnoAccountStatus;
+  readonly requestAccount: (input: DesktopUnoAccountRequest) => Promise<DesktopUnoAccountResponse>;
+  readonly hasUno2Bundle?: () => boolean;
+}
+
+export interface Uno2EligibilityChecker {
+  readonly check: () => Promise<boolean>;
+  readonly reset: () => void;
+}
+
+/**
+ * Checks whether the signed-in Uno account is allowed into Uno Work 2.0 by the
+ * console (`GET /api/v1/work/bots/health` answers non-404) and caches the result
+ * for the current desktop session (reset on sign-in / sign-out).
+ */
+export function createUno2EligibilityChecker(
+  deps: Uno2EligibilityCheckerDeps,
+): Uno2EligibilityChecker {
+  let cached: boolean | null = null;
+  let inFlight: Promise<boolean> | null = null;
+
+  return {
+    check: async () => {
+      if (isUno2ForceAllowedByEnv(deps.env)) {
+        return true;
+      }
+      if (deps.hasUno2Bundle && !deps.hasUno2Bundle()) {
+        return false;
+      }
+      const status = deps.getAccountStatus();
+      if (!status.signedIn) {
+        cached = null;
+        return false;
+      }
+      if (cached !== null) {
+        return cached;
+      }
+      if (inFlight !== null) {
+        return inFlight;
+      }
+
+      const probe = (async () => {
+        try {
+          const response = await deps.requestAccount({
+            method: "GET",
+            path: UNO2_DESKTOP_BOTS_PROBE_PATH,
+          });
+          const isLocalNetworkFailure =
+            response.status === 503 &&
+            response.body !== null &&
+            typeof response.body === "object" &&
+            (response.body as { error?: unknown }).error === "BOTS_UNAVAILABLE";
+          const eligible = isUno2BotsProbeEligible({
+            status: response.status,
+            body: response.body,
+          });
+          if (!isLocalNetworkFailure) {
+            cached = eligible;
+          }
+          return eligible;
+        } catch {
+          return false;
+        } finally {
+          if (inFlight === probe) {
+            inFlight = null;
+          }
+        }
+      })();
+      inFlight = probe;
+      return probe;
+    },
+    reset: () => {
+      cached = null;
+      inFlight = null;
+    },
+  };
+}
+
 export interface Uno2SummonLifecycle {
   readonly warmUp: () => void;
   readonly onAppFocus: () => void;
@@ -170,6 +449,8 @@ export interface Uno2RuntimeGateDeps<TSummon extends Uno2SummonLifecycle> {
 export interface Uno2RuntimeGate<TSummon extends Uno2SummonLifecycle> {
   readonly isEnabled: () => boolean;
   readonly setEnabled: (value: boolean) => boolean;
+  readonly getState: () => DesktopUno2State;
+  readonly acknowledgeFirstEnable: () => void;
   readonly applyEarlyStartupSwitches: () => void;
   readonly configureSessionPermissions: () => void;
   readonly resolveBackendEnv: () => Record<string, string>;
@@ -240,6 +521,8 @@ export function createUno2RuntimeGate<TSummon extends Uno2SummonLifecycle>(
   return {
     isEnabled: () => deps.switchController.isUno2Enabled(),
     setEnabled: (value: boolean) => deps.switchController.setUno2Enabled(value),
+    getState: () => deps.switchController.getState(),
+    acknowledgeFirstEnable: () => deps.switchController.acknowledgeFirstEnable(),
     applyEarlyStartupSwitches: () => {
       if (!deps.switchController.isUno2Enabled()) return;
       deps.applyAutoplaySwitch();
