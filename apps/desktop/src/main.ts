@@ -35,6 +35,7 @@ import type {
   DesktopAppBranding,
   DesktopServerExposureMode,
   DesktopServerExposureState,
+  DesktopSummonState,
   DesktopUpdateChannel,
   PersistedSavedEnvironmentRecord,
   DesktopUpdateActionResult,
@@ -82,6 +83,7 @@ import {
   resolveDesktopServerExposure,
 } from "./serverExposure.ts";
 import { DesktopSshEnvironmentBridge, resolveRemoteT3CliPackageSpec } from "./sshEnvironment.ts";
+import { createStageLocalSecretCodec } from "./stageLocalVault.ts";
 import { syncShellEnvironment } from "./syncShellEnvironment.ts";
 import { waitForBackendStartupReady } from "./backendStartupReadiness.ts";
 import {
@@ -146,6 +148,29 @@ import {
   withoutFedCm,
 } from "./browserPopups.ts";
 import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider.ts";
+import {
+  normalizeSummonShortcutsConfig,
+  readSummonShortcutsConfig,
+  writeSummonShortcutsConfig,
+} from "./summonShortcuts.ts";
+import {
+  createSummonController,
+  SUMMON_APP_COMMAND_RESULT_CHANNEL,
+  type SummonController,
+} from "./summonWindow.ts";
+import {
+  flushWindowsBeforeQuit,
+  isLiveFlushableWindow,
+  QUIT_DRAFT_FLUSH_TIMEOUT_MS,
+} from "./quitDraftFlush.ts";
+import {
+  configureUno2Switch,
+  createUno2RuntimeGate,
+  resolveUno2DisplayNameOverride,
+  UNO2_CHANGED_CHANNEL,
+  UNO2_GET_ENABLED_CHANNEL,
+  UNO2_SET_ENABLED_CHANNEL,
+} from "./uno2Switch.ts";
 
 syncShellEnvironment();
 
@@ -211,9 +236,36 @@ const UNO_ACCOUNT_STATUS_CHANNEL = "desktop:uno-account-status";
 const UNO_ACCOUNT_SIGN_IN_CHANNEL = "desktop:uno-account-sign-in";
 const UNO_ACCOUNT_SIGN_OUT_CHANNEL = "desktop:uno-account-sign-out";
 const UNO_ACCOUNT_REQUEST_CHANNEL = "desktop:uno-account-request";
+const UNO_ACCOUNT_STREAM_START_CHANNEL = "desktop:uno-account-stream-start";
+const UNO_ACCOUNT_STREAM_EVENT_CHANNEL = "desktop:uno-account-stream-event";
 const UNO_DRIVE_SHARE_FILE_CHANNEL = "desktop:uno-drive-share-file";
 const CONNECT_HELPER_STATE_CHANNEL = "desktop:connect-helper-state";
 const CONNECT_HELPER_INSTALL_CHANNEL = "desktop:connect-helper-install";
+const SUMMON_GET_STATE_CHANNEL = "desktop:summon-get-state";
+const SUMMON_SET_SHORTCUTS_CHANNEL = "desktop:summon-set-shortcuts";
+const SUMMON_OPEN_CHANNEL = "desktop:summon-open";
+const SUMMON_HIDE_CHANNEL = "desktop:summon-hide";
+const SUMMON_RESIZE_CHANNEL = "desktop:summon-resize";
+const SUMMON_SET_PINNED_CHANNEL = "desktop:summon-set-pinned";
+const SUMMON_SET_LISTENING_CHANNEL = "desktop:summon-set-listening";
+const SUMMON_OPEN_IN_MAIN_CHANNEL = "desktop:summon-open-in-main";
+const SUMMON_SHOW_VISUAL_IN_MAIN_CHANNEL = "desktop:summon-show-visual-in-main";
+const SUMMON_RUN_APP_COMMAND_CHANNEL = "desktop:summon-run-app-command";
+const SUMMON_CLEAR_ANNOTATIONS_CHANNEL = "desktop:summon-clear-annotations";
+const SUMMON_OPEN_SETTINGS_CHANNEL = "desktop:summon-open-settings";
+const SUMMON_NOTIFY_BOT_UPDATED_CHANNEL = "desktop:summon-notify-bot-updated";
+const SUMMON_CAPTURE_SCREEN_CHANNEL = "desktop:summon-capture-screen";
+const SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL = "desktop:summon-open-permission-settings";
+const SUMMON_GET_FRONTMOST_APP_CHANNEL = "desktop:summon-get-frontmost-app";
+const SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL = "desktop:summon-execute-computer-action";
+const SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL = "desktop:summon-cancel-computer-action";
+const SUMMON_SPEAK_CHANNEL = "desktop:summon-speak";
+const SUMMON_SPEAK_STREAM_START_CHANNEL = "desktop:summon-speak-stream-start";
+const SUMMON_SPEAK_STREAM_DELTA_CHANNEL = "desktop:summon-speak-stream-delta";
+const SUMMON_SPEAK_STREAM_FINISH_CHANNEL = "desktop:summon-speak-stream-finish";
+const SUMMON_STOP_SPEAKING_CHANNEL = "desktop:summon-stop-speaking";
+const SUMMON_LOG_TELEMETRY_CHANNEL = "desktop:summon-log-telemetry";
+const SUMMON_REPORT_READY_METRIC_CHANNEL = "desktop:summon-report-ready-metric";
 const isDevelopment = Boolean(process.env.VITE_DEV_SERVER_URL);
 // "Uno Work Stage" (16.10) next to the release app: its own data home,
 // Chromium profile and ids (desktopFlavor.ts). Read before anything touches
@@ -243,11 +295,57 @@ const DESKTOP_IDENTITY = resolveDesktopIdentity({
 const BASE_DIR = DESKTOP_IDENTITY.baseDir;
 const STATE_DIR = Path.join(BASE_DIR, "userdata");
 const DESKTOP_SETTINGS_PATH = Path.join(STATE_DIR, "desktop-settings.json");
+const uno2Switch = configureUno2Switch(DESKTOP_SETTINGS_PATH);
+const uno2Runtime = createUno2RuntimeGate<SummonController>({
+  switchController: uno2Switch,
+  createSummonController: () =>
+    createSummonController({
+      preloadPath: Path.join(__dirname, "preload.cjs"),
+      getAppBaseUrl: () => (isDevelopment ? resolveDesktopDevServerUrl() : backendHttpUrl || null),
+      getMainWindow: () => getNonSummonWindow(),
+      revealMainWindow: (win) => revealWindow(win),
+      openSettingsInMainWindow: (section) => {
+        dispatchMenuAction(section === "keyboard" ? "open-settings:keyboard" : "open-settings");
+      },
+      getAppDisplayName: () => APP_DISPLAY_NAME,
+      isQuitting: () => isQuitting,
+      getInitialConfig: () => readSummonShortcutsConfig(SUMMON_SHORTCUTS_PATH),
+      persistConfig: (next) => writeSummonShortcutsConfig(SUMMON_SHORTCUTS_PATH, next),
+      appBaseDir: __dirname,
+      isLocalBotsMode: () =>
+        DESKTOP_FLAVOR === "stage" && Boolean(process.env.UNO_WORK_LOCAL_BOTS_URL?.trim()),
+      disableGlobalHotkeys: isDevelopment && process.env.UNO_WORK_DEV_NO_GLOBAL_HOTKEYS === "1",
+      log: (message, details) => console.info(message, details ?? {}),
+    }),
+  applyAutoplaySwitch: () => {
+    // Allow Quick Bar streaming voice replies (Web Audio PCM) after global hotkeys or Settings preview.
+    app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
+  },
+  setMediaPermissionHandlers: (enabled) => applyUno2MediaPermissionHandlers(enabled),
+  flushUnsavedDrafts: () => flushUnsavedDraftsBeforeQuit(),
+  notifyWindowsSwitchChanged: (enabled) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        win.webContents.send(UNO2_CHANGED_CHANNEL, enabled);
+      }
+    }
+  },
+  getBackendThreadpoolSize: () => process.env.UV_THREADPOOL_SIZE ?? "16",
+});
 const CLIENT_SETTINGS_PATH = Path.join(STATE_DIR, "client-settings.json");
 const SAVED_ENVIRONMENT_REGISTRY_PATH = Path.join(STATE_DIR, "saved-environments.json");
 const BROWSER_CREDENTIALS_PATH = Path.join(STATE_DIR, "browser-credentials.json");
-// Encrypted with safeStorage (macOS Keychain); see unoAccount.ts.
+const SUMMON_SHORTCUTS_PATH = Path.join(STATE_DIR, "summon-shortcuts.json");
+// Encrypted with safeStorage (macOS Keychain), or 0600 local vault in stage no-keychain mode.
 const UNO_ACCOUNT_PATH = Path.join(STATE_DIR, "uno-account.bin");
+const USE_STAGE_LOCAL_VAULT =
+  DESKTOP_FLAVOR === "stage" && process.env.UNO_WORK_STAGE_NO_KEYCHAIN === "1";
+const stageLocalSecretCodec = USE_STAGE_LOCAL_VAULT
+  ? createStageLocalSecretCodec(Path.join(STATE_DIR, "stage-vault.key"))
+  : null;
+if (USE_STAGE_LOCAL_VAULT) {
+  app.commandLine.appendSwitch("use-mock-keychain");
+}
 const DESKTOP_SCHEME = "t3";
 const ROOT_DIR = Path.resolve(__dirname, "../../..");
 // Dev-only SSH launcher override. Set this to an absolute path on the SSH host
@@ -261,6 +359,11 @@ const desktopAppBranding: DesktopAppBranding = resolveDesktopAppBranding({
   isDevelopment,
   appVersion: app.getVersion(),
   flavor: DESKTOP_FLAVOR,
+  displayNameOverride: resolveUno2DisplayNameOverride({
+    isDevelopment,
+    flavor: DESKTOP_FLAVOR,
+    envTitle: process.env.UNO_WORK_WINDOW_TITLE,
+  }),
 });
 const APP_DISPLAY_NAME = desktopAppBranding.displayName;
 const APP_USER_MODEL_ID = DESKTOP_IDENTITY.appUserModelId;
@@ -362,6 +465,8 @@ let backendListeningDetector: ServerListeningDetector | null = null;
 let restartAttempt = 0;
 let restartTimer: ReturnType<typeof setTimeout> | null = null;
 let isQuitting = false;
+let quitDraftFlushCompleted = false;
+let quitDraftFlushInFlight: Promise<void> | null = null;
 let desktopProtocolRegistered = false;
 let aboutCommitHashCache: string | null | undefined;
 let desktopLogSink: RotatingFileSink | null = null;
@@ -534,6 +639,9 @@ async function getDesktopAdvertisedEndpoints() {
 }
 
 function getDesktopSecretStorage() {
+  if (stageLocalSecretCodec) {
+    return stageLocalSecretCodec;
+  }
   return {
     isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
     encryptString: (value: string) => safeStorage.encryptString(value),
@@ -724,8 +832,18 @@ async function waitForBackendWindowReady(baseUrl: string): Promise<"listening" |
   });
 }
 
+function getNonSummonWindow(): BrowserWindow | null {
+  if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
+  const activeSummon = uno2Runtime.getActiveSummonController();
+  return (
+    BrowserWindow.getAllWindows().find(
+      (win) => !win.isDestroyed() && !(activeSummon?.isSummonWindow(win) ?? false),
+    ) ?? null
+  );
+}
+
 function ensureInitialBackendWindowOpen(): void {
-  const existingWindow = mainWindow ?? BrowserWindow.getAllWindows()[0] ?? null;
+  const existingWindow = getNonSummonWindow();
   if (existingWindow !== null || backendInitialWindowOpenInFlight !== null) {
     return;
   }
@@ -733,11 +851,12 @@ function ensureInitialBackendWindowOpen(): void {
   const nextOpen = waitForBackendWindowReady(backendHttpUrl)
     .then((source) => {
       writeDesktopLogHeader(`bootstrap backend ready source=${source}`);
-      if (mainWindow ?? BrowserWindow.getAllWindows()[0]) {
+      if (getNonSummonWindow()) {
         return;
       }
       mainWindow = createWindow();
       writeDesktopLogHeader("bootstrap main window created");
+      uno2Runtime.onMainWindowCreated();
     })
     .catch((error) => {
       if (isBackendReadinessAborted(error)) {
@@ -847,6 +966,9 @@ function captureBackendOutput(child: ChildProcess.ChildProcess): void {
 }
 
 initializePackagedLogging();
+
+// Uno Work 2.0 early Chromium switches (only active when the Uno 2.0 switch is enabled).
+uno2Runtime.applyEarlyStartupSwitches();
 
 if (process.platform === "linux") {
   app.commandLine.appendSwitch("class", LINUX_WM_CLASS);
@@ -1318,7 +1440,11 @@ function resolveResourcePath(fileName: string): string | null {
 }
 
 function resolveIconPath(ext: "ico" | "icns" | "png"): string | null {
-  if (isDevelopment && process.platform === "darwin" && ext === "png") {
+  if (
+    (isDevelopment || DESKTOP_FLAVOR === "stage") &&
+    process.platform === "darwin" &&
+    ext === "png"
+  ) {
     const developmentDockIconPath = Path.join(
       ROOT_DIR,
       "assets",
@@ -1346,6 +1472,9 @@ function resolveIconPath(ext: "ico" | "icns" | "png"): string | null {
  * lose their Chromium profile data (localStorage, cookies, sessions).
  */
 function resolveUserDataPath(): string {
+  // A dev test copy (voice acceptance, 18.12) keeps its own Chromium profile.
+  const devProfile = isDevelopment ? process.env.UNO_WORK_DEV_USER_DATA_DIR?.trim() : undefined;
+  if (devProfile) return devProfile;
   const appDataBase =
     process.platform === "win32"
       ? process.env.APPDATA || Path.join(OS.homedir(), "AppData", "Roaming")
@@ -1664,6 +1793,7 @@ async function installDownloadedUpdate(): Promise<{
   updateInstallInFlight = true;
   clearUpdatePollTimer();
   try {
+    await uno2Runtime.flushUnsavedDraftsIfEnabled();
     await stopBackendAndWaitForExit();
     // Destroy all windows before launching the NSIS installer to avoid the installer finding live windows it needs to close.
     for (const win of BrowserWindow.getAllWindows()) {
@@ -1840,6 +1970,7 @@ function startBackend(): void {
     env: {
       ...backendChildEnv(),
       ELECTRON_RUN_AS_NODE: "1",
+      ...uno2Runtime.resolveBackendEnv(),
     },
     stdio: captureBackendLogs
       ? ["ignore", "pipe", "pipe", "pipe"]
@@ -2085,25 +2216,29 @@ function registerIpcHandlers(): void {
   );
 
   // "Sign in with Uno": the account belongs to this app, the token to the main process.
+  const directBotsConfigPath =
+    DESKTOP_FLAVOR === "stage" ? process.env.UNO_WORK_STAGE_BOTS_CONFIG_FILE?.trim() : undefined;
+  const localBotsUrl =
+    DESKTOP_FLAVOR === "stage" ? process.env.UNO_WORK_LOCAL_BOTS_URL?.trim() : undefined;
+  const localBotsKey =
+    DESKTOP_FLAVOR === "stage" ? process.env.UNO_WORK_LOCAL_BOTS_KEY?.trim() : undefined;
   const unoAccount = new UnoAccountService({
     filePath: UNO_ACCOUNT_PATH,
-    codec: {
-      isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
-      encryptString: (value: string) => safeStorage.encryptString(value),
-      decryptString: (value: Buffer) => safeStorage.decryptString(value),
-    },
+    codec: getDesktopSecretStorage(),
     openExternal: (url: string) => shell.openExternal(url),
     fetch: (input, init) => net.fetch(input as string, init),
+    ...(directBotsConfigPath ? { directBotsConfigPath } : {}),
+    ...(localBotsUrl ? { localBotsUrl } : {}),
+    ...(localBotsKey ? { localBotsKey } : {}),
   });
   ipcMain.removeHandler(UNO_ACCOUNT_STATUS_CHANNEL);
   handleTrustedIpc(UNO_ACCOUNT_STATUS_CHANNEL, async () => unoAccount.status());
   ipcMain.removeHandler(UNO_ACCOUNT_SIGN_IN_CHANNEL);
   handleTrustedIpc(UNO_ACCOUNT_SIGN_IN_CHANNEL, async () => {
     const status = await unoAccount.signIn();
-    const window = BrowserWindow.getAllWindows()[0];
+    const window = getNonSummonWindow();
     if (window) {
-      if (window.isMinimized()) window.restore();
-      window.focus();
+      revealWindow(window);
     }
     return status;
   });
@@ -2111,7 +2246,12 @@ function registerIpcHandlers(): void {
   handleTrustedIpc(UNO_ACCOUNT_SIGN_OUT_CHANNEL, async () => unoAccount.signOut());
   ipcMain.removeHandler(UNO_ACCOUNT_REQUEST_CHANNEL);
   handleTrustedIpc(UNO_ACCOUNT_REQUEST_CHANNEL, async (_event, raw: unknown) => {
-    const input = raw as { method?: unknown; path?: unknown; body?: unknown } | null;
+    const input = raw as {
+      method?: unknown;
+      path?: unknown;
+      body?: unknown;
+      headers?: unknown;
+    } | null;
     const method = input?.method;
     const path = input?.path;
     if (
@@ -2124,11 +2264,58 @@ function registerIpcHandlers(): void {
     ) {
       return { status: 400, body: { error: "INVALID_REQUEST" } };
     }
+    // Only the idempotency key goes on (the service checks its form): the
+    // console refuses a project write without one.
+    const idempotencyKey = (input?.headers as { "Idempotency-Key"?: unknown } | undefined)?.[
+      "Idempotency-Key"
+    ];
     return unoAccount.request({
       method,
       path,
       ...(input?.body === undefined ? {} : { body: input.body }),
+      ...(typeof idempotencyKey === "string"
+        ? { headers: { "Idempotency-Key": idempotencyKey } }
+        : {}),
     });
+  });
+  ipcMain.removeHandler(UNO_ACCOUNT_STREAM_START_CHANNEL);
+  handleTrustedIpc(UNO_ACCOUNT_STREAM_START_CHANNEL, async (event, raw: unknown) => {
+    const input = raw as { method?: unknown; path?: unknown; body?: unknown } | null;
+    const method = input?.method;
+    const path = input?.path;
+    const streamId = `uas-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    if (
+      (method !== "GET" &&
+        method !== "POST" &&
+        method !== "PUT" &&
+        method !== "PATCH" &&
+        method !== "DELETE") ||
+      typeof path !== "string"
+    ) {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send(UNO_ACCOUNT_STREAM_EVENT_CHANNEL, {
+          streamId,
+          status: 400,
+          error: "INVALID_REQUEST",
+          done: true,
+        });
+      }
+      return { streamId };
+    }
+    const sender = event.sender;
+    void unoAccount.stream(
+      {
+        method,
+        path,
+        ...(input?.body === undefined ? {} : { body: input.body }),
+      },
+      (payload) => {
+        if (!sender.isDestroyed()) {
+          sender.send(UNO_ACCOUNT_STREAM_EVENT_CHANNEL, { streamId, ...payload });
+        }
+      },
+    );
+    return { streamId };
   });
 
   // Computers lifecycle: the app makes this computer one of the person's
@@ -2522,6 +2709,264 @@ function registerIpcHandlers(): void {
     },
   );
 
+  ipcMain.removeHandler(UNO2_GET_ENABLED_CHANNEL);
+  handleTrustedIpc(UNO2_GET_ENABLED_CHANNEL, async () => uno2Runtime.isEnabled());
+
+  ipcMain.removeHandler(UNO2_SET_ENABLED_CHANNEL);
+  handleTrustedIpc(UNO2_SET_ENABLED_CHANNEL, async (_event, rawEnabled: unknown) =>
+    uno2Runtime.setEnabled(rawEnabled === true),
+  );
+
+  ipcMain.removeHandler(SUMMON_GET_STATE_CHANNEL);
+  handleTrustedIpc(SUMMON_GET_STATE_CHANNEL, async () => {
+    const controller = uno2Runtime.getSummonController();
+    return controller ? controller.getState() : getDisabledSummonState();
+  });
+
+  ipcMain.removeHandler(SUMMON_SET_SHORTCUTS_CHANNEL);
+  handleTrustedIpc(SUMMON_SET_SHORTCUTS_CHANNEL, async (_event, rawConfig: unknown) => {
+    const controller = uno2Runtime.getSummonController();
+    if (!controller) return getDisabledSummonState();
+    return controller.setShortcuts(rawConfig as Parameters<SummonController["setShortcuts"]>[0]);
+  });
+
+  ipcMain.removeHandler(SUMMON_OPEN_CHANNEL);
+  handleTrustedIpc(SUMMON_OPEN_CHANNEL, async (_event, rawOptions: unknown) => {
+    const controller = uno2Runtime.getSummonController();
+    if (!controller) return;
+    const opts =
+      typeof rawOptions === "object" && rawOptions !== null
+        ? (rawOptions as { botId?: string | null; mode?: "type" | "voice" | "screen" })
+        : undefined;
+    controller.open({
+      ...(opts?.botId !== undefined ? { botId: opts.botId } : {}),
+      ...(opts?.mode !== undefined ? { mode: opts.mode } : {}),
+      allowToggleHide: false,
+    });
+  });
+
+  ipcMain.removeHandler(SUMMON_HIDE_CHANNEL);
+  handleTrustedIpc(SUMMON_HIDE_CHANNEL, async () => {
+    uno2Runtime.getActiveSummonController()?.hide();
+  });
+
+  ipcMain.removeHandler(SUMMON_RESIZE_CHANNEL);
+  handleTrustedIpc(SUMMON_RESIZE_CHANNEL, async (_event, rawInput: unknown) => {
+    const controller = uno2Runtime.getSummonController();
+    if (!controller) return;
+    const rec =
+      typeof rawInput === "object" && rawInput !== null
+        ? (rawInput as { height?: unknown; width?: unknown })
+        : null;
+    const height = rec ? Number(rec.height) : Number.NaN;
+    const width = rec && rec.width !== undefined ? Number(rec.width) : undefined;
+    if (Number.isFinite(height)) {
+      controller.resize(height, width !== undefined && Number.isFinite(width) ? width : undefined);
+    }
+  });
+
+  ipcMain.removeHandler(SUMMON_SET_PINNED_CHANNEL);
+  handleTrustedIpc(SUMMON_SET_PINNED_CHANNEL, async (_event, rawPinned: unknown) => {
+    uno2Runtime.getSummonController()?.setPinned(rawPinned === true);
+  });
+
+  ipcMain.removeHandler(SUMMON_SET_LISTENING_CHANNEL);
+  handleTrustedIpc(SUMMON_SET_LISTENING_CHANNEL, async (event, rawListening: unknown) => {
+    const controller = uno2Runtime.getSummonController();
+    if (!controller) return;
+    const sender = BrowserWindow.fromWebContents(event.sender);
+    const source = sender && controller.isSummonWindow(sender) ? "pill" : "work";
+    controller.setListening(rawListening === true, source);
+  });
+
+  ipcMain.removeHandler(SUMMON_OPEN_IN_MAIN_CHANNEL);
+  handleTrustedIpc(
+    SUMMON_OPEN_IN_MAIN_CHANNEL,
+    async (_event, rawBotId: unknown, rawOpts?: unknown) => {
+      const controller = uno2Runtime.getSummonController();
+      if (!controller) return;
+      if (typeof rawBotId === "string" && rawBotId.trim().length > 0) {
+        const opts =
+          typeof rawOpts === "object" && rawOpts !== null
+            ? (rawOpts as { focus?: unknown; keepOverlayOpen?: unknown })
+            : null;
+        controller.openInMainWindow(rawBotId.trim(), {
+          ...(opts?.focus === "chat" || opts?.focus === "panel" ? { focus: opts.focus } : {}),
+          ...(opts?.keepOverlayOpen === true ? { keepOverlayOpen: true } : {}),
+        });
+      }
+    },
+  );
+
+  ipcMain.removeHandler(SUMMON_SHOW_VISUAL_IN_MAIN_CHANNEL);
+  handleTrustedIpc(SUMMON_SHOW_VISUAL_IN_MAIN_CHANNEL, async (_event, rawPayload: unknown) => {
+    const controller = uno2Runtime.getSummonController();
+    if (!controller || !rawPayload || typeof rawPayload !== "object") return;
+    controller.showVisualInMainWindow(
+      rawPayload as Parameters<SummonController["showVisualInMainWindow"]>[0],
+    );
+  });
+
+  ipcMain.removeHandler(SUMMON_RUN_APP_COMMAND_CHANNEL);
+  handleTrustedIpc(SUMMON_RUN_APP_COMMAND_CHANNEL, async (_event, raw: unknown) => {
+    const controller = uno2Runtime.getSummonController();
+    if (!controller) return { ok: false, reason: "no-handler" };
+    if (!raw || typeof raw !== "object") return { ok: false, reason: "failed" };
+    const input = raw as Record<string, unknown>;
+    if (typeof input.id !== "string" || typeof input.phrase !== "string") {
+      return { ok: false, reason: "failed" };
+    }
+    return controller.runAppCommandInMain({
+      id: input.id,
+      args:
+        input.args && typeof input.args === "object" ? (input.args as Record<string, unknown>) : {},
+      phrase: input.phrase,
+      botId: typeof input.botId === "string" ? input.botId : null,
+      reveal: input.reveal === true,
+      ...(input.fromBrain === true ? { fromBrain: true } : {}),
+    });
+  });
+
+  ipcMain.removeAllListeners(SUMMON_APP_COMMAND_RESULT_CHANNEL);
+  onTrustedIpc(SUMMON_APP_COMMAND_RESULT_CHANNEL, (event, requestId: unknown, result: unknown) => {
+    uno2Runtime.getActiveSummonController()?.resolveAppCommand(event.sender, requestId, result);
+  });
+
+  ipcMain.removeHandler(SUMMON_CLEAR_ANNOTATIONS_CHANNEL);
+  handleTrustedIpc(SUMMON_CLEAR_ANNOTATIONS_CHANNEL, async () => {
+    uno2Runtime.getActiveSummonController()?.clearAnnotations();
+  });
+
+  ipcMain.removeHandler(SUMMON_OPEN_SETTINGS_CHANNEL);
+  handleTrustedIpc(SUMMON_OPEN_SETTINGS_CHANNEL, async (_event, rawSection: unknown) => {
+    const controller = uno2Runtime.getSummonController();
+    if (!controller) return;
+    const section =
+      typeof rawSection === "string" && rawSection.trim() ? rawSection.trim() : undefined;
+    controller.openSettings(section);
+  });
+
+  ipcMain.removeHandler(SUMMON_NOTIFY_BOT_UPDATED_CHANNEL);
+  handleTrustedIpc(SUMMON_NOTIFY_BOT_UPDATED_CHANNEL, async (_event, rawBotId: unknown) => {
+    const controller = uno2Runtime.getSummonController();
+    if (!controller) return;
+    if (typeof rawBotId === "string" && rawBotId.trim().length > 0) {
+      controller.notifyBotUpdated(rawBotId.trim());
+    }
+  });
+
+  ipcMain.removeHandler(SUMMON_CAPTURE_SCREEN_CHANNEL);
+  handleTrustedIpc(SUMMON_CAPTURE_SCREEN_CHANNEL, async (_event, rawMode: unknown) => {
+    const controller = uno2Runtime.getSummonController();
+    if (!controller) {
+      return { ok: false, reason: "failed", message: "Uno Work 2.0 is disabled." };
+    }
+    const mode = rawMode === "screen" ? "screen" : "window";
+    return controller.captureScreen(mode);
+  });
+
+  ipcMain.removeHandler(SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL);
+  handleTrustedIpc(SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL, async (_event, rawKind: unknown) => {
+    const controller = uno2Runtime.getSummonController();
+    if (!controller) return false;
+    const kind =
+      rawKind === "microphone"
+        ? "microphone"
+        : rawKind === "accessibility"
+          ? "accessibility"
+          : rawKind === "input-monitoring"
+            ? "input-monitoring"
+            : "screen";
+    return controller.openPermissionSettings(kind);
+  });
+
+  ipcMain.removeHandler(SUMMON_GET_FRONTMOST_APP_CHANNEL);
+  handleTrustedIpc(SUMMON_GET_FRONTMOST_APP_CHANNEL, async () => {
+    const controller = uno2Runtime.getSummonController();
+    return controller ? controller.getFrontmostApp() : null;
+  });
+
+  ipcMain.removeHandler(SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL);
+  handleTrustedIpc(
+    SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL,
+    async (event, rawAction: unknown, rawOptions: unknown) => {
+      const controller = uno2Runtime.getSummonController();
+      if (!controller) {
+        return { ok: false, reason: "failed", message: "Uno Work 2.0 is disabled." };
+      }
+      if (!rawAction || typeof rawAction !== "object") {
+        return { ok: false, reason: "failed", message: "Invalid computer action payload." };
+      }
+      // Only the literal `true` from the pill's tap handler counts; the controller also
+      // checks it came from the pill window right after a real click / key there.
+      const userConfirmed =
+        typeof rawOptions === "object" &&
+        rawOptions !== null &&
+        (rawOptions as { userConfirmed?: unknown }).userConfirmed === true;
+      return controller.executeComputerAction(
+        rawAction as Parameters<SummonController["executeComputerAction"]>[0],
+        { userConfirmed, sender: event.sender },
+      );
+    },
+  );
+
+  ipcMain.removeHandler(SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL);
+  handleTrustedIpc(SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL, async () => {
+    uno2Runtime.getActiveSummonController()?.cancelComputerAction();
+  });
+
+  ipcMain.removeHandler(SUMMON_SPEAK_CHANNEL);
+  handleTrustedIpc(SUMMON_SPEAK_CHANNEL, async (_event, rawText: unknown) => {
+    const controller = uno2Runtime.getSummonController();
+    return controller && typeof rawText === "string" ? controller.speak(rawText) : false;
+  });
+
+  ipcMain.removeHandler(SUMMON_SPEAK_STREAM_START_CHANNEL);
+  handleTrustedIpc(SUMMON_SPEAK_STREAM_START_CHANNEL, async () => {
+    const controller = uno2Runtime.getSummonController();
+    return controller ? controller.speakStreamStart() : "";
+  });
+
+  ipcMain.removeHandler(SUMMON_SPEAK_STREAM_DELTA_CHANNEL);
+  handleTrustedIpc(SUMMON_SPEAK_STREAM_DELTA_CHANNEL, async (_event, rawInput: unknown) => {
+    const controller = uno2Runtime.getActiveSummonController();
+    if (!controller || typeof rawInput !== "object" || rawInput === null) return;
+    const rec = rawInput as { sessionId?: unknown; delta?: unknown };
+    if (typeof rec.sessionId === "string" && typeof rec.delta === "string") {
+      controller.speakStreamDelta(rec.sessionId, rec.delta);
+    }
+  });
+
+  ipcMain.removeHandler(SUMMON_SPEAK_STREAM_FINISH_CHANNEL);
+  handleTrustedIpc(SUMMON_SPEAK_STREAM_FINISH_CHANNEL, async (_event, rawSessionId: unknown) => {
+    const controller = uno2Runtime.getActiveSummonController();
+    if (controller && typeof rawSessionId === "string") {
+      controller.speakStreamFinish(rawSessionId);
+    }
+  });
+
+  ipcMain.removeHandler(SUMMON_STOP_SPEAKING_CHANNEL);
+  handleTrustedIpc(SUMMON_STOP_SPEAKING_CHANNEL, async () => {
+    uno2Runtime.getActiveSummonController()?.stopSpeaking();
+  });
+
+  ipcMain.removeHandler(SUMMON_LOG_TELEMETRY_CHANNEL);
+  handleTrustedIpc(SUMMON_LOG_TELEMETRY_CHANNEL, async (_event, rawEntry: unknown) => {
+    const controller = uno2Runtime.getSummonController();
+    if (controller && rawEntry && typeof rawEntry === "object") {
+      controller.logTelemetry(rawEntry as Parameters<SummonController["logTelemetry"]>[0]);
+    }
+  });
+
+  ipcMain.removeHandler(SUMMON_REPORT_READY_METRIC_CHANNEL);
+  handleTrustedIpc(SUMMON_REPORT_READY_METRIC_CHANNEL, async (_event, rawMs: unknown) => {
+    const controller = uno2Runtime.getActiveSummonController();
+    const openMs = typeof rawMs === "number" ? rawMs : Number.NaN;
+    if (controller && Number.isFinite(openMs)) {
+      controller.reportReadyMetric(openMs);
+    }
+  });
+
   ipcMain.removeHandler(OPEN_EXTERNAL_CHANNEL);
   handleTrustedIpc(OPEN_EXTERNAL_CHANNEL, async (_event, rawUrl: unknown) => {
     const externalUrl = getSafeExternalUrl(rawUrl);
@@ -2683,7 +3128,9 @@ function syncWindowAppearance(window: BrowserWindow): void {
 }
 
 function syncAllWindowAppearance(): void {
+  const activeSummon = uno2Runtime.getActiveSummonController();
   for (const window of BrowserWindow.getAllWindows()) {
+    if (activeSummon?.isSummonWindow(window)) continue;
     syncWindowAppearance(window);
   }
 }
@@ -2712,7 +3159,52 @@ function isAllowedAppSubframeUrl(rawUrl: string): boolean {
  * elsewhere the main screen (a picker of our own is a follow-up). Embedded
  * pages (guest sessions below) stay denied.
  */
+function applyUno2MediaPermissionHandlers(enabled: boolean): void {
+  if (!enabled) {
+    session.defaultSession.setPermissionRequestHandler(null);
+    session.defaultSession.setPermissionCheckHandler(null);
+    return;
+  }
+  const isOwnAppOrigin = (rawUrl: string | undefined): boolean => {
+    if (!rawUrl) return false;
+    try {
+      const u = new URL(rawUrl);
+      return (
+        u.protocol === "file:" ||
+        ((u.protocol === "http:" || u.protocol === "https:") &&
+          (u.hostname === "127.0.0.1" || u.hostname === "localhost"))
+      );
+    } catch {
+      return false;
+    }
+  };
+  const isOwnMediaPermission = (permission: string): boolean =>
+    permission === "media" ||
+    permission === "audioCapture" ||
+    permission === "microphone" ||
+    permission === "mediaKeySystem";
+
+  session.defaultSession.setPermissionRequestHandler(
+    (webContents, permission, callback, details) => {
+      if (isOwnMediaPermission(permission)) {
+        const origin = details?.requestingUrl || webContents.getURL();
+        callback(isOwnAppOrigin(origin));
+        return;
+      }
+      callback(true);
+    },
+  );
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
+    if (isOwnMediaPermission(permission)) {
+      return isOwnAppOrigin(requestingOrigin);
+    }
+    return true;
+  });
+}
+
 function configureScreenRecording(): void {
+  uno2Runtime.configureSessionPermissions();
+
   session.defaultSession.setDisplayMediaRequestHandler(
     (_request, callback) => {
       void desktopCapturer
@@ -2755,6 +3247,22 @@ function guardGuestSessionPermissions(guestSession: Electron.Session): void {
 }
 
 let browserProxy: BrowserProxy | null = null;
+
+function getDisabledSummonState(): DesktopSummonState {
+  return {
+    shortcuts: normalizeSummonShortcutsConfig(undefined),
+    registrations: [],
+    metrics: { lastOpenMs: null, avgOpenMs: null, sampleCount: 0 },
+    permissions: {
+      screen: "unknown",
+      microphone: "unknown",
+      accessibility: "unknown",
+      inputMonitoring: "unavailable",
+    },
+    nativeHotkeyStatus: "fallback",
+    localBotsMode: false,
+  };
+}
 /** Network's proxy for the panel browser's sessions (browserProxy.ts; the backend writes the file). */
 function getBrowserProxy(): BrowserProxy {
   browserProxy ??= createBrowserProxy({
@@ -3198,7 +3706,7 @@ let pendingPromptLinkPath: string | null = null;
 function openPromptLink(url: string): void {
   const appPath = promptLinkAppPath(url);
   if (appPath === null) return;
-  const window = mainWindow ?? BrowserWindow.getAllWindows()[0];
+  const window = getNonSummonWindow();
   if (!window || window.webContents.isLoading()) {
     pendingPromptLinkPath = appPath;
     return;
@@ -3271,7 +3779,53 @@ app.on("login", (event, _webContents, _details, authInfo, callback) => {
   callback(login.username, login.password);
 });
 
-app.on("before-quit", () => {
+function flushUnsavedDraftsBeforeQuit(): Promise<void> {
+  if (quitDraftFlushCompleted) {
+    return Promise.resolve();
+  }
+  if (quitDraftFlushInFlight) {
+    return quitDraftFlushInFlight;
+  }
+  quitDraftFlushInFlight = flushWindowsBeforeQuit({
+    windows: BrowserWindow.getAllWindows(),
+    ipcMain,
+    timeoutMs: QUIT_DRAFT_FLUSH_TIMEOUT_MS,
+    isTrustedSender: (event) => isTrustedIpcSender(event as Electron.IpcMainEvent),
+  })
+    .then((result) => {
+      if (result.totalWindows > 0) {
+        writeDesktopLogHeader(
+          `quit draft flush finished acknowledged=${result.acknowledgedWindows}/${result.totalWindows} timedOut=${result.timedOut} durationMs=${result.durationMs}`,
+        );
+      }
+    })
+    .catch((error) => {
+      console.warn("[desktop] quit draft flush failed", error);
+    })
+    .finally(() => {
+      quitDraftFlushCompleted = true;
+      quitDraftFlushInFlight = null;
+    });
+  return quitDraftFlushInFlight;
+}
+
+app.on("before-quit", (event) => {
+  if (!isQuitting && !quitDraftFlushCompleted && uno2Runtime.shouldFlushDraftsOnQuit()) {
+    const hasLiveWindows = BrowserWindow.getAllWindows().some(isLiveFlushableWindow);
+    if (hasLiveWindows) {
+      event.preventDefault();
+      if (!quitDraftFlushInFlight) {
+        writeDesktopLogHeader("before-quit deferred for unsaved draft flush");
+        void uno2Runtime.flushUnsavedDraftsIfEnabled().finally(() => {
+          app.quit();
+        });
+      }
+      return;
+    }
+    quitDraftFlushCompleted = true;
+  }
+
+  uno2Runtime.dispose();
   browserProxy?.dispose();
   isQuitting = true;
   updateInstallInFlight = false;
@@ -3289,6 +3843,8 @@ app.on("before-quit", () => {
 // backoff timer.
 app.on("browser-window-focus", () => {
   retryUnoCodeIfTransientlyFailed("window-focus");
+  // Keyboard monitoring allowed in System Settings meanwhile: hold-to-talk without a restart.
+  uno2Runtime.onAppFocus();
 });
 
 app
@@ -3324,7 +3880,7 @@ app
 
     app.on("activate", () => {
       retryUnoCodeIfTransientlyFailed("app-activate");
-      const existingWindow = mainWindow ?? BrowserWindow.getAllWindows()[0];
+      const existingWindow = getNonSummonWindow();
       if (existingWindow) {
         revealWindow(existingWindow);
         return;
@@ -3347,6 +3903,7 @@ if (process.platform !== "win32") {
     if (isQuitting) return;
     isQuitting = true;
     writeDesktopLogHeader("SIGINT received");
+    uno2Runtime.dispose();
     clearUpdatePollTimer();
     cancelBackendReadinessWait();
     stopBackend();
@@ -3359,6 +3916,7 @@ if (process.platform !== "win32") {
     if (isQuitting) return;
     isQuitting = true;
     writeDesktopLogHeader("SIGTERM received");
+    uno2Runtime.dispose();
     clearUpdatePollTimer();
     stopBackend();
     void desktopSshEnvironmentBridge.dispose().catch(() => undefined);

@@ -59,4 +59,19 @@ describe("resolveDesktopAppBranding", () => {
       displayName: "Uno Work (Nightly)",
     });
   });
+
+  it("supports a custom display name while preserving the stage label", () => {
+    expect(
+      resolveDesktopAppBranding({
+        isDevelopment: false,
+        appVersion: "0.0.205",
+        flavor: "stage",
+        displayNameOverride: "  Uno Work 2.0 — test  ",
+      }),
+    ).toEqual({
+      baseName: "Uno Work",
+      stageLabel: "Stage",
+      displayName: "Uno Work 2.0 — test",
+    });
+  });
 });

@@ -120,6 +120,23 @@ export function writeDesktopSettings(settingsPath: string, settings: DesktopSett
   const directory = Path.dirname(settingsPath);
   const tempPath = `${settingsPath}.${process.pid}.${Date.now()}.tmp`;
   FS.mkdirSync(directory, { recursive: true });
-  FS.writeFileSync(tempPath, `${JSON.stringify(settings, null, 2)}\n`, "utf8");
+  let preservedUno2Enabled: boolean | undefined;
+  try {
+    if (FS.existsSync(settingsPath)) {
+      const parsed = JSON.parse(FS.readFileSync(settingsPath, "utf8")) as {
+        readonly uno2Enabled?: unknown;
+      };
+      if (typeof parsed?.uno2Enabled === "boolean") {
+        preservedUno2Enabled = parsed.uno2Enabled;
+      }
+    }
+  } catch {
+    // ignore corrupt existing file
+  }
+  const payload =
+    preservedUno2Enabled === undefined
+      ? settings
+      : { ...settings, uno2Enabled: preservedUno2Enabled };
+  FS.writeFileSync(tempPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
   FS.renameSync(tempPath, settingsPath);
 }

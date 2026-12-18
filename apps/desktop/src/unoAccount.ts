@@ -46,6 +46,17 @@ export interface UnoAccountDeps {
   readonly fetch: typeof fetch;
   readonly consoleUrl?: string;
   readonly deviceName?: string;
+  /** Temporary stage-only 0600 JSON `{ url, key }` override for `/api/v1/work/bots/*` before console proxy rollout. */
+  readonly directBotsConfigPath?: string;
+  /** Debug-only localhost override (`http://127.0.0.1:PORT`) for `/api/v1/work/bots/*` when Spark is unavailable. */
+  readonly localBotsUrl?: string;
+  /** Optional key for `localBotsUrl` (never sends the real Uno account token to localhost). */
+  readonly localBotsKey?: string;
+}
+
+interface DirectBotsConfig {
+  readonly url: string;
+  readonly key: string;
 }
 
 interface StoredAccount {
@@ -147,10 +158,141 @@ const ALLOWED: ReadonlyArray<{ method: string; pattern: RegExp; query?: RegExp }
   { method: "GET", pattern: /^\/api\/v1\/ops-gate\/inbox$/ },
   { method: "POST", pattern: /^\/api\/v1\/ops-gate\/inbox\/\d{1,12}\/(deny|close)$/ },
   { method: "POST", pattern: /^\/api\/v1\/ops-gate\/inbox\/freeze$/ },
+  // Uno Work 2.0 AI Sources, routing policy & personal cloud session (mirrors
+  // `isAISourcesPath` in the console's work_interface allowlist).
+  { method: "GET", pattern: /^\/api\/v1\/ai\/sources$/ },
+  { method: "POST", pattern: /^\/api\/v1\/ai\/sources$/ },
+  { method: "PUT", pattern: /^\/api\/v1\/ai\/sources\/policy$/ },
+  { method: "POST", pattern: /^\/api\/v1\/ai\/sources\/chat$/ },
+  { method: "GET", pattern: /^\/api\/v1\/ai\/sources\/token-vm$/ },
+  { method: "POST", pattern: /^\/api\/v1\/ai\/sources\/token-vm$/ },
+  { method: "POST", pattern: /^\/api\/v1\/ai\/sources\/token-vm\/session$/ },
+  {
+    method: "PATCH",
+    pattern:
+      /^\/api\/v1\/ai\/sources\/(?!(?:policy|chat|scoped-tokens|token-vm)$)[A-Za-z0-9_-]{1,64}$/,
+  },
+  {
+    method: "DELETE",
+    pattern:
+      /^\/api\/v1\/ai\/sources\/(?!(?:policy|chat|scoped-tokens|token-vm)$)[A-Za-z0-9_-]{1,64}$/,
+  },
+  {
+    method: "GET",
+    pattern:
+      /^\/api\/v1\/ai\/sources\/(?!(?:policy|chat|scoped-tokens|token-vm)\/)[A-Za-z0-9_-]{1,64}\/models$/,
+    query: /^refresh=1$/,
+  },
+  {
+    method: "POST",
+    pattern:
+      /^\/api\/v1\/ai\/sources\/(?!(?:policy|chat|scoped-tokens|token-vm)\/)[A-Za-z0-9_-]{1,64}\/report-quota$/,
+  },
+  // Account-level connectors (Gmail, Drive, Notion, GitHub — including Wave 2 multi-account by-id).
+  { method: "GET", pattern: /^\/api\/v1\/work\/connectors$/ },
+  { method: "POST", pattern: /^\/api\/v1\/work\/connectors\/[a-z0-9_-]{1,32}\/(start|call)$/ },
+  {
+    method: "DELETE",
+    pattern: /^\/api\/v1\/work\/connectors\/[a-z0-9_-]{1,32}$/,
+    query: /^[A-Za-z0-9_=&.%+-]{0,256}$/,
+  },
+  { method: "PATCH", pattern: /^\/api\/v1\/work\/connectors\/by-id\/\d+$/ },
+  { method: "DELETE", pattern: /^\/api\/v1\/work\/connectors\/by-id\/\d+$/ },
+  // Clean IP and custom proxies (Network settings).
+  { method: "GET", pattern: /^\/api\/v1\/exit-ip$/ },
+  { method: "POST", pattern: /^\/api\/v1\/exit-ip\/addresses\/\d+\/replace$/ },
+  { method: "GET", pattern: /^\/api\/v1\/proxies$/ },
+  { method: "POST", pattern: /^\/api\/v1\/proxies$/ },
+  { method: "DELETE", pattern: /^\/api\/v1\/proxies\/[A-Za-z0-9_-]{1,64}$/ },
+  { method: "POST", pattern: /^\/api\/v1\/proxies\/[A-Za-z0-9_-]{1,64}\/check$/ },
+  { method: "PUT", pattern: /^\/api\/v1\/boxes\/\d+\/exit-ip$/ },
+  { method: "GET", pattern: /^\/api\/v1\/boxes\/\d+\/egress-proxy$/ },
+  { method: "PUT", pattern: /^\/api\/v1\/boxes\/\d+\/egress-proxy$/ },
+  // Uno Work 2.0 Fluid Bots proxy on the console (same server-side bots key
+  // as `/_bots` on web, authenticated by the desktop token).
+  { method: "GET", pattern: /^\/api\/v1\/work\/bots\/health$/ },
+  {
+    method: "GET",
+    pattern: /^\/api\/v1\/work\/bots\/v1\/[A-Za-z0-9_./:%-]{1,256}$/,
+    query: /^[A-Za-z0-9_=&.%+-]{0,512}$/,
+  },
+  {
+    method: "POST",
+    pattern: /^\/api\/v1\/work\/bots\/v1\/[A-Za-z0-9_./:%-]{1,256}$/,
+    query: /^[A-Za-z0-9_=&.%+-]{0,512}$/,
+  },
+  {
+    method: "PATCH",
+    pattern: /^\/api\/v1\/work\/bots\/v1\/[A-Za-z0-9_./:%-]{1,256}$/,
+    query: /^[A-Za-z0-9_=&.%+-]{0,512}$/,
+  },
+  {
+    method: "DELETE",
+    pattern: /^\/api\/v1\/work\/bots\/v1\/[A-Za-z0-9_./:%-]{1,256}$/,
+    query: /^[A-Za-z0-9_=&.%+-]{0,512}$/,
+  },
+  // Uno Work 2.0 Wave 2 Proactivity proxy (`/v1/proactive/*`, `/v1/deliverables`, `/v1/board`).
+  { method: "GET", pattern: /^\/api\/v1\/work\/proactive\/health$/ },
+  {
+    method: "GET",
+    pattern: /^\/api\/v1\/work\/proactive\/v1\/[A-Za-z0-9_./:%-]{1,256}$/,
+    query: /^[A-Za-z0-9_=&.%+-]{0,512}$/,
+  },
+  {
+    method: "POST",
+    pattern: /^\/api\/v1\/work\/proactive\/v1\/[A-Za-z0-9_./:%-]{1,256}$/,
+    query: /^[A-Za-z0-9_=&.%+-]{0,512}$/,
+  },
+  {
+    method: "PATCH",
+    pattern: /^\/api\/v1\/work\/proactive\/v1\/[A-Za-z0-9_./:%-]{1,256}$/,
+    query: /^[A-Za-z0-9_=&.%+-]{0,512}$/,
+  },
+  {
+    method: "DELETE",
+    pattern: /^\/api\/v1\/work\/proactive\/v1\/[A-Za-z0-9_./:%-]{1,256}$/,
+    query: /^[A-Za-z0-9_=&.%+-]{0,512}$/,
+  },
+  // Projects living in the account's cloud (fishcode work_projects.go): Files
+  // reads and writes them with every computer off. `advance` and `hands` are
+  // for computers only and are not here.
+  { method: "GET", pattern: /^\/api\/v1\/work\/projects$/ },
+  { method: "POST", pattern: /^\/api\/v1\/work\/projects$/ },
+  {
+    method: "GET",
+    pattern:
+      /^\/api\/v1\/work\/projects\/(?:[a-z0-9][a-z0-9._-]{0,63}|~[1-9][0-9]{0,14})(?:\/(?:tree|file|versions))?$/,
+    query: /^[A-Za-z0-9_=&.%+~-]{0,2048}$/,
+  },
+  {
+    method: "POST",
+    pattern:
+      /^\/api\/v1\/work\/projects\/(?:[a-z0-9][a-z0-9._-]{0,63}|~[1-9][0-9]{0,14})\/(?:changes|restore|versions\/[0-9a-f]{40}\/mark)$/,
+  },
+  {
+    method: "DELETE",
+    pattern:
+      /^\/api\/v1\/work\/projects\/(?:[a-z0-9][a-z0-9._-]{0,63}|~[1-9][0-9]{0,14})\/versions\/[0-9a-f]{40}\/mark$/,
+  },
+  // Uno Work 2.0 Wave 2 Canonical Onboarding (compute pool, BYOS SSH, workspace synthesis).
+  { method: "POST", pattern: /^\/api\/v1\/work\/onboarding\/synthesize$/ },
+  { method: "GET", pattern: /^\/api\/v1\/compute\/pool$/ },
+  { method: "GET", pattern: /^\/api\/v1\/computers\/ssh-public-key$/ },
+  { method: "POST", pattern: /^\/api\/v1\/computers\/ssh$/ },
 ];
 
 export function isAllowedAccountRequest(method: string, path: string): boolean {
-  if (path.includes("#") || path.includes("..")) return false;
+  const lower = path.toLowerCase();
+  if (
+    path.includes("#") ||
+    path.includes("..") ||
+    lower.includes("%2e") ||
+    path.includes("\\") ||
+    lower.includes("%5c") ||
+    lower.includes("%00")
+  ) {
+    return false;
+  }
   const mark = path.indexOf("?");
   const pathname = mark === -1 ? path : path.slice(0, mark);
   const query = mark === -1 ? undefined : path.slice(mark + 1);
@@ -164,6 +306,12 @@ export function isAllowedAccountRequest(method: string, path: string): boolean {
 
 function defaultDeviceName(): string {
   return (OS.hostname().replace(/\.local$/i, "") || "this computer").slice(0, 64);
+}
+
+/** Whole seconds of a `Retry-After` header (an HTTP date is ignored), else null. */
+export function retryAfterSeconds(header: string | null): number | null {
+  if (!header || !/^\d{1,6}$/.test(header.trim())) return null;
+  return Number(header.trim());
 }
 
 export class UnoAccountService {
@@ -271,6 +419,7 @@ export class UnoAccountService {
     const { port, code, close } = await waitForCallback(state);
     try {
       if (signal.aborted) return await this.newerSignIn();
+      console.info("[uno-account] loopback sign-in ready", { port });
       const url = new URL(`${this.consoleUrl}/work/desktop`);
       url.searchParams.set("port", String(port));
       url.searchParams.set("state", state);
@@ -278,6 +427,7 @@ export class UnoAccountService {
       await this.deps.openExternal(url.toString());
       const received = await untilAborted(code, signal);
       if (received === SUPERSEDED) return await this.newerSignIn();
+      console.info("[uno-account] loopback callback received, exchanging code", { port });
       const response = await this.deps.fetch(`${this.consoleUrl}/api/v1/work/desktop-token`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -297,6 +447,9 @@ export class UnoAccountService {
         token: body.token,
         email: typeof body.user?.email === "string" ? body.user.email : null,
       });
+      console.info("[uno-account] sign-in saved", {
+        hasEmail: typeof body.user?.email === "string" && body.user.email.length > 0,
+      });
       return this.status();
     } finally {
       close();
@@ -306,6 +459,39 @@ export class UnoAccountService {
   /** A superseded attempt follows the newer one (or reports where things stand). */
   private newerSignIn(): Promise<DesktopUnoAccountStatus> {
     return this.signInInFlight ?? Promise.resolve(this.status());
+  }
+
+  private readDirectBotsConfig(): DirectBotsConfig | null {
+    const configPath = this.deps.directBotsConfigPath?.trim();
+    if (!configPath) return null;
+    try {
+      const parsed = JSON.parse(FS.readFileSync(configPath, "utf8")) as {
+        url?: unknown;
+        key?: unknown;
+      };
+      const url = typeof parsed.url === "string" ? parsed.url.trim().replace(/\/+$/, "") : "";
+      const key = typeof parsed.key === "string" ? parsed.key.trim() : "";
+      return url ? { url, key } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private resolveLocalBotsUrl(): string | null {
+    const raw = this.deps.localBotsUrl?.trim();
+    if (!raw) return null;
+    try {
+      const parsed = new URL(raw);
+      if (
+        parsed.protocol === "http:" &&
+        (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost")
+      ) {
+        return raw.replace(/\/+$/, "");
+      }
+    } catch {
+      // ignore invalid URL
+    }
+    return null;
   }
 
   async request(input: DesktopUnoAccountRequest): Promise<DesktopUnoAccountResponse> {
@@ -328,24 +514,159 @@ export class UnoAccountService {
   private async send(input: DesktopUnoAccountRequest): Promise<DesktopUnoAccountResponse> {
     const account = this.read();
     if (!account) return { status: 401, body: { error: "NOT_SIGNED_IN" } };
-    const response = await this.deps.fetch(`${this.consoleUrl}${input.path}`, {
-      method: input.method,
-      headers: {
-        Authorization: `Bearer ${account.token}`,
-        ...(input.body === undefined ? {} : { "Content-Type": "application/json" }),
-      },
-      ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),
-    });
-    const text = await response.text();
-    let body: unknown = text;
+    const isBotsRoute = input.path.startsWith("/api/v1/work/bots/");
+    const localBotsUrl = isBotsRoute ? this.resolveLocalBotsUrl() : null;
+    const directBots = isBotsRoute && !localBotsUrl ? this.readDirectBotsConfig() : null;
+    const targetUrl = localBotsUrl
+      ? `${localBotsUrl}${input.path.slice("/api/v1/work/bots".length)}`
+      : directBots
+        ? `${directBots.url}${input.path.slice("/api/v1/work/bots".length)}`
+        : `${this.consoleUrl}${input.path}`;
+    const authToken = localBotsUrl
+      ? this.deps.localBotsKey?.trim() || ""
+      : directBots
+        ? directBots.key
+        : account.token;
+    const idempotencyKey = input.headers?.["Idempotency-Key"];
+    const headers: Record<string, string> = {
+      ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+      ...(input.body === undefined ? {} : { "Content-Type": "application/json" }),
+      // The only extra header passed on: the console replays a retried write.
+      ...(typeof idempotencyKey === "string" && /^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)
+        ? { "Idempotency-Key": idempotencyKey }
+        : {}),
+    };
+    let response: Response;
     try {
-      body = text ? JSON.parse(text) : null;
+      const signal =
+        isBotsRoute &&
+        typeof AbortSignal !== "undefined" &&
+        typeof AbortSignal.timeout === "function"
+          ? AbortSignal.timeout(input.method === "GET" ? 8_000 : 25_000)
+          : undefined;
+      response = await this.deps.fetch(targetUrl, {
+        method: input.method,
+        headers,
+        ...(signal ? { signal } : {}),
+        ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),
+      });
     } catch {
-      // not JSON
+      if (isBotsRoute) {
+        return { status: 503, body: { error: "BOTS_UNAVAILABLE" } };
+      }
+      throw new Error("Unable to reach Uno right now.");
+    }
+    const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+    let body: unknown;
+    if (contentType.startsWith("image/")) {
+      const mime = contentType.split(";")[0]?.trim() || "image/png";
+      const bytes = Buffer.from(await response.arrayBuffer());
+      body = { dataUrl: `data:${mime};base64,${bytes.toString("base64")}` };
+    } else {
+      const text = await response.text();
+      body = text;
+      try {
+        body = text ? JSON.parse(text) : null;
+      } catch {
+        // not JSON
+      }
     }
     // A revoked or deleted token: forget it so the app offers "Sign in" again.
-    if (response.status === 401) this.write(null);
-    return { status: response.status, body };
+    // Never wipe the desktop login on a bots upstream 401.
+    if (response.status === 401 && !input.path.startsWith("/api/v1/work/bots/")) this.write(null);
+    const retryAfterS = retryAfterSeconds(response.headers.get("retry-after"));
+    return { status: response.status, body, ...(retryAfterS === null ? {} : { retryAfterS }) };
+  }
+
+  /**
+   * Streams an allowlisted SSE/HTTP response chunk-by-chunk back to the caller
+   * without buffering the entire reply (used for word-by-word bot streaming).
+   */
+  async stream(
+    input: DesktopUnoAccountRequest,
+    emit: (event: {
+      readonly chunk?: string;
+      readonly status?: number;
+      readonly contentType?: string;
+      readonly done?: boolean;
+      readonly error?: string;
+    }) => void,
+  ): Promise<void> {
+    if (!isAllowedAccountRequest(input.method, input.path)) {
+      emit({ status: 403, error: "NOT_ALLOWED", done: true });
+      return;
+    }
+    const account = this.read();
+    if (!account) {
+      emit({ status: 401, error: "NOT_SIGNED_IN", done: true });
+      return;
+    }
+    const isBotsRoute = input.path.startsWith("/api/v1/work/bots/");
+    const localBotsUrl = isBotsRoute ? this.resolveLocalBotsUrl() : null;
+    const directBots = isBotsRoute && !localBotsUrl ? this.readDirectBotsConfig() : null;
+    const targetUrl = localBotsUrl
+      ? `${localBotsUrl}${input.path.slice("/api/v1/work/bots".length)}`
+      : directBots
+        ? `${directBots.url}${input.path.slice("/api/v1/work/bots".length)}`
+        : `${this.consoleUrl}${input.path}`;
+    const authToken = localBotsUrl
+      ? this.deps.localBotsKey?.trim() || ""
+      : directBots
+        ? directBots.key
+        : account.token;
+    const headers: Record<string, string> = {
+      Accept: "text/event-stream, application/json",
+      ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+      ...(input.body === undefined ? {} : { "Content-Type": "application/json" }),
+    };
+    let response: Response;
+    try {
+      const signal =
+        typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+          ? AbortSignal.timeout(120_000)
+          : undefined;
+      response = await this.deps.fetch(targetUrl, {
+        method: input.method,
+        headers,
+        ...(signal ? { signal } : {}),
+        ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),
+      });
+    } catch {
+      emit({ status: 503, error: "BOTS_UNAVAILABLE", done: true });
+      return;
+    }
+    const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+    emit({ status: response.status, contentType });
+    if (!response.ok) {
+      const text = await response.text().catch(() => "");
+      emit({ status: response.status, chunk: text, error: `HTTP_${response.status}`, done: true });
+      return;
+    }
+    if (!response.body) {
+      const text = await response.text().catch(() => "");
+      if (text) emit({ chunk: text });
+      emit({ done: true });
+      return;
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          const text = decoder.decode(value, { stream: true });
+          if (text) emit({ chunk: text });
+        }
+      }
+      const tail = decoder.decode();
+      if (tail) emit({ chunk: tail });
+      emit({ done: true });
+    } catch {
+      emit({ error: "STREAM_ABORTED", done: true });
+    } finally {
+      reader.releaseLock();
+    }
   }
 }
 

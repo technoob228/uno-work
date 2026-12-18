@@ -4,7 +4,7 @@ import * as Path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { UnoAccountService, isAllowedAccountRequest } from "./unoAccount.ts";
+import { UnoAccountService, isAllowedAccountRequest, retryAfterSeconds } from "./unoAccount.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -67,6 +67,35 @@ describe("UnoAccountService", () => {
     const listed = await service.request({ method: "GET", path: "/api/v1/boxes" });
     expect(listed).toEqual({ status: 200, body: { boxes: [] } });
     expect(seen.at(-1)).toBe("GET https://console.test/api/v1/boxes");
+  });
+
+  it("passes only a well-formed Idempotency-Key on to the console", async () => {
+    const sent: Array<Record<string, string>> = [];
+    const consoleFetch = (async (input: string, init?: RequestInit) => {
+      if (input.endsWith("/api/v1/work/desktop-token")) {
+        return new Response(JSON.stringify({ token: "uno_usr_secret", user: { email: "m@x" } }));
+      }
+      sent.push((init?.headers ?? {}) as Record<string, string>);
+      return new Response(JSON.stringify({ version: "v", seq: 2 }), { status: 201 });
+    }) as typeof fetch;
+    const { service } = makeService(consoleFetch);
+    await service.signIn();
+    const path = "/api/v1/work/projects/notes/changes";
+    await service.request({
+      method: "POST",
+      path,
+      body: {},
+      headers: { "Idempotency-Key": "files-1234abcd", Cookie: "x=1" },
+    });
+    await service.request({
+      method: "POST",
+      path,
+      body: {},
+      headers: { "Idempotency-Key": "a b" },
+    });
+    expect(sent[0]?.["Idempotency-Key"]).toBe("files-1234abcd");
+    expect(sent[0]?.["Cookie"]).toBeUndefined();
+    expect(sent[1]?.["Idempotency-Key"]).toBeUndefined();
   });
 
   it("a second click opens the console page again instead of waiting on a closed tab", async () => {
@@ -151,6 +180,30 @@ describe("UnoAccountService", () => {
     expect(isAllowedAccountRequest("POST", "/api/v1/ops-gate/inbox/unfreeze")).toBe(false);
     expect(isAllowedAccountRequest("POST", "/api/v1/ops-gate/requests/42/approve")).toBe(false);
     expect(isAllowedAccountRequest("GET", "/api/v1/ops-gate/requests")).toBe(false);
+    // Projects in the cloud: Files reads and writes them; advance and hands are computers' only.
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/projects")).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/projects")).toBe(true);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/projects/notes/tree?path=docs%2Fa")).toBe(
+      true,
+    );
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/projects/~12/file?path=README.md")).toBe(
+      true,
+    );
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/projects/notes/changes")).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/projects/notes/restore")).toBe(true);
+    expect(
+      isAllowedAccountRequest(
+        "POST",
+        "/api/v1/work/projects/notes/versions/3b18e512dba79e4c8300dd08aeb37f8e728b8dad/mark",
+      ),
+    ).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/projects/notes/advance")).toBe(false);
+    expect(isAllowedAccountRequest("PUT", "/api/v1/work/projects/notes/hands/box-1")).toBe(false);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/projects/notes/archive")).toBe(false);
+    // Neighbours of the prefix stay closed.
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/project-archives/tok")).toBe(false);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/projectsx")).toBe(false);
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/projects/notes/uploads")).toBe(false);
     // "My Uno": read the account, set a role, add a server — never move money.
     expect(isAllowedAccountRequest("GET", "/api/v1/work/plans")).toBe(true);
     expect(isAllowedAccountRequest("GET", "/api/v1/work/sites")).toBe(true);
@@ -161,6 +214,52 @@ describe("UnoAccountService", () => {
     expect(isAllowedAccountRequest("GET", "/api/v1/account/resume")).toBe(true);
     expect(isAllowedAccountRequest("POST", "/api/v1/account/resume")).toBe(false);
     expect(isAllowedAccountRequest("PUT", "/api/v1/account/goal")).toBe(true);
+    // Uno Work 2.0 AI Sources, cloud session, connectors & clean IP.
+    expect(isAllowedAccountRequest("GET", "/api/v1/ai/sources")).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources")).toBe(true);
+    expect(isAllowedAccountRequest("PATCH", "/api/v1/ai/sources/aisrc_123")).toBe(true);
+    expect(isAllowedAccountRequest("DELETE", "/api/v1/ai/sources/aisrc_123")).toBe(true);
+    expect(isAllowedAccountRequest("PUT", "/api/v1/ai/sources/policy")).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources/aisrc_123/report-quota")).toBe(true);
+    expect(isAllowedAccountRequest("GET", "/api/v1/ai/sources/token-vm")).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources/token-vm")).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources/token-vm/session")).toBe(true);
+    expect(isAllowedAccountRequest("DELETE", "/api/v1/ai/sources/policy")).toBe(false);
+    expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources/scoped-tokens")).toBe(false);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/connectors")).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/connectors/gmail/start")).toBe(true);
+    expect(isAllowedAccountRequest("PATCH", "/api/v1/work/connectors/by-id/42")).toBe(true);
+    expect(isAllowedAccountRequest("DELETE", "/api/v1/work/connectors/by-id/42")).toBe(true);
+    expect(isAllowedAccountRequest("DELETE", "/api/v1/work/connectors/gmail?connector_id=42")).toBe(
+      true,
+    );
+    // Uno Work 2.0 Wave 2 Proactivity & Canonical Onboarding routes.
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/proactive/v1/proactive/settings")).toBe(
+      true,
+    );
+    expect(isAllowedAccountRequest("PATCH", "/api/v1/work/proactive/v1/proactive/settings")).toBe(
+      true,
+    );
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/proactive/v1/proactive/focus")).toBe(true);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/proactive/v1/deliverables?limit=30")).toBe(
+      true,
+    );
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/onboarding/synthesize")).toBe(true);
+    expect(isAllowedAccountRequest("GET", "/api/v1/compute/pool")).toBe(true);
+    expect(isAllowedAccountRequest("GET", "/api/v1/computers/ssh-public-key")).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/computers/ssh")).toBe(true);
+    expect(isAllowedAccountRequest("GET", "/api/v1/exit-ip")).toBe(true);
+    // Uno Work 2.0 Fluid Bots desktop proxy through the console.
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/bots/health")).toBe(true);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/bots/v1/bots")).toBe(true);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/bots/v1/bots/cooper/stream?limit=50")).toBe(
+      true,
+    );
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/bots/v1/bots/cooper/messages")).toBe(true);
+    expect(isAllowedAccountRequest("PATCH", "/api/v1/work/bots/v1/bots/cooper")).toBe(true);
+    expect(isAllowedAccountRequest("DELETE", "/api/v1/work/bots/v1/bots/cooper")).toBe(true);
+    expect(isAllowedAccountRequest("PUT", "/api/v1/work/bots/v1/bots/cooper")).toBe(false);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/bots/v1/%2e%2e/tokens")).toBe(false);
     expect(isAllowedAccountRequest("DELETE", "/api/v1/account/goal")).toBe(false);
     // Machine class (19.11): read only — the class goes with the launch.
     expect(isAllowedAccountRequest("GET", "/api/v1/account/machine-class")).toBe(true);
@@ -214,5 +313,70 @@ describe("UnoAccountService", () => {
       status: 401,
       body: { error: "NOT_SIGNED_IN" },
     });
+  });
+
+  it("returns 503 BOTS_UNAVAILABLE on bots network errors without clearing login", async () => {
+    const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "uno-account-"));
+    dirs.push(dir);
+    const filePath = Path.join(dir, "uno-account.bin");
+    FS.writeFileSync(
+      filePath,
+      codec.encryptString(JSON.stringify({ token: "secret-tok", email: "a@b.c" })),
+    );
+    const service = new UnoAccountService({
+      filePath,
+      codec,
+      consoleUrl: "https://console.test",
+      deviceName: "test-mac",
+      openExternal: followConsolePage,
+      fetch: (async () => {
+        throw new Error("ETIMEDOUT");
+      }) as unknown as typeof fetch,
+    });
+    expect(await service.request({ method: "GET", path: "/api/v1/work/bots/v1/bots" })).toEqual({
+      status: 503,
+      body: { error: "BOTS_UNAVAILABLE" },
+    });
+    expect(service.status().signedIn).toBe(true);
+  });
+
+  it("routes bots to localBotsUrl only for localhost and never leaks cloud account token", async () => {
+    const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "uno-account-"));
+    dirs.push(dir);
+    const filePath = Path.join(dir, "uno-account.bin");
+    FS.writeFileSync(
+      filePath,
+      codec.encryptString(JSON.stringify({ token: "cloud-secret", email: "a@b.c" })),
+    );
+    const seen: Array<{ url: string; auth: string | undefined }> = [];
+    const service = new UnoAccountService({
+      filePath,
+      codec,
+      consoleUrl: "https://console.test",
+      deviceName: "test-mac",
+      localBotsUrl: "http://127.0.0.1:8787",
+      openExternal: followConsolePage,
+      fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+        const headers = init?.headers as Record<string, string> | undefined;
+        seen.push({ url: String(url), auth: headers?.Authorization });
+        return new Response(JSON.stringify({ bots: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }) as unknown as typeof fetch,
+    });
+    const res = await service.request({ method: "GET", path: "/api/v1/work/bots/v1/bots" });
+    expect(res.status).toBe(200);
+    expect(seen).toEqual([{ url: "http://127.0.0.1:8787/v1/bots", auth: undefined }]);
+  });
+});
+
+describe("Retry-After of the console", () => {
+  it("passes whole seconds, ignores a date or junk", () => {
+    expect(retryAfterSeconds("5")).toBe(5);
+    expect(retryAfterSeconds(" 12 ")).toBe(12);
+    expect(retryAfterSeconds("Wed, 21 Oct 2026 07:28:00 GMT")).toBeNull();
+    expect(retryAfterSeconds("-1")).toBeNull();
+    expect(retryAfterSeconds(null)).toBeNull();
   });
 });
