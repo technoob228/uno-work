@@ -738,7 +738,19 @@ export const Uno2SidebarNav = memo(function Uno2SidebarNav(props: {
         />
       </div>
 
-      {botsConnecting ? (
+      {botsQuery.signInNeeded && bots.length === 0 ? (
+        <button
+          type="button"
+          onClick={() => {
+            closeOverlay();
+            void navigate({ to: "/settings/account" });
+          }}
+          data-testid="uno2-bots-sign-in-uno"
+          className={cn(ROW_CLASS, "text-muted-foreground hover:bg-sidebar-row-hover")}
+        >
+          <span className="min-w-0 flex-1 truncate">Sign in to Uno to see your bots</span>
+        </button>
+      ) : botsConnecting ? (
         <div
           className="flex h-[var(--uno-row-h,2rem)] items-center gap-2 px-2 text-xs text-muted-foreground"
           data-testid="uno2-bots-connecting"

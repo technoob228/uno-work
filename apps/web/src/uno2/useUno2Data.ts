@@ -134,6 +134,13 @@ export function useFluidBots(options: { readonly enabled?: boolean } = {}) {
   const baseUrl = client.getBaseUrl();
   const desktopAccountProxy = isDesktopAccountBotsBaseUrl(baseUrl);
   const connecting = isFluidBotsConnectingError(query.error);
+  // The console keeps answering 401: nobody is signed in to Uno here (never
+  // signed in, or the sign-in ran out). Not "connecting" — that would spin
+  // forever (night QA 18.12). Two answers in a row, so a start-up blip isn't it.
+  const signInNeeded =
+    isFluidBotsConnectingError(query.error) &&
+    query.error.status === 401 &&
+    query.errorUpdateCount >= 2;
   const authError =
     !desktopAccountProxy && isFluidBotsAuthRequiredError(query.error) ? query.error : null;
   return {
@@ -142,7 +149,8 @@ export function useFluidBots(options: { readonly enabled?: boolean } = {}) {
     mode: client.getMode(),
     baseUrl,
     hasApiKey: client.getApiKey() !== null,
-    connecting,
+    connecting: connecting && !signInNeeded,
+    signInNeeded,
     authRequired: authError !== null,
     keyRejected: authError?.keyRejected ?? false,
   };
