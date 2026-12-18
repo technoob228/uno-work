@@ -305,4 +305,52 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       }
     }
   });
+
+  it("creates a local project before enabling sync when a scanned folder is not yet registered", async () => {
+    const demo = createDemoFluidBotsStore();
+    const callOrder: string[] = [];
+    const createLocalProject = vi.fn(
+      async (input: { readonly path: string; readonly title: string; readonly environmentId: string }) => {
+        callOrder.push(`create:${input.path}`);
+        return "proj-created-1" as ProjectId;
+      },
+    );
+    const enableProjectSync = vi.fn(async (projectId: ProjectId) => {
+      callOrder.push(`sync:${projectId}`);
+    });
+
+    const quiz = createDefaultQuizAnswers();
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [MANIFEST],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [{ id: "mac-1", label: "MacBook", kind: "mac" }],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+    const selections = buildInitialReviewSelections(proposal);
+
+    const res = await applyOnboardingProposal({
+      proposal,
+      selections,
+      quiz,
+      rerun: false,
+      deps: {
+        botsClient: demo,
+        findLocalProjectIdByPath: () => null,
+        createLocalProject,
+        enableProjectSync,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    expect(createLocalProject).toHaveBeenCalledWith({
+      path: "/Users/mikhail/uno-project",
+      title: "uno-project",
+      environmentId: "mac-1",
+    });
+    expect(enableProjectSync).toHaveBeenCalledWith("proj-created-1");
+    expect(callOrder).toEqual(["create:/Users/mikhail/uno-project", "sync:proj-created-1"]);
+    expect(res.syncedProjectCount).toBe(1);
+  });
 });

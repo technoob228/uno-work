@@ -19,7 +19,7 @@ import { useShallow } from "zustand/react/shallow";
 import { aiHoursSummary } from "../../../account/aiHours";
 import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
 import { useUpdateSettings } from "../../../hooks/useSettings";
-import { cn } from "../../../lib/utils";
+import { cn, newCommandId, newProjectId } from "../../../lib/utils";
 import { readEnvironmentApi } from "../../../environmentApi";
 import { selectProjectsAcrossEnvironments, useStore } from "../../../store";
 import { useVisibleComputers } from "../../../uno2/baseHosts";
@@ -194,6 +194,13 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
     setLaunching(true);
     try {
       const projectEnvById = new Map(storeProjects.map((p) => [p.id, p.environmentId] as const));
+      const computerEnvById = new Map<string, EnvironmentId>();
+      for (const comp of computers) {
+        if (!comp.environmentId) continue;
+        const envId = comp.environmentId as EnvironmentId;
+        computerEnvById.set(comp.id, envId);
+        computerEnvById.set(envId, envId);
+      }
       const result = await applyOnboardingProposal({
         proposal: wizard.proposal,
         selections: wizard.selections,
@@ -203,10 +210,40 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
         deps: {
           accountAiSetup: aiAccount.setup,
           aiPlans: aiAccount.plans,
-          findLocalProjectIdByPath: (projectPath) => {
+          findLocalProjectIdByPath: (projectPath, environmentId) => {
             const normalized = projectPath.replace(/\/+$/, "");
-            const match = storeProjects.find((p) => p.cwd.replace(/\/+$/, "") === normalized);
+            const targetEnvId = environmentId ? computerEnvById.get(environmentId) : undefined;
+            const exact = targetEnvId
+              ? storeProjects.find(
+                  (p) =>
+                    p.environmentId === targetEnvId && p.cwd.replace(/\/+$/, "") === normalized,
+                )
+              : undefined;
+            const match =
+              exact ?? storeProjects.find((p) => p.cwd.replace(/\/+$/, "") === normalized);
             return match ? match.id : null;
+          },
+          createLocalProject: async ({ path: projectPath, title, environmentId }) => {
+            const envId =
+              computerEnvById.get(environmentId) ??
+              useStore.getState().activeEnvironmentId ??
+              (computers.find((c) => Boolean(c.environmentId))?.environmentId as
+                | EnvironmentId
+                | undefined);
+            if (!envId) return null;
+            const envApi = readEnvironmentApi(envId);
+            if (!envApi) return null;
+            const projectId = newProjectId();
+            await envApi.orchestration.dispatchCommand({
+              type: "project.create",
+              commandId: newCommandId(),
+              projectId,
+              title,
+              workspaceRoot: projectPath,
+              createdAt: new Date().toISOString(),
+            });
+            projectEnvById.set(projectId, envId);
+            return projectId;
           },
           enableProjectSync: async (projectId) => {
             const envId = projectEnvById.get(projectId);
@@ -261,6 +298,7 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
   }, [
     aiAccount.plans,
     aiAccount.setup,
+    computers,
     launching,
     navigate,
     proactivityEnabled,

@@ -83,7 +83,15 @@ export interface OnboardingApplyProgress {
 export interface OnboardingApplyDeps {
   readonly botsClient?: FluidBotsClient;
   readonly enableProjectSync?: (projectId: ProjectId) => Promise<void>;
-  readonly findLocalProjectIdByPath?: (path: string) => ProjectId | null;
+  readonly findLocalProjectIdByPath?: (
+    path: string,
+    environmentId?: string,
+  ) => ProjectId | null;
+  readonly createLocalProject?: (input: {
+    readonly path: string;
+    readonly title: string;
+    readonly environmentId: string;
+  }) => Promise<ProjectId | null>;
   readonly registerDesktopShortcut?: (botId: string, shortcut: string) => Promise<void>;
   readonly syncProactivePreferences?: (input: {
     readonly primaryBotId: string;
@@ -244,12 +252,20 @@ export async function applyOnboardingProposal(
   // ── Step 1: Projects → Auto-Unigit ────────────────────────────────────────
   report("projects", "Turning on project sync…", 0);
   let syncedProjectCount = 0;
-  if (deps.enableProjectSync && deps.findLocalProjectIdByPath) {
+  if (deps.enableProjectSync && (deps.findLocalProjectIdByPath || deps.createLocalProject)) {
     for (const project of proposal.projects) {
       if (!selections.projectAutoUnigit[project.slug]) continue;
-      const localProjectId = deps.findLocalProjectIdByPath(project.path);
-      if (!localProjectId) continue;
       try {
+        let localProjectId =
+          deps.findLocalProjectIdByPath?.(project.path, project.environment_id) ?? null;
+        if (!localProjectId && deps.createLocalProject) {
+          localProjectId = await deps.createLocalProject({
+            path: project.path,
+            title: project.name,
+            environmentId: project.environment_id,
+          });
+        }
+        if (!localProjectId) continue;
         await deps.enableProjectSync(localProjectId);
         syncedProjectCount += 1;
       } catch (err) {
