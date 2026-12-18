@@ -439,8 +439,8 @@ export function SummonShortcutsSection(props: {
             title="Voice provider"
             description={
               state.ttsStatus.elevenLabsConfigured
-                ? "ElevenLabs streaming WebSocket active; falls back to macOS voice offline."
-                : "Using macOS system voice until ELEVENLABS_API_KEY is added."
+                ? "A natural voice; the Mac's own voice when offline."
+                : "The Mac's own voice for now."
             }
             control={
               <div className="flex items-center gap-1" data-testid="summon-tts-provider-picker">
@@ -512,7 +512,7 @@ export function SummonShortcutsSection(props: {
           title={
             state.permissions.appNameForPermissions &&
             state.permissions.appNameForPermissions !== "Uno Work"
-              ? `Permissions (разрешить для «${state.permissions.appNameForPermissions}» в настройках macOS)`
+              ? `Permissions for “${state.permissions.appNameForPermissions}” in macOS`
               : "Permissions"
           }
         >
