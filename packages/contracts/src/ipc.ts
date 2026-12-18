@@ -1178,7 +1178,15 @@ export interface DesktopSummonBridge {
   onWorkDictation?: (listener: (command: DesktopWorkDictationCommand) => void) => () => void;
 }
 
+export interface DesktopUno2Bridge {
+  getEnabled: () => Promise<boolean>;
+  setEnabled: (enabled: boolean) => Promise<boolean>;
+  onChanged?: (listener: (enabled: boolean) => void) => () => void;
+}
+
 export interface DesktopBridge {
+  /** Hidden Uno Work 2.0 feature switch (default false). */
+  uno2?: DesktopUno2Bridge;
   /** Global Quick Bar overlay & shortcuts (Work 2.0). */
   summon?: DesktopSummonBridge;
   /** Absent before the computers lifecycle wave (0.0.180). */
