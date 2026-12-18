@@ -28,6 +28,22 @@ import type { BotProfile } from "./types";
 
 export const SUMMON_STATE_QUERY_KEY = ["desktop", "summon-state"] as const;
 
+let summonShortcutsWriteQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Serializes desktop summon shortcut read-modify-write sequences in the
+ * renderer so Settings edits and onboarding shortcut registration never
+ * overwrite each other's config snapshots.
+ */
+export function enqueueSummonShortcutsWrite<T>(task: () => Promise<T>): Promise<T> {
+  const next = summonShortcutsWriteQueue.then(task, task);
+  summonShortcutsWriteQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
 const MODIFIER_ONLY_KEYS = new Set([
   "Control",
   "Alt",
@@ -312,7 +328,7 @@ export function useSummonShortcuts() {
   const saveMutation = useMutation({
     mutationFn: async (next: DesktopSummonShortcutsConfig) => {
       if (!bridge) throw new Error("Global shortcuts are available in the desktop app.");
-      return bridge.setShortcuts(next);
+      return enqueueSummonShortcutsWrite(() => bridge.setShortcuts(next));
     },
     onSuccess: (nextState) => {
       queryClient.setQueryData(SUMMON_STATE_QUERY_KEY, nextState);

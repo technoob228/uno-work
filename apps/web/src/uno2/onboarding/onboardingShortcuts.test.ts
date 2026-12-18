@@ -301,3 +301,168 @@ describe("onboarding desktop shortcut conflict protection (Finding 3)", () => {
     }
   });
 });
+
+describe("onboarding desktop shortcut save race protection (Finding 5)", () => {
+  it("re-reads fresh config right before rollback write so concurrent Settings edits are never overwritten", async () => {
+    const fake = createFakeDesktopSummonBridge(
+      {
+        enabled: true,
+        toggleShortcut: "right-option",
+        voiceShortcut: "",
+        screenShortcut: "",
+        botShortcuts: { cooper: ["alt+c"] },
+        shortcutGestures: {},
+      },
+      { refusedShortcuts: new Set(["alt+3"]) },
+    );
+
+    // Intercept the first setShortcuts call: right after it finishes (returning the os-conflict
+    // snapshot), Settings concurrently changes toggleShortcut, voiceShortcut, and cooper's key.
+    let setCalls = 0;
+    const origSet = fake.bridge.setShortcuts;
+    const racingBridge: Pick<DesktopSummonBridge, "getState" | "setShortcuts"> = {
+      getState: fake.bridge.getState,
+      setShortcuts: vi.fn(async (next) => {
+        setCalls += 1;
+        const result = await origSet(next);
+        if (setCalls === 1) {
+          fake.mutateExternally((cfg) => ({
+            ...cfg,
+            toggleShortcut: "right-cmd",
+            voiceShortcut: "alt+v",
+            botShortcuts: { ...cfg.botShortcuts, cooper: ["alt+9"] },
+          }));
+        }
+        return result;
+      }),
+    };
+
+    await registerDesktopBotShortcutsViaBridge(
+      [
+        { botId: "new-refused", shortcut: "Alt+3" },
+        { botId: "new-ok", shortcut: "Alt+4" },
+      ],
+      racingBridge,
+    );
+
+    // Must have re-read getState() right before the rollback write (2 reads total)
+    expect(fake.getState).toHaveBeenCalledTimes(2);
+    const finalConfig = fake.getConfig();
+    // Concurrent Settings changes MUST survive rollback
+    expect(finalConfig.toggleShortcut).toBe("right-cmd");
+    expect(finalConfig.voiceShortcut).toBe("alt+v");
+    expect(finalConfig.botShortcuts["cooper"]).toEqual(["alt+9"]);
+    // Accepted new bot shortcut stays; refused new bot shortcut is removed
+    expect(finalConfig.botShortcuts["new-ok"]).toEqual(["alt+4"]);
+    expect(finalConfig.botShortcuts["new-refused"]).toBeUndefined();
+  });
+
+  it("reads fresh config at Step 7 after Settings edited shortcuts during Steps 1-6", async () => {
+    const demo = createDemoFluidBotsStore();
+    const fake = createFakeDesktopSummonBridge({
+      enabled: true,
+      toggleShortcut: "right-option",
+      voiceShortcut: "",
+      screenShortcut: "",
+      botShortcuts: { cooper: ["alt+c"] },
+      shortcutGestures: {},
+    });
+
+    // Simulate Settings mutating shortcuts while Step 2 (createBot) is running
+    const origCreateBot = demo.createBot.bind(demo);
+    const botsClient = {
+      ...demo,
+      createBot: vi.fn(async (input: Parameters<typeof demo.createBot>[0]) => {
+        fake.mutateExternally((cfg) => ({
+          ...cfg,
+          toggleShortcut: "right-cmd",
+          screenShortcut: "ctrl+shift+s",
+          botShortcuts: { ...cfg.botShortcuts, cooper: ["alt+2"] },
+        }));
+        return origCreateBot(input);
+      }),
+    };
+
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = { desktopBridge: { summon: fake.bridge } };
+    try {
+      const quiz = createDefaultQuizAnswers();
+      const proposal = buildFallbackOnboardingProposal({
+        manifests: [MANIFEST],
+        quiz: { ...quiz, team_split: "lean" },
+        connected_ai_sources: [],
+        connected_environments: [{ id: "env-1", label: "uno-work", kind: "cloud_vm", box_id: 395 }],
+        connected_connectors: [],
+        existing_bot_ids: ["uno"],
+      });
+      const selections = buildInitialReviewSelections(proposal);
+      await applyOnboardingProposal({
+        proposal,
+        selections,
+        quiz,
+        rerun: false,
+        deps: { botsClient, refreshUi: async () => undefined },
+      });
+
+      const finalConfig = fake.getConfig();
+      expect(finalConfig.toggleShortcut).toBe("right-cmd");
+      expect(finalConfig.screenShortcut).toBe("ctrl+shift+s");
+      expect(finalConfig.botShortcuts["cooper"]).toEqual(["alt+2"]);
+      // New specialist bot whose proposed shortcut was Alt+2 did NOT steal cooper's new alt+2
+      for (const [botId, binding] of Object.entries(finalConfig.botShortcuts)) {
+        if (botId === "cooper") continue;
+        const list = typeof binding === "string" ? [binding] : binding;
+        expect(list).not.toContain("alt+2");
+      }
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+    }
+  });
+
+  it("serializes concurrent shortcut writes through the shared queue so in-flight Settings saves are preserved", async () => {
+    const { enqueueSummonShortcutsWrite } = await import("../useSummonShortcuts");
+    const fake = createFakeDesktopSummonBridge({
+      enabled: true,
+      toggleShortcut: "right-option",
+      voiceShortcut: "",
+      screenShortcut: "",
+      botShortcuts: { cooper: ["alt+c"] },
+      shortcutGestures: {},
+    });
+
+    let releaseSettingsSave!: () => void;
+    const settingsGate = new Promise<void>((resolve) => {
+      releaseSettingsSave = resolve;
+    });
+
+    // Start an in-flight Settings save
+    const settingsPromise = enqueueSummonShortcutsWrite(async () => {
+      const state = await fake.bridge.getState();
+      await settingsGate;
+      await fake.bridge.setShortcuts({
+        ...state.shortcuts,
+        toggleShortcut: "left-cmd",
+        voiceShortcut: "fn",
+      });
+    });
+
+    // Start onboarding shortcut registration while Settings save is still pending
+    const onboardingPromise = registerDesktopBotShortcutsViaBridge(
+      [{ botId: "new-bot", shortcut: "Alt+5" }],
+      fake.bridge,
+    );
+
+    releaseSettingsSave();
+    await Promise.all([settingsPromise, onboardingPromise]);
+
+    const finalConfig = fake.getConfig();
+    expect(finalConfig.toggleShortcut).toBe("left-cmd");
+    expect(finalConfig.voiceShortcut).toBe("fn");
+    expect(finalConfig.botShortcuts["cooper"]).toEqual(["alt+c"]);
+    expect(finalConfig.botShortcuts["new-bot"]).toEqual(["alt+5"]);
+  });
+});

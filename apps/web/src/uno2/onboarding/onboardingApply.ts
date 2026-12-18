@@ -43,6 +43,7 @@ import type {
   WorkspaceBlock,
   WorkspaceUIPatch,
 } from "../types";
+import { enqueueSummonShortcutsWrite } from "../useSummonShortcuts";
 import { refreshWorkspaceUI, useWorkspaceUiStore } from "../workspaceUiStore";
 import {
   onboardingProjectSelectionKey,
@@ -447,64 +448,85 @@ export async function registerDesktopBotShortcutsViaBridge(
   ) {
     return;
   }
-  const currentState = await summon.getState();
-  if (!currentState?.shortcuts) return;
 
-  const occupied = new Set(collectOccupiedSummonShortcuts(currentState.shortcuts));
-  const nextBotShortcuts: Record<string, string | readonly string[]> = {
-    ...currentState.shortcuts.botShortcuts,
-  };
-  const attemptedByBotId = new Map<string, string>();
+  await enqueueSummonShortcutsWrite(async () => {
+    // Always read fresh config right before writing, mutating only our new bots' keys.
+    const currentState = await summon.getState();
+    if (!currentState?.shortcuts) return;
 
-  for (const { botId, shortcut } of entries) {
-    const clean = normalizeOnboardingShortcut(shortcut);
-    if (!botId || !clean) continue;
-    const existing = nextBotShortcuts[botId];
-    const existingList =
-      typeof existing === "string"
-        ? [normalizeOnboardingShortcut(existing)].filter(Boolean)
-        : Array.isArray(existing)
-          ? existing.map((s) => normalizeOnboardingShortcut(s)).filter(Boolean)
-          : [];
-    // Never overwrite a bot's existing shortcut binding, and never steal an occupied key.
-    if (existingList.length > 0) continue;
-    if (occupied.has(clean)) continue;
-    nextBotShortcuts[botId] = [clean];
-    occupied.add(clean);
-    attemptedByBotId.set(botId, clean);
-  }
-  if (attemptedByBotId.size === 0) return;
+    const occupied = new Set(collectOccupiedSummonShortcuts(currentState.shortcuts));
+    const nextBotShortcuts: Record<string, string | readonly string[]> = {
+      ...currentState.shortcuts.botShortcuts,
+    };
+    const attemptedByBotId = new Map<string, string>();
 
-  const savedState = await summon.setShortcuts({
-    ...currentState.shortcuts,
-    botShortcuts: nextBotShortcuts,
-  });
-
-  // Verify registration results: if any new bot's shortcut was refused by Electron/OS
-  // or flagged as duplicate/invalid, remove it so the new bot is left without a shortcut.
-  const registrations = Array.isArray(savedState?.registrations) ? savedState.registrations : [];
-  if (registrations.length === 0) return;
-  const shortcutsEnabled = savedState.shortcuts?.enabled !== false;
-  const refusedBotIds: string[] = [];
-  for (const botId of attemptedByBotId.keys()) {
-    const reg = registrations.find(
-      (r) => r.target.kind === "bot" && r.target.botId === botId,
-    );
-    if (isRefusedBotRegistration(reg, shortcutsEnabled)) {
-      refusedBotIds.push(botId);
+    for (const { botId, shortcut } of entries) {
+      const clean = normalizeOnboardingShortcut(shortcut);
+      if (!botId || !clean) continue;
+      const existing = nextBotShortcuts[botId];
+      const existingList =
+        typeof existing === "string"
+          ? [normalizeOnboardingShortcut(existing)].filter(Boolean)
+          : Array.isArray(existing)
+            ? existing.map((s) => normalizeOnboardingShortcut(s)).filter(Boolean)
+            : [];
+      // Never overwrite a bot's existing shortcut binding, and never steal an occupied key.
+      if (existingList.length > 0) continue;
+      if (occupied.has(clean)) continue;
+      nextBotShortcuts[botId] = [clean];
+      occupied.add(clean);
+      attemptedByBotId.set(botId, clean);
     }
-  }
-  if (refusedBotIds.length === 0) return;
+    if (attemptedByBotId.size === 0) return;
 
-  const rolledBackBotShortcuts: Record<string, string | readonly string[]> = {
-    ...savedState.shortcuts.botShortcuts,
-  };
-  for (const botId of refusedBotIds) {
-    delete rolledBackBotShortcuts[botId];
-  }
-  await summon.setShortcuts({
-    ...savedState.shortcuts,
-    botShortcuts: rolledBackBotShortcuts,
+    const savedState = await summon.setShortcuts({
+      ...currentState.shortcuts,
+      botShortcuts: nextBotShortcuts,
+    });
+
+    // Verify registration results: if any new bot's shortcut was refused by Electron/OS
+    // or flagged as duplicate/invalid, re-read fresh config immediately before rollback
+    // and remove only the refused new-bot entries that still match what we wrote.
+    const registrations = Array.isArray(savedState?.registrations) ? savedState.registrations : [];
+    if (registrations.length === 0) return;
+    const shortcutsEnabled = savedState.shortcuts?.enabled !== false;
+    const refusedBotIds: string[] = [];
+    for (const botId of attemptedByBotId.keys()) {
+      const reg = registrations.find(
+        (r) => r.target.kind === "bot" && r.target.botId === botId,
+      );
+      if (isRefusedBotRegistration(reg, shortcutsEnabled)) {
+        refusedBotIds.push(botId);
+      }
+    }
+    if (refusedBotIds.length === 0) return;
+
+    const latestState = await summon.getState();
+    if (!latestState?.shortcuts) return;
+    const rolledBackBotShortcuts: Record<string, string | readonly string[]> = {
+      ...latestState.shortcuts.botShortcuts,
+    };
+    let rollbackChanged = false;
+    for (const botId of refusedBotIds) {
+      const attempted = attemptedByBotId.get(botId);
+      const currentBinding = rolledBackBotShortcuts[botId];
+      const currentList =
+        typeof currentBinding === "string"
+          ? [normalizeOnboardingShortcut(currentBinding)].filter(Boolean)
+          : Array.isArray(currentBinding)
+            ? currentBinding.map((s) => normalizeOnboardingShortcut(s)).filter(Boolean)
+            : [];
+      if (attempted && currentList.length === 1 && currentList[0] === attempted) {
+        delete rolledBackBotShortcuts[botId];
+        rollbackChanged = true;
+      }
+    }
+    if (!rollbackChanged) return;
+
+    await summon.setShortcuts({
+      ...latestState.shortcuts,
+      botShortcuts: rolledBackBotShortcuts,
+    });
   });
 }
 
