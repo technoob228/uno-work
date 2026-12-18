@@ -88,6 +88,18 @@ export function BotOnboardingSetupCard(props: {
   const stream = useBotStream(bot.id);
   const personTalked = (stream.data?.messages ?? []).some((message) => message.sender === "user");
   const [expanded, setExpanded] = useState(false);
+  // "Skip setup" lives here only: the card is in the chat in every layout (the
+  // copy by the message box was gone with the panel in focus — review 18.12).
+  const skipAction = (
+    <TextAction
+      disabled={props.skipping === true}
+      onClick={props.onSkip}
+      data-testid="bot-onboarding-card-skip"
+      className="shrink-0 text-xs text-muted-foreground hover:text-foreground"
+    >
+      {props.skipping ? "Skipping…" : "Skip setup"}
+    </TextAction>
+  );
   if (personTalked && !expanded) {
     return (
       <section
@@ -98,13 +110,16 @@ export function BotOnboardingSetupCard(props: {
         <span className="min-w-0 truncate text-xs text-muted-foreground">
           {bot.name}'s setup is saved. Change it any time.
         </span>
-        <TextAction
-          onClick={() => setExpanded(true)}
-          data-testid="bot-onboarding-setup-card-expand"
-          className="shrink-0 text-xs"
-        >
-          Edit
-        </TextAction>
+        <span className="flex shrink-0 items-center gap-3">
+          <TextAction
+            onClick={() => setExpanded(true)}
+            data-testid="bot-onboarding-setup-card-expand"
+            className="text-xs"
+          >
+            Edit
+          </TextAction>
+          {skipAction}
+        </span>
       </section>
     );
   }
@@ -122,7 +137,7 @@ export function BotOnboardingSetupCard(props: {
             Click what {bot.name} should use — saved automatically and editable anytime in Settings.
           </p>
         </div>
-        {/* "Skip setup" lives once, next to the message box (night QA 18.12). */}
+        {skipAction}
       </div>
 
       <div className="flex flex-col gap-3.5 border-t border-border/60 pt-3.5">
