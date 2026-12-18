@@ -296,6 +296,7 @@ export async function applyOnboardingProposal(
   report("projects", "Turning on project sync…", 0);
   let syncedProjectCount = 0;
   const skippedProjects: string[] = [];
+  const syncedProjectIds = new Set<ProjectId>();
   if (deps.enableProjectSync && (deps.findLocalProjectIdByPath || deps.createLocalProject)) {
     for (const project of proposal.projects ?? []) {
       const projectPath = typeof project?.path === "string" ? project.path.trim() : "";
@@ -319,7 +320,9 @@ export async function applyOnboardingProposal(
           );
           continue;
         }
+        if (syncedProjectIds.has(localProjectId)) continue;
         await deps.enableProjectSync(localProjectId);
+        syncedProjectIds.add(localProjectId);
         syncedProjectCount += 1;
       } catch (err) {
         skippedProjects.push(project.name);

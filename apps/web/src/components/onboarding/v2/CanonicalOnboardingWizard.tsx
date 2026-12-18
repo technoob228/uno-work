@@ -20,7 +20,9 @@ import { aiHoursSummary } from "../../../account/aiHours";
 import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
 import { useUpdateSettings } from "../../../hooks/useSettings";
 import { cn, newCommandId, newProjectId } from "../../../lib/utils";
+import { useSavedEnvironmentRuntimeStore } from "../../../environments/runtime";
 import { readEnvironmentApi } from "../../../environmentApi";
+import { useServerConfig } from "../../../rpc/serverState";
 import { selectProjectsAcrossEnvironments, useStore } from "../../../store";
 import { useVisibleComputers } from "../../../uno2/baseHosts";
 import type { ConnectedComputer } from "../../../uno2/types";
@@ -94,6 +96,7 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
   const { connectors } = useWorkConnectors();
   const { data: existingBots } = useFluidBots();
   const storeProjects = useStore(useShallow(selectProjectsAcrossEnvironments));
+  const primaryServerConfig = useServerConfig();
 
   const hours = aiHoursSummary({ subscription, balance });
   const unoAiReady = Boolean(
@@ -226,9 +229,19 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
     if (!wizard.proposal || !wizard.selections || launching) return;
     setLaunching(true);
     try {
+      const runtimeHomeDirs = new Map<EnvironmentId, string>();
+      if (primaryServerConfig?.environment.environmentId && primaryServerConfig.cwd) {
+        runtimeHomeDirs.set(primaryServerConfig.environment.environmentId, primaryServerConfig.cwd);
+      }
+      for (const [envId, runtime] of Object.entries(useSavedEnvironmentRuntimeStore.getState().byId)) {
+        const cwd = runtime?.serverConfig?.cwd;
+        if (cwd) runtimeHomeDirs.set(envId as EnvironmentId, cwd);
+      }
       const projectSyncDeps = createOnboardingProjectSyncDeps({
         storeProjects,
         computers,
+        manifests: wizard.manifests,
+        runtimeHomeDirs,
         readEnvApi: readEnvironmentApi,
         createProjectId: newProjectId,
         createCommandId: newCommandId,
@@ -293,6 +306,7 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
     computers,
     launching,
     navigate,
+    primaryServerConfig,
     proactivityEnabled,
     queryClient,
     rerun,

@@ -97,6 +97,7 @@ export interface OnboardingScanManifestV1 {
   readonly environment_id: string;
   readonly environment_label: string;
   readonly environment_kind: OnboardingEnvironmentKind;
+  readonly home_dir?: string;
   readonly scanned_at: string;
   readonly duration_ms: number;
   readonly provider_usage: readonly OnboardingProviderUsage[];
@@ -1156,6 +1157,7 @@ export async function runOnboardingScan(
     environment_id: options.environmentId,
     environment_label: options.environmentLabel,
     environment_kind: options.environmentKind,
+    home_dir: homeDir,
     scanned_at: new Date(nowMs).toISOString(),
     duration_ms: Math.max(0, Date.now() - startedMs),
     provider_usage: providerUsage,

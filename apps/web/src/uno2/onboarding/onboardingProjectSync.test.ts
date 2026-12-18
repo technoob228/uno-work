@@ -178,3 +178,142 @@ describe("onboarding project sync computer targeting (Finding 1)", () => {
     expect(progressLabels.at(-1)).toContain("app");
   });
 });
+
+describe("onboarding project path normalization and deduplication (Finding 6)", () => {
+  it("matches ~/code/app against existing /Users/x/code/app on that computer without creating a duplicate project", async () => {
+    const demo = createDemoFluidBotsStore();
+    const envMac = "env-mac" as EnvironmentId;
+    const apiMac: OnboardingSyncEnvironmentApi = {
+      orchestration: { dispatchCommand: vi.fn(async () => ({})) },
+      projectSync: { setEnabled: vi.fn(async () => ({})) },
+    };
+
+    const manifestMac: OnboardingScanManifestV1 = {
+      ...makeManifest("comp-mac", "MacBook", "~/code/app/"),
+      environment_kind: "mac",
+      home_dir: "/Users/x",
+    };
+
+    const syncDeps = createOnboardingProjectSyncDeps({
+      storeProjects: [
+        { id: "proj-existing-mac" as ProjectId, environmentId: envMac, cwd: "/Users/x/code/app" },
+      ],
+      computers: [{ id: "comp-mac", environmentId: envMac }],
+      manifests: [manifestMac],
+      readEnvApi: (envId) => (envId === envMac ? apiMac : undefined),
+      createProjectId: () => "proj-dup-should-not-happen" as ProjectId,
+      createCommandId: () => "cmd-dup" as CommandId,
+    });
+
+    const quiz = createDefaultQuizAnswers();
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [manifestMac],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [
+        { id: "comp-mac", label: "MacBook", kind: "mac", bot_hand_id: "computer:mac-helper" },
+      ],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+    // Also inject a duplicate entry for the same folder using expanded path + trailing slash
+    const proposalWithDup = {
+      ...proposal,
+      projects: [
+        ...proposal.projects,
+        {
+          ...proposal.projects[0]!,
+          slug: "app-dup",
+          path: "/Users/x/code/app/",
+        },
+      ],
+    };
+    const selections = buildInitialReviewSelections(proposalWithDup);
+
+    const res = await applyOnboardingProposal({
+      proposal: proposalWithDup,
+      selections,
+      quiz,
+      manifests: [manifestMac],
+      rerun: false,
+      deps: {
+        botsClient: demo,
+        ...syncDeps,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    // Must reuse existing project and NEVER call project.create
+    expect(apiMac.orchestration.dispatchCommand).not.toHaveBeenCalled();
+    // Sync must be enabled exactly once for the existing project
+    expect(apiMac.projectSync.setEnabled).toHaveBeenCalledTimes(1);
+    expect(apiMac.projectSync.setEnabled).toHaveBeenCalledWith({
+      projectId: "proj-existing-mac",
+      enabled: true,
+    });
+    expect(res.syncedProjectCount).toBe(1);
+  });
+
+  it("deduplicates repeated folders in a single proposal when creating new projects", async () => {
+    const demo = createDemoFluidBotsStore();
+    const envMac = "env-mac" as EnvironmentId;
+    const apiMac: OnboardingSyncEnvironmentApi = {
+      orchestration: { dispatchCommand: vi.fn(async () => ({})) },
+      projectSync: { setEnabled: vi.fn(async () => ({})) },
+    };
+
+    const manifestMac: OnboardingScanManifestV1 = {
+      ...makeManifest("comp-mac", "MacBook", "~/code/new-app"),
+      environment_kind: "mac",
+      home_dir: "/Users/x",
+    };
+
+    let createdSeq = 1;
+    const syncDeps = createOnboardingProjectSyncDeps({
+      storeProjects: [],
+      computers: [{ id: "comp-mac", environmentId: envMac }],
+      manifests: [manifestMac],
+      readEnvApi: (envId) => (envId === envMac ? apiMac : undefined),
+      createProjectId: () => `proj-new-${createdSeq++}` as ProjectId,
+      createCommandId: () => `cmd-${createdSeq}` as CommandId,
+    });
+
+    const quiz = createDefaultQuizAnswers();
+    const baseProposal = buildFallbackOnboardingProposal({
+      manifests: [manifestMac],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [
+        { id: "comp-mac", label: "MacBook", kind: "mac", bot_hand_id: "computer:mac-helper" },
+      ],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+    const proposalWithDup = {
+      ...baseProposal,
+      projects: [
+        { ...baseProposal.projects[0]!, slug: "new-app-a", path: "~/code/new-app/" },
+        { ...baseProposal.projects[0]!, slug: "new-app-b", path: "/Users/x/code/new-app" },
+      ],
+    };
+    const selections = buildInitialReviewSelections(proposalWithDup);
+
+    const res = await applyOnboardingProposal({
+      proposal: proposalWithDup,
+      selections,
+      quiz,
+      manifests: [manifestMac],
+      rerun: false,
+      deps: {
+        botsClient: demo,
+        ...syncDeps,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    // Created only ONCE and synced only ONCE
+    expect(apiMac.orchestration.dispatchCommand).toHaveBeenCalledTimes(1);
+    expect(apiMac.projectSync.setEnabled).toHaveBeenCalledTimes(1);
+    expect(res.syncedProjectCount).toBe(1);
+  });
+});

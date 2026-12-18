@@ -64,6 +64,7 @@ export interface OnboardingScanManifestV1 {
   readonly environment_id: string;
   readonly environment_label: string;
   readonly environment_kind: OnboardingEnvironmentKind;
+  readonly home_dir?: string | undefined;
   readonly scanned_at: string;
   readonly duration_ms: number;
   readonly provider_usage: readonly OnboardingProviderUsageEntry[];

@@ -327,11 +327,13 @@ export function sanitizeScanManifest(raw: unknown): OnboardingScanManifestV1 | n
       ? m["environment_kind"]
       : "cloud_vm";
 
+  const homeDir = nonEmptyString(m["home_dir"]);
   return {
     schema_version: 1,
     environment_id: environmentId,
     environment_label: environmentLabel,
     environment_kind: environmentKind,
+    ...(homeDir ? { home_dir: homeDir } : {}),
     scanned_at: typeof m["scanned_at"] === "string" ? m["scanned_at"] : "",
     duration_ms: num(m["duration_ms"], 0),
     provider_usage,
