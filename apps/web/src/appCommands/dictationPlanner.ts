@@ -149,7 +149,12 @@ export class DictationPlanner {
     }
     const reversible = this.options.undoable?.(kind.command.id) ?? true;
     if (mayChange && reversible) {
-      this.speculation = { start, end, key: this.phraseKey(start, end), commandId: kind.command.id };
+      this.speculation = {
+        start,
+        end,
+        key: this.phraseKey(start, end),
+        commandId: kind.command.id,
+      };
       actions.push({ type: "command", command: kind.command, phrase, speculative: true });
     } else {
       this.boundary = Math.max(this.boundary, end);

@@ -24,18 +24,20 @@ export interface GrammarContext {
 
 /** Lower case, ё → е, no quotes or end punctuation, single spaces. */
 export function normalizePhrase(raw: string): string {
-  return raw
-    .toLowerCase()
-    // Speech-to-text writes a drawn-out or broken-off word with a hyphen: "отмени-и", "с- сохрани".
-    .replace(/(\p{L})-\1+(?=$|[\s.,!?…])/gu, "$1")
-    .replace(/(^|\s)\p{L}{1,3}-(?=\s)/gu, "$1")
-    .replace(/ё/g, "е")
-    .replace(/[«»"“”„'`]/g, "")
-    .replace(/[\s ]+/g, " ")
-    .trim()
-    .replace(/^[.,!?…:;—–-]+\s*/, "")
-    .replace(/\s*[.,!?…;—–-]+$/, "")
-    .trim();
+  return (
+    raw
+      .toLowerCase()
+      // Speech-to-text writes a drawn-out or broken-off word with a hyphen: "отмени-и", "с- сохрани".
+      .replace(/(\p{L})-\1+(?=$|[\s.,!?…])/gu, "$1")
+      .replace(/(^|\s)\p{L}{1,3}-(?=\s)/gu, "$1")
+      .replace(/ё/g, "е")
+      .replace(/[«»"“”„'`]/g, "")
+      .replace(/[\s ]+/g, " ")
+      .trim()
+      .replace(/^[.,!?…:;—–-]+\s*/, "")
+      .replace(/\s*[.,!?…;—–-]+$/, "")
+      .trim()
+  );
 }
 
 /** The phrase's own words for an argument (title, heading): keeps case, drops end punctuation. */
@@ -197,7 +199,14 @@ const SAVE = anyOf([
 ]);
 const UNDO = anyOf(["отмени", "отменить", "отмена", "отмени это", "undo", "undo that", "undo it"]);
 const REDO = anyOf(["верни", "вернуть", "верни обратно", "повтори", "redo", "redo that"]);
-const AS_TEXT = anyOf(["это текст", "это был текст", "напиши текстом", "that's text", "thats text", "as text"]);
+const AS_TEXT = anyOf([
+  "это текст",
+  "это был текст",
+  "напиши текстом",
+  "that's text",
+  "thats text",
+  "as text",
+]);
 const STOP = anyOf(["стоп", "остановись", "хватит", "стой", "stop", "stop it", "stop that"]);
 const CLOSE_PANEL = anyOf([
   "закрой панель",
@@ -209,7 +218,14 @@ const CLOSE_PANEL = anyOf([
   "hide panel",
   "hide the panel",
 ]);
-const OPEN_PANEL = anyOf(["открой панель", "покажи панель", "open panel", "open the panel", "show panel", "show the panel"]);
+const OPEN_PANEL = anyOf([
+  "открой панель",
+  "покажи панель",
+  "open panel",
+  "open the panel",
+  "show panel",
+  "show the panel",
+]);
 
 const PLACES: ReadonlyArray<{ readonly place: string; readonly re: RegExp }> = [
   {
@@ -228,15 +244,7 @@ const PLACES: ReadonlyArray<{ readonly place: string; readonly re: RegExp }> = [
   },
   {
     place: "home",
-    re: anyOf([
-      "домой",
-      "на главную",
-      "открой главную",
-      "главная",
-      "go home",
-      "open home",
-      "home",
-    ]),
+    re: anyOf(["домой", "на главную", "открой главную", "главная", "go home", "open home", "home"]),
   },
   {
     place: "files",
@@ -309,8 +317,14 @@ const OPEN_RE = /^(?:открой|открыть|open|go to)\s+(.+)$/u;
 
 function headingLevel(word: string): number {
   const w = word.toLowerCase();
-  if (w.includes("главный") || w.includes("первого") || w === "title" || /(one|1)$/.test(w)) return 1;
-  if (w.includes("подзаголовок") || w.includes("третьего") || w.startsWith("sub") || /(three|3)$/.test(w))
+  if (w.includes("главный") || w.includes("первого") || w === "title" || /(one|1)$/.test(w))
+    return 1;
+  if (
+    w.includes("подзаголовок") ||
+    w.includes("третьего") ||
+    w.startsWith("sub") ||
+    /(three|3)$/.test(w)
+  )
     return 3;
   return 2;
 }
@@ -337,7 +351,10 @@ export function spokenUrl(raw: string): string | null {
  * The exact command this whole phrase is, or null. `context` resolves names
  * (bots, recent docs); without it those commands do not match.
  */
-export function matchExactCommand(rawPhrase: string, context: GrammarContext = {}): MatchedCommand | null {
+export function matchExactCommand(
+  rawPhrase: string,
+  context: GrammarContext = {},
+): MatchedCommand | null {
   const phrase = normalizePhrase(rawPhrase);
   if (phrase.length === 0 || phrase.length > 160) return null;
 
@@ -368,7 +385,10 @@ export function matchExactCommand(rawPhrase: string, context: GrammarContext = {
   }
 
   // Arguments keep the person's own spelling: match on the raw phrase.
-  const raw = rawPhrase.replace(/[\s ]+/g, " ").trim().replace(/^[«"“]+|[»"”]+$/g, "");
+  const raw = rawPhrase
+    .replace(/[\s ]+/g, " ")
+    .trim()
+    .replace(/^[«"“]+|[»"”]+$/g, "");
   const newDoc = NEW_DOC_RE.exec(raw);
   if (newDoc) {
     const title = cleanArgument(newDoc[1] ?? newDoc[2] ?? "");
@@ -378,9 +398,13 @@ export function matchExactCommand(rawPhrase: string, context: GrammarContext = {
   if (heading) {
     const text = cleanArgument(heading[2] ?? "");
     const words = text.split(" ");
-    const reads = text.length > 0 && words.length <= 10 && !SENTENCE_GOES_ON.has(normalizePhrase(words[0]!));
+    const reads =
+      text.length > 0 && words.length <= 10 && !SENTENCE_GOES_ON.has(normalizePhrase(words[0]!));
     if (reads) {
-      return { id: "doc.heading", args: { text: capitalize(text), level: headingLevel(heading[1]!) } };
+      return {
+        id: "doc.heading",
+        args: { text: capitalize(text), level: headingLevel(heading[1]!) },
+      };
     }
   }
 

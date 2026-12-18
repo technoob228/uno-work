@@ -75,7 +75,14 @@ describe("applyDocumentOps", () => {
   afterEach(() => __resetDocumentBufferStoreForTests());
 
   it("refuses an edit made from an older revision", () => {
-    openDocumentBuffer({ docId: "d", kind: "botDoc", content: DOC, botId: "b", botDocId: "x", version: 1 });
+    openDocumentBuffer({
+      docId: "d",
+      kind: "botDoc",
+      content: DOC,
+      botId: "b",
+      botDocId: "x",
+      version: 1,
+    });
     const revision = useDocumentBufferStore.getState().entries["d"]!.revision;
     const first = applyDocumentOps("d", [{ op: "delete", block: 4 }], { baseRevision: revision });
     expect(first.ok).toBe(true);

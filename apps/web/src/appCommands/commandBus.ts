@@ -95,7 +95,10 @@ export function subscribeAppCommands(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-export function registerAppCommandHandler(id: AppCommandId, handler: AppCommandHandler): () => void {
+export function registerAppCommandHandler(
+  id: AppCommandId,
+  handler: AppCommandHandler,
+): () => void {
   const token = Symbol(id);
   const list = handlers.get(id) ?? [];
   list.push({ token, handler });
@@ -228,7 +231,9 @@ export async function runAppCommand(
         }
       }
       const registered = handlers.get(id)?.at(-1);
-      outcome = registered ? await registered.handler(args, context) : { ok: true, summary: "stopped" };
+      outcome = registered
+        ? await registered.handler(args, context)
+        : { ok: true, summary: "stopped" };
     } else if (spec.state === "not-built") {
       outcome = { ok: false, reason: `${spec.title} isn't built yet` };
     } else {
@@ -283,7 +288,9 @@ export async function runAppCommand(
       const undoable = Boolean(outcome.undo);
       showToast(
         `Done: ${outcome.summary}`,
-        undoable ? { label: "Undo", run: () => void runAppCommand("app.undo", {}, { source: "button" }) } : null,
+        undoable
+          ? { label: "Undo", run: () => void runAppCommand("app.undo", {}, { source: "button" }) }
+          : null,
       );
     }
   } else if (context.source === "palette" || context.source === "button") {

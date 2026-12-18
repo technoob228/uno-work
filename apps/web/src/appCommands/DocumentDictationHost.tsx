@@ -110,15 +110,20 @@ export function DocumentDictationHost() {
         }
         case "rollback":
           // The words went on: it was not a command. Its words come back as text.
-          recordVoiceMetric({ kind: "draft-rollback", commandId: action.commandId, source: "dictation" });
+          recordVoiceMetric({
+            kind: "draft-rollback",
+            commandId: action.commandId,
+            source: "dictation",
+          });
           void runAppCommand("app.undo", {}, { source: "dictation", quiet: true });
           break;
         case "brain": {
           const botId = action.botId ?? currentAppCommandBot();
           recordVoiceMetric({ kind: "to-brain", source: "dictation" });
           if (botId) {
-            const paragraph = (doc.caret?.startContainer.parentElement?.closest("p,li,h1,h2,h3")
-              ?.textContent ?? "").slice(0, 2_000);
+            const paragraph = (
+              doc.caret?.startContainer.parentElement?.closest("p,li,h1,h2,h3")?.textContent ?? ""
+            ).slice(0, 2_000);
             void sendToBrain(botId, {
               text: action.text,
               activePanel: {
@@ -205,7 +210,13 @@ export function DocumentDictationHost() {
           return true;
         },
       });
-      statsRef.current = { startedAt: now(), firstSpeechAt: null, firstWordAt: null, words: 0, paintLags: [] };
+      statsRef.current = {
+        startedAt: now(),
+        firstSpeechAt: null,
+        firstWordAt: null,
+        words: 0,
+        paintLags: [],
+      };
       useDocumentDictationStore.getState().setPhase("listening");
     },
     onLevel: (level) => {
@@ -227,7 +238,8 @@ export function DocumentDictationHost() {
       trace({ committed: committed.length, partial });
       const stats = statsRef.current;
       if (stats) {
-        if (stats.firstWordAt === null && (partial.trim() || committed.length > 0)) stats.firstWordAt = at;
+        if (stats.firstWordAt === null && (partial.trim() || committed.length > 0))
+          stats.firstWordAt = at;
         stats.words = (committed.join(" ") + " " + partial).split(/\s+/).filter(Boolean).length;
       }
       lastWordAtRef.current = at;
@@ -242,7 +254,10 @@ export function DocumentDictationHost() {
       if (planner) run(planner.finish(text), now());
       else {
         // The batch path (no live words): one phrase.
-        const fallback = new DictationPlanner({ context: currentGrammarContext, takeNextToBrain: () => false });
+        const fallback = new DictationPlanner({
+          context: currentGrammarContext,
+          takeNextToBrain: () => false,
+        });
         run(fallback.finish(text), now());
       }
       finishStats();
@@ -299,7 +314,11 @@ export function DocumentDictationHost() {
   );
 
   // Holding the bot hotkey while the document has focus dictates into it.
-  const signal = useSyncExternalStore(workDictationStore.subscribe, workDictationStore.get, () => null);
+  const signal = useSyncExternalStore(
+    workDictationStore.subscribe,
+    workDictationStore.get,
+    () => null,
+  );
   const ownedHotkeyRef = useRef(false);
   const handledSeqRef = useRef(0);
   useEffect(() => {

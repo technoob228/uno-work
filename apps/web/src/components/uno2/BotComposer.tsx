@@ -370,7 +370,13 @@ export function BotComposer(props: {
     },
     onTranscript: (words, captured) => {
       // "Сделай документ про…", "открой доску", "закрой панель": done now, not typed.
-      if (routeSpokenPhrase(words, { source: "voice", botId: props.botId ?? null, phraseAt: performance.now() })) {
+      if (
+        routeSpokenPhrase(words, {
+          source: "voice",
+          botId: props.botId ?? null,
+          phraseAt: performance.now(),
+        })
+      ) {
         takeHotkeyAutoSendRef.current();
         return;
       }

@@ -105,7 +105,8 @@ export function applyMarkdownOps(markdown: string, ops: readonly DocumentOp[]): 
     } else {
       const after = text.slice(block.end).replace(/^\n+/, "");
       const before = text.slice(0, block.start).replace(/\n+$/, "");
-      text = before.length === 0 ? after : after.length === 0 ? `${before}\n` : `${before}\n\n${after}`;
+      text =
+        before.length === 0 ? after : after.length === 0 ? `${before}\n` : `${before}\n\n${after}`;
     }
   }
   return text.replace(/\n{3,}/g, "\n\n");
@@ -113,7 +114,11 @@ export function applyMarkdownOps(markdown: string, ops: readonly DocumentOp[]): 
 
 export type DocumentOpsResult =
   | { readonly ok: true; readonly revision: number; readonly content: string }
-  | { readonly ok: false; readonly reason: "missing" | "stale" | "readonly" | "invalid"; readonly message: string };
+  | {
+      readonly ok: false;
+      readonly reason: "missing" | "stale" | "readonly" | "invalid";
+      readonly message: string;
+    };
 
 /**
  * Edit an open buffer by blocks. `baseRevision` (from the context the edit was
@@ -146,7 +151,11 @@ export function applyDocumentOps(
   try {
     next = applyMarkdownOps(current, ops);
   } catch (error) {
-    return { ok: false, reason: "invalid", message: error instanceof Error ? error.message : String(error) };
+    return {
+      ok: false,
+      reason: "invalid",
+      message: error instanceof Error ? error.message : String(error),
+    };
   }
   const revision = applyDocumentEdit(docId, next);
   return { ok: true, revision, content: next };

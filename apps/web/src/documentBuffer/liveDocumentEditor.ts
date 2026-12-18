@@ -48,7 +48,12 @@ export function registerLiveDocument(input: LiveDocumentRegistration): {
   readonly unregister: () => void;
   readonly noteCaret: () => void;
 } {
-  const entry: LiveDocument = { ...input, token: Symbol(input.title), focusedAt: Date.now(), caret: null };
+  const entry: LiveDocument = {
+    ...input,
+    token: Symbol(input.title),
+    focusedAt: Date.now(),
+    caret: null,
+  };
   live.push(entry);
   emit();
   return {
@@ -88,7 +93,19 @@ export function liveDocumentHasFocus(): boolean {
 // Cursor
 // ---------------------------------------------------------------------------
 
-const BLOCK_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "LI", "BLOCKQUOTE", "PRE", "DIV"]);
+const BLOCK_TAGS = new Set([
+  "P",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "LI",
+  "BLOCKQUOTE",
+  "PRE",
+  "DIV",
+]);
 
 function topBlockOf(root: HTMLElement, node: Node | null): HTMLElement | null {
   let current: Node | null = node;
@@ -107,7 +124,7 @@ function innerBlockOf(root: HTMLElement, node: Node | null): HTMLElement | null 
 }
 
 function isEmptyBlock(block: HTMLElement): boolean {
-  return (stripDraftText(block).trim().length === 0) && block.querySelector("img,input,hr") === null;
+  return stripDraftText(block).trim().length === 0 && block.querySelector("img,input,hr") === null;
 }
 
 function stripDraftText(element: HTMLElement): string {
@@ -122,7 +139,8 @@ function stripDraftText(element: HTMLElement): string {
 
 function lastTextBlock(root: HTMLElement): HTMLElement {
   const blocks = Array.from(root.children).filter(
-    (child): child is HTMLElement => child instanceof HTMLElement && child.dataset.mdGenerated === undefined,
+    (child): child is HTMLElement =>
+      child instanceof HTMLElement && child.dataset.mdGenerated === undefined,
   );
   const last = blocks.at(-1);
   if (last) {
@@ -185,7 +203,8 @@ function caretAfter(doc: LiveDocument, node: Node): void {
 function caretInto(doc: LiveDocument, block: HTMLElement): void {
   const last = block.lastChild;
   if (last && last.nodeType === Node.TEXT_NODE) setCaret(doc, last, last.nodeValue?.length ?? 0);
-  else if (last instanceof HTMLBRElement) setCaret(doc, block, Array.from(block.childNodes).indexOf(last));
+  else if (last instanceof HTMLBRElement)
+    setCaret(doc, block, Array.from(block.childNodes).indexOf(last));
   else setCaret(doc, block, block.childNodes.length);
 }
 
@@ -297,7 +316,9 @@ export function insertFinalText(doc: LiveDocument, text: string): void {
   removeLonelyBreak(range);
   const probe = doc.root.ownerDocument.createTextNode("");
   range.insertNode(probe);
-  const node = doc.root.ownerDocument.createTextNode(withLeadingSpace(textBeforeNode(probe), words));
+  const node = doc.root.ownerDocument.createTextNode(
+    withLeadingSpace(textBeforeNode(probe), words),
+  );
   probe.replaceWith(node);
   node.parentNode?.normalize();
   // `normalize` may merge it into a neighbour: find the end by the range again.
@@ -371,7 +392,8 @@ export function restoreSnapshot(doc: LiveDocument, snapshot: LiveSnapshot): void
   doc.root.innerHTML = snapshot.html;
   const node = snapshot.caretPath ? nodeAt(doc.root, snapshot.caretPath) : null;
   if (node) {
-    const max = node.nodeType === Node.TEXT_NODE ? (node.nodeValue?.length ?? 0) : node.childNodes.length;
+    const max =
+      node.nodeType === Node.TEXT_NODE ? (node.nodeValue?.length ?? 0) : node.childNodes.length;
     setCaret(doc, node, Math.min(snapshot.caretOffset, max));
   } else {
     doc.caret = null;
@@ -531,7 +553,9 @@ export function lastUnitStart(text: string, unit: "word" | "sentence"): number {
 }
 
 function previousContentBlock(doc: LiveDocument, block: HTMLElement): HTMLElement | null {
-  const blocks = Array.from(doc.root.querySelectorAll<HTMLElement>("p,h1,h2,h3,h4,h5,h6,li,blockquote,pre"));
+  const blocks = Array.from(
+    doc.root.querySelectorAll<HTMLElement>("p,h1,h2,h3,h4,h5,h6,li,blockquote,pre"),
+  );
   const index = blocks.indexOf(block);
   for (let i = index - 1; i >= 0; i -= 1) {
     const candidate = blocks[i]!;
@@ -592,7 +616,8 @@ export function deleteLast(doc: LiveDocument, unit: "word" | "sentence" | "parag
   } else {
     setCaret(doc, container, range.startOffset);
   }
-  if (isEmptyBlock(block) && block.childNodes.length === 0) block.append(doc.root.ownerDocument.createElement("br"));
+  if (isEmptyBlock(block) && block.childNodes.length === 0)
+    block.append(doc.root.ownerDocument.createElement("br"));
   doc.changed();
   return true;
 }

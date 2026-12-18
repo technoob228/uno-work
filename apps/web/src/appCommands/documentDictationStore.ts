@@ -39,5 +39,6 @@ export const useDocumentDictationStore = create<DocumentDictationState>((set) =>
 
 // Live checks read the state from the page.
 if (typeof window !== "undefined") {
-  (window as unknown as Record<string, unknown>)["__unoDocumentDictation"] = useDocumentDictationStore;
+  (window as unknown as Record<string, unknown>)["__unoDocumentDictation"] =
+    useDocumentDictationStore;
 }

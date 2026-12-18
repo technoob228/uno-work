@@ -94,7 +94,12 @@ export interface NavPlace {
 export const NAV_PLACES: readonly NavPlace[] = [
   { id: "home", title: "Home", path: "/", terms: ["home", "needs you", "waiting"] },
   { id: "board", title: "Board", path: "/bots", terms: ["board", "review", "tasks", "доска"] },
-  { id: "bots", title: "Bots", path: "/bots", terms: ["bots", "uno", "assistant", "cooper", "ask"] },
+  {
+    id: "bots",
+    title: "Bots",
+    path: "/bots",
+    terms: ["bots", "uno", "assistant", "cooper", "ask"],
+  },
   { id: "apps", title: "Apps", path: "/apps", terms: ["apps", "sites", "store"] },
   { id: "files", title: "Files", path: "/files", terms: ["files", "drive", "folders"] },
   {
@@ -370,7 +375,8 @@ export const APP_COMMANDS: readonly AppCommandSpec[] = [
     },
     required: ["prompt"],
     state: "not-built",
-    notBuiltReason: "Pictures are drawn by the quick bar's show_visual; a picture into a doc is stage 4.",
+    notBuiltReason:
+      "Pictures are drawn by the quick bar's show_visual; a picture into a doc is stage 4.",
     undoable: true,
   },
   {
@@ -433,7 +439,8 @@ export const APP_COMMANDS: readonly AppCommandSpec[] = [
     params: { assignment: { type: "string" } },
     required: ["assignment"],
     state: "not-built",
-    notBuiltReason: "The mouse lock and its queue are stage 3; the quick bar acts on the Mac today.",
+    notBuiltReason:
+      "The mouse lock and its queue are stage 3; the quick bar acts on the Mac today.",
     undoable: false,
   },
   {
@@ -461,7 +468,9 @@ export function isAppCommandId(value: string): value is AppCommandId {
 }
 
 /** OpenAI-style function schemas for the brain; `not-built` ones say so in the description. */
-export function appCommandToolSpecs(options?: { readonly includeNotBuilt?: boolean }): ReadonlyArray<{
+export function appCommandToolSpecs(options?: {
+  readonly includeNotBuilt?: boolean;
+}): ReadonlyArray<{
   readonly type: "function";
   readonly function: {
     readonly name: string;

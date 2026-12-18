@@ -7,7 +7,12 @@ import {
   soundKey,
   spokenUrl,
 } from "./commandGrammar";
-import { APP_COMMANDS, appCommandIdFromToolName, appCommandToolName, appCommandToolSpecs } from "@t3tools/shared/appCommands";
+import {
+  APP_COMMANDS,
+  appCommandIdFromToolName,
+  appCommandToolName,
+  appCommandToolSpecs,
+} from "@t3tools/shared/appCommands";
 
 const bots = [
   { id: "b-cooper", name: "Cooper" },
@@ -130,7 +135,9 @@ describe("classifyDictationPhrase", () => {
   });
 
   it("rules (б) and (в) go to the brain", () => {
-    expect(classifyDictationPhrase("Уно, найди продажи за декабрь", { context, pauseAfterMs: 0 })).toEqual({
+    expect(
+      classifyDictationPhrase("Уно, найди продажи за декабрь", { context, pauseAfterMs: 0 }),
+    ).toEqual({
       kind: "brain",
       botId: "b-uno",
       text: "найди продажи за декабрь",

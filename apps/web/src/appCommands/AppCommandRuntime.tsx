@@ -13,10 +13,7 @@ import { useRouter, useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
 import { botPanelThreadId } from "../components/uno2/useBotWorkspacePanel";
-import {
-  makeBotDocFile,
-  useOptionalPreviewPane,
-} from "../components/preview/PreviewPaneContext";
+import { makeBotDocFile, useOptionalPreviewPane } from "../components/preview/PreviewPaneContext";
 import {
   applyDocumentEdit,
   flushDocument,
@@ -124,14 +121,8 @@ function registerDocumentCommands(): () => void {
         return { ok: true, summary: on ? "dictation on" : "dictation off" };
       },
     ],
-    [
-      "doc.insert",
-      (args) => blockOps(args, "insert_after"),
-    ],
-    [
-      "doc.replace_block",
-      (args) => blockOps(args, "replace"),
-    ],
+    ["doc.insert", (args) => blockOps(args, "insert_after")],
+    ["doc.replace_block", (args) => blockOps(args, "replace")],
   ];
   const unregister = editing.map(([id, handler]) => registerAppCommandHandler(id, handler));
   return () => {
@@ -296,7 +287,11 @@ export function AppCommandRuntime() {
         } catch {
           // keep the address
         }
-        return { ok: true, summary: `opened ${host}`, undo: () => paneRef.current?.setOpen(wasOpen) };
+        return {
+          ok: true,
+          summary: `opened ${host}`,
+          undo: () => paneRef.current?.setOpen(wasOpen),
+        };
       }),
       registerAppCommandHandler("doc.new", async (args) => {
         const botId = botRef.current;

@@ -19,7 +19,8 @@ function planner(nextToBrain = false) {
   });
 }
 
-const notDraft = (actions: DictationAction[]) => actions.filter((action) => action.type !== "draft");
+const notDraft = (actions: DictationAction[]) =>
+  actions.filter((action) => action.type !== "draft");
 
 describe("DictationPlanner", () => {
   it("words show grey, then go in as text when committed", () => {

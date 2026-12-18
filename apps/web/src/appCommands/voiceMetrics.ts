@@ -119,7 +119,10 @@ export function summarizeVoiceMetrics(entries: readonly VoiceMetricEntry[] = rea
     .map((entry) => entry.phraseToAppliedMs)
     .filter((value): value is number => typeof value === "number");
   const sorted = [...applied].toSorted((a, b) => a - b);
-  const p90 = sorted.length === 0 ? null : sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.9))]!;
+  const p90 =
+    sorted.length === 0
+      ? null
+      : sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.9))]!;
   const undos = entries.filter((entry) => entry.kind === "undo" && entry.withinFiveSeconds);
   const lags = entries
     .map((entry) => entry.firstWordLagMs)
