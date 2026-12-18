@@ -393,7 +393,7 @@ export function createUno2EligibilityChecker(
         return inFlight;
       }
 
-      const probe = (async () => {
+      const probe: Promise<boolean> = (async () => {
         try {
           const response = await deps.requestAccount({
             method: "GET",
@@ -414,12 +414,12 @@ export function createUno2EligibilityChecker(
           return eligible;
         } catch {
           return false;
-        } finally {
-          if (inFlight === probe) {
-            inFlight = null;
-          }
         }
-      })();
+      })().finally(() => {
+        if (inFlight === probe) {
+          inFlight = null;
+        }
+      });
       inFlight = probe;
       return probe;
     },

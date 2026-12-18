@@ -900,7 +900,9 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   >();
   let appCommandSeq = 0;
 
-  function runAppCommandInMain(request: DesktopAppCommandRequest): Promise<DesktopAppCommandResult> {
+  function runAppCommandInMain(
+    request: DesktopAppCommandRequest,
+  ): Promise<DesktopAppCommandResult> {
     const main = deps.getMainWindow();
     if (!main || main.isDestroyed()) return Promise.resolve({ ok: false, reason: "no-window" });
     appCommandSeq += 1;

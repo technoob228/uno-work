@@ -142,7 +142,9 @@ export function writeDesktopSettings(settingsPath: string, settings: DesktopSett
     // ignore corrupt existing file
   }
   const payload =
-    Object.keys(preservedUno2Fields).length === 0 ? settings : { ...settings, ...preservedUno2Fields };
+    Object.keys(preservedUno2Fields).length === 0
+      ? settings
+      : { ...settings, ...preservedUno2Fields };
   FS.writeFileSync(tempPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
   FS.renameSync(tempPath, settingsPath);
 }

@@ -35,9 +35,9 @@ describe("isUno2BotsProbeEligible", () => {
     expect(isUno2BotsProbeEligible({ status: 503, body: { error: "BOTS_UNAVAILABLE" } })).toBe(
       false,
     );
-    expect(
-      isUno2BotsProbeEligible({ status: 200, contentType: "text/html; charset=utf-8" }),
-    ).toBe(false);
+    expect(isUno2BotsProbeEligible({ status: 200, contentType: "text/html; charset=utf-8" })).toBe(
+      false,
+    );
     expect(isUno2BotsProbeEligible({ status: 0 })).toBe(false);
   });
 });

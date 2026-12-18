@@ -23,7 +23,7 @@ async function probeWebBotsEligibility(): Promise<boolean> {
   if (inFlightWebBotsProbe !== null) {
     return inFlightWebBotsProbe;
   }
-  const job = (async () => {
+  const job: Promise<boolean> = (async () => {
     try {
       const response = await fetch(UNO2_WEB_BOTS_PROBE_PATH, {
         method: "GET",
@@ -38,12 +38,12 @@ async function probeWebBotsEligibility(): Promise<boolean> {
       return eligible;
     } catch {
       return false;
-    } finally {
-      if (inFlightWebBotsProbe === job) {
-        inFlightWebBotsProbe = null;
-      }
     }
-  })();
+  })().finally(() => {
+    if (inFlightWebBotsProbe === job) {
+      inFlightWebBotsProbe = null;
+    }
+  });
   inFlightWebBotsProbe = job;
   return job;
 }
