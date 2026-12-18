@@ -279,6 +279,10 @@
     "./jarvisShellPolicy": {
       "types": "./src/jarvisShellPolicy.ts",
       "import": "./src/jarvisShellPolicy.ts"
+    },
+    "./uno2Eligibility": {
+      "types": "./src/uno2Eligibility.ts",
+      "import": "./src/uno2Eligibility.ts"
     }
   },
   "scripts": {

@@ -1112,6 +1112,12 @@ export const ServerSettings = Schema.Struct({
   multipleAccounts: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Beta: Claude and Codex predict the next prompt after completed turns. Codex follows a change at once; open Claude threads after they restart. */
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Hidden Uno Work 2.0 UI switch for web-served machines (default false). */
+  uno2Enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** True once Uno Work 2.0 has ever been enabled on this machine (so first-enable fires once). */
+  uno2HasEverBeenEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Pending first-enable transition marker handed to Uno Work 2.0 until acknowledged. */
+  uno2FirstEnablePending: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   // Harnesses (by driver kind) the person allowed to run on the account's Uno
   // credits on this machine when they have no sign-in of their own — Claude
   // Code on Uno AI. Absent = not decided yet: chats ask first and nothing is
@@ -1313,6 +1319,9 @@ export const ServerSettingsPatch = Schema.Struct({
   resumeAfterPlanLimit: Schema.optionalKey(Schema.Boolean),
   multipleAccounts: Schema.optionalKey(Schema.Boolean),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
+  uno2Enabled: Schema.optionalKey(Schema.Boolean),
+  uno2HasEverBeenEnabled: Schema.optionalKey(Schema.Boolean),
+  uno2FirstEnablePending: Schema.optionalKey(Schema.Boolean),
   harnessUnoCredits: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
   harnessUnoCreditsMigrated: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
   // Replaced whole (see applyServerSettingsPatch).

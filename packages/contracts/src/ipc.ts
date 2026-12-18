@@ -1178,10 +1178,19 @@ export interface DesktopSummonBridge {
   onWorkDictation?: (listener: (command: DesktopWorkDictationCommand) => void) => () => void;
 }
 
+export interface DesktopUno2State {
+  readonly enabled: boolean;
+  /** True after the very first switch-on until the 2.0 transition screen acknowledges it. */
+  readonly firstEnablePending: boolean;
+}
+
 export interface DesktopUno2Bridge {
   getEnabled: () => Promise<boolean>;
   setEnabled: (enabled: boolean) => Promise<boolean>;
   onChanged?: (listener: (enabled: boolean) => void) => () => void;
+  getState?: () => Promise<DesktopUno2State>;
+  getEligibility?: () => Promise<boolean>;
+  acknowledgeFirstEnable?: () => Promise<void>;
 }
 
 export interface DesktopBridge {
