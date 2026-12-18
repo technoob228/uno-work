@@ -1196,6 +1196,117 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  it.effect("switches between classic client and Uno 2.0 client2 without mixing asset caches", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const staticDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-classic-ui-" });
+      const staticDir2 = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-uno2-ui-" });
+      yield* fileSystem.makeDirectory(path.join(staticDir, "assets"), { recursive: true });
+      yield* fileSystem.makeDirectory(path.join(staticDir2, "assets2"), { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(staticDir, "index.html"),
+        "<html>classic-ui-shell</html>",
+      );
+      yield* fileSystem.writeFileString(
+        path.join(staticDir, "assets/main-AAAA1111.js"),
+        "console.log('classic');",
+      );
+      yield* fileSystem.writeFileString(
+        path.join(staticDir2, "index.html"),
+        "<html>uno2-ui-shell</html>",
+      );
+      yield* fileSystem.writeFileString(
+        path.join(staticDir2, "assets2/main-BBBB2222.js"),
+        "console.log('uno2');",
+      );
+
+      let currentSettings = DEFAULT_SERVER_SETTINGS;
+      yield* buildAppUnderTest({
+        config: { mode: "web", staticDir, staticDir2 },
+        layers: {
+          serverSettings: {
+            getSettings: Effect.sync(() => currentSettings),
+            updateSettings: (patch) =>
+              Effect.sync(() => {
+                currentSettings = {
+                  ...currentSettings,
+                  ...(patch.uno2Enabled !== undefined ? { uno2Enabled: patch.uno2Enabled } : {}),
+                  ...(patch.uno2HasEverBeenEnabled !== undefined
+                    ? { uno2HasEverBeenEnabled: patch.uno2HasEverBeenEnabled }
+                    : {}),
+                  ...(patch.uno2FirstEnablePending !== undefined
+                    ? { uno2FirstEnablePending: patch.uno2FirstEnablePending }
+                    : {}),
+                };
+                return currentSettings;
+              }),
+          },
+        },
+      });
+      const bearer = yield* getAuthenticatedBearerSessionToken();
+      const authHeaders = { authorization: `Bearer ${bearer}` };
+
+      // Default: classic UI is served.
+      const classicIndex = yield* HttpClient.get("/");
+      assert.equal(classicIndex.status, 200);
+      assert.include(yield* classicIndex.text, "classic-ui-shell");
+
+      // Status reports disabled and client2 available.
+      const statusBefore = yield* HttpClient.get("/api/uno2/status", { headers: authHeaders });
+      assert.equal(statusBefore.status, 200);
+      assert.deepInclude(yield* statusBefore.json, {
+        enabled: false,
+        firstEnablePending: false,
+        hasClient2: true,
+      });
+
+      // Enable 2.0 for the first time: sets firstEnablePending=true.
+      const switchOn = yield* HttpClient.post("/api/uno2/switch", {
+        headers: authHeaders,
+        body: HttpBody.text(JSON.stringify({ enabled: true }), "application/json"),
+      });
+      assert.equal(switchOn.status, 200);
+      assert.deepEqual(yield* switchOn.json, { enabled: true, firstEnablePending: true });
+
+      const uno2Index = yield* HttpClient.get("/");
+      assert.equal(uno2Index.status, 200);
+      assert.include(yield* uno2Index.text, "uno2-ui-shell");
+
+      // Assets stay separated and immutable under /assets/ vs /assets2/.
+      const classicAsset = yield* HttpClient.get("/assets/main-AAAA1111.js");
+      assert.equal(classicAsset.status, 200);
+      assert.include(yield* classicAsset.text, "classic");
+      const uno2Asset = yield* HttpClient.get("/assets2/main-BBBB2222.js");
+      assert.equal(uno2Asset.status, 200);
+      assert.include(yield* uno2Asset.text, "uno2");
+      const missingUno2Asset = yield* HttpClient.get("/assets2/stale-CCCC3333.js");
+      assert.equal(missingUno2Asset.status, 404);
+
+      // Acknowledge first enable, turn OFF -> classic again, turn ON again -> not first enable.
+      const ack = yield* HttpClient.post("/api/uno2/ack-first-enable", { headers: authHeaders });
+      assert.equal(ack.status, 200);
+
+      const switchOff = yield* HttpClient.post("/api/uno2/switch", {
+        headers: authHeaders,
+        body: HttpBody.text(JSON.stringify({ enabled: false }), "application/json"),
+      });
+      assert.equal(switchOff.status, 200);
+      assert.deepEqual(yield* switchOff.json, { enabled: false, firstEnablePending: false });
+
+      const classicAgain = yield* HttpClient.get("/");
+      assert.equal(classicAgain.status, 200);
+      assert.include(yield* classicAgain.text, "classic-ui-shell");
+
+      const switchOnSecond = yield* HttpClient.post("/api/uno2/switch", {
+        headers: authHeaders,
+        body: HttpBody.text(JSON.stringify({ enabled: true }), "application/json"),
+      });
+      assert.equal(switchOnSecond.status, 200);
+      assert.deepEqual(yield* switchOnSecond.json, { enabled: true, firstEnablePending: false });
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.effect("relays a port preview before the SPA, only for the owner", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

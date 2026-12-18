@@ -78,7 +78,8 @@ import { OrchestrationEngineService } from "./orchestration/Services/Orchestrati
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery.ts";
 import { resolveAttachmentPathById } from "./attachmentStore.ts";
 import { UNTRUSTED_FILE_HEADERS } from "./untrustedFileHeaders.ts";
-import { resolveStaticDir, ServerConfig } from "./config.ts";
+import { resolveStaticDir, resolveStaticDir2, ServerConfig } from "./config.ts";
+import { readUno2EnabledSettingOption, selectServerStaticDir } from "./uno2Static.ts";
 import { OFFICE_ENGINE_ROUTE_PREFIX, resolveOfficeEngineFilePath } from "./officeEngine.ts";
 import {
   compressedOfficeAsset,
@@ -1092,8 +1093,29 @@ export const staticAndDevRouteLayer = HttpRouter.add(
       });
     }
 
-    const staticDir = config.staticDir ?? (config.devUrl ? yield* resolveStaticDir() : undefined);
+    const classicStaticDir =
+      config.staticDir ?? (config.devUrl ? yield* resolveStaticDir() : undefined);
+    const uno2StaticDir =
+      config.staticDir2 ?? (config.devUrl ? yield* resolveStaticDir2() : undefined);
+    const uno2EnabledInSettings =
+      config.mode === "web" ? yield* readUno2EnabledSettingOption : false;
+    const selectedStatic = selectServerStaticDir({
+      mode: config.mode,
+      pathname: url.value.pathname,
+      searchParams: url.value.searchParams,
+      referer: request.headers["referer"],
+      uno2EnabledInSettings,
+      staticDir: classicStaticDir,
+      staticDir2: uno2StaticDir,
+    });
+    const staticDir = selectedStatic.dir;
     if (!staticDir) {
+      if (isMissingStaticAssetPath(url.value.pathname)) {
+        return HttpServerResponse.text("Not Found", {
+          status: 404,
+          headers: { "Cache-Control": "no-store" },
+        });
+      }
       return HttpServerResponse.text("No static directory configured and no dev URL set.", {
         status: 503,
       });
