@@ -12,7 +12,22 @@ import type { ReactNode } from "react";
 import { fileKindOf, formatFileSize } from "../files/fileTypes";
 import { MarkdownDocument } from "../files/openers/textOpeners";
 import { Button } from "../ui/button";
+import { DocumentStatusPill } from "../../documentBuffer/DocumentStatusPill";
+import { useDocumentBufferStore } from "../../documentBuffer/documentBufferStore";
+import { cloudDocId } from "./cloudProjectSave";
+import { CloudTextEditor } from "./CloudTextEditor";
 import { cloudFileQueryOptions } from "./useCloudProjects";
+
+/** Texts edited in place; every save is a new version in the cloud. */
+const EDITABLE: ReadonlySet<string> = new Set(["markdown", "text", "code", "csv", "other"]);
+
+/** "Saving…" / "Saved"; a conflict or a refusal speaks in its own bar over the text. */
+function CloudSavePill(props: { readonly docId: string }) {
+  const status = useDocumentBufferStore((state) => state.entries[props.docId]?.status);
+  return status === "conflict" || status === "error" ? null : (
+    <DocumentStatusPill docId={props.docId} />
+  );
+}
 
 export function CloudFileViewer(props: {
   readonly cloudRef: string;
@@ -21,8 +36,6 @@ export function CloudFileViewer(props: {
   /** The version to read; null — the current one. */
   readonly version: string | null;
   readonly onClose: () => void;
-  /** Editing in place (U2): replaces the read-only body for texts. */
-  readonly editor?: ((content: string, fileId: string) => ReactNode) | undefined;
 }) {
   const name = props.path.slice(props.path.lastIndexOf("/") + 1);
   const kind = fileKindOf(name);
@@ -58,8 +71,14 @@ export function CloudFileViewer(props: {
       </div>
     );
   } else if (data.content !== null) {
-    body = props.editor ? (
-      props.editor(data.content, data.id)
+    body = EDITABLE.has(kind) ? (
+      <CloudTextEditor
+        cloudRef={props.cloudRef}
+        path={props.path}
+        content={data.content}
+        fileId={data.id}
+        version={data.version || (props.version ?? "")}
+      />
     ) : kind === "markdown" ? (
       <div className="mx-auto max-w-3xl px-6 py-5">
         <MarkdownDocument markdown={data.content} />
@@ -96,6 +115,7 @@ export function CloudFileViewer(props: {
       <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
         <div className="min-w-0 flex-1 truncate text-sm font-medium">{name}</div>
         <div className="flex shrink-0 items-center gap-1.5">
+          <CloudSavePill docId={cloudDocId(props.cloudRef, props.path)} />
           {data ? (
             <Button
               size="icon-sm"

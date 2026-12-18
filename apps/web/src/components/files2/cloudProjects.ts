@@ -155,3 +155,53 @@ export function screenAuthorName(userAgent: string, desktop: boolean): string {
         : null;
   return device ? `Edited in the browser (${device})` : "Edited in the browser";
 }
+
+export interface DiffRow {
+  readonly kind: "same" | "theirs" | "mine";
+  readonly text: string;
+}
+
+/** Lines past this on either side: no line-by-line compare, the two texts as they are. */
+const DIFF_MAX_LINES = 2_000;
+
+/** Their text against mine, line by line (Compare in a conflict). */
+export function lineDiff(theirs: string, mine: string): DiffRow[] {
+  const a = theirs.split("\n");
+  const b = mine.split("\n");
+  if (a.length > DIFF_MAX_LINES || b.length > DIFF_MAX_LINES) {
+    return [
+      ...a.map((text): DiffRow => ({ kind: "theirs", text })),
+      ...b.map((text): DiffRow => ({ kind: "mine", text })),
+    ];
+  }
+  // Longest common subsequence, from the end.
+  const width = b.length + 1;
+  const table = new Uint32Array((a.length + 1) * width);
+  for (let i = a.length - 1; i >= 0; i -= 1) {
+    for (let j = b.length - 1; j >= 0; j -= 1) {
+      table[i * width + j] =
+        a[i] === b[j]
+          ? table[(i + 1) * width + j + 1]! + 1
+          : Math.max(table[(i + 1) * width + j]!, table[i * width + j + 1]!);
+    }
+  }
+  const rows: DiffRow[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      rows.push({ kind: "same", text: a[i]! });
+      i += 1;
+      j += 1;
+    } else if (table[(i + 1) * width + j]! >= table[i * width + j + 1]!) {
+      rows.push({ kind: "theirs", text: a[i]! });
+      i += 1;
+    } else {
+      rows.push({ kind: "mine", text: b[j]! });
+      j += 1;
+    }
+  }
+  for (; i < a.length; i += 1) rows.push({ kind: "theirs", text: a[i]! });
+  for (; j < b.length; j += 1) rows.push({ kind: "mine", text: b[j]! });
+  return rows;
+}
