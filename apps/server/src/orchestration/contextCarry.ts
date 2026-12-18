@@ -217,6 +217,14 @@ export function contextCarryActivity(input: {
   };
 }
 
+/**
+ * What is carried stays within a quarter of the fresh-session mark (50k of
+ * 200k). The longest Neon chats on the Mac carried 28–40k whole; one with 85
+ * messages of the person and 241 replies would take 116k, and a session
+ * starting there would reach the mark again soon.
+ */
+const CARRY_SHARE_OF_MARK_DIVISOR = 4;
+
 /** The plan and the carry for a turn of an Antigravity chat; null: nothing to carry. */
 export async function prepareContextCarry(input: {
   readonly thread: HandoffThread & {
@@ -245,7 +253,8 @@ export async function prepareContextCarry(input: {
     currentMessageId: input.currentMessageId,
     notePath,
     notes: await readTaskNotes(notePath),
-    budgetTokens: input.budgetTokens,
+    // A quarter of the mark at most: the fresh session keeps room to work.
+    budgetTokens: Math.min(input.budgetTokens, Math.floor(threshold / CARRY_SHARE_OF_MARK_DIVISOR)),
   });
   return { plan, carry, freshSessionTokens: threshold };
 }
