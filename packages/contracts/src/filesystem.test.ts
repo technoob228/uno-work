@@ -2,8 +2,8 @@ import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 
 import {
+  EXACT_FILESYSTEM_PATH_MAX_LENGTH,
   ExactFilesystemPath,
-  FILESYSTEM_PATH_MAX_LENGTH,
   FilesystemBrowseInput,
   FilesystemConflict,
   FilesystemReadFileInput,
@@ -18,41 +18,71 @@ import {
 } from "./project.ts";
 
 describe("filesystem & project write contracts", () => {
-  it("supports paths up to 4096 characters and rejects paths beyond 4096", () => {
-    expect(FILESYSTEM_PATH_MAX_LENGTH).toBe(4096);
+  it("keeps the release 512-char limit on existing schemas and allows 4096 only on Exact* schemas", () => {
+    expect(EXACT_FILESYSTEM_PATH_MAX_LENGTH).toBe(4096);
 
-    const longPath = `/${"a".repeat(4095)}`;
-    const tooLongPath = `/${"a".repeat(4096)}`;
+    const releaseMaxPath = `/${"a".repeat(511)}`;
+    const overReleasePath = `/${"a".repeat(512)}`;
 
-    expect(Schema.decodeUnknownSync(FilesystemReadFileInput)({ path: longPath }).path).toBe(
-      longPath,
+    expect(Schema.decodeUnknownSync(FilesystemReadFileInput)({ path: releaseMaxPath }).path).toBe(
+      releaseMaxPath,
     );
     expect(() =>
-      Schema.decodeUnknownSync(FilesystemReadFileInput)({ path: tooLongPath }),
+      Schema.decodeUnknownSync(FilesystemReadFileInput)({ path: overReleasePath }),
     ).toThrow();
 
-    expect(Schema.decodeUnknownSync(FilesystemWatchFileInput)({ path: longPath }).path).toBe(
-      longPath,
+    expect(Schema.decodeUnknownSync(FilesystemWatchFileInput)({ path: releaseMaxPath }).path).toBe(
+      releaseMaxPath,
     );
-    expect(
-      Schema.decodeUnknownSync(FilesystemBrowseInput)({ partialPath: longPath }).partialPath,
-    ).toBe(longPath);
+    expect(() =>
+      Schema.decodeUnknownSync(FilesystemWatchFileInput)({ path: overReleasePath }),
+    ).toThrow();
 
-    const longRelative = "a".repeat(4096);
-    const tooLongRelative = "a".repeat(4097);
+    expect(
+      Schema.decodeUnknownSync(FilesystemBrowseInput)({
+        partialPath: releaseMaxPath,
+        cwd: releaseMaxPath,
+      }).partialPath,
+    ).toBe(releaseMaxPath);
+    expect(() =>
+      Schema.decodeUnknownSync(FilesystemBrowseInput)({ partialPath: overReleasePath }),
+    ).toThrow();
+    expect(() =>
+      Schema.decodeUnknownSync(FilesystemBrowseInput)({
+        partialPath: "/tmp",
+        cwd: overReleasePath,
+      }),
+    ).toThrow();
+
+    const releaseMaxRelative = "a".repeat(512);
+    const overReleaseRelative = "a".repeat(513);
     expect(
       Schema.decodeUnknownSync(ProjectWriteFileInput)({
         cwd: "/tmp/project",
-        relativePath: longRelative,
+        relativePath: releaseMaxRelative,
         contents: "ok",
       }).relativePath,
-    ).toBe(longRelative);
+    ).toBe(releaseMaxRelative);
     expect(() =>
       Schema.decodeUnknownSync(ProjectWriteFileInput)({
         cwd: "/tmp/project",
-        relativePath: tooLongRelative,
+        relativePath: overReleaseRelative,
         contents: "ok",
       }),
+    ).toThrow();
+
+    const exactMaxPath = `/${"a".repeat(4095)}`;
+    const exactTooLongPath = `/${"a".repeat(4096)}`;
+    expect(Schema.decodeUnknownSync(ExactFilesystemPath)(exactMaxPath)).toBe(exactMaxPath);
+    expect(() => Schema.decodeUnknownSync(ExactFilesystemPath)(exactTooLongPath)).toThrow();
+
+    const exactMaxRelative = "a".repeat(4096);
+    const exactTooLongRelative = "a".repeat(4097);
+    expect(Schema.decodeUnknownSync(ExactProjectRelativePath)(exactMaxRelative)).toBe(
+      exactMaxRelative,
+    );
+    expect(() =>
+      Schema.decodeUnknownSync(ExactProjectRelativePath)(exactTooLongRelative),
     ).toThrow();
   });
 
