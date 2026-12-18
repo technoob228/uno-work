@@ -72,6 +72,8 @@ describe("roles", () => {
   it("capitalizes all-lowercase bot names while preserving intentional casing", () => {
     expect(normalizeBotName("fusion")).toBe("Fusion");
     expect(normalizeBotName("  альфа  ")).toBe("Альфа");
+    expect(normalizeBotName("qa-night-2331")).toBe("qa-night-2331");
+    expect(normalizeBotName("dev2")).toBe("dev2");
     expect(normalizeBotName("iOS")).toBe("iOS");
     expect(normalizeBotName("myBot")).toBe("myBot");
     expect(normalizeBotName("GTM")).toBe("GTM");
