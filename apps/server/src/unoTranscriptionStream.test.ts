@@ -65,6 +65,22 @@ describe("stripTranscriptionHallucinations", () => {
       ),
     ).toBe("Пофикси баг про субтитры сделал Дима Торжок в нашей диктовке");
   });
+
+  it("a credit is a capitalised name and nothing after it; real speech stays (review 18.12)", () => {
+    expect(stripTranscriptionHallucinations("Корректор А. Егорова")).toBe("");
+    expect(stripTranscriptionHallucinations("Цены растут. Редактор субтитров А. Синицына")).toBe(
+      "Цены растут.",
+    );
+    expect(stripTranscriptionHallucinations("Subtitles by Amara Community")).toBe("");
+    for (const speech of [
+      "Корректор нашёл три ошибки в договоре. Исправь их.",
+      "Корректор нашёл ошибку.",
+      "Subtitles by default are off in the player.",
+      "Редактор субтитров тормозит, посмотри почему.",
+    ]) {
+      expect(stripTranscriptionHallucinations(speech)).toBe(speech);
+    }
+  });
 });
 
 describe("buildUnoTranscriptionStreamUrl", () => {
