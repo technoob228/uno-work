@@ -296,9 +296,14 @@ export function AppCommandRuntime() {
           undo: () => paneRef.current?.setOpen(wasOpen),
         };
       }),
-      registerAppCommandHandler("doc.new", async (args) => {
-        const botId = botRef.current;
-        if (!botId) return { ok: false, reason: "Open a bot first" };
+      registerAppCommandHandler("doc.new", async (args, context) => {
+        // The bot the person is talking to (the quick bar's), else the open one, else the first.
+        const botId =
+          context.botId ??
+          botRef.current ??
+          queryClient.getQueryData<readonly BotProfile[]>(uno2QueryKeys.bots)?.[0]?.id ??
+          null;
+        if (!botId) return { ok: false, reason: "No bot to keep the document" };
         const title = String(args["title"] ?? "").trim() || "Untitled";
         ensureBotView(botId);
         const doc = await getSharedFluidBotsClient().createDoc(botId, {
