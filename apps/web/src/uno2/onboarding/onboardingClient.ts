@@ -18,8 +18,15 @@ import {
   buildFallbackOnboardingProposal,
   type ComputePoolReservation,
   type ComputePoolState,
+  type OnboardingCliProvider,
   type OnboardingEnvironmentKind,
+  type OnboardingMissingAiSuggestion,
   type OnboardingProposalV1,
+  type OnboardingProposedBot,
+  type OnboardingProposedPinnedItem,
+  type OnboardingProposedStarterWidget,
+  type OnboardingProviderUsageEntry,
+  type OnboardingRecentSessionSummary,
   type OnboardingScanConsent,
   type OnboardingScanManifestV1,
   type OnboardingScanRequestV1,
@@ -289,37 +296,41 @@ export function sanitizeScanManifest(raw: unknown): OnboardingScanManifestV1 | n
   });
 
   const rawUsage = Array.isArray(m["provider_usage"]) ? m["provider_usage"] : [];
-  const provider_usage = rawUsage.flatMap((entry) => {
-    if (!entry || typeof entry !== "object") return [];
-    const u = entry as Record<string, unknown>;
-    const provider = u["provider"];
-    if (provider !== "claude" && provider !== "codex" && provider !== "antigravity") return [];
-    return [
-      {
-        provider,
-        sessions_30d: num(u["sessions_30d"], 0),
-        sessions_scanned: num(u["sessions_scanned"], 0),
-        last_active_at: typeof u["last_active_at"] === "string" ? u["last_active_at"] : null,
-      },
-    ];
-  });
+  const provider_usage: OnboardingProviderUsageEntry[] = rawUsage.flatMap(
+    (entry): OnboardingProviderUsageEntry[] => {
+      if (!entry || typeof entry !== "object") return [];
+      const u = entry as Record<string, unknown>;
+      const provider = u["provider"];
+      if (provider !== "claude" && provider !== "codex" && provider !== "antigravity") return [];
+      return [
+        {
+          provider: provider as OnboardingCliProvider,
+          sessions_30d: num(u["sessions_30d"], 0),
+          sessions_scanned: num(u["sessions_scanned"], 0),
+          last_active_at: typeof u["last_active_at"] === "string" ? u["last_active_at"] : null,
+        },
+      ];
+    },
+  );
 
   const rawSessions = Array.isArray(m["recent_sessions"]) ? m["recent_sessions"] : [];
-  const recent_sessions = rawSessions.flatMap((entry) => {
-    if (!entry || typeof entry !== "object") return [];
-    const s = entry as Record<string, unknown>;
-    const provider = s["provider"];
-    if (provider !== "claude" && provider !== "codex" && provider !== "antigravity") return [];
-    if (typeof s["title"] !== "string" || typeof s["last_active_at"] !== "string") return [];
-    return [
-      {
-        provider,
-        title: s["title"],
-        cwd: typeof s["cwd"] === "string" ? s["cwd"] : null,
-        last_active_at: s["last_active_at"],
-      },
-    ];
-  });
+  const recent_sessions: OnboardingRecentSessionSummary[] = rawSessions.flatMap(
+    (entry): OnboardingRecentSessionSummary[] => {
+      if (!entry || typeof entry !== "object") return [];
+      const s = entry as Record<string, unknown>;
+      const provider = s["provider"];
+      if (provider !== "claude" && provider !== "codex" && provider !== "antigravity") return [];
+      if (typeof s["title"] !== "string" || typeof s["last_active_at"] !== "string") return [];
+      return [
+        {
+          provider: provider as OnboardingCliProvider,
+          title: s["title"],
+          cwd: typeof s["cwd"] === "string" ? s["cwd"] : null,
+          last_active_at: s["last_active_at"],
+        },
+      ];
+    },
+  );
 
   const rawAudit = m["scan_audit"] as Record<string, unknown>;
   const environmentKind: OnboardingEnvironmentKind =
@@ -611,7 +622,7 @@ export function sanitizeOnboardingProposal(raw: unknown): OnboardingProposalV1 |
     ];
   });
 
-  const bots = p["bots"].flatMap((entry) => {
+  const bots: OnboardingProposedBot[] = p["bots"].flatMap((entry): OnboardingProposedBot[] => {
     if (!entry || typeof entry !== "object") return [];
     const b = entry as Record<string, unknown>;
     const tempId = nonEmptyString(b["temp_id"]);
@@ -621,6 +632,14 @@ export function sanitizeOnboardingProposal(raw: unknown): OnboardingProposalV1 |
       b["model_recommendation"] && typeof b["model_recommendation"] === "object"
         ? (b["model_recommendation"] as Record<string, unknown>)
         : {};
+    const workEffortRaw = recRaw["work_effort"];
+    const workEffort: "low" | "medium" | "high" | "max" | undefined =
+      workEffortRaw === "low" ||
+      workEffortRaw === "medium" ||
+      workEffortRaw === "high" ||
+      workEffortRaw === "max"
+        ? workEffortRaw
+        : undefined;
     const stringArray = (val: unknown) =>
       Array.isArray(val) ? val.filter((s): s is string => typeof s === "string" && s.trim().length > 0) : [];
     const rawSchedules = Array.isArray(b["starter_schedules"]) ? b["starter_schedules"] : [];
@@ -651,13 +670,13 @@ export function sanitizeOnboardingProposal(raw: unknown): OnboardingProposalV1 |
         (rec["scope"] === "bot" || rec["scope"].startsWith("project:"))
           ? (rec["scope"] as "bot" | `project:${string}`)
           : ("bot" as const);
-      const kind =
+      const kind: "decision" | "preference" | "fact" | "convention" =
         rec["kind"] === "decision" ||
         rec["kind"] === "preference" ||
         rec["kind"] === "fact" ||
         rec["kind"] === "convention"
           ? rec["kind"]
-          : ("fact" as const);
+          : "fact";
       return [{ scope, kind, text }];
     });
 
@@ -688,12 +707,7 @@ export function sanitizeOnboardingProposal(raw: unknown): OnboardingProposalV1 |
             ? { work_source_id: recRaw["work_source_id"] }
             : {}),
           ...(typeof recRaw["work_model"] === "string" ? { work_model: recRaw["work_model"] } : {}),
-          ...(recRaw["work_effort"] === "low" ||
-          recRaw["work_effort"] === "medium" ||
-          recRaw["work_effort"] === "high" ||
-          recRaw["work_effort"] === "max"
-            ? { work_effort: recRaw["work_effort"] }
-            : {}),
+          ...(workEffort ? { work_effort: workEffort } : {}),
           background_role: "uno_ai_fast" as const,
         },
         recommended_shortcut:
@@ -709,83 +723,90 @@ export function sanitizeOnboardingProposal(raw: unknown): OnboardingProposalV1 |
   if (bots.length === 0) return null;
 
   const rawPins = Array.isArray(wui["pinned_items"]) ? wui["pinned_items"] : [];
-  const pinned_items = rawPins.flatMap((entry) => {
-    if (!entry || typeof entry !== "object") return [];
-    const pin = entry as Record<string, unknown>;
-    const kind = pin["kind"];
-    const label = nonEmptyString(pin["label"]);
-    if ((kind !== "doc" && kind !== "folder" && kind !== "site") || !label) return [];
-    if (kind === "folder" && nonEmptyString(pin["path"]) === null) return [];
-    return [
-      {
-        kind,
-        label,
-        ...(typeof pin["subtitle"] === "string" ? { subtitle: pin["subtitle"] } : {}),
-        ...(typeof pin["bot_temp_id"] === "string" ? { bot_temp_id: pin["bot_temp_id"] } : {}),
-        ...(typeof pin["doc_key"] === "string" ? { doc_key: pin["doc_key"] } : {}),
-        ...(typeof pin["path"] === "string" ? { path: pin["path"].trim() } : {}),
-        ...(typeof pin["env_id"] === "string" ? { env_id: pin["env_id"] } : {}),
-      },
-    ];
-  });
+  const pinned_items: OnboardingProposedPinnedItem[] = rawPins.flatMap(
+    (entry): OnboardingProposedPinnedItem[] => {
+      if (!entry || typeof entry !== "object") return [];
+      const pin = entry as Record<string, unknown>;
+      const kind = pin["kind"];
+      const label = nonEmptyString(pin["label"]);
+      if ((kind !== "doc" && kind !== "folder" && kind !== "site") || !label) return [];
+      if (kind === "folder" && nonEmptyString(pin["path"]) === null) return [];
+      return [
+        {
+          kind: kind as "doc" | "folder" | "site",
+          label,
+          ...(typeof pin["subtitle"] === "string" ? { subtitle: pin["subtitle"] } : {}),
+          ...(typeof pin["bot_temp_id"] === "string" ? { bot_temp_id: pin["bot_temp_id"] } : {}),
+          ...(typeof pin["doc_key"] === "string" ? { doc_key: pin["doc_key"] } : {}),
+          ...(typeof pin["path"] === "string" ? { path: pin["path"].trim() } : {}),
+          ...(typeof pin["env_id"] === "string" ? { env_id: pin["env_id"] } : {}),
+        },
+      ];
+    },
+  );
 
   const rawWidgets = Array.isArray(wui["starter_widgets"]) ? wui["starter_widgets"] : [];
-  const starter_widgets = rawWidgets.flatMap((entry) => {
-    if (!entry || typeof entry !== "object") return [];
-    const w = entry as Record<string, unknown>;
-    const kind = w["kind"] === "ai_mini_widget" ? "ai_mini_widget" : "builtin";
-    const label = nonEmptyString(w["label"]);
-    const blockType = w["block_type"];
-    if (
-      !label ||
-      (blockType !== "threads" &&
-        blockType !== "apps" &&
-        blockType !== "needs-you" &&
-        blockType !== "bot-doc")
-    ) {
-      return [];
-    }
-    const size = w["size"] === "s" || w["size"] === "l" ? w["size"] : "m";
-    const htmlDocRaw =
-      w["html_doc"] && typeof w["html_doc"] === "object"
-        ? (w["html_doc"] as Record<string, unknown>)
-        : null;
-    const html_doc =
-      htmlDocRaw &&
-      nonEmptyString(htmlDocRaw["key"]) &&
-      nonEmptyString(htmlDocRaw["title"]) &&
-      typeof htmlDocRaw["html"] === "string"
-        ? {
-            key: String(htmlDocRaw["key"]).trim(),
-            title: String(htmlDocRaw["title"]).trim(),
-            html: htmlDocRaw["html"],
-          }
-        : undefined;
-    return [
-      {
-        kind: kind as "builtin" | "ai_mini_widget",
-        label,
-        size: size as "s" | "m" | "l",
-        block_type: blockType,
-        ...(html_doc ? { html_doc } : {}),
-      },
-    ];
-  });
+  const starter_widgets: OnboardingProposedStarterWidget[] = rawWidgets.flatMap(
+    (entry): OnboardingProposedStarterWidget[] => {
+      if (!entry || typeof entry !== "object") return [];
+      const w = entry as Record<string, unknown>;
+      const kind: "builtin" | "ai_mini_widget" =
+        w["kind"] === "ai_mini_widget" ? "ai_mini_widget" : "builtin";
+      const label = nonEmptyString(w["label"]);
+      const blockType = w["block_type"];
+      if (
+        !label ||
+        (blockType !== "threads" &&
+          blockType !== "apps" &&
+          blockType !== "needs-you" &&
+          blockType !== "bot-doc")
+      ) {
+        return [];
+      }
+      const size: "s" | "m" | "l" = w["size"] === "s" || w["size"] === "l" ? w["size"] : "m";
+      const htmlDocRaw =
+        w["html_doc"] && typeof w["html_doc"] === "object"
+          ? (w["html_doc"] as Record<string, unknown>)
+          : null;
+      const html_doc =
+        htmlDocRaw &&
+        nonEmptyString(htmlDocRaw["key"]) &&
+        nonEmptyString(htmlDocRaw["title"]) &&
+        typeof htmlDocRaw["html"] === "string"
+          ? {
+              key: String(htmlDocRaw["key"]).trim(),
+              title: String(htmlDocRaw["title"]).trim(),
+              html: htmlDocRaw["html"],
+            }
+          : undefined;
+      return [
+        {
+          kind,
+          label,
+          size,
+          block_type: blockType as "threads" | "apps" | "needs-you" | "bot-doc",
+          ...(html_doc ? { html_doc } : {}),
+        },
+      ];
+    },
+  );
 
   const rawMissing = Array.isArray(p["missing_ai_suggestions"]) ? p["missing_ai_suggestions"] : [];
-  const missing_ai_suggestions = rawMissing.flatMap((entry) => {
-    if (!entry || typeof entry !== "object") return [];
-    const item = entry as Record<string, unknown>;
-    const provider = item["provider"];
-    if (provider !== "claude" && provider !== "codex" && provider !== "antigravity") return [];
-    return [
-      {
-        provider,
-        sessions_30d: num(item["sessions_30d"], 0),
-        reason: typeof item["reason"] === "string" ? item["reason"] : "",
-      },
-    ];
-  });
+  const missing_ai_suggestions: OnboardingMissingAiSuggestion[] = rawMissing.flatMap(
+    (entry): OnboardingMissingAiSuggestion[] => {
+      if (!entry || typeof entry !== "object") return [];
+      const item = entry as Record<string, unknown>;
+      const provider = item["provider"];
+      if (provider !== "claude" && provider !== "codex" && provider !== "antigravity") return [];
+      return [
+        {
+          provider: provider as OnboardingCliProvider,
+          sessions_30d: num(item["sessions_30d"], 0),
+          reason: typeof item["reason"] === "string" ? item["reason"] : "",
+        },
+      ];
+    },
+  );
 
   const hb = htmlBlockRaw as Record<string, unknown>;
   const preset =

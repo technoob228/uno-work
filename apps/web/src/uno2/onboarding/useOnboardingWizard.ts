@@ -267,11 +267,12 @@ export function useOnboardingWizard(options: {
         if (controller.signal.aborted) return;
         setProposal(result.proposal);
         setSelections(
-          buildInitialReviewSelections(result.proposal, {
-            ...(occupiedShortcutsRef.current
+          buildInitialReviewSelections(
+            result.proposal,
+            occupiedShortcutsRef.current
               ? { occupiedShortcuts: occupiedShortcutsRef.current }
-              : {}),
-          }),
+              : undefined,
+          ),
         );
         setAutoSetup((prev) => ({
           ...prev,

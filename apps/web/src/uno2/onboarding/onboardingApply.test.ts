@@ -683,7 +683,7 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
 
   it("does not touch existing bot memory, schedules, shortcuts, docs, or welcome message on rerun=true", async () => {
     const demo = createDemoFluidBotsStore();
-    const recordEndpoint = vi.fn(async () => ({ ok: true }));
+    const recordEndpoint = vi.fn(async (_path: string, _init?: RequestInit) => ({ ok: true }));
     const botsClient = {
       ...demo,
       requestEndpoint: recordEndpoint as unknown as NonNullable<typeof demo.requestEndpoint>,
@@ -783,7 +783,7 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     });
     const uiBefore = await demo.getWorkspaceUI();
 
-    const recordEndpoint = vi.fn(async () => ({ ok: true }));
+    const recordEndpoint = vi.fn(async (_path: string, _init?: RequestInit) => ({ ok: true }));
     const botsClient = {
       ...demo,
       requestEndpoint: recordEndpoint as unknown as NonNullable<typeof demo.requestEndpoint>,
@@ -826,7 +826,7 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     const uiAfter = await botsClient.getWorkspaceUI();
     expect(uiAfter.preset).toBe("minimal");
     expect(uiAfter.home).toEqual(uiBefore.home);
-    expect(uiAfter.bot_order.slice(0, 2)).toEqual(["cooper", "uno"]);
+    expect(uiAfter.bot_order?.slice(0, 2)).toEqual(["cooper", "uno"]);
     for (const call of patchUiSpy.mock.calls) {
       expect(call[0]).not.toHaveProperty("preset");
       expect(call[0]).not.toHaveProperty("home");
