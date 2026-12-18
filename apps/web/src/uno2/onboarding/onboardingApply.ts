@@ -32,13 +32,17 @@ import {
   withPick,
   type YourAiPlan,
 } from "../aiSetup.logic";
-import { type FluidBotsClient, getSharedFluidBotsClient } from "../fluidBotsClient";
+import {
+  type FluidBotsClient,
+  getSharedFluidBotsClient,
+} from "../fluidBotsClient";
 import type {
   BotArtifactBlock,
   BotHtmlBlock,
   BotPanelAction,
   BotProfile,
   BotRoutingRule,
+  OnboardingApplyJournal,
   PinnedItem,
   WorkspaceBlock,
   WorkspaceUIPatch,
@@ -52,6 +56,16 @@ import {
   type OnboardingQuizAnswers,
   type OnboardingScanManifestV1,
 } from "./onboardingContract";
+import {
+  createAccountOnboardingJournalStore,
+  createEmptyOnboardingJournal,
+  hasBotCompletedStep,
+  isOnboardingJournalComplete,
+  markBotStepCompleted,
+  type OnboardingJournalStore,
+  proposalKeyForBot,
+  upsertBotJournalEntry,
+} from "./onboardingJournal";
 import { normalizeOnboardingProjectPath } from "./onboardingProjectSync";
 
 export interface OnboardingBotReviewOverride {
@@ -91,7 +105,8 @@ export interface OnboardingApplyProgress {
 
 export interface OnboardingApplyDeps {
   readonly botsClient?: FluidBotsClient;
-  readonly enableProjectSync?: (projectId: ProjectId) => Promise<void>;
+  readonly journalStore?: OnboardingJournalStore;
+  readonly enableProjectSync?: (projectId: ProjectId) => Promise<boolean | void>;
   readonly findLocalProjectIdByPath?: (
     path: string,
     environmentId?: string,
@@ -112,6 +127,15 @@ export interface OnboardingApplyDeps {
   readonly aiPlans?: readonly YourAiPlan[];
 }
 
+export class OnboardingApplyReadError extends Error {
+  readonly target: "bots" | "journal";
+  constructor(target: "bots" | "journal", message: string, cause?: unknown) {
+    super(message, { cause });
+    this.name = "OnboardingApplyReadError";
+    this.target = target;
+  }
+}
+
 export interface ApplyOnboardingProposalInput {
   readonly proposal: OnboardingProposalV1;
   readonly selections: OnboardingReviewSelections;
@@ -123,6 +147,7 @@ export interface ApplyOnboardingProposalInput {
 }
 
 export interface ApplyOnboardingProposalResult {
+  readonly completed: boolean;
   readonly mainBotId: string;
   readonly starterDocId: string | null;
   readonly widgetDocId: string | null;
@@ -130,7 +155,9 @@ export interface ApplyOnboardingProposalResult {
   readonly botIdByTempId: Readonly<Record<string, string>>;
   readonly syncedProjectCount: number;
   readonly skippedProjects: readonly string[];
+  readonly skippedBots: readonly string[];
   readonly warnings: readonly string[];
+  readonly journal: OnboardingApplyJournal;
 }
 
 const TOTAL_APPLY_STEPS = 8;
@@ -530,22 +557,79 @@ export async function registerDesktopBotShortcutsViaBridge(
   });
 }
 
+function isHttpUnsupportedError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return /\bHTTP (404|405|501)\b/.test(error.message);
+}
+
 export async function applyOnboardingProposal(
   input: ApplyOnboardingProposalInput,
 ): Promise<ApplyOnboardingProposalResult> {
   const { proposal, selections, quiz, manifests, rerun = false, onProgress } = input;
   const deps = input.deps ?? {};
   const client = deps.botsClient ?? getSharedFluidBotsClient();
+  const journalStore = deps.journalStore ?? createAccountOnboardingJournalStore(client);
   const warnings: string[] = [];
   const projectPathBySlug = buildProjectPathBySlug(proposal, manifests);
+
+  const mainProposedBot = (proposal.bots ?? []).find((b) => b.is_main === true);
+  if (!mainProposedBot) {
+    throw new Error("Setup proposal is missing a main bot. Try generating it again.");
+  }
 
   const report = (stage: OnboardingApplyStage, label: string, completedSteps: number) => {
     onProgress?.({ stage, label, completedSteps, totalSteps: TOTAL_APPLY_STEPS });
   };
 
+  // ── Step 0: Read existing bots & account apply journal (never assume empty on error) ─
+  report("projects", "Checking your workspace…", 0);
+  let existingBots: readonly BotProfile[];
+  try {
+    existingBots = await client.listBots();
+  } catch (err) {
+    throw new OnboardingApplyReadError("bots", "Couldn't load your bots. Try again.", err);
+  }
+
+  let loadedJournal: OnboardingApplyJournal | null;
+  try {
+    loadedJournal = await journalStore.load();
+  } catch (err) {
+    throw new OnboardingApplyReadError(
+      "journal",
+      "Couldn't load your setup progress. Try again.",
+      err,
+    );
+  }
+
+  let journal: OnboardingApplyJournal =
+    loadedJournal ?? createEmptyOnboardingJournal(proposal.run_id);
+  const persistJournal = async () => {
+    journal = await journalStore.save(journal);
+  };
+
+  const journaledBotIds = new Set<string>(
+    Object.values(loadedJournal?.bots ?? {})
+      .map((entry) => entry.bot_id)
+      .filter((id): id is string => Boolean(id)),
+  );
+  const preExistingHumanBots = existingBots.filter((b) => !journaledBotIds.has(b.id));
+  const hadPreExistingHumanBots = preExistingHumanBots.length > 0;
+
+  const existingBotById = new Map<string, BotProfile>(existingBots.map((b) => [b.id, b] as const));
+  const existingMatchesByName = new Map<string, BotProfile[]>();
+  const takenNameKeys = new Set<string>();
+  for (const bot of existingBots) {
+    const key = normalizeBotKey(bot.name);
+    takenNameKeys.add(key);
+    const list = existingMatchesByName.get(key) ?? [];
+    list.push(bot);
+    existingMatchesByName.set(key, list);
+  }
+
   // ── Step 1: Projects → Auto-Unigit ────────────────────────────────────────
   report("projects", "Turning on project sync…", 0);
   let syncedProjectCount = 0;
+  let projectsHadError = false;
   const skippedProjects: string[] = [];
   const syncedProjectIds = new Set<ProjectId>();
   if (deps.enableProjectSync && (deps.findLocalProjectIdByPath || deps.createLocalProject)) {
@@ -556,8 +640,8 @@ export async function applyOnboardingProposal(
       const projectKey = onboardingProjectSelectionKey(project);
       const selected =
         projectKey in selections.projectAutoUnigit
-          ? Boolean(selections.projectAutoUnigit[projectKey])
-          : Boolean(selections.projectAutoUnigit[projectSlug]);
+          ? selections.projectAutoUnigit[projectKey] === true
+          : selections.projectAutoUnigit[projectSlug] === true;
       if (!selected) continue;
       try {
         let localProjectId =
@@ -577,10 +661,18 @@ export async function applyOnboardingProposal(
           continue;
         }
         if (syncedProjectIds.has(localProjectId)) continue;
-        await deps.enableProjectSync(localProjectId);
+        const enabled = await deps.enableProjectSync(localProjectId);
+        if (enabled === false) {
+          skippedProjects.push(project.name);
+          warnings.push(
+            `Project sync skipped for ${project.name}: target computer disconnected`,
+          );
+          continue;
+        }
         syncedProjectIds.add(localProjectId);
         syncedProjectCount += 1;
       } catch (err) {
+        projectsHadError = true;
         skippedProjects.push(project.name);
         warnings.push(
           `Project sync skipped for ${project.name}: ${err instanceof Error ? err.message : String(err)}`,
@@ -588,37 +680,47 @@ export async function applyOnboardingProposal(
       }
     }
   }
+  if (!projectsHadError && !journal.projects_done) {
+    journal = { ...journal, projects_done: true, updated_at: new Date().toISOString() };
+    await persistJournal();
+  }
 
-  // ── Step 2: Create / Reuse Bots (idempotent, additive on rerun) ──────────
+  // ── Step 2: Create / Resume Onboarding Bots via Journal ──────────────────
   report("bots", "Creating bots…", 1);
-  let existingBots: readonly BotProfile[] = [];
-  try {
-    existingBots = await client.listBots();
-  } catch {
-    existingBots = [];
-  }
-  const existingMatchesByName = new Map<string, BotProfile[]>();
-  const takenNameKeys = new Set<string>();
-  for (const bot of existingBots) {
-    const key = normalizeBotKey(bot.name);
-    takenNameKeys.add(key);
-    const list = existingMatchesByName.get(key) ?? [];
-    list.push(bot);
-    existingMatchesByName.set(key, list);
-  }
-
-  const includedProposedBots = proposal.bots.filter((bot) => {
-    if (bot.is_main) return true; // Main bot is always included.
-    return selections.bots[bot.temp_id]?.included !== false;
-  });
-
   const botIdByTempId: Record<string, string> = {};
+  const proposalKeyByTempId = new Map<string, string>();
   const createdBotIds: string[] = [];
+  const onboardingOwnedBotIds = new Set<string>();
   const newlyCreatedBotIds = new Set<string>();
+  const skippedBots: string[] = [];
   const claimedKeysInRun = new Set<string>();
+  let skippedMainFallbackBotId: string | null = null;
 
-  for (const proposed of includedProposedBots) {
+  for (const proposed of proposal.bots) {
+    const proposalKey = proposalKeyForBot(proposed);
+    proposalKeyByTempId.set(proposed.temp_id, proposalKey);
     const override = selections.bots[proposed.temp_id];
+
+    if (!proposed.is_main && override?.included === false) {
+      const prevEntry = journal.bots[proposalKey];
+      journal = upsertBotJournalEntry(journal, {
+        proposal_key: proposalKey,
+        bot_id: prevEntry?.bot_id ?? null,
+        bot_name: override.name?.trim() || proposed.name,
+        status: "skipped_by_user",
+        completed_steps: prevEntry?.completed_steps ?? [],
+        ...(prevEntry?.starter_doc_id !== undefined
+          ? { starter_doc_id: prevEntry.starter_doc_id }
+          : {}),
+        ...(prevEntry?.widget_doc_id !== undefined
+          ? { widget_doc_id: prevEntry.widget_doc_id }
+          : {}),
+        updated_at: new Date().toISOString(),
+      });
+      await persistJournal();
+      continue;
+    }
+
     const requestedName = (override?.name?.trim() || proposed.name).trim();
     const requestedKey = normalizeBotKey(requestedName);
     const role = override?.role?.trim() || proposed.role;
@@ -631,189 +733,295 @@ export async function applyOnboardingProposal(
       deps.accountAiSetup,
       deps.aiPlans,
     );
-
-    const existingMatches = existingMatchesByName.get(requestedKey) ?? [];
-    const alreadyClaimedInRun = claimedKeysInRun.has(requestedKey);
-    const isAmbiguousExisting = existingMatches.length > 1;
-    const unambiguousExisting =
-      !alreadyClaimedInRun && existingMatches.length === 1 ? existingMatches[0] : undefined;
-
     const workspacePaths = buildBotWorkspacePaths(projects, projectPathBySlug);
     const hasWorkspacePaths = Object.keys(workspacePaths).length > 0;
-    let targetBot: BotProfile;
 
-    if (unambiguousExisting && !rerun) {
-      // Never modify an existing bot outside an explicit rerun.
-      claimedKeysInRun.add(requestedKey);
-      targetBot = unambiguousExisting;
-    } else if (unambiguousExisting && rerun) {
-      // Explicit rerun: reuse existing bot and build additive patch from fresh bot data;
-      // never overwrite role/instruction/connectors or clear allowed_secrets.
-      claimedKeysInRun.add(requestedKey);
-      const freshList = await client.listBots().catch(() => null);
-      const freshMatch =
-        freshList?.find((b) => b.id === unambiguousExisting.id) ?? unambiguousExisting;
-      targetBot = freshMatch;
+    const journalEntry = journal.bots[proposalKey];
+    const journaledBot =
+      journalEntry?.bot_id ? existingBotById.get(journalEntry.bot_id) : undefined;
 
-      const existingProjects = freshMatch.projects ?? [];
-      const mergedProjects = Array.from(new Set([...existingProjects, ...projects]));
-      const addedProjects = mergedProjects.length > existingProjects.length;
+    if (journaledBot && journalEntry) {
+      // Bot was created by onboarding (matched via journal, never by name).
+      let targetBot = journaledBot;
+      onboardingOwnedBotIds.add(targetBot.id);
+      claimedKeysInRun.add(normalizeBotKey(targetBot.name));
 
-      const existingComputers = freshMatch.allowed_computers ?? [];
-      const mergedComputers = Array.from(new Set([...existingComputers, ...allowedComputers]));
-      const addedComputers = mergedComputers.length > existingComputers.length;
-
-      const existingWorkspacePaths = freshMatch.workspace_paths ?? {};
-      const addedWorkspacePaths: Record<string, string> = {};
-      for (const [slug, dirPath] of Object.entries(workspacePaths)) {
-        if (!existingWorkspacePaths[slug]) {
-          addedWorkspacePaths[slug] = dirPath;
-        }
-      }
-      const hasAddedWorkspacePaths = Object.keys(addedWorkspacePaths).length > 0;
-
-      if (addedProjects || addedComputers || hasAddedWorkspacePaths) {
-        const updated = await client.updateBot(freshMatch.id, {
-          ...(addedProjects ? { projects: mergedProjects } : {}),
-          ...(addedComputers ? { allowed_computers: mergedComputers } : {}),
-          ...(hasAddedWorkspacePaths
-            ? { workspace_paths: { ...existingWorkspacePaths, ...addedWorkspacePaths } }
-            : {}),
+      if (!hasBotCompletedStep(journalEntry, "profile")) {
+        // Interrupted right after createBot before full profile patch finished: finish it now.
+        const updated = await client.updateBot(targetBot.id, {
+          role,
+          instruction: proposed.instruction,
+          projects,
+          ...(hasWorkspacePaths ? { workspace_paths: workspacePaths } : {}),
+          allowed_computers: allowedComputers,
+          default_hand: proposed.default_hand || "ephemeral",
+          connectors,
+          allowed_secrets: {},
+          character: proposed.character,
+          duties: proposed.duties,
+          ...(routingRules ? { routing_rules: routingRules } : {}),
         });
         targetBot = updated ?? targetBot;
-        existingMatchesByName.set(requestedKey, [targetBot]);
+        existingBotById.set(targetBot.id, targetBot);
+        journal = markBotStepCompleted(journal, proposalKey, "profile");
+        journal = markBotStepCompleted(journal, proposalKey, "projects");
+        await persistJournal();
+      } else if (rerun || !hasBotCompletedStep(journalEntry, "projects")) {
+        // Additive projects/computers/workspace_paths from fresh bot data; never touch secrets/role/instruction.
+        const freshList = await client.listBots().catch(() => null);
+        const freshMatch = freshList?.find((b) => b.id === targetBot.id) ?? targetBot;
+        targetBot = freshMatch;
+
+        const existingProjects = freshMatch.projects ?? [];
+        const mergedProjects = Array.from(new Set([...existingProjects, ...projects]));
+        const addedProjects = mergedProjects.length > existingProjects.length;
+
+        const existingComputers = freshMatch.allowed_computers ?? [];
+        const mergedComputers = Array.from(new Set([...existingComputers, ...allowedComputers]));
+        const addedComputers = mergedComputers.length > existingComputers.length;
+
+        const existingWorkspacePaths = freshMatch.workspace_paths ?? {};
+        const addedWorkspacePaths: Record<string, string> = {};
+        for (const [slug, dirPath] of Object.entries(workspacePaths)) {
+          if (!existingWorkspacePaths[slug]) {
+            addedWorkspacePaths[slug] = dirPath;
+          }
+        }
+        const hasAddedWorkspacePaths = Object.keys(addedWorkspacePaths).length > 0;
+
+        if (addedProjects || addedComputers || hasAddedWorkspacePaths) {
+          const updated = await client.updateBot(freshMatch.id, {
+            ...(addedProjects ? { projects: mergedProjects } : {}),
+            ...(addedComputers ? { allowed_computers: mergedComputers } : {}),
+            ...(hasAddedWorkspacePaths
+              ? { workspace_paths: { ...existingWorkspacePaths, ...addedWorkspacePaths } }
+              : {}),
+          });
+          targetBot = updated ?? targetBot;
+          existingBotById.set(targetBot.id, targetBot);
+        }
+        if (!hasBotCompletedStep(journalEntry, "projects")) {
+          journal = markBotStepCompleted(journal, proposalKey, "projects");
+          await persistJournal();
+        }
       }
-    } else {
-      const createName =
-        isAmbiguousExisting || alreadyClaimedInRun
-          ? pickUniqueBotName(requestedName, takenNameKeys)
-          : requestedName;
-      const createKey = normalizeBotKey(createName);
-      takenNameKeys.add(createKey);
-      claimedKeysInRun.add(createKey);
 
-      targetBot = await client.createBot({
-        name: createName,
-        emoji: proposed.emoji,
-        role,
-        projects,
-        allowed_computers: allowedComputers,
-        character: proposed.character,
-        duties: proposed.duties,
-        ...(routingRules ? { routing_rules: routingRules } : {}),
-        start_onboarding: false,
-        lang: quiz.lang,
-      });
-
-      // Apply full primitive patch strictly enforcing allowed_secrets: {} on new bots.
-      const updated = await client.updateBot(targetBot.id, {
-        role,
-        instruction: proposed.instruction,
-        projects,
-        ...(hasWorkspacePaths ? { workspace_paths: workspacePaths } : {}),
-        allowed_computers: allowedComputers,
-        default_hand: proposed.default_hand || "ephemeral",
-        connectors,
-        allowed_secrets: {},
-        character: proposed.character,
-        duties: proposed.duties,
-        ...(routingRules ? { routing_rules: routingRules } : {}),
-      });
-      targetBot = updated ?? targetBot;
-      newlyCreatedBotIds.add(targetBot.id);
+      botIdByTempId[proposed.temp_id] = targetBot.id;
+      createdBotIds.push(targetBot.id);
+      continue;
     }
+
+    // Not owned by this journal entry: check whether an existing (human or pre-journal) bot
+    // already holds this name. If so, NEVER modify it and NEVER create a numbered duplicate.
+    const existingMatches = existingMatchesByName.get(requestedKey) ?? [];
+    if (existingMatches.length > 0) {
+      skippedBots.push(requestedName);
+      warnings.push(`Skipped ${requestedName}: a bot with that name already exists`);
+      if (proposed.is_main && existingMatches[0]) {
+        skippedMainFallbackBotId = existingMatches[0].id;
+      }
+      journal = upsertBotJournalEntry(journal, {
+        proposal_key: proposalKey,
+        bot_id: null,
+        bot_name: requestedName,
+        status: "skipped_existing_name",
+        completed_steps: [],
+        updated_at: new Date().toISOString(),
+      });
+      await persistJournal();
+      continue;
+    }
+
+    // Create a brand-new bot (only disambiguate intra-proposal duplicate names).
+    const createName = claimedKeysInRun.has(requestedKey)
+      ? pickUniqueBotName(requestedName, takenNameKeys)
+      : requestedName;
+    const createKey = normalizeBotKey(createName);
+    takenNameKeys.add(createKey);
+    claimedKeysInRun.add(createKey);
+
+    let targetBot = await client.createBot({
+      name: createName,
+      emoji: proposed.emoji,
+      role,
+      projects,
+      allowed_computers: allowedComputers,
+      character: proposed.character,
+      duties: proposed.duties,
+      ...(routingRules ? { routing_rules: routingRules } : {}),
+      start_onboarding: false,
+      lang: quiz.lang,
+    });
+
+    // Checkpoint immediately after createBot so a mid-run crash resumes this exact bot id.
+    existingBotById.set(targetBot.id, targetBot);
+    onboardingOwnedBotIds.add(targetBot.id);
+    newlyCreatedBotIds.add(targetBot.id);
+    journal = upsertBotJournalEntry(journal, {
+      proposal_key: proposalKey,
+      bot_id: targetBot.id,
+      bot_name: targetBot.name,
+      status: "in_progress",
+      completed_steps: [],
+      updated_at: new Date().toISOString(),
+    });
+    await persistJournal();
+
+    // Apply full primitive patch strictly enforcing allowed_secrets: {} on new bots.
+    const updated = await client.updateBot(targetBot.id, {
+      role,
+      instruction: proposed.instruction,
+      projects,
+      ...(hasWorkspacePaths ? { workspace_paths: workspacePaths } : {}),
+      allowed_computers: allowedComputers,
+      default_hand: proposed.default_hand || "ephemeral",
+      connectors,
+      allowed_secrets: {},
+      character: proposed.character,
+      duties: proposed.duties,
+      ...(routingRules ? { routing_rules: routingRules } : {}),
+    });
+    targetBot = updated ?? targetBot;
+    existingBotById.set(targetBot.id, targetBot);
+    journal = markBotStepCompleted(journal, proposalKey, "profile");
+    journal = markBotStepCompleted(journal, proposalKey, "projects");
+    await persistJournal();
 
     botIdByTempId[proposed.temp_id] = targetBot.id;
     createdBotIds.push(targetBot.id);
   }
 
-  const hadExistingBots = existingBots.length > 0;
-  const mainBotTempId = proposal.first_dialog.main_bot_temp_id;
+  const mainProposalKey = proposalKeyForBot(mainProposedBot);
+  const mainJournalEntry = journal.bots[mainProposalKey];
+  const mainBotOwned = Boolean(
+    mainJournalEntry?.bot_id && onboardingOwnedBotIds.has(mainJournalEntry.bot_id),
+  );
   const mainBotId =
-    botIdByTempId[mainBotTempId] ?? createdBotIds[0] ?? existingBots[0]?.id ?? "uno-main";
-  const mainBotWasCreated = newlyCreatedBotIds.has(mainBotId);
-  const preserveExistingWorkspace = rerun || hadExistingBots;
+    (mainBotOwned ? mainJournalEntry?.bot_id : null) ??
+    botIdByTempId[proposal.first_dialog.main_bot_temp_id] ??
+    skippedMainFallbackBotId ??
+    createdBotIds[0] ??
+    existingBots[0]?.id ??
+    "";
+  if (!mainBotId) {
+    throw new Error("Couldn't set up the main bot. Try again.");
+  }
+  const preserveExistingWorkspace = rerun || hadPreExistingHumanBots;
 
-  // ── Step 3: Seed Memory & Quiet Starter Schedules ────────────────────────
+  const includedProposedBots = proposal.bots.filter((bot) => {
+    if (bot.is_main) return true;
+    return selections.bots[bot.temp_id]?.included !== false;
+  });
+
+  // ── Step 3: Seed Memory & Quiet Starter Schedules (journal-tracked) ──────
   report("memory_schedules", "Saving memory and schedules…", 2);
   for (const proposed of includedProposedBots) {
+    const proposalKey = proposalKeyByTempId.get(proposed.temp_id) ?? proposalKeyForBot(proposed);
     const botId = botIdByTempId[proposed.temp_id];
-    if (!botId || !newlyCreatedBotIds.has(botId)) continue;
+    const entry = journal.bots[proposalKey];
+    if (!botId || !entry || entry.bot_id !== botId || !onboardingOwnedBotIds.has(botId)) continue;
 
-    // Idempotent memory check
-    let existingFactTexts = new Set<string>();
-    try {
-      const mem = await client.getMemory(botId);
-      existingFactTexts = new Set(
-        Object.values(mem.scopes).flatMap((s) => s.facts.map((f) => f.text.trim())),
-      );
-    } catch {
-      // Proceed even if memory isn't readable yet.
-    }
-
-    for (const fact of proposed.initial_memory_facts) {
-      if (existingFactTexts.has(fact.text.trim())) continue;
+    if (!hasBotCompletedStep(entry, "memory")) {
+      let existingFactTexts = new Set<string>();
       try {
-        await client.addMemoryFact(botId, {
-          scope: fact.scope,
-          kind: fact.kind,
-          text: fact.text,
-        });
-      } catch (err) {
-        warnings.push(
-          `Memory fact skipped for ${proposed.name}: ${err instanceof Error ? err.message : String(err)}`,
+        const mem = await client.getMemory(botId);
+        existingFactTexts = new Set(
+          Object.values(mem.scopes).flatMap((s) => s.facts.map((f) => f.text.trim())),
         );
+      } catch {
+        // Proceed even if memory isn't readable yet.
+      }
+
+      let memoryFailed = false;
+      for (const fact of proposed.initial_memory_facts) {
+        if (existingFactTexts.has(fact.text.trim())) continue;
+        try {
+          await client.addMemoryFact(botId, {
+            scope: fact.scope,
+            kind: fact.kind,
+            text: fact.text,
+          });
+        } catch (err) {
+          memoryFailed = true;
+          warnings.push(
+            `Memory fact skipped for ${proposed.name}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+      if (!memoryFailed) {
+        journal = markBotStepCompleted(journal, proposalKey, "memory");
+        await persistJournal();
       }
     }
 
-    // Idempotent schedule check
-    let existingScheduleNames = new Set<string>();
-    try {
-      const schedules = await client.listSchedules(botId);
-      existingScheduleNames = new Set(schedules.map((s) => s.name.trim().toLowerCase()));
-    } catch {
-      // Proceed
-    }
-
-    for (const schedule of proposed.starter_schedules) {
-      if (!schedule.enabled) continue;
-      if (existingScheduleNames.has(schedule.name.trim().toLowerCase())) continue;
+    if (!hasBotCompletedStep(journal.bots[proposalKey], "schedules")) {
+      let existingScheduleNames = new Set<string>();
       try {
-        await client.createSchedule(botId, {
-          name: schedule.name,
-          cron: schedule.cron,
-          timezone: schedule.timezone,
-          label: schedule.label,
-          prompt: schedule.prompt,
-          enabled: true,
-        });
-      } catch (err) {
-        warnings.push(
-          `Schedule skipped for ${proposed.name}: ${err instanceof Error ? err.message : String(err)}`,
-        );
+        const schedules = await client.listSchedules(botId);
+        existingScheduleNames = new Set(schedules.map((s) => s.name.trim().toLowerCase()));
+      } catch {
+        // Proceed
+      }
+
+      let schedulesFailed = false;
+      for (const schedule of proposed.starter_schedules) {
+        if (schedule.enabled !== true) continue;
+        if (existingScheduleNames.has(schedule.name.trim().toLowerCase())) continue;
+        try {
+          await client.createSchedule(botId, {
+            name: schedule.name,
+            cron: schedule.cron,
+            timezone: schedule.timezone,
+            label: schedule.label,
+            prompt: schedule.prompt,
+            enabled: true,
+          });
+        } catch (err) {
+          schedulesFailed = true;
+          warnings.push(
+            `Schedule skipped for ${proposed.name}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+      if (!schedulesFailed) {
+        journal = markBotStepCompleted(journal, proposalKey, "schedules");
+        await persistJournal();
       }
     }
   }
 
   // ── Step 4: Create Starter Doc & Optional AI Mini-Widget Doc ─────────────
-  // Only bots created in this run receive starter docs, mini-widgets, and the welcome dialog.
   report("starter_docs", "Creating the starter doc and widgets…", 3);
-  let existingDocs: readonly { readonly id: string; readonly title: string }[] = [];
-  if (mainBotWasCreated) {
+  for (const proposed of includedProposedBots) {
+    if (proposed.is_main) continue;
+    const proposalKey = proposalKeyByTempId.get(proposed.temp_id) ?? proposalKeyForBot(proposed);
+    const entry = journal.bots[proposalKey];
+    if (entry?.bot_id && onboardingOwnedBotIds.has(entry.bot_id) && !hasBotCompletedStep(entry, "docs")) {
+      journal = markBotStepCompleted(journal, proposalKey, "docs");
+    }
+  }
+
+  let starterDocId: string | null = journal.bots[mainProposalKey]?.starter_doc_id ?? null;
+  let widgetDocId: string | null = journal.bots[mainProposalKey]?.widget_doc_id ?? null;
+  const starterSpec = proposal.first_dialog.starter_doc;
+  const aiMiniWidget = proposal.workspace_ui.starter_widgets.find((w, idx) => {
+    const key = w.html_doc?.key ?? `${w.block_type}:${idx}`;
+    return w.kind === "ai_mini_widget" && w.html_doc && selections.includedWidgets[key] !== false;
+  });
+
+  if (mainBotOwned && !hasBotCompletedStep(journal.bots[mainProposalKey], "docs")) {
+    let existingDocs: readonly { readonly id: string; readonly title: string }[] = [];
     try {
       existingDocs = await client.listDocs(mainBotId);
     } catch {
       existingDocs = [];
     }
-  }
 
-  let starterDocId: string | null = null;
-  const starterSpec = proposal.first_dialog.starter_doc;
-  if (mainBotWasCreated) {
+    let docsFailed = false;
     const existingStarterDoc = existingDocs.find(
       (d) => d.title.trim().toLowerCase() === starterSpec.title.trim().toLowerCase(),
     );
-    if (existingStarterDoc && !rerun) {
+    if (existingStarterDoc) {
       starterDocId = existingStarterDoc.id;
     } else {
       try {
@@ -825,232 +1033,314 @@ export async function applyOnboardingProposal(
         });
         starterDocId = created.id;
       } catch (err) {
+        docsFailed = true;
         warnings.push(`Starter doc skipped: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
-  }
 
-  let widgetDocId: string | null = null;
-  const aiMiniWidget = proposal.workspace_ui.starter_widgets.find((w, idx) => {
-    const key = w.html_doc?.key ?? `${w.block_type}:${idx}`;
-    return w.kind === "ai_mini_widget" && w.html_doc && selections.includedWidgets[key] !== false;
-  });
-  if (mainBotWasCreated && aiMiniWidget?.html_doc) {
-    const existingWidgetDoc = existingDocs.find(
-      (d) => d.title.trim().toLowerCase() === aiMiniWidget.html_doc!.title.trim().toLowerCase(),
-    );
-    if (existingWidgetDoc && !rerun) {
-      widgetDocId = existingWidgetDoc.id;
-    } else {
-      try {
-        const created = await client.createDoc(mainBotId, {
-          title: aiMiniWidget.html_doc.title,
-          kind: "html",
-          content: aiMiniWidget.html_doc.html,
-          updated_by: "bot",
-        });
-        widgetDocId = created.id;
-      } catch (err) {
-        warnings.push(
-          `Mini-widget doc skipped: ${err instanceof Error ? err.message : String(err)}`,
-        );
+    if (aiMiniWidget?.html_doc) {
+      const existingWidgetDoc = existingDocs.find(
+        (d) => d.title.trim().toLowerCase() === aiMiniWidget.html_doc!.title.trim().toLowerCase(),
+      );
+      if (existingWidgetDoc) {
+        widgetDocId = existingWidgetDoc.id;
+      } else {
+        try {
+          const created = await client.createDoc(mainBotId, {
+            title: aiMiniWidget.html_doc.title,
+            kind: "html",
+            content: aiMiniWidget.html_doc.html,
+            updated_by: "bot",
+          });
+          widgetDocId = created.id;
+        } catch (err) {
+          docsFailed = true;
+          warnings.push(
+            `Mini-widget doc skipped: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
       }
     }
+
+    if (!docsFailed) {
+      journal = markBotStepCompleted(journal, mainProposalKey, "docs", {
+        starter_doc_id: starterDocId,
+        widget_doc_id: widgetDocId,
+      });
+      await persistJournal();
+    }
+  } else {
+    await persistJournal();
   }
 
   // ── Step 5: Seed First Live Interactive HTML Dialog ──────────────────────
   report("welcome_dialog", "Preparing the first chat…", 4);
-  if (mainBotWasCreated && typeof client.requestEndpoint === "function") {
-    const htmlBlock: BotHtmlBlock = {
-      kind: "html",
-      id: proposal.first_dialog.welcome_message.html_block.id,
-      title: proposal.first_dialog.welcome_message.html_block.title,
-      html: proposal.first_dialog.welcome_message.html_block.html,
-      height: proposal.first_dialog.welcome_message.html_block.height,
-      ...(starterDocId ? { open_in_panel_doc_id: starterDocId } : {}),
-    };
-    const blocks: (BotHtmlBlock | BotArtifactBlock)[] = [htmlBlock];
-    if (starterDocId) {
-      blocks.push({
-        kind: "artifact",
-        id: `onb-art-${proposal.run_id}`,
-        doc_id: starterDocId,
-        title: starterSpec.title,
-        doc_kind: starterSpec.kind,
-        action: "created",
-      });
+  for (const proposed of includedProposedBots) {
+    if (proposed.is_main) continue;
+    const proposalKey = proposalKeyByTempId.get(proposed.temp_id) ?? proposalKeyForBot(proposed);
+    const entry = journal.bots[proposalKey];
+    if (entry?.bot_id && onboardingOwnedBotIds.has(entry.bot_id) && !hasBotCompletedStep(entry, "welcome")) {
+      journal = markBotStepCompleted(journal, proposalKey, "welcome");
     }
-    const panelAction: BotPanelAction | undefined = starterDocId
-      ? {
-          action: "open",
+  }
+
+  if (mainBotOwned && !hasBotCompletedStep(journal.bots[mainProposalKey], "welcome")) {
+    if (typeof client.requestEndpoint === "function") {
+      const htmlBlock: BotHtmlBlock = {
+        kind: "html",
+        id: proposal.first_dialog.welcome_message.html_block.id,
+        title: proposal.first_dialog.welcome_message.html_block.title,
+        html: proposal.first_dialog.welcome_message.html_block.html,
+        height: proposal.first_dialog.welcome_message.html_block.height,
+        ...(starterDocId ? { open_in_panel_doc_id: starterDocId } : {}),
+      };
+      const blocks: (BotHtmlBlock | BotArtifactBlock)[] = [htmlBlock];
+      if (starterDocId) {
+        blocks.push({
+          kind: "artifact",
+          id: `onb-art-${proposal.run_id}`,
           doc_id: starterDocId,
           title: starterSpec.title,
-          kind: starterSpec.kind,
-        }
-      : undefined;
+          doc_kind: starterSpec.kind,
+          action: "created",
+        });
+      }
+      const panelAction: BotPanelAction | undefined = starterDocId
+        ? {
+            action: "open",
+            doc_id: starterDocId,
+            title: starterSpec.title,
+            kind: starterSpec.kind,
+          }
+        : undefined;
 
-    try {
-      await client.requestEndpoint(`/v1/bots/${encodeURIComponent(mainBotId)}/messages/record`, {
-        method: "POST",
-        body: JSON.stringify({
-          id: `onb_welcome_${proposal.run_id}`,
-          sender: "bot",
-          surface: "onboarding",
-          text: proposal.first_dialog.welcome_message.text,
-          blocks,
-          ...(panelAction ? { panel_action: panelAction } : {}),
-        }),
-      });
-    } catch {
-      // Older uno-fluid-bot without extended /messages/record ignores gracefully;
-      // `?doc=<starterDocId>` still opens the starter artifact cleanly.
+      try {
+        await client.requestEndpoint(`/v1/bots/${encodeURIComponent(mainBotId)}/messages/record`, {
+          method: "POST",
+          body: JSON.stringify({
+            id: `onb_welcome_${proposal.run_id}`,
+            sender: "bot",
+            surface: "onboarding",
+            text: proposal.first_dialog.welcome_message.text,
+            blocks,
+            ...(panelAction ? { panel_action: panelAction } : {}),
+          }),
+        });
+        journal = markBotStepCompleted(journal, mainProposalKey, "welcome");
+        await persistJournal();
+      } catch (err) {
+        if (isHttpUnsupportedError(err)) {
+          // Older uno-fluid-bot without extended /messages/record: do not block completion.
+          journal = markBotStepCompleted(journal, mainProposalKey, "welcome");
+          await persistJournal();
+        } else {
+          warnings.push(
+            `Welcome dialog skipped: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+    } else {
+      journal = markBotStepCompleted(journal, mainProposalKey, "welcome");
+      await persistJournal();
     }
   }
 
   // ── Step 6: Configure Workspace UI ───────────────────────────────────────
   report("workspace_ui", "Setting up Home and pins…", 5);
-  try {
-    const currentUi = await client.getWorkspaceUI().catch(() => useWorkspaceUiStore.getState().ui);
-    const nowIso = new Date().toISOString();
+  if (!journal.workspace_ui_done || rerun || newlyCreatedBotIds.size > 0) {
+    try {
+      const currentUi = await client.getWorkspaceUI().catch(() => useWorkspaceUiStore.getState().ui);
+      const nowIso = new Date().toISOString();
 
-    const newPins: PinnedItem[] = [];
-    proposal.workspace_ui.pinned_items.forEach((pin, idx) => {
-      const key = pin.doc_key ?? pin.path ?? `${pin.kind}:${idx}`;
-      if (selections.includedPins[key] === false) return;
-      if (pin.kind === "doc") {
-        const resolvedBotId = (pin.bot_temp_id && botIdByTempId[pin.bot_temp_id]) || mainBotId;
-        const resolvedDocId =
-          pin.doc_key === starterSpec.key
-            ? starterDocId
-            : pin.doc_key === aiMiniWidget?.html_doc?.key
-              ? widgetDocId
-              : null;
-        if (!resolvedDocId) return;
-        newPins.push({
-          id: `onb-pin-doc-${resolvedDocId}`,
-          kind: "doc",
-          label: pin.label,
-          ...(pin.subtitle ? { subtitle: pin.subtitle } : {}),
-          bot_id: resolvedBotId,
-          doc_id: resolvedDocId,
-          pinned_by: "bot",
-          created_at: nowIso,
-        });
-      } else if (pin.kind === "folder" && pin.path) {
-        newPins.push({
-          id: `onb-pin-folder-${idx}-${pin.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
-          kind: "folder",
-          label: pin.label,
-          ...(pin.subtitle ? { subtitle: pin.subtitle } : {}),
-          path: pin.path,
-          ...(pin.env_id ? { env_id: pin.env_id } : {}),
-          pinned_by: "bot",
-          created_at: nowIso,
+      const newPins: PinnedItem[] = [];
+      proposal.workspace_ui.pinned_items.forEach((pin, idx) => {
+        const key = pin.doc_key ?? pin.path ?? `${pin.kind}:${idx}`;
+        if (selections.includedPins[key] === false) return;
+        if (pin.kind === "doc") {
+          const resolvedBotId = (pin.bot_temp_id && botIdByTempId[pin.bot_temp_id]) || mainBotId;
+          const resolvedDocId =
+            pin.doc_key === starterSpec.key
+              ? starterDocId
+              : pin.doc_key === aiMiniWidget?.html_doc?.key
+                ? widgetDocId
+                : null;
+          if (!resolvedDocId) return;
+          newPins.push({
+            id: `onb-pin-doc-${resolvedDocId}`,
+            kind: "doc",
+            label: pin.label,
+            ...(pin.subtitle ? { subtitle: pin.subtitle } : {}),
+            bot_id: resolvedBotId,
+            doc_id: resolvedDocId,
+            pinned_by: "bot",
+            created_at: nowIso,
+          });
+        } else if (pin.kind === "folder" && pin.path) {
+          newPins.push({
+            id: `onb-pin-folder-${idx}-${pin.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+            kind: "folder",
+            label: pin.label,
+            ...(pin.subtitle ? { subtitle: pin.subtitle } : {}),
+            path: pin.path,
+            ...(pin.env_id ? { env_id: pin.env_id } : {}),
+            pinned_by: "bot",
+            created_at: nowIso,
+          });
+        }
+      });
+
+      const existingPins = currentUi.pinned_items ?? [];
+      const existingPinKeys = new Set(
+        existingPins.map((p) => `${p.kind}:${p.doc_id ?? p.path ?? p.url ?? p.id}`),
+      );
+      const mergedPins = [
+        ...existingPins,
+        ...newPins.filter(
+          (p) => !existingPinKeys.has(`${p.kind}:${p.doc_id ?? p.path ?? p.url ?? p.id}`),
+        ),
+      ];
+
+      const existingHome = currentUi.home ?? [];
+      const addedHomeBlocks: WorkspaceBlock[] = [];
+      if (
+        !preserveExistingWorkspace &&
+        mainBotOwned &&
+        widgetDocId &&
+        aiMiniWidget &&
+        !existingHome.some((b) => b.type === "bot-doc" && b.doc_id === widgetDocId)
+      ) {
+        addedHomeBlocks.push({
+          id: `onb-widget-${widgetDocId}`,
+          type: "bot-doc",
+          label: aiMiniWidget.label,
+          size: aiMiniWidget.size,
+          bot_id: mainBotId,
+          doc_id: widgetDocId,
         });
       }
-    });
 
-    const existingPins = currentUi.pinned_items ?? [];
-    const existingPinKeys = new Set(
-      existingPins.map((p) => `${p.kind}:${p.doc_id ?? p.path ?? p.url ?? p.id}`),
-    );
-    const mergedPins = [
-      ...existingPins,
-      ...newPins.filter(
-        (p) => !existingPinKeys.has(`${p.kind}:${p.doc_id ?? p.path ?? p.url ?? p.id}`),
-      ),
-    ];
+      const existingOrder = currentUi.bot_order ?? existingBots.map((b) => b.id);
+      const newlyCreatedIdsList = createdBotIds.filter((id) => newlyCreatedBotIds.has(id));
+      const orderedBots = preserveExistingWorkspace
+        ? Array.from(new Set([...existingOrder, ...newlyCreatedIdsList]))
+        : Array.from(new Set([mainBotId, ...createdBotIds, ...existingOrder]));
+      const orderChanged =
+        !preserveExistingWorkspace ||
+        orderedBots.length !== existingOrder.length ||
+        orderedBots.some((id, idx) => id !== existingOrder[idx]);
+      const pinsAdded = mergedPins.length > existingPins.length;
 
-    const existingHome = currentUi.home ?? [];
-    const addedHomeBlocks: WorkspaceBlock[] = [];
-    if (
-      !preserveExistingWorkspace &&
-      mainBotWasCreated &&
-      widgetDocId &&
-      aiMiniWidget &&
-      !existingHome.some((b) => b.type === "bot-doc" && b.doc_id === widgetDocId)
-    ) {
-      addedHomeBlocks.push({
-        id: `onb-widget-${widgetDocId}`,
-        type: "bot-doc",
-        label: aiMiniWidget.label,
-        size: aiMiniWidget.size,
-        bot_id: mainBotId,
-        doc_id: widgetDocId,
-      });
+      if (!preserveExistingWorkspace || orderChanged || pinsAdded || addedHomeBlocks.length > 0) {
+        const patch: WorkspaceUIPatch = {
+          ...(preserveExistingWorkspace ? {} : { preset: proposal.workspace_ui.preset }),
+          ...(orderChanged ? { bot_order: orderedBots } : {}),
+          ...(pinsAdded || !preserveExistingWorkspace ? { pinned_items: mergedPins } : {}),
+          ...(addedHomeBlocks.length > 0 ? { home: [...existingHome, ...addedHomeBlocks] } : {}),
+          summary: "Workspace set up by Uno Auto-Setup",
+        };
+
+        await client.patchWorkspaceUI(patch);
+        await (deps.refreshUi ? deps.refreshUi() : refreshWorkspaceUI());
+      }
+      journal = { ...journal, workspace_ui_done: true, updated_at: new Date().toISOString() };
+      await persistJournal();
+    } catch (err) {
+      warnings.push(
+        `Workspace UI patch skipped: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
-
-    const existingOrder = currentUi.bot_order ?? existingBots.map((b) => b.id);
-    const newlyCreatedIdsList = createdBotIds.filter((id) => newlyCreatedBotIds.has(id));
-    const orderedBots = preserveExistingWorkspace
-      ? Array.from(new Set([...existingOrder, ...newlyCreatedIdsList]))
-      : Array.from(new Set([mainBotId, ...createdBotIds, ...existingOrder]));
-    const orderChanged =
-      !preserveExistingWorkspace ||
-      orderedBots.length !== existingOrder.length ||
-      orderedBots.some((id, idx) => id !== existingOrder[idx]);
-    const pinsAdded = mergedPins.length > existingPins.length;
-
-    if (!preserveExistingWorkspace || orderChanged || pinsAdded || addedHomeBlocks.length > 0) {
-      const patch: WorkspaceUIPatch = {
-        ...(preserveExistingWorkspace ? {} : { preset: proposal.workspace_ui.preset }),
-        ...(orderChanged ? { bot_order: orderedBots } : {}),
-        ...(pinsAdded || !preserveExistingWorkspace ? { pinned_items: mergedPins } : {}),
-        ...(addedHomeBlocks.length > 0 ? { home: [...existingHome, ...addedHomeBlocks] } : {}),
-        summary: "Workspace set up by Uno Auto-Setup",
-      };
-
-      await client.patchWorkspaceUI(patch);
-      await (deps.refreshUi ? deps.refreshUi() : refreshWorkspaceUI());
-    }
-  } catch (err) {
-    warnings.push(
-      `Workspace UI patch skipped: ${err instanceof Error ? err.message : String(err)}`,
-    );
   }
 
   // Best-effort sync of proactive settings (Morning Brief + Quiet Hours + Primary Bot)
-  if (deps.syncProactivePreferences && (mainBotWasCreated || !hadExistingBots)) {
+  if (deps.syncProactivePreferences && (mainBotOwned || !hadPreExistingHumanBots)) {
     await deps.syncProactivePreferences({ primaryBotId: mainBotId, quiz }).catch(() => undefined);
   }
 
   // ── Step 7: Register Desktop Summon Shortcuts (Electron only) ────────────
   report("shortcuts", "Saving shortcuts…", 6);
-  const shortcutEntries: Array<{ readonly botId: string; readonly shortcut: string }> = [];
+  const hasDesktopBridge = Boolean(
+    typeof window !== "undefined" &&
+      window.desktopBridge?.summon &&
+      typeof window.desktopBridge.summon.getState === "function" &&
+      typeof window.desktopBridge.summon.setShortcuts === "function",
+  );
+  const shortcutEntries: Array<{
+    readonly proposalKey: string;
+    readonly botId: string;
+    readonly shortcut: string;
+  }> = [];
+
   for (const proposed of includedProposedBots) {
+    const proposalKey = proposalKeyByTempId.get(proposed.temp_id) ?? proposalKeyForBot(proposed);
     const botId = botIdByTempId[proposed.temp_id];
+    const entry = journal.bots[proposalKey];
+    if (!botId || !entry || entry.bot_id !== botId || !onboardingOwnedBotIds.has(botId)) continue;
+    if (hasBotCompletedStep(entry, "shortcut")) continue;
+
     const shortcut = selections.bots[proposed.temp_id]?.shortcut?.trim();
-    if (!botId || !shortcut || !newlyCreatedBotIds.has(botId)) continue;
-    shortcutEntries.push({ botId, shortcut });
+    if (!shortcut || (!deps.registerDesktopShortcut && !hasDesktopBridge)) {
+      journal = markBotStepCompleted(journal, proposalKey, "shortcut");
+      continue;
+    }
+    shortcutEntries.push({ proposalKey, botId, shortcut });
   }
+
   if (deps.registerDesktopShortcut) {
     for (const entry of shortcutEntries) {
       try {
         await deps.registerDesktopShortcut(entry.botId, entry.shortcut);
-      } catch {
-        // Shortcuts are Desktop-only enhancement; never fail onboarding.
+        journal = markBotStepCompleted(journal, entry.proposalKey, "shortcut");
+      } catch (err) {
+        warnings.push(
+          `Shortcut skipped for ${entry.botId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
     }
   } else if (shortcutEntries.length > 0) {
     try {
       await registerDesktopBotShortcutsViaBridge(shortcutEntries);
-    } catch {
-      // Shortcuts are Desktop-only enhancement; never fail onboarding.
+      for (const entry of shortcutEntries) {
+        journal = markBotStepCompleted(journal, entry.proposalKey, "shortcut");
+      }
+    } catch (err) {
+      warnings.push(
+        `Shortcuts skipped: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
+  await persistJournal();
 
-  // ── Step 8: Mark Onboarding Complete ─────────────────────────────────────
-  report("complete", "Opening your workspace…", 7);
-  if (deps.completeOnboardingSettings) {
-    await deps.completeOnboardingSettings();
+  // ── Step 8: Mark Onboarding Complete (only when journal is 100% done) ────
+  const allProposalKeys = proposal.bots.map(proposalKeyForBot);
+  const completed = isOnboardingJournalComplete(journal, allProposalKeys);
+
+  if (completed) {
+    report("complete", "Opening your workspace…", 7);
+    if (!journal.completed_at) {
+      journal = {
+        ...journal,
+        completed_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      await persistJournal();
+    }
+    if (deps.completeOnboardingSettings) {
+      await deps.completeOnboardingSettings();
+    }
+    const notes: string[] = [];
+    if (skippedBots.length > 0) {
+      notes.push(`kept existing ${skippedBots.join(", ")}`);
+    }
+    if (skippedProjects.length > 0) {
+      notes.push(`skipped sync for ${skippedProjects.join(", ")}`);
+    }
+    report("complete", notes.length > 0 ? `Done · ${notes.join(" · ")}` : "Done", 8);
+  } else {
+    report("complete", "Some setup steps didn't finish. Retry to complete setup.", 7);
   }
-  report(
-    "complete",
-    skippedProjects.length > 0 ? `Done · skipped sync for ${skippedProjects.join(", ")}` : "Done",
-    8,
-  );
 
   return {
+    completed,
     mainBotId,
     starterDocId,
     widgetDocId,
@@ -1058,6 +1348,8 @@ export async function applyOnboardingProposal(
     botIdByTempId,
     syncedProjectCount,
     skippedProjects,
+    skippedBots,
     warnings,
+    journal,
   };
 }

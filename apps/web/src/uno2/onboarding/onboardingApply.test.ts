@@ -2,7 +2,11 @@ import type { ProjectId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDemoFluidBotsStore } from "../fluidBotsDemo";
-import { applyOnboardingProposal, buildInitialReviewSelections } from "./onboardingApply";
+import {
+  applyOnboardingProposal,
+  buildInitialReviewSelections,
+  OnboardingApplyReadError,
+} from "./onboardingApply";
 import {
   buildFallbackOnboardingProposal,
   createDefaultQuizAnswers,
@@ -362,7 +366,7 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     expect(res.syncedProjectCount).toBe(1);
   });
 
-  it("never modifies an existing bot on rerun=false and only adds projects/computers without clearing secrets on rerun=true", async () => {
+  it("never modifies a human bot (not in journal) even on rerun=true, and only adds projects/computers/workspace_paths to journal-owned bots without clearing secrets", async () => {
     const demo = createDemoFluidBotsStore();
     await demo.updateBot("uno", {
       role: "My custom founder role",
@@ -387,11 +391,12 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     });
     const selections = buildInitialReviewSelections(proposal);
 
-    // 1. Not an explicit rerun: existing bot "Uno" must not be touched at all
-    await applyOnboardingProposal({
+    // 1. Human bot "Uno" (no journal entry): untouched on rerun=false, skipped without numbered duplicate
+    const first = await applyOnboardingProposal({
       proposal,
       selections,
       quiz,
+      manifests: [MANIFEST],
       rerun: false,
       deps: {
         botsClient: demo,
@@ -399,8 +404,8 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       },
     });
 
-    const unoCallsFirst = updateBotSpy.mock.calls.filter(([botId]) => botId === "uno");
-    expect(unoCallsFirst).toHaveLength(0);
+    expect(first.skippedBots).toEqual(["Uno"]);
+    expect(updateBotSpy.mock.calls.filter(([botId]) => botId === "uno")).toHaveLength(0);
     const unoAfterFirst = (await demo.listBots()).find((b) => b.id === "uno");
     expect(unoAfterFirst?.role).toBe("My custom founder role");
     expect(unoAfterFirst?.instruction).toBe("Keep my custom instruction intact");
@@ -411,13 +416,56 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       "existing-proj": ["STRIPE_KEY", "DB_URL"],
     });
 
+    // Customize the journal-owned specialist bot created in run 1 (simulate user edits + secrets)
+    const engineerTemp = proposal.bots.find((b) => !b.is_main)!;
+    const engineerId = first.botIdByTempId[engineerTemp.temp_id]!;
+    await demo.updateBot(engineerId, {
+      role: "User customized engineer role",
+      instruction: "User custom engineer prompt",
+      connectors: ["github", "notion"],
+      allowed_secrets: { "uno-project": ["STRIPE_KEY"] },
+    });
+
     updateBotSpy.mockClear();
 
-    // 2. Explicit rerun=true: only add missing projects/computers, never overwrite fields or clear secrets
-    await applyOnboardingProposal({
-      proposal,
-      selections,
+    // 2. Explicit rerun=true with a newly discovered project & computer:
+    //    - Human bot "Uno" is STILL untouched and NOT duplicated
+    //    - Journal-owned "Engineer" gets additive projects/computers without overwriting role/instruction/secrets
+    const expandedManifest: OnboardingScanManifestV1 = {
+      ...MANIFEST,
+      projects: [
+        ...MANIFEST.projects,
+        {
+          slug: "billing-api",
+          name: "billing-api",
+          path: "/Users/mikhail/billing-api",
+          auto_sync_eligible: true,
+          session_count_30d: 6,
+          git_remote: "github.com/uno/billing-api",
+          stack_hints: ["Go"],
+          recent_commits: [],
+          readme_excerpt: null,
+        },
+      ],
+    };
+    const rerunProposal = buildFallbackOnboardingProposal({
+      manifests: [expandedManifest],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [
+        { id: "env-box-395", label: "uno-work", kind: "cloud_vm", box_id: 395 },
+        { id: "env-box-900", label: "prod-box", kind: "cloud_vm", box_id: 900 },
+      ],
+      connected_connectors: ["gmail"],
+      existing_bot_ids: ["uno"],
+    });
+    const rerunSelections = buildInitialReviewSelections(rerunProposal);
+
+    const rerunRes = await applyOnboardingProposal({
+      proposal: rerunProposal,
+      selections: rerunSelections,
       quiz,
+      manifests: [expandedManifest],
       rerun: true,
       deps: {
         botsClient: demo,
@@ -426,32 +474,72 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     });
 
     const botsAfterRerun = await demo.listBots();
-    expect(botsAfterRerun.some((b) => b.name === "Uno (New)")).toBe(false);
+    expect(botsAfterRerun.some((b) => b.name === "Uno (New)" || b.name === "Uno 2")).toBe(false);
+    expect(rerunRes.skippedBots).toEqual(["Uno"]);
 
-    const unoCallsRerun = updateBotSpy.mock.calls.filter(([botId]) => botId === "uno");
-    expect(unoCallsRerun).toHaveLength(1);
-    const rerunPatch = unoCallsRerun[0]?.[1];
+    // Human bot "uno" was NEVER modified even on rerun=true
+    expect(updateBotSpy.mock.calls.filter(([botId]) => botId === "uno")).toHaveLength(0);
+    const unoAfterRerun = botsAfterRerun.find((b) => b.id === "uno");
+    expect(unoAfterRerun?.projects).toEqual(["existing-proj"]);
+    expect(unoAfterRerun?.allowed_secrets).toEqual({
+      "existing-proj": ["STRIPE_KEY", "DB_URL"],
+    });
+
+    // Journal-owned "engineer" received ONLY additive projects/computers/workspace_paths
+    const engCallsRerun = updateBotSpy.mock.calls.filter(([botId]) => botId === engineerId);
+    expect(engCallsRerun).toHaveLength(1);
+    const rerunPatch = engCallsRerun[0]?.[1];
     expect(rerunPatch).not.toHaveProperty("allowed_secrets");
     expect(rerunPatch).not.toHaveProperty("role");
     expect(rerunPatch).not.toHaveProperty("instruction");
     expect(rerunPatch).not.toHaveProperty("connectors");
 
-    const unoAfterRerun = botsAfterRerun.find((b) => b.id === "uno");
-    expect(unoAfterRerun?.role).toBe("My custom founder role");
-    expect(unoAfterRerun?.instruction).toBe("Keep my custom instruction intact");
-    expect(unoAfterRerun?.connectors).toEqual(["notion", "slack"]);
-    expect(unoAfterRerun?.allowed_secrets).toEqual({
-      "existing-proj": ["STRIPE_KEY", "DB_URL"],
-    });
-    expect(unoAfterRerun?.projects).toEqual(["existing-proj", "uno-project"]);
-    expect(unoAfterRerun?.allowed_computers).toContain("computer:existing-box");
-    expect(unoAfterRerun?.allowed_computers).toContain("computer:395");
+    const engAfterRerun = botsAfterRerun.find((b) => b.id === engineerId);
+    expect(engAfterRerun?.role).toBe("User customized engineer role");
+    expect(engAfterRerun?.instruction).toBe("User custom engineer prompt");
+    expect(engAfterRerun?.connectors).toEqual(["github", "notion"]);
+    expect(engAfterRerun?.allowed_secrets).toEqual({ "uno-project": ["STRIPE_KEY"] });
+    expect(engAfterRerun?.projects).toContain("billing-api");
+    expect(engAfterRerun?.allowed_computers).toContain("computer:900");
   });
 
-  it("writes workspace_paths (project slug -> folder) from scan results onto new bots and additively on rerun", async () => {
+  it("writes workspace_paths (project slug -> folder) from scan results onto new bots and additively on rerun for journal-owned bots", async () => {
     const demo = createDemoFluidBotsStore();
-    await demo.updateBot("uno", {
-      projects: ["uno-project"],
+    for (const seeded of await demo.listBots()) {
+      await demo.deleteBot(seeded.id);
+    }
+
+    const quiz = createDefaultQuizAnswers();
+    const firstProposal = buildFallbackOnboardingProposal({
+      manifests: [MANIFEST],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [{ id: "mac-1", label: "MacBook", kind: "mac" }],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+    const firstSelections = buildInitialReviewSelections(firstProposal);
+
+    const first = await applyOnboardingProposal({
+      proposal: firstProposal,
+      selections: firstSelections,
+      quiz,
+      manifests: [MANIFEST],
+      rerun: false,
+      deps: {
+        botsClient: demo,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    const engineerProposed = firstProposal.bots.find((b) => !b.is_main)!;
+    const engineerId = first.botIdByTempId[engineerProposed.temp_id]!;
+    expect((await demo.listBots()).find((b) => b.id === engineerId)?.workspace_paths).toEqual({
+      "uno-project": "/Users/mikhail/uno-project",
+    });
+
+    // User customizes main bot's workspace_paths; rerun adds new repo without overwriting existing entry
+    await demo.updateBot(first.mainBotId, {
       workspace_paths: { "uno-project": "~/custom/uno-project" },
     });
 
@@ -472,44 +560,19 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
         },
       ],
     };
-
-    const quiz = createDefaultQuizAnswers();
-    const proposal = buildFallbackOnboardingProposal({
+    const rerunProposal = buildFallbackOnboardingProposal({
       manifests: [manifestWithTwo],
       quiz: { ...quiz, team_split: "lean" },
       connected_ai_sources: [],
       connected_environments: [{ id: "mac-1", label: "MacBook", kind: "mac" }],
       connected_connectors: [],
-      existing_bot_ids: ["uno"],
+      existing_bot_ids: [],
     });
-    const selections = buildInitialReviewSelections(proposal);
+    const rerunSelections = buildInitialReviewSelections(rerunProposal);
 
-    const first = await applyOnboardingProposal({
-      proposal,
-      selections,
-      quiz,
-      manifests: [manifestWithTwo],
-      rerun: false,
-      deps: {
-        botsClient: demo,
-        refreshUi: async () => undefined,
-      },
-    });
-
-    const engineerProposed = proposal.bots.find((b) => !b.is_main);
-    expect(engineerProposed).toBeDefined();
-    const engineerId = first.botIdByTempId[engineerProposed!.temp_id];
-    const botsAfterFirst = await demo.listBots();
-    const engineer = botsAfterFirst.find((b) => b.id === engineerId);
-    expect(engineer?.workspace_paths).toEqual({
-      "uno-project": "/Users/mikhail/uno-project",
-      "extra-repo": "/Users/mikhail/code/extra-repo",
-    });
-
-    // Explicit rerun adds missing workspace_paths on existing bot without overwriting existing path
     await applyOnboardingProposal({
-      proposal,
-      selections,
+      proposal: rerunProposal,
+      selections: rerunSelections,
       quiz,
       manifests: [manifestWithTwo],
       rerun: true,
@@ -519,8 +582,8 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       },
     });
 
-    const unoAfterRerun = (await demo.listBots()).find((b) => b.id === "uno");
-    expect(unoAfterRerun?.workspace_paths).toEqual({
+    const mainAfterRerun = (await demo.listBots()).find((b) => b.id === first.mainBotId);
+    expect(mainAfterRerun?.workspace_paths).toEqual({
       "uno-project": "~/custom/uno-project",
       "extra-repo": "/Users/mikhail/code/extra-repo",
     });
@@ -573,9 +636,9 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     expect(enableProjectSync).toHaveBeenCalledTimes(1);
   });
 
-  it("handles bot name collisions safely: leaves ambiguous existing bots untouched, splits duplicate proposal names, and updates from fresh data", async () => {
+  it("handles bot name collisions safely via journal: skips existing human bots without creating numbered duplicates, splits intra-proposal duplicates, and updates journal-owned bots from fresh data", async () => {
     const demo = createDemoFluidBotsStore();
-    // Create two existing bots whose names collide ignoring case & whitespace
+    // Create two pre-existing human bots whose names collide ignoring case & whitespace
     const dupA = await demo.createBot({
       name: "Engineer",
       emoji: "🛠️",
@@ -589,14 +652,6 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       role: "Existing B",
       projects: ["proj-b"],
       allowed_computers: ["computer:2"],
-    });
-    // Also a unique bot whose data changes concurrently before rerun update
-    const uniqueBot = await demo.createBot({
-      name: "Ops Bot",
-      emoji: "📋",
-      role: "Existing Ops",
-      projects: ["old-proj"],
-      allowed_computers: ["computer:10"],
     });
 
     const quiz = createDefaultQuizAnswers();
@@ -613,16 +668,46 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     const proposal = {
       ...baseProposal,
       bots: [
-        baseProposal.bots[0]!, // Uno (exists uniquely)
-        { ...templateBot, temp_id: "eng-1", name: "Engineer" }, // collides with dupA & dupB
+        baseProposal.bots[0]!, // Uno (exists in demo seed, not in journal)
+        { ...templateBot, temp_id: "eng-1", name: "Engineer" }, // collides with human dupA & dupB
         { ...templateBot, temp_id: "new-a", name: "Researcher" },
         { ...templateBot, temp_id: "new-b", name: "  researcher " }, // duplicate within proposal
-        { ...templateBot, temp_id: "ops-1", name: "Ops Bot" }, // exists uniquely; concurrent edit below
+        { ...templateBot, temp_id: "ops-1", name: "Ops Bot" }, // created by onboarding in run 1
       ],
     };
     const selections = buildInitialReviewSelections(proposal);
 
-    // Simulate a concurrent edit to "Ops Bot" happening right after Step 2's initial listBots()
+    const run1 = await applyOnboardingProposal({
+      proposal,
+      selections,
+      quiz,
+      manifests: [MANIFEST],
+      rerun: false,
+      deps: {
+        botsClient: demo,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    // 1. Pre-existing human bots ("Uno", "Engineer") must NOT be touched and NO numbered duplicate created
+    expect(run1.skippedBots).toEqual(["Uno", "Engineer"]);
+    expect(run1.botIdByTempId["eng-1"]).toBeUndefined();
+    const allBotsRun1 = await demo.listBots();
+    expect(allBotsRun1.some((b) => b.name === "Engineer 2")).toBe(false);
+    expect(allBotsRun1.find((b) => b.id === dupA.id)?.projects).toEqual(["proj-a"]);
+    expect(allBotsRun1.find((b) => b.id === dupB.id)?.projects).toEqual(["proj-b"]);
+
+    // 2. Intra-proposal duplicate names ("Researcher" & "  researcher ") split cleanly
+    const resAId = run1.botIdByTempId["new-a"]!;
+    const resBId = run1.botIdByTempId["new-b"]!;
+    const opsId = run1.botIdByTempId["ops-1"]!;
+    expect(resAId).toBeTruthy();
+    expect(resBId).toBeTruthy();
+    expect(resAId).not.toBe(resBId);
+    expect(allBotsRun1.find((b) => b.id === resAId)?.name).toBe("Researcher");
+    expect(allBotsRun1.find((b) => b.id === resBId)?.name).toBe("researcher 2");
+
+    // 3. Rerun on journal-owned "Ops Bot" builds additive patch from fresh data (preserves concurrent edit)
     let listCalls = 0;
     const origListBots = demo.listBots.bind(demo);
     const wrappedClient = {
@@ -631,19 +716,24 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
         listCalls += 1;
         const list = await origListBots();
         if (listCalls === 1) {
-          // Mutate Ops Bot in the underlying store right after initial snapshot is taken
-          await demo.updateBot(uniqueBot.id, {
-            projects: ["old-proj", "concurrently-added-proj"],
+          await demo.updateBot(opsId, {
+            projects: ["uno-project", "concurrently-added-proj"],
           });
         }
         return list;
       }),
     };
-    const updateBotSpy = vi.spyOn(wrappedClient, "updateBot");
+    const rerunProposal = {
+      ...proposal,
+      bots: proposal.bots.map((b) =>
+        b.temp_id === "ops-1" ? { ...b, projects: [...b.projects, "new-rerun-proj"] } : b,
+      ),
+    };
+    const rerunSelections = buildInitialReviewSelections(rerunProposal);
 
-    const res = await applyOnboardingProposal({
-      proposal,
-      selections,
+    await applyOnboardingProposal({
+      proposal: rerunProposal,
+      selections: rerunSelections,
       quiz,
       manifests: [MANIFEST],
       rerun: true,
@@ -653,32 +743,10 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       },
     });
 
-    // 1. Ambiguous existing bots ("Engineer" and "  engineer  ") must NOT be touched at all
-    expect(updateBotSpy.mock.calls.filter(([id]) => id === dupA.id || id === dupB.id)).toHaveLength(
-      0,
-    );
-    const createdEngId = res.botIdByTempId["eng-1"];
-    expect(createdEngId).toBeTruthy();
-    expect(createdEngId).not.toBe(dupA.id);
-    expect(createdEngId).not.toBe(dupB.id);
-    const allBots = await origListBots();
-    const createdEng = allBots.find((b) => b.id === createdEngId);
-    expect(createdEng?.name).toBe("Engineer 2");
-
-    // 2. Duplicate proposed names ("Researcher" & "  researcher ") must become two distinct bots
-    const resAId = res.botIdByTempId["new-a"];
-    const resBId = res.botIdByTempId["new-b"];
-    expect(resAId).toBeTruthy();
-    expect(resBId).toBeTruthy();
-    expect(resAId).not.toBe(resBId);
-    expect(allBots.find((b) => b.id === resAId)?.name).toBe("Researcher");
-    expect(allBots.find((b) => b.id === resBId)?.name).toBe("researcher 2");
-
-    // 3. Rerun update on "Ops Bot" must build from fresh data and keep "concurrently-added-proj"
-    const opsAfter = allBots.find((b) => b.id === uniqueBot.id);
-    expect(opsAfter?.projects).toContain("old-proj");
-    expect(opsAfter?.projects).toContain("concurrently-added-proj");
+    const opsAfter = (await origListBots()).find((b) => b.id === opsId);
     expect(opsAfter?.projects).toContain("uno-project");
+    expect(opsAfter?.projects).toContain("concurrently-added-proj");
+    expect(opsAfter?.projects).toContain("new-rerun-proj");
   });
 
   it("does not touch existing bot memory, schedules, shortcuts, docs, or welcome message on rerun=true", async () => {
