@@ -99,13 +99,14 @@ export function routeSpokenPhrase(
 export async function answerPillCommand(
   request: DesktopAppCommandRequest,
 ): Promise<DesktopAppCommandResult> {
-  if (!isAppCommandId(request.id)) return { ok: false, reason: "failed", message: "Unknown command" };
+  if (!isAppCommandId(request.id))
+    return { ok: false, reason: "failed", message: "Unknown command" };
   if (!hasAppCommandHandler(request.id)) return { ok: false, reason: "no-handler" };
-  const outcome = await runSpokenCommand(
-    { id: request.id, args: request.args },
-    request.phrase,
-    { source: "pill", botId: request.botId, toBrain: request.fromBrain !== true },
-  );
+  const outcome = await runSpokenCommand({ id: request.id, args: request.args }, request.phrase, {
+    source: "pill",
+    botId: request.botId,
+    toBrain: request.fromBrain !== true,
+  });
   return outcome.ok
     ? { ok: true, summary: outcome.summary }
     : { ok: false, reason: "failed", message: outcome.reason };

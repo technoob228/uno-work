@@ -18,9 +18,9 @@ describe("registry commands for the quick bar's brain", () => {
   });
 
   it("turns an app_* call into a command for the Uno Work window", () => {
-    expect(directiveFromToolCall("app_nav_open", '{"place":"board"}', { defaultBotId: "b" })).toEqual(
-      { kind: "app_command", id: "nav.open", args: { place: "board" } },
-    );
+    expect(
+      directiveFromToolCall("app_nav_open", '{"place":"board"}', { defaultBotId: "b" }),
+    ).toEqual({ kind: "app_command", id: "nav.open", args: { place: "board" } });
     expect(directiveFromToolCall("app_doc_insert", "{}", { defaultBotId: "b" })).toBeNull();
     expect(directiveFromToolCall("app_no_such", "{}", { defaultBotId: "b" })).toBeNull();
   });
