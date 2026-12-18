@@ -33,6 +33,7 @@ import {
   type ShareAudience,
   useSharePeople,
 } from "../share/SharePeopleField";
+import { checkPeopleShare, confirmPeopleShare } from "../share/peopleShareCheck";
 import { DRIVE_SHARE_DURATIONS, driveQueryKeys } from "./driveApi";
 
 export function DriveShareDialog({
@@ -53,21 +54,29 @@ export function DriveShareDialog({
   const [audience, setAudience] = useState<ShareAudience>("link");
   const people = useSharePeople();
   const create = useMutation({
-    mutationFn: (input: {
+    mutationFn: async (input: {
       key: string;
       hours: number;
       password: string | null;
       people: { emails: ReadonlyArray<string>; domains: ReadonlyArray<string> } | null;
-    }) =>
-      filesApi(environmentId).driveShareCreate({
+    }) => {
+      const api = filesApi(environmentId);
+      const share = await api.driveShareCreate({
         key: input.key,
         expiresInHours: input.hours,
         ...(input.password ? { password: input.password } : {}),
         ...(input.people
           ? { emails: [...input.people.emails], domains: [...input.people.domains] }
           : {}),
-      }),
-    onSuccess: () =>
+      });
+      // "Only these people" only when the console confirms it; else no link.
+      const people = await confirmPeopleShare(
+        checkPeopleShare({ asked: input.people, share }),
+        (id) => api.driveShareRevoke({ id }),
+      );
+      return { share, people };
+    },
+    onSettled: () =>
       void queryClient.invalidateQueries({ queryKey: driveQueryKeys.shares(environmentId) }),
   });
 
@@ -84,9 +93,10 @@ export function DriveShareDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset on a new target only
   }, [targetKey]);
 
-  const url = create.data?.url ?? null;
+  const url = create.data?.share.url ?? null;
   const linkPassword = create.variables?.password ?? null;
-  const linkPeople = create.variables?.people ?? null;
+  // Who the console confirmed, not what was sent.
+  const linkPeople = create.data?.people ?? null;
   // 4 to 72 bytes: the console's bcrypt limit.
   const passwordInvalid =
     withPassword && (password.length < 4 || new TextEncoder().encode(password).length > 72);
@@ -141,8 +151,8 @@ export function DriveShareDialog({
               <QRCodeSvg value={url} size={132} className="rounded-lg bg-white p-2" />
               <p className="text-center text-xs text-muted-foreground">
                 Works until{" "}
-                {create.data?.expiresAt
-                  ? new Date(create.data.expiresAt).toLocaleDateString()
+                {create.data?.share.expiresAt
+                  ? new Date(create.data.share.expiresAt).toLocaleDateString()
                   : "you turn it off"}
                 . Copy it now — for safety Uno keeps only a fingerprint of the link.
               </p>

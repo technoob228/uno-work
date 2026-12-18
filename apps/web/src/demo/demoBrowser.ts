@@ -219,6 +219,20 @@ export function answerSiteAccessRpc(
   );
 }
 
+/**
+ * The Apps & sites screen: this computer's apps, the account's sites and who
+ * can open each one; undefined: not these (demoBoot answers it then).
+ */
+export function answerSitesRpc(
+  machine: DemoMachine,
+  tag: string,
+  body: NormalizedWsRpcRequestBody,
+): UnoMachineApps | UnoWorkSites | UnoWorkSiteAccess | undefined {
+  if (tag === WS_METHODS.unoComputerMachineApps) return demoMachineApps(machine);
+  if (tag === WS_METHODS.workSites) return demoWorkSites();
+  return answerSiteAccessRpc(tag, body);
+}
+
 const accessOf = (slug: string) => {
   const access = demoSitesAccess.get(slug) ?? { mode: "public" as const, emails: [], domains: [] };
   return {

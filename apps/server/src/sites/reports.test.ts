@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   buildReportPage,
+  forgetReport,
+  MAX_PEOPLE_REPORTS,
+  peopleReportsFull,
   isReportSlug,
   MAX_REPORTS,
   newReportPassword,
@@ -84,6 +87,55 @@ describe("pickReportSlug", () => {
   it("never takes a slug whose link still works", () => {
     const entries = [entry({ expiresAtMs: 9_000 })];
     expect(pickReportSlug(entries, input, () => "r-aaaaaaaaaa").fallbackSlug).toBeUndefined();
+  });
+});
+
+describe("reports for listed people: kept, never recycled, capped (18.12)", () => {
+  const input = { threadId: "t9", source: "/a/new.md", nowMs: 5_000 };
+  const forPeople = (index: number, over: Partial<ReportEntry> = {}) =>
+    entry({
+      slug: `r-p${String(index).padStart(9, "0")}`,
+      title: `People ${index}`,
+      expiresAtMs: null,
+      people: { emails: ["ana@acme.com"], domains: [] },
+      ...over,
+    });
+
+  it("their slug never goes to another report, even past the limit", () => {
+    const entries = [
+      ...Array.from({ length: MAX_REPORTS }, (_, index) => forPeople(index)),
+      // Even one written with an expiry (an older build) isn't "dead".
+      forPeople(999, { expiresAtMs: 1 }),
+    ];
+    const picked = pickReportSlug(entries, input, () => "r-aaaaaaaaaa");
+    expect(picked).toEqual({ slug: "r-aaaaaaaaaa", fallbackSlug: undefined });
+  });
+
+  it("a dead password report's slug is still recycled among them", () => {
+    const entries = [
+      ...Array.from({ length: MAX_REPORTS - 1 }, (_, index) => forPeople(index)),
+      entry({ slug: "r-dead000000", expiresAtMs: 1_000 }),
+    ];
+    expect(pickReportSlug(entries, input).slug).toBe("r-dead000000");
+  });
+
+  it("past the cap a new one is refused, naming the oldest to update or take down", () => {
+    const under = Array.from({ length: MAX_PEOPLE_REPORTS - 1 }, (_, index) => forPeople(index));
+    expect(peopleReportsFull([...under, entry()])).toBeNull();
+    const full = [...under, forPeople(MAX_PEOPLE_REPORTS)];
+    const refusal = peopleReportsFull(full);
+    expect(refusal).toMatch(new RegExp(`${MAX_PEOPLE_REPORTS} reports for listed people`));
+    expect(refusal).toContain("r-p000000000");
+    expect(refusal).toMatch(/site_unpublish/);
+  });
+
+  it("a report taken down no longer counts", async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), "uno-reports-"));
+    await recordReport(home, forPeople(1));
+    await recordReport(home, forPeople(2));
+    await forgetReport(home, "r-p000000001");
+    expect((await readReports(home)).map((report) => report.slug)).toEqual(["r-p000000002"]);
+    await rm(home, { recursive: true, force: true });
   });
 });
 

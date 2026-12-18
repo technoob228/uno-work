@@ -137,40 +137,21 @@ export async function driveShareCreate(
     }),
   );
   if (!share.url) throw new CloudError("The console didn't return a link.");
-  // An older console ignores the list: that link would open for anyone, so
-  // it isn't handed out (its address is never shown again).
-  if (people && share.access !== "people") {
-    throw new CloudError(
-      "Uno can't limit Cloud storage links to specific people yet. Try again later.",
-    );
-  }
-  // An older console ignores the password: don't hand out an open link (its
-  // address is never shown again, so nobody can use it).
-  if (password !== "" && !share.hasPassword) {
-    throw new CloudError(
-      "Uno can't protect Cloud storage links with a password yet. Try again later.",
-    );
+  // "Only these people" / "with a password" is said only when the console
+  // answers so. An older console ignores the list or the password: that link
+  // would open for anyone, so it is taken back at once (its address was never
+  // shown) and the call fails.
+  const unprotected =
+    people && share.access !== "people"
+      ? "Uno can't limit Cloud storage links to specific people yet. Try again later."
+      : password !== "" && !share.hasPassword
+        ? "Uno can't protect Cloud storage links with a password yet. Try again later."
+        : null;
+  if (unprotected !== null) {
+    if (share.id > 0) await driveShareRevoke(deps, share.id).catch(() => undefined);
+    throw new CloudError(unprotected);
   }
   return share;
-}
-
-/** Replace who may open a people link (`PUT /api/v1/drive/shares/{id}/access`). */
-export async function driveShareSetAccess(
-  deps: CloudDeps,
-  input: {
-    readonly id: number;
-    readonly emails: ReadonlyArray<string>;
-    readonly domains: ReadonlyArray<string>;
-  },
-): Promise<FilesDriveShare> {
-  const checked = normalizeSharePeople(input);
-  if (!checked.ok) throw new CloudError(checked.problem);
-  return parseDriveShare(
-    await call(deps, `/api/v1/drive/shares/${Math.trunc(input.id)}/access`, {
-      method: "PUT",
-      body: JSON.stringify({ emails: checked.people.emails, domains: checked.people.domains }),
-    }),
-  );
 }
 
 export async function driveShareList(deps: CloudDeps): Promise<{ shares: FilesDriveShare[] }> {

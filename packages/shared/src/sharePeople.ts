@@ -70,28 +70,65 @@ const PUBLIC_EMAIL_DOMAINS: ReadonlySet<string> = new Set([
   "uno4.me",
 ]);
 
+/** After punycode: labels of a-z, 0-9 and inner hyphens, at least one dot. */
 const DOMAIN_PATTERN =
   /^(?=.{3,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
-const EMAIL_LOCAL_PATTERN = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}$/;
+/** What a domain may hold before punycode: letters of any script, digits, marks, dots, hyphens. */
+const DOMAIN_INPUT = /^[\p{L}\p{N}\p{M}.-]+$/u;
+/** The console refuses these in the part before `@` (fishcode `shareaccess.NormalizeEmail`). */
+const EMAIL_LOCAL_FORBIDDEN = /[\s<>()[\],;:\\"]/u;
 
 export function isPublicEmailDomain(domain: string): boolean {
-  return PUBLIC_EMAIL_DOMAINS.has(domain.trim().toLowerCase().replace(/^@/, ""));
+  const normalized = normalizeShareDomain(domain);
+  return PUBLIC_EMAIL_DOMAINS.has(normalized ?? domain.trim().toLowerCase().replace(/^@/, ""));
 }
 
-/** `@Acme.com` / `acme.com` → `acme.com`; null when it isn't a domain. */
+/** An internationalized domain → its punycode (`компания.рф` → `xn--….xn--p1ai`); null if it can't be one. */
+function domainToAscii(domain: string): string | null {
+  if ([...domain].every((char) => char.charCodeAt(0) < 128)) return domain;
+  try {
+    // The WHATWG URL parser applies IDNA (UTS #46), like the console's idna profile.
+    return new URL(`http://${domain}/`).hostname;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `@Acme.com` / `acme.com` → `acme.com`; `компания.рф` → its punycode; null
+ * when it isn't a domain. The same rules as the console
+ * (`shareaccess.NormalizeDomain`): lower case, IDN → punycode, at least one dot.
+ */
 export function normalizeShareDomain(raw: string): string | null {
   const domain = raw.trim().toLowerCase().replace(/^@/, "").replace(/\.$/, "");
-  return DOMAIN_PATTERN.test(domain) ? domain : null;
+  if (domain === "" || domain.length > 253 || !DOMAIN_INPUT.test(domain)) return null;
+  const ascii = domainToAscii(domain);
+  return ascii !== null && DOMAIN_PATTERN.test(ascii) ? ascii : null;
 }
 
-/** `Ana@Acme.com` → `ana@acme.com`; null when it isn't an email. */
+/**
+ * `Ana@Acme.com` → `ana@acme.com`; null when it isn't an email. As the
+ * console (`shareaccess.NormalizeEmail`): exactly one `@`; the part before it
+ * any script, up to 64 bytes, without spaces, brackets, commas, quotes or
+ * dots at its ends; the domain as `normalizeShareDomain`.
+ */
 export function normalizeShareEmail(raw: string): string | null {
   const email = raw.trim().toLowerCase();
-  const at = email.lastIndexOf("@");
-  if (at <= 0) return null;
+  if (email.length > 254 || email.split("@").length !== 2) return null;
+  const at = email.indexOf("@");
   const local = email.slice(0, at);
+  if (
+    local === "" ||
+    new TextEncoder().encode(local).length > 64 ||
+    EMAIL_LOCAL_FORBIDDEN.test(local) ||
+    local.startsWith(".") ||
+    local.endsWith(".") ||
+    local.includes("..")
+  ) {
+    return null;
+  }
   const domain = normalizeShareDomain(email.slice(at + 1));
-  return domain !== null && EMAIL_LOCAL_PATTERN.test(local) ? `${local}@${domain}` : null;
+  return domain === null ? null : `${local}@${domain}`;
 }
 
 export interface ParsedShareEntries extends SharePeople {
@@ -165,6 +202,30 @@ export function normalizeSharePeople(input: {
   }
   const problem = sharePeopleProblem({ emails, domains });
   return problem === null ? { ok: true, people: { emails, domains } } : { ok: false, problem };
+}
+
+/**
+ * Who `next` lets in that `current` didn't: addresses neither listed nor at
+ * a listed domain, and new domains. Empty lists = it doesn't widen (the same
+ * people or fewer). Both lists normalized. A wider circle on a resource that
+ * is already limited to people always asks the person.
+ */
+export function addedSharePeople(current: SharePeople, next: SharePeople): SharePeople {
+  const emails = new Set(current.emails);
+  const domains = new Set(current.domains);
+  return {
+    emails: next.emails.filter(
+      (email) => !emails.has(email) && !domains.has(email.slice(email.lastIndexOf("@") + 1)),
+    ),
+    domains: next.domains.filter((domain) => !domains.has(domain)),
+  };
+}
+
+/** The same people in both lists, whatever the order (both normalized). */
+export function sameSharePeople(a: SharePeople, b: SharePeople): boolean {
+  const same = (x: ReadonlyArray<string>, y: ReadonlyArray<string>) =>
+    x.length === y.length && x.every((item) => y.includes(item));
+  return same(a.emails, b.emails) && same(a.domains, b.domains);
 }
 
 /** Why the console would refuse this list; null when it is fine. */

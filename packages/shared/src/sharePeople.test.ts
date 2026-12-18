@@ -1,15 +1,19 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  addedSharePeople,
   addShareEntries,
   describeSharePeople,
   isPublicEmailDomain,
+  normalizeShareDomain,
+  normalizeShareEmail,
   normalizeSharePeople,
   parseShareEntries,
   parseSiteAccessSummary,
   parseSiteAccessView,
   sharePeopleErrorMessage,
   sharePeopleProblem,
+  sameSharePeople,
 } from "./sharePeople.ts";
 
 describe("parseShareEntries: one field for addresses and domains", () => {
@@ -94,5 +98,64 @@ describe("what people read", () => {
     expect(
       parseSiteAccessSummary({ mode: "people", emails_count: 2, domains: ["acme.com"] }),
     ).toEqual({ mode: "people", emailsCount: 2, domains: ["acme.com"] });
+  });
+});
+
+describe("the same rules as the console (shareaccess.Normalize)", () => {
+  it("takes internationalized domains as punycode", () => {
+    expect(normalizeShareDomain("компания.рф")).toBe("xn--80aqeigdi5k.xn--p1ai");
+    expect(normalizeShareDomain("@Bücher.de")).toBe("xn--bcher-kva.de");
+    expect(normalizeShareEmail("Ana@компания.рф")).toBe("ana@xn--80aqeigdi5k.xn--p1ai");
+    expect(normalizeSharePeople({ domains: ["компания.рф"] })).toEqual({
+      ok: true,
+      people: { emails: [], domains: ["xn--80aqeigdi5k.xn--p1ai"] },
+    });
+  });
+
+  it("takes a non-Latin name before @", () => {
+    expect(normalizeShareEmail("Анна@acme.com")).toBe("анна@acme.com");
+    expect(normalizeShareEmail("o'brien+work@acme.com")).toBe("o'brien+work@acme.com");
+  });
+
+  it("refuses what the console refuses", () => {
+    for (const bad of [
+      "a@b@acme.com",
+      "@acme.com",
+      ".ana@acme.com",
+      "ana.@acme.com",
+      "a..na@acme.com",
+      "a(na)@acme.com",
+      'a"na@acme.com',
+      "ana@localhost",
+      "ana@acme_co.com",
+      `${"я".repeat(33)}@acme.com`, // 66 bytes before @
+    ]) {
+      expect(normalizeShareEmail(bad), bad).toBeNull();
+    }
+    for (const bad of ["localhost", "acme", "*.acme.com", "acme.com/x", "-acme.com", "ac me.com"]) {
+      expect(normalizeShareDomain(bad), bad).toBeNull();
+    }
+  });
+});
+
+describe("who a new list lets in", () => {
+  const current = { emails: ["ana@acme.com", "bob@beta.io"], domains: ["acme.com"] };
+  it("an address at a listed domain or already listed adds nobody", () => {
+    expect(
+      addedSharePeople(current, { emails: ["cat@acme.com", "bob@beta.io"], domains: [] }),
+    ).toEqual({ emails: [], domains: [] });
+  });
+  it("new addresses and domains are what it adds", () => {
+    expect(
+      addedSharePeople(current, { emails: ["dan@gamma.io"], domains: ["acme.com", "beta.io"] }),
+    ).toEqual({ emails: ["dan@gamma.io"], domains: ["beta.io"] });
+  });
+  it("the same list in another order is the same", () => {
+    expect(
+      sameSharePeople(current, { emails: ["bob@beta.io", "ana@acme.com"], domains: ["acme.com"] }),
+    ).toBe(true);
+    expect(sameSharePeople(current, { emails: ["ana@acme.com"], domains: ["acme.com"] })).toBe(
+      false,
+    );
   });
 });

@@ -58,7 +58,7 @@ import { PerformanceBadge } from "../machines/MachineClass";
 import { ROLE_ICON, ROLE_TINT, RoleBadge } from "./roleUi";
 import { AppGlyph, Dot } from "./rowsUi";
 import { SiteStatusPill } from "../sites/SiteStatusPill";
-import { siteSubline } from "../sites/sitesModel";
+import { siteSubline, siteWhoCanOpen } from "../sites/sitesModel";
 import { SiteCopyButton, siteHost } from "./SitesTab";
 import type { ComputerActions } from "./useComputerActions";
 
@@ -618,9 +618,7 @@ export function SiteDetail({ site, onUpdate }: { site: HostedSite; onUpdate: () 
         <Fact label="Own domain">
           {site.customDomain ?? <span className="font-normal text-muted-foreground">None</span>}
         </Fact>
-        <Fact label="Who can open it">
-          {site.hasPassword ? "People with the password" : "Anyone with the link"}
-        </Fact>
+        <Fact label="Who can open it">{siteWhoCanOpen(site)}</Fact>
       </Block>
       <Block title="Files">
         <Fact label="Size">

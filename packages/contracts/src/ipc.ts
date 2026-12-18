@@ -686,7 +686,21 @@ export interface DesktopUnoDriveShareFileInput {
 }
 
 export type DesktopUnoDriveShareFileResult =
-  | { ok: true; key: string; url: string; expiresAt: string | null }
+  | {
+      ok: true;
+      key: string;
+      url: string;
+      expiresAt: string | null;
+      /** The link's id (Uno Drive → Shared links); absent from older apps. */
+      id?: number;
+      /**
+       * Who opens it, as the console answered. "Only these people" is shown
+       * only when this says `people` (absent: an older app or console).
+       */
+      access?: "link" | "password" | "people";
+      emails?: ReadonlyArray<string>;
+      domains?: ReadonlyArray<string>;
+    }
   | { ok: false; error: string };
 
 export interface DesktopUnoDriveBridge {

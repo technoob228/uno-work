@@ -8,6 +8,7 @@ import {
   siteStatus,
   siteStatusTitle,
   siteSubline,
+  siteWhoCanOpen,
   tabsShowingSite,
   updatedAgo,
 } from "./sitesModel";
@@ -36,6 +37,23 @@ describe("sites screen model", () => {
     };
     expect(siteStatus(people)).toEqual({ label: "People", locked: true });
     expect(siteStatusTitle(people)).toBe("Only 3 people · acme.com");
+  });
+
+  it("a site's details say who can open it, a people site never as anyone", () => {
+    expect(siteWhoCanOpen({ hasPassword: false })).toBe("Anyone with the link");
+    expect(siteWhoCanOpen({ hasPassword: true })).toBe("People with the password");
+    expect(
+      siteWhoCanOpen({
+        hasPassword: false,
+        access: { mode: "people", emailsCount: 3, domains: ["acme.com"] },
+      }),
+    ).toBe("Only listed people: 3 people · acme.com");
+    expect(
+      siteWhoCanOpen({
+        hasPassword: false,
+        access: { mode: "people", emailsCount: 0, domains: [] },
+      }),
+    ).toBe("Only listed people");
   });
 
   it("lists newest first with a readable address", () => {

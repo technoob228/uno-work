@@ -317,6 +317,47 @@ describe("background publish (28.10)", () => {
     ).rejects.toThrow(/gmail\.com is a public mail service/);
   });
 
+  it("a password on a site for people: says so, not that the name is taken (409 PEOPLE_ACCESS_ON)", async () => {
+    const people = scriptedFetch([
+      { status: 409, body: { error: "PEOPLE_ACCESS_ON", message: "site is open to people" } },
+    ]);
+    const failure = publishToUnoHosting({
+      path: nodePath.join(dir, "site"),
+      slug: "team-site",
+      password: "correct-horse-battery",
+      apiKey: "k",
+      baseUrl: "https://console.test",
+      fetchImpl: people.fetchImpl,
+    });
+    await expect(failure).rejects.toThrow(/opens only for a list of people/);
+    await expect(failure).rejects.not.toThrow(/name is taken/);
+    const taken = scriptedFetch([{ status: 409, body: { error: "SLUG_ERROR" } }]);
+    await expect(
+      publishToUnoHosting({
+        path: nodePath.join(dir, "site"),
+        slug: "team-site",
+        apiKey: "k",
+        baseUrl: "https://console.test",
+        fetchImpl: taken.fetchImpl,
+      }),
+    ).rejects.toThrow(/name is taken/);
+  });
+
+  it("who opens it is hosting's answer, not the list that was sent", async () => {
+    const { fetchImpl } = scriptedFetch([
+      { status: 201, body: { slug: "team-site", access: { mode: "people" } } },
+    ]);
+    const result = await publishToUnoHosting({
+      path: nodePath.join(dir, "site"),
+      slug: "team-site",
+      accessEmails: ["ana@acme.com"],
+      apiKey: "k",
+      baseUrl: "https://console.test",
+      fetchImpl,
+    });
+    expect(result.access).toEqual({ mode: "people", emails: [], domains: [] });
+  });
+
   it("refuses a password hosting would refuse, before uploading", async () => {
     const { calls, fetchImpl } = scriptedFetch([]);
     await expect(

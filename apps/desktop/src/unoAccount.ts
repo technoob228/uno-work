@@ -123,6 +123,8 @@ const ALLOWED: ReadonlyArray<{ method: string; pattern: RegExp; query?: RegExp }
   // copy through a one-time upload address and links to it (driveShareFile.ts).
   { method: "GET", pattern: /^\/api\/v1\/drive$/ },
   { method: "POST", pattern: /^\/api\/v1\/drive\/(upload-link|shares)$/ },
+  // A link the console didn't protect as asked is taken back at once.
+  { method: "DELETE", pattern: /^\/api\/v1\/drive\/shares\/\d+$/ },
   // "Connect my computer" and the computers lifecycle (CONTRACT.md §4): the
   // person's own computers — list, pairing, its state, mode / name, remove —
   // and deleting a cloud computer from its menu (the console refuses the

@@ -191,6 +191,30 @@ describe("account payloads", () => {
     expect(sites.sites.map((s) => s.url)).toEqual(["https://b.com", "https://a.uno4.dev"]);
   });
 
+  it("sites: who can open each one, from the console's access (18.12)", () => {
+    const { sites } = parseSites({
+      deploys: [
+        {
+          slug: "team",
+          url: "https://team.uno4.me",
+          has_password: false,
+          access: { mode: "people", emails_count: 3, domains: ["acme.com"] },
+          updated_at: "2026-12-18T00:00:00Z",
+        },
+        { slug: "old", url: "https://old.uno4.me", has_password: true },
+        { slug: "odd", url: "https://odd.uno4.me", access: { mode: "everyone" } },
+      ],
+    });
+    expect(sites[0]).toMatchObject({
+      slug: "team",
+      hasPassword: false,
+      access: { mode: "people", emailsCount: 3, domains: ["acme.com"] },
+    });
+    // An older console: no access, `hasPassword` says it.
+    expect(sites.find((s) => s.slug === "old")?.access).toBeUndefined();
+    expect(sites.find((s) => s.slug === "odd")?.access).toBeUndefined();
+  });
+
   it("cloud: account storage summary, or the sum of buckets", () => {
     expect(parseCloudUsage({ buckets: [], storage: { used_bytes: 5, quota_bytes: 50 } })).toEqual({
       usedBytes: 5,

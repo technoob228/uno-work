@@ -123,7 +123,7 @@ import {
   resolveUserDataPath as resolveFlavorUserDataPath,
 } from "./desktopFlavor.ts";
 import { UNO_CONSOLE_URL, UnoAccountService } from "./unoAccount.ts";
-import { nodeInspectFile, nodeUploadFile, shareLocalFileViaDrive } from "./driveShareFile.ts";
+import { handleDriveShareFileIpc, nodeInspectFile, nodeUploadFile } from "./driveShareFile.ts";
 import {
   type ConnectHelperDeps,
   installConnectHelper,
@@ -2174,35 +2174,18 @@ function registerIpcHandlers(): void {
   // "Share with a link…" for a file on this Mac: a copy to Uno Drive → Shared/
   // with the desktop's own sign-in, then a link to it (driveShareFile.ts).
   ipcMain.removeHandler(UNO_DRIVE_SHARE_FILE_CHANNEL);
-  handleTrustedIpc(UNO_DRIVE_SHARE_FILE_CHANNEL, async (_event, raw: unknown) => {
-    const input = raw as { path?: unknown; expiresInHours?: unknown; password?: unknown } | null;
-    if (typeof input?.path !== "string") return { ok: false, error: "No file to share." };
-    try {
-      return await shareLocalFileViaDrive(
-        {
-          consoleUrl: UNO_CONSOLE_URL,
-          homeDir: OS.homedir(),
-          accountRequest: (request) => unoAccount.request(request),
-          inspect: nodeInspectFile,
-          upload: nodeUploadFile,
-        },
-        {
-          path: input.path,
-          ...(typeof input.expiresInHours === "number"
-            ? { expiresInHours: input.expiresInHours }
-            : {}),
-          ...(typeof input.password === "string" && input.password !== ""
-            ? { password: input.password }
-            : {}),
-        },
-      );
-    } catch (error) {
-      console.warn("[desktop] sharing a file failed", {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return { ok: false, error: "Sharing didn't work. Check the connection and try again." };
-    }
-  });
+  handleTrustedIpc(UNO_DRIVE_SHARE_FILE_CHANNEL, (_event, raw: unknown) =>
+    handleDriveShareFileIpc(
+      {
+        consoleUrl: UNO_CONSOLE_URL,
+        homeDir: OS.homedir(),
+        accountRequest: (request) => unoAccount.request(request),
+        inspect: nodeInspectFile,
+        upload: nodeUploadFile,
+      },
+      raw,
+    ),
+  );
 
   ipcMain.removeHandler(SET_CLIENT_SETTINGS_CHANNEL);
   handleTrustedIpc(SET_CLIENT_SETTINGS_CHANNEL, async (_event, rawSettings: unknown) => {

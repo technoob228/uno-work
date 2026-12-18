@@ -7,6 +7,7 @@
  * ("Change with Uno"): its form would double the agent's `site_set_password`.
  */
 import type { EnvironmentId, UnoWorkSiteAccess } from "@t3tools/contracts";
+import type { ShareAccessMode } from "@t3tools/shared/sharePeople";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GlobeIcon, LockIcon, SparklesIcon, UsersIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
@@ -26,19 +27,18 @@ import {
 } from "../ui/dialog";
 import { Skeleton } from "../ui/skeleton";
 import { toastManager } from "../ui/toast";
+import {
+  type LoadedSiteAccess,
+  SITE_OPEN_TO_EVERYONE_CONFIRM,
+  siteAccessDecision,
+  siteAccessLoadFailure,
+  siteAccessSaveOutcome,
+  siteOpenPrompt,
+  sitePasswordPrompt,
+} from "./siteAccessModel";
 import type { SiteRow } from "./sitesModel";
 
-type Mode = "public" | "password" | "people";
-
-/** What "Set a password with Uno" asks the chat. */
-export function sitePasswordPrompt(row: Pick<SiteRow, "slug" | "url">): string {
-  return `Protect my site ${row.url} (slug ${row.slug}) with a password and give me the link that opens it.`;
-}
-
-/** What "Remove the password with Uno" asks the chat (it asks the person to Allow). */
-export function siteOpenPrompt(row: Pick<SiteRow, "slug" | "url">): string {
-  return `Remove the password from my site ${row.url} (slug ${row.slug}) so anyone with the link can open it.`;
-}
+type Mode = ShareAccessMode;
 
 export function SiteAccessDialog({
   environmentId,
@@ -60,16 +60,27 @@ export function SiteAccessDialog({
     enabled: environmentId !== null && slug !== null,
     queryFn: () => ensureEnvironmentApi(environmentId!).unoComputer.workSiteAccess({ slug: slug! }),
   });
-  const [mode, setMode] = useState<Mode>("public");
+  // null until the console says what the site has: no choice is shown or saved before.
+  const [mode, setModeState] = useState<Mode | null>(null);
+  // "Everyone" on a people site: the second step, inside the dialog.
+  const [confirming, setConfirming] = useState(false);
+  const setMode = (next: Mode) => {
+    setModeState(next);
+    setConfirming(false);
+  };
   const people = useSharePeople();
   const { reset: resetPeople, setValue: setPeople } = people;
 
-  // What the site has now → the form.
+  // What the site has now → the form; nothing when reading it failed.
   useEffect(() => {
     resetPeople();
+    setConfirming(false);
     const view = current.data;
-    if (!view?.ok || view.mode === null) return;
-    setMode(view.mode);
+    if (!view?.ok || view.mode === null) {
+      setModeState(null);
+      return;
+    }
+    setModeState(view.mode);
     if (view.mode === "people") setPeople({ emails: view.emails, domains: view.domains });
   }, [current.data, resetPeople, setPeople]);
 
@@ -81,31 +92,57 @@ export function SiteAccessDialog({
         domains: input.remove ? [] : [...people.final.domains],
         ...(input.remove ? { remove: true } : {}),
       }),
-    onSuccess: (result: UnoWorkSiteAccess) => {
-      if (!result.ok) return;
+    onSuccess: (result: UnoWorkSiteAccess, input) => {
+      void queryClient.invalidateQueries({ queryKey: ["uno-sites", environmentId] });
+      void queryClient.invalidateQueries({ queryKey: ["uno-site-access", environmentId, slug] });
+      const outcome = siteAccessSaveOutcome(input.remove ? "public" : "people", result);
+      if (!outcome.ok) return;
       toastManager.add({
         type: "success",
         title:
-          result.mode === "people"
+          outcome.mode === "people"
             ? `Only the listed people can open ${site?.host ?? "the site"}`
             : `Anyone with the link can open ${site?.host ?? "the site"}`,
         description: result.replacedPassword ? "The site's password is off." : undefined,
       });
-      void queryClient.invalidateQueries({ queryKey: ["uno-sites", environmentId] });
-      void queryClient.invalidateQueries({ queryKey: ["uno-site-access", environmentId, slug] });
       onOpenChange(false);
     },
   });
+  const { reset: resetSave } = save;
 
-  const was = current.data?.ok ? current.data.mode : null;
+  // Another site: a fresh dialog (no error or result of the last one).
+  useEffect(() => {
+    resetSave();
+    setConfirming(false);
+  }, [slug, resetSave]);
+
+  const loaded: LoadedSiteAccess | null =
+    current.data?.ok && current.data.mode !== null
+      ? { mode: current.data.mode, emails: current.data.emails, domains: current.data.domains }
+      : null;
+  const was = loaded?.mode ?? null;
+  const saveOutcome =
+    save.data && save.variables
+      ? siteAccessSaveOutcome(save.variables.remove ? "public" : "people", save.data)
+      : null;
   const failure =
-    (save.data && !save.data.ok ? save.data.message : null) ??
+    (saveOutcome && !saveOutcome.ok ? saveOutcome.message : null) ??
     (save.error instanceof Error ? save.error.message : null);
-  const loadFailure = current.data && !current.data.ok ? current.data.message : null;
-  const canSave =
-    !save.isPending &&
-    current.data?.ok === true &&
-    (mode === "people" ? people.ready : mode === "public" && was === "people");
+  const loadFailure =
+    environmentId === null
+      ? "This computer isn't connected."
+      : siteAccessLoadFailure({
+          loading: current.isLoading,
+          error: current.error,
+          view: current.data ?? null,
+        });
+  const decision = siteAccessDecision({
+    loaded,
+    mode,
+    people: people.final,
+    peopleReady: people.ready,
+    saving: save.isPending,
+  });
 
   return (
     <Dialog open={site !== null} onOpenChange={onOpenChange}>
@@ -120,10 +157,20 @@ export function SiteAccessDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="flex flex-col gap-2">
-          {current.isLoading ? (
+          {loadFailure ? (
+            <p
+              className="text-sm text-destructive"
+              role="alert"
+              data-testid="site-access-load-error"
+            >
+              {loadFailure}
+            </p>
+          ) : loaded === null || mode === null ? (
             <Skeleton className="h-32 w-full rounded-xl" />
-          ) : loadFailure ? (
-            <p className="text-sm text-muted-foreground">{loadFailure}</p>
+          ) : confirming ? (
+            <p className="text-sm" role="alert" data-testid="site-access-confirm">
+              {SITE_OPEN_TO_EVERYONE_CONFIRM}
+            </p>
           ) : (
             <div role="radiogroup" aria-label="Who can open" className="flex flex-col gap-2">
               <Choice
@@ -155,7 +202,7 @@ export function SiteAccessDialog({
                     size="xs"
                     variant="outline"
                     onClick={() => {
-                      if (site) onAskUno(sitePasswordPrompt(site));
+                      if (site) onAskUno(sitePasswordPrompt(site, was));
                       onOpenChange(false);
                     }}
                   >
@@ -188,8 +235,11 @@ export function SiteAccessDialog({
                 detail="Their emails or your company's domain"
               />
               {mode === "people" ? (
-                <div className="pl-9">
+                <div className="flex flex-col gap-1.5 pl-9">
                   <SharePeopleField {...people.field} autoFocus={was !== "people"} />
+                  {decision.warning ? (
+                    <p className="text-xs text-amber-700 dark:text-amber-400">{decision.warning}</p>
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -201,16 +251,38 @@ export function SiteAccessDialog({
           ) : null}
         </DialogPanel>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button
-            disabled={!canSave}
-            data-testid="site-access-save"
-            onClick={() => save.mutate({ remove: mode === "public" })}
-          >
-            Save
-          </Button>
+          {confirming ? (
+            <>
+              <Button variant="outline" onClick={() => setConfirming(false)}>
+                Back
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={!decision.canSave}
+                data-testid="site-access-confirm-open"
+                onClick={() => save.mutate({ remove: true })}
+              >
+                Open to everyone
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button variant="outline" onClick={() => onOpenChange(false)}>
+                Cancel
+              </Button>
+              <Button
+                disabled={!decision.canSave}
+                data-testid="site-access-save"
+                onClick={() =>
+                  decision.needsConfirm
+                    ? setConfirming(true)
+                    : save.mutate({ remove: mode === "public" })
+                }
+              >
+                Save
+              </Button>
+            </>
+          )}
         </DialogFooter>
       </DialogPopup>
     </Dialog>
@@ -226,7 +298,7 @@ function Choice({
   detail,
 }: {
   mode: Mode;
-  current: Mode;
+  current: Mode | null;
   onPick: (mode: Mode) => void;
   icon: ReactNode;
   title: string;

@@ -28,17 +28,16 @@ import { deployApprovalHandlers } from "./deployApprovalsDemo";
 import { applyDemoPendingUpdate, installPendingTrayReplies } from "./pendingTrayDemo";
 import { answerChatRequestsRpc, installChatRequestsDemo } from "./chatRequestsDemo";
 import { answerTeamCollabRpc, installTeamCollabDemo } from "./teamCollabDemo";
-import { answerFileRpc, demoFolderEntries } from "./demoFiles";
+import { answerFileRpc } from "./demoFiles";
+import { answerFolderRpc } from "./demoFolders";
 import { answerThreadSearchRpc } from "./threadSearchDemo";
 import { demoTraceDiagnostics } from "./demoTraceDiagnostics";
 import { addSecretRequest } from "../secretRequestStore";
 import {
   demoBrowserLiveInitial,
   demoBrowserLiveUnary,
-  demoMachineApps,
+  answerSitesRpc,
   demoSiteHandlers,
-  answerSiteAccessRpc,
-  demoWorkSites,
   loadAgentFrame,
 } from "./demoBrowser";
 import "./seedTabs";
@@ -326,8 +325,12 @@ function resolveUnary(machine: DemoMachine, body: NormalizedWsRpcRequestBody): u
       answerLifecycleRpc(machine, String(tag), body);
     if (lcAnswer !== undefined) return lcAnswer;
   }
-  // p4/p8: reading files of seeded tabs, links and Cloud storage (demoFiles.ts).
-  const fileAnswer = answerFileRpc(machine, body) ?? answerSiteAccessRpc(String(tag), body);
+  // p4/p8: reading files of seeded tabs, links and Cloud storage (demoFiles.ts); the
+  // computer's folders (demoFolders.ts); apps, sites and who can open them (demoBrowser.ts).
+  const fileAnswer =
+    answerFileRpc(machine, body) ??
+    answerFolderRpc(machine, body, modelFor(machine).projects) ??
+    answerSitesRpc(machine, String(tag), body);
   if (fileAnswer !== undefined) return fileAnswer;
   // Assistants D: each computer's own vault — list + the account form's upsert.
   if (DEMO_ASSIST) {
@@ -376,30 +379,6 @@ function resolveUnary(machine: DemoMachine, body: NormalizedWsRpcRequestBody): u
       };
     case WS_METHODS.myComputerPairStatus:
       return { state: "waiting", step: null, message: null, computerId: null };
-    case WS_METHODS.filesystemBrowse: {
-      const partial = typeof body.partialPath === "string" ? body.partialPath : "~";
-      const base = partial.startsWith("~") ? machine.home + partial.slice(1) : partial;
-      const parentPath = base.endsWith("/") ? base : `${base}/`;
-      const projects = modelFor(machine).projects.filter(
-        (p) => p.title !== "Home folder" && p.title !== "Uno",
-      );
-      return {
-        parentPath,
-        entries:
-          parentPath === `${machine.home}/`
-            ? [
-                { name: "projects", fullPath: `${machine.home}/projects`, kind: "directory" },
-                { name: "Documents", fullPath: `${machine.home}/Documents`, kind: "directory" },
-              ]
-            : parentPath === `${machine.home}/projects/`
-              ? projects.map((p) => ({
-                  name: String(p.title),
-                  fullPath: String(p.workspaceRoot),
-                  kind: "directory",
-                }))
-              : [],
-      };
-    }
     case WS_METHODS.projectsSearchEntries:
       return { entries: [], truncated: false };
     case WS_METHODS.projectsWriteFile:
@@ -486,10 +465,6 @@ function resolveUnary(machine: DemoMachine, body: NormalizedWsRpcRequestBody): u
       if (done) emitDemoConfig(machine);
       return status;
     }
-    case WS_METHODS.unoComputerMachineApps:
-      return demoMachineApps(machine);
-    case WS_METHODS.workSites:
-      return demoWorkSites();
     case WS_METHODS.unoEconomyPresence:
       return {
         enabled: false,
@@ -503,8 +478,6 @@ function resolveUnary(machine: DemoMachine, body: NormalizedWsRpcRequestBody): u
       return workspaceState();
     case WS_METHODS.unoCloudGetState:
       return cloudState();
-    case WS_METHODS.filesList:
-      return filesListFor(machine, typeof body.path === "string" ? body.path : undefined);
     case WS_METHODS.inboxUpdate:
       return updateInboxOf(machine, body);
     case ORCHESTRATION_WS_METHODS.dispatchCommand:
@@ -722,37 +695,6 @@ function workspaceState() {
         lastSeenAt: new Date().toISOString(),
       }),
     ),
-  };
-}
-
-function filesListFor(machine: DemoMachine, path: string | undefined) {
-  const root = machine.home;
-  const at = new Date(Date.now() - 3_600_000).toISOString();
-  const folder = (name: string, base: string) => ({
-    name,
-    path: `${base}/${name}`,
-    kind: "directory",
-    size: 0,
-    modifiedAt: at,
-    hidden: false,
-    isSymlink: false,
-  });
-  const current = path && path !== "~" ? path.replace(/^~/, root) : root;
-  const projects = modelFor(machine).projects.filter(
-    (p) => p.workspaceRoot !== root && p.title !== "Uno",
-  );
-  const entries =
-    demoFolderEntries(machine, current) ??
-    (current === root
-      ? [folder("projects", root), folder("Documents", root), folder("Downloads", root)]
-      : current === `${root}/projects`
-        ? projects.map((p) => folder(String(p.title), `${root}/projects`))
-        : []);
-  return {
-    path: current,
-    rootPath: root,
-    parentPath: current === root ? null : current.replace(/\/[^/]+$/, ""),
-    entries,
   };
 }
 

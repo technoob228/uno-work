@@ -94,6 +94,23 @@ export function siteStatusTitle(row: SiteAccessOf): string {
   }
 }
 
+/** "Who can open it" in a site's details: the same reading as the pill. */
+export function siteWhoCanOpen(row: SiteAccessOf): string {
+  switch (siteAccessMode(row)) {
+    case "people": {
+      const who = describeSharePeople({
+        emailsCount: row.access?.emailsCount ?? 0,
+        domains: row.access?.domains ?? [],
+      });
+      return who ? `Only listed people: ${who}` : "Only listed people";
+    }
+    case "password":
+      return "People with the password";
+    case "public":
+      return "Anyone with the link";
+  }
+}
+
 /**
  * The line under a site's name: when it changed. Who can open it is the
  * pill's job — the line used to repeat it ("Public · …" next to "Live").

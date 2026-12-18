@@ -1336,6 +1336,29 @@ describe("telling and showing", () => {
     }
   });
 
+  it("a site for listed people opens in the panel by its address: no key link, no error (18.12)", async () => {
+    const sites = {
+      deploys: [
+        // A console with share-people: the list says who opens it; no password.
+        { slug: "team-site", has_password: false, access: { mode: "people", emails_count: 2 } },
+        // Even if an older field said "password", people wins: no key link for it.
+        { slug: "mixed", has_password: true, access: { mode: "people", emails_count: 1 } },
+      ],
+    };
+    const { deps, recorded } = makeDeps({
+      console: (request) =>
+        request.path.endsWith("/open-link")
+          ? { status: 409, body: { error: "PEOPLE_ACCESS_ON" } }
+          : { status: 200, body: sites },
+    });
+    for (const url of ["https://team-site.uno4.me/", "https://mixed.uno4.me/"]) {
+      const result = await run("open_in_panel", deps, { url });
+      expect(result._tag, url).toBe("Success");
+      expect(recorded.bridge.at(-1)).toMatchObject({ body: { url } });
+    }
+    expect(recorded.console.some((request) => request.path.endsWith("/open-link"))).toBe(false);
+  });
+
   it("opens an app of this computer by its id", async () => {
     const { deps, recorded } = makeDeps();
     const result = await run("open_in_panel", deps, { appId: "notes", path: "/widget" });

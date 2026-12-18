@@ -16,6 +16,7 @@
  * computer's own link can't.
  */
 import type { EnvironmentId } from "@t3tools/contracts";
+import type { SharePeople } from "@t3tools/shared/sharePeople";
 import { useMutation } from "@tanstack/react-query";
 import {
   CheckIcon,
@@ -45,6 +46,7 @@ import {
   type ShareAudience,
   useSharePeople,
 } from "../share/SharePeopleField";
+import { checkPeopleShare, confirmPeopleShare } from "../share/peopleShareCheck";
 import { desktopShareLocalFile } from "./desktopFileShare";
 import { type FileShareRoute, SHARED_COPIES_PREFIX, sharedCopyKeyForPath } from "./fileShare.logic";
 
@@ -150,7 +152,7 @@ export function FileSharePopover({
     }: {
       password: string | null;
       people: { emails: ReadonlyArray<string>; domains: ReadonlyArray<string> } | null;
-    }): Promise<string> => {
+    }): Promise<{ url: string; people: SharePeople | null }> => {
       const listed = linkPeople
         ? { emails: [...linkPeople.emails], domains: [...linkPeople.domains] }
         : {};
@@ -168,7 +170,12 @@ export function FileSharePopover({
             ...listed,
           });
           if (!result.ok) throw new Error(result.error);
-          return result.url;
+          // An app that doesn't answer `access` can't prove the list was kept.
+          const people = await confirmPeopleShare(
+            checkPeopleShare({ asked: linkPeople, share: result }),
+            (id) => api.driveShareRevoke({ id }),
+          );
+          return { url: result.url, people };
         }
         const key = await uploadSharedCopy(environmentId, path);
         setPhase("linking");
@@ -178,8 +185,12 @@ export function FileSharePopover({
           ...(linkPassword ? { password: linkPassword } : {}),
           ...listed,
         });
+        const people = await confirmPeopleShare(
+          checkPeopleShare({ asked: linkPeople, share }),
+          (id) => api.driveShareRevoke({ id }),
+        );
         if (!share.url) throw new Error("Couldn't make a link.");
-        return share.url;
+        return { url: share.url, people };
       }
       setPhase("linking");
       const share = await api.createShare({
@@ -190,7 +201,7 @@ export function FileSharePopover({
       });
       const url = shareUrl(base, share.urlPath);
       if (!url) throw new Error("This computer's public address isn't known yet.");
-      return url;
+      return { url, people: null };
     },
     onSettled: () => setPhase("idle"),
   });
@@ -202,10 +213,11 @@ export function FileSharePopover({
     },
   });
 
-  const url = create.data ?? null;
-  // The password / people the link was made with (what create.mutate was given).
+  const url = create.data?.url ?? null;
+  // The password the link was made with (what create.mutate was given).
   const linkPassword = create.variables?.password ?? null;
-  const linkPeople = create.variables?.people ?? null;
+  // The people the console confirmed, not what was sent.
+  const linkPeople = create.data?.people ?? null;
   const copy = async () => {
     if (!url) return;
     await navigator.clipboard.writeText(url).catch(() => undefined);

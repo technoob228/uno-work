@@ -287,6 +287,11 @@ function deployErrorMessage(status: number, body: DeployResponse | null): string
   if (status === 403) {
     return "This computer isn't allowed to publish sites yet. Reopen it from the Uno console to refresh its access, then try again.";
   }
+  // A password on a site open to listed people (fishcode share-people): a
+  // 409 too, but the site is the person's own — not a name that is taken.
+  if (code === "PEOPLE_ACCESS_ON") {
+    return "This site opens only for a list of people, so it takes no password: nothing was published. Publish it without a password (the list stays), or switch the site from its people to a password first.";
+  }
   if (status === 409 || code === "SLUG_ERROR") {
     return "That site name is taken. Pick another one.";
   }
@@ -308,10 +313,6 @@ function deployErrorMessage(status: number, body: DeployResponse | null): string
   }
   if (code === INTERRUPTED) {
     return "Uno Hosting restarted while publishing this site and it didn't go live. Publish it again.";
-  }
-  // A password on a site open to listed people (fishcode share-people).
-  if (code === "PEOPLE_ACCESS_ON") {
-    return "This site opens only for a list of people, so it takes no password. Publish it without one (the list stays), or open it to everyone first.";
   }
   const people = sharePeopleErrorMessage(code, body?.message ?? "");
   if (people !== null) return people;
@@ -610,26 +611,24 @@ export async function publishToUnoHosting(input: {
         ? { hasPassword: body.has_password }
         : {}),
     ...(allowlist !== undefined && allowlist.length > 0 ? { ipAllowlist: [...allowlist] } : {}),
-    ...deployAccess(body, people ? { emails: accessEmails, domains: accessDomains } : null),
+    ...deployAccess(body),
   };
 }
 
 /**
- * Who can open the site as hosting answered. Asked for people and hosting
- * says nothing about access (a console before share-people): `access` stays
- * absent and the caller checks the site itself before saying it is private.
+ * Who can open the site as hosting answered — its lists, never the ones that
+ * were sent (a list hosting didn't echo stays empty, and the caller reads the
+ * site's access back before saying who opens it). No `access` in the answer
+ * (a console before share-people): absent.
  */
-function deployAccess(
-  body: DeployResponse | null,
-  asked: { readonly emails: ReadonlyArray<string>; readonly domains: ReadonlyArray<string> } | null,
-): Pick<FilesPublishSiteResult, "access"> {
+function deployAccess(body: DeployResponse | null): Pick<FilesPublishSiteResult, "access"> {
   const mode = parseShareAccessMode(body?.access?.mode ?? body?.access_mode);
   if (mode === null) return {};
   return {
     access: {
       mode,
-      emails: [...(body?.access?.emails ?? (mode === "people" ? (asked?.emails ?? []) : []))],
-      domains: [...(body?.access?.domains ?? (mode === "people" ? (asked?.domains ?? []) : []))],
+      emails: [...(body?.access?.emails ?? [])],
+      domains: [...(body?.access?.domains ?? [])],
     },
   };
 }

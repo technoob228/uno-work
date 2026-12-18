@@ -48,6 +48,12 @@ export type DriveShareFileResult =
       readonly key: string;
       readonly url: string;
       readonly expiresAt: string | null;
+      /** The link's id (Uno Drive → Shared links). */
+      readonly id?: number;
+      /** Who opens it, as the console answered (absent: an older console). */
+      readonly access?: "link" | "password" | "people";
+      readonly emails?: ReadonlyArray<string>;
+      readonly domains?: ReadonlyArray<string>;
     }
   | { readonly ok: false; readonly error: string };
 
@@ -55,7 +61,7 @@ export interface DriveShareFileDeps {
   readonly homeDir: string;
   /** Account call with the desktop token (UnoAccountService.request). */
   readonly accountRequest: (input: {
-    readonly method: "GET" | "POST";
+    readonly method: "GET" | "POST" | "DELETE";
     readonly path: string;
     readonly body?: unknown;
   }) => Promise<{ readonly status: number; readonly body: unknown }>;
@@ -261,19 +267,88 @@ export async function shareLocalFileViaDrive(
   // An older console ignores the password: never hand out an open link (its
   // address isn't shown anywhere else, so nobody can use it).
   if (password !== "" && !share.hasPassword) {
+    await revokeShare(deps, share.id);
     return {
       ok: false,
       error: "Uno can't protect Cloud storage links with a password yet. Try again later.",
     };
   }
-  // The same for a list of people: an older console would make an open link.
+  // The same for a list of people: "only these people" is said only when the
+  // console answers so. Otherwise the link may open for anyone: it is revoked.
   if (people && share.access !== "people") {
+    await revokeShare(deps, share.id);
     return {
       ok: false,
       error: "Uno can't limit Cloud storage links to specific people yet. Try again later.",
     };
   }
-  return { ok: true, key, url: share.url, expiresAt: share.expiresAt };
+  return {
+    ok: true,
+    key,
+    url: share.url,
+    expiresAt: share.expiresAt,
+    ...(share.id > 0 ? { id: share.id } : {}),
+    ...(share.access !== undefined ? { access: share.access } : {}),
+    ...(share.access === "people"
+      ? { emails: [...(share.emails ?? [])], domains: [...(share.domains ?? [])] }
+      : {}),
+  };
+}
+
+/** Best effort: a link the console made but didn't protect as asked is taken back. */
+async function revokeShare(deps: DriveShareFileDeps, id: number): Promise<void> {
+  if (!(id > 0)) return;
+  try {
+    await deps.accountRequest({ method: "DELETE", path: `/api/v1/drive/shares/${Math.trunc(id)}` });
+  } catch {
+    // Its address was never shown: nobody has it.
+  }
+}
+
+const stringList = (value: unknown): string[] | undefined =>
+  Array.isArray(value) && value.every((item) => typeof item === "string")
+    ? (value as string[])
+    : undefined;
+
+/**
+ * The `desktop:uno-drive-share-file` handler: the window's raw input → a
+ * share. Every field the window may send is passed on — a list of people
+ * dropped here would make a link open to anyone while the window says
+ * "Only ana@acme.com can open it". A list that isn't an array of strings
+ * refuses the call (nothing is uploaded).
+ */
+export async function handleDriveShareFileIpc(
+  deps: DriveShareFileDeps & { readonly consoleUrl: string },
+  raw: unknown,
+): Promise<DriveShareFileResult> {
+  const input = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : null;
+  if (typeof input?.["path"] !== "string") return { ok: false, error: "No file to share." };
+  const emails = stringList(input["emails"]);
+  const domains = stringList(input["domains"]);
+  if (
+    (input["emails"] !== undefined && emails === undefined) ||
+    (input["domains"] !== undefined && domains === undefined)
+  ) {
+    return { ok: false, error: "The list of people isn't readable. Nothing was shared." };
+  }
+  try {
+    return await shareLocalFileViaDrive(deps, {
+      path: input["path"],
+      ...(typeof input["expiresInHours"] === "number"
+        ? { expiresInHours: input["expiresInHours"] }
+        : {}),
+      ...(typeof input["password"] === "string" && input["password"] !== ""
+        ? { password: input["password"] }
+        : {}),
+      ...(emails && emails.length > 0 ? { emails } : {}),
+      ...(domains && domains.length > 0 ? { domains } : {}),
+    });
+  } catch (error) {
+    console.warn("[desktop] sharing a file failed", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return { ok: false, error: "Sharing didn't work. Check the connection and try again." };
+  }
 }
 
 /** realpath + stat with Node. */

@@ -81,7 +81,8 @@ import {
   recordReport,
   refreshReportLink,
   REPORT_MAX_BYTES,
-  reportPeopleOf,
+  forgetReport,
+  peopleReportsFull,
 } from "../sites/reports.ts";
 import {
   APP_TYPE_TELEGRAM_BOT,
@@ -151,7 +152,12 @@ import {
   peopleLevel,
   peopleOfArgs,
   peopleResult,
+  PEOPLE_NO_PASSWORD_NOTE,
+  PEOPLE_TO_PASSWORD_UNSUPPORTED_MESSAGE,
+  probeSiteAccess,
+  requirePeopleMode,
   sharePeopleTools,
+  wideningLevel,
 } from "./sharePeopleTools.ts";
 import { personCardTools } from "./cardTool.ts";
 import type { PersonCard } from "@t3tools/shared/personCard";
@@ -871,6 +877,24 @@ export interface UnoWorkTool {
   readonly inputSchema: ObjectSchema;
   /** Fixed level, or one that depends on the arguments (browser commands). */
   readonly level: UnoWorkToolLevel | ((args: Record<string, unknown>) => UnoWorkToolLevel);
+  /**
+   * The level MCP clients are told (`readOnlyHint` / `destructiveHint`) when
+   * `level` depends on the arguments: the usual call's. Without it such a
+   * tool is announced as neither, and Codex / Claude may ask for every call.
+   */
+  readonly hintLevel?: UnoWorkToolLevel;
+  /**
+   * After `prepare`, before the person is asked: the level as things are now
+   * (who can open a site, read from hosting). It only raises `level`, with a
+   * line for the card on why; null keeps it.
+   */
+  readonly levelNow?: (
+    deps: UnoWorkToolDeps,
+    args: Record<string, unknown>,
+  ) => Effect.Effect<
+    { readonly level: UnoWorkToolLevel; readonly detail?: string } | null,
+    UnoWorkToolError
+  >;
   /** The approval card's line, e.g. `Show “Notes” on the internet`. */
   readonly approvalTitle?: (args: Record<string, unknown>) => string;
   readonly approvalDetail?: (args: Record<string, unknown>) => string | undefined;
@@ -919,6 +943,13 @@ export interface ComputerTrustGate {
   readonly onApproved?: Effect.Effect<void> | undefined;
   readonly trust: CallTrust;
 }
+
+const LEVEL_RANK: Readonly<Record<UnoWorkToolLevel, number>> = {
+  safe: 0,
+  change: 1,
+  command: 2,
+  sensitive: 3,
+};
 
 export function toolLevel(tool: UnoWorkTool, args: Record<string, unknown>): UnoWorkToolLevel {
   return typeof tool.level === "function" ? tool.level(args) : tool.level;
@@ -1617,7 +1648,9 @@ const ownSitePanelLink = (
       "list the sites",
     );
     const site = parseWorkSites(body, { withReports: true }).sites.find((s) => s.slug === slug);
-    if (!site?.hasPassword) return null;
+    // A site for listed people takes no key link (hosting refuses one): its
+    // plain address, where the person signs in like everyone on the list.
+    if (site?.access?.mode === "people" || !site?.hasPassword) return null;
     const link = yield* openSiteLink(deps, slug, OWN_SITE_PANEL_LINK_TTL_SECONDS);
     const asked = new URL(url);
     // The key link lands on the front page.
@@ -1635,6 +1668,10 @@ interface SiteAccess {
   readonly password?: string;
   readonly passwordNote?: string;
 }
+
+/** report_publish of a report that hosting keeps for a list of people. */
+const PEOPLE_REPORT_KEPT_NOTE =
+  "Updated at the same address; it still opens only for its list of people (as Uno says now), so there is no key link.";
 
 /** Goes with a key link: the agent must not put a site's password into a chat. */
 const OPEN_LINK_NOTE =
@@ -2935,10 +2972,8 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
           expiresAt: share.expiresAt,
           hasPassword: share.hasPassword,
           ...(people
-            ? peopleResult({
-                emails: share.emails ?? people.emails,
-                domains: share.domains ?? people.domains,
-              })
+            ? // The console's own list (driveShareCreate refused anything but "people").
+              peopleResult({ emails: share.emails ?? [], domains: share.domains ?? [] })
             : {}),
         };
       }),
@@ -4301,6 +4336,18 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     // An "Cautious" assistant asks (the card's title). A company domain opens
     // it to a whole company: that asks (18.12).
     level: (args) => peopleLevel(args, "safe"),
+    hintLevel: "safe",
+    // People on a site that already has a list: a new address asks (review 18.12).
+    levelNow: (deps, args) =>
+      Effect.gen(function* () {
+        const slug = str(args, "slug");
+        if (slug === undefined || !namesPeople(args)) return null;
+        const people = yield* peopleOfArgs(args, { password: false, fail: toolError }).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (people === null) return null;
+        return wideningLevel(yield* probeSiteAccess(deps, slug), people, `Site “${slug}”`);
+      }),
     approvalTitle: (args) =>
       str(args, "slug") ? `Publish site “${str(args, "slug")}”` : "Publish a site",
     approvalDetail: (args) =>
@@ -4315,6 +4362,10 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
           str(args, "password") ??
           (bool(args, "protect") === true ? readablePassword() : undefined);
         const ipAllowlist = strArray(args, "ipAllowlist")?.filter((entry) => entry.trim() !== "");
+        // Listed people: hosting must know the mode before anything goes up
+        // (an older console ignores the list and the page would be open).
+        const before = people ? yield* probeSiteAccess(deps, str(args, "slug")) : null;
+        if (before !== null) yield* requirePeopleMode(before, toolError);
         const site = yield* asToolError(
           deps.files.publishSite({
             path: resolveUserPath(str(args, "path")!, deps),
@@ -4331,13 +4382,19 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
             title: deps.caller.threadTitle,
           }),
         );
-        // Listed people: hosting (or the site itself) must confirm it, else say it may be open.
-        if (people) yield* confirmSitePeople(deps, site, toolError);
+        // Listed people: hosting (or the site itself) must confirm it. A site
+        // this call created and hosting didn't confirm is closed at once.
+        const confirmed = people
+          ? yield* confirmSitePeople(deps, site, {
+              createdNow: before?.kind === "none",
+              fail: toolError,
+            })
+          : null;
         // The agent gets a link that opens the site, so no password lands in a chat.
         const opened: typeof site & SiteAccess = password
           ? yield* withOpenLink(deps, site, password)
           : site;
-        const shared = people ? peopleResult(people) : null;
+        const shared = confirmed ? peopleResult(confirmed) : null;
         // Republished without a list: hosting keeps the site's people.
         const keptPeople = !people && !password && site.access?.mode === "people";
         const notes = [
@@ -4421,6 +4478,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
           );
         }
         yield* Effect.promise(() => forgetSiteChat(deps.home, slug));
+        yield* Effect.promise(() => forgetReport(deps.home, slug));
         return {
           ok: true,
           slug,
@@ -4471,7 +4529,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "site_set_password",
     group: "sites",
     description:
-      "Protect an already published site with a password, or remove the password (remove: true; then anyone can open it). For a site you are publishing now, pass `password` to site_publish instead: it is protected from its first second. Do this yourself when the person wants a private site; never tell them to do it by hand. Without a password a readable one is generated. The result has `openUrl`, which opens the site without typing the password: give the person that link, and the password only when they ask for one. Setting a password runs right away; removing one waits for the person's Allow.",
+      "Protect an already published site with a password, or remove the password (remove: true; then anyone can open it). For a site you are publishing now, pass `password` to site_publish instead: it is protected from its first second. Do this yourself when the person wants a private site; never tell them to do it by hand. Without a password a readable one is generated. The result has `openUrl`, which opens the site without typing the password: give the person that link, and the password only when they ask for one. A site open to a list of people takes a password only with `replacePeople: true` (when the person asked for a password instead of the list): the list is swapped for the password in one step, the site never open in between. Setting a password runs right away; removing one, or replacing the people, waits for the person's Allow.",
     inputSchema: {
       type: "object",
       properties: {
@@ -4486,48 +4544,92 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
           type: "boolean",
           description: "true removes the password: the site becomes public.",
         },
+        replacePeople: {
+          type: "boolean",
+          description:
+            "true on a site open to a list of people: the password replaces the list (everyone with the password can open it). Always asks the person.",
+        },
       },
       required: ["slug"],
       additionalProperties: false,
     },
-    level: (args) => (bool(args, "remove") === true ? "sensitive" : "safe"),
+    // A password instead of a list changes who opens it (anyone with the password): asks.
+    level: (args) =>
+      bool(args, "remove") === true || bool(args, "replacePeople") === true ? "sensitive" : "safe",
     approvalTitle: (args) =>
       bool(args, "remove") === true
         ? `Remove the password from site “${str(args, "slug")}”: anyone can open it`
-        : `Protect site “${str(args, "slug")}” with a password`,
+        : bool(args, "replacePeople") === true
+          ? `Replace the people of site “${str(args, "slug")}” with a password`
+          : `Protect site “${str(args, "slug")}” with a password`,
     approvalDetail: (args) =>
       bool(args, "remove") === true
         ? siteUrl(str(args, "slug") ?? "")
-        : str(args, "password")
-          ? `${siteUrl(str(args, "slug") ?? "")} · password: ${str(args, "password")}`
-          : `${siteUrl(str(args, "slug") ?? "")} · a new password is generated`,
+        : [
+            str(args, "password")
+              ? `${siteUrl(str(args, "slug") ?? "")} · password: ${str(args, "password")}`
+              : `${siteUrl(str(args, "slug") ?? "")} · a new password is generated`,
+            bool(args, "replacePeople") === true
+              ? "anyone with the password can open it; the listed people's sign-in stops working"
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" · "),
     run: (deps, args) =>
       Effect.gen(function* () {
         const slug = str(args, "slug")!;
         const remove = bool(args, "remove") === true;
-        if (remove && str(args, "password")) {
-          return yield* toolError("Pass either password or remove: true, not both.");
+        const replacePeople = bool(args, "replacePeople") === true;
+        if (remove && (str(args, "password") || replacePeople)) {
+          return yield* toolError(
+            "Pass either a password (with replacePeople when it replaces a list) or remove: true, not both.",
+          );
         }
         const password = remove ? "" : (str(args, "password") ?? readablePassword());
         if (!deps.console) return yield* toolError(NOT_LINKED_MESSAGE);
         const reply = yield* deps.console.request({
           method: "PUT",
           path: sitePath(slug, "/password"),
-          body: { password },
+          body: { password, ...(replacePeople ? { replace_people: true } : {}) },
         });
-        // The site opens for a list of people: a password would replace that.
+        // The site opens for a list of people (fishcode answers 409
+        // PEOPLE_ACCESS_ON): a password would replace that only with
+        // replace_people, and a removal has nothing to remove.
         if (reply.status === 409 && consoleErrorCode(reply.body) === "PEOPLE_ACCESS_ON") {
-          return yield* toolError(PEOPLE_ACCESS_ON_MESSAGE);
+          if (remove) {
+            return { slug, url: siteUrl(slug), access: "people", note: PEOPLE_NO_PASSWORD_NOTE };
+          }
+          return yield* toolError(
+            replacePeople ? PEOPLE_TO_PASSWORD_UNSUPPORTED_MESSAGE : PEOPLE_ACCESS_ON_MESSAGE,
+          );
         }
         yield* consoleOk(reply, `set the password of site “${slug}”`);
-        return remove
-          ? {
-              slug,
-              url: siteUrl(slug),
-              hasPassword: false,
-              note: "Anyone can open the site now.",
-            }
-          : yield* withOpenLink(deps, { slug, url: siteUrl(slug), hasPassword: true }, password);
+        // What the site is now, as hosting says: never "anyone can open it"
+        // for a site that still opens for its people (a console that answers
+        // ok without a change), never "protected" when it isn't.
+        const now = yield* probeSiteAccess(deps, slug);
+        if (remove) {
+          if (now.kind === "site" && now.view.mode === "people") {
+            return { slug, url: siteUrl(slug), access: "people", note: PEOPLE_NO_PASSWORD_NOTE };
+          }
+          return {
+            slug,
+            url: siteUrl(slug),
+            hasPassword: false,
+            note:
+              now.kind === "site" && now.view.mode === "password"
+                ? "Uno still shows a password on this site: don't tell the person it is open."
+                : now.kind === "unknown"
+                  ? "The password is removed."
+                  : "Anyone can open the site now.",
+          };
+        }
+        if (now.kind === "site" && now.view.mode === "people") {
+          return yield* toolError(
+            replacePeople ? PEOPLE_TO_PASSWORD_UNSUPPORTED_MESSAGE : PEOPLE_ACCESS_ON_MESSAGE,
+          );
+        }
+        return yield* withOpenLink(deps, { slug, url: siteUrl(slug), hasPassword: true }, password);
       }),
   },
   // Only listed people open a site (sharePeopleTools.ts, 18.12)
@@ -4594,6 +4696,27 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     // assistant asks (`asksFirstCategory`); an Observer changes nothing. A
     // company domain opens it to a whole company: that asks (18.12).
     level: (args) => peopleLevel(args, "safe"),
+    hintLevel: "safe",
+    // The same report again with people: a new address on its list asks (review 18.12).
+    levelNow: (deps, args) =>
+      Effect.gen(function* () {
+        if (!namesPeople(args) || deps.reports === undefined) return null;
+        const people = yield* peopleOfArgs(args, { password: false, fail: toolError }).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (people === null) return null;
+        const resolved = yield* deps.reports.resolveFile(str(args, "path")!);
+        if (!resolved.ok) return null;
+        const entries = yield* Effect.promise(() => readReports(deps.home));
+        const { slug } = pickReportSlug(entries, {
+          threadId: deps.caller.threadId,
+          source: resolved.path,
+          nowMs: Date.now(),
+        });
+        // A report not published before is a first publication.
+        if (!entries.some((entry) => entry.slug === slug)) return null;
+        return wideningLevel(yield* probeSiteAccess(deps, slug), people, "This report");
+      }),
     approvalTitle: (args) => `Publish a report: “${str(args, "title") ?? str(args, "path")}”`,
     approvalDetail: (args) =>
       namesPeople(args)
@@ -4637,24 +4760,49 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
         const threadId = deps.caller.threadId;
         const entries = yield* Effect.promise(() => readReports(deps.home));
         const { slug, fallbackSlug } = pickReportSlug(entries, { threadId, source: file, nowMs });
-        // Named people now, or the people this report was already for: it keeps them.
-        const people =
-          (yield* peopleOfArgs(args, { password: false, fail: toolError })) ??
-          reportPeopleOf(entries, { threadId, source: file }) ??
-          null;
+        const named = yield* peopleOfArgs(args, { password: false, fail: toolError });
+        // The same report again (this chat, this file): who opens it is what
+        // hosting says now, not this computer's list — the person may have
+        // changed it in Sites or with site_set_access (review 18.12).
+        const updating = entries.some((entry) => entry.slug === slug);
+        const before = named !== null || updating ? yield* probeSiteAccess(deps, slug) : null;
+        if (named !== null) {
+          yield* requirePeopleMode(before!, toolError);
+          if (!updating) {
+            const full = peopleReportsFull(entries);
+            if (full !== null) return yield* toolError(full);
+          }
+        }
+        const keepPeople =
+          named === null && before?.kind === "site" && before.view.mode === "people";
+        if (named === null && updating && !keepPeople && before?.kind === "unknown") {
+          const recorded = entries.find((entry) => entry.slug === slug);
+          if (recorded?.people) {
+            return yield* toolError(
+              `Couldn't check with Uno who opens this report now (${before.reason}), so it wasn't updated. Try again in a moment.`,
+            );
+          }
+        }
         const site = yield* asToolError(
           reports.publish({
             html: page.html,
             slug,
-            ...(people
-              ? { people: { emails: people.emails, domains: people.domains } }
-              : { password: newReportPassword() }),
+            // Its people: named now, or kept by hosting (no list, no password sent).
+            ...(named
+              ? { people: { emails: named.emails, domains: named.domains } }
+              : keepPeople
+                ? {}
+                : { password: newReportPassword() }),
             ...(fallbackSlug !== undefined ? { fallbackSlug } : {}),
           }),
         );
         const entry = { slug: site.slug, threadId, title: page.title, source: file };
-        if (people) {
+        if (named !== null || keepPeople) {
           // Its plain address, for good: the people sign in with their email.
+          const people = yield* confirmSitePeople(deps, site, {
+            createdNow: before?.kind === "none" || site.slug !== slug,
+            fail: toolError,
+          });
           yield* Effect.promise(() =>
             recordReport(deps.home, {
               ...entry,
@@ -4664,13 +4812,17 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
               people: { emails: [...people.emails], domains: [...people.domains] },
             }),
           );
-          yield* confirmSitePeople(deps, site, toolError);
           return {
             url: site.url,
             expiresAt: null,
             slug: site.slug,
             title: page.title,
             ...peopleResult(people),
+            ...(keepPeople
+              ? {
+                  note: `${PEOPLE_REPORT_KEPT_NOTE} ${peopleResult(people).note}`,
+                }
+              : {}),
           };
         }
         const link = yield* openSiteLink(deps, site.slug, SITE_OPEN_LINK_TTL_SECONDS).pipe(
@@ -5345,7 +5497,7 @@ export function runUnoWorkTool(
     if (problem !== null) {
       return yield* toolError(`Invalid arguments for ${tool.name}: ${problem}`);
     }
-    const level = toolLevel(tool, args);
+    let level = toolLevel(tool, args);
     if (level !== "safe" && deps.presetRefusal) {
       const refusal = yield* deps.presetRefusal;
       if (refusal !== null) return yield* toolError(refusal);
@@ -5355,6 +5507,18 @@ export function runUnoWorkTool(
       if (owner !== null) return yield* toolError(orchestratorRefusal(owner.name, tool.name));
     }
     if (tool.prepare) yield* tool.prepare(deps, args);
+    let raisedDetail: string | undefined;
+    if (tool.levelNow) {
+      const raised = yield* tool.levelNow(deps, args);
+      if (raised !== null && LEVEL_RANK[raised.level] > LEVEL_RANK[level]) {
+        if (level === "safe" && deps.presetRefusal) {
+          const refusal = yield* deps.presetRefusal;
+          if (refusal !== null) return yield* toolError(refusal);
+        }
+        level = raised.level;
+        raisedDetail = raised.detail;
+      }
+    }
     const outward = asksFirstCategory(tool.name, args);
     const asking = outward !== null && deps.asksFirst ? yield* deps.asksFirst : null;
     const outside =
@@ -5413,6 +5577,7 @@ export function runUnoWorkTool(
       const detail =
         [
           ownDetail,
+          raisedDetail,
           asking !== null ? `${asking.name} is Cautious, so it asks first.` : null,
           outside ? OUTSIDE_TEXT_NOTE : null,
         ]
@@ -5792,7 +5957,7 @@ export const UNO_WORK_MCP_SERVER: McpServerDefinition<UnoWorkToolDeps, UnoWorkTo
   serverInfo: { name: UNO_WORK_MCP_SERVER_NAME, version: "1.0.0" },
   instructions: MCP_INSTRUCTIONS,
   tools: UNO_WORK_TOOLS.map((tool) => {
-    const level = typeof tool.level === "function" ? null : tool.level;
+    const level = typeof tool.level === "function" ? (tool.hintLevel ?? null) : tool.level;
     return {
       name: tool.name,
       description: tool.description,

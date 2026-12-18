@@ -10,6 +10,8 @@
  * Apps & sites and `sites_list`, and past {@link MAX_REPORTS} (or at the
  * account's limit of new sites a day) the oldest report with a dead link gives
  * its slug to the new one: republishing a slug doesn't count as a new site.
+ * Reports for listed people never expire and are never recycled
+ * ({@link MAX_PEOPLE_REPORTS} caps them).
  *
  * Never throws on reading: the list is a convenience, not a source of truth.
  *
@@ -38,8 +40,9 @@ export interface ReportEntry {
   readonly createdAtMs: number;
   /**
    * Only these people open it (Uno sign-in by email), by its plain address:
-   * no password, no key link. Kept so publishing the same report again keeps
-   * the list. Absent: a private page opened by a key link.
+   * no password, no key link — as hosting confirmed at the last publish.
+   * For `sites_list` and the cap on such reports; who opens it now is
+   * hosting's answer, never this. Absent: a private page opened by a key link.
    */
   readonly people?: {
     readonly emails: ReadonlyArray<string>;
@@ -110,14 +113,6 @@ const parsePeople = (raw: unknown): Pick<ReportEntry, "people"> => {
   return emails.length > 0 || domains.length > 0 ? { people: { emails, domains } } : {};
 };
 
-/** The people of the report this chat made from the same file, if it was for listed people. */
-export const reportPeopleOf = (
-  entries: ReadonlyArray<ReportEntry>,
-  input: { readonly threadId: string; readonly source: string },
-): ReportEntry["people"] =>
-  entries.findLast((entry) => entry.threadId === input.threadId && entry.source === input.source)
-    ?.people;
-
 /** Oldest first. */
 export async function readReports(home: string): Promise<ReadonlyArray<ReportEntry>> {
   try {
@@ -160,6 +155,17 @@ export const recordReport = (home: string, entry: ReportEntry): Promise<void> =>
     await write(home, [...entries, { ...entry, title: entry.title.slice(0, TITLE_MAX) }]);
   }).catch(() => undefined);
 
+/** A report taken down (site_unpublish): off the list, so it no longer counts. */
+export const forgetReport = (home: string, slug: string): Promise<void> =>
+  inTurn(async () => {
+    const entries = await readReports(home);
+    if (!entries.some((entry) => entry.slug === slug)) return;
+    await write(
+      home,
+      entries.filter((entry) => entry.slug !== slug),
+    );
+  }).catch(() => undefined);
+
 /** A fresh link for a report we know; anything else is left alone. */
 export const refreshReportLink = (
   home: string,
@@ -176,7 +182,27 @@ export const refreshReportLink = (
   }).catch(() => undefined);
 
 const linkIsDead = (entry: ReportEntry, nowMs: number): boolean =>
-  entry.expiresAtMs !== null && entry.expiresAtMs <= nowMs;
+  entry.people === undefined && entry.expiresAtMs !== null && entry.expiresAtMs <= nowMs;
+
+/**
+ * Reports for listed people never expire (their plain address is the link),
+ * so they are never "dead" and their slug never goes to another report: that
+ * would show a new report to the old list. To keep them from piling up as
+ * sites on the account, a computer keeps at most this many; past it a new
+ * report for people is refused until one is updated or taken down.
+ */
+export const MAX_PEOPLE_REPORTS = 30;
+
+/** Why a new report for people can't go up now (too many kept), or null. */
+export const peopleReportsFull = (entries: ReadonlyArray<ReportEntry>): string | null => {
+  const kept = entries.filter((entry) => entry.people !== undefined);
+  if (kept.length < MAX_PEOPLE_REPORTS) return null;
+  const oldest = kept
+    .slice(0, 3)
+    .map((entry) => `${entry.slug} (“${entry.title}”)`)
+    .join(", ");
+  return `This computer already keeps ${kept.length} reports for listed people, and they never expire. Update one of them (publish the same file again from its chat), or take an old one down with site_unpublish — the oldest: ${oldest}. Ask the person which; then publish again.`;
+};
 
 /**
  * The slug a new report goes to, and the one to fall back on at the account's

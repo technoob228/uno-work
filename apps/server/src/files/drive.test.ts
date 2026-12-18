@@ -9,7 +9,6 @@ import {
   driveSearch,
   driveShareCreate,
   driveShareRevoke,
-  driveShareSetAccess,
   driveState,
   driveTelegramLink,
 } from "./drive.ts";
@@ -160,8 +159,9 @@ describe("Uno Drive client", () => {
     expect(bodies[2]).not.toHaveProperty("password");
   });
 
-  it("links for listed people: sends them, and refuses an open link from an older console", async () => {
+  it("links for listed people: sends them, and revokes an open link from an older console", async () => {
     const bodies: Array<Record<string, unknown>> = [];
+    const revoked: number[] = [];
     const consoleAnswer = (people: boolean) =>
       fakeConsole({
         "POST /api/v1/drive/shares": (init) => {
@@ -176,12 +176,10 @@ describe("Uno Drive client", () => {
               : {}),
           };
         },
-        "PUT /api/v1/drive/shares/9/access": (init) => ({
-          id: 9,
-          key: "a.pdf",
-          access: "people",
-          ...(JSON.parse(String(init?.body)) as Record<string, unknown>),
-        }),
+        "DELETE /api/v1/drive/shares/9": () => {
+          revoked.push(9);
+          return {};
+        },
       }).deps;
     const share = await driveShareCreate(consoleAnswer(true), {
       key: "a.pdf",
@@ -197,6 +195,8 @@ describe("Uno Drive client", () => {
     await expect(
       driveShareCreate(consoleAnswer(false), { key: "a.pdf", emails: ["ana@acme.com"] }),
     ).rejects.toThrow("can't limit");
+    // The open link the older console made is taken back, not left online.
+    expect(revoked).toEqual([9]);
     await expect(
       driveShareCreate(consoleAnswer(true), { key: "a.pdf", domains: ["gmail.com"] }),
     ).rejects.toThrow("public mail service");
@@ -208,12 +208,7 @@ describe("Uno Drive client", () => {
       }),
     ).rejects.toThrow("not both");
     expect(bodies).toHaveLength(2);
-    const changed = await driveShareSetAccess(consoleAnswer(true), {
-      id: 9,
-      emails: [],
-      domains: ["acme.com"],
-    });
-    expect(changed).toMatchObject({ access: "people", domains: ["acme.com"] });
+    expect(revoked).toEqual([9]);
   });
 
   it("explains console refusals in words", async () => {
