@@ -935,6 +935,8 @@ export interface DesktopJarvisTelemetryEntry {
   readonly loopRounds?: number;
   readonly totalMs?: number | null;
   readonly createdAt: string;
+  /** App command / dictation timings (`appCommands/voiceMetrics.ts`), no words. */
+  readonly voice?: Readonly<Record<string, unknown>>;
 }
 
 export type DesktopComputerActionResult =

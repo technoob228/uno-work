@@ -13,6 +13,7 @@
  * @module components/uno2/FluidBotView
  */
 import { MessageId } from "@t3tools/contracts";
+import { registerBrainSender } from "../../appCommands/brainBridge";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -80,6 +81,7 @@ import { humanTasksQueryKeys, useBotOnboardingActions } from "../../uno2/humanTa
 import { useAccountSharedBoard, useBotBursts, useBurstActions } from "../../uno2/sharedBoardApi";
 import { resolveDefaultBotId } from "../../uno2/sidebar2.logic";
 import type {
+  BotActivePanelContext,
   BotBurst,
   BotChoiceCard,
   BotChoiceOption,
@@ -994,6 +996,8 @@ export function FluidBotView(props: {
       readonly displayText?: string | undefined;
       readonly restoreDraftOnError?: string | undefined;
       readonly restoreQuotesOnError?: readonly ChatQuote[] | undefined;
+      /** Instead of the tab on screen (the instant layer's "already done" note). */
+      readonly activePanel?: BotActivePanelContext | null | undefined;
     },
   ): Promise<boolean> => {
     const trimmed = text.trim();
@@ -1048,13 +1052,14 @@ export function FluidBotView(props: {
       });
     };
 
+    const activePanel = options?.activePanel ?? panel.activePanel;
     try {
       const res = await sendMessage.mutateAsync({
         botId: targetBotId,
         input: {
           text: trimmed,
           ...(options?.cardId ? { card_id: options.cardId } : {}),
-          ...(panel.activePanel ? { active_panel: panel.activePanel } : {}),
+          ...(activePanel ? { active_panel: activePanel } : {}),
         },
         onDelta,
         onInterim,
@@ -1103,6 +1108,16 @@ export function FluidBotView(props: {
       restoreQuotesOnError: previousQuotes,
     });
   };
+
+  // The instant layer (voice commands, dictation's "Uno, …") speaks through this chat.
+  const dispatchRef = useRef(dispatchMessage);
+  dispatchRef.current = dispatchMessage;
+  useEffect(() => {
+    if (!botId) return;
+    return registerBrainSender(botId, (message) =>
+      dispatchRef.current(message.text, { activePanel: message.activePanel ?? null }),
+    );
+  }, [botId]);
 
   const steer = async (taskId: string, text: string) => {
     if (!botId) return;

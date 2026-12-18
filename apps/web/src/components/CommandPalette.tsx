@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
+import { NAV_PLACES, paletteAppCommands, type AppCommandId } from "@t3tools/shared/appCommands";
 import { Option } from "effect";
 import {
   ArchiveIcon,
@@ -27,9 +28,14 @@ import {
   GlobeIcon,
   HouseIcon,
   LayoutGridIcon,
+  FilePlusIcon,
   LinkIcon,
   MessageSquareIcon,
+  MicIcon,
   MonitorIcon,
+  PanelRightCloseIcon,
+  PilcrowIcon,
+  SaveIcon,
   PaletteIcon,
   SettingsIcon,
   SlidersHorizontalIcon,
@@ -62,6 +68,8 @@ import {
 } from "../environments/runtime";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useHomeLaunchers } from "./computer/useHomeLaunchers";
+import { hasAppCommandHandler, runAppCommand } from "../appCommands/commandBus";
+import { useDocumentDictationStore } from "../appCommands/documentDictationStore";
 import { useSettings } from "../hooks/useSettings";
 import { newChatEnvMode } from "../newChatDefaults";
 import { readLocalApi } from "../localApi";
@@ -366,6 +374,24 @@ function errorMessage(error: unknown): string {
   }
   return "An error occurred.";
 }
+
+const PLACE_ICONS: Readonly<Record<string, typeof SettingsIcon>> = {
+  home: HouseIcon,
+  bots: BotIcon,
+  apps: LayoutGridIcon,
+  files: FolderIcon,
+  "settings-ai": SparklesIcon,
+  "settings-computers": MonitorIcon,
+  "settings-network": GlobeIcon,
+};
+
+const COMMAND_ICONS: Partial<Record<AppCommandId, typeof SettingsIcon>> = {
+  "doc.new": FilePlusIcon,
+  "doc.dictate": MicIcon,
+  "doc.new_paragraph": PilcrowIcon,
+  "doc.mark_version": SaveIcon,
+  "panel.close": PanelRightCloseIcon,
+};
 
 export function CommandPalette({ children }: { children: ReactNode }) {
   const open = useCommandPaletteStore((store) => store.open);
@@ -1185,80 +1211,10 @@ function OpenCommandPaletteDialog() {
 
   // Uno Work 2.0: the places of the sidebar, never the v1 assistant chat.
   if (unoWorkV2) {
-    const places = [
-      {
-        id: "home",
-        to: "/",
-        title: "Home",
-        terms: ["home", "needs you", "waiting"],
-        icon: HouseIcon,
-      },
-      {
-        id: "bots",
-        to: "/bots",
-        title: "Bots",
-        terms: ["bots", "uno", "assistant", "cooper", "ask"],
-        icon: BotIcon,
-      },
-      {
-        id: "apps",
-        to: "/apps",
-        title: "Apps",
-        terms: ["apps", "sites", "store"],
-        icon: LayoutGridIcon,
-      },
-      {
-        id: "files",
-        to: "/files",
-        title: "Files",
-        terms: ["files", "drive", "folders"],
-        icon: FolderIcon,
-      },
-      {
-        id: "settings-account",
-        to: "/settings/account",
-        title: "Account",
-        terms: ["account", "plan", "balance", "settings"],
-        icon: SettingsIcon,
-      },
-      {
-        id: "settings-ai",
-        to: "/settings/ai",
-        title: "AI settings",
-        terms: ["ai", "models", "accounts", "keys", "subscriptions"],
-        icon: SparklesIcon,
-      },
-      {
-        id: "settings-computers",
-        to: "/settings/computers",
-        title: "Computers",
-        terms: ["computers", "machines", "servers", "mac", "connect"],
-        icon: MonitorIcon,
-      },
-      {
-        id: "settings-network",
-        to: "/settings/network",
-        title: "Network",
-        terms: ["network", "proxy", "clean ip", "exit", "vpn", "settings"],
-        icon: GlobeIcon,
-      },
-      {
-        id: "settings-connectors",
-        to: "/settings/connectors",
-        title: "Connectors",
-        terms: ["connectors", "gmail", "drive", "notion", "github", "mcp"],
-        icon: SettingsIcon,
-      },
-      {
-        id: "settings-app",
-        to: "/settings/app/general",
-        title: "App settings",
-        terms: ["app", "general", "keyboard", "browser", "settings"],
-        icon: SettingsIcon,
-      },
-    ] as const;
-    for (const place of places) {
-      const Icon = place.icon;
+    // One list (`@t3tools/shared/appCommands`): the same commands voice and the bot's brain use.
+    for (const place of NAV_PLACES) {
+      if (place.id === "board") continue;
+      const Icon = PLACE_ICONS[place.id] ?? SettingsIcon;
       actionItems.push({
         kind: "action",
         value: `action:go-${place.id}`,
@@ -1266,7 +1222,28 @@ function OpenCommandPaletteDialog() {
         title: place.title,
         icon: <Icon className={ITEM_ICON_CLASS} />,
         run: async () => {
-          await navigate({ to: place.to });
+          await runAppCommand("nav.open", { place: place.id }, { source: "palette", quiet: true });
+        },
+      });
+    }
+    for (const command of paletteAppCommands()) {
+      if (!hasAppCommandHandler(command.id)) continue;
+      const Icon = COMMAND_ICONS[command.id] ?? SparklesIcon;
+      actionItems.push({
+        kind: "action",
+        value: `action:app-${command.id}`,
+        searchTerms: [...(command.palette?.terms ?? [])],
+        title:
+          command.id === "doc.dictate" && useDocumentDictationStore.getState().wanted
+            ? "Stop dictation"
+            : command.title,
+        icon: <Icon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          const args =
+            command.id === "doc.dictate"
+              ? { on: !useDocumentDictationStore.getState().wanted }
+              : {};
+          await runAppCommand(command.id, args, { source: "palette" });
         },
       });
     }

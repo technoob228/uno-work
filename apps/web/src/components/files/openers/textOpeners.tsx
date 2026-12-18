@@ -423,6 +423,7 @@ function TextEditor({ source, onClose, onDirtyChange }: FileEditorProps) {
                 key={`${docId}:${buffer?.externalRevision ?? 0}:${docSwitchVersion}`}
                 ref={documentRef}
                 markdown={value}
+                docId={docId}
                 onInput={() => markDocumentDirtyPending(docId)}
                 label={`Contents of ${source.name}`}
                 autoFocus

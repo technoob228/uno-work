@@ -1,4 +1,6 @@
 import { ScreenRecordingBar } from "../screenRecording/ScreenRecordingBar";
+import { AppCommandRuntime } from "../appCommands/AppCommandRuntime";
+import { DocumentDictationHost } from "../appCommands/DocumentDictationHost";
 import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime";
 import {
@@ -342,6 +344,8 @@ function RootRouteScreens() {
         <SetupTourCoach />
         {isElectron ? <SummonMainWindowBridge /> : null}
         <WorkHotkeysBridge />
+        <AppCommandRuntime />
+        <DocumentDictationHost />
       </CommandPalette>
     </PreviewPaneProvider>
   );

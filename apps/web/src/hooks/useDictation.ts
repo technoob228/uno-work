@@ -166,6 +166,12 @@ export function useDictation(callbacks: {
   readonly onLiveStart?: (captured: DictationDraft | null) => void;
   /** Called repeatedly with combined committed + partial words while speaking. */
   readonly onLiveUpdate?: (liveText: string) => void;
+  /**
+   * The same live words, split: segments the stream has committed (after its
+   * own silence) and the words still being heard. Document dictation needs the
+   * split to tell a finished phrase from one in progress.
+   */
+  readonly onSegments?: (committed: readonly string[], partial: string) => void;
   /** Called when a live take is cancelled or ends empty so provisional text rolls back. */
   readonly onLiveCancel?: () => void;
   /**
@@ -553,6 +559,7 @@ export function useDictation(callbacks: {
             callbacksRef.current.onLiveUpdate?.(
               joinDictationSegments(take.committed, take.partial),
             );
+            callbacksRef.current.onSegments?.(take.committed, take.partial);
             break;
           }
           case "committed": {
@@ -561,6 +568,7 @@ export function useDictation(callbacks: {
             }
             take.partial = "";
             callbacksRef.current.onLiveUpdate?.(joinDictationSegments(take.committed, ""));
+            callbacksRef.current.onSegments?.(take.committed, "");
             break;
           }
           case "done": {

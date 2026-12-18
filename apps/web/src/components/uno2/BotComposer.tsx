@@ -37,6 +37,7 @@ import {
 } from "react";
 
 import { type DictationDraft, resolveDictationInsert } from "../../hooks/dictationDraft";
+import { routeSpokenPhrase } from "../../appCommands/spokenPhrase";
 import { isDictationSupported, useDictation } from "../../hooks/useDictation";
 import { appendQuotesToPrompt, type ChatQuote, quoteSummary } from "../../lib/chatQuotes";
 import { cn } from "../../lib/utils";
@@ -368,6 +369,11 @@ export function BotComposer(props: {
       });
     },
     onTranscript: (words, captured) => {
+      // "Сделай документ про…", "открой доску", "закрой панель": done now, not typed.
+      if (routeSpokenPhrase(words, { source: "voice", botId: props.botId ?? null, phraseAt: performance.now() })) {
+        takeHotkeyAutoSendRef.current();
+        return;
+      }
       const result = resolveDictationInsert(captured, captureDictationDraft(), words);
       if (result.kind !== "insert") return;
       const current = draftRef.current;

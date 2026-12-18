@@ -637,6 +637,22 @@ export function updateDocumentDraft(docId: string, content: string): void {
 }
 
 /**
+ * A whole-text result of block operations (`documentOps.ts`) made by the app
+ * itself (voice, the brain), not typed in the editor: same as a draft change,
+ * and an uncontrolled editor on screen reloads from it (`externalRevision`)
+ * since its DOM no longer reads as the document. Returns the new revision.
+ */
+export function applyDocumentEdit(docId: string, content: string): number {
+  const prev = getEntry(docId);
+  if (!prev) return -1;
+  updateDocumentDraft(docId, content);
+  const updated = getEntry(docId);
+  if (!updated) return -1;
+  setEntry(docId, { ...updated, externalRevision: updated.externalRevision + 1 });
+  return updated.revision;
+}
+
+/**
  * Synchronously pull the latest text from a registered uncontrolled editor snapshot,
  * update the in-memory store, and mirror it to `draftJournal`.
  */

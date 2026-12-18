@@ -541,6 +541,7 @@ export function BotDocNativeBody({
                   key={`${bufferKey}:${buffer?.externalRevision ?? 0}`}
                   ref={editorRef}
                   markdown={liveContent}
+                  docId={bufferKey}
                   onInput={() => markDocumentDirtyPending(bufferKey)}
                   label={`Contents of ${file.name}`}
                   className="px-5 py-4 focus:outline-none"
