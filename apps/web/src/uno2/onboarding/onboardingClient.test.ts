@@ -214,6 +214,38 @@ describe("Onboarding client & contract", () => {
     resetUnsupportedScanEnvironmentsForTests();
   });
 
+  it("sends canonical include_cli_history and include_projects consent flags to the scanner", async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const fetchEnvJson = vi.fn(async (req: { readonly body?: unknown }) => {
+      capturedBodies.push((req.body ?? {}) as Record<string, unknown>);
+      return SAMPLE_MANIFEST;
+    }) as unknown as NonNullable<Parameters<typeof scanAuthorizedEnvironments>[2]>["fetchEnvJson"];
+    const target = {
+      id: "mac-1",
+      environmentId: "env-mac" as EnvironmentId,
+      label: "Mikhail MacBook",
+      kind: "mac" as const,
+    };
+
+    await scanAuthorizedEnvironments(
+      [target],
+      { read_cli_history: false, scan_projects: true },
+      fetchEnvJson ? { fetchEnvJson } : {},
+    );
+
+    expect(capturedBodies).toHaveLength(1);
+    expect(capturedBodies[0]).toMatchObject({
+      consent: true,
+      include_cli_history: false,
+      include_projects: true,
+      environment_id: "mac-1",
+      environment_label: "Mikhail MacBook",
+      environment_kind: "mac",
+    });
+    expect(capturedBodies[0]).not.toHaveProperty("read_cli_history");
+    expect(capturedBodies[0]).not.toHaveProperty("scan_projects");
+  });
+
   it("detects missing subscriptions only for providers with >= 5 sessions not connected", () => {
     const nudges = detectMissingAiSuggestions([SAMPLE_MANIFEST], new Set(["claude"]));
     // Claude is connected, Antigravity has only 3 sessions, Codex has 42 and isn't connected

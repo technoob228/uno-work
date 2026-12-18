@@ -22,6 +22,7 @@ import {
   type OnboardingProposalV1,
   type OnboardingScanConsent,
   type OnboardingScanManifestV1,
+  type OnboardingScanRequestV1,
   type OnboardingSynthesizeRequestV1,
   type OnboardingSynthesizeSseEvent,
   type RegisterSshComputerInput,
@@ -262,18 +263,19 @@ export async function scanEnvironmentForOnboarding(
   }
   const fetchJson = deps.fetchEnvJson ?? environmentFetchJson;
   try {
+    const body: OnboardingScanRequestV1 = {
+      consent: true,
+      include_cli_history: consent.read_cli_history,
+      include_projects: consent.scan_projects,
+      environment_id: target.id,
+      environment_label: target.label,
+      environment_kind: target.kind,
+    };
     const raw = await fetchJson<unknown>({
       environmentId: target.environmentId,
       pathname: "/api/manager/onboarding/scan",
       method: "POST",
-      body: {
-        consent: true,
-        read_cli_history: consent.read_cli_history,
-        scan_projects: consent.scan_projects,
-        environment_id: target.id,
-        environment_label: target.label,
-        environment_kind: target.kind,
-      },
+      body,
     });
     if (isValidScanManifest(raw)) return raw;
     if (raw && typeof raw === "object" && "manifest" in raw) {

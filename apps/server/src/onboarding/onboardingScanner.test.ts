@@ -264,4 +264,63 @@ describe("runOnboardingScan", () => {
       throw new Error("Expected OnboardingScanManifestV1");
     }
   });
+
+  it("honors both canonical (include_*) and legacy (read_cli_history/scan_projects) consent flags", async () => {
+    const fakeHome = await fsp.mkdtemp(path.join(os.tmpdir(), "onb-scan-consent-"));
+    tempDirs.push(fakeHome);
+
+    const repoDir = path.join(fakeHome, "projects", "beta-app");
+    await fsp.mkdir(repoDir, { recursive: true });
+    await fsp.writeFile(path.join(repoDir, "README.md"), "# Beta App\n");
+    await fsp.writeFile(path.join(repoDir, "package.json"), '{"name":"beta-app"}\n');
+    initGitRepo(repoDir, "https://github.com/uno-hq/beta-app.git", "feat: init beta-app");
+
+    const claudeDir = path.join(fakeHome, ".claude", "projects", "-beta-app");
+    await fsp.mkdir(claudeDir, { recursive: true });
+    const claudeUuid = "44444444-2222-4333-8444-555555555555";
+    await fsp.writeFile(
+      path.join(claudeDir, `${claudeUuid}.jsonl`),
+      `${JSON.stringify({
+        type: "user",
+        sessionId: claudeUuid,
+        uuid: "u-1",
+        cwd: repoDir,
+        timestamp: new Date().toISOString(),
+        message: { role: "user", content: "Inspect beta-app consent flags" },
+      })}\n`,
+    );
+
+    const canonicalNoHistory = await handleOnboardingScanPayload(
+      { consent: true, include_cli_history: false, include_projects: true },
+      { environmentId: "env-1", environmentLabel: "Mac", homeDir: fakeHome, env: {} },
+    );
+    expect(canonicalNoHistory.status).toBe(200);
+    if (!("schema_version" in canonicalNoHistory.body)) {
+      throw new Error("Expected OnboardingScanManifestV1");
+    }
+    expect(canonicalNoHistory.body.recent_sessions).toEqual([]);
+    expect(canonicalNoHistory.body.projects.map((p) => p.slug)).toEqual(["beta-app"]);
+
+    const legacyNoHistory = await handleOnboardingScanPayload(
+      { consent: true, read_cli_history: false, scan_projects: true },
+      { environmentId: "env-1", environmentLabel: "Mac", homeDir: fakeHome, env: {} },
+    );
+    expect(legacyNoHistory.status).toBe(200);
+    if (!("schema_version" in legacyNoHistory.body)) {
+      throw new Error("Expected OnboardingScanManifestV1");
+    }
+    expect(legacyNoHistory.body.recent_sessions).toEqual([]);
+    expect(legacyNoHistory.body.projects.map((p) => p.slug)).toEqual(["beta-app"]);
+
+    const legacyNoProjects = await handleOnboardingScanPayload(
+      { consent: true, read_cli_history: true, scan_projects: false },
+      { environmentId: "env-1", environmentLabel: "Mac", homeDir: fakeHome, env: {} },
+    );
+    expect(legacyNoProjects.status).toBe(200);
+    if (!("schema_version" in legacyNoProjects.body)) {
+      throw new Error("Expected OnboardingScanManifestV1");
+    }
+    expect(legacyNoProjects.body.recent_sessions).toHaveLength(1);
+    expect(legacyNoProjects.body.projects).toEqual([]);
+  });
 });

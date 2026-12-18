@@ -50,10 +50,23 @@ function optionalTrimmedString(value: unknown, maxLen = 120): string | null {
   return trimmed.length > 0 ? trimmed.slice(0, maxLen) : null;
 }
 
+function readConsentFlag(
+  body: Record<string, unknown>,
+  canonicalKey: string,
+  legacyKey: string,
+): boolean {
+  if (typeof body[canonicalKey] === "boolean") return body[canonicalKey];
+  if (typeof body[legacyKey] === "boolean") return body[legacyKey];
+  return true;
+}
+
 export interface OnboardingScanRequestInput {
   readonly consent: unknown;
   readonly include_cli_history?: unknown;
   readonly include_projects?: unknown;
+  /** Legacy client aliases kept for backwards compatibility. */
+  readonly read_cli_history?: unknown;
+  readonly scan_projects?: unknown;
   readonly environment_id?: unknown;
   readonly environment_label?: unknown;
   readonly environment_kind?: unknown;
@@ -86,8 +99,8 @@ export async function handleOnboardingScanPayload(
   const environmentLabel =
     optionalTrimmedString(body["environment_label"], 120) ?? defaults.environmentLabel;
   const environmentKind = detectEnvironmentKind(body["environment_kind"]);
-  const includeCliHistory = body["include_cli_history"] !== false;
-  const includeProjects = body["include_projects"] !== false;
+  const includeCliHistory = readConsentFlag(body, "include_cli_history", "read_cli_history");
+  const includeProjects = readConsentFlag(body, "include_projects", "scan_projects");
 
   const manifest = await runOnboardingScan({
     environmentId,

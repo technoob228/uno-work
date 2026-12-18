@@ -77,6 +77,15 @@ export interface OnboardingScanConsent {
   readonly scan_projects: boolean;
 }
 
+export interface OnboardingScanRequestV1 {
+  readonly consent: true;
+  readonly include_cli_history: boolean;
+  readonly include_projects: boolean;
+  readonly environment_id: string;
+  readonly environment_label: string;
+  readonly environment_kind: OnboardingEnvironmentKind;
+}
+
 // ── Parallel Interactive Quiz (Step 4) ───────────────────────────────────────
 
 export type MorningBriefTimeOption = "08:00" | "09:00" | "10:00" | "off";
