@@ -331,6 +331,7 @@ function ProposedBotCard(props: {
 export function formatScannedComputersLine(
   manifests: readonly OnboardingScanManifestV1[],
   skippedProjectNames: readonly string[] = [],
+  skippedBotNames: readonly string[] = [],
 ): string {
   const labels: string[] = [];
   const seen = new Set<string>();
@@ -341,12 +342,18 @@ export function formatScannedComputersLine(
     seen.add(label);
     labels.push(label);
   }
-  const base =
-    labels.length > 0 ? `Scanned from ${labels.join(", ")}` : "Built from your answers";
+  const parts = [
+    labels.length > 0 ? `Scanned from ${labels.join(", ")}` : "Built from your answers",
+  ];
+  const skippedBots = skippedBotNames.map((n) => n.trim()).filter(Boolean);
+  if (skippedBots.length > 0) {
+    parts.push(`Kept existing ${skippedBots.join(", ")}`);
+  }
   const skipped = skippedProjectNames.map((n) => n.trim()).filter(Boolean);
-  return skipped.length > 0
-    ? `${base} · Sync skipped for ${skipped.join(", ")}`
-    : base;
+  if (skipped.length > 0) {
+    parts.push(`Sync skipped for ${skipped.join(", ")}`);
+  }
+  return parts.join(" · ");
 }
 
 export function StepReviewLaunch(props: {
@@ -354,12 +361,14 @@ export function StepReviewLaunch(props: {
   readonly selections: OnboardingReviewSelections;
   readonly manifests: readonly OnboardingScanManifestV1[];
   readonly unavailableSyncProjects?: readonly string[];
+  readonly skippedBotNames?: readonly string[];
   readonly accountSetup: AiSetup;
   readonly aiPlans: readonly YourAiPlan[];
   readonly shortcutConflicts: Readonly<Record<string, readonly string[]>>;
   readonly showDesktopShortcuts?: boolean;
   readonly launching: boolean;
   readonly applyProgress: OnboardingApplyProgress | null;
+  readonly applyError?: string | null;
   readonly onUpdateBot: (tempId: string, patch: Partial<OnboardingBotReviewOverride>) => void;
   readonly onPickBotModel: (tempId: string, pick: AiPick | null) => void;
   readonly onToggleProject: (slug: string, enabled: boolean) => void;
@@ -385,38 +394,56 @@ export function StepReviewLaunch(props: {
   return (
     <div className="flex flex-col gap-6" data-testid="onboarding-step-review">
       {/* Sticky Top Summary Bar */}
-      <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/95 px-4 py-3 backdrop-blur-sm">
-        <div className="min-w-0">
-          <div className="text-sm font-semibold text-foreground" data-testid="review-summary-title">
-            1 main + {specialistCount}{" "}
-            {specialistCount === 1 ? "specialist bot" : "specialist bots"}
-            {props.proposal.projects.length > 0
-              ? ` · ${includedProjectsCount} ${includedProjectsCount === 1 ? "project" : "projects"}`
-              : ""}
+      <div className="sticky top-0 z-10 flex flex-col gap-2.5 rounded-xl border border-border bg-card/95 px-4 py-3 backdrop-blur-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-foreground" data-testid="review-summary-title">
+              1 main + {specialistCount}{" "}
+              {specialistCount === 1 ? "specialist bot" : "specialist bots"}
+              {props.proposal.projects.length > 0
+                ? ` · ${includedProjectsCount} ${includedProjectsCount === 1 ? "project" : "projects"}`
+                : ""}
+            </div>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {props.launching && props.applyProgress
+                ? `${props.applyProgress.label} (${props.applyProgress.completedSteps}/${props.applyProgress.totalSteps})`
+                : "These are normal settings. You can change any bot or widget later."}
+            </p>
+            <p className="mt-0.5 text-2xs text-muted-foreground" data-testid="review-scanned-computers">
+              {formatScannedComputersLine(
+                props.manifests,
+                props.unavailableSyncProjects,
+                props.skippedBotNames,
+              )}
+            </p>
           </div>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {props.launching && props.applyProgress
-              ? `${props.applyProgress.label} (${props.applyProgress.completedSteps}/${props.applyProgress.totalSteps})`
-              : "These are normal settings. You can change any bot or widget later."}
-          </p>
-          <p className="mt-0.5 text-2xs text-muted-foreground" data-testid="review-scanned-computers">
-            {formatScannedComputersLine(props.manifests, props.unavailableSyncProjects)}
-          </p>
+          <div className="flex items-center gap-2">
+            <TextAction onClick={() => setAuditOpen(true)} data-testid="review-open-audit">
+              <EyeIcon />
+              What was read
+            </TextAction>
+            <PrimaryButton
+              disabled={props.launching}
+              onClick={props.onLaunch}
+              data-testid="onboarding-launch-workspace"
+            >
+              <RocketIcon />
+              {props.launching ? "Launching…" : "Launch workspace"}
+            </PrimaryButton>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <TextAction onClick={() => setAuditOpen(true)} data-testid="review-open-audit">
-            <EyeIcon />
-            What was read
-          </TextAction>
-          <PrimaryButton
-            disabled={props.launching}
-            onClick={props.onLaunch}
-            data-testid="onboarding-launch-workspace"
+        {props.applyError && !props.launching ? (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 text-xs text-muted-foreground"
+            role="status"
+            data-testid="review-apply-error"
           >
-            <RocketIcon />
-            {props.launching ? "Launching…" : "Launch workspace"}
-          </PrimaryButton>
-        </div>
+            <span>{props.applyError}</span>
+            <QuietButton onClick={props.onLaunch} data-testid="review-apply-retry">
+              Retry
+            </QuietButton>
+          </div>
+        ) : null}
       </div>
 
       {/* Bot Cards */}

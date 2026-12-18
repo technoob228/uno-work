@@ -365,5 +365,49 @@ describe("Canonical Onboarding v2 UI", () => {
     };
     expect(() => formatScannedComputersLine([brokenManifest, MANIFEST])).not.toThrow();
     expect(formatScannedComputersLine([brokenManifest, MANIFEST])).toBe("Scanned from Mikhail Mac");
+    expect(formatScannedComputersLine([MANIFEST], [], ["Uno"])).toBe(
+      "Scanned from Mikhail Mac · Kept existing Uno",
+    );
+  });
+
+  it("shows one calm inline error line with a Retry button when apply or read fails", () => {
+    const quiz = createDefaultQuizAnswers();
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [MANIFEST],
+      quiz,
+      connected_ai_sources: [],
+      connected_environments: [{ id: "mac-1", label: "Mikhail Mac", kind: "mac" }],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+    const selections = buildInitialReviewSelections(proposal);
+    const setup = autoSetup([], DEFAULT_ACCOUNT_AI_PREFS);
+
+    const html = renderWithQuery(
+      <StepReviewLaunch
+        proposal={proposal}
+        selections={selections}
+        manifests={[MANIFEST]}
+        accountSetup={setup}
+        aiPlans={[]}
+        shortcutConflicts={{}}
+        launching={false}
+        applyProgress={null}
+        applyError="Couldn't load your bots. Try again."
+        onUpdateBot={() => undefined}
+        onPickBotModel={() => undefined}
+        onToggleProject={() => undefined}
+        onToggleWidget={() => undefined}
+        onTogglePin={() => undefined}
+        onLaunch={() => undefined}
+      />,
+    );
+
+    expect(html).toContain('data-testid="review-apply-error"');
+    expect(html).toContain('data-testid="review-apply-retry"');
+    expect(html).toContain("Couldn&#x27;t load your bots. Try again.");
+    expect(html).toContain("Retry");
+    expect(html).not.toMatch(SIDE_STRIPE_RE);
+    expect(html).not.toMatch(CYRILLIC_RE);
   });
 });

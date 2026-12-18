@@ -20,9 +20,7 @@ import { aiHoursSummary } from "../../../account/aiHours";
 import { useFeatureFlag } from "../../../hooks/useFeatureFlags";
 import { useUpdateSettings } from "../../../hooks/useSettings";
 import { cn, newCommandId, newProjectId } from "../../../lib/utils";
-import { useSavedEnvironmentRuntimeStore } from "../../../environments/runtime";
 import { readEnvironmentApi } from "../../../environmentApi";
-import { useServerConfig } from "../../../rpc/serverState";
 import { selectProjectsAcrossEnvironments, useStore } from "../../../store";
 import { useVisibleComputers } from "../../../uno2/baseHosts";
 import type { ConnectedComputer } from "../../../uno2/types";
@@ -53,7 +51,6 @@ import { SUMMON_STATE_QUERY_KEY, useSummonShortcuts } from "../../../uno2/useSum
 import { uno2QueryKeys, useFluidBots, useWorkConnectors } from "../../../uno2/useUno2Data";
 import { UnoIcon } from "../../Icons";
 import { accountReachable, balanceQuery, subscriptionQuery } from "../../myuno/myUnoQueries";
-import { toastManager } from "../../ui/toast";
 import { PrimaryButton, QuietButton, TextAction } from "../../uno2/uno2Layout";
 import { StepAutoSetup } from "./StepAutoSetup";
 import { StepConnectAi } from "./StepConnectAi";
@@ -102,7 +99,6 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
     [summon.state?.shortcuts],
   );
   const storeProjects = useStore(useShallow(selectProjectsAcrossEnvironments));
-  const primaryServerConfig = useServerConfig();
 
   const hours = aiHoursSummary({ subscription, balance });
   const unoAiReady = Boolean(
@@ -136,6 +132,8 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
   const wizard = useOnboardingWizard({ connectedFamilies, occupiedShortcuts });
   const [launching, setLaunching] = useState(false);
   const [applyProgress, setApplyProgress] = useState<OnboardingApplyProgress | null>(null);
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const [skippedBotNames, setSkippedBotNames] = useState<readonly string[]>([]);
 
   const selectedScanEnvIds = useMemo(
     () =>
@@ -234,20 +232,12 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
   const handleLaunch = useCallback(async () => {
     if (!wizard.proposal || !wizard.selections || launching) return;
     setLaunching(true);
+    setApplyError(null);
     try {
-      const runtimeHomeDirs = new Map<EnvironmentId, string>();
-      if (primaryServerConfig?.environment.environmentId && primaryServerConfig.cwd) {
-        runtimeHomeDirs.set(primaryServerConfig.environment.environmentId, primaryServerConfig.cwd);
-      }
-      for (const [envId, runtime] of Object.entries(useSavedEnvironmentRuntimeStore.getState().byId)) {
-        const cwd = runtime?.serverConfig?.cwd;
-        if (cwd) runtimeHomeDirs.set(envId as EnvironmentId, cwd);
-      }
       const projectSyncDeps = createOnboardingProjectSyncDeps({
         storeProjects,
         computers,
         manifests: wizard.manifests,
-        runtimeHomeDirs,
         readEnvApi: readEnvironmentApi,
         createProjectId: newProjectId,
         createCommandId: newCommandId,
@@ -288,8 +278,14 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
         },
       });
 
+      setSkippedBotNames(result.skippedBots);
       await queryClient.invalidateQueries({ queryKey: uno2QueryKeys.bots });
       await queryClient.invalidateQueries({ queryKey: SUMMON_STATE_QUERY_KEY });
+
+      if (!result.completed) {
+        setApplyError("Some setup steps didn't finish. Retry to complete setup.");
+        return;
+      }
 
       void navigate({
         to: "/bots/$botId",
@@ -298,11 +294,11 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
         replace: true,
       });
     } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: "Couldn't launch the workspace",
-        description: error instanceof Error ? error.message : String(error),
-      });
+      setApplyError(
+        error instanceof Error && error.message.trim()
+          ? error.message
+          : "Couldn't launch your workspace. Try again.",
+      );
     } finally {
       setLaunching(false);
     }
@@ -312,7 +308,6 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
     computers,
     launching,
     navigate,
-    primaryServerConfig,
     proactivityEnabled,
     queryClient,
     rerun,
@@ -453,11 +448,13 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
               selections={wizard.selections}
               manifests={wizard.manifests}
               unavailableSyncProjects={unavailableSyncProjects}
+              skippedBotNames={skippedBotNames}
               accountSetup={aiAccount.setup}
               aiPlans={aiAccount.plans}
               shortcutConflicts={wizard.shortcutConflicts}
               launching={launching}
               applyProgress={applyProgress}
+              applyError={applyError}
               onUpdateBot={wizard.updateBotOverride}
               onPickBotModel={wizard.setBotModelPick}
               onToggleProject={wizard.toggleProjectAutoUnigit}
