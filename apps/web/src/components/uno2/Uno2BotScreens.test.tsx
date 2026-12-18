@@ -50,6 +50,7 @@ const { ActiveTasksBar, TraceSteps, summarizeTaskBar, traceStepTitle } =
   await import("./BotTaskTrace");
 const { BotMemoryList, memoryScopeLabel, sortMemoryScopes } = await import("./BotMemoryDrawer");
 const { BotMessageContent } = await import("./BotMessageContent");
+const { BotOnboardingSetupCard } = await import("./BotOnboardingSetupCard");
 const { composeMessageWithAttachments, isAttachableTextFile, starterPromptsFor } =
   await import("./BotComposer");
 
@@ -621,5 +622,31 @@ describe("Composer and import", () => {
       starterPromptsFor({ id: "seersite", name: "Seersite", projects: ["seersite"] }),
     ).toContain("Summarize what changed in seersite this week");
     expect(starterPromptsFor({ id: "uno", name: "Uno", projects: [] })[0]).toContain("Remind me");
+  });
+});
+
+describe("BotOnboardingSetupCard", () => {
+  const card = (bot: Parameters<typeof BotOnboardingSetupCard>[0]["bot"]) => (
+    <BotOnboardingSetupCard bot={bot} onSkip={() => {}} onOpenSettings={() => {}} />
+  );
+
+  it("is the full card before the person writes", async () => {
+    const { bots, queryClient } = await seededClient();
+    const bot = bots[0]!;
+    queryClient.setQueryData(uno2QueryKeys.botStream(bot.id), { messages: [], active_tasks: [] });
+    const html = render(queryClient, card(bot));
+    expect(html).toContain('data-testid="bot-onboarding-setup-card"');
+  });
+
+  it("folds to one line once the person talks to the bot (night QA 18.12)", async () => {
+    const { bots, queryClient } = await seededClient();
+    const bot = bots[0]!;
+    queryClient.setQueryData(uno2QueryKeys.botStream(bot.id), {
+      messages: [{ id: "m1", sender: "user", text: "hi" }],
+      active_tasks: [],
+    });
+    const html = render(queryClient, card(bot));
+    expect(html).toContain('data-testid="bot-onboarding-setup-card-folded"');
+    expect(html).not.toContain('data-testid="bot-onboarding-setup-card"');
   });
 });
