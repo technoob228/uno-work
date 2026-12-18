@@ -12,7 +12,7 @@
 import { appCommandSpec } from "@t3tools/shared/appCommands";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
-import { toastManager } from "../components/ui/toast";
+import { showCommandToast } from "./commandToast";
 import {
   activeLiveDocument,
   caretContext,
@@ -81,7 +81,12 @@ export function DocumentDictationHost() {
     if (!doc) {
       if (actions.some((action) => action.type !== "draft")) {
         useDocumentDictationStore.getState().setWanted(false);
-        toastManager.add({ type: "info", title: "Dictation stopped: the document closed" });
+        showCommandToast({
+          title: "Dictation stopped: the document closed",
+          tone: "info",
+          action: null,
+          timeoutMs: 5000,
+        });
       }
       return;
     }
@@ -282,7 +287,12 @@ export function DocumentDictationHost() {
       }
       useDocumentDictationStore.getState().setWanted(false);
       useDocumentDictationStore.getState().setError(message);
-      toastManager.add({ type: "error", title: "Dictation stopped", description: message });
+      showCommandToast({
+        title: `Dictation stopped: ${message}`,
+        tone: "error",
+        action: null,
+        timeoutMs: 5000,
+      });
     },
   });
 

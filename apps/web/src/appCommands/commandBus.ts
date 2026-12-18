@@ -13,7 +13,7 @@
  * @module appCommands/commandBus
  */
 import { appendActionJournal } from "../components/uno2/jarvisContract";
-import { toastManager } from "../components/ui/toast";
+import { showCommandToast } from "./commandToast";
 import type { BotActivePanelContext } from "../uno2/types";
 import { type AppCommandId, appCommandSpec } from "@t3tools/shared/appCommands";
 import { recordVoiceMetric } from "./voiceMetrics";
@@ -80,7 +80,6 @@ const MAX_UNDO = 50;
 const undoStack: UndoEntry[] = [];
 const redoStack: UndoEntry[] = [];
 export const UNDO_TOAST_MS = 5_000;
-let lastToastId: string | null = null;
 
 function now(): number {
   return typeof performance === "undefined" ? Date.now() : performance.now();
@@ -137,20 +136,7 @@ export function currentAppCommandBot(): string | null {
 }
 
 function showToast(title: string, action: { label: string; run: () => void } | null): void {
-  if (lastToastId) toastManager.close(lastToastId);
-  lastToastId = toastManager.add({
-    type: "success",
-    title,
-    timeout: UNDO_TOAST_MS,
-    ...(action
-      ? {
-          actionProps: {
-            children: action.label,
-            onClick: () => action.run(),
-          },
-        }
-      : {}),
-  });
+  showCommandToast({ title, tone: "done", action, timeoutMs: UNDO_TOAST_MS });
 }
 
 async function runUndo(context: AppCommandContext, asText: boolean): Promise<AppCommandOutcome> {
@@ -160,7 +146,9 @@ async function runUndo(context: AppCommandContext, asText: boolean): Promise<App
     // The document moved on since: undoing would take newer words with it.
     undoStack.length = 0;
     const reason = `Can't undo ${entry.summary}: the document changed since`;
-    if (!context.quiet) toastManager.add({ type: "info", title: reason, timeout: UNDO_TOAST_MS });
+    if (!context.quiet) {
+      showCommandToast({ title: reason, tone: "info", action: null, timeoutMs: UNDO_TOAST_MS });
+    }
     return { ok: false, reason };
   }
   undoStack.pop();
@@ -294,7 +282,12 @@ export async function runAppCommand(
       );
     }
   } else if (context.source === "palette" || context.source === "button") {
-    toastManager.add({ type: "error", title: outcome.reason });
+    showCommandToast({
+      title: outcome.reason,
+      tone: "error",
+      action: null,
+      timeoutMs: UNDO_TOAST_MS,
+    });
   }
   notify();
   return { outcome, appliedMs };
@@ -306,5 +299,4 @@ export function __resetAppCommandBusForTests(): void {
   undoStack.length = 0;
   redoStack.length = 0;
   currentBotId = null;
-  lastToastId = null;
 }

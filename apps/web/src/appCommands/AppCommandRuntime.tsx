@@ -41,6 +41,7 @@ import {
   setCurrentAppCommandBot,
 } from "./commandBus";
 import { useDocumentDictationStore } from "./documentDictationStore";
+import { CommandToastHost } from "./commandToast";
 import { answerPillCommand, setGrammarContextProvider } from "./spokenPhrase";
 
 function lastBotId(): string | null {
@@ -354,5 +355,6 @@ export function AppCommandRuntime() {
   );
   useEffect(() => (hasLiveDocument ? registerDocumentCommands() : undefined), [hasLiveDocument]);
 
-  return null;
+  // "Done: … · Undo" at the top centre, clear of the document panel.
+  return <CommandToastHost />;
 }

@@ -109,6 +109,8 @@ interface FailedClip extends RecordedAudioClip {
 }
 
 interface ActiveLiveTake {
+  /** The language hint the stream was opened with (an empty take is tried again without it). */
+  languageHint?: string;
   readonly sessionId: string;
   readonly seq: number;
   readonly capture: PcmDictationCapture;
@@ -377,6 +379,31 @@ export function useDictation(callbacks: {
         } catch {
           // Never block transcription if raw persistence hook throws.
         }
+        // Heard nothing with the language hint, though there was a voice: an English
+        // phrase after Russian takes. Once more without the hint, silently.
+        if (take.languageHint && api) {
+          const text = await api.server
+            .transcribeAudio({
+              audioBase64: rawClip.audioBase64,
+              mimeType: rawClip.mimeType,
+              fileName: rawClip.fileName,
+            })
+            .then((result) => stripPhantomLines(result.text).trim())
+            .catch(() => "");
+          if (take.cancelled || startSeqRef.current !== take.seq) {
+            busyRef.current = false;
+            setState("idle");
+            return;
+          }
+          if (text.length > 0) {
+            busyRef.current = false;
+            setState("idle");
+            keepFailed(null);
+            rememberDictationLanguage(text);
+            callbacksRef.current.onTranscript(text, take.capturedAtStart);
+            return;
+          }
+        }
         if (callbacksRef.current.onAudioClip) {
           try {
             const handledDirectly = await callbacksRef.current.onAudioClip(rawClip);
@@ -405,7 +432,7 @@ export function useDictation(callbacks: {
         );
       }
     },
-    [finishLiveTake, notifyRecordedClipFromPcm, transcribe],
+    [finishLiveTake, keepFailed, notifyRecordedClipFromPcm, transcribe],
   );
 
   const start = useCallback(async () => {
@@ -605,6 +632,7 @@ export function useDictation(callbacks: {
 
       // A language hint helps short phrases; without one the model detects.
       const language = callbacksRef.current.language?.trim() || resolveDictationLanguageHint();
+      if (language) take.languageHint = language;
       take.streamPromise = api.server
         .streamTranscribeAudio(
           {
