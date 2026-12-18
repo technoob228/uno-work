@@ -24,8 +24,7 @@ describe("matchExactCommand — Russian", () => {
     ["Сделай документ про январский запуск.", "doc.new", { title: "Январский запуск" }],
     ["Новый документ", "doc.new", {}],
     ["Заголовок: цели на январь.", "doc.heading", { text: "Цели на январь", level: 2 }],
-    ["Заголовок, цели на январь", "doc.heading", { text: "Цели на январь", level: 2 }],
-    ["Подзаголовок риски", "doc.heading", { text: "Риски", level: 3 }],
+    ["Подзаголовок — риски", "doc.heading", { text: "Риски", level: 3 }],
     ["Новый абзац.", "doc.new_paragraph", {}],
     ["Удали последнее предложение", "doc.delete_last", { unit: "sentence" }],
     ["удали последнее слово!", "doc.delete_last", { unit: "word" }],
@@ -174,6 +173,36 @@ describe("registry", () => {
   it("spoken urls", () => {
     expect(spokenUrl("gmail точка com")).toBe("https://gmail.com/");
     expect(spokenUrl("почту")).toBeNull();
+    // A file name is never a site (https://readme.md/ is somebody's real domain).
+    expect(spokenUrl("readme.md")).toBeNull();
+    expect(spokenUrl("index.html")).toBeNull();
+    expect(spokenUrl("package.json")).toBeNull();
+    expect(spokenUrl("plan.md")).toBeNull();
+    expect(spokenUrl("uno.place")).toBe("https://uno.place/");
+    expect(spokenUrl("https://example.md")).toBe("https://example.md/");
+  });
+
+  it("«открой README.md» opens the document or goes to the brain, never a site", () => {
+    expect(matchExactCommand("Открой README.md", {})).toBeNull();
+    expect(matchExactCommand("open package.json", {})).toBeNull();
+    expect(matchExactCommand("Открой index.html", {})).toBeNull();
+    expect(
+      matchExactCommand("открой plan.md", { recentDocs: [{ id: "p1", title: "plan.md" }] }),
+    ).toEqual({ id: "doc.open", args: { doc: "p1" } });
+  });
+
+  it("outside dictation a heading needs a colon, a full stop or a dash after the keyword", () => {
+    expect(matchExactCommand("Заголовок придумай для статьи про кофе", {})).toBeNull();
+    expect(matchExactCommand("Title ideas for my post", {})).toBeNull();
+    expect(matchExactCommand("Heading. January goals.", {})?.id).toBe("doc.heading");
+    // Dictating: the pause before the words decides (the planner), not the punctuation.
+    expect(matchExactCommand("Подзаголовок риски", { dictating: true })).toEqual({
+      id: "doc.heading",
+      args: { text: "Риски", level: 3 },
+    });
+    expect(
+      classifyDictationPhrase("Заголовок, цели на январь", { pauseAfterMs: 600 }),
+    ).toMatchObject({ kind: "command", command: { id: "doc.heading" } });
   });
 
   it('"Сохрани её" saves (live run 18.12)', () => {

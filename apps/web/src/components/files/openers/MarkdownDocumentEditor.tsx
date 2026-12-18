@@ -349,6 +349,7 @@ export function MarkdownDocumentEditor(props: {
   // Voice edits this document through the live registry; it calls back here.
   const liveChangedRef = useRef<() => void>(() => undefined);
   const noteCaretRef = useRef<() => void>(() => undefined);
+  const useForVoiceRef = useRef<() => void>(() => undefined);
   const [isEmpty, setIsEmpty] = useState(() => frozenBody.trim().length === 0);
 
   // Warm the lazy Turndown serializer in the background so autosave / flush is instant.
@@ -427,12 +428,15 @@ export function MarkdownDocumentEditor(props: {
       title: props.label,
       root,
       changed: () => liveChangedRef.current(),
+      focused: props.autoFocus === true,
     });
     noteCaretRef.current = live.noteCaret;
+    useForVoiceRef.current = live.use;
 
     return () => {
       live.unregister();
       noteCaretRef.current = () => undefined;
+      useForVoiceRef.current = () => undefined;
       observerRef.current?.disconnect();
       observerRef.current = null;
     };
@@ -570,6 +574,7 @@ export function MarkdownDocumentEditor(props: {
   const toggleDictation = useCallback(() => {
     // This document is the one voice writes into.
     noteCaretRef.current();
+    useForVoiceRef.current();
     void runAppCommand(
       "doc.dictate",
       { on: !useDocumentDictationStore.getState().wanted },

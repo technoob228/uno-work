@@ -1138,7 +1138,14 @@ export interface DesktopSummonBridge {
   onShowVisualInMain?: (listener: (payload: DesktopSummonVisualPayload) => void) => () => void;
   /** Main window listener: run an exact command from the Quick Bar and answer with its result. */
   onAppCommand?: (
-    listener: (request: DesktopAppCommandRequest) => Promise<DesktopAppCommandResult>,
+    listener: (
+      request: DesktopAppCommandRequest,
+      /**
+       * Call before running: true = the pill now waits for this window and will not give
+       * the phrase to the brain; false = too late, the pill gave up — do not run it.
+       */
+      accept: () => boolean,
+    ) => Promise<DesktopAppCommandResult>,
   ) => () => void;
   /** Main window listener: the Quick Bar sent a message to a bot (refresh stream). */
   onBotUpdated: (listener: (botId: string) => void) => () => void;

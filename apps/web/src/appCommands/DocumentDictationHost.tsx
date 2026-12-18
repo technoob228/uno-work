@@ -309,7 +309,13 @@ export function DocumentDictationHost() {
       void current.start();
     } else if (!wanted && current.state === "recording") {
       store.setPhase("finishing");
-      current.stop();
+      if (store.discardTake) {
+        // Cancelled: the words still being heard are dropped, nothing is written.
+        useDocumentDictationStore.setState({ discardTake: false });
+        current.cancel();
+      } else {
+        current.stop();
+      }
     } else if (!wanted && current.state === "idle") {
       store.setPhase("off");
       store.setDraft("");
@@ -340,11 +346,26 @@ export function DocumentDictationHost() {
     if ((signal.action === "start" || signal.action === "retarget") && liveDocumentHasFocus()) {
       ownedHotkeyRef.current = true;
       store.setWanted(true);
-    } else if ((signal.action === "send" || signal.action === "cancel") && ownedHotkeyRef.current) {
+    } else if (signal.action === "send" && ownedHotkeyRef.current) {
       ownedHotkeyRef.current = false;
       store.setWanted(false);
+    } else if (signal.action === "cancel" && ownedHotkeyRef.current) {
+      ownedHotkeyRef.current = false;
+      store.cancelTake();
     }
   }, [signal]);
+
+  // Esc while dictating into the document: cancel the take, write nothing of it.
+  useEffect(() => {
+    if (!wanted) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      useDocumentDictationStore.getState().cancelTake();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [wanted]);
 
   return null;
 }

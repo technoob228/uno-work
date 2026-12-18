@@ -504,6 +504,15 @@ export function SummonBar() {
       // An exact phrase runs in Uno Work at once; anything else is the brain's.
       const command = options?.cardId || capturedScreen ? null : pillExactCommand(rawText, bots);
       if (command) {
+        // A slow window (a new document in the cloud): show it is under way, not an empty bar.
+        const progress = setTimeout(() => {
+          setDirectReply({
+            text: "",
+            status: "Working on it in Uno Work…",
+            model: "app",
+            transcript: rawText.trim(),
+          });
+        }, 400);
         const run = await runPillCommand(summonBridge, command, rawText.trim(), {
           botId: activeBotId,
           stopLocally: () => {
@@ -513,7 +522,7 @@ export function SummonBar() {
             void summonBridge?.stopSpeaking?.();
             void summonBridge?.cancelComputerAction?.();
           },
-        });
+        }).finally(() => clearTimeout(progress));
         if (pillCommandHandled(run)) {
           setDraft("");
           setStatusError(null);

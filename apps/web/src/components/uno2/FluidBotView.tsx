@@ -1853,6 +1853,31 @@ export function FluidBotView(props: {
                 onDraftChange={setDraft}
                 busy={inFlightCount > 0}
                 onSend={send}
+                onVoiceStop={() => {
+                  // "Стоп" by voice: the same as Stop on each running task of this bot.
+                  const running = activeTasks.filter(
+                    (t) => t.status === "running" || t.status === "queued",
+                  );
+                  for (const task of running) {
+                    void steerTask
+                      .mutateAsync({
+                        botId: activeBot.id,
+                        taskId: task.id,
+                        input: { text: "Stopped by you", cancel: true },
+                      })
+                      .then(() =>
+                        toastManager.add({ type: "info", title: `Stopped “${task.title}”` }),
+                      )
+                      .catch((error: unknown) =>
+                        toastManager.add({
+                          type: "error",
+                          title: "Couldn't stop task",
+                          description: errorText(error),
+                        }),
+                      );
+                  }
+                  return running.length > 0;
+                }}
                 autoFocus
                 focusNonce={composerFocusNonce}
                 activePanel={activePanelProp}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { directiveFromToolCall, jarvisToolsFor } from "./jarvisProtocol.ts";
+import { BRAIN_APP_COMMANDS, directiveFromToolCall, jarvisToolsFor } from "./jarvisProtocol.ts";
 
 describe("registry commands for the quick bar's brain", () => {
   it("offers the app's own commands when routing, not when planning on the Mac", () => {
@@ -23,5 +23,11 @@ describe("registry commands for the quick bar's brain", () => {
     ).toEqual({ kind: "app_command", id: "nav.open", args: { place: "board" } });
     expect(directiveFromToolCall("app_doc_insert", "{}", { defaultBotId: "b" })).toBeNull();
     expect(directiveFromToolCall("app_no_such", "{}", { defaultBotId: "b" })).toBeNull();
+  });
+});
+
+describe("the brain and undo", () => {
+  it("never gets the app-wide undo (it would take back an unrelated last action)", () => {
+    expect(BRAIN_APP_COMMANDS).not.toContain("app.undo");
   });
 });

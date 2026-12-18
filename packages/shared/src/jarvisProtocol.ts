@@ -137,7 +137,8 @@ export const BRAIN_APP_COMMANDS: readonly AppCommandId[] = [
   "doc.new",
   "doc.open",
   "doc.mark_version",
-  "app.undo",
+  // No "app.undo": the undo stack is the whole app's, so the brain would take back whatever
+  // came last ("Отмени отправку письма" → the last heading). Undo is the person's: ⌘Z / "Отмени".
 ];
 
 export type JarvisStreamEvent =

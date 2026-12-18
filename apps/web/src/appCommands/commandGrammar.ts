@@ -20,6 +20,12 @@ export interface GrammarContext {
   readonly botNames?: readonly { readonly id: string; readonly name: string }[];
   /** Titles of recent documents, for "открой <имя>" (only an exact single match). */
   readonly recentDocs?: readonly { readonly id: string; readonly title: string }[];
+  /**
+   * Dictation into a document: a pause marks where a heading ends. Elsewhere (the
+   * pill, a bot's chat) "Заголовок придумай для статьи" is a request, so a heading
+   * needs a colon, a full stop or a dash right after the keyword.
+   */
+  readonly dictating?: boolean;
 }
 
 /** Lower case, ё → е, no quotes or end punctuation, single spaces. */
@@ -275,7 +281,7 @@ const NEW_DOC_RE =
   /^(?:новый документ|создай документ|создай новый документ|сделай документ|сделай новый документ|открой новый документ|new document|new doc|create a document|create a new document|create document|make a document|make a doc|make a new document|start a document|start a new document)(?:\s+(?:про|о|об|по|на тему|под названием|с названием|для|about|on|for|called|titled|named)\s+(.+)|\s*[:—–-]\s*(.+))?$/iu;
 
 const HEADING_RE =
-  /^(главный заголовок|заголовок первого уровня|заголовок второго уровня|заголовок третьего уровня|подзаголовок|заголовок|main heading|title|heading one|heading 1|heading two|heading 2|heading three|heading 3|subheading|sub heading|heading|header)\s*(?:[:,.—–-]\s*|\s+)(.+)$/iu;
+  /^(главный заголовок|заголовок первого уровня|заголовок второго уровня|заголовок третьего уровня|подзаголовок|заголовок|main heading|title|heading one|heading 1|heading two|heading 2|heading three|heading 3|subheading|sub heading|heading|header)(\s*[:,.—–-]\s*|\s+)(.+)$/iu;
 
 /**
  * "Заголовок у статьи длинный" is a sentence about a heading, not a heading:
@@ -333,8 +339,44 @@ function headingLevel(word: string): number {
   return 2;
 }
 
-/** "gmail точка com", "uno dot place" → a host; null when it does not look like one. */
+/**
+ * Zones a spoken host may end with when the person did not say "точка"/"dot"
+ * or "http": "открой README.md" is a file, never https://readme.md/.
+ */
+const KNOWN_ZONES = new Set([
+  "com",
+  "org",
+  "net",
+  "ru",
+  "io",
+  "dev",
+  "app",
+  "ai",
+  "co",
+  "me",
+  "place",
+  "xyz",
+  "info",
+  "tech",
+  "site",
+  "online",
+  "store",
+  "de",
+  "fr",
+  "uk",
+  "us",
+  "eu",
+  "by",
+  "kz",
+  "ua",
+]);
+
+/**
+ * "gmail точка com", "uno dot place", "gmail.com" → a host; null when it does not look
+ * like one, or when it reads as a file name ("index.html", "package.json", "plan.md").
+ */
 export function spokenUrl(raw: string): string | null {
+  const explicit = /\s(?:точка|dot)\s|^https?:\/\//i.test(raw.trim());
   const text = raw
     .toLowerCase()
     .replace(/\s+(?:точка|dot)\s+/g, ".")
@@ -345,6 +387,7 @@ export function spokenUrl(raw: string): string | null {
   try {
     const url = new URL(withScheme);
     if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/i.test(url.hostname)) return null;
+    if (!explicit && !KNOWN_ZONES.has(url.hostname.split(".").at(-1)!)) return null;
     return url.toString();
   } catch {
     return null;
@@ -399,8 +442,8 @@ export function matchExactCommand(
     return { id: "doc.new", args: title ? { title: capitalize(title) } : {} };
   }
   const heading = HEADING_RE.exec(raw);
-  if (heading) {
-    const text = cleanArgument(heading[2] ?? "");
+  if (heading && (context.dictating === true || /[:.—–-]/.test(heading[2] ?? ""))) {
+    const text = cleanArgument(heading[3] ?? "");
     const words = text.split(" ");
     const reads =
       text.length > 0 && words.length <= 10 && !SENTENCE_GOES_ON.has(normalizePhrase(words[0]!));
@@ -421,12 +464,12 @@ export function matchExactCommand(
   const open = OPEN_RE.exec(phrase);
   if (open) {
     const target = open[1]!;
+    // A document first: "открой plan.md" is the file, whatever its name looks like.
+    const bare = (name: string) => normalizePhrase(name.replace(/\.(?:md|markdown|txt)$/i, ""));
+    const docs = (context.recentDocs ?? []).filter((doc) => bare(doc.title) === bare(target));
+    if (docs.length === 1) return { id: "doc.open", args: { doc: docs[0]!.id } };
     const url = spokenUrl(target);
     if (url) return { id: "browser.open", args: { url } };
-    const docs = (context.recentDocs ?? []).filter(
-      (doc) => normalizePhrase(doc.title.replace(/\.md$/i, "")) === target,
-    );
-    if (docs.length === 1) return { id: "doc.open", args: { doc: docs[0]!.id } };
   }
 
   return null;
@@ -475,7 +518,7 @@ export function classifyDictationPhrase(
   const addressed = addressedBot(rawPhrase, options.context?.botNames);
   if (addressed) return { kind: "brain", botId: addressed.id, text: addressed.rest };
   if (options.pauseAfterMs >= COMMAND_PAUSE_MS) {
-    const command = matchExactCommand(rawPhrase, options.context);
+    const command = matchExactCommand(rawPhrase, { ...options.context, dictating: true });
     // In dictation, "open <bot>" or an address would end the dictation mid-text: only editing
     // commands, the dictation switch, undo, save, stop and the panel run without the brain.
     if (command && DICTATION_COMMANDS.has(command.id)) return { kind: "command", command };

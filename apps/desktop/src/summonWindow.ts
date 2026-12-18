@@ -76,7 +76,12 @@ export const SUMMON_WORK_DICTATION_CHANNEL = "desktop:summon-work-dictation";
 export const SUMMON_APP_COMMAND_CHANNEL = "desktop:summon-app-command";
 export const SUMMON_APP_COMMAND_RESULT_CHANNEL = "desktop:summon-app-command-result";
 /** The window answers in milliseconds; past this the pill sends the phrase to the brain instead. */
+/** The window must take the command within this, else the phrase goes to the brain. */
 const APP_COMMAND_TIMEOUT_MS = 3_000;
+/** The window accepts only this long before the pill gives up (IPC is ms; a margin anyway). */
+const APP_COMMAND_ACCEPT_MARGIN_MS = 500;
+/** A taken command that never reports back: the pill stops waiting, the brain is not asked. */
+const APP_COMMAND_RUN_LIMIT_MS = 60_000;
 
 const MAX_LATENCY_SAMPLES = 25;
 /** A pill "Run" tap counts only if a real click / key landed in the pill this recently. */
@@ -883,7 +888,10 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     }
   }
 
-  const pendingAppCommands = new Map<string, (result: DesktopAppCommandResult) => void>();
+  const pendingAppCommands = new Map<
+    string,
+    { readonly accept: () => void; readonly done: (result: DesktopAppCommandResult) => void }
+  >();
   let appCommandSeq = 0;
 
   function runAppCommandInMain(request: DesktopAppCommandRequest): Promise<DesktopAppCommandResult> {
@@ -891,12 +899,22 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     if (!main || main.isDestroyed()) return Promise.resolve({ ok: false, reason: "no-window" });
     appCommandSeq += 1;
     const requestId = `cmd-${Date.now()}-${appCommandSeq}`;
+    const sentAt = Date.now();
     return new Promise<DesktopAppCommandResult>((resolve) => {
-      const timer = setTimeout(() => {
+      // Not taken in time: the phrase goes to the brain (and the window will refuse it).
+      let timer = setTimeout(() => {
         pendingAppCommands.delete(requestId);
         resolve({ ok: false, reason: "timeout" });
       }, APP_COMMAND_TIMEOUT_MS);
-      pendingAppCommands.set(requestId, (result) => {
+      const accept = () => {
+        // Taken: from now on only the window's own result counts, however long it takes.
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          pendingAppCommands.delete(requestId);
+          resolve({ ok: true, summary: "Still working in Uno Work" });
+        }, APP_COMMAND_RUN_LIMIT_MS);
+      };
+      const done = (result: DesktopAppCommandResult) => {
         clearTimeout(timer);
         pendingAppCommands.delete(requestId);
         if (result.ok && request.reveal && !main.isDestroyed()) {
@@ -907,8 +925,13 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
           }
         }
         resolve(result);
+      };
+      pendingAppCommands.set(requestId, { accept, done });
+      main.webContents.send(SUMMON_APP_COMMAND_CHANNEL, {
+        requestId,
+        acceptBy: sentAt + APP_COMMAND_TIMEOUT_MS - APP_COMMAND_ACCEPT_MARGIN_MS,
+        ...request,
       });
-      main.webContents.send(SUMMON_APP_COMMAND_CHANNEL, { requestId, ...request });
     });
   }
 
@@ -916,9 +939,20 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     const main = deps.getMainWindow();
     if (!main || main.isDestroyed() || sender !== main.webContents) return;
     if (typeof requestId !== "string") return;
-    const done = pendingAppCommands.get(requestId);
-    if (!done || !raw || typeof raw !== "object") return;
-    const result = raw as { ok?: unknown; summary?: unknown; reason?: unknown; message?: unknown };
+    const pending = pendingAppCommands.get(requestId);
+    if (!pending || !raw || typeof raw !== "object") return;
+    const result = raw as {
+      ok?: unknown;
+      summary?: unknown;
+      reason?: unknown;
+      message?: unknown;
+      accepted?: unknown;
+    };
+    if (result.accepted === true) {
+      pending.accept();
+      return;
+    }
+    const done = pending.done;
     if (result.ok === true) {
       done({ ok: true, summary: typeof result.summary === "string" ? result.summary : "" });
       return;

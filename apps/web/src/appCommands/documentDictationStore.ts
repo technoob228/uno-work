@@ -17,7 +17,11 @@ interface DocumentDictationState {
   readonly error: string | null;
   /** The next phrase goes to the brain (rule в: the quick-bar key pressed once). */
   readonly nextPhraseToBrain: boolean;
+  /** The next stop drops the words still being heard instead of writing them. */
+  readonly discardTake: boolean;
   readonly setWanted: (wanted: boolean) => void;
+  /** Cancel (hotkey cancel, Esc): stop and write nothing of the take in progress. */
+  readonly cancelTake: () => void;
   readonly setPhase: (phase: DocumentDictationPhase) => void;
   readonly setDraft: (draft: string) => void;
   readonly setError: (error: string | null) => void;
@@ -30,7 +34,10 @@ export const useDocumentDictationStore = create<DocumentDictationState>((set) =>
   draft: "",
   error: null,
   nextPhraseToBrain: false,
-  setWanted: (wanted) => set({ wanted, ...(wanted ? { error: null } : {}) }),
+  discardTake: false,
+  setWanted: (wanted) =>
+    set({ wanted, ...(wanted ? { error: null, discardTake: false } : {}) }),
+  cancelTake: () => set({ wanted: false, discardTake: true }),
   setPhase: (phase) => set({ phase }),
   setDraft: (draft) => set({ draft }),
   setError: (error) => set({ error }),

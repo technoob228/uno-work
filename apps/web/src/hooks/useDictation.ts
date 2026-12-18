@@ -22,6 +22,7 @@ import {
 
 import { readLocalApi } from "../localApi";
 import { rememberDictationLanguage, resolveDictationLanguageHint } from "./dictationLanguage";
+import { retryWithoutLanguageHint } from "./dictationRetry";
 import { stripPhantomLines } from "./dictationPhantoms";
 import {
   type DictationDraft,
@@ -109,8 +110,6 @@ interface FailedClip extends RecordedAudioClip {
 }
 
 interface ActiveLiveTake {
-  /** The language hint the stream was opened with (an empty take is tried again without it). */
-  languageHint?: string;
   readonly sessionId: string;
   readonly seq: number;
   readonly capture: PcmDictationCapture;
@@ -264,7 +263,12 @@ export function useDictation(callbacks: {
           fileName: clip.fileName,
           ...(language ? { language } : {}),
         });
-        const text = stripPhantomLines(result.text).trim();
+        let text = stripPhantomLines(result.text).trim();
+        // Heard nothing with the language hint, though there was a voice: an English phrase
+        // after Russian takes. Only then, once more without the hint, silently.
+        if (text.length === 0 && language) {
+          text = await retryWithoutLanguageHint(api, clip);
+        }
         if (text.length === 0) {
           throw new Error("No speech was recognized.");
         }
@@ -378,31 +382,6 @@ export function useDictation(callbacks: {
           callbacksRef.current.onRecordedClip?.(rawClip);
         } catch {
           // Never block transcription if raw persistence hook throws.
-        }
-        // Heard nothing with the language hint, though there was a voice: an English
-        // phrase after Russian takes. Once more without the hint, silently.
-        if (take.languageHint && api) {
-          const text = await api.server
-            .transcribeAudio({
-              audioBase64: rawClip.audioBase64,
-              mimeType: rawClip.mimeType,
-              fileName: rawClip.fileName,
-            })
-            .then((result) => stripPhantomLines(result.text).trim())
-            .catch(() => "");
-          if (take.cancelled || startSeqRef.current !== take.seq) {
-            busyRef.current = false;
-            setState("idle");
-            return;
-          }
-          if (text.length > 0) {
-            busyRef.current = false;
-            setState("idle");
-            keepFailed(null);
-            rememberDictationLanguage(text);
-            callbacksRef.current.onTranscript(text, take.capturedAtStart);
-            return;
-          }
         }
         if (callbacksRef.current.onAudioClip) {
           try {
@@ -583,8 +562,9 @@ export function useDictation(callbacks: {
             break;
           }
           case "partial": {
-            // Stock lines the model invents on silence never show (dictationPhantoms.ts).
-            take.partial = stripPhantomLines(event.text);
+            // A stock line the model invents on silence never shows while nothing else was heard.
+            take.partial =
+              take.committed.length === 0 ? stripPhantomLines(event.text) : event.text;
             callbacksRef.current.onLiveUpdate?.(
               joinDictationSegments(take.committed, take.partial),
             );
@@ -592,7 +572,8 @@ export function useDictation(callbacks: {
             break;
           }
           case "committed": {
-            const segment = stripPhantomLines(event.text).trim();
+            // Segments stay as heard; only a take that is wholly a stock line is dropped at the end.
+            const segment = event.text.trim();
             if (segment.length > 0) {
               take.committed.push(segment);
             }
@@ -632,7 +613,6 @@ export function useDictation(callbacks: {
 
       // A language hint helps short phrases; without one the model detects.
       const language = callbacksRef.current.language?.trim() || resolveDictationLanguageHint();
-      if (language) take.languageHint = language;
       take.streamPromise = api.server
         .streamTranscribeAudio(
           {

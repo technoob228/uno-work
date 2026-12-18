@@ -210,12 +210,18 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     onAppCommand: (listener) => {
       const wrappedListener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
         if (typeof payload !== "object" || payload === null) return;
-        const { requestId, ...request } = payload as { requestId?: unknown } & Record<
-          string,
-          unknown
-        >;
+        const { requestId, acceptBy, ...request } = payload as {
+          requestId?: unknown;
+          acceptBy?: unknown;
+        } & Record<string, unknown>;
         if (typeof requestId !== "string" || typeof request.id !== "string") return;
-        void listener(request as unknown as Parameters<typeof listener>[0])
+        // Accepted only well before the pill gives up, so a command never runs twice.
+        const accept = () => {
+          if (typeof acceptBy !== "number" || Date.now() > acceptBy) return false;
+          ipcRenderer.send(SUMMON_APP_COMMAND_RESULT_CHANNEL, requestId, { accepted: true });
+          return true;
+        };
+        void listener(request as unknown as Parameters<typeof listener>[0], accept)
           .catch((error: unknown) => ({
             ok: false as const,
             reason: "failed" as const,
