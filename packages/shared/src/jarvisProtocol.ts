@@ -358,14 +358,15 @@ function normalizePlannedStep(raw: unknown, defaultApp?: string): JarvisPlannedS
 }
 
 export function normalizePlanDirective(raw: Record<string, unknown>): JarvisDirective | null {
-  const rawSteps = Array.isArray(raw["steps"]) ? raw["steps"] : [];
+  if (!Array.isArray(raw["steps"]) || raw["steps"].length === 0) return null;
+  const rawSteps = raw["steps"];
   const planApp = str(raw["app"], 120) || undefined;
   const steps: JarvisPlannedStep[] = [];
-  for (const step of rawSteps.slice(0, 8)) {
+  for (const step of rawSteps) {
     const normalized = normalizePlannedStep(step, planApp);
-    if (normalized) steps.push(normalized);
+    if (!normalized) return null;
+    if (steps.length < 8) steps.push(normalized);
   }
-  if (steps.length === 0) return null;
   const goal = str(raw["goal"], 240) || undefined;
   const done = typeof raw["done"] === "boolean" ? raw["done"] : undefined;
   return {
@@ -884,43 +885,27 @@ function findBalancedJsonEnd(text: string, open: number): number {
   return -1;
 }
 
-/** An unmarked JSON object that is clearly one of our directives (or null = ordinary text). */
-function directiveFromBareObject(
-  r: Record<string, unknown>,
-  defaultBotId: string,
-): { readonly directive?: JarvisDirective; readonly card?: JarvisRichCard } | null {
-  if (Array.isArray(r["steps"])) {
-    const plan = normalizePlanDirective(r);
-    return plan ? { directive: plan } : null;
-  }
-  const type = str(r["type"] ?? r["do"], 40);
-  if (type && JARVIS_ACTION_TYPES.has(type)) {
-    const action = normalizeComputerAction(r);
-    if (!action) return null;
-    const expect = normalizeStepExpect(r["expect"]);
-    return { directive: { kind: "action", action, ...(expect ? { expect } : {}) } };
-  }
-  const tool = str(r["tool"] ?? r["name"], 40);
-  if (tool && (rec(r["arguments"]) || typeof r["arguments"] === "string")) {
-    const directive = directiveFromToolCall(tool, r["arguments"], { defaultBotId });
-    return directive ? { directive } : null;
-  }
-  return null;
-}
-
 type Consumed =
   | { readonly kind: "need-more" }
   | { readonly kind: "consumed"; readonly length: number; readonly events: JarvisStreamEvent[] }
   | { readonly kind: "literal"; readonly length: number };
 
+interface ActiveCodeFence {
+  readonly char: "`" | "~";
+  readonly len: number;
+}
+
 /**
- * Streams model text and pulls every protocol marker out of it, wherever it
- * appears. `delta` events carry only what a person should read.
+ * Streams model text and pulls explicit `@TAG` protocol markers out of it.
+ * Code blocks (fenced ```` ``` ```` / `~~~` and inline `` `...` ``) and unmarked
+ * bare JSON objects are always treated as literal text, never as executable
+ * actions. `delta` events carry only what a person should read.
  */
 export class JarvisProtocolParser {
   private readonly defaultBotId: string;
   private buf = "";
   private atLineStart = true;
+  private activeFence: ActiveCodeFence | null = null;
 
   constructor(options: { readonly defaultBotId: string }) {
     this.defaultBotId = options.defaultBotId;
@@ -944,18 +929,36 @@ export class JarvisProtocolParser {
     } else {
       events.push({ type: "delta", text });
     }
-    this.atLineStart = /\n[ \t]*$/.test(text);
+    if (text.includes("\n")) {
+      this.atLineStart = /\n[ \t]*$/.test(text);
+    } else if (/[^ \t]/.test(text)) {
+      this.atLineStart = false;
+    }
+  }
+
+  private isClosingFenceLine(line: string, fence: ActiveCodeFence): boolean {
+    const trimmed = line.replace(/\r?\n$/, "");
+    let i = 0;
+    while (i < trimmed.length && i < 3 && (trimmed[i] === " " || trimmed[i] === "\t")) i += 1;
+    let count = 0;
+    while (i < trimmed.length && trimmed[i] === fence.char) {
+      count += 1;
+      i += 1;
+    }
+    if (count < fence.len) return false;
+    while (i < trimmed.length && (trimmed[i] === " " || trimmed[i] === "\t")) i += 1;
+    return i === trimmed.length;
   }
 
   private findTrigger(): number {
     const candidates: number[] = [];
     const tag = TAG_RE.exec(this.buf);
     if (tag) candidates.push(tag.index);
-    const fence = this.buf.indexOf("```");
-    if (fence >= 0) candidates.push(fence);
-    for (const lineJson of this.buf.matchAll(/(^|\n)[ \t]*\{\s*"/g)) {
-      if (lineJson[1] === "\n" || this.atLineStart) {
-        candidates.push((lineJson.index ?? 0) + lineJson[0].indexOf("{"));
+    const tick = this.buf.indexOf("`");
+    if (tick >= 0) candidates.push(tick);
+    for (const tilde of this.buf.matchAll(/(^|\n)[ \t]{0,3}~~~/g)) {
+      if (tilde[1] === "\n" || this.atLineStart) {
+        candidates.push((tilde.index ?? 0) + tilde[0].indexOf("~"));
         break;
       }
     }
@@ -970,17 +973,37 @@ export class JarvisProtocolParser {
       const tail = b.slice(at + 1);
       if (TAGS.some((t) => t.startsWith(tail)) || /^[A-Z_]*$/.test(tail)) return b.length - at;
     }
-    if (b.endsWith("``")) return 2;
-    if (b.endsWith("`")) return 1;
-    const nl = /\n[ \t]*\{?$/.exec(b);
-    if (nl) return b.length - nl.index;
-    if (this.atLineStart && /^[ \t]*\{?$/.test(b)) return b.length;
+    const tildeTail = /(?:^|\n)[ \t]{0,3}~{1,2}$/.exec(b);
+    if (tildeTail && (tildeTail[0].startsWith("\n") || this.atLineStart)) {
+      return b.length - tildeTail.index;
+    }
     return 0;
   }
 
   private scan(isFinal: boolean): JarvisStreamEvent[] {
     const events: JarvisStreamEvent[] = [];
     while (this.buf.length > 0) {
+      if (this.activeFence !== null) {
+        const nl = this.buf.indexOf("\n");
+        if (nl === -1) {
+          if (isFinal) {
+            this.emitText(events, this.buf);
+            this.buf = "";
+            this.activeFence = null;
+          } else if (this.buf.length >= MAX_HELD) {
+            this.emitText(events, this.buf);
+            this.buf = "";
+          }
+          break;
+        }
+        const line = this.buf.slice(0, nl + 1);
+        const closed = this.isClosingFenceLine(line, this.activeFence);
+        this.emitText(events, line);
+        this.buf = this.buf.slice(nl + 1);
+        if (closed) this.activeFence = null;
+        continue;
+      }
+
       const idx = this.findTrigger();
       if (idx === -1) {
         const keep = isFinal ? 0 : this.holdback();
@@ -996,6 +1019,9 @@ export class JarvisProtocolParser {
       if (res.kind === "need-more") {
         if (!isFinal && this.buf.length < MAX_HELD) break;
         // Unfinished protocol junk at the very end (or runaway): never show it.
+        if (this.buf.startsWith("`") || this.buf.startsWith("~")) {
+          this.emitText(events, this.buf);
+        }
         this.buf = "";
         break;
       }
@@ -1013,69 +1039,76 @@ export class JarvisProtocolParser {
 
   private consume(isFinal: boolean): Consumed {
     const b = this.buf;
-    if (b.startsWith("```")) return this.consumeFence(isFinal);
-    if (b.startsWith("{")) return this.consumeBareJson(isFinal);
+    if (b.startsWith("`")) return this.consumeBacktick(isFinal);
+    if (b.startsWith("~~~")) return this.consumeTildeFence(isFinal);
     const m = TAG_RE.exec(b);
     if (!m || m.index !== 0) return { kind: "literal", length: 1 };
     return this.consumeTag(m[1] as Tag, isFinal);
   }
 
-  private consumeBareJson(isFinal: boolean): Consumed {
-    const end = findBalancedJsonEnd(this.buf, 0);
-    if (end === -1) {
-      if (!isFinal) return { kind: "need-more" };
-      // A cut-off action object is junk, not text.
-      return /"(?:type|do|steps|tool)"\s*:/.test(this.buf)
-        ? { kind: "consumed", length: this.buf.length, events: [] }
-        : { kind: "literal", length: this.buf.length };
+  /** Code fences (```` ``` ````) and inline code spans (`` `...` ``) are strictly literal text. */
+  private consumeBacktick(isFinal: boolean): Consumed {
+    const b = this.buf;
+    let tickLen = 0;
+    while (tickLen < b.length && b[tickLen] === "`") tickLen += 1;
+    // Wait until we see a non-backtick character so we don't misclassify ` as inline when ``` is arriving.
+    if (tickLen === b.length) {
+      return isFinal ? { kind: "literal", length: b.length } : { kind: "need-more" };
     }
-    const parsed = rec(parseLenientJson(this.buf.slice(0, end + 1)));
-    const found = parsed ? directiveFromBareObject(parsed, this.defaultBotId) : null;
-    if (!found) return { kind: "literal", length: end + 1 };
-    return {
-      kind: "consumed",
-      length: end + 1 + trailingNewlineLength(this.buf, end + 1),
-      events: eventsOf(found),
-    };
+    if (tickLen >= 3) {
+      const fence = "`".repeat(tickLen);
+      const nl = b.indexOf("\n", tickLen);
+      const inlineClose = b.indexOf(fence, tickLen);
+      if (inlineClose !== -1 && (nl === -1 || inlineClose < nl)) {
+        return { kind: "literal", length: inlineClose + tickLen };
+      }
+      if (nl === -1) {
+        return isFinal ? { kind: "literal", length: b.length } : { kind: "need-more" };
+      }
+      this.activeFence = { char: "`", len: tickLen };
+      return { kind: "literal", length: nl + 1 };
+    }
+
+    // Inline code span (1 or 2 backticks): consume until matching ticks on the same paragraph.
+    const closer = "`".repeat(tickLen);
+    let searchFrom = tickLen;
+    while (searchFrom < b.length) {
+      const closeIdx = b.indexOf(closer, searchFrom);
+      const paraBreak = b.indexOf("\n\n", tickLen);
+      if (paraBreak !== -1 && (closeIdx === -1 || paraBreak < closeIdx)) {
+        return { kind: "literal", length: tickLen };
+      }
+      if (closeIdx === -1) {
+        if (!isFinal && b.length < 512) return { kind: "need-more" };
+        return { kind: "literal", length: tickLen };
+      }
+      // Make sure we didn't match part of a longer run of backticks.
+      let runEnd = closeIdx;
+      while (runEnd < b.length && b[runEnd] === "`") runEnd += 1;
+      if (runEnd === b.length && !isFinal) return { kind: "need-more" };
+      if (runEnd - closeIdx === tickLen) {
+        return { kind: "literal", length: closeIdx + tickLen };
+      }
+      searchFrom = runEnd;
+    }
+    return !isFinal && b.length < 512
+      ? { kind: "need-more" }
+      : { kind: "literal", length: tickLen };
   }
 
-  private consumeFence(isFinal: boolean): Consumed {
+  private consumeTildeFence(isFinal: boolean): Consumed {
     const b = this.buf;
-    const headerEnd = b.indexOf("\n", 3);
-    if (headerEnd === -1)
+    let tildeLen = 0;
+    while (tildeLen < b.length && b[tildeLen] === "~") tildeLen += 1;
+    if (tildeLen === b.length) {
       return isFinal ? { kind: "literal", length: b.length } : { kind: "need-more" };
-    let i = headerEnd + 1;
-    while (i < b.length && /\s/.test(b[i]!)) i += 1;
-    if (i >= b.length)
+    }
+    const nl = b.indexOf("\n", tildeLen);
+    if (nl === -1) {
       return isFinal ? { kind: "literal", length: b.length } : { kind: "need-more" };
-    const close = b.indexOf("```", headerEnd + 1);
-    if (b[i] !== "{") {
-      // An ordinary code block: pass it through untouched (including its closing fence).
-      if (close === -1)
-        return isFinal ? { kind: "literal", length: b.length } : { kind: "need-more" };
-      return { kind: "literal", length: close + 3 };
     }
-    const end = findBalancedJsonEnd(b, i);
-    if (end === -1) return isFinal ? { kind: "literal", length: b.length } : { kind: "need-more" };
-    let j = end + 1;
-    while (j < b.length && /\s/.test(b[j]!)) j += 1;
-    if (!isFinal && "```".startsWith(b.slice(j, j + 3)) && b.length - j < 3) {
-      return { kind: "need-more" };
-    }
-    const hasClose = b.startsWith("```", j);
-    const parsed = rec(parseLenientJson(b.slice(i, end + 1)));
-    const found = parsed ? directiveFromBareObject(parsed, this.defaultBotId) : null;
-    if (!found) {
-      if (close === -1)
-        return isFinal ? { kind: "literal", length: b.length } : { kind: "need-more" };
-      return { kind: "literal", length: close + 3 };
-    }
-    const length = hasClose ? j + 3 : j;
-    return {
-      kind: "consumed",
-      length: length + trailingNewlineLength(b, length),
-      events: eventsOf(found),
-    };
+    this.activeFence = { char: "~", len: tildeLen };
+    return { kind: "literal", length: nl + 1 };
   }
 
   private consumeTag(tag: Tag, isFinal: boolean): Consumed {
@@ -1112,6 +1145,9 @@ export class JarvisProtocolParser {
       k += 1;
     }
     if (k >= b.length && !isFinal) return { kind: "need-more" };
+    if (!isFinal && b.length - k < 3 && "```".startsWith(b.slice(k))) {
+      return { kind: "need-more" };
+    }
     let fenced = false;
     if (b.startsWith("```", k)) {
       const headerEnd = b.indexOf("\n", k + 3);
@@ -1220,16 +1256,6 @@ function trailingNewlineLength(text: string, from: number): number {
   if (text[k] === "\r") k += 1;
   if (text[k] === "\n") return k + 1 - from;
   return 0;
-}
-
-function eventsOf(found: {
-  readonly directive?: JarvisDirective;
-  readonly card?: JarvisRichCard;
-}): JarvisStreamEvent[] {
-  const events: JarvisStreamEvent[] = [];
-  if (found.directive) events.push({ type: "directive", directive: found.directive });
-  if (found.card) events.push({ type: "card", card: found.card });
-  return events;
 }
 
 /** Tidies what is left after markers were pulled out ("Открою Gmail сейчас: " → "Открою Gmail сейчас."). */

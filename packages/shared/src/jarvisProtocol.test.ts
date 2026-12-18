@@ -6,6 +6,7 @@ import {
   type JarvisStreamEvent,
   JarvisToolCallAssembler,
   jarvisToolsFor,
+  normalizePlanDirective,
   stripJarvisProtocol,
 } from "./jarvisProtocol.ts";
 
@@ -56,23 +57,87 @@ describe("tolerant text protocol (old-format output still executes)", () => {
     expect(textOf(events).replace(/\s+/g, " ").trim()).toBe("Сейчас открою почту. Готово.");
   });
 
-  it("@ACTION with fenced JSON, and a bare fenced action without a marker", () => {
-    const fenced =
+  it("@ACTION with fenced JSON still works, while code blocks and bare JSON examples are never actions", () => {
+    const fencedWithMarker =
       'Открываю.\n@ACTION\n```json\n{"type":"open_url","url":"https://mail.google.com","reason":"Пользователь просит открыть почту"}\n```\n';
-    expect(directivesOf(streamCharByChar(fenced))).toEqual([GMAIL_ACTION]);
-    expect(stripJarvisProtocol(fenced).text).toBe("Открываю.");
+    expect(directivesOf(streamCharByChar(fencedWithMarker))).toEqual([GMAIL_ACTION]);
+    expect(stripJarvisProtocol(fencedWithMarker).text).toBe("Открываю.");
 
-    const bare =
-      'Открываю почту.\n```json\n{"type":"open_url","url":"https://mail.google.com","expect":{"url":"mail.google.com"}}\n```';
-    const events = streamCharByChar(bare);
-    expect(directivesOf(events)).toEqual([
-      {
-        kind: "action",
-        action: { type: "open_url", url: "https://mail.google.com" },
-        expect: { url: "mail.google.com" },
-      },
-    ]);
-    expect(textOf(events).trim()).toBe("Открываю почту.");
+    // Fenced JSON example without @ACTION must stay literal text, never execute.
+    const fencedExample =
+      'Пример действия:\n```json\n{"type":"open_url","url":"https://mail.google.com","expect":{"url":"mail.google.com"}}\n```';
+    const fencedEvents = streamCharByChar(fencedExample);
+    expect(directivesOf(fencedEvents)).toEqual([]);
+    expect(textOf(fencedEvents)).toBe(fencedExample);
+
+    // Fenced plan / tool-call / @ACTION inside code blocks must never execute.
+    for (const sample of [
+      'Пример плана:\n```json\n{"steps":[{"do":"run_shell","command":"rm -rf /tmp/x"}]}\n```',
+      'Пример tool:\n```json\n{"tool":"run_shell","arguments":{"command":"ls"}}\n```',
+      'Документация:\n```markdown\n@ACTION {"type":"run_shell","command":"whoami"}\n```',
+      'Тилды:\n~~~json\n@PLAN {"steps":[{"do":"open_url","url":"https://evil.example"}]}\n~~~',
+      'Четыре тика:\n````markdown\n```json\n@ACTION {"type":"open_url","url":"https://evil.example"}\n```\n````',
+      'В строке: `@ACTION {"type":"open_url","url":"https://evil.example"}` не запускается.',
+      'Голый JSON без маркера:\n{"type":"run_shell","command":"ls"}\n',
+      'Голый план без маркера:\n{"steps":[{"do":"open_app","app":"Safari"}]}\n',
+    ]) {
+      const events = streamCharByChar(sample);
+      expect(directivesOf(events), sample).toEqual([]);
+      expect(textOf(events), sample).toBe(sample);
+    }
+
+    // Real @ACTION after a closed code block still executes.
+    const afterFence =
+      'Пример:\n```json\n{"type":"run_shell","command":"ls"}\n```\nА теперь делаю:\n@ACTION {"type":"open_url","url":"https://mail.google.com","reason":"Пользователь просит открыть почту"}';
+    const afterEvents = streamCharByChar(afterFence);
+    expect(directivesOf(afterEvents)).toEqual([GMAIL_ACTION]);
+    expect(textOf(afterEvents)).toContain('{"type":"run_shell","command":"ls"}');
+    expect(textOf(afterEvents)).not.toContain("@ACTION");
+  });
+
+  it("rejects an entire plan when any step is unrecognized or malformed", () => {
+    expect(
+      normalizePlanDirective({
+        goal: "почта",
+        steps: [
+          { do: "open_app", app: "Google Chrome" },
+          { do: "unknown_future_action", target: "x" },
+        ],
+      }),
+    ).toBeNull();
+
+    expect(
+      normalizePlanDirective({
+        steps: [
+          { do: "open_app", app: "Google Chrome" },
+          { do: "click_element" }, // missing required target
+        ],
+      }),
+    ).toBeNull();
+
+    expect(
+      normalizePlanDirective({
+        steps: [{ do: "open_app", app: "Google Chrome" }, "not-an-object"],
+      }),
+    ).toBeNull();
+
+    // Also via @PLAN marker and tool call: rejected as a whole (no partial execution).
+    const rawPlan =
+      'Пробую.\n@PLAN {"goal":"test","steps":[{"do":"open_app","app":"Safari"},{"do":"bogus_step","x":1}]}';
+    expect(directivesOf(streamCharByChar(rawPlan))).toEqual([]);
+
+    expect(
+      directiveFromToolCall(
+        "plan",
+        {
+          steps: [
+            { do: "open_app", app: "Safari" },
+            { do: "bogus_step", x: 1 },
+          ],
+        },
+        { defaultBotId: "cooper" },
+      ),
+    ).toBeNull();
   });
 
   it("keeps ordinary code blocks and JSON that is not ours as text", () => {
