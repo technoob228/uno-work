@@ -33,9 +33,18 @@ export interface ReportEntry {
   /** Absolute path of the file it was made from. */
   readonly source: string;
   readonly url: string;
-  /** null: the link has no expiry. */
+  /** null: the link has no expiry (a report for listed people: its plain address). */
   readonly expiresAtMs: number | null;
   readonly createdAtMs: number;
+  /**
+   * Only these people open it (Uno sign-in by email), by its plain address:
+   * no password, no key link. Kept so publishing the same report again keeps
+   * the list. Absent: a private page opened by a key link.
+   */
+  readonly people?: {
+    readonly emails: ReadonlyArray<string>;
+    readonly domains: ReadonlyArray<string>;
+  };
 }
 
 const FILE_NAME = "reports.json";
@@ -74,7 +83,7 @@ export const reportsFile = (home: string): string => path.join(home, ".uno", FIL
 const parseEntry = (raw: unknown): ReportEntry | null => {
   if (typeof raw !== "object" || raw === null) return null;
   const entry = raw as Record<string, unknown>;
-  const { slug, threadId, title, source, url, expiresAtMs, createdAtMs } = entry;
+  const { slug, threadId, title, source, url, expiresAtMs, createdAtMs, people } = entry;
   if (typeof slug !== "string" || !isReportSlug(slug)) return null;
   if (typeof threadId !== "string" || typeof url !== "string") return null;
   if (typeof createdAtMs !== "number") return null;
@@ -86,8 +95,28 @@ const parseEntry = (raw: unknown): ReportEntry | null => {
     url,
     expiresAtMs: typeof expiresAtMs === "number" ? expiresAtMs : null,
     createdAtMs,
+    ...parsePeople(people),
   };
 };
+
+const stringsOf = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+
+const parsePeople = (raw: unknown): Pick<ReportEntry, "people"> => {
+  if (typeof raw !== "object" || raw === null) return {};
+  const record = raw as Record<string, unknown>;
+  const emails = stringsOf(record["emails"]);
+  const domains = stringsOf(record["domains"]);
+  return emails.length > 0 || domains.length > 0 ? { people: { emails, domains } } : {};
+};
+
+/** The people of the report this chat made from the same file, if it was for listed people. */
+export const reportPeopleOf = (
+  entries: ReadonlyArray<ReportEntry>,
+  input: { readonly threadId: string; readonly source: string },
+): ReportEntry["people"] =>
+  entries.findLast((entry) => entry.threadId === input.threadId && entry.source === input.source)
+    ?.people;
 
 /** Oldest first. */
 export async function readReports(home: string): Promise<ReadonlyArray<ReportEntry>> {

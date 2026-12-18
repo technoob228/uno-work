@@ -2204,6 +2204,10 @@ describe("sites: password and forms", () => {
           deploys: [
             { slug: "team-site", has_password: true, url: "https://team-site.uno4.me" },
             { slug: "no-url" },
+            {
+              slug: "acme-deck",
+              access: { mode: "people", emails_count: 3, domains: ["acme.com"] },
+            },
           ],
         },
       }),
@@ -2216,6 +2220,7 @@ describe("sites: password and forms", () => {
           slug: "team-site",
           url: "https://team-site.uno4.me/",
           hasPassword: true,
+          access: "password",
           customDomain: null,
           sizeBytes: null,
           updatedAt: null,
@@ -2224,6 +2229,18 @@ describe("sites: password and forms", () => {
           slug: "no-url",
           url: "https://no-url.uno4.me/",
           hasPassword: false,
+          access: "public",
+          customDomain: null,
+          sizeBytes: null,
+          updatedAt: null,
+        },
+        {
+          slug: "acme-deck",
+          url: "https://acme-deck.uno4.me/",
+          hasPassword: false,
+          access: "people",
+          people: 3,
+          domains: ["acme.com"],
           customDomain: null,
           sizeBytes: null,
           updatedAt: null,
@@ -2470,7 +2487,7 @@ describe("report_publish", () => {
     options: Parameters<typeof makeDeps>[0] = {},
     publishFails = false,
   ): ReturnType<typeof makeDeps> & {
-    published: { html: string; slug: string; password: string }[];
+    published: Parameters<NonNullable<UnoWorkToolDeps["reports"]>["publish"]>[0][];
   } => {
     const made = makeDeps({
       console: () => ({
@@ -2479,7 +2496,7 @@ describe("report_publish", () => {
       }),
       ...options,
     });
-    const published: { html: string; slug: string; password: string }[] = [];
+    const published: Parameters<NonNullable<UnoWorkToolDeps["reports"]>["publish"]>[0][] = [];
     const deps: UnoWorkToolDeps = {
       ...made.deps,
       reports: {
@@ -2518,7 +2535,7 @@ describe("report_publish", () => {
       slug: page!.slug,
       title: "Итоги",
     });
-    expect(JSON.stringify(result.success)).not.toContain(page!.password);
+    expect(JSON.stringify(result.success)).not.toContain(page!.password!);
     expect(recorded.console[0]).toMatchObject({ body: { ttl_seconds: 86_400 } });
     const [entry] = await readReports(home);
     expect(entry).toMatchObject({ slug: page!.slug, url: "https://r-x.uno4.me/?k=abc" });

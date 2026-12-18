@@ -176,6 +176,10 @@
       "types": "./src/unoDrive.ts",
       "import": "./src/unoDrive.ts"
     },
+    "./sharePeople": {
+      "types": "./src/sharePeople.ts",
+      "import": "./src/sharePeople.ts"
+    },
     "./unoCloud": {
       "types": "./src/unoCloud.ts",
       "import": "./src/unoCloud.ts"

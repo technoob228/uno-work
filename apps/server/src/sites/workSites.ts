@@ -9,9 +9,16 @@
 import type {
   ServerSettings,
   UnoWorkSite,
+  UnoWorkSiteAccess,
   UnoWorkSiteUnpublishResult,
   UnoWorkSites,
 } from "@t3tools/contracts";
+import {
+  normalizeSharePeople,
+  parseSiteAccessSummary,
+  parseSiteAccessView,
+  sharePeopleErrorMessage,
+} from "@t3tools/shared/sharePeople";
 
 import { liveSiteUrl } from "../files/sitePublish.ts";
 import { consoleRequest, consoleToken } from "../unoWork/consoleClient.ts";
@@ -41,6 +48,7 @@ export function parseWorkSite(raw: unknown): UnoWorkSite | null {
   const slug = strOrNull(site?.["slug"]);
   if (!site || !slug) return null;
   const customDomain = strOrNull(site["custom_domain"]);
+  const access = parseSiteAccessSummary(site["access"]);
   return {
     slug,
     url: customDomain
@@ -50,6 +58,7 @@ export function parseWorkSite(raw: unknown): UnoWorkSite | null {
     hasPassword: site["has_password"] === true,
     sizeBytes: numOrNull(site["size_bytes"]),
     updatedAt: strOrNull(site["updated_at"]) ?? strOrNull(site["created_at"]),
+    ...(access ? { access: { ...access, domains: [...access.domains] } } : {}),
   };
 }
 
@@ -180,5 +189,101 @@ export async function unpublishWorkSite(
     return { ok: false, message: "Uno didn't answer. Try again in a moment." };
   } catch {
     return { ok: false, message: "Uno didn't answer. Try again in a moment." };
+  }
+}
+
+const SITE_SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+const accessFailure = (message: string): UnoWorkSiteAccess => ({
+  ok: false,
+  mode: null,
+  emails: [],
+  domains: [],
+  replacedPassword: false,
+  message,
+});
+
+/** A console answer about a site's access → the screen's view, in plain words when it failed. */
+function accessReply(reply: { readonly status: number; readonly body: unknown }): UnoWorkSiteAccess {
+  if (reply.status >= 200 && reply.status < 300) {
+    const view = parseSiteAccessView(reply.body);
+    if (view === null) return accessFailure("Uno didn't say who can open this site.");
+    return {
+      ok: true,
+      mode: view.mode,
+      emails: [...view.emails],
+      domains: [...view.domains],
+      replacedPassword: view.replacedPassword,
+      message: null,
+    };
+  }
+  const body = record(reply.body) ?? {};
+  const code = typeof body["error"] === "string" ? body["error"] : "";
+  const detail =
+    typeof body["message"] === "string"
+      ? body["message"]
+      : typeof body["detail"] === "string"
+        ? body["detail"]
+        : "";
+  const known = sharePeopleErrorMessage(code, detail);
+  if (known !== null) return accessFailure(known);
+  if (reply.status === 401 || reply.status === 403) {
+    return accessFailure(
+      "This computer can't change your sites yet. Reopen it from the Uno console to refresh its access.",
+    );
+  }
+  if (reply.status === 404) {
+    return accessFailure("Uno can't open sites to a list of people yet, or the site is gone.");
+  }
+  return accessFailure(detail || "Uno didn't answer. Try again in a moment.");
+}
+
+/**
+ * "Who can open" on the Sites screen: read (`set` absent), set the listed
+ * people, or remove them (the site opens to everyone). The machine's token,
+ * like the list. Never throws.
+ */
+export async function workSiteAccess(
+  settings: Pick<ServerSettings, "uno">,
+  slug: string,
+  set?: {
+    readonly emails: ReadonlyArray<string>;
+    readonly domains: ReadonlyArray<string>;
+    readonly remove?: boolean | undefined;
+  },
+  options: { readonly fetchImpl?: typeof fetch; readonly baseUrl?: string } = {},
+): Promise<UnoWorkSiteAccess> {
+  const clean = slug.trim();
+  if (!SITE_SLUG.test(clean)) return accessFailure("That isn't a site name.");
+  const token = consoleToken(settings);
+  if (token.length === 0) {
+    return accessFailure("Sign in to your Uno account to change your sites here.");
+  }
+  let body: unknown;
+  if (set !== undefined && set.remove !== true) {
+    const people = normalizeSharePeople(set);
+    if (!people.ok) return accessFailure(people.problem);
+    body = { emails: people.people.emails, domains: people.people.domains };
+  }
+  try {
+    const path = `/api/v1/deploys/${encodeURIComponent(clean)}/access`;
+    const reply = await consoleRequest({
+      method: set === undefined ? "GET" : set.remove === true ? "DELETE" : "PUT",
+      path,
+      ...(body !== undefined ? { body } : {}),
+      baseUrl: options.baseUrl ?? controlPlaneBaseUrl(),
+      token,
+      ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    });
+    // DELETE may answer 204: the site is open to everyone now.
+    if (set?.remove === true && reply.status >= 200 && reply.status < 300) {
+      const view = accessReply(reply);
+      return view.ok
+        ? view
+        : { ok: true, mode: "public", emails: [], domains: [], replacedPassword: false, message: null };
+    }
+    return accessReply(reply);
+  } catch {
+    return accessFailure("Uno didn't answer. Try again in a moment.");
   }
 }

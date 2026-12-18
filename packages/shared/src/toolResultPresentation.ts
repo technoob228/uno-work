@@ -716,6 +716,16 @@ const UNO_WORK_TOOL_LABELS: Readonly<Record<string, ToolLabels>> = {
       ),
     "The site password wasn't changed",
   ],
+  site_set_access: [
+    "Changing who can open the site…",
+    (c) =>
+      named(
+        c.args.remove === true ? "Opened to everyone: site" : "Shared with people: site",
+        text(c.args, "slug"),
+        "Changed who can open the site",
+      ),
+    "Who can open the site wasn't changed",
+  ],
   site_open_link: [
     "Making a link to the site…",
     (c) => named("Made a link to site", text(c.args, "slug"), "Made a link to the site"),

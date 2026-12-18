@@ -83,6 +83,9 @@ import {
   UnoMachineAppActionInput,
   UnoMachineApps,
   UnoWorkSites,
+  UnoWorkSiteAccess,
+  UnoWorkSiteAccessInput,
+  UnoWorkSiteSetAccessInput,
   UnoWorkSiteUnpublishInput,
   UnoWorkSiteUnpublishResult,
 } from "./unoComputer.ts";
@@ -695,6 +698,8 @@ export const WS_METHODS = {
   unoComputerProviderAccountRemove: "uno.computer.providerAccountRemove",
   workSites: "uno.sites.list",
   workSiteUnpublish: "uno.sites.unpublish",
+  workSiteAccess: "uno.sites.access",
+  workSiteSetAccess: "uno.sites.setAccess",
   appAiModels: "uno.appAi.models",
 
   // Inbox: what wants the person (agents, apps) — kept by the daemon
@@ -2679,6 +2684,20 @@ export const WsWorkSiteUnpublishRpc = Rpc.make(WS_METHODS.workSiteUnpublish, {
   error: UnoCloudRpcError,
 });
 
+/** Who can open a site (everyone / password / listed people) — the Sites screen. */
+export const WsWorkSiteAccessRpc = Rpc.make(WS_METHODS.workSiteAccess, {
+  payload: UnoWorkSiteAccessInput,
+  success: UnoWorkSiteAccess,
+  error: UnoCloudRpcError,
+});
+
+/** Open a site only to listed people, change the list, or open it to all — the person's click. */
+export const WsWorkSiteSetAccessRpc = Rpc.make(WS_METHODS.workSiteSetAccess, {
+  payload: UnoWorkSiteSetAccessInput,
+  success: UnoWorkSiteAccess,
+  error: UnoCloudRpcError,
+});
+
 /** Uno AI hours right now: hours left, AI power, slowed down or not. */
 export const WsAppAiStatusRpc = Rpc.make(WS_METHODS.appAiStatus, {
   payload: Schema.Struct({}),
@@ -2978,6 +2997,8 @@ export const WsMainRpcGroup = RpcGroup.make(
   WsUnoComputerProviderAccountRemoveRpc,
   WsWorkSitesRpc,
   WsWorkSiteUnpublishRpc,
+  WsWorkSiteAccessRpc,
+  WsWorkSiteSetAccessRpc,
   WsAppAiModelsRpc,
   WsInboxUpdateRpc,
   WsSubscribeInboxRpc,

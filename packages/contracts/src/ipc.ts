@@ -307,6 +307,9 @@ import type {
   UnoMachineAppActionInput,
   UnoMachineApps,
   UnoWorkSites,
+  UnoWorkSiteAccess,
+  UnoWorkSiteAccessInput,
+  UnoWorkSiteSetAccessInput,
   UnoWorkSiteUnpublishInput,
   UnoWorkSiteUnpublishResult,
 } from "./unoComputer.ts";
@@ -1272,6 +1275,10 @@ export interface EnvironmentApi {
     workSites: () => Promise<UnoWorkSites>;
     /** Take one of the person's sites off the internet (their click, with a confirm). */
     workSiteUnpublish: (input: UnoWorkSiteUnpublishInput) => Promise<UnoWorkSiteUnpublishResult>;
+    /** Who can open a site: everyone, by password, or listed people. */
+    workSiteAccess: (input: UnoWorkSiteAccessInput) => Promise<UnoWorkSiteAccess>;
+    /** Open a site only to listed people, change them, or open it to all (`remove`). */
+    workSiteSetAccess: (input: UnoWorkSiteSetAccessInput) => Promise<UnoWorkSiteAccess>;
     localMetrics: () => Promise<UnoComputerLocalMetrics>;
     resizeOptions: (input?: UnoComputerTargetInput) => Promise<UnoComputerResizeOptions>;
     resize: (input: UnoComputerResizeInput) => Promise<UnoComputerResizeResult>;

@@ -116,6 +116,10 @@ describe("two modes (Misha 23.10)", () => {
     expect(asksFirstCategory("mail_send", {})).toBe("email");
     expect(asksFirstCategory("site_publish", {})).toBe("sites");
     expect(asksFirstCategory("site_unpublish", {})).toBe("sites");
+    // Who can open a site (listed people, 18.12) is the same kind of change as its password.
+    expect(asksFirstCategory("site_set_access", { slug: "a", emails: ["a@acme.com"] })).toBe(
+      "sites",
+    );
     expect(asksFirstCategory("app_deploy", {})).toBe("internet");
     expect(asksFirstCategory("app_show_on_internet", {})).toBe("internet");
     expect(asksFirstCategory("spark_deploy", {})).toBe("internet");

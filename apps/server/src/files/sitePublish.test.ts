@@ -260,6 +260,63 @@ describe("background publish (28.10)", () => {
     expect(result.hasPassword).toBeUndefined();
   });
 
+  it("sends the listed people with the upload and reads who can open it (18.12)", async () => {
+    const { calls, fetchImpl } = scriptedFetch([
+      {
+        status: 201,
+        body: {
+          slug: "team-site",
+          access: { mode: "people", emails: ["ana@acme.com"], domains: ["acme.com"] },
+        },
+      },
+    ]);
+    const result = await publishToUnoHosting({
+      path: nodePath.join(dir, "site"),
+      slug: "team-site",
+      accessEmails: ["ana@acme.com"],
+      accessDomains: ["acme.com", " beta.io "],
+      apiKey: "k",
+      baseUrl: "https://console.test",
+      fetchImpl,
+    });
+    expect(calls[0]?.fields).toMatchObject({
+      access_emails: "ana@acme.com",
+      access_domains: "acme.com,beta.io",
+    });
+    expect(calls[0]?.fields).not.toHaveProperty("password");
+    expect(result.access).toEqual({
+      mode: "people",
+      emails: ["ana@acme.com"],
+      domains: ["acme.com"],
+    });
+  });
+
+  it("refuses a password together with people, and says hosting's list errors in words", async () => {
+    const none = scriptedFetch([]);
+    await expect(
+      publishToUnoHosting({
+        path: nodePath.join(dir, "site"),
+        password: "correct-horse-battery",
+        accessEmails: ["ana@acme.com"],
+        apiKey: "k",
+        fetchImpl: none.fetchImpl,
+      }),
+    ).rejects.toThrow(/not both/);
+    expect(none.calls).toHaveLength(0);
+    const refused = scriptedFetch([
+      { status: 400, body: { error: "PUBLIC_EMAIL_DOMAIN", message: "gmail.com is public" } },
+    ]);
+    await expect(
+      publishToUnoHosting({
+        path: nodePath.join(dir, "site"),
+        accessDomains: ["gmail.com"],
+        apiKey: "k",
+        baseUrl: "https://console.test",
+        fetchImpl: refused.fetchImpl,
+      }),
+    ).rejects.toThrow(/gmail\.com is a public mail service/);
+  });
+
   it("refuses a password hosting would refuse, before uploading", async () => {
     const { calls, fetchImpl } = scriptedFetch([]);
     await expect(

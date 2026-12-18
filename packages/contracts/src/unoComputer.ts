@@ -847,6 +847,18 @@ export const UnoWorkSite = Schema.Struct({
   updatedAt: Schema.NullOr(Schema.String),
   /** The chat on this computer that published it ("Made in chat …"); absent when unknown. */
   madeIn: Schema.optional(Schema.Struct({ threadId: Schema.String, title: Schema.String })),
+  /**
+   * Who can open it (18.12): everyone, by password, or only the listed people
+   * (how many addresses, which company domains). Absent: an older console —
+   * then `hasPassword` says it.
+   */
+  access: Schema.optional(
+    Schema.Struct({
+      mode: Schema.Literals(["public", "password", "people"]),
+      emailsCount: Schema.Number,
+      domains: Schema.Array(Schema.String),
+    }),
+  ),
 });
 export type UnoWorkSite = typeof UnoWorkSite.Type;
 
@@ -873,3 +885,33 @@ export const UnoWorkSiteUnpublishResult = Schema.Struct({
   message: Schema.NullOr(Schema.String),
 });
 export type UnoWorkSiteUnpublishResult = typeof UnoWorkSiteUnpublishResult.Type;
+
+/** "Who can open" of a site on the Sites screen: read it (`uno.sites.access`). */
+export const UnoWorkSiteAccessInput = Schema.Struct({
+  slug: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
+});
+export type UnoWorkSiteAccessInput = typeof UnoWorkSiteAccessInput.Type;
+
+/**
+ * Set the listed people (`emails`, `domains`), or `remove` them: the site
+ * opens for everyone again (`uno.sites.setAccess`, the person's own click).
+ */
+export const UnoWorkSiteSetAccessInput = Schema.Struct({
+  slug: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
+  emails: Schema.Array(Schema.String),
+  domains: Schema.Array(Schema.String),
+  remove: Schema.optional(Schema.Boolean),
+});
+export type UnoWorkSiteSetAccessInput = typeof UnoWorkSiteSetAccessInput.Type;
+
+export const UnoWorkSiteAccess = Schema.Struct({
+  ok: Schema.Boolean,
+  mode: Schema.NullOr(Schema.Literals(["public", "password", "people"])),
+  emails: Schema.Array(Schema.String),
+  domains: Schema.Array(Schema.String),
+  /** The change took the site's password off (people replace it). */
+  replacedPassword: Schema.Boolean,
+  /** Why it didn't work, in plain words; null when it did. */
+  message: Schema.NullOr(Schema.String),
+});
+export type UnoWorkSiteAccess = typeof UnoWorkSiteAccess.Type;

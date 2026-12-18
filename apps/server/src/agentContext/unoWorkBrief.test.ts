@@ -66,7 +66,34 @@ describe("Uno Work environment brief", () => {
     // `spark_versions` / `spark_rollback` (19.11); ~25 for
     // `my_computer_start_chat` / `my_computer_chat_request` (T50, 20.11: off by
     // default, the details are uno_guide("my-computer")).
-    expect(buildUnoWorkBrief().length / 4).toBeLessThan(2600);
+    // +~80 (18.12, Misha: share with certain people by email or company
+    // domain): who sees a page is decided at publish time, so "named people →
+    // emails/domains, not a password" has to be in every chat, not only in
+    // uno_guide("sites"); the personal-page question got a third choice. The
+    // details (limits, domains, site_set_access) are in uno_guide("sites").
+    expect(buildUnoWorkBrief().length / 4).toBeLessThan(2680);
+  });
+
+  it("named people or a company → emails/domains, not a password (18.12)", () => {
+    const brief = buildUnoWorkBrief();
+    expect(brief).toMatch(/Named people or a company .* → `emails`\/`domains` on `site_publish`/);
+    expect(brief).toMatch(/not a password: they sign in by email, no Uno account or payment/);
+    expect(brief).toMatch(/never gmail-like/);
+    expect(brief).toMatch(/one `show_card` choice: everyone, password or certain people/);
+    const sites = buildUnoWorkGuide("sites");
+    expect(sites).toMatch(/names who should see it .*that IS the answer: only those people/);
+    expect(sites).toMatch(/never a password/);
+    expect(sites).toMatch(/Only certain people \(their emails or your company\\?'s domain\)/);
+    expect(sites).toMatch(/they need no Uno account or payment/);
+    expect(sites).toMatch(/Uno sends no invitations/);
+    expect(buildUnoWorkGuide("computer")).toMatch(/only certain people or a company: its `emails`\/`domains`/);
+    for (const name of ["site_publish", "report_publish", "drive_share_link", "site_set_access"]) {
+      const tool = UNO_WORK_TOOLS.find((entry) => entry.name === name)!;
+      expect(tool.description, name).toMatch(/names who should see it/);
+      expect(tool.description, name).toMatch(/Don't offer a password then/);
+    }
+    const fileLink = UNO_WORK_TOOLS.find((entry) => entry.name === "file_share_link")!;
+    expect(fileLink.description).toMatch(/drive_share_link with emails\/domains instead/);
   });
 
   it("the agent's own mailbox: for sign-ups and its own letters, the person's mail via Gmail", () => {

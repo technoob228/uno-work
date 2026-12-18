@@ -9,6 +9,7 @@ import {
   driveSearch,
   driveShareCreate,
   driveShareRevoke,
+  driveShareSetAccess,
   driveState,
   driveTelegramLink,
 } from "./drive.ts";
@@ -157,6 +158,56 @@ describe("Uno Drive client", () => {
     const open = await driveShareCreate(consoleAnswer(false), { key: "a.pdf" });
     expect(open.hasPassword).toBe(false);
     expect(bodies[2]).not.toHaveProperty("password");
+  });
+
+  it("links for listed people: sends them, and refuses an open link from an older console", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const consoleAnswer = (people: boolean) =>
+      fakeConsole({
+        "POST /api/v1/drive/shares": (init) => {
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          bodies.push(body);
+          return {
+            id: 9,
+            key: "a.pdf",
+            url: "https://console.uno4.dev/api/v1/drive/d/tok",
+            ...(people ? { access: "people", emails: body["emails"], domains: body["domains"] } : {}),
+          };
+        },
+        "PUT /api/v1/drive/shares/9/access": (init) => ({
+          id: 9,
+          key: "a.pdf",
+          access: "people",
+          ...(JSON.parse(String(init?.body)) as Record<string, unknown>),
+        }),
+      }).deps;
+    const share = await driveShareCreate(consoleAnswer(true), {
+      key: "a.pdf",
+      emails: ["Ana@Acme.com"],
+      domains: ["@beta.io"],
+    });
+    expect(bodies[0]).toMatchObject({ emails: ["ana@acme.com"], domains: ["beta.io"] });
+    expect(share).toMatchObject({ access: "people", emails: ["ana@acme.com"], domains: ["beta.io"] });
+    await expect(
+      driveShareCreate(consoleAnswer(false), { key: "a.pdf", emails: ["ana@acme.com"] }),
+    ).rejects.toThrow("can't limit");
+    await expect(
+      driveShareCreate(consoleAnswer(true), { key: "a.pdf", domains: ["gmail.com"] }),
+    ).rejects.toThrow("public mail service");
+    await expect(
+      driveShareCreate(consoleAnswer(true), {
+        key: "a.pdf",
+        password: "brave-otter-42",
+        emails: ["ana@acme.com"],
+      }),
+    ).rejects.toThrow("not both");
+    expect(bodies).toHaveLength(2);
+    const changed = await driveShareSetAccess(consoleAnswer(true), {
+      id: 9,
+      emails: [],
+      domains: ["acme.com"],
+    });
+    expect(changed).toMatchObject({ access: "people", domains: ["acme.com"] });
   });
 
   it("explains console refusals in words", async () => {
