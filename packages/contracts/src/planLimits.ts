@@ -42,9 +42,9 @@ export const PlanLimitsProblem = Schema.Literals([
 export type PlanLimitsProblem = typeof PlanLimitsProblem.Type;
 
 export const PlanLimitsAccount = Schema.Struct({
-  /** `claude:<email>` / `chatgpt:<email>` / `antigravity:default` — stable across reads. */
+  /** `claude:<email>` / `chatgpt:<email>` — stable across reads. */
   id: TrimmedNonEmptyString,
-  provider: Schema.Literals(["claude", "chatgpt", "antigravity"]),
+  provider: Schema.Literals(["claude", "chatgpt"]),
   /**
    * A second account on this computer (Settings → AI → "Use more than one
    * account"): the provider instance it signs in. Absent: the computer's main

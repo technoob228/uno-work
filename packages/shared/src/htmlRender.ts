@@ -705,6 +705,7 @@ export const HTML_RENDER_CSP = [
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'none'",
+  "webrtc 'block'",
 ].join("; ");
 
 const escapeAttribute = (text: string) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;");

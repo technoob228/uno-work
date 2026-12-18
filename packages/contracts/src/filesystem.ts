@@ -8,13 +8,15 @@ const READ_FILE_HARD_MAX_BYTES = 25 * 1024 * 1024;
 /**
  * Exact file path that rejects blank/empty strings without trimming leading or
  * trailing spaces (filenames like `" draft.md"` or `"notes.md "` are valid POSIX
- * names and must not silently point to another file).
+ * names and must not silently point to another file). Separate additive schema
+ * for Uno Work 2.0; existing schemas keep `TrimmedNonEmptyString` auto-trimming.
  */
-const FilesystemPath = Schema.String.check(
+export const ExactFilesystemPath = Schema.String.check(
   Schema.isNonEmpty(),
   Schema.isPattern(/\S/),
   Schema.isMaxLength(FILESYSTEM_PATH_MAX_LENGTH),
 );
+export type ExactFilesystemPath = typeof ExactFilesystemPath.Type;
 
 export const FilesystemConflict = Schema.Struct({
   currentSha256: Schema.String,
@@ -61,7 +63,7 @@ export const FilesystemReadFileEncoding = Schema.Literals(["utf8", "base64"]);
 export type FilesystemReadFileEncoding = typeof FilesystemReadFileEncoding.Type;
 
 export const FilesystemReadFileInput = Schema.Struct({
-  path: FilesystemPath,
+  path: TrimmedNonEmptyString.check(Schema.isMaxLength(FILESYSTEM_PATH_MAX_LENGTH)),
   maxBytes: Schema.optional(
     PositiveInt.check(Schema.isLessThanOrEqualTo(READ_FILE_HARD_MAX_BYTES)),
   ),
@@ -94,7 +96,7 @@ export class FilesystemReadFileError extends Schema.TaggedErrorClass<FilesystemR
 ) {}
 
 export const FilesystemWatchFileInput = Schema.Struct({
-  path: FilesystemPath,
+  path: TrimmedNonEmptyString.check(Schema.isMaxLength(FILESYSTEM_PATH_MAX_LENGTH)),
 });
 export type FilesystemWatchFileInput = typeof FilesystemWatchFileInput.Type;
 
@@ -102,7 +104,7 @@ export const FilesystemWatchFileEventKind = Schema.Literals(["changed", "removed
 export type FilesystemWatchFileEventKind = typeof FilesystemWatchFileEventKind.Type;
 
 export const FilesystemWatchFileEvent = Schema.Struct({
-  path: FilesystemPath,
+  path: TrimmedNonEmptyString,
   kind: FilesystemWatchFileEventKind,
 });
 export type FilesystemWatchFileEvent = typeof FilesystemWatchFileEvent.Type;

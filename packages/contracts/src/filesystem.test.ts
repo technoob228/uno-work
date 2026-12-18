@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 
 import {
+  ExactFilesystemPath,
   FILESYSTEM_PATH_MAX_LENGTH,
   FilesystemBrowseInput,
   FilesystemConflict,
@@ -9,7 +10,12 @@ import {
   FilesystemReadFileResult,
   FilesystemWatchFileInput,
 } from "./filesystem.ts";
-import { ProjectWriteFileError, ProjectWriteFileInput, ProjectWriteFileResult } from "./project.ts";
+import {
+  ExactProjectRelativePath,
+  ProjectWriteFileError,
+  ProjectWriteFileInput,
+  ProjectWriteFileResult,
+} from "./project.ts";
 
 describe("filesystem & project write contracts", () => {
   it("supports paths up to 4096 characters and rejects paths beyond 4096", () => {
@@ -50,26 +56,31 @@ describe("filesystem & project write contracts", () => {
     ).toThrow();
   });
 
-  it("preserves leading and trailing spaces in file paths while rejecting blank paths", () => {
+  it("keeps trimming on existing path schemas and preserves spaces on Exact* schemas", () => {
     expect(Schema.decodeUnknownSync(FilesystemReadFileInput)({ path: "/tmp/notes.md " }).path).toBe(
-      "/tmp/notes.md ",
+      "/tmp/notes.md",
     );
     expect(
       Schema.decodeUnknownSync(FilesystemWatchFileInput)({ path: "/tmp/ draft.md " }).path,
-    ).toBe("/tmp/ draft.md ");
+    ).toBe("/tmp/ draft.md");
     expect(
       Schema.decodeUnknownSync(ProjectWriteFileInput)({
         cwd: "/tmp/project",
         relativePath: " draft.md ",
         contents: "hello",
       }).relativePath,
-    ).toBe(" draft.md ");
+    ).toBe("draft.md");
     expect(
       Schema.decodeUnknownSync(ProjectWriteFileResult)({
         relativePath: " draft.md ",
       }).relativePath,
-    ).toBe(" draft.md ");
+    ).toBe("draft.md");
 
+    expect(Schema.decodeUnknownSync(ExactFilesystemPath)("/tmp/notes.md ")).toBe("/tmp/notes.md ");
+    expect(Schema.decodeUnknownSync(ExactProjectRelativePath)(" draft.md ")).toBe(" draft.md ");
+
+    expect(() => Schema.decodeUnknownSync(ExactFilesystemPath)("   ")).toThrow();
+    expect(() => Schema.decodeUnknownSync(ExactProjectRelativePath)("   ")).toThrow();
     expect(() => Schema.decodeUnknownSync(FilesystemReadFileInput)({ path: "   " })).toThrow();
     expect(() =>
       Schema.decodeUnknownSync(ProjectWriteFileInput)({

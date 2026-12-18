@@ -17,14 +17,12 @@ export type PlanProvider = PlanLimitsAccount["provider"];
 const PLAN_PROVIDER_BY_DRIVER: Readonly<Record<string, PlanProvider>> = {
   claudeAgent: "claude",
   codex: "chatgpt",
-  antigravity: "antigravity",
 };
 
 /** The harness a plan belongs to, the other way round. */
 export const DRIVER_BY_PLAN_PROVIDER: Readonly<Record<PlanProvider, string>> = {
   claude: "claudeAgent",
   chatgpt: "codex",
-  antigravity: "antigravity",
 };
 
 /** Null for a harness without a plan of its own (Uno AI, OpenCode, Hermes…). */

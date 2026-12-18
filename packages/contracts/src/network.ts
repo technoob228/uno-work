@@ -126,13 +126,12 @@ export const NETWORK_LINK_PROTOCOLS: ReadonlyArray<NetworkLinkProtocol> = [
   "trojan",
 ];
 
-export const NetworkTransport = Schema.Literals([
-  "wireguard",
-  "amneziawg",
-  "openvpn",
-  ...NETWORK_LINK_PROTOCOLS,
-]);
+export const NetworkTransport = Schema.Literals(["wireguard", "amneziawg", "openvpn"]);
 export type NetworkTransport = typeof NetworkTransport.Type;
+
+/** Either a classic tunnel transport or a sing-box share-link protocol (Uno Work 2.0). */
+export const NetworkAnyTransport = Schema.Union([NetworkTransport, NetworkLinkProtocol]);
+export type NetworkAnyTransport = typeof NetworkAnyTransport.Type;
 
 export const NetworkAddressType = Schema.Literals(["clean", "datacenter", "unknown"]);
 export type NetworkAddressType = typeof NetworkAddressType.Type;
@@ -157,6 +156,12 @@ export const NetworkExit = Schema.Struct({
   addressType: NetworkAddressType,
   /** What it can carry. An imported config carries only its own; a proxy none. */
   protocols: Schema.Array(NetworkTransport),
+  /**
+   * Share-link protocol for sing-box exits (`vless` / `hysteria2` / `shadowsocks` /
+   * `trojan`). Separate optional field so `protocols` stays strictly `NetworkTransport`
+   * for release 1.x clients.
+   */
+  linkProtocol: Schema.optional(Schema.NullOr(NetworkLinkProtocol)),
   /** Why it can't be picked or used right now ("Setting up…", "Soon"); null — fine. */
   note: Schema.optional(Schema.NullOr(Schema.String)),
   /** The person may remove it here (an imported config). */
@@ -199,6 +204,12 @@ export const NetworkState = Schema.Struct({
   protocol: NetworkProtocol,
   /** What carries the tunnel right now (what `auto` picked); null while off or on a proxy. */
   activeProtocol: Schema.NullOr(NetworkTransport),
+  /**
+   * Active share-link protocol when routed through a sing-box share-link exit.
+   * Separate optional field so `activeProtocol` stays strictly `NetworkTransport | null`
+   * for release 1.x clients.
+   */
+  activeLinkProtocol: Schema.optional(Schema.NullOr(NetworkLinkProtocol)),
   computers: Schema.Array(NetworkComputer),
   /** needed — this computer's network extension isn't allowed yet. */
   permission: Schema.Literals(["granted", "needed"]),

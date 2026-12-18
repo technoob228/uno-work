@@ -5,11 +5,17 @@ import { FILESYSTEM_PATH_MAX_LENGTH, FilesystemConflict } from "./filesystem.ts"
 const PROJECT_SEARCH_ENTRIES_MAX_LIMIT = 200;
 const PROJECT_WRITE_FILE_PATH_MAX_LENGTH = FILESYSTEM_PATH_MAX_LENGTH;
 
-const ProjectRelativePath = Schema.String.check(
+/**
+ * Exact relative path that rejects blank/empty strings without trimming leading
+ * or trailing spaces. Separate additive schema for Uno Work 2.0; existing
+ * schemas keep `TrimmedNonEmptyString` auto-trimming.
+ */
+export const ExactProjectRelativePath = Schema.String.check(
   Schema.isNonEmpty(),
   Schema.isPattern(/\S/),
   Schema.isMaxLength(PROJECT_WRITE_FILE_PATH_MAX_LENGTH),
 );
+export type ExactProjectRelativePath = typeof ExactProjectRelativePath.Type;
 
 export const ProjectSearchEntriesInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
@@ -49,7 +55,7 @@ export type ProjectWriteFileMode = typeof ProjectWriteFileMode.Type;
 
 export const ProjectWriteFileInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
-  relativePath: ProjectRelativePath,
+  relativePath: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_WRITE_FILE_PATH_MAX_LENGTH)),
   contents: Schema.String,
   /** Defaults to utf8. Pass base64 to write binary files (e.g. xlsx). */
   encoding: Schema.optional(ProjectWriteFileEncoding),
@@ -65,7 +71,7 @@ export const ProjectWriteFileInput = Schema.Struct({
 export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
 
 export const ProjectWriteFileResult = Schema.Struct({
-  relativePath: ProjectRelativePath,
+  relativePath: TrimmedNonEmptyString,
   mtimeMs: Schema.optional(Schema.Number),
   sha256: Schema.optional(TrimmedNonEmptyString),
   size: Schema.optional(NonNegativeInt),
