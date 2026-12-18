@@ -197,7 +197,22 @@ function buildInitialReviewSelections(proposal: OnboardingProposalV1): Onboardin
 export { buildInitialReviewSelections };
 
 function normalizeBotKey(name: string): string {
-  return name.trim().toLowerCase();
+  return name.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function pickUniqueBotName(baseName: string, takenNameKeys: Set<string>): string {
+  const cleanBase = baseName.trim().replace(/\s+/g, " ") || "Bot";
+  for (let suffix = 2; suffix < 1000; suffix += 1) {
+    const candidate = `${cleanBase} ${suffix}`;
+    const key = normalizeBotKey(candidate);
+    if (!takenNameKeys.has(key)) {
+      takenNameKeys.add(key);
+      return candidate;
+    }
+  }
+  const fallback = `${cleanBase} ${Date.now().toString(36)}`;
+  takenNameKeys.add(normalizeBotKey(fallback));
+  return fallback;
 }
 
 function buildProjectPathBySlug(
@@ -381,7 +396,15 @@ export async function applyOnboardingProposal(
   } catch {
     existingBots = [];
   }
-  const existingByName = new Map(existingBots.map((b) => [normalizeBotKey(b.name), b] as const));
+  const existingMatchesByName = new Map<string, BotProfile[]>();
+  const takenNameKeys = new Set<string>();
+  for (const bot of existingBots) {
+    const key = normalizeBotKey(bot.name);
+    takenNameKeys.add(key);
+    const list = existingMatchesByName.get(key) ?? [];
+    list.push(bot);
+    existingMatchesByName.set(key, list);
+  }
 
   const includedProposedBots = proposal.bots.filter((bot) => {
     if (bot.is_main) return true; // Main bot is always included.
@@ -391,10 +414,12 @@ export async function applyOnboardingProposal(
   const botIdByTempId: Record<string, string> = {};
   const createdBotIds: string[] = [];
   const untouchedExistingBotIds = new Set<string>();
+  const claimedKeysInRun = new Set<string>();
 
   for (const proposed of includedProposedBots) {
     const override = selections.bots[proposed.temp_id];
-    const name = override?.name?.trim() || proposed.name;
+    const requestedName = (override?.name?.trim() || proposed.name).trim();
+    const requestedKey = normalizeBotKey(requestedName);
     const role = override?.role?.trim() || proposed.role;
     const projects = override?.projects ?? proposed.projects;
     const allowedComputers = override?.allowed_computers ?? proposed.allowed_computers;
@@ -406,28 +431,39 @@ export async function applyOnboardingProposal(
       deps.aiPlans,
     );
 
-    const existingMatch = existingByName.get(normalizeBotKey(name));
+    const existingMatches = existingMatchesByName.get(requestedKey) ?? [];
+    const alreadyClaimedInRun = claimedKeysInRun.has(requestedKey);
+    const isAmbiguousExisting = existingMatches.length > 1;
+    const unambiguousExisting =
+      !alreadyClaimedInRun && existingMatches.length === 1 ? existingMatches[0] : undefined;
+
     const workspacePaths = buildBotWorkspacePaths(projects, projectPathBySlug);
     const hasWorkspacePaths = Object.keys(workspacePaths).length > 0;
     let targetBot: BotProfile;
 
-    if (existingMatch && !rerun) {
+    if (unambiguousExisting && !rerun) {
       // Never modify an existing bot outside an explicit rerun.
-      targetBot = existingMatch;
-      untouchedExistingBotIds.add(existingMatch.id);
-    } else if (existingMatch && rerun) {
-      // Explicit rerun: reuse existing bot and only add missing projects/computers/workspace_paths;
+      claimedKeysInRun.add(requestedKey);
+      targetBot = unambiguousExisting;
+      untouchedExistingBotIds.add(unambiguousExisting.id);
+    } else if (unambiguousExisting && rerun) {
+      // Explicit rerun: reuse existing bot and build additive patch from fresh bot data;
       // never overwrite role/instruction/connectors or clear allowed_secrets.
-      targetBot = existingMatch;
-      const existingProjects = existingMatch.projects ?? [];
+      claimedKeysInRun.add(requestedKey);
+      const freshList = await client.listBots().catch(() => null);
+      const freshMatch =
+        freshList?.find((b) => b.id === unambiguousExisting.id) ?? unambiguousExisting;
+      targetBot = freshMatch;
+
+      const existingProjects = freshMatch.projects ?? [];
       const mergedProjects = Array.from(new Set([...existingProjects, ...projects]));
       const addedProjects = mergedProjects.length > existingProjects.length;
 
-      const existingComputers = existingMatch.allowed_computers ?? [];
+      const existingComputers = freshMatch.allowed_computers ?? [];
       const mergedComputers = Array.from(new Set([...existingComputers, ...allowedComputers]));
       const addedComputers = mergedComputers.length > existingComputers.length;
 
-      const existingWorkspacePaths = existingMatch.workspace_paths ?? {};
+      const existingWorkspacePaths = freshMatch.workspace_paths ?? {};
       const addedWorkspacePaths: Record<string, string> = {};
       for (const [slug, dirPath] of Object.entries(workspacePaths)) {
         if (!existingWorkspacePaths[slug]) {
@@ -437,17 +473,27 @@ export async function applyOnboardingProposal(
       const hasAddedWorkspacePaths = Object.keys(addedWorkspacePaths).length > 0;
 
       if (addedProjects || addedComputers || hasAddedWorkspacePaths) {
-        await client.updateBot(existingMatch.id, {
+        const updated = await client.updateBot(freshMatch.id, {
           ...(addedProjects ? { projects: mergedProjects } : {}),
           ...(addedComputers ? { allowed_computers: mergedComputers } : {}),
           ...(hasAddedWorkspacePaths
             ? { workspace_paths: { ...existingWorkspacePaths, ...addedWorkspacePaths } }
             : {}),
         });
+        targetBot = updated ?? targetBot;
+        existingMatchesByName.set(requestedKey, [targetBot]);
       }
     } else {
+      const createName =
+        isAmbiguousExisting || alreadyClaimedInRun
+          ? pickUniqueBotName(requestedName, takenNameKeys)
+          : requestedName;
+      const createKey = normalizeBotKey(createName);
+      takenNameKeys.add(createKey);
+      claimedKeysInRun.add(createKey);
+
       targetBot = await client.createBot({
-        name,
+        name: createName,
         emoji: proposed.emoji,
         role,
         projects,
@@ -460,7 +506,7 @@ export async function applyOnboardingProposal(
       });
 
       // Apply full primitive patch strictly enforcing allowed_secrets: {} on new bots.
-      await client.updateBot(targetBot.id, {
+      const updated = await client.updateBot(targetBot.id, {
         role,
         instruction: proposed.instruction,
         projects,
@@ -473,7 +519,7 @@ export async function applyOnboardingProposal(
         duties: proposed.duties,
         ...(routingRules ? { routing_rules: routingRules } : {}),
       });
-      existingByName.set(normalizeBotKey(targetBot.name), targetBot);
+      targetBot = updated ?? targetBot;
     }
 
     botIdByTempId[proposed.temp_id] = targetBot.id;

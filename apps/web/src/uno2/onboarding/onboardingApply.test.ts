@@ -568,4 +568,112 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     ).resolves.toMatchObject({ syncedProjectCount: 1 });
     expect(enableProjectSync).toHaveBeenCalledTimes(1);
   });
+
+  it("handles bot name collisions safely: leaves ambiguous existing bots untouched, splits duplicate proposal names, and updates from fresh data", async () => {
+    const demo = createDemoFluidBotsStore();
+    // Create two existing bots whose names collide ignoring case & whitespace
+    const dupA = await demo.createBot({
+      name: "Engineer",
+      emoji: "🛠️",
+      role: "Existing A",
+      projects: ["proj-a"],
+      allowed_computers: ["computer:1"],
+    });
+    const dupB = await demo.createBot({
+      name: "  engineer  ",
+      emoji: "⚙️",
+      role: "Existing B",
+      projects: ["proj-b"],
+      allowed_computers: ["computer:2"],
+    });
+    // Also a unique bot whose data changes concurrently before rerun update
+    const uniqueBot = await demo.createBot({
+      name: "Ops Bot",
+      emoji: "📋",
+      role: "Existing Ops",
+      projects: ["old-proj"],
+      allowed_computers: ["computer:10"],
+    });
+
+    const quiz = createDefaultQuizAnswers();
+    const baseProposal = buildFallbackOnboardingProposal({
+      manifests: [MANIFEST],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [{ id: "env-box-395", label: "uno-work", kind: "cloud_vm", box_id: 395 }],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+
+    const templateBot = baseProposal.bots.find((b) => !b.is_main)!;
+    const proposal = {
+      ...baseProposal,
+      bots: [
+        baseProposal.bots[0]!, // Uno (exists uniquely)
+        { ...templateBot, temp_id: "eng-1", name: "Engineer" }, // collides with dupA & dupB
+        { ...templateBot, temp_id: "new-a", name: "Researcher" },
+        { ...templateBot, temp_id: "new-b", name: "  researcher " }, // duplicate within proposal
+        { ...templateBot, temp_id: "ops-1", name: "Ops Bot" }, // exists uniquely; concurrent edit below
+      ],
+    };
+    const selections = buildInitialReviewSelections(proposal);
+
+    // Simulate a concurrent edit to "Ops Bot" happening right after Step 2's initial listBots()
+    let listCalls = 0;
+    const origListBots = demo.listBots.bind(demo);
+    const wrappedClient = {
+      ...demo,
+      listBots: vi.fn(async () => {
+        listCalls += 1;
+        const list = await origListBots();
+        if (listCalls === 1) {
+          // Mutate Ops Bot in the underlying store right after initial snapshot is taken
+          await demo.updateBot(uniqueBot.id, {
+            projects: ["old-proj", "concurrently-added-proj"],
+          });
+        }
+        return list;
+      }),
+    };
+    const updateBotSpy = vi.spyOn(wrappedClient, "updateBot");
+
+    const res = await applyOnboardingProposal({
+      proposal,
+      selections,
+      quiz,
+      manifests: [MANIFEST],
+      rerun: true,
+      deps: {
+        botsClient: wrappedClient,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    // 1. Ambiguous existing bots ("Engineer" and "  engineer  ") must NOT be touched at all
+    expect(updateBotSpy.mock.calls.filter(([id]) => id === dupA.id || id === dupB.id)).toHaveLength(
+      0,
+    );
+    const createdEngId = res.botIdByTempId["eng-1"];
+    expect(createdEngId).toBeTruthy();
+    expect(createdEngId).not.toBe(dupA.id);
+    expect(createdEngId).not.toBe(dupB.id);
+    const allBots = await origListBots();
+    const createdEng = allBots.find((b) => b.id === createdEngId);
+    expect(createdEng?.name).toBe("Engineer 2");
+
+    // 2. Duplicate proposed names ("Researcher" & "  researcher ") must become two distinct bots
+    const resAId = res.botIdByTempId["new-a"];
+    const resBId = res.botIdByTempId["new-b"];
+    expect(resAId).toBeTruthy();
+    expect(resBId).toBeTruthy();
+    expect(resAId).not.toBe(resBId);
+    expect(allBots.find((b) => b.id === resAId)?.name).toBe("Researcher");
+    expect(allBots.find((b) => b.id === resBId)?.name).toBe("researcher 2");
+
+    // 3. Rerun update on "Ops Bot" must build from fresh data and keep "concurrently-added-proj"
+    const opsAfter = allBots.find((b) => b.id === uniqueBot.id);
+    expect(opsAfter?.projects).toContain("old-proj");
+    expect(opsAfter?.projects).toContain("concurrently-added-proj");
+    expect(opsAfter?.projects).toContain("uno-project");
+  });
 });
