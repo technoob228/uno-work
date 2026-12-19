@@ -8,6 +8,11 @@
 
 ---
 
+## v0.0.214 — 2026-12-19
+
+- **Under the hood: groundwork for the next Uno Work.** The next version of Uno Work now ships inside the desktop app, switched off. Nothing changes in how Uno Work looks or works, on the desktop or on cloud computers. The desktop download is larger because of it.
+  - For early-access accounts only: a hidden switch in Settings → Developer → Labs. It takes effect after the app restarts, and the app goes back to the regular mode by itself if the new one fails to start.
+
 ## v0.0.213 — 2026-12-18
 
 - **Share with specific people.** A site, a report or an Uno Drive link can now be open only to the people you name: a list of email addresses, a company domain (`@acme.com`), or both. They sign in with their email and a one-time code (or Google). No Uno account or payment is needed; signing in creates a free account.
