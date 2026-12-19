@@ -11,11 +11,10 @@ describe("shell policy (main process)", () => {
   it("runs clearly read-only commands without asking", () => {
     expect(kind("ls -la")).toBe("allow");
     expect(kind("git status")).toBe("allow");
-    expect(kind("git log --oneline -5 | head -3")).toBe("allow");
+    expect(kind("git log --oneline -n 5 | head -n 3")).toBe("allow");
     expect(kind("rg TODO src")).toBe("allow");
     expect(kind("cat package.json")).toBe("allow");
     expect(kind("node --version")).toBe("allow");
-    expect(kind("ls ~")).toBe("allow");
     expect(kind("curl -I https://uno.place")).toBe("allow");
   });
 
@@ -35,7 +34,8 @@ describe("shell policy (main process)", () => {
   });
 
   it("asks for whatever the pill's shared rule asks a tap for", () => {
-    // Reading files right in the home folder or outside it: the pill asks, so does main.
+    // Listing outside the project or reading files right in the home folder: the pill asks, so does main.
+    expect(kind("ls ~")).toBe("confirm-change");
     expect(kind("cat notes.txt", HOME)).toBe("confirm-sensitive");
     expect(kind("cat /etc/hosts")).toBe("confirm-sensitive");
     expect(kind("rg token secrets.json")).toBe("confirm-sensitive");
