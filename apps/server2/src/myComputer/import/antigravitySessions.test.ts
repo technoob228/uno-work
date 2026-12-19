@@ -4,10 +4,12 @@ import * as path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { createSecretRedactor } from "../../onboarding/secretRedactor.ts";
 import {
   AntigravityPathRefused,
   assertAntigravityAllowedPath,
   isAntigravityAllowedPath,
+  isSensitiveAntigravityEntry,
   parseAntigravityHistoryTail,
   parseAntigravitySummaryRows,
   parseWorkspaceUri,
@@ -214,5 +216,63 @@ describe("scanAntigravitySessionsLocal", () => {
       "Ship Wave 2 API",
       "Review proxy rotation metrics",
     ]);
+  });
+
+  it("rejects symlinked intermediate .system_generated/logs directories, flags accounts.json, and redacts JWT titles before truncation", async () => {
+    expect(isSensitiveAntigravityEntry("accounts.json")).toBe(true);
+    expect(isSensitiveAntigravityEntry("google_accounts.json")).toBe(true);
+
+    const tmpHome = await fsp.mkdtemp(path.join(os.tmpdir(), "ag-symlink-dir-"));
+    const outsideDir = await fsp.mkdtemp(path.join(os.tmpdir(), "ag-outside-"));
+    tempDirs.push(tmpHome, outsideDir);
+
+    const agRoot = path.join(tmpHome, ".gemini", "antigravity-cli");
+    const symlinkUuid = "33333333-4444-4555-8666-777777777777";
+    const safeUuid = "44444444-5555-4666-8777-888888888888";
+
+    // Create an outside logs dir and symlink `.system_generated/logs` to it
+    await fsp.writeFile(
+      path.join(outsideDir, "transcript.jsonl"),
+      `${JSON.stringify({
+        step_index: 0,
+        type: "USER_INPUT",
+        created_at: "2026-12-16T10:00:00Z",
+        content: "SYMLINK_INTERMEDIATE_DIR_CANARY",
+      })}\n`,
+    );
+    const symlinkSysGen = path.join(agRoot, "brain", symlinkUuid, ".system_generated");
+    await fsp.mkdir(symlinkSysGen, { recursive: true });
+    await fsp.symlink(outsideDir, path.join(symlinkSysGen, "logs"));
+
+    // Create a valid transcript with a JWT crossing the 160-char title boundary
+    const jwtHeader = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9";
+    const jwtPayload = "eyJzdWIiOiJ1c2VyXzEyMzQ1Njc4OTAiLCJyb2xlIjoiYWRtaW4ifQ";
+    const jwtSig = "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
+    const fakeJwt = `${jwtHeader}.${jwtPayload}.${jwtSig}`;
+    const safeLogs = path.join(agRoot, "brain", safeUuid, ".system_generated", "logs");
+    await fsp.mkdir(safeLogs, { recursive: true });
+    await fsp.writeFile(
+      path.join(safeLogs, "transcript.jsonl"),
+      `${JSON.stringify({
+        step_index: 0,
+        type: "USER_INPUT",
+        created_at: "2026-12-16T10:00:00Z",
+        content: `${"x".repeat(135)} jwt=${fakeJwt} tail`,
+      })}\n`,
+    );
+
+    const result = await scanAntigravitySessionsLocal({
+      homeDir: tmpHome,
+      nowMs: Date.parse("2026-12-16T12:00:00Z"),
+      maxDays: 60,
+      skipSqlite: true,
+      redactor: createSecretRedactor(),
+    });
+
+    expect(result.sessions).toHaveLength(1);
+    expect(result.sessions[0]!.sessionId).toBe(safeUuid);
+    expect(result.sessions[0]!.title).not.toContain(jwtHeader);
+    expect(result.sessions[0]!.title).not.toContain(jwtPayload);
+    expect(JSON.stringify(result)).not.toContain("SYMLINK_INTERMEDIATE_DIR_CANARY");
   });
 });

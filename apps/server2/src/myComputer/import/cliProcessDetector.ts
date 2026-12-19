@@ -6,9 +6,11 @@
  *   active_in_terminal = (session file mtime < 2 minutes)
  *                     || (live CLI process with matching provider & cwd)
  *
- * Strictly read-only, short-timeout, never throws, and falls back to `false`
- * when process inspection is unavailable. Supports an injectable
- * `CliProcessProvider` for deterministic unit tests.
+ * Strictly read-only, short-timeout, never throws, excludes `server2` itself
+ * and its descendant processes (so Uno Work's own agent turns do not trigger
+ * false positives), and falls back to `false` when process inspection is
+ * unavailable. Supports an injectable `CliProcessProvider` for deterministic
+ * unit tests.
  *
  * @module myComputer/import/cliProcessDetector
  */
@@ -29,11 +31,18 @@ export interface RunningCliProcess {
 
 export type CliProcessProvider = () => Promise<ReadonlyArray<RunningCliProcess>>;
 
+export type ProcessExecFileFn = (
+  file: string,
+  args: ReadonlyArray<string>,
+  options: { readonly timeout: number; readonly maxBuffer: number },
+) => Promise<{ readonly stdout: string }>;
+
 export const CLI_ACTIVE_TERMINAL_WINDOW_MS = 2 * 60_000;
 const FUTURE_CLOCK_SKEW_MS = 60_000;
 const DEFAULT_DETECT_TIMEOUT_MS = 1_500;
 const MAX_MATCHED_PIDS = 64;
 const MAX_PROC_CMDLINE_BYTES = 4096;
+const MAX_ANCESTOR_HOPS = 32;
 
 /** Normalizes a filesystem path for reliable `cwd` comparison across symlinks/trailing slashes. */
 export function normalizeProcessCwd(rawPath: string | null | undefined): string {
@@ -52,15 +61,18 @@ export function normalizeProcessCwd(rawPath: string | null | undefined): string 
 }
 
 /**
- * Matches a process argv/command string to one of the 4 CLI providers, or null.
- * Deliberately conservative so editors, desktop apps, or unrelated daemons do
- * not cause false positives.
+ * Matches a process argv array or command string to one of the 4 CLI providers, or null.
+ * Accepting `ReadonlyArray<string>` preserves paths containing spaces (e.g. Linux `/proc/<pid>/cmdline`).
+ * Deliberately conservative so editors, desktop apps, or unrelated daemons do not cause false positives.
  */
-export function matchCliProviderFromCommand(commandLine: string): CliProviderKind | null {
-  const trimmed = commandLine.trim();
-  if (!trimmed) return null;
-
-  const tokens = trimmed.split(/\s+/).filter(Boolean);
+export function matchCliProviderFromCommand(
+  commandLineOrArgv: string | ReadonlyArray<string>,
+): CliProviderKind | null {
+  const isArgvArray = typeof commandLineOrArgv !== "string";
+  const tokens: ReadonlyArray<string> =
+    typeof commandLineOrArgv === "string"
+      ? commandLineOrArgv.trim().split(/\s+/).filter(Boolean)
+      : commandLineOrArgv.map((t) => t.trim()).filter((t) => t.length > 0);
   if (tokens.length === 0) return null;
 
   const inspectToken = (token: string): CliProviderKind | null => {
@@ -88,7 +100,7 @@ export function matchCliProviderFromCommand(commandLine: string): CliProviderKin
   const direct = inspectToken(tokens[0]!);
   if (direct !== null) return direct;
 
-  // For node/bun/env/npx wrappers, inspect the script argument (first 3 tokens)
+  // For node/bun/env/npx wrappers, inspect the script argument
   const exeBase = path.basename(tokens[0]!.replace(/^['"]|['"]$/g, "")).toLowerCase();
   const isRuntimeWrapper =
     exeBase === "node" ||
@@ -99,7 +111,8 @@ export function matchCliProviderFromCommand(commandLine: string): CliProviderKin
     exeBase === "tsx";
   if (!isRuntimeWrapper) return null;
 
-  for (const token of tokens.slice(1, 5)) {
+  const maxInspectEnd = isArgvArray ? 5 : 8;
+  for (const token of tokens.slice(1, maxInspectEnd)) {
     if (token.startsWith("-")) continue;
     const matched = inspectToken(token);
     if (matched !== null) return matched;
@@ -107,18 +120,79 @@ export function matchCliProviderFromCommand(commandLine: string): CliProviderKin
   return null;
 }
 
-async function detectLinuxProcCliProcesses(
+/** Parses `ppid` from Linux `/proc/<pid>/stat` (`pid (comm) state ppid ...`). */
+export function parseLinuxProcStatPpid(statContent: string): number | null {
+  const closeParen = statContent.lastIndexOf(")");
+  if (closeParen < 0) return null;
+  const rest = statContent.slice(closeParen + 1).trim();
+  const fields = rest.split(/\s+/);
+  // fields[0] is process state, fields[1] is ppid
+  const ppid = Number.parseInt(fields[1] ?? "", 10);
+  return Number.isFinite(ppid) && ppid >= 0 ? ppid : null;
+}
+
+function isSelfOrDescendantFromMap(
+  pid: number,
+  selfPid: number,
+  ppidByPid: ReadonlyMap<number, number>,
+): boolean {
+  if (pid === selfPid) return true;
+  let current = pid;
+  const visited = new Set<number>([pid]);
+  for (let hop = 0; hop < MAX_ANCESTOR_HOPS; hop += 1) {
+    const parent = ppidByPid.get(current);
+    if (parent === undefined || parent <= 1 || visited.has(parent)) return false;
+    if (parent === selfPid) return true;
+    visited.add(parent);
+    current = parent;
+  }
+  return false;
+}
+
+async function isLinuxProcessDescendantOf(
+  pid: number,
+  selfPid: number,
+  procRoot: string,
+  ppidCache: Map<number, number | null>,
+): Promise<boolean> {
+  if (pid === selfPid) return true;
+  let current = pid;
+  const visited = new Set<number>([pid]);
+  for (let hop = 0; hop < MAX_ANCESTOR_HOPS; hop += 1) {
+    let parent = ppidCache.get(current);
+    if (parent === undefined) {
+      try {
+        const statText = await fsp.readFile(path.join(procRoot, String(current), "stat"), "utf8");
+        parent = parseLinuxProcStatPpid(statText);
+      } catch {
+        parent = null;
+      }
+      ppidCache.set(current, parent);
+    }
+    if (parent === null || parent <= 1 || visited.has(parent)) return false;
+    if (parent === selfPid) return true;
+    visited.add(parent);
+    current = parent;
+  }
+  return false;
+}
+
+export async function detectLinuxProcCliProcesses(
   deadlineMs: number,
+  options?: { readonly procRoot?: string; readonly selfPid?: number },
 ): Promise<ReadonlyArray<RunningCliProcess>> {
+  const procRoot = options?.procRoot ?? "/proc";
+  const selfPid = options?.selfPid ?? process.pid;
+
   let entries: ReadonlyArray<string>;
   try {
-    entries = await fsp.readdir("/proc");
+    entries = await fsp.readdir(procRoot);
   } catch {
     return [];
   }
 
-  const selfPid = process.pid;
   const matched: Array<RunningCliProcess> = [];
+  const ppidCache = new Map<number, number | null>();
 
   for (const name of entries) {
     if (Date.now() >= deadlineMs || matched.length >= MAX_MATCHED_PIDS) break;
@@ -126,19 +200,17 @@ async function detectLinuxProcCliProcesses(
     const pid = Number.parseInt(name, 10);
     if (!Number.isFinite(pid) || pid === selfPid) continue;
 
-    let cmdline = "";
+    let argv: ReadonlyArray<string> = [];
     try {
-      const handle = await fsp.open(`/proc/${pid}/cmdline`, "r");
+      const handle = await fsp.open(path.join(procRoot, String(pid), "cmdline"), "r");
       try {
         const buf = Buffer.alloc(MAX_PROC_CMDLINE_BYTES);
         const { bytesRead } = await handle.read(buf, 0, MAX_PROC_CMDLINE_BYTES, 0);
-        cmdline = buf
+        argv = buf
           .subarray(0, bytesRead)
           .toString("utf8")
           .split("\0")
-          .filter(Boolean)
-          .join(" ")
-          .trim();
+          .filter((part) => part.length > 0);
       } finally {
         await handle.close().catch(() => undefined);
       }
@@ -146,11 +218,16 @@ async function detectLinuxProcCliProcesses(
       continue;
     }
 
-    const provider = matchCliProviderFromCommand(cmdline);
+    const provider = matchCliProviderFromCommand(argv);
     if (provider === null) continue;
 
+    // Exclude child/descendant processes of server2 (Uno Work's own agent harnesses)
+    if (await isLinuxProcessDescendantOf(pid, selfPid, procRoot, ppidCache)) {
+      continue;
+    }
+
     try {
-      const cwd = await fsp.readlink(`/proc/${pid}/cwd`);
+      const cwd = await fsp.readlink(path.join(procRoot, String(pid), "cwd"));
       const normalized = normalizeProcessCwd(cwd);
       if (normalized) {
         matched.push({ provider, cwd: normalized, pid });
@@ -163,34 +240,52 @@ async function detectLinuxProcCliProcesses(
   return matched;
 }
 
-async function detectDarwinCliProcesses(
+const defaultExecFile: ProcessExecFileFn = (file, args, options) =>
+  execFileAsync(file, [...args], options);
+
+export async function detectDarwinCliProcesses(
   timeoutMs: number,
+  options?: {
+    readonly execFileFn?: ProcessExecFileFn;
+    readonly selfPid?: number;
+  },
 ): Promise<ReadonlyArray<RunningCliProcess>> {
+  const execFn = options?.execFileFn ?? defaultExecFile;
+  const selfPid = options?.selfPid ?? process.pid;
   const halfTimeout = Math.max(300, Math.floor(timeoutMs / 2));
+
   let psOut = "";
   try {
-    const { stdout } = await execFileAsync("ps", ["-axo", "pid=,command="], {
+    const { stdout } = await execFn("ps", ["-axww", "-o", "pid=,ppid=,command="], {
       timeout: halfTimeout,
-      maxBuffer: 512 * 1024,
+      maxBuffer: 1024 * 1024,
     });
     psOut = stdout;
   } catch {
     return [];
   }
 
-  const selfPid = process.pid;
-  const providerByPid = new Map<number, CliProviderKind>();
+  const ppidByPid = new Map<number, number>();
+  const candidates: Array<{ readonly pid: number; readonly provider: CliProviderKind }> = [];
 
   for (const line of psOut.split(/\r?\n/)) {
-    if (providerByPid.size >= MAX_MATCHED_PIDS) break;
-    const match = /^\s*(\d+)\s+(.+)$/.exec(line);
+    const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
     if (!match) continue;
     const pid = Number.parseInt(match[1]!, 10);
-    if (!Number.isFinite(pid) || pid === selfPid) continue;
-    const provider = matchCliProviderFromCommand(match[2]!);
+    const ppid = Number.parseInt(match[2]!, 10);
+    if (!Number.isFinite(pid) || !Number.isFinite(ppid)) continue;
+    ppidByPid.set(pid, ppid);
+    const provider = matchCliProviderFromCommand(match[3]!);
     if (provider !== null) {
-      providerByPid.set(pid, provider);
+      candidates.push({ pid, provider });
     }
+  }
+
+  const providerByPid = new Map<number, CliProviderKind>();
+  for (const candidate of candidates) {
+    if (providerByPid.size >= MAX_MATCHED_PIDS) break;
+    if (isSelfOrDescendantFromMap(candidate.pid, selfPid, ppidByPid)) continue;
+    providerByPid.set(candidate.pid, candidate.provider);
   }
 
   if (providerByPid.size === 0) return [];
@@ -198,13 +293,25 @@ async function detectDarwinCliProcesses(
   const pidArg = [...providerByPid.keys()].join(",");
   let lsofOut = "";
   try {
-    const { stdout } = await execFileAsync("lsof", ["-a", "-d", "cwd", "-Fn", "-p", pidArg], {
+    const { stdout } = await execFn("lsof", ["-a", "-d", "cwd", "-Fn", "-p", pidArg], {
       timeout: halfTimeout,
       maxBuffer: 256 * 1024,
     });
     lsofOut = stdout;
-  } catch {
-    return [];
+  } catch (err) {
+    // lsof exits with code 1 when one of the requested PIDs exited or is inaccessible,
+    // while still writing valid records for the remaining PIDs to stdout.
+    const execErr = err as { readonly stdout?: unknown; readonly killed?: unknown } | null;
+    if (
+      execErr &&
+      execErr.killed !== true &&
+      typeof execErr.stdout === "string" &&
+      execErr.stdout.length > 0
+    ) {
+      lsofOut = execErr.stdout;
+    } else {
+      return [];
+    }
   }
 
   const results: Array<RunningCliProcess> = [];

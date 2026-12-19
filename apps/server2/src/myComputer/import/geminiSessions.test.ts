@@ -4,16 +4,23 @@ import * as path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createSecretRedactor } from "../../onboarding/secretRedactor.ts";
+import { isChatFilePath } from "./chatPaths.ts";
 import {
   CLI_ACTIVE_TERMINAL_WINDOW_MS,
+  detectDarwinCliProcesses,
+  detectLinuxProcCliProcesses,
   isCliSessionActiveInTerminal,
   matchCliProviderFromCommand,
   normalizeProcessCwd,
+  parseLinuxProcStatPpid,
+  type ProcessExecFileFn,
 } from "./cliProcessDetector.ts";
 import {
   assertGeminiAllowedPath,
   GeminiPathRefused,
   isGeminiAllowedPath,
+  isGeminiProjectRootPath,
   parseGeminiProjectRootText,
   parseGeminiSessionJson,
   resolveGeminiRoot,
@@ -79,10 +86,29 @@ describe("geminiSessions allow-list and hard denylist", () => {
     "/Users/alice/.gemini/tmp/hash1/notes.json",
     "/Users/alice/.gemini/tmp/hash1/chats/../settings.json",
     "/Users/alice/.gemini/tmp/../.ssh/chats/session-1.json",
+    "/tmp/hash1/chats/session-outside-gemini.json",
+    "/var/tmp/hash1/chats/session-outside-gemini.json",
+    "/Users/alice/.gemini/accounts.json",
+    "/Users/alice/.gemini/tmp/hash1/chats/accounts.json",
+    "/Users/alice/.gemini/tmp/hash1/chats/google_accounts.json",
     "/etc/passwd",
   ])("refuses %s", (forbiddenPath) => {
     expect(isGeminiAllowedPath(forbiddenPath)).toBe(false);
+    expect(isChatFilePath(forbiddenPath)).toBe(false);
     expect(() => assertGeminiAllowedPath(forbiddenPath)).toThrow(GeminiPathRefused);
+  });
+
+  it("requires .gemini segment for .project_root and rejects accounts.json in chatPaths", () => {
+    expect(isGeminiProjectRootPath("/Users/alice/.gemini/tmp/hash1/.project_root")).toBe(true);
+    expect(isChatFilePath("/Users/alice/.gemini/tmp/hash1/.project_root")).toBe(true);
+    expect(isGeminiProjectRootPath("/tmp/hash1/.project_root")).toBe(false);
+    expect(isChatFilePath("/tmp/hash1/.project_root")).toBe(false);
+    expect(isChatFilePath("/Users/alice/.gemini/tmp/accounts.json/chats/session-1.json")).toBe(
+      false,
+    );
+    expect(
+      isChatFilePath("/Users/alice/.gemini/tmp/google_accounts.json/chats/session-1.json"),
+    ).toBe(false);
   });
 
   it("respects GEMINI_CLI_HOME when resolving roots", () => {
@@ -301,6 +327,68 @@ describe("scanGeminiSessionsLocal", () => {
     expect(result.sessions[0]!.sessionId).toBe("gem-000");
     expect(result.sessions[39]!.sessionId).toBe("gem-039");
   });
+
+  it("redacts long PEM private keys (>1024 chars) and JWTs crossing the 160-char title boundary BEFORE truncation", async () => {
+    const fakeHome = await makeTempDir("gemini-redact-order-");
+    const chatsDir = path.join(fakeHome, ".gemini", "tmp", "hashredact", "chats");
+    await fsp.mkdir(chatsDir, { recursive: true });
+
+    const pemBody = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC".repeat(25);
+    const longPem = `-----BEGIN PRIVATE KEY-----\n${pemBody}\n-----END PRIVATE KEY-----`;
+    expect(longPem.length).toBeGreaterThan(1024);
+
+    const jwtHeader = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9";
+    const jwtPayload = "eyJzdWIiOiJ1c2VyXzEyMzQ1Njc4OTAiLCJlbWFpbCI6ImFsaWNlQGV4YW1wbGUuY29tIn0";
+    const jwtSig = "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
+    const fakeJwt = `${jwtHeader}.${jwtPayload}.${jwtSig}`;
+    // Place JWT so it straddles character 160 (TITLE_MAX_CHARS)
+    const userPrompt = `${"a".repeat(130)} token=${fakeJwt} and also key:\n${longPem}`;
+
+    const sessionFile = path.join(chatsDir, "session-boundary.json");
+    await fsp.writeFile(
+      sessionFile,
+      JSON.stringify({
+        sessionId: "gem-boundary",
+        cwd: "/Users/alice/projects/sec",
+        startTime: NOW_ISO,
+        lastUpdated: NOW_ISO,
+        messages: [
+          { type: "user", content: userPrompt },
+          { type: "gemini", content: `Stored key safely:\n${longPem}` },
+        ],
+      }),
+    );
+    await fsp.utimes(sessionFile, new Date(NOW_MS), new Date(NOW_MS));
+
+    const directRedactor = createSecretRedactor();
+    const parsedDirect = parseGeminiSessionJson(await fsp.readFile(sessionFile, "utf8"), {
+      redactor: directRedactor,
+    });
+    expect(parsedDirect.kind).toBe("chat");
+    if (parsedDirect.kind === "chat") {
+      expect(parsedDirect.title).not.toContain(jwtHeader);
+      expect(parsedDirect.title).not.toContain(jwtPayload);
+      expect(parsedDirect.firstUserMessage).not.toContain("BEGIN PRIVATE KEY");
+      expect(parsedDirect.firstUserMessage).not.toContain("MIIEvQIBADAN");
+      expect(parsedDirect.lastAssistantMessage).not.toContain("BEGIN PRIVATE KEY");
+      expect(parsedDirect.lastAssistantMessage).not.toContain("MIIEvQIBADAN");
+    }
+
+    const scanned = await scanGeminiSessionsLocal({
+      homeDir: fakeHome,
+      env: {},
+      maxDays: 14,
+      nowMs: NOW_MS,
+    });
+    expect(scanned.sessions).toHaveLength(1);
+    const s = scanned.sessions[0]!;
+    expect(s.title).not.toContain(jwtHeader);
+    expect(s.title).not.toContain(jwtPayload);
+    expect(s.firstUserMessage).not.toContain("BEGIN PRIVATE KEY");
+    expect(s.firstUserMessage).not.toContain("MIIEvQIBADAN");
+    expect(s.lastAssistantMessage).not.toContain("BEGIN PRIVATE KEY");
+    expect(s.lastAssistantMessage).not.toContain("MIIEvQIBADAN");
+  });
 });
 
 describe("cliProcessDetector & active_in_terminal heuristic", () => {
@@ -368,5 +456,114 @@ describe("cliProcessDetector & active_in_terminal heuristic", () => {
         ],
       }),
     ).toBe(false);
+  });
+
+  it("macOS detector uses ps -axww, excludes server2 descendants, and preserves valid lsof stdout on exit code 1", async () => {
+    const calls: Array<{ readonly file: string; readonly args: ReadonlyArray<string> }> = [];
+    const selfPid = 500;
+    const mockExec: ProcessExecFileFn = async (file, args) => {
+      calls.push({ file, args });
+      if (file === "ps") {
+        return {
+          stdout: [
+            `  1   0 /sbin/launchd`,
+            `500   1 node /Applications/UnoWork/server2.mjs`,
+            // Direct child and grandchild of server2 must be excluded!
+            `501 500 /usr/local/bin/claude --acp`,
+            `502 500 /bin/zsh -c wrapper`,
+            `503 502 node /Users/username/.nvm/versions/node/v22.14.0/lib/node_modules/@openai/codex/bin/codex.js`,
+            // External user terminal CLI wrappers (>80 chars, requires -ww)
+            `700   1 node /Users/username/.nvm/versions/node/v22.14.0/lib/node_modules/@anthropic-ai/claude-code/cli.js --resume abc`,
+            `701   1 node /opt/homebrew/lib/node_modules/@google/gemini-cli/dist/index.js`,
+          ].join("\n"),
+        };
+      }
+      if (file === "lsof") {
+        // Simulate PID 701 having exited between ps and lsof -> lsof exits 1 with partial valid stdout for PID 700
+        const err = Object.assign(new Error("lsof exited 1"), {
+          code: 1,
+          killed: false,
+          stdout: "p700\nn/private/var/tmp/user-proj\n",
+        });
+        throw err;
+      }
+      throw new Error(`unexpected ${file}`);
+    };
+
+    const procs = await detectDarwinCliProcesses(1500, { execFileFn: mockExec, selfPid });
+    expect(calls[0]).toEqual({ file: "ps", args: ["-axww", "-o", "pid=,ppid=,command="] });
+    // lsof should only query external PIDs (700, 701), NOT 501 or 503 (descendants of server2)
+    expect(calls[1]).toEqual({
+      file: "lsof",
+      args: ["-a", "-d", "cwd", "-Fn", "-p", "700,701"],
+    });
+    expect(procs).toEqual([{ provider: "claude", cwd: "/var/tmp/user-proj", pid: 700 }]);
+
+    // If lsof was killed by timeout, return [] even if partial stdout exists
+    const timeoutExec: ProcessExecFileFn = async (file) => {
+      if (file === "ps") {
+        return { stdout: "700 1 /usr/local/bin/claude\n" };
+      }
+      throw Object.assign(new Error("timed out"), {
+        killed: true,
+        stdout: "p700\nn/Users/alice/proj\n",
+      });
+    };
+    expect(await detectDarwinCliProcesses(1500, { execFileFn: timeoutExec, selfPid })).toEqual([]);
+  });
+
+  it("Linux /proc detector handles paths with spaces in argv and excludes server2 child/grandchild processes", async () => {
+    expect(parseLinuxProcStatPpid("1234 (node (child) helper) S 500 500 500 0")).toBe(500);
+    expect(
+      matchCliProviderFromCommand(["/opt/My Tools/bin/claude", "--project", "/My Path/repo"]),
+    ).toBe("claude");
+    expect(
+      matchCliProviderFromCommand([
+        "/opt/My Tools/node",
+        "/Users/Alice Smith/node_modules/@openai/codex/bin/codex.js",
+      ]),
+    ).toBe("codex");
+
+    const fakeProc = await makeTempDir("fake-proc-");
+    const userRepo = await makeTempDir("user-repo-");
+    const selfPid = 500;
+
+    const addProc = async (pid: number, ppid: number, argv: ReadonlyArray<string>, cwd: string) => {
+      const pDir = path.join(fakeProc, String(pid));
+      await fsp.mkdir(pDir, { recursive: true });
+      await fsp.writeFile(path.join(pDir, "cmdline"), `${argv.join("\0")}\0`);
+      await fsp.writeFile(path.join(pDir, "stat"), `${pid} (proc ${pid}) S ${ppid} 1 1 0\n`);
+      await fsp.symlink(cwd, path.join(pDir, "cwd"));
+    };
+
+    // server2 itself + direct child + grandchild -> all excluded
+    await addProc(500, 1, ["node", "server2.mjs"], userRepo);
+    await addProc(501, 500, ["/opt/My Tools/bin/claude", "--acp"], userRepo);
+    await addProc(502, 500, ["/bin/sh", "-c", "codex"], userRepo);
+    await addProc(
+      503,
+      502,
+      ["/opt/My Tools/node", "/Users/Alice Smith/node_modules/@openai/codex/bin/codex.js"],
+      userRepo,
+    );
+
+    // External terminal CLI with spaces in executable & script path -> included!
+    await addProc(800, 1, ["/opt/My Tools/bin/claude", "--resume", "xyz"], userRepo);
+    await addProc(
+      801,
+      1,
+      ["/opt/My Tools/node", "/Users/Alice Smith/node_modules/@google/gemini-cli/dist/index.js"],
+      userRepo,
+    );
+
+    const detected = await detectLinuxProcCliProcesses(Date.now() + 2000, {
+      procRoot: fakeProc,
+      selfPid,
+    });
+    const sorted = [...detected].toSorted((a, b) => (a.pid ?? 0) - (b.pid ?? 0));
+    expect(sorted).toEqual([
+      { provider: "claude", cwd: normalizeProcessCwd(userRepo), pid: 800 },
+      { provider: "gemini", cwd: normalizeProcessCwd(userRepo), pid: 801 },
+    ]);
   });
 });

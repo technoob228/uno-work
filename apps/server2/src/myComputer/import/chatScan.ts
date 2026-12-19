@@ -171,6 +171,8 @@ export interface ScanOptions {
     readonly fingerprint: string;
   }) => ScannedChat | null;
   readonly onProgress: (done: number, total: number) => void;
+  /** Opt-in scan for extra CLIs (Antigravity + Gemini). Disabled by default so My Computer import only reads disclosed tools. */
+  readonly includeExtraTools?: boolean;
 }
 
 /** Runs `work` over `items`, a few at a time; the first failure stops it all. */
@@ -788,7 +790,7 @@ export async function scanComputer(options: ScanOptions): Promise<ScanResult> {
     readCodexIndex(access, probe),
   ]);
   const openCode = await scanOpenCode(access, probe);
-  const extra = await scanExtraCliTools(access, probe);
+  const extra = options.includeExtraTools === true ? await scanExtraCliTools(access, probe) : null;
   const files = [...claudeFiles, ...codexFiles];
   const alsoFound = await foundApps(access, probe);
 
@@ -848,20 +850,24 @@ export async function scanComputer(options: ScanOptions): Promise<ScanResult> {
       },
       { ...openCode.scan, chats: newestFirst(openCode.scan.chats) },
     ],
-    extraTools: [
-      {
-        tool: "antigravity",
-        chats: extra.antigravity,
-        available: true,
-        unavailableReason: null,
-      },
-      {
-        tool: "gemini",
-        chats: extra.gemini,
-        available: true,
-        unavailableReason: null,
-      },
-    ],
+    ...(extra !== null
+      ? {
+          extraTools: [
+            {
+              tool: "antigravity" as const,
+              chats: extra.antigravity,
+              available: true,
+              unavailableReason: null,
+            },
+            {
+              tool: "gemini" as const,
+              chats: extra.gemini,
+              available: true,
+              unavailableReason: null,
+            },
+          ],
+        }
+      : {}),
     alsoFound,
     skipped: { unreadable, unknownFormat },
   };
@@ -949,6 +955,7 @@ export async function scanAllCliSessions(
       env: options.env,
       maxDays: options.maxDays,
       nowMs: options.nowMs,
+      ...(options.redactor !== undefined ? { redactor: options.redactor } : {}),
       ...(options.skipAntigravitySqlite !== undefined
         ? { skipSqlite: options.skipAntigravitySqlite }
         : {}),

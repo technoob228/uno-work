@@ -14,6 +14,7 @@
  *
  * @module myComputer/import/geminiSessions
  */
+import { constants as fsConstants } from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 
@@ -28,12 +29,17 @@ import {
   type SessionPeek,
 } from "./sessionText.ts";
 
+const OPEN_READ_NOFOLLOW_FLAGS =
+  fsConstants.O_RDONLY | (typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0);
+
 const GEMINI_SESSION_NAME_RE = /^session-[A-Za-z0-9._-]+\.json$/;
-const GEMINI_SESSION_PATH_RE = /[\\/]tmp[\\/][^\\/]+[\\/]chats[\\/]session-[A-Za-z0-9._-]+\.json$/;
-const GEMINI_PROJECT_ROOT_PATH_RE = /[\\/]tmp[\\/][^\\/]+[\\/]\.project_root$/;
+const GEMINI_SESSION_PATH_RE =
+  /[\\/]\.gemini[\\/]tmp[\\/][^\\/]+[\\/]chats[\\/]session-[A-Za-z0-9._-]+\.json$/;
+const GEMINI_PROJECT_ROOT_PATH_RE = /[\\/]\.gemini[\\/]tmp[\\/][^\\/]+[\\/]\.project_root$/;
 
 const TITLE_MAX_CHARS = 160;
 const EXCERPT_MAX_CHARS = 1024;
+const MAX_PRE_REDACT_CHARS = 128 * 1024;
 const DEFAULT_MAX_DAYS = 14;
 const DEFAULT_MAX_SESSIONS = 40;
 const MAX_PROJECT_HASH_DIRS = 120;
@@ -257,6 +263,7 @@ export function parseGeminiSessionJson(
   options?: {
     readonly fallbackSessionId?: string | null;
     readonly fallbackCwd?: string | null;
+    readonly redactor?: SecretRedactor;
   },
 ): GeminiSessionParseResult {
   const trimmed = rawText.trim();
@@ -289,8 +296,8 @@ export function parseGeminiSessionJson(
 
   if (!hasKnownKey) return { kind: "unknown-format" };
 
-  let firstUserMessage: string | null = null;
-  let lastAssistantMessage: string | null = null;
+  let firstUserRaw: string | null = null;
+  let lastAssistantRaw: string | null = null;
   let firstMsgTs: string | null = null;
   let lastMsgTs: string | null = null;
 
@@ -307,17 +314,31 @@ export function parseGeminiSessionJson(
       if (role === null) continue;
       const text = extractMessageText(rec["content"] ?? rec["parts"] ?? rec["text"]);
       if (!text) continue;
-      if (role === "user" && firstUserMessage === null) {
-        firstUserMessage = clampExcerpt(text);
+      if (role === "user" && firstUserRaw === null) {
+        firstUserRaw = text;
       } else if (role === "assistant") {
-        lastAssistantMessage = clampExcerpt(text);
+        lastAssistantRaw = text;
       }
     }
   }
 
-  const explicitTitle = cleanMetadataTitle(
-    asString(root["title"]) ?? asString(root["summary"]) ?? asString(root["name"]),
-  );
+  const explicitTitleRaw =
+    asString(root["title"]) ?? asString(root["summary"]) ?? asString(root["name"]);
+
+  const redactBeforeTruncate = (value: string | null): string | null => {
+    if (!value) return null;
+    const bounded =
+      value.length <= MAX_PRE_REDACT_CHARS ? value : value.slice(0, MAX_PRE_REDACT_CHARS);
+    return options?.redactor ? options.redactor.redact(bounded) : bounded;
+  };
+
+  const firstUserRedacted = redactBeforeTruncate(firstUserRaw);
+  const lastAssistantRedacted = redactBeforeTruncate(lastAssistantRaw);
+  const explicitTitleRedacted = redactBeforeTruncate(explicitTitleRaw);
+
+  const firstUserMessage = clampExcerpt(firstUserRedacted);
+  const lastAssistantMessage = clampExcerpt(lastAssistantRedacted);
+  const explicitTitle = cleanMetadataTitle(explicitTitleRedacted);
 
   if (firstUserMessage === null && lastAssistantMessage === null && explicitTitle === null) {
     return { kind: "not-a-chat" };
@@ -339,7 +360,7 @@ export function parseGeminiSessionJson(
   return {
     kind: "chat",
     sessionId,
-    title: explicitTitle ?? cleanMetadataTitle(firstUserMessage),
+    title: explicitTitle ?? cleanMetadataTitle(firstUserRedacted),
     cwd,
     firstUserMessage,
     lastAssistantMessage,
@@ -430,9 +451,14 @@ async function readGeminiProjectRootLocal(
     if (st.isSymbolicLink() || !st.isFile() || st.size === 0 || st.size > MAX_PROJECT_ROOT_BYTES) {
       return null;
     }
-    handle = await fsp.open(rootFile, "r");
-    const buf = Buffer.alloc(st.size);
-    const { bytesRead } = await handle.read(buf, 0, st.size, 0);
+    handle = await fsp.open(rootFile, OPEN_READ_NOFOLLOW_FLAGS);
+    const fstat = await handle.stat();
+    if (!fstat.isFile() || fstat.size === 0 || fstat.size > MAX_PROJECT_ROOT_BYTES) {
+      return null;
+    }
+    const toRead = Math.min(fstat.size, MAX_PROJECT_ROOT_BYTES);
+    const buf = Buffer.alloc(toRead);
+    const { bytesRead } = await handle.read(buf, 0, toRead, 0);
     return parseGeminiProjectRootText(buf.subarray(0, bytesRead).toString("utf8"));
   } catch {
     return null;
@@ -454,9 +480,14 @@ async function readGeminiSessionFileBounded(
     const st = await fsp.lstat(filePath);
     if (st.isSymbolicLink() || !st.isFile() || st.size === 0) return null;
     if (st.size > GEMINI_SESSION_MAX_READ_BYTES) return null;
-    handle = await fsp.open(filePath, "r");
-    const buf = Buffer.alloc(st.size);
-    const { bytesRead } = await handle.read(buf, 0, st.size, 0);
+    handle = await fsp.open(filePath, OPEN_READ_NOFOLLOW_FLAGS);
+    const fstat = await handle.stat();
+    if (!fstat.isFile() || fstat.size === 0 || fstat.size > GEMINI_SESSION_MAX_READ_BYTES) {
+      return null;
+    }
+    const toRead = Math.min(fstat.size, GEMINI_SESSION_MAX_READ_BYTES);
+    const buf = Buffer.alloc(toRead);
+    const { bytesRead } = await handle.read(buf, 0, toRead, 0);
     return buf.subarray(0, bytesRead).toString("utf8");
   } catch {
     return null;
@@ -637,6 +668,7 @@ export async function scanGeminiSessionsLocal(
       filesPeeked += 1;
       const parsed = parseGeminiSessionJson(rawText, {
         fallbackSessionId: item.fallbackSessionId,
+        redactor,
       });
       if (parsed.kind !== "chat") continue;
 
@@ -649,16 +681,9 @@ export async function scanGeminiSessionsLocal(
       const startedAt = parsed.startedAt ?? lastActiveAt;
       const cwd = parsed.cwd ?? (await getProjectRoot(item.projectHashDir));
 
-      const redactedFirstUser = parsed.firstUserMessage
-        ? clampExcerpt(redactor.redact(parsed.firstUserMessage))
-        : null;
-      const redactedLastAssistant = parsed.lastAssistantMessage
-        ? clampExcerpt(redactor.redact(parsed.lastAssistantMessage))
-        : null;
-      const rawTitle = parsed.title ?? `Gemini CLI chat, ${lastActiveAt.slice(0, 10)}`;
-      const redactedTitle =
-        cleanMetadataTitle(redactor.redact(rawTitle)) ??
-        `Gemini CLI chat, ${lastActiveAt.slice(0, 10)}`;
+      const redactedFirstUser = parsed.firstUserMessage;
+      const redactedLastAssistant = parsed.lastAssistantMessage;
+      const redactedTitle = parsed.title ?? `Gemini CLI chat, ${lastActiveAt.slice(0, 10)}`;
 
       const existing = byId.get(parsed.sessionId);
       if (!existing || lastActiveAt > existing.lastActiveAt) {

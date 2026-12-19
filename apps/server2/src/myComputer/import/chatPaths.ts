@@ -137,10 +137,11 @@ const ANTIGRAVITY_TRANSCRIPT_PATH = new RegExp(
   `[\\\\/]brain[\\\\/]${UUID}[\\\\/]\\.system_generated[\\\\/]logs[\\\\/]transcript\\.jsonl$`,
 );
 const ANTIGRAVITY_HISTORY_PATH = /[\\/]antigravity-cli[\\/]history\.jsonl$/;
-const GEMINI_SESSION_PATH = /[\\/]tmp[\\/][^\\/]+[\\/]chats[\\/]session-[A-Za-z0-9._-]+\.json$/;
-const GEMINI_PROJECT_ROOT_PATH = /[\\/]tmp[\\/][^\\/]+[\\/]\.project_root$/;
+const GEMINI_SESSION_PATH =
+  /[\\/]\.gemini[\\/]tmp[\\/][^\\/]+[\\/]chats[\\/]session-[A-Za-z0-9._-]+\.json$/;
+const GEMINI_PROJECT_ROOT_PATH = /[\\/]\.gemini[\\/]tmp[\\/][^\\/]+[\\/]\.project_root$/;
 const HARD_DENYLIST_SEGMENT =
-  /^(?:auth\.json|\.credentials\.json|transcript_full\.jsonl|config\.toml|settings.*\.json|\.env(?:\..*)?|installation_id)$|credentials|oauth|\.(?:pb|pbtxt|key|pem|p12|pfx)$/i;
+  /^(?:auth\.json|\.credentials\.json|transcript_full\.jsonl|config\.toml|settings.*\.json|\.env(?:\..*)?|installation_id|(?:google_)?accounts\.json)$|credentials|oauth|\.(?:pb|pbtxt|key|pem|p12|pfx)$/i;
 
 /** The session id in a Claude Code file name, or null when it is not a session. */
 export function claudeSessionId(fileName: string): string | null {
