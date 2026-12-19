@@ -343,7 +343,13 @@ function createIsolatedWorkspace(label) {
     markerPath: join(t3Home, "userdata", "uno2-starting"),
     cleanup() {
       tempDirsToClean.delete(tempRoot);
-      rmSync(tempRoot, { recursive: true, force: true });
+      try {
+        rmSync(tempRoot, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+      } catch (error) {
+        console.warn(
+          `[uno2-electron-e2e] warning: could not fully remove temp dir ${tempRoot}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
     },
   };
 }
@@ -1834,7 +1840,11 @@ async function cleanupAll() {
     defaultConsoleStub = null;
   }
   for (const dir of Array.from(tempDirsToClean)) {
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+    } catch {
+      // ignore lingering temp dir lock on exit
+    }
     tempDirsToClean.delete(dir);
   }
 }
