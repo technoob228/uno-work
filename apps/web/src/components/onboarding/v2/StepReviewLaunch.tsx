@@ -45,11 +45,13 @@ import type {
   OnboardingReviewSelections,
 } from "../../../uno2/onboarding/onboardingApply";
 import {
+  onboardingPinSelectionKey,
   onboardingProjectSelectionKey,
   type OnboardingProposalV1,
   type OnboardingProposedBot,
   type OnboardingScanManifestV1,
 } from "../../../uno2/onboarding/onboardingContract";
+import { normalizeOnboardingProjectPath } from "../../../uno2/onboarding/onboardingPaths";
 import { shortcutFromKeyboardEvent } from "../../../uno2/onboarding/useOnboardingWizard";
 import { Checkbox } from "../../ui/checkbox";
 import { Input } from "../../ui/input";
@@ -275,7 +277,7 @@ function ProposedBotCard(props: {
             Secrets on request · none copied
           </span>
           {bot.starter_schedules
-            .filter((s) => s.enabled)
+            .filter((s) => s.enabled === true)
             .map((sch) => (
               <span
                 key={sch.name}
@@ -360,6 +362,7 @@ export function StepReviewLaunch(props: {
   readonly proposal: OnboardingProposalV1;
   readonly selections: OnboardingReviewSelections;
   readonly manifests: readonly OnboardingScanManifestV1[];
+  readonly computerLabels?: Readonly<Record<string, string>>;
   readonly unavailableSyncProjects?: readonly string[];
   readonly skippedBotNames?: readonly string[];
   readonly accountSetup: AiSetup;
@@ -380,6 +383,32 @@ export function StepReviewLaunch(props: {
   const [previewWidgetKey, setPreviewWidgetKey] = useState<string | null>(null);
   const showDesktopShortcuts = props.showDesktopShortcuts ?? isElectron;
 
+  const computerLabelById = new Map<string, string>();
+  for (const [id, label] of Object.entries(props.computerLabels ?? {})) {
+    if (id.trim() && label.trim()) computerLabelById.set(id.trim(), label.trim());
+  }
+  for (const manifest of props.manifests) {
+    const id = typeof manifest?.environment_id === "string" ? manifest.environment_id.trim() : "";
+    const label =
+      typeof manifest?.environment_label === "string" ? manifest.environment_label.trim() : "";
+    if (id && label && !computerLabelById.has(id)) {
+      computerLabelById.set(id, label);
+    }
+  }
+
+  const projectPathCounts = new Map<string, number>();
+  for (const project of props.proposal.projects) {
+    const pathKey = (normalizeOnboardingProjectPath(project.path) || project.path.trim()).toLowerCase();
+    projectPathCounts.set(pathKey, (projectPathCounts.get(pathKey) ?? 0) + 1);
+  }
+
+  const pinnedFolderPathCounts = new Map<string, number>();
+  for (const pin of props.proposal.workspace_ui.pinned_items) {
+    if (pin.kind !== "folder" || !pin.path) continue;
+    const pathKey = (normalizeOnboardingProjectPath(pin.path) || pin.path.trim()).toLowerCase();
+    pinnedFolderPathCounts.set(pathKey, (pinnedFolderPathCounts.get(pathKey) ?? 0) + 1);
+  }
+
   const includedBotsCount = props.proposal.bots.filter(
     (b) => b.is_main || props.selections.bots[b.temp_id]?.included !== false,
   ).length;
@@ -387,8 +416,8 @@ export function StepReviewLaunch(props: {
   const includedProjectsCount = props.proposal.projects.filter((p) => {
     const key = onboardingProjectSelectionKey(p);
     return key in props.selections.projectAutoUnigit
-      ? Boolean(props.selections.projectAutoUnigit[key])
-      : Boolean(props.selections.projectAutoUnigit[p.slug]);
+      ? props.selections.projectAutoUnigit[key] === true
+      : props.selections.projectAutoUnigit[p.slug] === true;
   }).length;
 
   return (
@@ -494,13 +523,20 @@ export function StepReviewLaunch(props: {
                 const projectKey = onboardingProjectSelectionKey(project);
                 const checked =
                   projectKey in props.selections.projectAutoUnigit
-                    ? Boolean(props.selections.projectAutoUnigit[projectKey])
-                    : Boolean(props.selections.projectAutoUnigit[project.slug]);
+                    ? props.selections.projectAutoUnigit[projectKey] === true
+                    : props.selections.projectAutoUnigit[project.slug] === true;
+                const pathKey = (
+                  normalizeOnboardingProjectPath(project.path) || project.path.trim()
+                ).toLowerCase();
+                const showComputer = (projectPathCounts.get(pathKey) ?? 0) > 1;
+                const computerLabel =
+                  computerLabelById.get(project.environment_id) ?? project.environment_id;
                 return (
                   <label
                     key={projectKey}
                     className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-border/70 bg-background px-3 py-2"
                     data-testid={`review-project-${project.slug}`}
+                    data-project-key={projectKey}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       <Checkbox
@@ -509,8 +545,16 @@ export function StepReviewLaunch(props: {
                       />
                       <FolderGit2Icon className="size-3.5 shrink-0 text-muted-foreground" />
                       <div className="min-w-0">
-                        <div className="truncate text-xs font-medium text-foreground">
-                          {project.name}
+                        <div className="flex items-center gap-1.5 truncate text-xs font-medium text-foreground">
+                          <span className="truncate">{project.name}</span>
+                          {showComputer ? (
+                            <span
+                              className="shrink-0 text-2xs font-normal text-muted-foreground"
+                              data-testid={`review-project-computer-${project.environment_id}`}
+                            >
+                              · {computerLabel}
+                            </span>
+                          ) : null}
                         </div>
                         <div className="truncate text-2xs text-muted-foreground">
                           {project.path} · {project.reason}
@@ -537,11 +581,23 @@ export function StepReviewLaunch(props: {
               <span>Pinned</span>
             </div>
             {props.proposal.workspace_ui.pinned_items.map((pin, idx) => {
-              const key = pin.doc_key ?? pin.path ?? `${pin.kind}:${idx}`;
+              const key = onboardingPinSelectionKey(pin, idx);
               const checked = props.selections.includedPins[key] !== false;
+              const folderPathKey =
+                pin.kind === "folder" && pin.path
+                  ? (normalizeOnboardingProjectPath(pin.path) || pin.path.trim()).toLowerCase()
+                  : null;
+              const showPinComputer =
+                folderPathKey !== null &&
+                (pinnedFolderPathCounts.get(folderPathKey) ?? 0) > 1 &&
+                Boolean(pin.env_id);
+              const pinComputerLabel = pin.env_id
+                ? (computerLabelById.get(pin.env_id) ?? pin.env_id)
+                : null;
               return (
                 <label
                   key={key}
+                  data-pin-key={key}
                   className="flex cursor-pointer items-center gap-2 rounded-lg border border-border/70 bg-background px-2.5 py-2 text-xs"
                 >
                   <Checkbox
@@ -549,6 +605,11 @@ export function StepReviewLaunch(props: {
                     onCheckedChange={(val) => props.onTogglePin(key, Boolean(val))}
                   />
                   <span className="truncate font-medium text-foreground">{pin.label}</span>
+                  {showPinComputer && pinComputerLabel ? (
+                    <span className="truncate text-2xs text-muted-foreground">
+                      · {pinComputerLabel}
+                    </span>
+                  ) : null}
                   {pin.subtitle ? (
                     <span className="truncate text-2xs text-muted-foreground">
                       · {pin.subtitle}

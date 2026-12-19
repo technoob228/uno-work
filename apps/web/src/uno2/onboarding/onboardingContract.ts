@@ -493,6 +493,33 @@ export function onboardingProjectSelectionKey(
   return `${envId}::${dir}`;
 }
 
+/**
+ * Stable selection key for pinned items in Review & Apply.
+ * Folder pins are keyed by `(computer, path)` so two computers with the same
+ * folder path never share a single checkbox toggle.
+ */
+export function onboardingPinSelectionKey(
+  pin: Pick<OnboardingProposedPinnedItem, "kind" | "doc_key" | "path" | "env_id">,
+  idx: number,
+  homeDir?: string | null,
+  environmentKind?: string | null,
+): string {
+  if (pin.kind === "folder" && typeof pin.path === "string" && pin.path.trim()) {
+    const envId = typeof pin.env_id === "string" ? pin.env_id.trim() : "";
+    const dir =
+      onboardingProjectComparisonPath(pin.path, { homeDir, environmentKind }) || pin.path.trim();
+    return `folder:${envId}::${dir}`;
+  }
+  if (typeof pin.doc_key === "string" && pin.doc_key.trim()) {
+    return pin.doc_key.trim();
+  }
+  if (typeof pin.path === "string" && pin.path.trim()) {
+    const envId = typeof pin.env_id === "string" ? pin.env_id.trim() : "";
+    return `${pin.kind}:${envId}::${pin.path.trim()}`;
+  }
+  return `${pin.kind}:${idx}`;
+}
+
 const LOCAL_ENV_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**

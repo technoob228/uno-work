@@ -8,6 +8,7 @@ import { buildInitialReviewSelections } from "../../../uno2/onboarding/onboardin
 import {
   buildFallbackOnboardingProposal,
   createDefaultQuizAnswers,
+  onboardingPinSelectionKey,
   type OnboardingScanManifestV1,
 } from "../../../uno2/onboarding/onboardingContract";
 import { StepAutoSetup } from "./StepAutoSetup";
@@ -407,6 +408,98 @@ describe("Canonical Onboarding v2 UI", () => {
     expect(html).toContain('data-testid="review-apply-retry"');
     expect(html).toContain("Couldn&#x27;t load your bots. Try again.");
     expect(html).toContain("Retry");
+    expect(html).not.toMatch(SIDE_STRIPE_RE);
+    expect(html).not.toMatch(CYRILLIC_RE);
+  });
+
+  it("shows computer names on duplicate project paths and keys pinned folders by (computer, path) independently (Finding 8)", () => {
+    const macManifest: OnboardingScanManifestV1 = {
+      ...MANIFEST,
+      environment_id: "mac-1",
+      environment_label: "Mikhail Mac",
+      projects: [
+        {
+          ...MANIFEST.projects[0]!,
+          slug: "app",
+          name: "app",
+          path: "/code/app",
+        },
+      ],
+    };
+    const cloudManifest: OnboardingScanManifestV1 = {
+      ...MANIFEST,
+      environment_id: "cloud-1",
+      environment_label: "uno-work",
+      environment_kind: "cloud_vm",
+      projects: [
+        {
+          ...MANIFEST.projects[0]!,
+          slug: "app",
+          name: "app",
+          path: "/code/app",
+        },
+      ],
+    };
+
+    const quiz = createDefaultQuizAnswers();
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [macManifest, cloudManifest],
+      quiz,
+      connected_ai_sources: [],
+      connected_environments: [
+        { id: "mac-1", label: "Mikhail Mac", kind: "mac", bot_hand_id: "computer:mac-1" },
+        { id: "cloud-1", label: "uno-work", kind: "cloud_vm", box_id: 395 },
+      ],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+
+    const folderPins = proposal.workspace_ui.pinned_items.filter((p) => p.kind === "folder");
+    expect(folderPins).toHaveLength(2);
+    const macPinKey = onboardingPinSelectionKey(folderPins[0]!, 0);
+    const cloudPinKey = onboardingPinSelectionKey(folderPins[1]!, 1);
+    expect(macPinKey).toBe("folder:mac-1::/code/app");
+    expect(cloudPinKey).toBe("folder:cloud-1::/code/app");
+    expect(macPinKey).not.toBe(cloudPinKey);
+
+    const baseSelections = buildInitialReviewSelections(proposal);
+    // Unchecking the Mac folder pin must NOT uncheck the cloud folder pin
+    const selections = {
+      ...baseSelections,
+      includedPins: {
+        ...baseSelections.includedPins,
+        [macPinKey]: false,
+      },
+    };
+    expect(selections.includedPins[macPinKey]).toBe(false);
+    expect(selections.includedPins[cloudPinKey]).toBe(true);
+
+    const setup = autoSetup([], DEFAULT_ACCOUNT_AI_PREFS);
+    const html = renderWithQuery(
+      <StepReviewLaunch
+        proposal={proposal}
+        selections={selections}
+        manifests={[macManifest, cloudManifest]}
+        accountSetup={setup}
+        aiPlans={[]}
+        shortcutConflicts={{}}
+        launching={false}
+        applyProgress={null}
+        onUpdateBot={() => undefined}
+        onPickBotModel={() => undefined}
+        onToggleProject={() => undefined}
+        onToggleWidget={() => undefined}
+        onTogglePin={() => undefined}
+        onLaunch={() => undefined}
+      />,
+    );
+
+    expect(html).toContain('data-testid="review-project-computer-mac-1"');
+    expect(html).toContain('data-testid="review-project-computer-cloud-1"');
+    expect(html).toContain('data-project-key="mac-1::/code/app"');
+    expect(html).toContain('data-project-key="cloud-1::/code/app"');
+    expect(html).toContain('data-pin-key="folder:mac-1::/code/app"');
+    expect(html).toContain('data-pin-key="folder:cloud-1::/code/app"');
     expect(html).not.toMatch(SIDE_STRIPE_RE);
     expect(html).not.toMatch(CYRILLIC_RE);
   });

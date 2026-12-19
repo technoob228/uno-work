@@ -216,6 +216,15 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
     [computers],
   );
 
+  const computerLabels = useMemo(() => {
+    const labels: Record<string, string> = {};
+    for (const c of computers) {
+      labels[c.id] = c.name;
+      if (c.environmentId) labels[c.environmentId] = c.name;
+    }
+    return labels;
+  }, [computers]);
+
   const unavailableSyncProjects = useMemo(() => {
     if (!wizard.proposal) return [];
     const missing: string[] = [];
@@ -447,6 +456,7 @@ export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
               proposal={wizard.proposal}
               selections={wizard.selections}
               manifests={wizard.manifests}
+              computerLabels={computerLabels}
               unavailableSyncProjects={unavailableSyncProjects}
               skippedBotNames={skippedBotNames}
               accountSetup={aiAccount.setup}

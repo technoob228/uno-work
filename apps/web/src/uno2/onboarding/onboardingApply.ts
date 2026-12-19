@@ -51,6 +51,7 @@ import type {
 import { enqueueSummonShortcutsWrite } from "../useSummonShortcuts";
 import { refreshWorkspaceUI, useWorkspaceUiStore } from "../workspaceUiStore";
 import {
+  onboardingPinSelectionKey,
   onboardingProjectSelectionKey,
   type OnboardingProposalV1,
   type OnboardingProposedBot,
@@ -379,7 +380,7 @@ function buildInitialReviewSelections(
   });
   const includedPins: Record<string, boolean> = {};
   proposal.workspace_ui.pinned_items.forEach((pin, idx) => {
-    includedPins[pin.doc_key ?? pin.path ?? `${pin.kind}:${idx}`] = true;
+    includedPins[onboardingPinSelectionKey(pin, idx)] = true;
   });
   return { bots, projectAutoUnigit, includedWidgets, includedPins };
 }
@@ -1261,7 +1262,7 @@ export async function applyOnboardingProposal(
 
       const newPins: PinnedItem[] = [];
       proposal.workspace_ui.pinned_items.forEach((pin, idx) => {
-        const key = pin.doc_key ?? pin.path ?? `${pin.kind}:${idx}`;
+        const key = onboardingPinSelectionKey(pin, idx);
         if (selections.includedPins[key] === false) return;
         if (pin.kind === "doc") {
           const resolvedBotId = (pin.bot_temp_id && botIdByTempId[pin.bot_temp_id]) || mainBotId;
@@ -1283,8 +1284,9 @@ export async function applyOnboardingProposal(
             created_at: nowIso,
           });
         } else if (pin.kind === "folder" && pin.path) {
+          const envSlug = (pin.env_id ?? "env").toLowerCase().replace(/[^a-z0-9]+/g, "-");
           newPins.push({
-            id: `onb-pin-folder-${idx}-${pin.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+            id: `onb-pin-folder-${idx}-${envSlug}-${pin.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
             kind: "folder",
             label: pin.label,
             ...(pin.subtitle ? { subtitle: pin.subtitle } : {}),
@@ -1296,15 +1298,17 @@ export async function applyOnboardingProposal(
         }
       });
 
+      const pinIdentity = (
+        p: Pick<PinnedItem, "kind" | "doc_id" | "path" | "env_id" | "url" | "id">,
+      ) =>
+        p.kind === "folder" || p.kind === "file"
+          ? `${p.kind}:${p.env_id ?? ""}::${p.path ?? p.id}`
+          : `${p.kind}:${p.doc_id ?? p.path ?? p.url ?? p.id}`;
       const existingPins = currentUi.pinned_items ?? [];
-      const existingPinKeys = new Set(
-        existingPins.map((p) => `${p.kind}:${p.doc_id ?? p.path ?? p.url ?? p.id}`),
-      );
+      const existingPinKeys = new Set(existingPins.map(pinIdentity));
       const mergedPins = [
         ...existingPins,
-        ...newPins.filter(
-          (p) => !existingPinKeys.has(`${p.kind}:${p.doc_id ?? p.path ?? p.url ?? p.id}`),
-        ),
+        ...newPins.filter((p) => !existingPinKeys.has(pinIdentity(p))),
       ];
 
       const existingHome = currentUi.home ?? [];
