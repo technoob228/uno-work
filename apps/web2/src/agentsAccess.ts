@@ -1,4 +1,5 @@
 import type {
+  CommandId,
   EnvironmentId,
   ThreadController,
   ThreadHandlerComputer,
@@ -151,6 +152,195 @@ export async function setThreadHandedTo(input: {
         description: error instanceof Error ? error.message : "An error occurred.",
       }),
     );
+    return false;
+  }
+}
+
+/** Prefix used for the synthetic `threadId` stored on `kind: "bot"` handlers (Contract B / X5). */
+export const BOT_HANDLER_THREAD_PREFIX = "bot:" as const;
+
+export function botHandlerThreadId(botId: string): ThreadId {
+  return `${BOT_HANDLER_THREAD_PREFIX}${botId.trim()}` as ThreadId;
+}
+
+/**
+ * Uno Work 2.0 bot thread handler (Contract B / X5).
+ * Local structural type keeps `apps/web2` compatible both before and after
+ * `@t3tools/contracts` extends `ThreadHandlerKind` with `"bot"`.
+ */
+export interface BotThreadHandler {
+  readonly threadId?: ThreadId | undefined;
+  readonly kind: "bot";
+  readonly botId: string;
+  readonly mode: "takeover" | "drain_and_close";
+  readonly pausedByHuman?: boolean | undefined;
+  readonly pausedAt?: string | null | undefined;
+  readonly attachedTaskId?: string | null | undefined;
+  readonly label?: string | undefined;
+  readonly title?: string | null | undefined;
+}
+
+export interface BotThreadHandlerSetPayload {
+  readonly threadId: ThreadId;
+  readonly kind: "bot";
+  readonly title: string;
+  readonly botId: string;
+  readonly mode: "takeover" | "drain_and_close";
+  readonly pausedByHuman: boolean;
+  readonly pausedAt?: string | null | undefined;
+  readonly attachedTaskId?: string | null | undefined;
+  readonly label?: string | undefined;
+}
+
+export interface ThreadBotHandlerSetCommand {
+  readonly type: "thread.handler.set";
+  readonly commandId: CommandId;
+  readonly threadId: ThreadId;
+  readonly handler: BotThreadHandlerSetPayload | null;
+  readonly reason?: "taken-back" | undefined;
+  readonly createdAt: string;
+}
+
+export function isBotThreadHandler(handler: unknown): handler is BotThreadHandler {
+  if (!handler || typeof handler !== "object") return false;
+  const rec = handler as Record<string, unknown>;
+  return (
+    rec["kind"] === "bot" && typeof rec["botId"] === "string" && rec["botId"].trim().length > 0
+  );
+}
+
+/**
+ * Builds the `thread.handler.set` WS RPC command matching Contract B / X5
+ * (`planBotHandlerSet`), including the mandatory synthetic `handler.threadId`
+ * (`bot:<botId>`) and `handler.title`.
+ */
+export function buildSetThreadBotHandlerCommand(input: {
+  readonly threadId: ThreadId;
+  readonly handler: BotThreadHandler | null;
+  readonly commandId?: CommandId | undefined;
+  readonly createdAt?: string | undefined;
+}): ThreadBotHandlerSetCommand {
+  const commandId = input.commandId ?? newCommandId();
+  const createdAt = input.createdAt ?? new Date().toISOString();
+  const { handler } = input;
+  if (handler === null) {
+    return {
+      type: "thread.handler.set",
+      commandId,
+      threadId: input.threadId,
+      handler: null,
+      reason: "taken-back",
+      createdAt,
+    };
+  }
+  const botId = handler.botId.trim();
+  if (botId.length === 0) {
+    throw new Error("A bot handler requires a non-empty botId.");
+  }
+  const label = handler.label?.trim() || undefined;
+  const title = label ?? (handler.title?.trim() || botId);
+  const attachedTaskId =
+    handler.attachedTaskId === null
+      ? null
+      : typeof handler.attachedTaskId === "string" && handler.attachedTaskId.trim().length > 0
+        ? handler.attachedTaskId.trim()
+        : undefined;
+  return {
+    type: "thread.handler.set",
+    commandId,
+    threadId: input.threadId,
+    handler: {
+      threadId: botHandlerThreadId(botId),
+      kind: "bot",
+      title,
+      botId,
+      mode: handler.mode,
+      pausedByHuman: handler.pausedByHuman === true,
+      ...(handler.pausedAt !== undefined ? { pausedAt: handler.pausedAt } : {}),
+      ...(attachedTaskId !== undefined ? { attachedTaskId } : {}),
+      ...(label !== undefined ? { label } : {}),
+    },
+    createdAt,
+  };
+}
+
+type EnvironmentDispatchCommand = Parameters<
+  NonNullable<ReturnType<typeof readEnvironmentApi>>["orchestration"]["dispatchCommand"]
+>[0];
+
+function toEnvironmentDispatchCommand(
+  command: ThreadBotHandlerSetCommand,
+): EnvironmentDispatchCommand {
+  if (command.handler === null) {
+    return {
+      type: command.type,
+      commandId: command.commandId,
+      threadId: command.threadId,
+      handler: null,
+      ...(command.reason ? { reason: command.reason } : {}),
+      createdAt: command.createdAt,
+    };
+  }
+  const botHandler = {
+    ...command.handler,
+    kind: command.handler.kind as ThreadHandlerKind,
+  };
+  return {
+    type: command.type,
+    commandId: command.commandId,
+    threadId: command.threadId,
+    handler: botHandler,
+    createdAt: command.createdAt,
+  };
+}
+
+/**
+ * Assigns a 2.0 Fluid Bot as a chat's handler (`thread.handler.set` with
+ * `kind: "bot"` and synthetic `threadId: "bot:<botId>"`), resumes a paused bot
+ * (`pausedByHuman: false`), or takes the chat back (`handler: null`). Only
+ * valid from an authenticated owner session.
+ */
+export async function setThreadBotHandler(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly handler: BotThreadHandler | null;
+  readonly silent?: boolean | undefined;
+}): Promise<boolean> {
+  const api = readEnvironmentApi(input.environmentId);
+  if (!api) return false;
+  const { handler, silent = false } = input;
+  try {
+    const command = buildSetThreadBotHandlerCommand({
+      threadId: input.threadId,
+      handler,
+    });
+    await api.orchestration.dispatchCommand(toEnvironmentDispatchCommand(command));
+    if (!silent) {
+      const displayLabel = handler?.label?.trim() || handler?.title?.trim();
+      toastManager.add(
+        stackedThreadToast(
+          handler === null
+            ? { type: "success", title: "Чат возвращён вам" }
+            : {
+                type: "success",
+                title: displayLabel
+                  ? `Чат передан боту «${displayLabel}»`
+                  : "Чат передан боту",
+              },
+        ),
+      );
+    }
+    return true;
+  } catch (error) {
+    if (!silent) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: "Не удалось обновить передачу чата",
+          description: error instanceof Error ? error.message : "An error occurred.",
+        }),
+      );
+    }
     return false;
   }
 }

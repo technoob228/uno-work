@@ -44,7 +44,10 @@ import type {
   BotStreamResponse,
   BotTask,
   BotTaskDetailResponse,
+  CreateBotTaskInput,
   DistillMemoryResponse,
+  HandoverImportInput,
+  HandoverImportResponse,
   KnowledgeProjectsResponse,
   MemoryFact,
   OnboardingApplyJournal,
@@ -874,6 +877,56 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
         async () => ({ tasks: await demo.listTasks(botId) }),
       );
       return data.tasks;
+    },
+    async createTask(botId: string, input: CreateBotTaskInput) {
+      const data = await requestJson<Envelope<"task", BotTask>>(
+        `${bot(botId)}/tasks`,
+        { method: "POST", body: JSON.stringify(input) },
+        async () => {
+          if (typeof demo.createTask === "function") {
+            return demo.createTask(botId, input);
+          }
+          const now = new Date().toISOString();
+          return {
+            id: input.id?.trim() || `task_${Date.now().toString(36)}`,
+            bot_id: botId,
+            title: input.title,
+            ...(input.goal ? { goal: input.goal } : {}),
+            ...(input.wish ? { wish: input.wish } : {}),
+            ...(input.project ? { project: input.project } : {}),
+            mode: input.mode ?? "focused",
+            status: "running",
+            role_tier: "coder",
+            ...(input.target_hand ? { target_hand: input.target_hand } : {}),
+            rules: [],
+            summary: input.summary ?? input.title,
+            created_at: now,
+            updated_at: now,
+          };
+        },
+      );
+      return unwrap(data, "task");
+    },
+    async handoverImport(botId: string, input: HandoverImportInput) {
+      const data = await requestJson<HandoverImportResponse>(
+        `${bot(botId)}/handover-import`,
+        { method: "POST", body: JSON.stringify(input) },
+        async () => {
+          if (typeof demo.handoverImport === "function") {
+            return demo.handoverImport(botId, input);
+          }
+          return {
+            ok: true,
+            bot_id: botId,
+            facts_added: input.facts?.length ?? 0,
+            facts_skipped: 0,
+            automations_created: input.automations?.length ?? 0,
+            automations_skipped: 0,
+            secrets_redacted_count: 0,
+          };
+        },
+      );
+      return data ?? { ok: true };
     },
     async listBursts(botId) {
       const data = await requestJson<{ readonly bursts?: readonly BotBurst[] }>(

@@ -627,6 +627,7 @@ export interface BotTask {
   readonly id: string;
   readonly bot_id: string;
   readonly title: string;
+  readonly goal?: string;
   readonly project?: string;
   readonly mode: BotTaskMode;
   readonly status: BotTaskStatus;
@@ -775,6 +776,66 @@ export interface BotTaskDetailResponse {
 export interface SteerTaskInput {
   readonly text: string;
   readonly cancel?: boolean;
+}
+
+export interface BotTaskAttachedThread {
+  readonly computer_id: string;
+  readonly box_id?: number | undefined;
+  readonly thread_id: string;
+  readonly mode: "takeover" | "drain_and_close";
+  readonly title?: string | undefined;
+  readonly project_name?: string | undefined;
+}
+
+export interface BotTaskSourceRef {
+  readonly kind: "uno_thread" | "cli_session";
+  readonly computer_id?: string | undefined;
+  readonly computer_name?: string | undefined;
+  readonly thread_id?: string | undefined;
+  readonly cli_provider?: string | undefined;
+  readonly cli_session_id?: string | undefined;
+  readonly title?: string | undefined;
+}
+
+export interface CreateBotTaskInput {
+  readonly id?: string | undefined;
+  readonly title: string;
+  readonly goal?: string | undefined;
+  readonly wish?: string | undefined;
+  readonly summary?: string | undefined;
+  readonly project?: string | undefined;
+  readonly target_hand?: string | undefined;
+  readonly mode?: BotTaskMode | undefined;
+  readonly attached_thread?: BotTaskAttachedThread | undefined;
+  readonly source_ref?: BotTaskSourceRef | undefined;
+}
+
+export interface HandoverImportAutomationInput {
+  readonly id: string;
+  readonly title: string;
+  readonly schedule?: string | undefined;
+  readonly prompt_excerpt?: string | undefined;
+  readonly project?: string | undefined;
+}
+
+export interface HandoverImportInput {
+  readonly notes_excerpt?: string | undefined;
+  readonly instructions_excerpt?: string | undefined;
+  readonly facts?: readonly string[] | undefined;
+  readonly linked_projects?: readonly string[] | undefined;
+  readonly automations?: readonly HandoverImportAutomationInput[] | undefined;
+  readonly computer_id?: string | undefined;
+}
+
+export interface HandoverImportResponse {
+  readonly ok: boolean;
+  readonly bot_id?: string | undefined;
+  readonly facts_added?: number | undefined;
+  readonly facts_skipped?: number | undefined;
+  readonly automations_created?: number | undefined;
+  readonly automations_skipped?: number | undefined;
+  readonly secrets_redacted_count?: number | undefined;
+  readonly schedules?: readonly BotSchedule[] | undefined;
 }
 
 export interface CreateBotInput {
@@ -1275,10 +1336,21 @@ export interface OnboardingBotJournalEntry {
   readonly updated_at: string;
 }
 
+export interface OnboardingHandoverDealJournalEntry {
+  readonly deal_id: string;
+  readonly bot_id: string;
+  readonly task_id: string;
+  readonly mode: "takeover" | "drain_and_close" | "restart_fresh";
+  readonly updated_at: string;
+}
+
 export interface OnboardingApplyJournal {
   readonly schema_version: 1;
   readonly run_id: string;
   readonly bots: Readonly<Record<string, OnboardingBotJournalEntry>>;
+  readonly handover_deals?:
+    | Readonly<Record<string, OnboardingHandoverDealJournalEntry>>
+    | undefined;
   readonly projects_done: boolean;
   readonly workspace_ui_done: boolean;
   readonly completed_at: string | null;

@@ -13,7 +13,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, XIcon } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { aiHoursSummary } from "../../../account/aiHours";
@@ -52,6 +52,7 @@ import { uno2QueryKeys, useFluidBots, useWorkConnectors } from "../../../uno2/us
 import { UnoIcon } from "../../Icons";
 import { accountReachable, balanceQuery, subscriptionQuery } from "../../myuno/myUnoQueries";
 import { PrimaryButton, QuietButton, TextAction } from "../../uno2/uno2Layout";
+import { HandoverScreen } from "./HandoverScreen";
 import { StepAutoSetup } from "./StepAutoSetup";
 import { StepConnectAi } from "./StepConnectAi";
 import { StepConnectors } from "./StepConnectors";
@@ -79,7 +80,30 @@ export function buildConnectedOnboardingEnvironments(
   }));
 }
 
-export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
+export function CanonicalOnboardingWizard(props: {
+  readonly rerun?: boolean;
+  readonly mode?: "handover" | "classic";
+}) {
+  const requestedMode = props.mode ?? "handover";
+  const [flowMode, setFlowMode] = useState<"handover" | "classic">(requestedMode);
+
+  useEffect(() => {
+    setFlowMode(requestedMode);
+  }, [requestedMode]);
+
+  if (flowMode === "handover") {
+    return (
+      <HandoverScreen
+        rerun={props.rerun === true}
+        onSwitchToClassic={() => setFlowMode("classic")}
+      />
+    );
+  }
+
+  return <ClassicOnboardingWizard rerun={props.rerun === true} />;
+}
+
+function ClassicOnboardingWizard(props: { readonly rerun?: boolean }) {
   const rerun = props.rerun === true;
   const navigate = useNavigate();
   const queryClient = useQueryClient();

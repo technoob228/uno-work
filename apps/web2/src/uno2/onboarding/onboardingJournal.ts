@@ -20,6 +20,7 @@ import type {
   OnboardingBotJournalEntry,
   OnboardingBotJournalStatus,
   OnboardingBotStepKey,
+  OnboardingHandoverDealJournalEntry,
   OnboardingJournalRecord,
 } from "../types";
 import type { OnboardingProposedBot } from "./onboardingContract";
@@ -29,6 +30,7 @@ export type {
   OnboardingBotJournalEntry,
   OnboardingBotJournalStatus,
   OnboardingBotStepKey,
+  OnboardingHandoverDealJournalEntry,
   OnboardingJournalRecord,
 };
 
@@ -54,6 +56,11 @@ const VALID_STATUS_SET: ReadonlySet<string> = new Set<OnboardingBotJournalStatus
   "applied",
   "skipped_existing_name",
   "skipped_by_user",
+]);
+const VALID_HANDOVER_DEAL_MODE_SET: ReadonlySet<string> = new Set([
+  "takeover",
+  "drain_and_close",
+  "restart_fresh",
 ]);
 
 function normalizeDomainToken(raw: string | undefined): string {
@@ -228,10 +235,47 @@ export function parseOnboardingApplyJournal(raw: unknown): OnboardingApplyJourna
     };
   }
 
+  let handoverDeals: Record<string, OnboardingHandoverDealJournalEntry> | undefined;
+  const rawHandoverDeals = obj["handover_deals"];
+  if (rawHandoverDeals && typeof rawHandoverDeals === "object" && !Array.isArray(rawHandoverDeals)) {
+    const parsedDeals: Record<string, OnboardingHandoverDealJournalEntry> = {};
+    for (const [key, value] of Object.entries(rawHandoverDeals as Record<string, unknown>)) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+      const rec = value as Record<string, unknown>;
+      const dealId =
+        typeof rec["deal_id"] === "string" && rec["deal_id"].trim()
+          ? rec["deal_id"].trim()
+          : key.trim();
+      const botId = typeof rec["bot_id"] === "string" ? rec["bot_id"].trim() : "";
+      const taskId = typeof rec["task_id"] === "string" ? rec["task_id"].trim() : "";
+      const mode = rec["mode"];
+      if (
+        !dealId ||
+        !botId ||
+        !taskId ||
+        typeof mode !== "string" ||
+        !VALID_HANDOVER_DEAL_MODE_SET.has(mode)
+      ) {
+        continue;
+      }
+      parsedDeals[dealId] = {
+        deal_id: dealId,
+        bot_id: botId,
+        task_id: taskId,
+        mode: mode as OnboardingHandoverDealJournalEntry["mode"],
+        updated_at: typeof rec["updated_at"] === "string" ? rec["updated_at"] : "",
+      };
+    }
+    if (Object.keys(parsedDeals).length > 0) {
+      handoverDeals = parsedDeals;
+    }
+  }
+
   return {
     schema_version: 1,
     run_id: typeof obj["run_id"] === "string" ? obj["run_id"] : "",
     bots,
+    ...(handoverDeals ? { handover_deals: handoverDeals } : {}),
     projects_done: obj["projects_done"] === true,
     workspace_ui_done: obj["workspace_ui_done"] === true,
     completed_at: typeof obj["completed_at"] === "string" ? obj["completed_at"] : null,
@@ -320,6 +364,24 @@ export function markBotStepCompleted(
     },
     now,
   );
+}
+
+export function upsertHandoverDealJournalEntry(
+  journal: OnboardingApplyJournal,
+  entry: OnboardingHandoverDealJournalEntry,
+  now = new Date().toISOString(),
+): OnboardingApplyJournal {
+  return {
+    ...journal,
+    handover_deals: {
+      ...journal.handover_deals,
+      [entry.deal_id]: {
+        ...entry,
+        updated_at: now,
+      },
+    },
+    updated_at: now,
+  };
 }
 
 export interface OnboardingJournalStore {
