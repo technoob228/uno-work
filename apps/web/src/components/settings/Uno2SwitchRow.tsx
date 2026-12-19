@@ -20,30 +20,43 @@ export function Uno2SwitchRow() {
     const desktopUno2 = window.desktopBridge?.uno2;
     if (!devMode || !desktopUno2) {
       setEligible(false);
+      setEnabled(false);
       return;
     }
     let cancelled = false;
-    void (async () => {
+    const refresh = async () => {
       try {
-        const isEligible = desktopUno2.getEligibility ? await desktopUno2.getEligibility() : false;
+        const isEligible = desktopUno2.getEligibility
+          ? (await desktopUno2.getEligibility()) === true
+          : false;
         if (cancelled) return;
         if (!isEligible) {
           setEligible(false);
           setEnabled(false);
           return;
         }
-        const currentEnabled = await desktopUno2.getEnabled();
+        const currentEnabled = (await desktopUno2.getEnabled()) === true;
         if (cancelled) return;
         setEligible(true);
         setEnabled(currentEnabled);
       } catch {
         if (!cancelled) {
           setEligible(false);
+          setEnabled(false);
         }
       }
-    })();
+    };
+    void refresh();
+    const unsubscribe = desktopUno2.onChanged?.((next) => {
+      if (cancelled) return;
+      setEnabled(next === true);
+      if (!next) {
+        void refresh();
+      }
+    });
     return () => {
       cancelled = true;
+      unsubscribe?.();
     };
   }, [devMode]);
 

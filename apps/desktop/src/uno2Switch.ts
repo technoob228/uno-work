@@ -15,14 +15,15 @@ import * as Path from "node:path";
 import type {
   DesktopUno2State,
   DesktopUnoAccountRequest,
-  DesktopUnoAccountResponse,
   DesktopUnoAccountStatus,
 } from "@t3tools/contracts";
 import {
   isUno2BotsProbeEligible,
   isUno2ForceAllowedByEnv,
   UNO2_DESKTOP_BOTS_PROBE_PATH,
+  UNO2_ELIGIBILITY_TTL_MS,
   UNO2_FIRST_ENABLE_QUERY_PARAM,
+  type Uno2BotsProbeResponse,
 } from "@t3tools/shared/uno2Eligibility";
 
 import type { DesktopFlavor } from "./desktopFlavor.ts";
@@ -38,10 +39,12 @@ import {
 export const UNO2_ENABLED_SETTING_KEY = "uno2Enabled";
 export const UNO2_HAS_EVER_BEEN_ENABLED_KEY = "uno2HasEverBeenEnabled";
 export const UNO2_FIRST_ENABLE_PENDING_KEY = "uno2FirstEnablePending";
+export const UNO2_ELIGIBILITY_GRANT_KEY = "uno2EligibilityGrant";
 
 export {
   UNO2_ACK_FIRST_ENABLE_CHANNEL,
   UNO2_CHANGED_CHANNEL,
+  UNO2_ELIGIBILITY_TTL_MS,
   UNO2_GET_ELIGIBILITY_CHANNEL,
   UNO2_GET_ENABLED_CHANNEL,
   UNO2_GET_STATE_CHANNEL,
@@ -50,10 +53,17 @@ export {
 
 export type Uno2EnabledListener = (enabled: boolean) => void;
 
+export interface PersistedUno2EligibilityGrant {
+  readonly accountId: string;
+  readonly verifiedAt: number;
+  readonly expiresAt: number;
+}
+
 export interface PersistedUno2State {
   readonly enabled: boolean;
   readonly hasEverBeenEnabled: boolean;
   readonly firstEnablePending: boolean;
+  readonly eligibilityGrant: PersistedUno2EligibilityGrant | null;
 }
 
 export interface Uno2SwitchController {
@@ -61,26 +71,96 @@ export interface Uno2SwitchController {
   readonly setUno2Enabled: (value: boolean) => boolean;
   readonly getState: () => DesktopUno2State;
   readonly acknowledgeFirstEnable: () => void;
+  readonly getEligibilityGrant: () => PersistedUno2EligibilityGrant | null;
+  readonly setEligibilityGrant: (grant: PersistedUno2EligibilityGrant | null) => void;
+  readonly clearEligibilityGrant: () => void;
+  readonly hasValidEligibilityGrant: (accountId: string | null, now?: number) => boolean;
+  readonly hasNonExpiredEligibilityGrant: (now?: number) => boolean;
   readonly onUno2EnabledChange: (listener: Uno2EnabledListener) => () => void;
   readonly reload: () => boolean;
 }
 
+export function parsePersistedUno2EligibilityGrant(
+  raw: unknown,
+): PersistedUno2EligibilityGrant | null {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const rec = raw as Record<string, unknown>;
+  const accountId = typeof rec.accountId === "string" ? rec.accountId.trim() : "";
+  const verifiedAt = typeof rec.verifiedAt === "number" ? rec.verifiedAt : Number.NaN;
+  const expiresAt = typeof rec.expiresAt === "number" ? rec.expiresAt : Number.NaN;
+  if (
+    !accountId ||
+    !Number.isFinite(verifiedAt) ||
+    !Number.isFinite(expiresAt) ||
+    verifiedAt <= 0 ||
+    expiresAt <= verifiedAt ||
+    expiresAt - verifiedAt > UNO2_ELIGIBILITY_TTL_MS
+  ) {
+    return null;
+  }
+  return { accountId, verifiedAt, expiresAt };
+}
+
+export function createUno2EligibilityGrant(
+  accountId: string,
+  now: number = Date.now(),
+): PersistedUno2EligibilityGrant {
+  return {
+    accountId,
+    verifiedAt: now,
+    expiresAt: now + UNO2_ELIGIBILITY_TTL_MS,
+  };
+}
+
+export function isUno2EligibilityGrantValid(
+  grant: PersistedUno2EligibilityGrant | null,
+  accountId: string | null,
+  now: number = Date.now(),
+): boolean {
+  if (!grant || !accountId) {
+    return false;
+  }
+  if (grant.accountId !== accountId) {
+    return false;
+  }
+  if (
+    !Number.isFinite(grant.verifiedAt) ||
+    !Number.isFinite(grant.expiresAt) ||
+    grant.verifiedAt <= 0 ||
+    grant.expiresAt <= grant.verifiedAt ||
+    grant.expiresAt - grant.verifiedAt > UNO2_ELIGIBILITY_TTL_MS
+  ) {
+    return false;
+  }
+  return now < grant.expiresAt;
+}
+
+const DEFAULT_PERSISTED_UNO2_STATE: PersistedUno2State = {
+  enabled: false,
+  hasEverBeenEnabled: false,
+  firstEnablePending: false,
+  eligibilityGrant: null,
+};
+
 export function readUno2StateFromFile(settingsPath: string): PersistedUno2State {
   try {
     if (!FS.existsSync(settingsPath)) {
-      return { enabled: false, hasEverBeenEnabled: false, firstEnablePending: false };
+      return DEFAULT_PERSISTED_UNO2_STATE;
     }
     const raw = FS.readFileSync(settingsPath, "utf8");
     const parsed = JSON.parse(raw) as Record<string, unknown> | null;
     if (parsed === null || typeof parsed !== "object") {
-      return { enabled: false, hasEverBeenEnabled: false, firstEnablePending: false };
+      return DEFAULT_PERSISTED_UNO2_STATE;
     }
     const enabled = parsed[UNO2_ENABLED_SETTING_KEY] === true;
     const hasEverBeenEnabled = parsed[UNO2_HAS_EVER_BEEN_ENABLED_KEY] === true || enabled;
     const firstEnablePending = parsed[UNO2_FIRST_ENABLE_PENDING_KEY] === true;
-    return { enabled, hasEverBeenEnabled, firstEnablePending };
+    const eligibilityGrant = parsePersistedUno2EligibilityGrant(parsed[UNO2_ELIGIBILITY_GRANT_KEY]);
+    return { enabled, hasEverBeenEnabled, firstEnablePending, eligibilityGrant };
   } catch {
-    return { enabled: false, hasEverBeenEnabled: false, firstEnablePending: false };
+    return DEFAULT_PERSISTED_UNO2_STATE;
   }
 }
 
@@ -107,6 +187,11 @@ export function writeUno2StateToFile(settingsPath: string, state: PersistedUno2S
     [UNO2_HAS_EVER_BEEN_ENABLED_KEY]: Boolean(state.hasEverBeenEnabled),
     [UNO2_FIRST_ENABLE_PENDING_KEY]: Boolean(state.firstEnablePending),
   };
+  if (state.eligibilityGrant) {
+    next[UNO2_ELIGIBILITY_GRANT_KEY] = state.eligibilityGrant;
+  } else {
+    delete next[UNO2_ELIGIBILITY_GRANT_KEY];
+  }
   const directory = Path.dirname(settingsPath);
   const tempPath = `${settingsPath}.uno2.${process.pid}.${Date.now()}.tmp`;
   FS.mkdirSync(directory, { recursive: true });
@@ -122,6 +207,7 @@ export function writeUno2EnabledToFile(settingsPath: string, enabled: boolean): 
     enabled: nextEnabled,
     hasEverBeenEnabled: prev.hasEverBeenEnabled || nextEnabled,
     firstEnablePending: isFirstEnable ? true : prev.firstEnablePending,
+    eligibilityGrant: prev.eligibilityGrant,
   });
 }
 
@@ -139,6 +225,19 @@ export function createUno2Switch(settingsPath: string): Uno2SwitchController {
     }
   };
 
+  const setEligibilityGrant = (grant: PersistedUno2EligibilityGrant | null): void => {
+    const normalized = grant ? parsePersistedUno2EligibilityGrant(grant) : null;
+    if (
+      state.eligibilityGrant?.accountId === normalized?.accountId &&
+      state.eligibilityGrant?.verifiedAt === normalized?.verifiedAt &&
+      state.eligibilityGrant?.expiresAt === normalized?.expiresAt
+    ) {
+      return;
+    }
+    state = { ...state, eligibilityGrant: normalized };
+    writeUno2StateToFile(settingsPath, state);
+  };
+
   return {
     isUno2Enabled: () => state.enabled,
     getState: () => ({
@@ -152,6 +251,7 @@ export function createUno2Switch(settingsPath: string): Uno2SwitchController {
         enabled: nextEnabled,
         hasEverBeenEnabled: state.hasEverBeenEnabled || nextEnabled,
         firstEnablePending: isFirstEnable ? true : state.firstEnablePending,
+        eligibilityGrant: state.eligibilityGrant,
       };
       writeUno2StateToFile(settingsPath, nextState);
       const changed = nextState.enabled !== state.enabled;
@@ -166,6 +266,14 @@ export function createUno2Switch(settingsPath: string): Uno2SwitchController {
       state = { ...state, firstEnablePending: false };
       writeUno2StateToFile(settingsPath, state);
     },
+    getEligibilityGrant: () => state.eligibilityGrant,
+    setEligibilityGrant,
+    clearEligibilityGrant: () => setEligibilityGrant(null),
+    hasValidEligibilityGrant: (accountId: string | null, now?: number) =>
+      isUno2EligibilityGrantValid(state.eligibilityGrant, accountId, now),
+    hasNonExpiredEligibilityGrant: (now: number = Date.now()) =>
+      state.eligibilityGrant !== null &&
+      isUno2EligibilityGrantValid(state.eligibilityGrant, state.eligibilityGrant.accountId, now),
     onUno2EnabledChange: (listener: Uno2EnabledListener) => {
       listeners.add(listener);
       return () => {
@@ -356,55 +464,145 @@ export function resolveDesktopSummonBaseUrl(input: {
   return input.backendHttpUrl || null;
 }
 
+export interface Uno2SetEnabledSenderCheckInput {
+  readonly senderWebContentsId: number | null;
+  readonly senderDestroyed: boolean;
+  readonly senderFrameIsMainFrame: boolean;
+  readonly senderFrameHasParent: boolean;
+  readonly mainWindowWebContentsId: number | null;
+  readonly mainWindowDestroyed: boolean;
+  readonly isSummonWindow: boolean;
+}
+
+/**
+ * Authorizes an IPC call to toggle Uno Work 2.0 strictly for the top frame of
+ * the main application window (rejecting subframes/iframes, webviews, popups,
+ * and Quick Bar summon windows).
+ */
+export function isMainWindowTopFrameSender(input: Uno2SetEnabledSenderCheckInput): boolean {
+  if (input.senderDestroyed || input.mainWindowDestroyed) {
+    return false;
+  }
+  if (input.isSummonWindow) {
+    return false;
+  }
+  if (
+    input.senderWebContentsId === null ||
+    input.mainWindowWebContentsId === null ||
+    input.senderWebContentsId !== input.mainWindowWebContentsId
+  ) {
+    return false;
+  }
+  if (!input.senderFrameIsMainFrame || input.senderFrameHasParent) {
+    return false;
+  }
+  return true;
+}
+
 export interface Uno2EligibilityResult {
   readonly eligible: boolean;
   readonly transient: boolean;
+  readonly explicitDenial?: boolean;
+  readonly stale?: boolean;
+  readonly accountId?: string | null;
+}
+
+export interface Uno2EligibilityCheckOptions {
+  readonly bypassCache?: boolean;
 }
 
 export interface Uno2EligibilityCheckerDeps {
   readonly env: Readonly<Record<string, string | undefined>>;
+  /** Fail-closed defaults: packaged release ignores `UNO_WORK_ALLOW_UNO2`. */
+  readonly isPackaged?: boolean;
+  readonly flavor?: DesktopFlavor;
   readonly getAccountStatus: () => DesktopUnoAccountStatus;
-  readonly probeBotsHealth?: () => Promise<DesktopUnoAccountResponse>;
-  readonly requestAccount?: (input: DesktopUnoAccountRequest) => Promise<DesktopUnoAccountResponse>;
+  readonly getAccountId?: () => string | null;
+  readonly probeBotsHealth?: () => Promise<Uno2BotsProbeResponse>;
+  readonly requestAccount?: (input: DesktopUnoAccountRequest) => Promise<Uno2BotsProbeResponse>;
   readonly hasUno2Bundle?: () => boolean;
+  readonly onGrantVerified?: (grant: PersistedUno2EligibilityGrant) => void;
+  readonly onExplicitDenial?: () => void;
+  readonly now?: () => number;
 }
 
 export interface Uno2EligibilityChecker {
-  readonly check: () => Promise<boolean>;
-  readonly checkDetailed: () => Promise<Uno2EligibilityResult>;
+  readonly check: (options?: Uno2EligibilityCheckOptions) => Promise<boolean>;
+  readonly checkDetailed: (options?: Uno2EligibilityCheckOptions) => Promise<Uno2EligibilityResult>;
   readonly reset: () => void;
 }
 
+function deriveFallbackAccountId(status: DesktopUnoAccountStatus): string | null {
+  if (!status.signedIn) return null;
+  const email = status.email?.trim().toLowerCase();
+  return email ? `email:${email}` : null;
+}
+
 /**
- * Checks whether the signed-in Uno account is allowed into Uno Work 2.0 by the
- * console (`GET /api/v1/work/bots/health` answers non-404) and caches the result
- * for the current desktop session (reset on sign-in / sign-out).
+ * Checks whether the signed-in Uno account is explicitly allowed into Uno Work
+ * 2.0 by the console (`GET /api/v1/work/bots/health` answers HTTP 200 JSON
+ * `{ ok: true }`), bound to the account ID and guarded by a generation counter
+ * so responses arriving after sign-out or account switch are discarded.
  */
 export function createUno2EligibilityChecker(
   deps: Uno2EligibilityCheckerDeps,
 ): Uno2EligibilityChecker {
-  let cached: boolean | null = null;
-  let inFlight: Promise<Uno2EligibilityResult> | null = null;
+  let generation = 0;
+  let cached: { readonly accountId: string; readonly eligible: boolean } | null = null;
+  let inFlight: {
+    readonly generation: number;
+    readonly accountId: string;
+    readonly promise: Promise<Uno2EligibilityResult>;
+  } | null = null;
 
-  const checkDetailed = async (): Promise<Uno2EligibilityResult> => {
-    if (isUno2ForceAllowedByEnv(deps.env)) {
-      return { eligible: true, transient: false };
+  const nowFn = deps.now ?? (() => Date.now());
+  const isPackaged = deps.isPackaged ?? true;
+  const flavor = deps.flavor ?? "release";
+  const resolveAccountId = (status: DesktopUnoAccountStatus): string | null => {
+    if (!status.signedIn) return null;
+    if (deps.getAccountId) {
+      return deps.getAccountId();
     }
+    return deriveFallbackAccountId(status);
+  };
+
+  const checkDetailed = async (
+    options?: Uno2EligibilityCheckOptions,
+  ): Promise<Uno2EligibilityResult> => {
     if (deps.hasUno2Bundle && !deps.hasUno2Bundle()) {
       return { eligible: false, transient: false };
     }
+    if (isUno2ForceAllowedByEnv(deps.env, { isPackaged, flavor })) {
+      return { eligible: true, transient: false };
+    }
     const status = deps.getAccountStatus();
-    if (!status.signedIn) {
+    const accountId = resolveAccountId(status);
+    if (!status.signedIn || !accountId) {
       cached = null;
-      return { eligible: false, transient: false };
+      return { eligible: false, transient: false, explicitDenial: true, accountId: null };
     }
-    if (cached !== null) {
-      return { eligible: cached, transient: false };
+    if (cached !== null && cached.accountId !== accountId) {
+      cached = null;
     }
-    if (inFlight !== null) {
-      return inFlight;
+    if (!options?.bypassCache && cached !== null && cached.accountId === accountId) {
+      return {
+        eligible: cached.eligible,
+        transient: false,
+        ...(cached.eligible ? {} : { explicitDenial: true }),
+        accountId,
+      };
+    }
+    if (
+      !options?.bypassCache &&
+      inFlight !== null &&
+      inFlight.generation === generation &&
+      inFlight.accountId === accountId
+    ) {
+      return inFlight.promise;
     }
 
+    const myGeneration = generation;
+    const myAccountId = accountId;
     const probe: Promise<Uno2EligibilityResult> = (async () => {
       try {
         const response = deps.probeBotsHealth
@@ -413,35 +611,78 @@ export function createUno2EligibilityChecker(
               method: "GET",
               path: UNO2_DESKTOP_BOTS_PROBE_PATH,
             });
-        const isLocalNetworkFailure =
-          response.status === 503 &&
-          response.body !== null &&
-          typeof response.body === "object" &&
-          (response.body as { error?: unknown }).error === "BOTS_UNAVAILABLE";
+        const currentStatus = deps.getAccountStatus();
+        const currentAccountId = resolveAccountId(currentStatus);
+        if (
+          myGeneration !== generation ||
+          !currentStatus.signedIn ||
+          currentAccountId !== myAccountId
+        ) {
+          return { eligible: false, transient: false, stale: true, accountId: myAccountId };
+        }
+
         const eligible = isUno2BotsProbeEligible({
           status: response.status,
           body: response.body,
+          contentType: response.contentType,
         });
-        if (!isLocalNetworkFailure) {
-          cached = eligible;
+        const explicitDenial =
+          response.status === 401 || response.status === 403 || response.status === 404;
+
+        if (eligible) {
+          cached = { accountId: myAccountId, eligible: true };
+          deps.onGrantVerified?.(createUno2EligibilityGrant(myAccountId, nowFn()));
+          return { eligible: true, transient: false, accountId: myAccountId };
         }
-        return { eligible, transient: isLocalNetworkFailure };
+        if (explicitDenial) {
+          cached = { accountId: myAccountId, eligible: false };
+          deps.onExplicitDenial?.();
+          return {
+            eligible: false,
+            transient: false,
+            explicitDenial: true,
+            accountId: myAccountId,
+          };
+        }
+        return {
+          eligible: false,
+          transient: true,
+          explicitDenial: false,
+          accountId: myAccountId,
+        };
       } catch {
-        return { eligible: false, transient: true };
+        const currentStatus = deps.getAccountStatus();
+        const currentAccountId = resolveAccountId(currentStatus);
+        if (
+          myGeneration !== generation ||
+          !currentStatus.signedIn ||
+          currentAccountId !== myAccountId
+        ) {
+          return { eligible: false, transient: false, stale: true, accountId: currentAccountId };
+        }
+        return {
+          eligible: false,
+          transient: true,
+          explicitDenial: false,
+          accountId: myAccountId,
+        };
       }
     })().finally(() => {
-      if (inFlight === probe) {
+      if (inFlight?.promise === probe) {
         inFlight = null;
       }
     });
-    inFlight = probe;
+    if (!options?.bypassCache) {
+      inFlight = { generation: myGeneration, accountId: myAccountId, promise: probe };
+    }
     return probe;
   };
 
   return {
     checkDetailed,
-    check: async () => (await checkDetailed()).eligible,
+    check: async (options?: Uno2EligibilityCheckOptions) => (await checkDetailed(options)).eligible,
     reset: () => {
+      generation += 1;
       cached = null;
       inFlight = null;
     },
@@ -464,6 +705,8 @@ export interface Uno2RuntimeGateDeps<TSummon extends Uno2SummonLifecycle> {
   readonly onRuntimeStateChange?: (enabled: boolean) => void;
   readonly deferSummonWarmUpOnSwitch?: boolean;
   readonly getBackendThreadpoolSize?: () => string;
+  /** Optional cold-start guard checked before `reconcileBeforeStartup()` runs. */
+  readonly canEnableBeforeReconcile?: () => boolean;
 }
 
 export interface Uno2RuntimeGate<TSummon extends Uno2SummonLifecycle> {
@@ -471,6 +714,10 @@ export interface Uno2RuntimeGate<TSummon extends Uno2SummonLifecycle> {
   readonly setEnabled: (value: boolean) => boolean;
   readonly getState: () => DesktopUno2State;
   readonly acknowledgeFirstEnable: () => void;
+  readonly getEligibilityGrant: () => PersistedUno2EligibilityGrant | null;
+  readonly setEligibilityGrant: (grant: PersistedUno2EligibilityGrant | null) => void;
+  readonly clearEligibilityGrant: () => void;
+  readonly hasValidEligibilityGrant: (accountId: string | null, now?: number) => boolean;
   readonly applyEarlyStartupSwitches: () => void;
   readonly configureSessionPermissions: () => void;
   readonly resolveBackendEnv: () => Record<string, string>;
@@ -537,18 +784,27 @@ export function createUno2RuntimeGate<TSummon extends Uno2SummonLifecycle>(
     deps.notifyWindowsSwitchChanged?.(enabled);
   });
 
+  const canEnableBeforeReconcile = (): boolean =>
+    deps.canEnableBeforeReconcile ? deps.canEnableBeforeReconcile() : true;
+
   return {
     isEnabled: () => deps.switchController.isUno2Enabled(),
     setEnabled: (value: boolean) => deps.switchController.setUno2Enabled(value),
     getState: () => deps.switchController.getState(),
     acknowledgeFirstEnable: () => deps.switchController.acknowledgeFirstEnable(),
+    getEligibilityGrant: () => deps.switchController.getEligibilityGrant(),
+    setEligibilityGrant: (grant: PersistedUno2EligibilityGrant | null) =>
+      deps.switchController.setEligibilityGrant(grant),
+    clearEligibilityGrant: () => deps.switchController.clearEligibilityGrant(),
+    hasValidEligibilityGrant: (accountId: string | null, now?: number) =>
+      deps.switchController.hasValidEligibilityGrant(accountId, now),
     applyEarlyStartupSwitches: () => {
-      if (!deps.switchController.isUno2Enabled()) return;
+      if (!deps.switchController.isUno2Enabled() || !canEnableBeforeReconcile()) return;
       deps.applyAutoplaySwitch();
     },
     configureSessionPermissions: () => {
       sessionConfigured = true;
-      if (!deps.switchController.isUno2Enabled()) return;
+      if (!deps.switchController.isUno2Enabled() || !canEnableBeforeReconcile()) return;
       deps.setMediaPermissionHandlers(true);
     },
     resolveBackendEnv: () => {
@@ -589,17 +845,25 @@ export function createUno2RuntimeGate<TSummon extends Uno2SummonLifecycle>(
 export interface Uno2BackendSwitcherDeps {
   readonly runtime: Pick<
     Uno2RuntimeGate<Uno2SummonLifecycle>,
-    "isEnabled" | "setEnabled" | "warmUpSummonIfEnabled"
+    | "isEnabled"
+    | "setEnabled"
+    | "warmUpSummonIfEnabled"
+    | "getEligibilityGrant"
+    | "setEligibilityGrant"
+    | "clearEligibilityGrant"
+    | "hasValidEligibilityGrant"
   >;
   readonly eligibility: Uno2EligibilityChecker;
   readonly isForceAllowed: () => boolean;
   readonly isSignedIn: () => boolean;
+  readonly getAccountId: () => string | null;
   readonly hasUno2Server: () => boolean;
   readonly stopBackendAndWaitForExit: () => Promise<void>;
   readonly startBackend: () => void;
   readonly waitForBackendReady: () => Promise<void>;
   readonly reloadMainWindow: () => void;
   readonly notifySwitchChanged: (enabled: boolean) => void;
+  readonly now?: () => number;
   readonly log?: (message: string, details?: Record<string, unknown>) => void;
 }
 
@@ -607,6 +871,7 @@ export interface Uno2BackendSwitcher {
   readonly setEnabled: (nextEnabled: boolean) => Promise<boolean>;
   readonly reconcileBeforeStartup: () => boolean;
   readonly verifyAfterStartup: () => Promise<void>;
+  readonly cancelPendingChecks: () => void;
   readonly handleAccountChanged: (input: {
     readonly signedIn: boolean;
     readonly accountChanged: boolean;
@@ -616,26 +881,66 @@ export interface Uno2BackendSwitcher {
 /**
  * Coordinates switching between the release server (`apps/server`) and the
  * isolated Uno Work 2.0 server (`apps/server2`) in the main process, enforcing
- * console eligibility and rolling back cleanly if `server2` fails to start.
+ * account-bound console eligibility (with 7-day grant expiry and generation
+ * guards) and rolling back cleanly if `server2` fails to start.
  */
 export function createUno2BackendSwitcher(deps: Uno2BackendSwitcherDeps): Uno2BackendSwitcher {
+  let generation = 0;
   let switchInFlight: Promise<boolean> | null = null;
+  const nowFn = deps.now ?? (() => Date.now());
+
+  const cancelPendingChecks = (): void => {
+    generation += 1;
+    deps.eligibility.reset();
+  };
 
   const performSwitch = async (nextEnabled: boolean): Promise<boolean> => {
     if (nextEnabled) {
+      const startGeneration = generation;
+      const forceAllowed = deps.isForceAllowed();
+      const startAccountId = forceAllowed ? null : deps.getAccountId();
+
       if (!deps.hasUno2Server()) {
         deps.log?.("[desktop] refusing Uno 2.0 enable: server2 bundle is missing");
         return false;
       }
-      const eligible = await deps.eligibility.check();
-      if (!eligible) {
+      if (!forceAllowed && (!deps.isSignedIn() || !startAccountId)) {
+        deps.log?.("[desktop] refusing Uno 2.0 enable: account is not signed in");
+        return false;
+      }
+
+      const result = await deps.eligibility.checkDetailed({ bypassCache: true });
+      if (
+        startGeneration !== generation ||
+        result.stale === true ||
+        (!forceAllowed && (!deps.isSignedIn() || deps.getAccountId() !== startAccountId))
+      ) {
+        deps.log?.("[desktop] aborting Uno 2.0 enable: account changed during eligibility check");
+        return false;
+      }
+      if (!result.eligible) {
         deps.log?.("[desktop] refusing Uno 2.0 enable: account is not eligible");
         return false;
+      }
+      if (!forceAllowed && startAccountId) {
+        deps.runtime.setEligibilityGrant(createUno2EligibilityGrant(startAccountId, nowFn()));
       }
       if (deps.runtime.isEnabled()) {
         return true;
       }
+
       await deps.stopBackendAndWaitForExit();
+      if (
+        startGeneration !== generation ||
+        (!forceAllowed && (!deps.isSignedIn() || deps.getAccountId() !== startAccountId))
+      ) {
+        deps.log?.("[desktop] aborting Uno 2.0 enable after backend stop: account changed");
+        deps.startBackend();
+        await deps.waitForBackendReady().catch(() => undefined);
+        deps.notifySwitchChanged(false);
+        return false;
+      }
+
       deps.runtime.setEnabled(true);
       deps.startBackend();
       try {
@@ -652,6 +957,21 @@ export function createUno2BackendSwitcher(deps: Uno2BackendSwitcherDeps): Uno2Ba
         deps.reloadMainWindow();
         return false;
       }
+
+      if (
+        startGeneration !== generation ||
+        (!forceAllowed && (!deps.isSignedIn() || deps.getAccountId() !== startAccountId))
+      ) {
+        deps.log?.("[desktop] rolling back Uno 2.0 after boot: account changed mid-switch");
+        deps.runtime.setEnabled(false);
+        await deps.stopBackendAndWaitForExit();
+        deps.startBackend();
+        await deps.waitForBackendReady().catch(() => undefined);
+        deps.notifySwitchChanged(false);
+        deps.reloadMainWindow();
+        return false;
+      }
+
       deps.runtime.warmUpSummonIfEnabled();
       deps.notifySwitchChanged(true);
       deps.reloadMainWindow();
@@ -690,7 +1010,18 @@ export function createUno2BackendSwitcher(deps: Uno2BackendSwitcherDeps): Uno2Ba
 
   return {
     setEnabled,
+    cancelPendingChecks,
     reconcileBeforeStartup: () => {
+      const forceAllowed = deps.isForceAllowed();
+      const signedIn = deps.isSignedIn();
+      const accountId = signedIn ? deps.getAccountId() : null;
+      const grant = deps.runtime.getEligibilityGrant();
+      const grantValid = isUno2EligibilityGrantValid(grant, accountId, nowFn());
+
+      if (!forceAllowed && grant !== null && !grantValid) {
+        deps.runtime.clearEligibilityGrant();
+      }
+
       if (!deps.runtime.isEnabled()) {
         return false;
       }
@@ -699,8 +1030,20 @@ export function createUno2BackendSwitcher(deps: Uno2BackendSwitcherDeps): Uno2Ba
         deps.runtime.setEnabled(false);
         return false;
       }
-      if (!deps.isForceAllowed() && !deps.isSignedIn()) {
+      if (forceAllowed) {
+        return true;
+      }
+      if (!signedIn || !accountId) {
         deps.log?.("[desktop] resetting Uno 2.0 on startup: account is signed out");
+        deps.runtime.clearEligibilityGrant();
+        deps.runtime.setEnabled(false);
+        return false;
+      }
+      if (!grantValid) {
+        deps.log?.(
+          "[desktop] resetting Uno 2.0 on startup: eligibility grant missing, expired, or for another account",
+        );
+        deps.runtime.clearEligibilityGrant();
         deps.runtime.setEnabled(false);
         return false;
       }
@@ -710,32 +1053,61 @@ export function createUno2BackendSwitcher(deps: Uno2BackendSwitcherDeps): Uno2Ba
       if (!deps.runtime.isEnabled() || deps.isForceAllowed()) {
         return;
       }
-      if (!deps.isSignedIn()) {
+      const startGeneration = generation;
+      const startAccountId = deps.getAccountId();
+      if (!deps.isSignedIn() || !startAccountId) {
+        deps.runtime.clearEligibilityGrant();
         await setEnabled(false);
         return;
       }
-      const result = await deps.eligibility.checkDetailed();
-      if (!result.eligible && !result.transient) {
+      if (!deps.runtime.hasValidEligibilityGrant(startAccountId, nowFn())) {
+        deps.runtime.clearEligibilityGrant();
+        await setEnabled(false);
+        return;
+      }
+      const result = await deps.eligibility.checkDetailed({ bypassCache: true });
+      if (startGeneration !== generation || result.stale === true) {
+        return;
+      }
+      if (result.eligible) {
+        deps.runtime.setEligibilityGrant(createUno2EligibilityGrant(startAccountId, nowFn()));
+        return;
+      }
+      if (result.explicitDenial || !result.transient) {
         deps.log?.("[desktop] resetting Uno 2.0 after startup: account is not eligible");
+        deps.runtime.clearEligibilityGrant();
         await setEnabled(false);
       }
     },
     handleAccountChanged: async (input) => {
-      deps.eligibility.reset();
-      if (!deps.runtime.isEnabled()) {
-        return;
-      }
+      cancelPendingChecks();
       if (!input.signedIn || input.accountChanged) {
-        deps.log?.("[desktop] resetting Uno 2.0 after account change/sign-out", input);
-        await setEnabled(false);
+        deps.runtime.clearEligibilityGrant();
+        if (deps.runtime.isEnabled()) {
+          deps.log?.("[desktop] resetting Uno 2.0 after account change/sign-out", input);
+          await setEnabled(false);
+        } else {
+          deps.notifySwitchChanged(false);
+        }
         return;
       }
-      if (!deps.isForceAllowed()) {
-        const result = await deps.eligibility.checkDetailed();
-        if (!result.eligible && !result.transient) {
-          deps.log?.("[desktop] resetting Uno 2.0: signed-in account is not eligible");
-          await setEnabled(false);
-        }
+      if (!deps.runtime.isEnabled() || deps.isForceAllowed()) {
+        return;
+      }
+      const startGeneration = generation;
+      const startAccountId = deps.getAccountId();
+      const result = await deps.eligibility.checkDetailed({ bypassCache: true });
+      if (startGeneration !== generation || result.stale === true) {
+        return;
+      }
+      if (result.eligible && startAccountId) {
+        deps.runtime.setEligibilityGrant(createUno2EligibilityGrant(startAccountId, nowFn()));
+        return;
+      }
+      if (result.explicitDenial || !result.transient) {
+        deps.log?.("[desktop] resetting Uno 2.0: signed-in account is not eligible");
+        deps.runtime.clearEligibilityGrant();
+        await setEnabled(false);
       }
     },
   };

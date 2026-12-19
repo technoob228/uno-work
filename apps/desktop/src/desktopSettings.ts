@@ -120,13 +120,14 @@ export function writeDesktopSettings(settingsPath: string, settings: DesktopSett
   const directory = Path.dirname(settingsPath);
   const tempPath = `${settingsPath}.${process.pid}.${Date.now()}.tmp`;
   FS.mkdirSync(directory, { recursive: true });
-  let preservedUno2Fields: Record<string, boolean> = {};
+  let preservedUno2Fields: Record<string, unknown> = {};
   try {
     if (FS.existsSync(settingsPath)) {
       const parsed = JSON.parse(FS.readFileSync(settingsPath, "utf8")) as {
         readonly uno2Enabled?: unknown;
         readonly uno2HasEverBeenEnabled?: unknown;
         readonly uno2FirstEnablePending?: unknown;
+        readonly uno2EligibilityGrant?: unknown;
       };
       if (typeof parsed?.uno2Enabled === "boolean") {
         preservedUno2Fields.uno2Enabled = parsed.uno2Enabled;
@@ -136,6 +137,13 @@ export function writeDesktopSettings(settingsPath: string, settings: DesktopSett
       }
       if (typeof parsed?.uno2FirstEnablePending === "boolean") {
         preservedUno2Fields.uno2FirstEnablePending = parsed.uno2FirstEnablePending;
+      }
+      if (
+        parsed?.uno2EligibilityGrant !== null &&
+        typeof parsed?.uno2EligibilityGrant === "object" &&
+        !Array.isArray(parsed?.uno2EligibilityGrant)
+      ) {
+        preservedUno2Fields.uno2EligibilityGrant = parsed.uno2EligibilityGrant;
       }
     }
   } catch {

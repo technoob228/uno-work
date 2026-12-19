@@ -170,6 +170,7 @@ import {
   createUno2BackendSwitcher,
   createUno2EligibilityChecker,
   createUno2RuntimeGate,
+  isMainWindowTopFrameSender,
   resolveDesktopBackendEntry,
   resolveDesktopMainWindowUrl,
   resolveDesktopStaticDirs,
@@ -375,6 +376,12 @@ const uno2Runtime = createUno2RuntimeGate<SummonController>({
   },
   deferSummonWarmUpOnSwitch: true,
   getBackendThreadpoolSize: () => process.env.UV_THREADPOOL_SIZE ?? "16",
+  canEnableBeforeReconcile: () =>
+    isUno2ForceAllowedByEnv(process.env, {
+      isPackaged: app.isPackaged,
+      flavor: DESKTOP_FLAVOR,
+    }) ||
+    (FS.existsSync(UNO_ACCOUNT_PATH) && uno2Switch.hasNonExpiredEligibilityGrant()),
 });
 const CLIENT_SETTINGS_PATH = Path.join(STATE_DIR, "client-settings.json");
 const SAVED_ENVIRONMENT_REGISTRY_PATH = Path.join(STATE_DIR, "saved-environments.json");
@@ -496,7 +503,7 @@ type LinuxDesktopNamedApp = Electron.App & {
 
 let mainWindow: BrowserWindow | null = null;
 let backendProcess: ChildProcess.ChildProcess | null = null;
-let runningBackendIsUno2 = uno2Runtime.isEnabled();
+let runningBackendIsUno2 = false;
 let backendPort = 0;
 let backendBindHost = DESKTOP_LOOPBACK_HOST;
 let backendBootstrapToken = "";
@@ -2208,6 +2215,30 @@ function isTrustedIpcSender(event: Electron.IpcMainEvent | Electron.IpcMainInvok
   return false;
 }
 
+function isEventFromMainWindowTopFrame(event: Electron.IpcMainInvokeEvent): boolean {
+  const nonSummonWindow = getNonSummonWindow();
+  const senderWindow = BrowserWindow.fromWebContents(event.sender);
+  const activeSummon = uno2Runtime.getActiveSummonController();
+  const senderFrame = event.senderFrame;
+  const mainFrame = event.sender.mainFrame;
+  const senderFrameIsMainFrame =
+    senderFrame !== null &&
+    mainFrame !== null &&
+    (senderFrame === mainFrame ||
+      (senderFrame.routingId === mainFrame.routingId &&
+        senderFrame.processId === mainFrame.processId));
+  return isMainWindowTopFrameSender({
+    senderWebContentsId: event.sender.id,
+    senderDestroyed: event.sender.isDestroyed(),
+    senderFrameIsMainFrame,
+    senderFrameHasParent: senderFrame === null ? true : senderFrame.parent !== null,
+    mainWindowWebContentsId:
+      nonSummonWindow && !nonSummonWindow.isDestroyed() ? nonSummonWindow.webContents.id : null,
+    mainWindowDestroyed: !nonSummonWindow || nonSummonWindow.isDestroyed(),
+    isSummonWindow: Boolean(senderWindow && activeSummon?.isSummonWindow(senderWindow)),
+  });
+}
+
 function handleTrustedIpc(
   channel: string,
   listener: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown,
@@ -2290,19 +2321,30 @@ function registerIpcHandlers(): void {
     ...(localBotsUrl ? { localBotsUrl } : {}),
     ...(localBotsKey ? { localBotsKey } : {}),
   });
+  const isUno2ForceAllowed = () =>
+    isUno2ForceAllowedByEnv(process.env, {
+      isPackaged: app.isPackaged,
+      flavor: DESKTOP_FLAVOR,
+    });
   const hasUno2Server = () => FS.existsSync(resolveBackendEntry(true));
   const uno2Eligibility = createUno2EligibilityChecker({
     env: process.env,
+    isPackaged: app.isPackaged,
+    flavor: DESKTOP_FLAVOR,
     getAccountStatus: () => unoAccount.status(),
+    getAccountId: () => unoAccount.accountId(),
     probeBotsHealth: () => unoAccount.probeUno2BotsHealth(),
     hasUno2Bundle: () =>
       isDevelopment ? hasUno2Server() : hasUno2Server() && resolveDesktopStaticDir2() !== null,
+    onGrantVerified: (grant) => uno2Runtime.setEligibilityGrant(grant),
+    onExplicitDenial: () => uno2Runtime.clearEligibilityGrant(),
   });
   const switcher = createUno2BackendSwitcher({
     runtime: uno2Runtime,
     eligibility: uno2Eligibility,
-    isForceAllowed: () => isUno2ForceAllowedByEnv(process.env),
+    isForceAllowed: isUno2ForceAllowed,
     isSignedIn: () => unoAccount.status().signedIn,
+    getAccountId: () => unoAccount.accountId(),
     hasUno2Server,
     stopBackendAndWaitForExit: () => stopBackendAndWaitForExit(),
     startBackend: () => startBackend(),
@@ -2326,12 +2368,10 @@ function registerIpcHandlers(): void {
   handleTrustedIpc(UNO_ACCOUNT_STATUS_CHANNEL, async () => unoAccount.status());
   ipcMain.removeHandler(UNO_ACCOUNT_SIGN_IN_CHANNEL);
   handleTrustedIpc(UNO_ACCOUNT_SIGN_IN_CHANNEL, async () => {
-    const previousStatus = unoAccount.status();
+    const previousAccountId = unoAccount.accountId();
     const status = await unoAccount.signIn();
-    const accountChanged =
-      previousStatus.signedIn &&
-      status.signedIn &&
-      (previousStatus.email ?? null) !== (status.email ?? null);
+    const nextAccountId = unoAccount.accountId();
+    const accountChanged = previousAccountId !== nextAccountId;
     await switcher.handleAccountChanged({
       signedIn: status.signedIn,
       accountChanged,
@@ -2344,6 +2384,7 @@ function registerIpcHandlers(): void {
   });
   ipcMain.removeHandler(UNO_ACCOUNT_SIGN_OUT_CHANNEL);
   handleTrustedIpc(UNO_ACCOUNT_SIGN_OUT_CHANNEL, async () => {
+    switcher.cancelPendingChecks();
     const status = await unoAccount.signOut();
     await switcher.handleAccountChanged({
       signedIn: false,
@@ -2781,9 +2822,15 @@ function registerIpcHandlers(): void {
   handleTrustedIpc(UNO2_GET_ENABLED_CHANNEL, async () => uno2Runtime.isEnabled());
 
   ipcMain.removeHandler(UNO2_SET_ENABLED_CHANNEL);
-  handleTrustedIpc(UNO2_SET_ENABLED_CHANNEL, async (_event, rawEnabled: unknown) =>
-    switcher.setEnabled(rawEnabled === true),
-  );
+  handleTrustedIpc(UNO2_SET_ENABLED_CHANNEL, async (event, rawEnabled: unknown) => {
+    if (!isEventFromMainWindowTopFrame(event)) {
+      console.warn("[desktop] rejected Uno 2.0 switch call from non-main-window or subframe", {
+        url: event.senderFrame?.url ?? null,
+      });
+      throw new Error("Uno 2.0 switch is only available to the main window top frame.");
+    }
+    return switcher.setEnabled(rawEnabled === true);
+  });
 
   ipcMain.removeHandler(UNO2_GET_STATE_CHANNEL);
   handleTrustedIpc(UNO2_GET_STATE_CHANNEL, async () => uno2Runtime.getState());
@@ -2795,6 +2842,9 @@ function registerIpcHandlers(): void {
   handleTrustedIpc(UNO2_ACK_FIRST_ENABLE_CHANNEL, async () => {
     uno2Runtime.acknowledgeFirstEnable();
   });
+
+  // Reconcile persisted switch + 7-day account grant BEFORE registering 2.0 runtime IPC handlers.
+  switcher.reconcileBeforeStartup();
 
   syncUno2RuntimeIpcHandlers = (enabled: boolean) => {
     for (const channel of UNO2_RUNTIME_IPC_HANDLE_CHANNELS) {

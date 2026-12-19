@@ -25,7 +25,10 @@ import type {
   DesktopUnoAccountResponse,
   DesktopUnoAccountStatus,
 } from "@t3tools/contracts";
-import { UNO2_DESKTOP_BOTS_PROBE_PATH } from "@t3tools/shared/uno2Eligibility";
+import {
+  UNO2_DESKTOP_BOTS_PROBE_PATH,
+  type Uno2BotsProbeResponse,
+} from "@t3tools/shared/uno2Eligibility";
 
 export const UNO_CONSOLE_URL = (
   process.env.UNO_WORK_DEV_CONSOLE_URL?.trim() || "https://console.uno.place"
@@ -67,6 +70,7 @@ interface DirectBotsConfig {
 interface StoredAccount {
   readonly token: string;
   readonly email: string | null;
+  readonly userId?: number | null;
 }
 
 export interface AllowedAccountRouteRule {
@@ -356,9 +360,20 @@ export class UnoAccountService {
       if (!this.deps.codec.isEncryptionAvailable()) return null;
       const raw = FS.readFileSync(this.deps.filePath);
       const parsed = JSON.parse(this.deps.codec.decryptString(raw)) as Partial<StoredAccount>;
-      return typeof parsed.token === "string" && parsed.token.length > 0
-        ? { token: parsed.token, email: typeof parsed.email === "string" ? parsed.email : null }
-        : null;
+      if (typeof parsed.token !== "string" || parsed.token.length === 0) {
+        return null;
+      }
+      const userId =
+        typeof parsed.userId === "number" &&
+        Number.isSafeInteger(parsed.userId) &&
+        parsed.userId > 0
+          ? parsed.userId
+          : null;
+      return {
+        token: parsed.token,
+        email: typeof parsed.email === "string" ? parsed.email : null,
+        ...(userId !== null ? { userId } : {}),
+      };
     } catch {
       return null;
     }
@@ -381,6 +396,29 @@ export class UnoAccountService {
   status(): DesktopUnoAccountStatus {
     const account = this.read();
     return { signedIn: account !== null, email: account?.email ?? null };
+  }
+
+  /**
+   * Stable non-secret identifier of the currently signed-in account (main process only).
+   * Prefers the numeric console user ID, falling back to normalized email or a SHA-256
+   * fingerprint of the token for legacy sign-ins stored before `userId` was captured.
+   */
+  accountId(): string | null {
+    const account = this.read();
+    if (!account) return null;
+    if (
+      typeof account.userId === "number" &&
+      Number.isSafeInteger(account.userId) &&
+      account.userId > 0
+    ) {
+      return `user:${account.userId}`;
+    }
+    const email = account.email?.trim().toLowerCase();
+    if (email) {
+      return `email:${email}`;
+    }
+    const digest = Crypto.createHash("sha256").update(account.token).digest("hex").slice(0, 24);
+    return `token:${digest}`;
   }
 
   /**
@@ -459,7 +497,7 @@ export class UnoAccountService {
       });
       const body = (await response.json().catch(() => null)) as {
         token?: unknown;
-        user?: { email?: unknown };
+        user?: { id?: unknown; email?: unknown };
         error?: unknown;
       } | null;
       if (!response.ok || typeof body?.token !== "string") {
@@ -467,9 +505,14 @@ export class UnoAccountService {
           `Uno didn't finish the sign-in (${typeof body?.error === "string" ? body.error : response.status}). Try again.`,
         );
       }
+      const userId =
+        typeof body.user?.id === "number" && Number.isSafeInteger(body.user.id) && body.user.id > 0
+          ? body.user.id
+          : null;
       this.write({
         token: body.token,
         email: typeof body.user?.email === "string" ? body.user.email : null,
+        ...(userId !== null ? { userId } : {}),
       });
       console.info("[uno-account] sign-in saved", {
         hasEmail: typeof body.user?.email === "string" && body.user.email.length > 0,
@@ -534,12 +577,56 @@ export class UnoAccountService {
    * Main-process-only eligibility check (`GET /api/v1/work/bots/health`): the
    * single non-release console call permitted while Uno Work 2.0 is disabled.
    * Never exposed directly to the renderer via `request()` when 2.0 is off.
+   * Returns status, parsed body, and raw Content-Type so the caller can enforce
+   * strict HTTP 200 + JSON + expected body validation.
    */
-  async probeUno2BotsHealth(): Promise<DesktopUnoAccountResponse> {
-    return this.send(
-      { method: "GET", path: UNO2_DESKTOP_BOTS_PROBE_PATH },
-      { uno2Enabled: false, allowEligibilityProbe: true },
-    );
+  async probeUno2BotsHealth(): Promise<Uno2BotsProbeResponse> {
+    const account = this.read();
+    if (!account) {
+      return { status: 401, body: { error: "NOT_SIGNED_IN" }, contentType: null };
+    }
+    const localBotsUrl = this.resolveLocalBotsUrl();
+    const directBots = !localBotsUrl ? this.readDirectBotsConfig() : null;
+    const targetUrl = localBotsUrl
+      ? `${localBotsUrl}${UNO2_DESKTOP_BOTS_PROBE_PATH.slice("/api/v1/work/bots".length)}`
+      : directBots
+        ? `${directBots.url}${UNO2_DESKTOP_BOTS_PROBE_PATH.slice("/api/v1/work/bots".length)}`
+        : `${this.consoleUrl}${UNO2_DESKTOP_BOTS_PROBE_PATH}`;
+    const authToken = localBotsUrl
+      ? this.deps.localBotsKey?.trim() || ""
+      : directBots
+        ? directBots.key
+        : account.token;
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+    };
+    let status: number;
+    let contentType: string | null;
+    let text: string;
+    try {
+      const signal =
+        typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+          ? AbortSignal.timeout(8_000)
+          : undefined;
+      const response = await this.deps.fetch(targetUrl, {
+        method: "GET",
+        headers,
+        ...(signal ? { signal } : {}),
+      });
+      status = response.status;
+      contentType = response.headers.get("content-type");
+      text = await response.text();
+    } catch {
+      return { status: 503, body: { error: "BOTS_UNAVAILABLE" }, contentType: null };
+    }
+    let body: unknown = text;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch {
+      // keep raw text so non-JSON responses fail strict eligibility validation
+    }
+    return { status, body, contentType };
   }
 
   /**
@@ -557,13 +644,13 @@ export class UnoAccountService {
 
   private async send(
     input: DesktopUnoAccountRequest,
-    options: { readonly uno2Enabled: boolean; readonly allowEligibilityProbe?: boolean },
+    options: { readonly uno2Enabled: boolean },
   ): Promise<DesktopUnoAccountResponse> {
     const account = this.read();
     if (!account) return { status: 401, body: { error: "NOT_SIGNED_IN" } };
 
-    // Release path (switch OFF, non-probe): match release/0.0.213 request & response behavior identically.
-    if (!options.uno2Enabled && !options.allowEligibilityProbe) {
+    // Release path (switch OFF): match release/0.0.213 request & response behavior identically.
+    if (!options.uno2Enabled) {
       const response = await this.deps.fetch(`${this.consoleUrl}${input.path}`, {
         method: input.method,
         headers: {

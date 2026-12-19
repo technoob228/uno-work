@@ -152,6 +152,11 @@ describe("Uno Work 2.0 release parity when switch is OFF", () => {
     expect(extractChannels(gatedBody, "onTrustedIpc")).toEqual(
       [...UNO2_RUNTIME_IPC_ON_CHANNELS].toSorted(),
     );
+
+    // UNO2_SET_ENABLED_CHANNEL enforces main-window top-frame sender verification.
+    expect(unconditionalBody).toContain(
+      "handleTrustedIpc(UNO2_SET_ENABLED_CHANNEL, async (event, rawEnabled: unknown) => {\n    if (!isEventFromMainWindowTopFrame(event))",
+    );
   });
 
   it("restricts UnoAccountService routes, responses, and streaming to release parity when switch is OFF (except eligibility probe)", async () => {
@@ -194,7 +199,10 @@ describe("Uno Work 2.0 release parity when switch is OFF", () => {
     const fetchSpy = vi.fn(async (input: string | URL | Request, _init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith("/api/v1/work/bots/health")) {
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        return new Response(JSON.stringify({ ok: true, service: "uno-fluid-bot" }), {
+          status: 200,
+          headers: { "content-type": "application/json; charset=utf-8" },
+        });
       }
       return new Response(JSON.stringify({ boxes: [] }), {
         status: 200,
@@ -238,9 +246,14 @@ describe("Uno Work 2.0 release parity when switch is OFF", () => {
     const sentHeaders = (fetchSpy.mock.calls[0]?.[1]?.headers ?? {}) as Record<string, string>;
     expect(sentHeaders["Idempotency-Key"]).toBeUndefined();
 
-    // The single exception: main-process eligibility probe reaches /api/v1/work/bots/health.
+    // The single exception: main-process eligibility probe reaches /api/v1/work/bots/health
+    // and preserves Content-Type for strict JSON verification.
     const probeRes = await service.probeUno2BotsHealth();
-    expect(probeRes).toEqual({ status: 200, body: { ok: true } });
+    expect(probeRes).toEqual({
+      status: 200,
+      body: { ok: true, service: "uno-fluid-bot" },
+      contentType: "application/json; charset=utf-8",
+    });
     expect(String(fetchSpy.mock.calls[1]?.[0])).toBe(
       "https://console.test/api/v1/work/bots/health",
     );

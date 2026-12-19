@@ -10,8 +10,11 @@ import {
   configureUno2Switch,
   createUno2BackendSwitcher,
   createUno2EligibilityChecker,
+  createUno2EligibilityGrant,
   createUno2RuntimeGate,
   createUno2Switch,
+  isMainWindowTopFrameSender,
+  isUno2EligibilityGrantValid,
   isUno2Enabled,
   onUno2EnabledChange,
   readUno2EnabledFromFile,
@@ -23,6 +26,7 @@ import {
   resolveUno2DisplayNameOverride,
   selectDesktopStaticRoot,
   setUno2Enabled,
+  UNO2_ELIGIBILITY_TTL_MS,
   type Uno2SummonLifecycle,
 } from "./uno2Switch.ts";
 
@@ -308,9 +312,13 @@ describe("first-enable tracking", () => {
       enabled: true,
       hasEverBeenEnabled: true,
       firstEnablePending: true,
+      eligibilityGrant: null,
     });
 
-    // Release settings writes preserve first-enable fields.
+    const grant = createUno2EligibilityGrant("user:85", 1_700_000_000_000);
+    sw.setEligibilityGrant(grant);
+
+    // Release settings writes preserve first-enable fields and persisted eligibility grant.
     writeDesktopSettings(settingsPath, {
       serverExposureMode: "local-only",
       tailscaleServeEnabled: false,
@@ -322,6 +330,7 @@ describe("first-enable tracking", () => {
       enabled: true,
       hasEverBeenEnabled: true,
       firstEnablePending: true,
+      eligibilityGrant: grant,
     });
 
     sw.acknowledgeFirstEnable();
@@ -485,6 +494,7 @@ describe("createUno2BackendSwitcher", () => {
       },
       isForceAllowed: () => false,
       isSignedIn: () => true,
+      getAccountId: () => "user:85",
       hasUno2Server: () => true,
       stopBackendAndWaitForExit: stopBackend,
       startBackend,
@@ -528,6 +538,7 @@ describe("createUno2BackendSwitcher", () => {
       },
       isForceAllowed: () => false,
       isSignedIn: () => true,
+      getAccountId: () => "user:85",
       hasUno2Server: () => true,
       stopBackendAndWaitForExit: async () => {
         events.push("backend:stop");
@@ -603,7 +614,13 @@ describe("createUno2BackendSwitcher", () => {
       deferSummonWarmUpOnSwitch: true,
     });
     let signedIn = false;
-    let eligibilityResult = { eligible: true, transient: false };
+    let currentAccountId: string | null = null;
+    let now = 1_700_000_000_000;
+    let eligibilityResult: {
+      readonly eligible: boolean;
+      readonly transient: boolean;
+      readonly explicitDenial?: boolean;
+    } = { eligible: true, transient: false };
     const resetSpy = vi.fn();
     const switcher = createUno2BackendSwitcher({
       runtime,
@@ -614,6 +631,323 @@ describe("createUno2BackendSwitcher", () => {
       },
       isForceAllowed: () => false,
       isSignedIn: () => signedIn,
+      getAccountId: () => currentAccountId,
+      hasUno2Server: () => true,
+      stopBackendAndWaitForExit: async () => undefined,
+      startBackend: vi.fn(),
+      waitForBackendReady: async () => undefined,
+      reloadMainWindow: vi.fn(),
+      notifySwitchChanged: vi.fn(),
+      now: () => now,
+    });
+
+    // Startup reconciliation resets immediately when signed out.
+    expect(switcher.reconcileBeforeStartup()).toBe(false);
+    expect(runtime.isEnabled()).toBe(false);
+
+    // Sign in and enable, then simulate account change -> resets to false and clears grant.
+    signedIn = true;
+    currentAccountId = "user:85";
+    expect(await switcher.setEnabled(true)).toBe(true);
+    expect(runtime.getEligibilityGrant()).toEqual({
+      accountId: "user:85",
+      verifiedAt: now,
+      expiresAt: now + UNO2_ELIGIBILITY_TTL_MS,
+    });
+    currentAccountId = "user:99";
+    await switcher.handleAccountChanged({ signedIn: true, accountChanged: true });
+    expect(resetSpy).toHaveBeenCalled();
+    expect(runtime.isEnabled()).toBe(false);
+    expect(runtime.getEligibilityGrant()).toBeNull();
+
+    // Enable again, simulate transient offline error on startup -> keeps enabled while grant is valid;
+    // explicit 404 denial -> resets to false and clears grant.
+    expect(await switcher.setEnabled(true)).toBe(true);
+    eligibilityResult = { eligible: false, transient: true, explicitDenial: false };
+    await switcher.verifyAfterStartup();
+    expect(runtime.isEnabled()).toBe(true);
+
+    eligibilityResult = { eligible: false, transient: false, explicitDenial: true };
+    await switcher.verifyAfterStartup();
+    expect(runtime.isEnabled()).toBe(false);
+    expect(runtime.getEligibilityGrant()).toBeNull();
+  });
+
+  it("clears persisted eligibility grant on sign-out and account change even when switch is OFF", async () => {
+    const settingsPath = makeSettingsPath();
+    const sw = createUno2Switch(settingsPath);
+    const runtime = createUno2RuntimeGate({
+      switchController: sw,
+      createSummonController: () => ({ warmUp: vi.fn(), onAppFocus: vi.fn(), dispose: vi.fn() }),
+      applyAutoplaySwitch: vi.fn(),
+      setMediaPermissionHandlers: vi.fn(),
+      flushUnsavedDrafts: async () => undefined,
+      deferSummonWarmUpOnSwitch: true,
+    });
+    const notifySwitchChanged = vi.fn();
+    const resetSpy = vi.fn();
+    const switcher = createUno2BackendSwitcher({
+      runtime,
+      eligibility: {
+        check: async () => true,
+        checkDetailed: async () => ({ eligible: true, transient: false }),
+        reset: resetSpy,
+      },
+      isForceAllowed: () => false,
+      isSignedIn: () => false,
+      getAccountId: () => null,
+      hasUno2Server: () => true,
+      stopBackendAndWaitForExit: async () => undefined,
+      startBackend: vi.fn(),
+      waitForBackendReady: async () => undefined,
+      reloadMainWindow: vi.fn(),
+      notifySwitchChanged,
+    });
+
+    // Switch is OFF, but a 7-day grant was previously saved on disk for user:85.
+    runtime.setEligibilityGrant(createUno2EligibilityGrant("user:85", 1_700_000_000_000));
+    expect(runtime.isEnabled()).toBe(false);
+    expect(readUno2StateFromFile(settingsPath).eligibilityGrant?.accountId).toBe("user:85");
+
+    // Sign-out while switch is OFF must still clear the grant on disk and notify.
+    await switcher.handleAccountChanged({ signedIn: false, accountChanged: true });
+    expect(resetSpy).toHaveBeenCalledTimes(1);
+    expect(runtime.getEligibilityGrant()).toBeNull();
+    expect(readUno2StateFromFile(settingsPath).eligibilityGrant).toBeNull();
+    expect(notifySwitchChanged).toHaveBeenLastCalledWith(false);
+
+    // Same for switching to another account while switch is OFF.
+    runtime.setEligibilityGrant(createUno2EligibilityGrant("user:85", 1_700_000_000_000));
+    await switcher.handleAccountChanged({ signedIn: true, accountChanged: true });
+    expect(resetSpy).toHaveBeenCalledTimes(2);
+    expect(runtime.getEligibilityGrant()).toBeNull();
+    expect(readUno2StateFromFile(settingsPath).eligibilityGrant).toBeNull();
+  });
+
+  it("cancels in-flight enable check when user signs out or switches account mid-probe (generation guard)", async () => {
+    const settingsPath = makeSettingsPath();
+    const sw = createUno2Switch(settingsPath);
+    const runtime = createUno2RuntimeGate({
+      switchController: sw,
+      createSummonController: () => ({ warmUp: vi.fn(), onAppFocus: vi.fn(), dispose: vi.fn() }),
+      applyAutoplaySwitch: vi.fn(),
+      setMediaPermissionHandlers: vi.fn(),
+      flushUnsavedDrafts: async () => undefined,
+      deferSummonWarmUpOnSwitch: true,
+    });
+
+    let signedIn = true;
+    let accountId: string | null = "user:85";
+    let resolveProbe!: (res: { status: number; body: unknown; contentType: string }) => void;
+    const probeBotsHealth = vi.fn(
+      () =>
+        new Promise<{ status: number; body: unknown; contentType: string }>((resolve) => {
+          resolveProbe = resolve;
+        }),
+    );
+    const eligibility = createUno2EligibilityChecker({
+      env: {},
+      isPackaged: true,
+      flavor: "release",
+      getAccountStatus: () => ({ signedIn, email: signedIn ? "a@uno.test" : null }),
+      getAccountId: () => accountId,
+      probeBotsHealth,
+      onGrantVerified: (grant) => runtime.setEligibilityGrant(grant),
+      onExplicitDenial: () => runtime.clearEligibilityGrant(),
+    });
+    const stopBackend = vi.fn(async () => undefined);
+    const startBackend = vi.fn();
+    const switcher = createUno2BackendSwitcher({
+      runtime,
+      eligibility,
+      isForceAllowed: () => false,
+      isSignedIn: () => signedIn,
+      getAccountId: () => accountId,
+      hasUno2Server: () => true,
+      stopBackendAndWaitForExit: stopBackend,
+      startBackend,
+      waitForBackendReady: async () => undefined,
+      reloadMainWindow: vi.fn(),
+      notifySwitchChanged: vi.fn(),
+    });
+
+    // User starts enabling Uno 2.0; console probe is still pending.
+    const enablePromise = switcher.setEnabled(true);
+    await vi.waitFor(() => expect(probeBotsHealth).toHaveBeenCalledTimes(1));
+
+    // Before the console responds, the user signs out.
+    signedIn = false;
+    accountId = null;
+    await switcher.handleAccountChanged({ signedIn: false, accountChanged: true });
+
+    // Stale HTTP 200 JSON response from the old session arrives now.
+    resolveProbe({
+      status: 200,
+      contentType: "application/json; charset=utf-8",
+      body: { ok: true, service: "uno-fluid-bot" },
+    });
+
+    expect(await enablePromise).toBe(false);
+    expect(runtime.isEnabled()).toBe(false);
+    expect(runtime.getEligibilityGrant()).toBeNull();
+    expect(readUno2StateFromFile(settingsPath).enabled).toBe(false);
+    expect(readUno2StateFromFile(settingsPath).eligibilityGrant).toBeNull();
+    expect(stopBackend).not.toHaveBeenCalled();
+    expect(startBackend).not.toHaveBeenCalled();
+  });
+
+  it("cold start launches server2 only with a valid non-expired grant for the current account (offline-safe, zero network calls)", () => {
+    const t0 = 1_700_000_000_000;
+    const probeSpy = vi.fn(async () => ({
+      status: 200,
+      contentType: "application/json",
+      body: { ok: true },
+    }));
+
+    const runColdStart = (input: {
+      readonly persistedGrant: ReturnType<typeof createUno2EligibilityGrant> | null;
+      readonly signedIn: boolean;
+      readonly accountId: string | null;
+      readonly now: number;
+    }) => {
+      const settingsPath = makeSettingsPath();
+      const writer = createUno2Switch(settingsPath);
+      writer.setUno2Enabled(true);
+      writer.setEligibilityGrant(input.persistedGrant);
+
+      const sw = createUno2Switch(settingsPath);
+      const runtime = createUno2RuntimeGate({
+        switchController: sw,
+        createSummonController: () => ({ warmUp: vi.fn(), onAppFocus: vi.fn(), dispose: vi.fn() }),
+        applyAutoplaySwitch: vi.fn(),
+        setMediaPermissionHandlers: vi.fn(),
+        flushUnsavedDrafts: async () => undefined,
+        deferSummonWarmUpOnSwitch: true,
+      });
+      const switcher = createUno2BackendSwitcher({
+        runtime,
+        eligibility: {
+          check: async () => {
+            await probeSpy();
+            return true;
+          },
+          checkDetailed: async () => {
+            await probeSpy();
+            return { eligible: true, transient: false };
+          },
+          reset: vi.fn(),
+        },
+        isForceAllowed: () => false,
+        isSignedIn: () => input.signedIn,
+        getAccountId: () => input.accountId,
+        hasUno2Server: () => true,
+        stopBackendAndWaitForExit: async () => undefined,
+        startBackend: vi.fn(),
+        waitForBackendReady: async () => undefined,
+        reloadMainWindow: vi.fn(),
+        notifySwitchChanged: vi.fn(),
+        now: () => input.now,
+      });
+      const reconciled = switcher.reconcileBeforeStartup();
+      return {
+        reconciled,
+        enabled: runtime.isEnabled(),
+        entry: resolveDesktopBackendEntry("/app", runtime.isEnabled()),
+        persisted: readUno2StateFromFile(settingsPath),
+      };
+    };
+
+    // 1. Valid non-expired grant for current account (6 days old, offline) -> starts server2.
+    const valid = runColdStart({
+      persistedGrant: createUno2EligibilityGrant("user:85", t0),
+      signedIn: true,
+      accountId: "user:85",
+      now: t0 + 6 * 24 * 60 * 60 * 1000,
+    });
+    expect(valid.reconciled).toBe(true);
+    expect(valid.enabled).toBe(true);
+    expect(valid.entry).toBe("/app/apps/server2/dist/bin.mjs");
+
+    // 2. Grant belongs to another account (user:85 grant, signed in as user:99) -> release server + reset.
+    const wrongAccount = runColdStart({
+      persistedGrant: createUno2EligibilityGrant("user:85", t0),
+      signedIn: true,
+      accountId: "user:99",
+      now: t0 + 60_000,
+    });
+    expect(wrongAccount.reconciled).toBe(false);
+    expect(wrongAccount.enabled).toBe(false);
+    expect(wrongAccount.entry).toBe("/app/apps/server/dist/bin.mjs");
+    expect(wrongAccount.persisted.enabled).toBe(false);
+    expect(wrongAccount.persisted.eligibilityGrant).toBeNull();
+
+    // 3. Grant expired (exactly 7 days / > 7 days old) -> release server + reset.
+    const expired = runColdStart({
+      persistedGrant: createUno2EligibilityGrant("user:85", t0),
+      signedIn: true,
+      accountId: "user:85",
+      now: t0 + UNO2_ELIGIBILITY_TTL_MS,
+    });
+    expect(expired.reconciled).toBe(false);
+    expect(expired.enabled).toBe(false);
+    expect(expired.entry).toBe("/app/apps/server/dist/bin.mjs");
+    expect(expired.persisted.enabled).toBe(false);
+    expect(expired.persisted.eligibilityGrant).toBeNull();
+
+    // 4. Missing grant (e.g. manually edited uno2Enabled: true) -> release server + reset.
+    const missingGrant = runColdStart({
+      persistedGrant: null,
+      signedIn: true,
+      accountId: "user:85",
+      now: t0,
+    });
+    expect(missingGrant.reconciled).toBe(false);
+    expect(missingGrant.enabled).toBe(false);
+    expect(missingGrant.entry).toBe("/app/apps/server/dist/bin.mjs");
+
+    // Zero network requests were issued during any cold-start reconciliation.
+    expect(probeSpy).not.toHaveBeenCalled();
+  });
+
+  it("re-verifies eligibility fresh on setEnabled(true) rather than trusting an earlier cached true", async () => {
+    const settingsPath = makeSettingsPath();
+    const sw = createUno2Switch(settingsPath);
+    const runtime = createUno2RuntimeGate({
+      switchController: sw,
+      createSummonController: () => ({ warmUp: vi.fn(), onAppFocus: vi.fn(), dispose: vi.fn() }),
+      applyAutoplaySwitch: vi.fn(),
+      setMediaPermissionHandlers: vi.fn(),
+      flushUnsavedDrafts: async () => undefined,
+      deferSummonWarmUpOnSwitch: true,
+    });
+    const probeBotsHealth = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: 200,
+        contentType: "application/json",
+        body: { ok: true },
+      })
+      .mockResolvedValueOnce({
+        status: 404,
+        contentType: "application/json",
+        body: { error: "NOT_FOUND" },
+      });
+    const eligibility = createUno2EligibilityChecker({
+      env: {},
+      isPackaged: true,
+      flavor: "release",
+      getAccountStatus: () => ({ signedIn: true, email: "a@uno.test" }),
+      getAccountId: () => "user:85",
+      probeBotsHealth,
+      onGrantVerified: (grant) => runtime.setEligibilityGrant(grant),
+      onExplicitDenial: () => runtime.clearEligibilityGrant(),
+    });
+    const switcher = createUno2BackendSwitcher({
+      runtime,
+      eligibility,
+      isForceAllowed: () => false,
+      isSignedIn: () => true,
+      getAccountId: () => "user:85",
       hasUno2Server: () => true,
       stopBackendAndWaitForExit: async () => undefined,
       startBackend: vi.fn(),
@@ -622,88 +956,218 @@ describe("createUno2BackendSwitcher", () => {
       notifySwitchChanged: vi.fn(),
     });
 
-    // Startup reconciliation resets immediately when signed out.
-    expect(switcher.reconcileBeforeStartup()).toBe(false);
-    expect(runtime.isEnabled()).toBe(false);
+    // Initial UI eligibility check caches true.
+    expect(await eligibility.check()).toBe(true);
+    expect(probeBotsHealth).toHaveBeenCalledTimes(1);
 
-    // Sign in and enable, then simulate account change -> resets to false.
-    signedIn = true;
-    expect(await switcher.setEnabled(true)).toBe(true);
-    await switcher.handleAccountChanged({ signedIn: true, accountChanged: true });
-    expect(resetSpy).toHaveBeenCalled();
+    // Account is then revoked on the console; setEnabled(true) MUST re-probe fresh and refuse!
+    expect(await switcher.setEnabled(true)).toBe(false);
+    expect(probeBotsHealth).toHaveBeenCalledTimes(2);
     expect(runtime.isEnabled()).toBe(false);
+    expect(runtime.getEligibilityGrant()).toBeNull();
+  });
+});
 
-    // Enable again, simulate transient offline error on startup -> keeps enabled; explicit 404 -> resets to false.
-    expect(await switcher.setEnabled(true)).toBe(true);
-    eligibilityResult = { eligible: false, transient: true };
-    await switcher.verifyAfterStartup();
-    expect(runtime.isEnabled()).toBe(true);
+describe("isMainWindowTopFrameSender", () => {
+  it("accepts only the top frame of the main window and rejects subframes, summon windows, and foreign webContents", () => {
+    const valid = {
+      senderWebContentsId: 10,
+      senderDestroyed: false,
+      senderFrameIsMainFrame: true,
+      senderFrameHasParent: false,
+      mainWindowWebContentsId: 10,
+      mainWindowDestroyed: false,
+      isSummonWindow: false,
+    } as const;
 
-    eligibilityResult = { eligible: false, transient: false };
-    await switcher.verifyAfterStartup();
-    expect(runtime.isEnabled()).toBe(false);
+    expect(isMainWindowTopFrameSender(valid)).toBe(true);
+    expect(isMainWindowTopFrameSender({ ...valid, senderFrameIsMainFrame: false })).toBe(false);
+    expect(isMainWindowTopFrameSender({ ...valid, senderFrameHasParent: true })).toBe(false);
+    expect(isMainWindowTopFrameSender({ ...valid, isSummonWindow: true })).toBe(false);
+    expect(isMainWindowTopFrameSender({ ...valid, senderWebContentsId: 99 })).toBe(false);
+    expect(isMainWindowTopFrameSender({ ...valid, senderDestroyed: true })).toBe(false);
+    expect(isMainWindowTopFrameSender({ ...valid, mainWindowDestroyed: true })).toBe(false);
+    expect(isMainWindowTopFrameSender({ ...valid, mainWindowWebContentsId: null })).toBe(false);
+  });
+});
+
+describe("isUno2EligibilityGrantValid", () => {
+  it("rejects mismatched accounts, expired timestamps, and tampered TTLs exceeding 7 days", () => {
+    const t0 = 1_700_000_000_000;
+    const valid = createUno2EligibilityGrant("user:85", t0);
+    expect(isUno2EligibilityGrantValid(valid, "user:85", t0 + 1000)).toBe(true);
+    expect(isUno2EligibilityGrantValid(valid, "user:99", t0 + 1000)).toBe(false);
+    expect(isUno2EligibilityGrantValid(valid, null, t0 + 1000)).toBe(false);
+    expect(isUno2EligibilityGrantValid(valid, "user:85", t0 + UNO2_ELIGIBILITY_TTL_MS)).toBe(false);
+    expect(
+      isUno2EligibilityGrantValid(
+        { accountId: "user:85", verifiedAt: t0, expiresAt: t0 + UNO2_ELIGIBILITY_TTL_MS + 1 },
+        "user:85",
+        t0 + 1000,
+      ),
+    ).toBe(false);
   });
 });
 
 describe("createUno2EligibilityChecker", () => {
   it("returns false when not signed in and never probes the console", async () => {
-    const requestAccount = vi.fn(async () => ({ status: 200, body: { ok: true } }));
+    const probeBotsHealth = vi.fn(async () => ({
+      status: 200,
+      contentType: "application/json",
+      body: { ok: true },
+    }));
     const checker = createUno2EligibilityChecker({
       env: {},
+      isPackaged: true,
+      flavor: "release",
       getAccountStatus: () => ({ signedIn: false, email: null }),
-      requestAccount,
+      getAccountId: () => null,
+      probeBotsHealth,
     });
 
     expect(await checker.check()).toBe(false);
-    expect(requestAccount).not.toHaveBeenCalled();
+    expect(probeBotsHealth).not.toHaveBeenCalled();
   });
 
-  it("caches console 404 (not allowed) and 200 (allowed) for the session and resets on sign-in change", async () => {
-    let status = 404;
-    const requestAccount = vi.fn(async () => ({ status, body: {} }));
+  it("caches console 404 (not allowed) and 200 JSON (allowed) for the session and resets on sign-in change", async () => {
+    let response = {
+      status: 404,
+      contentType: "application/json",
+      body: { error: "NOT_FOUND" } as unknown,
+    };
+    const probeBotsHealth = vi.fn(async () => response);
+    const onGrantVerified = vi.fn();
+    const onExplicitDenial = vi.fn();
     const checker = createUno2EligibilityChecker({
       env: {},
+      isPackaged: true,
+      flavor: "release",
       getAccountStatus: () => ({ signedIn: true, email: "user@example.com" }),
-      requestAccount,
+      getAccountId: () => "user:85",
+      probeBotsHealth,
+      onGrantVerified,
+      onExplicitDenial,
     });
 
     expect(await checker.check()).toBe(false);
     expect(await checker.check()).toBe(false);
-    expect(requestAccount).toHaveBeenCalledTimes(1);
+    expect(probeBotsHealth).toHaveBeenCalledTimes(1);
+    expect(onExplicitDenial).toHaveBeenCalledTimes(1);
 
     // After sign-in/sign-out reset, probes again and caches allowed=true.
     checker.reset();
-    status = 200;
+    response = {
+      status: 200,
+      contentType: "application/json; charset=utf-8",
+      body: { ok: true, service: "uno-fluid-bot" },
+    };
     expect(await checker.check()).toBe(true);
     expect(await checker.check()).toBe(true);
-    expect(requestAccount).toHaveBeenCalledTimes(2);
+    expect(probeBotsHealth).toHaveBeenCalledTimes(2);
+    expect(onGrantVerified).toHaveBeenCalledTimes(1);
   });
 
-  it("does not cache transient local network failures (BOTS_UNAVAILABLE)", async () => {
-    const requestAccount = vi
+  it("denies and does not cache 429, 500, 502, HTML, non-JSON, or timeout failures", async () => {
+    const probeBotsHealth = vi
       .fn()
-      .mockResolvedValueOnce({ status: 503, body: { error: "BOTS_UNAVAILABLE" } })
-      .mockResolvedValueOnce({ status: 200, body: { ok: true } });
+      .mockResolvedValueOnce({ status: 429, contentType: "application/json", body: { ok: true } })
+      .mockResolvedValueOnce({
+        status: 500,
+        contentType: "application/json",
+        body: { error: "INTERNAL" },
+      })
+      .mockResolvedValueOnce({
+        status: 502,
+        contentType: "application/json",
+        body: { error: "BAD_GATEWAY" },
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        contentType: "text/html; charset=utf-8",
+        body: "<!doctype html><html><body>SPA</body></html>",
+      })
+      .mockResolvedValueOnce({
+        status: 503,
+        contentType: null,
+        body: { error: "BOTS_UNAVAILABLE" },
+      })
+      .mockRejectedValueOnce(new DOMException("Timeout", "TimeoutError"))
+      .mockResolvedValueOnce({
+        status: 200,
+        contentType: "application/json",
+        body: { ok: true },
+      });
+
     const checker = createUno2EligibilityChecker({
       env: {},
+      isPackaged: true,
+      flavor: "release",
       getAccountStatus: () => ({ signedIn: true, email: "user@example.com" }),
-      requestAccount,
+      getAccountId: () => "user:85",
+      probeBotsHealth,
     });
 
-    expect(await checker.check()).toBe(false);
-    expect(await checker.check()).toBe(true);
-    expect(requestAccount).toHaveBeenCalledTimes(2);
+    expect(await checker.check()).toBe(false); // 429
+    expect(await checker.check()).toBe(false); // 500
+    expect(await checker.check()).toBe(false); // 502
+    expect(await checker.check()).toBe(false); // 200 HTML
+    expect(await checker.check()).toBe(false); // 503 BOTS_UNAVAILABLE
+    expect(await checker.check()).toBe(false); // timeout exception
+    expect(await checker.check()).toBe(true); // 200 JSON { ok: true }
+    expect(probeBotsHealth).toHaveBeenCalledTimes(7);
   });
 
-  it("forces eligibility when UNO_WORK_ALLOW_UNO2=1 is set in env", async () => {
-    const requestAccount = vi.fn(async () => ({ status: 404, body: {} }));
-    const checker = createUno2EligibilityChecker({
-      env: { UNO_WORK_ALLOW_UNO2: "1" },
-      getAccountStatus: () => ({ signedIn: false, email: null }),
-      requestAccount,
-    });
+  it("ignores UNO_WORK_ALLOW_UNO2=1 in packaged release builds and allows it only in unpackaged or stage builds", async () => {
+    const probeBotsHealth = vi.fn(async () => ({
+      status: 404,
+      contentType: "application/json",
+      body: { error: "NOT_FOUND" },
+    }));
 
-    expect(await checker.check()).toBe(true);
-    expect(requestAccount).not.toHaveBeenCalled();
+    // Packaged release + env var -> DENIED (even when signed out or signed in with 404).
+    const packagedRelease = createUno2EligibilityChecker({
+      env: { UNO_WORK_ALLOW_UNO2: "1" },
+      isPackaged: true,
+      flavor: "release",
+      getAccountStatus: () => ({ signedIn: false, email: null }),
+      getAccountId: () => null,
+      probeBotsHealth,
+    });
+    expect(await packagedRelease.check()).toBe(false);
+    expect(probeBotsHealth).not.toHaveBeenCalled();
+
+    const packagedReleaseSignedIn = createUno2EligibilityChecker({
+      env: { UNO_WORK_ALLOW_UNO2: "1" },
+      isPackaged: true,
+      flavor: "release",
+      getAccountStatus: () => ({ signedIn: true, email: "u@uno.test" }),
+      getAccountId: () => "user:1",
+      probeBotsHealth,
+    });
+    expect(await packagedReleaseSignedIn.check()).toBe(false);
+    expect(probeBotsHealth).toHaveBeenCalledTimes(1);
+
+    // Unpackaged run + env var -> ALLOWED.
+    const unpackaged = createUno2EligibilityChecker({
+      env: { UNO_WORK_ALLOW_UNO2: "1" },
+      isPackaged: false,
+      flavor: "release",
+      getAccountStatus: () => ({ signedIn: false, email: null }),
+      getAccountId: () => null,
+      probeBotsHealth,
+    });
+    expect(await unpackaged.check()).toBe(true);
+
+    // Packaged stage + env var -> ALLOWED.
+    const packagedStage = createUno2EligibilityChecker({
+      env: { UNO_WORK_ALLOW_UNO2: "1" },
+      isPackaged: true,
+      flavor: "stage",
+      getAccountStatus: () => ({ signedIn: false, email: null }),
+      getAccountId: () => null,
+      probeBotsHealth,
+    });
+    expect(await packagedStage.check()).toBe(true);
+    expect(probeBotsHealth).toHaveBeenCalledTimes(1);
   });
 });

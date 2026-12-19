@@ -397,6 +397,111 @@ describe("UnoAccountService", () => {
     expect(res.status).toBe(200);
     expect(seen).toEqual([{ url: "http://127.0.0.1:8787/v1/bots", auth: undefined }]);
   });
+
+  it("derives stable accountId preferring numeric userId, then email, then token hash", async () => {
+    const consoleFetch = (async () =>
+      new Response(
+        JSON.stringify({ token: "tok_user_85", user: { id: 85, email: "Owner@Uno.Test" } }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )) as unknown as typeof fetch;
+    const { service, filePath } = makeService(consoleFetch);
+    expect(service.accountId()).toBeNull();
+    await service.signIn();
+    expect(service.accountId()).toBe("user:85");
+
+    // Legacy file with email only (no userId).
+    FS.writeFileSync(
+      filePath,
+      codec.encryptString(JSON.stringify({ token: "tok_legacy", email: "User@Uno.Test" })),
+    );
+    expect(service.accountId()).toBe("email:user@uno.test");
+
+    // Legacy file with neither userId nor email: distinct tokens produce distinct accountIds.
+    FS.writeFileSync(
+      filePath,
+      codec.encryptString(JSON.stringify({ token: "tok_anon_a", email: null })),
+    );
+    const anonA = service.accountId();
+    expect(anonA).toMatch(/^token:[0-9a-f]{24}$/);
+    FS.writeFileSync(
+      filePath,
+      codec.encryptString(JSON.stringify({ token: "tok_anon_b", email: null })),
+    );
+    const anonB = service.accountId();
+    expect(anonB).toMatch(/^token:[0-9a-f]{24}$/);
+    expect(anonA).not.toBe(anonB);
+  });
+
+  it("probeUno2BotsHealth preserves Content-Type and handles HTML, 429, 500, and timeouts safely", async () => {
+    const responses: Array<() => Promise<Response>> = [
+      async () =>
+        new Response(JSON.stringify({ ok: true, service: "uno-fluid-bot" }), {
+          status: 200,
+          headers: { "content-type": "application/json; charset=utf-8" },
+        }),
+      async () =>
+        new Response("<!doctype html><html><body>Login</body></html>", {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+      async () =>
+        new Response(JSON.stringify({ error: "RATE_LIMITED" }), {
+          status: 429,
+          headers: { "content-type": "application/json" },
+        }),
+      async () =>
+        new Response(JSON.stringify({ error: "INTERNAL_ERROR" }), {
+          status: 500,
+          headers: { "content-type": "application/json" },
+        }),
+      async () => {
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      },
+    ];
+    let idx = 0;
+    const { service, filePath } = makeService((async () =>
+      responses[idx++]!()) as unknown as typeof fetch);
+
+    // Signed out -> 401 without calling fetch.
+    expect(await service.probeUno2BotsHealth()).toEqual({
+      status: 401,
+      body: { error: "NOT_SIGNED_IN" },
+      contentType: null,
+    });
+
+    FS.writeFileSync(
+      filePath,
+      codec.encryptString(JSON.stringify({ token: "tok_1", email: "a@b.c", userId: 85 })),
+    );
+
+    expect(await service.probeUno2BotsHealth()).toEqual({
+      status: 200,
+      body: { ok: true, service: "uno-fluid-bot" },
+      contentType: "application/json; charset=utf-8",
+    });
+    expect(await service.probeUno2BotsHealth()).toEqual({
+      status: 200,
+      body: "<!doctype html><html><body>Login</body></html>",
+      contentType: "text/html; charset=utf-8",
+    });
+    expect(await service.probeUno2BotsHealth()).toEqual({
+      status: 429,
+      body: { error: "RATE_LIMITED" },
+      contentType: "application/json",
+    });
+    expect(await service.probeUno2BotsHealth()).toEqual({
+      status: 500,
+      body: { error: "INTERNAL_ERROR" },
+      contentType: "application/json",
+    });
+    expect(await service.probeUno2BotsHealth()).toEqual({
+      status: 503,
+      body: { error: "BOTS_UNAVAILABLE" },
+      contentType: null,
+    });
+    // Still signed in after probe failures.
+    expect(service.status().signedIn).toBe(true);
+  });
 });
 
 describe("Retry-After of the console", () => {
