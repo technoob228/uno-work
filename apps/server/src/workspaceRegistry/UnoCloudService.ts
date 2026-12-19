@@ -16,7 +16,6 @@
  * exactly when the daemon has one of them.
  */
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import type {
@@ -26,13 +25,16 @@ import type {
   UnoCloudCreateBoxResult,
   UnoCloudState,
 } from "@t3tools/contracts";
-import { Context, Data, Effect, Layer } from "effect";
+import { Context, Data, Effect, Layer, Option } from "effect";
 
 import {
+  parseSubscriptionPlanMax,
   parseUnoComputePool,
   retryWhileWorkMachineStarts,
   type UnoComputePoolState,
+  type UnoSubscriptionPlanMax,
 } from "@t3tools/shared/unoCloud";
+import { ServerConfig } from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
   isTerminalUnoBoxCreateJobState,
@@ -101,6 +103,8 @@ export interface UnoCloudServiceShape {
   }) => Effect.Effect<UnoCloudState>;
   /** Read the account's Compute Pool state (`GET /api/v1/compute/pool`), or null if unavailable. */
   readonly getComputePool: () => Effect.Effect<UnoComputePoolState | null>;
+  /** Read the account's plan box size limits directly from `GET /api/v1/box-subscription` (works on Mac/desktop without a boxId). */
+  readonly getPlanMax: () => Effect.Effect<UnoSubscriptionPlanMax | null>;
   readonly boxPower: (input: {
     readonly boxId: number;
     readonly action: "wake" | "sleep" | "start" | "stop";
@@ -125,9 +129,10 @@ export interface UnoCloudServiceShape {
   readonly createBoxStatus: (input: {
     readonly jobId: string;
   }) => Effect.Effect<UnoBoxCreateJobStatus, UnoCloudFetchError>;
-  /** Delete a box via `DELETE /api/v1/boxes/{boxId}` and drop the cached box list. */
+  /** Delete a box via `DELETE /api/v1/boxes/{boxId}` (with `?agent_temp_only=1` by default) and drop the cached box list. */
   readonly deleteBox: (input: {
     readonly boxId: number;
+    readonly agentTempOnly?: boolean | undefined;
   }) => Effect.Effect<{ readonly deleted: boolean }, UnoCloudFetchError>;
   /** True only for boxes created on this Uno Work instance with `temporary: true` (or `expiresInS`). */
   readonly isAgentTempBox: (boxId: number) => Effect.Effect<boolean>;
@@ -205,6 +210,7 @@ export async function probeUnoWorkDaemonAddress(baseUrl: string): Promise<boolea
 
 const makeUnoCloudService = Effect.gen(function* () {
   const settings = yield* ServerSettingsService;
+  const serverConfig = yield* Effect.serviceOption(ServerConfig);
   // A plain closure variable rather than a `Ref`: the provisioning job (which
   // runs outside any fiber) also needs to drop the cache when a box appears.
   let cache: { readonly at: number; readonly state: UnoCloudState } | null = null;
@@ -416,27 +422,36 @@ const makeUnoCloudService = Effect.gen(function* () {
       return { jobId };
     });
 
-  const tempBoxesFile = path.join(os.homedir(), ".uno", "agent-temp-computers.json");
+  // Keep local temp-computer tracker inside the daemon's own stateDir (never
+  // inside user home `~`), falling back to memory-only when no ServerConfig is
+  // provided. Server-side `?agent_temp_only=1` is the authoritative guard.
+  const tempBoxesFile = Option.match(serverConfig, {
+    onNone: () => null,
+    onSome: (cfg) => path.join(cfg.stateDir, "agent-temp-computers.json"),
+  });
   let tempBoxIds: Set<number> | null = null;
 
   const loadTempBoxIds = (): Set<number> => {
     if (tempBoxIds !== null) return tempBoxIds;
     const loaded = new Set<number>();
-    try {
-      const raw = JSON.parse(fs.readFileSync(tempBoxesFile, "utf8")) as unknown;
-      if (Array.isArray(raw)) {
-        for (const item of raw) {
-          if (typeof item === "number" && Number.isInteger(item) && item > 0) loaded.add(item);
+    if (tempBoxesFile !== null) {
+      try {
+        const raw = JSON.parse(fs.readFileSync(tempBoxesFile, "utf8")) as unknown;
+        if (Array.isArray(raw)) {
+          for (const item of raw) {
+            if (typeof item === "number" && Number.isInteger(item) && item > 0) loaded.add(item);
+          }
         }
+      } catch {
+        // File may not exist yet.
       }
-    } catch {
-      // File may not exist yet.
     }
     tempBoxIds = loaded;
     return loaded;
   };
 
   const persistTempBoxIds = (ids: Set<number>) => {
+    if (tempBoxesFile === null) return;
     try {
       fs.mkdirSync(path.dirname(tempBoxesFile), { recursive: true, mode: 0o700 });
       fs.writeFileSync(tempBoxesFile, JSON.stringify([...ids]), { mode: 0o600 });
@@ -456,13 +471,32 @@ const makeUnoCloudService = Effect.gen(function* () {
     if (ids.delete(boxId)) persistTempBoxIds(ids);
   };
 
+  const POOL_FETCH_TIMEOUT_MS = 10_000;
+
   const getComputePool: UnoCloudServiceShape["getComputePool"] = () =>
     Effect.gen(function* () {
       const { apiKey } = yield* readApiKey;
       if (apiKey.length === 0) return null;
-      const result = yield* Effect.result(fetchJson("/api/v1/compute/pool", apiKey));
+      const result = yield* Effect.result(
+        fetchJson("/api/v1/compute/pool", apiKey, {
+          signal: AbortSignal.timeout(POOL_FETCH_TIMEOUT_MS),
+        }),
+      );
       if (result._tag === "Failure") return null;
       return parseUnoComputePool(result.success);
+    });
+
+  const getPlanMax: UnoCloudServiceShape["getPlanMax"] = () =>
+    Effect.gen(function* () {
+      const { apiKey } = yield* readApiKey;
+      if (apiKey.length === 0) return null;
+      const result = yield* Effect.result(
+        fetchJson("/api/v1/box-subscription", apiKey, {
+          signal: AbortSignal.timeout(POOL_FETCH_TIMEOUT_MS),
+        }),
+      );
+      if (result._tag === "Failure") return null;
+      return parseSubscriptionPlanMax(result.success);
     });
 
   const deleteBox: UnoCloudServiceShape["deleteBox"] = (input) =>
@@ -471,7 +505,8 @@ const makeUnoCloudService = Effect.gen(function* () {
       if (apiKey.length === 0) {
         return yield* new UnoCloudFetchError({ message: NOT_LINKED_MESSAGE });
       }
-      yield* fetchJson(`/api/v1/boxes/${input.boxId}`, apiKey, { method: "DELETE" });
+      const query = input.agentTempOnly === false ? "" : "?agent_temp_only=1";
+      yield* fetchJson(`/api/v1/boxes/${input.boxId}${query}`, apiKey, { method: "DELETE" });
       untrackAgentTempBox(input.boxId);
       cache = null;
       return { deleted: true };
@@ -495,6 +530,7 @@ const makeUnoCloudService = Effect.gen(function* () {
   return {
     getState,
     getComputePool,
+    getPlanMax,
     boxPower,
     connectBox,
     createBox,

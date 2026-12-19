@@ -110,6 +110,7 @@ interface Recorded {
   console: ConsoleRequest[];
   createdBoxes: number;
   deletedBoxIds: number[];
+  deletedBoxInputs: Array<{ readonly boxId: number; readonly agentTempOnly?: boolean }>;
   createdBoxInputs: Array<Record<string, unknown>>;
   appPanel: Array<{ url: string; name: string }>;
   told: string[];
@@ -128,6 +129,7 @@ function makeDeps(
       readonly ephemeralUsedCuHours: number;
       readonly freeCuHours: number;
       readonly ephemeralRunning: number;
+      readonly runningInstantCu?: number;
       readonly ephemeralConcurrencyCap: number;
       readonly planConcurrencyUnlimited: boolean;
       readonly maxConcurrentInstantVms: number;
@@ -135,6 +137,12 @@ function makeDeps(
       readonly balanceUsd: number;
     } | null;
     planMax?: { readonly ramMb: number; readonly vcpu: number; readonly diskGb: number } | null;
+    planMaxFallback?: {
+      readonly ramMb: number;
+      readonly vcpu: number;
+      readonly diskGb: number;
+    } | null;
+    settingsFailOnce?: boolean;
     agentTempBoxIds?: ReadonlyArray<number>;
     boxId?: number;
     apiKey?: string;
@@ -155,6 +163,7 @@ function makeDeps(
     console: [],
     createdBoxes: 0,
     deletedBoxIds: [] as number[],
+    deletedBoxInputs: [] as Array<{ readonly boxId: number; readonly agentTempOnly?: boolean }>,
     createdBoxInputs: [] as Array<Record<string, unknown>>,
     appPanel: [],
     told: [],
@@ -304,20 +313,27 @@ function makeDeps(
               ephemeralUsedCuHours: 10,
               freeCuHours: 190,
               ephemeralRunning: 0,
+              runningInstantCu: 0,
               ephemeralConcurrencyCap: 20,
               planConcurrencyUnlimited: true,
               maxConcurrentInstantVms: 20,
               overdraftEnabled: false,
               balanceUsd: 0,
             }
-          : options.computePool,
+          : options.computePool === null
+            ? null
+            : { runningInstantCu: 0, ...options.computePool },
       ),
+      ...(options.planMaxFallback !== undefined
+        ? { planMax: Effect.succeed(options.planMaxFallback) }
+        : {}),
       resizeOptions: Effect.succeed({
         availability: "ok",
         message: null,
         current: null,
         max: null,
-        planMax: options.planMax ?? null,
+        planMax:
+          options.planMax === undefined ? { ramMb: 8192, vcpu: 4, diskGb: 100 } : options.planMax,
         planName: "Plus",
         ramStepMb: 512,
         upgradeUrl: "https://console.uno4.dev/billing",
@@ -330,14 +346,24 @@ function makeDeps(
           return { jobId: "job-1" };
         }),
       createBoxStatus: () => Effect.succeed({} as never),
-      deleteBox: ({ boxId }) =>
+      deleteBox: (input) =>
         Effect.sync(() => {
-          recorded.deletedBoxIds.push(boxId);
+          recorded.deletedBoxIds.push(input.boxId);
+          recorded.deletedBoxInputs.push(input);
           return { deleted: true };
         }),
       isAgentTempBox: (boxId) => Effect.sync(() => (options.agentTempBoxIds ?? []).includes(boxId)),
     },
-    settings: Effect.succeed(settings),
+    settings: (() => {
+      let failedOnce = false;
+      return Effect.suspend(() => {
+        if (options.settingsFailOnce && !failedOnce) {
+          failedOnce = true;
+          return Effect.fail({ message: "transient settings read error" });
+        }
+        return Effect.succeed(settings);
+      });
+    })(),
     console: {
       request: (request) =>
         Effect.sync(() => {
@@ -1836,7 +1862,7 @@ describe("account safety", () => {
     expect(turnedOff.recorded.createdBoxes).toBe(0);
   });
 
-  it("still asks for Allow when creation exceeds the paid Compute Pool or plan limits", async () => {
+  it("still asks for Allow when creation exceeds the paid Compute Pool, plan limits, or omits temporary: true", async () => {
     // Pool exhausted (0 CU-h free), overdraft enabled -> paid spend -> must ask Allow.
     const exhaustedPool = {
       plan: "plus",
@@ -1845,6 +1871,7 @@ describe("account safety", () => {
       ephemeralUsedCuHours: 200,
       freeCuHours: 0,
       ephemeralRunning: 0,
+      runningInstantCu: 0,
       ephemeralConcurrencyCap: 20,
       planConcurrencyUnlimited: true,
       maxConcurrentInstantVms: 20,
@@ -1852,7 +1879,10 @@ describe("account safety", () => {
       balanceUsd: 25,
     };
     const overPool = makeDeps({ agentAccess: "read", computePool: exhaustedPool });
-    const ok = await run("computer_create", overPool.deps, { name: "overdraft-box" });
+    const ok = await run("computer_create", overPool.deps, {
+      name: "overdraft-box",
+      temporary: true,
+    });
     expect(ok._tag).toBe("Success");
     expect(overPool.recorded.approvals[0]).toMatchObject({
       tool: "computer_create",
@@ -1864,7 +1894,7 @@ describe("account safety", () => {
       computePool: exhaustedPool,
       approval: "denied",
     });
-    await run("computer_create", declined.deps, { name: "overdraft-box" });
+    await run("computer_create", declined.deps, { name: "overdraft-box", temporary: true });
     expect(declined.recorded.createdBoxes).toBe(0);
 
     // Exceeds planMax size -> must ask Allow.
@@ -1872,7 +1902,11 @@ describe("account safety", () => {
       agentAccess: "read",
       planMax: { ramMb: 4096, vcpu: 2, diskGb: 40 },
     });
-    await run("computer_create", overSize.deps, { name: "huge", ramMb: 16384 });
+    await run("computer_create", overSize.deps, {
+      name: "huge",
+      ramMb: 16384,
+      temporary: true,
+    });
     expect(overSize.recorded.approvals[0]).toMatchObject({
       tool: "computer_create",
       sensitive: true,
@@ -1880,14 +1914,107 @@ describe("account safety", () => {
 
     // Pool unavailable (null) -> fail safe and ask Allow.
     const unknownPool = makeDeps({ agentAccess: "read", computePool: null });
-    await run("computer_create", unknownPool.deps, { name: "unknown-pool" });
+    await run("computer_create", unknownPool.deps, { name: "unknown-pool", temporary: true });
     expect(unknownPool.recorded.approvals[0]).toMatchObject({
+      tool: "computer_create",
+      sensitive: true,
+    });
+
+    // Omitting temporary: true (permanent computer) -> must ask Allow even with plenty of pool headroom.
+    const permanent = makeDeps({ agentAccess: "read", runtimeMode: "approval-required" });
+    await run("computer_create", permanent.deps, { name: "persistent-box" });
+    expect(permanent.recorded.approvals[0]).toMatchObject({
+      tool: "computer_create",
+      sensitive: true,
+    });
+
+    // planMax === null (Mac/desktop or resizeOptions failure without fallback) -> fail safe and ask Allow.
+    const missingPlanMax = makeDeps({
+      agentAccess: "read",
+      runtimeMode: "approval-required",
+      planMax: null,
+    });
+    await run("computer_create", missingPlanMax.deps, {
+      name: "desktop-unknown-plan",
+      temporary: true,
+    });
+    expect(missingPlanMax.recorded.approvals[0]).toMatchObject({
+      tool: "computer_create",
+      sensitive: true,
+    });
+
+    // Mac/desktop with subscription planMax fallback: within planMax runs without Allow; over planMax asks Allow.
+    const desktopWithSubPlan = makeDeps({
+      agentAccess: "read",
+      runtimeMode: "approval-required",
+      planMax: null,
+      planMaxFallback: { ramMb: 4096, vcpu: 2, diskGb: 40 },
+    });
+    const desktopOk = await run("computer_create", desktopWithSubPlan.deps, {
+      name: "desktop-hand",
+      ramMb: 2048,
+      vcpu: 2,
+      diskGb: 20,
+      temporary: true,
+    });
+    expect(desktopOk._tag).toBe("Success");
+    expect(desktopWithSubPlan.recorded.approvals).toHaveLength(0);
+    await run("computer_create", desktopWithSubPlan.deps, {
+      name: "desktop-too-big",
+      ramMb: 8192,
+      vcpu: 4,
+      diskGb: 80,
+      temporary: true,
+    });
+    expect(desktopWithSubPlan.recorded.approvals[0]).toMatchObject({
+      tool: "computer_create",
+      sensitive: true,
+    });
+
+    // Transient failure reading settings in levelNow -> fail-closed (ask Allow).
+    const settingsErr = makeDeps({
+      agentAccess: "read",
+      runtimeMode: "approval-required",
+      settingsFailOnce: true,
+    });
+    await run("computer_create", settingsErr.deps, { name: "settings-hiccup", temporary: true });
+    expect(settingsErr.recorded.approvals[0]).toMatchObject({
+      tool: "computer_create",
+      sensitive: true,
+    });
+
+    // 15-minute burst budget includes runningInstantCu -> asks Allow when freeCuHours < (running + requested) * 0.25.
+    const burstTight = makeDeps({
+      agentAccess: "read",
+      runtimeMode: "approval-required",
+      computePool: {
+        plan: "plus",
+        monthlyPoolCuHours: 200,
+        alwaysOnReservedCuHours: 0,
+        ephemeralUsedCuHours: 199,
+        freeCuHours: 1.0,
+        ephemeralRunning: 3,
+        runningInstantCu: 6,
+        ephemeralConcurrencyCap: 20,
+        planConcurrencyUnlimited: true,
+        maxConcurrentInstantVms: 20,
+        overdraftEnabled: true,
+        balanceUsd: 25,
+      },
+    });
+    await run("computer_create", burstTight.deps, {
+      name: "burst-over",
+      ramMb: 2048,
+      vcpu: 2,
+      temporary: true,
+    });
+    expect(burstTight.recorded.approvals[0]).toMatchObject({
       tool: "computer_create",
       sensitive: true,
     });
   });
 
-  it("deletes own temporary computer without asking, refuses human/persistent/self computers", async () => {
+  it("deletes own temporary computer without asking (with agentTempOnly: true), refuses human/persistent/self computers", async () => {
     const env = makeDeps({
       agentAccess: "read",
       runtimeMode: "approval-required",
@@ -1900,6 +2027,7 @@ describe("account safety", () => {
     expect(deleted._tag).toBe("Success");
     expect(env.recorded.approvals).toHaveLength(0);
     expect(env.recorded.deletedBoxIds).toEqual([701]);
+    expect(env.recorded.deletedBoxInputs).toEqual([{ boxId: 701, agentTempOnly: true }]);
     expect(env.recorded.inbox.some((i) => i.title.includes("701"))).toBe(true);
 
     // Human-created or persistent machine -> refused without calling deleteBox.

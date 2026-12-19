@@ -127,11 +127,30 @@ export interface UnoComputePoolState {
   readonly ephemeralUsedCuHours: number;
   readonly freeCuHours: number;
   readonly ephemeralRunning: number;
+  readonly runningInstantCu: number;
   readonly ephemeralConcurrencyCap: number;
   readonly planConcurrencyUnlimited: boolean;
   readonly maxConcurrentInstantVms: number;
   readonly overdraftEnabled: boolean;
   readonly balanceUsd: number;
+}
+
+export interface UnoSubscriptionPlanMax {
+  readonly ramMb: number;
+  readonly vcpu: number;
+  readonly diskGb: number;
+}
+
+/** Parse plan box size limits directly from `GET /api/v1/box-subscription`. */
+export function parseSubscriptionPlanMax(raw: unknown): UnoSubscriptionPlanMax | null {
+  const sub = asRecord(raw);
+  const limits = asRecord(sub?.["plan_limits"]);
+  const maxBox = asRecord(limits?.["max_box"]);
+  const ramMb = asNumber(maxBox?.["ram_mb"], 0);
+  const vcpu = asNumber(maxBox?.["vcpu"], 0);
+  const diskGb = asNumber(limits?.["disk_gb"], 0);
+  if (ramMb <= 0 || vcpu <= 0 || diskGb <= 0) return null;
+  return { ramMb, vcpu, diskGb };
 }
 
 export function parseUnoComputePool(raw: unknown): UnoComputePoolState | null {
@@ -150,6 +169,7 @@ export function parseUnoComputePool(raw: unknown): UnoComputePoolState | null {
     ephemeralUsedCuHours: asNumber(record["ephemeral_used_cu_hours"]),
     freeCuHours: asNumber(record["free_cu_hours"]),
     ephemeralRunning: asNumber(record["ephemeral_running"]),
+    runningInstantCu: asNumber(record["running_instant_cu"]),
     ephemeralConcurrencyCap: asNumber(record["ephemeral_concurrency_cap"]),
     planConcurrencyUnlimited: record["plan_concurrency_unlimited"] === true,
     maxConcurrentInstantVms: asNumber(record["max_concurrent_instant_vms"]),
@@ -193,13 +213,17 @@ export function assessComputePoolCreate(input: {
   readonly diskGb: number;
 }): ComputePoolCreateAssessment {
   const { pool, planMax, ramMb, vcpu, diskGb } = input;
-  if (planMax) {
-    if (ramMb > planMax.ramMb || vcpu > planMax.vcpu || diskGb > planMax.diskGb) {
-      return {
-        fitsInPaidPool: false,
-        reason: `Requested size (${ramMb} MB RAM, ${vcpu} vCPU, ${diskGb} GB disk) exceeds your plan limit (${planMax.ramMb} MB, ${planMax.vcpu} vCPU, ${planMax.diskGb} GB).`,
-      };
-    }
+  if (!planMax) {
+    return {
+      fitsInPaidPool: false,
+      reason: "Could not verify your plan size limits; needs your approval.",
+    };
+  }
+  if (ramMb > planMax.ramMb || vcpu > planMax.vcpu || diskGb > planMax.diskGb) {
+    return {
+      fitsInPaidPool: false,
+      reason: `Requested size (${ramMb} MB RAM, ${vcpu} vCPU, ${diskGb} GB disk) exceeds your plan limit (${planMax.ramMb} MB, ${planMax.vcpu} vCPU, ${planMax.diskGb} GB).`,
+    };
   }
   if (!pool) {
     return {
@@ -214,8 +238,9 @@ export function assessComputePoolCreate(input: {
     };
   }
   const requestedCu = calcComputePoolCU(vcpu, ramMb);
+  const runningInstantCu = Math.max(0, pool.runningInstantCu ?? 0);
   const minNeededCuHours = pool.planConcurrencyUnlimited
-    ? requestedCu * POOL_BURST_WINDOW_HOURS
+    ? (runningInstantCu + requestedCu) * POOL_BURST_WINDOW_HOURS
     : 0;
   if (pool.freeCuHours <= 0 || pool.freeCuHours + 1e-9 < minNeededCuHours) {
     return {

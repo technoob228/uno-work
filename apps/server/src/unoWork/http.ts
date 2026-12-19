@@ -904,6 +904,7 @@ const makeDeps = (input: {
       account: {
         cloudState: unoCloud.getState(),
         computePool: unoCloud.getComputePool(),
+        planMax: unoCloud.getPlanMax(),
         resizeOptions: unoComputer.resizeOptions(),
         createBox: (args) => unoCloud.createBox(args),
         createBoxStatus: (args) => unoCloud.createBoxStatus(args),

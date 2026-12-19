@@ -554,6 +554,11 @@ export interface UnoWorkToolDeps extends WorkspaceToolDeps {
   readonly account: {
     readonly cloudState: Effect.Effect<UnoCloudState>;
     readonly computePool?: Effect.Effect<UnoComputePoolState | null>;
+    readonly planMax?: Effect.Effect<{
+      readonly ramMb: number;
+      readonly vcpu: number;
+      readonly diskGb: number;
+    } | null>;
     readonly resizeOptions: Effect.Effect<UnoComputerResizeOptions>;
     readonly createBox: (input: {
       readonly name: string;
@@ -569,6 +574,7 @@ export interface UnoWorkToolDeps extends WorkspaceToolDeps {
     }) => Effect.Effect<UnoBoxCreateJobStatus, { readonly message: string }>;
     readonly deleteBox?: (input: {
       readonly boxId: number;
+      readonly agentTempOnly?: boolean;
     }) => Effect.Effect<{ readonly deleted: boolean }, { readonly message: string }>;
     readonly isAgentTempBox?: (boxId: number) => Effect.Effect<boolean>;
   };
@@ -5397,9 +5403,14 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
             concurrency: "unbounded",
           },
         );
+        const resolvedPlanMax =
+          plan.planMax ??
+          (deps.account.planMax
+            ? yield* deps.account.planMax.pipe(Effect.orElseSucceed(() => null))
+            : null);
         const defaultPoolCheck = assessComputePoolCreate({
           pool,
-          planMax: plan.planMax,
+          planMax: resolvedPlanMax,
           ramMb: UNO_BOX_DEFAULT_RAM_MB,
           vcpu: UNO_BOX_DEFAULT_VCPU,
           diskGb: UNO_BOX_DEFAULT_DISK_GB,
@@ -5416,7 +5427,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
             : null,
           plan: {
             name: plan.planName,
-            biggestComputer: plan.planMax,
+            biggestComputer: resolvedPlanMax,
             upgradeUrl: plan.upgradeUrl,
           },
           ...(pool
@@ -5479,10 +5490,23 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     levelNow: (deps, args) =>
       Effect.gen(function* () {
         const settings = yield* deps.settings.pipe(Effect.orElseSucceed(() => null));
-        if (settings === null) return null;
+        if (settings === null) {
+          return {
+            level: "sensitive" as const,
+            detail: "Could not read account settings; needs your approval.",
+          };
+        }
         const access = accountAccess(settings);
         // When unlinked or explicitly turned off, let `run` refuse immediately without prompting.
         if (!access.linked || access.level === "off") return null;
+        // Only temporary/instant pool machines run without Allow; permanent computers always ask.
+        if (bool(args, "temporary") !== true) {
+          return {
+            level: "sensitive" as const,
+            detail:
+              "Creating a permanent computer needs your approval (pass temporary: true for an in-pool temporary machine).",
+          };
+        }
         const [pool, plan] = yield* Effect.all(
           [
             deps.account.computePool ?? Effect.succeed(null),
@@ -5490,9 +5514,14 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
           ],
           { concurrency: "unbounded" },
         );
+        const resolvedPlanMax =
+          plan?.planMax ??
+          (deps.account.planMax
+            ? yield* deps.account.planMax.pipe(Effect.orElseSucceed(() => null))
+            : null);
         const assessment = assessComputePoolCreate({
           pool,
-          planMax: plan?.planMax ?? null,
+          planMax: resolvedPlanMax,
           ramMb: num(args, "ramMb") ?? UNO_BOX_DEFAULT_RAM_MB,
           vcpu: num(args, "vcpu") ?? UNO_BOX_DEFAULT_VCPU,
           diskGb: num(args, "diskGb") ?? UNO_BOX_DEFAULT_DISK_GB,
@@ -5628,7 +5657,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
         if (!deps.account.deleteBox) {
           return yield* toolError("Deleting computers isn't available on this Uno Work instance.");
         }
-        yield* asToolError(deps.account.deleteBox({ boxId: computerId }));
+        yield* asToolError(deps.account.deleteBox({ boxId: computerId, agentTempOnly: true }));
         yield* Effect.logInfo("unoWork.computer_delete", {
           computerId,
           threadId: deps.caller.threadId,

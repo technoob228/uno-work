@@ -301,6 +301,7 @@ const OUTWARD_TOOLS: Readonly<Record<string, AsksFirstCategory>> = {
   drive_share_link: "share",
   app_remove: "delete",
   spark_delete: "delete",
+  computer_delete: "delete",
   db_create: "create",
   computer_create: "create",
   assistant_create: "create",

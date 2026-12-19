@@ -127,6 +127,7 @@ describe("two modes (Misha 23.10)", () => {
     expect(asksFirstCategory("drive_share_link", {})).toBe("share");
     expect(asksFirstCategory("app_remove", {})).toBe("delete");
     expect(asksFirstCategory("spark_delete", {})).toBe("delete");
+    expect(asksFirstCategory("computer_delete", {})).toBe("delete");
     expect(asksFirstCategory("db_create", {})).toBe("create");
     expect(asksFirstCategory("computer_create", {})).toBe("create");
     expect(asksFirstCategory("assistant_create", {})).toBe("create");
