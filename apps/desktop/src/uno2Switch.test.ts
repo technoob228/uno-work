@@ -1407,6 +1407,63 @@ describe("Uno 2.0 safe switch transitions (active chats, cold-start fallback, wr
     ]);
   });
 
+  it("stays in Uno Work 2.0 without stopping server2 if writing settings fails while disabling", async () => {
+    const settingsPath = makeSettingsPath();
+    const sw = createUno2Switch(settingsPath);
+    sw.setUno2Enabled(true);
+    const runtime = createUno2RuntimeGate({
+      switchController: sw,
+      createSummonController: () => ({
+        warmUp: vi.fn(),
+        onAppFocus: vi.fn(),
+        dispose: vi.fn(),
+      }),
+      applyAutoplaySwitch: vi.fn(),
+      setMediaPermissionHandlers: vi.fn(),
+      flushUnsavedDrafts: async () => undefined,
+      deferSummonWarmUpOnSwitch: true,
+    });
+
+    const stopBackend = vi.fn(async () => undefined);
+    const startBackend = vi.fn();
+    const failingDisableRuntime = {
+      ...runtime,
+      setEnabled: (value: boolean) => {
+        if (!value) {
+          throw new Error("ENOSPC: no space left on device");
+        }
+        return runtime.setEnabled(value);
+      },
+    };
+
+    const switcher = createUno2BackendSwitcher({
+      runtime: failingDisableRuntime,
+      eligibility: {
+        check: async () => true,
+        checkDetailed: async () => ({ eligible: true, transient: false }),
+        reset: vi.fn(),
+      },
+      isForceAllowed: () => false,
+      isSignedIn: () => true,
+      getAccountId: () => "user:42",
+      hasUno2Server: () => true,
+      stopBackendAndWaitForExit: stopBackend,
+      startBackend,
+      waitForBackendReady: async () => undefined,
+      reloadMainWindow: vi.fn(),
+      notifySwitchChanged: vi.fn(),
+    });
+
+    const result = await switcher.requestSwitch(false);
+    expect(result.enabled).toBe(true);
+    expect(result.switched).toBe(false);
+    expect(result.blockedReason).toBe("error");
+    expect(result.error).toContain("ENOSPC");
+    expect(runtime.isEnabled()).toBe(true);
+    expect(stopBackend).not.toHaveBeenCalled();
+    expect(startBackend).not.toHaveBeenCalled();
+  });
+
   it("never starts the new server if stopping the old server rejects (process still alive)", async () => {
     const settingsPath = makeSettingsPath();
     const sw = createUno2Switch(settingsPath);
