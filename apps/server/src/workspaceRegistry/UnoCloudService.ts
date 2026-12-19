@@ -15,6 +15,10 @@
  * (`accountWideKeyFor`). There is no separate login: a workspace is "linked"
  * exactly when the daemon has one of them.
  */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
 import type {
   UnoBoxConnection,
   UnoBoxCreateJobStatus,
@@ -24,7 +28,11 @@ import type {
 } from "@t3tools/contracts";
 import { Context, Data, Effect, Layer } from "effect";
 
-import { retryWhileWorkMachineStarts } from "@t3tools/shared/unoCloud";
+import {
+  parseUnoComputePool,
+  retryWhileWorkMachineStarts,
+  type UnoComputePoolState,
+} from "@t3tools/shared/unoCloud";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
   isTerminalUnoBoxCreateJobState,
@@ -82,10 +90,17 @@ const FINISHED_JOB_RETENTION_MS = 60 * 60 * 1000;
 
 const NOT_LINKED_MESSAGE = "Connect your Uno account first.";
 
+export type UnoCloudCreateBoxRequest = UnoCloudCreateBoxInput & {
+  readonly temporary?: boolean | undefined;
+  readonly expiresInS?: number | undefined;
+};
+
 export interface UnoCloudServiceShape {
   readonly getState: (input?: {
     readonly refresh?: boolean | undefined;
   }) => Effect.Effect<UnoCloudState>;
+  /** Read the account's Compute Pool state (`GET /api/v1/compute/pool`), or null if unavailable. */
+  readonly getComputePool: () => Effect.Effect<UnoComputePoolState | null>;
   readonly boxPower: (input: {
     readonly boxId: number;
     readonly action: "wake" | "sleep" | "start" | "stop";
@@ -105,11 +120,17 @@ export interface UnoCloudServiceShape {
    * launching again — a double click must not buy two boxes.
    */
   readonly createBox: (
-    input: UnoCloudCreateBoxInput,
+    input: UnoCloudCreateBoxRequest,
   ) => Effect.Effect<UnoCloudCreateBoxResult, UnoCloudFetchError>;
   readonly createBoxStatus: (input: {
     readonly jobId: string;
   }) => Effect.Effect<UnoBoxCreateJobStatus, UnoCloudFetchError>;
+  /** Delete a box via `DELETE /api/v1/boxes/{boxId}` and drop the cached box list. */
+  readonly deleteBox: (input: {
+    readonly boxId: number;
+  }) => Effect.Effect<{ readonly deleted: boolean }, UnoCloudFetchError>;
+  /** True only for boxes created on this Uno Work instance with `temporary: true` (or `expiresInS`). */
+  readonly isAgentTempBox: (boxId: number) => Effect.Effect<boolean>;
 }
 
 export class UnoCloudService extends Context.Service<UnoCloudService, UnoCloudServiceShape>()(
@@ -347,6 +368,8 @@ const makeUnoCloudService = Effect.gen(function* () {
       // Fire-and-forget on the event loop rather than an Effect fiber: the job
       // must outlive the RPC that started it, and it never throws (every
       // failure is folded into a `failed` status).
+      const isTemporary =
+        input.temporary === true || (input.expiresInS !== undefined && input.expiresInS > 0);
       void runUnoBoxProvisionJob(
         {
           jobId,
@@ -358,6 +381,8 @@ const makeUnoCloudService = Effect.gen(function* () {
           computerRole: input.computerRole,
           assistant: input.assistant,
           machineClass: input.machineClass,
+          temporary: input.temporary,
+          expiresInS: input.expiresInS,
         },
         {
           client: makeProvisionClient(apiKey),
@@ -368,6 +393,9 @@ const makeUnoCloudService = Effect.gen(function* () {
             record.status = status;
             if (isTerminalUnoBoxCreateJobState(status.state)) {
               record.finishedAt = Date.now();
+            }
+            if (boxAppeared && isTemporary && status.boxId != null) {
+              recordAgentTempBox(status.boxId);
             }
             // A new box (or one that just became pairable) should show up on
             // the next box-list read instead of after the cache TTL.
@@ -388,6 +416,70 @@ const makeUnoCloudService = Effect.gen(function* () {
       return { jobId };
     });
 
+  const tempBoxesFile = path.join(os.homedir(), ".uno", "agent-temp-computers.json");
+  let tempBoxIds: Set<number> | null = null;
+
+  const loadTempBoxIds = (): Set<number> => {
+    if (tempBoxIds !== null) return tempBoxIds;
+    const loaded = new Set<number>();
+    try {
+      const raw = JSON.parse(fs.readFileSync(tempBoxesFile, "utf8")) as unknown;
+      if (Array.isArray(raw)) {
+        for (const item of raw) {
+          if (typeof item === "number" && Number.isInteger(item) && item > 0) loaded.add(item);
+        }
+      }
+    } catch {
+      // File may not exist yet.
+    }
+    tempBoxIds = loaded;
+    return loaded;
+  };
+
+  const persistTempBoxIds = (ids: Set<number>) => {
+    try {
+      fs.mkdirSync(path.dirname(tempBoxesFile), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(tempBoxesFile, JSON.stringify([...ids]), { mode: 0o600 });
+    } catch {
+      // Best effort; in-memory set still tracks the current session.
+    }
+  };
+
+  const recordAgentTempBox = (boxId: number) => {
+    const ids = loadTempBoxIds();
+    ids.add(boxId);
+    persistTempBoxIds(ids);
+  };
+
+  const untrackAgentTempBox = (boxId: number) => {
+    const ids = loadTempBoxIds();
+    if (ids.delete(boxId)) persistTempBoxIds(ids);
+  };
+
+  const getComputePool: UnoCloudServiceShape["getComputePool"] = () =>
+    Effect.gen(function* () {
+      const { apiKey } = yield* readApiKey;
+      if (apiKey.length === 0) return null;
+      const result = yield* Effect.result(fetchJson("/api/v1/compute/pool", apiKey));
+      if (result._tag === "Failure") return null;
+      return parseUnoComputePool(result.success);
+    });
+
+  const deleteBox: UnoCloudServiceShape["deleteBox"] = (input) =>
+    Effect.gen(function* () {
+      const { apiKey } = yield* readApiKey;
+      if (apiKey.length === 0) {
+        return yield* new UnoCloudFetchError({ message: NOT_LINKED_MESSAGE });
+      }
+      yield* fetchJson(`/api/v1/boxes/${input.boxId}`, apiKey, { method: "DELETE" });
+      untrackAgentTempBox(input.boxId);
+      cache = null;
+      return { deleted: true };
+    });
+
+  const isAgentTempBox: UnoCloudServiceShape["isAgentTempBox"] = (boxId) =>
+    Effect.sync(() => loadTempBoxIds().has(boxId));
+
   const createBoxStatus: UnoCloudServiceShape["createBoxStatus"] = (input) =>
     Effect.gen(function* () {
       const record = createJobs.get(input.jobId);
@@ -402,10 +494,13 @@ const makeUnoCloudService = Effect.gen(function* () {
 
   return {
     getState,
+    getComputePool,
     boxPower,
     connectBox,
     createBox,
     createBoxStatus,
+    deleteBox,
+    isAgentTempBox,
   } satisfies UnoCloudServiceShape;
 });
 

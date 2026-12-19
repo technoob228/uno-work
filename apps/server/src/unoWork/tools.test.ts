@@ -109,6 +109,8 @@ interface Recorded {
   bridge: Array<{ method: string; path: string; body?: unknown }>;
   console: ConsoleRequest[];
   createdBoxes: number;
+  deletedBoxIds: number[];
+  createdBoxInputs: Array<Record<string, unknown>>;
   appPanel: Array<{ url: string; name: string }>;
   told: string[];
   later: Array<(outcome: "approved" | "denied" | "timeout") => Effect.Effect<void>>;
@@ -119,6 +121,22 @@ function makeDeps(
     runtimeMode?: RuntimeMode;
     approval?: "approved" | "denied" | "timeout" | "queued";
     agentAccess?: "off" | "read" | "manage";
+    computePool?: {
+      readonly plan: string;
+      readonly monthlyPoolCuHours: number;
+      readonly alwaysOnReservedCuHours: number;
+      readonly ephemeralUsedCuHours: number;
+      readonly freeCuHours: number;
+      readonly ephemeralRunning: number;
+      readonly ephemeralConcurrencyCap: number;
+      readonly planConcurrencyUnlimited: boolean;
+      readonly maxConcurrentInstantVms: number;
+      readonly overdraftEnabled: boolean;
+      readonly balanceUsd: number;
+    } | null;
+    planMax?: { readonly ramMb: number; readonly vcpu: number; readonly diskGb: number } | null;
+    agentTempBoxIds?: ReadonlyArray<number>;
+    boxId?: number;
     apiKey?: string;
     console?: (request: ConsoleRequest) => ConsoleReply;
     apps?: UnoMachineApp[];
@@ -136,6 +154,8 @@ function makeDeps(
     bridge: [],
     console: [],
     createdBoxes: 0,
+    deletedBoxIds: [] as number[],
+    createdBoxInputs: [] as Array<Record<string, unknown>>,
     appPanel: [],
     told: [],
     later: [],
@@ -148,7 +168,11 @@ function makeDeps(
     warnings: [],
   };
   const settings = {
-    uno: { apiKey: options.apiKey ?? "unollm_test", agentAccess: options.agentAccess ?? "read" },
+    uno: {
+      apiKey: options.apiKey ?? "unollm_test",
+      agentAccess: options.agentAccess ?? "read",
+      ...(options.boxId !== undefined ? { boxId: options.boxId } : {}),
+    },
     agentThreadsScope: "own-project",
     providerInstances: {},
   } as unknown as ServerSettings;
@@ -271,23 +295,47 @@ function makeDeps(
         fetchedAt: "",
         error: null,
       }),
+      computePool: Effect.succeed(
+        options.computePool === undefined
+          ? {
+              plan: "plus",
+              monthlyPoolCuHours: 200,
+              alwaysOnReservedCuHours: 0,
+              ephemeralUsedCuHours: 10,
+              freeCuHours: 190,
+              ephemeralRunning: 0,
+              ephemeralConcurrencyCap: 20,
+              planConcurrencyUnlimited: true,
+              maxConcurrentInstantVms: 20,
+              overdraftEnabled: false,
+              balanceUsd: 0,
+            }
+          : options.computePool,
+      ),
       resizeOptions: Effect.succeed({
         availability: "ok",
         message: null,
         current: null,
         max: null,
-        planMax: null,
+        planMax: options.planMax ?? null,
         planName: "Plus",
         ramStepMb: 512,
         upgradeUrl: "https://console.uno4.dev/billing",
         canResize: true,
       } as never),
-      createBox: () =>
+      createBox: (input) =>
         Effect.sync(() => {
           recorded.createdBoxes += 1;
+          recorded.createdBoxInputs.push(input as Record<string, unknown>);
           return { jobId: "job-1" };
         }),
       createBoxStatus: () => Effect.succeed({} as never),
+      deleteBox: ({ boxId }) =>
+        Effect.sync(() => {
+          recorded.deletedBoxIds.push(boxId);
+          return { deleted: true };
+        }),
+      isAgentTempBox: (boxId) => Effect.sync(() => (options.agentTempBoxIds ?? []).includes(boxId)),
     },
     settings: Effect.succeed(settings),
     console: {
@@ -383,6 +431,7 @@ describe("uno-work tool catalogue", () => {
       "db_connection",
       "account_overview",
       "computer_create",
+      "computer_delete",
       "settings_read",
     ]) {
       expect(names.has(required), required).toBe(true);
@@ -390,9 +439,12 @@ describe("uno-work tool catalogue", () => {
   });
 
   it("marks exposing, deleting and billable tools sensitive, reads safe", () => {
-    for (const name of ["app_show_on_internet", "app_remove", "db_create", "computer_create"]) {
+    for (const name of ["app_show_on_internet", "app_remove", "db_create"]) {
       expect(toolLevel(tool(name), {}), name).toBe("sensitive");
     }
+    // computer_create is safe inside the paid Compute Pool and raised to sensitive by levelNow when exceeding pool/plan.
+    expect(toolLevel(tool("computer_create"), {})).toBe("safe");
+    expect(toolLevel(tool("computer_delete"), {})).toBe("safe");
     // Share links ask in Ask mode only (02.11); an edit link always asks.
     expect(toolLevel(tool("drive_share_link"), { key: "Reports/a.md" })).toBe("change");
     expect(toolLevel(tool("file_share_link"), { path: "~/a.md" })).toBe("change");
@@ -1745,37 +1797,120 @@ describe("account safety", () => {
     if (result._tag === "Failure") expect(result.failure.message).toContain("turned agent access");
   });
 
-  it("reads plan and upgrade link with read access", async () => {
+  it("reads plan, compute pool and upgrade link with read access", async () => {
     const { deps } = makeDeps({ agentAccess: "read" });
     const result = await run("account_overview", deps);
     expect(result._tag).toBe("Success");
     if (result._tag === "Success") {
       expect(result.success).toMatchObject({
         plan: { name: "Plus", upgradeUrl: "https://console.uno4.dev/billing" },
-        canCreateComputers: false,
+        computePool: { freeCuHours: 190, fitsWithoutApproval: true },
+        canCreateComputers: true,
       });
       expect(JSON.stringify(result.success)).not.toContain("unollm_test");
     }
   });
 
-  it("creates computers only with Manage, and only after the person allows it", async () => {
-    const readOnly = makeDeps({ agentAccess: "read" });
-    const refused = await run("computer_create", readOnly.deps, { name: "second" });
-    expect(refused._tag).toBe("Failure");
-    expect(readOnly.recorded.createdBoxes).toBe(0);
-
-    const manage = makeDeps({ agentAccess: "manage" });
-    const created = await run("computer_create", manage.deps, { name: "second" });
+  it("creates computers within the paid Compute Pool without Allow or Manage, and logs a post-factum Inbox entry", async () => {
+    const inPool = makeDeps({ agentAccess: "read", runtimeMode: "approval-required" });
+    const created = await run("computer_create", inPool.deps, {
+      name: "hand-1",
+      temporary: true,
+      expiresInS: 3600,
+    });
     expect(created._tag).toBe("Success");
-    expect(manage.recorded.approvals[0]).toMatchObject({
+    expect(inPool.recorded.approvals).toHaveLength(0);
+    expect(inPool.recorded.createdBoxes).toBe(1);
+    expect(inPool.recorded.createdBoxInputs[0]).toMatchObject({
+      name: "hand-1",
+      temporary: true,
+      expiresInS: 3600,
+    });
+    expect(inPool.recorded.inbox.some((i) => i.title.includes("hand-1"))).toBe(true);
+
+    // Explicitly turning Agent access off still blocks creation without prompting.
+    const turnedOff = makeDeps({ agentAccess: "off" });
+    const refused = await run("computer_create", turnedOff.deps, { name: "blocked" });
+    expect(refused._tag).toBe("Failure");
+    expect(turnedOff.recorded.approvals).toHaveLength(0);
+    expect(turnedOff.recorded.createdBoxes).toBe(0);
+  });
+
+  it("still asks for Allow when creation exceeds the paid Compute Pool or plan limits", async () => {
+    // Pool exhausted (0 CU-h free), overdraft enabled -> paid spend -> must ask Allow.
+    const exhaustedPool = {
+      plan: "plus",
+      monthlyPoolCuHours: 200,
+      alwaysOnReservedCuHours: 0,
+      ephemeralUsedCuHours: 200,
+      freeCuHours: 0,
+      ephemeralRunning: 0,
+      ephemeralConcurrencyCap: 20,
+      planConcurrencyUnlimited: true,
+      maxConcurrentInstantVms: 20,
+      overdraftEnabled: true,
+      balanceUsd: 25,
+    };
+    const overPool = makeDeps({ agentAccess: "read", computePool: exhaustedPool });
+    const ok = await run("computer_create", overPool.deps, { name: "overdraft-box" });
+    expect(ok._tag).toBe("Success");
+    expect(overPool.recorded.approvals[0]).toMatchObject({
       tool: "computer_create",
       sensitive: true,
     });
-    expect(manage.recorded.createdBoxes).toBe(1);
 
-    const declined = makeDeps({ agentAccess: "manage", approval: "denied" });
-    await run("computer_create", declined.deps, { name: "second" });
+    const declined = makeDeps({
+      agentAccess: "manage",
+      computePool: exhaustedPool,
+      approval: "denied",
+    });
+    await run("computer_create", declined.deps, { name: "overdraft-box" });
     expect(declined.recorded.createdBoxes).toBe(0);
+
+    // Exceeds planMax size -> must ask Allow.
+    const overSize = makeDeps({
+      agentAccess: "read",
+      planMax: { ramMb: 4096, vcpu: 2, diskGb: 40 },
+    });
+    await run("computer_create", overSize.deps, { name: "huge", ramMb: 16384 });
+    expect(overSize.recorded.approvals[0]).toMatchObject({
+      tool: "computer_create",
+      sensitive: true,
+    });
+
+    // Pool unavailable (null) -> fail safe and ask Allow.
+    const unknownPool = makeDeps({ agentAccess: "read", computePool: null });
+    await run("computer_create", unknownPool.deps, { name: "unknown-pool" });
+    expect(unknownPool.recorded.approvals[0]).toMatchObject({
+      tool: "computer_create",
+      sensitive: true,
+    });
+  });
+
+  it("deletes own temporary computer without asking, refuses human/persistent/self computers", async () => {
+    const env = makeDeps({
+      agentAccess: "read",
+      runtimeMode: "approval-required",
+      boxId: 100,
+      agentTempBoxIds: [701],
+    });
+
+    // Own temporary machine -> deletes without Allow and writes post-factum Inbox entry.
+    const deleted = await run("computer_delete", env.deps, { computerId: 701 });
+    expect(deleted._tag).toBe("Success");
+    expect(env.recorded.approvals).toHaveLength(0);
+    expect(env.recorded.deletedBoxIds).toEqual([701]);
+    expect(env.recorded.inbox.some((i) => i.title.includes("701"))).toBe(true);
+
+    // Human-created or persistent machine -> refused without calling deleteBox.
+    const refusedForeign = await run("computer_delete", env.deps, { computerId: 702 });
+    expect(refusedForeign._tag).toBe("Failure");
+    expect(env.recorded.deletedBoxIds).toEqual([701]);
+
+    // This computer itself -> refused.
+    const refusedSelf = await run("computer_delete", env.deps, { computerId: 100 });
+    expect(refusedSelf._tag).toBe("Failure");
+    expect(env.recorded.deletedBoxIds).toEqual([701]);
   });
 
   it("never returns keys from settings", async () => {

@@ -903,9 +903,12 @@ const makeDeps = (input: {
       personWindowOpen: browserBridge.hasSubscribers,
       account: {
         cloudState: unoCloud.getState(),
+        computePool: unoCloud.getComputePool(),
         resizeOptions: unoComputer.resizeOptions(),
         createBox: (args) => unoCloud.createBox(args),
         createBoxStatus: (args) => unoCloud.createBoxStatus(args),
+        deleteBox: (args) => unoCloud.deleteBox(args),
+        isAgentTempBox: (boxId) => unoCloud.isAgentTempBox(boxId),
       },
       settings: serverSettings.getSettings,
       ...(providerRegistry === null ? {} : { providers: providerRegistry.getProviders }),

@@ -71,7 +71,9 @@ describe("Uno Work environment brief", () => {
     // emails/domains, not a password" has to be in every chat, not only in
     // uno_guide("sites"); the personal-page question got a third choice. The
     // details (limits, domains, site_set_access) are in uno_guide("sites").
-    expect(buildUnoWorkBrief().length / 4).toBeLessThan(2680);
+    // +~25 (19.12, Misha: no Allow for in-pool computers + `computer_delete`
+    // for own temporary machines).
+    expect(buildUnoWorkBrief().length / 4).toBeLessThan(2705);
   });
 
   it("named people or a company → emails/domains, not a password (18.12)", () => {

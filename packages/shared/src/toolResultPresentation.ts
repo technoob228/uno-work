@@ -869,6 +869,11 @@ const UNO_WORK_TOOL_LABELS: Readonly<Record<string, ToolLabels>> = {
     "Checked the new computer",
     "Couldn't check the new computer",
   ],
+  computer_delete: [
+    "Deleting a temporary computer…",
+    "Deleted the temporary computer",
+    "The temporary computer wasn't deleted",
+  ],
   settings_read: ["Reading the settings…", "Read the settings", "Couldn't read the settings"],
   uno_guide: [
     "Reading the Uno guide…",

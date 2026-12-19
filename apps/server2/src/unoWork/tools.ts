@@ -51,7 +51,14 @@ import type {
   UnoMachineAppActionInput,
   UnoMachineApps,
 } from "@t3tools/contracts";
-import { AUTOMATION_INSTRUCTION_MAX_CHARS, clampUnoAgentAccessLevel } from "@t3tools/contracts";
+import {
+  AUTOMATION_INSTRUCTION_MAX_CHARS,
+  UNO_BOX_DEFAULT_DISK_GB,
+  UNO_BOX_DEFAULT_RAM_MB,
+  UNO_BOX_DEFAULT_VCPU,
+  clampUnoAgentAccessLevel,
+} from "@t3tools/contracts";
+import { assessComputePoolCreate, type UnoComputePoolState } from "@t3tools/shared/unoCloud";
 import { Data, Duration, Effect } from "effect";
 
 import {
@@ -546,6 +553,7 @@ export interface UnoWorkToolDeps extends WorkspaceToolDeps {
   readonly appListSettleMs?: number;
   readonly account: {
     readonly cloudState: Effect.Effect<UnoCloudState>;
+    readonly computePool?: Effect.Effect<UnoComputePoolState | null>;
     readonly resizeOptions: Effect.Effect<UnoComputerResizeOptions>;
     readonly createBox: (input: {
       readonly name: string;
@@ -553,10 +561,16 @@ export interface UnoWorkToolDeps extends WorkspaceToolDeps {
       readonly vcpu?: number;
       readonly diskGb?: number;
       readonly purpose?: "work";
+      readonly temporary?: boolean;
+      readonly expiresInS?: number;
     }) => Effect.Effect<UnoCloudCreateBoxResult, { readonly message: string }>;
     readonly createBoxStatus: (input: {
       readonly jobId: string;
     }) => Effect.Effect<UnoBoxCreateJobStatus, { readonly message: string }>;
+    readonly deleteBox?: (input: {
+      readonly boxId: number;
+    }) => Effect.Effect<{ readonly deleted: boolean }, { readonly message: string }>;
+    readonly isAgentTempBox?: (boxId: number) => Effect.Effect<boolean>;
   };
   readonly settings: Effect.Effect<ServerSettings, { readonly message: string }>;
   /**
@@ -5359,7 +5373,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "account_overview",
     group: "account",
     description:
-      "The person's Uno account: plan and what it allows (biggest computer), the upgrade link, balances, and their computers (status, size, address; thisComputer marks where you run — the others' name or id is chat_create's computerId). Read-only. Needs agent access Read only or Manage.",
+      "The person's Uno account: plan and what it allows (biggest computer, Compute Pool cloud hours and concurrency headroom), the upgrade link, balances, and their computers (status, size, address; thisComputer marks where you run — the others' name or id is chat_create's computerId). Read-only. Needs agent access Read only or Manage.",
     inputSchema: noArgs,
     level: "safe",
     run: (deps) =>
@@ -5373,12 +5387,23 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
           };
         }
         if (access.level === "off") return yield* toolError(ACCESS_OFF_MESSAGE);
-        const [cloud, plan] = yield* Effect.all(
-          [deps.account.cloudState, deps.account.resizeOptions],
+        const [cloud, plan, pool] = yield* Effect.all(
+          [
+            deps.account.cloudState,
+            deps.account.resizeOptions,
+            deps.account.computePool ?? Effect.succeed(null),
+          ],
           {
             concurrency: "unbounded",
           },
         );
+        const defaultPoolCheck = assessComputePoolCreate({
+          pool,
+          planMax: plan.planMax,
+          ramMb: UNO_BOX_DEFAULT_RAM_MB,
+          vcpu: UNO_BOX_DEFAULT_VCPU,
+          diskGb: UNO_BOX_DEFAULT_DISK_GB,
+        });
         return {
           linked: cloud.connected,
           ...(cloud.error ? { error: cloud.error } : {}),
@@ -5394,8 +5419,20 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
             biggestComputer: plan.planMax,
             upgradeUrl: plan.upgradeUrl,
           },
+          ...(pool
+            ? {
+                computePool: {
+                  freeCuHours: pool.freeCuHours,
+                  monthlyPoolCuHours: pool.monthlyPoolCuHours,
+                  ephemeralRunning: pool.ephemeralRunning,
+                  ephemeralConcurrencyCap: pool.ephemeralConcurrencyCap,
+                  overdraftEnabled: pool.overdraftEnabled,
+                  fitsWithoutApproval: defaultPoolCheck.fitsInPaidPool,
+                },
+              }
+            : {}),
           agentAccess: access.level,
-          canCreateComputers: access.level === "manage",
+          canCreateComputers: defaultPoolCheck.fitsInPaidPool || access.level === "manage",
           computers: cloud.boxes.map((box) => ({
             id: box.id,
             name: box.name,
@@ -5415,7 +5452,7 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     name: "computer_create",
     group: "account",
     description:
-      "Create a new Uno cloud computer with Uno Work on it (it appears in the person's computer switcher). Counts against their plan — the person always approves, and it only works when they set agent access to Manage. Returns a jobId for computer_create_status.",
+      "Create a new Uno cloud computer with Uno Work on it (it appears in the person's computer switcher). Within the account's paid Compute Pool and plan limits it starts without asking Allow and without switching Agent access to Manage (refused only when Agent access is Off); requests beyond the included pool or plan still ask the person for Allow. Pass temporary: true for throwaway/hand machines so you can delete them later with computer_delete. Returns a jobId for computer_create_status.",
     inputSchema: {
       type: "object",
       properties: {
@@ -5423,20 +5460,59 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
         ramMb: { type: "integer", minimum: 512, maximum: 262144 },
         vcpu: { type: "integer", minimum: 1, maximum: 64 },
         diskGb: { type: "integer", minimum: 5, maximum: 2000 },
+        temporary: {
+          type: "boolean",
+          description:
+            "Mark as a temporary/instant pool machine (hands/sandbox) that you can delete without asking via computer_delete.",
+        },
+        expiresInS: {
+          type: "integer",
+          minimum: 60,
+          maximum: 2592000,
+          description: "Optional hard TTL in seconds for a temporary machine.",
+        },
       },
       required: ["name"],
       additionalProperties: false,
     },
-    level: "sensitive",
+    level: "safe",
+    levelNow: (deps, args) =>
+      Effect.gen(function* () {
+        const settings = yield* deps.settings.pipe(Effect.orElseSucceed(() => null));
+        if (settings === null) return null;
+        const access = accountAccess(settings);
+        // When unlinked or explicitly turned off, let `run` refuse immediately without prompting.
+        if (!access.linked || access.level === "off") return null;
+        const [pool, plan] = yield* Effect.all(
+          [
+            deps.account.computePool ?? Effect.succeed(null),
+            deps.account.resizeOptions.pipe(Effect.orElseSucceed(() => null)),
+          ],
+          { concurrency: "unbounded" },
+        );
+        const assessment = assessComputePoolCreate({
+          pool,
+          planMax: plan?.planMax ?? null,
+          ramMb: num(args, "ramMb") ?? UNO_BOX_DEFAULT_RAM_MB,
+          vcpu: num(args, "vcpu") ?? UNO_BOX_DEFAULT_VCPU,
+          diskGb: num(args, "diskGb") ?? UNO_BOX_DEFAULT_DISK_GB,
+        });
+        if (assessment.fitsInPaidPool) return null;
+        return {
+          level: "sensitive" as const,
+          detail: assessment.reason ?? "Exceeds the included Compute Pool; needs your approval.",
+        };
+      }),
     approvalTitle: (args) => `Create a new Uno computer “${str(args, "name")}”`,
     approvalDetail: (args) =>
       [
         num(args, "ramMb") ? `${num(args, "ramMb")} MB RAM` : null,
         num(args, "vcpu") ? `${num(args, "vcpu")} vCPU` : null,
         num(args, "diskGb") ? `${num(args, "diskGb")} GB disk` : null,
+        bool(args, "temporary") ? "temporary" : null,
       ]
         .filter(Boolean)
-        .join(", ") || "Default size. It counts against your plan.",
+        .join(", ") || "Default size. Exceeds included Compute Pool or plan limits.",
     run: (deps, args) =>
       Effect.gen(function* () {
         const settings = yield* asToolError(deps.settings);
@@ -5444,20 +5520,58 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
         if (!access.linked) {
           return yield* toolError("Uno Work isn't signed in to an Uno account.");
         }
-        if (access.level !== "manage") {
-          return yield* toolError(
-            `Creating computers is off: the person's agent access is "${access.level}". Only they can switch it to Manage (Settings → Uno account → Agent access). Tell them; don't try another way.`,
-          );
+        if (access.level === "off") {
+          return yield* toolError(ACCESS_OFF_MESSAGE);
         }
-        return yield* asToolError(
+        const name = str(args, "name")!;
+        const ramMb = num(args, "ramMb");
+        const vcpu = num(args, "vcpu");
+        const diskGb = num(args, "diskGb");
+        const expiresInS = num(args, "expiresInS");
+        const isTemporary =
+          bool(args, "temporary") === true || (expiresInS !== undefined && expiresInS > 0);
+        const created = yield* asToolError(
           deps.account.createBox({
-            name: str(args, "name")!,
-            ...(num(args, "ramMb") ? { ramMb: num(args, "ramMb")! } : {}),
-            ...(num(args, "vcpu") ? { vcpu: num(args, "vcpu")! } : {}),
-            ...(num(args, "diskGb") ? { diskGb: num(args, "diskGb")! } : {}),
+            name,
+            ...(ramMb ? { ramMb } : {}),
+            ...(vcpu ? { vcpu } : {}),
+            ...(diskGb ? { diskGb } : {}),
             purpose: "work",
+            ...(isTemporary ? { temporary: true } : {}),
+            ...(expiresInS ? { expiresInS } : {}),
           }),
         );
+        const shapeParts = [
+          `${ramMb ?? UNO_BOX_DEFAULT_RAM_MB} MB RAM`,
+          `${vcpu ?? UNO_BOX_DEFAULT_VCPU} vCPU`,
+          `${diskGb ?? UNO_BOX_DEFAULT_DISK_GB} GB disk`,
+        ].join(", ");
+        yield* Effect.logInfo("unoWork.computer_create", {
+          name,
+          jobId: created.jobId,
+          temporary: isTemporary,
+          threadId: deps.caller.threadId,
+          threadTitle: deps.caller.threadTitle,
+        });
+        // Post-factum one-line journal entry in Inbox (no button) so the person sees what was created and by whom.
+        yield* deps
+          .inboxPost({
+            kind: "agent.done",
+            source: {
+              kind: "agent",
+              id: deps.caller.threadId,
+              name: deps.caller.threadTitle,
+              icon: null,
+            },
+            title: isTemporary
+              ? `Created temporary computer “${name}”`
+              : `Created computer “${name}”`,
+            body: `Started by ${deps.caller.threadTitle} (${shapeParts}).`,
+            open: { kind: "thread", threadId: deps.caller.threadId },
+            groupKey: null,
+          })
+          .pipe(Effect.orElseSucceed(() => null));
+        return { ...created, ...(isTemporary ? { temporary: true } : {}) };
       }),
   },
   {
@@ -5473,6 +5587,70 @@ export const UNO_WORK_TOOLS: ReadonlyArray<UnoWorkTool> = [
     },
     level: "safe",
     run: (deps, args) => asToolError(deps.account.createBoxStatus({ jobId: str(args, "jobId")! })),
+  },
+  {
+    name: "computer_delete",
+    group: "account",
+    description:
+      "Delete a temporary computer that an agent created with computer_create (temporary: true). Runs without asking. Refuses to delete computers created by the person or persistent computers.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        computerId: { type: "integer", minimum: 1 },
+      },
+      required: ["computerId"],
+      additionalProperties: false,
+    },
+    level: "safe",
+    run: (deps, args) =>
+      Effect.gen(function* () {
+        const settings = yield* asToolError(deps.settings);
+        const access = accountAccess(settings);
+        if (!access.linked) {
+          return yield* toolError("Uno Work isn't signed in to an Uno account.");
+        }
+        if (access.level === "off") {
+          return yield* toolError(ACCESS_OFF_MESSAGE);
+        }
+        const computerId = num(args, "computerId")!;
+        if (settings.uno.boxId !== undefined && settings.uno.boxId === computerId) {
+          return yield* toolError("Cannot delete this computer itself.");
+        }
+        const isTemp =
+          deps.account.isAgentTempBox !== undefined
+            ? yield* deps.account.isAgentTempBox(computerId)
+            : false;
+        if (!isTemp) {
+          return yield* toolError(
+            "Refused: computer_delete can only remove temporary computers created by an agent with computer_create (temporary: true). Computers created by the person or persistent computers cannot be deleted.",
+          );
+        }
+        if (!deps.account.deleteBox) {
+          return yield* toolError("Deleting computers isn't available on this Uno Work instance.");
+        }
+        yield* asToolError(deps.account.deleteBox({ boxId: computerId }));
+        yield* Effect.logInfo("unoWork.computer_delete", {
+          computerId,
+          threadId: deps.caller.threadId,
+          threadTitle: deps.caller.threadTitle,
+        });
+        yield* deps
+          .inboxPost({
+            kind: "agent.done",
+            source: {
+              kind: "agent",
+              id: deps.caller.threadId,
+              name: deps.caller.threadTitle,
+              icon: null,
+            },
+            title: `Deleted temporary computer #${computerId}`,
+            body: `Removed by ${deps.caller.threadTitle}.`,
+            open: { kind: "thread", threadId: deps.caller.threadId },
+            groupKey: null,
+          })
+          .pipe(Effect.orElseSucceed(() => null));
+        return { deleted: true, computerId };
+      }),
   },
 
   // Settings
@@ -5762,6 +5940,7 @@ const WORKER_TOOLS: ReadonlySet<string> = new Set([
   "spark_delete",
   "db_create",
   "computer_create",
+  "computer_delete",
   "computer_cleanup",
   "drive_save",
   "my_computer_run",

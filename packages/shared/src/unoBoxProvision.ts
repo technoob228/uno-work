@@ -51,6 +51,10 @@ export interface UnoBoxLaunchBody {
   readonly assistant?: { readonly name: string; readonly emoji: string; readonly template: string };
   /** Machine class; omitted = the account's effective class (Max: Performance). */
   readonly class?: UnoMachineClass;
+  /** Compute 2.0 instant/temporary VM fields. */
+  readonly mode?: "persistent" | "instant";
+  readonly ephemeral?: boolean;
+  readonly expires_in_s?: number;
 }
 
 export interface UnoBoxPlainCreateBody extends UnoBoxLaunchBody {
@@ -144,6 +148,10 @@ export interface UnoBoxProvisionInput {
     | undefined;
   /** Sent as `class` only when set (the person changed it from the account's own). */
   readonly machineClass?: UnoMachineClass | undefined;
+  /** Mark as a temporary/instant pool machine (hands/sandbox). */
+  readonly temporary?: boolean | undefined;
+  /** Optional hard TTL in seconds for a temporary machine. */
+  readonly expiresInS?: number | undefined;
 }
 
 /** Plain-box fallback: what the console would create from its own "New box" form. */
@@ -188,12 +196,18 @@ function toLaunchBody(input: UnoBoxProvisionInput): UnoBoxLaunchBody {
       ...machineClass,
     };
   }
+  const isTemporary =
+    input.temporary === true || (input.expiresInS !== undefined && input.expiresInS > 0);
   return {
     name: input.name,
     ram_mb: input.ramMb ?? UNO_BOX_DEFAULT_RAM_MB,
     vcpu: input.vcpu ?? UNO_BOX_DEFAULT_VCPU,
     disk_gb: input.diskGb ?? UNO_BOX_DEFAULT_DISK_GB,
     ...machineClass,
+    ...(isTemporary ? { mode: "instant" as const, ephemeral: true } : {}),
+    ...(input.expiresInS !== undefined && input.expiresInS > 0
+      ? { expires_in_s: input.expiresInS }
+      : {}),
   };
 }
 
