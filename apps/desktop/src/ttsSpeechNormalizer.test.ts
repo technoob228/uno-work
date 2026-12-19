@@ -34,12 +34,12 @@ describe("normalizeTextForSpeech", () => {
 
   it("replaces fenced code blocks, long paths, and strips commit hashes", () => {
     const input =
-      "Поправил `/Users/mikhail/uno-project/wt/uno2/apps/web/SummonBar.tsx` (ee54e222b0e):\n```ts\nconst x = 1;\n```\nГотово!";
+      "Поправил `/Users/example/project/wt/uno2/apps/web/SummonBar.tsx` (ee54e222b0e):\n```ts\nconst x = 1;\n```\nГотово!";
     const out = normalizeTextForSpeech(input);
     expect(out).toContain("файл SummonBar tsx");
     expect(out).toContain("фрагмент кода");
     expect(out).not.toContain("const x = 1");
-    expect(out).not.toContain("/Users/mikhail");
+    expect(out).not.toContain("/Users/example");
     expect(out).not.toContain("ee54e222b0e");
   });
 

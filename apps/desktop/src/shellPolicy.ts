@@ -13,14 +13,46 @@
  *
  * @module shellPolicy
  */
+import * as ChildProcess from "node:child_process";
+import * as FS from "node:fs";
 import * as Path from "node:path";
 
 import {
-  isReadOnlyShellCommand,
+  hasUnsafeShellChars,
+  isSafeProjectCwd,
+  isSensitiveShellPath,
+  parseReadOnlyShellCommand,
   shellCommandReadsPrivateFiles,
 } from "@t3tools/shared/jarvisShellPolicy";
 
+export interface AllowedShellSegment {
+  readonly command: string;
+  readonly args: readonly string[];
+}
+
 export type ShellPolicyDecision =
+  | {
+      readonly kind: "allow";
+      /** Parsed command segments ready for direct (no-shell) execution. */
+      readonly segments: readonly AllowedShellSegment[];
+      /** Canonicalized realpath of the execution working directory. */
+      readonly resolvedCwd: string;
+    }
+  | { readonly kind: "confirm-sensitive"; readonly reason: string }
+  | { readonly kind: "confirm-change"; readonly reason: string };
+
+export interface ShellPolicyContext {
+  readonly cwd: string;
+  readonly home: string;
+  /**
+   * Selected project root directory.
+   * For silent execution (`allow`), `cwd` and every path argument must resolve
+   * via `realpath` inside `realpath(projectRoot)`.
+   */
+  readonly projectRoot?: string | null | undefined;
+}
+
+type OwnShellDecision =
   | { readonly kind: "allow" }
   | { readonly kind: "confirm-sensitive"; readonly reason: string }
   | { readonly kind: "confirm-change"; readonly reason: string };
@@ -139,9 +171,14 @@ const SECRET_NAME_RE =
   /(^|\/)(\.env(\..*)?|\.netrc|\.npmrc|\.pypirc|\.git-credentials|credentials(\.json)?|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|known_hosts|authorized_keys|[^/]*\.(pem|key|p12|pfx|kdbx|keychain|keychain-db|ovpn|asc|gpg))$/i;
 const SECRET_WORD_RE = /(secret|token|passw|private[-_]?key|api[-_]?key|keychain|wallet)/i;
 
+function trimAsciiSpaces(value: string): string {
+  return value.replace(/^ +| +$/g, "");
+}
+
 function splitSegments(command: string): string[] | null {
-  const trimmed = command.trim();
-  if (!trimmed || trimmed.length > 600 || trimmed.includes("\0") || /[\r\n]/.test(trimmed)) {
+  if (hasUnsafeShellChars(command)) return null;
+  const trimmed = trimAsciiSpaces(command);
+  if (!trimmed || trimmed.length > 600) {
     return null;
   }
   const segments: string[] = [];
@@ -155,7 +192,6 @@ function splitSegments(command: string): string[] | null {
       current += ch;
       continue;
     }
-    if (ch === "\\") return null;
     if (quote === '"') {
       if (ch === "`" || ch === "$") return null;
       if (ch === '"') quote = null;
@@ -171,7 +207,7 @@ function splitSegments(command: string): string[] | null {
     if (";<>`()${}".includes(ch)) return null;
     if (ch === "|" || ch === "&") {
       if (ch === "&" && next !== "&") return null;
-      const piece = current.trim();
+      const piece = trimAsciiSpaces(current);
       if (!piece) return null;
       segments.push(piece);
       current = "";
@@ -181,7 +217,7 @@ function splitSegments(command: string): string[] | null {
     current += ch;
   }
   if (quote !== null) return null;
-  const tail = current.trim();
+  const tail = trimAsciiSpaces(current);
   if (!tail) return null;
   segments.push(tail);
   return segments.length <= 6 ? segments : null;
@@ -203,7 +239,7 @@ function tokenize(segment: string): string[] {
       has = true;
       continue;
     }
-    if (/\s/.test(ch)) {
+    if (ch === " ") {
       if (has) tokens.push(current);
       current = "";
       has = false;
@@ -270,11 +306,11 @@ function hasRecursiveFlag(cmd: string, args: readonly string[]): boolean {
   return false;
 }
 
-function classifySegment(segment: string, cwd: string, home: string): ShellPolicyDecision {
+function classifySegment(segment: string, cwd: string, home: string): OwnShellDecision {
   const tokens = tokenize(segment);
   const cmd = tokens[0] ?? "";
   const args = tokens.slice(1);
-  const change = (reason: string): ShellPolicyDecision => ({ kind: "confirm-change", reason });
+  const change = (reason: string): OwnShellDecision => ({ kind: "confirm-change", reason });
   if (!/^[a-z0-9._-]+$/i.test(cmd) || !READ_ONLY_COMMANDS.has(cmd)) {
     return change(`\`${cmd || segment}\` can change things on your Mac`);
   }
@@ -371,26 +407,199 @@ function classifySegment(segment: string, cwd: string, home: string): ShellPolic
   return { kind: "allow" };
 }
 
+function safeRealpath(targetPath: string): string | null {
+  try {
+    return FS.realpathSync(targetPath);
+  } catch {
+    return null;
+  }
+}
+
+function safeRealpathDir(targetPath: string): string | null {
+  const resolved = safeRealpath(targetPath);
+  if (!resolved) return null;
+  try {
+    return FS.statSync(resolved).isDirectory() ? resolved : null;
+  } catch {
+    return null;
+  }
+}
+
+function isAllowedRealProjectRoot(realProjectRoot: string, realHome: string): boolean {
+  if (isUnderOrEqual(realHome, realProjectRoot)) return false;
+  if (!isSafeProjectCwd(realProjectRoot)) return false;
+  if (isUnderOrEqual(realProjectRoot, realHome)) {
+    const rel = Path.relative(realHome, realProjectRoot);
+    if (
+      rel.startsWith(`Library${Path.sep}Keychains`) ||
+      rel.startsWith(`Library${Path.sep}Cookies`)
+    ) {
+      return false;
+    }
+    return true;
+  }
+  if (
+    realProjectRoot.startsWith("/Users/") ||
+    realProjectRoot.startsWith("/home/") ||
+    realProjectRoot.startsWith("/private/var/root")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isSensitiveRealTarget(
+  realTarget: string,
+  realProjectRoot: string,
+  realHome: string,
+): boolean {
+  if (!isUnderOrEqual(realTarget, realProjectRoot)) return true;
+  if (SECRET_NAME_RE.test(realTarget)) return true;
+  const relFromProject = Path.relative(realProjectRoot, realTarget);
+  if (relFromProject !== "") {
+    if (
+      relFromProject
+        .split(Path.sep)
+        .some((part) => part.startsWith(".") && part !== "." && part !== "..")
+    ) {
+      return true;
+    }
+    if (SECRET_WORD_RE.test(relFromProject)) return true;
+    if (isSensitiveShellPath(relFromProject, realProjectRoot)) return true;
+  }
+  if (isUnderOrEqual(realTarget, realHome)) {
+    const relFromHome = Path.relative(realHome, realTarget);
+    if (
+      relFromHome
+        .split(Path.sep)
+        .some((part) => part.startsWith(".") && part !== "." && part !== "..")
+    ) {
+      return true;
+    }
+    if (
+      relFromHome.startsWith(`Library${Path.sep}Keychains`) ||
+      relFromHome.startsWith(`Library${Path.sep}Cookies`)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * The main process's verdict. It is this file's own check joined with the pill's
- * shared rule (`@t3tools/shared/jarvisShellPolicy`): whatever the pill would ask a
- * tap for, the main process asks for too, so a page that skips its check gains nothing.
+ * shared rule (`@t3tools/shared/jarvisShellPolicy`) plus disk `realpath` verification
+ * against the selected project root: whatever the pill would ask a tap for, or any
+ * working directory / path argument whose real target escapes or cannot be verified
+ * inside the selected project root, requires user confirmation.
  */
 export function classifyShellCommand(
   command: string,
-  context: { readonly cwd: string; readonly home: string },
+  context: ShellPolicyContext,
 ): ShellPolicyDecision {
   const own = classifyOwn(command, context);
-  if (own.kind !== "allow" || isReadOnlyShellCommand(command, context.cwd)) return own;
-  return shellCommandReadsPrivateFiles(command, context.cwd)
-    ? { kind: "confirm-sensitive", reason: "it reads files in your home folder, settings or keys" }
-    : { kind: "confirm-change", reason: "it is not on the read-only list" };
+  if (own.kind !== "allow") return own;
+  const parsedSegments = parseReadOnlyShellCommand(command, context.cwd);
+  if (!parsedSegments) {
+    return shellCommandReadsPrivateFiles(command, context.cwd)
+      ? {
+          kind: "confirm-sensitive",
+          reason: "it reads files in your home folder, settings or keys",
+        }
+      : { kind: "confirm-change", reason: "it is not on the read-only list" };
+  }
+
+  const rawProjectRoot = context.projectRoot?.trim();
+  if (!rawProjectRoot) {
+    return {
+      kind: "confirm-change",
+      reason: "no project folder is selected",
+    };
+  }
+  const realHome = safeRealpath(context.home) ?? Path.resolve(context.home);
+  const expandedProjectRoot = expandHome(rawProjectRoot, realHome);
+  const realProjectRoot = safeRealpathDir(expandedProjectRoot);
+  if (!realProjectRoot || !isAllowedRealProjectRoot(realProjectRoot, realHome)) {
+    return {
+      kind: "confirm-change",
+      reason: "the selected project folder could not be verified",
+    };
+  }
+
+  const expandedCwd = expandHome(context.cwd.trim(), realHome);
+  const realCwd = safeRealpathDir(expandedCwd);
+  if (!realCwd) {
+    return {
+      kind: "confirm-change",
+      reason: "the working directory does not exist",
+    };
+  }
+  if (!isUnderOrEqual(realCwd, realProjectRoot)) {
+    return {
+      kind: "confirm-change",
+      reason: "the working directory is outside the selected project",
+    };
+  }
+  if (isSensitiveRealTarget(realCwd, realProjectRoot, realHome)) {
+    return {
+      kind: "confirm-sensitive",
+      reason: "the working directory points to a hidden or private folder",
+    };
+  }
+
+  const allowedSegments: AllowedShellSegment[] = [];
+  for (const segment of parsedSegments) {
+    let segmentBase = realCwd;
+    const resolvedArgs = [...segment.args];
+    for (const pathArg of segment.pathArgs) {
+      const tildeExpanded =
+        pathArg.unquoted && (pathArg.raw === "~" || pathArg.raw.startsWith("~/"))
+          ? expandHome(pathArg.raw, realHome)
+          : pathArg.raw;
+      const candidate = Path.resolve(segmentBase, tildeExpanded);
+      const realTarget = safeRealpath(candidate);
+      if (!realTarget) {
+        return {
+          kind: "confirm-change",
+          reason: "a path argument does not exist or could not be resolved",
+        };
+      }
+      if (!isUnderOrEqual(realTarget, realProjectRoot)) {
+        return {
+          kind: "confirm-sensitive",
+          reason: "a path argument resolves outside the selected project folder",
+        };
+      }
+      if (isSensitiveRealTarget(realTarget, realProjectRoot, realHome)) {
+        return {
+          kind: "confirm-sensitive",
+          reason: "a path argument resolves to a hidden or private file",
+        };
+      }
+      if (pathArg.changesSegmentCwd) {
+        const realDir = safeRealpathDir(realTarget);
+        if (!realDir) {
+          return {
+            kind: "confirm-change",
+            reason: "a working directory argument is not a directory",
+          };
+        }
+        segmentBase = realDir;
+      }
+      if (tildeExpanded !== pathArg.raw) {
+        resolvedArgs[pathArg.argIndex] = tildeExpanded;
+      }
+    }
+    allowedSegments.push({ command: segment.command, args: resolvedArgs });
+  }
+
+  return { kind: "allow", segments: allowedSegments, resolvedCwd: realCwd };
 }
 
 function classifyOwn(
   command: string,
   context: { readonly cwd: string; readonly home: string },
-): ShellPolicyDecision {
+): OwnShellDecision {
   const segments = splitSegments(command);
   if (!segments) {
     return {
@@ -398,13 +607,183 @@ function classifyOwn(
       reason: "it uses shell features (redirects, variables, subshells) that can do anything",
     };
   }
-  let sensitive: ShellPolicyDecision | null = null;
+  let sensitive: OwnShellDecision | null = null;
   for (const segment of segments) {
     const decision = classifySegment(segment, context.cwd, context.home);
     if (decision.kind === "confirm-change") return decision;
     if (decision.kind === "confirm-sensitive") sensitive ??= decision;
   }
   return sensitive ?? { kind: "allow" };
+}
+
+export interface RunAllowedShellOptions {
+  readonly cwd: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly timeoutMs: number;
+  readonly maxBufferBytes: number;
+}
+
+export interface RunAllowedShellResult {
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+interface ShellPipelineError extends Error {
+  readonly stdout?: string;
+  readonly stderr?: string;
+  readonly killed?: boolean;
+  readonly code?: number | string | null;
+}
+
+/**
+ * Executes policy-approved parsed command segments directly without invoking a shell
+ * (`shell: false`). Single commands run directly; multi-segment pipes are wired in Node.
+ */
+export function runAllowedShellSegments(
+  segments: readonly AllowedShellSegment[],
+  options: RunAllowedShellOptions,
+): Promise<RunAllowedShellResult> {
+  if (segments.length === 0) {
+    return Promise.reject(new Error("Empty shell command."));
+  }
+  return new Promise<RunAllowedShellResult>((resolve, reject) => {
+    const children: ChildProcess.ChildProcess[] = [];
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let settled = false;
+    let timedOut = false;
+    let maxBufferExceeded = false;
+    let spawnError: NodeJS.ErrnoException | null = null;
+    const exits: Array<{ code: number | null; signal: NodeJS.Signals | null } | undefined> =
+      Array.from({ length: segments.length });
+    let remaining = segments.length;
+
+    const killAll = (): void => {
+      for (const child of children) {
+        if (child.exitCode === null && child.signalCode === null && !child.killed) {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // ignore kill errors on already-exited processes
+          }
+        }
+      }
+    };
+
+    const fail = (message: string, extra?: Partial<ShellPipelineError>): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      killAll();
+      const err = Object.assign(new Error(message), {
+        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+        stderr: Buffer.concat(stderrChunks).toString("utf8"),
+        ...extra,
+      }) as ShellPipelineError;
+      reject(err);
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      fail("Command timed out.", { killed: true });
+    }, options.timeoutMs);
+
+    const finishOne = (): void => {
+      remaining -= 1;
+      if (remaining > 0 || settled) return;
+      clearTimeout(timer);
+      if (timedOut || maxBufferExceeded) return;
+      const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+      const stderr = Buffer.concat(stderrChunks).toString("utf8");
+      if (spawnError) {
+        fail(spawnError.message, { code: spawnError.code ?? 1 });
+        return;
+      }
+      const lastExit = exits[segments.length - 1];
+      if (!lastExit || lastExit.code !== 0) {
+        const msg =
+          stderr.trim() ||
+          `Command exited with code ${lastExit?.code ?? lastExit?.signal ?? "unknown"}.`;
+        fail(msg, { code: lastExit?.code ?? lastExit?.signal ?? 1 });
+        return;
+      }
+      settled = true;
+      resolve({ stdout, stderr });
+    };
+
+    for (let i = 0; i < segments.length; i += 1) {
+      const seg = segments[i]!;
+      let child: ChildProcess.ChildProcess;
+      try {
+        child = ChildProcess.spawn(seg.command, [...seg.args], {
+          cwd: options.cwd,
+          env: options.env,
+          stdio: [i === 0 ? "ignore" : "pipe", "pipe", "pipe"],
+          shell: false,
+        });
+      } catch (error) {
+        fail(error instanceof Error ? error.message : String(error));
+        return;
+      }
+      children.push(child);
+
+      let done = false;
+      const markDone = (code: number | null, signal: NodeJS.Signals | null): void => {
+        if (done) return;
+        done = true;
+        exits[i] = { code, signal };
+        finishOne();
+      };
+
+      child.once("error", (err: NodeJS.ErrnoException) => {
+        spawnError ??= err;
+        markDone(null, null);
+      });
+      child.once("close", (code, signal) => {
+        markDone(code, signal);
+      });
+
+      child.stderr?.on("data", (chunk: Buffer) => {
+        if (settled) return;
+        stderrBytes += chunk.length;
+        if (stderrBytes > options.maxBufferBytes) {
+          maxBufferExceeded = true;
+          fail("Command stderr maxBuffer length exceeded.");
+          return;
+        }
+        stderrChunks.push(chunk);
+      });
+
+      if (i === segments.length - 1) {
+        child.stdout?.on("data", (chunk: Buffer) => {
+          if (settled) return;
+          stdoutBytes += chunk.length;
+          if (stdoutBytes > options.maxBufferBytes) {
+            maxBufferExceeded = true;
+            fail("Command stdout maxBuffer length exceeded.");
+            return;
+          }
+          stdoutChunks.push(chunk);
+        });
+      }
+    }
+
+    for (let i = 0; i < children.length - 1; i += 1) {
+      const upstream = children[i]!;
+      const downstream = children[i + 1]!;
+      if (upstream.stdout && downstream.stdin) {
+        downstream.stdin.on("error", () => {
+          // EPIPE when downstream closes early (e.g. `head -n 3`) is expected.
+        });
+        upstream.stdout.on("error", () => {
+          // ignore pipe teardown errors
+        });
+        upstream.stdout.pipe(downstream.stdin);
+      }
+    }
+  });
 }
 
 const PASS_THROUGH_ENV = [

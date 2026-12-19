@@ -31,7 +31,12 @@ import type {
   DesktopFrontmostAppInfo,
 } from "@t3tools/contracts";
 
-import { buildShellEnv, classifyShellCommand, type ShellPolicyDecision } from "./shellPolicy.ts";
+import {
+  buildShellEnv,
+  classifyShellCommand,
+  runAllowedShellSegments,
+  type ShellPolicyDecision,
+} from "./shellPolicy.ts";
 
 const execFileAsync = promisify(ChildProcess.execFile);
 
@@ -152,6 +157,8 @@ export interface MacosComputerActionsController {
     options?: {
       readonly fallbackAppName?: string | null | undefined;
       readonly userConfirmed?: boolean;
+      /** Trusted selected project root directory for `run_shell` containment. */
+      readonly projectRoot?: string | null | undefined;
     },
   ) => Promise<DesktopComputerActionResult>;
   clearAnnotations: () => void;
@@ -303,21 +310,41 @@ function showGlassAnnotationOverlay(rect: TargetRect, label: string): BrowserWin
   }
 }
 
-function resolveShellCwd(rawCwd?: string): string {
-  const home = OS.homedir();
+function expandTildePath(rawPath: string, home: string): string {
+  if (rawPath === "~") return home;
+  if (rawPath.startsWith("~/")) return Path.join(home, rawPath.slice(2));
+  return rawPath;
+}
+
+function resolveRequestedShellCwd(
+  rawCwd: string | undefined,
+  projectRoot: string | null | undefined,
+  home: string,
+): string {
+  const baseProject = projectRoot?.trim() ? expandTildePath(projectRoot.trim(), home) : null;
   const trimmed = rawCwd?.trim();
-  if (!trimmed) return home;
-  const expanded = trimmed.startsWith("~/")
-    ? Path.join(home, trimmed.slice(2))
-    : trimmed === "~"
-      ? home
-      : trimmed;
-  try {
-    if (FS.existsSync(expanded) && FS.statSync(expanded).isDirectory()) {
-      return expanded;
+  if (!trimmed) return baseProject ?? home;
+  const expanded = expandTildePath(trimmed, home);
+  return Path.isAbsolute(expanded) ? expanded : Path.resolve(baseProject ?? home, expanded);
+}
+
+function resolveConfirmedShellCwd(
+  requestedCwd: string,
+  projectRoot: string | null | undefined,
+  home: string,
+): string {
+  for (const candidate of [
+    requestedCwd,
+    projectRoot?.trim() ? expandTildePath(projectRoot.trim(), home) : null,
+  ]) {
+    if (!candidate) continue;
+    try {
+      if (FS.existsSync(candidate) && FS.statSync(candidate).isDirectory()) {
+        return FS.realpathSync(candidate);
+      }
+    } catch {
+      // try next fallback
     }
-  } catch {
-    // fallback to home
   }
   return home;
 }
@@ -350,6 +377,8 @@ export function createMacosComputerActionsController(options?: {
   readonly log?: (message: string, details?: Record<string, unknown>) => void;
   /** Overrides the native confirmation (tests). */
   readonly confirmShell?: typeof confirmShellCommandNatively;
+  /** Returns the trusted selected project root directory for silent `run_shell` checks. */
+  readonly getProjectRoot?: () => string | null | undefined;
 }): MacosComputerActionsController {
   let activeCancelToken: { cancelled: boolean } | null = null;
   let activeOverlay: BrowserWindow | null = null;
@@ -814,6 +843,8 @@ export function createMacosComputerActionsController(options?: {
       readonly fallbackAppName?: string | null | undefined;
       /** The person already tapped Run in the pill for this command (checked by the caller). */
       readonly userConfirmed?: boolean;
+      /** Trusted selected project root directory for `run_shell` containment. */
+      readonly projectRoot?: string | null | undefined;
     },
   ): Promise<DesktopComputerActionResult> {
     if (process.platform !== "darwin") {
@@ -917,19 +948,28 @@ export function createMacosComputerActionsController(options?: {
     }
 
     if (action.type === "run_shell") {
-      const command = action.command.trim();
+      const rawCommand = action.command;
+      const command = rawCommand.trim();
       if (!command) {
         return { ok: false, reason: "failed", message: "Empty shell command." };
       }
-      const cwd = resolveShellCwd(action.cwd);
-      // The page already checked, but the main process does not take its word for it.
-      const decision = classifyShellCommand(command, { cwd, home: OS.homedir() });
+      const home = OS.homedir();
+      const projectRoot = execOptions?.projectRoot ?? options?.getProjectRoot?.() ?? null;
+      const requestedCwd = resolveRequestedShellCwd(action.cwd, projectRoot, home);
+      // Pass the raw command (before JS `.trim()`) and trusted projectRoot so Unicode
+      // whitespace, symlink escapes, and out-of-project cwds cannot slip past policy.
+      const decision = classifyShellCommand(rawCommand, {
+        cwd: requestedCwd,
+        home,
+        projectRoot,
+      });
       if (decision.kind !== "allow" && execOptions?.userConfirmed === true) {
         // One confirmation, not two: the person tapped Run in the pill for this command.
         options?.log?.("[desktop] run_shell approved in the pill", { kind: decision.kind });
       } else if (decision.kind !== "allow") {
         const confirm = options?.confirmShell ?? confirmShellCommandNatively;
-        const approved = await confirm({ command, cwd, decision }).catch(() => false);
+        const displayCwd = resolveConfirmedShellCwd(requestedCwd, projectRoot, home);
+        const approved = await confirm({ command, cwd: displayCwd, decision }).catch(() => false);
         options?.log?.("[desktop] run_shell needs approval", {
           kind: decision.kind,
           approved,
@@ -943,13 +983,23 @@ export function createMacosComputerActionsController(options?: {
         }
       }
       try {
-        // No rc files, no app tokens: PATH and the basics only.
-        const { stdout, stderr } = await execFileAsync("/bin/zsh", ["-f", "-c", command], {
-          cwd,
-          timeout: SHELL_TIMEOUT_MS,
-          maxBuffer: SHELL_MAX_BUFFER_BYTES,
-          env: buildShellEnv(process.env),
-        });
+        // Unconfirmed read-only commands run directly with already-parsed argv (no shell).
+        // User-confirmed commands may use arbitrary shell syntax, so they use `zsh -f -c`.
+        const env = buildShellEnv(process.env);
+        const { stdout, stderr } =
+          decision.kind === "allow"
+            ? await runAllowedShellSegments(decision.segments, {
+                cwd: decision.resolvedCwd,
+                timeoutMs: SHELL_TIMEOUT_MS,
+                maxBufferBytes: SHELL_MAX_BUFFER_BYTES,
+                env,
+              })
+            : await execFileAsync("/bin/zsh", ["-f", "-c", command], {
+                cwd: resolveConfirmedShellCwd(requestedCwd, projectRoot, home),
+                timeout: SHELL_TIMEOUT_MS,
+                maxBuffer: SHELL_MAX_BUFFER_BYTES,
+                env,
+              });
         const combined = [stdout.trim(), stderr.trim()].filter(Boolean).join("\n").trim();
         const trimmedOutput =
           combined.length > SHELL_MAX_OUTPUT_CHARS
