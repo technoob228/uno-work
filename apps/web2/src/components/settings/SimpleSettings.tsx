@@ -15,25 +15,18 @@ import {
   LockIcon,
   ShieldCheckIcon,
 } from "lucide-react";
-import type { DesktopUno2PendingSwitch } from "@t3tools/contracts";
-import { parseScopedThreadKey } from "@t3tools/client-runtime";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { DesktopUno2State } from "@t3tools/contracts";
+import { readPrimaryEnvironmentDescriptor } from "../../environments/primary";
+import { selectEnvironmentState, useStore } from "../../store";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { useAssistantChannels } from "../../assistant/useAssistantChannels";
 import { setDevMode, useDevMode } from "../../devMode";
 import { isElectron } from "../../env";
-import { readPrimaryEnvironmentDescriptor } from "../../environments/primary";
 import { resolveFeatureFlag } from "../../featureFlags";
 import { useActiveMachine } from "../../hooks/useActiveMachine";
 import { useFeatureFlag, useFeatureFlagOverrides } from "../../hooks/useFeatureFlags";
 import { useMachineRows } from "../../hooks/useMachineRows";
-import { useOutboxStore } from "../../outbox/outboxStore";
-import {
-  claimQueuedMessages,
-  QUEUED_MESSAGE_HOLD_AFTER_MS,
-  useQueuedMessageStore,
-} from "../../queuedMessageStore";
-import { selectEnvironmentState, useStore } from "../../store";
 import { isWebApp } from "../../webMode";
 import { ConnectChannelDialog, type ConnectChannel } from "../assistant/ConnectChannelDialog";
 import { useTeamShown } from "../assistants/useAssistantTeam";
@@ -358,58 +351,76 @@ export function ComputerSettings() {
 
 // ── Developer ────────────────────────────────────────────────────────
 
-function collectLocalBusyThreadIds(): string[] {
-  const primaryEnvironmentId = readPrimaryEnvironmentDescriptor()?.environmentId ?? null;
-  const ids = new Set<string>();
-  const now = Date.now();
+function RestartNotice({restart}: {restart: () => void}) {
+  const count = useStore((state) => {
+    const id = readPrimaryEnvironmentDescriptor()?.environmentId;
+    if (!id) return 0;
+    const sessions = selectEnvironmentState(state,id).threadSessionById;
+    return Object.values(sessions).filter((session) => session &&
+      (session.orchestrationStatus === "running" || session.orchestrationStatus === "starting" || session.activeTurnId)
+    ).length;
+  });
+  return (
+    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div>
+        Restart Uno Work to apply
+        {count > 0 ? <p className="text-muted-foreground">
+          {count === 1 ? "1 chat is working — restarting stops it, like quitting" : `${count} chats are working — restarting stops them, like quitting`}
+        </p> : null}
+      </div>
+      <Button size="xs" variant="outline" onClick={restart} data-testid="uno2-restart">Restart now</Button>
+    </div>
+  );
+}
 
-  if (primaryEnvironmentId) {
-    const envState = selectEnvironmentState(useStore.getState(), primaryEnvironmentId);
-    for (const [threadId, session] of Object.entries(envState.threadSessionById)) {
-      if (
-        session &&
-        (session.orchestrationStatus === "running" ||
-          session.orchestrationStatus === "starting" ||
-          Boolean(session.activeTurnId))
-      ) {
-        ids.add(threadId);
+function BackToClassicRow() {
+  const bridge = typeof window === "undefined" ? undefined : window.desktopBridge?.uno2;
+  const [state,setState] = useState<DesktopUno2State | null>(null);
+  const [saving,setSaving] = useState(false);
+  const [error,setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!bridge) return;
+    let cancelled = false;
+    void (async () => {
+      const next = await bridge.getState();
+      if (!cancelled) setState(next);
+    })().catch(() => { if (!cancelled) setState(null); });
+    return () => { cancelled = true; };
+  }, [bridge]);
+  if (!bridge || !state) return null;
+  const save = async (enabled:boolean) => {
+    setSaving(true);
+    setError(null);
+    try {
+      setState(await bridge.setEnabled(enabled));
+    } catch {
+      setError("Could not save the change. Check your access and try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <SettingsRow
+      title="Back to classic Uno Work"
+      description="Your chats, projects and settings stay available."
+      control={
+        <Button size="xs" variant="outline" disabled={saving}
+          onClick={() => void save(!state.enabled)} data-testid="uno2-back-to-classic">
+          {state.enabled ? "Switch back" : "Cancel"}
+        </Button>
       }
-    }
-  }
-
-  for (const entry of useOutboxStore.getState().entries) {
-    if (entry.status !== "waiting" && entry.status !== "sending") continue;
-    if (primaryEnvironmentId && entry.environmentId !== primaryEnvironmentId) continue;
-    ids.add(entry.threadId);
-  }
-
-  for (const [threadKey, queue] of Object.entries(
-    useQueuedMessageStore.getState().queuesByThreadKey,
-  )) {
-    if (queue.length === 0) continue;
-    const ref = parseScopedThreadKey(threadKey);
-    if (primaryEnvironmentId && ref && ref.environmentId !== primaryEnvironmentId) continue;
-    const hasPending = queue.some((msg) => {
-      if (msg.hold) return false;
-      const createdAt = Date.parse(msg.createdAt);
-      return !Number.isFinite(createdAt) || now - createdAt < QUEUED_MESSAGE_HOLD_AFTER_MS;
-    });
-    if (hasPending) {
-      ids.add(ref ? ref.threadId : threadKey);
-    }
-  }
-
-  return Array.from(ids);
+    >
+      {state.restartRequired && !saving ? (
+        <RestartNotice restart={() => void bridge.restart().catch(() => setError("Could not restart Uno Work."))} />
+      ) : null}
+      {error || state.lastError ? <p role="alert" className="mt-2 text-xs text-destructive">{error ?? state.lastError}</p> : null}
+    </SettingsRow>
+  );
 }
 
 export function DeveloperSettings() {
   const navigate = useNavigate();
   const devMode = useDevMode();
-  const [switchingBack, setSwitchingBack] = useState(false);
-  const [blockedChats, setBlockedChats] = useState<number | null>(null);
-  const [pendingSwitch, setPendingSwitch] = useState<DesktopUno2PendingSwitch | null>(null);
-  const [switchError, setSwitchError] = useState<string | null>(null);
-  const claimedReleasesRef = useRef<Array<() => void>>([]);
   const { environmentId } = useActiveMachine();
   const rows = useMachineRows();
   const flagOverrides = useFeatureFlagOverrides();
@@ -422,203 +433,10 @@ export function DeveloperSettings() {
       mode: "classic",
     });
   }, [environmentId, flagOverrides, rows]);
-  const desktopUno2 = typeof window !== "undefined" ? window.desktopBridge?.uno2 : undefined;
-
-  const releaseClaimedQueues = () => {
-    for (const release of claimedReleasesRef.current.splice(0)) {
-      release();
-    }
-  };
-
-  const holdQueuedSendsDuringSwitch = () => {
-    releaseClaimedQueues();
-    const keys = Object.keys(useQueuedMessageStore.getState().queuesByThreadKey);
-    for (const key of keys) {
-      claimedReleasesRef.current.push(claimQueuedMessages(key));
-    }
-  };
-
-  useEffect(() => {
-    return () => {
-      releaseClaimedQueues();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!desktopUno2) return;
-    let cancelled = false;
-    void desktopUno2
-      .getState?.()
-      .then((state) => {
-        if (cancelled || !state) return;
-        setPendingSwitch(state.pendingSwitch ?? null);
-        setSwitchingBack(state.switching === true);
-        setSwitchError(state.lastError ?? null);
-      })
-      .catch(() => undefined);
-    const unsub = desktopUno2.onStateChanged?.((nextState) => {
-      if (cancelled) return;
-      setPendingSwitch(nextState.pendingSwitch ?? null);
-      setSwitchingBack(nextState.switching === true);
-      setSwitchError(nextState.lastError ?? null);
-      if (nextState.pendingSwitch || nextState.switching) {
-        setBlockedChats(null);
-      }
-      if (!nextState.switching) {
-        releaseClaimedQueues();
-      }
-    });
-    return () => {
-      cancelled = true;
-      unsub?.();
-    };
-  }, [desktopUno2]);
-
-  const handleBackToClassic = async (when: "immediate" | "wait") => {
-    if (switchingBack || !desktopUno2) return;
-    setSwitchError(null);
-    const clientBusyThreadIds = collectLocalBusyThreadIds();
-
-    if (desktopUno2.requestSwitch) {
-      if (when === "immediate") {
-        setSwitchingBack(true);
-        holdQueuedSendsDuringSwitch();
-      }
-      try {
-        const result = await desktopUno2.requestSwitch(false, {
-          when,
-          clientBusyThreadIds,
-        });
-        if (result.blockedReason === "active-chats" && (result.activeChats ?? 0) > 0) {
-          releaseClaimedQueues();
-          setSwitchingBack(false);
-          if (result.waiting) {
-            setBlockedChats(null);
-            setPendingSwitch({
-              targetEnabled: false,
-              activeChats: result.activeChats ?? 1,
-            });
-          } else {
-            setBlockedChats(result.activeChats ?? 1);
-          }
-          return;
-        }
-        setBlockedChats(null);
-        if (result.error) {
-          setSwitchError(result.error);
-        }
-        if (!result.switched) {
-          releaseClaimedQueues();
-          setSwitchingBack(false);
-        }
-      } catch (error) {
-        releaseClaimedQueues();
-        setSwitchingBack(false);
-        setSwitchError(error instanceof Error ? error.message : "Could not switch back to classic Uno Work.");
-      }
-      return;
-    }
-
-    setSwitchingBack(true);
-    holdQueuedSendsDuringSwitch();
-    try {
-      const stillEnabled = await desktopUno2.setEnabled(false);
-      if (stillEnabled) {
-        releaseClaimedQueues();
-        setSwitchingBack(false);
-      }
-    } catch {
-      releaseClaimedQueues();
-      setSwitchingBack(false);
-    }
-  };
-
-  const handleCancelBackToClassic = async () => {
-    setBlockedChats(null);
-    setPendingSwitch(null);
-    releaseClaimedQueues();
-    await desktopUno2?.cancelPendingSwitch?.().catch(() => undefined);
-  };
-
   return (
     <SettingsPageContainer>
       <SettingsSection title="Developer">
-        {desktopUno2 ? (
-          <SettingsRow
-            title="Back to classic Uno Work"
-            description="Return to the classic Uno Work interface without losing any chats, projects, or settings."
-            control={
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={switchingBack || pendingSwitch !== null}
-                onClick={() => void handleBackToClassic("immediate")}
-                data-testid="uno2-back-to-classic"
-              >
-                Switch back
-              </Button>
-            }
-          >
-            {blockedChats !== null ? (
-              <div
-                className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-foreground"
-                data-testid="uno2-switch-busy-prompt"
-              >
-                <span>
-                  {blockedChats === 1
-                    ? "1 chat is working. Switching will stop it."
-                    : `${blockedChats} chats are working. Switching will stop them.`}
-                </span>
-                <div className="flex items-center gap-2">
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => void handleBackToClassic("wait")}
-                    data-testid="uno2-switch-when-done"
-                  >
-                    Switch when they finish
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => void handleCancelBackToClassic()}
-                    data-testid="uno2-switch-cancel"
-                  >
-                    Cancel
-                  </Button>
-                </div>
-              </div>
-            ) : null}
-            {pendingSwitch ? (
-              <div
-                className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-foreground"
-                data-testid="uno2-switch-waiting"
-              >
-                <span>
-                  {pendingSwitch.activeChats === 1
-                    ? "Waiting for 1 chat to finish before switching…"
-                    : `Waiting for ${pendingSwitch.activeChats} chats to finish before switching…`}
-                </span>
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => void handleCancelBackToClassic()}
-                  data-testid="uno2-switch-cancel-waiting"
-                >
-                  Cancel
-                </Button>
-              </div>
-            ) : null}
-            {switchError ? (
-              <div
-                className="mt-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-                data-testid="uno2-switch-error"
-              >
-                {switchError}
-              </div>
-            ) : null}
-          </SettingsRow>
-        ) : null}
+        <BackToClassicRow />
         <SettingsRow
           title="Dev mode"
           description="Adds Developer tools to Settings (credentials, extensions, Labs, remote access, each machine's raw pages) and developer bits elsewhere: git and diff tools in chats, every model and agent in the picker, more chat actions. Everyday settings are the same with it on or off."

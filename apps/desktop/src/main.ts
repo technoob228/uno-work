@@ -86,11 +86,7 @@ import {
 import { DesktopSshEnvironmentBridge, resolveRemoteT3CliPackageSpec } from "./sshEnvironment.ts";
 import { createStageLocalSecretCodec } from "./stageLocalVault.ts";
 import { syncShellEnvironment } from "./syncShellEnvironment.ts";
-import {
-  waitForBackendInstanceReady,
-  waitForBackendStartupReady,
-} from "./backendStartupReadiness.ts";
-import { isChildProcessExited, stopChildProcessAndWaitForExit } from "./backendProcessStop.ts";
+import { waitForBackendStartupReady } from "./backendStartupReadiness.ts";
 import {
   fetchLatestUnoCodeReleaseVersion,
   getDefaultBinaryPath as getUnoCodeBinaryPath,
@@ -166,17 +162,12 @@ import {
 } from "./summonWindow.ts";
 import {
   flushWindowsBeforeQuit,
-  flushWindowsBeforeSwitch,
   isLiveFlushableWindow,
   QUIT_DRAFT_FLUSH_TIMEOUT_MS,
-  SWITCH_DRAFT_FLUSH_TIMEOUT_MS,
 } from "./quitDraftFlush.ts";
 import { UNO2_RUNTIME_IPC_HANDLE_CHANNELS, UNO2_RUNTIME_IPC_ON_CHANNELS } from "./uno2Channels.ts";
 import {
-  configureUno2Switch,
-  createUno2BackendSwitcher,
-  createUno2EligibilityChecker,
-  createUno2RuntimeGate,
+  createUno2Switch,
   isMainWindowTopFrameSender,
   resolveDesktopBackendEntry,
   resolveDesktopMainWindowUrl,
@@ -184,23 +175,15 @@ import {
   resolveDesktopSummonBaseUrl,
   resolveUno2DisplayNameOverride,
   selectDesktopStaticRoot,
-  type Uno2BackendSwitcher,
-  UNO2_ACK_FIRST_ENABLE_CHANNEL,
-  UNO2_CANCEL_PENDING_SWITCH_CHANNEL,
-  UNO2_CHANGED_CHANNEL,
   UNO2_COLD_START_TIMEOUT_MS,
-  UNO2_GET_ELIGIBILITY_CHANNEL,
-  UNO2_GET_ENABLED_CHANNEL,
-  UNO2_GET_STATE_CHANNEL,
-  UNO2_REQUEST_SWITCH_CHANNEL,
-  UNO2_SET_ENABLED_CHANNEL,
-  UNO2_STATE_CHANGED_CHANNEL,
 } from "./uno2Switch.ts";
 import {
-  mergeActiveWorkThreadIds,
-  probeClientBusyThreadsFromWindows,
-  queryBackendActiveWork,
-} from "./uno2WorkProbe.ts";
+  UNO2_ACK_FIRST_ENABLE_CHANNEL,
+  UNO2_GET_ELIGIBILITY_CHANNEL,
+  UNO2_GET_STATE_CHANNEL,
+  UNO2_RESTART_CHANNEL,
+  UNO2_SET_ENABLED_CHANNEL,
+} from "./uno2Channels.ts";
 
 syncShellEnvironment();
 
@@ -302,6 +285,7 @@ const isDevelopment = Boolean(process.env.VITE_DEV_SERVER_URL);
 // Chromium profile and ids (desktopFlavor.ts). Read before anything touches
 // a path. Packaged: the app's own package.json; dev: the repo root's.
 const DESKTOP_FLAVOR = resolveDesktopFlavor({
+  isPackaged: app.isPackaged,
   envValue: process.env[DESKTOP_FLAVOR_ENV],
   packageJsonRaw: (() => {
     try {
@@ -332,80 +316,82 @@ const BACKEND_STATE_DB_PATH = Path.join(
 );
 const DESKTOP_SETTINGS_PATH = Path.join(STATE_DIR, "desktop-settings.json");
 function resolveMainWindowTargetUrl(): string {
-  const state = uno2Runtime.getState();
   return resolveDesktopMainWindowUrl({
     isDevelopment,
-    uno2Enabled: state.enabled,
-    firstEnablePending: state.firstEnablePending,
+    uno2Enabled: uno2Switch.running,
+    firstEnablePending: uno2Switch.firstEnablePending(),
     backendHttpUrl,
     devServerUrl: isDevelopment ? resolveDesktopDevServerUrl() : undefined,
     devServerUrl2: process.env.VITE_DEV_SERVER_URL_2?.trim(),
   });
 }
 
-function reloadMainWindowForUno2Switch(): void {
-  const win = getNonSummonWindow();
-  if (!win || win.isDestroyed()) return;
-  const targetUrl = resolveMainWindowTargetUrl();
-  if (!targetUrl) return;
-  void win.loadURL(targetUrl).catch((error) => {
-    console.error("[desktop] failed to reload main window after Uno 2.0 switch", {
-      targetUrl,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  });
+let uno2Switch: ReturnType<typeof createUno2Switch>;
+let unoAccount: UnoAccountService;
+let signingOut: Promise<unknown> | undefined;
+let uno2Lifetime: AbortController | undefined;
+let launchTimer: ReturnType<typeof setTimeout> | undefined;
+let summon: SummonController | null = null;
+function getSummonController(): SummonController | null {
+  if (!uno2Lifetime || isQuitting) return null;
+  return (summon ??= createSummonController({
+    preloadPath: Path.join(__dirname, "preload.cjs"),
+    getAppBaseUrl: () =>
+      resolveDesktopSummonBaseUrl({
+        isDevelopment,
+        uno2Enabled: true,
+        backendHttpUrl,
+        devServerUrl: isDevelopment ? resolveDesktopDevServerUrl() : undefined,
+        devServerUrl2: process.env.VITE_DEV_SERVER_URL_2?.trim(),
+      }),
+    getMainWindow: () => getNonSummonWindow(),
+    revealMainWindow: (win) => revealWindow(win),
+    openSettingsInMainWindow: (section) => {
+      dispatchMenuAction(section === "keyboard" ? "open-settings:keyboard" : "open-settings");
+    },
+    getAppDisplayName: () => APP_DISPLAY_NAME,
+    isQuitting: () => isQuitting,
+    getInitialConfig: () => readSummonShortcutsConfig(SUMMON_SHORTCUTS_PATH),
+    persistConfig: (next) => writeSummonShortcutsConfig(SUMMON_SHORTCUTS_PATH, next),
+    appBaseDir: __dirname,
+    isLocalBotsMode: () =>
+      DESKTOP_FLAVOR === "stage" && Boolean(process.env.UNO_WORK_LOCAL_BOTS_URL?.trim()),
+    disableGlobalHotkeys: isDevelopment && process.env.UNO_WORK_DEV_NO_GLOBAL_HOTKEYS === "1",
+    listRegisteredProjectRoots: () => readRegisteredProjectRoots(BACKEND_STATE_DB_PATH),
+    log: (message, details) => console.info(message, details ?? {}),
+  }));
 }
 
-const uno2Switch = configureUno2Switch(DESKTOP_SETTINGS_PATH);
-let syncUno2RuntimeIpcHandlers: (enabled: boolean) => void = () => undefined;
-let uno2BackendSwitcher: Uno2BackendSwitcher | null = null;
-const uno2Runtime = createUno2RuntimeGate<SummonController>({
-  switchController: uno2Switch,
-  createSummonController: () =>
-    createSummonController({
-      preloadPath: Path.join(__dirname, "preload.cjs"),
-      getAppBaseUrl: () =>
-        resolveDesktopSummonBaseUrl({
-          isDevelopment,
-          uno2Enabled: uno2Switch.isUno2Enabled(),
-          backendHttpUrl,
-          devServerUrl: isDevelopment ? resolveDesktopDevServerUrl() : undefined,
-          devServerUrl2: process.env.VITE_DEV_SERVER_URL_2?.trim(),
-        }),
-      getMainWindow: () => getNonSummonWindow(),
-      revealMainWindow: (win) => revealWindow(win),
-      openSettingsInMainWindow: (section) => {
-        dispatchMenuAction(section === "keyboard" ? "open-settings:keyboard" : "open-settings");
-      },
-      getAppDisplayName: () => APP_DISPLAY_NAME,
-      isQuitting: () => isQuitting,
-      getInitialConfig: () => readSummonShortcutsConfig(SUMMON_SHORTCUTS_PATH),
-      persistConfig: (next) => writeSummonShortcutsConfig(SUMMON_SHORTCUTS_PATH, next),
-      appBaseDir: __dirname,
-      isLocalBotsMode: () =>
-        DESKTOP_FLAVOR === "stage" && Boolean(process.env.UNO_WORK_LOCAL_BOTS_URL?.trim()),
-      disableGlobalHotkeys: isDevelopment && process.env.UNO_WORK_DEV_NO_GLOBAL_HOTKEYS === "1",
-      listRegisteredProjectRoots: () => readRegisteredProjectRoots(BACKEND_STATE_DB_PATH),
-      log: (message, details) => console.info(message, details ?? {}),
-    }),
-  applyAutoplaySwitch: () => {
-    // Allow Quick Bar streaming voice replies (Web Audio PCM) after global hotkeys or Settings preview.
-    app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
-  },
-  setMediaPermissionHandlers: (enabled) => applyUno2MediaPermissionHandlers(enabled),
-  flushUnsavedDrafts: () => flushUnsavedDraftsBeforeQuit(),
-  onRuntimeStateChange: (enabled) => {
-    syncUno2RuntimeIpcHandlers(enabled);
-  },
-  deferSummonWarmUpOnSwitch: true,
-  getBackendThreadpoolSize: () => process.env.UV_THREADPOOL_SIZE ?? "16",
-  canEnableBeforeReconcile: () =>
-    isUno2ForceAllowedByEnv(process.env, {
-      isPackaged: app.isPackaged,
-      flavor: DESKTOP_FLAVOR,
-    }) ||
-    (FS.existsSync(UNO_ACCOUNT_PATH) && uno2Switch.hasNonExpiredEligibilityGrant()),
-});
+function disableUno2(): void {
+  clearTimeout(launchTimer);
+  launchTimer = undefined;
+  const lifetime = uno2Lifetime;
+  uno2Lifetime = undefined;
+  lifetime?.abort();
+  for (const channel of UNO2_RUNTIME_IPC_HANDLE_CHANNELS) ipcMain.removeHandler(channel);
+  for (const channel of UNO2_RUNTIME_IPC_ON_CHANNELS) ipcMain.removeAllListeners(channel);
+  applyUno2MediaPermissionHandlers(false);
+  summon?.dispose();
+  summon = null;
+}
+
+let restartRequested = false;
+function restartForMode(safe: boolean): void {
+  if (restartRequested || isQuitting) return;
+  restartRequested = true;
+  const args = process.argv.slice(1).filter((arg) => arg !== "--uno2-safe");
+  if (safe) args.push("--uno2-safe");
+  app.once("will-quit", () => app.relaunch({ args }));
+  app.quit();
+}
+
+function failUno2Launch(reason: string): void {
+  if (isQuitting || !uno2Lifetime) return;
+  uno2Switch.fail(reason);
+  disableUno2();
+  restartForMode(true);
+}
+
 const CLIENT_SETTINGS_PATH = Path.join(STATE_DIR, "client-settings.json");
 const SAVED_ENVIRONMENT_REGISTRY_PATH = Path.join(STATE_DIR, "saved-environments.json");
 const BROWSER_CREDENTIALS_PATH = Path.join(STATE_DIR, "browser-credentials.json");
@@ -525,20 +511,7 @@ type LinuxDesktopNamedApp = Electron.App & {
 };
 
 let mainWindow: BrowserWindow | null = null;
-interface ActiveBackendInstance {
-  readonly id: number;
-  readonly child: ChildProcess.ChildProcess;
-  readonly uno2: boolean;
-  readonly listeningDetector: ServerListeningDetector;
-  readonly exited: Promise<void>;
-  readonly markExited: () => void;
-}
-
 let backendProcess: ChildProcess.ChildProcess | null = null;
-let activeBackendInstance: ActiveBackendInstance | null = null;
-let nextBackendInstanceId = 1;
-let runningBackendIsUno2 = false;
-let coldStartUno2InProgress = false;
 let backendPort = 0;
 let backendBindHost = DESKTOP_LOOPBACK_HOST;
 let backendBootstrapToken = "";
@@ -663,6 +636,7 @@ function configureDevRemoteDebugging(): void {
 
 function backendChildEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
+  if (uno2Switch.running) env.UV_THREADPOOL_SIZE ??= "16";
   delete env.T3CODE_PORT;
   delete env.T3CODE_MODE;
   delete env.T3CODE_NO_BROWSER;
@@ -907,121 +881,40 @@ function cancelBackendReadinessWait(): void {
   backendReadinessAbortController = null;
 }
 
-async function verifyBackendFlavorHtml(baseUrl: string, expectUno2: boolean): Promise<boolean> {
-  if (isDevelopment) {
-    return true;
-  }
-  try {
-    const response = await fetch(new URL("/", baseUrl).toString(), { redirect: "manual" });
-    if (!response.ok) return false;
-    const html = await response.text();
-    const hasAssets2 = html.includes("/assets2/");
-    return expectUno2 ? hasAssets2 : !hasAssets2;
-  } catch {
-    return false;
-  }
-}
-
-async function waitForBackendWindowReady(
-  baseUrl: string,
-  options?: { readonly timeoutMs?: number },
-): Promise<"listening" | "http" | "listening-and-http"> {
-  const timeoutMs = options?.timeoutMs ?? 60_000;
-  const instance = activeBackendInstance;
-  if (!instance) {
-    return await waitForBackendStartupReady({
-      listeningPromise: backendListeningDetector?.promise ?? null,
-      waitForHttpReady: () =>
-        waitForBackendHttpReady(baseUrl, {
-          path: "/.well-known/t3/environment",
-          timeoutMs,
-        }),
-      cancelHttpWait: cancelBackendReadinessWait,
-    });
-  }
-
-  return await waitForBackendInstanceReady({
-    listeningPromise: instance.listeningDetector.promise,
-    exitedPromise: instance.exited,
-    isInstanceAlive: () =>
-      activeBackendInstance === instance && !isChildProcessExited(instance.child),
-    waitForHttpReady: async () => {
-      await waitForBackendHttpReady(baseUrl, {
+async function waitForBackendWindowReady(baseUrl: string): Promise<"listening" | "http"> {
+  return await waitForBackendStartupReady({
+    listeningPromise: backendListeningDetector?.promise ?? null,
+    waitForHttpReady: () =>
+      waitForBackendHttpReady(baseUrl, {
         path: "/.well-known/t3/environment",
-        timeoutMs: Math.min(timeoutMs, 15_000),
-      });
-      if (!(await verifyBackendFlavorHtml(baseUrl, instance.uno2))) {
-        throw new Error(
-          `Backend HTTP endpoint did not serve the expected ${instance.uno2 ? "Uno Work 2.0" : "classic"} bundle.`,
-        );
-      }
-    },
+        timeoutMs: 60_000,
+      }),
     cancelHttpWait: cancelBackendReadinessWait,
-    timeoutMs,
   });
 }
 
-function getNonSummonWindow(): BrowserWindow | null {
-  if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
-  const activeSummon = uno2Runtime.getActiveSummonController();
-  return (
-    BrowserWindow.getAllWindows().find(
-      (win) => !win.isDestroyed() && !(activeSummon?.isSummonWindow(win) ?? false),
-    ) ?? null
-  );
-}
-
-function openInitialMainWindow(): void {
-  if (getNonSummonWindow()) {
-    return;
-  }
-  mainWindow = createWindow();
-  writeDesktopLogHeader("bootstrap main window created");
-  uno2Runtime.onMainWindowCreated();
-}
-
 function ensureInitialBackendWindowOpen(): void {
-  const existingWindow = getNonSummonWindow();
+  const existingWindow = mainWindow ?? BrowserWindow.getAllWindows()[0] ?? null;
   if (existingWindow !== null || backendInitialWindowOpenInFlight !== null) {
     return;
   }
 
-  const startedWithUno2 = runningBackendIsUno2;
-  if (startedWithUno2) {
-    coldStartUno2InProgress = true;
-  }
-
-  const nextOpen = waitForBackendWindowReady(backendHttpUrl, {
-    timeoutMs: startedWithUno2 ? UNO2_COLD_START_TIMEOUT_MS : 60_000,
-  })
+  const nextOpen = waitForBackendWindowReady(backendHttpUrl)
     .then((source) => {
-      coldStartUno2InProgress = false;
       writeDesktopLogHeader(`bootstrap backend ready source=${source}`);
-      openInitialMainWindow();
+      if (mainWindow ?? BrowserWindow.getAllWindows()[0]) {
+        return;
+      }
+      mainWindow = createWindow();
+      writeDesktopLogHeader("bootstrap main window created");
     })
-    .catch(async (error) => {
+    .catch((error) => {
       if (isBackendReadinessAborted(error)) {
-        coldStartUno2InProgress = false;
         return;
       }
-      const reason = formatErrorMessage(error);
-      writeDesktopLogHeader(`bootstrap backend readiness warning message=${reason}`);
-      if (startedWithUno2 && uno2BackendSwitcher && !isQuitting) {
-        console.error(
-          "[desktop] Uno Work 2.0 backend failed during cold start; falling back to classic server",
-          error,
-        );
-        try {
-          await uno2BackendSwitcher.handleColdStartFailure(reason);
-        } finally {
-          coldStartUno2InProgress = false;
-        }
-        if (!isQuitting) {
-          openInitialMainWindow();
-        }
-        return;
-      }
-      coldStartUno2InProgress = false;
+      writeDesktopLogHeader(
+        `bootstrap backend readiness warning message=${formatErrorMessage(error)}`,
+      );
       console.warn("[desktop] backend readiness check timed out during packaged bootstrap", error);
     })
     .finally(() => {
@@ -1031,6 +924,16 @@ function ensureInitialBackendWindowOpen(): void {
     });
 
   backendInitialWindowOpenInFlight = nextOpen;
+}
+
+function getNonSummonWindow(): BrowserWindow | null {
+  if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
+  const activeSummon = summon;
+  return (
+    BrowserWindow.getAllWindows().find(
+      (win) => !win.isDestroyed() && !(activeSummon?.isSummonWindow(win) ?? false),
+    ) ?? null
+  );
 }
 
 function writeDesktopStreamChunk(
@@ -1109,33 +1012,20 @@ function initializePackagedLogging(): void {
   }
 }
 
-function captureBackendOutput(
-  child: ChildProcess.ChildProcess,
-  listeningDetector: ServerListeningDetector,
-  options?: { readonly forwardToProcessStdio?: boolean },
-): void {
-  const attachStream = (
-    stream: NodeJS.ReadableStream | null | undefined,
-    mirror: NodeJS.WriteStream | null,
-  ): void => {
+function captureBackendOutput(child: ChildProcess.ChildProcess): void {
+  const attachStream = (stream: NodeJS.ReadableStream | null | undefined): void => {
     stream?.on("data", (chunk: unknown) => {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
-      if (mirror) {
-        mirror.write(buffer);
-      }
       backendLogSink?.write(buffer);
-      listeningDetector.push(buffer);
+      backendListeningDetector?.push(buffer);
     });
   };
 
-  attachStream(child.stdout, options?.forwardToProcessStdio ? process.stdout : null);
-  attachStream(child.stderr, options?.forwardToProcessStdio ? process.stderr : null);
+  attachStream(child.stdout);
+  attachStream(child.stderr);
 }
 
 initializePackagedLogging();
-
-// Uno Work 2.0 early Chromium switches (only active when the Uno 2.0 switch is enabled).
-uno2Runtime.applyEarlyStartupSwitches();
 
 if (process.platform === "linux") {
   app.commandLine.appendSwitch("class", LINUX_WM_CLASS);
@@ -1324,7 +1214,7 @@ function resolveAboutCommitHash(): string | null {
   return aboutCommitHashCache;
 }
 
-function resolveBackendEntry(uno2Enabled = uno2Runtime.isEnabled()): string {
+function resolveBackendEntry(uno2Enabled = uno2Switch.running): string {
   return resolveDesktopBackendEntry(resolveAppRoot(), uno2Enabled);
 }
 
@@ -1336,11 +1226,19 @@ function resolveBackendCwd(): string {
 }
 
 function resolveDesktopStaticDir(): string | null {
-  return resolveDesktopStaticDirs(resolveAppRoot()).classic;
-}
+  const appRoot = resolveAppRoot();
+  const candidates = [
+    Path.join(appRoot, "apps/server/dist/client"),
+    Path.join(appRoot, "apps/web/dist"),
+  ];
 
-function resolveDesktopStaticDir2(): string | null {
-  return resolveDesktopStaticDirs(resolveAppRoot()).uno2;
+  for (const candidate of candidates) {
+    if (FS.existsSync(Path.join(candidate, "index.html"))) {
+      return candidate;
+    }
+  }
+
+  return null;
 }
 
 function resolveDesktopStaticPath(staticRoot: string, requestUrl: string): string {
@@ -1401,13 +1299,13 @@ function registerDesktopProtocol(): void {
   }
 
   const classicRootResolved = Path.resolve(staticRoot);
-  const uno2Root = resolveDesktopStaticDir2();
+  const uno2Root = uno2Switch.running ? resolveDesktopStaticDirs(resolveAppRoot()).uno2 : null;
   const uno2RootResolved = uno2Root ? Path.resolve(uno2Root) : null;
 
   protocol.registerFileProtocol(DESKTOP_SCHEME, (request, callback) => {
     const selectedRoot = selectDesktopStaticRoot({
       requestUrl: request.url,
-      uno2Enabled: runningBackendIsUno2,
+      uno2Enabled: uno2Switch.running,
       classicRoot: classicRootResolved,
       uno2Root: uno2RootResolved,
     });
@@ -1964,7 +1862,7 @@ async function installDownloadedUpdate(): Promise<{
   updateInstallInFlight = true;
   clearUpdatePollTimer();
   try {
-    await uno2Runtime.flushUnsavedDraftsIfEnabled();
+    if (uno2Switch.running) await flushUnsavedDraftsBeforeQuit();
     await stopBackendAndWaitForExit();
     // Destroy all windows before launching the NSIS installer to avoid the installer finding live windows it needs to close.
     for (const win of BrowserWindow.getAllWindows()) {
@@ -2112,6 +2010,11 @@ function configureAutoUpdater(): void {
 }
 function scheduleBackendRestart(reason: string): void {
   if (isQuitting || restartTimer) return;
+  if (uno2Switch.running) {
+    writeDesktopLogHeader(`Uno Work 2.0 server stopped: ${reason}`);
+    failUno2Launch("The Uno Work 2.0 server stopped unexpectedly.");
+    return;
+  }
 
   const delayMs = Math.min(500 * 2 ** restartAttempt, 10_000);
   restartAttempt += 1;
@@ -2124,22 +2027,16 @@ function scheduleBackendRestart(reason: string): void {
 }
 
 function startBackend(): void {
-  if (isQuitting) return;
-  if (backendProcess && !isChildProcessExited(backendProcess)) return;
+  if (isQuitting || backendProcess) return;
 
   backendObservabilitySettings = readPersistedBackendObservabilitySettings();
-  const useUno2Backend = uno2Runtime.isEnabled();
-  const backendEntry = resolveBackendEntry(useUno2Backend);
+  const backendEntry = resolveBackendEntry();
   if (!FS.existsSync(backendEntry)) {
-    if (coldStartUno2InProgress && useUno2Backend) {
-      backendListeningDetector?.fail(new Error(`missing server entry at ${backendEntry}`));
-      return;
-    }
     scheduleBackendRestart(`missing server entry at ${backendEntry}`);
     return;
   }
-  runningBackendIsUno2 = useUno2Backend;
 
+  const captureBackendLogs = !isDevelopment;
   const child = ChildProcess.spawn(process.execPath, [backendEntry, "--bootstrap-fd", "3"], {
     cwd: resolveBackendCwd(),
     // In Electron main, process.execPath points to the Electron binary.
@@ -2147,9 +2044,10 @@ function startBackend(): void {
     env: {
       ...backendChildEnv(),
       ELECTRON_RUN_AS_NODE: "1",
-      ...uno2Runtime.resolveBackendEnv(),
     },
-    stdio: ["ignore", "pipe", "pipe", "pipe"],
+    stdio: captureBackendLogs
+      ? ["ignore", "pipe", "pipe", "pipe"]
+      : ["ignore", "inherit", "inherit", "pipe"],
   });
   const bootstrapStream = child.stdio[3];
   if (bootstrapStream && "write" in bootstrapStream) {
@@ -2178,20 +2076,7 @@ function startBackend(): void {
     return;
   }
   const listeningDetector = new ServerListeningDetector();
-  let markExited: () => void = () => undefined;
-  const exited = new Promise<void>((resolve) => {
-    markExited = resolve;
-  });
-  const instance: ActiveBackendInstance = {
-    id: nextBackendInstanceId++,
-    child,
-    uno2: useUno2Backend,
-    listeningDetector,
-    exited,
-    markExited,
-  };
   backendListeningDetector = listeningDetector;
-  activeBackendInstance = instance;
   backendProcess = child;
   let backendSessionClosed = false;
   const closeBackendSession = (details: string) => {
@@ -2203,53 +2088,45 @@ function startBackend(): void {
     "START",
     `pid=${child.pid ?? "unknown"} port=${backendPort} cwd=${resolveBackendCwd()}`,
   );
-  captureBackendOutput(child, listeningDetector, { forwardToProcessStdio: isDevelopment });
+  captureBackendOutput(child);
 
   child.once("spawn", () => {
     restartAttempt = 0;
   });
 
   child.on("error", (error) => {
-    instance.markExited();
-    listeningDetector.fail(error);
     if (backendListeningDetector === listeningDetector) {
+      listeningDetector.fail(error);
       backendListeningDetector = null;
     }
     const wasExpected = expectedBackendExitChildren.has(child);
-    if (activeBackendInstance === instance) {
-      activeBackendInstance = null;
-    }
     if (backendProcess === child) {
       backendProcess = null;
     }
     closeBackendSession(`pid=${child.pid ?? "unknown"} error=${error.message}`);
-    if (wasExpected || (coldStartUno2InProgress && useUno2Backend)) {
+    if (wasExpected) {
       return;
     }
     scheduleBackendRestart(error.message);
   });
 
   child.on("exit", (code, signal) => {
-    instance.markExited();
-    listeningDetector.fail(
-      new Error(
-        `backend exited before logging readiness (code=${code ?? "null"} signal=${signal ?? "null"})`,
-      ),
-    );
     if (backendListeningDetector === listeningDetector) {
+      listeningDetector.fail(
+        new Error(
+          `backend exited before logging readiness (code=${code ?? "null"} signal=${signal ?? "null"})`,
+        ),
+      );
       backendListeningDetector = null;
     }
     const wasExpected = expectedBackendExitChildren.has(child);
-    if (activeBackendInstance === instance) {
-      activeBackendInstance = null;
-    }
     if (backendProcess === child) {
       backendProcess = null;
     }
     closeBackendSession(
       `pid=${child.pid ?? "unknown"} code=${code ?? "null"} signal=${signal ?? "null"}`,
     );
-    if (isQuitting || wasExpected || (coldStartUno2InProgress && useUno2Backend)) return;
+    if (isQuitting || wasExpected) return;
     const reason = `code=${code ?? "null"} signal=${signal ?? "null"}`;
     scheduleBackendRestart(reason);
   });
@@ -2267,14 +2144,13 @@ function stopBackend(): void {
 
   const child = backendProcess;
   backendProcess = null;
-  activeBackendInstance = null;
   if (!child) return;
 
-  if (!isChildProcessExited(child)) {
+  if (child.exitCode === null && child.signalCode === null) {
     expectedBackendExitChildren.add(child);
     child.kill("SIGTERM");
     setTimeout(() => {
-      if (!isChildProcessExited(child)) {
+      if (child.exitCode === null && child.signalCode === null) {
         child.kill("SIGKILL");
       }
     }, 2_000).unref();
@@ -2289,33 +2165,49 @@ async function stopBackendAndWaitForExit(timeoutMs = 5_000): Promise<void> {
   }
 
   const child = backendProcess;
-  if (!child) {
-    activeBackendInstance = null;
-    backendListeningDetector = null;
-    return;
-  }
-  if (isChildProcessExited(child)) {
-    if (backendProcess === child) backendProcess = null;
-    if (activeBackendInstance?.child === child) activeBackendInstance = null;
-    backendListeningDetector = null;
-    return;
-  }
+  backendProcess = null;
+  if (!child) return;
+  const backendChild = child;
+  if (backendChild.exitCode !== null || backendChild.signalCode !== null) return;
+  expectedBackendExitChildren.add(backendChild);
 
-  expectedBackendExitChildren.add(child);
-  const gracefulTimeoutMs = Math.min(2_000, Math.max(500, Math.floor(timeoutMs * 0.4)));
-  const killTimeoutMs = Math.max(1_000, timeoutMs - gracefulTimeoutMs);
-  await stopChildProcessAndWaitForExit(child, {
-    gracefulTimeoutMs,
-    killTimeoutMs,
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    let forceKillTimer: ReturnType<typeof setTimeout> | null = null;
+    let exitTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+
+    function settle(): void {
+      if (settled) return;
+      settled = true;
+      backendChild.off("exit", onExit);
+      if (forceKillTimer) {
+        clearTimeout(forceKillTimer);
+      }
+      if (exitTimeoutTimer) {
+        clearTimeout(exitTimeoutTimer);
+      }
+      resolve();
+    }
+
+    function onExit(): void {
+      settle();
+    }
+
+    backendChild.once("exit", onExit);
+    backendChild.kill("SIGTERM");
+
+    forceKillTimer = setTimeout(() => {
+      if (backendChild.exitCode === null && backendChild.signalCode === null) {
+        backendChild.kill("SIGKILL");
+      }
+    }, 2_000);
+    forceKillTimer.unref();
+
+    exitTimeoutTimer = setTimeout(() => {
+      settle();
+    }, timeoutMs);
+    exitTimeoutTimer.unref();
   });
-
-  if (backendProcess === child) {
-    backendProcess = null;
-  }
-  if (activeBackendInstance?.child === child) {
-    activeBackendInstance = null;
-  }
-  backendListeningDetector = null;
 }
 
 /** Origins the main window is allowed to show: the local backend and, in dev, Vite. */
@@ -2323,7 +2215,7 @@ function getTrustedAppOrigins(): ReadonlySet<string> {
   return resolveTrustedOrigins([
     backendHttpUrl,
     isDevelopment ? process.env.VITE_DEV_SERVER_URL?.trim() : null,
-    isDevelopment && uno2Runtime.isEnabled() ? process.env.VITE_DEV_SERVER_URL_2?.trim() : null,
+    isDevelopment && Boolean(uno2Lifetime) ? process.env.VITE_DEV_SERVER_URL_2?.trim() : null,
   ]);
 }
 
@@ -2339,9 +2231,9 @@ function isTrustedIpcSender(event: Electron.IpcMainEvent | Electron.IpcMainInvok
 }
 
 function isEventFromMainWindowTopFrame(event: Electron.IpcMainInvokeEvent): boolean {
-  const nonSummonWindow = getNonSummonWindow();
+  const nonSummonWindow = mainWindow;
   const senderWindow = BrowserWindow.fromWebContents(event.sender);
-  const activeSummon = uno2Runtime.getActiveSummonController();
+  const activeSummon = summon;
   const senderFrame = event.senderFrame;
   const mainFrame = event.sender.mainFrame;
   const senderFrameIsMainFrame =
@@ -2387,6 +2279,56 @@ function onTrustedIpc(
   });
 }
 
+function initializeDesktopMode(): void {
+  const directBotsConfigPath =
+    DESKTOP_FLAVOR === "stage" ? process.env.UNO_WORK_STAGE_BOTS_CONFIG_FILE?.trim() : undefined;
+  const localBotsUrl =
+    DESKTOP_FLAVOR === "stage" ? process.env.UNO_WORK_LOCAL_BOTS_URL?.trim() : undefined;
+  const localBotsKey =
+    DESKTOP_FLAVOR === "stage" ? process.env.UNO_WORK_LOCAL_BOTS_KEY?.trim() : undefined;
+  unoAccount = new UnoAccountService({
+    filePath: UNO_ACCOUNT_PATH,
+    codec: getDesktopSecretStorage(),
+    openExternal: (url: string) => shell.openExternal(url),
+    fetch: (input, init) => net.fetch(input as string, init),
+    isUno2Enabled: () => Boolean(uno2Lifetime),
+    onAuthLost: () => uno2Switch.revoke(),
+    ...(directBotsConfigPath ? { directBotsConfigPath } : {}),
+    ...(localBotsUrl ? { localBotsUrl } : {}),
+    ...(localBotsKey ? { localBotsKey } : {}),
+  });
+  uno2Switch = createUno2Switch({
+    settingsPath: DESKTOP_SETTINGS_PATH,
+    safe: process.argv.includes("--uno2-safe"),
+    accountId: () => unoAccount.accountId(),
+    hasServer: () =>
+      FS.existsSync(resolveBackendEntry(true)) &&
+      (isDevelopment || resolveDesktopStaticDirs(resolveAppRoot()).uno2 !== null),
+    forceAllowed: () =>
+      isUno2ForceAllowedByEnv(process.env, {
+        isPackaged: app.isPackaged,
+        flavor: DESKTOP_FLAVOR,
+      }),
+    probe: () => unoAccount.probeUno2BotsHealth(),
+    onRevoked: () => {
+      disableUno2();
+      void dialog
+        .showMessageBox({
+          type: "info",
+          message:
+            "Uno Work 2.0 is not available for this account. Uno Work will restart in classic mode.",
+          buttons: ["OK"],
+        })
+        .catch(() => undefined)
+        .then(async () => {
+          await signingOut?.catch(() => undefined);
+          restartForMode(true);
+        });
+    },
+  });
+  if (uno2Switch.running) uno2Lifetime = new AbortController();
+}
+
 function registerIpcHandlers(): void {
   ipcMain.removeAllListeners(GET_APP_BRANDING_CHANNEL);
   onTrustedIpc(GET_APP_BRANDING_CHANNEL, (event) => {
@@ -2422,158 +2364,6 @@ function registerIpcHandlers(): void {
   );
 
   // "Sign in with Uno": the account belongs to this app, the token to the main process.
-  const directBotsConfigPath =
-    DESKTOP_FLAVOR === "stage" ? process.env.UNO_WORK_STAGE_BOTS_CONFIG_FILE?.trim() : undefined;
-  const localBotsUrl =
-    DESKTOP_FLAVOR === "stage" ? process.env.UNO_WORK_LOCAL_BOTS_URL?.trim() : undefined;
-  const localBotsKey =
-    DESKTOP_FLAVOR === "stage" ? process.env.UNO_WORK_LOCAL_BOTS_KEY?.trim() : undefined;
-  const unoAccount = new UnoAccountService({
-    filePath: UNO_ACCOUNT_PATH,
-    codec: getDesktopSecretStorage(),
-    openExternal: (url: string) => shell.openExternal(url),
-    fetch: (input, init) => net.fetch(input as string, init),
-    isUno2Enabled: () => uno2Runtime.isEnabled(),
-    onAuthLost: () => {
-      void uno2BackendSwitcher?.handleAccountChanged({
-        signedIn: false,
-        accountChanged: true,
-      });
-    },
-    ...(directBotsConfigPath ? { directBotsConfigPath } : {}),
-    ...(localBotsUrl ? { localBotsUrl } : {}),
-    ...(localBotsKey ? { localBotsKey } : {}),
-  });
-  const isUno2ForceAllowed = () =>
-    isUno2ForceAllowedByEnv(process.env, {
-      isPackaged: app.isPackaged,
-      flavor: DESKTOP_FLAVOR,
-    });
-  const hasUno2Server = () => FS.existsSync(resolveBackendEntry(true));
-  const uno2Eligibility = createUno2EligibilityChecker({
-    env: process.env,
-    isPackaged: app.isPackaged,
-    flavor: DESKTOP_FLAVOR,
-    getAccountStatus: () => unoAccount.status(),
-    getAccountId: () => unoAccount.accountId(),
-    probeBotsHealth: () => unoAccount.probeUno2BotsHealth(),
-    hasUno2Bundle: () =>
-      isDevelopment ? hasUno2Server() : hasUno2Server() && resolveDesktopStaticDir2() !== null,
-    onGrantVerified: (grant) => uno2Runtime.setEligibilityGrant(grant),
-    onExplicitDenial: () => uno2Runtime.clearEligibilityGrant(),
-  });
-  const setBackendTrafficBlocked = (blocked: boolean): void => {
-    try {
-      if (!blocked || !backendHttpUrl) {
-        session.defaultSession.webRequest.onBeforeRequest(null);
-        return;
-      }
-      const parsed = new URL(backendHttpUrl);
-      const httpPattern = `${parsed.protocol}//${parsed.host}/*`;
-      const wsProtocol = parsed.protocol === "https:" ? "wss:" : "ws:";
-      const wsPattern = `${wsProtocol}//${parsed.host}/*`;
-      session.defaultSession.webRequest.onBeforeRequest(
-        { urls: [httpPattern, wsPattern] },
-        (_details, callback) => {
-          callback({ cancel: true });
-        },
-      );
-    } catch (error) {
-      console.warn("[desktop] failed to toggle backend traffic guard during switch", error);
-    }
-  };
-
-  const prepareWindowForSwitch = async (targetEnabled: boolean): Promise<void> => {
-    const win = getNonSummonWindow();
-    if (!win || win.isDestroyed()) return;
-    const label = targetEnabled ? "Switching to Uno Work 2.0…" : "Returning to classic Uno Work…";
-    const transitionHtml = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;display:flex;align-items:center;justify-content:center;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:14px;color:#888;background:#111}@media(prefers-color-scheme:light){html,body{background:#fff;color:#555}}</style></head><body><div>${label}</div></body></html>`;
-    const dataUrl = `data:text/html;charset=utf-8,${encodeURIComponent(transitionHtml)}`;
-    await Promise.race([
-      win.loadURL(dataUrl).catch(() => undefined),
-      new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 400);
-        timer.unref();
-      }),
-    ]);
-  };
-
-  const getActiveWork = async (
-    callerClientBusyThreadIds?: ReadonlyArray<string>,
-  ): Promise<{ readonly activeChats: number }> => {
-    let cookieHeader: string | null = null;
-    if (backendHttpUrl) {
-      try {
-        const cookies = await session.defaultSession.cookies.get({ url: backendHttpUrl });
-        if (cookies.length > 0) {
-          cookieHeader = cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join("; ");
-        }
-      } catch {
-        cookieHeader = null;
-      }
-    }
-    const backendWork = backendHttpUrl
-      ? await queryBackendActiveWork({
-          backendHttpUrl,
-          cookieHeader,
-        })
-      : { serverReachable: false, localEnvironmentId: null, workingThreadIds: [] };
-    const probedClientIds = await probeClientBusyThreadsFromWindows({
-      windows: BrowserWindow.getAllWindows(),
-      ipcMain,
-      isTrustedSender: (event) => isTrustedIpcSender(event as Electron.IpcMainEvent),
-      localEnvironmentId: backendWork.localEnvironmentId,
-    });
-    const merged = mergeActiveWorkThreadIds(
-      backendWork.workingThreadIds,
-      probedClientIds,
-      callerClientBusyThreadIds,
-    );
-    return { activeChats: merged.activeChats };
-  };
-
-  const switcher = createUno2BackendSwitcher({
-    runtime: uno2Runtime,
-    eligibility: uno2Eligibility,
-    isForceAllowed: isUno2ForceAllowed,
-    isSignedIn: () => unoAccount.status().signedIn,
-    getAccountId: () => unoAccount.accountId(),
-    hasUno2Server,
-    stopBackendAndWaitForExit: () => stopBackendAndWaitForExit(),
-    startBackend: () => startBackend(),
-    waitForBackendReady: () => waitForBackendWindowReady(backendHttpUrl).then(() => undefined),
-    getActiveWork,
-    flushUnsavedDraftsBeforeSwitch: () =>
-      flushWindowsBeforeSwitch({
-        windows: BrowserWindow.getAllWindows(),
-        ipcMain,
-        timeoutMs: SWITCH_DRAFT_FLUSH_TIMEOUT_MS,
-        isTrustedSender: (event) => isTrustedIpcSender(event as Electron.IpcMainEvent),
-      }),
-    prepareWindowForSwitch,
-    setBackendTrafficBlocked,
-    notifySwitchChanged: (enabled) => {
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed()) {
-          win.webContents.send(UNO2_CHANGED_CHANNEL, enabled);
-        }
-      }
-    },
-    notifyStateChanged: (state) => {
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed()) {
-          win.webContents.send(UNO2_STATE_CHANGED_CHANNEL, state);
-        }
-      }
-    },
-    reloadMainWindow: () => {
-      setImmediate(() => {
-        reloadMainWindowForUno2Switch();
-      });
-    },
-    log: (message, details) => console.info(message, details ?? {}),
-  });
-  uno2BackendSwitcher = switcher;
   ipcMain.removeHandler(UNO_ACCOUNT_STATUS_CHANNEL);
   handleTrustedIpc(UNO_ACCOUNT_STATUS_CHANNEL, async () => unoAccount.status());
   ipcMain.removeHandler(UNO_ACCOUNT_SIGN_IN_CHANNEL);
@@ -2581,11 +2371,7 @@ function registerIpcHandlers(): void {
     const previousAccountId = unoAccount.accountId();
     const status = await unoAccount.signIn();
     const nextAccountId = unoAccount.accountId();
-    const accountChanged = previousAccountId !== nextAccountId;
-    await switcher.handleAccountChanged({
-      signedIn: status.signedIn,
-      accountChanged,
-    });
+    if (previousAccountId !== nextAccountId) uno2Switch.revoke();
     const window = getNonSummonWindow();
     if (window) {
       revealWindow(window);
@@ -2594,13 +2380,14 @@ function registerIpcHandlers(): void {
   });
   ipcMain.removeHandler(UNO_ACCOUNT_SIGN_OUT_CHANNEL);
   handleTrustedIpc(UNO_ACCOUNT_SIGN_OUT_CHANNEL, async () => {
-    switcher.cancelPendingChecks();
-    const status = await unoAccount.signOut();
-    await switcher.handleAccountChanged({
-      signedIn: false,
-      accountChanged: true,
-    });
-    return status;
+    const result = unoAccount.signOut();
+    signingOut = result;
+    uno2Switch.revoke();
+    try {
+      return await result;
+    } finally {
+      signingOut = undefined;
+    }
   });
   ipcMain.removeHandler(UNO_ACCOUNT_REQUEST_CHANNEL);
   handleTrustedIpc(UNO_ACCOUNT_REQUEST_CHANNEL, async (_event, raw: unknown) => {
@@ -2631,7 +2418,7 @@ function registerIpcHandlers(): void {
       method,
       path,
       ...(input?.body === undefined ? {} : { body: input.body }),
-      ...(uno2Runtime.isEnabled() && typeof idempotencyKey === "string"
+      ...(Boolean(uno2Lifetime) && typeof idempotencyKey === "string"
         ? { headers: { "Idempotency-Key": idempotencyKey } }
         : {}),
     });
@@ -3028,9 +2815,6 @@ function registerIpcHandlers(): void {
     },
   );
 
-  ipcMain.removeHandler(UNO2_GET_ENABLED_CHANNEL);
-  handleTrustedIpc(UNO2_GET_ENABLED_CHANNEL, async () => uno2Runtime.isEnabled());
-
   ipcMain.removeHandler(UNO2_SET_ENABLED_CHANNEL);
   handleTrustedIpc(UNO2_SET_ENABLED_CHANNEL, async (event, rawEnabled: unknown) => {
     if (!isEventFromMainWindowTopFrame(event)) {
@@ -3039,81 +2823,26 @@ function registerIpcHandlers(): void {
       });
       throw new Error("Uno 2.0 switch is only available to the main window top frame.");
     }
-    return switcher.setEnabled(rawEnabled === true);
+    if (typeof rawEnabled !== "boolean") throw new Error("Invalid mode.");
+    if (signingOut) throw new Error("Signing out.");
+    return uno2Switch.setEnabled(rawEnabled);
+  });
+  handleTrustedIpc(UNO2_RESTART_CHANNEL, async (event) => {
+    if (!isEventFromMainWindowTopFrame(event)) throw new Error("Main window required.");
+    if (
+      !signingOut &&
+      (!uno2Switch.running || uno2Lifetime) &&
+      uno2Switch.getState().restartRequired
+    )
+      restartForMode(false);
+  });
+  handleTrustedIpc(UNO2_GET_STATE_CHANNEL, async () => uno2Switch.getState());
+  handleTrustedIpc(UNO2_GET_ELIGIBILITY_CHANNEL, async () => uno2Switch.eligible());
+  handleTrustedIpc(UNO2_ACK_FIRST_ENABLE_CHANNEL, async (event) => {
+    if (isEventFromMainWindowTopFrame(event)) uno2Switch.acknowledgeFirstEnable();
   });
 
-  ipcMain.removeHandler(UNO2_REQUEST_SWITCH_CHANNEL);
-  handleTrustedIpc(
-    UNO2_REQUEST_SWITCH_CHANNEL,
-    async (event, rawEnabled: unknown, rawOptions: unknown) => {
-      if (!isEventFromMainWindowTopFrame(event)) {
-        console.warn("[desktop] rejected Uno 2.0 requestSwitch from non-main-window or subframe", {
-          url: event.senderFrame?.url ?? null,
-        });
-        throw new Error("Uno 2.0 switch is only available to the main window top frame.");
-      }
-      const options =
-        typeof rawOptions === "object" && rawOptions !== null
-          ? {
-              ...(typeof (rawOptions as { when?: unknown }).when === "string" &&
-              ((rawOptions as { when?: unknown }).when === "wait" ||
-                (rawOptions as { when?: unknown }).when === "immediate")
-                ? { when: (rawOptions as { when: "wait" | "immediate" }).when }
-                : {}),
-              ...(Array.isArray(
-                (rawOptions as { clientBusyThreadIds?: unknown }).clientBusyThreadIds,
-              )
-                ? {
-                    clientBusyThreadIds: (
-                      rawOptions as { clientBusyThreadIds: unknown[] }
-                    ).clientBusyThreadIds.filter(
-                      (id): id is string => typeof id === "string" && id.length > 0,
-                    ),
-                  }
-                : {}),
-            }
-          : undefined;
-      return switcher.requestSwitch(rawEnabled === true, options);
-    },
-  );
-
-  ipcMain.removeHandler(UNO2_CANCEL_PENDING_SWITCH_CHANNEL);
-  handleTrustedIpc(UNO2_CANCEL_PENDING_SWITCH_CHANNEL, async (event) => {
-    if (!isEventFromMainWindowTopFrame(event)) {
-      console.warn(
-        "[desktop] rejected Uno 2.0 cancelPendingSwitch from non-main-window or subframe",
-        { url: event.senderFrame?.url ?? null },
-      );
-      throw new Error("Uno 2.0 switch is only available to the main window top frame.");
-    }
-    switcher.cancelPendingSwitch();
-  });
-
-  ipcMain.removeHandler(UNO2_GET_STATE_CHANNEL);
-  handleTrustedIpc(UNO2_GET_STATE_CHANNEL, async () => switcher.getState());
-
-  ipcMain.removeHandler(UNO2_GET_ELIGIBILITY_CHANNEL);
-  handleTrustedIpc(UNO2_GET_ELIGIBILITY_CHANNEL, async () => uno2Eligibility.check());
-
-  ipcMain.removeHandler(UNO2_ACK_FIRST_ENABLE_CHANNEL);
-  handleTrustedIpc(UNO2_ACK_FIRST_ENABLE_CHANNEL, async () => {
-    uno2Runtime.acknowledgeFirstEnable();
-  });
-
-  // Reconcile persisted switch + 7-day account grant BEFORE registering 2.0 runtime IPC handlers.
-  switcher.reconcileBeforeStartup();
-
-  syncUno2RuntimeIpcHandlers = (enabled: boolean) => {
-    for (const channel of UNO2_RUNTIME_IPC_HANDLE_CHANNELS) {
-      ipcMain.removeHandler(channel);
-    }
-    for (const channel of UNO2_RUNTIME_IPC_ON_CHANNELS) {
-      ipcMain.removeAllListeners(channel);
-    }
-    if (!enabled) {
-      return;
-    }
-
+  if (uno2Lifetime) {
     handleTrustedIpc(UNO_ACCOUNT_STREAM_START_CHANNEL, async (event, raw: unknown) => {
       const input = raw as { method?: unknown; path?: unknown; body?: unknown } | null;
       const method = input?.method;
@@ -3145,27 +2874,28 @@ function registerIpcHandlers(): void {
           ...(input?.body === undefined ? {} : { body: input.body }),
         },
         (payload) => {
-          if (!sender.isDestroyed()) {
+          if (uno2Lifetime && !sender.isDestroyed()) {
             sender.send(UNO_ACCOUNT_STREAM_EVENT_CHANNEL, { streamId, ...payload });
           }
         },
+        uno2Lifetime?.signal,
       );
       return { streamId };
     });
 
     handleTrustedIpc(SUMMON_GET_STATE_CHANNEL, async () => {
-      const controller = uno2Runtime.getSummonController();
+      const controller = getSummonController();
       return controller ? controller.getState() : getDisabledSummonState();
     });
 
     handleTrustedIpc(SUMMON_SET_SHORTCUTS_CHANNEL, async (_event, rawConfig: unknown) => {
-      const controller = uno2Runtime.getSummonController();
+      const controller = getSummonController();
       if (!controller) return getDisabledSummonState();
       return controller.setShortcuts(rawConfig as Parameters<SummonController["setShortcuts"]>[0]);
     });
 
     handleTrustedIpc(SUMMON_OPEN_CHANNEL, async (_event, rawOptions: unknown) => {
-      const controller = uno2Runtime.getSummonController();
+      const controller = getSummonController();
       if (!controller) return;
       const opts =
         typeof rawOptions === "object" && rawOptions !== null
@@ -3179,11 +2909,11 @@ function registerIpcHandlers(): void {
     });
 
     handleTrustedIpc(SUMMON_HIDE_CHANNEL, async () => {
-      uno2Runtime.getActiveSummonController()?.hide();
+      summon?.hide();
     });
 
     handleTrustedIpc(SUMMON_RESIZE_CHANNEL, async (_event, rawInput: unknown) => {
-      const controller = uno2Runtime.getSummonController();
+      const controller = getSummonController();
       if (!controller) return;
       const rec =
         typeof rawInput === "object" && rawInput !== null
@@ -3200,11 +2930,11 @@ function registerIpcHandlers(): void {
     });
 
     handleTrustedIpc(SUMMON_SET_PINNED_CHANNEL, async (_event, rawPinned: unknown) => {
-      uno2Runtime.getSummonController()?.setPinned(rawPinned === true);
+      getSummonController()?.setPinned(rawPinned === true);
     });
 
     handleTrustedIpc(SUMMON_SET_LISTENING_CHANNEL, async (event, rawListening: unknown) => {
-      const controller = uno2Runtime.getSummonController();
+      const controller = getSummonController();
       if (!controller) return;
       const sender = BrowserWindow.fromWebContents(event.sender);
       const source = sender && controller.isSummonWindow(sender) ? "pill" : "work";
@@ -3214,7 +2944,7 @@ function registerIpcHandlers(): void {
     handleTrustedIpc(
       SUMMON_OPEN_IN_MAIN_CHANNEL,
       async (_event, rawBotId: unknown, rawOpts?: unknown) => {
-        const controller = uno2Runtime.getSummonController();
+        const controller = getSummonController();
         if (!controller) return;
         if (typeof rawBotId === "string" && rawBotId.trim().length > 0) {
           const opts =
@@ -3230,7 +2960,7 @@ function registerIpcHandlers(): void {
     );
 
     handleTrustedIpc(SUMMON_SHOW_VISUAL_IN_MAIN_CHANNEL, async (_event, rawPayload: unknown) => {
-      const controller = uno2Runtime.getSummonController();
+      const controller = getSummonController();
       if (!controller || !rawPayload || typeof rawPayload !== "object") return;
       controller.showVisualInMainWindow(
         rawPayload as Parameters<SummonController["showVisualInMainWindow"]>[0],
@@ -3238,7 +2968,7 @@ function registerIpcHandlers(): void {
     });
 
     handleTrustedIpc(SUMMON_RUN_APP_COMMAND_CHANNEL, async (_event, raw: unknown) => {
-      const controller = uno2Runtime.getSummonController();
+      const controller = getSummonController();
       if (!controller) return { ok: false, reason: "no-handler" };
       if (!raw || typeof raw !== "object") return { ok: false, reason: "failed" };
       const input = raw as Record<string, unknown>;
@@ -3261,16 +2991,16 @@ function registerIpcHandlers(): void {
     onTrustedIpc(
       SUMMON_APP_COMMAND_RESULT_CHANNEL,
       (event, requestId: unknown, result: unknown) => {
-        uno2Runtime.getActiveSummonController()?.resolveAppCommand(event.sender, requestId, result);
+        summon?.resolveAppCommand(event.sender, requestId, result);
       },
     );
 
     handleTrustedIpc(SUMMON_CLEAR_ANNOTATIONS_CHANNEL, async () => {
-      uno2Runtime.getActiveSummonController()?.clearAnnotations();
+      summon?.clearAnnotations();
     });
 
     handleTrustedIpc(SUMMON_OPEN_SETTINGS_CHANNEL, async (_event, rawSection: unknown) => {
-      const controller = uno2Runtime.getSummonController();
+      const controller = getSummonController();
       if (!controller) return;
       const section =
         typeof rawSection === "string" && rawSection.trim() ? rawSection.trim() : undefined;
@@ -3278,7 +3008,7 @@ function registerIpcHandlers(): void {
     });
 
     handleTrustedIpc(SUMMON_NOTIFY_BOT_UPDATED_CHANNEL, async (_event, rawBotId: unknown) => {
-      const controller = uno2Runtime.getSummonController();
+      const controller = getSummonController();
       if (!controller) return;
       if (typeof rawBotId === "string" && rawBotId.trim().length > 0) {
         controller.notifyBotUpdated(rawBotId.trim());
@@ -3286,7 +3016,7 @@ function registerIpcHandlers(): void {
     });
 
     handleTrustedIpc(SUMMON_CAPTURE_SCREEN_CHANNEL, async (_event, rawMode: unknown) => {
-      const controller = uno2Runtime.getSummonController();
+      const controller = getSummonController();
       if (!controller) {
         return { ok: false, reason: "failed", message: "Uno Work 2.0 is disabled." };
       }
@@ -3295,7 +3025,7 @@ function registerIpcHandlers(): void {
     });
 
     handleTrustedIpc(SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL, async (_event, rawKind: unknown) => {
-      const controller = uno2Runtime.getSummonController();
+      const controller = getSummonController();
       if (!controller) return false;
       const kind =
         rawKind === "microphone"
@@ -3309,12 +3039,12 @@ function registerIpcHandlers(): void {
     });
 
     handleTrustedIpc(SUMMON_GET_FRONTMOST_APP_CHANNEL, async () => {
-      const controller = uno2Runtime.getSummonController();
+      const controller = getSummonController();
       return controller ? controller.getFrontmostApp() : null;
     });
 
     handleTrustedIpc(SUMMON_SET_PROJECT_ROOT_CHANNEL, async (event, rawProjectRoot: unknown) => {
-      const controller = uno2Runtime.getSummonController();
+      const controller = getSummonController();
       if (!controller) return null;
       const projectRoot = typeof rawProjectRoot === "string" ? rawProjectRoot : null;
       return controller.setProjectRoot(projectRoot, event.sender);
@@ -3323,7 +3053,7 @@ function registerIpcHandlers(): void {
     handleTrustedIpc(
       SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL,
       async (event, rawAction: unknown, rawOptions: unknown) => {
-        const controller = uno2Runtime.getSummonController();
+        const controller = getSummonController();
         if (!controller) {
           return { ok: false, reason: "failed", message: "Uno Work 2.0 is disabled." };
         }
@@ -3344,21 +3074,21 @@ function registerIpcHandlers(): void {
     );
 
     handleTrustedIpc(SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL, async () => {
-      uno2Runtime.getActiveSummonController()?.cancelComputerAction();
+      summon?.cancelComputerAction();
     });
 
     handleTrustedIpc(SUMMON_SPEAK_CHANNEL, async (_event, rawText: unknown) => {
-      const controller = uno2Runtime.getSummonController();
+      const controller = getSummonController();
       return controller && typeof rawText === "string" ? controller.speak(rawText) : false;
     });
 
     handleTrustedIpc(SUMMON_SPEAK_STREAM_START_CHANNEL, async () => {
-      const controller = uno2Runtime.getSummonController();
+      const controller = getSummonController();
       return controller ? controller.speakStreamStart() : "";
     });
 
     handleTrustedIpc(SUMMON_SPEAK_STREAM_DELTA_CHANNEL, async (_event, rawInput: unknown) => {
-      const controller = uno2Runtime.getActiveSummonController();
+      const controller = summon;
       if (!controller || typeof rawInput !== "object" || rawInput === null) return;
       const rec = rawInput as { sessionId?: unknown; delta?: unknown };
       if (typeof rec.sessionId === "string" && typeof rec.delta === "string") {
@@ -3367,32 +3097,31 @@ function registerIpcHandlers(): void {
     });
 
     handleTrustedIpc(SUMMON_SPEAK_STREAM_FINISH_CHANNEL, async (_event, rawSessionId: unknown) => {
-      const controller = uno2Runtime.getActiveSummonController();
+      const controller = summon;
       if (controller && typeof rawSessionId === "string") {
         controller.speakStreamFinish(rawSessionId);
       }
     });
 
     handleTrustedIpc(SUMMON_STOP_SPEAKING_CHANNEL, async () => {
-      uno2Runtime.getActiveSummonController()?.stopSpeaking();
+      summon?.stopSpeaking();
     });
 
     handleTrustedIpc(SUMMON_LOG_TELEMETRY_CHANNEL, async (_event, rawEntry: unknown) => {
-      const controller = uno2Runtime.getSummonController();
+      const controller = getSummonController();
       if (controller && rawEntry && typeof rawEntry === "object") {
         controller.logTelemetry(rawEntry as Parameters<SummonController["logTelemetry"]>[0]);
       }
     });
 
     handleTrustedIpc(SUMMON_REPORT_READY_METRIC_CHANNEL, async (_event, rawMs: unknown) => {
-      const controller = uno2Runtime.getActiveSummonController();
+      const controller = summon;
       const openMs = typeof rawMs === "number" ? rawMs : Number.NaN;
       if (controller && Number.isFinite(openMs)) {
         controller.reportReadyMetric(openMs);
       }
     });
-  };
-  syncUno2RuntimeIpcHandlers(uno2Runtime.isEnabled());
+  }
 
   ipcMain.removeHandler(OPEN_EXTERNAL_CHANNEL);
   handleTrustedIpc(OPEN_EXTERNAL_CHANNEL, async (_event, rawUrl: unknown) => {
@@ -3555,7 +3284,7 @@ function syncWindowAppearance(window: BrowserWindow): void {
 }
 
 function syncAllWindowAppearance(): void {
-  const activeSummon = uno2Runtime.getActiveSummonController();
+  const activeSummon = summon;
   for (const window of BrowserWindow.getAllWindows()) {
     if (activeSummon?.isSummonWindow(window)) continue;
     syncWindowAppearance(window);
@@ -3630,7 +3359,7 @@ function applyUno2MediaPermissionHandlers(enabled: boolean): void {
 }
 
 function configureScreenRecording(): void {
-  uno2Runtime.configureSessionPermissions();
+  if (uno2Lifetime) applyUno2MediaPermissionHandlers(true);
 
   session.defaultSession.setDisplayMediaRequestHandler(
     (_request, callback) => {
@@ -3727,6 +3456,7 @@ function createWindow(): BrowserWindow {
     title: APP_DISPLAY_NAME,
     ...getWindowTitleBarOptions(),
     webPreferences: {
+      ...(uno2Lifetime ? { autoplayPolicy: "no-user-gesture-required" as const } : {}),
       preload: Path.join(__dirname, "preload.cjs"),
       // The window boots hidden (show: false until the renderer has content),
       // and Chromium throttles hidden renderers: timers coalesce and rAF
@@ -4039,6 +3769,32 @@ function createWindow(): BrowserWindow {
     window.setTitle(APP_DISPLAY_NAME);
     emitUpdateState();
     console.info("[desktop] main window did-finish-load", { url: window.webContents.getURL() });
+    if (uno2Lifetime && launchTimer) {
+      const checkContent = async () => {
+        if (!launchTimer || window.isDestroyed() || isQuitting) return;
+        const ready = await window.webContents
+          .executeJavaScript(
+            `Boolean(document.querySelector("#root")?.childElementCount &&
+            (${isDevelopment} || document.querySelector('script[src*="/assets2/"]')))`,
+          )
+          .catch(() => false);
+        if (!launchTimer || window.isDestroyed() || isQuitting) return;
+        if (!ready) {
+          setTimeout(() => void checkContent(), 200).unref();
+          return;
+        }
+        try {
+          uno2Switch.windowReady();
+        } catch {
+          failUno2Launch("Could not finish saving Uno Work 2.0 startup state.");
+          return;
+        }
+        clearTimeout(launchTimer);
+        launchTimer = undefined;
+        getSummonController()?.warmUp();
+      };
+      void checkContent();
+    }
     logRendererSnapshot("did-finish-load");
     revealWhenRendererHasContent("did-finish-load");
   });
@@ -4191,10 +3947,16 @@ async function bootstrap(): Promise<void> {
 
   registerIpcHandlers();
   writeDesktopLogHeader("bootstrap ipc handlers registered");
-  uno2BackendSwitcher?.reconcileBeforeStartup();
+  if (uno2Switch.running) {
+    uno2Switch.beginLaunch();
+    launchTimer = setTimeout(
+      () => failUno2Launch("Uno Work 2.0 took too long to open."),
+      UNO2_COLD_START_TIMEOUT_MS,
+    );
+    void uno2Switch.verify();
+  }
   startBackend();
   writeDesktopLogHeader("bootstrap backend start requested");
-  void uno2BackendSwitcher?.verifyAfterStartup();
   void ensureUnoCodeInstalled();
   ensureInitialBackendWindowOpen();
 }
@@ -4239,13 +4001,13 @@ function flushUnsavedDraftsBeforeQuit(): Promise<void> {
 }
 
 app.on("before-quit", (event) => {
-  if (!isQuitting && !quitDraftFlushCompleted && uno2Runtime.shouldFlushDraftsOnQuit()) {
+  if (!isQuitting && !quitDraftFlushCompleted && uno2Switch?.running) {
     const hasLiveWindows = BrowserWindow.getAllWindows().some(isLiveFlushableWindow);
     if (hasLiveWindows) {
       event.preventDefault();
       if (!quitDraftFlushInFlight) {
         writeDesktopLogHeader("before-quit deferred for unsaved draft flush");
-        void uno2Runtime.flushUnsavedDraftsIfEnabled().finally(() => {
+        void flushUnsavedDraftsBeforeQuit().finally(() => {
           app.quit();
         });
       }
@@ -4254,7 +4016,7 @@ app.on("before-quit", (event) => {
     quitDraftFlushCompleted = true;
   }
 
-  uno2Runtime.dispose();
+  summon?.dispose();
   browserProxy?.dispose();
   isQuitting = true;
   updateInstallInFlight = false;
@@ -4273,7 +4035,7 @@ app.on("before-quit", (event) => {
 app.on("browser-window-focus", () => {
   retryUnoCodeIfTransientlyFailed("window-focus");
   // Keyboard monitoring allowed in System Settings meanwhile: hold-to-talk without a restart.
-  uno2Runtime.onAppFocus();
+  summon?.onAppFocus();
 });
 
 app
@@ -4281,6 +4043,7 @@ app
   .then(() => {
     writeDesktopLogHeader("app ready");
     configureAppIdentity();
+    initializeDesktopMode();
     configureApplicationMenu();
     registerDesktopProtocol();
     configureAutoUpdater();
@@ -4304,6 +4067,10 @@ app
       if (isBackendReadinessAborted(error) && isQuitting) {
         return;
       }
+      if (uno2Lifetime) {
+        failUno2Launch("Uno Work 2.0 could not start.");
+        return;
+      }
       handleFatalStartupError("bootstrap", error);
     });
 
@@ -4314,7 +4081,8 @@ app
         revealWindow(existingWindow);
         return;
       }
-      ensureInitialBackendWindowOpen();
+      if (uno2Lifetime && !launchTimer) mainWindow = createWindow();
+      else ensureInitialBackendWindowOpen();
     });
   })
   .catch((error) => {
@@ -4332,7 +4100,7 @@ if (process.platform !== "win32") {
     if (isQuitting) return;
     isQuitting = true;
     writeDesktopLogHeader("SIGINT received");
-    uno2Runtime.dispose();
+    summon?.dispose();
     clearUpdatePollTimer();
     cancelBackendReadinessWait();
     stopBackend();
@@ -4345,7 +4113,7 @@ if (process.platform !== "win32") {
     if (isQuitting) return;
     isQuitting = true;
     writeDesktopLogHeader("SIGTERM received");
-    uno2Runtime.dispose();
+    summon?.dispose();
     clearUpdatePollTimer();
     stopBackend();
     void desktopSshEnvironmentBridge.dispose().catch(() => undefined);

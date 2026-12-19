@@ -253,21 +253,11 @@ const defaultDeps: QueuedSenderDeps = {
 /** Started once from the app root; returns the stop function. */
 export function startQueuedMessageSender(deps: QueuedSenderDeps = defaultDeps): () => void {
   let stopped = false;
-  let pausedForUno2Switch = false;
   const kick = () => {
-    if (stopped || pausedForUno2Switch) return;
+    if (stopped) return;
     if (Object.keys(useQueuedMessageStore.getState().queuesByThreadKey).length === 0) return;
     void sendDueQueuedMessagesOnce(deps).catch(() => undefined);
   };
-  const unsubscribeUno2State =
-    typeof window !== "undefined"
-      ? window.desktopBridge?.uno2?.onStateChanged?.((state) => {
-          const nextPaused = state.switching === true;
-          if (pausedForUno2Switch === nextPaused) return;
-          pausedForUno2Switch = nextPaused;
-          if (!pausedForUno2Switch) kick();
-        })
-      : undefined;
   // A turn ends, a session goes, an approval is answered: the chat list changes.
   const unsubscribeChats = useStore.subscribe(kick);
   const unsubscribeQueues = useQueuedMessageStore.subscribe((state, previous) => {
@@ -280,7 +270,6 @@ export function startQueuedMessageSender(deps: QueuedSenderDeps = defaultDeps): 
   return () => {
     stopped = true;
     clearInterval(timer);
-    unsubscribeUno2State?.();
     unsubscribeChats();
     unsubscribeQueues();
     unsubscribeConnections();

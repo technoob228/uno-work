@@ -676,6 +676,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
       title: `${deps.getAppDisplayName()} Quick Bar`,
       webPreferences: {
         preload: deps.preloadPath,
+        autoplayPolicy: "no-user-gesture-required",
         backgroundThrottling: false,
         contextIsolation: true,
         nodeIntegration: false,

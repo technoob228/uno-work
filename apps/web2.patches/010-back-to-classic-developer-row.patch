@@ -1,52 +1,147 @@
 diff --git a/apps/web2/src/components/settings/SimpleSettings.tsx b/apps/web2/src/components/settings/SimpleSettings.tsx
-index 91638ac197b..7a6e02c48c1 100644
 --- a/apps/web2/src/components/settings/SimpleSettings.tsx
 +++ b/apps/web2/src/components/settings/SimpleSettings.tsx
-@@ -351,6 +351,7 @@ export function ComputerSettings() {
+@@ -15,7 +15,10 @@
+   LockIcon,
+   ShieldCheckIcon,
+ } from "lucide-react";
+-import { useMemo, useState, type ReactNode } from "react";
++import type { DesktopUno2State } from "@t3tools/contracts";
++import { readPrimaryEnvironmentDescriptor } from "../../environments/primary";
++import { selectEnvironmentState, useStore } from "../../store";
++import { useEffect, useMemo, useState, type ReactNode } from "react";
+
+ import { useAssistantChannels } from "../../assistant/useAssistantChannels";
+ import { setDevMode, useDevMode } from "../../devMode";
+@@ -348,6 +351,73 @@
+
+ // ── Developer ────────────────────────────────────────────────────────
+
++function RestartNotice({restart}: {restart: () => void}) {
++  const count = useStore((state) => {
++    const id = readPrimaryEnvironmentDescriptor()?.environmentId;
++    if (!id) return 0;
++    const sessions = selectEnvironmentState(state,id).threadSessionById;
++    return Object.values(sessions).filter((session) => session &&
++      (session.orchestrationStatus === "running" || session.orchestrationStatus === "starting" || session.activeTurnId)
++    ).length;
++  });
++  return (
++    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
++      <div>
++        Restart Uno Work to apply
++        {count > 0 ? <p className="text-muted-foreground">
++          {count === 1 ? "1 chat is working — restarting stops it, like quitting" : `${count} chats are working — restarting stops them, like quitting`}
++        </p> : null}
++      </div>
++      <Button size="xs" variant="outline" onClick={restart} data-testid="uno2-restart">Restart now</Button>
++    </div>
++  );
++}
++
++function BackToClassicRow() {
++  const bridge = typeof window === "undefined" ? undefined : window.desktopBridge?.uno2;
++  const [state,setState] = useState<DesktopUno2State | null>(null);
++  const [saving,setSaving] = useState(false);
++  const [error,setError] = useState<string | null>(null);
++  useEffect(() => {
++    if (!bridge) return;
++    let cancelled = false;
++    void (async () => {
++      const next = await bridge.getState();
++      if (!cancelled) setState(next);
++    })().catch(() => { if (!cancelled) setState(null); });
++    return () => { cancelled = true; };
++  }, [bridge]);
++  if (!bridge || !state) return null;
++  const save = async (enabled:boolean) => {
++    setSaving(true);
++    setError(null);
++    try {
++      setState(await bridge.setEnabled(enabled));
++    } catch {
++      setError("Could not save the change. Check your access and try again.");
++    } finally {
++      setSaving(false);
++    }
++  };
++  return (
++    <SettingsRow
++      title="Back to classic Uno Work"
++      description="Your chats, projects and settings stay available."
++      control={
++        <Button size="xs" variant="outline" disabled={saving}
++          onClick={() => void save(!state.enabled)} data-testid="uno2-back-to-classic">
++          {state.enabled ? "Switch back" : "Cancel"}
++        </Button>
++      }
++    >
++      {state.restartRequired && !saving ? (
++        <RestartNotice restart={() => void bridge.restart().catch(() => setError("Could not restart Uno Work."))} />
++      ) : null}
++      {error || state.lastError ? <p role="alert" className="mt-2 text-xs text-destructive">{error ?? state.lastError}</p> : null}
++    </SettingsRow>
++  );
++}
++
  export function DeveloperSettings() {
    const navigate = useNavigate();
    const devMode = useDevMode();
-+  const [switchingBack, setSwitchingBack] = useState(false);
-   const { environmentId } = useActiveMachine();
-   const rows = useMachineRows();
-   const flagOverrides = useFeatureFlagOverrides();
-@@ -363,9 +364,39 @@ export function DeveloperSettings() {
-       mode: "classic",
-     });
-   }, [environmentId, flagOverrides, rows]);
-+  const desktopUno2 = typeof window !== "undefined" ? window.desktopBridge?.uno2 : undefined;
-+  const handleBackToClassic = async () => {
-+    if (switchingBack || !desktopUno2) return;
-+    setSwitchingBack(true);
-+    try {
-+      const stillEnabled = await desktopUno2.setEnabled(false);
-+      if (stillEnabled) {
-+        setSwitchingBack(false);
-+      }
-+    } catch {
-+      setSwitchingBack(false);
-+    }
-+  };
+@@ -366,6 +436,7 @@
    return (
      <SettingsPageContainer>
        <SettingsSection title="Developer">
-+        {desktopUno2 ? (
-+          <SettingsRow
-+            title="Back to classic Uno Work"
-+            description="Return to the classic Uno Work interface without losing any chats, projects, or settings."
-+            control={
-+              <Button
-+                size="xs"
-+                variant="outline"
-+                disabled={switchingBack}
-+                onClick={() => void handleBackToClassic()}
-+                data-testid="uno2-back-to-classic"
-+              >
-+                Switch back
-+              </Button>
-+            }
-+          />
-+        ) : null}
++        <BackToClassicRow />
          <SettingsRow
            title="Dev mode"
            description="Adds Developer tools to Settings (credentials, extensions, Labs, remote access, each machine's raw pages) and developer bits elsewhere: git and diff tools in chats, every model and agent in the picker, more chat actions. Everyday settings are the same with it on or off."
+diff --git a/apps/web2/src/main.tsx b/apps/web2/src/main.tsx
+--- a/apps/web2/src/main.tsx
++++ b/apps/web2/src/main.tsx
+@@ -1,4 +1,6 @@
+ import React from "react";
++import { Button } from "./components/ui/button";
++import { Dialog, DialogPopup, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "./components/ui/dialog";
+ import ReactDOM from "react-dom/client";
+ import { RouterProvider } from "@tanstack/react-router";
+ import { createHashHistory, createBrowserHistory } from "@tanstack/react-router";
+@@ -57,6 +59,30 @@
+   registerBotShortcutPicker(BotShortcutPickerControl);
+ }
+
++function FirstEnableDialog() {
++  const [open, setOpen] = React.useState(true);
++  const close = () => {
++    setOpen(false);
++    void window.desktopBridge?.uno2?.acknowledgeFirstEnable().catch(() => undefined);
++    const url = new URL(window.location.href);
++    url.searchParams.delete("uno2First");
++    window.history.replaceState(window.history.state, "", url);
++  };
++  return (
++    <Dialog open={open} onOpenChange={(next) => { if (!next) close(); }}>
++      <DialogPopup>
++        <DialogHeader>
++          <DialogTitle>Welcome to Uno Work 2.0</DialogTitle>
++          <DialogDescription>
++            To return to classic Uno Work, open Settings → Developer, choose Switch back and restart the app.
++          </DialogDescription>
++        </DialogHeader>
++        <DialogFooter><Button onClick={close}>Continue</Button></DialogFooter>
++      </DialogPopup>
++    </Dialog>
++  );
++}
++
+ document.title = APP_DISPLAY_NAME;
+
+ ReactDOM.createRoot(document.getElementById("root") as HTMLElement, {
+@@ -65,6 +91,8 @@
+ }).render(
+   <React.StrictMode>
+     <RouterProvider router={router} />
++    {window.desktopBridge?.uno2 && new URLSearchParams(window.location.search).get("uno2First") === "1"
++      ? <FirstEnableDialog /> : null}
+     {DEMO ? (
+       <React.Suspense fallback={null}>
+         <DemoPanelLazy router={router} />

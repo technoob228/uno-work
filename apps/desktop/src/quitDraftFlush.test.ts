@@ -7,7 +7,6 @@ import {
   FLUSH_UNSAVED_DRAFTS_CHANNEL,
   QUIT_DRAFT_FLUSH_TIMEOUT_MS,
   flushWindowsBeforeQuit,
-  flushWindowsBeforeSwitch,
   type FlushIpcEvent,
   type FlushIpcMain,
   type FlushableWebContents,
@@ -173,51 +172,5 @@ describe("flushWindowsBeforeQuit", () => {
     expect(result.acknowledgedWindows).toBe(0);
     expect(result.timedOut).toBe(false);
     expect(ipcMain.listenerCount(FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL)).toBe(0);
-  });
-
-  it("reports failure reason from flushWindowsBeforeSwitch when a window cannot save open documents", async () => {
-    const ipcMain = new FakeIpcMain();
-    const w1 = makeWindow(77, {
-      onSend: (_channel, requestId) => {
-        queueMicrotask(() => {
-          ipcMain.emitAck(
-            { sender: { id: 77 }, senderFrame: { url: "t3://app" } },
-            { requestId, ok: false, error: "Disk full while saving README.md" },
-          );
-        });
-      },
-    });
-
-    const result = await flushWindowsBeforeSwitch({
-      windows: [w1.window],
-      ipcMain,
-      isTrustedSender: () => true,
-      timeoutMs: 1_500,
-    });
-
-    expect(result).toEqual({
-      ok: false,
-      timedOut: false,
-      error: "Disk full while saving README.md",
-    });
-  });
-
-  it("reports timeout from flushWindowsBeforeSwitch when a window does not ack in time", async () => {
-    vi.useFakeTimers();
-    const ipcMain = new FakeIpcMain();
-    const hung = makeWindow(88);
-
-    const promise = flushWindowsBeforeSwitch({
-      windows: [hung.window],
-      ipcMain,
-      isTrustedSender: () => true,
-      timeoutMs: 500,
-    });
-
-    await vi.advanceTimersByTimeAsync(500);
-    const result = await promise;
-    expect(result.ok).toBe(false);
-    expect(result.timedOut).toBe(true);
-    expect(result.error).toContain("Timed out");
   });
 });

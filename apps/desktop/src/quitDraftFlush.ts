@@ -14,7 +14,6 @@ import { FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL, FLUSH_UNSAVED_DRAFTS_CHANNEL } from "
 
 export { FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL, FLUSH_UNSAVED_DRAFTS_CHANNEL };
 export const QUIT_DRAFT_FLUSH_TIMEOUT_MS = 1_500;
-export const SWITCH_DRAFT_FLUSH_TIMEOUT_MS = 5_000;
 
 export interface FlushableWebContents {
   readonly id: number;
@@ -50,12 +49,6 @@ export interface QuitDraftFlushResult {
   readonly durationMs: number;
   readonly failedWindows?: number;
   readonly error?: string;
-}
-
-export interface SwitchDraftFlushResult {
-  readonly ok: boolean;
-  readonly timedOut: boolean;
-  readonly error: string | null;
 }
 
 interface ParsedFlushAck {
@@ -198,38 +191,4 @@ export function flushWindowsBeforeQuit(input: {
       finish(false);
     }
   });
-}
-
-/**
- * Flushes unsaved open document buffers in live Uno Work 2.0 windows before
- * stopping `server2` to return to classic mode. Rejecting or timing out keeps
- * the user in 2.0 with an actionable error instead of discarding edits.
- */
-export async function flushWindowsBeforeSwitch(input: {
-  readonly windows: ReadonlyArray<FlushableWindow>;
-  readonly ipcMain: FlushIpcMain;
-  readonly isTrustedSender: (event: FlushIpcEvent) => boolean;
-  readonly timeoutMs?: number;
-  readonly now?: () => number;
-}): Promise<SwitchDraftFlushResult> {
-  const result = await flushWindowsBeforeQuit({
-    ...input,
-    timeoutMs: input.timeoutMs ?? SWITCH_DRAFT_FLUSH_TIMEOUT_MS,
-  });
-  if (result.timedOut) {
-    return {
-      ok: false,
-      timedOut: true,
-      error:
-        "Timed out waiting for open documents to finish saving. Save your documents and try again.",
-    };
-  }
-  if ((result.failedWindows ?? 0) > 0) {
-    return {
-      ok: false,
-      timedOut: false,
-      error: result.error ?? "Could not save all open documents. Save your changes and try again.",
-    };
-  }
-  return { ok: true, timedOut: false, error: null };
 }

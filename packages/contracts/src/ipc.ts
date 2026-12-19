@@ -1184,58 +1184,19 @@ export interface DesktopSummonBridge {
   onWorkDictation?: (listener: (command: DesktopWorkDictationCommand) => void) => () => void;
 }
 
-export interface DesktopUno2PendingSwitch {
-  readonly targetEnabled: boolean;
-  readonly activeChats: number;
-}
-
 export interface DesktopUno2State {
+  /** Saved preference. The running mode stays fixed until quit. */
   readonly enabled: boolean;
-  /** True after the very first switch-on until the 2.0 transition screen acknowledges it. */
-  readonly firstEnablePending: boolean;
-  /** Non-null when a switch or cold start failed or was blocked (e.g. unsaved doc, server2 crash). */
-  readonly lastError?: string | null;
-  /** Non-null when "Switch when they finish" is waiting for working chats to complete. */
-  readonly pendingSwitch?: DesktopUno2PendingSwitch | null;
-  /** True while the desktop main process is actively stopping/starting servers for a switch. */
-  readonly switching?: boolean;
-}
-
-export interface DesktopUno2SetEnabledOptions {
-  /**
-   * "wait": if chats are working, queue an automatic switch once they finish.
-   * Default ("immediate"): refuse if chats are working and return their count.
-   */
-  readonly when?: "immediate" | "wait";
-  /**
-   * Local renderer thread IDs with running turns or unfinished sends (outbox /
-   * unheld queued messages), merged with the server snapshot in main.
-   */
-  readonly clientBusyThreadIds?: ReadonlyArray<string>;
-}
-
-export interface DesktopUno2SwitchResult {
-  readonly enabled: boolean;
-  readonly switched: boolean;
-  readonly blockedReason?: "active-chats" | "unsaved-drafts" | "ineligible" | "error" | null;
-  readonly activeChats?: number;
-  readonly waiting?: boolean;
-  readonly error?: string | null;
+  readonly restartRequired: boolean;
+  readonly lastError: string | null;
 }
 
 export interface DesktopUno2Bridge {
-  getEnabled: () => Promise<boolean>;
-  setEnabled: (enabled: boolean) => Promise<boolean>;
-  requestSwitch?: (
-    enabled: boolean,
-    options?: DesktopUno2SetEnabledOptions,
-  ) => Promise<DesktopUno2SwitchResult>;
-  cancelPendingSwitch?: () => Promise<void>;
-  onChanged?: (listener: (enabled: boolean) => void) => () => void;
-  onStateChanged?: (listener: (state: DesktopUno2State) => void) => () => void;
-  getState?: () => Promise<DesktopUno2State>;
-  getEligibility?: () => Promise<boolean>;
-  acknowledgeFirstEnable?: () => Promise<void>;
+  setEnabled: (enabled: boolean) => Promise<DesktopUno2State>;
+  getState: () => Promise<DesktopUno2State>;
+  getEligibility: () => Promise<boolean>;
+  restart: () => Promise<void>;
+  acknowledgeFirstEnable: () => Promise<void>;
 }
 
 export interface DesktopBridge {

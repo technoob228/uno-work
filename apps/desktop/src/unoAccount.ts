@@ -610,6 +610,7 @@ export class UnoAccountService {
           ? AbortSignal.timeout(8_000)
           : undefined;
       const response = await this.deps.fetch(targetUrl, {
+        redirect: "error",
         method: "GET",
         headers,
         ...(signal ? { signal } : {}),
@@ -667,9 +668,9 @@ export class UnoAccountService {
         // not JSON
       }
       // A revoked or deleted token: forget it so the app offers "Sign in" again.
-      if (response.status === 401) {
-        this.write(null);
+      if (response.status === 401 && this.read()?.token === account.token) {
         this.deps.onAuthLost?.();
+        this.write(null);
       }
       return { status: response.status, body };
     }
@@ -733,9 +734,9 @@ export class UnoAccountService {
     }
     // A revoked or deleted token: forget it so the app offers "Sign in" again.
     // Never wipe the desktop login on a bots upstream 401.
-    if (response.status === 401 && !isBotsRoute) {
-      this.write(null);
+    if (response.status === 401 && !isBotsRoute && this.read()?.token === account.token) {
       this.deps.onAuthLost?.();
+      this.write(null);
     }
     const retryAfterS = options.uno2Enabled
       ? retryAfterSeconds(response.headers.get("retry-after"))
@@ -757,6 +758,7 @@ export class UnoAccountService {
       readonly done?: boolean;
       readonly error?: string;
     }) => void,
+    lifetime?: AbortSignal,
   ): Promise<void> {
     if (
       !this.uno2Enabled() ||
@@ -797,7 +799,8 @@ export class UnoAccountService {
       response = await this.deps.fetch(targetUrl, {
         method: input.method,
         headers,
-        ...(signal ? { signal } : {}),
+        signal:
+          lifetime && signal ? AbortSignal.any([lifetime, signal]) : (lifetime ?? signal ?? null),
         ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),
       });
     } catch {

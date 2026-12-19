@@ -59,17 +59,14 @@ export function readDesktopFlavorFromPackageJson(
   }
 }
 
-/**
- * A stage build is always the stage; `UNO_WORK_DESKTOP_FLAVOR=stage` makes any
- * run the stage (dev runs, tests). Nothing turns a stage build back into the
- * release one: that would open the release app's data.
- */
+/** Only unpackaged runs can opt into stage through the environment. */
 export function resolveDesktopFlavor(input: {
+  readonly isPackaged?: boolean;
   readonly envValue: string | undefined;
   readonly packageJsonRaw: string | null | undefined;
 }): DesktopFlavor {
   if (readDesktopFlavorFromPackageJson(input.packageJsonRaw) === "stage") return "stage";
-  return parseDesktopFlavor(input.envValue) === "stage" ? "stage" : "release";
+  return !input.isPackaged && parseDesktopFlavor(input.envValue) === "stage" ? "stage" : "release";
 }
 
 export interface DesktopIdentity {

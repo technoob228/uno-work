@@ -1,4 +1,6 @@
 import React from "react";
+import { Button } from "./components/ui/button";
+import { Dialog, DialogPopup, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "./components/ui/dialog";
 import ReactDOM from "react-dom/client";
 import { RouterProvider } from "@tanstack/react-router";
 import { createHashHistory, createBrowserHistory } from "@tanstack/react-router";
@@ -57,6 +59,30 @@ if (isElectron) {
   registerBotShortcutPicker(BotShortcutPickerControl);
 }
 
+function FirstEnableDialog() {
+  const [open, setOpen] = React.useState(true);
+  const close = () => {
+    setOpen(false);
+    void window.desktopBridge?.uno2?.acknowledgeFirstEnable().catch(() => undefined);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("uno2First");
+    window.history.replaceState(window.history.state, "", url);
+  };
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!next) close(); }}>
+      <DialogPopup>
+        <DialogHeader>
+          <DialogTitle>Welcome to Uno Work 2.0</DialogTitle>
+          <DialogDescription>
+            To return to classic Uno Work, open Settings → Developer, choose Switch back and restart the app.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter><Button onClick={close}>Continue</Button></DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
 document.title = APP_DISPLAY_NAME;
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement, {
@@ -65,6 +91,8 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement, {
 }).render(
   <React.StrictMode>
     <RouterProvider router={router} />
+    {window.desktopBridge?.uno2 && new URLSearchParams(window.location.search).get("uno2First") === "1"
+      ? <FirstEnableDialog /> : null}
     {DEMO ? (
       <React.Suspense fallback={null}>
         <DemoPanelLazy router={router} />

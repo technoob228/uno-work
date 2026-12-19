@@ -9,7 +9,7 @@
  *      is absent even with Dev mode enabled.
  *   2. Desktop with switch OFF: classic UI loads (`/assets/...`), switch is
  *      hidden without Dev mode, appears in Settings → Developer → Labs with Dev mode.
- *   3. Enable switch via desktop bridge: stops release server, starts server2
+ *   3. Save preference and explicitly restart: stops release server, starts server2
  *      on the same port + t3Home, navigates into 2.0 (`/?uno2First=1`, `/assets2/...`),
  *      no stale-bundle notice, persisted data stays intact.
  *   4. Settings → Developer → "Back to classic Uno Work": stops server2, starts
@@ -163,48 +163,40 @@ try {
 
   // 2. Desktop mode with bridge: classic -> server2 -> classic.
   let uno2Enabled = false;
-  let firstEnablePending = false;
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
 
-  await page.exposeFunction("__e2eUno2GetEnabled", () => uno2Enabled);
-  await page.exposeFunction("__e2eUno2GetEligibility", () => true);
-  await page.exposeFunction("__e2eUno2GetState", () => ({
+  let running = false;
+  const state = () => ({
     enabled: uno2Enabled,
-    firstEnablePending,
-  }));
-  await page.exposeFunction("__e2eUno2SetEnabled", async (next) => {
-    const nextBool = Boolean(next);
-    if (nextBool && !uno2Enabled) {
-      uno2Enabled = true;
-      firstEnablePending = true;
-      await startServer(true);
-      setTimeout(() => {
-        void page.goto(`${baseUrl}/?uno2First=1`, { waitUntil: "domcontentloaded" });
-      }, 50);
-      return true;
-    }
-    if (!nextBool && uno2Enabled) {
-      uno2Enabled = false;
-      await startServer(false);
-      setTimeout(() => {
-        void page.goto(`${baseUrl}/`, { waitUntil: "domcontentloaded" });
-      }, 50);
-      return false;
-    }
-    return uno2Enabled;
+    restartRequired: uno2Enabled !== running,
+    lastError: null,
+  });
+  await page.exposeFunction("__e2eUno2GetEligibility", () => true);
+  await page.exposeFunction("__e2eUno2GetState", state);
+  await page.exposeFunction("__e2eUno2SetEnabled", (next) => {
+    uno2Enabled = next;
+    return state();
+  });
+  await page.exposeFunction("__e2eUno2Restart", async () => {
+    running = uno2Enabled;
+    await startServer(running);
+    setTimeout(() => {
+      void page.goto(`${baseUrl}/${running ? "?uno2First=1" : ""}`, {
+        waitUntil: "domcontentloaded",
+      });
+    }, 50);
   });
 
   await page.addInitScript(() => {
     window.desktopBridge = {
       ...window.desktopBridge,
       uno2: {
-        getEnabled: () => window.__e2eUno2GetEnabled(),
+        restart: () => window.__e2eUno2Restart(),
         getEligibility: () => window.__e2eUno2GetEligibility(),
         getState: () => window.__e2eUno2GetState(),
         setEnabled: (next) => window.__e2eUno2SetEnabled(next),
         acknowledgeFirstEnable: async () => undefined,
-        onChanged: () => () => undefined,
       },
     };
   });
@@ -243,11 +235,15 @@ try {
   await toggle.waitFor({ state: "visible", timeout: 15_000 });
 
   // 3. Turn ON Uno Work 2.0 -> swaps child server to apps/server2, loads /assets2/.
+  await toggle.click();
+  await page.getByTestId("uno2-restart").waitFor({ state: "visible" });
+  assert.equal(running, false);
   await Promise.all([
     page.waitForNavigation({ waitUntil: "networkidle", timeout: 30_000 }),
-    toggle.click(),
+    page.getByTestId("uno2-restart").click(),
   ]);
   assert.equal(new URL(page.url()).searchParams.get("uno2First"), "1");
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
   const uno2Scripts = await collectLoadedScriptSrcs(page);
   assert.ok(
     uno2Scripts.some((src) => src.includes("/assets2/")),
@@ -267,9 +263,12 @@ try {
   await page.goto(`${baseUrl}/settings/developer`, { waitUntil: "networkidle" });
   const backButton = page.getByTestId("uno2-back-to-classic");
   await backButton.waitFor({ state: "visible", timeout: 15_000 });
+  await backButton.click();
+  await page.getByTestId("uno2-restart").waitFor({ state: "visible" });
+  assert.equal(running, true);
   await Promise.all([
     page.waitForNavigation({ waitUntil: "networkidle", timeout: 30_000 }),
-    backButton.click(),
+    page.getByTestId("uno2-restart").click(),
   ]);
 
   const classicAgainScripts = await collectLoadedScriptSrcs(page);

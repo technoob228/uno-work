@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as FS from "node:fs";
 import * as OS from "node:os";
 import * as Path from "node:path";
@@ -10,11 +11,6 @@ import {
   UNO2_RUNTIME_IPC_ON_CHANNELS,
   UNO2_SWITCH_IPC_HANDLE_CHANNELS,
 } from "./uno2Channels.ts";
-import {
-  createUno2RuntimeGate,
-  createUno2Switch,
-  resolveDesktopBackendEntry,
-} from "./uno2Switch.ts";
 import {
   isAllowedAccountRequest,
   RELEASE_ALLOWED_ACCOUNT_ROUTES,
@@ -105,16 +101,10 @@ describe("Uno Work 2.0 release parity when switch is OFF", () => {
       }
     }
 
-    // Isolate the unconditional part of registerIpcHandlers (outside syncUno2RuntimeIpcHandlers).
+    // Isolate the unconditional part of registerIpcHandlers (outside the runtime guard).
     const regStart = mainSrc.indexOf("function registerIpcHandlers(): void {");
-    const syncStart = mainSrc.indexOf(
-      "syncUno2RuntimeIpcHandlers = (enabled: boolean) => {",
-      regStart,
-    );
-    const syncEnd = mainSrc.indexOf(
-      "syncUno2RuntimeIpcHandlers(uno2Runtime.isEnabled());",
-      syncStart,
-    );
+    const syncStart = mainSrc.indexOf("if (uno2Lifetime) {", regStart);
+    const syncEnd = mainSrc.indexOf("ipcMain.removeHandler(OPEN_EXTERNAL_CHANNEL);", syncStart);
     const regEnd = mainSrc.indexOf("function getIconOption()", syncEnd);
     expect(regStart).toBeGreaterThan(-1);
     expect(syncStart).toBeGreaterThan(regStart);
@@ -259,30 +249,29 @@ describe("Uno Work 2.0 release parity when switch is OFF", () => {
     );
   });
 
-  it("spawns release server entry with zero Uno 2.0 child env overrides when switch is OFF", () => {
-    const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "uno2-env-parity-"));
-    tempDirs.push(dir);
-    const sw = createUno2Switch(Path.join(dir, "desktop-settings.json"));
-    const runtime = createUno2RuntimeGate({
-      switchController: sw,
-      createSummonController: () => ({ warmUp: vi.fn(), onAppFocus: vi.fn(), dispose: vi.fn() }),
-      applyAutoplaySwitch: vi.fn(),
-      setMediaPermissionHandlers: vi.fn(),
-      flushUnsavedDrafts: async () => undefined,
-    });
-
-    expect(runtime.isEnabled()).toBe(false);
-    expect(runtime.resolveBackendEnv()).toEqual({});
-    expect(resolveDesktopBackendEntry("/app", runtime.isEnabled())).toBe(
-      "/app/apps/server/dist/bin.mjs",
+  // SHA-256 of the verbatim function bodies from origin/release/0.0.213.
+  // CI uses a shallow checkout with no release refs.
+  it.each([
+    ["startBackend", "9ea78501e3bde7211b06574346cfb2c96acacd18e51ba9087aef7730b29ca328"],
+    [
+      "waitForBackendWindowReady",
+      "d81cbe710f80de74b7380c56e54e13d9996685fa9950c8f995a6289f1ec5d600",
+    ],
+    ["waitForBackendHttpReady", "70847e8bcfa02e4eb5c034fcf8d976f1c29ed8f6776ff000bb1df7821e89c002"],
+    [
+      "ensureInitialBackendWindowOpen",
+      "cfb3c83aad11b437647693f5b32c5cc4ccb36f0f73a6b494e8726d76ad7e8a81",
+    ],
+    ["captureBackendOutput", "4789749db7f2207ac46f97acb65f54b81fcc88bc3f65b5d0d75516e37b24932d"],
+  ] as const)("keeps %s identical to 0.0.213", (name, digest) => {
+    const source = FS.readFileSync(new URL("./main.ts", import.meta.url), "utf8").replaceAll(
+      "\r\n",
+      "\n",
     );
-
-    runtime.setEnabled(true);
-    expect(runtime.resolveBackendEnv()).toEqual({ UV_THREADPOOL_SIZE: "16" });
-    expect(resolveDesktopBackendEntry("/app", runtime.isEnabled())).toBe(
-      "/app/apps/server2/dist/bin.mjs",
-    );
-    runtime.dispose();
+    const start = source.indexOf(`function ${name}(`);
+    expect(start).toBeGreaterThan(-1);
+    const body = source.slice(start, source.indexOf("\n}", start) + 2);
+    expect(createHash("sha256").update(body).digest("hex")).toBe(digest);
   });
 
   it("ignores hotkey helper status/event messages and stops re-registration after dispose", () => {
