@@ -1,23 +1,35 @@
 /**
- * HTTP endpoint for Uno Work 2.0 Canonical Onboarding local metadata scan
+ * HTTP endpoints for Uno Work 2.0 Canonical Onboarding & Handover Inventory
  * (owner sessions only, like all other `/api/manager/*` routes):
  *
  * - `POST /api/manager/onboarding/scan`
- *   Body: `{ consent: true, include_cli_history?: boolean, include_projects?: boolean, environment_id?: string, environment_label?: string, environment_kind?: "mac" | "cloud_vm" | "vps" }`
+ *   Body: `{ consent: true, include_cli_history?: boolean, read_cli_history?: boolean, include_projects?: boolean, scan_projects?: boolean, environment_id?: string, environment_label?: string, environment_kind?: "mac" | "cloud_vm" | "vps" }`
  *   Returns: `OnboardingScanManifestV1` (strictly metadata-only + `scan_audit`, <= 64 KB).
  *
- * Explicit `consent: true` is REQUIRED before touching any directory or CLI
- * history metadata. Scan outputs are never logged.
+ * - `POST /api/manager/onboarding/inventory`
+ *   Body: `{ include_uno_chats?: boolean, include_cli_history?: boolean, read_cli_history?: boolean, idle_days?: number, max_deep_chats?: number }`
+ *   Returns: `HandoverInventoryResponse` (strictly read-only, secret-redacted, <= 2 KB excerpt per deep thread).
+ *
+ * Scan and inventory outputs are never logged.
  *
  * @module onboarding/http
  */
 import * as os from "node:os";
 
-import { Data, Effect } from "effect";
+import { Data, Effect, Option } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
 
+import { AutomationsService } from "../automations/AutomationsService.ts";
+import { ServerConfig } from "../config.ts";
 import { ServerEnvironment } from "../environment/Services/ServerEnvironment.ts";
 import { authenticateOwnerSession, respondToAuthError } from "../manager/http.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import {
+  collectHandoverInventory,
+  resolveBooleanField,
+  type HandoverInventoryRequest,
+} from "./handoverInventory.ts";
 import {
   runOnboardingScan,
   type OnboardingEnvironmentKind,
@@ -25,7 +37,9 @@ import {
 } from "./onboardingScanner.ts";
 
 export const ONBOARDING_SCAN_PATH = "/api/manager/onboarding/scan";
+export const ONBOARDING_INVENTORY_PATH = "/api/manager/onboarding/inventory";
 const SCAN_HTTP_TIMEOUT_MS = 25_000;
+const AUTOMATIONS_LIST_TIMEOUT_MS = 4_000;
 
 const json = (body: unknown, status = 200) => HttpServerResponse.jsonUnsafe(body, { status });
 
@@ -53,7 +67,9 @@ function optionalTrimmedString(value: unknown, maxLen = 120): string | null {
 export interface OnboardingScanRequestInput {
   readonly consent: unknown;
   readonly include_cli_history?: unknown;
+  readonly read_cli_history?: unknown;
   readonly include_projects?: unknown;
+  readonly scan_projects?: unknown;
   readonly environment_id?: unknown;
   readonly environment_label?: unknown;
   readonly environment_kind?: unknown;
@@ -86,8 +102,13 @@ export async function handleOnboardingScanPayload(
   const environmentLabel =
     optionalTrimmedString(body["environment_label"], 120) ?? defaults.environmentLabel;
   const environmentKind = detectEnvironmentKind(body["environment_kind"]);
-  const includeCliHistory = body["include_cli_history"] !== false;
-  const includeProjects = body["include_projects"] !== false;
+  const includeCliHistory = resolveBooleanField(
+    body,
+    "include_cli_history",
+    "read_cli_history",
+    true,
+  );
+  const includeProjects = resolveBooleanField(body, "include_projects", "scan_projects", true);
 
   const manifest = await runOnboardingScan({
     environmentId,
@@ -142,4 +163,52 @@ export const onboardingScanRouteLayer = HttpRouter.add(
   }).pipe(Effect.catchTag("AuthError", respondToAuthError)),
 );
 
-export const onboardingRouteLayers = [onboardingScanRouteLayer] as const;
+export const onboardingInventoryRouteLayer = HttpRouter.add(
+  "POST",
+  ONBOARDING_INVENTORY_PATH,
+  Effect.gen(function* () {
+    yield* authenticateOwnerSession;
+    const body = yield* readJsonBody;
+    const serverEnv = yield* ServerEnvironment;
+    const config = yield* ServerConfig;
+    const settingsService = yield* ServerSettingsService;
+    const automationsService = yield* AutomationsService;
+    const sqlOption = yield* Effect.serviceOption(SqlClient.SqlClient);
+
+    if (Option.isNone(sqlOption)) {
+      return json(
+        {
+          code: "INVENTORY_UNAVAILABLE",
+          error: "Local SQLite store is unavailable for handover inventory.",
+        },
+        503,
+      );
+    }
+
+    const descriptor = yield* serverEnv.getDescriptor;
+    const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
+
+    const inventory = yield* collectHandoverInventory({
+      request: body as HandoverInventoryRequest,
+      environmentId: String(descriptor.environmentId),
+      computerName: descriptor.label || os.hostname() || "This computer",
+      boxId: settings?.uno?.boxId ?? null,
+      stateDir: config.stateDir,
+      listAutomations: () =>
+        automationsService.list.pipe(
+          Effect.timeoutOption(AUTOMATIONS_LIST_TIMEOUT_MS),
+          Effect.map((result) =>
+            Option.isSome(result) && result.value.available ? result.value.automations : [],
+          ),
+          Effect.catchCause(() => Effect.succeed([])),
+        ),
+    }).pipe(Effect.provideService(SqlClient.SqlClient, sqlOption.value));
+
+    return json(inventory, 200);
+  }).pipe(Effect.catchTag("AuthError", respondToAuthError)),
+);
+
+export const onboardingRouteLayers = [
+  onboardingScanRouteLayer,
+  onboardingInventoryRouteLayer,
+] as const;
