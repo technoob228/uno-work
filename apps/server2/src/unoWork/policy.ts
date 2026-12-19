@@ -16,8 +16,8 @@
  * - `sensitive` — exposes something beyond a plain site, deletes, or creates
  *                 something billable (show an app on the internet, an edit
  *                 share link, remove a site's password, form answers to an outside
- *                 URL, unpublish a site, remove an app, create a computer or
- *                 a database). Always asks, whatever the mode.
+ *                 URL, unpublish a site, remove an app, create a computer beyond
+ *                 the paid Compute Pool or a database). Always asks, whatever the mode.
  *
  * Share links were `sensitive` until 02.11 (Misha: a weekly report asked for
  * its link every week, even in full access); now only an edit link is.

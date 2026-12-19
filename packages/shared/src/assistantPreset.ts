@@ -301,6 +301,7 @@ const OUTWARD_TOOLS: Readonly<Record<string, AsksFirstCategory>> = {
   drive_share_link: "share",
   app_remove: "delete",
   spark_delete: "delete",
+  computer_delete: "delete",
   db_create: "create",
   computer_create: "create",
   assistant_create: "create",
@@ -337,7 +338,7 @@ export const ASSISTANT_MODE_COPY: Readonly<
       "Starts and writes in chats; they run like your own.",
       "Can approve what those chats ask for.",
       "Sends email, publishes sites and deploys without asking.",
-      "Still asks, like any chat: showing an app on the internet, deleting apps or Sparks, edit links to files, new computers or databases.",
+      "Still asks, like any chat: showing an app on the internet, deleting apps or Sparks, edit links to files, new computers beyond your Compute Pool, or databases.",
     ],
   },
   "asks-first": {
