@@ -269,6 +269,13 @@ describe("UnoAccountService", () => {
       isAllowedAccountRequest("GET", "/api/v1/work/proactive/v1/deliverables?limit=30", uno2),
     ).toBe(true);
     expect(isAllowedAccountRequest("POST", "/api/v1/work/onboarding/synthesize", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/onboarding/handover-plan")).toBe(false);
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/onboarding/handover-plan", uno2)).toBe(
+      true,
+    );
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/onboarding/handover-plan", uno2)).toBe(
+      false,
+    );
     expect(isAllowedAccountRequest("GET", "/api/v1/compute/pool", uno2)).toBe(true);
     expect(isAllowedAccountRequest("GET", "/api/v1/computers/ssh-public-key", uno2)).toBe(true);
     expect(isAllowedAccountRequest("POST", "/api/v1/computers/ssh", uno2)).toBe(true);

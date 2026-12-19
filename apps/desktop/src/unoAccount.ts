@@ -293,8 +293,9 @@ export const UNO2_ALLOWED_ACCOUNT_ROUTES: ReadonlyArray<AllowedAccountRouteRule>
     pattern:
       /^\/api\/v1\/work\/projects\/(?:[a-z0-9][a-z0-9._-]{0,63}|~[1-9][0-9]{0,14})\/versions\/[0-9a-f]{40}\/mark$/,
   },
-  // Uno Work 2.0 Wave 2 Canonical Onboarding (compute pool, BYOS SSH, workspace synthesis).
+  // Uno Work 2.0 Wave 2 Canonical Onboarding (compute pool, BYOS SSH, workspace synthesis, handover plan).
   { method: "POST", pattern: /^\/api\/v1\/work\/onboarding\/synthesize$/ },
+  { method: "POST", pattern: /^\/api\/v1\/work\/onboarding\/handover-plan$/ },
   { method: "GET", pattern: /^\/api\/v1\/compute\/pool$/ },
   { method: "GET", pattern: /^\/api\/v1\/computers\/ssh-public-key$/ },
   { method: "POST", pattern: /^\/api\/v1\/computers\/ssh$/ },
