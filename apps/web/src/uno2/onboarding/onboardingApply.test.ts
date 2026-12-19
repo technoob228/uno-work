@@ -2,11 +2,7 @@ import type { ProjectId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDemoFluidBotsStore } from "../fluidBotsDemo";
-import {
-  applyOnboardingProposal,
-  buildInitialReviewSelections,
-  OnboardingApplyReadError,
-} from "./onboardingApply";
+import { applyOnboardingProposal, buildInitialReviewSelections } from "./onboardingApply";
 import {
   buildFallbackOnboardingProposal,
   createDefaultQuizAnswers,
