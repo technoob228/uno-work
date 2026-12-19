@@ -17,14 +17,6 @@ export const UNO2_ACK_FIRST_ENABLE_CHANNEL = "desktop:uno2-ack-first-enable";
 export const FLUSH_UNSAVED_DRAFTS_CHANNEL = "uno:flush-unsaved-drafts";
 export const FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL = "uno:flush-unsaved-drafts-ack";
 
-export const UNO2_SWITCH_IPC_HANDLE_CHANNELS = [
-  UNO2_RESTART_CHANNEL,
-  UNO2_SET_ENABLED_CHANNEL,
-  UNO2_GET_STATE_CHANNEL,
-  UNO2_GET_ELIGIBILITY_CHANNEL,
-  UNO2_ACK_FIRST_ENABLE_CHANNEL,
-] as const;
-
 export const UNO2_RUNTIME_IPC_HANDLE_CHANNELS = [
   "desktop:uno-account-stream-start",
   "desktop:summon-get-state",

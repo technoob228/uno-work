@@ -52,6 +52,7 @@ import { SUPPORT_EMAIL } from "@t3tools/shared/supportDraft";
 import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
 import { isUno2ForceAllowedByEnv } from "@t3tools/shared/uno2Eligibility";
 import type { RemoteT3RunnerOptions } from "@t3tools/ssh/tunnel";
+import { createModeRestart, restartPort, stopDesktopChild } from "./uno2Restart.ts";
 import { DEFAULT_DESKTOP_BACKEND_PORT, resolveDesktopBackendPort } from "./backendPort.ts";
 import {
   type DesktopSettings,
@@ -339,7 +340,6 @@ function getSummonController(): SummonController | null {
     getAppBaseUrl: () =>
       resolveDesktopSummonBaseUrl({
         isDevelopment,
-        uno2Enabled: true,
         backendHttpUrl,
         devServerUrl: isDevelopment ? resolveDesktopDevServerUrl() : undefined,
         devServerUrl2: process.env.VITE_DEV_SERVER_URL_2?.trim(),
@@ -350,7 +350,7 @@ function getSummonController(): SummonController | null {
       dispatchMenuAction(section === "keyboard" ? "open-settings:keyboard" : "open-settings");
     },
     getAppDisplayName: () => APP_DISPLAY_NAME,
-    isQuitting: () => isQuitting,
+    isQuitting: () => isQuitting || modeRestart.closing(),
     getInitialConfig: () => readSummonShortcutsConfig(SUMMON_SHORTCUTS_PATH),
     persistConfig: (next) => writeSummonShortcutsConfig(SUMMON_SHORTCUTS_PATH, next),
     appBaseDir: __dirname,
@@ -375,14 +375,22 @@ function disableUno2(): void {
   summon = null;
 }
 
-let restartRequested = false;
+const modeRestart = createModeRestart();
 function restartForMode(safe: boolean): void {
-  if (restartRequested || isQuitting) return;
-  restartRequested = true;
-  const args = process.argv.slice(1).filter((arg) => arg !== "--uno2-safe");
-  if (safe) args.push("--uno2-safe");
-  app.once("will-quit", () => app.relaunch({ args }));
+  if (isQuitting || !modeRestart.request(process.argv.slice(1), backendPort, safe)) return;
   app.quit();
+}
+
+function cancelModeRestart(): void {
+  if (modeRestart.closing()) quitDraftFlushCompleted = false;
+  modeRestart.cancel();
+}
+
+function finishCleanLaunch(): void {
+  if (!uno2Lifetime) return;
+  clearTimeout(launchTimer);
+  launchTimer = undefined;
+  uno2Switch.cleanExit();
 }
 
 function failUno2Launch(reason: string): void {
@@ -512,6 +520,8 @@ type LinuxDesktopNamedApp = Electron.App & {
 
 let mainWindow: BrowserWindow | null = null;
 let backendProcess: ChildProcess.ChildProcess | null = null;
+// The release error handler clears backendProcess even if the child has not exited yet.
+let uno2Child: ChildProcess.ChildProcess | null = null;
 let backendPort = 0;
 let backendBindHost = DESKTOP_LOOPBACK_HOST;
 let backendBootstrapToken = "";
@@ -779,6 +789,8 @@ async function applyDesktopTailscaleServeEnabled(
 function relaunchDesktopApp(reason: string): void {
   writeDesktopLogHeader(`desktop relaunch requested reason=${reason}`);
   setImmediate(() => {
+    cancelModeRestart();
+    finishCleanLaunch();
     isQuitting = true;
     clearUpdatePollTimer();
     cancelBackendReadinessWait();
@@ -1858,6 +1870,8 @@ async function installDownloadedUpdate(): Promise<{
     return { accepted: false, completed: false };
   }
 
+  cancelModeRestart();
+  finishCleanLaunch();
   isQuitting = true;
   updateInstallInFlight = true;
   clearUpdatePollTimer();
@@ -2157,57 +2171,18 @@ function stopBackend(): void {
   }
 }
 
-async function stopBackendAndWaitForExit(timeoutMs = 5_000): Promise<void> {
+async function stopBackendAndWaitForExit(): Promise<boolean> {
   cancelBackendReadinessWait();
   if (restartTimer) {
     clearTimeout(restartTimer);
     restartTimer = null;
   }
-
-  const child = backendProcess;
+  const child = backendProcess ?? uno2Child;
   backendProcess = null;
-  if (!child) return;
-  const backendChild = child;
-  if (backendChild.exitCode !== null || backendChild.signalCode !== null) return;
-  expectedBackendExitChildren.add(backendChild);
-
-  await new Promise<void>((resolve) => {
-    let settled = false;
-    let forceKillTimer: ReturnType<typeof setTimeout> | null = null;
-    let exitTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
-
-    function settle(): void {
-      if (settled) return;
-      settled = true;
-      backendChild.off("exit", onExit);
-      if (forceKillTimer) {
-        clearTimeout(forceKillTimer);
-      }
-      if (exitTimeoutTimer) {
-        clearTimeout(exitTimeoutTimer);
-      }
-      resolve();
-    }
-
-    function onExit(): void {
-      settle();
-    }
-
-    backendChild.once("exit", onExit);
-    backendChild.kill("SIGTERM");
-
-    forceKillTimer = setTimeout(() => {
-      if (backendChild.exitCode === null && backendChild.signalCode === null) {
-        backendChild.kill("SIGKILL");
-      }
-    }, 2_000);
-    forceKillTimer.unref();
-
-    exitTimeoutTimer = setTimeout(() => {
-      settle();
-    }, timeoutMs);
-    exitTimeoutTimer.unref();
-  });
+  uno2Child = null;
+  if (!child?.pid) return true;
+  expectedBackendExitChildren.add(child);
+  return stopDesktopChild(child);
 }
 
 /** Origins the main window is allowed to show: the local backend and, in dev, Vite. */
@@ -2292,7 +2267,7 @@ function initializeDesktopMode(): void {
     openExternal: (url: string) => shell.openExternal(url),
     fetch: (input, init) => net.fetch(input as string, init),
     isUno2Enabled: () => Boolean(uno2Lifetime),
-    onAuthLost: () => uno2Switch.revoke(),
+    onAuthLost: () => uno2Switch.revoke("denied"),
     ...(directBotsConfigPath ? { directBotsConfigPath } : {}),
     ...(localBotsUrl ? { localBotsUrl } : {}),
     ...(localBotsKey ? { localBotsKey } : {}),
@@ -2310,13 +2285,12 @@ function initializeDesktopMode(): void {
         flavor: DESKTOP_FLAVOR,
       }),
     probe: () => unoAccount.probeUno2BotsHealth(),
-    onRevoked: () => {
+    onRevoked: (reason) => {
       disableUno2();
       void dialog
         .showMessageBox({
           type: "info",
-          message:
-            "Uno Work 2.0 is not available for this account. Uno Work will restart in classic mode.",
+          message: reason + " Uno Work will restart in classic mode.",
           buttons: ["OK"],
         })
         .catch(() => undefined)
@@ -2371,7 +2345,7 @@ function registerIpcHandlers(): void {
     const previousAccountId = unoAccount.accountId();
     const status = await unoAccount.signIn();
     const nextAccountId = unoAccount.accountId();
-    if (previousAccountId !== nextAccountId) uno2Switch.revoke();
+    if (previousAccountId !== nextAccountId) uno2Switch.revoke("changed");
     const window = getNonSummonWindow();
     if (window) {
       revealWindow(window);
@@ -2382,7 +2356,7 @@ function registerIpcHandlers(): void {
   handleTrustedIpc(UNO_ACCOUNT_SIGN_OUT_CHANNEL, async () => {
     const result = unoAccount.signOut();
     signingOut = result;
-    uno2Switch.revoke();
+    uno2Switch.revoke("signed-out");
     try {
       return await result;
     } finally {
@@ -3783,15 +3757,16 @@ function createWindow(): BrowserWindow {
           setTimeout(() => void checkContent(), 200).unref();
           return;
         }
-        try {
-          uno2Switch.windowReady();
-        } catch {
-          failUno2Launch("Could not finish saving Uno Work 2.0 startup state.");
-          return;
-        }
+        uno2Switch.windowReady(() =>
+          failUno2Launch("Could not finish saving Uno Work 2.0 startup state."),
+        );
         clearTimeout(launchTimer);
         launchTimer = undefined;
-        getSummonController()?.warmUp();
+        try {
+          getSummonController()?.warmUp();
+        } catch {
+          failUno2Launch("The Uno Work 2.0 Quick Bar could not start.");
+        }
       };
       void checkContent();
     }
@@ -3830,6 +3805,10 @@ function createWindow(): BrowserWindow {
       details.reason === "crashed" ||
       details.reason === "oom" ||
       details.reason === "abnormal-exit";
+    if (recoverable && uno2Lifetime && uno2Switch.launchPending() && !modeRestart.closing()) {
+      failUno2Launch("The Uno Work 2.0 window crashed during startup.");
+      return;
+    }
     const now = Date.now();
     rendererRecoveryTimestamps = rendererRecoveryTimestamps.filter(
       (timestamp) => now - timestamp < RENDERER_RECOVERY_WINDOW_MS,
@@ -3905,8 +3884,11 @@ app.on("open-url", (event, url) => {
 
 async function bootstrap(): Promise<void> {
   writeDesktopLogHeader("bootstrap start");
-  const configuredBackendPort = resolveConfiguredDesktopBackendPort(process.env.T3CODE_PORT);
-  if (isDevelopment && configuredBackendPort === undefined) {
+  const previousPort = restartPort(process.argv.slice(1));
+  const configuredBackendPort = previousPort
+    ? undefined
+    : resolveConfiguredDesktopBackendPort(process.env.T3CODE_PORT);
+  if (isDevelopment && !previousPort && configuredBackendPort === undefined) {
     throw new Error("T3CODE_PORT is required in desktop development.");
   }
 
@@ -3914,7 +3896,8 @@ async function bootstrap(): Promise<void> {
     configuredBackendPort ??
     (await resolveDesktopBackendPort({
       host: DESKTOP_LOOPBACK_HOST,
-      startPort: DEFAULT_DESKTOP_BACKEND_PORT,
+      startPort: previousPort ?? DEFAULT_DESKTOP_BACKEND_PORT,
+      ...(previousPort ? { maxPort: previousPort } : {}),
       requiredHosts: DESKTOP_REQUIRED_PORT_PROBE_HOSTS,
     }));
   writeDesktopLogHeader(
@@ -3956,6 +3939,7 @@ async function bootstrap(): Promise<void> {
     void uno2Switch.verify();
   }
   startBackend();
+  if (uno2Switch.running) uno2Child = backendProcess;
   writeDesktopLogHeader("bootstrap backend start requested");
   void ensureUnoCodeInstalled();
   ensureInitialBackendWindowOpen();
@@ -4008,7 +3992,7 @@ app.on("before-quit", (event) => {
       if (!quitDraftFlushInFlight) {
         writeDesktopLogHeader("before-quit deferred for unsaved draft flush");
         void flushUnsavedDraftsBeforeQuit().finally(() => {
-          app.quit();
+          if (!isQuitting && !updateInstallInFlight) app.quit();
         });
       }
       return;
@@ -4016,6 +4000,12 @@ app.on("before-quit", (event) => {
     quitDraftFlushCompleted = true;
   }
 
+  if (modeRestart.beginClose()) {
+    queueMicrotask(() => {
+      if (event.defaultPrevented) cancelModeRestart();
+    });
+    return;
+  }
   summon?.dispose();
   browserProxy?.dispose();
   isQuitting = true;
@@ -4028,6 +4018,53 @@ app.on("before-quit", (event) => {
   void desktopSshEnvironmentBridge.dispose().catch(() => undefined);
   restoreStdIoCapture?.();
 });
+
+app.on("will-quit", (event) => {
+  finishCleanLaunch();
+  if (!modeRestart.closing()) return;
+  event.preventDefault();
+  if (isQuitting) return;
+  isQuitting = true;
+  clearUpdatePollTimer();
+  clearUnoCodeRetryTimer();
+  summon?.dispose();
+  browserProxy?.dispose();
+  void modeRestart
+    .finish(
+      async () => {
+        const confirmed = await stopBackendAndWaitForExit();
+        await desktopSshEnvironmentBridge.dispose().catch(() => undefined);
+        return confirmed;
+      },
+      (args) => app.relaunch({ args }),
+    )
+    .then(() => {
+      restoreStdIoCapture?.();
+      app.exit(0);
+    })
+    .catch((error) => {
+      dialog.showErrorBox("Uno Work could not restart", formatErrorMessage(error));
+      app.exit(1);
+    });
+});
+
+app.on("browser-window-created", (_event, win) => {
+  win.webContents.on("will-prevent-unload", () => {
+    if (modeRestart.closing()) cancelModeRestart();
+  });
+  win.on("close", (event) => {
+    if (!modeRestart.closing()) return;
+    queueMicrotask(() => {
+      if (event.defaultPrevented) cancelModeRestart();
+    });
+  });
+  win.on("session-end", finishCleanShutdown);
+});
+
+function finishCleanShutdown(): void {
+  cancelModeRestart();
+  finishCleanLaunch();
+}
 
 // When the user returns to the app (focus) or the network recovers, give a
 // stalled transient install an immediate nudge rather than waiting for the
@@ -4051,6 +4088,7 @@ app
 
     // Waking from sleep should retry dead ssh tunnels immediately instead of
     // waiting out whatever backoff delay their supervisors were sleeping on.
+    powerMonitor.on("shutdown", finishCleanShutdown);
     powerMonitor.on("resume", () => {
       desktopSshEnvironmentBridge.notifySystemResume();
     });
@@ -4090,7 +4128,7 @@ app
   });
 
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin" && !isQuitting) {
+  if (process.platform !== "darwin" && !isQuitting && !modeRestart.closing()) {
     app.quit();
   }
 });
@@ -4098,6 +4136,7 @@ app.on("window-all-closed", () => {
 if (process.platform !== "win32") {
   process.on("SIGINT", () => {
     if (isQuitting) return;
+    finishCleanShutdown();
     isQuitting = true;
     writeDesktopLogHeader("SIGINT received");
     summon?.dispose();
@@ -4111,6 +4150,7 @@ if (process.platform !== "win32") {
 
   process.on("SIGTERM", () => {
     if (isQuitting) return;
+    finishCleanShutdown();
     isQuitting = true;
     writeDesktopLogHeader("SIGTERM received");
     summon?.dispose();

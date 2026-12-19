@@ -74,7 +74,7 @@ export function Uno2SwitchRow() {
   return (
     <SettingsRow
       title="Uno Work 2.0"
-      description="You can switch back in Settings → Developer."
+      description="You can switch back in Settings → Advanced."
       control={
         <Switch
           checked={state.enabled}

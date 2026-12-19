@@ -74,7 +74,7 @@ function FirstEnableDialog() {
         <DialogHeader>
           <DialogTitle>Welcome to Uno Work 2.0</DialogTitle>
           <DialogDescription>
-            To return to classic Uno Work, open Settings → Developer, choose Switch back and restart the app.
+            To return to classic Uno Work, open Settings → Advanced, choose Switch back and restart the app. If Advanced is hidden, turn on Dev mode in Settings.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter><Button onClick={close}>Continue</Button></DialogFooter>

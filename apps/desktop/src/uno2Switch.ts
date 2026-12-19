@@ -14,6 +14,7 @@ import * as Path from "node:path";
 
 import type { DesktopUno2State } from "@t3tools/contracts";
 import {
+  isJsonContentType,
   isUno2BotsProbeEligible,
   UNO2_ELIGIBILITY_TTL_MS,
   UNO2_FIRST_ENABLE_QUERY_PARAM,
@@ -26,7 +27,8 @@ export const UNO2_HAS_EVER_BEEN_ENABLED_KEY = "uno2HasEverBeenEnabled";
 export const UNO2_FIRST_ENABLE_PENDING_KEY = "uno2FirstEnablePending";
 export const UNO2_ELIGIBILITY_GRANT_KEY = "uno2EligibilityGrant";
 export const UNO2_LAST_FAILURE_REASON_KEY = "uno2LastFailureReason";
-export const UNO2_COLD_START_TIMEOUT_MS = 20_000;
+export const UNO2_COLD_START_TIMEOUT_MS = 60_000;
+const STABLE_WINDOW_MS = 15_000;
 export interface PersistedUno2EligibilityGrant {
   readonly accountId: string;
   readonly verifiedAt: number;
@@ -294,14 +296,10 @@ export function resolveDesktopMainWindowUrl(input: {
  */
 export function resolveDesktopSummonBaseUrl(input: {
   readonly isDevelopment: boolean;
-  readonly uno2Enabled?: boolean;
   readonly backendHttpUrl: string;
   readonly devServerUrl?: string | undefined;
   readonly devServerUrl2?: string | undefined;
 }): string | null {
-  if (input.uno2Enabled === false) {
-    return null;
-  }
   if (input.isDevelopment) {
     const candidate = input.devServerUrl2?.trim() || input.devServerUrl?.trim() || "";
     return candidate || null;
@@ -361,6 +359,12 @@ export function chooseUno2AtStartup(input: {
   );
 }
 
+const revocationReasons = {
+  "signed-out": "You signed out of Uno Work.",
+  changed: "You switched Uno Work accounts.",
+  denied: "Uno Work 2.0 is not available for this account.",
+};
+
 export function createUno2Switch(deps: {
   settingsPath: string;
   safe: boolean;
@@ -368,7 +372,7 @@ export function createUno2Switch(deps: {
   hasServer: () => boolean;
   forceAllowed: () => boolean;
   probe: () => Promise<Uno2BotsProbeResponse>;
-  onRevoked: () => void;
+  onRevoked: (reason: string) => void;
 }) {
   const marker = Path.join(Path.dirname(deps.settingsPath), "uno2-starting");
   let state = readUno2StateFromFile(deps.settingsPath);
@@ -387,12 +391,19 @@ export function createUno2Switch(deps: {
     writeUno2StateToFile(deps.settingsPath, next);
     state = next;
   };
+  let stableTimer: ReturnType<typeof setTimeout> | undefined;
+  let marked = false;
+  const removeMarker = () => {
+    FS.rmSync(marker, { force: true });
+    marked = false;
+  };
   const reset = (reason: string | null) => {
+    clearTimeout(stableTimer);
     generation++;
     state = { ...state, enabled: false, eligibilityGrant: null, lastFailureReason: reason };
     try {
       persist(state);
-      FS.rmSync(marker, { force: true });
+      removeMarker();
     } catch (error) {
       console.warn("[desktop] could not persist Uno 2.0 reset", error);
     }
@@ -408,11 +419,12 @@ export function createUno2Switch(deps: {
     );
   }
 
-  const revoke = () => {
+  const revoke = (cause: keyof typeof revocationReasons) => {
     if (revoked) return;
     revoked = running;
-    if (running) deps.onRevoked();
-    reset(running ? "Uno Work 2.0 is not available for this account." : null);
+    const reason = revocationReasons[cause];
+    if (running) deps.onRevoked(reason);
+    reset(running ? reason : null);
   };
   const check = async () => {
     if (revoked || !deps.hasServer()) return null;
@@ -421,12 +433,19 @@ export function createUno2Switch(deps: {
     const version = generation;
     if (!deps.forceAllowed()) {
       const response = await deps.probe().catch(() => null);
-      if (!response || id !== deps.accountId()) return null;
-      if ([401, 403, 404].includes(response.status)) {
-        revoke();
+      if (!response || version !== generation || id !== deps.accountId()) return null;
+      // The console masks both missing proxy configuration and unlisted accounts as 404.
+      if (
+        (response.status === 401 || response.status === 403) &&
+        isJsonContentType(response.contentType) &&
+        response.body !== null &&
+        typeof response.body === "object" &&
+        !Array.isArray(response.body)
+      ) {
+        revoke("denied");
         return null;
       }
-      if (version !== generation || !isUno2BotsProbeEligible(response)) return null;
+      if (!isUno2BotsProbeEligible(response)) return null;
     }
     return createUno2EligibilityGrant(id);
   };
@@ -442,11 +461,29 @@ export function createUno2Switch(deps: {
     acknowledgeFirstEnable() {
       if (running && state.firstEnablePending) persist({ ...state, firstEnablePending: false });
     },
+    launchPending: () => marked,
     beginLaunch() {
       FS.writeFileSync(marker, "", { flag: "wx", mode: 0o600 });
+      marked = true;
     },
-    windowReady() {
-      FS.rmSync(marker, { force: true });
+    windowReady(onFailure: () => void) {
+      clearTimeout(stableTimer);
+      stableTimer = setTimeout(() => {
+        try {
+          removeMarker();
+        } catch {
+          onFailure();
+        }
+      }, STABLE_WINDOW_MS);
+    },
+    cleanExit() {
+      clearTimeout(stableTimer);
+      if (!marked) return;
+      try {
+        removeMarker();
+      } catch (error) {
+        console.warn("[desktop] could not remove Uno 2.0 startup marker", error);
+      }
     },
     fail(reason: string) {
       revoked = true;

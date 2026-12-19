@@ -6,11 +6,7 @@ import * as Path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createMacosHotkeyHelper } from "./macosHotkeyHelper.ts";
-import {
-  UNO2_RUNTIME_IPC_HANDLE_CHANNELS,
-  UNO2_RUNTIME_IPC_ON_CHANNELS,
-  UNO2_SWITCH_IPC_HANDLE_CHANNELS,
-} from "./uno2Channels.ts";
+import { UNO2_RUNTIME_IPC_HANDLE_CHANNELS, UNO2_RUNTIME_IPC_ON_CHANNELS } from "./uno2Channels.ts";
 import {
   isAllowedAccountRequest,
   RELEASE_ALLOWED_ACCOUNT_ROUTES,
@@ -25,6 +21,14 @@ afterEach(() => {
     FS.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+const UNO2_SWITCH_IPC_HANDLE_CHANNELS = [
+  "desktop:uno2-restart",
+  "desktop:uno2-set-enabled",
+  "desktop:uno2-get-state",
+  "desktop:uno2-get-eligibility",
+  "desktop:uno2-ack-first-enable",
+];
 
 const RELEASE_IPC_HANDLE_CHANNELS = [
   "desktop:prompt-link-take",

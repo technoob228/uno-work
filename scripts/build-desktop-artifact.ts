@@ -612,6 +612,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     },
     // Network's tunnel engine (uno-net) is a program the daemon starts: it can't run from inside app.asar.
     // Same for the macOS hotkey helper (hold-to-talk, Right ⌘) the desktop shell starts.
+    files: ["**/*", "!apps/server2/dist/**/*.map"],
     asarUnpack: [
       "apps/server/dist/native/**",
       "apps/server2/dist/native/**",

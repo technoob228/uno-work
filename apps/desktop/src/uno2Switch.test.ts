@@ -159,7 +159,7 @@ describe("desktop static directory, backend entry, and URL selection", () => {
     ).toBe(classicRoot);
   });
 
-  it("loads backend URL directly without ?uno2=1 and gates summon URL by uno2Enabled", () => {
+  it("loads backend URL directly without ?uno2=1 and resolves the Quick Bar URL", () => {
     expect(
       resolveDesktopMainWindowUrl({
         isDevelopment: false,
@@ -190,15 +190,6 @@ describe("desktop static directory, backend entry, and URL selection", () => {
     expect(
       resolveDesktopSummonBaseUrl({
         isDevelopment: false,
-        uno2Enabled: false,
-        backendHttpUrl: "http://127.0.0.1:3773",
-      }),
-    ).toBeNull();
-
-    expect(
-      resolveDesktopSummonBaseUrl({
-        isDevelopment: false,
-        uno2Enabled: true,
         backendHttpUrl: "http://127.0.0.1:3773",
       }),
     ).toBe("http://127.0.0.1:3773");
@@ -320,7 +311,7 @@ describe("restart-only desktop mode", () => {
     const active = start();
     expect(active.running).toBe(true);
     active.beginLaunch();
-    active.windowReady();
+    active.cleanExit();
     expect(start().running).toBe(true);
     expect(active.firstEnablePending()).toBe(true);
     active.acknowledgeFirstEnable();
@@ -354,7 +345,7 @@ describe("restart-only desktop mode", () => {
     const backup = deps.settingsPath + ".bak";
     FS.renameSync(deps.settingsPath, backup);
     FS.mkdirSync(deps.settingsPath);
-    active.revoke();
+    active.revoke("signed-out");
     expect(active.getState().enabled).toBe(false);
     expect(deps.onRevoked).toHaveBeenCalledOnce();
     FS.rmdirSync(deps.settingsPath);
@@ -369,7 +360,7 @@ describe("restart-only desktop mode", () => {
     deps.probe.mockResolvedValueOnce({ status: 200, contentType: "text/html", body: { ok: true } });
     await expect(classic.setEnabled(true)).rejects.toThrow();
     const pending = classic.setEnabled(true);
-    classic.revoke();
+    classic.revoke("signed-out");
     await expect(pending).rejects.toThrow();
     expect(start().running).toBe(false);
     expect(deps.onRevoked).not.toHaveBeenCalled();
@@ -400,5 +391,108 @@ describe("restart-only desktop mode", () => {
     expect(
       resolveDesktopFlavor({ isPackaged: false, envValue: "stage", packageJsonRaw: "{}" }),
     ).toBe("stage");
+  });
+});
+
+describe("startup recovery and access", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  it.each([false, true])(
+    "clean quit removes the marker without disabling access, rendered=%s",
+    async (rendered) => {
+      vi.useFakeTimers();
+      const { start } = fixture();
+      await start().setEnabled(true);
+      const active = start();
+      active.beginLaunch();
+      if (rendered) active.windowReady(vi.fn());
+      active.cleanExit();
+      expect(active.launchPending()).toBe(false);
+      expect(start().running).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  it("requires 15 seconds of stable operation after rendering", async () => {
+    vi.useFakeTimers();
+    const { start } = fixture();
+    await start().setEnabled(true);
+    const active = start();
+    active.beginLaunch();
+    active.windowReady(vi.fn());
+    vi.advanceTimersByTime(14999);
+    expect(active.launchPending()).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(active.launchPending()).toBe(false);
+    expect(start().running).toBe(true);
+  });
+
+  it("detects a process crash during Quick Bar warmup", async () => {
+    vi.useFakeTimers();
+    const { start } = fixture();
+    await start().setEnabled(true);
+    const active = start();
+    active.beginLaunch();
+    active.windowReady(vi.fn());
+    vi.advanceTimersByTime(14000);
+    vi.clearAllTimers();
+    const recovered = start();
+    expect(recovered.running).toBe(false);
+    expect(recovered.getState().lastError).toContain("did not finish");
+  });
+
+  it.each([
+    [404, "application/json"],
+    [500, "application/json"],
+    [502, "application/json"],
+    [504, "application/json"],
+    [401, "text/html"],
+    [403, "text/plain"],
+    [200, "text/html"],
+    [429, "application/json"],
+  ] as const)(
+    "keeps an existing grant on %i %s but cannot enable with it",
+    async (status, contentType) => {
+      const { deps, start } = fixture();
+      await start().setEnabled(true);
+      const active = start();
+      const before = readUno2StateFromFile(deps.settingsPath);
+      deps.probe.mockResolvedValue({ status, contentType, body: { ok: false } });
+      await active.verify();
+      expect(deps.onRevoked).not.toHaveBeenCalled();
+      expect(readUno2StateFromFile(deps.settingsPath)).toEqual(before);
+      expect(start().running).toBe(true);
+      await active.setEnabled(false);
+      await expect(active.setEnabled(true)).rejects.toThrow();
+    },
+  );
+
+  it.each([401, 403])("revokes a JSON denial %i only for the current account", async (status) => {
+    const { deps, start } = fixture();
+    await start().setEnabled(true);
+    const active = start();
+    deps.probe.mockResolvedValue({ status, contentType: "application/json", body: { ok: false } });
+    const stale = active.verify();
+    deps.accountId.mockReturnValue("user:2");
+    await stale;
+    expect(deps.onRevoked).not.toHaveBeenCalled();
+    deps.accountId.mockReturnValue("user:1");
+    await active.verify();
+    expect(deps.onRevoked).toHaveBeenCalledExactlyOnceWith(
+      "Uno Work 2.0 is not available for this account.",
+    );
+    expect(start().running).toBe(false);
+  });
+
+  it.each([
+    ["changed", "You switched Uno Work accounts."],
+    ["signed-out", "You signed out of Uno Work."],
+  ] as const)("explains %s separately", async (reason, message) => {
+    const { deps, start } = fixture();
+    await start().setEnabled(true);
+    start().revoke(reason);
+    expect(deps.onRevoked).toHaveBeenCalledExactlyOnceWith(message);
+    expect(start().running).toBe(false);
   });
 });
