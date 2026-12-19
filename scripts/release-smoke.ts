@@ -20,6 +20,7 @@ const workspaceFiles = [
   "apps/server/package.json",
   "apps/desktop/package.json",
   "apps/web/package.json",
+  "apps/web2/package.json",
   "apps/marketing/package.json",
   "packages/client-runtime/package.json",
   "packages/contracts/package.json",
