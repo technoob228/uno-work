@@ -92,7 +92,9 @@ function resolveElectronExecutable() {
   const req = createRequire(join(repoRoot, "apps/desktop/package.json"));
   const executablePath = req("electron");
   if (typeof executablePath !== "string" || !existsSync(executablePath)) {
-    throw new Error(`Could not resolve Electron binary from apps/desktop: ${String(executablePath)}`);
+    throw new Error(
+      `Could not resolve Electron binary from apps/desktop: ${String(executablePath)}`,
+    );
   }
   return executablePath;
 }
@@ -110,14 +112,44 @@ const tempDirsToClean = new Set();
 function dumpFailureDiagnostics(label, handles, workspace) {
   for (const [index, handle] of handles.entries()) {
     if (!handle) continue;
+    const proc = handle.electronApp.process();
+    const procs = inspectChildProcesses(handle.pid);
+    const windowUrls = handle.electronApp.windows().map((w) => {
+      try {
+        return w.isClosed() ? "<closed>" : w.url();
+      } catch {
+        return "<error>";
+      }
+    });
+    console.error(
+      `\n[${label}] Launch #${index + 1} state: pid=${handle.pid} exitCode=${proc.exitCode} signal=${proc.signalCode} windows=${JSON.stringify(windowUrls)} releaseServers=${procs.releaseServers.length} uno2Servers=${procs.uno2Servers.length} descendants=${procs.descendants.length}`,
+    );
+    for (const d of procs.descendants) {
+      console.error(`  descendant pid=${d.pid} ppid=${d.ppid} args=${d.args.slice(0, 220)}`);
+    }
+    const rawConsole = handle.getConsoleLogs().trim();
+    if (rawConsole) {
+      const tail = rawConsole.length > 4_000 ? rawConsole.slice(-4_000) : rawConsole;
+      console.error(`\n[${label}] Electron main console tail (launch #${index + 1}):\n${tail}`);
+    }
     const raw = handle.getLogs().trim();
     if (raw) {
       const tail = raw.length > 4_000 ? raw.slice(-4_000) : raw;
       console.error(`\n[${label}] Electron stdio tail (launch #${index + 1}):\n${tail}`);
     }
   }
+  const settingsPath = join(workspace.t3Home, "userdata", "desktop-settings.json");
+  if (existsSync(settingsPath)) {
+    try {
+      console.error(
+        `\n[${label}] desktop-settings.json:\n${readFileSync(settingsPath, "utf8").trim()}`,
+      );
+    } catch {
+      // ignore
+    }
+  }
   const logsDir = join(workspace.t3Home, "userdata", "logs");
-  for (const fileName of ["desktop.log", "backend.log"]) {
+  for (const fileName of ["desktop-main.log", "server-child.log", "desktop.log", "backend.log"]) {
     const filePath = join(logsDir, fileName);
     if (!existsSync(filePath)) continue;
     try {
@@ -211,9 +243,7 @@ function inspectChildProcesses(electronPid) {
   const releaseServers = descendants.filter((proc) =>
     proc.args.includes("apps/server/dist/bin.mjs"),
   );
-  const uno2Servers = descendants.filter((proc) =>
-    proc.args.includes("apps/server2/dist/bin.mjs"),
-  );
+  const uno2Servers = descendants.filter((proc) => proc.args.includes("apps/server2/dist/bin.mjs"));
   const hotkeyHelpers = descendants.filter((proc) => proc.args.includes("uno-hotkey-helper"));
   return { descendants, releaseServers, uno2Servers, hotkeyHelpers };
 }
@@ -340,11 +370,18 @@ async function launchDesktopApp({
   ];
 
   const logs = [];
+  const consoleLogs = [];
   const electronApp = await electronLauncher.launch({
     executablePath: electronExecutablePath,
     args,
     env,
     timeout: WINDOW_READY_TIMEOUT_MS,
+  });
+  electronApp.on("console", (msg) => {
+    consoleLogs.push(`[console.${msg.type()}] ${msg.text()}\n`);
+    if (consoleLogs.length > 400) {
+      consoleLogs.shift();
+    }
   });
   const childProcess = electronApp.process();
   const pid = childProcess.pid;
@@ -364,6 +401,7 @@ async function launchDesktopApp({
     port,
     baseUrl: `http://127.0.0.1:${port}`,
     getLogs: () => logs.join(""),
+    getConsoleLogs: () => consoleLogs.join(""),
     async close() {
       activeApps.delete(handle);
       try {
@@ -546,7 +584,11 @@ async function triggerBridgeSwitchAndWait(handle, page, targetEnabled) {
       for (const win of handle.electronApp.windows()) {
         if (win.isClosed()) continue;
         const url = win.url();
-        if (!url.startsWith(handle.baseUrl) || url.includes("#/summon") || url.includes("/summon")) {
+        if (
+          !url.startsWith(handle.baseUrl) ||
+          url.includes("#/summon") ||
+          url.includes("/summon")
+        ) {
           continue;
         }
         try {
@@ -654,9 +696,13 @@ function createTempBrokenServer2AppRoot(tempRoot) {
   // Copy dist-electron as real files so `__dirname` resolves inside `appRoot`
   // and `resolveAppRoot()` resolves `ROOT_DIR = Path.resolve(__dirname, "../../..")`
   // to `appRoot` rather than dereferencing back to the repo tree.
-  cpSync(join(repoRoot, "apps/desktop/dist-electron"), join(appRoot, "apps/desktop/dist-electron"), {
-    recursive: true,
-  });
+  cpSync(
+    join(repoRoot, "apps/desktop/dist-electron"),
+    join(appRoot, "apps/desktop/dist-electron"),
+    {
+      recursive: true,
+    },
+  );
   cpSync(join(repoRoot, "apps/desktop/package.json"), join(appRoot, "apps/desktop/package.json"));
   if (existsSync(join(repoRoot, "apps/desktop/node_modules"))) {
     symlinkSync(
@@ -1264,9 +1310,9 @@ async function scenarioG_ActiveWorkWaitsBeforeSwitching() {
         const session = thread?.session;
         return Boolean(
           session &&
-            (session.status === "starting" ||
-              session.status === "running" ||
-              session.activeTurnId != null),
+          (session.status === "starting" ||
+            session.status === "running" ||
+            session.activeTurnId != null),
         );
       },
       25_000,
