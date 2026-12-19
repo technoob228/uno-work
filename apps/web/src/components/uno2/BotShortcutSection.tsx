@@ -17,18 +17,26 @@
  *
  * @module components/uno2/BotShortcutSection
  */
-import type { DesktopSummonShortcutGesture } from "@t3tools/contracts";
+import type {
+  DesktopSummonBridge,
+  DesktopSummonShortcutGesture,
+  DesktopSummonState,
+} from "@t3tools/contracts";
 import { PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import type { BotProfile } from "../../uno2/types";
 import {
+  addBotShortcutToConfig,
   captureBareModifierFromKeyUp,
   captureSummonShortcutFromEvent,
   KEYBOARD_MONITORING_HINT,
   describeSummonRegistrationConflict,
   findSummonRegistration,
   listBotShortcutValues,
+  removeBotShortcutFromConfig,
+  setShortcutGestureInConfig,
+  updateSummonShortcutsInQueue,
   useSummonShortcuts,
 } from "../../uno2/useSummonShortcuts";
 import { useFluidBots } from "../../uno2/useUno2Data";
@@ -44,6 +52,28 @@ const GESTURE_LABELS: Readonly<Record<DesktopSummonShortcutGesture, string>> = {
   listen: "Hold to talk",
   open: "Open to type",
 };
+
+export function saveBotShortcutAddition(
+  bridge: Pick<DesktopSummonBridge, "getState" | "setShortcuts">,
+  botId: string,
+  shortcut: string,
+  options?: { readonly timeoutMs?: number },
+): Promise<DesktopSummonState> {
+  return updateSummonShortcutsInQueue(bridge, addBotShortcutToConfig(botId, shortcut), options);
+}
+
+export function saveBotShortcutRemoval(
+  bridge: Pick<DesktopSummonBridge, "getState" | "setShortcuts">,
+  botId: string,
+  shortcutToRemove: string,
+  options?: { readonly timeoutMs?: number },
+): Promise<DesktopSummonState> {
+  return updateSummonShortcutsInQueue(
+    bridge,
+    removeBotShortcutFromConfig(botId, shortcutToRemove),
+    options,
+  );
+}
 
 export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
   const { bot } = props;
@@ -82,18 +112,7 @@ export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
           : null,
       );
       if (!state) return;
-      const existing = listBotShortcutValues(state.shortcuts.botShortcuts[bot.id]);
-      if (existing.includes(shortcut)) return;
-      const nextList = [...existing, shortcut];
-      const nextBotShortcuts = {
-        ...state.shortcuts.botShortcuts,
-        [bot.id]: nextList,
-      };
-      void saveShortcuts({
-        ...state.shortcuts,
-        enabled: true,
-        botShortcuts: nextBotShortcuts,
-      }).catch((error) => {
+      void saveShortcuts(addBotShortcutToConfig(bot.id, shortcut)).catch((error) => {
         toastManager.add({
           type: "error",
           title: "Couldn't save shortcut",
@@ -147,14 +166,7 @@ export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
     if (!state || saving) return;
     setRecording(false);
     setHint(null);
-    const nextList = shortcuts.filter((s) => s !== shortcutToRemove);
-    const nextBotShortcuts = { ...state.shortcuts.botShortcuts };
-    if (nextList.length > 0) {
-      nextBotShortcuts[bot.id] = nextList;
-    } else {
-      delete nextBotShortcuts[bot.id];
-    }
-    void saveShortcuts({ ...state.shortcuts, botShortcuts: nextBotShortcuts }).catch((error) => {
+    void saveShortcuts(removeBotShortcutFromConfig(bot.id, shortcutToRemove)).catch((error) => {
       toastManager.add({
         type: "error",
         title: "Couldn't remove shortcut",
@@ -167,13 +179,7 @@ export function BotShortcutPickerControl(props: { readonly bot: BotProfile }) {
     if (!state || saving) return;
     const current = state.shortcuts.shortcutGestures?.[shortcut] ?? "smart";
     const next = GESTURE_CYCLE[(GESTURE_CYCLE.indexOf(current) + 1) % GESTURE_CYCLE.length]!;
-    void saveShortcuts({
-      ...state.shortcuts,
-      shortcutGestures: {
-        ...state.shortcuts.shortcutGestures,
-        [shortcut]: next,
-      },
-    }).catch(() => undefined);
+    void saveShortcuts(setShortcutGestureInConfig(shortcut, next)).catch(() => undefined);
   };
 
   return (

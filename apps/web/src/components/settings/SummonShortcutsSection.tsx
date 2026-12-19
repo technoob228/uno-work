@@ -8,7 +8,9 @@
  * @module components/settings/SummonShortcutsSection
  */
 import type {
+  DesktopSummonBridge,
   DesktopSummonShortcutsConfig,
+  DesktopSummonState,
   DesktopTtsProviderId,
 } from "@t3tools/contracts";
 import { SparklesIcon, TriangleAlertIcon, Volume2Icon, XIcon } from "lucide-react";
@@ -24,6 +26,8 @@ import {
   describeSummonRegistrationConflict,
   findSummonRegistration,
   listBotShortcutValues,
+  patchSummonShortcutsFields,
+  updateSummonShortcutsInQueue,
   useSummonShortcuts,
 } from "../../uno2/useSummonShortcuts";
 import { useFluidBots } from "../../uno2/useUno2Data";
@@ -212,6 +216,18 @@ function ShortcutCaptureRow(props: {
   );
 }
 
+/**
+ * Persists a partial Settings → Keyboard patch by reading the freshest config
+ * inside the shared shortcut queue and changing only the specified field(s).
+ */
+export function saveSummonSettingsPatch(
+  bridge: Pick<DesktopSummonBridge, "getState" | "setShortcuts">,
+  patch: Partial<DesktopSummonShortcutsConfig>,
+  options?: { readonly timeoutMs?: number },
+): Promise<DesktopSummonState> {
+  return updateSummonShortcutsInQueue(bridge, patchSummonShortcutsFields(patch), options);
+}
+
 export function SummonShortcutsSection(props: {
   readonly inAppRows: readonly KeyRow[];
   readonly query: string;
@@ -222,9 +238,9 @@ export function SummonShortcutsSection(props: {
   const [recording, setRecording] = useState<RecordingTarget | null>(null);
 
   const persist = useCallback(
-    async (nextConfig: DesktopSummonShortcutsConfig) => {
+    async (patch: Partial<DesktopSummonShortcutsConfig>) => {
       try {
-        await saveShortcuts(nextConfig);
+        await saveShortcuts(patchSummonShortcutsFields(patch));
       } catch {
         toastManager.add({
           type: "error",
@@ -288,10 +304,7 @@ export function SummonShortcutsSection(props: {
   }
 
   const updateConfig = (patch: Partial<DesktopSummonShortcutsConfig>) => {
-    void persist({
-      ...shortcuts,
-      ...patch,
-    });
+    void persist(patch);
   };
 
   const lastMs = state?.metrics.lastOpenMs;

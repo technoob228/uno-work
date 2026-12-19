@@ -465,4 +465,270 @@ describe("onboarding desktop shortcut save race protection (Finding 5)", () => {
     expect(finalConfig.botShortcuts["cooper"]).toEqual(["alt+c"]);
     expect(finalConfig.botShortcuts["new-bot"]).toEqual(["alt+5"]);
   });
+
+  it("preserves both changes in both orders using real Settings code (onboarding -> settings AND settings -> onboarding)", async () => {
+    const { saveSummonSettingsPatch } = await import(
+      "../../components/settings/SummonShortcutsSection"
+    );
+    const { saveBotShortcutAddition, saveBotShortcutRemoval } = await import(
+      "../../components/uno2/BotShortcutSection"
+    );
+
+    // Order A: Onboarding writes a new bot shortcut, then real Settings writes toggleShortcut + another bot's shortcut
+    const fakeA = createFakeDesktopSummonBridge({
+      enabled: true,
+      toggleShortcut: "right-option",
+      voiceShortcut: "",
+      screenShortcut: "ctrl+shift+space",
+      botShortcuts: { cooper: ["alt+c"] },
+      shortcutGestures: {},
+    });
+
+    await Promise.all([
+      registerDesktopBotShortcutsViaBridge([{ botId: "analyst", shortcut: "Alt+5" }], fakeA.bridge),
+      saveSummonSettingsPatch(fakeA.bridge, { toggleShortcut: "right-cmd" }),
+      saveBotShortcutAddition(fakeA.bridge, "cooper", "alt+9"),
+    ]);
+
+    const cfgA = fakeA.getConfig();
+    expect(cfgA.toggleShortcut).toBe("right-cmd");
+    expect(cfgA.botShortcuts["analyst"]).toEqual(["alt+5"]);
+    expect(cfgA.botShortcuts["cooper"]).toEqual(["alt+c", "alt+9"]);
+
+    // Order B: Real Settings writes toggleShortcut & removes a shortcut, then Onboarding writes a new bot shortcut
+    const fakeB = createFakeDesktopSummonBridge({
+      enabled: true,
+      toggleShortcut: "right-option",
+      voiceShortcut: "",
+      screenShortcut: "ctrl+shift+space",
+      botShortcuts: { cooper: ["alt+c", "alt+9"] },
+      shortcutGestures: {},
+    });
+
+    let releaseFirstRead!: () => void;
+    const firstReadGate = new Promise<void>((resolve) => {
+      releaseFirstRead = resolve;
+    });
+    let getCalls = 0;
+    const slowFirstGetBridge: Pick<DesktopSummonBridge, "getState" | "setShortcuts"> = {
+      getState: vi.fn(async () => {
+        getCalls += 1;
+        const st = await fakeB.bridge.getState();
+        if (getCalls === 1) await firstReadGate;
+        return st;
+      }),
+      setShortcuts: fakeB.bridge.setShortcuts,
+    };
+
+    const pSettings1 = saveSummonSettingsPatch(slowFirstGetBridge, { voiceShortcut: "fn" });
+    const pSettings2 = saveBotShortcutRemoval(slowFirstGetBridge, "cooper", "alt+9");
+    const pOnboarding = registerDesktopBotShortcutsViaBridge(
+      [{ botId: "engineer", shortcut: "Alt+6" }],
+      slowFirstGetBridge,
+    );
+
+    releaseFirstRead();
+    await Promise.all([pSettings1, pSettings2, pOnboarding]);
+
+    const cfgB = fakeB.getConfig();
+    expect(cfgB.voiceShortcut).toBe("fn");
+    expect(cfgB.botShortcuts["cooper"]).toEqual(["alt+c"]);
+    expect(cfgB.botShortcuts["engineer"]).toEqual(["alt+6"]);
+  });
+
+  it("times out a hung shortcut write so subsequent writes and onboarding completion are not blocked", async () => {
+    const { enqueueSummonShortcutsWrite } = await import("../useSummonShortcuts");
+    const { saveSummonSettingsPatch } = await import(
+      "../../components/settings/SummonShortcutsSection"
+    );
+
+    const fake = createFakeDesktopSummonBridge({
+      enabled: true,
+      toggleShortcut: "right-option",
+      voiceShortcut: "",
+      screenShortcut: "",
+      botShortcuts: {},
+      shortcutGestures: {},
+    });
+
+    // Queue a permanently hung write with a short timeout
+    const hung = enqueueSummonShortcutsWrite(
+      () => new Promise<never>(() => undefined),
+      { timeoutMs: 25 },
+    );
+
+    // Queue a real Settings write and an onboarding write right behind it
+    const settingsAfter = saveSummonSettingsPatch(
+      fake.bridge,
+      { toggleShortcut: "right-cmd" },
+      { timeoutMs: 200 },
+    );
+    const onboardingAfter = registerDesktopBotShortcutsViaBridge(
+      [{ botId: "new-bot", shortcut: "Alt+7" }],
+      fake.bridge,
+      { timeoutMs: 200 },
+    );
+
+    await expect(hung).rejects.toThrow(/timed out/i);
+    await expect(Promise.all([settingsAfter, onboardingAfter])).resolves.toBeDefined();
+
+    const cfg = fake.getConfig();
+    expect(cfg.toggleShortcut).toBe("right-cmd");
+    expect(cfg.botShortcuts["new-bot"]).toEqual(["alt+7"]);
+  });
+});
+
+describe("platform-aware shortcut matching and existing-bot loss rollback (Finding 4)", () => {
+  it("treats Mod+K === Cmd+K on macOS and Mod+K === Ctrl+K on Windows", async () => {
+    const {
+      collectOccupiedSummonShortcuts,
+      normalizeOnboardingShortcutForPlatform,
+    } = await import("./onboardingApply");
+
+    // macOS: Mod+K == Cmd+K, NOT Ctrl+K
+    expect(normalizeOnboardingShortcutForPlatform("Mod+K", "MacIntel")).toBe("meta+k");
+    expect(normalizeOnboardingShortcutForPlatform("Cmd+K", "MacIntel")).toBe("meta+k");
+    expect(normalizeOnboardingShortcutForPlatform("Ctrl+K", "MacIntel")).toBe("ctrl+k");
+
+    // Windows: Mod+K == Ctrl+K, NOT Cmd+K
+    expect(normalizeOnboardingShortcutForPlatform("Mod+K", "Win32")).toBe("ctrl+k");
+    expect(normalizeOnboardingShortcutForPlatform("Ctrl+K", "Win32")).toBe("ctrl+k");
+    expect(normalizeOnboardingShortcutForPlatform("Cmd+K", "Win32")).toBe("meta+k");
+
+    // Mac occupied Cmd+K blocks Mod+K in both conflict detection and bridge registration
+    const macOccupied = collectOccupiedSummonShortcuts(
+      {
+        enabled: true,
+        toggleShortcut: "",
+        voiceShortcut: "",
+        screenShortcut: "",
+        botShortcuts: { uno: ["Cmd+K"] },
+        shortcutGestures: {},
+      },
+      "MacIntel",
+    );
+    const macConflicts = detectShortcutConflicts(
+      {
+        newBot: {
+          included: true,
+          name: "New",
+          role: "Dev",
+          projects: [],
+          allowed_computers: [],
+          connectors: [],
+          modelPick: null,
+          shortcut: "Mod+K",
+        },
+      },
+      macOccupied,
+      "MacIntel",
+    );
+    expect(macConflicts["newBot"]).toEqual(["existing"]);
+
+    const fakeMac = createFakeDesktopSummonBridge({
+      enabled: true,
+      toggleShortcut: "",
+      voiceShortcut: "",
+      screenShortcut: "",
+      botShortcuts: { uno: ["meta+k"] },
+      shortcutGestures: {},
+    });
+    await registerDesktopBotShortcutsViaBridge(
+      [{ botId: "alpha", shortcut: "Mod+K" }],
+      fakeMac.bridge,
+      { platform: "MacIntel" },
+    );
+    expect(fakeMac.getConfig().botShortcuts["alpha"]).toBeUndefined();
+    expect(fakeMac.getConfig().botShortcuts["uno"]).toEqual(["meta+k"]);
+
+    // Windows occupied Ctrl+K blocks Mod+K
+    const fakeWin = createFakeDesktopSummonBridge({
+      enabled: true,
+      toggleShortcut: "",
+      voiceShortcut: "",
+      screenShortcut: "",
+      botShortcuts: { uno: ["ctrl+k"] },
+      shortcutGestures: {},
+    });
+    await registerDesktopBotShortcutsViaBridge(
+      [{ botId: "alpha", shortcut: "Mod+K" }],
+      fakeWin.bridge,
+      { platform: "Win32" },
+    );
+    expect(fakeWin.getConfig().botShortcuts["alpha"]).toBeUndefined();
+    expect(fakeWin.getConfig().botShortcuts["uno"]).toEqual(["ctrl+k"]);
+  });
+
+  it("rolls back a new bot shortcut when writing it causes an existing bot to lose its registered key", async () => {
+    let config: DesktopSummonShortcutsConfig = {
+      enabled: true,
+      toggleShortcut: "right-option",
+      voiceShortcut: "",
+      screenShortcut: "",
+      botShortcuts: { uno: ["alt+2"] },
+      shortcutGestures: {},
+    };
+
+    // Simulate an OS/Electron quirk where a newly added bot ("alpha" with "alt+9")
+    // steals/displaces the existing bot "uno"'s registration even though "alpha" itself
+    // reports registered: true.
+    const makeState = (): DesktopSummonState => {
+      const hasAlpha = Boolean(config.botShortcuts["alpha"]?.length);
+      const registrations: DesktopSummonRegistrationEntry[] = [
+        {
+          target: { kind: "toggle" },
+          shortcut: "right-option",
+          accelerator: "Native:right-option",
+          registered: true,
+        },
+        ...(hasAlpha
+          ? [
+              {
+                target: { kind: "bot" as const, botId: "alpha", index: 0 },
+                shortcut: "alt+9",
+                accelerator: "Alt+9",
+                registered: true,
+              },
+            ]
+          : []),
+        {
+          target: { kind: "bot", botId: "uno", index: 0 },
+          shortcut: "alt+2",
+          accelerator: "Alt+2",
+          // Existing bot "uno" loses its key whenever "alpha" is present!
+          registered: !hasAlpha,
+          ...(hasAlpha ? { issue: "os-conflict" as const } : {}),
+        },
+      ];
+      return {
+        shortcuts: structuredClone(config),
+        registrations,
+        metrics: { lastOpenMs: null, avgOpenMs: null, sampleCount: 0 },
+        permissions: { screen: "granted", microphone: "granted" },
+      };
+    };
+
+    const bridge: Pick<DesktopSummonBridge, "getState" | "setShortcuts"> = {
+      getState: vi.fn(async () => makeState()),
+      setShortcuts: vi.fn(async (next) => {
+        config = structuredClone(next);
+        return makeState();
+      }),
+    };
+
+    await registerDesktopBotShortcutsViaBridge(
+      [{ botId: "alpha", shortcut: "Alt+9" }],
+      bridge,
+      { platform: "MacIntel" },
+    );
+
+    const finalState = await bridge.getState();
+    // "alpha" was rolled back so existing bot "uno" keeps its registered shortcut!
+    expect(finalState.shortcuts.botShortcuts["alpha"]).toBeUndefined();
+    expect(finalState.shortcuts.botShortcuts["uno"]).toEqual(["alt+2"]);
+    const unoReg = finalState.registrations.find(
+      (r) => r.target.kind === "bot" && r.target.botId === "uno",
+    );
+    expect(unoReg?.registered).toBe(true);
+  });
 });

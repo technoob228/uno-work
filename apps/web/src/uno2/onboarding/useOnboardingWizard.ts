@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AiPick } from "../aiSetup.logic";
 import {
   buildInitialReviewSelections,
-  normalizeOnboardingShortcut,
+  normalizeOnboardingShortcutForPlatform,
   type OnboardingBotReviewOverride,
   type OnboardingReviewSelections,
 } from "./onboardingApply";
@@ -100,17 +100,18 @@ export function canContinueFromAiStep(input: {
 export function detectShortcutConflicts(
   bots: Readonly<Record<string, OnboardingBotReviewOverride>>,
   occupiedShortcuts?: ReadonlySet<string>,
+  platform?: string,
 ): Readonly<Record<string, readonly string[]>> {
   const occupiedNormalized = new Set<string>();
   for (const raw of occupiedShortcuts ?? []) {
-    const clean = normalizeOnboardingShortcut(raw);
+    const clean = normalizeOnboardingShortcutForPlatform(raw, platform);
     if (clean) occupiedNormalized.add(clean);
   }
   const byShortcut = new Map<string, string[]>();
   const conflicts: Record<string, string[]> = {};
   for (const [tempId, bot] of Object.entries(bots)) {
     if (!bot.included) continue;
-    const key = normalizeOnboardingShortcut(bot.shortcut);
+    const key = normalizeOnboardingShortcutForPlatform(bot.shortcut, platform);
     if (!key) continue;
     if (occupiedNormalized.has(key)) {
       conflicts[tempId] = ["existing"];
