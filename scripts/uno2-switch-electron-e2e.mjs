@@ -136,11 +136,11 @@ const activeApps = new Set();
 const activeRelaunchedPids = new Set();
 const tempDirsToClean = new Set();
 const relaunchRecords = [];
+let defaultConsoleStub = null;
 
 function sleep(ms) {
   return new Promise((resolveSleep) => {
-    const timer = setTimeout(resolveSleep, ms);
-    timer.unref?.();
+    setTimeout(resolveSleep, ms);
   });
 }
 
@@ -522,6 +522,7 @@ async function launchDesktopApp({
     UNO_WORK_STAGE_NO_KEYCHAIN: "1",
     UNO_WORK_TELEMETRY_ENABLED: "0",
     ELECTRON_ENABLE_LOGGING: "1",
+    ...(defaultConsoleStub ? { UNO_WORK_DEV_CONSOLE_URL: defaultConsoleStub.url } : {}),
     ...(process.platform === "linux"
       ? {
           XDG_CONFIG_HOME: workspace.xdgConfigHome,
@@ -976,10 +977,14 @@ function createTempBrokenServer2AppRoot(tempRoot, { drainFd3 }) {
   return join(appRoot, "apps/desktop/dist-electron/main.cjs");
 }
 
-async function startConsoleStubServer() {
-  let statusCode = 404;
-  let contentType = "application/json";
-  let responseBody = JSON.stringify({ error: "not_found" });
+async function startConsoleStubServer({
+  defaultBotsStatus = 404,
+  defaultBotsBody = JSON.stringify({ error: "not_found" }),
+  defaultBotsContentType = "application/json",
+} = {}) {
+  let statusCode = defaultBotsStatus;
+  let contentType = defaultBotsContentType;
+  let responseBody = defaultBotsBody;
   const requests = [];
 
   const server = createHttpServer((req, res) => {
@@ -988,8 +993,16 @@ async function startConsoleStubServer() {
       url: req.url,
       authorization: req.headers.authorization ?? null,
     });
-    res.writeHead(statusCode, { "Content-Type": contentType });
-    res.end(responseBody);
+    if (req.url === "/api/v1/work/bots/health") {
+      res.writeHead(statusCode, { "Content-Type": contentType });
+      res.end(responseBody);
+      return;
+    }
+    // Keep non-bots console routes (e.g. /auth/me, /api/v1/boxes) returning
+    // 200 JSON so background UI polls never trigger 401 token wipe or leak
+    // traffic to production console.uno.place.
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true, boxes: [], sites: [], chats: [] }));
   });
 
   await new Promise((resolveListen, reject) => {
@@ -1816,6 +1829,10 @@ async function cleanupAll() {
     forceKillProcessTree(pid);
     activeRelaunchedPids.delete(pid);
   }
+  if (defaultConsoleStub) {
+    await defaultConsoleStub.close().catch(() => undefined);
+    defaultConsoleStub = null;
+  }
   for (const dir of Array.from(tempDirsToClean)) {
     rmSync(dir, { recursive: true, force: true });
     tempDirsToClean.delete(dir);
@@ -1858,6 +1875,10 @@ const results = [];
 let failed = 0;
 
 try {
+  defaultConsoleStub = await startConsoleStubServer({
+    defaultBotsStatus: 200,
+    defaultBotsBody: JSON.stringify({ ok: true, service: "bots" }),
+  });
   for (const [id, title, fn] of selectedScenarios) {
     const startedAt = Date.now();
     console.log(`\n[uno2-electron-e2e] (${id}) START: ${title}`);
