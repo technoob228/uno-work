@@ -9,6 +9,7 @@ import {
   CONSOLE_PROJECT_ID_RE,
   HandoverPlanError,
   collectHandoverInventories,
+  isLocalTargetForCliHistory,
   mergeProjectsAcrossInventories,
   normalizeGitRemote,
   parseHandoverPlanSseChunk,
@@ -80,8 +81,8 @@ function makeSamplePlan(overrides: Partial<HandoverPlan> = {}): HandoverPlan {
           {
             computer_id: "computer:mac-1",
             environment_id: "env-mac",
-            computer_name: "Misha Mac",
-            path: "/Users/misha/projects/app",
+            computer_name: "Dev Mac",
+            path: "/Users/dev/projects/app",
           },
         ],
         auto_sync_eligible: true,
@@ -93,7 +94,7 @@ function makeSamplePlan(overrides: Partial<HandoverPlan> = {}): HandoverPlan {
         source_kind: "uno_thread",
         computer_id: "computer:mac-1",
         environment_id: "env-mac",
-        computer_name: "Misha Mac",
+        computer_name: "Dev Mac",
         thread_id: "t-1",
         project_canonical_id: "app",
         project_name: "app",
@@ -138,7 +139,7 @@ function makeSamplePlan(overrides: Partial<HandoverPlan> = {}): HandoverPlan {
         name: "Uno",
         role_summary: "Main coordinator",
         projects: ["*", "app", "app"],
-        workspace_paths: { app: "/Users/misha/projects/app" },
+        workspace_paths: { app: "/Users/dev/projects/app" },
         allowed_computers: ["*", "computer:395", "ephemeral"],
         default_hand: "ephemeral",
         deal_ids: ["thread:env-cloud:t-2"],
@@ -223,20 +224,20 @@ describe("normalizeGitRemote & mergeProjectsAcrossInventories", () => {
       computer: {
         environment_id: "env-mac",
         computer_id: "computer:mac",
-        name: "Misha Mac",
+        name: "Dev Mac",
         platform: "darwin",
         is_local_mac: true,
       },
       projects: [
         {
           name: "app",
-          path: "/Users/misha/code/app",
+          path: "/Users/dev/code/app",
           git_remote: "git@github.com:org/app.git",
           is_uno_project: true,
         },
         {
           name: "app",
-          path: "/Users/misha/code/other-app",
+          path: "/Users/dev/code/other-app",
           git_remote: "git@github.com:other-org/app.git",
           is_uno_project: false,
         },
@@ -270,8 +271,8 @@ describe("normalizeGitRemote & mergeProjectsAcrossInventories", () => {
       {
         computer_id: "computer:mac",
         environment_id: "env-mac",
-        computer_name: "Misha Mac",
-        path: "/Users/misha/code/app",
+        computer_name: "Dev Mac",
+        path: "/Users/dev/code/app",
       },
       {
         computer_id: "computer:395",
@@ -298,14 +299,14 @@ describe("collectHandoverInventories", () => {
           computer: {
             environment_id: "env-mac",
             computer_id: "computer:mac-1",
-            name: "Misha Mac",
+            name: "Dev Mac",
             platform: "darwin",
             is_local_mac: true,
           },
           projects: [
             {
               name: "app",
-              path: "/Users/misha/app",
+              path: "/Users/dev/app",
               git_remote: "git@github.com:org/app.git",
               is_uno_project: true,
             },
@@ -315,7 +316,7 @@ describe("collectHandoverInventories", () => {
               thread_id: "t-mac-1",
               title: "Refactor checkout",
               project_name: "app",
-              workspace_root: "/Users/misha/app",
+              workspace_root: "/Users/dev/app",
               git_remote: "git@github.com:org/app.git",
               status: "running",
               pending_approval_count: 0,
@@ -394,7 +395,7 @@ describe("collectHandoverInventories", () => {
         {
           environmentId: "env-mac" as EnvironmentId,
           computerId: "computer:mac-1",
-          name: "Misha Mac",
+          name: "Dev Mac",
           isLocalMachine: true,
         },
         {
@@ -549,6 +550,79 @@ describe("collectHandoverInventories", () => {
       read_cli_history: false,
     });
   });
+
+  it("isLocalTargetForCliHistory is fail-closed when isLocalMachine is omitted in web or cloud contexts", async () => {
+    // Web runtime (no window.desktopBridge): omitted isLocalMachine MUST be false even for primary
+    expect(
+      isLocalTargetForCliHistory({
+        environmentId: "env-cloud-primary" as EnvironmentId,
+        name: "Cloud Primary",
+      }),
+    ).toBe(false);
+
+    // Explicit true/false always respected
+    expect(
+      isLocalTargetForCliHistory({
+        environmentId: "env-mac" as EnvironmentId,
+        name: "Local Mac",
+        isLocalMachine: true,
+      }),
+    ).toBe(true);
+    expect(
+      isLocalTargetForCliHistory({
+        environmentId: "env-mac" as EnvironmentId,
+        name: "Cloud Box",
+        isLocalMachine: false,
+      }),
+    ).toBe(false);
+
+    // Cloud identifiers with omitted isLocalMachine MUST stay false even when desktopBridge exists
+    const prevWindow = globalThis.window;
+    Object.defineProperty(globalThis, "window", {
+      value: { desktopBridge: {} },
+      configurable: true,
+      writable: true,
+    });
+    try {
+      expect(
+        isLocalTargetForCliHistory({
+          environmentId: "env-box" as EnvironmentId,
+          boxId: 395,
+          name: "Cloud Box",
+        }),
+      ).toBe(false);
+      expect(
+        isLocalTargetForCliHistory({
+          environmentId: "env-comp" as EnvironmentId,
+          computerId: "computer:395",
+          name: "Cloud Box",
+        }),
+      ).toBe(false);
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        value: prevWindow,
+        configurable: true,
+        writable: true,
+      });
+    }
+
+    // End-to-end: omitted isLocalMachine in web mode never sends include_cli_history: true
+    const recordedBodies = new Map<string, HandoverInventoryRequest>();
+    await collectHandoverInventories({
+      targets: [{ environmentId: "env-web-primary" as EnvironmentId, name: "Cloud Primary" }],
+      includeCliHistory: true,
+      fetchEnvJson: async (req: HandoverEnvFetchRequest) => {
+        recordedBodies.set(req.environmentId, req.body as HandoverInventoryRequest);
+        return makeInventory({
+          computer: { environment_id: req.environmentId, name: "Cloud Primary", platform: "linux" },
+        });
+      },
+    });
+    expect(recordedBodies.get("env-web-primary")).toMatchObject({
+      include_cli_history: false,
+      read_cli_history: false,
+    });
+  });
 });
 
 describe("requestHandoverPlan & sanitizeHandoverPlan", () => {
@@ -600,10 +674,14 @@ describe("requestHandoverPlan & sanitizeHandoverPlan", () => {
     expect(mainBot?.is_existing).toBe(true);
     expect(mainBot?.existing_bot_id).toBe("bot-existing-main");
 
-    // 3. agents_closed deal is forced to recommended_mode: "ignore".
+    // 3. agents_closed deal is forced to recommended_mode: "ignore" and stripped from bot lists/counts.
     const closedDeal = plan.deals.find((d) => d.deal_id === "thread:env-cloud:t-2");
     expect(closedDeal?.agents_closed).toBe(true);
     expect(closedDeal?.recommended_mode).toBe("ignore");
+    expect(mainBot?.deal_ids).toEqual([]);
+    expect(mainBot?.active_count).toBe(0);
+    expect(mainBot?.waiting_count).toBe(0);
+    expect(mainBot?.recent_memory_count).toBe(0);
 
     // 4. Summary counts and offline_computers are consistent after sanitization.
     expect(plan.summary.to_handover).toBe(1);
@@ -657,7 +735,7 @@ describe("requestHandoverPlan & sanitizeHandoverPlan", () => {
       computer: {
         environment_id: "env-mac",
         computer_id: "computer:mac-1",
-        name: "Misha Mac",
+        name: "Dev Mac",
         platform: "darwin",
       },
       threads: [
@@ -694,11 +772,83 @@ describe("requestHandoverPlan & sanitizeHandoverPlan", () => {
     expect(t1?.agents_closed).toBe(true);
     expect(t1?.recommended_mode).toBe("ignore");
 
-    // App Bot matched by name against existing_bots -> marked is_existing: true
+    // App Bot matched by name against existing_bots -> marked is_existing: true,
+    // and its closed deal t-1 is stripped from deal_ids and all bot counters.
     const appBot = sanitized.bots.find((b) => b.bot_key === "proj:app");
     expect(appBot?.is_existing).toBe(true);
     expect(appBot?.existing_bot_id).toBe("bot-app-42");
     expect(appBot?.projects).toEqual(["app"]);
+    expect(appBot?.deal_ids).toEqual([]);
+    expect(appBot?.active_count).toBe(0);
+    expect(appBot?.waiting_count).toBe(0);
+    expect(appBot?.recent_memory_count).toBe(0);
+  });
+
+  it("recalculates bot counts excluding agents_closed and aligns summary.active with X3 states", () => {
+    const baseDeal = makeSamplePlan().deals[0]!;
+    const plan = makeSamplePlan({
+      deals: [
+        { ...baseDeal, deal_id: "d-active", state: "active", recommended_mode: "takeover", assigned_bot_key: "proj:app" },
+        { ...baseDeal, deal_id: "d-finishing", state: "finishing", recommended_mode: "drain_and_close", assigned_bot_key: "proj:app" },
+        { ...baseDeal, deal_id: "d-bloated", state: "bloated", recommended_mode: "restart_fresh", assigned_bot_key: "proj:app" },
+        { ...baseDeal, deal_id: "d-terminal", state: "active_in_terminal", recommended_mode: "ignore", assigned_bot_key: "proj:app" },
+        { ...baseDeal, deal_id: "d-waiting", state: "waiting_human", recommended_mode: "takeover", assigned_bot_key: "proj:app" },
+        { ...baseDeal, deal_id: "d-done", state: "done", recommended_mode: "ignore", assigned_bot_key: "proj:app" },
+        {
+          ...baseDeal,
+          deal_id: "d-closed",
+          state: "active",
+          agents_closed: true,
+          recommended_mode: "takeover",
+          assigned_bot_key: "proj:app",
+        },
+      ],
+      bots: [
+        {
+          bot_key: "proj:app",
+          is_existing: false,
+          is_main: false,
+          name: "App Bot",
+          role_summary: "Owns org/app",
+          projects: ["app"],
+          workspace_paths: { app: "/Users/dev/projects/app" },
+          allowed_computers: ["computer:395"],
+          default_hand: "computer:395",
+          deal_ids: ["d-active", "d-finishing", "d-bloated", "d-terminal", "d-waiting", "d-done", "d-closed"],
+          active_count: 99,
+          waiting_count: 99,
+          recent_memory_count: 99,
+          top_highlights: ["Fix checkout webhook"],
+        },
+      ],
+    });
+
+    const sanitized = sanitizeHandoverPlan(plan);
+    const bot = sanitized.bots[0]!;
+
+    // d-closed is forced to ignore, excluded from deal_ids, and excluded from all bot counters
+    expect(sanitized.deals.find((d) => d.deal_id === "d-closed")?.recommended_mode).toBe("ignore");
+    expect(bot.deal_ids).not.toContain("d-closed");
+    expect(bot.deal_ids).toEqual([
+      "d-active",
+      "d-finishing",
+      "d-bloated",
+      "d-terminal",
+      "d-waiting",
+      "d-done",
+    ]);
+    // active_count: d-active + d-finishing + d-bloated = 3
+    expect(bot.active_count).toBe(3);
+    // waiting_count: d-waiting = 1
+    expect(bot.waiting_count).toBe(1);
+    // recent_memory_count: non-closed ignored deals (d-terminal + d-done) = 2 (NOT d-closed!)
+    expect(bot.recent_memory_count).toBe(2);
+
+    // summary.active matches X3: active | finishing | bloated | active_in_terminal (d-active, d-finishing, d-bloated, d-terminal, d-closed = 5)
+    expect(sanitized.summary.active).toBe(5);
+    expect(sanitized.summary.waiting_human).toBe(1);
+    expect(sanitized.summary.to_handover).toBe(4);
+    expect(sanitized.summary.to_ignore).toBe(3);
   });
 
   it("parses SSE chunks with comments, CRLF, and malformed data gracefully", () => {

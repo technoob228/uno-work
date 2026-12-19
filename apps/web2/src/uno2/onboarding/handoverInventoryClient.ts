@@ -673,10 +673,13 @@ function clampInt(value: number | undefined, fallback: number, min: number, max:
   return Math.max(min, Math.min(max, Math.floor(value)));
 }
 
-function isLocalTargetForCliHistory(target: HandoverCollectionTarget): boolean {
+export function isLocalTargetForCliHistory(target: HandoverCollectionTarget): boolean {
   if (target.isLocalMachine !== undefined) {
-    return target.isLocalMachine;
+    return target.isLocalMachine === true;
   }
+  if (!isDesktopAppRuntime()) return false;
+  if (target.boxId !== undefined) return false;
+  if (target.computerId?.startsWith("computer:")) return false;
   return Boolean(target.environmentId && isPrimaryEnvironmentId(target.environmentId));
 }
 
@@ -1167,15 +1170,23 @@ function isDealAgentsClosed(
   return false;
 }
 
+const ACTIVE_DEAL_STATES: ReadonlySet<HandoverDeal["state"]> = new Set([
+  "active",
+  "finishing",
+  "bloated",
+  "active_in_terminal",
+]);
+
 /**
  * Deterministic client-side safety sanitizer for `HandoverPlan`.
  *
  * Enforces hard architectural invariants regardless of LLM/backend output:
  * 1. No bot ever receives `"*"` in `projects` (or `allowed_computers`).
- * 2. Every `agents_closed` deal is locked to `recommended_mode: "ignore"`.
+ * 2. Every `agents_closed` deal is locked to `recommended_mode: "ignore"` and
+ *    excluded from `bot.deal_ids` and bot counters.
  * 3. Every bot matching `existing_bots` is marked `is_existing: true` with its
  *    `existing_bot_id` preserved so existing bots are never overwritten.
- * 4. Summary counts and `offline_computers` stay consistent with the sanitized plan.
+ * 4. Bot and summary counts + `offline_computers` stay consistent with the sanitized plan.
  */
 export function sanitizeHandoverPlan(
   plan: HandoverPlan,
@@ -1202,16 +1213,69 @@ export function sanitizeHandoverPlan(
     };
   });
 
+  const dealById = new Map<string, HandoverDeal>();
+  const dealsByBotKey = new Map<string, HandoverDeal[]>();
+  for (const deal of sanitizedDeals) {
+    dealById.set(deal.deal_id, deal);
+    const list = dealsByBotKey.get(deal.assigned_bot_key);
+    if (list) {
+      list.push(deal);
+    } else {
+      dealsByBotKey.set(deal.assigned_bot_key, [deal]);
+    }
+  }
+
   const sanitizedBots: HandoverBotProposal[] = plan.bots.map((bot) => {
     const matchedExisting = matchExistingBot(bot, existingBots);
     const isExisting = bot.is_existing || Boolean(matchedExisting);
     const existingBotId = bot.existing_bot_id ?? matchedExisting?.id;
+
+    const seenDealIds = new Set<string>();
+    const cleanDealIds: string[] = [];
+    for (const id of bot.deal_ids) {
+      if (seenDealIds.has(id)) continue;
+      const deal = dealById.get(id);
+      if (deal?.agents_closed) continue;
+      seenDealIds.add(id);
+      cleanDealIds.push(id);
+    }
+
+    const botDealsMap = new Map<string, HandoverDeal>();
+    for (const deal of dealsByBotKey.get(bot.bot_key) ?? []) {
+      if (!deal.agents_closed) {
+        botDealsMap.set(deal.deal_id, deal);
+      }
+    }
+    for (const id of cleanDealIds) {
+      const deal = dealById.get(id);
+      if (deal && !deal.agents_closed) {
+        botDealsMap.set(deal.deal_id, deal);
+      }
+    }
+
+    let activeCount = 0;
+    let waitingCount = 0;
+    let recentMemoryCount = 0;
+    for (const deal of botDealsMap.values()) {
+      if (deal.recommended_mode === "ignore") {
+        recentMemoryCount += 1;
+      } else if (deal.state === "waiting_human") {
+        waitingCount += 1;
+      } else {
+        activeCount += 1;
+      }
+    }
+
     return {
       ...bot,
       is_existing: isExisting,
       ...(existingBotId !== undefined ? { existing_bot_id: existingBotId } : {}),
       projects: sanitizeBotProjects(bot.projects),
       allowed_computers: sanitizeAllowedComputers(bot.allowed_computers),
+      deal_ids: cleanDealIds,
+      active_count: activeCount,
+      waiting_count: waitingCount,
+      recent_memory_count: recentMemoryCount,
     };
   });
 
@@ -1263,8 +1327,11 @@ export function sanitizeHandoverPlan(
     } else {
       toHandover += 1;
     }
-    if (deal.state === "waiting_human") waitingHuman += 1;
-    if (deal.state === "active") active += 1;
+    if (deal.state === "waiting_human") {
+      waitingHuman += 1;
+    } else if (ACTIVE_DEAL_STATES.has(deal.state)) {
+      active += 1;
+    }
   }
 
   return {

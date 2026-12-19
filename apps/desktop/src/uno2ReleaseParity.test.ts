@@ -170,6 +170,7 @@ describe("Uno Work 2.0 release parity when switch is OFF", () => {
       ["GET", "/api/v1/work/projects"],
       ["POST", "/api/v1/work/projects/notes/changes"],
       ["POST", "/api/v1/work/onboarding/synthesize"],
+      ["POST", "/api/v1/work/onboarding/handover-plan"],
       ["GET", "/api/v1/compute/pool"],
     ];
     for (const [method, path] of uno2Samples) {
