@@ -8,6 +8,11 @@
 
 ---
 
+## v0.0.215 — 2026-12-19
+
+- **No changes for regular Uno Work 1.x accounts.** The 1.x desktop and cloud behavior stays unchanged; all Uno Work 2.0 updates remain behind the early-access Labs switch.
+  - **Early access (Uno Work 2.0):** One-click handover of ongoing work to bots (read-only inventory of chats and local CLIs, handover screen, and a bot ↔ 1.x chat bridge with instant return of control to you), plus spinning up temporary cloud computers within the paid Compute Pool without an extra Allow prompt.
+
 ## v0.0.214 — 2026-12-19
 
 - **Under the hood: groundwork for the next Uno Work.** The next version of Uno Work now ships inside the desktop app, switched off. Nothing changes in how Uno Work looks or works, on the desktop or on cloud computers. The desktop download is larger because of it.
