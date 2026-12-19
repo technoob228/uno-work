@@ -8,6 +8,7 @@ import { resolveDesktopAppBranding } from "./appBranding.ts";
 import { readDesktopSettings, writeDesktopSettings } from "./desktopSettings.ts";
 import {
   configureUno2Switch,
+  createUno2BackendSwitcher,
   createUno2EligibilityChecker,
   createUno2RuntimeGate,
   createUno2Switch,
@@ -15,6 +16,7 @@ import {
   onUno2EnabledChange,
   readUno2EnabledFromFile,
   readUno2StateFromFile,
+  resolveDesktopBackendEntry,
   resolveDesktopMainWindowUrl,
   resolveDesktopStaticDirs,
   resolveDesktopSummonBaseUrl,
@@ -333,8 +335,13 @@ describe("first-enable tracking", () => {
   });
 });
 
-describe("desktop static directory and URL selection", () => {
-  it("resolves both bundled client and client2 directories with web/web2 fallbacks", () => {
+describe("desktop static directory, backend entry, and URL selection", () => {
+  it("resolves release server vs Uno 2.0 server2 entry points", () => {
+    expect(resolveDesktopBackendEntry("/app", false)).toBe("/app/apps/server/dist/bin.mjs");
+    expect(resolveDesktopBackendEntry("/app", true)).toBe("/app/apps/server2/dist/bin.mjs");
+  });
+
+  it("resolves bundled server and server2 client directories with web/web2 fallbacks", () => {
     const root = FS.mkdtempSync(Path.join(OS.tmpdir(), "uno2-static-dirs-"));
     tempDirs.push(root);
 
@@ -347,20 +354,20 @@ describe("desktop static directory and URL selection", () => {
       uno2: Path.join(root, "apps/web2/dist"),
     });
 
-    // Bundled server dist/client and dist/client2 take precedence.
+    // Bundled server/dist/client and server2/dist/client take precedence.
     FS.mkdirSync(Path.join(root, "apps/server/dist/client"), { recursive: true });
     FS.writeFileSync(Path.join(root, "apps/server/dist/client/index.html"), "client");
-    FS.mkdirSync(Path.join(root, "apps/server/dist/client2"), { recursive: true });
-    FS.writeFileSync(Path.join(root, "apps/server/dist/client2/index.html"), "client2");
+    FS.mkdirSync(Path.join(root, "apps/server2/dist/client"), { recursive: true });
+    FS.writeFileSync(Path.join(root, "apps/server2/dist/client/index.html"), "client2");
     expect(resolveDesktopStaticDirs(root)).toEqual({
       classic: Path.join(root, "apps/server/dist/client"),
-      uno2: Path.join(root, "apps/server/dist/client2"),
+      uno2: Path.join(root, "apps/server2/dist/client"),
     });
   });
 
-  it("selects static roots cleanly and separates /assets/ from /assets2/", () => {
-    const classicRoot = "/app/dist/client";
-    const uno2Root = "/app/dist/client2";
+  it("selects static roots from the running server and separates /assets/ from /assets2/", () => {
+    const classicRoot = "/app/apps/server/dist/client";
+    const uno2Root = "/app/apps/server2/dist/client";
 
     expect(
       selectDesktopStaticRoot({
@@ -398,6 +405,7 @@ describe("desktop static directory and URL selection", () => {
       }),
     ).toBe(uno2Root);
 
+    // Query params never override the running server's static root.
     expect(
       selectDesktopStaticRoot({
         requestUrl: "t3://app/?uno2=1",
@@ -405,10 +413,10 @@ describe("desktop static directory and URL selection", () => {
         classicRoot,
         uno2Root,
       }),
-    ).toBe(uno2Root);
+    ).toBe(classicRoot);
   });
 
-  it("resolves main window URLs (release untouched when off) and always points summon to 2.0", () => {
+  it("loads backend URL directly without ?uno2=1 and gates summon URL by uno2Enabled", () => {
     expect(
       resolveDesktopMainWindowUrl({
         isDevelopment: false,
@@ -425,7 +433,7 @@ describe("desktop static directory and URL selection", () => {
         firstEnablePending: true,
         backendHttpUrl: "http://127.0.0.1:3773",
       }),
-    ).toBe("http://127.0.0.1:3773/?uno2=1&uno2First=1");
+    ).toBe("http://127.0.0.1:3773/?uno2First=1");
 
     expect(
       resolveDesktopMainWindowUrl({
@@ -434,14 +442,206 @@ describe("desktop static directory and URL selection", () => {
         firstEnablePending: false,
         backendHttpUrl: "http://127.0.0.1:3773",
       }),
-    ).toBe("http://127.0.0.1:3773/?uno2=1");
+    ).toBe("http://127.0.0.1:3773");
 
     expect(
       resolveDesktopSummonBaseUrl({
         isDevelopment: false,
+        uno2Enabled: false,
         backendHttpUrl: "http://127.0.0.1:3773",
       }),
-    ).toBe("http://127.0.0.1:3773/?uno2=1");
+    ).toBeNull();
+
+    expect(
+      resolveDesktopSummonBaseUrl({
+        isDevelopment: false,
+        uno2Enabled: true,
+        backendHttpUrl: "http://127.0.0.1:3773",
+      }),
+    ).toBe("http://127.0.0.1:3773");
+  });
+});
+
+describe("createUno2BackendSwitcher", () => {
+  it("refuses enable when ineligible in main process so renderer cannot self-enable", async () => {
+    const settingsPath = makeSettingsPath();
+    const sw = createUno2Switch(settingsPath);
+    const runtime = createUno2RuntimeGate({
+      switchController: sw,
+      createSummonController: () => ({ warmUp: vi.fn(), onAppFocus: vi.fn(), dispose: vi.fn() }),
+      applyAutoplaySwitch: vi.fn(),
+      setMediaPermissionHandlers: vi.fn(),
+      flushUnsavedDrafts: async () => undefined,
+      deferSummonWarmUpOnSwitch: true,
+    });
+    const stopBackend = vi.fn(async () => undefined);
+    const startBackend = vi.fn();
+    const switcher = createUno2BackendSwitcher({
+      runtime,
+      eligibility: {
+        check: async () => false,
+        checkDetailed: async () => ({ eligible: false, transient: false }),
+        reset: vi.fn(),
+      },
+      isForceAllowed: () => false,
+      isSignedIn: () => true,
+      hasUno2Server: () => true,
+      stopBackendAndWaitForExit: stopBackend,
+      startBackend,
+      waitForBackendReady: async () => undefined,
+      reloadMainWindow: vi.fn(),
+      notifySwitchChanged: vi.fn(),
+    });
+
+    expect(await switcher.setEnabled(true)).toBe(false);
+    expect(runtime.isEnabled()).toBe(false);
+    expect(stopBackend).not.toHaveBeenCalled();
+    expect(startBackend).not.toHaveBeenCalled();
+  });
+
+  it("swaps child servers in strict order and rolls back if server2 fails to start", async () => {
+    const settingsPath = makeSettingsPath();
+    const sw = createUno2Switch(settingsPath);
+    const events: string[] = [];
+    const runtime = createUno2RuntimeGate({
+      switchController: sw,
+      createSummonController: () => ({
+        warmUp: () => events.push("summon:warmUp"),
+        onAppFocus: vi.fn(),
+        dispose: () => events.push("summon:dispose"),
+      }),
+      applyAutoplaySwitch: vi.fn(),
+      setMediaPermissionHandlers: (enabled) => events.push(`media:${enabled}`),
+      onRuntimeStateChange: (enabled) => events.push(`ipc:${enabled}`),
+      flushUnsavedDrafts: async () => undefined,
+      deferSummonWarmUpOnSwitch: true,
+    });
+    runtime.onMainWindowCreated();
+
+    let failReady = false;
+    const switcher = createUno2BackendSwitcher({
+      runtime,
+      eligibility: {
+        check: async () => true,
+        checkDetailed: async () => ({ eligible: true, transient: false }),
+        reset: vi.fn(),
+      },
+      isForceAllowed: () => false,
+      isSignedIn: () => true,
+      hasUno2Server: () => true,
+      stopBackendAndWaitForExit: async () => {
+        events.push("backend:stop");
+      },
+      startBackend: () => {
+        events.push(`backend:start:${runtime.isEnabled() ? "server2" : "server"}`);
+      },
+      waitForBackendReady: async () => {
+        events.push("backend:waitReady");
+        if (failReady) {
+          failReady = false;
+          throw new Error("server2 crashed");
+        }
+      },
+      reloadMainWindow: () => events.push("window:reload"),
+      notifySwitchChanged: (enabled) => events.push(`notify:${enabled}`),
+    });
+
+    // Enable: stop classic -> enable -> start server2 -> waitReady -> summon warmUp -> notify -> reload
+    expect(await switcher.setEnabled(true)).toBe(true);
+    expect(events).toEqual([
+      "backend:stop",
+      "ipc:true",
+      "backend:start:server2",
+      "backend:waitReady",
+      "summon:warmUp",
+      "notify:true",
+      "window:reload",
+    ]);
+
+    // Disable: dispose summon + remove 2.0 IPC FIRST -> stop server2 -> start classic -> waitReady -> reload
+    events.length = 0;
+    expect(await switcher.setEnabled(false)).toBe(false);
+    expect(events).toEqual([
+      "summon:dispose",
+      "ipc:false",
+      "backend:stop",
+      "backend:start:server",
+      "backend:waitReady",
+      "notify:false",
+      "window:reload",
+    ]);
+
+    // Rollback when server2 fails readiness
+    events.length = 0;
+    failReady = true;
+    expect(await switcher.setEnabled(true)).toBe(false);
+    expect(runtime.isEnabled()).toBe(false);
+    expect(events).toEqual([
+      "backend:stop",
+      "ipc:true",
+      "backend:start:server2",
+      "backend:waitReady",
+      "ipc:false",
+      "backend:stop",
+      "backend:start:server",
+      "backend:waitReady",
+      "notify:false",
+      "window:reload",
+    ]);
+  });
+
+  it("resets Uno 2.0 to false on sign-out, account change, and startup ineligibility", async () => {
+    const settingsPath = makeSettingsPath();
+    createUno2Switch(settingsPath).setUno2Enabled(true);
+    const sw = createUno2Switch(settingsPath);
+    const runtime = createUno2RuntimeGate({
+      switchController: sw,
+      createSummonController: () => ({ warmUp: vi.fn(), onAppFocus: vi.fn(), dispose: vi.fn() }),
+      applyAutoplaySwitch: vi.fn(),
+      setMediaPermissionHandlers: vi.fn(),
+      flushUnsavedDrafts: async () => undefined,
+      deferSummonWarmUpOnSwitch: true,
+    });
+    let signedIn = false;
+    let eligibilityResult = { eligible: true, transient: false };
+    const resetSpy = vi.fn();
+    const switcher = createUno2BackendSwitcher({
+      runtime,
+      eligibility: {
+        check: async () => eligibilityResult.eligible,
+        checkDetailed: async () => eligibilityResult,
+        reset: resetSpy,
+      },
+      isForceAllowed: () => false,
+      isSignedIn: () => signedIn,
+      hasUno2Server: () => true,
+      stopBackendAndWaitForExit: async () => undefined,
+      startBackend: vi.fn(),
+      waitForBackendReady: async () => undefined,
+      reloadMainWindow: vi.fn(),
+      notifySwitchChanged: vi.fn(),
+    });
+
+    // Startup reconciliation resets immediately when signed out.
+    expect(switcher.reconcileBeforeStartup()).toBe(false);
+    expect(runtime.isEnabled()).toBe(false);
+
+    // Sign in and enable, then simulate account change -> resets to false.
+    signedIn = true;
+    expect(await switcher.setEnabled(true)).toBe(true);
+    await switcher.handleAccountChanged({ signedIn: true, accountChanged: true });
+    expect(resetSpy).toHaveBeenCalled();
+    expect(runtime.isEnabled()).toBe(false);
+
+    // Enable again, simulate transient offline error on startup -> keeps enabled; explicit 404 -> resets to false.
+    expect(await switcher.setEnabled(true)).toBe(true);
+    eligibilityResult = { eligible: false, transient: true };
+    await switcher.verifyAfterStartup();
+    expect(runtime.isEnabled()).toBe(true);
+
+    eligibilityResult = { eligible: false, transient: false };
+    await switcher.verifyAfterStartup();
+    expect(runtime.isEnabled()).toBe(false);
   });
 });
 

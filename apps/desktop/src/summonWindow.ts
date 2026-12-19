@@ -415,6 +415,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   function syncEscapeRegistration(): void {
     const gesture = hotkeys.getState();
     const want =
+      !disposed &&
       !deps.disableGlobalHotkeys &&
       gesture.phase === "listening" &&
       gesture.destination === "pill" &&
@@ -440,6 +441,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     }
   }
 
+  let disposed = false;
   let helperStatus: NativeHotkeyStatus = {
     mode: "fallback",
     inputMonitoring: false,
@@ -451,12 +453,14 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     baseDir: deps.appBaseDir,
     log: deps.log,
     onStatus: (next) => {
+      if (disposed) return;
       const monitorChanged = (next.mode === "listen-tap") !== (helperStatus.mode === "listen-tap");
       helperStatus = next;
       deps.log("[desktop] hotkey monitor", { ...next });
       if (monitorChanged) applyRegistrations(config);
     },
     onEvent: (ev) => {
+      if (disposed) return;
       if (ev.type === "mouse-down") {
         if (computerActions.hasActiveAnnotations()) {
           computerActions.clearAnnotations();
@@ -525,6 +529,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   }
 
   function applyRegistrations(nextConfig: DesktopSummonShortcutsConfig): void {
+    if (disposed) return;
     config = normalizeSummonShortcutsConfig(nextConfig);
     registrations = hotkeys.apply(config, {
       monitorActive: helperStatus.mode === "listen-tap",
@@ -855,7 +860,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   }
 
   function onAppFocus(): void {
-    if (deps.disableGlobalHotkeys) return;
+    if (disposed || deps.disableGlobalHotkeys) return;
     nativeHotkeyHelper.recheck();
   }
 
@@ -1245,6 +1250,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   }
 
   function warmUp(): void {
+    if (disposed) return;
     if (!deps.disableGlobalHotkeys) {
       nativeHotkeyHelper.start();
       applyRegistrations(config);
@@ -1253,6 +1259,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   }
 
   function setShortcuts(nextConfig: DesktopSummonShortcutsConfig): DesktopSummonState {
+    if (disposed) return getState();
     const normalized = normalizeSummonShortcutsConfig(nextConfig);
     deps.persistConfig(normalized);
     if (!deps.disableGlobalHotkeys) applyRegistrations(normalized);
@@ -1264,6 +1271,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   }
 
   function dispose(): void {
+    disposed = true;
     if (savePosTimer) {
       clearTimeout(savePosTimer);
       savePosTimer = null;

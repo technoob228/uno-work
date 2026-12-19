@@ -4,15 +4,13 @@ import { PAGE_TOOLS_PRELOAD_VERSION } from "@t3tools/contracts/pageTools";
 import {
   FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL,
   FLUSH_UNSAVED_DRAFTS_CHANNEL,
-} from "./quitDraftFlush.ts";
-import {
   UNO2_ACK_FIRST_ENABLE_CHANNEL,
   UNO2_CHANGED_CHANNEL,
   UNO2_GET_ELIGIBILITY_CHANNEL,
   UNO2_GET_ENABLED_CHANNEL,
   UNO2_GET_STATE_CHANNEL,
   UNO2_SET_ENABLED_CHANNEL,
-} from "./uno2Switch.ts";
+} from "./uno2Channels.ts";
 
 const PICK_FOLDER_CHANNEL = "desktop:pick-folder";
 const READ_SKILLS_FOLDER_CHANNEL = "desktop:read-skills-folder";

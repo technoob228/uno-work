@@ -50,6 +50,7 @@ import { RotatingFileSink } from "@t3tools/shared/logging";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 import { SUPPORT_EMAIL } from "@t3tools/shared/supportDraft";
 import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
+import { isUno2ForceAllowedByEnv } from "@t3tools/shared/uno2Eligibility";
 import type { RemoteT3RunnerOptions } from "@t3tools/ssh/tunnel";
 import { DEFAULT_DESKTOP_BACKEND_PORT, resolveDesktopBackendPort } from "./backendPort.ts";
 import {
@@ -164,14 +165,21 @@ import {
   QUIT_DRAFT_FLUSH_TIMEOUT_MS,
 } from "./quitDraftFlush.ts";
 import {
+  UNO2_RUNTIME_IPC_HANDLE_CHANNELS,
+  UNO2_RUNTIME_IPC_ON_CHANNELS,
+} from "./uno2Channels.ts";
+import {
   configureUno2Switch,
+  createUno2BackendSwitcher,
   createUno2EligibilityChecker,
   createUno2RuntimeGate,
+  resolveDesktopBackendEntry,
   resolveDesktopMainWindowUrl,
   resolveDesktopStaticDirs,
   resolveDesktopSummonBaseUrl,
   resolveUno2DisplayNameOverride,
   selectDesktopStaticRoot,
+  type Uno2BackendSwitcher,
   UNO2_ACK_FIRST_ENABLE_CHANNEL,
   UNO2_CHANGED_CHANNEL,
   UNO2_GET_ELIGIBILITY_CHANNEL,
@@ -329,6 +337,8 @@ function reloadMainWindowForUno2Switch(): void {
 }
 
 const uno2Switch = configureUno2Switch(DESKTOP_SETTINGS_PATH);
+let syncUno2RuntimeIpcHandlers: (enabled: boolean) => void = () => undefined;
+let uno2BackendSwitcher: Uno2BackendSwitcher | null = null;
 const uno2Runtime = createUno2RuntimeGate<SummonController>({
   switchController: uno2Switch,
   createSummonController: () =>
@@ -337,6 +347,7 @@ const uno2Runtime = createUno2RuntimeGate<SummonController>({
       getAppBaseUrl: () =>
         resolveDesktopSummonBaseUrl({
           isDevelopment,
+          uno2Enabled: uno2Runtime.isEnabled(),
           backendHttpUrl,
           devServerUrl: isDevelopment ? resolveDesktopDevServerUrl() : undefined,
           devServerUrl2: process.env.VITE_DEV_SERVER_URL_2?.trim(),
@@ -362,16 +373,10 @@ const uno2Runtime = createUno2RuntimeGate<SummonController>({
   },
   setMediaPermissionHandlers: (enabled) => applyUno2MediaPermissionHandlers(enabled),
   flushUnsavedDrafts: () => flushUnsavedDraftsBeforeQuit(),
-  notifyWindowsSwitchChanged: (enabled) => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed()) {
-        win.webContents.send(UNO2_CHANGED_CHANNEL, enabled);
-      }
-    }
-    setImmediate(() => {
-      reloadMainWindowForUno2Switch();
-    });
+  onRuntimeStateChange: (enabled) => {
+    syncUno2RuntimeIpcHandlers(enabled);
   },
+  deferSummonWarmUpOnSwitch: true,
   getBackendThreadpoolSize: () => process.env.UV_THREADPOOL_SIZE ?? "16",
 });
 const CLIENT_SETTINGS_PATH = Path.join(STATE_DIR, "client-settings.json");
@@ -494,6 +499,7 @@ type LinuxDesktopNamedApp = Electron.App & {
 
 let mainWindow: BrowserWindow | null = null;
 let backendProcess: ChildProcess.ChildProcess | null = null;
+let runningBackendIsUno2 = uno2Runtime.isEnabled();
 let backendPort = 0;
 let backendBindHost = DESKTOP_LOOPBACK_HOST;
 let backendBootstrapToken = "";
@@ -1199,8 +1205,8 @@ function resolveAboutCommitHash(): string | null {
   return aboutCommitHashCache;
 }
 
-function resolveBackendEntry(): string {
-  return Path.join(resolveAppRoot(), "apps/server/dist/bin.mjs");
+function resolveBackendEntry(uno2Enabled = uno2Runtime.isEnabled()): string {
+  return resolveDesktopBackendEntry(resolveAppRoot(), uno2Enabled);
 }
 
 function resolveBackendCwd(): string {
@@ -1282,7 +1288,7 @@ function registerDesktopProtocol(): void {
   protocol.registerFileProtocol(DESKTOP_SCHEME, (request, callback) => {
     const selectedRoot = selectDesktopStaticRoot({
       requestUrl: request.url,
-      uno2Enabled: uno2Runtime.isEnabled(),
+      uno2Enabled: runningBackendIsUno2,
       classicRoot: classicRootResolved,
       uno2Root: uno2RootResolved,
     });
@@ -2002,11 +2008,13 @@ function startBackend(): void {
   if (isQuitting || backendProcess) return;
 
   backendObservabilitySettings = readPersistedBackendObservabilitySettings();
-  const backendEntry = resolveBackendEntry();
+  const useUno2Backend = uno2Runtime.isEnabled();
+  const backendEntry = resolveBackendEntry(useUno2Backend);
   if (!FS.existsSync(backendEntry)) {
     scheduleBackendRestart(`missing server entry at ${backendEntry}`);
     return;
   }
+  runningBackendIsUno2 = useUno2Backend;
 
   const captureBackendLogs = !isDevelopment;
   const child = ChildProcess.spawn(process.execPath, [backendEntry, "--bootstrap-fd", "3"], {
@@ -2188,6 +2196,7 @@ function getTrustedAppOrigins(): ReadonlySet<string> {
   return resolveTrustedOrigins([
     backendHttpUrl,
     isDevelopment ? process.env.VITE_DEV_SERVER_URL?.trim() : null,
+    isDevelopment && uno2Runtime.isEnabled() ? process.env.VITE_DEV_SERVER_URL_2?.trim() : null,
   ]);
 }
 
@@ -2273,22 +2282,63 @@ function registerIpcHandlers(): void {
     codec: getDesktopSecretStorage(),
     openExternal: (url: string) => shell.openExternal(url),
     fetch: (input, init) => net.fetch(input as string, init),
+    isUno2Enabled: () => uno2Runtime.isEnabled(),
+    onAuthLost: () => {
+      void uno2BackendSwitcher?.handleAccountChanged({
+        signedIn: false,
+        accountChanged: true,
+      });
+    },
     ...(directBotsConfigPath ? { directBotsConfigPath } : {}),
     ...(localBotsUrl ? { localBotsUrl } : {}),
     ...(localBotsKey ? { localBotsKey } : {}),
   });
+  const hasUno2Server = () => FS.existsSync(resolveBackendEntry(true));
   const uno2Eligibility = createUno2EligibilityChecker({
     env: process.env,
     getAccountStatus: () => unoAccount.status(),
-    requestAccount: (req) => unoAccount.request(req),
-    hasUno2Bundle: () => isDevelopment || resolveDesktopStaticDir2() !== null,
+    probeBotsHealth: () => unoAccount.probeUno2BotsHealth(),
+    hasUno2Bundle: () =>
+      isDevelopment ? hasUno2Server() : hasUno2Server() && resolveDesktopStaticDir2() !== null,
   });
+  const switcher = createUno2BackendSwitcher({
+    runtime: uno2Runtime,
+    eligibility: uno2Eligibility,
+    isForceAllowed: () => isUno2ForceAllowedByEnv(process.env),
+    isSignedIn: () => unoAccount.status().signedIn,
+    hasUno2Server,
+    stopBackendAndWaitForExit: () => stopBackendAndWaitForExit(),
+    startBackend: () => startBackend(),
+    waitForBackendReady: () => waitForBackendWindowReady(backendHttpUrl).then(() => undefined),
+    notifySwitchChanged: (enabled) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) {
+          win.webContents.send(UNO2_CHANGED_CHANNEL, enabled);
+        }
+      }
+    },
+    reloadMainWindow: () => {
+      setImmediate(() => {
+        reloadMainWindowForUno2Switch();
+      });
+    },
+    log: (message, details) => console.info(message, details ?? {}),
+  });
+  uno2BackendSwitcher = switcher;
   ipcMain.removeHandler(UNO_ACCOUNT_STATUS_CHANNEL);
   handleTrustedIpc(UNO_ACCOUNT_STATUS_CHANNEL, async () => unoAccount.status());
   ipcMain.removeHandler(UNO_ACCOUNT_SIGN_IN_CHANNEL);
   handleTrustedIpc(UNO_ACCOUNT_SIGN_IN_CHANNEL, async () => {
+    const previousStatus = unoAccount.status();
     const status = await unoAccount.signIn();
-    uno2Eligibility.reset();
+    const accountChanged =
+      previousStatus.signedIn &&
+      status.signedIn &&
+      (previousStatus.email ?? null) !== (status.email ?? null);
+    await switcher.handleAccountChanged({
+      signedIn: status.signedIn,
+      accountChanged,
+    });
     const window = getNonSummonWindow();
     if (window) {
       revealWindow(window);
@@ -2298,7 +2348,10 @@ function registerIpcHandlers(): void {
   ipcMain.removeHandler(UNO_ACCOUNT_SIGN_OUT_CHANNEL);
   handleTrustedIpc(UNO_ACCOUNT_SIGN_OUT_CHANNEL, async () => {
     const status = await unoAccount.signOut();
-    uno2Eligibility.reset();
+    await switcher.handleAccountChanged({
+      signedIn: false,
+      accountChanged: true,
+    });
     return status;
   });
   ipcMain.removeHandler(UNO_ACCOUNT_REQUEST_CHANNEL);
@@ -2330,49 +2383,10 @@ function registerIpcHandlers(): void {
       method,
       path,
       ...(input?.body === undefined ? {} : { body: input.body }),
-      ...(typeof idempotencyKey === "string"
+      ...(uno2Runtime.isEnabled() && typeof idempotencyKey === "string"
         ? { headers: { "Idempotency-Key": idempotencyKey } }
         : {}),
     });
-  });
-  ipcMain.removeHandler(UNO_ACCOUNT_STREAM_START_CHANNEL);
-  handleTrustedIpc(UNO_ACCOUNT_STREAM_START_CHANNEL, async (event, raw: unknown) => {
-    const input = raw as { method?: unknown; path?: unknown; body?: unknown } | null;
-    const method = input?.method;
-    const path = input?.path;
-    const streamId = `uas-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    if (
-      (method !== "GET" &&
-        method !== "POST" &&
-        method !== "PUT" &&
-        method !== "PATCH" &&
-        method !== "DELETE") ||
-      typeof path !== "string"
-    ) {
-      if (!event.sender.isDestroyed()) {
-        event.sender.send(UNO_ACCOUNT_STREAM_EVENT_CHANNEL, {
-          streamId,
-          status: 400,
-          error: "INVALID_REQUEST",
-          done: true,
-        });
-      }
-      return { streamId };
-    }
-    const sender = event.sender;
-    void unoAccount.stream(
-      {
-        method,
-        path,
-        ...(input?.body === undefined ? {} : { body: input.body }),
-      },
-      (payload) => {
-        if (!sender.isDestroyed()) {
-          sender.send(UNO_ACCOUNT_STREAM_EVENT_CHANNEL, { streamId, ...payload });
-        }
-      },
-    );
-    return { streamId };
   });
 
   // Computers lifecycle: the app makes this computer one of the person's
@@ -2771,7 +2785,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.removeHandler(UNO2_SET_ENABLED_CHANNEL);
   handleTrustedIpc(UNO2_SET_ENABLED_CHANNEL, async (_event, rawEnabled: unknown) =>
-    uno2Runtime.setEnabled(rawEnabled === true),
+    switcher.setEnabled(rawEnabled === true),
   );
 
   ipcMain.removeHandler(UNO2_GET_STATE_CHANNEL);
@@ -2785,255 +2799,286 @@ function registerIpcHandlers(): void {
     uno2Runtime.acknowledgeFirstEnable();
   });
 
-  ipcMain.removeHandler(SUMMON_GET_STATE_CHANNEL);
-  handleTrustedIpc(SUMMON_GET_STATE_CHANNEL, async () => {
-    const controller = uno2Runtime.getSummonController();
-    return controller ? controller.getState() : getDisabledSummonState();
-  });
-
-  ipcMain.removeHandler(SUMMON_SET_SHORTCUTS_CHANNEL);
-  handleTrustedIpc(SUMMON_SET_SHORTCUTS_CHANNEL, async (_event, rawConfig: unknown) => {
-    const controller = uno2Runtime.getSummonController();
-    if (!controller) return getDisabledSummonState();
-    return controller.setShortcuts(rawConfig as Parameters<SummonController["setShortcuts"]>[0]);
-  });
-
-  ipcMain.removeHandler(SUMMON_OPEN_CHANNEL);
-  handleTrustedIpc(SUMMON_OPEN_CHANNEL, async (_event, rawOptions: unknown) => {
-    const controller = uno2Runtime.getSummonController();
-    if (!controller) return;
-    const opts =
-      typeof rawOptions === "object" && rawOptions !== null
-        ? (rawOptions as { botId?: string | null; mode?: "type" | "voice" | "screen" })
-        : undefined;
-    controller.open({
-      ...(opts?.botId !== undefined ? { botId: opts.botId } : {}),
-      ...(opts?.mode !== undefined ? { mode: opts.mode } : {}),
-      allowToggleHide: false,
-    });
-  });
-
-  ipcMain.removeHandler(SUMMON_HIDE_CHANNEL);
-  handleTrustedIpc(SUMMON_HIDE_CHANNEL, async () => {
-    uno2Runtime.getActiveSummonController()?.hide();
-  });
-
-  ipcMain.removeHandler(SUMMON_RESIZE_CHANNEL);
-  handleTrustedIpc(SUMMON_RESIZE_CHANNEL, async (_event, rawInput: unknown) => {
-    const controller = uno2Runtime.getSummonController();
-    if (!controller) return;
-    const rec =
-      typeof rawInput === "object" && rawInput !== null
-        ? (rawInput as { height?: unknown; width?: unknown })
-        : null;
-    const height = rec ? Number(rec.height) : Number.NaN;
-    const width = rec && rec.width !== undefined ? Number(rec.width) : undefined;
-    if (Number.isFinite(height)) {
-      controller.resize(height, width !== undefined && Number.isFinite(width) ? width : undefined);
+  syncUno2RuntimeIpcHandlers = (enabled: boolean) => {
+    for (const channel of UNO2_RUNTIME_IPC_HANDLE_CHANNELS) {
+      ipcMain.removeHandler(channel);
     }
-  });
+    for (const channel of UNO2_RUNTIME_IPC_ON_CHANNELS) {
+      ipcMain.removeAllListeners(channel);
+    }
+    if (!enabled) {
+      return;
+    }
 
-  ipcMain.removeHandler(SUMMON_SET_PINNED_CHANNEL);
-  handleTrustedIpc(SUMMON_SET_PINNED_CHANNEL, async (_event, rawPinned: unknown) => {
-    uno2Runtime.getSummonController()?.setPinned(rawPinned === true);
-  });
+    handleTrustedIpc(UNO_ACCOUNT_STREAM_START_CHANNEL, async (event, raw: unknown) => {
+      const input = raw as { method?: unknown; path?: unknown; body?: unknown } | null;
+      const method = input?.method;
+      const path = input?.path;
+      const streamId = `uas-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      if (
+        (method !== "GET" &&
+          method !== "POST" &&
+          method !== "PUT" &&
+          method !== "PATCH" &&
+          method !== "DELETE") ||
+        typeof path !== "string"
+      ) {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send(UNO_ACCOUNT_STREAM_EVENT_CHANNEL, {
+            streamId,
+            status: 400,
+            error: "INVALID_REQUEST",
+            done: true,
+          });
+        }
+        return { streamId };
+      }
+      const sender = event.sender;
+      void unoAccount.stream(
+        {
+          method,
+          path,
+          ...(input?.body === undefined ? {} : { body: input.body }),
+        },
+        (payload) => {
+          if (!sender.isDestroyed()) {
+            sender.send(UNO_ACCOUNT_STREAM_EVENT_CHANNEL, { streamId, ...payload });
+          }
+        },
+      );
+      return { streamId };
+    });
 
-  ipcMain.removeHandler(SUMMON_SET_LISTENING_CHANNEL);
-  handleTrustedIpc(SUMMON_SET_LISTENING_CHANNEL, async (event, rawListening: unknown) => {
-    const controller = uno2Runtime.getSummonController();
-    if (!controller) return;
-    const sender = BrowserWindow.fromWebContents(event.sender);
-    const source = sender && controller.isSummonWindow(sender) ? "pill" : "work";
-    controller.setListening(rawListening === true, source);
-  });
+    handleTrustedIpc(SUMMON_GET_STATE_CHANNEL, async () => {
+      const controller = uno2Runtime.getSummonController();
+      return controller ? controller.getState() : getDisabledSummonState();
+    });
 
-  ipcMain.removeHandler(SUMMON_OPEN_IN_MAIN_CHANNEL);
-  handleTrustedIpc(
-    SUMMON_OPEN_IN_MAIN_CHANNEL,
-    async (_event, rawBotId: unknown, rawOpts?: unknown) => {
+    handleTrustedIpc(SUMMON_SET_SHORTCUTS_CHANNEL, async (_event, rawConfig: unknown) => {
+      const controller = uno2Runtime.getSummonController();
+      if (!controller) return getDisabledSummonState();
+      return controller.setShortcuts(rawConfig as Parameters<SummonController["setShortcuts"]>[0]);
+    });
+
+    handleTrustedIpc(SUMMON_OPEN_CHANNEL, async (_event, rawOptions: unknown) => {
+      const controller = uno2Runtime.getSummonController();
+      if (!controller) return;
+      const opts =
+        typeof rawOptions === "object" && rawOptions !== null
+          ? (rawOptions as { botId?: string | null; mode?: "type" | "voice" | "screen" })
+          : undefined;
+      controller.open({
+        ...(opts?.botId !== undefined ? { botId: opts.botId } : {}),
+        ...(opts?.mode !== undefined ? { mode: opts.mode } : {}),
+        allowToggleHide: false,
+      });
+    });
+
+    handleTrustedIpc(SUMMON_HIDE_CHANNEL, async () => {
+      uno2Runtime.getActiveSummonController()?.hide();
+    });
+
+    handleTrustedIpc(SUMMON_RESIZE_CHANNEL, async (_event, rawInput: unknown) => {
+      const controller = uno2Runtime.getSummonController();
+      if (!controller) return;
+      const rec =
+        typeof rawInput === "object" && rawInput !== null
+          ? (rawInput as { height?: unknown; width?: unknown })
+          : null;
+      const height = rec ? Number(rec.height) : Number.NaN;
+      const width = rec && rec.width !== undefined ? Number(rec.width) : undefined;
+      if (Number.isFinite(height)) {
+        controller.resize(
+          height,
+          width !== undefined && Number.isFinite(width) ? width : undefined,
+        );
+      }
+    });
+
+    handleTrustedIpc(SUMMON_SET_PINNED_CHANNEL, async (_event, rawPinned: unknown) => {
+      uno2Runtime.getSummonController()?.setPinned(rawPinned === true);
+    });
+
+    handleTrustedIpc(SUMMON_SET_LISTENING_CHANNEL, async (event, rawListening: unknown) => {
+      const controller = uno2Runtime.getSummonController();
+      if (!controller) return;
+      const sender = BrowserWindow.fromWebContents(event.sender);
+      const source = sender && controller.isSummonWindow(sender) ? "pill" : "work";
+      controller.setListening(rawListening === true, source);
+    });
+
+    handleTrustedIpc(
+      SUMMON_OPEN_IN_MAIN_CHANNEL,
+      async (_event, rawBotId: unknown, rawOpts?: unknown) => {
+        const controller = uno2Runtime.getSummonController();
+        if (!controller) return;
+        if (typeof rawBotId === "string" && rawBotId.trim().length > 0) {
+          const opts =
+            typeof rawOpts === "object" && rawOpts !== null
+              ? (rawOpts as { focus?: unknown; keepOverlayOpen?: unknown })
+              : null;
+          controller.openInMainWindow(rawBotId.trim(), {
+            ...(opts?.focus === "chat" || opts?.focus === "panel" ? { focus: opts.focus } : {}),
+            ...(opts?.keepOverlayOpen === true ? { keepOverlayOpen: true } : {}),
+          });
+        }
+      },
+    );
+
+    handleTrustedIpc(SUMMON_SHOW_VISUAL_IN_MAIN_CHANNEL, async (_event, rawPayload: unknown) => {
+      const controller = uno2Runtime.getSummonController();
+      if (!controller || !rawPayload || typeof rawPayload !== "object") return;
+      controller.showVisualInMainWindow(
+        rawPayload as Parameters<SummonController["showVisualInMainWindow"]>[0],
+      );
+    });
+
+    handleTrustedIpc(SUMMON_RUN_APP_COMMAND_CHANNEL, async (_event, raw: unknown) => {
+      const controller = uno2Runtime.getSummonController();
+      if (!controller) return { ok: false, reason: "no-handler" };
+      if (!raw || typeof raw !== "object") return { ok: false, reason: "failed" };
+      const input = raw as Record<string, unknown>;
+      if (typeof input.id !== "string" || typeof input.phrase !== "string") {
+        return { ok: false, reason: "failed" };
+      }
+      return controller.runAppCommandInMain({
+        id: input.id,
+        args:
+          input.args && typeof input.args === "object"
+            ? (input.args as Record<string, unknown>)
+            : {},
+        phrase: input.phrase,
+        botId: typeof input.botId === "string" ? input.botId : null,
+        reveal: input.reveal === true,
+        ...(input.fromBrain === true ? { fromBrain: true } : {}),
+      });
+    });
+
+    onTrustedIpc(SUMMON_APP_COMMAND_RESULT_CHANNEL, (event, requestId: unknown, result: unknown) => {
+      uno2Runtime.getActiveSummonController()?.resolveAppCommand(event.sender, requestId, result);
+    });
+
+    handleTrustedIpc(SUMMON_CLEAR_ANNOTATIONS_CHANNEL, async () => {
+      uno2Runtime.getActiveSummonController()?.clearAnnotations();
+    });
+
+    handleTrustedIpc(SUMMON_OPEN_SETTINGS_CHANNEL, async (_event, rawSection: unknown) => {
+      const controller = uno2Runtime.getSummonController();
+      if (!controller) return;
+      const section =
+        typeof rawSection === "string" && rawSection.trim() ? rawSection.trim() : undefined;
+      controller.openSettings(section);
+    });
+
+    handleTrustedIpc(SUMMON_NOTIFY_BOT_UPDATED_CHANNEL, async (_event, rawBotId: unknown) => {
       const controller = uno2Runtime.getSummonController();
       if (!controller) return;
       if (typeof rawBotId === "string" && rawBotId.trim().length > 0) {
-        const opts =
-          typeof rawOpts === "object" && rawOpts !== null
-            ? (rawOpts as { focus?: unknown; keepOverlayOpen?: unknown })
-            : null;
-        controller.openInMainWindow(rawBotId.trim(), {
-          ...(opts?.focus === "chat" || opts?.focus === "panel" ? { focus: opts.focus } : {}),
-          ...(opts?.keepOverlayOpen === true ? { keepOverlayOpen: true } : {}),
-        });
+        controller.notifyBotUpdated(rawBotId.trim());
       }
-    },
-  );
-
-  ipcMain.removeHandler(SUMMON_SHOW_VISUAL_IN_MAIN_CHANNEL);
-  handleTrustedIpc(SUMMON_SHOW_VISUAL_IN_MAIN_CHANNEL, async (_event, rawPayload: unknown) => {
-    const controller = uno2Runtime.getSummonController();
-    if (!controller || !rawPayload || typeof rawPayload !== "object") return;
-    controller.showVisualInMainWindow(
-      rawPayload as Parameters<SummonController["showVisualInMainWindow"]>[0],
-    );
-  });
-
-  ipcMain.removeHandler(SUMMON_RUN_APP_COMMAND_CHANNEL);
-  handleTrustedIpc(SUMMON_RUN_APP_COMMAND_CHANNEL, async (_event, raw: unknown) => {
-    const controller = uno2Runtime.getSummonController();
-    if (!controller) return { ok: false, reason: "no-handler" };
-    if (!raw || typeof raw !== "object") return { ok: false, reason: "failed" };
-    const input = raw as Record<string, unknown>;
-    if (typeof input.id !== "string" || typeof input.phrase !== "string") {
-      return { ok: false, reason: "failed" };
-    }
-    return controller.runAppCommandInMain({
-      id: input.id,
-      args:
-        input.args && typeof input.args === "object" ? (input.args as Record<string, unknown>) : {},
-      phrase: input.phrase,
-      botId: typeof input.botId === "string" ? input.botId : null,
-      reveal: input.reveal === true,
-      ...(input.fromBrain === true ? { fromBrain: true } : {}),
     });
-  });
 
-  ipcMain.removeAllListeners(SUMMON_APP_COMMAND_RESULT_CHANNEL);
-  onTrustedIpc(SUMMON_APP_COMMAND_RESULT_CHANNEL, (event, requestId: unknown, result: unknown) => {
-    uno2Runtime.getActiveSummonController()?.resolveAppCommand(event.sender, requestId, result);
-  });
-
-  ipcMain.removeHandler(SUMMON_CLEAR_ANNOTATIONS_CHANNEL);
-  handleTrustedIpc(SUMMON_CLEAR_ANNOTATIONS_CHANNEL, async () => {
-    uno2Runtime.getActiveSummonController()?.clearAnnotations();
-  });
-
-  ipcMain.removeHandler(SUMMON_OPEN_SETTINGS_CHANNEL);
-  handleTrustedIpc(SUMMON_OPEN_SETTINGS_CHANNEL, async (_event, rawSection: unknown) => {
-    const controller = uno2Runtime.getSummonController();
-    if (!controller) return;
-    const section =
-      typeof rawSection === "string" && rawSection.trim() ? rawSection.trim() : undefined;
-    controller.openSettings(section);
-  });
-
-  ipcMain.removeHandler(SUMMON_NOTIFY_BOT_UPDATED_CHANNEL);
-  handleTrustedIpc(SUMMON_NOTIFY_BOT_UPDATED_CHANNEL, async (_event, rawBotId: unknown) => {
-    const controller = uno2Runtime.getSummonController();
-    if (!controller) return;
-    if (typeof rawBotId === "string" && rawBotId.trim().length > 0) {
-      controller.notifyBotUpdated(rawBotId.trim());
-    }
-  });
-
-  ipcMain.removeHandler(SUMMON_CAPTURE_SCREEN_CHANNEL);
-  handleTrustedIpc(SUMMON_CAPTURE_SCREEN_CHANNEL, async (_event, rawMode: unknown) => {
-    const controller = uno2Runtime.getSummonController();
-    if (!controller) {
-      return { ok: false, reason: "failed", message: "Uno Work 2.0 is disabled." };
-    }
-    const mode = rawMode === "screen" ? "screen" : "window";
-    return controller.captureScreen(mode);
-  });
-
-  ipcMain.removeHandler(SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL);
-  handleTrustedIpc(SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL, async (_event, rawKind: unknown) => {
-    const controller = uno2Runtime.getSummonController();
-    if (!controller) return false;
-    const kind =
-      rawKind === "microphone"
-        ? "microphone"
-        : rawKind === "accessibility"
-          ? "accessibility"
-          : rawKind === "input-monitoring"
-            ? "input-monitoring"
-            : "screen";
-    return controller.openPermissionSettings(kind);
-  });
-
-  ipcMain.removeHandler(SUMMON_GET_FRONTMOST_APP_CHANNEL);
-  handleTrustedIpc(SUMMON_GET_FRONTMOST_APP_CHANNEL, async () => {
-    const controller = uno2Runtime.getSummonController();
-    return controller ? controller.getFrontmostApp() : null;
-  });
-
-  ipcMain.removeHandler(SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL);
-  handleTrustedIpc(
-    SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL,
-    async (event, rawAction: unknown, rawOptions: unknown) => {
+    handleTrustedIpc(SUMMON_CAPTURE_SCREEN_CHANNEL, async (_event, rawMode: unknown) => {
       const controller = uno2Runtime.getSummonController();
       if (!controller) {
         return { ok: false, reason: "failed", message: "Uno Work 2.0 is disabled." };
       }
-      if (!rawAction || typeof rawAction !== "object") {
-        return { ok: false, reason: "failed", message: "Invalid computer action payload." };
+      const mode = rawMode === "screen" ? "screen" : "window";
+      return controller.captureScreen(mode);
+    });
+
+    handleTrustedIpc(SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL, async (_event, rawKind: unknown) => {
+      const controller = uno2Runtime.getSummonController();
+      if (!controller) return false;
+      const kind =
+        rawKind === "microphone"
+          ? "microphone"
+          : rawKind === "accessibility"
+            ? "accessibility"
+            : rawKind === "input-monitoring"
+              ? "input-monitoring"
+              : "screen";
+      return controller.openPermissionSettings(kind);
+    });
+
+    handleTrustedIpc(SUMMON_GET_FRONTMOST_APP_CHANNEL, async () => {
+      const controller = uno2Runtime.getSummonController();
+      return controller ? controller.getFrontmostApp() : null;
+    });
+
+    handleTrustedIpc(
+      SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL,
+      async (event, rawAction: unknown, rawOptions: unknown) => {
+        const controller = uno2Runtime.getSummonController();
+        if (!controller) {
+          return { ok: false, reason: "failed", message: "Uno Work 2.0 is disabled." };
+        }
+        if (!rawAction || typeof rawAction !== "object") {
+          return { ok: false, reason: "failed", message: "Invalid computer action payload." };
+        }
+        // Only the literal `true` from the pill's tap handler counts; the controller also
+        // checks it came from the pill window right after a real click / key there.
+        const userConfirmed =
+          typeof rawOptions === "object" &&
+          rawOptions !== null &&
+          (rawOptions as { userConfirmed?: unknown }).userConfirmed === true;
+        return controller.executeComputerAction(
+          rawAction as Parameters<SummonController["executeComputerAction"]>[0],
+          { userConfirmed, sender: event.sender },
+        );
+      },
+    );
+
+    handleTrustedIpc(SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL, async () => {
+      uno2Runtime.getActiveSummonController()?.cancelComputerAction();
+    });
+
+    handleTrustedIpc(SUMMON_SPEAK_CHANNEL, async (_event, rawText: unknown) => {
+      const controller = uno2Runtime.getSummonController();
+      return controller && typeof rawText === "string" ? controller.speak(rawText) : false;
+    });
+
+    handleTrustedIpc(SUMMON_SPEAK_STREAM_START_CHANNEL, async () => {
+      const controller = uno2Runtime.getSummonController();
+      return controller ? controller.speakStreamStart() : "";
+    });
+
+    handleTrustedIpc(SUMMON_SPEAK_STREAM_DELTA_CHANNEL, async (_event, rawInput: unknown) => {
+      const controller = uno2Runtime.getActiveSummonController();
+      if (!controller || typeof rawInput !== "object" || rawInput === null) return;
+      const rec = rawInput as { sessionId?: unknown; delta?: unknown };
+      if (typeof rec.sessionId === "string" && typeof rec.delta === "string") {
+        controller.speakStreamDelta(rec.sessionId, rec.delta);
       }
-      // Only the literal `true` from the pill's tap handler counts; the controller also
-      // checks it came from the pill window right after a real click / key there.
-      const userConfirmed =
-        typeof rawOptions === "object" &&
-        rawOptions !== null &&
-        (rawOptions as { userConfirmed?: unknown }).userConfirmed === true;
-      return controller.executeComputerAction(
-        rawAction as Parameters<SummonController["executeComputerAction"]>[0],
-        { userConfirmed, sender: event.sender },
-      );
-    },
-  );
+    });
 
-  ipcMain.removeHandler(SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL);
-  handleTrustedIpc(SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL, async () => {
-    uno2Runtime.getActiveSummonController()?.cancelComputerAction();
-  });
+    handleTrustedIpc(SUMMON_SPEAK_STREAM_FINISH_CHANNEL, async (_event, rawSessionId: unknown) => {
+      const controller = uno2Runtime.getActiveSummonController();
+      if (controller && typeof rawSessionId === "string") {
+        controller.speakStreamFinish(rawSessionId);
+      }
+    });
 
-  ipcMain.removeHandler(SUMMON_SPEAK_CHANNEL);
-  handleTrustedIpc(SUMMON_SPEAK_CHANNEL, async (_event, rawText: unknown) => {
-    const controller = uno2Runtime.getSummonController();
-    return controller && typeof rawText === "string" ? controller.speak(rawText) : false;
-  });
+    handleTrustedIpc(SUMMON_STOP_SPEAKING_CHANNEL, async () => {
+      uno2Runtime.getActiveSummonController()?.stopSpeaking();
+    });
 
-  ipcMain.removeHandler(SUMMON_SPEAK_STREAM_START_CHANNEL);
-  handleTrustedIpc(SUMMON_SPEAK_STREAM_START_CHANNEL, async () => {
-    const controller = uno2Runtime.getSummonController();
-    return controller ? controller.speakStreamStart() : "";
-  });
+    handleTrustedIpc(SUMMON_LOG_TELEMETRY_CHANNEL, async (_event, rawEntry: unknown) => {
+      const controller = uno2Runtime.getSummonController();
+      if (controller && rawEntry && typeof rawEntry === "object") {
+        controller.logTelemetry(rawEntry as Parameters<SummonController["logTelemetry"]>[0]);
+      }
+    });
 
-  ipcMain.removeHandler(SUMMON_SPEAK_STREAM_DELTA_CHANNEL);
-  handleTrustedIpc(SUMMON_SPEAK_STREAM_DELTA_CHANNEL, async (_event, rawInput: unknown) => {
-    const controller = uno2Runtime.getActiveSummonController();
-    if (!controller || typeof rawInput !== "object" || rawInput === null) return;
-    const rec = rawInput as { sessionId?: unknown; delta?: unknown };
-    if (typeof rec.sessionId === "string" && typeof rec.delta === "string") {
-      controller.speakStreamDelta(rec.sessionId, rec.delta);
-    }
-  });
-
-  ipcMain.removeHandler(SUMMON_SPEAK_STREAM_FINISH_CHANNEL);
-  handleTrustedIpc(SUMMON_SPEAK_STREAM_FINISH_CHANNEL, async (_event, rawSessionId: unknown) => {
-    const controller = uno2Runtime.getActiveSummonController();
-    if (controller && typeof rawSessionId === "string") {
-      controller.speakStreamFinish(rawSessionId);
-    }
-  });
-
-  ipcMain.removeHandler(SUMMON_STOP_SPEAKING_CHANNEL);
-  handleTrustedIpc(SUMMON_STOP_SPEAKING_CHANNEL, async () => {
-    uno2Runtime.getActiveSummonController()?.stopSpeaking();
-  });
-
-  ipcMain.removeHandler(SUMMON_LOG_TELEMETRY_CHANNEL);
-  handleTrustedIpc(SUMMON_LOG_TELEMETRY_CHANNEL, async (_event, rawEntry: unknown) => {
-    const controller = uno2Runtime.getSummonController();
-    if (controller && rawEntry && typeof rawEntry === "object") {
-      controller.logTelemetry(rawEntry as Parameters<SummonController["logTelemetry"]>[0]);
-    }
-  });
-
-  ipcMain.removeHandler(SUMMON_REPORT_READY_METRIC_CHANNEL);
-  handleTrustedIpc(SUMMON_REPORT_READY_METRIC_CHANNEL, async (_event, rawMs: unknown) => {
-    const controller = uno2Runtime.getActiveSummonController();
-    const openMs = typeof rawMs === "number" ? rawMs : Number.NaN;
-    if (controller && Number.isFinite(openMs)) {
-      controller.reportReadyMetric(openMs);
-    }
-  });
+    handleTrustedIpc(SUMMON_REPORT_READY_METRIC_CHANNEL, async (_event, rawMs: unknown) => {
+      const controller = uno2Runtime.getActiveSummonController();
+      const openMs = typeof rawMs === "number" ? rawMs : Number.NaN;
+      if (controller && Number.isFinite(openMs)) {
+        controller.reportReadyMetric(openMs);
+      }
+    });
+  };
+  syncUno2RuntimeIpcHandlers(uno2Runtime.isEnabled());
 
   ipcMain.removeHandler(OPEN_EXTERNAL_CHANNEL);
   handleTrustedIpc(OPEN_EXTERNAL_CHANNEL, async (_event, rawUrl: unknown) => {
@@ -3832,8 +3877,10 @@ async function bootstrap(): Promise<void> {
 
   registerIpcHandlers();
   writeDesktopLogHeader("bootstrap ipc handlers registered");
+  uno2BackendSwitcher?.reconcileBeforeStartup();
   startBackend();
   writeDesktopLogHeader("bootstrap backend start requested");
+  void uno2BackendSwitcher?.verifyAfterStartup();
   void ensureUnoCodeInstalled();
   ensureInitialBackendWindowOpen();
 }

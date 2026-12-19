@@ -25,6 +25,7 @@ import type {
   DesktopUnoAccountResponse,
   DesktopUnoAccountStatus,
 } from "@t3tools/contracts";
+import { UNO2_DESKTOP_BOTS_PROBE_PATH } from "@t3tools/shared/uno2Eligibility";
 
 export const UNO_CONSOLE_URL = (
   process.env.UNO_WORK_DEV_CONSOLE_URL?.trim() || "https://console.uno.place"
@@ -52,6 +53,10 @@ export interface UnoAccountDeps {
   readonly localBotsUrl?: string;
   /** Optional key for `localBotsUrl` (never sends the real Uno account token to localhost). */
   readonly localBotsKey?: string;
+  /** Returns whether Uno Work 2.0 is currently enabled (default false: release-only routes & responses). */
+  readonly isUno2Enabled?: () => boolean;
+  /** Called when a 401 from the console wipes the stored desktop account token. */
+  readonly onAuthLost?: () => void;
 }
 
 interface DirectBotsConfig {
@@ -64,8 +69,14 @@ interface StoredAccount {
   readonly email: string | null;
 }
 
-/** Console routes the interface may call (mirrors the console's allowlist). */
-const ALLOWED: ReadonlyArray<{ method: string; pattern: RegExp; query?: RegExp }> = [
+export interface AllowedAccountRouteRule {
+  readonly method: string;
+  readonly pattern: RegExp;
+  readonly query?: RegExp;
+}
+
+/** Console routes the release interface may call (mirrors the console's release allowlist). */
+export const RELEASE_ALLOWED_ACCOUNT_ROUTES: ReadonlyArray<AllowedAccountRouteRule> = [
   { method: "GET", pattern: /^\/auth\/me$/ },
   { method: "GET", pattern: /^\/api\/v1\/box-subscription$/ },
   { method: "GET", pattern: /^\/api\/v1\/boxes$/ },
@@ -158,6 +169,10 @@ const ALLOWED: ReadonlyArray<{ method: string; pattern: RegExp; query?: RegExp }
   { method: "GET", pattern: /^\/api\/v1\/ops-gate\/inbox$/ },
   { method: "POST", pattern: /^\/api\/v1\/ops-gate\/inbox\/\d{1,12}\/(deny|close)$/ },
   { method: "POST", pattern: /^\/api\/v1\/ops-gate\/inbox\/freeze$/ },
+];
+
+/** Additional console routes permitted only when the Uno Work 2.0 switch is enabled. */
+export const UNO2_ALLOWED_ACCOUNT_ROUTES: ReadonlyArray<AllowedAccountRouteRule> = [
   // Uno Work 2.0 AI Sources, routing policy & personal cloud session (mirrors
   // `isAISourcesPath` in the console's work_interface allowlist).
   { method: "GET", pattern: /^\/api\/v1\/ai\/sources$/ },
@@ -281,7 +296,11 @@ const ALLOWED: ReadonlyArray<{ method: string; pattern: RegExp; query?: RegExp }
   { method: "POST", pattern: /^\/api\/v1\/computers\/ssh$/ },
 ];
 
-export function isAllowedAccountRequest(method: string, path: string): boolean {
+export function isAllowedAccountRequest(
+  method: string,
+  path: string,
+  options?: { readonly uno2Enabled?: boolean },
+): boolean {
   const lower = path.toLowerCase();
   if (
     path.includes("#") ||
@@ -296,12 +315,17 @@ export function isAllowedAccountRequest(method: string, path: string): boolean {
   const mark = path.indexOf("?");
   const pathname = mark === -1 ? path : path.slice(0, mark);
   const query = mark === -1 ? undefined : path.slice(mark + 1);
-  return ALLOWED.some(
-    (rule) =>
-      rule.method === method &&
-      rule.pattern.test(pathname) &&
-      (query === undefined || (rule.query !== undefined && rule.query.test(query))),
-  );
+  const matches = (rule: AllowedAccountRouteRule) =>
+    rule.method === method &&
+    rule.pattern.test(pathname) &&
+    (query === undefined || (rule.query !== undefined && rule.query.test(query)));
+  if (RELEASE_ALLOWED_ACCOUNT_ROUTES.some(matches)) {
+    return true;
+  }
+  if (options?.uno2Enabled === true) {
+    return UNO2_ALLOWED_ACCOUNT_ROUTES.some(matches);
+  }
+  return false;
 }
 
 function defaultDeviceName(): string {
@@ -494,11 +518,28 @@ export class UnoAccountService {
     return null;
   }
 
+  private uno2Enabled(): boolean {
+    return this.deps.isUno2Enabled?.() === true;
+  }
+
   async request(input: DesktopUnoAccountRequest): Promise<DesktopUnoAccountResponse> {
-    if (!isAllowedAccountRequest(input.method, input.path)) {
+    const uno2 = this.uno2Enabled();
+    if (!isAllowedAccountRequest(input.method, input.path, { uno2Enabled: uno2 })) {
       return { status: 403, body: { error: "NOT_ALLOWED" } };
     }
-    return this.send(input);
+    return this.send(input, { uno2Enabled: uno2 });
+  }
+
+  /**
+   * Main-process-only eligibility check (`GET /api/v1/work/bots/health`): the
+   * single non-release console call permitted while Uno Work 2.0 is disabled.
+   * Never exposed directly to the renderer via `request()` when 2.0 is off.
+   */
+  async probeUno2BotsHealth(): Promise<DesktopUnoAccountResponse> {
+    return this.send(
+      { method: "GET", path: UNO2_DESKTOP_BOTS_PROBE_PATH },
+      { uno2Enabled: false, allowEligibilityProbe: true },
+    );
   }
 
   /**
@@ -508,12 +549,44 @@ export class UnoAccountService {
    */
   async revokeDriveShare(id: number): Promise<DesktopUnoAccountResponse> {
     if (!Number.isSafeInteger(id) || id <= 0) return { status: 400, body: { error: "BAD_ID" } };
-    return this.send({ method: "DELETE", path: `/api/v1/drive/shares/${id}` });
+    return this.send(
+      { method: "DELETE", path: `/api/v1/drive/shares/${id}` },
+      { uno2Enabled: this.uno2Enabled() },
+    );
   }
 
-  private async send(input: DesktopUnoAccountRequest): Promise<DesktopUnoAccountResponse> {
+  private async send(
+    input: DesktopUnoAccountRequest,
+    options: { readonly uno2Enabled: boolean; readonly allowEligibilityProbe?: boolean },
+  ): Promise<DesktopUnoAccountResponse> {
     const account = this.read();
     if (!account) return { status: 401, body: { error: "NOT_SIGNED_IN" } };
+
+    // Release path (switch OFF, non-probe): match release/0.0.213 request & response behavior identically.
+    if (!options.uno2Enabled && !options.allowEligibilityProbe) {
+      const response = await this.deps.fetch(`${this.consoleUrl}${input.path}`, {
+        method: input.method,
+        headers: {
+          Authorization: `Bearer ${account.token}`,
+          ...(input.body === undefined ? {} : { "Content-Type": "application/json" }),
+        },
+        ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),
+      });
+      const text = await response.text();
+      let body: unknown = text;
+      try {
+        body = text ? JSON.parse(text) : null;
+      } catch {
+        // not JSON
+      }
+      // A revoked or deleted token: forget it so the app offers "Sign in" again.
+      if (response.status === 401) {
+        this.write(null);
+        this.deps.onAuthLost?.();
+      }
+      return { status: response.status, body };
+    }
+
     const isBotsRoute = input.path.startsWith("/api/v1/work/bots/");
     const localBotsUrl = isBotsRoute ? this.resolveLocalBotsUrl() : null;
     const directBots = isBotsRoute && !localBotsUrl ? this.readDirectBotsConfig() : null;
@@ -527,7 +600,7 @@ export class UnoAccountService {
       : directBots
         ? directBots.key
         : account.token;
-    const idempotencyKey = input.headers?.["Idempotency-Key"];
+    const idempotencyKey = options.uno2Enabled ? input.headers?.["Idempotency-Key"] : undefined;
     const headers: Record<string, string> = {
       ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
       ...(input.body === undefined ? {} : { "Content-Type": "application/json" }),
@@ -558,7 +631,7 @@ export class UnoAccountService {
     }
     const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
     let body: unknown;
-    if (contentType.startsWith("image/")) {
+    if (options.uno2Enabled && contentType.startsWith("image/")) {
       const mime = contentType.split(";")[0]?.trim() || "image/png";
       const bytes = Buffer.from(await response.arrayBuffer());
       body = { dataUrl: `data:${mime};base64,${bytes.toString("base64")}` };
@@ -573,14 +646,20 @@ export class UnoAccountService {
     }
     // A revoked or deleted token: forget it so the app offers "Sign in" again.
     // Never wipe the desktop login on a bots upstream 401.
-    if (response.status === 401 && !input.path.startsWith("/api/v1/work/bots/")) this.write(null);
-    const retryAfterS = retryAfterSeconds(response.headers.get("retry-after"));
+    if (response.status === 401 && !isBotsRoute) {
+      this.write(null);
+      this.deps.onAuthLost?.();
+    }
+    const retryAfterS = options.uno2Enabled
+      ? retryAfterSeconds(response.headers.get("retry-after"))
+      : null;
     return { status: response.status, body, ...(retryAfterS === null ? {} : { retryAfterS }) };
   }
 
   /**
    * Streams an allowlisted SSE/HTTP response chunk-by-chunk back to the caller
    * without buffering the entire reply (used for word-by-word bot streaming).
+   * Permitted only while Uno Work 2.0 is enabled.
    */
   async stream(
     input: DesktopUnoAccountRequest,
@@ -592,7 +671,7 @@ export class UnoAccountService {
       readonly error?: string;
     }) => void,
   ): Promise<void> {
-    if (!isAllowedAccountRequest(input.method, input.path)) {
+    if (!this.uno2Enabled() || !isAllowedAccountRequest(input.method, input.path, { uno2Enabled: true })) {
       emit({ status: 403, error: "NOT_ALLOWED", done: true });
       return;
     }

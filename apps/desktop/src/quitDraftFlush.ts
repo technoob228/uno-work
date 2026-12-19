@@ -10,8 +10,12 @@
  */
 import Crypto from "node:crypto";
 
-export const FLUSH_UNSAVED_DRAFTS_CHANNEL = "uno:flush-unsaved-drafts";
-export const FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL = "uno:flush-unsaved-drafts-ack";
+import {
+  FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL,
+  FLUSH_UNSAVED_DRAFTS_CHANNEL,
+} from "./uno2Channels.ts";
+
+export { FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL, FLUSH_UNSAVED_DRAFTS_CHANNEL };
 export const QUIT_DRAFT_FLUSH_TIMEOUT_MS = 1_500;
 
 export interface FlushableWebContents {

@@ -142,9 +142,11 @@ export function createMacosHotkeyHelper(deps: {
   let binPath: string | null = null;
   let lastTapFailed = false;
   let lastRecheckRestartAt = 0;
+  let restartTimer: ReturnType<typeof setTimeout> | null = null;
   const restartTimes: number[] = [];
 
   function setStatus(next: NativeHotkeyStatus): void {
+    if (disposed) return;
     const changed =
       next.mode !== status.mode ||
       next.inputMonitoring !== status.inputMonitoring ||
@@ -154,7 +156,7 @@ export function createMacosHotkeyHelper(deps: {
   }
 
   function send(message: Record<string, unknown>): void {
-    if (!child?.stdin || child.stdin.destroyed) return;
+    if (disposed || !child?.stdin || child.stdin.destroyed) return;
     try {
       child.stdin.write(`${JSON.stringify(message)}\n`);
     } catch {
@@ -163,6 +165,7 @@ export function createMacosHotkeyHelper(deps: {
   }
 
   function handleLine(line: string): void {
+    if (disposed) return;
     let parsed: Record<string, unknown>;
     try {
       parsed = JSON.parse(line) as Record<string, unknown>;
@@ -196,13 +199,16 @@ export function createMacosHotkeyHelper(deps: {
   }
 
   function spawn(path: string): void {
+    if (disposed) return;
     const proc = ChildProcess.spawn(path, [], { stdio: ["pipe", "pipe", "ignore"] });
     child = proc;
     let buffer = "";
     proc.stdout?.on("data", (chunk: Buffer) => {
+      if (disposed || child !== proc) return;
       buffer += chunk.toString("utf8");
       let newline = buffer.indexOf("\n");
       while (newline >= 0) {
+        if (disposed || child !== proc) return;
         const line = buffer.slice(0, newline).trim();
         buffer = buffer.slice(newline + 1);
         if (line) handleLine(line);
@@ -210,6 +216,7 @@ export function createMacosHotkeyHelper(deps: {
       }
     });
     proc.on("error", (error) => {
+      if (disposed || child !== proc) return;
       deps.log("[desktop] hotkey helper failed to start", { error: error.message });
     });
     proc.on("exit", (code, signal) => {
@@ -221,7 +228,8 @@ export function createMacosHotkeyHelper(deps: {
       while (restartTimes.length > 0 && now - restartTimes[0]! > 60_000) restartTimes.shift();
       if (restartTimes.length < MAX_RESTARTS_PER_MINUTE && binPath) {
         restartTimes.push(now);
-        setTimeout(() => {
+        restartTimer = setTimeout(() => {
+          restartTimer = null;
           if (!disposed && !child && binPath) spawn(binPath);
         }, 500);
       }
@@ -250,6 +258,7 @@ export function createMacosHotkeyHelper(deps: {
   }
 
   function setShortcuts(shortcuts: readonly string[]): void {
+    if (disposed) return;
     currentShortcuts = [
       ...new Set(shortcuts.map((value) => value.trim().toLowerCase()).filter(Boolean)),
     ];
@@ -260,12 +269,15 @@ export function createMacosHotkeyHelper(deps: {
     if (!child || disposed) return;
     const old = child;
     child = null;
+    old.stdout?.removeAllListeners("data");
+    old.removeAllListeners("error");
     old.removeAllListeners("exit");
     old.kill("SIGTERM");
     if (binPath) spawn(binPath);
   }
 
   function recheck(): void {
+    if (disposed) return;
     if (!child) {
       start();
       return;
@@ -285,19 +297,28 @@ export function createMacosHotkeyHelper(deps: {
   }
 
   function requestPermission(): void {
+    if (disposed) return;
     send({ type: "request-permission" });
   }
 
   function dispose(): void {
     disposed = true;
+    if (restartTimer) {
+      clearTimeout(restartTimer);
+      restartTimer = null;
+    }
     if (child) {
+      const current = child;
+      child = null;
+      current.stdout?.removeAllListeners("data");
+      current.removeAllListeners("error");
+      current.removeAllListeners("exit");
       try {
-        child.kill("SIGTERM");
+        current.kill("SIGTERM");
       } catch {
         // already gone
       }
     }
-    child = null;
   }
 
   return {

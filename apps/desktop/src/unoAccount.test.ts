@@ -30,6 +30,7 @@ async function followConsolePage(url: string) {
 function makeService(
   consoleFetch: typeof fetch,
   openExternal: (url: string) => Promise<void> = followConsolePage,
+  extra?: { readonly isUno2Enabled?: () => boolean; readonly onAuthLost?: () => void },
 ) {
   const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "uno-account-"));
   dirs.push(dir);
@@ -41,6 +42,8 @@ function makeService(
     deviceName: "test-mac",
     openExternal,
     fetch: consoleFetch,
+    ...(extra?.isUno2Enabled ? { isUno2Enabled: extra.isUno2Enabled } : {}),
+    ...(extra?.onAuthLost ? { onAuthLost: extra.onAuthLost } : {}),
   });
   return { service, filePath };
 }
@@ -78,7 +81,9 @@ describe("UnoAccountService", () => {
       sent.push((init?.headers ?? {}) as Record<string, string>);
       return new Response(JSON.stringify({ version: "v", seq: 2 }), { status: 201 });
     }) as typeof fetch;
-    const { service } = makeService(consoleFetch);
+    const { service } = makeService(consoleFetch, followConsolePage, {
+      isUno2Enabled: () => true,
+    });
     await service.signIn();
     const path = "/api/v1/work/projects/notes/changes";
     await service.request({
@@ -180,30 +185,39 @@ describe("UnoAccountService", () => {
     expect(isAllowedAccountRequest("POST", "/api/v1/ops-gate/inbox/unfreeze")).toBe(false);
     expect(isAllowedAccountRequest("POST", "/api/v1/ops-gate/requests/42/approve")).toBe(false);
     expect(isAllowedAccountRequest("GET", "/api/v1/ops-gate/requests")).toBe(false);
-    // Projects in the cloud: Files reads and writes them; advance and hands are computers' only.
-    expect(isAllowedAccountRequest("GET", "/api/v1/work/projects")).toBe(true);
-    expect(isAllowedAccountRequest("POST", "/api/v1/work/projects")).toBe(true);
-    expect(isAllowedAccountRequest("GET", "/api/v1/work/projects/notes/tree?path=docs%2Fa")).toBe(
-      true,
-    );
-    expect(isAllowedAccountRequest("GET", "/api/v1/work/projects/~12/file?path=README.md")).toBe(
-      true,
-    );
-    expect(isAllowedAccountRequest("POST", "/api/v1/work/projects/notes/changes")).toBe(true);
-    expect(isAllowedAccountRequest("POST", "/api/v1/work/projects/notes/restore")).toBe(true);
+    // Projects in the cloud: gated behind Uno 2.0 (denied when switch is OFF, allowed when ON).
+    const uno2 = { uno2Enabled: true } as const;
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/projects")).toBe(false);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/projects", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/projects", uno2)).toBe(true);
+    expect(
+      isAllowedAccountRequest("GET", "/api/v1/work/projects/notes/tree?path=docs%2Fa", uno2),
+    ).toBe(true);
+    expect(
+      isAllowedAccountRequest("GET", "/api/v1/work/projects/~12/file?path=README.md", uno2),
+    ).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/projects/notes/changes", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/projects/notes/restore", uno2)).toBe(true);
     expect(
       isAllowedAccountRequest(
         "POST",
         "/api/v1/work/projects/notes/versions/3b18e512dba79e4c8300dd08aeb37f8e728b8dad/mark",
+        uno2,
       ),
     ).toBe(true);
-    expect(isAllowedAccountRequest("POST", "/api/v1/work/projects/notes/advance")).toBe(false);
-    expect(isAllowedAccountRequest("PUT", "/api/v1/work/projects/notes/hands/box-1")).toBe(false);
-    expect(isAllowedAccountRequest("GET", "/api/v1/work/projects/notes/archive")).toBe(false);
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/projects/notes/advance", uno2)).toBe(
+      false,
+    );
+    expect(isAllowedAccountRequest("PUT", "/api/v1/work/projects/notes/hands/box-1", uno2)).toBe(
+      false,
+    );
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/projects/notes/archive", uno2)).toBe(false);
     // Neighbours of the prefix stay closed.
-    expect(isAllowedAccountRequest("GET", "/api/v1/work/project-archives/tok")).toBe(false);
-    expect(isAllowedAccountRequest("GET", "/api/v1/work/projectsx")).toBe(false);
-    expect(isAllowedAccountRequest("POST", "/api/v1/work/projects/notes/uploads")).toBe(false);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/project-archives/tok", uno2)).toBe(false);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/projectsx", uno2)).toBe(false);
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/projects/notes/uploads", uno2)).toBe(
+      false,
+    );
     // "My Uno": read the account, set a role, add a server — never move money.
     expect(isAllowedAccountRequest("GET", "/api/v1/work/plans")).toBe(true);
     expect(isAllowedAccountRequest("GET", "/api/v1/work/sites")).toBe(true);
@@ -214,52 +228,64 @@ describe("UnoAccountService", () => {
     expect(isAllowedAccountRequest("GET", "/api/v1/account/resume")).toBe(true);
     expect(isAllowedAccountRequest("POST", "/api/v1/account/resume")).toBe(false);
     expect(isAllowedAccountRequest("PUT", "/api/v1/account/goal")).toBe(true);
-    // Uno Work 2.0 AI Sources, cloud session, connectors & clean IP.
-    expect(isAllowedAccountRequest("GET", "/api/v1/ai/sources")).toBe(true);
-    expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources")).toBe(true);
-    expect(isAllowedAccountRequest("PATCH", "/api/v1/ai/sources/aisrc_123")).toBe(true);
-    expect(isAllowedAccountRequest("DELETE", "/api/v1/ai/sources/aisrc_123")).toBe(true);
-    expect(isAllowedAccountRequest("PUT", "/api/v1/ai/sources/policy")).toBe(true);
-    expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources/aisrc_123/report-quota")).toBe(true);
-    expect(isAllowedAccountRequest("GET", "/api/v1/ai/sources/token-vm")).toBe(true);
-    expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources/token-vm")).toBe(true);
-    expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources/token-vm/session")).toBe(true);
-    expect(isAllowedAccountRequest("DELETE", "/api/v1/ai/sources/policy")).toBe(false);
-    expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources/scoped-tokens")).toBe(false);
-    expect(isAllowedAccountRequest("GET", "/api/v1/work/connectors")).toBe(true);
-    expect(isAllowedAccountRequest("POST", "/api/v1/work/connectors/gmail/start")).toBe(true);
-    expect(isAllowedAccountRequest("PATCH", "/api/v1/work/connectors/by-id/42")).toBe(true);
-    expect(isAllowedAccountRequest("DELETE", "/api/v1/work/connectors/by-id/42")).toBe(true);
-    expect(isAllowedAccountRequest("DELETE", "/api/v1/work/connectors/gmail?connector_id=42")).toBe(
-      true,
-    );
+    // Uno Work 2.0 AI Sources, cloud session, connectors & clean IP (gated behind Uno 2.0).
+    expect(isAllowedAccountRequest("GET", "/api/v1/ai/sources")).toBe(false);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/connectors")).toBe(false);
+    expect(isAllowedAccountRequest("GET", "/api/v1/exit-ip")).toBe(false);
+    expect(isAllowedAccountRequest("GET", "/api/v1/proxies")).toBe(false);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/bots/v1/bots")).toBe(false);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/bots/health")).toBe(false);
+    expect(isAllowedAccountRequest("GET", "/api/v1/ai/sources", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("PATCH", "/api/v1/ai/sources/aisrc_123", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("DELETE", "/api/v1/ai/sources/aisrc_123", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("PUT", "/api/v1/ai/sources/policy", uno2)).toBe(true);
+    expect(
+      isAllowedAccountRequest("POST", "/api/v1/ai/sources/aisrc_123/report-quota", uno2),
+    ).toBe(true);
+    expect(isAllowedAccountRequest("GET", "/api/v1/ai/sources/token-vm", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources/token-vm", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources/token-vm/session", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("DELETE", "/api/v1/ai/sources/policy", uno2)).toBe(false);
+    expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources/scoped-tokens", uno2)).toBe(false);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/connectors", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/connectors/gmail/start", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("PATCH", "/api/v1/work/connectors/by-id/42", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("DELETE", "/api/v1/work/connectors/by-id/42", uno2)).toBe(true);
+    expect(
+      isAllowedAccountRequest("DELETE", "/api/v1/work/connectors/gmail?connector_id=42", uno2),
+    ).toBe(true);
     // Uno Work 2.0 Wave 2 Proactivity & Canonical Onboarding routes.
-    expect(isAllowedAccountRequest("GET", "/api/v1/work/proactive/v1/proactive/settings")).toBe(
+    expect(
+      isAllowedAccountRequest("GET", "/api/v1/work/proactive/v1/proactive/settings", uno2),
+    ).toBe(true);
+    expect(
+      isAllowedAccountRequest("PATCH", "/api/v1/work/proactive/v1/proactive/settings", uno2),
+    ).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/proactive/v1/proactive/focus", uno2)).toBe(
       true,
     );
-    expect(isAllowedAccountRequest("PATCH", "/api/v1/work/proactive/v1/proactive/settings")).toBe(
-      true,
-    );
-    expect(isAllowedAccountRequest("POST", "/api/v1/work/proactive/v1/proactive/focus")).toBe(true);
-    expect(isAllowedAccountRequest("GET", "/api/v1/work/proactive/v1/deliverables?limit=30")).toBe(
-      true,
-    );
-    expect(isAllowedAccountRequest("POST", "/api/v1/work/onboarding/synthesize")).toBe(true);
-    expect(isAllowedAccountRequest("GET", "/api/v1/compute/pool")).toBe(true);
-    expect(isAllowedAccountRequest("GET", "/api/v1/computers/ssh-public-key")).toBe(true);
-    expect(isAllowedAccountRequest("POST", "/api/v1/computers/ssh")).toBe(true);
-    expect(isAllowedAccountRequest("GET", "/api/v1/exit-ip")).toBe(true);
+    expect(
+      isAllowedAccountRequest("GET", "/api/v1/work/proactive/v1/deliverables?limit=30", uno2),
+    ).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/onboarding/synthesize", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("GET", "/api/v1/compute/pool", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("GET", "/api/v1/computers/ssh-public-key", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/computers/ssh", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("GET", "/api/v1/exit-ip", uno2)).toBe(true);
     // Uno Work 2.0 Fluid Bots desktop proxy through the console.
-    expect(isAllowedAccountRequest("GET", "/api/v1/work/bots/health")).toBe(true);
-    expect(isAllowedAccountRequest("GET", "/api/v1/work/bots/v1/bots")).toBe(true);
-    expect(isAllowedAccountRequest("GET", "/api/v1/work/bots/v1/bots/cooper/stream?limit=50")).toBe(
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/bots/health", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/bots/v1/bots", uno2)).toBe(true);
+    expect(
+      isAllowedAccountRequest("GET", "/api/v1/work/bots/v1/bots/cooper/stream?limit=50", uno2),
+    ).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/work/bots/v1/bots/cooper/messages", uno2)).toBe(
       true,
     );
-    expect(isAllowedAccountRequest("POST", "/api/v1/work/bots/v1/bots/cooper/messages")).toBe(true);
-    expect(isAllowedAccountRequest("PATCH", "/api/v1/work/bots/v1/bots/cooper")).toBe(true);
-    expect(isAllowedAccountRequest("DELETE", "/api/v1/work/bots/v1/bots/cooper")).toBe(true);
-    expect(isAllowedAccountRequest("PUT", "/api/v1/work/bots/v1/bots/cooper")).toBe(false);
-    expect(isAllowedAccountRequest("GET", "/api/v1/work/bots/v1/%2e%2e/tokens")).toBe(false);
+    expect(isAllowedAccountRequest("PATCH", "/api/v1/work/bots/v1/bots/cooper", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("DELETE", "/api/v1/work/bots/v1/bots/cooper", uno2)).toBe(true);
+    expect(isAllowedAccountRequest("PUT", "/api/v1/work/bots/v1/bots/cooper", uno2)).toBe(false);
+    expect(isAllowedAccountRequest("GET", "/api/v1/work/bots/v1/%2e%2e/tokens", uno2)).toBe(false);
     expect(isAllowedAccountRequest("DELETE", "/api/v1/account/goal")).toBe(false);
     // Machine class (19.11): read only — the class goes with the launch.
     expect(isAllowedAccountRequest("GET", "/api/v1/account/machine-class")).toBe(true);
@@ -329,6 +355,7 @@ describe("UnoAccountService", () => {
       consoleUrl: "https://console.test",
       deviceName: "test-mac",
       openExternal: followConsolePage,
+      isUno2Enabled: () => true,
       fetch: (async () => {
         throw new Error("ETIMEDOUT");
       }) as unknown as typeof fetch,
@@ -356,6 +383,7 @@ describe("UnoAccountService", () => {
       deviceName: "test-mac",
       localBotsUrl: "http://127.0.0.1:8787",
       openExternal: followConsolePage,
+      isUno2Enabled: () => true,
       fetch: (async (url: string | URL | Request, init?: RequestInit) => {
         const headers = init?.headers as Record<string, string> | undefined;
         seen.push({ url: String(url), auth: headers?.Authorization });

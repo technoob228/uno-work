@@ -26,17 +26,27 @@ import {
 } from "@t3tools/shared/uno2Eligibility";
 
 import type { DesktopFlavor } from "./desktopFlavor.ts";
+import {
+  UNO2_ACK_FIRST_ENABLE_CHANNEL,
+  UNO2_CHANGED_CHANNEL,
+  UNO2_GET_ELIGIBILITY_CHANNEL,
+  UNO2_GET_ENABLED_CHANNEL,
+  UNO2_GET_STATE_CHANNEL,
+  UNO2_SET_ENABLED_CHANNEL,
+} from "./uno2Channels.ts";
 
 export const UNO2_ENABLED_SETTING_KEY = "uno2Enabled";
 export const UNO2_HAS_EVER_BEEN_ENABLED_KEY = "uno2HasEverBeenEnabled";
 export const UNO2_FIRST_ENABLE_PENDING_KEY = "uno2FirstEnablePending";
 
-export const UNO2_GET_ENABLED_CHANNEL = "desktop:uno2-get-enabled";
-export const UNO2_SET_ENABLED_CHANNEL = "desktop:uno2-set-enabled";
-export const UNO2_CHANGED_CHANNEL = "desktop:uno2-changed";
-export const UNO2_GET_STATE_CHANNEL = "desktop:uno2-get-state";
-export const UNO2_GET_ELIGIBILITY_CHANNEL = "desktop:uno2-get-eligibility";
-export const UNO2_ACK_FIRST_ENABLE_CHANNEL = "desktop:uno2-ack-first-enable";
+export {
+  UNO2_ACK_FIRST_ENABLE_CHANNEL,
+  UNO2_CHANGED_CHANNEL,
+  UNO2_GET_ELIGIBILITY_CHANNEL,
+  UNO2_GET_ENABLED_CHANNEL,
+  UNO2_GET_STATE_CHANNEL,
+  UNO2_SET_ENABLED_CHANNEL,
+};
 
 export type Uno2EnabledListener = (enabled: boolean) => void;
 
@@ -221,9 +231,18 @@ export interface DesktopStaticDirs {
 }
 
 /**
- * Resolves both bundled UI static directories (release `client` and 2.0 `client2`)
- * under the desktop app root, falling back to monorepo `apps/web/dist` and
- * `apps/web2/dist` in unpackaged runs.
+ * Resolves the child backend entry script for the active mode:
+ * - `uno2Enabled === false`: exact release server (`apps/server/dist/bin.mjs`)
+ * - `uno2Enabled === true`: isolated Uno Work 2.0 server (`apps/server2/dist/bin.mjs`)
+ */
+export function resolveDesktopBackendEntry(appRoot: string, uno2Enabled: boolean): string {
+  return Path.join(appRoot, uno2Enabled ? "apps/server2/dist/bin.mjs" : "apps/server/dist/bin.mjs");
+}
+
+/**
+ * Resolves both bundled UI static directories (release `apps/server/dist/client`
+ * and Uno 2.0 `apps/server2/dist/client`) under the desktop app root, falling
+ * back to monorepo `apps/web/dist` and `apps/web2/dist` in unpackaged runs.
  */
 export function resolveDesktopStaticDirs(appRoot: string): DesktopStaticDirs {
   const pickFirstExisting = (candidates: ReadonlyArray<string>): string | null => {
@@ -240,15 +259,16 @@ export function resolveDesktopStaticDirs(appRoot: string): DesktopStaticDirs {
       Path.join(appRoot, "apps/web/dist"),
     ]),
     uno2: pickFirstExisting([
-      Path.join(appRoot, "apps/server/dist/client2"),
+      Path.join(appRoot, "apps/server2/dist/client"),
       Path.join(appRoot, "apps/web2/dist"),
     ]),
   };
 }
 
 /**
- * Selects which static root directory serves a desktop `t3://` protocol request.
- * Explicit `/assets/` vs `/assets2/` paths stay pinned to their own bundle.
+ * Selects which static root directory serves a desktop `t3://` protocol request:
+ * follows the active running server (`classic` vs `uno2`), while keeping
+ * `/assets/` vs `/assets2/` pinned to their own bundles.
  */
 export function selectDesktopStaticRoot(input: {
   readonly requestUrl: string;
@@ -264,15 +284,8 @@ export function selectDesktopStaticRoot(input: {
     if (url.pathname.startsWith("/assets/")) {
       return input.classicRoot;
     }
-    const override = url.searchParams.get("uno2");
-    if (override === "0") {
-      return input.classicRoot;
-    }
-    if (override === "1" && input.uno2Root) {
-      return input.uno2Root;
-    }
   } catch {
-    // malformed URL falls back to active switch state
+    // malformed URL falls back to active server state
   }
   return input.uno2Enabled && input.uno2Root ? input.uno2Root : input.classicRoot;
 }
@@ -280,9 +293,9 @@ export function selectDesktopStaticRoot(input: {
 /**
  * Computes the URL that Electron's main BrowserWindow loads.
  *
- * When Uno 2.0 is disabled in packaged mode, returns `backendHttpUrl` untouched
- * (identical to release). When enabled, appends `?uno2=1` (plus `&uno2First=1`
- * while the first-enable transition is pending).
+ * In packaged mode the desktop starts the matching server (`apps/server` or
+ * `apps/server2`), so the window simply loads `backendHttpUrl` (only appending
+ * `?uno2First=1` while the first-enable transition marker is pending).
  */
 export function resolveDesktopMainWindowUrl(input: {
   readonly isDevelopment: boolean;
@@ -309,16 +322,13 @@ export function resolveDesktopMainWindowUrl(input: {
     }
   }
 
-  if (!input.uno2Enabled) {
+  if (!input.uno2Enabled || !input.firstEnablePending) {
     return input.backendHttpUrl;
   }
 
   try {
     const url = new URL(input.backendHttpUrl);
-    url.searchParams.set("uno2", "1");
-    if (input.firstEnablePending) {
-      url.searchParams.set(UNO2_FIRST_ENABLE_QUERY_PARAM, "1");
-    }
+    url.searchParams.set(UNO2_FIRST_ENABLE_QUERY_PARAM, "1");
     return url.toString();
   } catch {
     return input.backendHttpUrl;
@@ -326,39 +336,42 @@ export function resolveDesktopMainWindowUrl(input: {
 }
 
 /**
- * Computes the base URL for the Quick Bar (`#/summon`) window — always Uno 2.0.
+ * Computes the base URL for the Quick Bar (`#/summon`) window: served directly
+ * by `apps/server2`, and available only when Uno Work 2.0 is enabled.
  */
 export function resolveDesktopSummonBaseUrl(input: {
   readonly isDevelopment: boolean;
+  readonly uno2Enabled?: boolean;
   readonly backendHttpUrl: string;
   readonly devServerUrl?: string | undefined;
   readonly devServerUrl2?: string | undefined;
 }): string | null {
+  if (input.uno2Enabled === false) {
+    return null;
+  }
   if (input.isDevelopment) {
     const candidate = input.devServerUrl2?.trim() || input.devServerUrl?.trim() || "";
     return candidate || null;
   }
-  if (!input.backendHttpUrl) {
-    return null;
-  }
-  try {
-    const url = new URL(input.backendHttpUrl);
-    url.searchParams.set("uno2", "1");
-    return url.toString();
-  } catch {
-    return input.backendHttpUrl;
-  }
+  return input.backendHttpUrl || null;
+}
+
+export interface Uno2EligibilityResult {
+  readonly eligible: boolean;
+  readonly transient: boolean;
 }
 
 export interface Uno2EligibilityCheckerDeps {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly getAccountStatus: () => DesktopUnoAccountStatus;
-  readonly requestAccount: (input: DesktopUnoAccountRequest) => Promise<DesktopUnoAccountResponse>;
+  readonly probeBotsHealth?: () => Promise<DesktopUnoAccountResponse>;
+  readonly requestAccount?: (input: DesktopUnoAccountRequest) => Promise<DesktopUnoAccountResponse>;
   readonly hasUno2Bundle?: () => boolean;
 }
 
 export interface Uno2EligibilityChecker {
   readonly check: () => Promise<boolean>;
+  readonly checkDetailed: () => Promise<Uno2EligibilityResult>;
   readonly reset: () => void;
 }
 
@@ -371,58 +384,63 @@ export function createUno2EligibilityChecker(
   deps: Uno2EligibilityCheckerDeps,
 ): Uno2EligibilityChecker {
   let cached: boolean | null = null;
-  let inFlight: Promise<boolean> | null = null;
+  let inFlight: Promise<Uno2EligibilityResult> | null = null;
+
+  const checkDetailed = async (): Promise<Uno2EligibilityResult> => {
+    if (isUno2ForceAllowedByEnv(deps.env)) {
+      return { eligible: true, transient: false };
+    }
+    if (deps.hasUno2Bundle && !deps.hasUno2Bundle()) {
+      return { eligible: false, transient: false };
+    }
+    const status = deps.getAccountStatus();
+    if (!status.signedIn) {
+      cached = null;
+      return { eligible: false, transient: false };
+    }
+    if (cached !== null) {
+      return { eligible: cached, transient: false };
+    }
+    if (inFlight !== null) {
+      return inFlight;
+    }
+
+    const probe: Promise<Uno2EligibilityResult> = (async () => {
+      try {
+        const response = deps.probeBotsHealth
+          ? await deps.probeBotsHealth()
+          : await deps.requestAccount!({
+              method: "GET",
+              path: UNO2_DESKTOP_BOTS_PROBE_PATH,
+            });
+        const isLocalNetworkFailure =
+          response.status === 503 &&
+          response.body !== null &&
+          typeof response.body === "object" &&
+          (response.body as { error?: unknown }).error === "BOTS_UNAVAILABLE";
+        const eligible = isUno2BotsProbeEligible({
+          status: response.status,
+          body: response.body,
+        });
+        if (!isLocalNetworkFailure) {
+          cached = eligible;
+        }
+        return { eligible, transient: isLocalNetworkFailure };
+      } catch {
+        return { eligible: false, transient: true };
+      }
+    })().finally(() => {
+      if (inFlight === probe) {
+        inFlight = null;
+      }
+    });
+    inFlight = probe;
+    return probe;
+  };
 
   return {
-    check: async () => {
-      if (isUno2ForceAllowedByEnv(deps.env)) {
-        return true;
-      }
-      if (deps.hasUno2Bundle && !deps.hasUno2Bundle()) {
-        return false;
-      }
-      const status = deps.getAccountStatus();
-      if (!status.signedIn) {
-        cached = null;
-        return false;
-      }
-      if (cached !== null) {
-        return cached;
-      }
-      if (inFlight !== null) {
-        return inFlight;
-      }
-
-      const probe: Promise<boolean> = (async () => {
-        try {
-          const response = await deps.requestAccount({
-            method: "GET",
-            path: UNO2_DESKTOP_BOTS_PROBE_PATH,
-          });
-          const isLocalNetworkFailure =
-            response.status === 503 &&
-            response.body !== null &&
-            typeof response.body === "object" &&
-            (response.body as { error?: unknown }).error === "BOTS_UNAVAILABLE";
-          const eligible = isUno2BotsProbeEligible({
-            status: response.status,
-            body: response.body,
-          });
-          if (!isLocalNetworkFailure) {
-            cached = eligible;
-          }
-          return eligible;
-        } catch {
-          return false;
-        }
-      })().finally(() => {
-        if (inFlight === probe) {
-          inFlight = null;
-        }
-      });
-      inFlight = probe;
-      return probe;
-    },
+    checkDetailed,
+    check: async () => (await checkDetailed()).eligible,
     reset: () => {
       cached = null;
       inFlight = null;
@@ -443,6 +461,8 @@ export interface Uno2RuntimeGateDeps<TSummon extends Uno2SummonLifecycle> {
   readonly setMediaPermissionHandlers: (enabled: boolean) => void;
   readonly flushUnsavedDrafts: () => Promise<void>;
   readonly notifyWindowsSwitchChanged?: (enabled: boolean) => void;
+  readonly onRuntimeStateChange?: (enabled: boolean) => void;
+  readonly deferSummonWarmUpOnSwitch?: boolean;
   readonly getBackendThreadpoolSize?: () => string;
 }
 
@@ -455,6 +475,7 @@ export interface Uno2RuntimeGate<TSummon extends Uno2SummonLifecycle> {
   readonly configureSessionPermissions: () => void;
   readonly resolveBackendEnv: () => Record<string, string>;
   readonly onMainWindowCreated: () => void;
+  readonly warmUpSummonIfEnabled: () => void;
   readonly getSummonController: () => TSummon | null;
   readonly getActiveSummonController: () => TSummon | null;
   readonly onAppFocus: () => void;
@@ -472,10 +493,6 @@ export interface Uno2RuntimeGate<TSummon extends Uno2SummonLifecycle> {
  *   / TTS voice service / macOS computer actions are ever created or warmed up;
  * - no autoplay CLI switch or custom media permission handlers are installed;
  * - no quit draft flush deferral or UV_THREADPOOL_SIZE override is applied.
- *
- * Toggling `false -> true` at runtime activates summon/hotkeys/permissions
- * immediately without restart (only Chromium's `autoplay-policy` CLI switch and
- * backend `UV_THREADPOOL_SIZE` require a restart to take effect).
  */
 export function createUno2RuntimeGate<TSummon extends Uno2SummonLifecycle>(
   deps: Uno2RuntimeGateDeps<TSummon>,
@@ -503,10 +520,11 @@ export function createUno2RuntimeGate<TSummon extends Uno2SummonLifecycle>(
   const unsubscribe = deps.switchController.onUno2EnabledChange((enabled) => {
     if (disposed) return;
     if (enabled) {
+      deps.onRuntimeStateChange?.(true);
       if (sessionConfigured) {
         deps.setMediaPermissionHandlers(true);
       }
-      if (mainWindowReady) {
+      if (mainWindowReady && !deps.deferSummonWarmUpOnSwitch) {
         ensureSummonController()?.warmUp();
       }
     } else {
@@ -514,6 +532,7 @@ export function createUno2RuntimeGate<TSummon extends Uno2SummonLifecycle>(
       if (sessionConfigured) {
         deps.setMediaPermissionHandlers(false);
       }
+      deps.onRuntimeStateChange?.(false);
     }
     deps.notifyWindowsSwitchChanged?.(enabled);
   });
@@ -543,6 +562,10 @@ export function createUno2RuntimeGate<TSummon extends Uno2SummonLifecycle>(
       if (!deps.switchController.isUno2Enabled()) return;
       ensureSummonController()?.warmUp();
     },
+    warmUpSummonIfEnabled: () => {
+      if (disposed || !mainWindowReady || !deps.switchController.isUno2Enabled()) return;
+      ensureSummonController()?.warmUp();
+    },
     getSummonController: () => ensureSummonController(),
     getActiveSummonController: () => summonController,
     onAppFocus: () => {
@@ -559,6 +582,161 @@ export function createUno2RuntimeGate<TSummon extends Uno2SummonLifecycle>(
       disposed = true;
       unsubscribe();
       disposeSummonController();
+    },
+  };
+}
+
+export interface Uno2BackendSwitcherDeps {
+  readonly runtime: Pick<
+    Uno2RuntimeGate<Uno2SummonLifecycle>,
+    "isEnabled" | "setEnabled" | "warmUpSummonIfEnabled"
+  >;
+  readonly eligibility: Uno2EligibilityChecker;
+  readonly isForceAllowed: () => boolean;
+  readonly isSignedIn: () => boolean;
+  readonly hasUno2Server: () => boolean;
+  readonly stopBackendAndWaitForExit: () => Promise<void>;
+  readonly startBackend: () => void;
+  readonly waitForBackendReady: () => Promise<void>;
+  readonly reloadMainWindow: () => void;
+  readonly notifySwitchChanged: (enabled: boolean) => void;
+  readonly log?: (message: string, details?: Record<string, unknown>) => void;
+}
+
+export interface Uno2BackendSwitcher {
+  readonly setEnabled: (nextEnabled: boolean) => Promise<boolean>;
+  readonly reconcileBeforeStartup: () => boolean;
+  readonly verifyAfterStartup: () => Promise<void>;
+  readonly handleAccountChanged: (input: {
+    readonly signedIn: boolean;
+    readonly accountChanged: boolean;
+  }) => Promise<void>;
+}
+
+/**
+ * Coordinates switching between the release server (`apps/server`) and the
+ * isolated Uno Work 2.0 server (`apps/server2`) in the main process, enforcing
+ * console eligibility and rolling back cleanly if `server2` fails to start.
+ */
+export function createUno2BackendSwitcher(deps: Uno2BackendSwitcherDeps): Uno2BackendSwitcher {
+  let switchInFlight: Promise<boolean> | null = null;
+
+  const performSwitch = async (nextEnabled: boolean): Promise<boolean> => {
+    if (nextEnabled) {
+      if (!deps.hasUno2Server()) {
+        deps.log?.("[desktop] refusing Uno 2.0 enable: server2 bundle is missing");
+        return false;
+      }
+      const eligible = await deps.eligibility.check();
+      if (!eligible) {
+        deps.log?.("[desktop] refusing Uno 2.0 enable: account is not eligible");
+        return false;
+      }
+      if (deps.runtime.isEnabled()) {
+        return true;
+      }
+      await deps.stopBackendAndWaitForExit();
+      deps.runtime.setEnabled(true);
+      deps.startBackend();
+      try {
+        await deps.waitForBackendReady();
+      } catch (error) {
+        deps.log?.("[desktop] server2 failed to become ready; rolling back to classic server", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        deps.runtime.setEnabled(false);
+        await deps.stopBackendAndWaitForExit();
+        deps.startBackend();
+        await deps.waitForBackendReady().catch(() => undefined);
+        deps.notifySwitchChanged(false);
+        deps.reloadMainWindow();
+        return false;
+      }
+      deps.runtime.warmUpSummonIfEnabled();
+      deps.notifySwitchChanged(true);
+      deps.reloadMainWindow();
+      return true;
+    }
+
+    if (!deps.runtime.isEnabled()) {
+      return false;
+    }
+    // Tear down Uno 2.0 runtime (summon, hotkeys, 2.0 IPC) before stopping server2.
+    deps.runtime.setEnabled(false);
+    await deps.stopBackendAndWaitForExit();
+    deps.startBackend();
+    await deps.waitForBackendReady().catch((error) => {
+      deps.log?.("[desktop] classic server readiness warning after disabling Uno 2.0", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+    deps.notifySwitchChanged(false);
+    deps.reloadMainWindow();
+    return false;
+  };
+
+  const setEnabled = (nextEnabled: boolean): Promise<boolean> => {
+    if (switchInFlight) {
+      return switchInFlight.then(() => setEnabled(nextEnabled));
+    }
+    const job = performSwitch(nextEnabled).finally(() => {
+      if (switchInFlight === job) {
+        switchInFlight = null;
+      }
+    });
+    switchInFlight = job;
+    return job;
+  };
+
+  return {
+    setEnabled,
+    reconcileBeforeStartup: () => {
+      if (!deps.runtime.isEnabled()) {
+        return false;
+      }
+      if (!deps.hasUno2Server()) {
+        deps.log?.("[desktop] resetting Uno 2.0 on startup: server2 bundle is missing");
+        deps.runtime.setEnabled(false);
+        return false;
+      }
+      if (!deps.isForceAllowed() && !deps.isSignedIn()) {
+        deps.log?.("[desktop] resetting Uno 2.0 on startup: account is signed out");
+        deps.runtime.setEnabled(false);
+        return false;
+      }
+      return true;
+    },
+    verifyAfterStartup: async () => {
+      if (!deps.runtime.isEnabled() || deps.isForceAllowed()) {
+        return;
+      }
+      if (!deps.isSignedIn()) {
+        await setEnabled(false);
+        return;
+      }
+      const result = await deps.eligibility.checkDetailed();
+      if (!result.eligible && !result.transient) {
+        deps.log?.("[desktop] resetting Uno 2.0 after startup: account is not eligible");
+        await setEnabled(false);
+      }
+    },
+    handleAccountChanged: async (input) => {
+      deps.eligibility.reset();
+      if (!deps.runtime.isEnabled()) {
+        return;
+      }
+      if (!input.signedIn || input.accountChanged) {
+        deps.log?.("[desktop] resetting Uno 2.0 after account change/sign-out", input);
+        await setEnabled(false);
+        return;
+      }
+      if (!deps.isForceAllowed()) {
+        const result = await deps.eligibility.checkDetailed();
+        if (!result.eligible && !result.transient) {
+          deps.log?.("[desktop] resetting Uno 2.0: signed-in account is not eligible");
+          await setEnabled(false);
+        }
+      }
     },
   };
 }
