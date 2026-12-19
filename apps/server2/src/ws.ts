@@ -45,7 +45,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   SkillsError,
   WsMainRpcGroup,
-  WsRpcGroup,
+  WsUno2RpcGroup,
   isCarriedEnvFileName,
 } from "@t3tools/contracts";
 import { clamp } from "effect/Number";
@@ -3219,7 +3219,7 @@ export const websocketRpcRouteLayer = Layer.unwrap(
           ? serveOrchestrationV2Socket(
               makeWsRpcHandlersLayer(session.sessionId, session.role, true),
             )
-          : yield* RpcServer.toHttpEffectWebsocket(WsRpcGroup, {
+          : yield* RpcServer.toHttpEffectWebsocket(WsUno2RpcGroup, {
               spanPrefix: "ws.rpc",
               spanAttributes: {
                 "rpc.transport": "websocket",

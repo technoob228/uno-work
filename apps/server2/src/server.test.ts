@@ -22,7 +22,7 @@ import {
   ResolvedKeybindingRule,
   ThreadId,
   WS_METHODS,
-  WsRpcGroup,
+  WsUno2RpcGroup,
   EditorId,
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
@@ -973,7 +973,7 @@ const wsRpcProtocolLayer = (wsUrl: string) => {
   );
 };
 
-const makeWsRpcClient = RpcClient.make(WsRpcGroup);
+const makeWsRpcClient = RpcClient.make(WsUno2RpcGroup);
 type WsRpcClient =
   typeof makeWsRpcClient extends Effect.Effect<infer Client, any, any> ? Client : never;
 

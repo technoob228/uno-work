@@ -3158,5 +3158,7 @@ export const WsRpcGroup = WsMainRpcGroup.merge(
   WsComputersRpcGroup,
   WsPullRequestsRpcGroup,
   WsTranscriptionStreamRpcGroup,
-  WsUnoVisionRpcGroup,
 );
+
+/** Uno Work 2.0 WebSocket RPC group (release group plus Uno 2.0 vision/multimodal RPCs). */
+export const WsUno2RpcGroup = WsRpcGroup.merge(WsUnoVisionRpcGroup);

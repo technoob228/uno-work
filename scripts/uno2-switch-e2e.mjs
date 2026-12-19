@@ -1,24 +1,28 @@
 #!/usr/bin/env node
 /**
- * End-to-end verification of the Uno Work 2.0 switch against the real built
- * server (`apps/server/dist/bin.mjs`) serving both bundled interfaces
- * (`dist/client` classic + `dist/client2` Uno Work 2.0):
+ * End-to-end verification of the Uno Work 2.0 two-server desktop switch against
+ * the real built release server (`apps/server/dist/bin.mjs` + `dist/client`)
+ * and Uno Work 2.0 server (`apps/server2/dist/bin.mjs` + `dist/client`) sharing
+ * a single `t3Home` directory and SQLite state:
  *
- *   1. Default (switch off): classic UI loads (`/assets/...`), switch is hidden
- *      without Dev mode, and appears in Settings → Developer → Labs with Dev mode.
- *   2. Enable switch: full navigation into Uno Work 2.0 (`/?uno2First=1`,
- *      `/assets2/...`), no stale-bundle reload banner, `unoWorkV2` is always on
- *      and hidden from Labs, persisted data stays intact.
- *   3. Settings → Developer → "Back to classic Uno Work": returns to classic UI
- *      (`/assets/...`), no stale-bundle banner, persisted data stays intact.
+ *   1. Web without desktopBridge: classic UI loads (`/assets/...`), switch row
+ *      is absent even with Dev mode enabled.
+ *   2. Desktop with switch OFF: classic UI loads (`/assets/...`), switch is
+ *      hidden without Dev mode, appears in Settings → Developer → Labs with Dev mode.
+ *   3. Enable switch via desktop bridge: stops release server, starts server2
+ *      on the same port + t3Home, navigates into 2.0 (`/?uno2First=1`, `/assets2/...`),
+ *      no stale-bundle notice, persisted data stays intact.
+ *   4. Settings → Developer → "Back to classic Uno Work": stops server2, starts
+ *      release server, navigates back to classic (`/assets/...`), no stale-bundle
+ *      notice, persisted data stays intact.
  *
- * Run after `bun run build:desktop` (or building `apps/web`, `apps/web2`, `apps/server`):
+ * Run after `bun run build:desktop`:
  *   node scripts/uno2-switch-e2e.mjs
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -28,11 +32,12 @@ import { fileURLToPath } from "node:url";
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const serverEntry = join(repoRoot, "apps/server/dist/bin.mjs");
 const clientIndex = join(repoRoot, "apps/server/dist/client/index.html");
-const client2Index = join(repoRoot, "apps/server/dist/client2/index.html");
+const server2Entry = join(repoRoot, "apps/server2/dist/bin.mjs");
+const client2Index = join(repoRoot, "apps/server2/dist/client/index.html");
 
-for (const required of [serverEntry, clientIndex, client2Index]) {
+for (const required of [serverEntry, clientIndex, server2Entry, client2Index]) {
   if (!existsSync(required)) {
-    throw new Error(`Missing built artifact: ${required}. Build web, web2, and server first.`);
+    throw new Error(`Missing built artifact: ${required}. Run \`bun run build:desktop\` first.`);
   }
 }
 
@@ -76,41 +81,134 @@ const baseUrl = `http://127.0.0.1:${port}`;
 const t3Home = mkdtempSync(join(tmpdir(), "uno2-switch-e2e-"));
 const bootstrapToken = randomBytes(24).toString("hex");
 
-const serverProc = spawn(process.execPath, [serverEntry, "--bootstrap-fd", "3"], {
-  cwd: repoRoot,
-  env: {
-    ...process.env,
-    UNO_WORK_ALLOW_UNO2: "1",
-  },
-  stdio: ["ignore", "pipe", "pipe", "pipe"],
-});
-
+let serverProc = null;
 let serverStderr = "";
-serverProc.stderr?.on("data", (chunk) => {
-  serverStderr += String(chunk);
-});
 
-const bootstrapStream = serverProc.stdio[3];
-bootstrapStream.write(
-  `${JSON.stringify({
-    mode: "web",
-    noBrowser: true,
-    port,
-    host: "127.0.0.1",
-    t3Home,
-    desktopBootstrapToken: bootstrapToken,
-  })}\n`,
-);
-bootstrapStream.end();
+async function stopServer() {
+  const proc = serverProc;
+  serverProc = null;
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
+  await new Promise((resolveExit) => {
+    const timer = setTimeout(() => {
+      try {
+        proc.kill("SIGKILL");
+      } catch {
+        // ignore
+      }
+      resolveExit();
+    }, 3_000);
+    proc.once("exit", () => {
+      clearTimeout(timer);
+      resolveExit();
+    });
+    proc.kill("SIGTERM");
+  });
+}
+
+async function startServer(useUno2) {
+  await stopServer();
+  serverStderr = "";
+  const entry = useUno2 ? server2Entry : serverEntry;
+  const proc = spawn(process.execPath, [entry, "--bootstrap-fd", "3"], {
+    cwd: repoRoot,
+    env: { ...process.env },
+    stdio: ["ignore", "pipe", "pipe", "pipe"],
+  });
+  serverProc = proc;
+  proc.stderr?.on("data", (chunk) => {
+    serverStderr += String(chunk);
+  });
+  const bootstrapStream = proc.stdio[3];
+  bootstrapStream.write(
+    `${JSON.stringify({
+      mode: "desktop",
+      noBrowser: true,
+      port,
+      host: "127.0.0.1",
+      t3Home,
+      desktopBootstrapToken: bootstrapToken,
+    })}\n`,
+  );
+  bootstrapStream.end();
+  await waitForHealth(baseUrl);
+}
 
 let browser;
 try {
-  await waitForHealth(baseUrl);
+  await startServer(false);
   browser = await chromium.launch({ headless: true });
+
+  // 1. Pure web (no desktopBridge): Uno 2.0 switch row must not appear even with Dev mode ON.
+  {
+    const webContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const webPage = await webContext.newPage();
+    await webPage.goto(baseUrl, { waitUntil: "domcontentloaded" });
+    await webPage.evaluate(async (token) => {
+      await fetch("/api/auth/bootstrap", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ credential: token }),
+      });
+      window.localStorage.setItem("ui_dev_mode", "1");
+    }, bootstrapToken);
+    await webPage.goto(`${baseUrl}/settings/app/labs`, { waitUntil: "networkidle" });
+    assert.equal(
+      await webPage.getByTestId("uno2-switch-toggle").count(),
+      0,
+      "Uno Work 2.0 switch must not appear in web without desktopBridge",
+    );
+    await webContext.close();
+  }
+
+  // 2. Desktop mode with bridge: classic -> server2 -> classic.
+  let uno2Enabled = false;
+  let firstEnablePending = false;
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
 
-  // Authenticate session cookie via bootstrap endpoint and persist sentinel data.
+  await page.exposeFunction("__e2eUno2GetEnabled", () => uno2Enabled);
+  await page.exposeFunction("__e2eUno2GetEligibility", () => true);
+  await page.exposeFunction("__e2eUno2GetState", () => ({
+    enabled: uno2Enabled,
+    firstEnablePending,
+  }));
+  await page.exposeFunction("__e2eUno2SetEnabled", async (next) => {
+    const nextBool = Boolean(next);
+    if (nextBool && !uno2Enabled) {
+      uno2Enabled = true;
+      firstEnablePending = true;
+      await startServer(true);
+      setTimeout(() => {
+        void page.goto(`${baseUrl}/?uno2First=1`, { waitUntil: "domcontentloaded" });
+      }, 50);
+      return true;
+    }
+    if (!nextBool && uno2Enabled) {
+      uno2Enabled = false;
+      await startServer(false);
+      setTimeout(() => {
+        void page.goto(`${baseUrl}/`, { waitUntil: "domcontentloaded" });
+      }, 50);
+      return false;
+    }
+    return uno2Enabled;
+  });
+
+  await page.addInitScript(() => {
+    window.desktopBridge = {
+      ...(window.desktopBridge ?? {}),
+      uno2: {
+        getEnabled: () => window.__e2eUno2GetEnabled(),
+        getEligibility: () => window.__e2eUno2GetEligibility(),
+        getState: () => window.__e2eUno2GetState(),
+        setEnabled: (next) => window.__e2eUno2SetEnabled(next),
+        acknowledgeFirstEnable: async () => undefined,
+        onChanged: () => () => undefined,
+      },
+    };
+  });
+
   await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
   const authOk = await page.evaluate(async (token) => {
     const res = await fetch("/api/auth/bootstrap", {
@@ -124,7 +222,6 @@ try {
   }, bootstrapToken);
   assert.equal(authOk, true, "Failed to bootstrap authenticated browser session");
 
-  // 1. Switch OFF (default): classic UI loads from /assets/, no stale banner.
   await page.goto(`${baseUrl}/settings/app/labs`, { waitUntil: "networkidle" });
   const classicScripts = await collectLoadedScriptSrcs(page);
   assert.ok(
@@ -135,20 +232,9 @@ try {
     !classicScripts.some((src) => src.includes("/assets2/")),
     `Unexpected /assets2/ script in classic UI: ${classicScripts.join(", ")}`,
   );
-  assert.equal(
-    await page.getByTestId("stale-bundle-notice").count(),
-    0,
-    "Stale bundle notice must not appear in classic UI",
-  );
+  assert.equal(await page.getByTestId("stale-bundle-notice").count(), 0);
+  assert.equal(await page.getByTestId("uno2-switch-toggle").count(), 0);
 
-  // Without Dev mode, the Uno Work 2.0 switch row must not exist.
-  assert.equal(
-    await page.getByTestId("uno2-switch-toggle").count(),
-    0,
-    "Uno Work 2.0 switch must be hidden when Dev mode is off",
-  );
-
-  // Enable Dev mode -> switch appears in Settings → Developer → Labs.
   await page.evaluate(() => {
     window.localStorage.setItem("ui_dev_mode", "1");
     window.dispatchEvent(new Event("uno:dev-mode-change"));
@@ -156,18 +242,12 @@ try {
   const toggle = page.getByTestId("uno2-switch-toggle");
   await toggle.waitFor({ state: "visible", timeout: 15_000 });
 
-  // 2. Turn ON Uno Work 2.0 -> reloads into 2.0 with ?uno2First=1 and /assets2/.
+  // 3. Turn ON Uno Work 2.0 -> swaps child server to apps/server2, loads /assets2/.
   await Promise.all([
     page.waitForNavigation({ waitUntil: "networkidle", timeout: 30_000 }),
     toggle.click(),
   ]);
-  const urlAfterEnable = new URL(page.url());
-  assert.equal(
-    urlAfterEnable.searchParams.get("uno2First"),
-    "1",
-    `Expected uno2First=1 on first enable, got ${page.url()}`,
-  );
-
+  assert.equal(new URL(page.url()).searchParams.get("uno2First"), "1");
   const uno2Scripts = await collectLoadedScriptSrcs(page);
   assert.ok(
     uno2Scripts.some((src) => src.includes("/assets2/")),
@@ -177,23 +257,13 @@ try {
     !uno2Scripts.some((src) => src.includes("/assets/")),
     `Unexpected classic /assets/ script in 2.0 UI: ${uno2Scripts.join(", ")}`,
   );
-  assert.equal(
-    await page.getByTestId("stale-bundle-notice").count(),
-    0,
-    "Stale bundle notice must not appear after switching to 2.0",
-  );
-
-  // Verify user data persisted across switch and server recorded first enable.
+  assert.equal(await page.getByTestId("stale-bundle-notice").count(), 0);
   assert.equal(
     await page.evaluate(() => window.localStorage.getItem("uno2-e2e-sentinel")),
     "keep-my-data",
   );
-  const savedSettings = JSON.parse(readFileSync(join(t3Home, "userdata/settings.json"), "utf8"));
-  assert.equal(savedSettings.uno2Enabled, true);
-  assert.equal(savedSettings.uno2HasEverBeenEnabled, true);
-  assert.equal(savedSettings.uno2FirstEnablePending, true);
 
-  // 3. Open Settings → Developer in 2.0 and click "Back to classic Uno Work".
+  // 4. Open Settings → Developer in 2.0 and click "Back to classic Uno Work".
   await page.goto(`${baseUrl}/settings/developer`, { waitUntil: "networkidle" });
   const backButton = page.getByTestId("uno2-back-to-classic");
   await backButton.waitFor({ state: "visible", timeout: 15_000 });
@@ -211,18 +281,13 @@ try {
     !classicAgainScripts.some((src) => src.includes("/assets2/")),
     `Unexpected /assets2/ script after switching back: ${classicAgainScripts.join(", ")}`,
   );
-  assert.equal(
-    await page.getByTestId("stale-bundle-notice").count(),
-    0,
-    "Stale bundle notice must not appear after switching back to classic",
-  );
+  assert.equal(await page.getByTestId("stale-bundle-notice").count(), 0);
   assert.equal(
     await page.evaluate(() => window.localStorage.getItem("uno2-e2e-sentinel")),
     "keep-my-data",
-    "User data must stay intact after switching back to classic",
   );
 
-  console.log("✓ uno2-switch-e2e: classic -> 2.0 (uno2First=1) -> classic, data intact");
+  console.log("✓ uno2-switch-e2e: server1 -> server2 (uno2First=1) -> server1, data intact");
 } catch (error) {
   if (serverStderr.trim()) {
     console.error("[uno2-switch-e2e] server stderr:\n", serverStderr);
@@ -230,6 +295,6 @@ try {
   throw error;
 } finally {
   await browser?.close().catch(() => undefined);
-  serverProc.kill("SIGTERM");
+  await stopServer();
   rmSync(t3Home, { recursive: true, force: true });
 }

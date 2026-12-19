@@ -22,10 +22,10 @@ const serverDir = join(repoRoot, "apps/server");
 const outIndex = process.argv.indexOf("--out");
 const outDir = resolve(repoRoot, outIndex === -1 ? "dist-tarball" : process.argv[outIndex + 1]!);
 
-for (const asset of ["dist/bin.mjs", "dist/client/index.html", "dist/client2/index.html"]) {
+for (const asset of ["dist/bin.mjs", "dist/client/index.html"]) {
   if (!existsSync(join(serverDir, asset))) {
     throw new Error(
-      `Missing build asset: ${asset}. Run \`bun run build\` in apps/web, apps/web2, then apps/server.`,
+      `Missing build asset: ${asset}. Run \`bun run build\` in apps/web, then apps/server.`,
     );
   }
 }

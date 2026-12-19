@@ -75,11 +75,4 @@ export function resolveWebIconOverrides(
 
 export const DEVELOPMENT_ICON_OVERRIDES = resolveWebIconOverrides("development", "dist/client");
 
-export const DEVELOPMENT_ICON_OVERRIDES_WEB2 = resolveWebIconOverrides(
-  "development",
-  "dist/client2",
-);
-
 export const PUBLISH_ICON_OVERRIDES = resolveWebIconOverrides("production", "dist/client");
-
-export const PUBLISH_ICON_OVERRIDES_WEB2 = resolveWebIconOverrides("production", "dist/client2");

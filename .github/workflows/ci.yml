@@ -87,10 +87,14 @@ jobs:
             filter: --filter=t3 -- --shard=1/2
           - name: server 2/2
             filter: --filter=t3 -- --shard=2/2
+          - name: server2 1/2
+            filter: --filter=@t3tools/server2 -- --shard=1/2
+          - name: server2 2/2
+            filter: --filter=@t3tools/server2 -- --shard=2/2
           - name: web
             filter: --filter=@t3tools/web
           - name: contracts and the rest
-            filter: --filter=!t3 --filter=!@t3tools/web --filter=!@t3tools/marketing --filter=!@uno/marketing-worker
+            filter: --filter=!t3 --filter=!@t3tools/server2 --filter=!@t3tools/web --filter=!@t3tools/marketing --filter=!@uno/marketing-worker
     steps:
       - uses: actions/checkout@v6
       - uses: oven-sh/setup-bun@v2
@@ -134,7 +138,6 @@ jobs:
         run: |
           set -euo pipefail
           (cd apps/web && bun run build)
-          (cd apps/web2 && bun run build)
           (cd apps/server && bun run build)
           bun deploy/pack.ts
           (cd apps/web && bun run build:lite)
@@ -228,6 +231,10 @@ jobs:
         run: |
           test -f apps/desktop/dist-electron/preload.cjs
           grep -nE "desktopBridge|getLocalEnvironmentBootstrap|PICK_FOLDER_CHANNEL|wsUrl" apps/desktop/dist-electron/preload.cjs
+          if grep -qE 'require\(["'\''](node:)?(fs|path|crypto)["'\'']\)' apps/desktop/dist-electron/preload.cjs; then
+            echo "ERROR: preload.cjs unexpectedly requires Node fs/path/crypto!" >&2
+            exit 1
+          fi
       - name: Uno Work 2.0 switch E2E (classic -> 2.0 -> classic)
         run: node scripts/uno2-switch-e2e.mjs
 
