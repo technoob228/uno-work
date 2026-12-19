@@ -52,8 +52,13 @@ import { SUPPORT_EMAIL } from "@t3tools/shared/supportDraft";
 import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
 import { isUno2ForceAllowedByEnv } from "@t3tools/shared/uno2Eligibility";
 import type { RemoteT3RunnerOptions } from "@t3tools/ssh/tunnel";
-import { createModeRestart, restartPort, stopDesktopChild } from "./uno2Restart.ts";
-import { DEFAULT_DESKTOP_BACKEND_PORT, resolveDesktopBackendPort } from "./backendPort.ts";
+import { sendUno2Bootstrap, recoverUno2Startup } from "./uno2Bootstrap.ts";
+import {
+  createModeRestart,
+  restartPort,
+  stopDesktopChild,
+  resolveModeRestartPort,
+} from "./uno2Restart.ts";
 import {
   type DesktopSettings,
   DEFAULT_DESKTOP_SETTINGS,
@@ -395,9 +400,7 @@ function finishCleanLaunch(): void {
 
 function failUno2Launch(reason: string): void {
   if (isQuitting || !uno2Lifetime) return;
-  uno2Switch.fail(reason);
-  disableUno2();
-  restartForMode(true);
+  recoverUno2Startup(reason, uno2Switch, disableUno2, restartForMode);
 }
 
 const CLIENT_SETTINGS_PATH = Path.join(STATE_DIR, "client-settings.json");
@@ -520,8 +523,6 @@ type LinuxDesktopNamedApp = Electron.App & {
 
 let mainWindow: BrowserWindow | null = null;
 let backendProcess: ChildProcess.ChildProcess | null = null;
-// The release error handler clears backendProcess even if the child has not exited yet.
-let uno2Child: ChildProcess.ChildProcess | null = null;
 let backendPort = 0;
 let backendBindHost = DESKTOP_LOOPBACK_HOST;
 let backendBootstrapToken = "";
@@ -2024,12 +2025,6 @@ function configureAutoUpdater(): void {
 }
 function scheduleBackendRestart(reason: string): void {
   if (isQuitting || restartTimer) return;
-  if (uno2Switch.running) {
-    writeDesktopLogHeader(`Uno Work 2.0 server stopped: ${reason}`);
-    failUno2Launch("The Uno Work 2.0 server stopped unexpectedly.");
-    return;
-  }
-
   const delayMs = Math.min(500 * 2 ** restartAttempt, 10_000);
   restartAttempt += 1;
   console.error(`[desktop] backend exited unexpectedly (${reason}); restarting in ${delayMs}ms`);
@@ -2038,6 +2033,43 @@ function scheduleBackendRestart(reason: string): void {
     restartTimer = null;
     startBackend();
   }, delayMs);
+}
+
+// The classic startup below is kept verbatim from 0.0.213. Only the 2.0
+// process needs a guarded bootstrap and a safe restart instead of a retry.
+function startUno2Backend(): void {
+  if (isQuitting || backendProcess) return;
+  const payload = JSON.stringify({
+    mode: "desktop",
+    noBrowser: true,
+    port: backendPort,
+    t3Home: BASE_DIR,
+    host: backendBindHost,
+    desktopBootstrapToken: backendBootstrapToken,
+    tailscaleServeEnabled: desktopSettings.tailscaleServeEnabled,
+    tailscaleServePort: desktopSettings.tailscaleServePort,
+    ...readPersistedBackendObservabilitySettings(),
+  });
+  const child = ChildProcess.spawn(
+    process.execPath,
+    [resolveBackendEntry(true), "--bootstrap-fd", "3"],
+    {
+      cwd: resolveBackendCwd(),
+      env: { ...backendChildEnv(), ELECTRON_RUN_AS_NODE: "1" },
+      stdio: isDevelopment
+        ? ["ignore", "inherit", "inherit", "pipe"]
+        : ["ignore", "pipe", "pipe", "pipe"],
+    },
+  );
+  backendProcess = child;
+  backendListeningDetector = new ServerListeningDetector();
+  sendUno2Bootstrap(child, payload + "\n", (reason) => {
+    writeBackendSessionBoundary("END", `pid=${child.pid ?? "unknown"} ${reason}`);
+    if (isQuitting || expectedBackendExitChildren.has(child)) return;
+    failUno2Launch(reason);
+  });
+  writeBackendSessionBoundary("START", `pid=${child.pid ?? "unknown"} port=${backendPort}`);
+  captureBackendOutput(child);
 }
 
 function startBackend(): void {
@@ -2177,9 +2209,8 @@ async function stopBackendAndWaitForExit(): Promise<boolean> {
     clearTimeout(restartTimer);
     restartTimer = null;
   }
-  const child = backendProcess ?? uno2Child;
+  const child = backendProcess;
   backendProcess = null;
-  uno2Child = null;
   if (!child?.pid) return true;
   expectedBackendExitChildren.add(child);
   return stopDesktopChild(child);
@@ -3894,15 +3925,13 @@ async function bootstrap(): Promise<void> {
 
   backendPort =
     configuredBackendPort ??
-    (await resolveDesktopBackendPort({
+    (await resolveModeRestartPort(previousPort, {
       host: DESKTOP_LOOPBACK_HOST,
-      startPort: previousPort ?? DEFAULT_DESKTOP_BACKEND_PORT,
-      ...(previousPort ? { maxPort: previousPort } : {}),
       requiredHosts: DESKTOP_REQUIRED_PORT_PROBE_HOSTS,
     }));
   writeDesktopLogHeader(
     configuredBackendPort === undefined
-      ? `selected backend port via sequential scan startPort=${DEFAULT_DESKTOP_BACKEND_PORT} port=${backendPort}`
+      ? `selected available backend port=${backendPort}`
       : `using configured backend port port=${backendPort}`,
   );
   backendBootstrapToken = Crypto.randomBytes(24).toString("hex");
@@ -3937,9 +3966,11 @@ async function bootstrap(): Promise<void> {
       UNO2_COLD_START_TIMEOUT_MS,
     );
     void uno2Switch.verify();
+    startUno2Backend();
+    if (!uno2Lifetime) return;
+  } else {
+    startBackend();
   }
-  startBackend();
-  if (uno2Switch.running) uno2Child = backendProcess;
   writeDesktopLogHeader("bootstrap backend start requested");
   void ensureUnoCodeInstalled();
   ensureInitialBackendWindowOpen();

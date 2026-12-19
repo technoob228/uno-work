@@ -1,8 +1,12 @@
 import { ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createModeRestart, restartPort, stopDesktopChild } from "./uno2Restart.ts";
-import { resolveDesktopBackendPort } from "./backendPort.ts";
+import {
+  createModeRestart,
+  restartPort,
+  stopDesktopChild,
+  resolveModeRestartPort,
+} from "./uno2Restart.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -48,7 +52,7 @@ describe("restart through desktop quit", () => {
     restart.beginClose();
     const launch = vi.fn();
     const result = expect(restart.finish(() => stopDesktopChild(child), launch)).rejects.toThrow(
-      "Could not confirm",
+      "5 seconds",
     );
     await vi.advanceTimersByTimeAsync(5000);
     await result;
@@ -81,17 +85,12 @@ describe("restart through desktop quit", () => {
     expect(launch).toHaveBeenCalledExactlyOnceWith(["--uno2-safe", "--uno2-port=3780"]);
   });
 
-  it("rejects a busy previous port instead of using the next origin", async () => {
+  it("prefers the previous port and falls back only when occupied", async () => {
     const listen = vi.fn(async (port: number) => port !== 3774);
-    await expect(
-      resolveDesktopBackendPort({
-        host: "localhost",
-        startPort: 3774,
-        maxPort: 3774,
-        canListenOnHost: listen,
-      }),
-    ).rejects.toThrow("No desktop backend port");
-    expect(listen).toHaveBeenCalledOnce();
+    const options = { host: "localhost", canListenOnHost: listen };
+    expect(await resolveModeRestartPort(3778, options)).toBe(3778);
+    expect(await resolveModeRestartPort(3774, options)).toBe(3773);
+    expect(listen.mock.calls.map(([port]) => port)).toEqual([3778, 3774, 3773]);
   });
 
   it("connects cancellation, updater takeover, clean shutdown and the final exit barrier", () => {
@@ -115,6 +114,6 @@ describe("restart through desktop quit", () => {
     expect(src).toMatch(
       /app.on\("will-quit",[^]*?finishCleanLaunch\(\)[^]*?stopBackendAndWaitForExit\(\)[^]*?app.relaunch/,
     );
-    expect(src).toContain("maxPort: previousPort");
+    expect(src).toContain("resolveModeRestartPort(previousPort");
   });
 });

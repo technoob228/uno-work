@@ -1,5 +1,21 @@
 import type { ChildProcess } from "node:child_process";
 
+import { resolveDesktopBackendPort, type ResolveDesktopBackendPortOptions } from "./backendPort.ts";
+
+export async function resolveModeRestartPort(
+  port: number | undefined,
+  options: ResolveDesktopBackendPortOptions,
+): Promise<number> {
+  if (port) {
+    try {
+      return await resolveDesktopBackendPort({ ...options, startPort: port, maxPort: port });
+    } catch {
+      // Another program claimed the old port after the previous server exited.
+    }
+  }
+  return resolveDesktopBackendPort(options);
+}
+
 const PORT_ARG = "--uno2-port=";
 
 export function restartPort(args: readonly string[]): number | undefined {
@@ -63,7 +79,9 @@ export function createModeRestart() {
       const attempt = pending;
       if (!attempt?.closing) return;
       if (!(await stop()))
-        throw new Error("Could not confirm that the previous Uno Work server stopped.");
+        throw new Error(
+          "The previous Uno Work server did not stop within 5 seconds. To protect your chats, Uno Work will close without restarting. Wait a moment, then reopen Uno Work.",
+        );
       if (pending !== attempt) return;
       pending = undefined;
       relaunch(attempt.args);
