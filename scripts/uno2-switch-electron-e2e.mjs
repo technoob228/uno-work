@@ -36,14 +36,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createCipheriv, randomBytes, randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { createRequire } from "node:module";
@@ -603,7 +596,10 @@ async function launchDesktopApp({
 
   let mainArgv = null;
   try {
-    mainArgv = await electronApp.evaluate(() => process.argv);
+    mainArgv = await Promise.race([
+      electronApp.evaluate(() => process.argv),
+      sleep(10_000).then(() => null),
+    ]);
   } catch {
     mainArgv = null;
   }

@@ -103,9 +103,7 @@ export function resolvePackagedAppLayout(rawExecutablePath) {
       cursor = dirname(cursor);
     }
     if (!cursor.endsWith(".app")) {
-      throw new Error(
-        `Could not locate .app bundle root for macOS executable: ${executablePath}`,
-      );
+      throw new Error(`Could not locate .app bundle root for macOS executable: ${executablePath}`);
     }
     bundleDir = cursor;
     resourcesDir = join(bundleDir, "Contents", "Resources");
@@ -478,9 +476,7 @@ export function createBrokenServer2PackagedCopy({ tempRoot, layout, drainFd3 }) 
     );
     const padBytes = entry.size - stubBuf.length;
     const paddedBuf =
-      padBytes === 0
-        ? stubBuf
-        : Buffer.concat([stubBuf, Buffer.alloc(padBytes, 0x20 /* space */)]);
+      padBytes === 0 ? stubBuf : Buffer.concat([stubBuf, Buffer.alloc(padBytes, 0x20 /* space */)]);
     assert.equal(paddedBuf.length, entry.size);
 
     const fileOffset = asarInfo.dataOffset + Number(entry.offset);
@@ -493,7 +489,9 @@ export function createBrokenServer2PackagedCopy({ tempRoot, layout, drainFd3 }) 
         const blockSize = Number(entry.integrity.blockSize) || 4 * 1024 * 1024;
         const nextBlocks = [];
         for (let off = 0; off < paddedBuf.length; off += blockSize) {
-          nextBlocks.push(sha256Hex(paddedBuf.subarray(off, Math.min(off + blockSize, paddedBuf.length))));
+          nextBlocks.push(
+            sha256Hex(paddedBuf.subarray(off, Math.min(off + blockSize, paddedBuf.length))),
+          );
         }
         assert.equal(
           nextBlocks.length,
@@ -516,11 +514,19 @@ export function createBrokenServer2PackagedCopy({ tempRoot, layout, drainFd3 }) 
           const newHeaderHash = sha256Hex(nextJsonBuf);
           const infoPlistPath = join(copiedBundleDir, "Contents", "Info.plist");
           if (existsSync(infoPlistPath)) {
-            const plistXml = execFileSync("plutil", ["-convert", "xml1", "-o", "-", infoPlistPath], {
-              encoding: "utf8",
-            });
+            const plistXml = execFileSync(
+              "plutil",
+              ["-convert", "xml1", "-o", "-", infoPlistPath],
+              {
+                encoding: "utf8",
+              },
+            );
             if (plistXml.includes(oldHeaderHash)) {
-              writeFileSync(infoPlistPath, plistXml.replaceAll(oldHeaderHash, newHeaderHash), "utf8");
+              writeFileSync(
+                infoPlistPath,
+                plistXml.replaceAll(oldHeaderHash, newHeaderHash),
+                "utf8",
+              );
             }
           }
         }
@@ -549,6 +555,40 @@ async function assertServerHealthOk(port) {
     200,
     `Expected GET http://127.0.0.1:${port}/api/health to return 200, got ${res.status}: ${body}`,
   );
+}
+
+async function withStepTimeout(label, promise, timeoutMs = 15_000) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`Timed out after ${timeoutMs}ms: ${label}`)),
+          timeoutMs,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function collectMacSecurityNotes() {
+  if (process.platform !== "darwin") return [];
+  try {
+    const out = execFileSync("ps", ["-eo", "pid=,ppid=,args="], { encoding: "utf8" });
+    const interesting = out
+      .split("\n")
+      .filter((line) => /SecurityAgent|Uno Work|Keychain|t3code/i.test(line))
+      .map((line) => line.trim())
+      .slice(0, 20);
+    return interesting.length > 0
+      ? [`macOS relevant processes:\n  ${interesting.join("\n  ")}`]
+      : [];
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -592,6 +632,13 @@ export async function runPackagedReleaseSmokeScenario(deps) {
     );
   }
 
+  const useMacMockKeychain =
+    process.platform === "darwin" && process.env.UNO2_E2E_MAC_MOCK_KEYCHAIN === "1";
+  const extraArgs = useMacMockKeychain ? ["--use-mock-keychain"] : [];
+  console.log(
+    `[uno2-electron-e2e] (p-release) launch options: extraArgs=${JSON.stringify(extraArgs)}`,
+  );
+
   const workspace = createIsolatedWorkspace("p-release");
   const port1 = await pickFreePort();
   const port2 = await pickFreePort();
@@ -600,22 +647,37 @@ export async function runPackagedReleaseSmokeScenario(deps) {
 
   try {
     // Launch #1: clean start of packaged release app.
+    console.log(`[uno2-electron-e2e] (p-release) step 1: launching #1 on port ${port1}...`);
     handle1 = await launchDesktopApp({
       workspace,
       port: port1,
       flavor: "release",
       allowUno2: false,
+      extraArgs,
     });
+    console.log(
+      `[uno2-electron-e2e] (p-release) step 2: waiting for main window #1 (pid=${handle1.pid})...`,
+    );
     const page1 = await waitForMainWindowReady(handle1, { expectedBundle: "classic" });
+    console.log("[uno2-electron-e2e] (p-release) step 3: checking /api/health #1...");
     await assertServerHealthOk(port1);
 
-    const state1 = await page1.evaluate(() => window.desktopBridge.uno2.getState());
+    console.log(
+      "[uno2-electron-e2e] (p-release) step 4: checking uno2.getState & getEligibility #1...",
+    );
+    const state1 = await withStepTimeout(
+      "uno2.getState() #1",
+      page1.evaluate(() => window.desktopBridge.uno2.getState()),
+    );
     assert.deepEqual(
       state1,
       { enabled: false, restartRequired: false, lastError: null },
       `Expected clean classic state on release launch #1, got: ${JSON.stringify(state1)}`,
     );
-    const eligible1 = await page1.evaluate(() => window.desktopBridge.uno2.getEligibility());
+    const eligible1 = await withStepTimeout(
+      "uno2.getEligibility() #1",
+      page1.evaluate(() => window.desktopBridge.uno2.getEligibility()),
+    );
     assert.equal(eligible1, false, "Expected getEligibility() === false on unsigned-in release");
 
     const procs1 = await assertBackendProcesses(handle1.pid, { release: 1, uno2: 0, hotkey: 0 });
@@ -627,9 +689,15 @@ export async function runPackagedReleaseSmokeScenario(deps) {
     await expectSummonHandlersDisabled(page1);
 
     const serverPid1 = procs1.releaseServers[0].pid;
-    await handle1.electronApp.evaluate(({ app }) => {
-      setTimeout(() => app.quit(), 0);
-    });
+    console.log(
+      `[uno2-electron-e2e] (p-release) step 5: calling app.quit() #1 (serverPid=${serverPid1})...`,
+    );
+    await withStepTimeout(
+      "app.quit() #1",
+      handle1.electronApp.evaluate(({ app }) => {
+        setTimeout(() => app.quit(), 0);
+      }),
+    );
     const exit1 = await waitForProcessExit(handle1, processExitTimeoutMs);
     assert.equal(
       exit1.exitCode,
@@ -647,16 +715,24 @@ export async function runPackagedReleaseSmokeScenario(deps) {
     );
 
     // Launch #2: repeat start on the same T3CODE_HOME.
+    console.log(`[uno2-electron-e2e] (p-release) step 6: launching #2 on port ${port2}...`);
     handle2 = await launchDesktopApp({
       workspace,
       port: port2,
       flavor: "release",
       allowUno2: false,
+      extraArgs,
     });
+    console.log(
+      `[uno2-electron-e2e] (p-release) step 7: waiting for main window #2 (pid=${handle2.pid})...`,
+    );
     const page2 = await waitForMainWindowReady(handle2, { expectedBundle: "classic" });
     await assertServerHealthOk(port2);
 
-    const state2 = await page2.evaluate(() => window.desktopBridge.uno2.getState());
+    const state2 = await withStepTimeout(
+      "uno2.getState() #2",
+      page2.evaluate(() => window.desktopBridge.uno2.getState()),
+    );
     assert.deepEqual(
       state2,
       { enabled: false, restartRequired: false, lastError: null },
@@ -671,9 +747,15 @@ export async function runPackagedReleaseSmokeScenario(deps) {
     await expectSummonHandlersDisabled(page2);
 
     const serverPid2 = procs2.releaseServers[0].pid;
-    await handle2.electronApp.evaluate(({ app }) => {
-      setTimeout(() => app.quit(), 0);
-    });
+    console.log(
+      `[uno2-electron-e2e] (p-release) step 8: calling app.quit() #2 (serverPid=${serverPid2})...`,
+    );
+    await withStepTimeout(
+      "app.quit() #2",
+      handle2.electronApp.evaluate(({ app }) => {
+        setTimeout(() => app.quit(), 0);
+      }),
+    );
     const exit2 = await waitForProcessExit(handle2, processExitTimeoutMs);
     assert.equal(
       exit2.exitCode,
@@ -690,7 +772,12 @@ export async function runPackagedReleaseSmokeScenario(deps) {
       150,
     );
   } catch (error) {
-    await dumpFailureDiagnostics("p-release", [handle1, handle2], workspace);
+    await dumpFailureDiagnostics(
+      "p-release",
+      [handle1, handle2],
+      workspace,
+      collectMacSecurityNotes(),
+    );
     throw error;
   } finally {
     await handle1?.close();
@@ -698,4 +785,3 @@ export async function runPackagedReleaseSmokeScenario(deps) {
     workspace.cleanup();
   }
 }
-

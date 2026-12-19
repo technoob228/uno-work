@@ -521,12 +521,22 @@ jobs:
 
           echo "release_exec=$REL_EXEC" >> "$GITHUB_OUTPUT"
           echo "stage_exec=$STG_EXEC" >> "$GITHUB_OUTPUT"
-      - name: Run packaged release smoke (macOS)
-        id: smoke_release
-        timeout-minutes: 8
+      - name: Probe packaged release without mock-keychain (macOS diagnostic)
+        id: probe_release_raw
+        continue-on-error: true
+        timeout-minutes: 3
         env:
           UNO2_E2E_EXECUTABLE_PATH: ${{ steps.pack.outputs.release_exec }}
           UNO2_E2E_ONLY: p-release
+          UNO2_E2E_LOG_DIR: ${{ runner.temp }}/uno2-packaged-logs/release-raw
+        run: node scripts/uno2-switch-electron-e2e.mjs
+      - name: Run packaged release smoke (macOS)
+        id: smoke_release
+        timeout-minutes: 6
+        env:
+          UNO2_E2E_EXECUTABLE_PATH: ${{ steps.pack.outputs.release_exec }}
+          UNO2_E2E_ONLY: p-release
+          UNO2_E2E_MAC_MOCK_KEYCHAIN: "1"
           UNO2_E2E_LOG_DIR: ${{ runner.temp }}/uno2-packaged-logs/release
         run: node scripts/uno2-switch-electron-e2e.mjs
       - name: Run packaged stage switch E2E (b, c, d2) (macOS)
