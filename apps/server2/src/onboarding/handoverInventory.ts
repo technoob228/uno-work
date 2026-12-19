@@ -18,7 +18,6 @@
  *
  * @module onboarding/handoverInventory
  */
-import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 
@@ -36,22 +35,26 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { deriveAgentThreadStatus, type AgentThreadStatus } from "../agentThreads/logic.ts";
 import { resolveAssistantsDir } from "../assistants/assistantsDir.ts";
-import { readBotMemory, readLegacyMemoryMd } from "../assistants/botMemoryStore.ts";
-import {
-  cleanText,
-  MANIFEST_MAX_BYTES,
-  MANIFEST_MAX_FILES,
-  manifestIdFromFileName,
-  parsePortValue,
-} from "../machineApps/appManifest.ts";
+import { readBotMemory } from "../assistants/botMemoryStore.ts";
 import { resolveManifestDir } from "../machineApps/manifestDir.ts";
-import { scanAntigravitySessionsLocal } from "../myComputer/import/antigravitySessions.ts";
-import { assertChatFilePath } from "../myComputer/import/chatPaths.ts";
-import { scanComputer } from "../myComputer/import/chatScan.ts";
-import type { ComputerAccess, ListEntry } from "../myComputer/import/computerAccess.ts";
-import { MyComputerFailure } from "../myComputer/myComputerCore.ts";
 import { parseSettingsBoxId } from "../unoBoxIdentity.ts";
+import {
+  parseGitConfigRemote,
+  parseGitHeadBranch,
+  readGitInfoReadOnly,
+  readLocalCliSessionsInventory,
+  readRegisteredAppsInventory,
+  readRegularFileLimited,
+  type GitDirInfo,
+} from "./handoverInventoryFs.ts";
 import { createSecretRedactor, sanitizeGitRemote, type SecretRedactor } from "./secretRedactor.ts";
+
+export {
+  parseGitConfigRemote,
+  parseGitHeadBranch,
+  readGitInfoReadOnly,
+  readRegisteredAppsInventory,
+};
 
 // ── Public Contract Types (Контракт А) ─────────────────────────────────
 
@@ -209,6 +212,7 @@ export interface CollectHandoverInventoryOptions {
   readonly nowMs?: number;
   readonly listAutomations?: () => Effect.Effect<ReadonlyArray<Automation>>;
   readonly skipAntigravitySqlite?: boolean;
+  readonly cliScanTimeoutMs?: number;
 }
 
 // ── Constants ──────────────────────────────────────────────────────────
@@ -238,11 +242,6 @@ const MAX_TITLE_CHARS = 200;
 const MAX_ASSISTANT_FILE_READ_BYTES = 64 * 1024;
 const MAX_ASSISTANT_FACTS = 50;
 const MAX_FACT_CHARS = 280;
-const MAX_GIT_CONFIG_BYTES = 64 * 1024;
-const MAX_GIT_HEAD_BYTES = 512;
-const MAX_CLI_SESSIONS_PER_PROVIDER = 40;
-const MAX_CLI_TEXT_BYTES = 512;
-const CLI_ACTIVE_TERMINAL_WINDOW_MS = 2 * 60_000;
 const SQL_IN_CHUNK_SIZE = 100;
 
 // ── Normalization & Byte-Budget Helpers ────────────────────────────────
@@ -530,116 +529,6 @@ export function buildRedactedThreadExcerpt(input: {
   };
 }
 
-// ── Read-Only `.git/config` & `.git/HEAD` Reader ───────────────────────
-
-interface GitDirInfo {
-  readonly gitRemote: string | null;
-  readonly branch: string | null;
-}
-
-async function readRegularFileLimited(
-  filePath: string,
-  maxBytes: number,
-  fromTail = false,
-): Promise<string | null> {
-  let handle: fsp.FileHandle | undefined;
-  try {
-    const stat = await fsp.lstat(filePath);
-    if (stat.isSymbolicLink() || !stat.isFile()) return null;
-    if (stat.size === 0) return "";
-    handle = await fsp.open(filePath, "r");
-    const toRead = Math.min(stat.size, maxBytes);
-    const offset = fromTail && stat.size > maxBytes ? stat.size - maxBytes : 0;
-    const buf = Buffer.alloc(toRead);
-    const { bytesRead } = await handle.read(buf, 0, toRead, offset);
-    return buf.subarray(0, bytesRead).toString("utf8");
-  } catch {
-    return null;
-  } finally {
-    await handle?.close().catch(() => undefined);
-  }
-}
-
-export function parseGitConfigRemote(configText: string): string | null {
-  let currentRemote: string | null = null;
-  let originUrl: string | null = null;
-  let firstRemoteUrl: string | null = null;
-
-  for (const rawLine of configText.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (line.length === 0 || line.startsWith("#") || line.startsWith(";")) continue;
-    const sectionMatch = /^\[([^\]]+)\]$/.exec(line);
-    if (sectionMatch) {
-      const remoteMatch = /^remote\s+"([^"]+)"$/i.exec(sectionMatch[1]!.trim());
-      currentRemote = remoteMatch ? remoteMatch[1]! : null;
-      continue;
-    }
-    if (currentRemote === null) continue;
-    const urlMatch = /^url\s*=\s*(.+)$/i.exec(line);
-    if (!urlMatch) continue;
-    const sanitized = sanitizeGitRemote(urlMatch[1]!.trim());
-    if (!sanitized) continue;
-    if (currentRemote === "origin") {
-      originUrl = sanitized;
-      break;
-    }
-    if (firstRemoteUrl === null) {
-      firstRemoteUrl = sanitized;
-    }
-  }
-  return originUrl ?? firstRemoteUrl;
-}
-
-export function parseGitHeadBranch(headText: string): string | null {
-  const firstLine = headText.split(/\r?\n/)[0]?.trim() ?? "";
-  const refMatch = /^ref:\s*refs\/heads\/(.+)$/.exec(firstLine);
-  if (!refMatch) return null;
-  const branch = refMatch[1]!.trim();
-  return branch.length > 0 ? branch.slice(0, 120) : null;
-}
-
-export async function readGitInfoReadOnly(workspaceRoot: string): Promise<GitDirInfo> {
-  if (!workspaceRoot || !path.isAbsolute(workspaceRoot)) {
-    return { gitRemote: null, branch: null };
-  }
-  const dotGitPath = path.join(workspaceRoot, ".git");
-  let gitDir: string | null = null;
-  let commonDir: string | null = null;
-
-  try {
-    const stat = await fsp.lstat(dotGitPath);
-    if (stat.isSymbolicLink()) return { gitRemote: null, branch: null };
-    if (stat.isDirectory()) {
-      gitDir = dotGitPath;
-      commonDir = dotGitPath;
-    } else if (stat.isFile()) {
-      // Git worktree `.git` pointer file: `gitdir: /path/to/.git/worktrees/<name>`
-      const pointer = await readRegularFileLimited(dotGitPath, 1024);
-      const match = pointer ? /^gitdir:\s*(.+)$/m.exec(pointer) : null;
-      if (match) {
-        gitDir = path.resolve(workspaceRoot, match[1]!.trim());
-        const commondirText = await readRegularFileLimited(path.join(gitDir, "commondir"), 1024);
-        commonDir =
-          commondirText && commondirText.trim().length > 0
-            ? path.resolve(gitDir, commondirText.trim())
-            : gitDir;
-      }
-    }
-  } catch {
-    return { gitRemote: null, branch: null };
-  }
-
-  if (!gitDir || !commonDir) return { gitRemote: null, branch: null };
-  const [configText, headText] = await Promise.all([
-    readRegularFileLimited(path.join(commonDir, "config"), MAX_GIT_CONFIG_BYTES),
-    readRegularFileLimited(path.join(gitDir, "HEAD"), MAX_GIT_HEAD_BYTES),
-  ]);
-  return {
-    gitRemote: configText ? parseGitConfigRemote(configText) : null,
-    branch: headText ? parseGitHeadBranch(headText) : null,
-  };
-}
-
 // ── SQLite Row Shapes & Read-Only Queries ──────────────────────────────
 
 interface ProjectSqlRow {
@@ -737,19 +626,35 @@ function parseJsonSafe<T>(raw: string | null | undefined): T | null {
   }
 }
 
-function extractStoredGitRemote(row: ProjectSqlRow): string | null {
+function sanitizeCanonicalKey(raw: string, redactor: SecretRedactor): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.includes("://") || trimmed.includes("@")) {
+    const sanitized = sanitizeGitRemote(trimmed);
+    return sanitized ? redactor.redact(sanitized) : null;
+  }
+  const redacted = redactor.redact(trimmed).trim();
+  return redacted.length > 0 ? redacted : null;
+}
+
+function extractStoredGitRemote(row: ProjectSqlRow, redactor: SecretRedactor): string | null {
   const parsed = parseJsonSafe<Record<string, unknown>>(row.repositoryIdentityJson);
   if (parsed) {
-    for (const key of ["remoteUrl", "canonicalKey", "url"]) {
+    for (const key of ["remoteUrl", "url"] as const) {
       const val = parsed[key];
       if (typeof val === "string" && val.trim().length > 0) {
-        const sanitized = sanitizeGitRemote(val) ?? val.trim();
-        if (sanitized) return sanitized;
+        const sanitized = sanitizeGitRemote(val);
+        if (sanitized) return redactor.redact(sanitized);
       }
+    }
+    const canonicalVal = parsed["canonicalKey"];
+    if (typeof canonicalVal === "string" && canonicalVal.trim().length > 0) {
+      const safe = sanitizeCanonicalKey(canonicalVal, redactor);
+      if (safe) return safe;
     }
   }
   if (row.repositoryCanonicalKey && row.repositoryCanonicalKey.trim().length > 0) {
-    return row.repositoryCanonicalKey.trim();
+    return sanitizeCanonicalKey(row.repositoryCanonicalKey, redactor);
   }
   return null;
 }
@@ -910,7 +815,7 @@ async function readAssistantInventory(input: {
       readRegularFileLimited(path.join(workspaceDir, "USER.md"), MAX_ASSISTANT_FILE_READ_BYTES),
       readRegularFileLimited(path.join(workspaceDir, "SOUL.md"), MAX_ASSISTANT_FILE_READ_BYTES),
       readRegularFileLimited(path.join(workspaceDir, "AGENTS.md"), MAX_ASSISTANT_FILE_READ_BYTES),
-      readLegacyMemoryMd(workspaceDir),
+      readRegularFileLimited(path.join(workspaceDir, "MEMORY.md"), MAX_ASSISTANT_FILE_READ_BYTES),
       input.stateDir
         ? readBotMemory(input.stateDir, "assistant-home").catch(() => null)
         : Promise.resolve(null),
@@ -977,7 +882,7 @@ async function readAssistantInventory(input: {
       pushFact(entry.text);
     }
   }
-  if (legacyMemoryMd.length > 0) {
+  if (legacyMemoryMd && legacyMemoryMd.length > 0) {
     for (const line of legacyMemoryMd.split(/\r?\n/)) {
       const stripped = line.replace(/^[-*•]\s+/, "").trim();
       if (stripped.length >= 6 && !stripped.startsWith("#")) {
@@ -1005,260 +910,6 @@ async function readAssistantInventory(input: {
     telegram_connected: telegramConnected,
     slack_connected: slackConnected,
   };
-}
-
-// ── Registered Machine Apps Read-Only Reader ───────────────────────────
-
-/**
- * Reads `~/.uno/apps/*.json` strictly read-only, extracting ONLY
- * `{ id, name, type, port, runs }`. Never reads `.env`, `cwd`, `tokenEnv`, or `command`.
- */
-export async function readRegisteredAppsInventory(input: {
-  readonly manifestDir: string;
-  readonly redactor: SecretRedactor;
-}): Promise<ReadonlyArray<HandoverInventoryApp>> {
-  let names: ReadonlyArray<string>;
-  try {
-    names = await fsp.readdir(input.manifestDir);
-  } catch {
-    return [];
-  }
-
-  const apps: Array<HandoverInventoryApp> = [];
-  for (const fileName of names.toSorted().slice(0, MANIFEST_MAX_FILES)) {
-    if (!fileName.endsWith(".json")) continue;
-    const id = manifestIdFromFileName(fileName);
-    if (!id) continue;
-    const filePath = path.join(input.manifestDir, fileName);
-    try {
-      const info = await fsp.lstat(filePath);
-      if (info.isSymbolicLink() || !info.isFile() || info.size > MANIFEST_MAX_BYTES) continue;
-      const parsed: unknown = JSON.parse(await fsp.readFile(filePath, "utf8"));
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) continue;
-      const record = parsed as Record<string, unknown>;
-      const rawName = cleanText(record["name"], 60) ?? id;
-      const name = clampSingleLine(input.redactor.redact(rawName), 60) || id;
-      const type = cleanText(record["type"], 40) ?? undefined;
-      const port = record["port"] === undefined ? null : parsePortValue(record["port"]);
-      const runs = cleanText(record["runs"], 32) ?? undefined;
-
-      apps.push({
-        id,
-        name,
-        ...(type !== undefined ? { type } : {}),
-        ...(port !== null ? { port } : {}),
-        ...(runs !== undefined ? { runs } : {}),
-      });
-    } catch {
-      // Broken app manifests are safely skipped
-    }
-  }
-  return apps;
-}
-
-// ── Local CLI Sessions Read-Only Reader (via existing chatScan) ────────
-
-function createLocalReadOnlyComputerAccess(input: {
-  readonly homeDir: string;
-  readonly platform: string;
-  readonly env: Readonly<Record<string, string | undefined>>;
-}): ComputerAccess {
-  const remoteErr = (cause: unknown) =>
-    new MyComputerFailure(
-      "remote",
-      `The computer answered: ${cause instanceof Error ? cause.message : String(cause)}`,
-    );
-
-  return {
-    info: async () => ({ os: input.platform, home: input.homeDir }),
-    // Never executes shell commands — only returns safe env probe variables in-memory
-    exec: async () => {
-      const lines = [
-        `CLAUDE_CONFIG_DIR=${input.env["CLAUDE_CONFIG_DIR"] ?? ""}`,
-        `CODEX_HOME=${input.env["CODEX_HOME"] ?? ""}`,
-        `XDG_DATA_HOME=${input.env["XDG_DATA_HOME"] ?? ""}`,
-        `LOCALAPPDATA=${input.env["LOCALAPPDATA"] ?? ""}`,
-        "HAS_SQLITE3=0",
-        "HAS_OPENCODE=0",
-      ];
-      return {
-        exitCode: 0,
-        signal: null,
-        timedOut: false,
-        durationMs: 0,
-        text: `${lines.join("\n")}\n`,
-        cutBytes: 0,
-      };
-    },
-    list: async (dirPath) => {
-      try {
-        const st = await fsp.lstat(dirPath);
-        if (st.isSymbolicLink() || !st.isDirectory()) {
-          throw remoteErr(new Error("no such directory"));
-        }
-        const dirents = await fsp.readdir(dirPath, { withFileTypes: true });
-        const entries: Array<ListEntry> = [];
-        for (const dirent of dirents) {
-          const full = path.join(dirPath, dirent.name);
-          try {
-            const entryStat = await fsp.lstat(full);
-            const type = entryStat.isSymbolicLink()
-              ? "symlink"
-              : entryStat.isDirectory()
-                ? "dir"
-                : entryStat.isFile()
-                  ? "file"
-                  : "other";
-            entries.push({
-              name: dirent.name,
-              type,
-              size: entryStat.size,
-              mtime: entryStat.mtime.toISOString(),
-            });
-          } catch {
-            // Skip racing entry
-          }
-        }
-        return { entries, truncated: false };
-      } catch (cause) {
-        if (cause instanceof MyComputerFailure) throw cause;
-        throw remoteErr(cause);
-      }
-    },
-    stat: async (filePath) => {
-      try {
-        const st = await fsp.lstat(filePath);
-        return {
-          exists: true,
-          kind: st.isSymbolicLink() ? "symlink" : st.isDirectory() ? "dir" : "file",
-          size: st.size,
-          mtime: st.mtime.toISOString(),
-        };
-      } catch {
-        return { exists: false, kind: null, size: 0, mtime: null };
-      }
-    },
-    read: async ({ path: filePath, offset, maxBytes }) => {
-      assertChatFilePath(filePath);
-      let handle: fsp.FileHandle | undefined;
-      try {
-        const st = await fsp.lstat(filePath);
-        if (st.isSymbolicLink() || !st.isFile()) {
-          throw remoteErr(new Error("not a plain file"));
-        }
-        handle = await fsp.open(filePath, "r");
-        const safeOffset = Math.max(0, offset);
-        const toRead = Math.max(0, Math.min(maxBytes, Math.max(0, st.size - safeOffset)));
-        const buf = Buffer.alloc(toRead);
-        const { bytesRead } =
-          toRead > 0 ? await handle.read(buf, 0, toRead, safeOffset) : { bytesRead: 0 };
-        return {
-          data: buf.subarray(0, bytesRead),
-          eof: safeOffset + bytesRead >= st.size,
-        };
-      } catch (cause) {
-        if (cause instanceof MyComputerFailure) throw cause;
-        throw remoteErr(cause);
-      } finally {
-        await handle?.close().catch(() => undefined);
-      }
-    },
-  };
-}
-
-async function readLocalCliSessionsInventory(input: {
-  readonly homeDir: string;
-  readonly platform: string;
-  readonly env: Readonly<Record<string, string | undefined>>;
-  readonly idleDays: number;
-  readonly nowMs: number;
-  readonly redactor: SecretRedactor;
-  readonly getGitRemote: (cwd: string) => Promise<string | null>;
-  readonly skipAntigravitySqlite?: boolean;
-}): Promise<ReadonlyArray<HandoverInventoryCliSession>> {
-  const cutoffMs = input.nowMs - input.idleDays * DAY_MS;
-  const sessions: Array<HandoverInventoryCliSession> = [];
-
-  const access = createLocalReadOnlyComputerAccess({
-    homeDir: input.homeDir,
-    platform: input.platform,
-    env: input.env,
-  });
-
-  // 1. Claude + Codex via existing `chatScan.scanComputer`
-  try {
-    const scanResult = await scanComputer({
-      access,
-      known: () => null,
-      onProgress: () => undefined,
-    });
-    for (const toolScan of scanResult.tools) {
-      if (toolScan.tool !== "claude" && toolScan.tool !== "codex") continue;
-      let count = 0;
-      for (const chat of toolScan.chats) {
-        if (count >= MAX_CLI_SESSIONS_PER_PROVIDER) break;
-        const lastActiveMs = parseIsoMs(chat.lastActiveAt);
-        if (lastActiveMs < cutoffMs) continue;
-        const cwd = chat.cwd ?? "";
-        const gitRemote = cwd ? await input.getGitRemote(cwd) : null;
-        const redactedTitle = truncateUtf8Bytes(
-          clampSingleLine(input.redactor.redact(chat.title), MAX_TITLE_CHARS),
-          MAX_CLI_TEXT_BYTES,
-        );
-        sessions.push({
-          provider: toolScan.tool,
-          session_id: chat.sessionId,
-          ...(redactedTitle.length > 0 ? { title: redactedTitle } : {}),
-          cwd,
-          ...(gitRemote ? { git_remote: gitRemote } : {}),
-          started_at: chat.startedAt,
-          last_active_at: chat.lastActiveAt,
-          active_in_terminal:
-            lastActiveMs > 0 && input.nowMs - lastActiveMs < CLI_ACTIVE_TERMINAL_WINDOW_MS,
-        });
-        count += 1;
-      }
-    }
-  } catch {
-    // Non-fatal: partial CLI scan must never break inventory
-  }
-
-  // 2. Antigravity via existing `scanAntigravitySessionsLocal`
-  try {
-    const agResult = await scanAntigravitySessionsLocal({
-      homeDir: input.homeDir,
-      env: input.env,
-      maxDays: input.idleDays,
-      nowMs: input.nowMs,
-      ...(input.skipAntigravitySqlite !== undefined
-        ? { skipSqlite: input.skipAntigravitySqlite }
-        : {}),
-    });
-    for (const ag of agResult.sessions.slice(0, MAX_CLI_SESSIONS_PER_PROVIDER)) {
-      const lastActiveMs = parseIsoMs(ag.lastActiveAt);
-      if (lastActiveMs < cutoffMs) continue;
-      const cwd = ag.cwd ?? "";
-      const gitRemote = cwd ? await input.getGitRemote(cwd) : null;
-      const redactedTitle = truncateUtf8Bytes(
-        clampSingleLine(input.redactor.redact(ag.title), MAX_TITLE_CHARS),
-        MAX_CLI_TEXT_BYTES,
-      );
-      sessions.push({
-        provider: "antigravity",
-        session_id: ag.sessionId,
-        ...(redactedTitle.length > 0 ? { title: redactedTitle } : {}),
-        cwd,
-        ...(gitRemote ? { git_remote: gitRemote } : {}),
-        last_active_at: ag.lastActiveAt,
-        active_in_terminal:
-          lastActiveMs > 0 && input.nowMs - lastActiveMs < CLI_ACTIVE_TERMINAL_WINDOW_MS,
-      });
-    }
-  } catch {
-    // Non-fatal
-  }
-
-  return sessions;
 }
 
 // ── Main Collector ─────────────────────────────────────────────────────
@@ -1330,7 +981,7 @@ export const collectHandoverInventory = (
       const resolved = path.resolve(dirPath);
       const cached = gitCache.get(resolved);
       if (cached) return cached;
-      const promise = readGitInfoReadOnly(resolved);
+      const promise = readGitInfoReadOnly(resolved, homeDir);
       gitCache.set(resolved, promise);
       return promise;
     };
@@ -1371,7 +1022,9 @@ export const collectHandoverInventory = (
         continue;
       }
       const gitInfo = yield* Effect.promise(() => getGitInfo(row.workspaceRoot));
-      const gitRemote = gitInfo.gitRemote ?? extractStoredGitRemote(row);
+      const gitRemote =
+        (gitInfo.gitRemote ? redactor.redact(gitInfo.gitRemote) : null) ??
+        extractStoredGitRemote(row, redactor);
       const cleanName = clampSingleLine(redactor.redact(row.title), 120) || row.projectId;
       projectById.set(row.projectId, {
         row,
@@ -1700,7 +1353,9 @@ export const collectHandoverInventory = (
           clampSingleLine(redactor.redact(row.title), MAX_TITLE_CHARS) || "Untitled";
         const handler = parseHandler(row.handlerJson);
         const source = parseSourceLabel(row.sourceJson);
-        const pullRequests = parsePullRequests(row.pullRequestsJson, redactor);
+        const pullRequests = candidate.agentsClosed
+          ? undefined
+          : parsePullRequests(row.pullRequestsJson, redactor);
 
         if (candidate.isActiveOrWaiting) activeOrWaitingCount += 1;
         else recentIdleCount += 1;
@@ -1828,7 +1483,7 @@ export const collectHandoverInventory = (
 
     // 6. Optional local CLI sessions (strictly empty unless include_cli_history === true)
     const cliSessions: ReadonlyArray<HandoverInventoryCliSession> = normalized.includeCliHistory
-      ? yield* Effect.promise(() =>
+      ? yield* Effect.promise((signal) =>
           readLocalCliSessionsInventory({
             homeDir,
             platform,
@@ -1836,10 +1491,18 @@ export const collectHandoverInventory = (
             idleDays: normalized.idleDays,
             nowMs,
             redactor,
-            getGitRemote: async (cwd) => (await getGitInfo(cwd)).gitRemote,
+            truncateUtf8Bytes,
+            getGitRemote: async (cwd) => {
+              const raw = (await getGitInfo(cwd)).gitRemote;
+              return raw ? redactor.redact(raw) : null;
+            },
             ...(options.skipAntigravitySqlite !== undefined
               ? { skipAntigravitySqlite: options.skipAntigravitySqlite }
               : {}),
+            ...(options.cliScanTimeoutMs !== undefined
+              ? { timeoutMs: options.cliScanTimeoutMs }
+              : {}),
+            signal,
           }),
         )
       : [];

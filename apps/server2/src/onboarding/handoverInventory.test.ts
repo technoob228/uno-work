@@ -18,13 +18,16 @@ import {
   MAX_AUTOMATION_PROMPT_BYTES,
   MAX_THREAD_EXCERPT_BYTES,
   normalizeInventoryRequest,
+  readGitInfoReadOnly,
   utf8ByteLength,
 } from "./handoverInventory.ts";
 import {
   handleOnboardingScanPayload,
+  INVENTORY_HTTP_TIMEOUT_MS,
   ONBOARDING_INVENTORY_PATH,
   ONBOARDING_SCAN_PATH,
   onboardingRouteLayers,
+  runHandoverInventoryWithTimeout,
 } from "./http.ts";
 import { createSecretRedactor } from "./secretRedactor.ts";
 
@@ -68,6 +71,8 @@ const insertProject = (input: {
   readonly id: string;
   readonly title: string;
   readonly workspaceRoot: string;
+  readonly repositoryIdentityJson?: string | null;
+  readonly repositoryCanonicalKey?: string | null;
   readonly createdAt?: string;
 }) =>
   Effect.gen(function* () {
@@ -75,9 +80,12 @@ const insertProject = (input: {
     const ts = input.createdAt ?? isoAgo(20);
     yield* sql`
       INSERT INTO projection_projects (
-        project_id, title, workspace_root, scripts_json, created_at, updated_at
+        project_id, title, workspace_root, repository_identity_json, repository_canonical_key,
+        scripts_json, created_at, updated_at
       ) VALUES (
-        ${input.id}, ${input.title}, ${input.workspaceRoot}, '[]', ${ts}, ${ts}
+        ${input.id}, ${input.title}, ${input.workspaceRoot},
+        ${input.repositoryIdentityJson ?? null}, ${input.repositoryCanonicalKey ?? null},
+        '[]', ${ts}, ${ts}
       )
     `;
   });
@@ -1166,6 +1174,359 @@ sqliteLayer("collectHandoverInventory (X1 read-only)", (it) => {
         expect(withCliAlias.audit.cli_sessions_count).toBe(1);
       }),
   );
+
+  it.effect("ignores symlinked MEMORY.md and caps regular MEMORY.md reads to 64 KiB", () =>
+    Effect.gen(function* () {
+      yield* resetTables;
+      const fakeHome = yield* Effect.promise(() => makeTempDir("x1-mem-symlink-home-"));
+      const outsideDir = yield* Effect.promise(() => makeTempDir("x1-mem-outside-"));
+      const assistantDir = path.join(fakeHome, "UnoWork", "Assistants", "home");
+      const outsideSecretFile = path.join(outsideDir, "outside-secret.txt");
+      yield* Effect.promise(async () => {
+        await fsp.mkdir(assistantDir, { recursive: true });
+        await fsp.writeFile(outsideSecretFile, "- OUTSIDE_SYMLINK_FACT_SHOULD_NOT_APPEAR\n");
+        await fsp.symlink(outsideSecretFile, path.join(assistantDir, "MEMORY.md"));
+      });
+
+      const symlinkResult = yield* collectHandoverInventory({
+        homeDir: fakeHome,
+        manifestDir: path.join(fakeHome, ".uno", "apps"),
+        env: {},
+        nowMs: NOW_MS,
+        skipAntigravitySqlite: true,
+      });
+      expect(JSON.stringify(symlinkResult)).not.toContain("OUTSIDE_SYMLINK_FACT_SHOULD_NOT_APPEAR");
+
+      // Replace symlink with oversized regular MEMORY.md (> 64 KiB)
+      yield* Effect.promise(async () => {
+        await fsp.unlink(path.join(assistantDir, "MEMORY.md"));
+        const headFact = "- EARLY_FACT_WITHIN_64KB_CAP\n";
+        const filler = `${"x".repeat(70 * 1024)}\n`;
+        const tailFact = "- TRAILING_FACT_PAST_64KB_CAP_MUST_NOT_READ\n";
+        await fsp.writeFile(
+          path.join(assistantDir, "MEMORY.md"),
+          `${headFact}${filler}${tailFact}`,
+        );
+      });
+
+      const cappedResult = yield* collectHandoverInventory({
+        homeDir: fakeHome,
+        manifestDir: path.join(fakeHome, ".uno", "apps"),
+        env: {},
+        nowMs: NOW_MS,
+        skipAntigravitySqlite: true,
+      });
+      expect(cappedResult.assistant.facts).toContain("EARLY_FACT_WITHIN_64KB_CAP");
+      expect(JSON.stringify(cappedResult)).not.toContain(
+        "TRAILING_FACT_PAST_64KB_CAP_MUST_NOT_READ",
+      );
+    }),
+  );
+
+  it.effect(
+    "does not bypass secret redaction in stored git remotes or repositoryCanonicalKey",
+    () =>
+      Effect.gen(function* () {
+        yield* resetTables;
+        const fakeHome = yield* Effect.promise(() => makeTempDir("x1-remote-redaction-"));
+
+        // 1. Unparseable remoteUrl with embedded secret must NOT fall back to raw string
+        yield* insertProject({
+          id: "proj-broken-url",
+          title: "BrokenUrl",
+          workspaceRoot: path.join(fakeHome, "broken-url"),
+          repositoryIdentityJson: JSON.stringify({
+            remoteUrl: "https://user:ghp_BrokenUrlSecretToken1234567890@[bad host/repo.git",
+          }),
+        });
+        // 2. repositoryCanonicalKey with secret token must be redacted
+        yield* insertProject({
+          id: "proj-canonical-secret",
+          title: "CanonicalSecret",
+          workspaceRoot: path.join(fakeHome, "canonical-secret"),
+          repositoryCanonicalKey: "github.com/org/ghp_CanonicalKeySecret1234567890abcd",
+        });
+        // 3. Valid canonicalKey without secrets is preserved
+        yield* insertProject({
+          id: "proj-canonical-clean",
+          title: "CanonicalClean",
+          workspaceRoot: path.join(fakeHome, "canonical-clean"),
+          repositoryCanonicalKey: "github.com/uno-hq/clean-repo",
+        });
+
+        const result = yield* collectHandoverInventory({
+          homeDir: fakeHome,
+          manifestDir: path.join(fakeHome, ".uno", "apps"),
+          env: {},
+          nowMs: NOW_MS,
+          skipAntigravitySqlite: true,
+        });
+
+        const serialized = JSON.stringify(result);
+        expect(serialized).not.toContain("ghp_BrokenUrlSecretToken1234567890");
+        expect(serialized).not.toContain("ghp_CanonicalKeySecret1234567890abcd");
+
+        const brokenProj = result.projects.find((p) => p.id === "proj-broken-url");
+        expect(brokenProj?.git_remote).toBeUndefined();
+        const cleanProj = result.projects.find((p) => p.id === "proj-canonical-clean");
+        expect(cleanProj?.git_remote).toBe("github.com/uno-hq/clean-repo");
+      }),
+  );
+
+  it.effect("omits pull_requests on threads with agents_closed: true", () =>
+    Effect.gen(function* () {
+      yield* resetTables;
+      const fakeHome = yield* Effect.promise(() => makeTempDir("x1-closed-pr-"));
+      yield* insertProject({
+        id: "proj-pr",
+        title: "PRProj",
+        workspaceRoot: path.join(fakeHome, "pr-proj"),
+      });
+      yield* insertThread({
+        id: "th-closed-pr",
+        projectId: "proj-pr",
+        title: "Private HR review",
+        createdAt: isoAgo(1),
+        updatedAt: isoAgo(1),
+        agentsClosedAt: isoAgo(1),
+        pullRequestsJson: JSON.stringify([
+          { number: 42, title: "CONFIDENTIAL_PR_TITLE_DO_NOT_LEAK", state: "open" },
+        ]),
+      });
+      yield* insertMessage({
+        id: "m-closed-pr",
+        threadId: "th-closed-pr",
+        role: "user",
+        text: "Private discussion",
+        createdAt: isoAgo(1),
+      });
+      yield* insertThread({
+        id: "th-open-pr",
+        projectId: "proj-pr",
+        title: "Public feature",
+        createdAt: isoAgo(1),
+        updatedAt: isoAgo(1),
+        pullRequestsJson: JSON.stringify([
+          { number: 43, title: "Visible feature PR", state: "open" },
+        ]),
+      });
+      yield* insertMessage({
+        id: "m-open-pr",
+        threadId: "th-open-pr",
+        role: "user",
+        text: "Public discussion",
+        createdAt: isoAgo(1),
+      });
+
+      const result = yield* collectHandoverInventory({
+        homeDir: fakeHome,
+        manifestDir: path.join(fakeHome, ".uno", "apps"),
+        env: {},
+        nowMs: NOW_MS,
+        skipAntigravitySqlite: true,
+      });
+
+      const closed = result.threads.find((t) => t.thread_id === "th-closed-pr");
+      const open = result.threads.find((t) => t.thread_id === "th-open-pr");
+      expect(closed?.agents_closed).toBe(true);
+      expect(closed?.pull_requests).toBeUndefined();
+      expect(JSON.stringify(result)).not.toContain("CONFIDENTIAL_PR_TITLE_DO_NOT_LEAK");
+      expect(open?.pull_requests).toEqual([
+        { number: 43, title: "Visible feature PR", state: "open" },
+      ]);
+    }),
+  );
+
+  it.effect("bounds CLI session scan duration via cliScanTimeoutMs", () =>
+    Effect.gen(function* () {
+      yield* resetTables;
+      const fakeHome = yield* Effect.promise(() => makeTempDir("x1-cli-timeout-"));
+      const claudeDir = path.join(fakeHome, ".claude", "projects", "-demo");
+      const claudeUuid = "22222222-2222-4333-8444-555555555555";
+      yield* Effect.promise(async () => {
+        await fsp.mkdir(claudeDir, { recursive: true });
+        await fsp.writeFile(
+          path.join(claudeDir, `${claudeUuid}.jsonl`),
+          `${JSON.stringify({
+            type: "user",
+            sessionId: claudeUuid,
+            uuid: "u-1",
+            cwd: path.join(fakeHome, "demo"),
+            timestamp: isoAgo(1),
+            message: { role: "user", content: "Hello" },
+          })}\n`,
+        );
+      });
+
+      const timedOut = yield* collectHandoverInventory({
+        request: { include_cli_history: true },
+        homeDir: fakeHome,
+        manifestDir: path.join(fakeHome, ".uno", "apps"),
+        env: {},
+        nowMs: NOW_MS,
+        skipAntigravitySqlite: true,
+        cliScanTimeoutMs: 0,
+      });
+      expect(timedOut.cli_sessions).toEqual([]);
+      expect(timedOut.audit.cli_sessions_count).toBe(0);
+    }),
+  );
+});
+
+describe("git worktree pointer hardening & HTTP timeout", () => {
+  it("allows legitimate worktree inside homeDir and blocks traversal/symlinks in gitdir/commondir", async () => {
+    const fakeHome = await makeTempDir("x1-wt-home-");
+    const outsideDir = await makeTempDir("x1-wt-outside-");
+
+    // Legitimate parent repo + worktree inside fakeHome
+    const mainRepo = path.join(fakeHome, "projects", "main");
+    const wtGitDir = path.join(mainRepo, ".git", "worktrees", "feat-1");
+    const wtWorkspace = path.join(fakeHome, "wt", "feat-1");
+    await fsp.mkdir(wtGitDir, { recursive: true });
+    await fsp.mkdir(wtWorkspace, { recursive: true });
+    await fsp.writeFile(
+      path.join(mainRepo, ".git", "config"),
+      '[remote "origin"]\n\turl = git@github.com:uno-hq/main-repo.git\n',
+    );
+    await fsp.writeFile(path.join(wtGitDir, "HEAD"), "ref: refs/heads/feat/worktree-ok\n");
+    await fsp.writeFile(path.join(wtGitDir, "commondir"), "../..\n");
+    await fsp.writeFile(path.join(wtWorkspace, ".git"), `gitdir: ${wtGitDir}\n`);
+
+    expect(await readGitInfoReadOnly(wtWorkspace, fakeHome)).toEqual({
+      gitRemote: "github.com/uno-hq/main-repo",
+      branch: "feat/worktree-ok",
+    });
+
+    // Attack 1: gitdir points outside homeDir
+    const outsideRepo = path.join(outsideDir, "secret-repo");
+    const outsideWtGit = path.join(outsideRepo, ".git", "worktrees", "x");
+    await fsp.mkdir(outsideWtGit, { recursive: true });
+    await fsp.writeFile(
+      path.join(outsideRepo, ".git", "config"),
+      '[remote "origin"]\n\turl = git@github.com:private/secret.git\n',
+    );
+    await fsp.writeFile(path.join(outsideWtGit, "HEAD"), "ref: refs/heads/secret\n");
+    await fsp.writeFile(path.join(outsideWtGit, "commondir"), "../..\n");
+    const evilOutsideWs = path.join(fakeHome, "evil-outside");
+    await fsp.mkdir(evilOutsideWs, { recursive: true });
+    await fsp.writeFile(path.join(evilOutsideWs, ".git"), `gitdir: ${outsideWtGit}\n`);
+    expect(await readGitInfoReadOnly(evilOutsideWs, fakeHome)).toEqual({
+      gitRemote: null,
+      branch: null,
+    });
+
+    // Attack 2: gitdir points directly to another repo's .git inside homeDir (not .git/worktrees)
+    const evilDirectWs = path.join(fakeHome, "evil-direct");
+    await fsp.mkdir(evilDirectWs, { recursive: true });
+    await fsp.writeFile(path.join(mainRepo, ".git", "HEAD"), "ref: refs/heads/private-main\n");
+    await fsp.writeFile(
+      path.join(evilDirectWs, ".git"),
+      `gitdir: ${path.join(mainRepo, ".git")}\n`,
+    );
+    expect(await readGitInfoReadOnly(evilDirectWs, fakeHome)).toEqual({
+      gitRemote: null,
+      branch: null,
+    });
+
+    // Attack 3: symlinked gitdir
+    const symlinkGitDir = path.join(fakeHome, "symlink-gitdir");
+    await fsp.symlink(wtGitDir, symlinkGitDir);
+    const evilSymlinkWs = path.join(fakeHome, "evil-symlink");
+    await fsp.mkdir(evilSymlinkWs, { recursive: true });
+    await fsp.writeFile(path.join(evilSymlinkWs, ".git"), `gitdir: ${symlinkGitDir}\n`);
+    expect(await readGitInfoReadOnly(evilSymlinkWs, fakeHome)).toEqual({
+      gitRemote: null,
+      branch: null,
+    });
+
+    // Attack 4: commondir traverses to another repo inside homeDir
+    const otherRepo = path.join(fakeHome, "projects", "other");
+    await fsp.mkdir(path.join(otherRepo, ".git"), { recursive: true });
+    await fsp.writeFile(
+      path.join(otherRepo, ".git", "config"),
+      '[remote "origin"]\n\turl = git@github.com:other/stolen.git\n',
+    );
+    const badCommondirGit = path.join(mainRepo, ".git", "worktrees", "bad-common");
+    await fsp.mkdir(badCommondirGit, { recursive: true });
+    await fsp.writeFile(path.join(badCommondirGit, "HEAD"), "ref: refs/heads/evil\n");
+    await fsp.writeFile(
+      path.join(badCommondirGit, "commondir"),
+      path.relative(badCommondirGit, path.join(otherRepo, ".git")),
+    );
+    const evilCommonWs = path.join(fakeHome, "evil-commondir");
+    await fsp.mkdir(evilCommonWs, { recursive: true });
+    await fsp.writeFile(path.join(evilCommonWs, ".git"), `gitdir: ${badCommondirGit}\n`);
+    expect(await readGitInfoReadOnly(evilCommonWs, fakeHome)).toEqual({
+      gitRemote: null,
+      branch: null,
+    });
+  });
+
+  it("runHandoverInventoryWithTimeout returns 504 INVENTORY_TIMEOUT when collector exceeds timeout", async () => {
+    expect(INVENTORY_HTTP_TIMEOUT_MS).toBe(22_000);
+    const slowEffect = Effect.sleep("500 millis").pipe(
+      Effect.as({
+        schema_version: 1 as const,
+        collected_at: NOW_ISO,
+        computer: { name: "Test", platform: "darwin" },
+        projects: [],
+        threads: [],
+        assistant: { present: false },
+        automations: [],
+        apps: [],
+        cli_sessions: [],
+        audit: {
+          total_threads: 0,
+          active_or_waiting: 0,
+          recent_idle: 0,
+          deep_parsed: 0,
+          titles_only: 0,
+          skipped_archived: 0,
+          skipped_agents_closed: 0,
+          skipped_old_or_empty: 0,
+          secrets_redacted_count: 0,
+          cli_sessions_count: 0,
+          duration_ms: 0,
+        },
+      }),
+    );
+
+    const timedOut = await Effect.runPromise(runHandoverInventoryWithTimeout(slowEffect, 25));
+    expect(timedOut).toEqual({
+      status: 504,
+      body: {
+        code: "INVENTORY_TIMEOUT",
+        error: "Handover inventory collection timed out.",
+      },
+    });
+
+    const fastEffect = Effect.succeed({
+      schema_version: 1 as const,
+      collected_at: NOW_ISO,
+      computer: { name: "Test", platform: "darwin" },
+      projects: [],
+      threads: [],
+      assistant: { present: false },
+      automations: [],
+      apps: [],
+      cli_sessions: [],
+      audit: {
+        total_threads: 0,
+        active_or_waiting: 0,
+        recent_idle: 0,
+        deep_parsed: 0,
+        titles_only: 0,
+        skipped_archived: 0,
+        skipped_agents_closed: 0,
+        skipped_old_or_empty: 0,
+        secrets_redacted_count: 0,
+        cli_sessions_count: 0,
+        duration_ms: 0,
+      },
+    });
+    const ok = await Effect.runPromise(runHandoverInventoryWithTimeout(fastEffect, 500));
+    expect(ok.status).toBe(200);
+  });
 });
 
 describe("consent alias compatibility & request normalization", () => {

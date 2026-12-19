@@ -29,6 +29,7 @@ import {
   collectHandoverInventory,
   resolveBooleanField,
   type HandoverInventoryRequest,
+  type HandoverInventoryResponse,
 } from "./handoverInventory.ts";
 import {
   runOnboardingScan,
@@ -39,6 +40,7 @@ import {
 export const ONBOARDING_SCAN_PATH = "/api/manager/onboarding/scan";
 export const ONBOARDING_INVENTORY_PATH = "/api/manager/onboarding/inventory";
 const SCAN_HTTP_TIMEOUT_MS = 25_000;
+export const INVENTORY_HTTP_TIMEOUT_MS = 22_000;
 const AUTOMATIONS_LIST_TIMEOUT_MS = 4_000;
 
 const json = (body: unknown, status = 200) => HttpServerResponse.jsonUnsafe(body, { status });
@@ -163,6 +165,31 @@ export const onboardingScanRouteLayer = HttpRouter.add(
   }).pipe(Effect.catchTag("AuthError", respondToAuthError)),
 );
 
+export function runHandoverInventoryWithTimeout<R>(
+  effect: Effect.Effect<HandoverInventoryResponse, never, R>,
+  timeoutMs = INVENTORY_HTTP_TIMEOUT_MS,
+): Effect.Effect<
+  | { readonly status: 200; readonly body: HandoverInventoryResponse }
+  | { readonly status: 504; readonly body: { readonly code: string; readonly error: string } },
+  never,
+  R
+> {
+  return effect.pipe(
+    Effect.timeoutOption(timeoutMs),
+    Effect.map((result) =>
+      Option.isSome(result)
+        ? { status: 200 as const, body: result.value }
+        : {
+            status: 504 as const,
+            body: {
+              code: "INVENTORY_TIMEOUT",
+              error: "Handover inventory collection timed out.",
+            },
+          },
+    ),
+  );
+}
+
 export const onboardingInventoryRouteLayer = HttpRouter.add(
   "POST",
   ONBOARDING_INVENTORY_PATH,
@@ -188,23 +215,27 @@ export const onboardingInventoryRouteLayer = HttpRouter.add(
     const descriptor = yield* serverEnv.getDescriptor;
     const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
 
-    const inventory = yield* collectHandoverInventory({
-      request: body as HandoverInventoryRequest,
-      environmentId: String(descriptor.environmentId),
-      computerName: descriptor.label || os.hostname() || "This computer",
-      boxId: settings?.uno?.boxId ?? null,
-      stateDir: config.stateDir,
-      listAutomations: () =>
-        automationsService.list.pipe(
-          Effect.timeoutOption(AUTOMATIONS_LIST_TIMEOUT_MS),
-          Effect.map((result) =>
-            Option.isSome(result) && result.value.available ? result.value.automations : [],
+    const result = yield* runHandoverInventoryWithTimeout(
+      collectHandoverInventory({
+        request: body as HandoverInventoryRequest,
+        environmentId: String(descriptor.environmentId),
+        computerName: descriptor.label || os.hostname() || "This computer",
+        boxId: settings?.uno?.boxId ?? null,
+        stateDir: config.stateDir,
+        listAutomations: () =>
+          automationsService.list.pipe(
+            Effect.timeoutOption(AUTOMATIONS_LIST_TIMEOUT_MS),
+            Effect.map((listResult) =>
+              Option.isSome(listResult) && listResult.value.available
+                ? listResult.value.automations
+                : [],
+            ),
+            Effect.catchCause(() => Effect.succeed([])),
           ),
-          Effect.catchCause(() => Effect.succeed([])),
-        ),
-    }).pipe(Effect.provideService(SqlClient.SqlClient, sqlOption.value));
+      }).pipe(Effect.provideService(SqlClient.SqlClient, sqlOption.value)),
+    );
 
-    return json(inventory, 200);
+    return json(result.body, result.status);
   }).pipe(Effect.catchTag("AuthError", respondToAuthError)),
 );
 
