@@ -17,8 +17,16 @@ function slideXml(title: string, line: string): string {
   return `<p:sld xmlns:a="a" xmlns:p="p"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>${title}</a:t></a:r></a:p><a:p><a:r><a:t>${line}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`;
 }
 
-function response(headers: Record<string, string>, ok = true): Response {
-  return { ok, headers: new Headers(headers) } as Response;
+function response(headers: Record<string, string>, ok = true, status = ok ? 200 : 404): Response {
+  return { ok, status, headers: new Headers(headers) } as Response;
+}
+
+function legacyHeadFallbackFetch(headResponse: Response) {
+  return vi.fn(async (url: string) =>
+    url.endsWith("/probe.json")
+      ? response({ "content-type": "text/plain" }, false, 404)
+      : headResponse,
+  );
 }
 
 async function zipOf(parts: Record<string, string>): Promise<Uint8Array> {
@@ -109,7 +117,7 @@ describe("office engine probe", () => {
   });
 
   it("switches engine URLs to the versioned path the daemon reports", async () => {
-    const fetchImpl = vi.fn(async () =>
+    const fetchImpl = legacyHeadFallbackFetch(
       response({
         "content-type": "text/javascript",
         [OFFICE_ENGINE_VERSION_HEADER]: "0123456789ab",
@@ -130,13 +138,13 @@ describe("office engine probe", () => {
   });
 
   it("keeps the old path for an older daemon and ignores junk versions", async () => {
-    const old = vi.fn(async () => response({ "content-type": "text/javascript" }));
+    const old = legacyHeadFallbackFetch(response({ "content-type": "text/javascript" }));
     expect(await probeOfficeEngine(old as unknown as typeof fetch)).toEqual({
       installed: true,
       version: null,
     });
     expect(officeEngineBase()).toBe("/office-engine/");
-    const junk = vi.fn(async () =>
+    const junk = legacyHeadFallbackFetch(
       response({ "content-type": "text/javascript", [OFFICE_ENGINE_VERSION_HEADER]: "../x" }),
     );
     expect((await probeOfficeEngine(junk as unknown as typeof fetch)).version).toBeNull();

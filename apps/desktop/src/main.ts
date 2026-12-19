@@ -344,7 +344,7 @@ const uno2Runtime = createUno2RuntimeGate<SummonController>({
       getAppBaseUrl: () =>
         resolveDesktopSummonBaseUrl({
           isDevelopment,
-          uno2Enabled: uno2Runtime.isEnabled(),
+          uno2Enabled: uno2Switch.isUno2Enabled(),
           backendHttpUrl,
           devServerUrl: isDevelopment ? resolveDesktopDevServerUrl() : undefined,
           devServerUrl2: process.env.VITE_DEV_SERVER_URL_2?.trim(),

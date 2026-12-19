@@ -310,10 +310,11 @@ describe("Office .xlsx early-break preview, atomic save & turnDiff filtering", (
       async () =>
         ({
           ok: true,
+          status: 200,
           headers: new Headers({
-            "content-type": "text/javascript",
-            "x-uno-office-engine-version": "abcdef012345",
+            "content-type": "application/json",
           }),
+          json: async () => ({ installed: true, version: "abcdef012345" }),
         }) as Response,
     );
     Object.defineProperty(globalThis, "window", {
