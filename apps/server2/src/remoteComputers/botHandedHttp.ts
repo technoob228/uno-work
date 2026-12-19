@@ -25,7 +25,6 @@
  * @module remoteComputers/botHandedHttp
  */
 import * as crypto from "node:crypto";
-import * as os from "node:os";
 
 import {
   ApprovalRequestId,
@@ -69,6 +68,7 @@ export const BOT_EVENT_SUMMARY_MAX_CHARS = 600;
 export const BOT_EVENT_ERROR_MAX_CHARS = 1_000;
 export const BOT_EVENT_TIMEOUT_MS = 10_000;
 export const BOT_PULL_EVERY_MS = 3_000;
+export const BOT_PULL_PAUSED_EVERY_MS = 15_000;
 
 export type BotHandedFetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -313,15 +313,19 @@ export function buildBotThreadEvent(input: BuildBotThreadEventInput): BotThreadE
   };
 }
 
-/** Default computer_id for this daemon: `computer:<boxId>` on cloud boxes, `mac:<host>` locally. */
-export function daemonComputerId(boxId: number | null): string {
+/**
+ * Canonical computer_id for this daemon:
+ * - `computer:<boxId>` on cloud boxes
+ * - `UNO_COMPUTER_ID` env var (trimmed) if set on a local Mac
+ * - `"local"` otherwise (matching Handover X1/X4/X6).
+ */
+export function daemonComputerId(
+  boxId: number | null,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string {
   if (boxId !== null) return `computer:${boxId}`;
-  const host =
-    os
-      .hostname()
-      .replace(/\.local$/i, "")
-      .trim() || "local";
-  return `mac:${host}`;
+  const configured = env["UNO_COMPUTER_ID"]?.trim() ?? "";
+  return configured.length > 0 ? configured : "local";
 }
 
 /**
@@ -473,6 +477,27 @@ export function makeBotHandedHost(deps: BotHandedHostDeps) {
         return fail(403, "agents_closed", "The person closed this chat to agents.");
       }
 
+      // Invariant 4 (shared across send_message & answer_user_input): pending
+      // approvals block all bot writes, even if shell.hasPendingApprovals lags.
+      if (shell.hasPendingApprovals) {
+        return fail(
+          403,
+          "approval_human_only",
+          "System approvals can only be answered by the person, never by a bot.",
+        );
+      }
+      const detailOption = yield* deps.projections
+        .getThreadDetailById(threadId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      const activities = Option.isSome(detailOption) ? detailOption.value.activities : [];
+      if (activeApprovalActivities(activities).length > 0) {
+        return fail(
+          403,
+          "approval_human_only",
+          "System approvals can only be answered by the person, never by a bot.",
+        );
+      }
+
       // Action: send_message
       if (req.action === "send_message") {
         if (mode === "drain_and_close") {
@@ -488,13 +513,6 @@ export function makeBotHandedHost(deps: BotHandedHostDeps) {
             400,
             "invalid_payload",
             `"text" must be 1–${BOT_HANDED_MAX_TEXT_CHARS} characters for send_message.`,
-          );
-        }
-        if (shell.hasPendingApprovals) {
-          return fail(
-            403,
-            "approval_human_only",
-            "This thread has a pending system approval; only the person may answer it.",
           );
         }
         if (shell.hasPendingUserInput) {
@@ -538,13 +556,6 @@ export function makeBotHandedHost(deps: BotHandedHostDeps) {
 
       // Action: answer_user_input (ONLY text pendingUserInput, NEVER approvals)
       if (req.action === "answer_user_input") {
-        if (shell.hasPendingApprovals) {
-          return fail(
-            403,
-            "approval_human_only",
-            "System approvals can only be answered by the person, never by a bot.",
-          );
-        }
         const requestId = req.request_id?.trim() ?? "";
         if (requestId.length === 0) {
           return fail(400, "invalid_payload", '"request_id" is required for answer_user_input.');
@@ -562,10 +573,6 @@ export function makeBotHandedHost(deps: BotHandedHostDeps) {
             '"answers" must be a non-empty object for answer_user_input.',
           );
         }
-        const detailOption = yield* deps.projections
-          .getThreadDetailById(threadId)
-          .pipe(Effect.orElseSucceed(() => Option.none()));
-        const activities = Option.isSome(detailOption) ? detailOption.value.activities : [];
 
         // Defense-in-depth: reject if request_id belongs to any approval.requested activity.
         const matchesApproval = activities.some(
@@ -573,7 +580,7 @@ export function makeBotHandedHost(deps: BotHandedHostDeps) {
             activity.kind === "approval.requested" &&
             requestIdOfPayload(activity.payload) === requestId,
         );
-        if (matchesApproval || activeApprovalActivities(activities).length > 0) {
+        if (matchesApproval) {
           return fail(
             403,
             "approval_human_only",
@@ -625,11 +632,52 @@ export function makeBotHandedHost(deps: BotHandedHostDeps) {
 
       return fail(403, "approval_human_only", "Unsupported bot action.");
     }).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logError("bot-handed: reply failed", { cause }).pipe(
+      Effect.catchCause((cause) => {
+        const text = String(cause);
+        if (text.includes("approval_human_only:")) {
+          return Effect.succeed(
+            fail(
+              403,
+              "approval_human_only",
+              "System approvals can only be answered by the person, never by a bot.",
+            ),
+          );
+        }
+        if (text.includes("agents_closed:")) {
+          return Effect.succeed(
+            fail(403, "agents_closed", "The person closed this chat to agents."),
+          );
+        }
+        if (text.includes("not_thread_handler:")) {
+          return Effect.succeed(
+            fail(403, "not_thread_handler", "Bot is no longer the active handler of this thread."),
+          );
+        }
+        if (text.includes("paused_by_human:")) {
+          return Effect.succeed(
+            fail(
+              409,
+              "paused_by_human",
+              "The person took over this chat; bot handling is paused until resumed.",
+            ),
+          );
+        }
+        if (text.includes("drain_mode_no_new_turns:")) {
+          return Effect.succeed(
+            fail(
+              409,
+              "drain_mode_no_new_turns",
+              "Thread is in drain_and_close mode; starting new turns is not allowed.",
+            ),
+          );
+        }
+        if (text.includes("thread_not_found:")) {
+          return Effect.succeed(fail(404, "thread_not_found", "Thread was not found or archived."));
+        }
+        return Effect.logError("bot-handed: reply failed", { cause }).pipe(
           Effect.as(fail(500, "internal_error", "Failed to apply bot reply.")),
-        ),
-      ),
+        );
+      }),
     );
 
   return { reply };

@@ -503,6 +503,7 @@ export const BotThreadEventType = Schema.Literals([
   "waiting_user_input",
   "approval_required",
   "human_took_over",
+  "human_resumed",
   "error",
   "released",
 ]);

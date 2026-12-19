@@ -29,12 +29,18 @@
 import {
   botHandlerThreadId,
   THREAD_HANDLER_MAX_DEPTH,
+  type OrchestrationCommand,
+  type OrchestrationCommandOrigin,
+  type OrchestrationThread,
   type ThreadHandler,
   type ThreadHandlerBotMode,
   type ThreadHandlerComputer,
   type ThreadHandlerKind,
   type ThreadId,
 } from "@t3tools/contracts";
+import { Effect } from "effect";
+
+import { OrchestrationCommandInvariantError } from "./Errors.ts";
 
 export interface HandlerThreadView {
   readonly id: string;
@@ -256,14 +262,12 @@ export function planBotHandlerSet(input: {
   const label = clipHandlerLabel(input.requested.label);
   const title = clipHandlerTitle(input.requested.title ?? label);
   const note = clipHandlerNote(input.requested.note);
-  const effectiveThreadId =
-    input.requested.threadId.trim().length > 0
-      ? input.requested.threadId
-      : botHandlerThreadId(botId);
+  const effectiveThreadId = botHandlerThreadId(botId);
   const current = input.current;
   const sameBot = current !== null && current.kind === "bot" && current.botId === botId;
   const changed = !(
     sameBot &&
+    current.threadId === effectiveThreadId &&
     (current.mode ?? "takeover") === mode &&
     Boolean(current.pausedByHuman) === pausedByHuman &&
     (current.attachedTaskId ?? null) === attachedTaskId &&
@@ -377,6 +381,146 @@ export function pausedBotHandlerOf(
 ): ThreadHandler | null {
   if (current == null || current.kind !== "bot" || current.pausedByHuman === true) return null;
   return { ...current, pausedByHuman: true, pausedAt: at };
+}
+
+function activityRequestId(payload: unknown): string | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const rec = payload as Record<string, unknown>;
+  const raw = rec["requestId"] ?? rec["request_id"];
+  return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : null;
+}
+
+/** Count unresolved `approval.requested` activities on a thread. */
+export function pendingApprovalCountOf(thread: Pick<OrchestrationThread, "activities">): number {
+  const resolvedIds = new Set<string>();
+  for (const activity of thread.activities) {
+    if (activity.kind !== "approval.resolved") continue;
+    const id = activityRequestId(activity.payload);
+    if (id !== null) resolvedIds.add(id);
+  }
+  let count = 0;
+  for (const activity of thread.activities) {
+    if (activity.kind !== "approval.requested") continue;
+    const id = activityRequestId(activity.payload);
+    if (id !== null && resolvedIds.has(id)) continue;
+    count += 1;
+  }
+  return count;
+}
+
+export function isBotHandedOrigin(origin: OrchestrationCommandOrigin | undefined): boolean {
+  return origin?.kind === "system" && origin.component === "bot-handed";
+}
+
+function botIdFromOrigin(origin: OrchestrationCommandOrigin | undefined): string | null {
+  if (!isBotHandedOrigin(origin) || origin?.kind !== "system") return null;
+  const match = /^bot:(\S+)/.exec(origin.reason?.trim() ?? "");
+  return match?.[1] ?? null;
+}
+
+/**
+ * Pure TOCTOU check for Bot 2.0 reverse-channel commands against live readModel.
+ * Returns an invariant error detail string (`<code>: <message>`) or `null` if allowed.
+ */
+export function botHandedInvariantFailure(input: {
+  readonly origin: OrchestrationCommandOrigin | undefined;
+  readonly thread: Pick<
+    OrchestrationThread,
+    "id" | "archivedAt" | "handler" | "agentsClosedAt" | "activities"
+  >;
+  readonly checkDrainMode: boolean;
+  readonly userInputRequestId?: string | undefined;
+}): string | null {
+  if (!isBotHandedOrigin(input.origin)) return null;
+  const { origin, thread } = input;
+  if (thread.archivedAt !== null) {
+    return `thread_not_found: Thread '${thread.id}' is archived.`;
+  }
+  const handler = thread.handler ?? null;
+  const originBotId = botIdFromOrigin(origin);
+  if (
+    handler === null ||
+    handler.kind !== "bot" ||
+    (originBotId !== null && handler.botId !== originBotId)
+  ) {
+    return `not_thread_handler: Thread '${thread.id}' is not actively handled by this bot.`;
+  }
+  if (handler.pausedByHuman === true) {
+    return `paused_by_human: Bot handling on thread '${thread.id}' is paused by the person.`;
+  }
+  if ((thread.agentsClosedAt ?? null) !== null) {
+    return `agents_closed: The person closed thread '${thread.id}' to agents.`;
+  }
+  if (input.checkDrainMode && (handler.mode ?? "takeover") === "drain_and_close") {
+    return `drain_mode_no_new_turns: Thread '${thread.id}' is in drain_and_close mode.`;
+  }
+  if (pendingApprovalCountOf(thread) > 0) {
+    return `approval_human_only: Thread '${thread.id}' has a pending approval; only the person may answer it.`;
+  }
+  if (input.userInputRequestId !== undefined) {
+    const matchesApproval = thread.activities.some(
+      (activity) =>
+        activity.kind === "approval.requested" &&
+        activityRequestId(activity.payload) === input.userInputRequestId,
+    );
+    if (matchesApproval) {
+      return `approval_human_only: Request '${input.userInputRequestId}' is a system approval; only the person may answer it.`;
+    }
+  }
+  return null;
+}
+
+/** Effect wrapper around `botHandedInvariantFailure` for `decider.ts`. */
+export function requireBotHandedInvariants(input: {
+  readonly command: OrchestrationCommand;
+  readonly origin: OrchestrationCommandOrigin | undefined;
+  readonly thread: Pick<
+    OrchestrationThread,
+    "id" | "archivedAt" | "handler" | "agentsClosedAt" | "activities"
+  >;
+  readonly checkDrainMode: boolean;
+  readonly userInputRequestId?: string | undefined;
+}): Effect.Effect<void, OrchestrationCommandInvariantError> {
+  const detail = botHandedInvariantFailure(input);
+  return detail === null
+    ? Effect.void
+    : Effect.fail(
+        new OrchestrationCommandInvariantError({ commandType: input.command.type, detail }),
+      );
+}
+
+/** Reject `thread.approval.respond` when originating from a Bot 2.0 handler. */
+export function forbidBotHandedApproval(input: {
+  readonly command: OrchestrationCommand;
+  readonly origin: OrchestrationCommandOrigin | undefined;
+  readonly threadId: ThreadId;
+}): Effect.Effect<void, OrchestrationCommandInvariantError> {
+  if (!isBotHandedOrigin(input.origin)) return Effect.void;
+  return Effect.fail(
+    new OrchestrationCommandInvariantError({
+      commandType: input.command.type,
+      detail: `approval_human_only: System approvals on thread '${input.threadId}' can only be answered by the person.`,
+    }),
+  );
+}
+
+/** Build the `thread.handler-changed` payload when the human pauses a bot-handed chat. */
+export function pausedBotHandlerPayload(input: {
+  readonly threadId: ThreadId;
+  readonly current: ThreadHandler | null | undefined;
+  readonly isHuman: boolean;
+  readonly at: string;
+}) {
+  if (!input.isHuman) return null;
+  const paused = pausedBotHandlerOf(input.current, input.at);
+  if (paused === null) return null;
+  return {
+    threadId: input.threadId,
+    handler: paused,
+    previousHandler: input.current ?? null,
+    reason: "human-paused" as const,
+    updatedAt: input.at,
+  };
 }
 
 const clip = (text: string | null | undefined, max: number): string | null => {

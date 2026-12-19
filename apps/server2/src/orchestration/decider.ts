@@ -24,7 +24,13 @@ import {
   requireThreadNotArchived,
 } from "./commandInvariants.ts";
 import { projectEvent } from "./projector.ts";
-import { handlerGoneCall, pausedBotHandlerOf, planThreadHandlerSet } from "./threadHandler.ts";
+import {
+  forbidBotHandedApproval,
+  handlerGoneCall,
+  pausedBotHandlerPayload,
+  planThreadHandlerSet,
+  requireBotHandedInvariants,
+} from "./threadHandler.ts";
 
 const nowIso = () => new Date().toISOString();
 const defaultMetadata: Omit<OrchestrationEvent, "sequence" | "type" | "payload"> = {
@@ -1522,13 +1528,21 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           detail: `agents_closed: The person closed thread '${command.threadId}' to agents.`,
         });
       }
-      const userMessageEvent: Omit<OrchestrationEvent, "sequence"> = {
-        ...withEventBase({
+      yield* requireBotHandedInvariants({
+        command,
+        origin,
+        thread: targetThread,
+        checkDrainMode: true,
+      });
+      const mkTurnBase = () =>
+        withEventBase({
           aggregateKind: "thread",
           aggregateId: command.threadId,
           occurredAt: command.createdAt,
           commandId: command.commandId,
-        }),
+        });
+      const userMessageEvent: Omit<OrchestrationEvent, "sequence"> = {
+        ...mkTurnBase(),
         type: "thread.message-sent",
         payload: {
           threadId: command.threadId,
@@ -1544,12 +1558,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         },
       };
       const turnStartRequestedEvent: Omit<OrchestrationEvent, "sequence"> = {
-        ...withEventBase({
-          aggregateKind: "thread",
-          aggregateId: command.threadId,
-          occurredAt: command.createdAt,
-          commandId: command.commandId,
-        }),
+        ...mkTurnBase(),
         causationEventId: userMessageEvent.eventId,
         type: "thread.turn-start-requested",
         payload: {
@@ -1572,28 +1581,16 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         commandId: command.commandId,
         occurredAt: command.createdAt,
       });
-      const pausedBotHandler = isHumanOrigin(origin)
-        ? pausedBotHandlerOf(targetThread.handler, command.createdAt)
-        : null;
+      const pausePayload = pausedBotHandlerPayload({
+        threadId: command.threadId,
+        current: targetThread.handler,
+        isHuman: isHumanOrigin(origin),
+        at: command.createdAt,
+      });
       const pauseBotHandlerEvent: PlannedOrchestrationEvent | null =
-        pausedBotHandler === null
+        pausePayload === null
           ? null
-          : {
-              ...withEventBase({
-                aggregateKind: "thread",
-                aggregateId: command.threadId,
-                occurredAt: command.createdAt,
-                commandId: command.commandId,
-              }),
-              type: "thread.handler-changed",
-              payload: {
-                threadId: command.threadId,
-                handler: pausedBotHandler,
-                previousHandler: targetThread.handler ?? null,
-                reason: "human-paused",
-                updatedAt: command.createdAt,
-              },
-            };
+          : { ...mkTurnBase(), type: "thread.handler-changed", payload: pausePayload };
       // A human writing into an agent-driven thread takes control first, so
       // the message lands in a human-controlled thread. Not a chat they
       // handed to another chat/assistant ("Hand to…"): they add a line, the
@@ -1655,6 +1652,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         command,
         threadId: command.threadId,
       });
+      yield* forbidBotHandedApproval({ command, origin, threadId: command.threadId });
       return {
         ...withEventBase({
           aggregateKind: "thread",
@@ -1676,10 +1674,17 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
     }
 
     case "thread.user-input.respond": {
-      yield* requireThread({
+      const targetThread = yield* requireThread({
         readModel,
         command,
         threadId: command.threadId,
+      });
+      yield* requireBotHandedInvariants({
+        command,
+        origin,
+        thread: targetThread,
+        checkDrainMode: false,
+        userInputRequestId: command.requestId,
       });
       return {
         ...withEventBase({

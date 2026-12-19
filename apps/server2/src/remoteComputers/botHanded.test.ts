@@ -3,7 +3,9 @@
  * Bridge "Bot 2.0 = handler of 1.x chat" (Contract B).
  */
 import {
+  ApprovalRequestId,
   botHandlerThreadId,
+  BotThreadEventType,
   CommandId,
   EventId,
   MessageId,
@@ -27,6 +29,7 @@ import { describe, expect, it } from "vitest";
 import { makeAssistantPush } from "../manager/Layers/AssistantPush.ts";
 import { ManagerSlackService } from "../manager/Layers/SlackConnector.ts";
 import { ManagerTelegramService } from "../manager/Layers/TelegramConnector.ts";
+import { systemCommandOrigin } from "../orchestration/commandOrigin.ts";
 import { decideOrchestrationCommand } from "../orchestration/decider.ts";
 import { projectEvent } from "../orchestration/projector.ts";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
@@ -39,7 +42,12 @@ import {
   type ProjectionTurn,
 } from "../persistence/Services/ProjectionTurns.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { buildBotThreadEvent, makeBotHandedHost, pullBotHandedReplies } from "./botHandedHttp.ts";
+import {
+  buildBotThreadEvent,
+  daemonComputerId,
+  makeBotHandedHost,
+  pullBotHandedReplies,
+} from "./botHandedHttp.ts";
 
 const T0 = "2026-12-19T19:00:00.000Z";
 const T1 = "2026-12-19T19:01:00.000Z";
@@ -314,6 +322,174 @@ describe("X5 · Bot 2.0 handler in decider.ts & contracts", () => {
     expect(humanMsg.events.some((e) => e.type === "thread.handler-changed")).toBe(false);
     expect(humanMsg.readModel.threads[0]?.controller).toBe("agent");
   });
+
+  it("forces synthetic bot:<botId> threadId even if caller passes an existing threadId", async () => {
+    const rm = makeReadModel([
+      makeReadModelThread(THREAD_ID),
+      makeReadModelThread(OTHER_THREAD_ID, { title: "Other chat" }),
+    ]);
+    const handed = await Effect.runPromise(
+      applyCommand(rm, {
+        type: "thread.handler.set",
+        commandId: CommandId.make("cmd-hand-spoof-tid"),
+        threadId: THREAD_ID,
+        handler: {
+          threadId: OTHER_THREAD_ID,
+          kind: "bot",
+          botId: BOT_ID,
+          mode: "takeover",
+        },
+        createdAt: T1,
+      }),
+    );
+    expect(handed.readModel.threads[0]?.handler?.threadId).toBe(botHandlerThreadId(BOT_ID));
+
+    // Agent from OTHER_THREAD_ID must NOT be able to release THREAD_ID.
+    const hijackExit = await Effect.runPromiseExit(
+      decideOrchestrationCommand({
+        command: {
+          type: "thread.handler.set",
+          commandId: CommandId.make("cmd-hijack-release"),
+          threadId: THREAD_ID,
+          handler: null,
+          createdAt: T2,
+        },
+        readModel: handed.readModel,
+        origin: { kind: "agent", threadId: OTHER_THREAD_ID },
+      }),
+    );
+    expect(hijackExit._tag).toBe("Failure");
+    expect(String(hijackExit)).toContain("not_your_handled_chat");
+  });
+
+  it("enforces TOCTOU invariants in decider for bot-handed system origin", async () => {
+    const botOrigin = systemCommandOrigin("bot-handed", `bot:${BOT_ID} corr:c1`);
+    const turnCmd: OrchestrationCommand = {
+      type: "thread.turn.start",
+      commandId: CommandId.make("cmd-bot-turn"),
+      threadId: THREAD_ID,
+      message: {
+        messageId: MessageId.make("msg-bot-1"),
+        role: "user",
+        text: "Continue task",
+        attachments: [],
+      },
+      runtimeMode: "auto-accept-edits",
+      interactionMode: "default",
+      createdAt: T2,
+    };
+    const userInputCmd: OrchestrationCommand = {
+      type: "thread.user-input.respond",
+      commandId: CommandId.make("cmd-bot-ui"),
+      threadId: THREAD_ID,
+      requestId: ApprovalRequestId.make("req-ui-1"),
+      answers: { q: "yes" },
+      createdAt: T2,
+    };
+    const approvalActivity: OrchestrationThreadActivity = {
+      id: EventId.make("act-apr-toctou"),
+      tone: "approval",
+      kind: "approval.requested",
+      summary: "Run migration",
+      payload: { requestId: "apr-99", requestKind: "command" },
+      turnId: null,
+      createdAt: T1,
+    };
+
+    // Valid takeover state passes both turn.start and user-input.respond.
+    const validRm = makeReadModel([makeReadModelThread(THREAD_ID, { handler: botHandlerOf() })]);
+    const okTurn = await Effect.runPromiseExit(
+      decideOrchestrationCommand({ command: turnCmd, readModel: validRm, origin: botOrigin }),
+    );
+    expect(okTurn._tag).toBe("Success");
+    const okUi = await Effect.runPromiseExit(
+      decideOrchestrationCommand({ command: userInputCmd, readModel: validRm, origin: botOrigin }),
+    );
+    expect(okUi._tag).toBe("Success");
+
+    // Non-bot / wrong-bot handler rejected.
+    const noBotRm = makeReadModel([makeReadModelThread(THREAD_ID, { handler: null })]);
+    const noBotExit = await Effect.runPromiseExit(
+      decideOrchestrationCommand({ command: turnCmd, readModel: noBotRm, origin: botOrigin }),
+    );
+    expect(noBotExit._tag).toBe("Failure");
+    expect(String(noBotExit)).toContain("not_thread_handler");
+
+    // pausedByHuman rejected for both turn.start and user-input.respond.
+    const pausedRm = makeReadModel([
+      makeReadModelThread(THREAD_ID, { handler: botHandlerOf({ pausedByHuman: true }) }),
+    ]);
+    for (const cmd of [turnCmd, userInputCmd]) {
+      const exit = await Effect.runPromiseExit(
+        decideOrchestrationCommand({ command: cmd, readModel: pausedRm, origin: botOrigin }),
+      );
+      expect(exit._tag).toBe("Failure");
+      expect(String(exit)).toContain("paused_by_human");
+    }
+
+    // agentsClosedAt rejected for both turn.start and user-input.respond.
+    const closedRm = makeReadModel([
+      makeReadModelThread(THREAD_ID, { handler: botHandlerOf(), agentsClosedAt: T1 }),
+    ]);
+    for (const cmd of [turnCmd, userInputCmd]) {
+      const exit = await Effect.runPromiseExit(
+        decideOrchestrationCommand({ command: cmd, readModel: closedRm, origin: botOrigin }),
+      );
+      expect(exit._tag).toBe("Failure");
+      expect(String(exit)).toContain("agents_closed");
+    }
+
+    // drain_and_close rejected for turn.start, allowed for user-input.respond.
+    const drainRm = makeReadModel([
+      makeReadModelThread(THREAD_ID, { handler: botHandlerOf({ mode: "drain_and_close" }) }),
+    ]);
+    const drainTurnExit = await Effect.runPromiseExit(
+      decideOrchestrationCommand({ command: turnCmd, readModel: drainRm, origin: botOrigin }),
+    );
+    expect(drainTurnExit._tag).toBe("Failure");
+    expect(String(drainTurnExit)).toContain("drain_mode_no_new_turns");
+
+    // Pending approval activity rejected for both turn.start and user-input.respond.
+    const approvalRm = makeReadModel([
+      makeReadModelThread(THREAD_ID, {
+        handler: botHandlerOf(),
+        activities: [approvalActivity],
+      }),
+    ]);
+    for (const cmd of [turnCmd, userInputCmd]) {
+      const exit = await Effect.runPromiseExit(
+        decideOrchestrationCommand({ command: cmd, readModel: approvalRm, origin: botOrigin }),
+      );
+      expect(exit._tag).toBe("Failure");
+      expect(String(exit)).toContain("approval_human_only");
+    }
+
+    // thread.approval.respond is always rejected for bot-handed origin.
+    const approvalRespondExit = await Effect.runPromiseExit(
+      decideOrchestrationCommand({
+        command: {
+          type: "thread.approval.respond",
+          commandId: CommandId.make("cmd-bot-apr"),
+          threadId: THREAD_ID,
+          requestId: ApprovalRequestId.make("apr-99"),
+          decision: "accept",
+          createdAt: T2,
+        },
+        readModel: approvalRm,
+        origin: botOrigin,
+      }),
+    );
+    expect(approvalRespondExit._tag).toBe("Failure");
+    expect(String(approvalRespondExit)).toContain("approval_human_only");
+  });
+
+  it("supports human_resumed in BotThreadEventType and canonical daemonComputerId", () => {
+    expect(Schema.decodeUnknownSync(BotThreadEventType)("human_resumed")).toBe("human_resumed");
+    expect(daemonComputerId(395, { UNO_COMPUTER_ID: "ignored" })).toBe("computer:395");
+    expect(daemonComputerId(null, { UNO_COMPUTER_ID: "  connect:42  " })).toBe("connect:42");
+    expect(daemonComputerId(null, { UNO_COMPUTER_ID: "   " })).toBe("local");
+    expect(daemonComputerId(null, {})).toBe("local");
+  });
 });
 
 describe("X5 · Reverse channel makeBotHandedHost invariants", () => {
@@ -544,17 +720,46 @@ describe("X5 · Reverse channel makeBotHandedHost invariants", () => {
     expect(r3.body).toMatchObject({ error: "agents_closed" });
   });
 
+  it("rejects send_message with 403 approval_human_only when active approval activity exists even if shell flag lags", async () => {
+    const { host, dispatched } = setupHost(
+      {
+        hasPendingApprovals: false,
+      },
+      [
+        {
+          id: EventId.make("act-apr-lag"),
+          tone: "approval",
+          kind: "approval.requested",
+          summary: "Approve shell command",
+          payload: { requestId: "apr-lag-1", requestKind: "command" },
+          turnId: null,
+          createdAt: T1,
+        },
+      ],
+    );
+    const res = await Effect.runPromise(
+      host.reply(THREAD_ID, {
+        bot_id: BOT_ID,
+        action: "send_message",
+        text: "Proceed anyway",
+      }),
+    );
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({ error: "approval_human_only" });
+    expect(dispatched).toHaveLength(0);
+  });
+
   it("pulls queued replies for Mac via pullBotHandedReplies and applies them through host invariants", async () => {
     const { host, dispatched } = setupHost();
     const res = await Effect.runPromise(
       pullBotHandedReplies({
         host,
         token: "uno_usr_test_token",
-        computerId: "mac:misha-mbp",
+        computerId: "mac:test-laptop",
         baseUrl: "http://console.test",
         fetchImpl: async (url) => {
           expect(url).toBe(
-            "http://console.test/api/v1/work/bots/threads/pending-replies?computer_id=mac%3Amisha-mbp",
+            "http://console.test/api/v1/work/bots/threads/pending-replies?computer_id=mac%3Atest-laptop",
           );
           return new Response(
             JSON.stringify({
@@ -865,11 +1070,12 @@ describe("X5 · AssistantPush end-to-end Bot 2.0 event loop", () => {
           yield* Effect.promise(() => waitForEventCount(4));
           expect(postedEvents[3]?.event.event_type).toBe("human_took_over");
 
-          // 5. Handler removed → released
-          currentShell = { ...currentShell, handler: null };
+          // 5. Human resumes bot ("Вернуть боту") → human_resumed
+          const resumedHandler = botHandlerOf({ pausedByHuman: false, pausedAt: null });
+          currentShell = { ...currentShell, handler: resumedHandler };
           yield* Queue.offer(eventQueue, {
             type: "thread.handler-changed",
-            eventId: EventId.make("evt-rel-1"),
+            eventId: EventId.make("evt-resume-1"),
             sequence: 5,
             aggregateKind: "thread",
             aggregateId: THREAD_ID,
@@ -880,14 +1086,295 @@ describe("X5 · AssistantPush end-to-end Bot 2.0 event loop", () => {
             metadata: {},
             payload: {
               threadId: THREAD_ID,
-              handler: null,
+              handler: resumedHandler,
               previousHandler: pausedHandler,
-              reason: "taken-back",
+              reason: "bot-resumed",
               updatedAt: T2,
             },
           });
           yield* Effect.promise(() => waitForEventCount(5));
-          expect(postedEvents[4]?.event.event_type).toBe("released");
+          expect(postedEvents[4]?.event.event_type).toBe("human_resumed");
+
+          // 6. Handler removed → released
+          currentShell = { ...currentShell, handler: null };
+          yield* Queue.offer(eventQueue, {
+            type: "thread.handler-changed",
+            eventId: EventId.make("evt-rel-1"),
+            sequence: 6,
+            aggregateKind: "thread",
+            aggregateId: THREAD_ID,
+            occurredAt: T2,
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            payload: {
+              threadId: THREAD_ID,
+              handler: null,
+              previousHandler: resumedHandler,
+              reason: "taken-back",
+              updatedAt: T2,
+            },
+          });
+          yield* Effect.promise(() => waitForEventCount(6));
+          expect(postedEvents[5]?.event.event_type).toBe("released");
+        }),
+      ),
+    );
+  });
+
+  it("retries failed BotThreadEvent and only remembers sent after ok===true (with in-flight dedup)", async () => {
+    let attempts = 0;
+    let maxConcurrent = 0;
+    let inFlight = 0;
+    const currentShell: OrchestrationThreadShell = makeShell(THREAD_ID, {
+      handler: botHandlerOf(),
+      session: {
+        threadId: THREAD_ID,
+        status: "ready",
+        providerName: "claudeAgent",
+        runtimeMode: "auto-accept-edits",
+        activeTurnId: null,
+        lastError: null,
+        updatedAt: T1,
+      },
+    });
+    const currentTurns: Array<ProjectionTurn> = [
+      {
+        threadId: THREAD_ID,
+        turnId: TurnId.make("turn-retry-1"),
+        pendingMessageId: MessageId.make("msg-r1"),
+        assistantMessageId: MessageId.make("asst-r1"),
+        state: "completed",
+        requestedAt: T1,
+        startedAt: T1,
+        completedAt: T2,
+        checkpointTurnCount: null,
+        checkpointRef: null,
+        checkpointStatus: null,
+        checkpointFiles: [],
+        sourceProposedPlanThreadId: null,
+        sourceProposedPlanId: null,
+      },
+    ];
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const eventQueue = yield* Queue.unbounded<OrchestrationEvent>();
+          const baseLayer = Layer.mergeAll(
+            Layer.succeed(OrchestrationEngineService, {
+              streamDomainEvents: Stream.fromQueue(eventQueue),
+              dispatch: () => Effect.succeed({ sequence: 1 }),
+            } as never),
+            Layer.succeed(ProjectionSnapshotQuery, {
+              getThreadShellById: (id: ThreadId) =>
+                Effect.succeed(id === THREAD_ID ? Option.some(currentShell) : Option.none()),
+              getThreadDetailById: (id: ThreadId) =>
+                Effect.succeed(
+                  id === THREAD_ID
+                    ? Option.some({
+                        ...currentShell,
+                        messages: [
+                          {
+                            id: MessageId.make("asst-r1"),
+                            role: "assistant",
+                            text: "Done after retry",
+                            streaming: false,
+                            turnId: TurnId.make("turn-retry-1"),
+                            createdAt: T2,
+                            updatedAt: T2,
+                          },
+                        ],
+                        proposedPlans: [],
+                        activities: [],
+                        checkpoints: [],
+                      } as never)
+                    : Option.none(),
+                ),
+              getProjectShellById: () =>
+                Effect.succeed(Option.some({ id: PROJECT_ID, title: "fishcode" } as never)),
+              getShellSnapshot: () => Effect.succeed({ threads: [currentShell] } as never),
+            } as never),
+            Layer.succeed(ProjectionTurnRepository, {
+              listByThreadId: () => Effect.succeed(currentTurns),
+            } as never),
+            Layer.succeed(ProjectionPendingApprovalRepository, {
+              listByThreadId: () => Effect.succeed([]),
+            } as never),
+            Layer.succeed(ManagerCapabilityTokenRepository, {
+              list: () => Effect.succeed([]),
+            } as never),
+            Layer.succeed(ManagerConnectorPendingReplyRepository, {
+              listByThread: () => Effect.succeed([]),
+              get: () => Effect.succeed(Option.none()),
+            } as never),
+            Layer.succeed(ManagerTelegramService, {} as never),
+            Layer.succeed(ManagerSlackService, {} as never),
+            Layer.succeed(ServerSettingsService, {
+              getSettings: Effect.succeed({
+                uno: { apiKey: "uno_usr_test", boxToken: "uno_agt_box", boxId: 395 },
+              }),
+            } as never),
+          );
+
+          yield* makeAssistantPush({
+            tick: "15 millis",
+            botEventRetryBaseMs: 25,
+            botEventBaseUrl: "http://console.test",
+            botEventFetch: async () => {
+              inFlight += 1;
+              maxConcurrent = Math.max(maxConcurrent, inFlight);
+              attempts += 1;
+              const currentAttempt = attempts;
+              await new Promise((r) => setTimeout(r, 35));
+              inFlight -= 1;
+              if (currentAttempt === 1) {
+                return new Response(JSON.stringify({ error: "bad_gateway" }), { status: 502 });
+              }
+              return new Response(JSON.stringify({ ok: true }), { status: 200 });
+            },
+          }).pipe(Effect.provide(baseLayer));
+
+          yield* Queue.offer(eventQueue, {
+            type: "thread.handler-changed",
+            eventId: EventId.make("evt-retry-hand"),
+            sequence: 1,
+            aggregateKind: "thread",
+            aggregateId: THREAD_ID,
+            occurredAt: T1,
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            payload: {
+              threadId: THREAD_ID,
+              handler: botHandlerOf(),
+              previousHandler: null,
+              reason: "handed",
+              updatedAt: T1,
+            },
+          });
+
+          yield* Effect.promise(async () => {
+            for (let i = 0; i < 80; i += 1) {
+              if (attempts >= 2 && inFlight === 0) break;
+              await new Promise((r) => setTimeout(r, 20));
+            }
+            // Wait a couple extra ticks to verify rememberSent prevents a 3rd attempt.
+            await new Promise((r) => setTimeout(r, 80));
+          });
+
+          expect(attempts).toBe(2);
+          expect(maxConcurrent).toBe(1);
+        }),
+      ),
+    );
+  });
+
+  it("keeps polling Mac pending-replies using canonical computer_id even when all bot chats are paused so release lands", async () => {
+    const polledUrls: Array<string> = [];
+    const dispatched: Array<OrchestrationCommand> = [];
+    const pausedShell: OrchestrationThreadShell = makeShell(THREAD_ID, {
+      handler: botHandlerOf({ pausedByHuman: true, pausedAt: T1 }),
+    });
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const eventQueue = yield* Queue.unbounded<OrchestrationEvent>();
+          const baseLayer = Layer.mergeAll(
+            Layer.succeed(OrchestrationEngineService, {
+              streamDomainEvents: Stream.fromQueue(eventQueue),
+              dispatch: (command: OrchestrationCommand) =>
+                Effect.sync(() => {
+                  dispatched.push(command);
+                  return { sequence: dispatched.length };
+                }),
+            } as never),
+            Layer.succeed(ProjectionSnapshotQuery, {
+              getThreadShellById: (id: ThreadId) =>
+                Effect.succeed(id === THREAD_ID ? Option.some(pausedShell) : Option.none()),
+              getThreadDetailById: (id: ThreadId) =>
+                Effect.succeed(
+                  id === THREAD_ID
+                    ? Option.some({
+                        ...pausedShell,
+                        messages: [],
+                        proposedPlans: [],
+                        activities: [],
+                        checkpoints: [],
+                      } as never)
+                    : Option.none(),
+                ),
+              getProjectShellById: () =>
+                Effect.succeed(Option.some({ id: PROJECT_ID, title: "fishcode" } as never)),
+              getShellSnapshot: () => Effect.succeed({ threads: [pausedShell] } as never),
+            } as never),
+            Layer.succeed(ProjectionTurnRepository, {
+              listByThreadId: () => Effect.succeed([]),
+            } as never),
+            Layer.succeed(ProjectionPendingApprovalRepository, {
+              listByThreadId: () => Effect.succeed([]),
+            } as never),
+            Layer.succeed(ManagerCapabilityTokenRepository, {
+              list: () => Effect.succeed([]),
+            } as never),
+            Layer.succeed(ManagerConnectorPendingReplyRepository, {
+              listByThread: () => Effect.succeed([]),
+              get: () => Effect.succeed(Option.none()),
+            } as never),
+            Layer.succeed(ManagerTelegramService, {} as never),
+            Layer.succeed(ManagerSlackService, {} as never),
+            Layer.succeed(ServerSettingsService, {
+              getSettings: Effect.succeed({
+                uno: { apiKey: "uno_usr_mac", boxToken: "", boxId: null },
+              }),
+            } as never),
+          );
+
+          yield* makeAssistantPush({
+            env: {},
+            tick: "20 millis",
+            botEventBaseUrl: "http://console.test",
+            botEventFetch: async (url) => {
+              polledUrls.push(url);
+              return new Response(
+                JSON.stringify({
+                  replies: [
+                    {
+                      reply_id: "rel-paused-1",
+                      thread_id: THREAD_ID,
+                      request: {
+                        bot_id: BOT_ID,
+                        action: "release",
+                        reason: "Released while paused",
+                      },
+                    },
+                  ],
+                }),
+                { status: 200, headers: { "content-type": "application/json" } },
+              );
+            },
+          }).pipe(Effect.provide(baseLayer));
+
+          yield* Effect.promise(async () => {
+            for (let i = 0; i < 60; i += 1) {
+              if (dispatched.length >= 1) return;
+              await new Promise((r) => setTimeout(r, 20));
+            }
+          });
+
+          expect(polledUrls[0]).toBe(
+            "http://console.test/api/v1/work/bots/threads/pending-replies?computer_id=local",
+          );
+          expect(dispatched).toHaveLength(1);
+          expect(dispatched[0]).toMatchObject({
+            type: "thread.handler.set",
+            threadId: THREAD_ID,
+            handler: null,
+            reason: "bot-released",
+          });
         }),
       ),
     );

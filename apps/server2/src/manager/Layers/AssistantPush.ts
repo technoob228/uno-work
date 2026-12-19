@@ -60,6 +60,7 @@ import { remoteComputersOption } from "../../remoteComputers/RemoteComputers.ts"
 import { readHandedIn } from "../../remoteComputers/handedRemote.ts";
 import {
   BOT_PULL_EVERY_MS,
+  BOT_PULL_PAUSED_EVERY_MS,
   buildBotThreadEvent,
   daemonComputerId,
   extractPendingApprovalRequest,
@@ -129,6 +130,12 @@ const REPORTED_HOLD_MS = 10 * 60_000;
 const LAUNCH_SETTLE_MS = 3_000;
 /** A Uno turn the launch check still has no answer for after this long is let go. */
 const LAUNCH_WATCH_MS = 3 * 60_000;
+/** Bounded retries for Bot 2.0 thread-events on transient network/console failures. */
+const BOT_EVENT_MAX_RETRIES = 5;
+const BOT_EVENT_RETRY_BASE_MS = 2_000;
+const BOT_EVENT_RETRY_MAX_MS = 60_000;
+const BOT_EVENT_ATTEMPTS_CAP = 512;
+const BOT_LIFECYCLE_MAX_ATTEMPTS = 3;
 
 /**
  * A Uno turn in the app (not a Telegram / Slack message: their reply path
@@ -184,6 +191,8 @@ export interface AssistantPushOptions {
   readonly tick?: Duration.Input;
   readonly botEventFetch?: BotHandedFetchLike | undefined;
   readonly botEventBaseUrl?: string | undefined;
+  readonly botEventRetryBaseMs?: number | undefined;
+  readonly botPullPausedEveryMs?: number | undefined;
 }
 
 export const makeAssistantPush = (options?: AssistantPushOptions) =>
@@ -204,10 +213,27 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
     const file = serverConfig === null ? null : stateFile(serverConfig.stateDir);
     const botHandedHost = makeBotHandedHost({ engine, projections });
     const lastBotPullAtRef = yield* Ref.make<number>(0);
+    const botEventsInFlightRef = yield* Ref.make<ReadonlySet<string>>(new Set());
+    const botEventAttemptsRef = yield* Ref.make<
+      ReadonlyMap<string, { readonly attempts: number; readonly nextRetryAtMs: number }>
+    >(new Map());
+    const botRetryDueByThreadRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
+    const botEventRetryBaseMs = Math.max(
+      1,
+      options?.botEventRetryBaseMs ?? BOT_EVENT_RETRY_BASE_MS,
+    );
+    const botPullPausedEveryMs = Math.max(
+      BOT_PULL_EVERY_MS,
+      options?.botPullPausedEveryMs ?? BOT_PULL_PAUSED_EVERY_MS,
+    );
 
     const readBotConsoleIdentity = Effect.gen(function* () {
       if (serverSettings === null) {
-        return { token: "", boxId: null as number | null, computerId: daemonComputerId(null) };
+        return {
+          token: "",
+          boxId: null as number | null,
+          computerId: daemonComputerId(null, options?.env),
+        };
       }
       const current = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
       const credential = accountWideKeyFor({
@@ -215,7 +241,7 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
         boxToken: current?.uno.boxToken ?? "",
       });
       const boxId = parseSettingsBoxId(current?.uno.boxId);
-      return { token: credential.key, boxId, computerId: daemonComputerId(boxId) };
+      return { token: credential.key, boxId, computerId: daemonComputerId(boxId, options?.env) };
     });
 
     const projectNameOf = (projectId: ProjectId | null | undefined) =>
@@ -227,18 +253,32 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
           );
 
     const emitBotEventNonBlocking = (event: ReturnType<typeof buildBotThreadEvent>) =>
-      Effect.gen(function* () {
-        const { token } = yield* readBotConsoleIdentity;
-        if (token.length === 0) return;
-        yield* Effect.forkScoped(
-          sendBotThreadEvent({
-            event,
-            token,
-            ...(options?.botEventBaseUrl !== undefined ? { baseUrl: options.botEventBaseUrl } : {}),
-            ...(options?.botEventFetch !== undefined ? { fetchImpl: options.botEventFetch } : {}),
-          }),
-        );
-      });
+      Effect.forkScoped(
+        Effect.gen(function* () {
+          for (let attempt = 1; attempt <= BOT_LIFECYCLE_MAX_ATTEMPTS; attempt += 1) {
+            const { token } = yield* readBotConsoleIdentity;
+            const ok =
+              token.length === 0
+                ? false
+                : yield* sendBotThreadEvent({
+                    event,
+                    token,
+                    ...(options?.botEventBaseUrl !== undefined
+                      ? { baseUrl: options.botEventBaseUrl }
+                      : {}),
+                    ...(options?.botEventFetch !== undefined
+                      ? { fetchImpl: options.botEventFetch }
+                      : {}),
+                  });
+            if (ok || attempt >= BOT_LIFECYCLE_MAX_ATTEMPTS) return;
+            const delayMs = Math.min(
+              BOT_EVENT_RETRY_MAX_MS,
+              botEventRetryBaseMs * 2 ** (attempt - 1),
+            );
+            yield* Effect.sleep(Duration.millis(delayMs));
+          }
+        }),
+      );
 
     const initial = file === null ? EMPTY_PUSH_STATE : yield* Effect.promise(() => readState(file));
     const stateRef = yield* Ref.make<PushState>(initial);
@@ -540,6 +580,22 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
                 state = yield* handedWatchFor(state, threadId, handler.threadId, at, null);
                 yield* commit(state);
                 yield* Ref.update(dirtyRef, (set) => new Set(set).add(threadId));
+                yield* emitBotEventNonBlocking(
+                  buildBotThreadEvent({
+                    eventType: "human_resumed",
+                    botId: previousHandler.botId,
+                    threadId,
+                    mode: handler.mode ?? previousHandler.mode ?? "takeover",
+                    attachedTaskId:
+                      handler.attachedTaskId ?? previousHandler.attachedTaskId ?? null,
+                    computerId,
+                    boxId,
+                    title,
+                    projectName,
+                    summary: "Human resumed bot handling for the chat.",
+                    timestamp: at,
+                  }),
+                );
                 return;
               }
               return;
@@ -997,6 +1053,100 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
         ),
       );
 
+    const emitBotProbeEvent = (input: {
+      readonly botKey: string;
+      readonly threadId: string;
+      readonly event: ReturnType<typeof buildBotThreadEvent>;
+      readonly nowMs: number;
+    }) =>
+      Effect.gen(function* () {
+        const inFlight = yield* Ref.get(botEventsInFlightRef);
+        if (inFlight.has(input.botKey)) return;
+        const attemptInfo = (yield* Ref.get(botEventAttemptsRef)).get(input.botKey);
+        if (attemptInfo !== undefined) {
+          if (attemptInfo.attempts >= BOT_EVENT_MAX_RETRIES) return;
+          if (input.nowMs < attemptInfo.nextRetryAtMs) return;
+        }
+        yield* Ref.update(botEventsInFlightRef, (set) => new Set(set).add(input.botKey));
+        yield* Effect.forkScoped(
+          Effect.gen(function* () {
+            const { token } = yield* readBotConsoleIdentity;
+            const ok =
+              token.length === 0
+                ? false
+                : yield* sendBotThreadEvent({
+                    event: input.event,
+                    token,
+                    ...(options?.botEventBaseUrl !== undefined
+                      ? { baseUrl: options.botEventBaseUrl }
+                      : {}),
+                    ...(options?.botEventFetch !== undefined
+                      ? { fetchImpl: options.botEventFetch }
+                      : {}),
+                  });
+            if (ok) {
+              yield* exclusive(
+                Effect.gen(function* () {
+                  const current = yield* Ref.get(stateRef);
+                  const next = rememberSent(current, input.botKey);
+                  if (next !== current) yield* commit(next);
+                }),
+              );
+              yield* Ref.update(botEventAttemptsRef, (map) => {
+                if (!map.has(input.botKey)) return map;
+                const next = new Map(map);
+                next.delete(input.botKey);
+                return next;
+              });
+              return;
+            }
+            const prevAttempts =
+              (yield* Ref.get(botEventAttemptsRef)).get(input.botKey)?.attempts ?? 0;
+            const nextAttempts = prevAttempts + 1;
+            const delayMs = Math.min(
+              BOT_EVENT_RETRY_MAX_MS,
+              botEventRetryBaseMs * 2 ** (nextAttempts - 1),
+            );
+            const failedAtMs = yield* Clock.currentTimeMillis;
+            const nextRetryAtMs = failedAtMs + delayMs;
+            yield* Ref.update(botEventAttemptsRef, (map) => {
+              const next = new Map(map);
+              next.set(input.botKey, { attempts: nextAttempts, nextRetryAtMs });
+              if (next.size > BOT_EVENT_ATTEMPTS_CAP) {
+                const oldest = next.keys().next().value;
+                if (oldest !== undefined) next.delete(oldest);
+              }
+              return next;
+            });
+            if (nextAttempts < BOT_EVENT_MAX_RETRIES) {
+              yield* Ref.update(botRetryDueByThreadRef, (map) => {
+                const existing = map.get(input.threadId);
+                if (existing !== undefined && existing <= nextRetryAtMs) return map;
+                return new Map(map).set(input.threadId, nextRetryAtMs);
+              });
+            } else {
+              yield* Effect.logWarning("bot-handed: giving up after max thread-event retries").pipe(
+                Effect.annotateLogs({
+                  botId: input.event.bot_id,
+                  threadId: input.threadId,
+                  eventType: input.event.event_type,
+                  attempts: nextAttempts,
+                }),
+              );
+            }
+          }).pipe(
+            Effect.ensuring(
+              Ref.update(botEventsInFlightRef, (set) => {
+                if (!set.has(input.botKey)) return set;
+                const next = new Set(set);
+                next.delete(input.botKey);
+                return next;
+              }),
+            ),
+          ),
+        );
+      });
+
     // ── outcomes ──
 
     const lookAtWatches = (nowMs: number) =>
@@ -1004,6 +1154,7 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
         let state = pruneWatches(yield* Ref.get(stateRef), nowMs);
         const dirty = yield* Ref.getAndSet(dirtyRef, new Set());
         const probedAt = yield* Ref.get(probedAtRef);
+        const retryDueByThread = yield* Ref.get(botRetryDueByThreadRef);
         const nextProbedAt = new Map(probedAt);
         const sentKeys = new Set(state.sentKeys);
         let changed = state !== (yield* Ref.get(stateRef));
@@ -1052,10 +1203,21 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
             );
             continue;
           }
+          const retryAt = retryDueByThread.get(watch.threadId);
+          const retryDue = retryAt !== undefined && nowMs >= retryAt;
           const due =
             dirty.has(watch.threadId) ||
+            retryDue ||
             nowMs - (probedAt.get(watch.threadId) ?? 0) >= PROBE_EVERY_MS;
           if (!due) continue;
+          if (retryDue) {
+            yield* Ref.update(botRetryDueByThreadRef, (map) => {
+              if (!map.has(watch.threadId)) return map;
+              const next = new Map(map);
+              next.delete(watch.threadId);
+              return next;
+            });
+          }
           nextProbedAt.set(watch.threadId, nowMs);
           const settled = yield* probe(ThreadId.make(watch.threadId)).pipe(
             Effect.orElseSucceed(() => null),
@@ -1117,9 +1279,6 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
             const turnKey = verdict.turn?.turnId ?? watch.since;
             const botKey = `bot:${botId}|${watch.threadId}|${turnKey}|${botEventType}|${reqKey}`;
             if (sentKeys.has(botKey)) continue;
-            sentKeys.add(botKey);
-            state = rememberSent(state, botKey);
-            changed = true;
             const project = yield* projectNameOf(shell.projectId);
             const turns = yield* turnRepository
               .listByThreadId({ threadId: ThreadId.make(watch.threadId) })
@@ -1142,7 +1301,12 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
               turnCount: turns.length,
               timestamp: new Date(nowMs).toISOString(),
             });
-            yield* emitBotEventNonBlocking(botEvent);
+            yield* emitBotProbeEvent({
+              botKey,
+              threadId: watch.threadId,
+              event: botEvent,
+              nowMs,
+            });
             continue;
           }
           const project =
@@ -1186,10 +1350,20 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
             }),
           );
         }
-        // Forget probe times of chats no longer watched.
+        // Forget probe times and pending retries of chats no longer watched.
         const live = new Set(state.watches.map((watch) => watch.threadId));
         for (const key of nextProbedAt.keys()) if (!live.has(key)) nextProbedAt.delete(key);
         yield* Ref.set(probedAtRef, nextProbedAt);
+        yield* Ref.update(botRetryDueByThreadRef, (map) => {
+          let pruned: Map<string, number> | null = null;
+          for (const key of map.keys()) {
+            if (!live.has(key)) {
+              if (pruned === null) pruned = new Map(map);
+              pruned.delete(key);
+            }
+          }
+          return pruned ?? map;
+        });
         if (changed) yield* commit(state);
       });
 
@@ -1439,7 +1613,8 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
 
     /**
      * Personal Mac (no cloud boxId): poll the console's pull queue for bot
-     * replies when at least one active bot-handed thread is being watched.
+     * replies while at least one non-archived bot-handed thread exists
+     * (including paused threads at a slower interval so `release` still lands).
      */
     const pollBotRepliesForMac = (nowMs: number) =>
       Effect.gen(function* () {
@@ -1447,17 +1622,25 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
         if (nowMs - lastPull < BOT_PULL_EVERY_MS) return;
         const { token, boxId, computerId } = yield* readBotConsoleIdentity;
         if (boxId !== null || token.length === 0) return;
-        const watches = (yield* Ref.get(stateRef)).watches;
-        let hasActiveBotWatch = false;
-        for (const watch of watches) {
-          if (watch.handed !== true) continue;
-          const shell = yield* shellOf(watch.threadId);
-          if (shell?.handler?.kind === "bot" && shell.handler.pausedByHuman !== true) {
-            hasActiveBotWatch = true;
+        const snapshot = yield* projections.getShellSnapshot().pipe(
+          Effect.orElseSucceed(() => ({
+            threads: [] as ReadonlyArray<OrchestrationThreadShell>,
+          })),
+        );
+        let hasActiveBotThread = false;
+        let hasPausedBotThread = false;
+        for (const thread of snapshot.threads) {
+          if (thread.archivedAt !== null) continue;
+          if (thread.handler?.kind !== "bot") continue;
+          if (thread.handler.pausedByHuman === true) {
+            hasPausedBotThread = true;
+          } else {
+            hasActiveBotThread = true;
             break;
           }
         }
-        if (!hasActiveBotWatch) return;
+        if (!hasActiveBotThread && !hasPausedBotThread) return;
+        if (!hasActiveBotThread && nowMs - lastPull < botPullPausedEveryMs) return;
         yield* Ref.set(lastBotPullAtRef, nowMs);
         yield* Effect.forkScoped(
           pullBotHandedReplies({
