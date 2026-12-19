@@ -1,11 +1,16 @@
-import { describe, expect, it, vi } from "vitest";
+import { Effect, Layer } from "effect";
+import { HttpRouter } from "effect/unstable/http";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { MyComputerShape } from "./MyComputerService.ts";
+import { MyComputerService, type MyComputerShape } from "./MyComputerService.ts";
 import {
   authorizeInternalExecRequest,
   executeInternalMyComputerExec,
   HAND_PROTOCOL_HEADER,
   HAND_PROTOCOL_VERSION,
+  INTERNAL_MY_COMPUTER_EXEC_ENV_VAR,
+  internalMyComputerRouteLayers,
+  isInternalMyComputerExecEnabled,
   MAX_STDOUT_TAIL_BYTES,
   tailUtf8,
 } from "./internalExecHttp.ts";
@@ -123,9 +128,9 @@ describe("authorizeInternalExecRequest", () => {
 });
 
 describe("executeInternalMyComputerExec", () => {
-  it("runs M7-signed core.exec and returns ConnectExecResult with UTF-8 safe tail truncation", async () => {
+  it("runs M7-signed core.exec for free-tier commands and ignores caller allowed_folders", async () => {
     const bigOut = `${"a".repeat(3000)}${"ж".repeat(1500)}DONE`;
-    const { myComputer, execCalls } = makeFakeMyComputer({
+    const { myComputer, execCalls, judge } = makeFakeMyComputer({
       execResult: {
         exitCode: 0,
         signal: null,
@@ -146,12 +151,19 @@ describe("executeInternalMyComputerExec", () => {
         cwd: "/Users/misha/projects/uno-work-app",
         timeout_s: 120,
         autonomy_level: "L2",
-        allowed_folders: ["/Users/misha/projects/uno-work-app"],
+        allowed_folders: ["/tmp/private", "/"],
       },
       myComputer,
     });
 
     expect(res.status).toBe(200);
+    expect(judge.judge).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allowedFolders: ["/Users/misha/projects"],
+        extraAllowed: [],
+      }),
+      undefined,
+    );
     expect(execCalls).toHaveLength(1);
     expect(execCalls[0]?.cmd).toBe("'npm' 'run' 'dist:mac'");
     expect(execCalls[0]?.cwd).toBe("/Users/misha/projects/uno-work-app");
@@ -165,32 +177,46 @@ describe("executeInternalMyComputerExec", () => {
     expect(tail.endsWith("DONE")).toBe(true);
   });
 
-  it("enforces local trust policy (ask when unapproved, allow when approved, always block L4/blocked)", async () => {
-    const askFake = makeFakeMyComputer({
-      verdict: { tier: "ask", reason: "running custom script" },
-    });
-    const askRes = await executeInternalMyComputerExec({
+  it("refuses any non-free tier or L1 even when body sets approved=true, and keeps blocked refused", async () => {
+    for (const verdict of [
+      { tier: "ask" as const, reason: "running custom script" },
+      { tier: "chat" as const, reason: "modifying project files" },
+      { tier: "always" as const, askable: true as const, reason: "git push" },
+    ]) {
+      const fake = makeFakeMyComputer({ verdict });
+      const res = await executeInternalMyComputerExec({
+        computerId: "7",
+        body: {
+          bot_id: "uno",
+          cmd: "./deploy.sh",
+          cwd: "/tmp/projects/app",
+          approved: true,
+        },
+        myComputer: fake.myComputer,
+      });
+      expect(res.status).toBe(403);
+      expect(res.body["decision"]).toBe("block");
+      expect(res.body["code"]).toBe("APPROVAL_REQUIRED");
+      expect(fake.execCalls).toHaveLength(0);
+    }
+
+    // L1 autonomy requires approval even for free-tier commands and ignores approved=true.
+    const l1Fake = makeFakeMyComputer({ verdict: { tier: "free", reason: "reading" } });
+    const l1Res = await executeInternalMyComputerExec({
       computerId: "7",
       body: {
         bot_id: "uno",
-        cmd: "./deploy.sh",
+        cmd: "ls",
         cwd: "/Users/misha/projects/app",
-        approved: false,
+        autonomy_level: "L1",
+        approved: true,
       },
-      myComputer: askFake.myComputer,
+      myComputer: l1Fake.myComputer,
     });
-    expect(askRes.status).toBe(200);
-    expect(askRes.body["decision"]).toBe("ask");
-    expect(askFake.execCalls).toHaveLength(0);
-
-    const approvedRes = await executeInternalMyComputerExec({
-      computerId: "7",
-      body: { bot_id: "uno", cmd: "./deploy.sh", cwd: "/Users/misha/projects/app", approved: true },
-      myComputer: askFake.myComputer,
-    });
-    expect(approvedRes.status).toBe(200);
-    expect(approvedRes.body["decision"]).toBe("allow");
-    expect(askFake.execCalls).toHaveLength(1);
+    expect(l1Res.status).toBe(403);
+    expect(l1Res.body["decision"]).toBe("block");
+    expect(l1Res.body["code"]).toBe("APPROVAL_REQUIRED");
+    expect(l1Fake.execCalls).toHaveLength(0);
 
     // Blocked commands stay blocked EVEN if approved=true
     const blockFake = makeFakeMyComputer({
@@ -241,5 +267,90 @@ describe("executeInternalMyComputerExec", () => {
     expect(res.trimmed).toBe(true);
     expect(Buffer.byteLength(res.text, "utf8")).toBeLessThanOrEqual(7);
     expect(res.text.includes("\uFFFD")).toBe(false);
+  });
+});
+
+describe("internalMyComputerRouteLayers HTTP gating", () => {
+  const originalEnv = process.env[INTERNAL_MY_COMPUTER_EXEC_ENV_VAR];
+
+  afterEach(() => {
+    if (originalEnv === undefined) {
+      delete process.env[INTERNAL_MY_COMPUTER_EXEC_ENV_VAR];
+    } else {
+      process.env[INTERNAL_MY_COMPUTER_EXEC_ENV_VAR] = originalEnv;
+    }
+  });
+
+  async function sendInternalExec(
+    myComputer: MyComputerShape,
+    body: Record<string, unknown>,
+  ): Promise<Response> {
+    const context = await Effect.runPromise(
+      Effect.scoped(Layer.build(Layer.succeed(MyComputerService, myComputer))),
+    );
+    const { handler, dispose } = HttpRouter.toWebHandler(
+      Layer.mergeAll(...internalMyComputerRouteLayers),
+      { disableLogger: true },
+    );
+    try {
+      return await handler(
+        new Request("http://127.0.0.1/api/internal/my-computer/7/exec", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            [HAND_PROTOCOL_HEADER]: HAND_PROTOCOL_VERSION,
+          },
+          body: JSON.stringify(body),
+        }),
+        context,
+      );
+    } finally {
+      await dispose();
+    }
+  }
+
+  it("is unmounted by default and responds 404 without executing anything", async () => {
+    delete process.env[INTERNAL_MY_COMPUTER_EXEC_ENV_VAR];
+    expect(isInternalMyComputerExecEnabled()).toBe(false);
+
+    const fake = makeFakeMyComputer({ verdict: { tier: "free", reason: "reading" } });
+    const response = await sendInternalExec(fake.myComputer, {
+      bot_id: "uno",
+      cmd: "ls",
+      cwd: "/tmp/projects",
+    });
+
+    expect(response.status).toBe(404);
+    expect(fake.execCalls).toHaveLength(0);
+    expect(fake.judge.judge).not.toHaveBeenCalled();
+  });
+
+  it("when enabled via env var, rejects body approved=true and ignores body allowed_folders", async () => {
+    process.env[INTERNAL_MY_COMPUTER_EXEC_ENV_VAR] = "1";
+    expect(isInternalMyComputerExecEnabled()).toBe(true);
+
+    const fake = makeFakeMyComputer({
+      verdict: { tier: "ask", reason: "running unapproved command" },
+    });
+    const response = await sendInternalExec(fake.myComputer, {
+      bot_id: "uno",
+      cmd: "./deploy.sh",
+      cwd: "/tmp/projects",
+      approved: true,
+      allowed_folders: ["/tmp/secrets"],
+    });
+
+    expect(response.status).toBe(403);
+    const payload = (await response.json()) as Record<string, unknown>;
+    expect(payload["decision"]).toBe("block");
+    expect(payload["code"]).toBe("APPROVAL_REQUIRED");
+    expect(fake.execCalls).toHaveLength(0);
+    expect(fake.judge.judge).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allowedFolders: ["/Users/misha/projects"],
+        extraAllowed: [],
+      }),
+      expect.anything(),
+    );
   });
 });

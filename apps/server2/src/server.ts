@@ -871,7 +871,8 @@ export const makeRoutesLayer = Layer.mergeAll(
   ...assistantMoveRouteLayers,
   // Canonical Onboarding metadata-only local scanner (Wave 2 Track 2A).
   ...onboardingRouteLayers,
-  // M7-signed personal Mac Hands exec bridge for fishcode WorkDaemonConnectExecutor (Wave 2B).
+  // M7-signed personal Mac Hands exec bridge — unmounted by default (404),
+  // opt-in only via UNO_WORK_ENABLE_INTERNAL_MY_COMPUTER_EXEC=1.
   ...internalMyComputerRouteLayers,
 ).pipe(
   Layer.provide(browserApiCorsLayer),

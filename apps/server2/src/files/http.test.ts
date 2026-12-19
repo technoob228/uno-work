@@ -39,7 +39,9 @@ const authLayer = Layer.mock(ServerAuth)({
   authenticateHttpRequest: (request) =>
     request.headers[AUTH_HEADER] === "yes"
       ? Effect.succeed({ sessionId: "s", role: "owner" } as unknown as AuthenticatedSession)
-      : Effect.fail(new AuthError({ message: "Unauthorized", status: 401 })),
+      : request.headers[AUTH_HEADER] === "client"
+        ? Effect.succeed({ sessionId: "c", role: "client" } as unknown as AuthenticatedSession)
+        : Effect.fail(new AuthError({ message: "Unauthorized", status: 401 })),
 });
 
 const settingsLayer = Layer.mock(ServerSettingsService)({
@@ -656,6 +658,33 @@ it.layer(NodeServices.layer, { excludeTestServices: true })("files share routes"
 
         // Unauthenticated -> 401.
         assert.equal((yield* request(putUrl(target), { method: "PUT", body: "hi" })).status, 401);
+
+        // Authenticated non-owner (client role) -> 403 before reading body or touching disk.
+        let nonOwnerBodyRead = false;
+        const trackedStream = new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              nonOwnerBodyRead = true;
+              controller.enqueue(new TextEncoder().encode("client overwrite"));
+              controller.close();
+            },
+          },
+          { highWaterMark: 0 },
+        );
+        const nonOwnerRes = yield* request(putUrl(target), {
+          method: "PUT",
+          headers: {
+            [AUTH_HEADER]: "client",
+            "content-length": String(200 * 1024 * 1024),
+          },
+          body: trackedStream,
+          duplex: "half",
+        } as RequestInit);
+        assert.equal(nonOwnerRes.status, 403);
+        const nonOwnerJson = yield* json(nonOwnerRes);
+        assert.equal(nonOwnerJson.error, "Only owner sessions can write files.");
+        assert.isFalse(nonOwnerBodyRead);
+        assert.isFalse(fs.existsSync(target));
 
         // Outside home root -> 403.
         assert.equal(
