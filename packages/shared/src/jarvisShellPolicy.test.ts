@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  hasUnsafeShellChars,
   isReadOnlyShellCommand,
   isSensitiveShellPath,
+  parseReadOnlyShellCommand,
   redactSecrets,
   requiresActionConfirmation,
   shellCommandReadsPrivateFiles,
@@ -170,9 +172,9 @@ describe("isReadOnlyShellCommand", () => {
       ["cat ~/uno-project-other/README.md", project],
       ["cat ~/uno-project/../other/README.md", project],
       ["cat README.md", "~/uno-project/.."],
-      ["cat README.md", "/Users/mikhail"],
+      ["cat README.md", "/Users/example"],
       ["cat README.md", "/etc"],
-      ["cat /private/etc/hosts", "/Users/mikhail/uno-project"],
+      ["cat /private/etc/hosts", "/Users/example/uno-project"],
       ["grep -r KEY ~/uno-project", undefined],
       ["grep -r KEY .", undefined],
       ["rg API_KEY", undefined],
@@ -183,7 +185,7 @@ describe("isReadOnlyShellCommand", () => {
       ["cat config/.env.local", project],
       ["head -n 5 ~/.ssh/id_ed25519", project],
       ["cat /etc/hosts", project],
-      ["tail -n 20 /Users/mikhail/Library/Logs/x.log", project],
+      ["tail -n 20 /Users/example/Library/Logs/x.log", project],
       ["rg token secrets.json", project],
     ] as const) {
       expect(isReadOnlyShellCommand(cmd, cwd), `${cmd} @ ${cwd ?? "home"}`).toBe(false);
@@ -197,6 +199,64 @@ describe("isReadOnlyShellCommand", () => {
     expect(isSensitiveShellPath("~/uno-project-other/a.txt", project)).toBe(true);
     expect(isSensitiveShellPath("apps/web/src", project)).toBe(false);
     expect(shellCommandReadsPrivateFiles("cat ../secret.txt", project)).toBe(true);
+  });
+
+  it("blocks Unicode whitespace, control/format chars, and backslashes in quotes", () => {
+    const project = "~/uno-project";
+    for (const cmd of [
+      "cat\u00a0README.md",
+      "ls\u2003-la",
+      "ls\u3000-la",
+      "\u00a0ls -la",
+      "ls -la\u00a0",
+      "ls\t-la",
+      "cat\u0007 README.md",
+      "cat \u200bREADME.md",
+      "cat \ufeffREADME.md",
+      "cat \u202eREADME.md",
+      'cat "README\\.md"',
+      'cat "a\\\\b"',
+      "cat 'README\\.md'",
+      'rg "foo\\nbar" apps/web',
+    ]) {
+      expect(hasUnsafeShellChars(cmd), cmd).toBe(true);
+      expect(isReadOnlyShellCommand(cmd, project), cmd).toBe(false);
+      expect(
+        requiresActionConfirmation({ type: "run_shell", command: cmd, cwd: project }),
+        cmd,
+      ).toBe(true);
+    }
+    // Normal printable non-ASCII search patterns remain allowed.
+    expect(isReadOnlyShellCommand('rg "Привет мир" apps/web', project)).toBe(true);
+  });
+
+  it("extracts parsed segments and path arguments for desktop realpath verification", () => {
+    const project = "/tmp/example-project";
+    const parsed = parseReadOnlyShellCommand("cat README.md | head -n 5", project);
+    expect(parsed).toEqual([
+      {
+        command: "cat",
+        args: ["README.md"],
+        pathArgs: [{ raw: "README.md", unquoted: true, argIndex: 0 }],
+      },
+      {
+        command: "head",
+        args: ["-n", "5"],
+        pathArgs: [],
+      },
+    ]);
+
+    const gitParsed = parseReadOnlyShellCommand("git -C packages status src/index.ts", project);
+    expect(gitParsed).toEqual([
+      {
+        command: "git",
+        args: ["-C", "packages", "status", "src/index.ts"],
+        pathArgs: [
+          { raw: "packages", unquoted: true, argIndex: 1, changesSegmentCwd: true },
+          { raw: "src/index.ts", unquoted: true, argIndex: 3 },
+        ],
+      },
+    ]);
   });
 
   it("still asks for anything mutating or non-allowlisted", () => {

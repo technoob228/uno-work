@@ -107,15 +107,38 @@ const SAFE_GIT_FORMAT_RE = /^[a-zA-Z0-9%:_.,/@()[\]{} +-]+$/;
 // Shell splitting & tokenization (default-deny on metacharacters)
 // ---------------------------------------------------------------------------
 
+const NON_ASCII_SPACE_OR_FORMAT_RE = /[\p{White_Space}\p{Cf}]/u;
+
+/**
+ * Conservative character guard: reject control characters (including `\0`, `\t`,
+ * `\r`, `\n`, C0/C1 controls), any Unicode whitespace outside ASCII space (`0x20`),
+ * Unicode format/bidi/zero-width characters (`Cf`), and any backslash (`\`) anywhere
+ * — including inside quotes, where zsh and JS parsing rules diverge.
+ */
+export function hasUnsafeShellChars(command: string): boolean {
+  if (command.includes("\\")) return true;
+  for (const ch of command) {
+    const code = ch.codePointAt(0)!;
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
+    if (code !== 0x20 && NON_ASCII_SPACE_OR_FORMAT_RE.test(ch)) return true;
+  }
+  return false;
+}
+
+function trimAsciiSpaces(value: string): string {
+  return value.replace(/^ +| +$/g, "");
+}
+
 /**
  * Splits a shell line strictly on single pipes (`|`).
  * Rejects redirections (`>`, `<`), command/variable substitutions (`$(`, `` ` ``,
  * `${`, `$VAR`), command chaining (`;`, `&&`, `||`, `&`), subshells/groups
- * (`(`, `)`, `{`, `}`), newlines, NUL bytes, and unclosed quotes.
+ * (`(`, `)`, `{`, `}`), backslashes, control chars, Unicode whitespace, and unclosed quotes.
  */
 function splitSafeShellSegments(command: string): string[] | null {
-  const trimmed = command.trim();
-  if (!trimmed || trimmed.length > 600 || trimmed.includes("\0") || /[\r\n]/.test(trimmed)) {
+  if (hasUnsafeShellChars(command)) return null;
+  const trimmed = trimAsciiSpaces(command);
+  if (!trimmed || trimmed.length > 600) {
     return null;
   }
   const segments: string[] = [];
@@ -127,12 +150,6 @@ function splitSafeShellSegments(command: string): string[] | null {
     if (quote === "'") {
       if (ch === "'") quote = null;
       current += ch;
-      continue;
-    }
-    if (ch === "\\" && next) {
-      if (quote === null) return null;
-      current += ch + next;
-      i += 1;
       continue;
     }
     if (quote === '"') {
@@ -157,7 +174,6 @@ function splitSafeShellSegments(command: string): string[] | null {
       ch === "{" ||
       ch === "}" ||
       ch === "&" ||
-      ch === "\\" ||
       (ch === "$" && next && /[({A-Za-z0-9_@*#?$!-]/.test(next))
     ) {
       return null;
@@ -165,7 +181,7 @@ function splitSafeShellSegments(command: string): string[] | null {
     if (ch === "|") {
       // `||` is conditional chaining, not a pipe.
       if (next === "|") return null;
-      const piece = current.trim();
+      const piece = trimAsciiSpaces(current);
       if (!piece) return null;
       segments.push(piece);
       current = "";
@@ -174,29 +190,29 @@ function splitSafeShellSegments(command: string): string[] | null {
     current += ch;
   }
   if (quote !== null) return null;
-  const tail = current.trim();
+  const tail = trimAsciiSpaces(current);
   if (!tail) return null;
   segments.push(tail);
   return segments.length <= 6 ? segments : null;
 }
 
-function tokenizeShellSegment(segment: string): string[] | null {
-  const tokens: string[] = [];
+interface ShellToken {
+  readonly value: string;
+  readonly quoted: boolean;
+}
+
+function tokenizeShellSegment(segment: string): ShellToken[] | null {
+  if (hasUnsafeShellChars(segment)) return null;
+  const tokens: ShellToken[] = [];
   let current = "";
   let quote: "'" | '"' | null = null;
   let hasToken = false;
+  let quoted = false;
   for (let i = 0; i < segment.length; i += 1) {
     const ch = segment[i]!;
-    const next = segment[i + 1] ?? "";
     if (quote === "'") {
       if (ch === "'") quote = null;
       else current += ch;
-      continue;
-    }
-    if (ch === "\\" && next && quote === '"') {
-      current += next;
-      hasToken = true;
-      i += 1;
       continue;
     }
     if (quote === '"') {
@@ -207,13 +223,15 @@ function tokenizeShellSegment(segment: string): string[] | null {
     if (ch === "'" || ch === '"') {
       quote = ch;
       hasToken = true;
+      quoted = true;
       continue;
     }
-    if (/\s/.test(ch)) {
+    if (ch === " ") {
       if (hasToken) {
-        tokens.push(current);
+        tokens.push({ value: current, quoted });
         current = "";
         hasToken = false;
+        quoted = false;
       }
       continue;
     }
@@ -221,7 +239,7 @@ function tokenizeShellSegment(segment: string): string[] | null {
     hasToken = true;
   }
   if (quote !== null) return null;
-  if (hasToken) tokens.push(current);
+  if (hasToken) tokens.push({ value: current, quoted });
   return tokens.length > 0 ? tokens : null;
 }
 
@@ -298,6 +316,24 @@ function normalizeProjectCwd(cwd: string | undefined): { prefix: "~" | "/"; path
   const canonical = prefix === "~" ? `~/${segments.join("/")}` : `/${segments.join("/")}`;
   if (SENSITIVE_NAME_RE.test(canonical)) return null;
   return { prefix, path: canonical };
+}
+
+/** True if `cwd` lexically looks like a valid project folder (not home, system, or sensitive). */
+export function isSafeProjectCwd(cwd: string | undefined): boolean {
+  return normalizeProjectCwd(cwd) !== null;
+}
+
+export interface SafeShellPathArg {
+  readonly raw: string;
+  readonly unquoted: boolean;
+  readonly argIndex: number;
+  readonly changesSegmentCwd?: boolean;
+}
+
+export interface ParsedReadOnlyShellSegment {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly pathArgs: readonly SafeShellPathArg[];
 }
 
 /**
@@ -409,6 +445,8 @@ interface ParsedArgs {
   readonly flags: ReadonlySet<string>;
   readonly flagValues: ReadonlyMap<string, string[]>;
   readonly positionals: readonly string[];
+  /** Index of each positional inside the `args` array passed to `parseAllowedArgs`. */
+  readonly positionalIndices: readonly number[];
   /** Index inside `positionals` where `--` appeared, or `null` if no `--` was seen. */
   readonly doubleDashIndex: number | null;
 }
@@ -421,6 +459,7 @@ function parseAllowedArgs(
   const flags = new Set<string>();
   const flagValues = new Map<string, string[]>();
   const positionals: string[] = [];
+  const positionalIndices: number[] = [];
   let doubleDashIndex: number | null = null;
   let afterDoubleDash = false;
 
@@ -435,6 +474,7 @@ function parseAllowedArgs(
     const token = args[i]!;
     if (afterDoubleDash) {
       positionals.push(token);
+      positionalIndices.push(i);
       continue;
     }
     if (token === "--") {
@@ -445,6 +485,7 @@ function parseAllowedArgs(
     }
     if (!token.startsWith("-") || token === "-") {
       positionals.push(token);
+      positionalIndices.push(i);
       continue;
     }
 
@@ -516,17 +557,27 @@ function parseAllowedArgs(
     return null;
   }
 
-  return { flags, flagValues, positionals, doubleDashIndex };
+  return { flags, flagValues, positionals, positionalIndices, doubleDashIndex };
 }
 
-function validateProjectPaths(
+function collectProjectPaths(
   paths: readonly string[],
+  indices: readonly number[],
+  argTokens: readonly ShellToken[],
   cwd: string | undefined,
   min: number,
   max: number,
+  out: SafeShellPathArg[],
+  indexOffset = 0,
 ): boolean {
   if (paths.length < min || paths.length > max) return false;
-  return paths.every((p) => resolveSafeProjectPath(p, cwd) !== null);
+  for (let i = 0; i < paths.length; i += 1) {
+    const raw = paths[i]!;
+    if (resolveSafeProjectPath(raw, cwd) === null) return false;
+    const argIndex = indexOffset + indices[i]!;
+    out.push({ raw, unquoted: !argTokens[argIndex]!.quoted, argIndex });
+  }
+  return true;
 }
 
 function isSafeSearchPattern(value: string): boolean {
@@ -1098,15 +1149,27 @@ const GIT_CAT_FILE_SCHEMA: FlagSchema = {
   boolFlags: new Set(["-t", "-s", "-e"]),
 };
 
-function isReadOnlyGitSegment(args: readonly string[], cwd: string | undefined): boolean {
+function isReadOnlyGitSegment(
+  args: readonly string[],
+  argTokens: readonly ShellToken[],
+  cwd: string | undefined,
+  pathArgs: SafeShellPathArg[],
+): boolean {
   let effectiveCwd = cwd;
   let idx = 0;
   while (idx < args.length) {
     const token = args[idx]!;
     if (token === "-C") {
       if (idx + 1 >= args.length) return false;
-      const resolved = resolveSafeProjectPath(args[idx + 1]!, effectiveCwd);
+      const dirArg = args[idx + 1]!;
+      const resolved = resolveSafeProjectPath(dirArg, effectiveCwd);
       if (!resolved) return false;
+      pathArgs.push({
+        raw: dirArg,
+        unquoted: !argTokens[idx + 1]!.quoted,
+        argIndex: idx + 1,
+        changesSegmentCwd: true,
+      });
       effectiveCwd = resolved;
       idx += 2;
       continue;
@@ -1120,7 +1183,10 @@ function isReadOnlyGitSegment(args: readonly string[], cwd: string | undefined):
   }
   const sub = args[idx];
   if (!sub) return false;
-  const rest = args.slice(idx + 1);
+  const restOffset = idx + 1;
+  const rest = args.slice(restOffset);
+  const addPaths = (p: readonly string[], pi: readonly number[], min: number, max: number) =>
+    collectProjectPaths(p, pi, argTokens, effectiveCwd, min, max, pathArgs, restOffset);
 
   switch (sub) {
     case "status": {
@@ -1128,7 +1194,7 @@ function isReadOnlyGitSegment(args: readonly string[], cwd: string | undefined):
       if (!parsed) return false;
       return parsed.positionals.length === 0
         ? true
-        : validateProjectPaths(parsed.positionals, effectiveCwd, 1, 5);
+        : addPaths(parsed.positionals, parsed.positionalIndices, 1, 5);
     }
     case "diff": {
       const parsed = parseAllowedArgs(rest, GIT_DIFF_SCHEMA, effectiveCwd);
@@ -1137,7 +1203,9 @@ function isReadOnlyGitSegment(args: readonly string[], cwd: string | undefined):
       const refs = parsed.positionals.slice(0, splitAt);
       const paths = parsed.positionals.slice(splitAt);
       if (refs.length > 2 || !refs.every((r) => isSafeGitRef(r))) return false;
-      return paths.length === 0 ? true : validateProjectPaths(paths, effectiveCwd, 1, 5);
+      return paths.length === 0
+        ? true
+        : addPaths(paths, parsed.positionalIndices.slice(splitAt), 1, 5);
     }
     case "log": {
       const parsed = parseAllowedArgs(rest, GIT_LOG_SCHEMA, effectiveCwd);
@@ -1146,7 +1214,9 @@ function isReadOnlyGitSegment(args: readonly string[], cwd: string | undefined):
       const refs = parsed.positionals.slice(0, splitAt);
       const paths = parsed.positionals.slice(splitAt);
       if (refs.length > 2 || !refs.every((r) => isSafeGitRef(r))) return false;
-      return paths.length === 0 ? true : validateProjectPaths(paths, effectiveCwd, 1, 5);
+      return paths.length === 0
+        ? true
+        : addPaths(paths, parsed.positionalIndices.slice(splitAt), 1, 5);
     }
     case "show": {
       const parsed = parseAllowedArgs(rest, GIT_SHOW_SCHEMA, effectiveCwd);
@@ -1157,7 +1227,9 @@ function isReadOnlyGitSegment(args: readonly string[], cwd: string | undefined):
       if (targets.length > 2 || !targets.every((t) => isSafeGitShowTarget(t, effectiveCwd))) {
         return false;
       }
-      return paths.length === 0 ? true : validateProjectPaths(paths, effectiveCwd, 1, 5);
+      return paths.length === 0
+        ? true
+        : addPaths(paths, parsed.positionalIndices.slice(splitAt), 1, 5);
     }
     case "branch": {
       const parsed = parseAllowedArgs(rest, GIT_BRANCH_SCHEMA, effectiveCwd);
@@ -1179,7 +1251,7 @@ function isReadOnlyGitSegment(args: readonly string[], cwd: string | undefined):
       if (!parsed) return false;
       return parsed.positionals.length === 0
         ? true
-        : validateProjectPaths(parsed.positionals, effectiveCwd, 1, 5);
+        : addPaths(parsed.positionals, parsed.positionalIndices, 1, 5);
     }
     case "ls-tree": {
       const parsed = parseAllowedArgs(rest, GIT_LS_TREE_SCHEMA, effectiveCwd);
@@ -1187,18 +1259,18 @@ function isReadOnlyGitSegment(args: readonly string[], cwd: string | undefined):
       if (parsed.positionals.length < 1 || parsed.positionals.length > 5) return false;
       const [treeish, ...paths] = parsed.positionals;
       if (!isSafeGitRef(treeish!)) return false;
-      return paths.length === 0 ? true : validateProjectPaths(paths, effectiveCwd, 1, 4);
+      return paths.length === 0 ? true : addPaths(paths, parsed.positionalIndices.slice(1), 1, 4);
     }
     case "blame": {
       const parsed = parseAllowedArgs(rest, GIT_BLAME_SCHEMA, effectiveCwd);
       if (!parsed) return false;
       if (parsed.positionals.length === 1) {
-        return validateProjectPaths(parsed.positionals, effectiveCwd, 1, 1);
+        return addPaths(parsed.positionals, parsed.positionalIndices, 1, 1);
       }
       if (parsed.positionals.length === 2) {
         return (
           isSafeGitRef(parsed.positionals[0]!) &&
-          resolveSafeProjectPath(parsed.positionals[1]!, effectiveCwd) !== null
+          addPaths(parsed.positionals.slice(1), parsed.positionalIndices.slice(1), 1, 1)
         );
       }
       return false;
@@ -1270,14 +1342,20 @@ function isReadOnlyGitSegment(args: readonly string[], cwd: string | undefined):
       const beforeDash = parsed.positionals.slice(0, splitAt);
       const afterDash = parsed.positionals.slice(splitAt);
       let paths: readonly string[];
+      let pathIndices: readonly number[];
       if (hasExpr) {
         if (beforeDash.length > 0) return false;
         paths = afterDash;
+        pathIndices = parsed.positionalIndices.slice(splitAt);
       } else {
         if (beforeDash.length < 1 || !isSafeSearchPattern(beforeDash[0]!)) return false;
         paths = [...beforeDash.slice(1), ...afterDash];
+        pathIndices = [
+          ...parsed.positionalIndices.slice(1, splitAt),
+          ...parsed.positionalIndices.slice(splitAt),
+        ];
       }
-      return paths.length === 0 ? true : validateProjectPaths(paths, effectiveCwd, 1, 5);
+      return paths.length === 0 ? true : addPaths(paths, pathIndices, 1, 5);
     }
     case "cat-file": {
       const parsed = parseAllowedArgs(rest, GIT_CAT_FILE_SCHEMA, effectiveCwd);
@@ -1293,16 +1371,24 @@ function isReadOnlyGitSegment(args: readonly string[], cwd: string | undefined):
   }
 }
 
-function isReadOnlyFindSegment(args: readonly string[], cwd: string | undefined): boolean {
+function isReadOnlyFindSegment(
+  args: readonly string[],
+  argTokens: readonly ShellToken[],
+  cwd: string | undefined,
+  pathArgs: SafeShellPathArg[],
+): boolean {
   if (!normalizeProjectCwd(cwd)) return false;
   let i = 0;
   const paths: string[] = [];
+  const pathIndices: number[] = [];
   while (i < args.length && !args[i]!.startsWith("-") && args[i] !== "!") {
     paths.push(args[i]!);
+    pathIndices.push(i);
     i += 1;
   }
   if (paths.length > 5) return false;
-  if (paths.length > 0 && !validateProjectPaths(paths, cwd, 1, 5)) return false;
+  if (paths.length > 0 && !collectProjectPaths(paths, pathIndices, argTokens, cwd, 1, 5, pathArgs))
+    return false;
 
   const BOOL_PRIMARIES = new Set([
     "-not",
@@ -1509,289 +1595,290 @@ function isReadOnlyGhSegment(args: readonly string[]): boolean {
   return false;
 }
 
-function isReadOnlyShellSegment(
+function parseReadOnlyShellSegment(
   segment: string,
   cwd: string | undefined,
   isFirst: boolean,
-): boolean {
+): ParsedReadOnlyShellSegment | null {
   const tokens = tokenizeShellSegment(segment);
-  if (!tokens || tokens.length === 0) return false;
-  const cmd = tokens[0]!;
-  if (cmd.includes("=") || cmd.includes("/") || !SAFE_COMMAND_NAME_RE.test(cmd)) return false;
-  const args = tokens.slice(1);
-  if (args.some((arg) => SENSITIVE_NAME_RE.test(arg))) return false;
+  if (!tokens || tokens.length === 0) return null;
+  const cmd = tokens[0]!.value;
+  if (cmd.includes("=") || cmd.includes("/") || !SAFE_COMMAND_NAME_RE.test(cmd)) return null;
+  const argTokens = tokens.slice(1);
+  const args = argTokens.map((t) => t.value);
+  if (args.some((arg) => SENSITIVE_NAME_RE.test(arg))) return null;
   const readsStdin = !isFirst;
-
-  if (VERSION_ONLY_RUNTIMES.has(cmd)) {
+  const pathArgs: SafeShellPathArg[] = [];
+  const addPaths = (p: readonly string[], pi: readonly number[], min: number, max: number) =>
+    collectProjectPaths(p, pi, argTokens, cwd, min, max, pathArgs);
+  const noPos = (schema: FlagSchema) => {
+    const p = parseAllowedArgs(args, schema, cwd);
+    return p !== null && p.positionals.length === 0;
+  };
+  const stdinOrPaths = (schema: FlagSchema, max: number) => {
+    const p = parseAllowedArgs(args, schema, cwd);
     return (
-      args.length === 1 &&
-      (args[0] === "-v" || args[0] === "-V" || args[0] === "--version" || args[0] === "version")
+      p !== null &&
+      (p.positionals.length === 0
+        ? readsStdin
+        : addPaths(p.positionals, p.positionalIndices, 1, max))
     );
+  };
+  const optPaths = (schema: FlagSchema, max: number, requireProject = false) => {
+    if (requireProject && !normalizeProjectCwd(cwd)) return false;
+    const p = parseAllowedArgs(args, schema, cwd);
+    return (
+      p !== null &&
+      (p.positionals.length === 0 || addPaths(p.positionals, p.positionalIndices, 1, max))
+    );
+  };
+
+  let ok = false;
+  if (VERSION_ONLY_RUNTIMES.has(cmd)) {
+    ok =
+      args.length === 1 &&
+      (args[0] === "-v" || args[0] === "-V" || args[0] === "--version" || args[0] === "version");
+    return ok ? { command: cmd, args, pathArgs } : null;
   }
 
   switch (cmd) {
     case "git":
-      return isReadOnlyGitSegment(args, cwd);
+      ok = isReadOnlyGitSegment(args, argTokens, cwd, pathArgs);
+      break;
     case "find":
-      return isReadOnlyFindSegment(args, cwd);
+      ok = isReadOnlyFindSegment(args, argTokens, cwd, pathArgs);
+      break;
     case "curl":
-      return isReadOnlyCurlSegment(args);
+      ok = isReadOnlyCurlSegment(args);
+      break;
     case "lsof":
-      return isReadOnlyLsofSegment(args);
+      ok = isReadOnlyLsofSegment(args);
+      break;
     case "brew":
-      return isReadOnlyBrewSegment(args);
+      ok = isReadOnlyBrewSegment(args);
+      break;
     case "gh":
-      return isReadOnlyGhSegment(args);
-
-    case "pwd": {
-      const parsed = parseAllowedArgs(args, PWD_SCHEMA, cwd);
-      return parsed !== null && parsed.positionals.length === 0;
-    }
+      ok = isReadOnlyGhSegment(args);
+      break;
     case "whoami":
     case "uptime":
     case "vm_stat":
     case "cal":
-      return args.length === 0;
-    case "id": {
-      const parsed = parseAllowedArgs(args, ID_SCHEMA, cwd);
-      return parsed !== null && parsed.positionals.length === 0;
-    }
-    case "uname": {
-      const parsed = parseAllowedArgs(args, UNAME_SCHEMA, cwd);
-      return parsed !== null && parsed.positionals.length === 0;
-    }
-    case "sw_vers": {
-      const parsed = parseAllowedArgs(args, SW_VERS_SCHEMA, cwd);
-      return parsed !== null && parsed.positionals.length === 0;
-    }
-    case "hostname": {
-      const parsed = parseAllowedArgs(args, { boolFlags: new Set(["-s", "-f"]) }, cwd);
-      return parsed !== null && parsed.positionals.length === 0;
-    }
+      ok = args.length === 0;
+      break;
+    case "pwd":
+      ok = noPos(PWD_SCHEMA);
+      break;
+    case "id":
+      ok = noPos(ID_SCHEMA);
+      break;
+    case "uname":
+      ok = noPos(UNAME_SCHEMA);
+      break;
+    case "sw_vers":
+      ok = noPos(SW_VERS_SCHEMA);
+      break;
+    case "hostname":
+      ok = noPos({ boolFlags: new Set(["-s", "-f"]) });
+      break;
     case "date": {
       const parsed = parseAllowedArgs(args, DATE_SCHEMA, cwd);
-      if (!parsed) return false;
-      if (parsed.positionals.length === 0) return true;
-      return (
-        parsed.positionals.length === 1 &&
-        /^\+[a-zA-Z0-9%:.,/_ -]{1,64}$/.test(parsed.positionals[0]!)
-      );
+      ok =
+        parsed !== null &&
+        (parsed.positionals.length === 0 ||
+          (parsed.positionals.length === 1 &&
+            /^\+[a-zA-Z0-9%:.,/_ -]{1,64}$/.test(parsed.positionals[0]!)));
+      break;
     }
     case "which": {
       const parsed = parseAllowedArgs(args, WHICH_SCHEMA, cwd);
-      return (
+      ok =
         parsed !== null &&
         parsed.positionals.length >= 1 &&
         parsed.positionals.length <= 5 &&
-        parsed.positionals.every((p) => SAFE_COMMAND_NAME_RE.test(p))
-      );
+        parsed.positionals.every((p) => SAFE_COMMAND_NAME_RE.test(p));
+      break;
     }
     case "ifconfig":
-      return args.length === 0 || (args.length === 1 && SAFE_IFACE_RE.test(args[0]!));
+      ok = args.length === 0 || (args.length === 1 && SAFE_IFACE_RE.test(args[0]!));
+      break;
     case "sysctl": {
       const parsed = parseAllowedArgs(args, { boolFlags: new Set(["-n", "-a"]) }, cwd);
-      if (!parsed) return false;
-      if (parsed.flags.has("-a")) return parsed.positionals.length === 0;
-      return (
-        parsed.positionals.length >= 1 &&
-        parsed.positionals.length <= 5 &&
-        parsed.positionals.every((p) => SAFE_COMMAND_NAME_RE.test(p))
-      );
+      ok =
+        parsed !== null &&
+        (parsed.flags.has("-a")
+          ? parsed.positionals.length === 0
+          : parsed.positionals.length >= 1 &&
+            parsed.positionals.length <= 5 &&
+            parsed.positionals.every((p) => SAFE_COMMAND_NAME_RE.test(p)));
+      break;
     }
     case "ps": {
       const parsed = parseAllowedArgs(args, PS_SCHEMA, cwd);
-      if (!parsed) return false;
-      if (parsed.positionals.length === 0) return true;
-      return parsed.positionals.length === 1 && /^[auxefw]+$/.test(parsed.positionals[0]!);
+      ok =
+        parsed !== null &&
+        (parsed.positionals.length === 0 ||
+          (parsed.positionals.length === 1 && /^[auxefw]+$/.test(parsed.positionals[0]!)));
+      break;
     }
     case "pgrep": {
       const parsed = parseAllowedArgs(args, PGREP_SCHEMA, cwd);
-      return (
+      ok =
         parsed !== null &&
         parsed.positionals.length === 1 &&
-        isSafeSearchPattern(parsed.positionals[0]!)
-      );
+        isSafeSearchPattern(parsed.positionals[0]!);
+      break;
     }
     case "echo": {
       const parsed = parseAllowedArgs(args, ECHO_SCHEMA, cwd);
-      return parsed !== null && parsed.positionals.length <= 20;
+      ok = parsed !== null && parsed.positionals.length <= 20;
+      break;
     }
-    case "df": {
-      const parsed = parseAllowedArgs(args, DF_SCHEMA, cwd);
-      if (!parsed) return false;
-      return parsed.positionals.length === 0
-        ? true
-        : validateProjectPaths(parsed.positionals, cwd, 1, 1);
-    }
-    case "du": {
-      if (!normalizeProjectCwd(cwd)) return false;
-      const parsed = parseAllowedArgs(args, DU_SCHEMA, cwd);
-      if (!parsed) return false;
-      return parsed.positionals.length === 0
-        ? true
-        : validateProjectPaths(parsed.positionals, cwd, 1, 5);
-    }
-    case "ls": {
-      const parsed = parseAllowedArgs(args, LS_SCHEMA, cwd);
-      if (!parsed) return false;
-      return parsed.positionals.length === 0
-        ? true
-        : validateProjectPaths(parsed.positionals, cwd, 1, 5);
-    }
-    case "stat": {
-      const parsed = parseAllowedArgs(args, STAT_SCHEMA, cwd);
-      return parsed !== null && validateProjectPaths(parsed.positionals, cwd, 1, 5);
-    }
-    case "file": {
-      const parsed = parseAllowedArgs(args, FILE_SCHEMA, cwd);
-      return parsed !== null && validateProjectPaths(parsed.positionals, cwd, 1, 5);
-    }
-    case "tree": {
-      if (!normalizeProjectCwd(cwd)) return false;
-      const parsed = parseAllowedArgs(args, TREE_SCHEMA, cwd);
-      if (!parsed) return false;
-      return parsed.positionals.length === 0
-        ? true
-        : validateProjectPaths(parsed.positionals, cwd, 1, 3);
+    case "df":
+      ok = optPaths(DF_SCHEMA, 1);
+      break;
+    case "du":
+      ok = optPaths(DU_SCHEMA, 5, true);
+      break;
+    case "ls":
+      ok = optPaths(LS_SCHEMA, 5);
+      break;
+    case "tree":
+      ok = optPaths(TREE_SCHEMA, 3, true);
+      break;
+    case "stat":
+    case "file":
+    case "md5": {
+      const parsed = parseAllowedArgs(
+        args,
+        cmd === "stat" ? STAT_SCHEMA : cmd === "file" ? FILE_SCHEMA : MD5_SCHEMA,
+        cwd,
+      );
+      ok = parsed !== null && addPaths(parsed.positionals, parsed.positionalIndices, 1, 5);
+      break;
     }
     case "basename":
-      return (
+      ok =
         (args.length === 1 || args.length === 2) &&
-        resolveSafeProjectPath(args[0]!, cwd) !== null &&
-        (args.length === 1 || SAFE_COMMAND_NAME_RE.test(args[1]!))
-      );
+        (args.length === 1 || SAFE_COMMAND_NAME_RE.test(args[1]!)) &&
+        addPaths([args[0]!], [0], 1, 1);
+      break;
     case "dirname":
-      return args.length === 1 && resolveSafeProjectPath(args[0]!, cwd) !== null;
-    case "cat": {
-      const parsed = parseAllowedArgs(args, CAT_SCHEMA, cwd);
-      if (!parsed) return false;
-      return parsed.positionals.length === 0
-        ? readsStdin
-        : validateProjectPaths(parsed.positionals, cwd, 1, 5);
-    }
+      ok = args.length === 1 && addPaths([args[0]!], [0], 1, 1);
+      break;
+    case "cat":
+      ok = stdinOrPaths(CAT_SCHEMA, 5);
+      break;
     case "head":
-    case "tail": {
-      const parsed = parseAllowedArgs(args, HEAD_TAIL_SCHEMA, cwd);
-      if (!parsed) return false;
-      return parsed.positionals.length === 0
-        ? readsStdin
-        : validateProjectPaths(parsed.positionals, cwd, 1, 5);
-    }
-    case "wc": {
-      const parsed = parseAllowedArgs(args, WC_SCHEMA, cwd);
-      if (!parsed) return false;
-      return parsed.positionals.length === 0
-        ? readsStdin
-        : validateProjectPaths(parsed.positionals, cwd, 1, 10);
-    }
-    case "cut": {
-      const parsed = parseAllowedArgs(args, CUT_SCHEMA, cwd);
-      if (!parsed) return false;
-      return parsed.positionals.length === 0
-        ? readsStdin
-        : validateProjectPaths(parsed.positionals, cwd, 1, 5);
-    }
-    case "sort": {
-      const parsed = parseAllowedArgs(args, SORT_SCHEMA, cwd);
-      if (!parsed) return false;
-      return parsed.positionals.length === 0
-        ? readsStdin
-        : validateProjectPaths(parsed.positionals, cwd, 1, 5);
-    }
-    case "uniq": {
+    case "tail":
+      ok = stdinOrPaths(HEAD_TAIL_SCHEMA, 5);
+      break;
+    case "wc":
+      ok = stdinOrPaths(WC_SCHEMA, 10);
+      break;
+    case "cut":
+      ok = stdinOrPaths(CUT_SCHEMA, 5);
+      break;
+    case "sort":
+      ok = stdinOrPaths(SORT_SCHEMA, 5);
+      break;
+    case "uniq":
       // Strictly at most 1 positional argument: `uniq input output` writes `output`!
-      const parsed = parseAllowedArgs(args, UNIQ_SCHEMA, cwd);
-      if (!parsed) return false;
-      return parsed.positionals.length === 0
-        ? readsStdin
-        : validateProjectPaths(parsed.positionals, cwd, 1, 1);
-    }
+      ok = stdinOrPaths(UNIQ_SCHEMA, 1);
+      break;
+    case "shasum":
+      ok = stdinOrPaths(SHASUM_SCHEMA, 5);
+      break;
+    case "sha256sum":
+      ok = stdinOrPaths({ allowDoubleDash: true }, 5);
+      break;
     case "tr": {
-      if (!readsStdin) return false;
-      const parsed = parseAllowedArgs(args, TR_SCHEMA, cwd);
-      return parsed !== null && parsed.positionals.length >= 1 && parsed.positionals.length <= 2;
+      const parsed = readsStdin ? parseAllowedArgs(args, TR_SCHEMA, cwd) : null;
+      ok = parsed !== null && parsed.positionals.length >= 1 && parsed.positionals.length <= 2;
+      break;
     }
     case "grep":
     case "egrep":
     case "fgrep": {
       const parsed = parseAllowedArgs(args, GREP_SCHEMA, cwd);
-      if (!parsed) return false;
+      if (!parsed) return null;
       const hasExpr = parsed.flags.has("-e") || parsed.flags.has("--regexp");
       const recursive =
         parsed.flags.has("-r") || parsed.flags.has("-R") || parsed.flags.has("--recursive");
-      let paths: readonly string[];
-      if (hasExpr) {
-        paths = parsed.positionals;
-      } else {
-        if (parsed.positionals.length < 1 || !isSafeSearchPattern(parsed.positionals[0]!)) {
-          return false;
-        }
-        paths = parsed.positionals.slice(1);
-      }
-      if (paths.length === 0) {
-        if (readsStdin) return true;
-        return recursive && normalizeProjectCwd(cwd) !== null;
-      }
-      return validateProjectPaths(paths, cwd, 1, 5);
+      const paths = hasExpr ? parsed.positionals : parsed.positionals.slice(1);
+      const pathIndices = hasExpr ? parsed.positionalIndices : parsed.positionalIndices.slice(1);
+      if (
+        !hasExpr &&
+        (parsed.positionals.length < 1 || !isSafeSearchPattern(parsed.positionals[0]!))
+      )
+        return null;
+      ok =
+        paths.length === 0
+          ? readsStdin || (recursive && normalizeProjectCwd(cwd) !== null)
+          : addPaths(paths, pathIndices, 1, 5);
+      break;
     }
     case "rg": {
       const parsed = parseAllowedArgs(args, RG_SCHEMA, cwd);
-      if (!parsed) return false;
+      if (!parsed) return null;
       if (parsed.flags.has("--files")) {
-        if (!normalizeProjectCwd(cwd)) return false;
-        return parsed.positionals.length === 0
-          ? true
-          : validateProjectPaths(parsed.positionals, cwd, 1, 5);
+        ok =
+          normalizeProjectCwd(cwd) !== null &&
+          (parsed.positionals.length === 0 ||
+            addPaths(parsed.positionals, parsed.positionalIndices, 1, 5));
+        break;
       }
       const hasExpr = parsed.flags.has("-e") || parsed.flags.has("--regexp");
-      let paths: readonly string[];
-      if (hasExpr) {
-        paths = parsed.positionals;
-      } else {
-        if (parsed.positionals.length < 1 || !isSafeSearchPattern(parsed.positionals[0]!)) {
-          return false;
-        }
-        paths = parsed.positionals.slice(1);
-      }
-      if (paths.length === 0) {
-        return readsStdin || normalizeProjectCwd(cwd) !== null;
-      }
-      return validateProjectPaths(paths, cwd, 1, 5);
+      const paths = hasExpr ? parsed.positionals : parsed.positionals.slice(1);
+      const pathIndices = hasExpr ? parsed.positionalIndices : parsed.positionalIndices.slice(1);
+      if (
+        !hasExpr &&
+        (parsed.positionals.length < 1 || !isSafeSearchPattern(parsed.positionals[0]!))
+      )
+        return null;
+      ok =
+        paths.length === 0
+          ? readsStdin || normalizeProjectCwd(cwd) !== null
+          : addPaths(paths, pathIndices, 1, 5);
+      break;
     }
     case "jq": {
       const parsed = parseAllowedArgs(args, JQ_SCHEMA, cwd);
-      if (!parsed) return false;
-      if (parsed.positionals.length < 1) return false;
+      if (!parsed || parsed.positionals.length < 1) return null;
       const [filter, ...paths] = parsed.positionals;
-      if (!filter || filter.length > 200 || /\b(?:env|input_filename|inputs?)\b/.test(filter)) {
-        return false;
-      }
-      if (paths.length === 0) {
-        return readsStdin || parsed.flags.has("-n") || parsed.flags.has("--null-input");
-      }
-      return validateProjectPaths(paths, cwd, 1, 5);
-    }
-    case "shasum": {
-      const parsed = parseAllowedArgs(args, SHASUM_SCHEMA, cwd);
-      if (!parsed) return false;
-      return parsed.positionals.length === 0
-        ? readsStdin
-        : validateProjectPaths(parsed.positionals, cwd, 1, 5);
-    }
-    case "sha256sum": {
-      const parsed = parseAllowedArgs(args, { allowDoubleDash: true }, cwd);
-      if (!parsed) return false;
-      return parsed.positionals.length === 0
-        ? readsStdin
-        : validateProjectPaths(parsed.positionals, cwd, 1, 5);
-    }
-    case "md5": {
-      const parsed = parseAllowedArgs(args, MD5_SCHEMA, cwd);
-      return parsed !== null && validateProjectPaths(parsed.positionals, cwd, 1, 5);
+      if (!filter || filter.length > 200 || /\b(?:env|input_filename|inputs?)\b/.test(filter))
+        return null;
+      ok =
+        paths.length === 0
+          ? readsStdin || parsed.flags.has("-n") || parsed.flags.has("--null-input")
+          : addPaths(paths, parsed.positionalIndices.slice(1), 1, 5);
+      break;
     }
     default:
-      return false;
+      return null;
   }
+  return ok ? { command: cmd, args, pathArgs } : null;
+}
+
+/**
+ * Pure lexical parser/validator for strictly read-only commands (no disk access).
+ * Returns the parsed pipeline segments and their path arguments, or `null` if the
+ * command requires user confirmation. Desktop main process runs disk `realpath`
+ * checks on `pathArgs` and executes the returned segments directly without a shell.
+ */
+export function parseReadOnlyShellCommand(
+  command: string,
+  cwd?: string,
+): readonly ParsedReadOnlyShellSegment[] | null {
+  const segments = splitSafeShellSegments(command);
+  if (!segments) return null;
+  const parsed: ParsedReadOnlyShellSegment[] = [];
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = parseReadOnlyShellSegment(segments[i]!, cwd, i === 0);
+    if (!seg) return null;
+    parsed.push(seg);
+  }
+  return parsed;
 }
 
 /**
@@ -1801,9 +1888,7 @@ function isReadOnlyShellSegment(
  * (the desktop default is the home folder).
  */
 export function isReadOnlyShellCommand(command: string, cwd?: string): boolean {
-  const segments = splitSafeShellSegments(command);
-  if (!segments) return false;
-  return segments.every((segment, index) => isReadOnlyShellSegment(segment, cwd, index === 0));
+  return parseReadOnlyShellCommand(command, cwd) !== null;
 }
 
 /**
@@ -1818,8 +1903,8 @@ export function shellCommandReadsPrivateFiles(command: string, cwd?: string): bo
   return segments.some((segment, index) => {
     const tokens = tokenizeShellSegment(segment);
     if (!tokens || tokens.length === 0) return false;
-    const cmd = tokens[0]!;
-    const args = tokens.slice(1);
+    const cmd = tokens[0]!.value;
+    const args = tokens.slice(1).map((t) => t.value);
     if (args.some((arg) => SENSITIVE_NAME_RE.test(arg))) return true;
     if (!CONTENT_READERS.has(cmd)) return false;
     const nonFlags = args.filter((arg) => !arg.startsWith("-"));

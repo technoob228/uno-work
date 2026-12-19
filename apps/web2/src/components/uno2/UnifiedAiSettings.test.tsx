@@ -199,21 +199,21 @@ describe("Settings → AI: one screen, three parts", () => {
       "env-work": {
         serverConfig: {
           providers: [
-            provider("claudeAgent", "misha@getuno.xyz"),
-            provider("antigravity", "misha@gmail.com"),
+            provider("claudeAgent", "user@example.com"),
+            provider("antigravity", "other@example.com"),
           ],
         },
       },
     };
     const html = render(<UnifiedAiSettings />);
     expect(html).toContain("Claude");
-    expect(html).toContain("misha@getuno.xyz");
+    expect(html).toContain("user@example.com");
     expect(html).toContain("Antigravity");
     expect(html).toContain("Ready · Signed in on uno-work");
     expect(html).not.toContain('data-testid="your-ai-empty"');
     // Picked by Uno: the Claude plan works; talking is each bot's own, not here.
     expect(html).not.toContain("Talks to you");
-    expect(html).toContain('aria-label="Does the work: Opus 5.5 · Claude (misha@getuno.xyz)"');
+    expect(html).toContain('aria-label="Does the work: Opus 5.5 · Claude (user@example.com)"');
     // Two plans: one question how to juggle them.
     expect(html).toContain('data-testid="ai-juggle"');
     expect(html).toContain("Best for each job");

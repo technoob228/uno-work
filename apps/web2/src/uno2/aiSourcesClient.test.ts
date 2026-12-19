@@ -340,13 +340,13 @@ describe("describeTokenVmStatus", () => {
 
   it("shows the host's own IP when the service knows it", () => {
     const source = tokenVm({
-      dedicated_ip: " 185.241.62.14 ",
+      dedicated_ip: " 203.0.113.10 ",
       sterile_mode: true,
       execution_sandbox_mode: "remote_cow",
       host_kind: "token_vm",
     });
     expect(describeTokenVmStatus(source, [], BASE_TIME)).toBe(
-      "harness-box · Dedicated IP 185.241.62.14 · Sterile · Remote sandbox",
+      "harness-box · Dedicated IP 203.0.113.10 · Sterile · Remote sandbox",
     );
   });
 
@@ -397,10 +397,10 @@ describe("describeTokenVmStatus", () => {
       "MacBook Pro · Residential IP · Local",
     );
 
-    const byName = makeSource({ kind: "harness_host", computer_id: "mikhails-macbook-air" });
+    const byName = makeSource({ kind: "harness_host", computer_id: "example-macbook-air" });
     expect(sourceHostKind(byName)).toBe("mac");
     expect(describeTokenVmStatus(byName, [], BASE_TIME)).toBe(
-      "mikhails-macbook-air · Residential IP",
+      "example-macbook-air · Residential IP",
     );
 
     // `machine` is not a Mac.
@@ -569,7 +569,7 @@ describe("matchPlanForSource (Settings → AI rows read Home's plan limits)", ()
     account: { id, provider },
     computers: environmentIds.map((environmentId) => ({ environmentId })),
   });
-  const claudeMac = plan("claude:misha@example.com", "claude", ["env-mac"]);
+  const claudeMac = plan("claude:user@example.com", "claude", ["env-mac"]);
   const claudeWork = plan("claude:work@example.com", "claude", ["env-cloud"]);
   const chatgpt = plan("chatgpt:default", "chatgpt", ["env-mac"]);
 
@@ -584,7 +584,7 @@ describe("matchPlanForSource (Settings → AI rows read Home's plan limits)", ()
     const named = makeSource({
       provider: "anthropic",
       kind: "oauth_gateway",
-      account_tag: "misha@example.com",
+      account_tag: "user@example.com",
     });
     expect(matchPlanForSource(named, null, [claudeWork, claudeMac])).toBe(claudeMac);
     const openai = makeSource({ provider: "openai", kind: "oauth_gateway" });

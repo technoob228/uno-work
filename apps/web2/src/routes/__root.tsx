@@ -1,7 +1,11 @@
 import { ScreenRecordingBar } from "../screenRecording/ScreenRecordingBar";
 import { AppCommandRuntime } from "../appCommands/AppCommandRuntime";
 import { DocumentDictationHost } from "../appCommands/DocumentDictationHost";
-import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type ServerLifecycleWelcomePayload,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime";
 import {
   Navigate,
@@ -10,9 +14,10 @@ import {
   type ErrorComponentProps,
   useChildMatches,
   useLocation,
+  useMatches,
   useNavigate,
 } from "@tanstack/react-router";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef } from "react";
 import { QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { APP_DISPLAY_NAME } from "../branding";
@@ -68,7 +73,8 @@ import {
   useServerConfigUpdatedSubscription,
   useServerWelcomeSubscription,
 } from "../rpc/serverState";
-import { useStore } from "../store";
+import { selectEnvironmentState, useStore } from "../store";
+import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { useUiStateStore } from "../uiStateStore";
 import { syncBrowserChromeTheme } from "../hooks/useTheme";
 import {
@@ -87,6 +93,7 @@ import {
   getPrimaryKnownEnvironment,
   resolveInitialServerAuthGateState,
   updatePrimaryEnvironmentDescriptor,
+  usePrimaryEnvironmentId,
 } from "../environments/primary";
 import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
 import { isWebLite } from "../lite/flag";
@@ -100,7 +107,9 @@ import { hasWorkIntent } from "../unoai/workIntent";
 // any redirect drops it (Home opens that CLI's sign-in: HomeAgentSignIn).
 import "../unoai/arrivedAgent";
 import { isStageChannel, setServerUpdateChannel, useIsStageChannel } from "../unoChannel";
-import { uno2QueryKeys } from "../uno2/useUno2Data";
+import { uno2QueryKeys, useFluidBots } from "../uno2/useUno2Data";
+import { resolveBotProjectCwd } from "../mediaCapture/rawMediaRuntime";
+import { useReportSummonProjectRoot } from "../components/uno2/useReportSummonProjectRoot";
 import {
   DESKTOP_ACCOUNT_STATUS_QUERY_KEY,
   DesktopSignInGate,
@@ -379,6 +388,64 @@ function SummonMainWindowBridge() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const pane = useOptionalPreviewPane();
+  const matches = useMatches();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const primaryEnvState = useStore((state) => selectEnvironmentState(state, primaryEnvironmentId));
+
+  const routeTarget = useMemo(() => {
+    for (let i = matches.length - 1; i >= 0; i -= 1) {
+      const match = matches[i];
+      if (!match) continue;
+      const params = match.params as {
+        readonly environmentId?: string;
+        readonly threadId?: string;
+        readonly draftId?: string;
+        readonly botId?: string;
+      };
+      if (match.routeId === "/_chat/$environmentId/$threadId" && params.environmentId && params.threadId) {
+        return {
+          kind: "thread" as const,
+          environmentId: params.environmentId as EnvironmentId,
+          threadId: params.threadId as ThreadId,
+        };
+      }
+      if (match.routeId === "/_chat/draft/$draftId" && params.draftId) {
+        return { kind: "draft" as const, draftId: DraftId.make(params.draftId) };
+      }
+      if (match.routeId.startsWith("/_chat/bots/$botId") && params.botId) {
+        return { kind: "bot" as const, botId: params.botId };
+      }
+    }
+    return null;
+  }, [matches]);
+
+  const draftSession = useComposerDraftStore((store) =>
+    routeTarget?.kind === "draft" ? store.getDraftSession(routeTarget.draftId) : null,
+  );
+  const { bots } = useFluidBots({ enabled: routeTarget?.kind === "bot" });
+
+  const activeLocalProjectRoot = useMemo(() => {
+    if (!primaryEnvironmentId || !routeTarget) return null;
+    if (routeTarget.kind === "thread") {
+      if (routeTarget.environmentId !== primaryEnvironmentId) return null;
+      const shell = primaryEnvState.threadShellById[routeTarget.threadId];
+      return shell ? (primaryEnvState.projectById[shell.projectId]?.cwd ?? null) : null;
+    }
+    if (routeTarget.kind === "draft") {
+      if (!draftSession || draftSession.environmentId !== primaryEnvironmentId) return null;
+      return primaryEnvState.projectById[draftSession.projectId]?.cwd ?? null;
+    }
+    const activeBot = bots.find((bot) => bot.id === routeTarget.botId) ?? null;
+    return resolveBotProjectCwd(
+      activeBot,
+      primaryEnvironmentId,
+      Object.values(primaryEnvState.projectById),
+    );
+  }, [bots, draftSession, primaryEnvState, primaryEnvironmentId, routeTarget]);
+
+  useReportSummonProjectRoot(window.desktopBridge?.summon, activeLocalProjectRoot, {
+    clearOnUnmount: true,
+  });
 
   useEffect(() => {
     const summon = window.desktopBridge?.summon;

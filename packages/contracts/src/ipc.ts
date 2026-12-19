@@ -1137,6 +1137,12 @@ export interface DesktopSummonBridge {
   openPermissionSettings: (kind: DesktopSummonPermissionKind) => Promise<boolean>;
   getFrontmostApp?: () => Promise<DesktopFrontmostAppInfo | null>;
   /**
+   * Reports the human-selected local project folder (Quick Bar bot or main chat).
+   * The desktop main process verifies it exists on disk and belongs to the app's
+   * registered project list; unverified values fail closed to `null`.
+   */
+  setProjectRoot?: (projectRoot: string | null) => Promise<string | null>;
+  /**
    * `userConfirmed` is set only by the pill's Run tap / Enter on the waiting step,
    * never from model output: the main process then skips its own macOS dialog for
    * that one command (it still checks the tap was a real input in the pill).
