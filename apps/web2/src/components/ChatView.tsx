@@ -329,6 +329,14 @@ import {
   useQueuedMessageStore,
 } from "../queuedMessageStore";
 import { QueuedMessagesList } from "./chat/QueuedMessagesList";
+import { SideReplyFeed } from "./chat/SideReplyFeed";
+import { requestSideReply } from "../lib/sideReplyApi";
+import {
+  dispatchMidTurnSideReply,
+  type SideReplyEntry,
+  useSideReplyEntries,
+  useSideReplyStore,
+} from "../lib/sideReplyStore";
 import { selfUpdateBannerItem, useSelfUpdate } from "../selfUpdate/SelfUpdateNotice";
 import { threadDisplayTitle } from "./sidebar/threadDisplayTitle";
 
@@ -3575,13 +3583,41 @@ export default function ChatView(props: ChatViewProps) {
           sendNow: inBackground,
         });
     if (sendPlan.kind === "queue") {
-      useQueuedMessageStore
-        .getState()
-        .enqueue(routeThreadKey, appendQuotesToPrompt(promptForSend.trim(), composerQuotes));
+      const queuedText = appendQuotesToPrompt(promptForSend.trim(), composerQuotes);
       useComposerQuotesStore.getState().take(activeThread.id);
       promptRef.current = "";
       clearComposerDraftContent(composerDraftTarget);
       composerRef.current?.resetCursorState();
+
+      // Side Reply (2.0): when a non-bot chat is actively running, route a
+      // mid-turn message through the fast read-only side model first:
+      // - progress question -> immediate reply (no queue)
+      // - new request / needs tools -> confirm + enqueue into "Up next"
+      // - stop / cancel -> real interrupt (onInterrupt)
+      if (
+        phase === "running" &&
+        !sendPlan.releaseFirst &&
+        isServerThread &&
+        !isAssistantConversation(activeThread)
+      ) {
+        void dispatchMidTurnSideReply({
+          threadKey: routeThreadKey,
+          text: queuedText,
+          request: (message) =>
+            requestSideReply({
+              environmentId,
+              threadId: activeThread.id,
+              message,
+            }),
+          onEnqueue: (text) => {
+            useQueuedMessageStore.getState().enqueue(routeThreadKey, text);
+          },
+          onStop: () => onInterrupt(),
+        });
+        return;
+      }
+
+      useQueuedMessageStore.getState().enqueue(routeThreadKey, queuedText);
       // The chat is free (or paused after a failed turn — this Enter is the
       // person going on): the oldest waiting message goes now, as Send now.
       const oldest = sendPlan.releaseFirst
@@ -4182,6 +4218,20 @@ export default function ChatView(props: ChatViewProps) {
   // "Up next" (S4, upstream cc839c42b1): the first waiting message goes by
   // itself once the agent is done and nothing else needs the person.
   const queuedMessages = useQueuedMessages(routeThreadKey);
+  const sideReplyEntries = useSideReplyEntries(routeThreadKey);
+  const onPassSideReplyToMainWork = useCallback(
+    (entry: SideReplyEntry) => {
+      useQueuedMessageStore.getState().enqueue(routeThreadKey, entry.userText);
+      useSideReplyStore.getState().markPassedToMainWork(routeThreadKey, entry.id);
+    },
+    [routeThreadKey],
+  );
+  const onDismissSideReply = useCallback(
+    (id: string) => {
+      useSideReplyStore.getState().removeEntry(routeThreadKey, id);
+    },
+    [routeThreadKey],
+  );
   const [messagesViewport, setMessagesViewport] = useState<HTMLDivElement | null>(null);
   // A restart stops nothing the person decided: the daemon continues the turn
   // itself, and if it doesn't, what waits in the queue goes on from there.
@@ -5427,6 +5477,11 @@ export default function ChatView(props: ChatViewProps) {
                   jumpTo={pendingForYou.jumpTo}
                   endOfFeed={
                     <>
+                      <SideReplyFeed
+                        entries={sideReplyEntries}
+                        onPassToMainWork={onPassSideReplyToMainWork}
+                        onDismiss={onDismissSideReply}
+                      />
                       <QueuedMessagesList
                         messages={queuedMessages}
                         pause={queuedPause}

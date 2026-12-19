@@ -57,6 +57,7 @@ import { networkRouteLayers } from "./network/http.ts";
 import { NetworkServiceLive } from "./network/NetworkService.ts";
 import { assistantMoveRouteLayers } from "./assistants/assistantMoveHttp.ts";
 import { onboardingRouteLayers } from "./onboarding/http.ts";
+import { sideReplyRouteLayers } from "./sideReply/http.ts";
 import { internalMyComputerRouteLayers } from "./myComputer/internalExecHttp.ts";
 import { AutomationEventLoopLive } from "./automations/eventLoop.ts";
 import { AssistantDraftServiceLive } from "./setupTools/AssistantDraftService.ts";
@@ -871,6 +872,8 @@ export const makeRoutesLayer = Layer.mergeAll(
   ...assistantMoveRouteLayers,
   // Canonical Onboarding metadata-only local scanner (Wave 2 Track 2A).
   ...onboardingRouteLayers,
+  // Side Reply (2.0): fast read-only mid-turn responses across all harnesses.
+  ...sideReplyRouteLayers,
   // M7-signed personal Mac Hands exec bridge — unmounted by default (404),
   // opt-in only via UNO_WORK_ENABLE_INTERNAL_MY_COMPUTER_EXEC=1.
   ...internalMyComputerRouteLayers,
