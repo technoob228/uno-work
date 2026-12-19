@@ -13,6 +13,8 @@ export interface ChatEnvironment {
   readonly claudeConfigDir: string | null;
   readonly codexHome: string | null;
   readonly xdgDataHome: string | null;
+  readonly antigravityDataDir?: string | null;
+  readonly geminiCliHome?: string | null;
   readonly hasSqlite3: boolean;
   readonly hasOpenCode: boolean;
 }
@@ -25,6 +27,13 @@ export interface ChatRoots {
   readonly codexSessions: string;
   readonly codexIndex: string;
   readonly openCodeDb: string;
+}
+
+export interface ExtendedChatRoots extends ChatRoots {
+  /** `${ANTIGRAVITY_DATA_DIR:-~/.gemini/antigravity-cli}`. */
+  readonly antigravityRoot: string;
+  /** `${GEMINI_CLI_HOME:-~}/.gemini/tmp`. */
+  readonly geminiTmp: string;
 }
 
 const separatorOf = (os: ComputerOs) => (os === "windows" ? "\\" : "/");
@@ -59,6 +68,24 @@ export function resolveChatRoots(input: {
   };
 }
 
+export function resolveExtendedChatRoots(input: {
+  readonly os: ComputerOs;
+  readonly home: string;
+  readonly env: ChatEnvironment;
+}): ExtendedChatRoots {
+  const base = resolveChatRoots(input);
+  const { os, home, env } = input;
+  const antigravityRoot =
+    env.antigravityDataDir ?? joinPath(os, home, ".gemini", "antigravity-cli");
+  const geminiBase = env.geminiCliHome ?? home;
+  const geminiTmp = joinPath(os, geminiBase, ".gemini", "tmp");
+  return {
+    ...base,
+    antigravityRoot,
+    geminiTmp,
+  };
+}
+
 /** Prints what the import must know from the person's shell, one `key=value` a line. */
 export function environmentProbe(os: ComputerOs): string {
   if (os === "windows") {
@@ -66,11 +93,13 @@ export function environmentProbe(os: ComputerOs): string {
       '"claude=$env:CLAUDE_CONFIG_DIR"',
       '"codex=$env:CODEX_HOME"',
       '"xdg=$env:XDG_DATA_HOME"',
+      '"antigravity=$env:ANTIGRAVITY_DATA_DIR"',
+      '"gemini=$env:GEMINI_CLI_HOME"',
       '"sqlite3=$((Get-Command sqlite3 -ErrorAction SilentlyContinue).Source)"',
       '"opencode=$((Get-Command opencode -ErrorAction SilentlyContinue).Source)"',
     ].join("; ");
   }
-  return `printf 'claude=%s\\ncodex=%s\\nxdg=%s\\nsqlite3=%s\\nopencode=%s\\n' "\${CLAUDE_CONFIG_DIR:-}" "\${CODEX_HOME:-}" "\${XDG_DATA_HOME:-}" "$(command -v sqlite3 || true)" "$(command -v opencode || true)"`;
+  return `printf 'claude=%s\\ncodex=%s\\nxdg=%s\\nantigravity=%s\\ngemini=%s\\nsqlite3=%s\\nopencode=%s\\n' "\${CLAUDE_CONFIG_DIR:-}" "\${CODEX_HOME:-}" "\${XDG_DATA_HOME:-}" "\${ANTIGRAVITY_DATA_DIR:-}" "\${GEMINI_CLI_HOME:-}" "$(command -v sqlite3 || true)" "$(command -v opencode || true)"`;
 }
 
 export function parseEnvironmentProbe(output: string): ChatEnvironment {
@@ -87,6 +116,8 @@ export function parseEnvironmentProbe(output: string): ChatEnvironment {
     claudeConfigDir: value("claude"),
     codexHome: value("codex"),
     xdgDataHome: value("xdg"),
+    antigravityDataDir: value("antigravity"),
+    geminiCliHome: value("gemini"),
     hasSqlite3: value("sqlite3") !== null,
     hasOpenCode: value("opencode") !== null,
   };
@@ -102,6 +133,14 @@ const CODEX_SESSION_PATH = new RegExp(
   `[\\\\/]sessions[\\\\/]\\d{4}[\\\\/]\\d{2}[\\\\/]\\d{2}[\\\\/]rollout-[^\\\\/]+\\.jsonl(?:\\.zst)?$`,
 );
 const CODEX_INDEX_PATH = /[\\/]session_index\.jsonl$/;
+const ANTIGRAVITY_TRANSCRIPT_PATH = new RegExp(
+  `[\\\\/]brain[\\\\/]${UUID}[\\\\/]\\.system_generated[\\\\/]logs[\\\\/]transcript\\.jsonl$`,
+);
+const ANTIGRAVITY_HISTORY_PATH = /[\\/]antigravity-cli[\\/]history\.jsonl$/;
+const GEMINI_SESSION_PATH = /[\\/]tmp[\\/][^\\/]+[\\/]chats[\\/]session-[A-Za-z0-9._-]+\.json$/;
+const GEMINI_PROJECT_ROOT_PATH = /[\\/]tmp[\\/][^\\/]+[\\/]\.project_root$/;
+const HARD_DENYLIST_SEGMENT =
+  /^(?:auth\.json|\.credentials\.json|transcript_full\.jsonl|config\.toml|settings.*\.json|\.env(?:\..*)?|installation_id)$|credentials|oauth|\.(?:pb|pbtxt|key|pem|p12|pfx)$/i;
 
 /** The session id in a Claude Code file name, or null when it is not a session. */
 export function claudeSessionId(fileName: string): string | null {
@@ -117,14 +156,29 @@ export const isZstdPath = (path: string) => path.endsWith(".zst");
 
 /** Whether the import may read this file at all. */
 export function isChatFilePath(path: string): boolean {
-  if (path.split(/[\\/]/).includes("..")) return false;
+  const segments = path.split(/[\\/]/);
+  if (segments.includes("..")) return false;
+  if (segments.some((segment) => segment.length > 0 && HARD_DENYLIST_SEGMENT.test(segment))) {
+    return false;
+  }
   return (
-    CLAUDE_SESSION_PATH.test(path) || CODEX_SESSION_PATH.test(path) || CODEX_INDEX_PATH.test(path)
+    CLAUDE_SESSION_PATH.test(path) ||
+    CODEX_SESSION_PATH.test(path) ||
+    CODEX_INDEX_PATH.test(path) ||
+    ANTIGRAVITY_TRANSCRIPT_PATH.test(path) ||
+    ANTIGRAVITY_HISTORY_PATH.test(path) ||
+    GEMINI_SESSION_PATH.test(path) ||
+    GEMINI_PROJECT_ROOT_PATH.test(path)
   );
 }
 
 export function isChatSessionPath(path: string): boolean {
-  return isChatFilePath(path) && !CODEX_INDEX_PATH.test(path);
+  return (
+    isChatFilePath(path) &&
+    !CODEX_INDEX_PATH.test(path) &&
+    !ANTIGRAVITY_HISTORY_PATH.test(path) &&
+    !GEMINI_PROJECT_ROOT_PATH.test(path)
+  );
 }
 
 /** A file on this list can't be a session, whatever a path trick makes it look like. */

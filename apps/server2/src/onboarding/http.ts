@@ -28,7 +28,9 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import {
   collectHandoverInventory,
   resolveBooleanField,
+  type CollectHandoverInventoryOptions,
   type HandoverInventoryRequest,
+  type HandoverInventoryResponse,
 } from "./handoverInventory.ts";
 import {
   runOnboardingScan,
@@ -124,6 +126,20 @@ export async function handleOnboardingScanPayload(
   return { status: 200, body: manifest };
 }
 
+export function handleOnboardingInventoryPayload(
+  body: Record<string, unknown>,
+  options: Omit<CollectHandoverInventoryOptions, "request">,
+): Effect.Effect<
+  { readonly status: number; readonly body: HandoverInventoryResponse },
+  never,
+  SqlClient.SqlClient
+> {
+  return collectHandoverInventory({
+    ...options,
+    request: body as HandoverInventoryRequest,
+  }).pipe(Effect.map((inventory) => ({ status: 200, body: inventory })));
+}
+
 class OnboardingScanError extends Data.TaggedError("OnboardingScanError")<{
   readonly message: string;
 }> {}
@@ -188,8 +204,7 @@ export const onboardingInventoryRouteLayer = HttpRouter.add(
     const descriptor = yield* serverEnv.getDescriptor;
     const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
 
-    const inventory = yield* collectHandoverInventory({
-      request: body as HandoverInventoryRequest,
+    const result = yield* handleOnboardingInventoryPayload(body, {
       environmentId: String(descriptor.environmentId),
       computerName: descriptor.label || os.hostname() || "This computer",
       boxId: settings?.uno?.boxId ?? null,
@@ -197,14 +212,16 @@ export const onboardingInventoryRouteLayer = HttpRouter.add(
       listAutomations: () =>
         automationsService.list.pipe(
           Effect.timeoutOption(AUTOMATIONS_LIST_TIMEOUT_MS),
-          Effect.map((result) =>
-            Option.isSome(result) && result.value.available ? result.value.automations : [],
+          Effect.map((listResult) =>
+            Option.isSome(listResult) && listResult.value.available
+              ? listResult.value.automations
+              : [],
           ),
           Effect.catchCause(() => Effect.succeed([])),
         ),
     }).pipe(Effect.provideService(SqlClient.SqlClient, sqlOption.value));
 
-    return json(inventory, 200);
+    return json(result.body, result.status);
   }).pipe(Effect.catchTag("AuthError", respondToAuthError)),
 );
 

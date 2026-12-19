@@ -45,9 +45,13 @@ import {
   parsePortValue,
 } from "../machineApps/appManifest.ts";
 import { resolveManifestDir } from "../machineApps/manifestDir.ts";
-import { scanAntigravitySessionsLocal } from "../myComputer/import/antigravitySessions.ts";
 import { assertChatFilePath } from "../myComputer/import/chatPaths.ts";
-import { scanComputer } from "../myComputer/import/chatScan.ts";
+import { scanAllCliSessions } from "../myComputer/import/chatScan.ts";
+import {
+  detectRunningCliProcesses,
+  isCliSessionActiveInTerminal,
+  type CliProcessProvider,
+} from "../myComputer/import/cliProcessDetector.ts";
 import type { ComputerAccess, ListEntry } from "../myComputer/import/computerAccess.ts";
 import { MyComputerFailure } from "../myComputer/myComputerCore.ts";
 import { parseSettingsBoxId } from "../unoBoxIdentity.ts";
@@ -209,6 +213,8 @@ export interface CollectHandoverInventoryOptions {
   readonly nowMs?: number;
   readonly listAutomations?: () => Effect.Effect<ReadonlyArray<Automation>>;
   readonly skipAntigravitySqlite?: boolean;
+  readonly detectCliProcesses?: CliProcessProvider;
+  readonly scanCliSessions?: typeof scanAllCliSessions;
 }
 
 // ── Constants ──────────────────────────────────────────────────────────
@@ -242,7 +248,6 @@ const MAX_GIT_CONFIG_BYTES = 64 * 1024;
 const MAX_GIT_HEAD_BYTES = 512;
 const MAX_CLI_SESSIONS_PER_PROVIDER = 40;
 const MAX_CLI_TEXT_BYTES = 512;
-const CLI_ACTIVE_TERMINAL_WINDOW_MS = 2 * 60_000;
 const SQL_IN_CHUNK_SIZE = 100;
 
 // ── Normalization & Byte-Budget Helpers ────────────────────────────────
@@ -1074,12 +1079,13 @@ function createLocalReadOnlyComputerAccess(input: {
     // Never executes shell commands — only returns safe env probe variables in-memory
     exec: async () => {
       const lines = [
-        `CLAUDE_CONFIG_DIR=${input.env["CLAUDE_CONFIG_DIR"] ?? ""}`,
-        `CODEX_HOME=${input.env["CODEX_HOME"] ?? ""}`,
-        `XDG_DATA_HOME=${input.env["XDG_DATA_HOME"] ?? ""}`,
-        `LOCALAPPDATA=${input.env["LOCALAPPDATA"] ?? ""}`,
-        "HAS_SQLITE3=0",
-        "HAS_OPENCODE=0",
+        `claude=${input.env["CLAUDE_CONFIG_DIR"] ?? ""}`,
+        `codex=${input.env["CODEX_HOME"] ?? ""}`,
+        `xdg=${input.env["XDG_DATA_HOME"] ?? ""}`,
+        `antigravity=${input.env["ANTIGRAVITY_DATA_DIR"] ?? ""}`,
+        `gemini=${input.env["GEMINI_CLI_HOME"] ?? ""}`,
+        "sqlite3=",
+        "opencode=",
       ];
       return {
         exitCode: 0,
@@ -1175,87 +1181,82 @@ async function readLocalCliSessionsInventory(input: {
   readonly redactor: SecretRedactor;
   readonly getGitRemote: (cwd: string) => Promise<string | null>;
   readonly skipAntigravitySqlite?: boolean;
+  readonly detectCliProcesses?: CliProcessProvider;
+  readonly scanCliSessions?: typeof scanAllCliSessions;
 }): Promise<ReadonlyArray<HandoverInventoryCliSession>> {
-  const cutoffMs = input.nowMs - input.idleDays * DAY_MS;
-  const sessions: Array<HandoverInventoryCliSession> = [];
-
   const access = createLocalReadOnlyComputerAccess({
     homeDir: input.homeDir,
     platform: input.platform,
     env: input.env,
   });
 
-  // 1. Claude + Codex via existing `chatScan.scanComputer`
-  try {
-    const scanResult = await scanComputer({
-      access,
-      known: () => null,
-      onProgress: () => undefined,
-    });
-    for (const toolScan of scanResult.tools) {
-      if (toolScan.tool !== "claude" && toolScan.tool !== "codex") continue;
-      let count = 0;
-      for (const chat of toolScan.chats) {
-        if (count >= MAX_CLI_SESSIONS_PER_PROVIDER) break;
-        const lastActiveMs = parseIsoMs(chat.lastActiveAt);
-        if (lastActiveMs < cutoffMs) continue;
-        const cwd = chat.cwd ?? "";
-        const gitRemote = cwd ? await input.getGitRemote(cwd) : null;
-        const redactedTitle = truncateUtf8Bytes(
-          clampSingleLine(input.redactor.redact(chat.title), MAX_TITLE_CHARS),
-          MAX_CLI_TEXT_BYTES,
-        );
-        sessions.push({
-          provider: toolScan.tool,
-          session_id: chat.sessionId,
-          ...(redactedTitle.length > 0 ? { title: redactedTitle } : {}),
-          cwd,
-          ...(gitRemote ? { git_remote: gitRemote } : {}),
-          started_at: chat.startedAt,
-          last_active_at: chat.lastActiveAt,
-          active_in_terminal:
-            lastActiveMs > 0 && input.nowMs - lastActiveMs < CLI_ACTIVE_TERMINAL_WINDOW_MS,
-        });
-        count += 1;
-      }
-    }
-  } catch {
-    // Non-fatal: partial CLI scan must never break inventory
-  }
+  const detectProcesses =
+    input.detectCliProcesses ?? (() => detectRunningCliProcesses({ platform: input.platform }));
+  const runCliScan = input.scanCliSessions ?? scanAllCliSessions;
 
-  // 2. Antigravity via existing `scanAntigravitySessionsLocal`
-  try {
-    const agResult = await scanAntigravitySessionsLocal({
+  const [scanned, runningProcesses] = await Promise.all([
+    runCliScan({
+      access,
       homeDir: input.homeDir,
       env: input.env,
       maxDays: input.idleDays,
+      maxPerProvider: MAX_CLI_SESSIONS_PER_PROVIDER,
       nowMs: input.nowMs,
+      redactor: input.redactor,
       ...(input.skipAntigravitySqlite !== undefined
-        ? { skipSqlite: input.skipAntigravitySqlite }
+        ? { skipAntigravitySqlite: input.skipAntigravitySqlite }
         : {}),
+    }).catch(() => []),
+    detectProcesses().catch(() => []),
+  ]);
+
+  const sessions: Array<HandoverInventoryCliSession> = [];
+  for (const item of scanned) {
+    const lastActiveMs = parseIsoMs(item.lastActiveAt);
+    const cwd = item.cwd ?? "";
+    const gitRemote = cwd ? await input.getGitRemote(cwd) : null;
+    const redactedTitle = truncateUtf8Bytes(
+      clampSingleLine(input.redactor.redact(item.title), MAX_TITLE_CHARS),
+      MAX_CLI_TEXT_BYTES,
+    );
+    const redactedFirstUser =
+      item.firstUserMessage && item.firstUserMessage.trim().length > 0
+        ? truncateUtf8Bytes(
+            input.redactor.redact(safePreRedact(item.firstUserMessage)).trim(),
+            MAX_CLI_TEXT_BYTES,
+          )
+        : "";
+    const redactedLastAssistant =
+      item.lastAssistantMessage && item.lastAssistantMessage.trim().length > 0
+        ? truncateUtf8Bytes(
+            input.redactor.redact(safePreRedact(item.lastAssistantMessage)).trim(),
+            MAX_CLI_TEXT_BYTES,
+          )
+        : "";
+
+    const activeInTerminal = isCliSessionActiveInTerminal({
+      provider: item.provider,
+      cwd,
+      fileMtimeMs: item.fileMtimeMs,
+      lastActiveAtMs: lastActiveMs,
+      nowMs: input.nowMs,
+      runningProcesses,
     });
-    for (const ag of agResult.sessions.slice(0, MAX_CLI_SESSIONS_PER_PROVIDER)) {
-      const lastActiveMs = parseIsoMs(ag.lastActiveAt);
-      if (lastActiveMs < cutoffMs) continue;
-      const cwd = ag.cwd ?? "";
-      const gitRemote = cwd ? await input.getGitRemote(cwd) : null;
-      const redactedTitle = truncateUtf8Bytes(
-        clampSingleLine(input.redactor.redact(ag.title), MAX_TITLE_CHARS),
-        MAX_CLI_TEXT_BYTES,
-      );
-      sessions.push({
-        provider: "antigravity",
-        session_id: ag.sessionId,
-        ...(redactedTitle.length > 0 ? { title: redactedTitle } : {}),
-        cwd,
-        ...(gitRemote ? { git_remote: gitRemote } : {}),
-        last_active_at: ag.lastActiveAt,
-        active_in_terminal:
-          lastActiveMs > 0 && input.nowMs - lastActiveMs < CLI_ACTIVE_TERMINAL_WINDOW_MS,
-      });
-    }
-  } catch {
-    // Non-fatal
+
+    sessions.push({
+      provider: item.provider,
+      session_id: item.sessionId,
+      ...(redactedTitle.length > 0 ? { title: redactedTitle } : {}),
+      cwd,
+      ...(gitRemote ? { git_remote: gitRemote } : {}),
+      ...(redactedFirstUser.length > 0 ? { first_user_message: redactedFirstUser } : {}),
+      ...(redactedLastAssistant.length > 0
+        ? { last_assistant_message: redactedLastAssistant }
+        : {}),
+      started_at: item.startedAt,
+      last_active_at: item.lastActiveAt,
+      active_in_terminal: activeInTerminal,
+    });
   }
 
   return sessions;
@@ -1839,6 +1840,12 @@ export const collectHandoverInventory = (
             getGitRemote: async (cwd) => (await getGitInfo(cwd)).gitRemote,
             ...(options.skipAntigravitySqlite !== undefined
               ? { skipAntigravitySqlite: options.skipAntigravitySqlite }
+              : {}),
+            ...(options.detectCliProcesses !== undefined
+              ? { detectCliProcesses: options.detectCliProcesses }
+              : {}),
+            ...(options.scanCliSessions !== undefined
+              ? { scanCliSessions: options.scanCliSessions }
               : {}),
           }),
         )

@@ -122,6 +122,26 @@ export function peekCodexSession(peek: SessionPeek): PeekResult {
   };
 }
 
+/** Extracts first user message and last assistant message from a peeked Codex session. */
+export function extractCodexExcerpts(peek: SessionPeek): {
+  readonly firstUserMessage: string | null;
+  readonly lastAssistantMessage: string | null;
+} {
+  const rows = [...headRows(peek), ...tailRows(peek)];
+  const turns = rows
+    .map((row) => responseTurn(row) ?? eventTurn(row))
+    .filter((turn): turn is Turn => turn !== null);
+  const firstUser = turns.find((turn) => turn.role === "user")?.text ?? null;
+  let lastAssistant: string | null = null;
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    if (turns[i]!.role === "assistant") {
+      lastAssistant = turns[i]!.text;
+      break;
+    }
+  }
+  return { firstUserMessage: firstUser, lastAssistantMessage: lastAssistant };
+}
+
 /** `session_index.jsonl`: names the person gave threads, latest line wins. */
 export function parseCodexIndex(fileText: string): ReadonlyMap<string, string> {
   const names = new Map<string, string>();

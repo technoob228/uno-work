@@ -6,8 +6,9 @@ import { it } from "@effect/vitest";
 import type { Automation } from "@t3tools/contracts";
 import { Effect } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
-import { afterEach, describe, expect } from "vitest";
+import { afterEach, describe, expect, vi } from "vitest";
 
+import { scanAllCliSessions } from "../myComputer/import/chatScan.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as NodeSqliteClient from "../persistence/NodeSqliteClient.ts";
 import {
@@ -21,6 +22,7 @@ import {
   utf8ByteLength,
 } from "./handoverInventory.ts";
 import {
+  handleOnboardingInventoryPayload,
   handleOnboardingScanPayload,
   ONBOARDING_INVENTORY_PATH,
   ONBOARDING_SCAN_PATH,
@@ -35,6 +37,7 @@ const DAY_MS = 86_400_000;
 const tempDirs: Array<string> = [];
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
     await fsp.rm(dir, { recursive: true, force: true });
@@ -1164,6 +1167,332 @@ sqliteLayer("collectHandoverInventory (X1 read-only)", (it) => {
         });
         expect(withCliAlias.cli_sessions[0]!.title).not.toContain("ghp_secretToken");
         expect(withCliAlias.audit.cli_sessions_count).toBe(1);
+      }),
+  );
+
+  it.effect(
+    "X7: scans all 4 CLI formats (claude, codex, antigravity, gemini), enforces hard denylist, redacts secrets, detects active_in_terminal, and skips all CLI reads when include_cli_history is false",
+    () =>
+      Effect.gen(function* () {
+        yield* resetTables;
+        const fakeHome = yield* Effect.promise(() => makeTempDir("x7-all4cli-home-"));
+        const claudeRepo = path.join(fakeHome, "projects", "alpha-claude");
+        const codexRepo = path.join(fakeHome, "projects", "beta-codex");
+        const agRepo = path.join(fakeHome, "projects", "gamma-ag");
+        const geminiRepo = path.join(fakeHome, "projects", "delta-gemini");
+
+        const claudeUuid = "11111111-2222-4333-8444-555555555555";
+        const codexUuid = "22222222-3333-4444-8555-666666666666";
+        const agUuid = "33333333-4444-4555-8666-777777777777";
+        const geminiSessionId = "gem-session-x7";
+
+        const denylistFiles: Array<string> = [];
+
+        yield* Effect.promise(async () => {
+          // Git repos with sanitized remotes
+          for (const [repo, remote] of [
+            [
+              claudeRepo,
+              "https://ghp_1234567890abcdefghijklmnopqrstuvwx@github.com/uno-hq/alpha.git",
+            ],
+            [codexRepo, "git@github.com:uno-hq/beta.git"],
+            [agRepo, "https://github.com/uno-hq/gamma.git"],
+            [geminiRepo, "git@github.com:uno-hq/delta.git"],
+          ] as const) {
+            await fsp.mkdir(path.join(repo, ".git"), { recursive: true });
+            await fsp.writeFile(
+              path.join(repo, ".git", "config"),
+              `[remote "origin"]\n\turl = ${remote}\n`,
+            );
+          }
+
+          // 1. Claude session (ACTIVE via mtime < 2m: 30s ago)
+          const claudeDir = path.join(fakeHome, ".claude", "projects", "-alpha");
+          await fsp.mkdir(claudeDir, { recursive: true });
+          const claudeFile = path.join(claudeDir, `${claudeUuid}.jsonl`);
+          await fsp.writeFile(
+            claudeFile,
+            [
+              JSON.stringify({
+                type: "user",
+                sessionId: claudeUuid,
+                uuid: "c-u1",
+                cwd: claudeRepo,
+                timestamp: isoAgo(0, 60),
+                message: {
+                  role: "user",
+                  content: "Fix Claude billing with sk-ant-api03-secretvalue1234567890abcdef",
+                },
+              }),
+              JSON.stringify({
+                type: "assistant",
+                sessionId: claudeUuid,
+                uuid: "c-a1",
+                cwd: claudeRepo,
+                timestamp: isoAgo(0, 30),
+                message: {
+                  id: "msg-c1",
+                  role: "assistant",
+                  content: [{ type: "text", text: "Patched Claude billing handler." }],
+                },
+              }),
+            ].join("\n") + "\n",
+          );
+          const claudeMtime = new Date(NOW_MS - 30_000);
+          await fsp.utimes(claudeFile, claudeMtime, claudeMtime);
+
+          // 2. Codex session (STOPPED: 2 days ago, no matching process)
+          const codexDayDir = path.join(fakeHome, ".codex", "sessions", "2026", "12", "17");
+          await fsp.mkdir(codexDayDir, { recursive: true });
+          const codexFile = path.join(
+            codexDayDir,
+            `rollout-2026-12-17T10-00-00-${codexUuid}.jsonl`,
+          );
+          await fsp.writeFile(
+            codexFile,
+            [
+              JSON.stringify({
+                timestamp: isoAgo(2, 120),
+                type: "session_meta",
+                payload: { id: codexUuid, cwd: codexRepo, timestamp: isoAgo(2, 120) },
+              }),
+              JSON.stringify({
+                timestamp: isoAgo(2, 60),
+                type: "response_item",
+                payload: {
+                  type: "message",
+                  role: "user",
+                  content: [
+                    {
+                      type: "input_text",
+                      text: "Write Codex tests with ghp_codexSecret1234567890abcdef",
+                    },
+                  ],
+                },
+              }),
+              JSON.stringify({
+                timestamp: isoAgo(2),
+                type: "response_item",
+                payload: {
+                  type: "message",
+                  role: "assistant",
+                  content: [{ type: "output_text", text: "Codex unit tests added." }],
+                },
+              }),
+            ].join("\n") + "\n",
+          );
+          const codexMtime = new Date(NOW_MS - 2 * DAY_MS);
+          await fsp.utimes(codexFile, codexMtime, codexMtime);
+
+          // 3. Antigravity session (STOPPED: 3 days ago, no matching process)
+          const agLogsDir = path.join(
+            fakeHome,
+            ".gemini",
+            "antigravity-cli",
+            "brain",
+            agUuid,
+            ".system_generated",
+            "logs",
+          );
+          await fsp.mkdir(agLogsDir, { recursive: true });
+          const agFile = path.join(agLogsDir, "transcript.jsonl");
+          await fsp.writeFile(
+            agFile,
+            [
+              JSON.stringify({
+                step_index: 0,
+                type: "USER_INPUT",
+                created_at: isoAgo(3, 120),
+                workspace_uri: `file://${agRepo}`,
+                content:
+                  "<USER_REQUEST>Design handover plan with Bearer agSecretBearerToken1234567890</USER_REQUEST>",
+              }),
+              JSON.stringify({
+                step_index: 1,
+                type: "PLANNER_RESPONSE",
+                created_at: isoAgo(3),
+                content: "Handover architecture drafted.",
+              }),
+            ].join("\n") + "\n",
+          );
+          const agMtime = new Date(NOW_MS - 3 * DAY_MS);
+          await fsp.utimes(agFile, agMtime, agMtime);
+
+          // 4. Gemini CLI session (ACTIVE via mock live process with matching cwd, even though mtime is 4 days old!)
+          const geminiHashDir = path.join(fakeHome, ".gemini", "tmp", "hashdelta");
+          const geminiChatsDir = path.join(geminiHashDir, "chats");
+          await fsp.mkdir(geminiChatsDir, { recursive: true });
+          await fsp.writeFile(path.join(geminiHashDir, ".project_root"), `${geminiRepo}\n`);
+          const geminiFile = path.join(geminiChatsDir, "session-2026-12-15T10-00-delta.json");
+          await fsp.writeFile(
+            geminiFile,
+            JSON.stringify({
+              sessionId: geminiSessionId,
+              startTime: isoAgo(4, 180),
+              lastUpdated: isoAgo(4),
+              messages: [
+                {
+                  type: "user",
+                  content: "Audit Gemini CLI auth with AIzaSyD1234567890abcdefghijklmnopqrstuv",
+                },
+                {
+                  type: "gemini",
+                  content: "Gemini CLI audit finished cleanly.",
+                },
+              ],
+            }),
+          );
+          const geminiMtime = new Date(NOW_MS - 4 * DAY_MS);
+          await fsp.utimes(geminiFile, geminiMtime, geminiMtime);
+
+          // Hard-denylist sibling files across all 4 CLI folders — must NEVER be read
+          denylistFiles.push(
+            path.join(fakeHome, ".claude", ".credentials.json"),
+            path.join(fakeHome, ".claude", "settings.json"),
+            path.join(fakeHome, ".codex", "auth.json"),
+            path.join(fakeHome, ".codex", "config.toml"),
+            path.join(fakeHome, ".gemini", "oauth.json"),
+            path.join(fakeHome, ".gemini", "foo.pb"),
+            path.join(fakeHome, ".gemini", ".env"),
+            path.join(agLogsDir, "transcript_full.jsonl"),
+            path.join(geminiChatsDir, "auth.json"),
+            path.join(geminiChatsDir, ".credentials.json"),
+            path.join(geminiChatsDir, "oauth.json"),
+            path.join(geminiChatsDir, "foo.pb"),
+            path.join(geminiChatsDir, ".env"),
+            path.join(geminiChatsDir, "secret.key"),
+            path.join(geminiChatsDir, "cert.pem"),
+          );
+          for (const forbidden of denylistFiles) {
+            await fsp.writeFile(forbidden, `HARD_DENYLIST_CANARY_${path.basename(forbidden)}`);
+            await fsp.chmod(forbidden, 0o000);
+          }
+        });
+
+        const scanCliSpy = vi.fn(scanAllCliSessions);
+        const detectMock = vi.fn(async () => [
+          { provider: "gemini" as const, cwd: geminiRepo, pid: 4242 },
+        ]);
+
+        // A) POST /api/manager/onboarding/inventory with include_cli_history: false
+        //    -> cli_sessions MUST be [], CLI scanner & process detector NEVER invoked!
+        const disabledRes = yield* handleOnboardingInventoryPayload(
+          { include_cli_history: false },
+          {
+            homeDir: fakeHome,
+            manifestDir: path.join(fakeHome, ".uno", "apps"),
+            env: {},
+            nowMs: NOW_MS,
+            skipAntigravitySqlite: true,
+            detectCliProcesses: detectMock,
+            scanCliSessions: scanCliSpy,
+          },
+        );
+        expect(disabledRes.status).toBe(200);
+        expect(disabledRes.body.cli_sessions).toEqual([]);
+        expect(disabledRes.body.audit.cli_sessions_count).toBe(0);
+        expect(detectMock).not.toHaveBeenCalled();
+        expect(scanCliSpy).not.toHaveBeenCalled();
+
+        // B) POST /api/manager/onboarding/inventory with include_cli_history: true
+        //    -> All 4 CLIs returned, excerpts extracted, git_remote resolved, secrets redacted,
+        //       active_in_terminal evaluated by mtime < 2m AND mock process cwd, denylist NEVER read!
+        const enabledRes = yield* handleOnboardingInventoryPayload(
+          { include_cli_history: true },
+          {
+            homeDir: fakeHome,
+            manifestDir: path.join(fakeHome, ".uno", "apps"),
+            env: {},
+            nowMs: NOW_MS,
+            skipAntigravitySqlite: true,
+            detectCliProcesses: detectMock,
+            scanCliSessions: scanCliSpy,
+          },
+        );
+        expect(enabledRes.status).toBe(200);
+        expect(detectMock).toHaveBeenCalledTimes(1);
+        expect(scanCliSpy).toHaveBeenCalledTimes(1);
+        expect(enabledRes.body.cli_sessions).toHaveLength(4);
+        expect(enabledRes.body.audit.cli_sessions_count).toBe(4);
+
+        const byProvider = new Map(
+          enabledRes.body.cli_sessions.map((s) => [s.provider, s] as const),
+        );
+
+        const claude = byProvider.get("claude")!;
+        expect(claude).toMatchObject({
+          provider: "claude",
+          session_id: claudeUuid,
+          cwd: claudeRepo,
+          git_remote: "github.com/uno-hq/alpha",
+          last_assistant_message: "Patched Claude billing handler.",
+          active_in_terminal: true, // mtime 30s < 2m
+        });
+        expect(claude.first_user_message).toContain("Fix Claude billing");
+        expect(claude.first_user_message).not.toContain("sk-ant-api03");
+
+        const codex = byProvider.get("codex")!;
+        expect(codex).toMatchObject({
+          provider: "codex",
+          session_id: codexUuid,
+          cwd: codexRepo,
+          git_remote: "github.com/uno-hq/beta",
+          last_assistant_message: "Codex unit tests added.",
+          active_in_terminal: false, // 2 days old, no process
+        });
+        expect(codex.first_user_message).not.toContain("ghp_codexSecret");
+
+        const antigravity = byProvider.get("antigravity")!;
+        expect(antigravity).toMatchObject({
+          provider: "antigravity",
+          session_id: agUuid,
+          cwd: agRepo,
+          git_remote: "github.com/uno-hq/gamma",
+          last_assistant_message: "Handover architecture drafted.",
+          active_in_terminal: false, // 3 days old, no process
+        });
+        expect(antigravity.first_user_message).not.toContain("agSecretBearerToken1234567890");
+
+        const gemini = byProvider.get("gemini")!;
+        expect(gemini).toMatchObject({
+          provider: "gemini",
+          session_id: geminiSessionId,
+          cwd: geminiRepo,
+          git_remote: "github.com/uno-hq/delta",
+          last_assistant_message: "Gemini CLI audit finished cleanly.",
+          active_in_terminal: true, // 4 days old, but live mock gemini process in geminiRepo!
+        });
+        expect(gemini.first_user_message).not.toContain("AIzaSyD1234567890");
+
+        // Verify NO hard-denylist file leaked into serialized output
+        const serialized = JSON.stringify(enabledRes.body);
+        expect(serialized).not.toContain("HARD_DENYLIST_CANARY");
+        expect(serialized).not.toContain("sk-ant-api03");
+        expect(serialized).not.toContain("ghp_codexSecret");
+        expect(serialized).not.toContain("agSecretBearerToken1234567890");
+        expect(serialized).not.toContain("AIzaSyD1234567890");
+
+        // C) Safe fallback to active_in_terminal: false when process detection throws
+        const failingDetect = vi.fn(async () => {
+          throw new Error("ps unavailable");
+        });
+        const fallbackRes = yield* handleOnboardingInventoryPayload(
+          { include_cli_history: true },
+          {
+            homeDir: fakeHome,
+            manifestDir: path.join(fakeHome, ".uno", "apps"),
+            env: {},
+            nowMs: NOW_MS,
+            skipAntigravitySqlite: true,
+            detectCliProcesses: failingDetect,
+          },
+        );
+        const fallbackByProvider = new Map(
+          fallbackRes.body.cli_sessions.map((s) => [s.provider, s] as const),
+        );
+        // Claude stays true via mtime < 2m; Gemini falls back safely to false
+        expect(fallbackByProvider.get("claude")?.active_in_terminal).toBe(true);
+        expect(fallbackByProvider.get("gemini")?.active_in_terminal).toBe(false);
       }),
   );
 });

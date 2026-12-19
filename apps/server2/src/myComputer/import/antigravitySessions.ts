@@ -53,7 +53,8 @@ const SENSITIVE_ENTRY_PATTERNS: ReadonlyArray<RegExp> = [
   /\.pb(?:txt)?$/i,
   /oauth/i,
   /credentials/i,
-  /^config$/i,
+  /^\.credentials\.json$/i,
+  /^config(?:\.toml)?$/i,
   /^\.user_uploaded$/i,
   /^auth\.json$/i,
   /^settings.*\.json$/i,
@@ -210,6 +211,72 @@ function extractUserTextFromRow(row: Readonly<Record<string, unknown>>): string 
   return null;
 }
 
+function extractAssistantTextFromRow(row: Readonly<Record<string, unknown>>): string | null {
+  const type = typeof row["type"] === "string" ? row["type"].toUpperCase() : "";
+  const role = typeof row["role"] === "string" ? row["role"].toLowerCase() : "";
+  if (type === "SYSTEM_MESSAGE" || role === "system" || role === "user") return null;
+  const isAssistantRow =
+    type === "PLANNER_RESPONSE" ||
+    type === "ASSISTANT_MESSAGE" ||
+    type === "ASSISTANT" ||
+    type === "MODEL" ||
+    role === "assistant" ||
+    role === "model";
+  if (!isAssistantRow) return null;
+
+  const content =
+    row["modified_response"] ?? row["response"] ?? row["content"] ?? row["text"] ?? row["output"];
+  if (typeof content === "string") {
+    const trimmed = content.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (Array.isArray(content)) {
+    const parts: Array<string> = [];
+    for (const part of content) {
+      if (typeof part === "string" && part.trim()) {
+        parts.push(part.trim());
+        continue;
+      }
+      const rec = asRecord(part);
+      const text = asString(rec?.["text"]) ?? asString(rec?.["content"]);
+      if (text && text.trim()) parts.push(text.trim());
+    }
+    const joined = parts.join("\n").trim();
+    return joined.length > 0 ? joined : null;
+  }
+  const rec = asRecord(content);
+  const nested =
+    asString(rec?.["modified_response"]) ??
+    asString(rec?.["response"]) ??
+    asString(rec?.["text"]) ??
+    asString(rec?.["content"]);
+  return nested && nested.trim().length > 0 ? nested.trim() : null;
+}
+
+/** Extracts first user message and last assistant response from a peeked Antigravity transcript. */
+export function extractAntigravityExcerpts(peek: SessionPeek): {
+  readonly firstUserMessage: string | null;
+  readonly lastAssistantMessage: string | null;
+} {
+  const rows = [...headRows(peek), ...tailRows(peek)];
+  const rawFirst = rows.map(extractUserTextFromRow).find((t) => t !== null) ?? null;
+  const firstUserMessage = rawFirst
+    ? rawFirst
+        .replace(/<\/?USER_REQUEST>/gi, " ")
+        .replace(/\s+/g, " ")
+        .trim() || null
+    : null;
+  let lastAssistantMessage: string | null = null;
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const text = extractAssistantTextFromRow(rows[i]!);
+    if (text !== null) {
+      lastAssistantMessage = text;
+      break;
+    }
+  }
+  return { firstUserMessage, lastAssistantMessage };
+}
+
 function extractWorkspaceFromRow(row: Readonly<Record<string, unknown>>): string | null {
   const direct =
     parseWorkspaceUrisField(row["workspace_uris"]) ??
@@ -288,8 +355,11 @@ export interface AntigravitySessionMeta {
   readonly sessionId: string;
   readonly title: string;
   readonly cwd: string | null;
+  readonly firstUserMessage?: string | null;
+  readonly lastAssistantMessage?: string | null;
   readonly startedAt: string;
   readonly lastActiveAt: string;
+  readonly fileMtimeMs?: number | null;
   readonly source: "transcript" | "summaries_db" | "history";
 }
 
@@ -520,13 +590,20 @@ export async function scanAntigravitySessionsLocal(
     }
     const existingIsFallback = existing.title.startsWith("Antigravity chat, ");
     const nextIsFallback = meta.title.startsWith("Antigravity chat, ");
+    const mergedMtime =
+      existing.fileMtimeMs != null && meta.fileMtimeMs != null
+        ? Math.max(existing.fileMtimeMs, meta.fileMtimeMs)
+        : (existing.fileMtimeMs ?? meta.fileMtimeMs ?? null);
     byId.set(meta.sessionId, {
       sessionId: meta.sessionId,
       title: existingIsFallback && !nextIsFallback ? meta.title : existing.title,
       cwd: existing.cwd ?? meta.cwd,
+      firstUserMessage: existing.firstUserMessage ?? meta.firstUserMessage ?? null,
+      lastAssistantMessage: existing.lastAssistantMessage ?? meta.lastAssistantMessage ?? null,
       startedAt: existing.startedAt < meta.startedAt ? existing.startedAt : meta.startedAt,
       lastActiveAt:
         existing.lastActiveAt > meta.lastActiveAt ? existing.lastActiveAt : meta.lastActiveAt,
+      ...(mergedMtime !== null ? { fileMtimeMs: mergedMtime } : {}),
       source: existing.source,
     });
   };
@@ -596,6 +673,7 @@ export async function scanAntigravitySessionsLocal(
           filesPeeked += 1;
           const result = peekAntigravityTranscript(peek);
           if (result.kind !== "chat") continue;
+          const excerpts = extractAntigravityExcerpts(peek);
           const mtimeIso = new Date(item.mtimeMs).toISOString();
           const lastActiveAt = result.lastActiveAt ?? mtimeIso;
           const startedAt = result.startedAt ?? lastActiveAt;
@@ -603,8 +681,11 @@ export async function scanAntigravitySessionsLocal(
             sessionId: item.uuid,
             title: result.title ?? `Antigravity chat, ${lastActiveAt.slice(0, 10)}`,
             cwd: result.cwd,
+            firstUserMessage: excerpts.firstUserMessage,
+            lastAssistantMessage: excerpts.lastAssistantMessage,
             startedAt,
             lastActiveAt,
+            fileMtimeMs: item.mtimeMs,
             source: "transcript",
           });
         }
