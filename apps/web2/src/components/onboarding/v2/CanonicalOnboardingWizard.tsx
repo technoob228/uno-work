@@ -52,6 +52,7 @@ import { uno2QueryKeys, useFluidBots, useWorkConnectors } from "../../../uno2/us
 import { UnoIcon } from "../../Icons";
 import { accountReachable, balanceQuery, subscriptionQuery } from "../../myuno/myUnoQueries";
 import { PrimaryButton, QuietButton, TextAction } from "../../uno2/uno2Layout";
+import { HandoverScreen } from "./HandoverScreen";
 import { StepAutoSetup } from "./StepAutoSetup";
 import { StepConnectAi } from "./StepConnectAi";
 import { StepConnectors } from "./StepConnectors";
@@ -79,7 +80,25 @@ export function buildConnectedOnboardingEnvironments(
   }));
 }
 
-export function CanonicalOnboardingWizard(props: { readonly rerun?: boolean }) {
+export function CanonicalOnboardingWizard(props: {
+  readonly rerun?: boolean;
+  readonly mode?: "handover" | "classic";
+}) {
+  const [flowMode, setFlowMode] = useState<"handover" | "classic">(props.mode ?? "handover");
+
+  if (flowMode === "handover") {
+    return (
+      <HandoverScreen
+        rerun={props.rerun === true}
+        onSwitchToClassic={() => setFlowMode("classic")}
+      />
+    );
+  }
+
+  return <ClassicOnboardingWizard rerun={props.rerun === true} />;
+}
+
+function ClassicOnboardingWizard(props: { readonly rerun?: boolean }) {
   const rerun = props.rerun === true;
   const navigate = useNavigate();
   const queryClient = useQueryClient();

@@ -777,6 +777,59 @@ export interface SteerTaskInput {
   readonly cancel?: boolean;
 }
 
+export interface BotTaskAttachedThread {
+  readonly computer_id: string;
+  readonly box_id?: number | undefined;
+  readonly thread_id: string;
+  readonly mode: "takeover" | "drain_and_close";
+  readonly title?: string | undefined;
+  readonly project_name?: string | undefined;
+}
+
+export interface BotTaskSourceRef {
+  readonly kind: "uno_thread" | "cli_session";
+  readonly computer_id?: string | undefined;
+  readonly computer_name?: string | undefined;
+  readonly thread_id?: string | undefined;
+  readonly cli_provider?: string | undefined;
+  readonly cli_session_id?: string | undefined;
+  readonly title?: string | undefined;
+}
+
+export interface CreateBotTaskInput {
+  readonly title: string;
+  readonly wish?: string | undefined;
+  readonly summary?: string | undefined;
+  readonly project?: string | undefined;
+  readonly target_hand?: string | undefined;
+  readonly mode?: BotTaskMode | undefined;
+  readonly attached_thread?: BotTaskAttachedThread | undefined;
+  readonly source_ref?: BotTaskSourceRef | undefined;
+}
+
+export interface HandoverImportAutomationInput {
+  readonly id: string;
+  readonly title: string;
+  readonly schedule?: string | undefined;
+  readonly prompt_excerpt?: string | undefined;
+  readonly project?: string | undefined;
+}
+
+export interface HandoverImportInput {
+  readonly notes_excerpt?: string | undefined;
+  readonly instructions_excerpt?: string | undefined;
+  readonly facts?: readonly string[] | undefined;
+  readonly linked_projects?: readonly string[] | undefined;
+  readonly automations?: readonly HandoverImportAutomationInput[] | undefined;
+  readonly computer_id?: string | undefined;
+}
+
+export interface HandoverImportResponse {
+  readonly ok: boolean;
+  readonly facts_imported?: number | undefined;
+  readonly schedules_imported?: number | undefined;
+}
+
 export interface CreateBotInput {
   readonly name: string;
   readonly emoji?: string;

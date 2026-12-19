@@ -154,3 +154,92 @@ export async function setThreadHandedTo(input: {
     return false;
   }
 }
+
+/**
+ * Uno Work 2.0 bot thread handler (Contract B / X5).
+ * Local structural type keeps `apps/web2` compatible both before and after
+ * `@t3tools/contracts` extends `ThreadHandlerKind` with `"bot"`.
+ */
+export interface BotThreadHandler {
+  readonly kind: "bot";
+  readonly botId: string;
+  readonly mode: "takeover" | "drain_and_close";
+  readonly pausedByHuman?: boolean | undefined;
+  readonly pausedAt?: string | null | undefined;
+  readonly attachedTaskId?: string | null | undefined;
+  readonly label?: string | undefined;
+}
+
+export function isBotThreadHandler(handler: unknown): handler is BotThreadHandler {
+  if (!handler || typeof handler !== "object") return false;
+  const rec = handler as Record<string, unknown>;
+  return rec["kind"] === "bot" && typeof rec["botId"] === "string" && rec["botId"].length > 0;
+}
+
+/**
+ * Assigns a 2.0 Fluid Bot as a chat's handler (`thread.handler.set` with
+ * `kind: "bot"`), resumes a paused bot (`pausedByHuman: false`), or takes the
+ * chat back (`handler: null`). Only valid from an authenticated owner session.
+ */
+export async function setThreadBotHandler(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly handler: BotThreadHandler | null;
+  readonly silent?: boolean | undefined;
+}): Promise<boolean> {
+  const api = readEnvironmentApi(input.environmentId);
+  if (!api) return false;
+  const { handler, silent = false } = input;
+  try {
+    const command = {
+      type: "thread.handler.set" as const,
+      commandId: newCommandId(),
+      threadId: input.threadId,
+      handler:
+        handler === null
+          ? null
+          : {
+              kind: "bot" as const,
+              botId: handler.botId,
+              mode: handler.mode,
+              pausedByHuman: handler.pausedByHuman === true,
+              ...(handler.pausedAt !== undefined ? { pausedAt: handler.pausedAt } : {}),
+              ...(handler.attachedTaskId !== undefined
+                ? { attachedTaskId: handler.attachedTaskId }
+                : {}),
+              ...(handler.label ? { label: handler.label } : {}),
+            },
+      ...(handler === null ? { reason: "taken-back" as const } : {}),
+      createdAt: new Date().toISOString(),
+    };
+    await api.orchestration.dispatchCommand(
+      command as unknown as Parameters<typeof api.orchestration.dispatchCommand>[0],
+    );
+    if (!silent) {
+      toastManager.add(
+        stackedThreadToast(
+          handler === null
+            ? { type: "success", title: "Чат возвращён вам" }
+            : {
+                type: "success",
+                title: handler.label
+                  ? `Чат передан боту «${handler.label}»`
+                  : "Чат передан боту",
+              },
+        ),
+      );
+    }
+    return true;
+  } catch (error) {
+    if (!silent) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: "Не удалось обновить передачу чата",
+          description: error instanceof Error ? error.message : "An error occurred.",
+        }),
+      );
+    }
+    return false;
+  }
+}

@@ -12,7 +12,7 @@
  * @module components/uno2/UnifiedAppSettings
  */
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronRightIcon, SparklesIcon } from "lucide-react";
+import { ArrowRightLeftIcon, ChevronRightIcon, SparklesIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { LookSection } from "../../blocks/LookSettings";
@@ -136,12 +136,30 @@ export function UnifiedAppSettings(props: { readonly tab: AppSettingsTab }) {
           <Uno2Section label="Workspace setup" testId="settings-app-workspace-setup">
             <Uno2Row
               variant="setting"
+              title="Передать дела ботам"
+              description="Собрать опись активных чатов со всех компьютеров и раздать их команде ботов на одном экране."
+              trailing={
+                <QuietButton
+                  data-testid="settings-handover-open"
+                  onClick={() =>
+                    void navigate({ to: "/onboarding", search: { rerun: "1", mode: "handover" } })
+                  }
+                >
+                  <ArrowRightLeftIcon />
+                  Передать дела ботам
+                </QuietButton>
+              }
+            />
+            <Uno2Row
+              variant="setting"
               title="AI workspace setup"
               description="Run the setup wizard again to add projects, connectors or bots. Nothing you have is removed."
               trailing={
                 <QuietButton
                   data-testid="settings-rerun-onboarding"
-                  onClick={() => void navigate({ to: "/onboarding", search: { rerun: "1" } })}
+                  onClick={() =>
+                    void navigate({ to: "/onboarding", search: { rerun: "1", mode: "classic" } })
+                  }
                 >
                   <SparklesIcon />
                   Re-run AI workspace setup

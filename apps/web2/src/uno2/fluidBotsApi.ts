@@ -21,8 +21,11 @@ import type {
   CreateBotDocInput,
   CreateBotInput,
   CreateBotScheduleInput,
+  CreateBotTaskInput,
   CreateMemoryFactInput,
   DistillMemoryResponse,
+  HandoverImportInput,
+  HandoverImportResponse,
   ImportHermesInput,
   KnowledgeProjectsResponse,
   MemoryFact,
@@ -80,6 +83,11 @@ export interface FluidBotsClient {
     items: readonly RecordBotMessageItem[],
   ) => Promise<RecordBotMessagesResponse>;
   readonly listTasks: (botId: string) => Promise<readonly BotTask[]>;
+  readonly createTask?: (botId: string, input: CreateBotTaskInput) => Promise<BotTask>;
+  readonly handoverImport?: (
+    botId: string,
+    input: HandoverImportInput,
+  ) => Promise<HandoverImportResponse>;
   readonly listBursts?: (botId: string) => Promise<readonly BotBurst[]>;
   readonly getBurst?: (botId: string, burstId: string) => Promise<BotBurstDetailResponse>;
   readonly getSharedBoard?: (params?: {

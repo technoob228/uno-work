@@ -25,7 +25,12 @@ import {
   type ComposerOriginChip,
   type ThreadControlBarAction,
 } from "../../agentThreads.logic";
-import { setThreadAgentsClosed, setThreadHandedTo, setThreadHandler } from "../../agentsAccess";
+import {
+  isBotThreadHandler,
+  setThreadAgentsClosed,
+  setThreadHandedTo,
+  setThreadHandler,
+} from "../../agentsAccess";
 import { HAND_TO_COPY, useHandToStore } from "../../handTo.logic";
 import { useEnvironmentSupportsHandTo } from "../../environments/handToSupport";
 import { useEnvironmentIdByBoxId } from "../../hooks/useHandToComputers";
@@ -41,6 +46,7 @@ import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Spinner } from "../ui/spinner";
 import { AgentTasksBar } from "./AgentTasksBar";
+import { BotHandlerHeaderControls } from "./BotHandlerHeaderControls";
 import { PendingForYouStrip } from "./PendingForYouStrip";
 
 const CHIP =
@@ -233,7 +239,9 @@ export function ComposerContextLine(props: {
   const summary = useStore((store) =>
     selectSidebarThreadSummaryByRef(store, { environmentId, threadId }),
   );
-  const handler = supportsHandTo ? (summary?.handler ?? null) : null;
+  const rawHandler = summary?.handler ?? null;
+  const botHandler = isBotThreadHandler(rawHandler) ? rawHandler : null;
+  const handler = supportsHandTo && !botHandler ? rawHandler : null;
   // A handler on another of the person's computers (T63-C): its chat lives there.
   const environmentIdByBoxId = useEnvironmentIdByBoxId();
   const handlerComputer = handler?.computer ?? null;
@@ -345,7 +353,13 @@ export function ComposerContextLine(props: {
     );
   }
 
-  const handledChip = handler ? (
+  const handledChip = botHandler ? (
+    <BotHandlerHeaderControls
+      environmentId={environmentId}
+      threadId={threadId}
+      handler={botHandler}
+    />
+  ) : handler ? (
     <Chip
       testId="composer-chip-handled"
       icon={<ArrowRightLeftIcon aria-hidden className="size-3.5 shrink-0" />}
@@ -384,7 +398,7 @@ export function ComposerContextLine(props: {
   ) : null;
 
   const originChip =
-    origin && !(handler && origin.kind === "handled") ? (
+    origin && !((handler || botHandler) && origin.kind === "handled") ? (
       <Chip
         testId="composer-chip-origin"
         icon={

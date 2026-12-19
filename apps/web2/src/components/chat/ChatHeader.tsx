@@ -54,7 +54,8 @@ import { isElectron } from "../../env";
 import { ContinueOnMachineDialog } from "../ContinueOnMachineDialog";
 import { HAND_TO_COPY, useHandToStore } from "../../handTo.logic";
 import { useEnvironmentSupportsHandTo } from "../../environments/handToSupport";
-import { setThreadHandedTo } from "../../agentsAccess";
+import { isBotThreadHandler, setThreadHandedTo } from "../../agentsAccess";
+import { BotHandlerHeaderControls } from "./BotHandlerHeaderControls";
 import { DraftFolderChip } from "./DraftFolderChip";
 import { cn } from "../../lib/utils";
 import { AssistantChatHeaderActions, AssistantChatHeadline } from "./AssistantChatHeaderActions";
@@ -273,7 +274,8 @@ export const ChatHeader = memo(function ChatHeader({
     handToSummary !== null &&
     handToSummary.assistantRole !== "chat" &&
     handToSummary.archivedAt === null;
-  const handedNow = canHandTo && (handToSummary?.handler ?? null) !== null;
+  const botHandler = isBotThreadHandler(handToSummary?.handler) ? handToSummary.handler : null;
+  const handedNow = canHandTo && (handToSummary?.handler ?? null) !== null && botHandler === null;
 
   return (
     <div ref={rootRef} className="@container/header-actions flex min-w-0 flex-1 items-center gap-2">
@@ -348,6 +350,14 @@ export const ChatHeader = memo(function ChatHeader({
               <span className="min-w-0 truncate">{activeProjectName}</span>
             </Badge>
           </Foldable>
+        ) : null}
+        {botHandler ? (
+          <BotHandlerHeaderControls
+            environmentId={activeThreadEnvironmentId}
+            threadId={activeThreadId}
+            handler={botHandler}
+            compact
+          />
         ) : null}
         {startedByUno && !isAssistantChat ? (
           <Foldable id="startedByUno" folded={folded}>

@@ -746,6 +746,62 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
     async listTasks(botId) {
       return [...requireBot(botId).tasks];
     },
+    async createTask(botId, input) {
+      const rec = requireBot(botId);
+      const now = new Date().toISOString();
+      const task: BotTask = {
+        id: nextId("task"),
+        bot_id: botId,
+        title: input.title.trim() || "Task",
+        ...(input.wish ? { wish: input.wish } : {}),
+        ...(input.project ? { project: input.project } : {}),
+        mode: input.mode ?? "focused",
+        status: "running",
+        role_tier: "coder",
+        ...(input.target_hand ? { target_hand: input.target_hand } : {}),
+        rules: [],
+        summary: input.summary ?? input.title,
+        created_at: now,
+        updated_at: now,
+      };
+      rec.tasks = [task, ...rec.tasks];
+      return task;
+    },
+    async handoverImport(botId, input) {
+      const rec = requireBot(botId);
+      const now = new Date().toISOString();
+      let factsImported = 0;
+      for (const text of input.facts ?? []) {
+        const clean = text.trim();
+        if (!clean) continue;
+        const current = rec.memory["bot"]?.facts ?? [];
+        rec.memory["bot"] = {
+          updated_at: now,
+          facts: [...current, { id: nextId("mem"), kind: "fact", text: clean, updated_at: now }],
+        };
+        factsImported += 1;
+      }
+      let schedulesImported = 0;
+      for (const auto of input.automations ?? []) {
+        if (!auto.title.trim()) continue;
+        rec.schedules = [
+          ...rec.schedules,
+          {
+            id: nextId("sch"),
+            bot_id: botId,
+            name: auto.title.trim(),
+            cron: auto.schedule?.trim() || "0 9 * * *",
+            prompt: auto.prompt_excerpt?.trim() || auto.title.trim(),
+            ...(auto.project ? { project: auto.project } : {}),
+            enabled: true,
+            created_at: now,
+            updated_at: now,
+          },
+        ];
+        schedulesImported += 1;
+      }
+      return { ok: true, facts_imported: factsImported, schedules_imported: schedulesImported };
+    },
     async getTask(botId, taskId) {
       const task = requireBot(botId).tasks.find((item) => item.id === taskId);
       if (!task) throw new Error(`Task "${taskId}" not found.`);

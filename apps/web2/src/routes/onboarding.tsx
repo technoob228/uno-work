@@ -33,12 +33,20 @@ import { isWebApp } from "~/webMode";
 
 export interface OnboardingRouteSearch {
   readonly rerun?: "1";
+  readonly mode?: "handover" | "classic";
 }
 
 export function parseOnboardingRouteSearch(search: Record<string, unknown>): OnboardingRouteSearch {
-  return search["rerun"] === "1" || search["rerun"] === 1 || search["rerun"] === true
-    ? { rerun: "1" }
-    : {};
+  const rerun =
+    search["rerun"] === "1" || search["rerun"] === 1 || search["rerun"] === true
+      ? ("1" as const)
+      : undefined;
+  const mode =
+    search["mode"] === "handover" || search["mode"] === "classic" ? search["mode"] : undefined;
+  return {
+    ...(rerun ? { rerun } : {}),
+    ...(mode ? { mode } : {}),
+  };
 }
 
 export const Route = createFileRoute("/onboarding")({
@@ -59,9 +67,9 @@ export const Route = createFileRoute("/onboarding")({
 
 function OnboardingRouteView() {
   const unoWorkV2 = useFeatureFlag("unoWorkV2");
-  const { rerun } = Route.useSearch();
+  const { rerun, mode } = Route.useSearch();
   if (unoWorkV2) {
-    return <CanonicalOnboardingWizard rerun={rerun === "1"} />;
+    return <CanonicalOnboardingWizard rerun={rerun === "1"} {...(mode ? { mode } : {})} />;
   }
   return <LegacyOnboardingRouteView />;
 }
