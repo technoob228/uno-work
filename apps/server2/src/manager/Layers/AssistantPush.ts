@@ -58,6 +58,20 @@ import { ManagerConnectorPendingReplyRepository } from "../../persistence/Servic
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
 import { remoteComputersOption } from "../../remoteComputers/RemoteComputers.ts";
 import { readHandedIn } from "../../remoteComputers/handedRemote.ts";
+import {
+  BOT_PULL_EVERY_MS,
+  buildBotThreadEvent,
+  daemonComputerId,
+  extractPendingApprovalRequest,
+  extractPendingUserInputRequest,
+  makeBotHandedHost,
+  pullBotHandedReplies,
+  sendBotThreadEvent,
+  type BotHandedFetchLike,
+} from "../../remoteComputers/botHandedHttp.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
+import { parseSettingsBoxId } from "../../unoBoxIdentity.ts";
+import { accountWideKeyFor } from "../../workspaceRegistry/unoComputer.ts";
 import { makeHandedRemotePush, type HandedRemotePush } from "../handedRemotePush.ts";
 import {
   assistantPushEnabled,
@@ -168,6 +182,8 @@ const toPushShell = (shell: OrchestrationThreadShell): PushThreadShell => ({
 export interface AssistantPushOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly tick?: Duration.Input;
+  readonly botEventFetch?: BotHandedFetchLike | undefined;
+  readonly botEventBaseUrl?: string | undefined;
 }
 
 export const makeAssistantPush = (options?: AssistantPushOptions) =>
@@ -184,7 +200,45 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
     // Chats on other computers of the account (assistants D): polled there.
     const remoteComputers = yield* remoteComputersOption;
     const serverConfig = Option.getOrNull(yield* Effect.serviceOption(ServerConfig));
+    const serverSettings = Option.getOrNull(yield* Effect.serviceOption(ServerSettingsService));
     const file = serverConfig === null ? null : stateFile(serverConfig.stateDir);
+    const botHandedHost = makeBotHandedHost({ engine, projections });
+    const lastBotPullAtRef = yield* Ref.make<number>(0);
+
+    const readBotConsoleIdentity = Effect.gen(function* () {
+      if (serverSettings === null) {
+        return { token: "", boxId: null as number | null, computerId: daemonComputerId(null) };
+      }
+      const current = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+      const credential = accountWideKeyFor({
+        accountKey: current?.uno.apiKey ?? "",
+        boxToken: current?.uno.boxToken ?? "",
+      });
+      const boxId = parseSettingsBoxId(current?.uno.boxId);
+      return { token: credential.key, boxId, computerId: daemonComputerId(boxId) };
+    });
+
+    const projectNameOf = (projectId: ProjectId | null | undefined) =>
+      projectId == null
+        ? Effect.succeed(null as string | null)
+        : projections.getProjectShellById(projectId).pipe(
+            Effect.map((value) => (Option.isSome(value) ? value.value.title : null)),
+            Effect.orElseSucceed(() => null),
+          );
+
+    const emitBotEventNonBlocking = (event: ReturnType<typeof buildBotThreadEvent>) =>
+      Effect.gen(function* () {
+        const { token } = yield* readBotConsoleIdentity;
+        if (token.length === 0) return;
+        yield* Effect.forkScoped(
+          sendBotThreadEvent({
+            event,
+            token,
+            ...(options?.botEventBaseUrl !== undefined ? { baseUrl: options.botEventBaseUrl } : {}),
+            ...(options?.botEventFetch !== undefined ? { fetchImpl: options.botEventFetch } : {}),
+          }),
+        );
+      });
 
     const initial = file === null ? EMPTY_PUSH_STATE : yield* Effect.promise(() => readState(file));
     const stateRef = yield* Ref.make<PushState>(initial);
@@ -267,10 +321,15 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
       Effect.gen(function* () {
         const threadId = event.payload.threadId;
         const target = yield* shellOf(threadId);
-        // A chat handed to someone (T63): every turn there is theirs to hear.
+        // A chat handed to someone (T63) or a Bot 2.0 handler: every turn there is theirs to hear.
         if (target !== null && (target.handler ?? null) !== null) {
           const state = yield* Ref.get(stateRef);
           const handler = target.handler!;
+          if (handler.kind === "bot" && handler.pausedByHuman === true) {
+            const dropped = dropWatch(state, threadId);
+            if (dropped !== state) yield* commit(dropped);
+            return;
+          }
           const next =
             handedWatchOf(state, threadId)?.conversationThreadId === handler.threadId
               ? renewHanded(state, threadId, event.payload.createdAt)
@@ -279,7 +338,7 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
                   threadId,
                   handler.threadId,
                   event.payload.createdAt,
-                  handler.computer,
+                  handler.kind === "bot" ? null : handler.computer,
                 );
           if (next !== state) yield* commit(next);
           return;
@@ -448,6 +507,78 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
         const title = shell?.title ?? "a chat";
         let state = yield* Ref.get(stateRef);
         const at = event.payload.updatedAt;
+
+        // Bot 2.0 handler lifecycle (Contract B): emit cloud events, never local chat letters.
+        if (previousHandler?.kind === "bot" || handler?.kind === "bot") {
+          const { boxId, computerId } = yield* readBotConsoleIdentity;
+          const projectName = yield* projectNameOf(shell?.projectId);
+          if (previousHandler?.kind === "bot" && previousHandler.botId) {
+            const sameBot = handler?.kind === "bot" && handler.botId === previousHandler.botId;
+            if (sameBot) {
+              if (!previousHandler.pausedByHuman && handler.pausedByHuman === true) {
+                state = dropWatch(state, threadId);
+                yield* commit(state);
+                yield* emitBotEventNonBlocking(
+                  buildBotThreadEvent({
+                    eventType: "human_took_over",
+                    botId: previousHandler.botId,
+                    threadId,
+                    mode: handler.mode ?? previousHandler.mode ?? "takeover",
+                    attachedTaskId:
+                      handler.attachedTaskId ?? previousHandler.attachedTaskId ?? null,
+                    computerId,
+                    boxId,
+                    title,
+                    projectName,
+                    summary: "Human wrote in the chat; bot handling paused.",
+                    timestamp: at,
+                  }),
+                );
+                return;
+              }
+              if (previousHandler.pausedByHuman === true && !handler.pausedByHuman) {
+                state = yield* handedWatchFor(state, threadId, handler.threadId, at, null);
+                yield* commit(state);
+                yield* Ref.update(dirtyRef, (set) => new Set(set).add(threadId));
+                return;
+              }
+              return;
+            }
+            // Detached from previous bot (released, taken back, or reassigned).
+            state = dropWatch(state, threadId);
+            yield* emitBotEventNonBlocking(
+              buildBotThreadEvent({
+                eventType: "released",
+                botId: previousHandler.botId,
+                threadId,
+                mode: previousHandler.mode ?? "takeover",
+                attachedTaskId: previousHandler.attachedTaskId ?? null,
+                computerId,
+                boxId,
+                title,
+                projectName,
+                summary:
+                  reason === "bot-released"
+                    ? "Bot released the chat."
+                    : "Chat handler was removed or changed.",
+                timestamp: at,
+              }),
+            );
+          }
+          if (handler?.kind === "bot") {
+            if (handler.pausedByHuman !== true) {
+              state = yield* handedWatchFor(state, threadId, handler.threadId, at, null);
+              yield* Ref.update(dirtyRef, (set) => new Set(set).add(threadId));
+            }
+            yield* commit(state);
+            return;
+          }
+          if (previousHandler?.kind === "bot" && handler === null) {
+            yield* commit(state);
+            return;
+          }
+        }
+
         // Chats of other computers handled here (T63-C): rules only this
         // computer's ledger knows. Refused: back to the person, no letters.
         if (handler !== null && handedRemote !== null) {
@@ -517,6 +648,8 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
         if (watch === null) return;
         const shell = yield* shellOf(payload.threadId);
         if (shell === null || (shell.handler ?? null) === null) return;
+        // Bot 2.0 handlers pause via decider (`human-paused` → `human_took_over`).
+        if (shell.handler?.kind === "bot") return;
         yield* commit(
           letterFor(yield* Ref.get(stateRef), {
             key: `handed:${payload.messageId}:wrote`,
@@ -573,7 +706,12 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
       let state = yield* Ref.get(stateRef);
       const handed = new Map(
         snapshot.threads
-          .filter((chat) => (chat.handler ?? null) !== null && chat.archivedAt === null)
+          .filter(
+            (chat) =>
+              (chat.handler ?? null) !== null &&
+              chat.archivedAt === null &&
+              !(chat.handler?.kind === "bot" && chat.handler.pausedByHuman === true),
+          )
           .map((chat) => [chat.id as string, chat.handler!] as const),
       );
       for (const watch of state.watches) {
@@ -806,8 +944,26 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
               let next = dropWatch(state, event.payload.threadId);
               // Handled on another computer (T63-C): it forgets the chat there.
               const watch = handedWatchOf(state, event.payload.threadId);
-              if (watch?.handlerComputer !== undefined) {
-                const shell = yield* shellOf(event.payload.threadId);
+              const shell = yield* shellOf(event.payload.threadId);
+              if (shell?.handler?.kind === "bot" && shell.handler.botId) {
+                const { boxId, computerId } = yield* readBotConsoleIdentity;
+                const projectName = yield* projectNameOf(shell.projectId);
+                yield* emitBotEventNonBlocking(
+                  buildBotThreadEvent({
+                    eventType: "released",
+                    botId: shell.handler.botId,
+                    threadId: event.payload.threadId,
+                    mode: shell.handler.mode ?? "takeover",
+                    attachedTaskId: shell.handler.attachedTaskId ?? null,
+                    computerId,
+                    boxId,
+                    title: shell.title,
+                    projectName,
+                    summary: "Chat was archived or deleted.",
+                    timestamp: event.occurredAt,
+                  }),
+                );
+              } else if (watch?.handlerComputer !== undefined) {
                 next = letterFor(next, {
                   key: `handed:${event.eventId}:put-away`,
                   handlerThreadId: watch.conversationThreadId,
@@ -909,6 +1065,84 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
           if (shell !== null && shell.archivedAt !== null) {
             state = dropWatch(state, watch.threadId);
             changed = true;
+            continue;
+          }
+          // Bot 2.0 handler: emit Contract B BotThreadEvent to console instead of local outbox.
+          if (shell?.handler?.kind === "bot" && typeof shell.handler.botId === "string") {
+            const botHandler = shell.handler;
+            const botId: string = shell.handler.botId;
+            if (botHandler.pausedByHuman === true) continue;
+            const verdict = settled.verdict;
+            let botEventType:
+              | "turn_completed"
+              | "waiting_user_input"
+              | "approval_required"
+              | "error"
+              | null = null;
+            if (verdict.status === "completed") {
+              const turn = verdict.turn;
+              const isOurs =
+                turn !== null &&
+                (turn.requestedAt >= watch.since ||
+                  (turn.completedAt !== null && turn.completedAt >= watch.since));
+              if (isOurs) botEventType = "turn_completed";
+            } else if (verdict.status === "error") {
+              botEventType = "error";
+            } else if (verdict.status === "needs_user") {
+              if (shell.hasPendingApprovals || settled.pendingApprovals.length > 0) {
+                botEventType = "approval_required";
+              } else if (shell.hasPendingUserInput) {
+                botEventType = "waiting_user_input";
+              }
+            }
+            if (botEventType === null) continue;
+            const detail = Option.getOrNull(
+              yield* projections
+                .getThreadDetailById(ThreadId.make(watch.threadId))
+                .pipe(Effect.orElseSucceed(() => Option.none())),
+            );
+            const activities = detail?.activities ?? [];
+            const userInputRequest =
+              botEventType === "waiting_user_input"
+                ? extractPendingUserInputRequest(activities)
+                : undefined;
+            const approvalRequest =
+              botEventType === "approval_required"
+                ? extractPendingApprovalRequest(activities, settled.pendingApprovals)
+                : undefined;
+            const reqKey =
+              userInputRequest?.request_id ??
+              approvalRequest?.request_id ??
+              (botEventType === "error" ? (verdict.error ?? "error").slice(0, 64) : "none");
+            const turnKey = verdict.turn?.turnId ?? watch.since;
+            const botKey = `bot:${botId}|${watch.threadId}|${turnKey}|${botEventType}|${reqKey}`;
+            if (sentKeys.has(botKey)) continue;
+            sentKeys.add(botKey);
+            state = rememberSent(state, botKey);
+            changed = true;
+            const project = yield* projectNameOf(shell.projectId);
+            const turns = yield* turnRepository
+              .listByThreadId({ threadId: ThreadId.make(watch.threadId) })
+              .pipe(Effect.orElseSucceed(() => []));
+            const { boxId, computerId } = yield* readBotConsoleIdentity;
+            const botEvent = buildBotThreadEvent({
+              eventType: botEventType,
+              botId,
+              threadId: watch.threadId,
+              mode: botHandler.mode ?? "takeover",
+              attachedTaskId: botHandler.attachedTaskId ?? null,
+              computerId,
+              boxId,
+              title: shell.title,
+              projectName: project,
+              lastAssistantText: settled.reply?.text ?? null,
+              userInputRequest,
+              approvalRequest,
+              errorMessage: botEventType === "error" ? verdict.error : null,
+              turnCount: turns.length,
+              timestamp: new Date(nowMs).toISOString(),
+            });
+            yield* emitBotEventNonBlocking(botEvent);
             continue;
           }
           const project =
@@ -1203,11 +1437,45 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
         }
       });
 
+    /**
+     * Personal Mac (no cloud boxId): poll the console's pull queue for bot
+     * replies when at least one active bot-handed thread is being watched.
+     */
+    const pollBotRepliesForMac = (nowMs: number) =>
+      Effect.gen(function* () {
+        const lastPull = yield* Ref.get(lastBotPullAtRef);
+        if (nowMs - lastPull < BOT_PULL_EVERY_MS) return;
+        const { token, boxId, computerId } = yield* readBotConsoleIdentity;
+        if (boxId !== null || token.length === 0) return;
+        const watches = (yield* Ref.get(stateRef)).watches;
+        let hasActiveBotWatch = false;
+        for (const watch of watches) {
+          if (watch.handed !== true) continue;
+          const shell = yield* shellOf(watch.threadId);
+          if (shell?.handler?.kind === "bot" && shell.handler.pausedByHuman !== true) {
+            hasActiveBotWatch = true;
+            break;
+          }
+        }
+        if (!hasActiveBotWatch) return;
+        yield* Ref.set(lastBotPullAtRef, nowMs);
+        yield* Effect.forkScoped(
+          pullBotHandedReplies({
+            host: botHandedHost,
+            token,
+            computerId,
+            ...(options?.botEventBaseUrl !== undefined ? { baseUrl: options.botEventBaseUrl } : {}),
+            ...(options?.botEventFetch !== undefined ? { fetchImpl: options.botEventFetch } : {}),
+          }).pipe(Effect.ignore),
+        );
+      });
+
     const tick = Effect.gen(function* () {
       const nowMs = yield* Clock.currentTimeMillis;
       yield* lookAtWatches(nowMs);
       yield* flushOutbox(nowMs);
       if (handedRemote !== null) yield* handedRemote.pull(nowMs);
+      yield* pollBotRepliesForMac(nowMs);
       yield* showUnclaimed(nowMs);
       yield* lookAtLaunches(nowMs);
     }).pipe(

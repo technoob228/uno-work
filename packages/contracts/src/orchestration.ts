@@ -448,8 +448,22 @@ export type ThreadController = typeof ThreadController.Type;
  * the person. "Take back" clears it; so does deleting or archiving the
  * handler. Absent / null: nobody, the person handles it.
  */
-export const ThreadHandlerKind = Schema.Literals(["chat", "assistant"]);
+export const ThreadHandlerKind = Schema.Literals(["chat", "assistant", "bot"]);
 export type ThreadHandlerKind = typeof ThreadHandlerKind.Type;
+
+/**
+ * How a Uno Work 2.0 bot handles a handed 1.x chat (Contract B):
+ * - `takeover`        — bot drives the chat (replies, answers text user input, next steps);
+ * - `drain_and_close` — bot only observes the active turn and closes/releases; no new turns.
+ */
+export const ThreadHandlerBotMode = Schema.Literals(["takeover", "drain_and_close"]);
+export type ThreadHandlerBotMode = typeof ThreadHandlerBotMode.Type;
+
+/** Prefix used for the synthetic `threadId` stored on `kind: "bot"` handlers (1.x compat). */
+export const BOT_HANDLER_THREAD_PREFIX = "bot:";
+
+export const botHandlerThreadId = (botId: string): ThreadId =>
+  ThreadId.make(`${BOT_HANDLER_THREAD_PREFIX}${botId.trim()}`);
 
 /**
  * The handler lives on ANOTHER computer of the person's account ("Hand to…"
@@ -473,8 +487,86 @@ export const ThreadHandler = Schema.Struct({
   // What the person told the handler ("take it to launch, ask me only about money").
   note: Schema.optional(Schema.NullOr(Schema.String)),
   handedAt: IsoDateTime,
+  // Bot 2.0 handler fields (when kind === "bot"; optional for 1.x compatibility).
+  botId: Schema.optional(TrimmedNonEmptyString),
+  mode: Schema.optional(ThreadHandlerBotMode),
+  pausedByHuman: Schema.optional(Schema.Boolean),
+  pausedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  attachedTaskId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  label: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type ThreadHandler = typeof ThreadHandler.Type;
+
+/** Events emitted from Uno Work daemon to a Bot 2.0 handler (Contract B). */
+export const BotThreadEventType = Schema.Literals([
+  "turn_completed",
+  "waiting_user_input",
+  "approval_required",
+  "human_took_over",
+  "error",
+  "released",
+]);
+export type BotThreadEventType = typeof BotThreadEventType.Type;
+
+export const BotThreadUserInputQuestion = Schema.Struct({
+  id: Schema.String,
+  prompt: Schema.String,
+  options: Schema.optional(Schema.Array(Schema.String)),
+});
+export type BotThreadUserInputQuestion = typeof BotThreadUserInputQuestion.Type;
+
+export const BotThreadUserInputRequest = Schema.Struct({
+  request_id: Schema.String,
+  questions: Schema.Array(BotThreadUserInputQuestion),
+});
+export type BotThreadUserInputRequest = typeof BotThreadUserInputRequest.Type;
+
+export const BotThreadApprovalRequest = Schema.Struct({
+  request_id: Schema.String,
+  summary: Schema.String,
+  tool_name: Schema.optional(Schema.String),
+});
+export type BotThreadApprovalRequest = typeof BotThreadApprovalRequest.Type;
+
+export const BotThreadEvent = Schema.Struct({
+  event_id: Schema.String,
+  event_type: BotThreadEventType,
+  bot_id: Schema.String,
+  computer_id: Schema.optional(Schema.String),
+  box_id: Schema.optional(Schema.Number),
+  thread_id: Schema.String,
+  mode: ThreadHandlerBotMode,
+  attached_task_id: Schema.optional(Schema.NullOr(Schema.String)),
+  title: Schema.optional(Schema.String),
+  project_name: Schema.optional(Schema.NullOr(Schema.String)),
+  summary: Schema.optional(Schema.String),
+  last_assistant_text: Schema.optional(Schema.NullOr(Schema.String)),
+  user_input_request: Schema.optional(BotThreadUserInputRequest),
+  approval_request: Schema.optional(BotThreadApprovalRequest),
+  error_message: Schema.optional(Schema.NullOr(Schema.String)),
+  turn_count: Schema.optional(NonNegativeInt),
+  timestamp: IsoDateTime,
+});
+export type BotThreadEvent = typeof BotThreadEvent.Type;
+
+/** Actions a Bot 2.0 handler may request on a handed 1.x thread (Contract B). */
+export const BotHandedReplyAction = Schema.Literals([
+  "send_message",
+  "answer_user_input",
+  "release",
+]);
+export type BotHandedReplyAction = typeof BotHandedReplyAction.Type;
+
+export const BotHandedReplyRequest = Schema.Struct({
+  bot_id: TrimmedNonEmptyString,
+  action: BotHandedReplyAction,
+  text: Schema.optional(Schema.String),
+  request_id: Schema.optional(Schema.String),
+  answers: Schema.optional(ProviderUserInputAnswers),
+  reason: Schema.optional(Schema.String),
+  correlation_id: Schema.optional(Schema.String),
+});
+export type BotHandedReplyRequest = typeof BotHandedReplyRequest.Type;
 
 /** How a chat can be handed: at most this many handlers in a chain (A → B → C). */
 export const THREAD_HANDLER_MAX_DEPTH = 3;
@@ -1235,10 +1327,18 @@ const ThreadHandlerSetCommand = Schema.Struct({
       computer: Schema.optional(Schema.NullOr(ThreadHandlerComputer)),
       title: Schema.optional(Schema.NullOr(Schema.String)),
       note: Schema.optional(Schema.NullOr(Schema.String)),
+      // Bot 2.0 handler fields (when kind === "bot").
+      botId: Schema.optional(TrimmedNonEmptyString),
+      mode: Schema.optional(ThreadHandlerBotMode),
+      pausedByHuman: Schema.optional(Schema.Boolean),
+      pausedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+      attachedTaskId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+      label: Schema.optional(Schema.NullOr(Schema.String)),
     }),
   ),
-  // Why it is cleared: the person took it back (default) or the handler is gone.
-  reason: Schema.optional(Schema.Literals(["taken-back", "handler-gone"])),
+  // Why it is cleared: the person took it back (default), the handler is gone,
+  // or a Bot 2.0 handler released the chat.
+  reason: Schema.optional(Schema.Literals(["taken-back", "handler-gone", "bot-released"])),
   createdAt: IsoDateTime,
 });
 
@@ -1838,7 +1938,15 @@ export const ThreadHandlerChangedPayload = Schema.Struct({
   previousHandler: Schema.NullOr(ThreadHandler),
   // "handed": Hand to… "taken-back": the person (or the handler) gave it
   // back. "handler-gone": the handler was deleted or archived.
-  reason: Schema.Literals(["handed", "taken-back", "handler-gone"]),
+  // "human-paused" / "bot-resumed" / "bot-released": Bot 2.0 lifecycle.
+  reason: Schema.Literals([
+    "handed",
+    "taken-back",
+    "handler-gone",
+    "human-paused",
+    "bot-resumed",
+    "bot-released",
+  ]),
   updatedAt: IsoDateTime,
 });
 

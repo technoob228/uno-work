@@ -24,13 +24,7 @@ import {
   requireThreadNotArchived,
 } from "./commandInvariants.ts";
 import { projectEvent } from "./projector.ts";
-import {
-  clipHandlerNote,
-  clipHandlerTitle,
-  handlerGoneCall,
-  handlerRefusal,
-  remoteHandlerRefusal,
-} from "./threadHandler.ts";
+import { handlerGoneCall, pausedBotHandlerOf, planThreadHandlerSet } from "./threadHandler.ts";
 
 const nowIso = () => new Date().toISOString();
 const defaultMetadata: Omit<OrchestrationEvent, "sequence" | "type" | "payload"> = {
@@ -1385,66 +1379,42 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           detail: `handler_person_only: Only the person can hand thread '${command.threadId}' to someone.`,
         });
       }
-      // A handler on another computer (T63-C): that computer checks its
-      // side when the brief arrives; here only what this computer knows.
-      const computer = command.handler.computer ?? null;
-      const refusal =
-        computer !== null
-          ? remoteHandlerRefusal({ threads: readModel.threads, threadId: command.threadId })
-          : handlerRefusal({
-              threads: readModel.threads,
-              threadId: command.threadId,
-              handlerThreadId: command.handler.threadId,
-            });
-      if (refusal !== null) {
+      const planned = planThreadHandlerSet({
+        threads: readModel.threads,
+        threadId: command.threadId,
+        current,
+        requested: command.handler,
+        occurredAt,
+      });
+      if (planned.refusal !== null) {
         return yield* new OrchestrationCommandInvariantError({
           commandType: command.type,
-          detail: `${refusal.code}: ${refusal.detail}`,
+          detail: `${planned.refusal.code}: ${planned.refusal.detail}`,
         });
       }
-      const note = clipHandlerNote(command.handler.note);
-      const title = clipHandlerTitle(command.handler.title);
-      if (
-        current !== null &&
-        current.threadId === command.handler.threadId &&
-        (current.computer?.boxId ?? null) === (computer?.boxId ?? null) &&
-        (current.note ?? null) === note
-      ) {
-        return [];
-      }
+      if (!planned.plan.changed) return [];
       const handed: PlannedOrchestrationEvent = {
         ...base,
         type: "thread.handler-changed",
         payload: {
           threadId: command.threadId,
-          handler: {
-            threadId: command.handler.threadId,
-            kind: command.handler.kind,
-            ...(computer !== null
-              ? { computer: { boxId: computer.boxId, name: computer.name.trim().slice(0, 80) } }
-              : {}),
-            ...(title !== null ? { title } : {}),
-            ...(note !== null ? { note } : {}),
-            handedAt: occurredAt,
-          },
+          handler: planned.plan.handler,
           previousHandler: current,
-          reason: "handed",
+          reason: planned.plan.reason,
           updatedAt: occurredAt,
         },
       };
-      // Driven by an agent now (as Hand to agent): it leaves the person's list.
-      return (thread.controller ?? "human") === "agent"
-        ? handed
-        : [
-            handed,
-            controlChangedEvent({
-              threadId: command.threadId,
-              controller: "agent",
-              reason: "handoff",
-              commandId: command.commandId,
-              occurredAt,
-            }),
-          ];
+      if ((thread.controller ?? "human") === planned.plan.targetController) return handed;
+      return [
+        handed,
+        controlChangedEvent({
+          threadId: command.threadId,
+          controller: planned.plan.targetController,
+          reason: "handoff",
+          commandId: command.commandId,
+          occurredAt,
+        }),
+      ];
     }
 
     case "thread.runtime-mode.set": {
@@ -1602,14 +1572,37 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         commandId: command.commandId,
         occurredAt: command.createdAt,
       });
+      const pausedBotHandler = isHumanOrigin(origin)
+        ? pausedBotHandlerOf(targetThread.handler, command.createdAt)
+        : null;
+      const pauseBotHandlerEvent: PlannedOrchestrationEvent | null =
+        pausedBotHandler === null
+          ? null
+          : {
+              ...withEventBase({
+                aggregateKind: "thread",
+                aggregateId: command.threadId,
+                occurredAt: command.createdAt,
+                commandId: command.commandId,
+              }),
+              type: "thread.handler-changed",
+              payload: {
+                threadId: command.threadId,
+                handler: pausedBotHandler,
+                previousHandler: targetThread.handler ?? null,
+                reason: "human-paused",
+                updatedAt: command.createdAt,
+              },
+            };
       // A human writing into an agent-driven thread takes control first, so
       // the message lands in a human-controlled thread. Not a chat they
-      // handed to someone ("Hand to…"): they add a line, the handler keeps it
-      // and hears what they wrote.
+      // handed to another chat/assistant ("Hand to…"): they add a line, the
+      // handler keeps it and hears what they wrote. For Bot 2.0 handlers, the
+      // bot pauses and control returns to the human.
       const takeControlEvent =
         targetController === "agent" &&
         isHumanOrigin(origin) &&
-        (targetThread.handler ?? null) === null
+        ((targetThread.handler ?? null) === null || targetThread.handler?.kind === "bot")
           ? controlChangedEvent({
               threadId: command.threadId,
               controller: "human",
@@ -1627,6 +1620,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       return [
         ...(unsettleEvent === null ? [] : [unsettleEvent]),
         ...(wakeEvent === null ? [] : [wakeEvent]),
+        ...(pauseBotHandlerEvent === null ? [] : [pauseBotHandlerEvent]),
         ...(takeControlEvent === null ? [] : [takeControlEvent]),
         userMessageEvent,
         turnStartRequestedEvent,

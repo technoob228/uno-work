@@ -26,7 +26,15 @@
  *
  * @module orchestration/threadHandler
  */
-import { THREAD_HANDLER_MAX_DEPTH, type ThreadHandler, type ThreadId } from "@t3tools/contracts";
+import {
+  botHandlerThreadId,
+  THREAD_HANDLER_MAX_DEPTH,
+  type ThreadHandler,
+  type ThreadHandlerBotMode,
+  type ThreadHandlerComputer,
+  type ThreadHandlerKind,
+  type ThreadId,
+} from "@t3tools/contracts";
 
 export interface HandlerThreadView {
   readonly id: string;
@@ -44,7 +52,8 @@ export type HandlerRefusalCode =
   | "handler_loop"
   | "handler_too_deep"
   | "handler_remote"
-  | "handler_remote_busy";
+  | "handler_remote_busy"
+  | "handler_bot_invalid";
 
 export interface HandlerRefusal {
   readonly code: HandlerRefusalCode;
@@ -198,6 +207,178 @@ export function remoteHandlerRefusal(input: {
   return null;
 }
 
+/** Why a Bot 2.0 handler may not be assigned to `threadId`, or null: it may. */
+export function botHandlerRefusal(input: {
+  readonly botId: string | null | undefined;
+}): HandlerRefusal | null {
+  const botId = input.botId?.trim() ?? "";
+  if (botId.length === 0) {
+    return {
+      code: "handler_bot_invalid",
+      detail: "A bot handler requires a non-empty botId.",
+    };
+  }
+  return null;
+}
+
+export interface BotHandlerSetPlan {
+  readonly changed: boolean;
+  readonly handler: ThreadHandler;
+  readonly reason: "handed" | "human-paused" | "bot-resumed";
+  readonly targetController: "human" | "agent";
+}
+
+/** Pure planner for `thread.handler.set` when `handler.kind === "bot"`. */
+export function planBotHandlerSet(input: {
+  readonly current: ThreadHandler | null;
+  readonly requested: {
+    readonly threadId: ThreadId;
+    readonly botId?: string | undefined;
+    readonly mode?: ThreadHandlerBotMode | undefined;
+    readonly pausedByHuman?: boolean | undefined;
+    readonly pausedAt?: string | null | undefined;
+    readonly attachedTaskId?: string | null | undefined;
+    readonly label?: string | null | undefined;
+    readonly title?: string | null | undefined;
+    readonly note?: string | null | undefined;
+  };
+  readonly occurredAt: string;
+}):
+  | { readonly refusal: HandlerRefusal }
+  | { readonly refusal: null; readonly plan: BotHandlerSetPlan } {
+  const refusal = botHandlerRefusal({ botId: input.requested.botId });
+  if (refusal !== null) return { refusal };
+  const botId = input.requested.botId!.trim();
+  const mode: ThreadHandlerBotMode = input.requested.mode ?? "takeover";
+  const pausedByHuman = input.requested.pausedByHuman ?? false;
+  const pausedAt = pausedByHuman ? (input.requested.pausedAt ?? input.occurredAt) : null;
+  const attachedTaskId = input.requested.attachedTaskId?.trim() || null;
+  const label = clipHandlerLabel(input.requested.label);
+  const title = clipHandlerTitle(input.requested.title ?? label);
+  const note = clipHandlerNote(input.requested.note);
+  const effectiveThreadId =
+    input.requested.threadId.trim().length > 0
+      ? input.requested.threadId
+      : botHandlerThreadId(botId);
+  const current = input.current;
+  const sameBot = current !== null && current.kind === "bot" && current.botId === botId;
+  const changed = !(
+    sameBot &&
+    (current.mode ?? "takeover") === mode &&
+    Boolean(current.pausedByHuman) === pausedByHuman &&
+    (current.attachedTaskId ?? null) === attachedTaskId &&
+    (current.note ?? null) === note &&
+    (current.title ?? null) === title &&
+    (current.label ?? null) === label
+  );
+  const reason: BotHandlerSetPlan["reason"] =
+    sameBot && current.pausedByHuman === true && !pausedByHuman
+      ? "bot-resumed"
+      : sameBot && !current.pausedByHuman && pausedByHuman
+        ? "human-paused"
+        : "handed";
+  const handler: ThreadHandler = {
+    threadId: effectiveThreadId,
+    kind: "bot",
+    botId,
+    mode,
+    pausedByHuman,
+    pausedAt,
+    ...(attachedTaskId !== null ? { attachedTaskId } : {}),
+    ...(label !== null ? { label } : {}),
+    ...(title !== null ? { title } : {}),
+    ...(note !== null ? { note } : {}),
+    handedAt: sameBot ? current.handedAt : input.occurredAt,
+  };
+  return {
+    refusal: null,
+    plan: {
+      changed,
+      handler,
+      reason,
+      targetController: pausedByHuman ? "human" : "agent",
+    },
+  };
+}
+
+/** Pure planner for `thread.handler.set` (chat, assistant, or Bot 2.0). */
+export function planThreadHandlerSet(input: {
+  readonly threads: ReadonlyArray<HandlerThreadView>;
+  readonly threadId: string;
+  readonly current: ThreadHandler | null;
+  readonly requested: {
+    readonly threadId: ThreadId;
+    readonly kind: ThreadHandlerKind;
+    readonly computer?: ThreadHandlerComputer | null | undefined;
+    readonly botId?: string | undefined;
+    readonly mode?: ThreadHandlerBotMode | undefined;
+    readonly pausedByHuman?: boolean | undefined;
+    readonly pausedAt?: string | null | undefined;
+    readonly attachedTaskId?: string | null | undefined;
+    readonly label?: string | null | undefined;
+    readonly title?: string | null | undefined;
+    readonly note?: string | null | undefined;
+  };
+  readonly occurredAt: string;
+}):
+  | { readonly refusal: HandlerRefusal }
+  | { readonly refusal: null; readonly plan: BotHandlerSetPlan } {
+  if (input.requested.kind === "bot") {
+    return planBotHandlerSet({
+      current: input.current,
+      requested: input.requested,
+      occurredAt: input.occurredAt,
+    });
+  }
+  const computer = input.requested.computer ?? null;
+  const refusal =
+    computer !== null
+      ? remoteHandlerRefusal({ threads: input.threads, threadId: input.threadId })
+      : handlerRefusal({
+          threads: input.threads,
+          threadId: input.threadId,
+          handlerThreadId: input.requested.threadId,
+        });
+  if (refusal !== null) return { refusal };
+  const note = clipHandlerNote(input.requested.note);
+  const title = clipHandlerTitle(input.requested.title);
+  const current = input.current;
+  const changed = !(
+    current !== null &&
+    current.threadId === input.requested.threadId &&
+    (current.computer?.boxId ?? null) === (computer?.boxId ?? null) &&
+    (current.note ?? null) === note
+  );
+  const handler: ThreadHandler = {
+    threadId: input.requested.threadId,
+    kind: input.requested.kind,
+    ...(computer !== null
+      ? { computer: { boxId: computer.boxId, name: computer.name.trim().slice(0, 80) } }
+      : {}),
+    ...(title !== null ? { title } : {}),
+    ...(note !== null ? { note } : {}),
+    handedAt: input.occurredAt,
+  };
+  return {
+    refusal: null,
+    plan: {
+      changed,
+      handler,
+      reason: "handed",
+      targetController: "agent",
+    },
+  };
+}
+
+/** §10.1: pause a Bot 2.0 handler when the person writes in the handed chat. */
+export function pausedBotHandlerOf(
+  current: ThreadHandler | null | undefined,
+  at: string,
+): ThreadHandler | null {
+  if (current == null || current.kind !== "bot" || current.pausedByHuman === true) return null;
+  return { ...current, pausedByHuman: true, pausedAt: at };
+}
+
 const clip = (text: string | null | undefined, max: number): string | null => {
   const trimmed = text?.trim() ?? "";
   if (trimmed.length === 0) return null;
@@ -208,6 +389,8 @@ export const clipHandlerNote = (note: string | null | undefined) =>
   clip(note, HANDLER_NOTE_MAX_CHARS);
 export const clipHandlerTitle = (title: string | null | undefined) =>
   clip(title, HANDLER_TITLE_MAX_CHARS);
+export const clipHandlerLabel = (label: string | null | undefined) =>
+  clip(label, HANDLER_TITLE_MAX_CHARS);
 
 /** The chats `handlerThreadId` handles (to give back when it is deleted or archived). */
 export function chatsHandledBy(
