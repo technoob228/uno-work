@@ -34,7 +34,7 @@ import { respondToAuthError } from "../auth/http.ts";
 import { resolveStaticDir, ServerConfig } from "../config.ts";
 import { OFFICE_ENGINE_API_SCRIPT } from "../officeEngine.ts";
 import { negotiateOfficeEncoding } from "../officeEngineAssets.ts";
-import { ServerAuth } from "../auth/Services/ServerAuth.ts";
+import { AuthError, ServerAuth } from "../auth/Services/ServerAuth.ts";
 import { InboxService } from "../inbox/InboxService.ts";
 import { type InboxPost, cleanInboxText } from "../inbox/inboxModel.ts";
 import type { FileShareRow } from "../persistence/Services/FileShares.ts";
@@ -407,7 +407,13 @@ export const filesRawPutRouteLayer = HttpRouter.add(
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const serverAuth = yield* ServerAuth;
-    yield* serverAuth.authenticateHttpRequest(request);
+    const session = yield* serverAuth.authenticateHttpRequest(request);
+    if (session.role !== "owner") {
+      return yield* new AuthError({
+        message: "Only owner sessions can write files.",
+        status: 403,
+      });
+    }
     const url = HttpServerRequest.toURL(request);
     if (Option.isNone(url)) {
       return HttpServerResponse.jsonUnsafe({ error: "Bad Request" }, { status: 400 });

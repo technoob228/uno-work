@@ -2,16 +2,16 @@
  * Internal M7-signed execution bridge for Uno Work 2.0 Personal Mac Hands
  * (`POST /api/internal/my-computer/:computerId/exec`).
  *
- * Called exclusively by `fishcode`'s `WorkDaemonConnectExecutor` via
- * `uno-node-agent` `guestProxy` on this trusted cloud Work box. The console
- * NEVER holds or forges an M7 Ed25519 signing key — this daemon verifies local
- * trust policy (`myComputer.trust` + `myComputer.judge`), signs the v2 Ed25519
- * frame (`myComputerCore.exec`), logs the activity journal line, and sends it
- * over `/channel` to `uno-connect`.
+ * Disabled (unmounted -> 404) by default in Uno Work 2.0 server until
+ * caller-identity verification and an out-of-band owner approval flow are
+ * wired. Opt-in only via `UNO_WORK_ENABLE_INTERNAL_MY_COMPUTER_EXEC=1` (never
+ * set by desktop). Even when enabled, caller-supplied `approved` and
+ * `allowed_folders` fields are ignored — any command requiring approval is
+ * refused fail-closed.
  *
  * @module myComputer/internalExecHttp
  */
-import { Data, Effect, Option } from "effect";
+import { Data, Effect, Layer, Option } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 
 import { MyComputerService, type MyComputerShape } from "./MyComputerService.ts";
@@ -19,8 +19,15 @@ import { MyComputerFailure } from "./myComputerCore.ts";
 import { shQuote } from "./workspaceTools.ts";
 
 export const INTERNAL_MY_COMPUTER_EXEC_PATH = "/api/internal/my-computer/:computerId/exec";
+export const INTERNAL_MY_COMPUTER_EXEC_ENV_VAR = "UNO_WORK_ENABLE_INTERNAL_MY_COMPUTER_EXEC";
 export const HAND_PROTOCOL_HEADER = "x-uno-hand-protocol";
 export const HAND_PROTOCOL_VERSION = "hand_protocol_v1";
+
+export function isInternalMyComputerExecEnabled(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+  return env[INTERNAL_MY_COMPUTER_EXEC_ENV_VAR] === "1";
+}
 
 const DEFAULT_TIMEOUT_S = 60;
 const MAX_TIMEOUT_S = 600;
@@ -188,12 +195,6 @@ export async function executeInternalMyComputerExec(input: {
   const taskId = typeof body["task_id"] === "string" ? body["task_id"].trim() : "";
   const autonomyLevel =
     typeof body["autonomy_level"] === "string" ? body["autonomy_level"].trim().toUpperCase() : "";
-  const approved = body["approved"] === true;
-  const allowedFolders = Array.isArray(body["allowed_folders"])
-    ? body["allowed_folders"].filter(
-        (f): f is string => typeof f === "string" && f.trim().length > 0,
-      )
-    : [];
 
   if (!cmd || !cwd || !botId) {
     return {
@@ -263,13 +264,15 @@ export async function executeInternalMyComputerExec(input: {
 
   let verdict: Awaited<ReturnType<MyComputerShape["judge"]["judge"]>>;
   try {
+    // Caller-supplied `allowed_folders` is never trusted on this route; only
+    // locally configured owner trust settings are passed to the judge.
     verdict = await myComputer.judge.judge(
       {
         computerId,
         os: computerOs,
         allowedFolders: trustSettings.allowedFolders,
         allowedCommands: trustSettings.allowedCommands,
-        extraAllowed: allowedFolders,
+        extraAllowed: [],
         operation: { kind: "run", command: cmd, cwd },
       },
       signal,
@@ -302,19 +305,23 @@ export async function executeInternalMyComputerExec(input: {
     };
   }
 
-  const needsApproval =
-    verdict.tier === "ask" ||
-    (verdict.tier === "always" && verdict.askable === true) ||
-    autonomyLevel === "L1";
-  if (needsApproval && !approved) {
+  // Without an independent out-of-band confirmation channel, never accept
+  // caller-supplied `approved: true` from the request body: anything above
+  // `free` (including `chat`, `ask`, and askable `always`) or `L1` is refused.
+  const needsApproval = verdict.tier !== "free" || autonomyLevel === "L1";
+  if (needsApproval) {
     return {
-      status: 200,
+      status: 403,
       body: {
         exit_code: 0,
         stdout_tail: "",
         duration_ms: 0,
-        decision: "ask",
-        reason: verdict.reason || "Requires owner approval before running on personal computer.",
+        decision: "block",
+        code: "APPROVAL_REQUIRED",
+        error: "APPROVAL_REQUIRED",
+        reason:
+          verdict.reason ||
+          "Requires independent owner approval before running on personal computer.",
         preview: cmd,
       },
     };
@@ -378,6 +385,10 @@ export const internalMyComputerExecRouteLayer = HttpRouter.add(
   "POST",
   INTERNAL_MY_COMPUTER_EXEC_PATH,
   Effect.gen(function* () {
+    if (!isInternalMyComputerExecEnabled()) {
+      return HttpServerResponse.empty({ status: 404 });
+    }
+
     const request = yield* HttpServerRequest.HttpServerRequest;
     const authDecision = authorizeInternalExecRequest({
       headers: request.headers,
@@ -427,4 +438,8 @@ export const internalMyComputerExecRouteLayer = HttpRouter.add(
   }),
 );
 
-export const internalMyComputerRouteLayers = [internalMyComputerExecRouteLayer] as const;
+export const internalMyComputerRouteLayers = [
+  Layer.suspend(() =>
+    isInternalMyComputerExecEnabled() ? internalMyComputerExecRouteLayer : Layer.empty,
+  ),
+] as const;
