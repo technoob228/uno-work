@@ -1,17 +1,12 @@
 /**
  * unoTranscriptionStream - server half of live word-by-word dictation.
  *
- * Bridges the Uno Work RPC stream to either:
- * 1) Uno Gateway WebSocket (`GET /v1/audio/transcriptions/stream`), OR
- * 2) OpenRouter Realtime WebSocket (`wss://openrouter.ai/api/alpha/realtime?model=elevenlabs/scribe-v3-live`)
- *    when credentials resolve to OpenRouter (e.g. Work 2.0 stage gateway config),
- *    speaking the exact ElevenLabs Scribe v3 Live JSON frame protocol.
+ * Bridges the Uno Work RPC stream to the Uno Gateway WebSocket
+ * (`GET /v1/audio/transcriptions/stream`), keeping `settings.uno.apiKey`
+ * server-side while forwarding binary 16 kHz mono PCM frames upstream and
+ * streaming `partial` / `committed` updates back to the browser in real time.
  *
- * Keeps all API keys strictly server-side while forwarding 16 kHz mono PCM
- * frames upstream and streaming `partial` / `committed` updates back to the
- * browser in real time.
- *
- * If the streaming route is unavailable or busy (e.g. OpenRouter alpha
+ * If the gateway streaming route is unavailable or busy (e.g. OpenRouter alpha
  * 5-session cap) before any speech lands, emits an error with
  * `fallbackToBatch: true` so the client can transparently finish the take via
  * batch `uno.transcribeAudio` without losing the recording.
@@ -30,14 +25,12 @@ import {
 import { Effect, Queue, Stream } from "effect";
 
 import { ServerSettingsService, type ServerSettingsShape } from "./serverSettings.ts";
-import { resolveUnoGatewayCredentials } from "./unoStageGateway.ts";
 import { stripTranscriptionHallucinations } from "./unoTranscription.ts";
 
 const CONNECT_TIMEOUT_MS = 8_000;
-const COMMIT_TIMEOUT_MS = 3_500;
+const COMMIT_TIMEOUT_MS = 4_000;
 const MAX_PENDING_AUDIO_CHUNKS = 32;
 const WS_OPEN = 1;
-const DEFAULT_VAD_SILENCE_SECS = "1.00";
 
 export interface TranscriptionWebSocketLike {
   readonly readyState: number;
@@ -73,14 +66,6 @@ interface ActiveStreamSession {
 
 const activeSessions = new Map<string, ActiveStreamSession>();
 
-export function normalizeSttLanguageCode(raw: string | undefined): string {
-  const s = (raw ?? "").trim().toLowerCase();
-  if (!s || s === "auto") return "";
-  const primary = s.split(/[-_]/)[0] ?? "";
-  if (primary.length < 2 || primary.length > 3) return "";
-  return /^[a-z]+$/.test(primary) ? primary : "";
-}
-
 export function buildUnoTranscriptionStreamUrl(options: {
   readonly baseUrl?: string;
   readonly sampleRate: number;
@@ -93,45 +78,11 @@ export function buildUnoTranscriptionStreamUrl(options: {
     "sample_rate",
     String(options.sampleRate || UNO_TRANSCRIBE_STREAM_SAMPLE_RATE),
   );
-  const lang = normalizeSttLanguageCode(options.language);
-  if (lang) {
+  const lang = options.language?.trim().toLowerCase();
+  if (lang && lang !== "auto") {
     url.searchParams.set("language", lang);
   }
   return url.toString();
-}
-
-/**
- * Builds the OpenRouter Realtime WebSocket URL for ElevenLabs Scribe v3 Live
- * (`wss://openrouter.ai/api/alpha/realtime?...`), matching fishcode `sttstream.go`.
- */
-export function buildOpenRouterTranscriptionStreamUrl(options: {
-  readonly baseUrl?: string;
-  readonly sampleRate: number;
-  readonly language?: string | undefined;
-  readonly model?: string | undefined;
-}): string {
-  const rawBase = (options.baseUrl ?? "https://openrouter.ai/api/v1").replace(/\/+$/, "");
-  const parsed = new URL(rawBase);
-  if (parsed.protocol === "https:") {
-    parsed.protocol = "wss:";
-  } else if (parsed.protocol === "http:") {
-    parsed.protocol = "ws:";
-  }
-  parsed.pathname = "/api/alpha/realtime";
-  parsed.search = "";
-  parsed.hash = "";
-
-  const rate = options.sampleRate || UNO_TRANSCRIBE_STREAM_SAMPLE_RATE;
-  parsed.searchParams.set("model", options.model?.trim() || UNO_TRANSCRIBE_STREAM_MODEL);
-  parsed.searchParams.set("audio_format", `pcm_${rate}`);
-  parsed.searchParams.set("commit_strategy", "vad");
-  parsed.searchParams.set("vad_silence_threshold_secs", DEFAULT_VAD_SILENCE_SECS);
-  parsed.searchParams.set("filter_background_audio", "true");
-  const lang = normalizeSttLanguageCode(options.language);
-  if (lang) {
-    parsed.searchParams.set("language_code", lang);
-  }
-  return parsed.toString();
 }
 
 export function assembleStreamTranscript(
@@ -153,20 +104,16 @@ export function assembleStreamTranscript(
   return parts.join(" ").trim();
 }
 
-interface UpstreamStreamFrame {
-  // Uno Gateway protocol fields
+interface GatewayStreamFrame {
   readonly type?: string;
   readonly model?: string;
   readonly text?: string;
   readonly code?: string;
   readonly message?: string;
   readonly retryable?: boolean;
-  // OpenRouter Realtime / ElevenLabs Scribe protocol fields
-  readonly message_type?: string;
-  readonly error?: string;
 }
 
-function parseUpstreamFrame(raw: unknown): UpstreamStreamFrame | null {
+function parseGatewayFrame(raw: unknown): GatewayStreamFrame | null {
   const text =
     typeof raw === "string"
       ? raw
@@ -179,7 +126,7 @@ function parseUpstreamFrame(raw: unknown): UpstreamStreamFrame | null {
   try {
     const parsed = JSON.parse(text) as unknown;
     if (typeof parsed === "object" && parsed !== null) {
-      return parsed as UpstreamStreamFrame;
+      return parsed as GatewayStreamFrame;
     }
   } catch {
     // Ignore malformed frames.
@@ -187,38 +134,9 @@ function parseUpstreamFrame(raw: unknown): UpstreamStreamFrame | null {
   return null;
 }
 
-function isScribeErrorType(messageType: string): boolean {
-  if (messageType.endsWith("_error") || messageType === "error") return true;
-  switch (messageType) {
-    case "rate_limited":
-    case "quota_exceeded":
-    case "chunk_size_exceeded":
-    case "session_time_limit_exceeded":
-    case "queue_overflow":
-    case "resource_exhausted":
-    case "unaccepted_terms":
-      return true;
-    default:
-      return false;
-  }
-}
-
-function isRetryableScribeError(messageType: string): boolean {
-  switch (messageType) {
-    case "rate_limited":
-    case "queue_overflow":
-    case "resource_exhausted":
-    case "transcriber_error":
-      return true;
-    default:
-      return false;
-  }
-}
-
 export const runUnoTranscriptionStream = (options: {
   readonly apiKey: string;
   readonly baseUrl?: string;
-  readonly isOpenRouter?: boolean;
   readonly input: UnoTranscribeStreamSessionInput;
   readonly wsFactory?: TranscriptionWebSocketFactory;
 }): Stream.Stream<UnoTranscribeStreamEvent, UnoTranscriptionError> =>
@@ -226,9 +144,6 @@ export const runUnoTranscriptionStream = (options: {
     Effect.acquireRelease(
       Effect.sync(() => {
         const { apiKey, input } = options;
-        const isOpenRouter =
-          options.isOpenRouter ??
-          Boolean(options.baseUrl && /openrouter\.ai/i.test(options.baseUrl));
         const wsFactory = options.wsFactory ?? defaultWebSocketFactory;
         const sampleRate = input.sampleRate || UNO_TRANSCRIBE_STREAM_SAMPLE_RATE;
 
@@ -275,38 +190,6 @@ export const runUnoTranscriptionStream = (options: {
           }
         };
 
-        const sendUpstreamPcm = (pcm: Uint8Array) => {
-          if (!ws || ws.readyState !== WS_OPEN || pcm.byteLength === 0) return;
-          if (isOpenRouter) {
-            ws.send(
-              JSON.stringify({
-                message_type: "input_audio_chunk",
-                audio_base_64: Buffer.from(pcm).toString("base64"),
-                sample_rate: sampleRate,
-                commit: false,
-              }),
-            );
-          } else {
-            ws.send(pcm);
-          }
-        };
-
-        const sendUpstreamCommit = () => {
-          if (!ws || ws.readyState !== WS_OPEN) return;
-          if (isOpenRouter) {
-            ws.send(
-              JSON.stringify({
-                message_type: "input_audio_chunk",
-                audio_base_64: "",
-                sample_rate: sampleRate,
-                commit: true,
-              }),
-            );
-          } else {
-            ws.send(JSON.stringify({ type: "commit" }));
-          }
-        };
-
         const finishWithError = (message: string, fallbackToBatch: boolean) => {
           if (finished) return;
           finished = true;
@@ -336,7 +219,7 @@ export const runUnoTranscriptionStream = (options: {
           cancelled = true;
           finished = true;
           cleanupSession();
-          if (!isOpenRouter && ws && ws.readyState === WS_OPEN) {
+          if (ws && ws.readyState === WS_OPEN) {
             try {
               ws.send(JSON.stringify({ type: "cancel" }));
             } catch {
@@ -345,33 +228,6 @@ export const runUnoTranscriptionStream = (options: {
           }
           closeSocket();
           Queue.endUnsafe(queue);
-        };
-
-        const flushPendingAudio = () => {
-          if (!ws || ws.readyState !== WS_OPEN) return;
-          while (pendingAudio.length > 0) {
-            const chunk = pendingAudio.shift();
-            if (chunk) {
-              try {
-                sendUpstreamPcm(chunk);
-              } catch {
-                break;
-              }
-            }
-          }
-        };
-
-        const markReady = (upstreamModel?: string) => {
-          ready = true;
-          if (connectTimer !== null) {
-            clearTimeout(connectTimer);
-            connectTimer = null;
-          }
-          if (typeof upstreamModel === "string" && upstreamModel.trim().length > 0) {
-            model = upstreamModel.trim();
-          }
-          Queue.offerUnsafe(queue, { type: "ready", model });
-          flushPendingAudio();
         };
 
         const handle: ActiveStreamSession = {
@@ -384,7 +240,7 @@ export const runUnoTranscriptionStream = (options: {
               return;
             }
             try {
-              sendUpstreamPcm(pcm);
+              ws.send(pcm);
             } catch {
               // Close handler settles the session.
             }
@@ -405,7 +261,7 @@ export const runUnoTranscriptionStream = (options: {
               return;
             }
             try {
-              sendUpstreamCommit();
+              ws.send(JSON.stringify({ type: "commit" }));
             } catch {
               finishWithTranscript();
               return;
@@ -419,17 +275,11 @@ export const runUnoTranscriptionStream = (options: {
         activeSessions.get(input.sessionId)?.stop(true);
         activeSessions.set(input.sessionId, handle);
 
-        const url = isOpenRouter
-          ? buildOpenRouterTranscriptionStreamUrl({
-              ...(options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {}),
-              sampleRate,
-              language: input.language,
-            })
-          : buildUnoTranscriptionStreamUrl({
-              ...(options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {}),
-              sampleRate,
-              language: input.language,
-            });
+        const url = buildUnoTranscriptionStreamUrl({
+          ...(options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {}),
+          sampleRate,
+          language: input.language,
+        });
 
         try {
           ws = wsFactory(url, { Authorization: `Bearer ${apiKey}` });
@@ -449,72 +299,32 @@ export const runUnoTranscriptionStream = (options: {
 
         ws.addEventListener("message", (event) => {
           if (finished || cancelled) return;
-          const msg = parseUpstreamFrame(event.data);
-          if (!msg) return;
+          const msg = parseGatewayFrame(event.data);
+          if (!msg || !msg.type) return;
 
-          if (isOpenRouter) {
-            const msgType = typeof msg.message_type === "string" ? msg.message_type : "";
-            switch (msgType) {
-              case "session_started": {
-                markReady(UNO_TRANSCRIBE_STREAM_MODEL);
-                break;
-              }
-              case "partial_transcript": {
-                const text = typeof msg.text === "string" ? msg.text.trim() : "";
-                lastPartial = text;
-                Queue.offerUnsafe(queue, { type: "partial", text });
-                break;
-              }
-              case "committed_transcript":
-              case "committed_transcript_with_timestamps": {
-                const raw = typeof msg.text === "string" ? msg.text : "";
-                const cleaned = stripTranscriptionHallucinations(raw);
-                lastPartial = "";
-                if (cleaned.length > 0) {
-                  committedSegments.push(cleaned);
-                  Queue.offerUnsafe(queue, { type: "committed", text: cleaned });
-                }
-                if (stopping) {
-                  finishWithTranscript();
-                }
-                break;
-              }
-              case "commit_throttled":
-              case "insufficient_audio_activity": {
-                if (stopping) {
-                  finishWithTranscript();
-                }
-                break;
-              }
-              case "openrouter.keepalive":
-                break;
-              default: {
-                if (
-                  isScribeErrorType(msgType) ||
-                  (typeof msg.error === "string" && msg.error.trim())
-                ) {
-                  const detail =
-                    (typeof msg.error === "string" && msg.error.trim()) ||
-                    (typeof msg.message === "string" && msg.message.trim()) ||
-                    msgType ||
-                    "Live dictation error.";
-                  const hasSpeech = committedSegments.length > 0 || lastPartial.length > 0;
-                  if (hasSpeech) {
-                    finishWithTranscript();
-                  } else {
-                    finishWithError(detail, !ready || isRetryableScribeError(msgType));
-                  }
-                }
-                break;
-              }
-            }
-            return;
-          }
-
-          if (!msg.type) return;
           switch (msg.type) {
             case "ready": {
-              markReady(msg.model);
+              ready = true;
+              if (connectTimer !== null) {
+                clearTimeout(connectTimer);
+                connectTimer = null;
+              }
+              if (typeof msg.model === "string" && msg.model.trim().length > 0) {
+                model = msg.model.trim();
+              }
+              Queue.offerUnsafe(queue, { type: "ready", model });
+              if (ws && ws.readyState === WS_OPEN) {
+                while (pendingAudio.length > 0) {
+                  const chunk = pendingAudio.shift();
+                  if (chunk) {
+                    try {
+                      ws.send(chunk);
+                    } catch {
+                      break;
+                    }
+                  }
+                }
+              }
               break;
             }
             case "partial": {
@@ -592,19 +402,14 @@ export const streamUnoAudioWithSettings = (
             }),
         ),
       );
-      const creds = resolveUnoGatewayCredentials(settings.uno.apiKey);
-      if (!creds) {
+      const apiKey = settings.uno.apiKey.trim();
+      if (apiKey.length === 0) {
         return yield* new UnoTranscriptionError({
-          message: "Sign in to Uno to use dictation.",
+          message: "Connect your Uno account (Settings → Uno API key) to use dictation.",
           reason: "missing-api-key",
         });
       }
-      return runUnoTranscriptionStream({
-        apiKey: creds.apiKey,
-        baseUrl: creds.baseUrl,
-        isOpenRouter: creds.isOpenRouter,
-        input,
-      });
+      return runUnoTranscriptionStream({ apiKey, input });
     }),
   );
 

@@ -21,9 +21,6 @@ import {
   type ConnectorsClientDeps,
   type ConnectorTool,
   type ManagerConnectorsList,
-  type RemoveConnectorSelector,
-  type StartConnectorOptions,
-  type UpdateConnectorMetaInput,
 } from "./connectors.ts";
 
 export interface ConnectorsServiceShape {
@@ -32,17 +29,8 @@ export interface ConnectorsServiceShape {
   }) => Effect.Effect<ManagerConnectorsList, ConnectorsError>;
   readonly start: (
     provider: string,
-    options?: StartConnectorOptions,
   ) => Effect.Effect<{ readonly authorizeUrl: string }, ConnectorsError>;
-  readonly remove: (
-    provider: string,
-    selector?: RemoveConnectorSelector,
-  ) => Effect.Effect<void, ConnectorsError>;
-  readonly updateById: (
-    id: number,
-    patch: UpdateConnectorMetaInput,
-  ) => Effect.Effect<Record<string, unknown>, ConnectorsError>;
-  readonly removeById: (id: number) => Effect.Effect<void, ConnectorsError>;
+  readonly remove: (provider: string) => Effect.Effect<void, ConnectorsError>;
   /** Never fails: no tools is the answer without credentials or with the console down. */
   readonly tools: Effect.Effect<ReadonlyArray<ConnectorTool>>;
   readonly call: (input: {
@@ -87,10 +75,8 @@ export const makeConnectorsService = (overrides: Partial<ConnectorsClientDeps> =
 
     return {
       list: (options) => lift(() => client.list(options)),
-      start: (provider, options) => lift(() => client.start(provider, options)),
-      remove: (provider, selector) => lift(() => client.remove(provider, selector)),
-      updateById: (id, patch) => lift(() => client.updateById(id, patch)),
-      removeById: (id) => lift(() => client.removeById(id)),
+      start: (provider) => lift(() => client.start(provider)),
+      remove: (provider) => lift(() => client.remove(provider)),
       tools: Effect.promise(() => client.tools().catch(() => [])),
       call: (input) => lift(() => client.call(input)),
     } satisfies ConnectorsServiceShape;

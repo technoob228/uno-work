@@ -9,23 +9,14 @@ import {
   type FilesystemWatchFileEvent,
 } from "@t3tools/contracts";
 
-import { atomicWriteFile, sha256Hex } from "../../files/atomicWrite.ts";
-import { invalidateListFolderCache } from "../../files/fileManager.ts";
 import {
-  invalidateCachedFileSha256,
-  invalidateFilesRecentCache,
-  lookupCachedFileSha256,
-  rememberCachedFileSha256,
-} from "../../files/filesCaches.ts";
-import { MIME_BY_EXT } from "../../files/mimeTypes.ts";
-import {
-  WorkspaceFileConflictError,
   WorkspaceFileSystem,
   WorkspaceFileSystemError,
   WorkspaceReadFileError,
   WorkspaceWatchFileError,
   type WorkspaceFileSystemShape,
 } from "../Services/WorkspaceFileSystem.ts";
+import { MIME_BY_EXT } from "../../files/mimeTypes.ts";
 import { WorkspaceEntries } from "../Services/WorkspaceEntries.ts";
 import { WorkspacePaths } from "../Services/WorkspacePaths.ts";
 
@@ -93,16 +84,6 @@ function expandHomePath(input: string, path: Path.Path): string {
   return input;
 }
 
-function guessEncodingByExt(ext: string): "utf8" | "base64" {
-  if (TEXT_EXTENSIONS.has(ext)) {
-    return "utf8";
-  }
-  if (ext in MIME_BY_EXT) {
-    return MIME_BY_EXT[ext]!.startsWith("text/") ? "utf8" : "base64";
-  }
-  return "utf8";
-}
-
 function detectEncoding(buffer: Buffer, ext: string): "utf8" | "base64" {
   if (TEXT_EXTENSIONS.has(ext)) {
     return "utf8";
@@ -117,52 +98,6 @@ function detectEncoding(buffer: Buffer, ext: string): "utf8" | "base64" {
     }
   }
   return "utf8";
-}
-
-/**
- * Trim an incomplete trailing multibyte UTF-8 sequence created when slicing a
- * file at an arbitrary byte limit, so Cyrillic/CJK/emoji text never ends with
- * the replacement character `\uFFFD`.
- */
-export function trimIncompleteTrailingUtf8(buffer: Buffer): Buffer {
-  if (buffer.length === 0) return buffer;
-  let leadIndex = buffer.length - 1;
-  let continuationCount = 0;
-  while (leadIndex >= 0 && continuationCount < 4 && (buffer[leadIndex]! & 0xc0) === 0x80) {
-    leadIndex -= 1;
-    continuationCount += 1;
-  }
-  if (leadIndex < 0) {
-    return continuationCount <= 3 ? buffer.subarray(0, 0) : buffer;
-  }
-  const lead = buffer[leadIndex]!;
-  let expectedLength = 1;
-  if ((lead & 0x80) === 0x00) {
-    expectedLength = 1;
-  } else if ((lead & 0xe0) === 0xc0) {
-    expectedLength = 2;
-  } else if ((lead & 0xf0) === 0xe0) {
-    expectedLength = 3;
-  } else if ((lead & 0xf8) === 0xf0) {
-    expectedLength = 4;
-  } else {
-    return buffer;
-  }
-  const actualLength = buffer.length - leadIndex;
-  return actualLength < expectedLength ? buffer.subarray(0, leadIndex) : buffer;
-}
-
-/**
- * Compare an `fs.watch` event filename against the watched basename using
- * Unicode NFC normalization so macOS APFS/HFS+ NFD events (`мои\u0306.md`,
- * `отче\u0308т.md`) match NFC paths (`мой.md`, `отчёт.md`).
- */
-export function matchesWatchedFileName(
-  changed: string | Buffer | null,
-  targetFileName: string,
-): boolean {
-  if (changed == null) return true;
-  return changed.toString().normalize("NFC") === targetFileName.normalize("NFC");
 }
 
 export const makeWorkspaceFileSystem = Effect.gen(function* () {
@@ -183,6 +118,18 @@ export const makeWorkspaceFileSystem = Effect.gen(function* () {
       relativePath: input.relativePath,
     });
 
+    yield* fileSystem.makeDirectory(path.dirname(target.absolutePath), { recursive: true }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new WorkspaceFileSystemError({
+            cwd: input.cwd,
+            relativePath: input.relativePath,
+            operation: "workspaceFileSystem.makeDirectory",
+            detail: cause.message,
+            cause,
+          }),
+      ),
+    );
     const toWriteError = (cause: unknown) =>
       new WorkspaceFileSystemError({
         cwd: input.cwd,
@@ -191,68 +138,26 @@ export const makeWorkspaceFileSystem = Effect.gen(function* () {
         detail: cause instanceof Error ? cause.message : String(cause),
         cause,
       });
-
-    const data = Buffer.from(input.contents, input.encoding === "base64" ? "base64" : "utf8");
-
-    if (input.mode === "append") {
-      yield* fileSystem.makeDirectory(path.dirname(target.absolutePath), { recursive: true }).pipe(
-        Effect.mapError(
-          (cause) =>
-            new WorkspaceFileSystemError({
-              cwd: input.cwd,
-              relativePath: input.relativePath,
-              operation: "workspaceFileSystem.makeDirectory",
-              detail: cause.message,
-              cause,
-            }),
-        ),
-      );
-      const stat = yield* Effect.tryPromise({
-        try: async () => {
-          await fsPromises.appendFile(target.absolutePath, data);
-          invalidateCachedFileSha256(target.absolutePath);
-          invalidateListFolderCache(path.dirname(target.absolutePath));
-          invalidateFilesRecentCache();
-          return fsPromises.stat(target.absolutePath);
-        },
-        catch: toWriteError,
-      });
-      yield* workspaceEntries.invalidate(input.cwd);
-      return {
-        relativePath: target.relativePath,
-        mtimeMs: stat.mtimeMs,
-        size: Math.max(0, Math.trunc(stat.size)),
-      };
-    }
-
-    const result = yield* Effect.tryPromise({
-      try: () =>
-        atomicWriteFile({
-          targetPath: target.absolutePath,
-          data,
-          expectedSha256: input.expectedSha256,
-          createParentDirs: true,
-        }),
-      catch: toWriteError,
-    });
-
-    if (result.kind === "conflict") {
-      return yield* new WorkspaceFileConflictError({
-        cwd: input.cwd,
-        relativePath: target.relativePath,
-        message: "File changed on disk since it was read.",
-        code: "CONFLICT",
-        conflict: result.conflict,
-      });
-    }
-
+    const write: Effect.Effect<unknown, WorkspaceFileSystemError> =
+      input.mode === "append"
+        ? Effect.tryPromise({
+            try: () =>
+              fsPromises.appendFile(
+                target.absolutePath,
+                Buffer.from(input.contents, input.encoding === "base64" ? "base64" : "utf8"),
+              ),
+            catch: toWriteError,
+          })
+        : (input.encoding === "base64"
+            ? fileSystem.writeFile(
+                target.absolutePath,
+                new Uint8Array(Buffer.from(input.contents, "base64")),
+              )
+            : fileSystem.writeFileString(target.absolutePath, input.contents)
+          ).pipe(Effect.mapError(toWriteError));
+    yield* write;
     yield* workspaceEntries.invalidate(input.cwd);
-    return {
-      relativePath: target.relativePath,
-      mtimeMs: result.mtimeMs,
-      sha256: result.sha256,
-      size: result.size,
-    };
+    return { relativePath: target.relativePath };
   });
 
   const readFile: WorkspaceFileSystemShape["readFile"] = Effect.fn("WorkspaceFileSystem.readFile")(
@@ -280,55 +185,9 @@ export const makeWorkspaceFileSystem = Effect.gen(function* () {
         });
       }
 
-      const writable = yield* Effect.promise(() =>
-        fsPromises.access(absolutePath, NFS.constants.W_OK).then(
-          () => true,
-          () => false,
-        ),
-      );
-
-      const size = Math.max(0, Math.trunc(stat.size));
-      const mtimeMs = stat.mtimeMs;
+      const size = stat.size;
       const truncated = size > maxBytes;
       const bytesToRead = truncated ? maxBytes : size;
-      const ext = path.extname(absolutePath).toLowerCase();
-      const mimeType = MIME_BY_EXT[ext];
-      const expectedSha = input.expectedSha256?.trim().toLowerCase() || undefined;
-      const cachedSha256 = lookupCachedFileSha256(absolutePath, stat);
-
-      // Fast-path: skip reading/base64-encoding the file when `ifModifiedSinceMs`
-      // or a stat-validated `expectedSha256` matches current disk state.
-      if (
-        input.ifModifiedSinceMs !== undefined &&
-        mtimeMs <= input.ifModifiedSinceMs &&
-        (expectedSha === undefined || cachedSha256 === null || cachedSha256 === expectedSha)
-      ) {
-        return {
-          content: "",
-          encoding: guessEncodingByExt(ext),
-          size,
-          truncated,
-          ...(mimeType ? { mimeType } : {}),
-          mtimeMs,
-          ...(cachedSha256 !== null ? { sha256: cachedSha256 } : {}),
-          writable,
-          unchanged: true,
-        };
-      }
-
-      if (expectedSha !== undefined && cachedSha256 !== null && cachedSha256 === expectedSha) {
-        return {
-          content: "",
-          encoding: guessEncodingByExt(ext),
-          size,
-          truncated,
-          ...(mimeType ? { mimeType } : {}),
-          mtimeMs,
-          sha256: cachedSha256,
-          writable,
-          unchanged: true,
-        };
-      }
 
       const buffer = yield* Effect.tryPromise({
         try: async () => {
@@ -350,32 +209,10 @@ export const makeWorkspaceFileSystem = Effect.gen(function* () {
           }),
       });
 
-      let sha256: string | undefined;
-      if (!truncated) {
-        sha256 = sha256Hex(buffer);
-        rememberCachedFileSha256(absolutePath, stat, sha256);
-      }
-
+      const ext = path.extname(absolutePath).toLowerCase();
       const encoding = detectEncoding(buffer, ext);
-
-      if (expectedSha !== undefined && sha256 !== undefined && sha256 === expectedSha) {
-        return {
-          content: "",
-          encoding,
-          size,
-          truncated: false,
-          ...(mimeType ? { mimeType } : {}),
-          mtimeMs,
-          sha256,
-          writable,
-          unchanged: true,
-        };
-      }
-
-      const decodeBuffer =
-        encoding === "utf8" && truncated ? trimIncompleteTrailingUtf8(buffer) : buffer;
-      const content =
-        encoding === "utf8" ? decodeBuffer.toString("utf8") : decodeBuffer.toString("base64");
+      const content = encoding === "utf8" ? buffer.toString("utf8") : buffer.toString("base64");
+      const mimeType = MIME_BY_EXT[ext];
 
       return {
         content,
@@ -383,9 +220,6 @@ export const makeWorkspaceFileSystem = Effect.gen(function* () {
         size,
         truncated,
         ...(mimeType ? { mimeType } : {}),
-        mtimeMs,
-        ...(sha256 !== undefined ? { sha256 } : {}),
-        writable,
       };
     },
   );
@@ -402,55 +236,37 @@ export const makeWorkspaceFileSystem = Effect.gen(function* () {
     const expanded = expandHomePath(input.path, path);
     const absolutePath = path.resolve(expanded);
     const parentDir = path.dirname(absolutePath);
-    const normalizedFileName = path.basename(absolutePath).normalize("NFC");
+    const fileName = path.basename(absolutePath);
 
     const rawEvents = Stream.callback<string, WorkspaceWatchFileError>((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
-          try {
-            const watcher = NFS.watch(parentDir, { recursive: false }, (_event, changed) => {
-              // На части платформ имя файла может прийти null — на всякий случай
-              // будим только когда событие относится к нашему файлу.
-              // На macOS APFS/HFS+ имена приходят в NFD (например, "отче\u0308т.md"),
-              // поэтому сравниваем после `.normalize("NFC")`.
-              if (matchesWatchedFileName(changed, normalizedFileName)) {
-                Queue.offerUnsafe(queue, absolutePath);
-              }
-            });
-            watcher.on("error", (error) => {
-              Queue.failCauseUnsafe(
-                queue,
-                Cause.fail(
-                  new WorkspaceWatchFileError({
-                    path: absolutePath,
-                    operation: "workspaceFileSystem.watchFile",
-                    detail: `Watcher error for '${absolutePath}': ${
-                      error instanceof Error ? error.message : String(error)
-                    }`,
-                    cause: error,
-                  }),
-                ),
-              );
-            });
-            return watcher;
-          } catch (error) {
+          const watcher = NFS.watch(parentDir, { recursive: false }, (_event, changed) => {
+            // На части платформ имя файла может прийти null — на всякий случай
+            // будим только когда событие относится к нашему файлу.
+            const changedName = changed == null ? fileName : changed.toString();
+            if (changedName === fileName) {
+              Queue.offerUnsafe(queue, absolutePath);
+            }
+          });
+          watcher.on("error", (error) => {
             Queue.failCauseUnsafe(
               queue,
               Cause.fail(
                 new WorkspaceWatchFileError({
                   path: absolutePath,
                   operation: "workspaceFileSystem.watchFile",
-                  detail: `Unable to watch '${absolutePath}': ${
+                  detail: `Watcher error for '${absolutePath}': ${
                     error instanceof Error ? error.message : String(error)
                   }`,
                   cause: error,
                 }),
               ),
             );
-            return null;
-          }
+          });
+          return watcher;
         }),
-        (watcher) => Effect.sync(() => watcher?.close()),
+        (watcher) => Effect.sync(() => watcher.close()),
       ),
     );
 

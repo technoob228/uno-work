@@ -37,7 +37,6 @@ import {
   deriveServerPaths,
   ensureServerDirectories,
   resolveStaticDir,
-  resolveStaticDir2,
   ServerConfig,
   RuntimeMode,
   type ServerConfigShape,
@@ -375,7 +374,6 @@ export const resolveServerConfig = (
       () => 443,
     );
     const staticDir = devUrl ? undefined : yield* resolveStaticDir();
-    const staticDir2 = devUrl ? undefined : yield* resolveStaticDir2();
     const host = Option.getOrElse(
       resolveOptionPrecedence(
         normalizedFlags.host,
@@ -411,7 +409,6 @@ export const resolveServerConfig = (
       serverTracePath,
       host,
       staticDir,
-      ...(staticDir2 !== undefined ? { staticDir2 } : {}),
       devUrl,
       noBrowser,
       startupPresentation,

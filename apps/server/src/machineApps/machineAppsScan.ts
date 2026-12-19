@@ -103,35 +103,6 @@ const INFRA_PROCESSES = new Set([
   "launchd",
 ]);
 
-/**
- * Tools on the machine, not the person's programs (night QA 18.12: a Mac's Apps
- * listed "Content shell remote debugging" twice, Electron, Google Chrome and
- * Uno Work twice):
- * - a remote-debugging page (Chromium's own title) — anywhere;
- * - Uno Work itself (its app process) — anywhere;
- * - on a Mac only: a browser or Electron listening — that is its debugging port
- *   (an Electron or Chrome project on a cloud computer stays listed).
- * `lsof` cuts the name at 15 characters and may spell a space as `\x20`.
- */
-const SP = "(?:\\s|\\\\x20)";
-const OWN_APP_PROCESS = new RegExp(`^uno${SP}work`, "i");
-const MAC_BROWSER_PROCESS = new RegExp(
-  `^(?:electron|google${SP}chrome|chromium|brave${SP}browser|microsoft${SP}edge)`,
-  "i",
-);
-const DEBUGGER_PAGE_TITLE = /^(?:content shell remote debugging|inspectable pages|devtools)$/i;
-
-export function isToolListener(
-  processName: string | null,
-  title: string | null,
-  platform: NodeJS.Platform,
-): boolean {
-  if (title && DEBUGGER_PAGE_TITLE.test(title.trim())) return true;
-  const name = processName?.trim() ?? "";
-  if (OWN_APP_PROCESS.test(name)) return true;
-  return platform === "darwin" && MAC_BROWSER_PROCESS.test(name);
-}
-
 /** System ports below 1024 are infrastructure, except the web ones. */
 function isSystemPort(port: number): boolean {
   return port < 1024 && port !== 80 && port !== 443;
@@ -618,7 +589,6 @@ export async function scanMachineApps(
     if (!http && l.loopbackOnly) continue;
     // On a Mac every chat app listens on something; only web pages count there.
     if (!http && probe.platform === "darwin") continue;
-    if (isToolListener(l.process, probeResult?.title ?? null, probe.platform)) continue;
     const known = knownSoftware(l.process ?? "");
     apps.push(
       withDefaults({

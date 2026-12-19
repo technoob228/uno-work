@@ -16,7 +16,6 @@ import { installSdkFiles } from "../appSdk/sdkFiles.ts";
 import { SECRET_TOKEN_PATTERN } from "../secretRedaction.ts";
 import {
   createProjectSyncCore,
-  isAutoSyncableFolderPath,
   personName,
   removeEnvName,
   type ProjectRef,
@@ -1340,17 +1339,5 @@ describe("personName", () => {
 describe("removeEnvName", () => {
   it("drops the assignments of that name only", () => {
     expect(removeEnvName("A=1\nexport B=2\n# B=3\nBB=4\n", "B")).toBe("A=1\n# B=3\nBB=4\n");
-  });
-});
-
-describe("isAutoSyncableFolderPath", () => {
-  it("accepts regular project folders and rejects home, hidden, bulk OS, and system directories", () => {
-    const home = path.resolve("/tmp/uno-home");
-    expect(isAutoSyncableFolderPath(path.join(home, "code", "landing"), home)).toBe(true);
-    expect(isAutoSyncableFolderPath(path.join(home, "projects", "app"), home)).toBe(true);
-    expect(isAutoSyncableFolderPath(home, home)).toBe(false);
-    expect(isAutoSyncableFolderPath(path.join(home, "Downloads"), home)).toBe(false);
-    expect(isAutoSyncableFolderPath(path.join(home, ".config", "tool"), home)).toBe(false);
-    expect(isAutoSyncableFolderPath("/etc/nginx", home)).toBe(false);
   });
 });

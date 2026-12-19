@@ -73,7 +73,6 @@ export interface ServerConfigShape extends ServerDerivedPaths {
   readonly cwd: string;
   readonly baseDir: string;
   readonly staticDir: string | undefined;
-  readonly staticDir2?: string | undefined;
   readonly devUrl: URL | undefined;
   readonly noBrowser: boolean;
   readonly startupPresentation: StartupPresentation;
@@ -191,7 +190,6 @@ export class ServerConfig extends Context.Service<ServerConfig, ServerConfigShap
           host: undefined,
           desktopBootstrapToken: undefined,
           staticDir: undefined,
-          staticDir2: undefined,
           devUrl,
           noBrowser: false,
           startupPresentation: "browser",
@@ -217,27 +215,6 @@ export const resolveStaticDir = Effect.fn(function* () {
   );
   if (monorepoStat) {
     return monorepoClient;
-  }
-  return undefined;
-});
-
-export const resolveStaticDir2 = Effect.fn(function* () {
-  const { join, resolve } = yield* Path.Path;
-  const { exists } = yield* FileSystem.FileSystem;
-  const bundledClient2 = resolve(join(import.meta.dirname, "client2"));
-  const bundledStat = yield* exists(join(bundledClient2, "index.html")).pipe(
-    Effect.orElseSucceed(() => false),
-  );
-  if (bundledStat) {
-    return bundledClient2;
-  }
-
-  const monorepoClient2 = resolve(join(import.meta.dirname, "../../web2/dist"));
-  const monorepoStat = yield* exists(join(monorepoClient2, "index.html")).pipe(
-    Effect.orElseSucceed(() => false),
-  );
-  if (monorepoStat) {
-    return monorepoClient2;
   }
   return undefined;
 });

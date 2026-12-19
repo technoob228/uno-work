@@ -3,11 +3,9 @@
  * and the HTTP routes, without the rest of the server: share links serve
  * exactly what was shared, stop on revoke/expiry, and ask for the password.
  */
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import nodePath from "node:path";
-import zlib from "node:zlib";
 
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -25,7 +23,6 @@ import { FilesService, makeFilesService } from "./FilesService.ts";
 import { docxBodyText } from "./docxComments.ts";
 import {
   filesOfficeVersionsRouteLayer,
-  filesRawPutRouteLayer,
   filesRawRouteLayer,
   filesShareRouteLayers,
   parseRangeHeader,
@@ -100,12 +97,7 @@ const makeFixture = Effect.gen(function* () {
     Layer.mergeAll(filesLayer, authLayer, configLayer, NodeServices.layer, NodeHttpPlatform.layer),
   );
   const { handler, dispose } = HttpRouter.toWebHandler(
-    Layer.mergeAll(
-      filesRawRouteLayer,
-      filesRawPutRouteLayer,
-      filesOfficeVersionsRouteLayer,
-      ...filesShareRouteLayers,
-    ),
+    Layer.mergeAll(filesRawRouteLayer, filesOfficeVersionsRouteLayer, ...filesShareRouteLayers),
     { disableLogger: true },
   );
   yield* Effect.addFinalizer(() => Effect.promise(() => dispose()));
@@ -538,230 +530,7 @@ it.layer(NodeServices.layer, { excludeTestServices: true })("files share routes"
         { headers: { [AUTH_HEADER]: "yes" } },
       );
       assert.equal(outside.status, 404);
-
-      const missing = yield* request(
-        `/api/files/raw?path=${encodeURIComponent(`${home}/does-not-exist.md`)}`,
-        { headers: { [AUTH_HEADER]: "yes" } },
-      );
-      assert.equal(missing.status, 404);
     }).pipe(Effect.scoped),
-  );
-
-  it.effect(
-    "GET /api/files/raw supports ETag 304, immutable ?v=<mtime>, and streaming gzip/br",
-    () =>
-      Effect.gen(function* () {
-        const { home, request } = yield* makeFixture;
-        const bigMdPath = nodePath.join(home, "docs", "big-report.md");
-        const bigMdContent = `# Отчёт по продукту\n${"Строка с русским текстом для сжатия.\n".repeat(200)}`;
-        fs.writeFileSync(bigMdPath, bigMdContent, "utf8");
-        const stats = fs.statSync(bigMdPath);
-        const expectedEtag = `W/"${stats.ino}-${stats.size}-${Math.trunc(stats.mtimeMs)}"`;
-
-        // Uncompressed baseline + ETag + Cache-Control.
-        const plain = yield* request(`/api/files/raw?path=${encodeURIComponent(bigMdPath)}`, {
-          headers: { [AUTH_HEADER]: "yes" },
-        });
-        assert.equal(plain.status, 200);
-        assert.equal(plain.headers.get("etag"), expectedEtag);
-        assert.equal(plain.headers.get("cache-control"), "private, no-cache");
-        assert.isNull(plain.headers.get("content-encoding"));
-        assert.equal(yield* Effect.promise(() => plain.text()), bigMdContent);
-
-        // Matching If-None-Match -> 304 Not Modified without reading body.
-        const notModified = yield* request(`/api/files/raw?path=${encodeURIComponent(bigMdPath)}`, {
-          headers: { [AUTH_HEADER]: "yes", "if-none-match": expectedEtag },
-        });
-        assert.equal(notModified.status, 304);
-        assert.equal(notModified.headers.get("etag"), expectedEtag);
-        assert.equal((yield* Effect.promise(() => notModified.arrayBuffer())).byteLength, 0);
-
-        // Matching ?v=<mtime> switches Cache-Control to immutable; wrong ?v= stays no-cache.
-        const versioned = yield* request(
-          `/api/files/raw?path=${encodeURIComponent(bigMdPath)}&v=${Math.trunc(stats.mtimeMs)}`,
-          { headers: { [AUTH_HEADER]: "yes" } },
-        );
-        assert.equal(versioned.status, 200);
-        assert.equal(
-          versioned.headers.get("cache-control"),
-          "private, max-age=31536000, immutable",
-        );
-        yield* Effect.promise(() => versioned.arrayBuffer());
-
-        const staleVersion = yield* request(
-          `/api/files/raw?path=${encodeURIComponent(bigMdPath)}&v=1`,
-          { headers: { [AUTH_HEADER]: "yes" } },
-        );
-        assert.equal(staleVersion.status, 200);
-        assert.equal(staleVersion.headers.get("cache-control"), "private, no-cache");
-        yield* Effect.promise(() => staleVersion.arrayBuffer());
-
-        // Streaming gzip on compressible > 2 KB file.
-        const gzipped = yield* request(`/api/files/raw?path=${encodeURIComponent(bigMdPath)}`, {
-          headers: { [AUTH_HEADER]: "yes", "accept-encoding": "gzip" },
-        });
-        assert.equal(gzipped.status, 200);
-        assert.equal(gzipped.headers.get("content-encoding"), "gzip");
-        assert.include(gzipped.headers.get("vary") ?? "", "Accept-Encoding");
-        const gzipBuf = Buffer.from(yield* Effect.promise(() => gzipped.arrayBuffer()));
-        assert.isBelow(gzipBuf.length, Buffer.byteLength(bigMdContent, "utf8"));
-        assert.equal(zlib.gunzipSync(gzipBuf).toString("utf8"), bigMdContent);
-
-        // Streaming brotli preferred over gzip when both accepted.
-        const brotliRes = yield* request(`/api/files/raw?path=${encodeURIComponent(bigMdPath)}`, {
-          headers: { [AUTH_HEADER]: "yes", "accept-encoding": "gzip, br" },
-        });
-        assert.equal(brotliRes.status, 200);
-        assert.equal(brotliRes.headers.get("content-encoding"), "br");
-        const brBuf = Buffer.from(yield* Effect.promise(() => brotliRes.arrayBuffer()));
-        assert.equal(zlib.brotliDecompressSync(brBuf).toString("utf8"), bigMdContent);
-
-        // Range request on compressible > 2 KB file must NOT be compressed.
-        const ranged = yield* request(`/api/files/raw?path=${encodeURIComponent(bigMdPath)}`, {
-          headers: { [AUTH_HEADER]: "yes", "accept-encoding": "br, gzip", range: "bytes=0-15" },
-        });
-        assert.equal(ranged.status, 206);
-        assert.isNull(ranged.headers.get("content-encoding"));
-        assert.equal((yield* Effect.promise(() => ranged.arrayBuffer())).byteLength, 16);
-
-        // Small (<= 2 KB) file and binary (> 2 KB) PDF must NOT be compressed.
-        const small = yield* request(
-          `/api/files/raw?path=${encodeURIComponent(`${home}/notes.txt`)}`,
-          {
-            headers: { [AUTH_HEADER]: "yes", "accept-encoding": "br, gzip" },
-          },
-        );
-        assert.equal(small.status, 200);
-        assert.isNull(small.headers.get("content-encoding"));
-        yield* Effect.promise(() => small.arrayBuffer());
-
-        const bigPdfPath = nodePath.join(home, "docs", "big.pdf");
-        fs.writeFileSync(bigPdfPath, Buffer.alloc(4096, 0x41));
-        const bigPdf = yield* request(`/api/files/raw?path=${encodeURIComponent(bigPdfPath)}`, {
-          headers: { [AUTH_HEADER]: "yes", "accept-encoding": "br, gzip" },
-        });
-        assert.equal(bigPdf.status, 200);
-        assert.isNull(bigPdf.headers.get("content-encoding"));
-        yield* Effect.promise(() => bigPdf.arrayBuffer());
-      }).pipe(Effect.scoped),
-  );
-
-  it.effect(
-    "PUT /api/files/raw writes atomically, preserves symlinks/mode, jails paths, and detects 409 conflicts",
-    () =>
-      Effect.gen(function* () {
-        const { home, sandbox, request, json } = yield* makeFixture;
-        const target = nodePath.join(home, "docs", "draft.md");
-        const putUrl = (filePath: string) => `/api/files/raw?path=${encodeURIComponent(filePath)}`;
-
-        // Unauthenticated -> 401.
-        assert.equal((yield* request(putUrl(target), { method: "PUT", body: "hi" })).status, 401);
-
-        // Outside home root -> 403.
-        assert.equal(
-          (yield* request(putUrl(`${sandbox}/outside.txt`), {
-            method: "PUT",
-            headers: { [AUTH_HEADER]: "yes" },
-            body: "pwned",
-          })).status,
-          403,
-        );
-        assert.equal(fs.readFileSync(`${sandbox}/outside.txt`, "utf8"), "outside");
-
-        // Dangling symlink pointing outside root -> 403.
-        const danglingEscape = nodePath.join(home, "docs", "dangling-escape.txt");
-        fs.symlinkSync(nodePath.join(sandbox, "escape-created.txt"), danglingEscape);
-        assert.equal(
-          (yield* request(putUrl(danglingEscape), {
-            method: "PUT",
-            headers: { [AUTH_HEADER]: "yes" },
-            body: "escaped",
-          })).status,
-          403,
-        );
-        assert.isFalse(fs.existsSync(nodePath.join(sandbox, "escape-created.txt")));
-
-        // Create new file atomically -> 200 with FilesEntry + sha256 + mtimeMs + etag.
-        const created = yield* request(putUrl(target), {
-          method: "PUT",
-          headers: { [AUTH_HEADER]: "yes" },
-          body: "Привет v1",
-        });
-        assert.equal(created.status, 200);
-        const createdBody = yield* json(created);
-        const expectedSha1 = createHash("sha256").update("Привет v1").digest("hex");
-        assert.equal(createdBody.sha256, expectedSha1);
-        assert.equal((createdBody.entry as { path: string }).path, target);
-        assert.isString(created.headers.get("etag"));
-        assert.equal(fs.readFileSync(target, "utf8"), "Привет v1");
-        assert.isFalse(
-          fs.readdirSync(nodePath.dirname(target)).some((n) => n.startsWith(".uno-tmp")),
-        );
-
-        // Matching X-Expected-Sha256 succeeds.
-        const updated = yield* request(putUrl(target), {
-          method: "PUT",
-          headers: { [AUTH_HEADER]: "yes", "x-expected-sha256": expectedSha1 },
-          body: "Привет v2",
-        });
-        assert.equal(updated.status, 200);
-        const updatedBody = yield* json(updated);
-        const expectedSha2 = createHash("sha256").update("Привет v2").digest("hex");
-        assert.equal(updatedBody.sha256, expectedSha2);
-        const etagV2 = updatedBody.etag as string;
-
-        // Stale X-Expected-Sha256 -> 409 Conflict JSON without clobbering disk.
-        const conflictSha = yield* request(putUrl(target), {
-          method: "PUT",
-          headers: { [AUTH_HEADER]: "yes", "x-expected-sha256": expectedSha1 },
-          body: "stale overwrite",
-        });
-        assert.equal(conflictSha.status, 409);
-        const conflictShaBody = yield* json(conflictSha);
-        assert.equal(conflictShaBody.code, "CONFLICT");
-        assert.equal(
-          (conflictShaBody.conflict as { currentSha256: string }).currentSha256,
-          expectedSha2,
-        );
-        assert.equal(
-          (conflictShaBody.conflict as { size: number }).size,
-          Buffer.byteLength("Привет v2"),
-        );
-        assert.equal(fs.readFileSync(target, "utf8"), "Привет v2");
-
-        // Matching If-Match ETag succeeds; stale If-Match returns 409 Conflict.
-        const updatedByEtag = yield* request(putUrl(target), {
-          method: "PUT",
-          headers: { [AUTH_HEADER]: "yes", "if-match": etagV2 },
-          body: new Uint8Array([0, 1, 2, 3, 255]),
-        });
-        assert.equal(updatedByEtag.status, 200);
-        assert.deepEqual(fs.readFileSync(target), Buffer.from([0, 1, 2, 3, 255]));
-
-        const staleEtag = yield* request(putUrl(target), {
-          method: "PUT",
-          headers: { [AUTH_HEADER]: "yes", "if-match": etagV2 },
-          body: "nope",
-        });
-        assert.equal(staleEtag.status, 409);
-
-        // Symlink target & mode preservation through PUT /api/files/raw.
-        const realExec = nodePath.join(home, "docs", "run.sh");
-        const linkExec = nodePath.join(home, "docs", "run-link.sh");
-        fs.writeFileSync(realExec, "#!/bin/sh\necho 1\n", { mode: 0o755 });
-        fs.chmodSync(realExec, 0o755);
-        fs.symlinkSync(realExec, linkExec);
-
-        const symPut = yield* request(putUrl(linkExec), {
-          method: "PUT",
-          headers: { [AUTH_HEADER]: "yes" },
-          body: "#!/bin/sh\necho 2\n",
-        });
-        assert.equal(symPut.status, 200);
-        assert.isTrue(fs.lstatSync(linkExec).isSymbolicLink());
-        assert.equal(fs.statSync(realExec).mode & 0o777, 0o755);
-        assert.equal(fs.readFileSync(realExec, "utf8"), "#!/bin/sh\necho 2\n");
-      }).pipe(Effect.scoped),
   );
 });
 

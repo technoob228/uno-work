@@ -249,55 +249,6 @@ describe("scanMachineApps", () => {
     });
   });
 
-  it("leaves out debugging ports and Uno Work's own windows on a Mac", async () => {
-    const probe = fakeProbe({
-      platform: "darwin",
-      run: async (command) =>
-        command === "lsof"
-          ? {
-              ok: true,
-              stdout:
-                [
-                  "p10\ncnode\nn*:5173",
-                  "p11\ncElectron\nn127.0.0.1:9229",
-                  "p12\ncGoogle\\x20Chrome\nn127.0.0.1:9222",
-                  "p13\ncUno Work 2.0 \nn127.0.0.1:3774",
-                  "p14\ncnode\nn127.0.0.1:9230",
-                ].join("\n") + "\n",
-            }
-          : { ok: false, stdout: "" },
-      probeHttp: async (port) => ({
-        http: true,
-        title:
-          port === 5173
-            ? "Vite App"
-            : port === 9230
-              ? "Content shell remote debugging"
-              : "Uno Work",
-      }),
-    });
-    const apps = await scanMachineApps(probe, { manifests: [], manifestIcons: new Map() });
-    expect(apps.map((a) => a.id)).toEqual(["port:5173"]);
-  });
-
-  it("keeps a person's Electron app and any page titled Uno Work on a cloud computer", async () => {
-    const probe = fakeProbe({
-      platform: "linux",
-      run: async (command) =>
-        command === "ss"
-          ? { ok: false, stdout: "" }
-          : command === "lsof"
-            ? { ok: true, stdout: "p21\ncelectron\nn*:5800\np22\ncnode\nn*:5801\n" }
-            : { ok: false, stdout: "" },
-      probeHttp: async (port) => ({
-        http: true,
-        title: port === 5800 ? "My desktop app" : "Uno Work",
-      }),
-    });
-    const apps = await scanMachineApps(probe, { manifests: [], manifestIcons: new Map() });
-    expect(apps.map((a) => a.id).toSorted()).toEqual(["port:5800", "port:5801"]);
-  });
-
   it("survives a machine with none of the tools", async () => {
     const probe = fakeProbe({ run: async () => ({ ok: false, stdout: "" }) });
     expect(await scanMachineApps(probe, { manifests: [], manifestIcons: new Map() })).toEqual([]);

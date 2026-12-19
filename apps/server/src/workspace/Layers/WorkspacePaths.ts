@@ -66,11 +66,8 @@ export const makeWorkspacePaths = Effect.gen(function* () {
 
   const resolveRelativePathWithinRoot: WorkspacePathsShape["resolveRelativePathWithinRoot"] =
     Effect.fn("WorkspacePaths.resolveRelativePathWithinRoot")(function* (input) {
-      // Do NOT `.trim()` `relativePath`: POSIX filenames with leading or
-      // trailing spaces (e.g. `" draft.md"` or `"notes.md "`) are valid and
-      // trimming would silently redirect writes to a different file.
-      const normalizedInputPath = input.relativePath;
-      if (normalizedInputPath.trim().length === 0 || path.isAbsolute(normalizedInputPath)) {
+      const normalizedInputPath = input.relativePath.trim();
+      if (path.isAbsolute(normalizedInputPath)) {
         return yield* new WorkspacePathOutsideRootError({
           workspaceRoot: input.workspaceRoot,
           relativePath: input.relativePath,

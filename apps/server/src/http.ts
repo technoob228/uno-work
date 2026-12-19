@@ -78,8 +78,7 @@ import { OrchestrationEngineService } from "./orchestration/Services/Orchestrati
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery.ts";
 import { resolveAttachmentPathById } from "./attachmentStore.ts";
 import { UNTRUSTED_FILE_HEADERS } from "./untrustedFileHeaders.ts";
-import { resolveStaticDir, resolveStaticDir2, ServerConfig } from "./config.ts";
-import { readUno2EnabledSettingOption, selectServerStaticDir } from "./uno2Static.ts";
+import { resolveStaticDir, ServerConfig } from "./config.ts";
 import { OFFICE_ENGINE_ROUTE_PREFIX, resolveOfficeEngineFilePath } from "./officeEngine.ts";
 import {
   compressedOfficeAsset,
@@ -134,16 +133,7 @@ const browserApiCors = HttpMiddleware.cors({
   // "Could not reach /api/manager/automations/25 on this environment." when
   // saving an automation, so list every method the browser-facing routes use.
   allowedMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: [
-    "authorization",
-    "b3",
-    "traceparent",
-    "content-type",
-    "if-match",
-    "if-none-match",
-    "x-expected-sha256",
-  ],
-  exposedHeaders: ["etag"],
+  allowedHeaders: ["authorization", "b3", "traceparent", "content-type"],
   maxAge: 600,
 });
 
@@ -959,15 +949,6 @@ export const officeEngineRouteLayer = HttpRouter.add(
     }
     const config = yield* ServerConfig;
     const engineDir = config.officeEngineDir;
-    // Lightweight public probe that always returns HTTP 200 JSON so browsers never
-    // log noisy 404 console errors when the optional Office Engine is not installed.
-    if (url.value.pathname === `${OFFICE_ENGINE_ROUTE_PREFIX}/probe.json`) {
-      const version = yield* Effect.promise(() => officeEngineVersion(engineDir));
-      return HttpServerResponse.jsonUnsafe(
-        { installed: version !== null, version },
-        { headers: { "Cache-Control": "no-store" } },
-      );
-    }
     // `/office-engine/v/<version>/…` is the same file as `/office-engine/…`,
     // cached for a year: the version changes with the installed package.
     const requested = splitOfficeEngineVersion(url.value.pathname);
@@ -1093,29 +1074,8 @@ export const staticAndDevRouteLayer = HttpRouter.add(
       });
     }
 
-    const classicStaticDir =
-      config.staticDir ?? (config.devUrl ? yield* resolveStaticDir() : undefined);
-    const uno2StaticDir =
-      config.staticDir2 ?? (config.devUrl ? yield* resolveStaticDir2() : undefined);
-    const uno2EnabledInSettings =
-      config.mode === "web" ? yield* readUno2EnabledSettingOption : false;
-    const selectedStatic = selectServerStaticDir({
-      mode: config.mode,
-      pathname: url.value.pathname,
-      searchParams: url.value.searchParams,
-      referer: request.headers["referer"],
-      uno2EnabledInSettings,
-      staticDir: classicStaticDir,
-      staticDir2: uno2StaticDir,
-    });
-    const staticDir = selectedStatic.dir;
+    const staticDir = config.staticDir ?? (config.devUrl ? yield* resolveStaticDir() : undefined);
     if (!staticDir) {
-      if (isMissingStaticAssetPath(url.value.pathname)) {
-        return HttpServerResponse.text("Not Found", {
-          status: 404,
-          headers: { "Cache-Control": "no-store" },
-        });
-      }
       return HttpServerResponse.text("No static directory configured and no dev URL set.", {
         status: 503,
       });

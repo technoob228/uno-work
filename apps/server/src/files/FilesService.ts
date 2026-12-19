@@ -8,7 +8,6 @@
  *
  * @module files/FilesService
  */
-import type { Stats } from "node:fs";
 import fsPromises from "node:fs/promises";
 import os from "node:os";
 import nodePath from "node:path";
@@ -74,20 +73,16 @@ import { Context, Effect, Layer, Option } from "effect";
 
 import { FileSharesRepository, type FileShareRow } from "../persistence/Services/FileShares.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { atomicWriteFile, type AtomicWriteConflict } from "./atomicWrite.ts";
 import {
   createFolder,
   deleteEntries,
-  invalidateListFolderCache,
   listFolder,
   moveEntries,
   renameEntry,
   searchByName,
   statPath,
   statResolved,
-  toFilesEntry,
 } from "./fileManager.ts";
-import { weakFileEtag } from "./filesCaches.ts";
 import { resolveFileMentions } from "./fileMentions.ts";
 import {
   configuredFilesRoot,
@@ -134,24 +129,6 @@ import { officeShareInfo } from "./shareOffice.ts";
 
 export { FILES_ROOT_ENV } from "./filesPaths.ts";
 
-export interface ResolvedOwnerFile {
-  readonly resolved: string;
-  readonly stats: Stats;
-}
-
-export type WriteOwnerFileResult =
-  | {
-      readonly kind: "written";
-      readonly entry: FilesEntry;
-      readonly sha256: string;
-      readonly mtimeMs: number;
-      readonly etag: string;
-    }
-  | {
-      readonly kind: "conflict";
-      readonly conflict: AtomicWriteConflict;
-    };
-
 export interface FilesServiceShape {
   readonly rootPath: Effect.Effect<string, FilesError>;
   readonly list: (input: FilesListInput) => Effect.Effect<FilesListResult, FilesError>;
@@ -189,15 +166,8 @@ export interface FilesServiceShape {
     };
     readonly fallbackSlug?: string;
   }) => Effect.Effect<FilesPublishSiteResult, FilesError>;
-  /** Owner download route: a file path resolved inside the root together with its stat. */
-  readonly resolveOwnerFile: (path: string) => Effect.Effect<ResolvedOwnerFile, FilesError>;
-  /** Owner raw write route (`PUT /api/files/raw`): atomic, path-jailed, conflict-checked write. */
-  readonly writeOwnerFile: (input: {
-    readonly path: string;
-    readonly bytes: Uint8Array;
-    readonly expectedSha256?: string | undefined;
-    readonly ifMatch?: string | undefined;
-  }) => Effect.Effect<WriteOwnerFileResult, FilesError>;
+  /** Owner download route: a file path resolved inside the root. */
+  readonly resolveOwnerFile: (path: string) => Effect.Effect<string, FilesError>;
   /** Public route: the share behind a token (any status; the caller decides). */
   readonly findShareByToken: (token: string) => Effect.Effect<FileShareRow | null, FilesError>;
   readonly recordShareAccess: (shareId: string) => Effect.Effect<void>;
@@ -309,7 +279,7 @@ export function toFilesShare(row: FileShareRow): FilesShare {
 }
 
 const NOT_LINKED =
-  "Connect this computer to your Uno account to use Uno Drive (Settings → Account).";
+  "Connect this computer to your Uno account to use Cloud storage (Settings → Uno account).";
 
 export const makeFilesService = (
   options: { readonly root?: string; readonly cloud?: Partial<CloudDeps> } = {},
@@ -563,61 +533,9 @@ export const makeFilesService = (
     const resolveOwnerFile: FilesServiceShape["resolveOwnerFile"] = (path) =>
       withRoot("Couldn't open this file.", async (root) => {
         const resolved = await resolveInsideRoot(root, path);
-        const stats = await fsPromises.stat(resolved);
-        if (!stats.isFile()) throw new FilesPathError("not_a_file", "This is a folder.");
-        return { resolved, stats };
-      });
-
-    const writeOwnerFile: FilesServiceShape["writeOwnerFile"] = (input) =>
-      withRoot("Couldn't save this file.", async (root) => {
-        let target = await resolveInsideRoot(root, input.path, { mustExist: false });
-        if (target === root) {
-          throw new FilesPathError("not_a_file", "This is a folder.");
-        }
-
-        // Guard dangling symlinks: `resolveInsideRoot(..., { mustExist: false })`
-        // returns `realpath(parent)/basename` when `realpath(target)` fails, so
-        // if that path is itself a dangling symlink we must verify its target
-        // stays inside the files root before writing through it.
-        let isSymlink = false;
-        try {
-          const linkStat = await fsPromises.lstat(target);
-          if (linkStat.isSymbolicLink()) {
-            isSymlink = true;
-            const rawTarget = await fsPromises.readlink(target);
-            const resolvedLink = nodePath.resolve(nodePath.dirname(target), rawTarget);
-            target = await resolveInsideRoot(root, resolvedLink, { mustExist: false });
-            if (target === root) {
-              throw new FilesPathError("not_a_file", "This is a folder.");
-            }
-          }
-        } catch (error) {
-          if (error instanceof FilesPathError) throw error;
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-        }
-
-        const result = await atomicWriteFile({
-          targetPath: target,
-          data: input.bytes,
-          expectedSha256: input.expectedSha256,
-          ifMatch: input.ifMatch,
-          createParentDirs: false,
-        });
-
-        if (result.kind === "conflict") {
-          return { kind: "conflict" as const, conflict: result.conflict };
-        }
-
-        const lexicalDir = nodePath.dirname(nodePath.resolve(input.path));
-        invalidateListFolderCache(lexicalDir);
-
-        return {
-          kind: "written" as const,
-          entry: toFilesEntry(root, result.realPath, result.stats, isSymlink),
-          sha256: result.sha256,
-          mtimeMs: result.mtimeMs,
-          etag: weakFileEtag(result.stats),
-        };
+        const entry = await statResolved(root, resolved);
+        if (entry.kind !== "file") throw new FilesPathError("not_a_file", "This is a folder.");
+        return resolved;
       });
 
     const findShareByToken: FilesServiceShape["findShareByToken"] = (token) =>
@@ -851,7 +769,6 @@ export const makeFilesService = (
       publishSite,
       publishGeneratedSite,
       resolveOwnerFile,
-      writeOwnerFile,
       findShareByToken,
       recordShareAccess,
     } satisfies FilesServiceShape;

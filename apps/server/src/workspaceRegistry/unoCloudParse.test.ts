@@ -49,20 +49,13 @@ describe("parseUnoBox", () => {
     });
   });
 
-  it("reads when the person last used it (economy.last_active_at) and always-on state", () => {
+  it("reads when the person last used it (economy.last_active_at)", () => {
     const box = parseUnoBox({
       id: 3273,
       status: "sleeping",
       economy: { enabled: true, last_active_at: "2026-11-24T13:13:06.036959Z" },
     });
     expect(box?.lastActiveAt).toBe("2026-11-24T13:13:06.036959Z");
-    expect(box?.alwaysOn).toBeUndefined();
-    const alwaysOnBox = parseUnoBox({
-      id: 3274,
-      status: "running",
-      economy: { enabled: false, locked: false },
-    });
-    expect(alwaysOnBox?.alwaysOn).toBe(true);
     expect(parseUnoBox({ id: 1, status: "running" })).not.toHaveProperty("lastActiveAt");
   });
 

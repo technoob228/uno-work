@@ -127,41 +127,5 @@ it.layer(TestLayer)("WorkspacePathsLive", (it) => {
         );
       }),
     );
-
-    it.effect("preserves leading and trailing spaces in filenames and segments", () =>
-      Effect.gen(function* () {
-        const workspacePaths = yield* WorkspacePaths;
-        const cwd = yield* makeTempDir();
-        const path = yield* Path.Path;
-
-        for (const rel of [" draft.md", "notes.md ", " folder / file name .md "]) {
-          const resolved = yield* workspacePaths.resolveRelativePathWithinRoot({
-            workspaceRoot: cwd,
-            relativePath: rel,
-          });
-          expect(resolved).toEqual({
-            absolutePath: path.join(cwd, rel),
-            relativePath: rel,
-          });
-        }
-      }),
-    );
-
-    it.effect("rejects empty or whitespace-only relative paths", () =>
-      Effect.gen(function* () {
-        const workspacePaths = yield* WorkspacePaths;
-        const cwd = yield* makeTempDir();
-
-        for (const blank of ["", "   ", "\t\n"]) {
-          const error = yield* workspacePaths
-            .resolveRelativePathWithinRoot({
-              workspaceRoot: cwd,
-              relativePath: blank,
-            })
-            .pipe(Effect.flip);
-          expect(error._tag).toBe("WorkspacePathOutsideRootError");
-        }
-      }),
-    );
   });
 });

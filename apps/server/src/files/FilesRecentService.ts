@@ -31,7 +31,6 @@ import { Context, Effect, Layer, Ref } from "effect";
 
 import { ServerConfig } from "../config.ts";
 import { FilesService } from "./FilesService.ts";
-import { getFilesRecentCacheEpoch, invalidateFilesRecentCache } from "./filesCaches.ts";
 import { isHiddenPath } from "./filesPaths.ts";
 import {
   addRecentOpened,
@@ -52,7 +51,6 @@ const AGENT_ACTIVITIES_SCANNED = 300;
 /** Candidates stat'ed per list: a few more than asked, as some are gone. */
 const CANDIDATE_SLACK = 40;
 const STAT_CONCURRENCY = 16;
-const RECENT_LIST_CACHE_TTL_MS = 10_000;
 
 export interface FilesRecentServiceShape {
   readonly list: (input: FilesRecentListInput) => Effect.Effect<FilesRecentListResult, FilesError>;
@@ -81,25 +79,16 @@ async function writeOpened(filePath: string, items: ReadonlyArray<RecentOpened>)
   await rename(temp, filePath);
 }
 
-export const makeFilesRecentService = (
-  options: { readonly filePath?: string; readonly now?: () => number } = {},
-) =>
+export const makeFilesRecentService = (options: { readonly filePath?: string } = {}) =>
   Effect.gen(function* () {
     const config = yield* ServerConfig;
     const files = yield* FilesService;
     const sql = yield* SqlClient.SqlClient;
     const filePath = options.filePath ?? nodePath.join(config.stateDir, "files-recent.json");
-    const nowMs = options.now ?? Date.now;
 
     const openedRef = yield* Ref.make<ReadonlyArray<RecentOpened>>(
       yield* Effect.promise(() => readOpened(filePath)),
     );
-    let listCache: {
-      readonly epoch: number;
-      readonly cachedAt: number;
-      readonly maxLimit: number;
-      readonly items: ReadonlyArray<FilesRecentItem>;
-    } | null = null;
     // One write at a time, in order; a failed write is retried by the next open.
     let writing: Promise<void> = Promise.resolve();
     const persist = (items: ReadonlyArray<RecentOpened>) =>
@@ -116,10 +105,8 @@ export const makeFilesRecentService = (
         const entry = yield* statOrNull(input.path);
         if (entry === null || entry.kind !== "file") return { recorded: false };
         const next = yield* Ref.updateAndGet(openedRef, (items) =>
-          addRecentOpened(items, entry.path, new Date(nowMs()).toISOString()),
+          addRecentOpened(items, entry.path, new Date().toISOString()),
         );
-        listCache = null;
-        invalidateFilesRecentCache();
         yield* persist(next);
         return { recorded: true };
       });
@@ -174,17 +161,6 @@ export const makeFilesRecentService = (
     const list: FilesRecentServiceShape["list"] = (input) =>
       Effect.gen(function* () {
         const limit = input.limit ?? DEFAULT_LIST_LIMIT;
-        const currentEpoch = getFilesRecentCacheEpoch();
-        const currentNow = nowMs();
-        if (
-          listCache !== null &&
-          listCache.epoch === currentEpoch &&
-          currentNow - listCache.cachedAt < RECENT_LIST_CACHE_TTL_MS &&
-          (listCache.maxLimit >= limit || listCache.items.length < listCache.maxLimit)
-        ) {
-          return { items: listCache.items.slice(0, limit) };
-        }
-
         const root = yield* files.rootPath;
         const opened = yield* Ref.get(openedRef);
         const changes = [
@@ -214,16 +190,7 @@ export const makeFilesRecentService = (
             threadTitle: candidate.source === "agent" ? candidate.threadTitle : null,
           });
         });
-        const sliced = items.slice(0, limit);
-        if (getFilesRecentCacheEpoch() === currentEpoch) {
-          listCache = {
-            epoch: currentEpoch,
-            cachedAt: nowMs(),
-            maxLimit: limit,
-            items: sliced,
-          };
-        }
-        return { items: sliced };
+        return { items: items.slice(0, limit) };
       });
 
     return { list, record } satisfies FilesRecentServiceShape;
