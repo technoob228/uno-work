@@ -1,6 +1,6 @@
 // Demo mode (?demo=heavy): copy of test/wsRpcHarness.ts with every stream method.
 import { Effect, Exit, PubSub, Scope, Stream } from "effect";
-import { ORCHESTRATION_WS_METHODS, WS_METHODS, WsRpcGroup } from "@t3tools/contracts";
+import { ORCHESTRATION_WS_METHODS, WS_METHODS, WsUno2RpcGroup } from "@t3tools/contracts";
 import { RpcMessage, RpcSerialization, RpcServer } from "effect/unstable/rpc";
 
 type RpcServerInstance = RpcServer.RpcServer<any>;
@@ -33,7 +33,7 @@ const LEGACY_STREAM_METHODS = new Set<string>([
   WS_METHODS.subscribeServerLifecycle,
 ]);
 
-const ALL_RPC_METHODS = Array.from(WsRpcGroup.requests.keys());
+const ALL_RPC_METHODS = Array.from(WsUno2RpcGroup.requests.keys());
 // Every streaming method of the contract (the test harness lists only the few it needs).
 const STREAM_METHODS = new Set<string>([
   ...LEGACY_STREAM_METHODS,
@@ -89,7 +89,7 @@ export class BrowserWsRpcHarness {
     this.scope = Effect.runSync(Scope.make());
     this.serverReady = Effect.runPromise(
       Scope.provide(this.scope)(
-        RpcServer.makeNoSerialization(WsRpcGroup, this.makeServerOptions()),
+        RpcServer.makeNoSerialization(WsUno2RpcGroup, this.makeServerOptions()),
       ).pipe(Effect.provide(this.makeLayer())),
     ) as Promise<RpcServerInstance>;
   }
@@ -146,7 +146,7 @@ export class BrowserWsRpcHarness {
         ? (payload) => this.handleStream(method, payload)
         : (payload) => this.handleUnary(method, payload);
     }
-    return WsRpcGroup.toLayer(handlers as never);
+    return WsUno2RpcGroup.toLayer(handlers as never);
   }
 
   private makeServerOptions() {

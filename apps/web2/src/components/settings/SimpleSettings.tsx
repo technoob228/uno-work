@@ -364,26 +364,15 @@ export function DeveloperSettings() {
       mode: "classic",
     });
   }, [environmentId, flagOverrides, rows]);
+  const desktopUno2 = typeof window !== "undefined" ? window.desktopBridge?.uno2 : undefined;
   const handleBackToClassic = async () => {
-    if (switchingBack) return;
+    if (switchingBack || !desktopUno2) return;
     setSwitchingBack(true);
     try {
-      const desktopUno2 = window.desktopBridge?.uno2;
-      if (desktopUno2) {
-        await desktopUno2.setEnabled(false);
-        return;
-      }
-      const response = await fetch("/api/uno2/switch", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled: false }),
-      });
-      if (!response.ok) {
+      const stillEnabled = await desktopUno2.setEnabled(false);
+      if (stillEnabled) {
         setSwitchingBack(false);
-        return;
       }
-      window.location.assign("/");
     } catch {
       setSwitchingBack(false);
     }
@@ -391,21 +380,23 @@ export function DeveloperSettings() {
   return (
     <SettingsPageContainer>
       <SettingsSection title="Developer">
-        <SettingsRow
-          title="Back to classic Uno Work"
-          description="Return to the classic Uno Work interface without losing any chats, projects, or settings."
-          control={
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={switchingBack}
-              onClick={() => void handleBackToClassic()}
-              data-testid="uno2-back-to-classic"
-            >
-              Switch back
-            </Button>
-          }
-        />
+        {desktopUno2 ? (
+          <SettingsRow
+            title="Back to classic Uno Work"
+            description="Return to the classic Uno Work interface without losing any chats, projects, or settings."
+            control={
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={switchingBack}
+                onClick={() => void handleBackToClassic()}
+                data-testid="uno2-back-to-classic"
+              >
+                Switch back
+              </Button>
+            }
+          />
+        ) : null}
         <SettingsRow
           title="Dev mode"
           description="Adds Developer tools to Settings (credentials, extensions, Labs, remote access, each machine's raw pages) and developer bits elsewhere: git and diff tools in chats, every model and agent in the picker, more chat actions. Everyday settings are the same with it on or off."

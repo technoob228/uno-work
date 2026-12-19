@@ -1,19 +1,20 @@
 import { Schema } from "effect";
 import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { FILESYSTEM_PATH_MAX_LENGTH, FilesystemConflict } from "./filesystem.ts";
+import { EXACT_FILESYSTEM_PATH_MAX_LENGTH, FilesystemConflict } from "./filesystem.ts";
 
 const PROJECT_SEARCH_ENTRIES_MAX_LIMIT = 200;
-const PROJECT_WRITE_FILE_PATH_MAX_LENGTH = FILESYSTEM_PATH_MAX_LENGTH;
+const PROJECT_WRITE_FILE_PATH_MAX_LENGTH = 512;
 
 /**
  * Exact relative path that rejects blank/empty strings without trimming leading
- * or trailing spaces. Separate additive schema for Uno Work 2.0; existing
- * schemas keep `TrimmedNonEmptyString` auto-trimming.
+ * or trailing spaces. Separate additive schema for Uno Work 2.0 (up to 4096
+ * chars); existing schemas keep release 512-char `TrimmedNonEmptyString`
+ * auto-trimming.
  */
 export const ExactProjectRelativePath = Schema.String.check(
   Schema.isNonEmpty(),
   Schema.isPattern(/\S/),
-  Schema.isMaxLength(PROJECT_WRITE_FILE_PATH_MAX_LENGTH),
+  Schema.isMaxLength(EXACT_FILESYSTEM_PATH_MAX_LENGTH),
 );
 export type ExactProjectRelativePath = typeof ExactProjectRelativePath.Type;
 

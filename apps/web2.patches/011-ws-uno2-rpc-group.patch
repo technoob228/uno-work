@@ -1,0 +1,58 @@
+diff --git a/apps/web2/src/demo/rpcHarness.ts b/apps/web2/src/demo/rpcHarness.ts
+index 8e4e6e60c3a..8a13fc12d21 100644
+--- a/apps/web2/src/demo/rpcHarness.ts
++++ b/apps/web2/src/demo/rpcHarness.ts
+@@ -1,6 +1,6 @@
+ // Demo mode (?demo=heavy): copy of test/wsRpcHarness.ts with every stream method.
+ import { Effect, Exit, PubSub, Scope, Stream } from "effect";
+-import { ORCHESTRATION_WS_METHODS, WS_METHODS, WsRpcGroup } from "@t3tools/contracts";
++import { ORCHESTRATION_WS_METHODS, WS_METHODS, WsUno2RpcGroup } from "@t3tools/contracts";
+ import { RpcMessage, RpcSerialization, RpcServer } from "effect/unstable/rpc";
+ 
+ type RpcServerInstance = RpcServer.RpcServer<any>;
+@@ -33,7 +33,7 @@ const LEGACY_STREAM_METHODS = new Set<string>([
+   WS_METHODS.subscribeServerLifecycle,
+ ]);
+ 
+-const ALL_RPC_METHODS = Array.from(WsRpcGroup.requests.keys());
++const ALL_RPC_METHODS = Array.from(WsUno2RpcGroup.requests.keys());
+ // Every streaming method of the contract (the test harness lists only the few it needs).
+ const STREAM_METHODS = new Set<string>([
+   ...LEGACY_STREAM_METHODS,
+@@ -89,7 +89,7 @@ export class BrowserWsRpcHarness {
+     this.scope = Effect.runSync(Scope.make());
+     this.serverReady = Effect.runPromise(
+       Scope.provide(this.scope)(
+-        RpcServer.makeNoSerialization(WsRpcGroup, this.makeServerOptions()),
++        RpcServer.makeNoSerialization(WsUno2RpcGroup, this.makeServerOptions()),
+       ).pipe(Effect.provide(this.makeLayer())),
+     ) as Promise<RpcServerInstance>;
+   }
+@@ -146,7 +146,7 @@ export class BrowserWsRpcHarness {
+         ? (payload) => this.handleStream(method, payload)
+         : (payload) => this.handleUnary(method, payload);
+     }
+-    return WsRpcGroup.toLayer(handlers as never);
++    return WsUno2RpcGroup.toLayer(handlers as never);
+   }
+ 
+   private makeServerOptions() {
+diff --git a/apps/web2/src/rpc/protocol.ts b/apps/web2/src/rpc/protocol.ts
+index d1668fb9a89..45cb1e6f40b 100644
+--- a/apps/web2/src/rpc/protocol.ts
++++ b/apps/web2/src/rpc/protocol.ts
+@@ -1,4 +1,4 @@
+-import { WsRpcGroup } from "@t3tools/contracts";
++import { WsUno2RpcGroup } from "@t3tools/contracts";
+ import { Duration, Effect, Layer, Schedule } from "effect";
+ import { RpcClient, RpcSerialization } from "effect/unstable/rpc";
+ import * as Socket from "effect/unstable/socket/Socket";
+@@ -70,7 +70,7 @@ export interface WsProtocolLifecycleHandlers {
+   ) => void;
+ }
+ 
+-export const makeWsRpcProtocolClient = RpcClient.make(WsRpcGroup);
++export const makeWsRpcProtocolClient = RpcClient.make(WsUno2RpcGroup);
+ type RpcClientFactory = typeof makeWsRpcProtocolClient;
+ export type WsRpcProtocolClient =
+   RpcClientFactory extends Effect.Effect<infer Client, any, any> ? Client : never;

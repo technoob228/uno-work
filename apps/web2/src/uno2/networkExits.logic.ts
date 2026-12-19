@@ -24,14 +24,17 @@
  *
  * @module uno2/networkExits.logic
  */
-import type {
-  NetworkAddressType,
-  NetworkComputer,
-  NetworkExit,
-  NetworkLinkProtocol,
-  NetworkProxyInput,
-  NetworkProxyScheme,
-  NetworkState,
+import {
+  NETWORK_EXTRA_PROXY_EXIT_PREFIX,
+  NETWORK_PROXY_EXIT_ID,
+  type NetworkAddressType,
+  type NetworkChangeInput,
+  type NetworkComputer,
+  type NetworkExit,
+  type NetworkLinkProtocol,
+  type NetworkProxyInput,
+  type NetworkProxyScheme,
+  type NetworkState,
 } from "@t3tools/contracts";
 
 import type {
@@ -191,8 +194,9 @@ export type AccountLoad = "ok" | "loading" | "failed";
 export const AUTOMATIC = "automatic";
 export const DATACENTER_EXIT_ID = "dc";
 const CONFIG_PREFIX = "config-";
-/** The daemon's id of this computer's own proxy (`NETWORK_PROXY_EXIT_ID`). */
-const DAEMON_PROXY_ID = "proxy";
+/** The daemon's id of this computer's primary proxy (`NETWORK_PROXY_EXIT_ID`). */
+const DAEMON_PROXY_ID = NETWORK_PROXY_EXIT_ID;
+const EXTRA_PROXY_PREFIX = NETWORK_EXTRA_PROXY_EXIT_PREFIX;
 
 const regionNames =
   typeof Intl !== "undefined" && "DisplayNames" in Intl
@@ -221,7 +225,28 @@ export function countryLabel(code: string | null | undefined): string | null {
 }
 
 export function isLocalDaemonExit(id: string | null | undefined): boolean {
-  return id === DAEMON_PROXY_ID || (id?.startsWith(CONFIG_PREFIX) ?? false);
+  return (
+    id === DAEMON_PROXY_ID ||
+    (id?.startsWith(EXTRA_PROXY_PREFIX) ?? false) ||
+    (id?.startsWith(CONFIG_PREFIX) ?? false)
+  );
+}
+
+/** What `POST /api/manager/network` change removes a local daemon exit, or null if not local. */
+export function daemonRemoveChange(exit: NetworkExitView): NetworkChangeInput | null {
+  if (exit.ref.source !== "daemon" || !exit.ref.local) return null;
+  if (exit.kind === "own_proxy" && exit.id === DAEMON_PROXY_ID) {
+    return { proxy: null };
+  }
+  return { removeExitId: exit.id };
+}
+
+/** Which `exitId` to pass to `POST /api/manager/network/check` for a daemon exit, or null. */
+export function daemonCheckExitId(exit: NetworkExitView): string | null {
+  if (exit.ref.source !== "daemon") return null;
+  if (exit.kind === "own_proxy") return exit.id;
+  if (exit.kind === "own_tunnel" && exit.checkable) return exit.id;
+  return null;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -381,19 +406,42 @@ function daemonExits(
         break;
       }
       case "proxy": {
-        const check = daemonCheck(daemon);
+        const isPrimaryProxy = exit.id === DAEMON_PROXY_ID;
+        const check: ExitCheck | null = isPrimaryProxy
+          ? daemonCheck(daemon)
+          : exit.address
+            ? {
+                ok: true,
+                ip: exit.address,
+                country: exit.country,
+                latencyMs: exit.latencyMs,
+                reason: null,
+                at: null,
+              }
+            : !exit.online
+              ? {
+                  ok: false,
+                  ip: null,
+                  country: null,
+                  latencyMs: null,
+                  reason: "Didn't answer the last check.",
+                  at: null,
+                }
+              : null;
+        const type: ExitType | null =
+          exit.proxyScheme ?? (isPrimaryProxy ? (daemon.proxy?.scheme ?? null) : null);
         out.push({
           ...base,
           kind: "own_proxy",
           state:
             inUse && daemon.status === "connecting"
               ? "setting_up"
-              : check && !check.ok
+              : (inUse && daemon.status === "down") || (check && !check.ok) || !exit.online
                 ? "down"
                 : "ready",
           onlyOn: thisComputer.name,
           usedBy: inUse ? [thisComputer] : [],
-          type: daemon.proxy?.scheme ?? null,
+          type,
           check,
           note: null,
         });

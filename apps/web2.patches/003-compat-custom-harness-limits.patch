@@ -1,12 +1,136 @@
+diff --git a/apps/web2/src/components/settings/CustomHarnessDialog.tsx b/apps/web2/src/components/settings/CustomHarnessDialog.tsx
+--- a/apps/web2/src/components/settings/CustomHarnessDialog.tsx
++++ b/apps/web2/src/components/settings/CustomHarnessDialog.tsx
+@@ -129,7 +129,8 @@ export function CustomHarnessDialog({
+     }
+   }, [open, initialDraft]);
+ 
+-  const built = useMemo(() => buildHarnessInstance(draft), [draft]);
++  const previous = editing ? settings?.providerInstances[editing] : undefined;
++  const built = useMemo(() => buildHarnessInstance(draft, previous), [draft, previous]);
+   const errors: Partial<Record<HarnessDraftField, string>> =
+     showErrors && !built.ok ? built.errors : {};
+   const update = (patch: Partial<HarnessDraft>) =>
+@@ -173,11 +174,7 @@ export function CustomHarnessDialog({
+     setSaving(true);
+     const existing = new Set(Object.keys(settings.providerInstances));
+     const id = editing ?? ProviderInstanceId.make(newHarnessInstanceId(draft.name, existing));
+-    const previous = editing ? settings.providerInstances[editing] : undefined;
+-    const instance: ProviderInstanceConfig = {
+-      ...built.instance,
+-      ...(previous?.accentColor ? { accentColor: previous.accentColor } : {}),
+-    };
++    const instance: ProviderInstanceConfig = built.instance;
+     try {
+       await updateSettings({
+         providerInstances: { ...settings.providerInstances, [id]: instance },
+diff --git a/apps/web2/src/components/settings/customHarnessForm.test.ts b/apps/web2/src/components/settings/customHarnessForm.test.ts
+--- a/apps/web2/src/components/settings/customHarnessForm.test.ts
++++ b/apps/web2/src/components/settings/customHarnessForm.test.ts
+@@ -98,12 +98,48 @@ describe("draftFromInstance round-trip", () => {
+       draft({ commandLine: `node "/My Agents/agent.mjs" --acp`, modelsText: "a = A" }),
+     );
+     if (!built.ok) throw new Error("expected ok");
++    expect(built.config.limitsCommand).toEqual([]);
++    expect(built.config.limitsUrl).toBe("");
+     const back = draftFromInstance(built.instance, built.config);
+     expect(back.commandLine).toBe(`node '/My Agents/agent.mjs' --acp`);
+     expect(back.modelsText).toBe("a = A");
+     const rebuilt = buildHarnessInstance(back);
+     expect(rebuilt.ok && rebuilt.config).toEqual(built.config);
+   });
++
++  it("preserves limitsCommand, limitsUrl, and other release fields when editing an existing harness", () => {
++    const built = buildHarnessInstance(draft({ name: "Kimi" }));
++    if (!built.ok) throw new Error("expected ok");
++    const existingConfig = {
++      ...built.config,
++      limitsCommand: ["kimi", "usage", "--json"],
++      limitsUrl: "https://example.com/limits",
++      futureReleaseFlag: true,
++    };
++    const existingInstance = {
++      ...built.instance,
++      accentColor: "#ff5500",
++      networkExitId: "proxy",
++      environment: [{ name: "OLD_VAR", value: "1", sensitive: false }],
++      config: existingConfig,
++    } as typeof built.instance;
++
++    const editDraft = draftFromInstance(existingInstance, existingConfig);
++    const renamed = buildHarnessInstance(
++      { ...editDraft, name: "Kimi Renamed", env: [] },
++      existingInstance,
++    );
++    expect(renamed.ok).toBe(true);
++    if (!renamed.ok) return;
++
++    expect(renamed.instance.displayName).toBe("Kimi Renamed");
++    expect(renamed.config.limitsCommand).toEqual(["kimi", "usage", "--json"]);
++    expect(renamed.config.limitsUrl).toBe("https://example.com/limits");
++    expect((renamed.config as Record<string, unknown>).futureReleaseFlag).toBe(true);
++    expect(renamed.instance.accentColor).toBe("#ff5500");
++    expect(renamed.instance.networkExitId).toBe("proxy");
++    expect(renamed.instance.environment).toBeUndefined();
++  });
+ });
+ 
+ describe("helpers", () => {
 diff --git a/apps/web2/src/components/settings/customHarnessForm.ts b/apps/web2/src/components/settings/customHarnessForm.ts
 --- a/apps/web2/src/components/settings/customHarnessForm.ts
 +++ b/apps/web2/src/components/settings/customHarnessForm.ts
-@@ -175,6 +175,8 @@
+@@ -132,7 +132,10 @@ export type BuildHarnessResult =
+   | { readonly ok: false; readonly errors: Partial<Record<HarnessDraftField, string>> };
+ 
+ /** Draft → `providerInstances` entry, or per-field errors. */
+-export function buildHarnessInstance(draft: HarnessDraft): BuildHarnessResult {
++export function buildHarnessInstance(
++  draft: HarnessDraft,
++  previous?: ProviderInstanceConfig,
++): BuildHarnessResult {
+   const errors: Partial<Record<HarnessDraftField, string>> = {};
+   const name = cleanHarnessText(draft.name, 40);
+   if (!name) errors.name = "Give the harness a name.";
+@@ -167,7 +170,20 @@ export function buildHarnessInstance(draft: HarnessDraft): BuildHarnessResult {
+     seen.add(variable.name);
+   }
+ 
++  const previousConfig =
++    previous?.config && typeof previous.config === "object" && !Array.isArray(previous.config)
++      ? (previous.config as Partial<CustomHarnessSettings> & Record<string, unknown>)
++      : undefined;
++  const preservedLimitsCommand =
++    Array.isArray(previousConfig?.limitsCommand) &&
++    previousConfig.limitsCommand.every((entry): entry is string => typeof entry === "string")
++      ? [...previousConfig.limitsCommand]
++      : [];
++  const preservedLimitsUrl =
++    typeof previousConfig?.limitsUrl === "string" ? previousConfig.limitsUrl : "";
++
+   const config: CustomHarnessSettings = {
++    ...previousConfig,
+     enabled: draft.enabled,
+     command,
+     args: [...args],
+@@ -175,6 +191,8 @@ export function buildHarnessInstance(draft: HarnessDraft): BuildHarnessResult {
      customDirectory: draft.workingDirectory === "custom" ? draft.customDirectory.trim() : "",
      installCommand: install.ok ? [...install.value] : [],
      detectCommand: detect.ok ? [...detect.value] : [],
-+    limitsCommand: [],
-+    limitsUrl: "",
++    limitsCommand: preservedLimitsCommand,
++    limitsUrl: preservedLimitsUrl,
      models: parseModelsText(draft.modelsText),
      authMethodId: draft.authMethodId.trim(),
      icon: cleanHarnessIcon(draft.icon),
+@@ -197,10 +215,12 @@ export function buildHarnessInstance(draft: HarnessDraft): BuildHarnessResult {
+       ? { name: variable.name, value: "", sensitive: true, valueRedacted: true }
+       : { name: variable.name, value: variable.value, sensitive: variable.secret },
+   );
++  const { environment: _previousEnvironment, ...previousInstanceFields } = previous ?? {};
+   return {
+     ok: true,
+     config,
+     instance: {
++      ...previousInstanceFields,
+       driver: ProviderDriverKind.make(CUSTOM_HARNESS_DRIVER_KIND),
+       displayName: name,
+       enabled: draft.enabled,

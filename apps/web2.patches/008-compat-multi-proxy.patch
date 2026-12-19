@@ -1,0 +1,290 @@
+diff --git a/apps/web2/src/uno2/networkExits.logic.test.ts b/apps/web2/src/uno2/networkExits.logic.test.ts
+--- a/apps/web2/src/uno2/networkExits.logic.test.ts
++++ b/apps/web2/src/uno2/networkExits.logic.test.ts
+@@ -11,8 +11,11 @@ import {
+   buildNetworkModel,
+   badgeSaysDown,
+   daemonChangeFor,
++  daemonCheckExitId,
++  daemonRemoveChange,
+   exitRowStatusWords,
+   exitStatusWords,
++  isLocalDaemonExit,
+   planAssignment,
+   recognizeExit,
+   restoreAfterImport,
+@@ -264,6 +267,114 @@ describe("one list of the account's exits", () => {
+     expect(model.exits.map((e) => e.id)).toEqual(["uno-7", "config-ab12", "proxy"]);
+   });
+ 
++  it("additional saved proxies are local, keep their own type and check, and check/remove by their own exitId", () => {
++    expect(isLocalDaemonExit("proxy")).toBe(true);
++    expect(isLocalDaemonExit("proxy-us01")).toBe(true);
++    expect(isLocalDaemonExit("config-ab12")).toBe(true);
++    expect(isLocalDaemonExit("uno-7")).toBe(false);
++    expect(isLocalDaemonExit("box-12")).toBe(false);
++
++    const extraHttp = exit({
++      id: "proxy-us01",
++      kind: "proxy",
++      label: "Work US HTTP",
++      proxyScheme: "http",
++      address: "198.51.100.42",
++      country: "US",
++      latencyMs: 65,
++      online: true,
++      removable: true,
++    });
++    const extraDownHttps = exit({
++      id: "proxy-eu02",
++      kind: "proxy",
++      label: "Backup EU HTTPS",
++      proxyScheme: "https",
++      address: null,
++      country: null,
++      latencyMs: null,
++      online: false,
++      removable: true,
++    });
++    const extraNoScheme = exit({
++      id: "proxy-legacy",
++      kind: "proxy",
++      label: "Legacy extra",
++      address: null,
++      country: null,
++      latencyMs: null,
++      online: true,
++      removable: true,
++    });
++
++    const daemon: NetworkState = {
++      ...OFF,
++      enabled: true,
++      status: "on",
++      exitId: "proxy-us01",
++      exits: [GERMANY, PROXY, extraHttp, extraDownHttps, extraNoScheme],
++      proxy: {
++        ...PROXY_INFO,
++        scheme: "socks5",
++        check: { status: "failed", reason: "Primary proxy failed", at: "2026-12-18T10:00:00Z" },
++      },
++    };
++    const model = buildNetworkModel({ daemon, account: null });
++
++    const primary = model.exits.find((e) => e.id === "proxy")!;
++    const us = model.exits.find((e) => e.id === "proxy-us01")!;
++    const eu = model.exits.find((e) => e.id === "proxy-eu02")!;
++    const legacy = model.exits.find((e) => e.id === "proxy-legacy")!;
++
++    expect(primary).toMatchObject({
++      kind: "own_proxy",
++      type: "socks5",
++      state: "down",
++      ref: { source: "daemon", daemonExitId: "proxy", local: true },
++      check: { ok: false, reason: "Primary proxy failed" },
++    });
++    expect(us).toMatchObject({
++      kind: "own_proxy",
++      type: "http",
++      state: "ready",
++      onlyOn: "uno-work",
++      ref: { source: "daemon", daemonExitId: "proxy-us01", local: true },
++      check: { ok: true, ip: "198.51.100.42", country: "US", latencyMs: 65 },
++    });
++    expect(usageWords(us)).toBe("uno-work");
++    expect(model.overrides).toBe(1);
++
++    expect(eu).toMatchObject({
++      kind: "own_proxy",
++      type: "https",
++      state: "down",
++      ref: { source: "daemon", daemonExitId: "proxy-eu02", local: true },
++      check: { ok: false, ip: null },
++    });
++    expect(legacy).toMatchObject({
++      kind: "own_proxy",
++      type: null,
++      state: "ready",
++      ref: { source: "daemon", daemonExitId: "proxy-legacy", local: true },
++      check: null,
++    });
++
++    // Check passes each proxy's own exitId; remove uses { proxy: null } only for primary.
++    expect(daemonCheckExitId(primary)).toBe("proxy");
++    expect(daemonCheckExitId(us)).toBe("proxy-us01");
++    expect(daemonCheckExitId(eu)).toBe("proxy-eu02");
++    expect(daemonRemoveChange(primary)).toEqual({ proxy: null });
++    expect(daemonRemoveChange(us)).toEqual({ removeExitId: "proxy-us01" });
++    expect(daemonRemoveChange(eu)).toEqual({ removeExitId: "proxy-eu02" });
++
++    // Switching / restoring after import treats proxy-us01 as a local daemon exit.
++    expect(daemonChangeFor(OFF, "proxy-us01")).toEqual({ exitId: "proxy-us01" });
++    expect(daemonChangeFor(daemon, AUTOMATIC)).toEqual({ enabled: false });
++    expect(restoreAfterImport(daemon, { ...daemon, exitId: "config-new" })).toEqual({
++      exitId: "proxy-us01",
++    });
++  });
++
+   it("this computer on its own config that stopped: alert, headline, the Home line", () => {
+     const model = buildNetworkModel({
+       daemon: {
+diff --git a/apps/web2/src/uno2/networkExits.logic.ts b/apps/web2/src/uno2/networkExits.logic.ts
+--- a/apps/web2/src/uno2/networkExits.logic.ts
++++ b/apps/web2/src/uno2/networkExits.logic.ts
+@@ -24,14 +24,17 @@
+  *
+  * @module uno2/networkExits.logic
+  */
+-import type {
+-  NetworkAddressType,
+-  NetworkComputer,
+-  NetworkExit,
+-  NetworkLinkProtocol,
+-  NetworkProxyInput,
+-  NetworkProxyScheme,
+-  NetworkState,
++import {
++  NETWORK_EXTRA_PROXY_EXIT_PREFIX,
++  NETWORK_PROXY_EXIT_ID,
++  type NetworkAddressType,
++  type NetworkChangeInput,
++  type NetworkComputer,
++  type NetworkExit,
++  type NetworkLinkProtocol,
++  type NetworkProxyInput,
++  type NetworkProxyScheme,
++  type NetworkState,
+ } from "@t3tools/contracts";
+ 
+ import type {
+@@ -191,8 +194,9 @@ export type AccountLoad = "ok" | "loading" | "failed";
+ export const AUTOMATIC = "automatic";
+ export const DATACENTER_EXIT_ID = "dc";
+ const CONFIG_PREFIX = "config-";
+-/** The daemon's id of this computer's own proxy (`NETWORK_PROXY_EXIT_ID`). */
+-const DAEMON_PROXY_ID = "proxy";
++/** The daemon's id of this computer's primary proxy (`NETWORK_PROXY_EXIT_ID`). */
++const DAEMON_PROXY_ID = NETWORK_PROXY_EXIT_ID;
++const EXTRA_PROXY_PREFIX = NETWORK_EXTRA_PROXY_EXIT_PREFIX;
+ 
+ const regionNames =
+   typeof Intl !== "undefined" && "DisplayNames" in Intl
+@@ -221,7 +225,28 @@ export function countryLabel(code: string | null | undefined): string | null {
+ }
+ 
+ export function isLocalDaemonExit(id: string | null | undefined): boolean {
+-  return id === DAEMON_PROXY_ID || (id?.startsWith(CONFIG_PREFIX) ?? false);
++  return (
++    id === DAEMON_PROXY_ID ||
++    (id?.startsWith(EXTRA_PROXY_PREFIX) ?? false) ||
++    (id?.startsWith(CONFIG_PREFIX) ?? false)
++  );
++}
++
++/** What `POST /api/manager/network` change removes a local daemon exit, or null if not local. */
++export function daemonRemoveChange(exit: NetworkExitView): NetworkChangeInput | null {
++  if (exit.ref.source !== "daemon" || !exit.ref.local) return null;
++  if (exit.kind === "own_proxy" && exit.id === DAEMON_PROXY_ID) {
++    return { proxy: null };
++  }
++  return { removeExitId: exit.id };
++}
++
++/** Which `exitId` to pass to `POST /api/manager/network/check` for a daemon exit, or null. */
++export function daemonCheckExitId(exit: NetworkExitView): string | null {
++  if (exit.ref.source !== "daemon") return null;
++  if (exit.kind === "own_proxy") return exit.id;
++  if (exit.kind === "own_tunnel" && exit.checkable) return exit.id;
++  return null;
+ }
+ 
+ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+@@ -381,19 +406,42 @@ function daemonExits(
+         break;
+       }
+       case "proxy": {
+-        const check = daemonCheck(daemon);
++        const isPrimaryProxy = exit.id === DAEMON_PROXY_ID;
++        const check: ExitCheck | null = isPrimaryProxy
++          ? daemonCheck(daemon)
++          : exit.address
++            ? {
++                ok: true,
++                ip: exit.address,
++                country: exit.country,
++                latencyMs: exit.latencyMs,
++                reason: null,
++                at: null,
++              }
++            : !exit.online
++              ? {
++                  ok: false,
++                  ip: null,
++                  country: null,
++                  latencyMs: null,
++                  reason: "Didn't answer the last check.",
++                  at: null,
++                }
++              : null;
++        const type: ExitType | null =
++          exit.proxyScheme ?? (isPrimaryProxy ? (daemon.proxy?.scheme ?? null) : null);
+         out.push({
+           ...base,
+           kind: "own_proxy",
+           state:
+             inUse && daemon.status === "connecting"
+               ? "setting_up"
+-              : check && !check.ok
++              : (inUse && daemon.status === "down") || (check && !check.ok) || !exit.online
+                 ? "down"
+                 : "ready",
+           onlyOn: thisComputer.name,
+           usedBy: inUse ? [thisComputer] : [],
+-          type: daemon.proxy?.scheme ?? null,
++          type,
+           check,
+           note: null,
+         });
+diff --git a/apps/web2/src/uno2/useNetworkExits.ts b/apps/web2/src/uno2/useNetworkExits.ts
+--- a/apps/web2/src/uno2/useNetworkExits.ts
++++ b/apps/web2/src/uno2/useNetworkExits.ts
+@@ -30,6 +30,8 @@ import {
+ import { unoCloudStateQueryOptions } from "../lib/workspaceReactQuery";
+ import {
+   buildNetworkModel,
++  daemonCheckExitId,
++  daemonRemoveChange,
+   type NetworkAssignment,
+   type NetworkExitView,
+   type NetworkModel,
+@@ -201,8 +203,9 @@ export function useNetworkExits() {
+         await refreshAccount();
+         return;
+       }
+-      if (exit.ref.source !== "daemon" || !exit.ref.local) return;
+-      await send(exit.kind === "own_proxy" ? { proxy: null } : { removeExitId: exit.id });
++      const change = daemonRemoveChange(exit);
++      if (!change) return;
++      await send(change);
+     },
+   });
+ 
+@@ -213,15 +216,9 @@ export function useNetworkExits() {
+         await refreshAccount();
+         return;
+       }
+-      if (exit.ref.source !== "daemon") return;
+-      if (exit.kind === "own_proxy") {
+-        await checkNetworkProxy({ environmentId: environmentId! });
+-      } else if (exit.kind === "own_tunnel" && exit.checkable) {
+-        // A config or a share link, used or not: the daemon keeps what it saw.
+-        await checkNetworkProxy({ environmentId: environmentId!, exitId: exit.id });
+-      } else {
+-        return;
+-      }
++      const exitId = daemonCheckExitId(exit);
++      if (!exitId) return;
++      await checkNetworkProxy({ environmentId: environmentId!, exitId });
+       await queryClient.invalidateQueries({ queryKey: key });
+     },
+   });

@@ -162,6 +162,11 @@ export const NetworkExit = Schema.Struct({
    * for release 1.x clients.
    */
   linkProtocol: Schema.optional(Schema.NullOr(NetworkLinkProtocol)),
+  /**
+   * Proxy scheme (`http` / `https` / `socks5`) for saved proxy exits, so additional
+   * proxies carry their own type independently of the primary `NetworkState.proxy`.
+   */
+  proxyScheme: Schema.optional(Schema.NullOr(NetworkProxyScheme)),
   /** Why it can't be picked or used right now ("Setting up…", "Soon"); null — fine. */
   note: Schema.optional(Schema.NullOr(Schema.String)),
   /** The person may remove it here (an imported config). */

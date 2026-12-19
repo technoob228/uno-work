@@ -11,8 +11,11 @@ import {
   buildNetworkModel,
   badgeSaysDown,
   daemonChangeFor,
+  daemonCheckExitId,
+  daemonRemoveChange,
   exitRowStatusWords,
   exitStatusWords,
+  isLocalDaemonExit,
   planAssignment,
   recognizeExit,
   restoreAfterImport,
@@ -262,6 +265,114 @@ describe("one list of the account's exits", () => {
     expect(model.savedProxy).toBe("proxy.example.com:1080");
     // Order: Uno first, then own tunnels, then proxies.
     expect(model.exits.map((e) => e.id)).toEqual(["uno-7", "config-ab12", "proxy"]);
+  });
+
+  it("additional saved proxies are local, keep their own type and check, and check/remove by their own exitId", () => {
+    expect(isLocalDaemonExit("proxy")).toBe(true);
+    expect(isLocalDaemonExit("proxy-us01")).toBe(true);
+    expect(isLocalDaemonExit("config-ab12")).toBe(true);
+    expect(isLocalDaemonExit("uno-7")).toBe(false);
+    expect(isLocalDaemonExit("box-12")).toBe(false);
+
+    const extraHttp = exit({
+      id: "proxy-us01",
+      kind: "proxy",
+      label: "Work US HTTP",
+      proxyScheme: "http",
+      address: "198.51.100.42",
+      country: "US",
+      latencyMs: 65,
+      online: true,
+      removable: true,
+    });
+    const extraDownHttps = exit({
+      id: "proxy-eu02",
+      kind: "proxy",
+      label: "Backup EU HTTPS",
+      proxyScheme: "https",
+      address: null,
+      country: null,
+      latencyMs: null,
+      online: false,
+      removable: true,
+    });
+    const extraNoScheme = exit({
+      id: "proxy-legacy",
+      kind: "proxy",
+      label: "Legacy extra",
+      address: null,
+      country: null,
+      latencyMs: null,
+      online: true,
+      removable: true,
+    });
+
+    const daemon: NetworkState = {
+      ...OFF,
+      enabled: true,
+      status: "on",
+      exitId: "proxy-us01",
+      exits: [GERMANY, PROXY, extraHttp, extraDownHttps, extraNoScheme],
+      proxy: {
+        ...PROXY_INFO,
+        scheme: "socks5",
+        check: { status: "failed", reason: "Primary proxy failed", at: "2026-12-18T10:00:00Z" },
+      },
+    };
+    const model = buildNetworkModel({ daemon, account: null });
+
+    const primary = model.exits.find((e) => e.id === "proxy")!;
+    const us = model.exits.find((e) => e.id === "proxy-us01")!;
+    const eu = model.exits.find((e) => e.id === "proxy-eu02")!;
+    const legacy = model.exits.find((e) => e.id === "proxy-legacy")!;
+
+    expect(primary).toMatchObject({
+      kind: "own_proxy",
+      type: "socks5",
+      state: "down",
+      ref: { source: "daemon", daemonExitId: "proxy", local: true },
+      check: { ok: false, reason: "Primary proxy failed" },
+    });
+    expect(us).toMatchObject({
+      kind: "own_proxy",
+      type: "http",
+      state: "ready",
+      onlyOn: "uno-work",
+      ref: { source: "daemon", daemonExitId: "proxy-us01", local: true },
+      check: { ok: true, ip: "198.51.100.42", country: "US", latencyMs: 65 },
+    });
+    expect(usageWords(us)).toBe("uno-work");
+    expect(model.overrides).toBe(1);
+
+    expect(eu).toMatchObject({
+      kind: "own_proxy",
+      type: "https",
+      state: "down",
+      ref: { source: "daemon", daemonExitId: "proxy-eu02", local: true },
+      check: { ok: false, ip: null },
+    });
+    expect(legacy).toMatchObject({
+      kind: "own_proxy",
+      type: null,
+      state: "ready",
+      ref: { source: "daemon", daemonExitId: "proxy-legacy", local: true },
+      check: null,
+    });
+
+    // Check passes each proxy's own exitId; remove uses { proxy: null } only for primary.
+    expect(daemonCheckExitId(primary)).toBe("proxy");
+    expect(daemonCheckExitId(us)).toBe("proxy-us01");
+    expect(daemonCheckExitId(eu)).toBe("proxy-eu02");
+    expect(daemonRemoveChange(primary)).toEqual({ proxy: null });
+    expect(daemonRemoveChange(us)).toEqual({ removeExitId: "proxy-us01" });
+    expect(daemonRemoveChange(eu)).toEqual({ removeExitId: "proxy-eu02" });
+
+    // Switching / restoring after import treats proxy-us01 as a local daemon exit.
+    expect(daemonChangeFor(OFF, "proxy-us01")).toEqual({ exitId: "proxy-us01" });
+    expect(daemonChangeFor(daemon, AUTOMATIC)).toEqual({ enabled: false });
+    expect(restoreAfterImport(daemon, { ...daemon, exitId: "config-new" })).toEqual({
+      exitId: "proxy-us01",
+    });
   });
 
   it("this computer on its own config that stopped: alert, headline, the Home line", () => {

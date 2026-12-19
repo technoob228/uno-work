@@ -1,7 +1,8 @@
 import { Schema } from "effect";
 import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
-export const FILESYSTEM_PATH_MAX_LENGTH = 4096;
+const FILESYSTEM_PATH_MAX_LENGTH = 512;
+export const EXACT_FILESYSTEM_PATH_MAX_LENGTH = 4096;
 const READ_FILE_DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
 const READ_FILE_HARD_MAX_BYTES = 25 * 1024 * 1024;
 
@@ -9,12 +10,13 @@ const READ_FILE_HARD_MAX_BYTES = 25 * 1024 * 1024;
  * Exact file path that rejects blank/empty strings without trimming leading or
  * trailing spaces (filenames like `" draft.md"` or `"notes.md "` are valid POSIX
  * names and must not silently point to another file). Separate additive schema
- * for Uno Work 2.0; existing schemas keep `TrimmedNonEmptyString` auto-trimming.
+ * for Uno Work 2.0 (up to 4096 chars); existing schemas keep release 512-char
+ * `TrimmedNonEmptyString` auto-trimming.
  */
 export const ExactFilesystemPath = Schema.String.check(
   Schema.isNonEmpty(),
   Schema.isPattern(/\S/),
-  Schema.isMaxLength(FILESYSTEM_PATH_MAX_LENGTH),
+  Schema.isMaxLength(EXACT_FILESYSTEM_PATH_MAX_LENGTH),
 );
 export type ExactFilesystemPath = typeof ExactFilesystemPath.Type;
 
