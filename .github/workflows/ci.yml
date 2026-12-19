@@ -567,6 +567,336 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  uno2_packaged_smoke_macos_x64:
+    name: Uno2 packaged smoke (Electron, macOS x64)
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+      - name: Cache Bun
+        uses: actions/cache@v5
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-x64-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-x64-bun-
+            ${{ runner.os }}-bun-
+      - run: bun install --frozen-lockfile
+      - name: Build desktop with macOS hotkey helper
+        env:
+          UNO_REQUIRE_HOTKEY_HELPER: "1"
+        run: |
+          bun run build:desktop
+          test -x apps/desktop/dist-electron/native/uno-hotkey-helper
+      - name: Package release and stage dir builds (macOS x64)
+        id: pack
+        run: |
+          set -euo pipefail
+          STAGE_REL="$RUNNER_TEMP/stage-release"
+          OUT_REL="$RUNNER_TEMP/out-release"
+          STAGE_STG="$RUNNER_TEMP/stage-stage"
+          OUT_STG="$RUNNER_TEMP/out-stage"
+          mkdir -p "$STAGE_REL" "$OUT_REL" "$STAGE_STG" "$OUT_STG"
+
+          TMPDIR="$STAGE_REL" node scripts/build-desktop-artifact.ts \
+            --platform mac --target dir --arch x64 --skip-build --keep-stage --output-dir "$OUT_REL"
+          REL_APP="$(find "$STAGE_REL" -maxdepth 5 -type d -name "Uno Work.app" | head -1)"
+          REL_EXEC="$REL_APP/Contents/MacOS/Uno Work"
+          test -n "$REL_APP" && test -x "$REL_EXEC"
+
+          TMPDIR="$STAGE_STG" node scripts/build-desktop-artifact.ts \
+            --platform mac --target dir --arch x64 --flavor stage --skip-build --keep-stage --output-dir "$OUT_STG"
+          STG_APP="$(find "$STAGE_STG" -maxdepth 5 -type d -name "Uno Work Stage.app" | head -1)"
+          STG_EXEC="$STG_APP/Contents/MacOS/Uno Work Stage"
+          test -n "$STG_APP" && test -x "$STG_EXEC"
+
+          echo "=== Packaged sizes (0.0.214, macOS x64) ==="
+          du -sh "$REL_APP" "$REL_APP/Contents/Resources/app.asar" "$REL_APP/Contents/Resources/app.asar.unpacked" || true
+          du -sh "$STG_APP" "$STG_APP/Contents/Resources/app.asar" "$STG_APP/Contents/Resources/app.asar.unpacked" || true
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            function dirBytes(p) {
+              if (!fs.existsSync(p)) return 0;
+              const st = fs.lstatSync(p);
+              if (st.isSymbolicLink()) return 0;
+              if (st.isFile()) return st.size;
+              let s = 0;
+              for (const e of fs.readdirSync(p)) s += dirBytes(path.join(p, e));
+              return s;
+            }
+            for (const [label, dir] of [["release", process.argv[1]], ["stage", process.argv[2]]]) {
+              const total = dirBytes(dir);
+              const asar = dirBytes(path.join(dir, "Contents", "Resources", "app.asar"));
+              const unpacked = dirBytes(path.join(dir, "Contents", "Resources", "app.asar.unpacked"));
+              console.log(JSON.stringify({ platform: "darwin-x64", version: "0.0.214", flavor: label, totalBytes: total, totalMiB: +(total / 1048576).toFixed(2), asarBytes: asar, asarMiB: +(asar / 1048576).toFixed(2), unpackedBytes: unpacked, unpackedMiB: +(unpacked / 1048576).toFixed(2) }));
+            }
+          ' "$REL_APP" "$STG_APP"
+
+          echo "release_exec=$REL_EXEC" >> "$GITHUB_OUTPUT"
+          echo "stage_exec=$STG_EXEC" >> "$GITHUB_OUTPUT"
+      - name: Run packaged release smoke (macOS x64)
+        id: smoke_release
+        timeout-minutes: 6
+        env:
+          UNO2_E2E_EXECUTABLE_PATH: ${{ steps.pack.outputs.release_exec }}
+          UNO2_E2E_ONLY: p-release
+          UNO2_E2E_MAC_MOCK_KEYCHAIN: "1"
+          UNO2_E2E_LOG_DIR: ${{ runner.temp }}/uno2-packaged-logs/release
+        run: node scripts/uno2-switch-electron-e2e.mjs
+      - name: Run packaged stage switch E2E (b, c, d2) (macOS x64)
+        id: smoke_stage
+        if: ${{ always() && steps.pack.outcome == 'success' }}
+        timeout-minutes: 10
+        env:
+          UNO_REQUIRE_HOTKEY_HELPER: "1"
+          UNO2_E2E_EXECUTABLE_PATH: ${{ steps.pack.outputs.stage_exec }}
+          UNO2_E2E_ONLY: b,c,d2
+          UNO2_E2E_LOG_DIR: ${{ runner.temp }}/uno2-packaged-logs/stage
+        run: node scripts/uno2-switch-electron-e2e.mjs
+      - name: Force-stop any leftover packaged E2E processes
+        if: always()
+        run: |
+          pkill -9 -f "uno2e2e-" || true
+          pkill -9 -f "Uno Work.app" || true
+          pkill -9 -f "Uno Work Stage.app" || true
+          pkill -9 -f "apps/server/dist/bin.mjs" || true
+          pkill -9 -f "apps/server2/dist/bin.mjs" || true
+          pkill -9 -f "uno-hotkey-helper" || true
+      - name: Upload main-process logs on failure
+        if: ${{ failure() || steps.smoke_release.outcome == 'failure' || steps.smoke_stage.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: uno2-packaged-smoke-logs-macos-x64
+          path: ${{ runner.temp }}/uno2-packaged-logs
+          if-no-files-found: ignore
+          retention-days: 14
+
+  uno2_packaged_smoke_windows:
+    name: Uno2 packaged smoke (Electron, Windows x64)
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+      - name: Cache Bun
+        uses: actions/cache@v5
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+      - run: bun install --frozen-lockfile
+      - name: Install Spectre-mitigated MSVC libs
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $installPath = & $vswhere -products * -latest -property installationPath
+          $setupExe = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe"
+          $proc = Start-Process -FilePath $setupExe `
+            -ArgumentList "modify", "--installPath", "`"$installPath`"", "--add", `
+            "Microsoft.VisualStudio.Component.VC.Tools.x86.x64.Spectre", "--quiet", "--norestart" `
+            -Wait -PassThru -NoNewWindow
+          if ($null -eq $proc -or $proc.ExitCode -ne 0) {
+            $code = if ($null -ne $proc) { $proc.ExitCode } else { 1 }
+            Write-Error "Visual Studio Installer failed with exit code $code"
+            exit $code
+          }
+      - name: Build desktop (apps/desktop, apps/server, apps/server2)
+        shell: bash
+        run: bun run build:desktop
+      - name: Package release and stage dir builds (Windows x64)
+        id: pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/stage-release" "$RUNNER_TEMP/out-release" "$RUNNER_TEMP/stage-stage" "$RUNNER_TEMP/out-stage"
+          STAGE_REL="$(cygpath -w "$RUNNER_TEMP/stage-release")"
+          OUT_REL="$(cygpath -w "$RUNNER_TEMP/out-release")"
+          STAGE_STG="$(cygpath -w "$RUNNER_TEMP/stage-stage")"
+          OUT_STG="$(cygpath -w "$RUNNER_TEMP/out-stage")"
+
+          TEMP="$STAGE_REL" TMP="$STAGE_REL" TMPDIR="$STAGE_REL" node scripts/build-desktop-artifact.ts \
+            --platform win --target dir --arch x64 --skip-build --keep-stage --output-dir "$OUT_REL" --verbose
+
+          TEMP="$STAGE_STG" TMP="$STAGE_STG" TMPDIR="$STAGE_STG" node scripts/build-desktop-artifact.ts \
+            --platform win --target dir --arch x64 --flavor stage --skip-build --keep-stage --output-dir "$OUT_STG" --verbose
+
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            function findDir(root, name, depth = 0) {
+              if (depth > 5 || !fs.existsSync(root)) return null;
+              for (const e of fs.readdirSync(root, { withFileTypes: true })) {
+                if (!e.isDirectory()) continue;
+                const full = path.join(root, e.name);
+                if (e.name === name) return full;
+                const nested = findDir(full, name, depth + 1);
+                if (nested) return nested;
+              }
+              return null;
+            }
+            function dirBytes(p) {
+              if (!fs.existsSync(p)) return 0;
+              const st = fs.lstatSync(p);
+              if (st.isSymbolicLink()) return 0;
+              if (st.isFile()) return st.size;
+              let s = 0;
+              for (const e of fs.readdirSync(p)) s += dirBytes(path.join(p, e));
+              return s;
+            }
+            function pickExe(unpackedDir, preferredName) {
+              const exes = fs.readdirSync(unpackedDir).filter((f) => f.toLowerCase().endsWith(".exe"));
+              console.log(`Found .exe in ${unpackedDir}:`, JSON.stringify(exes));
+              const exact = exes.find((f) => f.toLowerCase() === preferredName.toLowerCase());
+              const chosen = exact || exes.find((f) => !f.toLowerCase().includes("unins")) || exes[0];
+              if (!chosen) throw new Error(`No .exe found in ${unpackedDir}`);
+              return path.join(unpackedDir, chosen);
+            }
+            const relDir = findDir(process.argv[1], "win-unpacked");
+            const stgDir = findDir(process.argv[2], "win-unpacked");
+            if (!relDir) throw new Error(`win-unpacked not found under ${process.argv[1]}`);
+            if (!stgDir) throw new Error(`win-unpacked not found under ${process.argv[2]}`);
+            const relExec = pickExe(relDir, "Uno Work.exe");
+            const stgExec = pickExe(stgDir, "Uno Work Stage.exe");
+
+            console.log("=== Packaged sizes (0.0.214, Windows x64) ===");
+            for (const [label, dir] of [["release", relDir], ["stage", stgDir]]) {
+              const total = dirBytes(dir);
+              const asar = dirBytes(path.join(dir, "resources", "app.asar"));
+              const unpacked = dirBytes(path.join(dir, "resources", "app.asar.unpacked"));
+              console.log(JSON.stringify({ platform: "win32-x64", version: "0.0.214", flavor: label, totalBytes: total, totalMiB: +(total / 1048576).toFixed(2), asarBytes: asar, asarMiB: +(asar / 1048576).toFixed(2), unpackedBytes: unpacked, unpackedMiB: +(unpacked / 1048576).toFixed(2) }));
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `release_exec=${relExec}\nstage_exec=${stgExec}\n`);
+          ' "$STAGE_REL" "$STAGE_STG"
+      - name: Run packaged release smoke (Windows x64)
+        id: smoke_release
+        shell: bash
+        timeout-minutes: 10
+        env:
+          UNO2_E2E_EXECUTABLE_PATH: ${{ steps.pack.outputs.release_exec }}
+          UNO2_E2E_ONLY: p-release
+          UNO2_E2E_LOG_DIR: ${{ runner.temp }}\uno2-packaged-logs\release
+        run: node scripts/uno2-switch-electron-e2e.mjs
+      - name: Run packaged stage switch E2E (b, c, d2) (Windows x64)
+        id: smoke_stage
+        if: ${{ always() && steps.pack.outcome == 'success' }}
+        shell: bash
+        timeout-minutes: 15
+        env:
+          UNO2_E2E_EXECUTABLE_PATH: ${{ steps.pack.outputs.stage_exec }}
+          UNO2_E2E_ONLY: b,c,d2
+          UNO2_E2E_LOG_DIR: ${{ runner.temp }}\uno2-packaged-logs\stage
+        run: node scripts/uno2-switch-electron-e2e.mjs
+      - name: Force-stop any leftover packaged E2E processes
+        if: always()
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Process | Where-Object {
+            $_.CommandLine -match 'uno2e2e-|win-unpacked|apps[\\/]server[\\/]dist[\\/]bin\.mjs|apps[\\/]server2[\\/]dist[\\/]bin\.mjs'
+          } | ForEach-Object {
+            Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+          }
+      - name: Upload main-process logs on failure
+        if: ${{ failure() || steps.smoke_release.outcome == 'failure' || steps.smoke_stage.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: uno2-packaged-smoke-logs-windows
+          path: ${{ runner.temp }}/uno2-packaged-logs
+          if-no-files-found: ignore
+          retention-days: 14
+
+  uno2_packaged_size_0213_windows:
+    name: Baseline 0.0.213 packaged size (Windows x64)
+    if: github.ref_name == 'ci/uno2-packaged-smoke-1219'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: v0.0.213
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+      - name: Cache Bun
+        uses: actions/cache@v5
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+      - run: bun install --frozen-lockfile
+      - name: Install Spectre-mitigated MSVC libs
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $installPath = & $vswhere -products * -latest -property installationPath
+          $setupExe = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe"
+          $proc = Start-Process -FilePath $setupExe `
+            -ArgumentList "modify", "--installPath", "`"$installPath`"", "--add", `
+            "Microsoft.VisualStudio.Component.VC.Tools.x86.x64.Spectre", "--quiet", "--norestart" `
+            -Wait -PassThru -NoNewWindow
+          if ($null -eq $proc -or $proc.ExitCode -ne 0) {
+            $code = if ($null -ne $proc) { $proc.ExitCode } else { 1 }
+            Write-Error "Visual Studio Installer failed with exit code $code"
+            exit $code
+          }
+      - name: Build and package 0.0.213 release dir (Windows x64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun run build:desktop
+          mkdir -p "$RUNNER_TEMP/stage-0213" "$RUNNER_TEMP/out-0213"
+          STAGE_REL="$(cygpath -w "$RUNNER_TEMP/stage-0213")"
+          OUT_REL="$(cygpath -w "$RUNNER_TEMP/out-0213")"
+          TEMP="$STAGE_REL" TMP="$STAGE_REL" TMPDIR="$STAGE_REL" node scripts/build-desktop-artifact.ts \
+            --platform win --target dir --arch x64 --skip-build --keep-stage --output-dir "$OUT_REL" --verbose
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            function findDir(root, name, depth = 0) {
+              if (depth > 5 || !fs.existsSync(root)) return null;
+              for (const e of fs.readdirSync(root, { withFileTypes: true })) {
+                if (!e.isDirectory()) continue;
+                const full = path.join(root, e.name);
+                if (e.name === name) return full;
+                const nested = findDir(full, name, depth + 1);
+                if (nested) return nested;
+              }
+              return null;
+            }
+            function dirBytes(p) {
+              if (!fs.existsSync(p)) return 0;
+              const st = fs.lstatSync(p);
+              if (st.isSymbolicLink()) return 0;
+              if (st.isFile()) return st.size;
+              let s = 0;
+              for (const e of fs.readdirSync(p)) s += dirBytes(path.join(p, e));
+              return s;
+            }
+            const dir = findDir(process.argv[1], "win-unpacked");
+            if (!dir) throw new Error(`win-unpacked not found under ${process.argv[1]}`);
+            const total = dirBytes(dir);
+            const asar = dirBytes(path.join(dir, "resources", "app.asar"));
+            const unpacked = dirBytes(path.join(dir, "resources", "app.asar.unpacked"));
+            console.log(JSON.stringify({ platform: "win32-x64", version: "0.0.213", flavor: "release", totalBytes: total, totalMiB: +(total / 1048576).toFixed(2), asarBytes: asar, asarMiB: +(asar / 1048576).toFixed(2), unpackedBytes: unpacked, unpackedMiB: +(unpacked / 1048576).toFixed(2) }));
+          ' "$STAGE_REL"
+
   uno2_packaged_size_0213_linux:
     name: Baseline 0.0.213 packaged size (Linux)
     if: github.ref_name == 'ci/uno2-packaged-smoke-1219'

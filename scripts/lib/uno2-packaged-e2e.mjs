@@ -382,7 +382,8 @@ export function verifyPackagedAppContents(layout, { expectedFlavor } = {}) {
     );
   }
 
-  const expectedNativePrefix = process.platform === "darwin" ? "darwin-" : "linux-";
+  const expectedNativePrefix =
+    process.platform === "darwin" ? "darwin-" : process.platform === "win32" ? "win32-" : "linux-";
   for (const nativeBase of ["apps/server/dist/native", "apps/server2/dist/native"]) {
     const nativeDir = join(layout.asarUnpackedDir, nativeBase);
     if (!existsSync(nativeDir)) continue;
@@ -435,6 +436,8 @@ export function createBrokenServer2PackagedCopy({ tempRoot, layout, drainFd3 }) 
     } catch {
       execFileSync("cp", ["-R", layout.bundleDir, copiedBundleDir], { stdio: "pipe" });
     }
+  } else if (process.platform === "win32") {
+    cpSync(layout.bundleDir, copiedBundleDir, { recursive: true });
   } else {
     execFileSync("cp", ["-a", layout.bundleDir, copiedBundleDir], { stdio: "pipe" });
   }
