@@ -627,6 +627,7 @@ export interface BotTask {
   readonly id: string;
   readonly bot_id: string;
   readonly title: string;
+  readonly goal?: string;
   readonly project?: string;
   readonly mode: BotTaskMode;
   readonly status: BotTaskStatus;
@@ -797,7 +798,9 @@ export interface BotTaskSourceRef {
 }
 
 export interface CreateBotTaskInput {
+  readonly id?: string | undefined;
   readonly title: string;
+  readonly goal?: string | undefined;
   readonly wish?: string | undefined;
   readonly summary?: string | undefined;
   readonly project?: string | undefined;
@@ -826,8 +829,13 @@ export interface HandoverImportInput {
 
 export interface HandoverImportResponse {
   readonly ok: boolean;
-  readonly facts_imported?: number | undefined;
-  readonly schedules_imported?: number | undefined;
+  readonly bot_id?: string | undefined;
+  readonly facts_added?: number | undefined;
+  readonly facts_skipped?: number | undefined;
+  readonly automations_created?: number | undefined;
+  readonly automations_skipped?: number | undefined;
+  readonly secrets_redacted_count?: number | undefined;
+  readonly schedules?: readonly BotSchedule[] | undefined;
 }
 
 export interface CreateBotInput {
@@ -1328,10 +1336,21 @@ export interface OnboardingBotJournalEntry {
   readonly updated_at: string;
 }
 
+export interface OnboardingHandoverDealJournalEntry {
+  readonly deal_id: string;
+  readonly bot_id: string;
+  readonly task_id: string;
+  readonly mode: "takeover" | "drain_and_close" | "restart_fresh";
+  readonly updated_at: string;
+}
+
 export interface OnboardingApplyJournal {
   readonly schema_version: 1;
   readonly run_id: string;
   readonly bots: Readonly<Record<string, OnboardingBotJournalEntry>>;
+  readonly handover_deals?:
+    | Readonly<Record<string, OnboardingHandoverDealJournalEntry>>
+    | undefined;
   readonly projects_done: boolean;
   readonly workspace_ui_done: boolean;
   readonly completed_at: string | null;

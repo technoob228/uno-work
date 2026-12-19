@@ -13,8 +13,8 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { ConnectedComputer } from "../../../uno2/types";
-import type { BotProfile } from "../../../uno2/types";
+import { isPrimaryEnvironmentId } from "../../../environments/http/target";
+import type { BotProfile, ConnectedComputer } from "../../../uno2/types";
 import {
   applyHandoverPlan,
   buildInitialHandoverSelections,
@@ -66,12 +66,17 @@ export interface UseHandoverFlowOptions {
   readonly onApplied?: ((result: ApplyHandoverPlanResult) => void) | undefined;
 }
 
+function isDesktopAppRuntime(): boolean {
+  return typeof window !== "undefined" && Boolean(window.desktopBridge);
+}
+
 export function buildHandoverTargetsFromComputers(
   computers: readonly ConnectedComputer[],
 ): readonly HandoverCollectionTarget[] {
   if (computers.length === 0) {
     return discoverHandoverTargets();
   }
+  const desktopRuntime = isDesktopAppRuntime();
   const targets: HandoverCollectionTarget[] = [];
   const seen = new Set<string>();
   for (const c of computers) {
@@ -79,12 +84,17 @@ export function buildHandoverTargetsFromComputers(
     const key = c.environmentId ?? c.id;
     if (seen.has(key)) continue;
     seen.add(key);
+    const envId = c.environmentId ? (c.environmentId as EnvironmentId) : undefined;
     targets.push({
-      ...(c.environmentId ? { environmentId: c.environmentId as EnvironmentId } : {}),
+      ...(envId ? { environmentId: envId } : {}),
       computerId: c.boxId !== null && c.boxId !== undefined ? `computer:${c.boxId}` : c.id,
       ...(typeof c.boxId === "number" ? { boxId: c.boxId } : {}),
       name: c.name,
-      isLocalMachine: c.kind === "mac",
+      isLocalMachine:
+        desktopRuntime &&
+        Boolean(envId && isPrimaryEnvironmentId(envId)) &&
+        c.boxId == null &&
+        !c.connectedViaHelper,
       status: c.status,
     });
   }

@@ -888,9 +888,10 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
           }
           const now = new Date().toISOString();
           return {
-            id: `task_${Date.now().toString(36)}`,
+            id: input.id?.trim() || `task_${Date.now().toString(36)}`,
             bot_id: botId,
             title: input.title,
+            ...(input.goal ? { goal: input.goal } : {}),
             ...(input.wish ? { wish: input.wish } : {}),
             ...(input.project ? { project: input.project } : {}),
             mode: input.mode ?? "focused",
@@ -916,8 +917,12 @@ export function createFluidBotsClient(options: FluidBotsClientOptions = {}): Flu
           }
           return {
             ok: true,
-            facts_imported: input.facts?.length ?? 0,
-            schedules_imported: input.automations?.length ?? 0,
+            bot_id: botId,
+            facts_added: input.facts?.length ?? 0,
+            facts_skipped: 0,
+            automations_created: input.automations?.length ?? 0,
+            automations_skipped: 0,
+            secrets_redacted_count: 0,
           };
         },
       );

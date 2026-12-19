@@ -15,12 +15,14 @@ import type {
 } from "../../../uno2/onboarding/handoverTypes";
 import { BotHandlerHeaderControls } from "../../chat/BotHandlerHeaderControls";
 import {
+  createLegacyAutomationDisabler,
   filterHandoverDeals,
   formatHandoverSummaryLine,
   formatOfflineComputerLine,
   HandoverScreenView,
   type HandoverScreenViewProps,
 } from "./HandoverScreen";
+import { buildHandoverTargetsFromComputers } from "./useHandoverFlow";
 
 vi.mock("../../uno2/AddAISourceDialog", () => ({
   AddAISourceDialog: () => null,
@@ -529,5 +531,99 @@ describe("HandoverScreen (X4)", () => {
     expect(pausedHtml).toContain('data-testid="chat-bot-handler-resume"');
     expect(pausedHtml).toContain("Вернуть боту");
     expect(pausedHtml).not.toMatch(SIDE_STRIPE_RE);
+  });
+
+  it("highlights bot name conflicts on cards and disables submit before POST /v1/bots", () => {
+    const plan = makeFiveDealsPlan();
+    const selections = buildInitialHandoverSelections(plan);
+
+    // Rename new bot `proj:billing` into existing bot "Uno"
+    const conflictHtml = renderWithQuery(
+      <HandoverScreenView
+        {...makeBaseViewProps({
+          phase: "review",
+          plan,
+          selections: {
+            ...selections,
+            bots: {
+              ...selections.bots,
+              "proj:billing": { name: "uno" },
+            },
+          },
+          existingBots: [{ id: "bot-uno", name: "Uno" }],
+        })}
+      />,
+    );
+
+    expect(conflictHtml).toContain('data-testid="handover-bot-name-error-proj:billing"');
+    expect(conflictHtml).toContain("уже есть");
+    expect(conflictHtml).toContain('aria-invalid="true"');
+    expect(conflictHtml).toMatch(/disabled=""[^>]*data-testid="handover-submit-btn"|data-testid="handover-submit-btn"[^>]*disabled=""/);
+    expect(conflictHtml).not.toMatch(SIDE_STRIPE_RE);
+  });
+
+  it("createLegacyAutomationDisabler toggles enabled:false without deleting and reports offline machines", async () => {
+    const updateFn = vi.fn(async () => ({}) as never);
+    const disable = createLegacyAutomationDisabler(updateFn);
+
+    await disable({
+      automationId: "7",
+      environmentId: "env-395" as EnvironmentId,
+      title: "Morning digest",
+      computerName: "uno-work",
+    });
+
+    expect(updateFn).toHaveBeenCalledTimes(1);
+    expect(updateFn).toHaveBeenCalledWith({
+      environmentId: "env-395",
+      id: 7,
+      patch: { enabled: false },
+    });
+
+    await expect(
+      disable({
+        automationId: "7",
+        environmentId: undefined,
+        title: "Morning digest",
+        computerName: "Мак",
+      }),
+    ).rejects.toThrow(/не в сети/);
+  });
+
+  it("buildHandoverTargetsFromComputers marks only desktop primary local non-helper non-box machines as isLocalMachine", () => {
+    const computers = [
+      {
+        id: "remote-mac",
+        name: "Remote Mac",
+        kind: "mac" as const,
+        status: "online" as const,
+        protocol: null,
+        serverVersion: null,
+        detail: "",
+        capabilities: [],
+        environmentId: "env-remote-mac",
+        boxId: null,
+        connectedViaHelper: true,
+        source: "local-helper" as const,
+      },
+      {
+        id: "cloud-box",
+        name: "uno-work",
+        kind: "cloud_vm" as const,
+        status: "online" as const,
+        protocol: null,
+        serverVersion: null,
+        detail: "",
+        capabilities: [],
+        environmentId: "env-395",
+        boxId: 395,
+        connectedViaHelper: false,
+        source: "daemon" as const,
+      },
+    ];
+
+    // In web/non-desktop runtime (no window.desktopBridge), even a Mac is NOT isLocalMachine
+    const webTargets = buildHandoverTargetsFromComputers(computers);
+    expect(webTargets.every((t) => t.isLocalMachine === false)).toBe(true);
   });
 });

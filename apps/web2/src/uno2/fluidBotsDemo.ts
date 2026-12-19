@@ -750,9 +750,10 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
       const rec = requireBot(botId);
       const now = new Date().toISOString();
       const task: BotTask = {
-        id: nextId("task"),
+        id: input.id?.trim() || nextId("task"),
         bot_id: botId,
         title: input.title.trim() || "Task",
+        ...(input.goal ? { goal: input.goal } : {}),
         ...(input.wish ? { wish: input.wish } : {}),
         ...(input.project ? { project: input.project } : {}),
         mode: input.mode ?? "focused",
@@ -770,37 +771,54 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
     async handoverImport(botId, input) {
       const rec = requireBot(botId);
       const now = new Date().toISOString();
-      let factsImported = 0;
+      let factsAdded = 0;
+      let factsSkipped = 0;
       for (const text of input.facts ?? []) {
         const clean = text.trim();
-        if (!clean) continue;
+        if (!clean) {
+          factsSkipped += 1;
+          continue;
+        }
         const current = rec.memory["bot"]?.facts ?? [];
         rec.memory["bot"] = {
           updated_at: now,
           facts: [...current, { id: nextId("mem"), kind: "fact", text: clean, updated_at: now }],
         };
-        factsImported += 1;
+        factsAdded += 1;
       }
-      let schedulesImported = 0;
+      let automationsCreated = 0;
+      let automationsSkipped = 0;
+      const createdSchedules: BotSchedule[] = [];
       for (const auto of input.automations ?? []) {
-        if (!auto.title.trim()) continue;
-        rec.schedules = [
-          ...rec.schedules,
-          {
-            id: nextId("sch"),
-            bot_id: botId,
-            name: auto.title.trim(),
-            cron: auto.schedule?.trim() || "0 9 * * *",
-            prompt: auto.prompt_excerpt?.trim() || auto.title.trim(),
-            ...(auto.project ? { project: auto.project } : {}),
-            enabled: true,
-            created_at: now,
-            updated_at: now,
-          },
-        ];
-        schedulesImported += 1;
+        if (!auto.title.trim()) {
+          automationsSkipped += 1;
+          continue;
+        }
+        const schedule: BotSchedule = {
+          id: nextId("sch"),
+          bot_id: botId,
+          name: auto.title.trim(),
+          cron: auto.schedule?.trim() || "0 9 * * *",
+          prompt: auto.prompt_excerpt?.trim() || auto.title.trim(),
+          ...(auto.project ? { project: auto.project } : {}),
+          enabled: true,
+          created_at: now,
+          updated_at: now,
+        };
+        rec.schedules = [...rec.schedules, schedule];
+        createdSchedules.push(schedule);
+        automationsCreated += 1;
       }
-      return { ok: true, facts_imported: factsImported, schedules_imported: schedulesImported };
+      return {
+        ok: true,
+        bot_id: botId,
+        facts_added: factsAdded,
+        facts_skipped: factsSkipped,
+        automations_created: automationsCreated,
+        automations_skipped: automationsSkipped,
+        secrets_redacted_count: 0,
+        schedules: createdSchedules,
+      };
     },
     async getTask(botId, taskId) {
       const task = requireBot(botId).tasks.find((item) => item.id === taskId);

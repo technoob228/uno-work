@@ -56,6 +56,7 @@ import {
   type OnboardingJournalStore,
   proposalKeyForBot,
   upsertBotJournalEntry,
+  upsertHandoverDealJournalEntry,
 } from "./onboardingJournal";
 
 export interface HandoverBotEditState {
@@ -99,6 +100,25 @@ export class HandoverApplyReadError extends Error {
   }
 }
 
+export interface HandoverBotNameConflict {
+  readonly botKey: string;
+  readonly attemptedName: string;
+  readonly reason: "existing_bot" | "duplicate_new_bot";
+  readonly message: string;
+}
+
+export class HandoverBotNameConflictError extends Error {
+  readonly conflicts: readonly HandoverBotNameConflict[];
+  constructor(conflicts: readonly HandoverBotNameConflict[]) {
+    super(
+      conflicts[0]?.message ??
+        "Имя нового бота совпадает с уже существующим. Выберите другое имя.",
+    );
+    this.name = "HandoverBotNameConflictError";
+    this.conflicts = conflicts;
+  }
+}
+
 export interface SetThreadBotHandlerFn {
   (input: {
     readonly environmentId: EnvironmentId;
@@ -121,6 +141,8 @@ export interface HandoverApplyDeps {
     | ((input: {
         readonly automationId: string;
         readonly environmentId?: EnvironmentId | undefined;
+        readonly title?: string | undefined;
+        readonly computerName?: string | undefined;
       }) => Promise<void>)
     | undefined;
   readonly completeOnboardingSettings?: (() => Promise<void>) | undefined;
@@ -193,6 +215,136 @@ export function buildInitialHandoverSelections(plan: HandoverPlan): HandoverSele
 
 function normalizeNameKey(raw: string): string {
   return raw.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+const MAX_SHORT_WISH_CHARS = 240;
+const MAX_SUMMARY_CHARS = 400;
+
+function clampText(raw: string, maxChars: number): string {
+  const clean = raw.trim();
+  if (clean.length <= maxChars) return clean;
+  return `${clean.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
+}
+
+function clampShortWish(raw: string): string {
+  return clampText(raw, MAX_SHORT_WISH_CHARS);
+}
+
+function clampSummary(raw: string): string {
+  return clampText(raw, MAX_SUMMARY_CHARS);
+}
+
+function countAssignedDealsByBotKey(
+  plan: HandoverPlan,
+  selections: HandoverSelections,
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const deal of plan.deals) {
+    const override = selections.deals[deal.deal_id];
+    const mode = resolveEffectiveDealMode(deal, override);
+    if (mode === "ignore") continue;
+    const targetKey = override?.botKey ?? deal.assigned_bot_key;
+    counts.set(targetKey, (counts.get(targetKey) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * Validates new bot names against existing account bots and against each other
+ * BEFORE any `POST /v1/bots` call so renaming a new bot into an existing or
+ * duplicate name never fails mid-apply with HTTP 409 `BOT_EXISTS`.
+ */
+export function findHandoverBotNameConflicts(input: {
+  readonly plan: HandoverPlan;
+  readonly selections: HandoverSelections;
+  readonly existingBots: readonly Pick<BotProfile, "id" | "name">[];
+  readonly journal?: OnboardingApplyJournal | null | undefined;
+}): Readonly<Record<string, HandoverBotNameConflict>> {
+  const { plan, selections, existingBots, journal } = input;
+  const conflicts: Record<string, HandoverBotNameConflict> = {};
+  const dealCountByBotKey = countAssignedDealsByBotKey(plan, selections);
+
+  const existingBotById = new Map<string, Pick<BotProfile, "id" | "name">>(
+    existingBots.map((b) => [b.id, b] as const),
+  );
+  const existingBotByName = new Map<string, Pick<BotProfile, "id" | "name">>();
+  const reservedExistingNames = new Set<string>();
+  for (const bot of existingBots) {
+    const norm = normalizeNameKey(bot.name);
+    if (!norm) continue;
+    reservedExistingNames.add(norm);
+    if (!existingBotByName.has(norm)) {
+      existingBotByName.set(norm, bot);
+    }
+  }
+  for (const bot of plan.bots) {
+    if (!bot.is_existing) continue;
+    const norm = normalizeNameKey(bot.name);
+    if (norm) reservedExistingNames.add(norm);
+  }
+
+  const newBotNamesSeen = new Map<string, string>();
+
+  for (const proposed of plan.bots) {
+    if (proposed.is_existing) continue;
+    if (proposed.existing_bot_id && existingBotById.has(proposed.existing_bot_id)) continue;
+
+    const proposalKey = stableProposalKeyForHandoverBot(proposed);
+    const journaledBotId = journal?.bots[proposalKey]?.bot_id;
+    if (journaledBotId && existingBotById.has(journaledBotId)) continue;
+
+    const assignedDealsCount = dealCountByBotKey.get(proposed.bot_key) ?? 0;
+    if (!proposed.is_main && assignedDealsCount === 0) continue;
+
+    const proposedName = proposed.name.trim();
+    const editedRaw = selections.bots[proposed.bot_key]?.name?.trim() ?? "";
+    const wasRenamed =
+      editedRaw.length > 0 && normalizeNameKey(editedRaw) !== normalizeNameKey(proposedName);
+
+    // Unrenamed proposal whose original name already belongs to a human-created
+    // bot is safely reused in Step 1c without calling POST /v1/bots.
+    if (!wasRenamed && existingBotByName.has(normalizeNameKey(proposedName))) {
+      continue;
+    }
+
+    const finalName = editedRaw || proposedName || "Bot";
+    const normFinal = normalizeNameKey(finalName);
+    if (!normFinal) continue;
+
+    if (reservedExistingNames.has(normFinal)) {
+      conflicts[proposed.bot_key] = {
+        botKey: proposed.bot_key,
+        attemptedName: finalName,
+        reason: "existing_bot",
+        message: `Бот с именем «${finalName}» уже есть — выберите другое имя.`,
+      };
+      continue;
+    }
+
+    const firstKey = newBotNamesSeen.get(normFinal);
+    if (firstKey !== undefined) {
+      const msg = `Имя «${finalName}» уже выбрано для другого нового бота.`;
+      conflicts[proposed.bot_key] = {
+        botKey: proposed.bot_key,
+        attemptedName: finalName,
+        reason: "duplicate_new_bot",
+        message: msg,
+      };
+      if (!conflicts[firstKey]) {
+        conflicts[firstKey] = {
+          botKey: firstKey,
+          attemptedName: finalName,
+          reason: "duplicate_new_bot",
+          message: msg,
+        };
+      }
+      continue;
+    }
+
+    newBotNamesSeen.set(normFinal, proposed.bot_key);
+  }
+
+  return conflicts;
 }
 
 function sanitizeProjects(projects: readonly string[] | undefined): string[] {
@@ -274,13 +426,16 @@ async function importHandoverToBotViaClient(
   return { ok: false };
 }
 
-function buildRestartFreshWish(deal: HandoverDeal): string {
+export function buildRestartFreshGoal(deal: HandoverDeal): string {
   const parts: string[] = [];
   if (deal.goal.trim()) {
     parts.push(`Цель: ${deal.goal.trim()}`);
   }
   if (deal.last_result.trim()) {
     parts.push(`Последний итог: ${deal.last_result.trim()}`);
+  }
+  if (deal.waiting_for?.trim()) {
+    parts.push(`Ожидает решения: ${deal.waiting_for.trim()}`);
   }
   if (deal.source_kind === "cli_session" && deal.cli_provider && deal.cli_session_id) {
     parts.push(
@@ -292,6 +447,37 @@ function buildRestartFreshWish(deal: HandoverDeal): string {
     );
   }
   return parts.join("\n") || deal.title;
+}
+
+function findExistingRestartFreshTask(
+  tasks: readonly BotTask[],
+  deal: HandoverDeal,
+  restartGoal: string,
+): BotTask | undefined {
+  const normalizedGoal = restartGoal.trim();
+  const normalizedTitle = normalizeNameKey(deal.title);
+  const sourceMarker =
+    deal.source_kind === "cli_session" && deal.cli_session_id
+      ? `(${deal.cli_session_id})`
+      : deal.thread_id
+        ? `(${deal.thread_id})`
+        : null;
+
+  for (const task of tasks) {
+    if (task.status === "cancelled") continue;
+    const taskGoal = task.goal?.trim() ?? "";
+    if (taskGoal && taskGoal === normalizedGoal) {
+      return task;
+    }
+    if (
+      sourceMarker &&
+      normalizeNameKey(task.title) === normalizedTitle &&
+      (taskGoal.includes(sourceMarker) || (task.wish?.includes(sourceMarker) ?? false))
+    ) {
+      return task;
+    }
+  }
+  return undefined;
 }
 
 function collectAssistantImportPayload(
@@ -317,6 +503,8 @@ function collectAssistantImportPayload(
   const automationsToDisable: Array<{
     readonly automationId: string;
     readonly environmentId?: EnvironmentId | undefined;
+    readonly title: string;
+    readonly computerName: string;
   }> = [];
 
   const allowMemory =
@@ -367,6 +555,8 @@ function collectAssistantImportPayload(
         });
         automationsToDisable.push({
           automationId: auto.id,
+          title: auto.title,
+          computerName: inv.computer.name,
           ...(inv.computer.environment_id
             ? { environmentId: inv.computer.environment_id as EnvironmentId }
             : {}),
@@ -406,6 +596,9 @@ function collectAssistantImportPayload(
 export function formatHandoverApplyError(error: unknown): string {
   if (isOnboardingJournalVersionConflictError(error)) {
     return "Приёмка дел уже идёт в другом окне. Дождитесь завершения или закройте второе окно и нажмите «Повторить».";
+  }
+  if (error instanceof HandoverBotNameConflictError) {
+    return error.message;
   }
   if (error instanceof HandoverApplyReadError) {
     return error.message;
@@ -472,6 +665,18 @@ export async function applyHandoverPlan(
   const runId = `handover:${plan.generated_at}`;
   let journal: OnboardingApplyJournal = loadedJournal ?? createEmptyOnboardingJournal(runId);
 
+  // Validate new bot names BEFORE claiming journal version or calling POST /v1/bots.
+  const nameConflicts = findHandoverBotNameConflicts({
+    plan,
+    selections,
+    existingBots,
+    journal,
+  });
+  const conflictList = Object.values(nameConflicts);
+  if (conflictList.length > 0) {
+    throw new HandoverBotNameConflictError(conflictList);
+  }
+
   const persistJournal = async () => {
     const saved = await journalStore.save(journal, journalVersion);
     journalVersion = saved.version;
@@ -495,14 +700,7 @@ export async function applyHandoverPlan(
   }
 
   // Count how many non-ignored deals each bot will receive.
-  const dealCountByBotKey = new Map<string, number>();
-  for (const deal of plan.deals) {
-    const override = selections.deals[deal.deal_id];
-    const mode = resolveEffectiveDealMode(deal, override);
-    if (mode === "ignore") continue;
-    const targetKey = override?.botKey ?? deal.assigned_bot_key;
-    dealCountByBotKey.set(targetKey, (dealCountByBotKey.get(targetKey) ?? 0) + 1);
-  }
+  const dealCountByBotKey = countAssignedDealsByBotKey(plan, selections);
 
   // ── Step 1: Resolve existing bots / create new bots atomically ────────────
   report("bots", "Собираем команду ботов…");
@@ -513,12 +711,17 @@ export async function applyHandoverPlan(
 
   for (const proposed of plan.bots) {
     const proposalKey = stableProposalKeyForHandoverBot(proposed);
+    const editedName = selections.bots[proposed.bot_key]?.name?.trim() ?? "";
+    const wasRenamed =
+      !proposed.is_existing &&
+      editedName.length > 0 &&
+      normalizeNameKey(editedName) !== normalizeNameKey(proposed.name);
 
     // 1a. Existing bot: match by existing_bot_id or normalized name; NEVER overwrite!
     const matchedExisting =
       (proposed.existing_bot_id ? existingBotById.get(proposed.existing_bot_id) : undefined) ??
       (proposed.is_existing ? existingBotByName.get(normalizeNameKey(proposed.name)) : undefined) ??
-      existingBotByName.get(normalizeNameKey(proposed.name));
+      (!wasRenamed ? existingBotByName.get(normalizeNameKey(proposed.name)) : undefined);
 
     if (proposed.is_existing && matchedExisting) {
       botIdByKey[proposed.bot_key] = matchedExisting.id;
@@ -558,8 +761,18 @@ export async function applyHandoverPlan(
     }
 
     // 1e. Atomic POST /v1/bots with deterministic idempotency_key (never ["*"]).
-    const editedName = selections.bots[proposed.bot_key]?.name?.trim();
     const finalName = editedName || proposed.name.trim() || "Bot";
+    const normFinalName = normalizeNameKey(finalName);
+    if (existingBotByName.has(normFinalName)) {
+      throw new HandoverBotNameConflictError([
+        {
+          botKey: proposed.bot_key,
+          attemptedName: finalName,
+          reason: "existing_bot",
+          message: `Бот с именем «${finalName}» уже есть — выберите другое имя.`,
+        },
+      ]);
+    }
     const projects = sanitizeProjects(proposed.projects);
     const allowedComputers = sanitizeAllowedComputers(proposed.allowed_computers);
     const defaultHand = sanitizeDefaultHand(proposed.default_hand);
@@ -584,6 +797,7 @@ export async function applyHandoverPlan(
     botNameByKey[proposed.bot_key] = created.name;
     createdBotIds.push(created.id);
     existingBotById.set(created.id, created);
+    existingBotByName.set(normalizeNameKey(created.name), created);
 
     journal = upsertBotJournalEntry(journal, {
       proposal_key: proposalKey,
@@ -613,6 +827,24 @@ export async function applyHandoverPlan(
   let handedOverDealsCount = 0;
   let restartedDealsCount = 0;
   let ignoredDealsCount = 0;
+  const cachedBotTasks = new Map<string, BotTask[]>();
+
+  const getCachedBotTasks = async (botId: string): Promise<readonly BotTask[]> => {
+    const cached = cachedBotTasks.get(botId);
+    if (cached) return cached;
+    if (typeof client.listTasks !== "function") {
+      cachedBotTasks.set(botId, []);
+      return [];
+    }
+    try {
+      const list = await client.listTasks(botId);
+      const copy = [...list];
+      cachedBotTasks.set(botId, copy);
+      return copy;
+    } catch {
+      return [];
+    }
+  };
 
   for (const deal of plan.deals) {
     const override = selections.deals[deal.deal_id];
@@ -643,8 +875,9 @@ export async function applyHandoverPlan(
 
       const createdTask = await createBotTaskViaClient(client, targetBotId, {
         title: deal.title,
-        wish: deal.goal || deal.title,
-        summary: deal.last_result || deal.goal || deal.title,
+        goal: deal.goal.trim() || deal.title,
+        wish: clampShortWish(deal.goal || deal.title),
+        summary: clampSummary(deal.last_result || deal.goal || deal.title),
         ...(deal.project_canonical_id ? { project: deal.project_canonical_id } : {}),
         attached_thread: {
           computer_id: computerId,
@@ -685,16 +918,51 @@ export async function applyHandoverPlan(
         );
       }
 
+      journal = upsertHandoverDealJournalEntry(journal, {
+        deal_id: deal.deal_id,
+        bot_id: targetBotId,
+        task_id: createdTask.id,
+        mode,
+        updated_at: new Date().toISOString(),
+      });
+      await persistJournal();
+
       handedOverDealsCount += 1;
       completedSteps += 1;
       continue;
     }
 
-    // `restart_fresh` (or CLI session): create a fresh BotTask without touching the old chat/CLI.
-    await createBotTaskViaClient(client, targetBotId, {
+    // `restart_fresh` (or CLI session): deduplicate via journal + existing bot tasks,
+    // then create a clean BotTask carrying full `goal` (without touching old chat/CLI).
+    const recordedDeal = journal.handover_deals?.[deal.deal_id];
+    if (recordedDeal && recordedDeal.mode === "restart_fresh" && recordedDeal.task_id) {
+      restartedDealsCount += 1;
+      completedSteps += 1;
+      continue;
+    }
+
+    const restartGoal = buildRestartFreshGoal(deal);
+    const existingTasks = await getCachedBotTasks(targetBotId);
+    const existingDuplicate = findExistingRestartFreshTask(existingTasks, deal, restartGoal);
+    if (existingDuplicate) {
+      journal = upsertHandoverDealJournalEntry(journal, {
+        deal_id: deal.deal_id,
+        bot_id: targetBotId,
+        task_id: existingDuplicate.id,
+        mode: "restart_fresh",
+        updated_at: new Date().toISOString(),
+      });
+      await persistJournal();
+      restartedDealsCount += 1;
+      completedSteps += 1;
+      continue;
+    }
+
+    const createdRestartTask = await createBotTaskViaClient(client, targetBotId, {
       title: deal.title,
-      wish: buildRestartFreshWish(deal),
-      summary: deal.last_result || deal.goal || deal.title,
+      goal: restartGoal,
+      wish: clampShortWish(deal.goal || deal.title),
+      summary: clampSummary(deal.last_result || deal.goal || deal.title),
       ...(deal.project_canonical_id ? { project: deal.project_canonical_id } : {}),
       source_ref: {
         kind: deal.source_kind,
@@ -706,6 +974,18 @@ export async function applyHandoverPlan(
         title: deal.title,
       },
     });
+    const listForBot = cachedBotTasks.get(targetBotId);
+    if (listForBot) {
+      listForBot.push(createdRestartTask);
+    }
+    journal = upsertHandoverDealJournalEntry(journal, {
+      deal_id: deal.deal_id,
+      bot_id: targetBotId,
+      task_id: createdRestartTask.id,
+      mode: "restart_fresh",
+      updated_at: new Date().toISOString(),
+    });
+    await persistJournal();
     restartedDealsCount += 1;
     completedSteps += 1;
   }

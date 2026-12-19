@@ -37,7 +37,7 @@ export function BotHandlerHeaderControls(props: BotHandlerHeaderControlsProps) {
   const setBotHandler = props.onSetBotHandler ?? setThreadBotHandler;
   const [busy, setBusy] = useState(false);
 
-  const botLabel = handler.label?.trim() || "бот";
+  const botLabel = handler.label?.trim() || handler.title?.trim() || "бот";
   const paused = handler.pausedByHuman === true;
 
   const handleTakeBack = () => {

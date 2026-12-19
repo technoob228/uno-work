@@ -13,7 +13,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, XIcon } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { aiHoursSummary } from "../../../account/aiHours";
@@ -84,7 +84,12 @@ export function CanonicalOnboardingWizard(props: {
   readonly rerun?: boolean;
   readonly mode?: "handover" | "classic";
 }) {
-  const [flowMode, setFlowMode] = useState<"handover" | "classic">(props.mode ?? "handover");
+  const requestedMode = props.mode ?? "handover";
+  const [flowMode, setFlowMode] = useState<"handover" | "classic">(requestedMode);
+
+  useEffect(() => {
+    setFlowMode(requestedMode);
+  }, [requestedMode]);
 
   if (flowMode === "handover") {
     return (

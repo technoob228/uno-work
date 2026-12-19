@@ -17,8 +17,11 @@ import type {
 import {
   applyHandoverPlan,
   buildInitialHandoverSelections,
+  buildRestartFreshGoal,
+  findHandoverBotNameConflicts,
   formatHandoverApplyError,
   HandoverApplyReadError,
+  HandoverBotNameConflictError,
   handoverBotIdempotencyKey,
   resolveEffectiveDealMode,
 } from "./handoverApply";
@@ -375,7 +378,15 @@ describe("applyHandoverPlan (X4)", () => {
       }),
       handoverImport: vi.fn(async (botId: string, input: HandoverImportInput) => {
         handoverImports.push({ botId, input });
-        return { ok: true, facts_imported: 1, schedules_imported: 1 };
+        return {
+          ok: true,
+          bot_id: botId,
+          facts_added: input.facts?.length ?? 0,
+          facts_skipped: 0,
+          automations_created: input.automations?.length ?? 0,
+          automations_skipped: 0,
+          secrets_redacted_count: 0,
+        };
       }),
     } as unknown as FluidBotsClient;
 
@@ -426,11 +437,12 @@ describe("applyHandoverPlan (X4)", () => {
     // Neither `ignore` nor `agents_closed` got a task!
     expect(createdTasks).toHaveLength(3);
 
-    // 1. takeover → POST /v1/bots/{id}/tasks with attached_thread + thread.handler.set
+    // 1. takeover → POST /v1/bots/{id}/tasks with attached_thread + goal + thread.handler.set
     expect(createdTasks[0]).toMatchObject({
       botId: "bot-new-fishcode",
       input: {
         title: "Fix Stripe webhook retries",
+        goal: "Add idempotent retries for Stripe webhooks",
         project: "fishcode",
         attached_thread: {
           computer_id: "computer:395",
@@ -443,11 +455,12 @@ describe("applyHandoverPlan (X4)", () => {
       },
     });
 
-    // 2. drain_and_close → POST /v1/bots/{id}/tasks with attached_thread + thread.handler.set
+    // 2. drain_and_close → POST /v1/bots/{id}/tasks with attached_thread + goal + thread.handler.set
     expect(createdTasks[1]).toMatchObject({
       botId: "bot-new-fishcode",
       input: {
         title: "Long refactor thread",
+        goal: "Finish final CI run",
         attached_thread: {
           computer_id: "computer:395",
           box_id: 395,
@@ -457,11 +470,13 @@ describe("applyHandoverPlan (X4)", () => {
       },
     });
 
-    // 3. restart_fresh → clean BotTask without attached_thread and WITHOUT touching old chat
+    // 3. restart_fresh → clean BotTask with full `goal` (including last_result & source ref) and WITHOUT touching old chat
     expect(createdTasks[2]).toMatchObject({
       botId: "bot-main-existing",
       input: {
         title: "Landing page copy",
+        goal: buildRestartFreshGoal(plan.deals[2]!),
+        wish: "Rewrite pricing hero",
         project: "uno-site",
         source_ref: {
           kind: "uno_thread",
@@ -470,6 +485,9 @@ describe("applyHandoverPlan (X4)", () => {
         },
       },
     });
+    expect(createdTasks[2]!.input.goal).toContain("Rewrite pricing hero");
+    expect(createdTasks[2]!.input.goal).toContain("Draft v1 ready, needs fresh pass");
+    expect(createdTasks[2]!.input.goal).toContain("t-restart");
     expect(createdTasks[2]!.input.attached_thread).toBeUndefined();
 
     // thread.handler.set called ONLY for takeover and drain_and_close — NEVER for restart_fresh, ignore, or agents_closed!
@@ -574,5 +592,323 @@ describe("applyHandoverPlan (X4)", () => {
     ).rejects.toThrow(HandoverApplyReadError);
 
     expect(createBot).not.toHaveBeenCalled();
+  });
+
+  it("passes full untruncated goal (>240 chars) + source reference for restart_fresh (thread & CLI) while clamping wish <=240", async () => {
+    const longGoal =
+      "Полностью пересобрать систему расчёта тарифов и вебхуков оплаты, проверить идемпотентность на повторных событиях Stripe и YooKassa, " +
+      "перевести миграции на транзакционные блокировки и выложить обновлённый changelog без простоя во время релиза 0.0.215.";
+    const longLastResult =
+      "Черновик миграции и интеграционные тесты готовы локально, осталось довести проверку конкурентных ретраев и прогнать CI.";
+
+    const plan: HandoverPlan = {
+      ...makePlan(),
+      deals: [
+        {
+          deal_id: "thread:env-mac:t-long-restart",
+          source_kind: "uno_thread",
+          computer_id: "computer:mac-1",
+          environment_id: "env-mac",
+          computer_name: "MacBook Pro",
+          thread_id: "t-long-restart-999",
+          project_canonical_id: "billing",
+          project_name: "billing",
+          title: "Billing idempotency overhaul",
+          goal: longGoal,
+          state: "bloated",
+          last_result: longLastResult,
+          waiting_for: "Подтвердить лимит ретраев",
+          turn_count: 62,
+          compacted: true,
+          agents_closed: false,
+          recommended_mode: "restart_fresh",
+          recommended_reason: "Bloated thread",
+          assigned_bot_key: "main",
+        },
+        {
+          deal_id: "cli:env-mac:claude:sess-abc-123",
+          source_kind: "cli_session",
+          computer_id: "computer:mac-1",
+          environment_id: "env-mac",
+          computer_name: "MacBook Pro",
+          cli_provider: "claude",
+          cli_session_id: "sess-abc-123",
+          project_canonical_id: "billing",
+          project_name: "billing",
+          title: "CLI migration audit",
+          goal: "Audit SQL indexes for billing tables",
+          state: "idle_unfinished",
+          last_result: "Found 2 missing composite indexes",
+          turn_count: 10,
+          compacted: false,
+          agents_closed: false,
+          recommended_mode: "restart_fresh",
+          recommended_reason: "CLI session",
+          assigned_bot_key: "main",
+        },
+      ],
+      bots: [makePlan().bots[0]!],
+    };
+
+    const existingMain = makeBotProfile({ id: "bot-main-existing", name: "Uno" });
+    const createdTasks: CreateBotTaskInput[] = [];
+    const mockClient = {
+      listBots: vi.fn(async () => [existingMain]),
+      listTasks: vi.fn(async () => []),
+      createTask: vi.fn(async (botId: string, input: CreateBotTaskInput): Promise<BotTask> => {
+        createdTasks.push(input);
+        return {
+          id: `task-${createdTasks.length}`,
+          bot_id: botId,
+          title: input.title,
+          ...(input.goal ? { goal: input.goal } : {}),
+          mode: "focused",
+          status: "queued",
+          role_tier: "coder",
+          rules: [],
+          summary: input.summary ?? input.title,
+          created_at: "2026-12-19T20:01:00Z",
+          updated_at: "2026-12-19T20:01:00Z",
+        };
+      }),
+    } as unknown as FluidBotsClient;
+
+    await applyHandoverPlan({
+      plan,
+      selections: buildInitialHandoverSelections(plan),
+      deps: {
+        botsClient: mockClient,
+        journalStore: makeMemoryJournalStore(),
+      },
+    });
+
+    expect(createdTasks).toHaveLength(2);
+    // Thread restart_fresh carries full goal (>240 chars) + last_result + waiting_for + thread_id
+    expect(createdTasks[0]!.goal!.length).toBeGreaterThan(240);
+    expect(createdTasks[0]!.goal).toContain(longGoal);
+    expect(createdTasks[0]!.goal).toContain(longLastResult);
+    expect(createdTasks[0]!.goal).toContain("Подтвердить лимит ретраев");
+    expect(createdTasks[0]!.goal).toContain("t-long-restart-999");
+    expect(createdTasks[0]!.wish!.length).toBeLessThanOrEqual(240);
+
+    // CLI restart_fresh carries provider + session_id + last_result in `goal`
+    expect(createdTasks[1]!.goal).toContain("Audit SQL indexes for billing tables");
+    expect(createdTasks[1]!.goal).toContain("Found 2 missing composite indexes");
+    expect(createdTasks[1]!.goal).toContain("claude");
+    expect(createdTasks[1]!.goal).toContain("sess-abc-123");
+  });
+
+  it("deduplicates restart_fresh tasks across partial-failure retries via journal AND via listTasks", async () => {
+    const baseMain = makePlan().bots[0]!;
+    const restartDeal1: HandoverDeal = {
+      deal_id: "thread:env-mac:t-r1",
+      source_kind: "uno_thread",
+      computer_id: "computer:mac-1",
+      environment_id: "env-mac",
+      computer_name: "Mac",
+      thread_id: "t-r1",
+      project_canonical_id: "uno-site",
+      project_name: "uno-site",
+      title: "Restart task 1",
+      goal: "Finish hero section",
+      state: "idle_unfinished",
+      last_result: "Draft done",
+      turn_count: 15,
+      compacted: false,
+      agents_closed: false,
+      recommended_mode: "restart_fresh",
+      recommended_reason: "Restart fresh",
+      assigned_bot_key: "main",
+    };
+    const restartDeal2: HandoverDeal = {
+      ...restartDeal1,
+      deal_id: "thread:env-mac:t-r2",
+      thread_id: "t-r2",
+      title: "Restart task 2",
+      goal: "Finish pricing table",
+    };
+
+    const plan: HandoverPlan = {
+      ...makePlan(),
+      deals: [restartDeal1, restartDeal2],
+      bots: [baseMain],
+    };
+    const selections = buildInitialHandoverSelections(plan);
+    const existingMain = makeBotProfile({ id: "bot-main-existing", name: "Uno" });
+    const journalStore = makeMemoryJournalStore();
+
+    const storedTasks: BotTask[] = [];
+    let attempt = 0;
+    const createTask = vi.fn(async (botId: string, input: CreateBotTaskInput): Promise<BotTask> => {
+      attempt += 1;
+      // Fail on the 2nd deal during the first run (simulating mid-apply outage)
+      if (attempt === 2) {
+        throw new Error("502 temporary gateway error");
+      }
+      const task: BotTask = {
+        id: `task-r-${storedTasks.length + 1}`,
+        bot_id: botId,
+        title: input.title,
+        ...(input.goal ? { goal: input.goal } : {}),
+        ...(input.wish ? { wish: input.wish } : {}),
+        mode: "focused",
+        status: "queued",
+        role_tier: "coder",
+        rules: [],
+        summary: input.summary ?? input.title,
+        created_at: "2026-12-19T20:01:00Z",
+        updated_at: "2026-12-19T20:01:00Z",
+      };
+      storedTasks.push(task);
+      return task;
+    });
+
+    const mockClient = {
+      listBots: vi.fn(async () => [existingMain]),
+      listTasks: vi.fn(async () => [...storedTasks]),
+      createTask,
+    } as unknown as FluidBotsClient;
+
+    // Run 1: succeeds on deal 1 (persists journal.handover_deals), fails on deal 2
+    await expect(
+      applyHandoverPlan({
+        plan,
+        selections,
+        deps: { botsClient: mockClient, journalStore },
+      }),
+    ).rejects.toThrow("502 temporary gateway error");
+
+    expect(storedTasks).toHaveLength(1);
+    expect((await journalStore.load()).journal?.handover_deals?.["thread:env-mac:t-r1"]).toMatchObject({
+      deal_id: "thread:env-mac:t-r1",
+      bot_id: "bot-main-existing",
+      task_id: "task-r-1",
+      mode: "restart_fresh",
+    });
+
+    // Run 2 (retry): deal 1 is skipped via journal, deal 2 is created once!
+    const retryResult = await applyHandoverPlan({
+      plan,
+      selections,
+      deps: { botsClient: mockClient, journalStore },
+    });
+
+    expect(retryResult.completed).toBe(true);
+    expect(retryResult.restartedDealsCount).toBe(2);
+    expect(storedTasks).toHaveLength(2);
+    expect(createTask).toHaveBeenCalledTimes(3); // 1 ok + 1 failed + 1 ok on retry
+
+    // Run 3 (empty journal, e.g. crash before journal save): listTasks prevents duplicate creation!
+    const freshJournalStore = makeMemoryJournalStore();
+    const dedupViaListResult = await applyHandoverPlan({
+      plan,
+      selections,
+      deps: { botsClient: mockClient, journalStore: freshJournalStore },
+    });
+
+    expect(dedupViaListResult.completed).toBe(true);
+    expect(dedupViaListResult.restartedDealsCount).toBe(2);
+    expect(storedTasks).toHaveLength(2);
+    expect(createTask).toHaveBeenCalledTimes(3); // Zero additional createTask calls!
+  });
+
+  it("blocks renaming a new bot into an existing bot name or duplicate new bot name BEFORE POST /v1/bots", async () => {
+    const basePlan = makePlan();
+    const existingMain = makeBotProfile({ id: "bot-main-existing", name: "Uno" });
+    const existingOps = makeBotProfile({ id: "bot-ops-existing", name: "Ops Helper" });
+
+    // Case 1: Rename new bot `proj:fishcode` to match existing account bot ("  ops helper ")
+    const baseSelections = buildInitialHandoverSelections(basePlan);
+    const conflictWithExisting = {
+      ...baseSelections,
+      bots: {
+        ...baseSelections.bots,
+        "proj:fishcode": { name: "  ops helper " },
+      },
+    };
+
+    const detected = findHandoverBotNameConflicts({
+      plan: basePlan,
+      selections: conflictWithExisting,
+      existingBots: [existingMain, existingOps],
+    });
+    expect(detected["proj:fishcode"]?.reason).toBe("existing_bot");
+
+    const createBot = vi.fn();
+    const createTask = vi.fn();
+    const journalStore = makeMemoryJournalStore();
+    const mockClient = {
+      listBots: vi.fn(async () => [existingMain, existingOps]),
+      createBot,
+      createTask,
+    } as unknown as FluidBotsClient;
+
+    await expect(
+      applyHandoverPlan({
+        plan: basePlan,
+        selections: conflictWithExisting,
+        deps: { botsClient: mockClient, journalStore },
+      }),
+    ).rejects.toThrow(HandoverBotNameConflictError);
+
+    expect(createBot).not.toHaveBeenCalled();
+    expect(createTask).not.toHaveBeenCalled();
+    expect(journalStore.saves).toHaveLength(0);
+
+    // Case 2: Two new bots renamed to the same name
+    const twoNewBotsPlan: HandoverPlan = {
+      ...basePlan,
+      bots: [
+        basePlan.bots[0]!,
+        basePlan.bots[1]!,
+        {
+          bot_key: "proj:site",
+          is_existing: false,
+          is_main: false,
+          name: "Site Bot",
+          role_summary: "Ведёт сайт",
+          projects: ["uno-site"],
+          workspace_paths: {},
+          allowed_computers: ["computer:395"],
+          default_hand: "computer:395",
+          deal_ids: ["thread:env-mac:t-restart"],
+          active_count: 1,
+          waiting_count: 0,
+          recent_memory_count: 0,
+          top_highlights: ["Landing page copy"],
+        },
+      ],
+      deals: basePlan.deals.map((d) =>
+        d.deal_id === "thread:env-mac:t-restart" ? { ...d, assigned_bot_key: "proj:site" } : d,
+      ),
+    };
+    const twoNewSelections = buildInitialHandoverSelections(twoNewBotsPlan);
+    const duplicateNewSelection = {
+      ...twoNewSelections,
+      bots: {
+        ...twoNewSelections.bots,
+        "proj:fishcode": { name: "Super Bot" },
+        "proj:site": { name: "super bot" },
+      },
+    };
+
+    const dupConflicts = findHandoverBotNameConflicts({
+      plan: twoNewBotsPlan,
+      selections: duplicateNewSelection,
+      existingBots: [existingMain],
+    });
+    expect(dupConflicts["proj:fishcode"]?.reason).toBe("duplicate_new_bot");
+    expect(dupConflicts["proj:site"]?.reason).toBe("duplicate_new_bot");
+
+    await expect(
+      applyHandoverPlan({
+        plan: twoNewBotsPlan,
+        selections: duplicateNewSelection,
+        deps: { botsClient: mockClient, journalStore },
+      }),
+    ).rejects.toThrow(HandoverBotNameConflictError);
+
+    expect(createBot).not.toHaveBeenCalled();
+    expect(journalStore.saves).toHaveLength(0);
   });
 });

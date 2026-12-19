@@ -38,13 +38,17 @@ import { useMemo } from "react";
 
 import { aiHoursSummary } from "../../../account/aiHours";
 import { useUpdateSettings } from "../../../hooks/useSettings";
+import { updateAutomation } from "../../../lib/automationsApi";
 import { cn } from "../../../lib/utils";
 import { useVisibleComputers } from "../../../uno2/baseHosts";
 import {
+  findHandoverBotNameConflicts,
   type HandoverApplyProgress,
+  type HandoverBotNameConflict,
   type HandoverSelections,
   resolveEffectiveDealMode,
 } from "../../../uno2/onboarding/handoverApply";
+import type { BotProfile } from "../../../uno2/types";
 import type {
   HandoverBotProposal,
   HandoverDeal,
@@ -56,6 +60,7 @@ import { canContinueFromAiStep } from "../../../uno2/onboarding/useOnboardingWiz
 import { useAccountAiSetup } from "../../../uno2/useAiSetup";
 import { uno2QueryKeys, useFluidBots } from "../../../uno2/useUno2Data";
 import { UnoIcon } from "../../Icons";
+import { AUTOMATIONS_KEY } from "../../automations/useAutomations";
 import { accountReachable, balanceQuery, subscriptionQuery } from "../../myuno/myUnoQueries";
 import {
   Select,
@@ -166,18 +171,56 @@ function dealStateLabel(deal: HandoverDeal): string | null {
   }
 }
 
+/**
+ * Builds the `disableLegacyAutomation` handler for live handover apply:
+ * toggles migrated 1.x automations to `enabled: false` (never deletes them)
+ * and throws a descriptive error when the machine is offline or unreachable so
+ * `applyHandoverPlan` records a calm warning instead of failing handover.
+ */
+export function createLegacyAutomationDisabler(
+  updateFn: typeof updateAutomation = updateAutomation,
+) {
+  return async (input: {
+    readonly automationId: string;
+    readonly environmentId?: import("@t3tools/contracts").EnvironmentId | undefined;
+    readonly title?: string | undefined;
+    readonly computerName?: string | undefined;
+  }): Promise<void> => {
+    const { automationId, environmentId, computerName } = input;
+    if (!environmentId) {
+      throw new Error(
+        `машина «${computerName ?? "компьютер"}» сейчас не в сети — выключите автоматизацию вручную, когда она появится`,
+      );
+    }
+    const trimmed = automationId.trim();
+    const numericId = /^\d{1,12}$/.test(trimmed) ? Number(trimmed) : 0;
+    if (!(numericId > 0)) {
+      throw new Error(`некорректный идентификатор автоматизации (${automationId})`);
+    }
+    await updateFn({
+      environmentId,
+      id: numericId,
+      patch: { enabled: false },
+    });
+  };
+}
+
 function BotCard(props: {
   readonly bot: HandoverBotProposal;
   readonly editedName: string;
+  readonly nameConflict?: HandoverBotNameConflict | undefined;
   readonly onRename: (name: string) => void;
 }) {
-  const { bot, editedName, onRename } = props;
+  const { bot, editedName, nameConflict, onRename } = props;
   const highlights = bot.top_highlights.slice(0, 3);
 
   return (
     <div
       data-testid={`handover-bot-card-${bot.bot_key}`}
-      className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4 text-card-foreground"
+      className={cn(
+        "flex flex-col gap-3 rounded-xl border bg-card p-4 text-card-foreground",
+        nameConflict ? "border-destructive/60" : "border-border",
+      )}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -197,10 +240,16 @@ function BotCard(props: {
                 <input
                   type="text"
                   aria-label={`Имя бота ${bot.name}`}
+                  aria-invalid={nameConflict ? true : undefined}
                   data-testid={`handover-bot-name-input-${bot.bot_key}`}
                   value={editedName}
                   onChange={(event) => onRename(event.target.value)}
-                  className="min-w-0 max-w-56 rounded-md border border-border bg-background px-2 py-0.5 text-sm font-semibold text-foreground outline-hidden transition-colors focus:border-primary"
+                  className={cn(
+                    "min-w-0 max-w-56 rounded-md border bg-background px-2 py-0.5 text-sm font-semibold text-foreground outline-hidden transition-colors",
+                    nameConflict
+                      ? "border-destructive focus:border-destructive"
+                      : "border-border focus:border-primary",
+                  )}
                 />
               )}
               {bot.is_main ? (
@@ -217,6 +266,15 @@ function BotCard(props: {
                 </span>
               ) : null}
             </div>
+            {nameConflict ? (
+              <p
+                role="alert"
+                data-testid={`handover-bot-name-error-${bot.bot_key}`}
+                className="mt-1 text-2xs font-medium text-destructive"
+              >
+                {nameConflict.message}
+              </p>
+            ) : null}
             {bot.role_summary ? (
               <p className="mt-0.5 text-xs text-muted-foreground">{bot.role_summary}</p>
             ) : null}
@@ -389,6 +447,7 @@ export interface HandoverScreenViewProps {
   readonly scanState: HandoverScanLiveState;
   readonly plan: HandoverPlan | null;
   readonly selections: HandoverSelections | null;
+  readonly existingBots?: readonly Pick<BotProfile, "id" | "name">[] | undefined;
   readonly dealsExpanded: boolean;
   readonly dealsFilter: HandoverDealsFilter;
   readonly applyProgress: HandoverApplyProgress | null;
@@ -417,11 +476,21 @@ export function HandoverScreenView(props: HandoverScreenViewProps) {
     scanState,
     plan,
     selections,
+    existingBots = [],
     dealsExpanded,
     dealsFilter,
     applyProgress,
     applyError,
   } = props;
+
+  const botNameConflicts = useMemo(
+    () =>
+      plan && selections
+        ? findHandoverBotNameConflicts({ plan, selections, existingBots })
+        : {},
+    [existingBots, plan, selections],
+  );
+  const hasBotNameConflicts = Object.keys(botNameConflicts).length > 0;
 
   const botNameByKey = useMemo(() => {
     const map = new Map<string, string>();
@@ -763,6 +832,7 @@ export function HandoverScreenView(props: HandoverScreenViewProps) {
                     key={bot.bot_key}
                     bot={bot}
                     editedName={selections.bots[bot.bot_key]?.name ?? bot.name}
+                    nameConflict={botNameConflicts[bot.bot_key]}
                     onRename={(name) => props.onRenameNewBot(bot.bot_key, name)}
                   />
                 ))}
@@ -895,10 +965,12 @@ export function HandoverScreenView(props: HandoverScreenViewProps) {
               {/* Bottom single primary action */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
                 <span className="text-xs text-muted-foreground">
-                  Любой чат можно вернуть себе в один клик прямо из шапки.
+                  {hasBotNameConflicts
+                    ? "Исправьте повторяющиеся имена новых ботов перед передачей."
+                    : "Любой чат можно вернуть себе в один клик прямо из шапки."}
                 </span>
                 <PrimaryButton
-                  disabled={phase === "applying"}
+                  disabled={phase === "applying" || hasBotNameConflicts}
                   onClick={props.onApply}
                   data-testid="handover-submit-btn"
                 >
@@ -956,18 +1028,22 @@ export function HandoverScreen(props: {
     return sources;
   }, [aiAccount.yourAi.plans, unoAiReady]);
 
+  const disableLegacyAutomation = useMemo(() => createLegacyAutomationDisabler(), []);
+
   const flow = useHandoverFlow({
     aiCanContinue,
     computers,
     existingBots: existingBots ?? [],
     connectedAiSources,
     applyDeps: {
+      disableLegacyAutomation,
       completeOnboardingSettings: async () => {
         await updateSettings({ onboardingCompleted: true, machineOnboarded: true });
       },
     },
     onApplied: (result) => {
       void queryClient.invalidateQueries({ queryKey: uno2QueryKeys.bots });
+      void queryClient.invalidateQueries({ queryKey: AUTOMATIONS_KEY });
       void navigate({
         to: "/bots/$botId",
         params: { botId: result.mainBotId },
@@ -998,6 +1074,7 @@ export function HandoverScreen(props: {
       scanState={flow.scanState}
       plan={flow.plan}
       selections={flow.selections}
+      existingBots={existingBots ?? []}
       dealsExpanded={flow.dealsExpanded}
       dealsFilter={flow.dealsFilter}
       applyProgress={flow.applyProgress}
