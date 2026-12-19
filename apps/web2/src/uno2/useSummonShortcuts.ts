@@ -15,7 +15,9 @@
  * @module uno2/useSummonShortcuts
  */
 import type {
+  DesktopSummonBridge,
   DesktopSummonRegistrationEntry,
+  DesktopSummonShortcutGesture,
   DesktopSummonShortcutTarget,
   DesktopSummonShortcutsConfig,
   DesktopSummonState,
@@ -27,6 +29,137 @@ import { isMacPlatform } from "../lib/utils";
 import type { BotProfile } from "./types";
 
 export const SUMMON_STATE_QUERY_KEY = ["desktop", "summon-state"] as const;
+
+export const DEFAULT_SUMMON_SHORTCUTS_WRITE_TIMEOUT_MS = 10_000;
+
+export type SummonShortcutsUpdater = (
+  current: DesktopSummonShortcutsConfig,
+) => DesktopSummonShortcutsConfig | null;
+
+let summonShortcutsWriteQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Serializes desktop summon shortcut read-modify-write sequences in the
+ * renderer so Settings edits and onboarding shortcut registration never
+ * overwrite each other's config snapshots. Each queued operation has a timeout
+ * so a hung bridge call cannot stall subsequent writes or onboarding finish.
+ */
+export function enqueueSummonShortcutsWrite<T>(
+  task: () => Promise<T>,
+  options?: { readonly timeoutMs?: number },
+): Promise<T> {
+  const timeoutMs =
+    typeof options?.timeoutMs === "number" &&
+    Number.isFinite(options.timeoutMs) &&
+    options.timeoutMs > 0
+      ? options.timeoutMs
+      : DEFAULT_SUMMON_SHORTCUTS_WRITE_TIMEOUT_MS;
+
+  const runWithTimeout = async (): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const taskPromise = Promise.resolve().then(task);
+    // Prevent an unhandled rejection if the timeout wins and the hung task rejects later.
+    void taskPromise.catch(() => undefined);
+    const timeoutPromise = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error("Saving global shortcuts timed out."));
+      }, timeoutMs);
+    });
+    try {
+      return await Promise.race([taskPromise, timeoutPromise]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  };
+
+  const next = summonShortcutsWriteQueue.then(runWithTimeout, runWithTimeout);
+  summonShortcutsWriteQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+/**
+ * Reads the freshest shortcut config INSIDE the write queue, applies `updater`
+ * to change only the caller's own field(s), and writes back.
+ */
+export function updateSummonShortcutsInQueue(
+  bridge: Pick<DesktopSummonBridge, "getState" | "setShortcuts">,
+  updater: SummonShortcutsUpdater,
+  options?: { readonly timeoutMs?: number },
+): Promise<DesktopSummonState> {
+  return enqueueSummonShortcutsWrite(async () => {
+    const freshState = await bridge.getState();
+    const nextConfig = updater(freshState.shortcuts);
+    if (!nextConfig) return freshState;
+    return bridge.setShortcuts(nextConfig);
+  }, options);
+}
+
+/** Updater that merges only the specified top-level fields onto the freshest config. */
+export function patchSummonShortcutsFields(
+  patch: Partial<DesktopSummonShortcutsConfig>,
+): SummonShortcutsUpdater {
+  return (current) => ({
+    ...current,
+    ...patch,
+  });
+}
+
+/** Updater that appends a shortcut for `botId` without touching other bots or global keys. */
+export function addBotShortcutToConfig(
+  botId: string,
+  shortcut: string,
+): SummonShortcutsUpdater {
+  return (current) => {
+    const existing = listBotShortcutValues(current.botShortcuts[botId]);
+    if (existing.includes(shortcut)) return null;
+    return {
+      ...current,
+      enabled: true,
+      botShortcuts: {
+        ...current.botShortcuts,
+        [botId]: [...existing, shortcut],
+      },
+    };
+  };
+}
+
+/** Updater that removes one shortcut for `botId` without touching other bots or global keys. */
+export function removeBotShortcutFromConfig(
+  botId: string,
+  shortcutToRemove: string,
+): SummonShortcutsUpdater {
+  return (current) => {
+    const existing = listBotShortcutValues(current.botShortcuts[botId]);
+    const nextList = existing.filter((s) => s !== shortcutToRemove);
+    const nextBotShortcuts = { ...current.botShortcuts };
+    if (nextList.length > 0) {
+      nextBotShortcuts[botId] = nextList;
+    } else {
+      delete nextBotShortcuts[botId];
+    }
+    return {
+      ...current,
+      botShortcuts: nextBotShortcuts,
+    };
+  };
+}
+
+/** Updater that updates only one shortcut's gesture without touching other fields. */
+export function setShortcutGestureInConfig(
+  shortcut: string,
+  gesture: DesktopSummonShortcutGesture,
+): SummonShortcutsUpdater {
+  return (current) => ({
+    ...current,
+    shortcutGestures: {
+      ...current.shortcutGestures,
+      [shortcut]: gesture,
+    },
+  });
+}
 
 const MODIFIER_ONLY_KEYS = new Set([
   "Control",
@@ -310,9 +443,13 @@ export function useSummonShortcuts() {
   });
 
   const saveMutation = useMutation({
-    mutationFn: async (next: DesktopSummonShortcutsConfig) => {
+    mutationFn: async (
+      update: SummonShortcutsUpdater | Partial<DesktopSummonShortcutsConfig>,
+    ) => {
       if (!bridge) throw new Error("Global shortcuts are available in the desktop app.");
-      return bridge.setShortcuts(next);
+      const updater =
+        typeof update === "function" ? update : patchSummonShortcutsFields(update);
+      return updateSummonShortcutsInQueue(bridge, updater);
     },
     onSuccess: (nextState) => {
       queryClient.setQueryData(SUMMON_STATE_QUERY_KEY, nextState);

@@ -8,6 +8,7 @@ import { buildInitialReviewSelections } from "../../../uno2/onboarding/onboardin
 import {
   buildFallbackOnboardingProposal,
   createDefaultQuizAnswers,
+  onboardingPinSelectionKey,
   type OnboardingScanManifestV1,
 } from "../../../uno2/onboarding/onboardingContract";
 import { StepAutoSetup } from "./StepAutoSetup";
@@ -288,5 +289,218 @@ describe("Canonical Onboarding v2 UI", () => {
       />,
     );
     expect(webHtml).not.toContain(`data-testid="review-bot-shortcut-${proposal.bots[0]!.temp_id}"`);
+  });
+
+  it("shows one calm line of scanned computers on the review screen without warnings", () => {
+    const secondManifest: OnboardingScanManifestV1 = {
+      ...MANIFEST,
+      environment_id: "cloud-1",
+      environment_label: "uno-work",
+      environment_kind: "cloud_vm",
+    };
+    const quiz = createDefaultQuizAnswers();
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [MANIFEST, secondManifest],
+      quiz,
+      connected_ai_sources: [],
+      connected_environments: [
+        { id: "mac-1", label: "Mikhail Mac", kind: "mac" },
+        { id: "cloud-1", label: "uno-work", kind: "cloud_vm" },
+      ],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+    const selections = buildInitialReviewSelections(proposal);
+    const setup = autoSetup([], DEFAULT_ACCOUNT_AI_PREFS);
+
+    const scannedHtml = renderWithQuery(
+      <StepReviewLaunch
+        proposal={proposal}
+        selections={selections}
+        manifests={[MANIFEST, secondManifest]}
+        accountSetup={setup}
+        aiPlans={[]}
+        shortcutConflicts={{}}
+        launching={false}
+        applyProgress={null}
+        onUpdateBot={() => undefined}
+        onPickBotModel={() => undefined}
+        onToggleProject={() => undefined}
+        onToggleWidget={() => undefined}
+        onTogglePin={() => undefined}
+        onLaunch={() => undefined}
+      />,
+    );
+    expect(scannedHtml).toContain('data-testid="review-scanned-computers"');
+    expect(scannedHtml).toContain("Scanned from Mikhail Mac, uno-work");
+    expect(scannedHtml).not.toMatch(SIDE_STRIPE_RE);
+    expect(scannedHtml).not.toMatch(CYRILLIC_RE);
+
+    const emptyHtml = renderWithQuery(
+      <StepReviewLaunch
+        proposal={proposal}
+        selections={selections}
+        manifests={[]}
+        accountSetup={setup}
+        aiPlans={[]}
+        shortcutConflicts={{}}
+        launching={false}
+        applyProgress={null}
+        onUpdateBot={() => undefined}
+        onPickBotModel={() => undefined}
+        onToggleProject={() => undefined}
+        onToggleWidget={() => undefined}
+        onTogglePin={() => undefined}
+        onLaunch={() => undefined}
+      />,
+    );
+    expect(emptyHtml).toContain('data-testid="review-scanned-computers"');
+    expect(emptyHtml).toContain("Built from your answers");
+  });
+
+  it("ignores manifests missing environment_label without crashing the review screen", async () => {
+    const { formatScannedComputersLine } = await import("./StepReviewLaunch");
+    const brokenManifest = {
+      ...MANIFEST,
+      environment_label: undefined as unknown as string,
+    };
+    expect(() => formatScannedComputersLine([brokenManifest, MANIFEST])).not.toThrow();
+    expect(formatScannedComputersLine([brokenManifest, MANIFEST])).toBe("Scanned from Mikhail Mac");
+    expect(formatScannedComputersLine([MANIFEST], [], ["Uno"])).toBe(
+      "Scanned from Mikhail Mac · Kept existing Uno",
+    );
+  });
+
+  it("shows one calm inline error line with a Retry button when apply or read fails", () => {
+    const quiz = createDefaultQuizAnswers();
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [MANIFEST],
+      quiz,
+      connected_ai_sources: [],
+      connected_environments: [{ id: "mac-1", label: "Mikhail Mac", kind: "mac" }],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+    const selections = buildInitialReviewSelections(proposal);
+    const setup = autoSetup([], DEFAULT_ACCOUNT_AI_PREFS);
+
+    const html = renderWithQuery(
+      <StepReviewLaunch
+        proposal={proposal}
+        selections={selections}
+        manifests={[MANIFEST]}
+        accountSetup={setup}
+        aiPlans={[]}
+        shortcutConflicts={{}}
+        launching={false}
+        applyProgress={null}
+        applyError="Couldn't load your bots. Try again."
+        onUpdateBot={() => undefined}
+        onPickBotModel={() => undefined}
+        onToggleProject={() => undefined}
+        onToggleWidget={() => undefined}
+        onTogglePin={() => undefined}
+        onLaunch={() => undefined}
+      />,
+    );
+
+    expect(html).toContain('data-testid="review-apply-error"');
+    expect(html).toContain('data-testid="review-apply-retry"');
+    expect(html).toContain("Couldn&#x27;t load your bots. Try again.");
+    expect(html).toContain("Retry");
+    expect(html).not.toMatch(SIDE_STRIPE_RE);
+    expect(html).not.toMatch(CYRILLIC_RE);
+  });
+
+  it("shows computer names on duplicate project paths and keys pinned folders by (computer, path) independently (Finding 8)", () => {
+    const macManifest: OnboardingScanManifestV1 = {
+      ...MANIFEST,
+      environment_id: "mac-1",
+      environment_label: "Mikhail Mac",
+      projects: [
+        {
+          ...MANIFEST.projects[0]!,
+          slug: "app",
+          name: "app",
+          path: "/code/app",
+        },
+      ],
+    };
+    const cloudManifest: OnboardingScanManifestV1 = {
+      ...MANIFEST,
+      environment_id: "cloud-1",
+      environment_label: "uno-work",
+      environment_kind: "cloud_vm",
+      projects: [
+        {
+          ...MANIFEST.projects[0]!,
+          slug: "app",
+          name: "app",
+          path: "/code/app",
+        },
+      ],
+    };
+
+    const quiz = createDefaultQuizAnswers();
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [macManifest, cloudManifest],
+      quiz,
+      connected_ai_sources: [],
+      connected_environments: [
+        { id: "mac-1", label: "Mikhail Mac", kind: "mac", bot_hand_id: "computer:mac-1" },
+        { id: "cloud-1", label: "uno-work", kind: "cloud_vm", box_id: 395 },
+      ],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+
+    const folderPins = proposal.workspace_ui.pinned_items.filter((p) => p.kind === "folder");
+    expect(folderPins).toHaveLength(2);
+    const macPinKey = onboardingPinSelectionKey(folderPins[0]!, 0);
+    const cloudPinKey = onboardingPinSelectionKey(folderPins[1]!, 1);
+    expect(macPinKey).toBe("folder:mac-1::/code/app");
+    expect(cloudPinKey).toBe("folder:cloud-1::/code/app");
+    expect(macPinKey).not.toBe(cloudPinKey);
+
+    const baseSelections = buildInitialReviewSelections(proposal);
+    // Unchecking the Mac folder pin must NOT uncheck the cloud folder pin
+    const selections = {
+      ...baseSelections,
+      includedPins: {
+        ...baseSelections.includedPins,
+        [macPinKey]: false,
+      },
+    };
+    expect(selections.includedPins[macPinKey]).toBe(false);
+    expect(selections.includedPins[cloudPinKey]).toBe(true);
+
+    const setup = autoSetup([], DEFAULT_ACCOUNT_AI_PREFS);
+    const html = renderWithQuery(
+      <StepReviewLaunch
+        proposal={proposal}
+        selections={selections}
+        manifests={[macManifest, cloudManifest]}
+        accountSetup={setup}
+        aiPlans={[]}
+        shortcutConflicts={{}}
+        launching={false}
+        applyProgress={null}
+        onUpdateBot={() => undefined}
+        onPickBotModel={() => undefined}
+        onToggleProject={() => undefined}
+        onToggleWidget={() => undefined}
+        onTogglePin={() => undefined}
+        onLaunch={() => undefined}
+      />,
+    );
+
+    expect(html).toContain('data-testid="review-project-computer-mac-1"');
+    expect(html).toContain('data-testid="review-project-computer-cloud-1"');
+    expect(html).toContain('data-project-key="mac-1::/code/app"');
+    expect(html).toContain('data-project-key="cloud-1::/code/app"');
+    expect(html).toContain('data-pin-key="folder:mac-1::/code/app"');
+    expect(html).toContain('data-pin-key="folder:cloud-1::/code/app"');
+    expect(html).not.toMatch(SIDE_STRIPE_RE);
+    expect(html).not.toMatch(CYRILLIC_RE);
   });
 });

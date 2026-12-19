@@ -95,6 +95,35 @@ export function useSaveBot(botId: string) {
 
 // ── Projects ──────────────────────────────────────────────────────────────
 
+/** Explicit wildcard sent for "All projects" under the D1 fail-closed contract (`[]` = 0 projects). */
+export const ALL_BOT_PROJECTS_WILDCARD = "*";
+
+/** True when the bot has explicit `"*"` wildcard access to all projects. */
+export function isAllBotProjectsSelected(projects: readonly string[]): boolean {
+  return projects.includes(ALL_BOT_PROJECTS_WILDCARD);
+}
+
+/** Specific project slugs excluding the `"*"` wildcard. */
+export function specificBotProjects(projects: readonly string[]): string[] {
+  return projects.filter((slug) => slug !== ALL_BOT_PROJECTS_WILDCARD);
+}
+
+/** Next `projects` array when picking "All projects": always explicit `["*"]`, never `[]`. */
+export function selectAllBotProjects(): readonly string[] {
+  return [ALL_BOT_PROJECTS_WILDCARD];
+}
+
+/** Toggles a single specific project slug (dropping `"*"` when narrowing from All projects). */
+export function toggleBotProject(
+  selected: readonly string[],
+  slug: string,
+): readonly string[] {
+  const specific = specificBotProjects(selected);
+  return specific.includes(slug)
+    ? specific.filter((item) => item !== slug)
+    : [...specific, slug];
+}
+
 /**
  * The projects a bot can be given, each once (case aside): the bot's own,
  * the person's projects in Work, the ones the bot service has notes on.
@@ -108,7 +137,7 @@ export function botProjectChoices(input: {
   const seen = new Set<string>();
   for (const name of [...input.selected, ...input.workProjects, ...input.knowledge]) {
     const key = name.trim().toLowerCase();
-    if (!key || seen.has(key)) continue;
+    if (!key || key === ALL_BOT_PROJECTS_WILDCARD || seen.has(key)) continue;
     seen.add(key);
     out.push(name.trim());
   }
@@ -134,32 +163,29 @@ export function ProjectChips(props: {
         .toSorted((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" })),
     [projects],
   );
+  const allSelected = isAllBotProjectsSelected(props.selected);
+  const specificSelected = specificBotProjects(props.selected);
   const slugs = botProjectChoices({
-    selected: props.selected,
+    selected: specificSelected,
     workProjects: workNames,
     knowledge: discovered.map((project) => project.slug),
   });
   const [pickerOpen, setPickerOpen] = useState(false);
-  const toggle = (slug: string) =>
-    props.onChange(
-      props.selected.includes(slug)
-        ? props.selected.filter((item) => item !== slug)
-        : [...props.selected, slug],
-    );
-  const collapseList = props.selected.length === 0 && slugs.length > 6 && !pickerOpen;
+  const toggle = (slug: string) => props.onChange(toggleBotProject(props.selected, slug));
+  const collapseList = (allSelected || specificSelected.length === 0) && slugs.length > 6 && !pickerOpen;
   const visibleSlugs = collapseList
     ? []
     : pickerOpen || slugs.length <= 6
       ? slugs
-      : slugs.filter((slug) => props.selected.includes(slug));
+      : slugs.filter((slug) => specificSelected.includes(slug));
   const hiddenCount = slugs.length - visibleSlugs.length;
   return (
     <div className="flex flex-wrap gap-1.5" data-testid={`${props.testIdPrefix}-chips`}>
       <Chip
-        on={props.selected.length === 0}
+        on={allSelected}
         disabled={props.disabled ?? false}
         onClick={() => {
-          props.onChange([]);
+          props.onChange(selectAllBotProjects());
           setPickerOpen(false);
         }}
         testId={`${props.testIdPrefix}-all`}
@@ -171,7 +197,7 @@ export function ProjectChips(props: {
         return (
           <Chip
             key={slug}
-            on={props.selected.includes(slug)}
+            on={specificSelected.includes(slug)}
             disabled={props.disabled ?? false}
             onClick={() => toggle(slug)}
             title={info?.summary || info?.label || slug}
@@ -188,7 +214,7 @@ export function ProjectChips(props: {
           data-testid={`${props.testIdPrefix}-expand`}
           className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
         >
-          {props.selected.length === 0
+          {allSelected || specificSelected.length === 0
             ? `Pick specific (${slugs.length})…`
             : `+${hiddenCount} more`}
         </TextAction>
@@ -270,7 +296,8 @@ function BotProjectSecretsRow(props: {
 
 export function BotProjectsSection(props: { readonly bot: BotProfile }) {
   const { save, pending } = useSaveBot(props.bot.id);
-  const secretsQuery = useBotSecrets(props.bot.projects.length > 0 ? props.bot.id : null);
+  const specificProjects = specificBotProjects(props.bot.projects);
+  const secretsQuery = useBotSecrets(specificProjects.length > 0 ? props.bot.id : null);
   const allowedByProject = secretsQuery.data?.allowed_secrets ?? props.bot.allowed_secrets ?? {};
   return (
     <Uno2Section label="Projects" testId="bot-settings-projects">
@@ -285,7 +312,7 @@ export function BotProjectsSection(props: { readonly bot: BotProfile }) {
           Folders added as projects sync automatically through your Uno cloud.
         </p>
       </div>
-      {props.bot.projects.map((project) => (
+      {specificProjects.map((project) => (
         <BotProjectSecretsRow
           key={project}
           botId={props.bot.id}

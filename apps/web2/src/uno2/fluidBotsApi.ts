@@ -26,6 +26,8 @@ import type {
   ImportHermesInput,
   KnowledgeProjectsResponse,
   MemoryFact,
+  OnboardingApplyJournal,
+  OnboardingJournalRecord,
   RecordBotMessageItem,
   RecordBotMessagesResponse,
   RunBotScheduleResponse,
@@ -115,6 +117,12 @@ export interface FluidBotsClient {
   readonly patchWorkspaceUI: (patch: WorkspaceUIPatch) => Promise<WorkspaceUISettings>;
   readonly undoWorkspaceUI: () => Promise<WorkspaceUIUndoResponse>;
   readonly resetWorkspaceUI: () => Promise<WorkspaceUISettings>;
+  /** Account-wide onboarding apply journal (`onboarding:apply:v1`, `/v1/workspace/onboarding-journal`). */
+  readonly getOnboardingJournal?: () => Promise<OnboardingJournalRecord>;
+  readonly saveOnboardingJournal?: (
+    journal: OnboardingApplyJournal,
+    expectedVersion: number,
+  ) => Promise<OnboardingJournalRecord>;
   /** Auto-indexed projects from Claude/Codex/Gemini chats & git (`/v1/knowledge/projects`). */
   readonly getKnowledgeProjects: () => Promise<KnowledgeProjectsResponse>;
   /**
@@ -122,6 +130,32 @@ export interface FluidBotsClient {
    * bridge, same-origin `/_bots` proxy with `X-Uno-Account: 1`, or direct key).
    */
   readonly requestEndpoint?: <T>(path: string, init?: RequestInit) => Promise<T>;
+}
+
+/**
+ * Thrown when `PATCH /v1/workspace/onboarding-journal` returns HTTP 409
+ * `version_conflict` because another window or tab updated the journal first.
+ */
+export class OnboardingJournalVersionConflictError extends Error {
+  readonly status = 409;
+  readonly currentVersion: number | null;
+  readonly currentJournal: OnboardingApplyJournal | null;
+  constructor(
+    currentVersion: number | null = null,
+    currentJournal: OnboardingApplyJournal | null = null,
+    message = "Setup is already running in another window. Wait for it to finish or close it, then try again.",
+  ) {
+    super(message);
+    this.name = "OnboardingJournalVersionConflictError";
+    this.currentVersion = currentVersion;
+    this.currentJournal = currentJournal;
+  }
+}
+
+export function isOnboardingJournalVersionConflictError(
+  error: unknown,
+): error is OnboardingJournalVersionConflictError {
+  return error instanceof OnboardingJournalVersionConflictError;
 }
 
 export function isActiveBotTask(task: Pick<BotTask, "status">): boolean {

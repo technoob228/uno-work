@@ -207,7 +207,7 @@ export function composeMessageWithAttachments(
 export function starterPromptsFor(
   bot: Pick<BotProfile, "name" | "projects" | "id">,
 ): readonly string[] {
-  const project = bot.projects[0];
+  const project = bot.projects.find((slug) => slug !== "*");
   const prompts = [
     "What's on your plate right now?",
     project ? `Summarize what changed in ${project} this week` : "Summarize what you did today",

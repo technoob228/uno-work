@@ -8,7 +8,12 @@
  * @module uno2/fluidBotsDemo
  */
 import { rollupBotTasksAndBursts } from "./botBursts.logic";
-import { type FluidBotsClient, inboxItemIdFor, isActiveBotTask } from "./fluidBotsApi";
+import {
+  type FluidBotsClient,
+  OnboardingJournalVersionConflictError,
+  inboxItemIdFor,
+  isActiveBotTask,
+} from "./fluidBotsApi";
 import { DEMO_VOICE_ROUTE, type DemoBotRecord, seedDemoBots } from "./fluidBotsDemoSeed";
 import { synthesizeAccountSharedBoard } from "./sharedBoard.logic";
 import type {
@@ -24,6 +29,7 @@ import type {
   BotSchedule,
   BotTask,
   MemoryFact,
+  OnboardingApplyJournal,
   SendBotMessageInput,
   WorkspaceLook,
   WorkspaceUIPatch,
@@ -333,6 +339,9 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
   };
   let workspaceUI = createDefaultWorkspaceUI();
   let workspaceHistory: WorkspaceUISettings[] = [];
+  let onboardingJournal: OnboardingApplyJournal | null = null;
+  let onboardingJournalVersion = 0;
+  const botsByIdempotencyKey = new Map<string, string>();
   const patchWorkspace = (patch: WorkspaceUIPatch): ApplyWorkspaceUIPatchResult => {
     const result = applyWorkspaceUIPatch(workspaceUI, patch);
     if (!result.mutated) return result;
@@ -517,6 +526,14 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
       return [...bots.values()].map((entry) => entry.profile);
     },
     async createBot(input) {
+      const idempotencyKey = input.idempotency_key?.trim() || null;
+      if (idempotencyKey) {
+        const existingId = botsByIdempotencyKey.get(idempotencyKey);
+        const existingRec = existingId ? bots.get(existingId) : undefined;
+        if (existingRec) {
+          return existingRec.profile;
+        }
+      }
       const now = new Date().toISOString();
       const baseId = slugifyId(input.name);
       let id = baseId;
@@ -531,12 +548,50 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
         emoji: input.emoji?.trim() || "🤖",
         role: input.role.trim(),
         projects: input.projects?.filter(Boolean) ?? [],
-        allowed_computers: input.allowed_computers?.length ? [...input.allowed_computers] : ["*"],
+        // Never grant wildcard computer access when omitted (Contract G §3).
+        allowed_computers: input.allowed_computers ? [...input.allowed_computers] : [],
         model_roles: { voice: "voice", worker: input.worker_tier ?? "coder", distill: "distill" },
         engine: "fluid",
+        ...(input.instruction !== undefined ? { instruction: input.instruction } : {}),
+        ...(input.allowed_secrets !== undefined ? { allowed_secrets: input.allowed_secrets } : {}),
+        ...(input.workspace_paths !== undefined ? { workspace_paths: input.workspace_paths } : {}),
+        ...(input.default_hand !== undefined ? { default_hand: input.default_hand } : {}),
+        ...(input.connectors !== undefined ? { connectors: [...input.connectors] } : {}),
+        ...(input.character !== undefined ? { character: input.character } : {}),
+        ...(input.duties !== undefined ? { duties: [...input.duties] } : {}),
+        ...(input.routing_rules !== undefined ? { routing_rules: [...input.routing_rules] } : {}),
         created_at: now,
         updated_at: now,
       };
+      const memory: DemoBotRecord["memory"] = {
+        bot: {
+          updated_at: now,
+          facts: [
+            {
+              id: `mem_${id}_role`,
+              kind: "convention",
+              text: `Role: ${profile.role}`,
+              updated_at: now,
+            },
+          ],
+        },
+      };
+      for (const fact of input.initial_memory_facts ?? []) {
+        const scope = fact.scope?.trim() || "bot";
+        const current = memory[scope]?.facts ?? [];
+        memory[scope] = {
+          updated_at: now,
+          facts: [
+            ...current,
+            {
+              id: nextId("mem"),
+              kind: fact.kind,
+              text: fact.text.trim(),
+              updated_at: now,
+            },
+          ],
+        };
+      }
       bots.set(id, {
         profile,
         messages: [
@@ -550,23 +605,14 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
           },
         ],
         tasks: [],
-        memory: {
-          bot: {
-            updated_at: now,
-            facts: [
-              {
-                id: `mem_${id}_role`,
-                kind: "convention",
-                text: `Role: ${profile.role}`,
-                updated_at: now,
-              },
-            ],
-          },
-        },
+        memory,
         schedules: [],
         traces: {},
         docs: [],
       });
+      if (idempotencyKey) {
+        botsByIdempotencyKey.set(idempotencyKey, id);
+      }
       return profile;
     },
     async updateBot(botId, patch) {
@@ -604,6 +650,11 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
     },
     async deleteBot(botId) {
       bots.delete(botId);
+      for (const [key, mappedId] of botsByIdempotencyKey.entries()) {
+        if (mappedId === botId) {
+          botsByIdempotencyKey.delete(key);
+        }
+      }
     },
     async getStream(botId, params) {
       const rec = requireBot(botId);
@@ -963,6 +1014,26 @@ export function createDemoFluidBotsStore(): FluidBotsClient {
         summary,
         changed_by: { kind: "reset", label: "You", summary },
       }).ui;
+    },
+    async getOnboardingJournal() {
+      return {
+        version: onboardingJournalVersion,
+        journal: onboardingJournal ? structuredClone(onboardingJournal) : null,
+      };
+    },
+    async saveOnboardingJournal(journal, expectedVersion) {
+      if (expectedVersion !== onboardingJournalVersion) {
+        throw new OnboardingJournalVersionConflictError(
+          onboardingJournalVersion,
+          onboardingJournal ? structuredClone(onboardingJournal) : null,
+        );
+      }
+      onboardingJournalVersion += 1;
+      onboardingJournal = structuredClone(journal);
+      return {
+        version: onboardingJournalVersion,
+        journal: structuredClone(onboardingJournal),
+      };
     },
     async getKnowledgeProjects() {
       return { projects: [], total_chunks: 0, updated_at: new Date().toISOString() };

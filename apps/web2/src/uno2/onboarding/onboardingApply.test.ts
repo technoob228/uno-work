@@ -49,11 +49,16 @@ const MANIFEST: OnboardingScanManifestV1 = {
 describe("applyOnboardingProposal & wizard state helpers", () => {
   it("writes strictly to standard primitives with allowed_secrets={} and is idempotent on retry", async () => {
     const demo = createDemoFluidBotsStore();
+    // Start from an empty workspace (brand-new user with no pre-existing bots)
+    for (const seeded of await demo.listBots()) {
+      await demo.deleteBot(seeded.id);
+    }
     const recordEndpoint = vi.fn(async () => ({ ok: true }));
     const botsClient = {
       ...demo,
       requestEndpoint: recordEndpoint as unknown as NonNullable<typeof demo.requestEndpoint>,
     };
+    const createBotSpy = vi.spyOn(botsClient, "createBot");
     const updateBotSpy = vi.spyOn(botsClient, "updateBot");
     const enableProjectSync = vi.fn(async () => undefined);
     const registerDesktopShortcut = vi.fn(async () => undefined);
@@ -97,10 +102,14 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
     expect(syncProactivePreferences).toHaveBeenCalledTimes(1);
     expect(registerDesktopShortcut).toHaveBeenCalled();
 
-    // Every single bot written MUST enforce allowed_secrets: {}
-    for (const call of updateBotSpy.mock.calls) {
-      expect(call[1]?.allowed_secrets).toEqual({});
+    // Every single bot created MUST enforce allowed_secrets: {} atomically (no second PATCH)
+    expect(createBotSpy).toHaveBeenCalledTimes(proposal.bots.length);
+    for (const call of createBotSpy.mock.calls) {
+      expect(call[0]?.allowed_secrets).toEqual({});
+      expect(call[0]?.idempotency_key).toMatch(/^onboarding:v1:/);
+      expect(call[0]?.allowed_computers).not.toContain("*");
     }
+    expect(updateBotSpy).not.toHaveBeenCalled();
 
     // Welcome interactive HTML message was recorded on the main bot
     expect(recordEndpoint).toHaveBeenCalledWith(
@@ -159,11 +168,15 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
       },
     });
 
+    const existingNames = new Set(existingBefore.map((b) => b.name.trim().toLowerCase()));
+    const newlyProposedCount = proposal.bots.filter(
+      (b) => !existingNames.has(b.name.trim().toLowerCase()),
+    ).length;
     const botsAfter = await demo.listBots();
     for (const id of existingIds) {
       expect(botsAfter.some((b) => b.id === id)).toBe(true);
     }
-    expect(botsAfter.length).toBe(existingBefore.length + proposal.bots.length);
+    expect(botsAfter.length).toBe(existingBefore.length + newlyProposedCount);
   });
 
   it("enforces Step 1 AI hard gate and detects duplicate shortcuts cleanly", () => {
@@ -231,5 +244,661 @@ describe("applyOnboardingProposal & wizard state helpers", () => {
         shiftKey: false,
       } as KeyboardEvent),
     ).toBeNull();
+  });
+
+  it("registers chosen bot shortcuts through desktopBridge.summon.setShortcuts while preserving existing config", async () => {
+    const demo = createDemoFluidBotsStore();
+    const currentConfig = {
+      enabled: true,
+      toggleShortcut: "right-option",
+      voiceShortcut: "",
+      screenShortcut: "ctrl+shift+space",
+      botShortcuts: { cooper: ["alt+c"] } as Record<string, string | readonly string[]>,
+      shortcutGestures: {},
+    };
+    const getState = vi.fn(async () => ({
+      shortcuts: currentConfig,
+      registrations: [],
+      metrics: { lastOpenMs: null, avgOpenMs: null, sampleCount: 0 },
+      permissions: { screen: "granted" as const, microphone: "granted" as const },
+    }));
+    const setShortcuts = vi.fn(async (next: typeof currentConfig) => ({
+      shortcuts: next,
+      registrations: [],
+      metrics: { lastOpenMs: null, avgOpenMs: null, sampleCount: 0 },
+      permissions: { screen: "granted" as const, microphone: "granted" as const },
+    }));
+
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      desktopBridge: {
+        summon: { getState, setShortcuts },
+      },
+    };
+
+    try {
+      const quiz = createDefaultQuizAnswers();
+      const proposal = buildFallbackOnboardingProposal({
+        manifests: [MANIFEST],
+        quiz: { ...quiz, team_split: "lean" },
+        connected_ai_sources: [],
+        connected_environments: [{ id: "mac-1", label: "MacBook", kind: "mac" }],
+        connected_connectors: [],
+        existing_bot_ids: [],
+      });
+      const selections = buildInitialReviewSelections(proposal);
+
+      const res = await applyOnboardingProposal({
+        proposal,
+        selections,
+        quiz,
+        rerun: false,
+        deps: {
+          botsClient: demo,
+          refreshUi: async () => undefined,
+        },
+      });
+
+      expect(getState).toHaveBeenCalledTimes(1);
+      expect(setShortcuts).toHaveBeenCalledTimes(1);
+      const savedConfig = setShortcuts.mock.calls[0]?.[0];
+      expect(savedConfig?.toggleShortcut).toBe("right-option");
+      expect(savedConfig?.screenShortcut).toBe("ctrl+shift+space");
+      expect(savedConfig?.botShortcuts["cooper"]).toEqual(["alt+c"]);
+      const engineerBot = proposal.bots.find((b) => !b.is_main);
+      expect(engineerBot).toBeDefined();
+      const engineerId = res.botIdByTempId[engineerBot!.temp_id];
+      expect(engineerId).toBeTruthy();
+      expect(savedConfig?.botShortcuts[engineerId!]).toEqual(["alt+2"]);
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+    }
+  });
+
+  it("creates a local project before enabling sync when a scanned folder is not yet registered", async () => {
+    const demo = createDemoFluidBotsStore();
+    const callOrder: string[] = [];
+    const createLocalProject = vi.fn(
+      async (input: { readonly path: string; readonly title: string; readonly environmentId: string }) => {
+        callOrder.push(`create:${input.path}`);
+        return "proj-created-1" as ProjectId;
+      },
+    );
+    const enableProjectSync = vi.fn(async (projectId: ProjectId) => {
+      callOrder.push(`sync:${projectId}`);
+    });
+
+    const quiz = createDefaultQuizAnswers();
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [MANIFEST],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [{ id: "mac-1", label: "MacBook", kind: "mac" }],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+    const selections = buildInitialReviewSelections(proposal);
+
+    const res = await applyOnboardingProposal({
+      proposal,
+      selections,
+      quiz,
+      rerun: false,
+      deps: {
+        botsClient: demo,
+        findLocalProjectIdByPath: () => null,
+        createLocalProject,
+        enableProjectSync,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    expect(createLocalProject).toHaveBeenCalledWith({
+      path: "/Users/mikhail/uno-project",
+      title: "uno-project",
+      environmentId: "mac-1",
+    });
+    expect(enableProjectSync).toHaveBeenCalledWith("proj-created-1");
+    expect(callOrder).toEqual(["create:/Users/mikhail/uno-project", "sync:proj-created-1"]);
+    expect(res.syncedProjectCount).toBe(1);
+  });
+
+  it("never modifies a human bot (not in journal) even on rerun=true, and only adds projects/computers/workspace_paths to journal-owned bots without clearing secrets", async () => {
+    const demo = createDemoFluidBotsStore();
+    await demo.updateBot("uno", {
+      role: "My custom founder role",
+      instruction: "Keep my custom instruction intact",
+      projects: ["existing-proj"],
+      allowed_computers: ["computer:existing-box"],
+      connectors: ["notion", "slack"],
+      allowed_secrets: { "existing-proj": ["STRIPE_KEY", "DB_URL"] },
+    });
+    const updateBotSpy = vi.spyOn(demo, "updateBot");
+
+    const quiz = createDefaultQuizAnswers();
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [MANIFEST],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [
+        { id: "env-box-395", label: "uno-work", kind: "cloud_vm", box_id: 395 },
+      ],
+      connected_connectors: ["gmail"],
+      existing_bot_ids: ["uno"],
+    });
+    const selections = buildInitialReviewSelections(proposal);
+
+    // 1. Human bot "Uno" (no journal entry): untouched on rerun=false, skipped without numbered duplicate
+    const first = await applyOnboardingProposal({
+      proposal,
+      selections,
+      quiz,
+      manifests: [MANIFEST],
+      rerun: false,
+      deps: {
+        botsClient: demo,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    expect(first.skippedBots).toEqual(["Uno"]);
+    expect(updateBotSpy.mock.calls.filter(([botId]) => botId === "uno")).toHaveLength(0);
+    const unoAfterFirst = (await demo.listBots()).find((b) => b.id === "uno");
+    expect(unoAfterFirst?.role).toBe("My custom founder role");
+    expect(unoAfterFirst?.instruction).toBe("Keep my custom instruction intact");
+    expect(unoAfterFirst?.projects).toEqual(["existing-proj"]);
+    expect(unoAfterFirst?.allowed_computers).toEqual(["computer:existing-box"]);
+    expect(unoAfterFirst?.connectors).toEqual(["notion", "slack"]);
+    expect(unoAfterFirst?.allowed_secrets).toEqual({
+      "existing-proj": ["STRIPE_KEY", "DB_URL"],
+    });
+
+    // Customize the journal-owned specialist bot created in run 1 (simulate user edits + secrets)
+    const engineerTemp = proposal.bots.find((b) => !b.is_main)!;
+    const engineerId = first.botIdByTempId[engineerTemp.temp_id]!;
+    await demo.updateBot(engineerId, {
+      role: "User customized engineer role",
+      instruction: "User custom engineer prompt",
+      connectors: ["github", "notion"],
+      allowed_secrets: { "uno-project": ["STRIPE_KEY"] },
+    });
+
+    updateBotSpy.mockClear();
+
+    // 2. Explicit rerun=true with a newly discovered project & computer:
+    //    - Human bot "Uno" is STILL untouched and NOT duplicated
+    //    - Journal-owned "Engineer" gets additive projects/computers without overwriting role/instruction/secrets
+    const expandedManifest: OnboardingScanManifestV1 = {
+      ...MANIFEST,
+      projects: [
+        ...MANIFEST.projects,
+        {
+          slug: "billing-api",
+          name: "billing-api",
+          path: "/Users/mikhail/billing-api",
+          auto_sync_eligible: true,
+          session_count_30d: 6,
+          git_remote: "github.com/uno/billing-api",
+          stack_hints: ["Go"],
+          recent_commits: [],
+          readme_excerpt: null,
+        },
+      ],
+    };
+    const rerunProposal = buildFallbackOnboardingProposal({
+      manifests: [expandedManifest],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [
+        { id: "env-box-395", label: "uno-work", kind: "cloud_vm", box_id: 395 },
+        { id: "env-box-900", label: "prod-box", kind: "cloud_vm", box_id: 900 },
+      ],
+      connected_connectors: ["gmail"],
+      existing_bot_ids: ["uno"],
+    });
+    const rerunSelections = buildInitialReviewSelections(rerunProposal);
+
+    const rerunRes = await applyOnboardingProposal({
+      proposal: rerunProposal,
+      selections: rerunSelections,
+      quiz,
+      manifests: [expandedManifest],
+      rerun: true,
+      deps: {
+        botsClient: demo,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    const botsAfterRerun = await demo.listBots();
+    expect(botsAfterRerun.some((b) => b.name === "Uno (New)" || b.name === "Uno 2")).toBe(false);
+    expect(rerunRes.skippedBots).toEqual(["Uno"]);
+
+    // Human bot "uno" was NEVER modified even on rerun=true
+    expect(updateBotSpy.mock.calls.filter(([botId]) => botId === "uno")).toHaveLength(0);
+    const unoAfterRerun = botsAfterRerun.find((b) => b.id === "uno");
+    expect(unoAfterRerun?.projects).toEqual(["existing-proj"]);
+    expect(unoAfterRerun?.allowed_secrets).toEqual({
+      "existing-proj": ["STRIPE_KEY", "DB_URL"],
+    });
+
+    // Journal-owned "engineer" received ONLY additive projects/computers/workspace_paths
+    const engCallsRerun = updateBotSpy.mock.calls.filter(([botId]) => botId === engineerId);
+    expect(engCallsRerun).toHaveLength(1);
+    const rerunPatch = engCallsRerun[0]?.[1];
+    expect(rerunPatch).not.toHaveProperty("allowed_secrets");
+    expect(rerunPatch).not.toHaveProperty("role");
+    expect(rerunPatch).not.toHaveProperty("instruction");
+    expect(rerunPatch).not.toHaveProperty("connectors");
+
+    const engAfterRerun = botsAfterRerun.find((b) => b.id === engineerId);
+    expect(engAfterRerun?.role).toBe("User customized engineer role");
+    expect(engAfterRerun?.instruction).toBe("User custom engineer prompt");
+    expect(engAfterRerun?.connectors).toEqual(["github", "notion"]);
+    expect(engAfterRerun?.allowed_secrets).toEqual({ "uno-project": ["STRIPE_KEY"] });
+    expect(engAfterRerun?.projects).toContain("billing-api");
+    expect(engAfterRerun?.allowed_computers).toContain("computer:900");
+  });
+
+  it("writes workspace_paths (project slug -> folder) from scan results onto new bots and additively on rerun for journal-owned bots", async () => {
+    const demo = createDemoFluidBotsStore();
+    for (const seeded of await demo.listBots()) {
+      await demo.deleteBot(seeded.id);
+    }
+
+    const quiz = createDefaultQuizAnswers();
+    const firstProposal = buildFallbackOnboardingProposal({
+      manifests: [MANIFEST],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [{ id: "mac-1", label: "MacBook", kind: "mac" }],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+    const firstSelections = buildInitialReviewSelections(firstProposal);
+
+    const first = await applyOnboardingProposal({
+      proposal: firstProposal,
+      selections: firstSelections,
+      quiz,
+      manifests: [MANIFEST],
+      rerun: false,
+      deps: {
+        botsClient: demo,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    const engineerProposed = firstProposal.bots.find((b) => !b.is_main)!;
+    const engineerId = first.botIdByTempId[engineerProposed.temp_id]!;
+    expect((await demo.listBots()).find((b) => b.id === engineerId)?.workspace_paths).toEqual({
+      "uno-project": "/Users/mikhail/uno-project",
+    });
+
+    // User customizes main bot's workspace_paths; rerun adds new repo without overwriting existing entry
+    await demo.updateBot(first.mainBotId, {
+      workspace_paths: { "uno-project": "~/custom/uno-project" },
+    });
+
+    const manifestWithTwo: OnboardingScanManifestV1 = {
+      ...MANIFEST,
+      projects: [
+        ...MANIFEST.projects,
+        {
+          slug: "extra-repo",
+          name: "extra-repo",
+          path: "/Users/mikhail/code/extra-repo",
+          auto_sync_eligible: true,
+          session_count_30d: 4,
+          git_remote: "github.com/uno/extra-repo",
+          stack_hints: ["Go"],
+          recent_commits: [],
+          readme_excerpt: null,
+        },
+      ],
+    };
+    const rerunProposal = buildFallbackOnboardingProposal({
+      manifests: [manifestWithTwo],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [{ id: "mac-1", label: "MacBook", kind: "mac" }],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+    const rerunSelections = buildInitialReviewSelections(rerunProposal);
+
+    await applyOnboardingProposal({
+      proposal: rerunProposal,
+      selections: rerunSelections,
+      quiz,
+      manifests: [manifestWithTwo],
+      rerun: true,
+      deps: {
+        botsClient: demo,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    const mainAfterRerun = (await demo.listBots()).find((b) => b.id === first.mainBotId);
+    expect(mainAfterRerun?.workspace_paths).toEqual({
+      "uno-project": "~/custom/uno-project",
+      "extra-repo": "/Users/mikhail/code/extra-repo",
+    });
+  });
+
+  it("drops projects missing path in manifests and proposals without crashing apply", async () => {
+    const demo = createDemoFluidBotsStore();
+    const quiz = createDefaultQuizAnswers();
+    const baseProposal = buildFallbackOnboardingProposal({
+      manifests: [MANIFEST],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [{ id: "mac-1", label: "MacBook", kind: "mac" }],
+      connected_connectors: [],
+      existing_bot_ids: ["uno"],
+    });
+    const brokenManifest = {
+      ...MANIFEST,
+      projects: [
+        { ...MANIFEST.projects[0]!, slug: "no-path", path: undefined as unknown as string },
+        ...MANIFEST.projects,
+      ],
+    };
+    const brokenProposal = {
+      ...baseProposal,
+      projects: [
+        { ...baseProposal.projects[0]!, slug: "no-path", path: undefined as unknown as string },
+        ...baseProposal.projects,
+      ],
+    };
+    const selections = buildInitialReviewSelections(brokenProposal);
+    const enableProjectSync = vi.fn(async () => undefined);
+
+    await expect(
+      applyOnboardingProposal({
+        proposal: brokenProposal,
+        selections,
+        quiz,
+        manifests: [brokenManifest],
+        rerun: false,
+        deps: {
+          botsClient: demo,
+          findLocalProjectIdByPath: (p) =>
+            p === "/Users/mikhail/uno-project" ? ("proj-1" as ProjectId) : null,
+          enableProjectSync,
+          refreshUi: async () => undefined,
+        },
+      }),
+    ).resolves.toMatchObject({ syncedProjectCount: 1 });
+    expect(enableProjectSync).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles bot name collisions safely via journal: skips existing human bots without creating numbered duplicates, splits intra-proposal duplicates, and updates journal-owned bots from fresh data", async () => {
+    const demo = createDemoFluidBotsStore();
+    // Create two pre-existing human bots whose names collide ignoring case & whitespace
+    const dupA = await demo.createBot({
+      name: "Engineer",
+      emoji: "🛠️",
+      role: "Existing A",
+      projects: ["proj-a"],
+      allowed_computers: ["computer:1"],
+    });
+    const dupB = await demo.createBot({
+      name: "  engineer  ",
+      emoji: "⚙️",
+      role: "Existing B",
+      projects: ["proj-b"],
+      allowed_computers: ["computer:2"],
+    });
+
+    const quiz = createDefaultQuizAnswers();
+    const baseProposal = buildFallbackOnboardingProposal({
+      manifests: [MANIFEST],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [{ id: "env-box-395", label: "uno-work", kind: "cloud_vm", box_id: 395 }],
+      connected_connectors: [],
+      existing_bot_ids: [],
+    });
+
+    const templateBot = baseProposal.bots.find((b) => !b.is_main)!;
+    const proposal = {
+      ...baseProposal,
+      bots: [
+        baseProposal.bots[0]!, // Uno (exists in demo seed, not in journal)
+        { ...templateBot, temp_id: "eng-1", name: "Engineer" }, // collides with human dupA & dupB
+        { ...templateBot, temp_id: "new-a", name: "Researcher" },
+        { ...templateBot, temp_id: "new-b", name: "  researcher " }, // duplicate within proposal
+        { ...templateBot, temp_id: "ops-1", name: "Ops Bot" }, // created by onboarding in run 1
+      ],
+    };
+    const selections = buildInitialReviewSelections(proposal);
+
+    const run1 = await applyOnboardingProposal({
+      proposal,
+      selections,
+      quiz,
+      manifests: [MANIFEST],
+      rerun: false,
+      deps: {
+        botsClient: demo,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    // 1. Pre-existing human bots ("Uno", "Engineer") must NOT be touched and NO numbered duplicate created
+    expect(run1.skippedBots).toEqual(["Uno", "Engineer"]);
+    expect(run1.botIdByTempId["eng-1"]).toBeUndefined();
+    const allBotsRun1 = await demo.listBots();
+    expect(allBotsRun1.some((b) => b.name === "Engineer 2")).toBe(false);
+    expect(allBotsRun1.find((b) => b.id === dupA.id)?.projects).toEqual(["proj-a"]);
+    expect(allBotsRun1.find((b) => b.id === dupB.id)?.projects).toEqual(["proj-b"]);
+
+    // 2. Intra-proposal duplicate names ("Researcher" & "  researcher ") split cleanly
+    const resAId = run1.botIdByTempId["new-a"]!;
+    const resBId = run1.botIdByTempId["new-b"]!;
+    const opsId = run1.botIdByTempId["ops-1"]!;
+    expect(resAId).toBeTruthy();
+    expect(resBId).toBeTruthy();
+    expect(resAId).not.toBe(resBId);
+    expect(allBotsRun1.find((b) => b.id === resAId)?.name).toBe("Researcher");
+    expect(allBotsRun1.find((b) => b.id === resBId)?.name).toBe("researcher 2");
+
+    // 3. Rerun on journal-owned "Ops Bot" builds additive patch from fresh data (preserves concurrent edit)
+    let listCalls = 0;
+    const origListBots = demo.listBots.bind(demo);
+    const wrappedClient = {
+      ...demo,
+      listBots: vi.fn(async () => {
+        listCalls += 1;
+        const list = await origListBots();
+        if (listCalls === 1) {
+          await demo.updateBot(opsId, {
+            projects: ["uno-project", "concurrently-added-proj"],
+          });
+        }
+        return list;
+      }),
+    };
+    const rerunProposal = {
+      ...proposal,
+      bots: proposal.bots.map((b) =>
+        b.temp_id === "ops-1" ? { ...b, projects: [...b.projects, "new-rerun-proj"] } : b,
+      ),
+    };
+    const rerunSelections = buildInitialReviewSelections(rerunProposal);
+
+    await applyOnboardingProposal({
+      proposal: rerunProposal,
+      selections: rerunSelections,
+      quiz,
+      manifests: [MANIFEST],
+      rerun: true,
+      deps: {
+        botsClient: wrappedClient,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    const opsAfter = (await origListBots()).find((b) => b.id === opsId);
+    expect(opsAfter?.projects).toContain("uno-project");
+    expect(opsAfter?.projects).toContain("concurrently-added-proj");
+    expect(opsAfter?.projects).toContain("new-rerun-proj");
+  });
+
+  it("does not touch existing bot memory, schedules, shortcuts, docs, or welcome message on rerun=true", async () => {
+    const demo = createDemoFluidBotsStore();
+    const recordEndpoint = vi.fn(async (_path: string, _init?: RequestInit) => ({ ok: true }));
+    const botsClient = {
+      ...demo,
+      requestEndpoint: recordEndpoint as unknown as NonNullable<typeof demo.requestEndpoint>,
+    };
+    const addMemorySpy = vi.spyOn(botsClient, "addMemoryFact");
+    const createScheduleSpy = vi.spyOn(botsClient, "createSchedule");
+    const createDocSpy = vi.spyOn(botsClient, "createDoc");
+
+    const currentConfig = {
+      enabled: true,
+      toggleShortcut: "right-option",
+      voiceShortcut: "",
+      screenShortcut: "",
+      botShortcuts: { uno: ["alt+u"] } as Record<string, string | readonly string[]>,
+      shortcutGestures: {},
+    };
+    const getState = vi.fn(async () => ({
+      shortcuts: currentConfig,
+      registrations: [],
+      metrics: { lastOpenMs: null, avgOpenMs: null, sampleCount: 0 },
+      permissions: { screen: "granted" as const, microphone: "granted" as const },
+    }));
+    const setShortcuts = vi.fn(async (next: typeof currentConfig) => ({
+      shortcuts: next,
+      registrations: [],
+      metrics: { lastOpenMs: null, avgOpenMs: null, sampleCount: 0 },
+      permissions: { screen: "granted" as const, microphone: "granted" as const },
+    }));
+
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      desktopBridge: { summon: { getState, setShortcuts } },
+    };
+
+    try {
+      const quiz = createDefaultQuizAnswers();
+      const proposal = buildFallbackOnboardingProposal({
+        manifests: [MANIFEST],
+        quiz: { ...quiz, team_split: "lean" },
+        connected_ai_sources: [],
+        connected_environments: [
+          { id: "env-box-395", label: "uno-work", kind: "cloud_vm", box_id: 395 },
+        ],
+        connected_connectors: [],
+        existing_bot_ids: ["uno"],
+      });
+      const selections = buildInitialReviewSelections(proposal);
+
+      const res = await applyOnboardingProposal({
+        proposal,
+        selections,
+        quiz,
+        manifests: [MANIFEST],
+        rerun: true,
+        deps: {
+          botsClient,
+          refreshUi: async () => undefined,
+        },
+      });
+
+      // Existing bot "uno" must NOT get memory facts, schedules, docs, welcome dialog, or shortcut changes
+      expect(addMemorySpy.mock.calls.filter(([id]) => id === "uno")).toHaveLength(0);
+      expect(createScheduleSpy.mock.calls.filter(([id]) => id === "uno")).toHaveLength(0);
+      expect(createDocSpy.mock.calls.filter(([id]) => id === "uno")).toHaveLength(0);
+      expect(
+        recordEndpoint.mock.calls.filter(([path]) => String(path).includes("/v1/bots/uno/")),
+      ).toHaveLength(0);
+
+      // Existing shortcut for "uno" MUST remain ["alt+u"], untouched
+      const savedConfig = setShortcuts.mock.calls[0]?.[0];
+      expect(savedConfig?.botShortcuts["uno"]).toEqual(["alt+u"]);
+
+      // Existing bot "uno" still received additive project, computer, and workspace_paths
+      const unoAfter = (await botsClient.listBots()).find((b) => b.id === "uno");
+      expect(unoAfter?.projects).toContain("uno-project");
+      expect(unoAfter?.allowed_computers).toContain("computer:395");
+
+      // Newly created specialist bot in the same rerun STILL got its memory & shortcut
+      const engineerTemp = proposal.bots.find((b) => !b.is_main)!;
+      const engineerId = res.botIdByTempId[engineerTemp.temp_id]!;
+      expect(addMemorySpy.mock.calls.some(([id]) => id === engineerId)).toBe(true);
+      expect(savedConfig?.botShortcuts[engineerId]).toEqual(["alt+2"]);
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+    }
+  });
+
+  it("does not add docs/widget/welcome to an existing main bot or overwrite bot order and Home layout on rerun=false", async () => {
+    const demo = createDemoFluidBotsStore();
+    await demo.patchWorkspaceUI({
+      preset: "minimal",
+      bot_order: ["cooper", "uno"],
+    });
+    const uiBefore = await demo.getWorkspaceUI();
+
+    const recordEndpoint = vi.fn(async (_path: string, _init?: RequestInit) => ({ ok: true }));
+    const botsClient = {
+      ...demo,
+      requestEndpoint: recordEndpoint as unknown as NonNullable<typeof demo.requestEndpoint>,
+    };
+    const createDocSpy = vi.spyOn(botsClient, "createDoc");
+    const patchUiSpy = vi.spyOn(botsClient, "patchWorkspaceUI");
+
+    const quiz = createDefaultQuizAnswers();
+    const proposal = buildFallbackOnboardingProposal({
+      manifests: [MANIFEST],
+      quiz: { ...quiz, team_split: "lean" },
+      connected_ai_sources: [],
+      connected_environments: [{ id: "env-box-395", label: "uno-work", kind: "cloud_vm", box_id: 395 }],
+      connected_connectors: [],
+      existing_bot_ids: ["cooper", "uno"],
+    });
+    const selections = buildInitialReviewSelections(proposal);
+
+    const res = await applyOnboardingProposal({
+      proposal,
+      selections,
+      quiz,
+      manifests: [MANIFEST],
+      rerun: false,
+      deps: {
+        botsClient,
+        refreshUi: async () => undefined,
+      },
+    });
+
+    // Existing main bot "uno" must NOT get starter doc, mini-widget doc, or welcome dialog
+    expect(res.starterDocId).toBeNull();
+    expect(res.widgetDocId).toBeNull();
+    expect(createDocSpy.mock.calls.filter(([id]) => id === "uno")).toHaveLength(0);
+    expect(
+      recordEndpoint.mock.calls.filter(([path]) => String(path).includes("/v1/bots/uno/")),
+    ).toHaveLength(0);
+
+    // Preset, Home blocks, and existing bot_order MUST NOT be changed when bots already existed
+    const uiAfter = await botsClient.getWorkspaceUI();
+    expect(uiAfter.preset).toBe("minimal");
+    expect(uiAfter.home).toEqual(uiBefore.home);
+    expect(uiAfter.bot_order?.slice(0, 2)).toEqual(["cooper", "uno"]);
+    for (const call of patchUiSpy.mock.calls) {
+      expect(call[0]).not.toHaveProperty("preset");
+      expect(call[0]).not.toHaveProperty("home");
+    }
   });
 });
