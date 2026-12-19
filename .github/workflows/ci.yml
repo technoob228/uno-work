@@ -782,23 +782,69 @@ jobs:
           ' "$STAGE_REL" "$STAGE_STG"
       - name: Run packaged release smoke (Windows x64)
         id: smoke_release
-        shell: bash
+        shell: pwsh
         timeout-minutes: 10
         env:
           UNO2_E2E_EXECUTABLE_PATH: ${{ steps.pack.outputs.release_exec }}
           UNO2_E2E_ONLY: p-release
           UNO2_E2E_LOG_DIR: ${{ runner.temp }}\uno2-packaged-logs\release
-        run: node scripts/uno2-switch-electron-e2e.mjs
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:UNO2_E2E_LOG_DIR" | Out-Null
+          $stdoutLog = Join-Path $env:UNO2_E2E_LOG_DIR "stdout.log"
+          $stderrLog = Join-Path $env:UNO2_E2E_LOG_DIR "stderr.log"
+          $proc = Start-Process -FilePath "node" -ArgumentList "scripts/uno2-switch-electron-e2e.mjs" -NoNewWindow -PassThru -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
+          try {
+            $finished = $proc.WaitForExit(480000)
+            if (-not $finished) {
+              Write-Error "Timed out waiting 8m for packaged release smoke (Windows x64)"
+              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            }
+          } finally {
+            Get-CimInstance Win32_Process | Where-Object {
+              $_.CommandLine -match 'uno2e2e-|win-unpacked|broken-packaged-|apps[\\/]server[\\/]dist[\\/]bin\.mjs|apps[\\/]server2[\\/]dist[\\/]bin\.mjs'
+            } | ForEach-Object {
+              Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+            }
+            Start-Sleep -Milliseconds 500
+            if (Test-Path $stdoutLog) { Get-Content $stdoutLog }
+            if (Test-Path $stderrLog) { Get-Content $stderrLog | ForEach-Object { Write-Host $_ } }
+          }
+          if (-not $finished) { exit 124 }
+          $proc.Refresh()
+          exit $proc.ExitCode
       - name: Run packaged stage switch E2E (b, c, d2) (Windows x64)
         id: smoke_stage
         if: ${{ always() && steps.pack.outcome == 'success' }}
-        shell: bash
+        shell: pwsh
         timeout-minutes: 15
         env:
           UNO2_E2E_EXECUTABLE_PATH: ${{ steps.pack.outputs.stage_exec }}
           UNO2_E2E_ONLY: b,c,d2
           UNO2_E2E_LOG_DIR: ${{ runner.temp }}\uno2-packaged-logs\stage
-        run: node scripts/uno2-switch-electron-e2e.mjs
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:UNO2_E2E_LOG_DIR" | Out-Null
+          $stdoutLog = Join-Path $env:UNO2_E2E_LOG_DIR "stdout.log"
+          $stderrLog = Join-Path $env:UNO2_E2E_LOG_DIR "stderr.log"
+          $proc = Start-Process -FilePath "node" -ArgumentList "scripts/uno2-switch-electron-e2e.mjs" -NoNewWindow -PassThru -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
+          try {
+            $finished = $proc.WaitForExit(660000)
+            if (-not $finished) {
+              Write-Error "Timed out waiting 11m for packaged stage switch E2E (Windows x64)"
+              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            }
+          } finally {
+            Get-CimInstance Win32_Process | Where-Object {
+              $_.CommandLine -match 'uno2e2e-|win-unpacked|broken-packaged-|apps[\\/]server[\\/]dist[\\/]bin\.mjs|apps[\\/]server2[\\/]dist[\\/]bin\.mjs'
+            } | ForEach-Object {
+              Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+            }
+            Start-Sleep -Milliseconds 500
+            if (Test-Path $stdoutLog) { Get-Content $stdoutLog }
+            if (Test-Path $stderrLog) { Get-Content $stderrLog | ForEach-Object { Write-Host $_ } }
+          }
+          if (-not $finished) { exit 124 }
+          $proc.Refresh()
+          exit $proc.ExitCode
       - name: Force-stop any leftover packaged E2E processes
         if: always()
         shell: pwsh

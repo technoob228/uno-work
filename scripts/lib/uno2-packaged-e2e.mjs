@@ -17,6 +17,268 @@ import {
 } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
 
+const syncSleepView = new Int32Array(new SharedArrayBuffer(4));
+
+function sleepSync(ms) {
+  Atomics.wait(syncSleepView, 0, 0, ms);
+}
+
+function sleepAsync(ms) {
+  return new Promise((resolveSleep) => {
+    setTimeout(resolveSleep, ms);
+  });
+}
+
+export function listAllProcesses() {
+  if (process.platform === "win32") {
+    try {
+      const output = execFileSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress",
+        ],
+        {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+          maxBuffer: 16 * 1024 * 1024,
+          timeout: 10_000,
+        },
+      ).trim();
+      if (!output) return [];
+      const parsed = JSON.parse(output);
+      const items = Array.isArray(parsed) ? parsed : [parsed];
+      return items
+        .filter((item) => item && typeof item.ProcessId === "number")
+        .map((item) => ({
+          pid: item.ProcessId,
+          ppid: typeof item.ParentProcessId === "number" ? item.ParentProcessId : 0,
+          args: typeof item.CommandLine === "string" ? item.CommandLine : "",
+        }));
+    } catch {
+      return [];
+    }
+  }
+  try {
+    const output = execFileSync("ps", ["-eo", "pid=,ppid=,args="], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 10_000,
+    });
+    const rows = [];
+    for (const line of output.split("\n")) {
+      const match = line.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/);
+      if (!match) continue;
+      rows.push({
+        pid: Number.parseInt(match[1], 10),
+        ppid: Number.parseInt(match[2], 10),
+        args: match[3],
+      });
+    }
+    return rows;
+  } catch {
+    return [];
+  }
+}
+
+export function listDescendantProcesses(rootPid) {
+  if (!Number.isInteger(rootPid) || rootPid <= 0) {
+    return [];
+  }
+  const all = listAllProcesses();
+  const childrenByPpid = new Map();
+  for (const row of all) {
+    let list = childrenByPpid.get(row.ppid);
+    if (!list) {
+      list = [];
+      childrenByPpid.set(row.ppid, list);
+    }
+    list.push(row);
+  }
+  const descendants = [];
+  const queue = [rootPid];
+  const seen = new Set([rootPid]);
+  while (queue.length > 0) {
+    const current = queue.shift();
+    const children = childrenByPpid.get(current) ?? [];
+    for (const child of children) {
+      if (seen.has(child.pid)) continue;
+      seen.add(child.pid);
+      descendants.push(child);
+      queue.push(child.pid);
+    }
+  }
+  return descendants;
+}
+
+export function inspectChildProcesses(electronPid) {
+  const descendants = listDescendantProcesses(electronPid);
+  const normalizeArgs = (args) => args.replaceAll("\\", "/");
+  const releaseServers = descendants.filter((proc) =>
+    normalizeArgs(proc.args).includes("apps/server/dist/bin.mjs"),
+  );
+  const uno2Servers = descendants.filter((proc) =>
+    normalizeArgs(proc.args).includes("apps/server2/dist/bin.mjs"),
+  );
+  const hotkeyHelpers = descendants.filter((proc) =>
+    normalizeArgs(proc.args).includes("uno-hotkey-helper"),
+  );
+  const renderers = descendants.filter((proc) => proc.args.includes("--type=renderer"));
+  return { descendants, releaseServers, uno2Servers, hotkeyHelpers, renderers };
+}
+
+export function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function forceKillProcessTree(rootPid) {
+  if (!Number.isInteger(rootPid) || rootPid <= 0) return;
+  if (process.platform === "win32") {
+    const descendants = listDescendantProcesses(rootPid).map((proc) => proc.pid);
+    try {
+      execFileSync("taskkill", ["/PID", String(rootPid), "/T", "/F"], {
+        stdio: "ignore",
+        timeout: 10_000,
+      });
+    } catch {
+      // Already exited.
+    }
+    for (const pid of descendants) {
+      if (!isPidAlive(pid)) continue;
+      try {
+        execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+          stdio: "ignore",
+          timeout: 10_000,
+        });
+      } catch {
+        // Already exited.
+      }
+    }
+    const deadline = Date.now() + 3_000;
+    while (Date.now() < deadline && [rootPid, ...descendants].some((pid) => isPidAlive(pid))) {
+      sleepSync(100);
+    }
+    return;
+  }
+  const pids = [...listDescendantProcesses(rootPid).map((proc) => proc.pid), rootPid];
+  for (const pid of pids) {
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+      // Already exited.
+    }
+  }
+  const deadline = Date.now() + 2_000;
+  while (Date.now() < deadline && pids.some((pid) => isPidAlive(pid))) {
+    sleepSync(100);
+  }
+  for (const pid of pids) {
+    if (!isPidAlive(pid)) continue;
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Already exited.
+    }
+  }
+}
+
+/**
+ * Sends SIGKILL immediately (never SIGTERM) to the main Electron process and
+ * every descendant so clean shutdown handlers (`will-quit`, `SIGTERM`) cannot
+ * run — reproducing a crash or forced termination.
+ */
+export function hardKillProcessTree(rootPid) {
+  if (!Number.isInteger(rootPid) || rootPid <= 0) return;
+  if (process.platform === "win32") {
+    forceKillProcessTree(rootPid);
+    return;
+  }
+  const pids = [rootPid, ...listDescendantProcesses(rootPid).map((proc) => proc.pid)];
+  for (const pid of pids) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Already exited.
+    }
+  }
+  const deadline = Date.now() + 3_000;
+  while (Date.now() < deadline && pids.some((pid) => isPidAlive(pid))) {
+    sleepSync(50);
+  }
+}
+
+/**
+ * Cleanly stops an Electron main process via SIGTERM (or WM_CLOSE on Windows)
+ * so `main.ts`'s shutdown handler clears `uno2-starting` and stops its backend
+ * child, escalating to `forceKillProcessTree` only if it fails to exit in time.
+ */
+export async function gracefulStopRelaunchedProcess(rootPid, activeRelaunchedPids) {
+  activeRelaunchedPids?.delete(rootPid);
+  if (!isPidAlive(rootPid)) return;
+  if (process.platform === "win32") {
+    const startedAt = Date.now();
+    const deadline = startedAt + 10_000;
+    while (Date.now() < deadline && isPidAlive(rootPid)) {
+      try {
+        execFileSync("taskkill", ["/PID", String(rootPid)], {
+          stdio: "ignore",
+          timeout: 5_000,
+        });
+      } catch {
+        // Window may not be ready yet or process already exited.
+      }
+      await sleepAsync(400);
+    }
+    const childDeadline = Date.now() + 2_000;
+    while (Date.now() < childDeadline && listDescendantProcesses(rootPid).length > 0) {
+      await sleepAsync(200);
+    }
+    if (isPidAlive(rootPid) || listDescendantProcesses(rootPid).length > 0) {
+      console.warn(
+        `[uno2-electron-e2e] gracefulStopRelaunchedProcess: pid=${rootPid} did not exit cleanly on WM_CLOSE after ${Date.now() - startedAt}ms; escalating to forceKillProcessTree`,
+      );
+      forceKillProcessTree(rootPid);
+    } else {
+      console.log(
+        `[uno2-electron-e2e] gracefulStopRelaunchedProcess: pid=${rootPid} exited cleanly on WM_CLOSE in ${Date.now() - startedAt}ms`,
+      );
+    }
+    return;
+  }
+  try {
+    process.kill(rootPid, "SIGTERM");
+  } catch {
+    return;
+  }
+  const deadline = Date.now() + 8_000;
+  while (Date.now() < deadline && isPidAlive(rootPid)) {
+    await sleepAsync(150);
+  }
+  if (isPidAlive(rootPid) || listDescendantProcesses(rootPid).length > 0) {
+    forceKillProcessTree(rootPid);
+  }
+}
+
+export function sweepOrphanedE2EProcesses(markers = ["uno2e2e-", "broken-packaged-"]) {
+  const selfPid = process.pid;
+  const all = listAllProcesses();
+  for (const proc of all) {
+    if (proc.pid === selfPid) continue;
+    const normalized = proc.args.replaceAll("\\", "/");
+    if (markers.some((m) => normalized.includes(m))) {
+      forceKillProcessTree(proc.pid);
+    }
+  }
+}
+
 function sha256Hex(buffer) {
   return createHash("sha256").update(buffer).digest("hex");
 }
@@ -77,7 +339,7 @@ export function createTempBrokenServer2AppRoot(repoRoot, tempRoot, { drainFd3 })
       ].join("\n")
     : [
         'console.error("E2E simulated server2 failure BEFORE reading fd 3");',
-        "process.exit(1);",
+        "setTimeout(() => process.exit(1), 400);",
         "",
       ].join("\n");
 
@@ -460,7 +722,7 @@ export function createBrokenServer2PackagedCopy({ tempRoot, layout, drainFd3 }) 
       ].join("\n")
     : [
         'console.error("E2E simulated server2 failure BEFORE reading fd 3");',
-        "process.exit(1);",
+        "setTimeout(() => process.exit(1), 400);",
         "",
       ].join("\n");
 
