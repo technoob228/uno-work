@@ -154,6 +154,7 @@ import {
   readSummonShortcutsConfig,
   writeSummonShortcutsConfig,
 } from "./summonShortcuts.ts";
+import { readRegisteredProjectRoots } from "./summonProjectRoot.ts";
 import {
   createSummonController,
   SUMMON_APP_COMMAND_RESULT_CHANNEL,
@@ -270,6 +271,7 @@ const SUMMON_NOTIFY_BOT_UPDATED_CHANNEL = "desktop:summon-notify-bot-updated";
 const SUMMON_CAPTURE_SCREEN_CHANNEL = "desktop:summon-capture-screen";
 const SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL = "desktop:summon-open-permission-settings";
 const SUMMON_GET_FRONTMOST_APP_CHANNEL = "desktop:summon-get-frontmost-app";
+const SUMMON_SET_PROJECT_ROOT_CHANNEL = "desktop:summon-set-project-root";
 const SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL = "desktop:summon-execute-computer-action";
 const SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL = "desktop:summon-cancel-computer-action";
 const SUMMON_SPEAK_CHANNEL = "desktop:summon-speak";
@@ -307,6 +309,11 @@ const DESKTOP_IDENTITY = resolveDesktopIdentity({
 });
 const BASE_DIR = DESKTOP_IDENTITY.baseDir;
 const STATE_DIR = Path.join(BASE_DIR, "userdata");
+const BACKEND_STATE_DB_PATH = Path.join(
+  BASE_DIR,
+  isDevelopment ? "dev" : "userdata",
+  "state.sqlite",
+);
 const DESKTOP_SETTINGS_PATH = Path.join(STATE_DIR, "desktop-settings.json");
 function resolveMainWindowTargetUrl(): string {
   const state = uno2Runtime.getState();
@@ -362,6 +369,7 @@ const uno2Runtime = createUno2RuntimeGate<SummonController>({
       isLocalBotsMode: () =>
         DESKTOP_FLAVOR === "stage" && Boolean(process.env.UNO_WORK_LOCAL_BOTS_URL?.trim()),
       disableGlobalHotkeys: isDevelopment && process.env.UNO_WORK_DEV_NO_GLOBAL_HOTKEYS === "1",
+      listRegisteredProjectRoots: () => readRegisteredProjectRoots(BACKEND_STATE_DB_PATH),
       log: (message, details) => console.info(message, details ?? {}),
     }),
   applyAutoplaySwitch: () => {
@@ -3004,6 +3012,13 @@ function registerIpcHandlers(): void {
     handleTrustedIpc(SUMMON_GET_FRONTMOST_APP_CHANNEL, async () => {
       const controller = uno2Runtime.getSummonController();
       return controller ? controller.getFrontmostApp() : null;
+    });
+
+    handleTrustedIpc(SUMMON_SET_PROJECT_ROOT_CHANNEL, async (event, rawProjectRoot: unknown) => {
+      const controller = uno2Runtime.getSummonController();
+      if (!controller) return null;
+      const projectRoot = typeof rawProjectRoot === "string" ? rawProjectRoot : null;
+      return controller.setProjectRoot(projectRoot, event.sender);
     });
 
     handleTrustedIpc(

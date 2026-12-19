@@ -32,7 +32,10 @@ import {
 import { refreshAccountQueries } from "../../account/unoAccount";
 import { useDevMode } from "../../devMode";
 import { isElectron } from "../../env";
+import { usePrimaryEnvironmentId } from "../../environments/primary";
 import { useDictation, isDictationSupported } from "../../hooks/useDictation";
+import { resolveBotProjectCwd } from "../../mediaCapture/rawMediaRuntime";
+import { selectEnvironmentState, useStore } from "../../store";
 import {
   holdWarmMicrophone,
   prewarmPcmCapture,
@@ -111,6 +114,7 @@ import { runSummonActionQueue, type SummonPendingAction } from "./SummonActions"
 import { deriveSummonSlotState, SummonSlot } from "./SummonSlot";
 import { pillCommandHandled, pillExactCommand, runPillCommand } from "./summonExactCommand";
 import { TextAction } from "./uno2Layout";
+import { useReportSummonProjectRoot } from "./useReportSummonProjectRoot";
 import { type ScreenCaptureSuccess, useSummonTurn } from "./useSummonTurn";
 
 const SPACE_PTT_ARM_DELAY_MS = 180;
@@ -228,6 +232,16 @@ export function SummonBar() {
   );
   const activeBotId = activeBot?.id ?? null;
   const memoryKey = activeBotId ?? QUICK_FALLBACK_MEMORY_KEY;
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const primaryProjectById = useStore(
+    (state) => selectEnvironmentState(state, primaryEnvironmentId).projectById,
+  );
+  const activeBotProjectRoot = useMemo(
+    () =>
+      resolveBotProjectCwd(activeBot, primaryEnvironmentId, Object.values(primaryProjectById)),
+    [activeBot, primaryEnvironmentId, primaryProjectById],
+  );
+  useReportSummonProjectRoot(summonBridge, activeBotProjectRoot);
 
   // Keep per-bot Quick Bar dialogue memory persisted across hide/reopen and restarts.
   useEffect(() => {

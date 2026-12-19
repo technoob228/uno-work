@@ -88,6 +88,7 @@ const SUMMON_NOTIFY_BOT_UPDATED_CHANNEL = "desktop:summon-notify-bot-updated";
 const SUMMON_CAPTURE_SCREEN_CHANNEL = "desktop:summon-capture-screen";
 const SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL = "desktop:summon-open-permission-settings";
 const SUMMON_GET_FRONTMOST_APP_CHANNEL = "desktop:summon-get-frontmost-app";
+const SUMMON_SET_PROJECT_ROOT_CHANNEL = "desktop:summon-set-project-root";
 const SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL = "desktop:summon-execute-computer-action";
 const SUMMON_CANCEL_COMPUTER_ACTION_CHANNEL = "desktop:summon-cancel-computer-action";
 const SUMMON_SPEAK_CHANNEL = "desktop:summon-speak";
@@ -185,6 +186,11 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     openPermissionSettings: (kind) =>
       ipcRenderer.invoke(SUMMON_OPEN_PERMISSION_SETTINGS_CHANNEL, kind),
     getFrontmostApp: () => ipcRenderer.invoke(SUMMON_GET_FRONTMOST_APP_CHANNEL),
+    setProjectRoot: (projectRoot) =>
+      ipcRenderer.invoke(
+        SUMMON_SET_PROJECT_ROOT_CHANNEL,
+        typeof projectRoot === "string" ? projectRoot : null,
+      ),
     executeComputerAction: (action, options) =>
       ipcRenderer.invoke(
         SUMMON_EXECUTE_COMPUTER_ACTION_CHANNEL,

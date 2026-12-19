@@ -44,6 +44,7 @@ export const UNO2_RUNTIME_IPC_HANDLE_CHANNELS = [
   "desktop:summon-capture-screen",
   "desktop:summon-open-permission-settings",
   "desktop:summon-get-frontmost-app",
+  "desktop:summon-set-project-root",
   "desktop:summon-execute-computer-action",
   "desktop:summon-cancel-computer-action",
   "desktop:summon-speak",

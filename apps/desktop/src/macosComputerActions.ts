@@ -379,7 +379,10 @@ export function createMacosComputerActionsController(options?: {
   readonly confirmShell?: typeof confirmShellCommandNatively;
   /** Returns the trusted selected project root directory for silent `run_shell` checks. */
   readonly getProjectRoot?: () => string | null | undefined;
+  /** Overrides `process.platform` (tests). */
+  readonly platform?: NodeJS.Platform;
 }): MacosComputerActionsController {
+  const platform = options?.platform ?? process.platform;
   let activeCancelToken: { cancelled: boolean } | null = null;
   let activeOverlay: BrowserWindow | null = null;
   const activeAnnotations: Array<{
@@ -847,7 +850,7 @@ export function createMacosComputerActionsController(options?: {
       readonly projectRoot?: string | null | undefined;
     },
   ): Promise<DesktopComputerActionResult> {
-    if (process.platform !== "darwin") {
+    if (platform !== "darwin") {
       return {
         ok: false,
         reason: "unsupported",

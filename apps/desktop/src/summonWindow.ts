@@ -52,6 +52,7 @@ import {
 import { createMacosHotkeyHelper, type NativeHotkeyStatus } from "./macosHotkeyHelper.ts";
 import type { SummonGestureCommand, SummonGestureDestination } from "./summonGesture.ts";
 import { createSummonHotkeyDriver } from "./summonHotkeyDriver.ts";
+import { verifyRegisteredProjectRoot } from "./summonProjectRoot.ts";
 import { createTtsVoiceService } from "./ttsVoiceService.ts";
 
 import {
@@ -105,6 +106,13 @@ export interface SummonControllerDeps {
   readonly isLocalBotsMode?: () => boolean;
   /** A test copy next to the person's apps: no global keys at all (their keys stay theirs). */
   readonly disableGlobalHotkeys?: boolean;
+  /**
+   * Lists the app's registered local project directories (`projection_projects.workspace_root`)
+   * so the main process verifies every selected project root before trusting it for `run_shell`.
+   */
+  readonly listRegisteredProjectRoots?: () => readonly string[];
+  /** Overrides the computer actions controller (tests). */
+  readonly createComputerActions?: typeof createMacosComputerActionsController;
   readonly log: (message: string, details?: Record<string, unknown>) => void;
 }
 
@@ -139,6 +147,14 @@ export interface SummonController {
   captureScreen: (mode?: DesktopSummonCaptureMode) => Promise<DesktopSummonCaptureResult>;
   openPermissionSettings: (kind: DesktopSummonPermissionKind) => Promise<boolean>;
   getFrontmostApp: () => Promise<DesktopFrontmostAppInfo | null>;
+  /**
+   * Updates the human-selected local project folder reported by either the Quick Bar
+   * or the main Uno Work window. Verified against disk and the app's registered project
+   * list before trusting; unrecognized senders or unverified folders fail closed.
+   */
+  setProjectRoot: (projectRoot: string | null, sender?: Electron.WebContents) => string | null;
+  /** Returns the currently active verified project root (pill selection, else main chat), or null. */
+  getProjectRoot: () => string | null;
   executeComputerAction: (
     action: DesktopComputerAction,
     options?: DesktopComputerActionOptions & {
@@ -260,7 +276,74 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
   let savedWindowPosition: Point | null = readSavedWindowPosition(positionFilePath);
   let ignoreMoveEventsUntil = 0;
   let savePosTimer: ReturnType<typeof setTimeout> | null = null;
-  const computerActions = createMacosComputerActionsController({ log: deps.log });
+  /** Verified selected project root reported by the Quick Bar window (`summonWindow`). */
+  let pillProjectRoot: string | null = null;
+  /** Verified selected project root reported by the main Uno Work window (`getMainWindow`). */
+  let mainProjectRoot: string | null = null;
+
+  function verifyProjectRoot(candidate: string | null | undefined): string | null {
+    return verifyRegisteredProjectRoot(candidate, {
+      registeredProjectRoots: deps.listRegisteredProjectRoots ?? (() => []),
+    });
+  }
+
+  function getSelectedProjectRoot(): string | null {
+    if (pillProjectRoot !== null) {
+      const verifiedPill = verifyProjectRoot(pillProjectRoot);
+      if (verifiedPill !== null) return verifiedPill;
+      pillProjectRoot = null;
+    }
+    const main = deps.getMainWindow();
+    if (!main || main.isDestroyed()) {
+      mainProjectRoot = null;
+      return null;
+    }
+    if (mainProjectRoot !== null) {
+      const verifiedMain = verifyProjectRoot(mainProjectRoot);
+      if (verifiedMain !== null) return verifiedMain;
+      mainProjectRoot = null;
+    }
+    return null;
+  }
+
+  function setProjectRoot(
+    rawProjectRoot: string | null,
+    sender?: Electron.WebContents,
+  ): string | null {
+    const isFromPill =
+      summonWindow !== null && !summonWindow.isDestroyed() && sender === summonWindow.webContents;
+    const main = deps.getMainWindow();
+    const isFromMain =
+      !isFromPill && main !== null && !main.isDestroyed() && sender === main.webContents;
+    if (!isFromPill && !isFromMain) {
+      deps.log("[desktop] ignoring setProjectRoot from unrecognized sender");
+      return null;
+    }
+
+    const assign = (next: string | null): string | null => {
+      if (isFromPill) pillProjectRoot = next;
+      else mainProjectRoot = next;
+      return next;
+    };
+
+    if (rawProjectRoot === null || rawProjectRoot.trim() === "") {
+      return assign(null);
+    }
+
+    const verified = verifyProjectRoot(rawProjectRoot);
+    if (!verified) {
+      deps.log("[desktop] rejected unverified projectRoot", {
+        source: isFromPill ? "pill" : "main",
+      });
+      return assign(null);
+    }
+    return assign(verified);
+  }
+
+  const computerActions = (deps.createComputerActions ?? createMacosComputerActionsController)({
+    log: deps.log,
+    getProjectRoot: getSelectedProjectRoot,
+  });
   /** Last real click / key in the pill (browser-process input, not page script). */
   let lastPillInputAt = 0;
   const latencySamples: number[] = [];
@@ -1192,6 +1275,7 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     return await computerActions.execute(action, {
       fallbackAppName: lastExternalApp?.appName,
       userConfirmed,
+      projectRoot: getSelectedProjectRoot(),
     });
   }
 
@@ -1291,6 +1375,8 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     nativeHotkeyHelper.dispose();
     ttsVoice.dispose();
     computerActions.dispose();
+    pillProjectRoot = null;
+    mainProjectRoot = null;
     if (summonWindow && !summonWindow.isDestroyed()) {
       summonWindow.destroy();
     }
@@ -1317,6 +1403,8 @@ export function createSummonController(deps: SummonControllerDeps): SummonContro
     captureScreen,
     openPermissionSettings,
     getFrontmostApp,
+    setProjectRoot,
+    getProjectRoot: getSelectedProjectRoot,
     executeComputerAction,
     cancelComputerAction,
     speak,
