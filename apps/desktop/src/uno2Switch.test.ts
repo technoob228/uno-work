@@ -1171,3 +1171,369 @@ describe("createUno2EligibilityChecker", () => {
     expect(probeBotsHealth).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("Uno 2.0 safe switch transitions (active chats, cold-start fallback, write/stop rollback, draft flush)", () => {
+  it("refuses immediate switch when chats are working, auto-switches after they finish, and supports cancel", async () => {
+    vi.useFakeTimers();
+    try {
+      const settingsPath = makeSettingsPath();
+      const sw = createUno2Switch(settingsPath);
+      const runtime = createUno2RuntimeGate({
+        switchController: sw,
+        createSummonController: () => ({
+          warmUp: vi.fn(),
+          onAppFocus: vi.fn(),
+          dispose: vi.fn(),
+        }),
+        applyAutoplaySwitch: vi.fn(),
+        setMediaPermissionHandlers: vi.fn(),
+        flushUnsavedDrafts: async () => undefined,
+        deferSummonWarmUpOnSwitch: true,
+      });
+
+      let activeChats = 2;
+      const stopBackend = vi.fn(async () => undefined);
+      const startBackend = vi.fn();
+      const reloadMainWindow = vi.fn();
+      const trafficBlockedLog: boolean[] = [];
+
+      const switcher = createUno2BackendSwitcher({
+        runtime,
+        eligibility: {
+          check: async () => true,
+          checkDetailed: async () => ({ eligible: true, transient: false }),
+          reset: vi.fn(),
+        },
+        isForceAllowed: () => false,
+        isSignedIn: () => true,
+        getAccountId: () => "user:42",
+        hasUno2Server: () => true,
+        getActiveWork: async () => ({ activeChats }),
+        stopBackendAndWaitForExit: stopBackend,
+        startBackend,
+        waitForBackendReady: async () => undefined,
+        setBackendTrafficBlocked: (blocked) => trafficBlockedLog.push(blocked),
+        reloadMainWindow,
+        notifySwitchChanged: vi.fn(),
+        activeWorkPollIntervalMs: 500,
+      });
+
+      // 1. Immediate enable blocked while 2 chats are working.
+      const blocked = await switcher.requestSwitch(true, { when: "immediate" });
+      expect(blocked).toEqual({
+        enabled: false,
+        switched: false,
+        blockedReason: "active-chats",
+        activeChats: 2,
+        waiting: false,
+        error: null,
+      });
+      expect(stopBackend).not.toHaveBeenCalled();
+
+      // 2. "Switch when they finish" enters waiting state and can be cancelled.
+      const waiting = await switcher.requestSwitch(true, { when: "wait" });
+      expect(waiting.waiting).toBe(true);
+      expect(switcher.getState().pendingSwitch).toEqual({ targetEnabled: true, activeChats: 2 });
+
+      switcher.cancelPendingSwitch();
+      expect(switcher.getState().pendingSwitch).toBeUndefined();
+      activeChats = 0;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(stopBackend).not.toHaveBeenCalled();
+      expect(runtime.isEnabled()).toBe(false);
+
+      // 3. Re-arm "Switch when they finish" with 2 active chats -> finishes -> auto-switches!
+      activeChats = 2;
+      const waitingAgain = await switcher.requestSwitch(true, { when: "wait" });
+      expect(waitingAgain.waiting).toBe(true);
+      activeChats = 1;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(switcher.getState().pendingSwitch).toEqual({ targetEnabled: true, activeChats: 1 });
+      expect(stopBackend).not.toHaveBeenCalled();
+
+      activeChats = 0;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(runtime.isEnabled()).toBe(true);
+      expect(stopBackend).toHaveBeenCalledTimes(1);
+      expect(startBackend).toHaveBeenCalledTimes(1);
+      expect(reloadMainWindow).toHaveBeenCalledTimes(1);
+      expect(trafficBlockedLog).toEqual([true, false]);
+
+      // 4. Reverse direction (2.0 -> classic) also blocks when chats are working and auto-switches when done.
+      activeChats = 1;
+      const blockedBack = await switcher.requestSwitch(false, { when: "immediate" });
+      expect(blockedBack).toEqual({
+        enabled: true,
+        switched: false,
+        blockedReason: "active-chats",
+        activeChats: 1,
+        waiting: false,
+        error: null,
+      });
+      const waitingBack = await switcher.requestSwitch(false, { when: "wait" });
+      expect(waitingBack.waiting).toBe(true);
+      activeChats = 0;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(runtime.isEnabled()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resets switch, persists reason, and starts classic server when server2 fails on cold start", async () => {
+    const settingsPath = makeSettingsPath();
+    const sw = createUno2Switch(settingsPath);
+    sw.setUno2Enabled(true);
+    const runtime = createUno2RuntimeGate({
+      switchController: sw,
+      createSummonController: () => ({
+        warmUp: vi.fn(),
+        onAppFocus: vi.fn(),
+        dispose: vi.fn(),
+      }),
+      applyAutoplaySwitch: vi.fn(),
+      setMediaPermissionHandlers: vi.fn(),
+      flushUnsavedDrafts: async () => undefined,
+      deferSummonWarmUpOnSwitch: true,
+    });
+
+    const events: string[] = [];
+    const switcher = createUno2BackendSwitcher({
+      runtime,
+      eligibility: {
+        check: async () => true,
+        checkDetailed: async () => ({ eligible: true, transient: false }),
+        reset: vi.fn(),
+      },
+      isForceAllowed: () => true,
+      isSignedIn: () => true,
+      getAccountId: () => "user:42",
+      hasUno2Server: () => true,
+      stopBackendAndWaitForExit: async () => {
+        events.push("backend:stop");
+      },
+      startBackend: () => {
+        events.push(`backend:start:${runtime.isEnabled() ? "server2" : "server"}`);
+      },
+      waitForBackendReady: async () => {
+        events.push("backend:waitReady");
+      },
+      reloadMainWindow: vi.fn(),
+      notifySwitchChanged: (enabled) => events.push(`notify:${enabled}`),
+    });
+
+    await switcher.handleColdStartFailure("backend exited before logging readiness (code=1)");
+
+    expect(runtime.isEnabled()).toBe(false);
+    expect(readUno2EnabledFromFile(settingsPath)).toBe(false);
+    expect(events).toEqual([
+      "backend:stop",
+      "backend:start:server",
+      "backend:waitReady",
+      "notify:false",
+    ]);
+    expect(switcher.getState().lastError).toContain("backend exited before logging readiness");
+    // Reason is persisted so the classic window sees it on fresh load.
+    expect(readUno2StateFromFile(settingsPath).lastFailureReason).toContain(
+      "backend exited before logging readiness",
+    );
+  });
+
+  it("rolls back to the previous server if writing settings throws after stopping the old server", async () => {
+    const settingsPath = makeSettingsPath();
+    const sw = createUno2Switch(settingsPath);
+    const runtime = createUno2RuntimeGate({
+      switchController: sw,
+      createSummonController: () => ({
+        warmUp: vi.fn(),
+        onAppFocus: vi.fn(),
+        dispose: vi.fn(),
+      }),
+      applyAutoplaySwitch: vi.fn(),
+      setMediaPermissionHandlers: vi.fn(),
+      flushUnsavedDrafts: async () => undefined,
+      deferSummonWarmUpOnSwitch: true,
+    });
+
+    const events: string[] = [];
+    const failingRuntime = {
+      ...runtime,
+      setEnabled: (value: boolean) => {
+        if (value) {
+          throw new Error("EACCES: cannot write desktop-settings.json");
+        }
+        return runtime.setEnabled(value);
+      },
+    };
+
+    const switcher = createUno2BackendSwitcher({
+      runtime: failingRuntime,
+      eligibility: {
+        check: async () => true,
+        checkDetailed: async () => ({ eligible: true, transient: false }),
+        reset: vi.fn(),
+      },
+      isForceAllowed: () => false,
+      isSignedIn: () => true,
+      getAccountId: () => "user:42",
+      hasUno2Server: () => true,
+      stopBackendAndWaitForExit: async () => {
+        events.push("backend:stop");
+      },
+      startBackend: () => {
+        events.push(`backend:start:${runtime.isEnabled() ? "server2" : "server"}`);
+      },
+      waitForBackendReady: async () => {
+        events.push("backend:waitReady");
+      },
+      reloadMainWindow: () => events.push("window:reload"),
+      notifySwitchChanged: (enabled) => events.push(`notify:${enabled}`),
+    });
+
+    const result = await switcher.requestSwitch(true);
+    expect(result.enabled).toBe(false);
+    expect(result.switched).toBe(false);
+    expect(result.blockedReason).toBe("error");
+    expect(result.error).toContain("EACCES");
+    expect(runtime.isEnabled()).toBe(false);
+    // Classic server was restarted after rollback!
+    expect(events).toEqual([
+      "backend:stop",
+      "backend:stop",
+      "backend:start:server",
+      "backend:waitReady",
+      "notify:false",
+      "window:reload",
+    ]);
+  });
+
+  it("never starts the new server if stopping the old server rejects (process still alive)", async () => {
+    const settingsPath = makeSettingsPath();
+    const sw = createUno2Switch(settingsPath);
+    const runtime = createUno2RuntimeGate({
+      switchController: sw,
+      createSummonController: () => ({
+        warmUp: vi.fn(),
+        onAppFocus: vi.fn(),
+        dispose: vi.fn(),
+      }),
+      applyAutoplaySwitch: vi.fn(),
+      setMediaPermissionHandlers: vi.fn(),
+      flushUnsavedDrafts: async () => undefined,
+      deferSummonWarmUpOnSwitch: true,
+    });
+
+    const startBackend = vi.fn();
+    const reloadMainWindow = vi.fn();
+
+    const switcher = createUno2BackendSwitcher({
+      runtime,
+      eligibility: {
+        check: async () => true,
+        checkDetailed: async () => ({ eligible: true, transient: false }),
+        reset: vi.fn(),
+      },
+      isForceAllowed: () => false,
+      isSignedIn: () => true,
+      getAccountId: () => "user:42",
+      hasUno2Server: () => true,
+      stopBackendAndWaitForExit: async () => {
+        throw new Error("Previous backend process did not exit after SIGTERM and SIGKILL.");
+      },
+      startBackend,
+      waitForBackendReady: async () => undefined,
+      reloadMainWindow,
+      notifySwitchChanged: vi.fn(),
+    });
+
+    const result = await switcher.requestSwitch(true);
+    expect(result.enabled).toBe(false);
+    expect(result.switched).toBe(false);
+    expect(result.blockedReason).toBe("error");
+    expect(result.error).toContain("did not exit");
+    expect(startBackend).not.toHaveBeenCalled();
+    expect(runtime.isEnabled()).toBe(false);
+    expect(reloadMainWindow).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays in Uno Work 2.0 and surfaces the reason when unsaved document flush fails or times out", async () => {
+    const settingsPath = makeSettingsPath();
+    const sw = createUno2Switch(settingsPath);
+    sw.setUno2Enabled(true);
+    const runtime = createUno2RuntimeGate({
+      switchController: sw,
+      createSummonController: () => ({
+        warmUp: vi.fn(),
+        onAppFocus: vi.fn(),
+        dispose: vi.fn(),
+      }),
+      applyAutoplaySwitch: vi.fn(),
+      setMediaPermissionHandlers: vi.fn(),
+      flushUnsavedDrafts: async () => undefined,
+      deferSummonWarmUpOnSwitch: true,
+    });
+
+    const stopBackend = vi.fn(async () => undefined);
+    const startBackend = vi.fn();
+    let flushResult = {
+      ok: false,
+      timedOut: false,
+      error: "An open document has an unresolved save conflict.",
+    };
+
+    const switcher = createUno2BackendSwitcher({
+      runtime,
+      eligibility: {
+        check: async () => true,
+        checkDetailed: async () => ({ eligible: true, transient: false }),
+        reset: vi.fn(),
+      },
+      isForceAllowed: () => false,
+      isSignedIn: () => true,
+      getAccountId: () => "user:42",
+      hasUno2Server: () => true,
+      flushUnsavedDraftsBeforeSwitch: async () => flushResult,
+      stopBackendAndWaitForExit: stopBackend,
+      startBackend,
+      waitForBackendReady: async () => undefined,
+      reloadMainWindow: vi.fn(),
+      notifySwitchChanged: vi.fn(),
+    });
+
+    const conflictResult = await switcher.requestSwitch(false);
+    expect(conflictResult).toEqual({
+      enabled: true,
+      switched: false,
+      blockedReason: "unsaved-drafts",
+      error: "An open document has an unresolved save conflict.",
+    });
+    expect(runtime.isEnabled()).toBe(true);
+    expect(stopBackend).not.toHaveBeenCalled();
+    expect(startBackend).not.toHaveBeenCalled();
+    expect(switcher.getState().lastError).toBe("An open document has an unresolved save conflict.");
+
+    // Timeout also stays in 2.0.
+    flushResult = {
+      ok: false,
+      timedOut: true,
+      error: "Timed out waiting for open documents to finish saving.",
+    };
+    const timeoutResult = await switcher.requestSwitch(false);
+    expect(timeoutResult.enabled).toBe(true);
+    expect(timeoutResult.blockedReason).toBe("unsaved-drafts");
+    expect(stopBackend).not.toHaveBeenCalled();
+
+    // Once flush succeeds, switch proceeds cleanly.
+    flushResult = { ok: true, timedOut: false, error: "" };
+    const okResult = await switcher.requestSwitch(false);
+    expect(okResult).toEqual({
+      enabled: false,
+      switched: true,
+      blockedReason: null,
+      error: null,
+    });
+    expect(runtime.isEnabled()).toBe(false);
+    expect(stopBackend).toHaveBeenCalledTimes(1);
+    expect(startBackend).toHaveBeenCalledTimes(1);
+  });
+});

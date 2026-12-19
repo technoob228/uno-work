@@ -128,6 +128,7 @@ export function writeDesktopSettings(settingsPath: string, settings: DesktopSett
         readonly uno2HasEverBeenEnabled?: unknown;
         readonly uno2FirstEnablePending?: unknown;
         readonly uno2EligibilityGrant?: unknown;
+        readonly uno2LastFailureReason?: unknown;
       };
       if (typeof parsed?.uno2Enabled === "boolean") {
         preservedUno2Fields.uno2Enabled = parsed.uno2Enabled;
@@ -144,6 +145,12 @@ export function writeDesktopSettings(settingsPath: string, settings: DesktopSett
         !Array.isArray(parsed?.uno2EligibilityGrant)
       ) {
         preservedUno2Fields.uno2EligibilityGrant = parsed.uno2EligibilityGrant;
+      }
+      if (
+        typeof parsed?.uno2LastFailureReason === "string" &&
+        parsed.uno2LastFailureReason.trim().length > 0
+      ) {
+        preservedUno2Fields.uno2LastFailureReason = parsed.uno2LastFailureReason;
       }
     }
   } catch {

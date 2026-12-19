@@ -1176,12 +1176,29 @@ export function ensureDocumentBufferLifecycle(): void {
     () => window.removeEventListener(FILE_PATH_CHANGED_EVENT, onFilePathChanged),
   );
 
-  // Electron before-quit IPC hook (if exposed by Track 1's desktop preload).
+  // Electron before-quit / mode-switch IPC hook (if exposed by desktop preload).
   const bridge = (window as unknown as { desktopBridge?: OptionalFlushDesktopBridge })
     .desktopBridge;
   if (typeof bridge?.onFlushUnsavedDrafts === "function") {
     const unsub = bridge.onFlushUnsavedDrafts(async () => {
-      await flushAllDocumentBuffers({ reason: "electron-before-quit", timeoutMs: 1_200 });
+      const flushed = await flushAllDocumentBuffers({
+        reason: "electron-before-quit",
+        timeoutMs: 4_000,
+      });
+      const remaining = Object.values(useDocumentBufferStore.getState().entries).filter(
+        (entry) =>
+          (entry.dirty || entry.hasPendingSnapshot || entry.status === "conflict") &&
+          entry.status !== "readonly" &&
+          !entry.truncated,
+      );
+      if (!flushed || remaining.length > 0) {
+        const firstReason =
+          remaining.find((entry) => entry.errorMessage)?.errorMessage ??
+          (remaining.some((entry) => entry.status === "conflict")
+            ? "An open document has an unresolved save conflict. Resolve it before switching."
+            : "Could not save all open documents. Save your changes and try again.");
+        throw new Error(firstReason);
+      }
     });
     if (typeof unsub === "function") lifecycleDisposers.push(unsub);
   }

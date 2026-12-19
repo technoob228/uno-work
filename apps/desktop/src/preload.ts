@@ -5,11 +5,16 @@ import {
   FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL,
   FLUSH_UNSAVED_DRAFTS_CHANNEL,
   UNO2_ACK_FIRST_ENABLE_CHANNEL,
+  UNO2_CANCEL_PENDING_SWITCH_CHANNEL,
   UNO2_CHANGED_CHANNEL,
   UNO2_GET_ELIGIBILITY_CHANNEL,
   UNO2_GET_ENABLED_CHANNEL,
   UNO2_GET_STATE_CHANNEL,
+  UNO2_PROBE_CLIENT_WORK_ACK_CHANNEL,
+  UNO2_PROBE_CLIENT_WORK_CHANNEL,
+  UNO2_REQUEST_SWITCH_CHANNEL,
   UNO2_SET_ENABLED_CHANNEL,
+  UNO2_STATE_CHANGED_CHANNEL,
 } from "./uno2Channels.ts";
 
 const PICK_FOLDER_CHANNEL = "desktop:pick-folder";
@@ -107,7 +112,7 @@ const SUMMON_APP_COMMAND_CHANNEL = "desktop:summon-app-command";
 const SUMMON_APP_COMMAND_RESULT_CHANNEL = "desktop:summon-app-command-result";
 const SSH_PASSWORD_PROMPT_CANCELLED_RESULT = "ssh-password-prompt-cancelled";
 
-const flushUnsavedDraftListeners = new Set<() => void | Promise<void>>();
+const flushUnsavedDraftListeners = new Set<() => unknown | Promise<unknown>>();
 ipcRenderer.on(FLUSH_UNSAVED_DRAFTS_CHANNEL, (_event, requestId: unknown) => {
   const id =
     typeof requestId === "string" && requestId.length > 0
@@ -121,14 +126,134 @@ ipcRenderer.on(FLUSH_UNSAVED_DRAFTS_CHANNEL, (_event, requestId: unknown) => {
         : null;
   if (!id) return;
   if (flushUnsavedDraftListeners.size === 0) {
-    ipcRenderer.send(FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL, id);
+    ipcRenderer.send(FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL, { requestId: id, ok: true });
     return;
   }
   const tasks = Array.from(flushUnsavedDraftListeners, (listener) =>
     Promise.resolve().then(() => listener()),
   );
-  void Promise.allSettled(tasks).finally(() => {
-    ipcRenderer.send(FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL, id);
+  void Promise.allSettled(tasks).then((results) => {
+    let ok = true;
+    let error: string | undefined;
+    for (const result of results) {
+      if (result.status === "rejected") {
+        ok = false;
+        error =
+          result.reason instanceof Error && result.reason.message.trim().length > 0
+            ? result.reason.message.trim()
+            : typeof result.reason === "string" && result.reason.trim().length > 0
+              ? result.reason.trim()
+              : "Could not save open documents.";
+        break;
+      }
+      if (result.value === false) {
+        ok = false;
+        error = "Could not save open documents.";
+        break;
+      }
+    }
+    ipcRenderer.send(
+      FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL,
+      ok ? { requestId: id, ok: true } : { requestId: id, ok: false, error },
+    );
+  });
+});
+
+const UNO2_QUEUED_MAX_AGE_MS = 12 * 60 * 60_000;
+
+function collectLocalStorageBusyThreadIds(localEnvironmentId: string | null): string[] {
+  const ids = new Set<string>();
+  const now = Date.now();
+  let outboxRaw: string | null = null;
+  let queuedRaw: string | null = null;
+  try {
+    outboxRaw = window.localStorage.getItem("uno.outbox.v1");
+    queuedRaw = window.localStorage.getItem("uno.queued-messages.v1");
+  } catch {
+    return [];
+  }
+  if (outboxRaw) {
+    try {
+      const parsed = JSON.parse(outboxRaw) as {
+        state?: { entries?: unknown };
+        entries?: unknown;
+      } | null;
+      const entries = parsed?.state?.entries ?? parsed?.entries;
+      if (Array.isArray(entries)) {
+        for (const rawEntry of entries) {
+          if (typeof rawEntry !== "object" || rawEntry === null) continue;
+          const entry = rawEntry as {
+            environmentId?: unknown;
+            threadId?: unknown;
+            status?: unknown;
+          };
+          if (entry.status !== "waiting" && entry.status !== "sending") continue;
+          if (
+            localEnvironmentId &&
+            typeof entry.environmentId === "string" &&
+            entry.environmentId !== localEnvironmentId
+          ) {
+            continue;
+          }
+          if (typeof entry.threadId === "string" && entry.threadId.length > 0) {
+            ids.add(entry.threadId);
+          }
+        }
+      }
+    } catch {
+      // ignore malformed storage
+    }
+  }
+  if (queuedRaw) {
+    try {
+      const parsed = JSON.parse(queuedRaw) as {
+        state?: { queuesByThreadKey?: unknown };
+        queuesByThreadKey?: unknown;
+      } | null;
+      const queues = parsed?.state?.queuesByThreadKey ?? parsed?.queuesByThreadKey;
+      if (typeof queues === "object" && queues !== null && !Array.isArray(queues)) {
+        for (const [threadKey, rawMessages] of Object.entries(queues as Record<string, unknown>)) {
+          if (!Array.isArray(rawMessages) || rawMessages.length === 0) continue;
+          const sep = threadKey.indexOf(":");
+          const envId = sep > 0 ? threadKey.slice(0, sep) : null;
+          const threadId = sep > 0 ? threadKey.slice(sep + 1) : threadKey;
+          if (!threadId) continue;
+          if (localEnvironmentId && envId && envId !== localEnvironmentId) continue;
+          const hasPending = rawMessages.some((rawMsg) => {
+            if (typeof rawMsg !== "object" || rawMsg === null) return false;
+            const msg = rawMsg as { hold?: unknown; createdAt?: unknown };
+            if (msg.hold === true) return false;
+            if (typeof msg.createdAt === "string") {
+              const createdAtMs = Date.parse(msg.createdAt);
+              if (Number.isFinite(createdAtMs) && now - createdAtMs >= UNO2_QUEUED_MAX_AGE_MS) {
+                return false;
+              }
+            }
+            return true;
+          });
+          if (hasPending) {
+            ids.add(threadId);
+          }
+        }
+      }
+    } catch {
+      // ignore malformed storage
+    }
+  }
+  return Array.from(ids);
+}
+
+ipcRenderer.on(UNO2_PROBE_CLIENT_WORK_CHANNEL, (_event, payload: unknown) => {
+  if (typeof payload !== "object" || payload === null) return;
+  const rec = payload as { requestId?: unknown; localEnvironmentId?: unknown };
+  if (typeof rec.requestId !== "string" || rec.requestId.length === 0) return;
+  const localEnvironmentId =
+    typeof rec.localEnvironmentId === "string" && rec.localEnvironmentId.length > 0
+      ? rec.localEnvironmentId
+      : null;
+  ipcRenderer.send(UNO2_PROBE_CLIENT_WORK_ACK_CHANNEL, {
+    requestId: rec.requestId,
+    busyThreadIds: collectLocalStorageBusyThreadIds(localEnvironmentId),
   });
 });
 
@@ -152,6 +277,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   uno2: {
     getEnabled: () => ipcRenderer.invoke(UNO2_GET_ENABLED_CHANNEL),
     setEnabled: (enabled) => ipcRenderer.invoke(UNO2_SET_ENABLED_CHANNEL, enabled),
+    requestSwitch: (enabled, options) =>
+      ipcRenderer.invoke(UNO2_REQUEST_SWITCH_CHANNEL, enabled, options),
+    cancelPendingSwitch: () => ipcRenderer.invoke(UNO2_CANCEL_PENDING_SWITCH_CHANNEL),
     getState: () => ipcRenderer.invoke(UNO2_GET_STATE_CHANNEL),
     getEligibility: () => ipcRenderer.invoke(UNO2_GET_ELIGIBILITY_CHANNEL),
     acknowledgeFirstEnable: () => ipcRenderer.invoke(UNO2_ACK_FIRST_ENABLE_CHANNEL),
@@ -162,6 +290,17 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.on(UNO2_CHANGED_CHANNEL, wrappedListener);
       return () => {
         ipcRenderer.removeListener(UNO2_CHANGED_CHANNEL, wrappedListener);
+      };
+    },
+    onStateChanged: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, state: unknown) => {
+        if (typeof state === "object" && state !== null) {
+          listener(state as Parameters<typeof listener>[0]);
+        }
+      };
+      ipcRenderer.on(UNO2_STATE_CHANGED_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(UNO2_STATE_CHANGED_CHANNEL, wrappedListener);
       };
     },
   },

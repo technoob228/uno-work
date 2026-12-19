@@ -13,7 +13,10 @@ import * as FS from "node:fs";
 import * as Path from "node:path";
 
 import type {
+  DesktopUno2PendingSwitch,
+  DesktopUno2SetEnabledOptions,
   DesktopUno2State,
+  DesktopUno2SwitchResult,
   DesktopUnoAccountRequest,
   DesktopUnoAccountStatus,
 } from "@t3tools/contracts";
@@ -29,26 +32,35 @@ import {
 import type { DesktopFlavor } from "./desktopFlavor.ts";
 import {
   UNO2_ACK_FIRST_ENABLE_CHANNEL,
+  UNO2_CANCEL_PENDING_SWITCH_CHANNEL,
   UNO2_CHANGED_CHANNEL,
   UNO2_GET_ELIGIBILITY_CHANNEL,
   UNO2_GET_ENABLED_CHANNEL,
   UNO2_GET_STATE_CHANNEL,
+  UNO2_REQUEST_SWITCH_CHANNEL,
   UNO2_SET_ENABLED_CHANNEL,
+  UNO2_STATE_CHANGED_CHANNEL,
 } from "./uno2Channels.ts";
 
 export const UNO2_ENABLED_SETTING_KEY = "uno2Enabled";
 export const UNO2_HAS_EVER_BEEN_ENABLED_KEY = "uno2HasEverBeenEnabled";
 export const UNO2_FIRST_ENABLE_PENDING_KEY = "uno2FirstEnablePending";
 export const UNO2_ELIGIBILITY_GRANT_KEY = "uno2EligibilityGrant";
+export const UNO2_LAST_FAILURE_REASON_KEY = "uno2LastFailureReason";
+export const UNO2_COLD_START_TIMEOUT_MS = 20_000;
+export const UNO2_ACTIVE_WORK_POLL_INTERVAL_MS = 1_500;
 
 export {
   UNO2_ACK_FIRST_ENABLE_CHANNEL,
+  UNO2_CANCEL_PENDING_SWITCH_CHANNEL,
   UNO2_CHANGED_CHANNEL,
   UNO2_ELIGIBILITY_TTL_MS,
   UNO2_GET_ELIGIBILITY_CHANNEL,
   UNO2_GET_ENABLED_CHANNEL,
   UNO2_GET_STATE_CHANNEL,
+  UNO2_REQUEST_SWITCH_CHANNEL,
   UNO2_SET_ENABLED_CHANNEL,
+  UNO2_STATE_CHANGED_CHANNEL,
 };
 
 export type Uno2EnabledListener = (enabled: boolean) => void;
@@ -64,6 +76,7 @@ export interface PersistedUno2State {
   readonly hasEverBeenEnabled: boolean;
   readonly firstEnablePending: boolean;
   readonly eligibilityGrant: PersistedUno2EligibilityGrant | null;
+  readonly lastFailureReason?: string | null;
 }
 
 export interface Uno2SwitchController {
@@ -71,6 +84,8 @@ export interface Uno2SwitchController {
   readonly setUno2Enabled: (value: boolean) => boolean;
   readonly getState: () => DesktopUno2State;
   readonly acknowledgeFirstEnable: () => void;
+  readonly getLastFailureReason: () => string | null;
+  readonly setLastFailureReason: (reason: string | null) => void;
   readonly getEligibilityGrant: () => PersistedUno2EligibilityGrant | null;
   readonly setEligibilityGrant: (grant: PersistedUno2EligibilityGrant | null) => void;
   readonly clearEligibilityGrant: () => void;
@@ -158,7 +173,16 @@ export function readUno2StateFromFile(settingsPath: string): PersistedUno2State 
     const hasEverBeenEnabled = parsed[UNO2_HAS_EVER_BEEN_ENABLED_KEY] === true || enabled;
     const firstEnablePending = parsed[UNO2_FIRST_ENABLE_PENDING_KEY] === true;
     const eligibilityGrant = parsePersistedUno2EligibilityGrant(parsed[UNO2_ELIGIBILITY_GRANT_KEY]);
-    return { enabled, hasEverBeenEnabled, firstEnablePending, eligibilityGrant };
+    const rawReason = parsed[UNO2_LAST_FAILURE_REASON_KEY];
+    const lastFailureReason =
+      typeof rawReason === "string" && rawReason.trim().length > 0 ? rawReason.trim() : null;
+    return {
+      enabled,
+      hasEverBeenEnabled,
+      firstEnablePending,
+      eligibilityGrant,
+      ...(lastFailureReason ? { lastFailureReason } : {}),
+    };
   } catch {
     return DEFAULT_PERSISTED_UNO2_STATE;
   }
@@ -192,6 +216,15 @@ export function writeUno2StateToFile(settingsPath: string, state: PersistedUno2S
   } else {
     delete next[UNO2_ELIGIBILITY_GRANT_KEY];
   }
+  const normalizedReason =
+    typeof state.lastFailureReason === "string" && state.lastFailureReason.trim().length > 0
+      ? state.lastFailureReason.trim()
+      : null;
+  if (normalizedReason) {
+    next[UNO2_LAST_FAILURE_REASON_KEY] = normalizedReason;
+  } else {
+    delete next[UNO2_LAST_FAILURE_REASON_KEY];
+  }
   const directory = Path.dirname(settingsPath);
   const tempPath = `${settingsPath}.uno2.${process.pid}.${Date.now()}.tmp`;
   FS.mkdirSync(directory, { recursive: true });
@@ -208,6 +241,7 @@ export function writeUno2EnabledToFile(settingsPath: string, enabled: boolean): 
     hasEverBeenEnabled: prev.hasEverBeenEnabled || nextEnabled,
     firstEnablePending: isFirstEnable ? true : prev.firstEnablePending,
     eligibilityGrant: prev.eligibilityGrant,
+    ...(prev.lastFailureReason ? { lastFailureReason: prev.lastFailureReason } : {}),
   });
 }
 
@@ -238,11 +272,35 @@ export function createUno2Switch(settingsPath: string): Uno2SwitchController {
     writeUno2StateToFile(settingsPath, state);
   };
 
+  const setLastFailureReason = (reason: string | null): void => {
+    const normalized =
+      typeof reason === "string" && reason.trim().length > 0 ? reason.trim() : null;
+    const current = state.lastFailureReason ?? null;
+    if (current === normalized) {
+      return;
+    }
+    const nextState: PersistedUno2State = normalized
+      ? { ...state, lastFailureReason: normalized }
+      : {
+          enabled: state.enabled,
+          hasEverBeenEnabled: state.hasEverBeenEnabled,
+          firstEnablePending: state.firstEnablePending,
+          eligibilityGrant: state.eligibilityGrant,
+        };
+    state = nextState;
+    try {
+      writeUno2StateToFile(settingsPath, nextState);
+    } catch {
+      // Best-effort persistence: keep the reason in memory even if disk write fails.
+    }
+  };
+
   return {
     isUno2Enabled: () => state.enabled,
     getState: () => ({
       enabled: state.enabled,
       firstEnablePending: state.firstEnablePending,
+      ...(state.lastFailureReason ? { lastError: state.lastFailureReason } : {}),
     }),
     setUno2Enabled: (value: boolean) => {
       const nextEnabled = Boolean(value);
@@ -252,6 +310,7 @@ export function createUno2Switch(settingsPath: string): Uno2SwitchController {
         hasEverBeenEnabled: state.hasEverBeenEnabled || nextEnabled,
         firstEnablePending: isFirstEnable ? true : state.firstEnablePending,
         eligibilityGrant: state.eligibilityGrant,
+        ...(state.lastFailureReason ? { lastFailureReason: state.lastFailureReason } : {}),
       };
       writeUno2StateToFile(settingsPath, nextState);
       const changed = nextState.enabled !== state.enabled;
@@ -266,6 +325,8 @@ export function createUno2Switch(settingsPath: string): Uno2SwitchController {
       state = { ...state, firstEnablePending: false };
       writeUno2StateToFile(settingsPath, state);
     },
+    getLastFailureReason: () => state.lastFailureReason ?? null,
+    setLastFailureReason,
     getEligibilityGrant: () => state.eligibilityGrant,
     setEligibilityGrant,
     clearEligibilityGrant: () => setEligibilityGrant(null),
@@ -714,6 +775,8 @@ export interface Uno2RuntimeGate<TSummon extends Uno2SummonLifecycle> {
   readonly setEnabled: (value: boolean) => boolean;
   readonly getState: () => DesktopUno2State;
   readonly acknowledgeFirstEnable: () => void;
+  readonly getLastFailureReason: () => string | null;
+  readonly setLastFailureReason: (reason: string | null) => void;
   readonly getEligibilityGrant: () => PersistedUno2EligibilityGrant | null;
   readonly setEligibilityGrant: (grant: PersistedUno2EligibilityGrant | null) => void;
   readonly clearEligibilityGrant: () => void;
@@ -792,6 +855,9 @@ export function createUno2RuntimeGate<TSummon extends Uno2SummonLifecycle>(
     setEnabled: (value: boolean) => deps.switchController.setUno2Enabled(value),
     getState: () => deps.switchController.getState(),
     acknowledgeFirstEnable: () => deps.switchController.acknowledgeFirstEnable(),
+    getLastFailureReason: () => deps.switchController.getLastFailureReason(),
+    setLastFailureReason: (reason: string | null) =>
+      deps.switchController.setLastFailureReason(reason),
     getEligibilityGrant: () => deps.switchController.getEligibilityGrant(),
     setEligibilityGrant: (grant: PersistedUno2EligibilityGrant | null) =>
       deps.switchController.setEligibilityGrant(grant),
@@ -842,6 +908,16 @@ export function createUno2RuntimeGate<TSummon extends Uno2SummonLifecycle>(
   };
 }
 
+export interface Uno2ActiveWorkSnapshot {
+  readonly activeChats: number;
+}
+
+export interface Uno2SwitchDraftFlushResult {
+  readonly ok: boolean;
+  readonly timedOut: boolean;
+  readonly error: string | null;
+}
+
 export interface Uno2BackendSwitcherDeps {
   readonly runtime: Pick<
     Uno2RuntimeGate<Uno2SummonLifecycle>,
@@ -852,7 +928,13 @@ export interface Uno2BackendSwitcherDeps {
     | "setEligibilityGrant"
     | "clearEligibilityGrant"
     | "hasValidEligibilityGrant"
-  >;
+  > &
+    Partial<
+      Pick<
+        Uno2RuntimeGate<Uno2SummonLifecycle>,
+        "getState" | "getLastFailureReason" | "setLastFailureReason"
+      >
+    >;
   readonly eligibility: Uno2EligibilityChecker;
   readonly isForceAllowed: () => boolean;
   readonly isSignedIn: () => boolean;
@@ -863,12 +945,32 @@ export interface Uno2BackendSwitcherDeps {
   readonly waitForBackendReady: () => Promise<void>;
   readonly reloadMainWindow: () => void;
   readonly notifySwitchChanged: (enabled: boolean) => void;
+  /** Checks active agent turns and unfinished outbound sends before switching. */
+  readonly getActiveWork?: (
+    clientBusyThreadIds?: ReadonlyArray<string>,
+  ) => Promise<Uno2ActiveWorkSnapshot>;
+  /** Flushes unsaved open document buffers in live 2.0 windows before stopping server2. */
+  readonly flushUnsavedDraftsBeforeSwitch?: () => Promise<Uno2SwitchDraftFlushResult>;
+  /** Tears down renderer connections / shows transition page right before stopping the server. */
+  readonly prepareWindowForSwitch?: (targetEnabled: boolean) => Promise<void> | void;
+  /** Blocks/unblocks renderer HTTP & WebSocket traffic to the local backend while swapping. */
+  readonly setBackendTrafficBlocked?: (blocked: boolean) => void;
+  /** Broadcasts rich transition state (pendingSwitch, switching, lastError) to live windows. */
+  readonly notifyStateChanged?: (state: DesktopUno2State) => void;
+  readonly activeWorkPollIntervalMs?: number;
   readonly now?: () => number;
   readonly log?: (message: string, details?: Record<string, unknown>) => void;
 }
 
 export interface Uno2BackendSwitcher {
+  readonly getState: () => DesktopUno2State;
   readonly setEnabled: (nextEnabled: boolean) => Promise<boolean>;
+  readonly requestSwitch: (
+    nextEnabled: boolean,
+    options?: DesktopUno2SetEnabledOptions,
+  ) => Promise<DesktopUno2SwitchResult>;
+  readonly cancelPendingSwitch: () => void;
+  readonly handleColdStartFailure: (reason: string) => Promise<void>;
   readonly reconcileBeforeStartup: () => boolean;
   readonly verifyAfterStartup: () => Promise<void>;
   readonly cancelPendingChecks: () => void;
@@ -878,35 +980,177 @@ export interface Uno2BackendSwitcher {
   }) => Promise<void>;
 }
 
+function formatErrorDetails(error: unknown): string {
+  if (error instanceof Error && error.message.trim().length > 0) {
+    return error.message.trim();
+  }
+  const text = String(error ?? "").trim();
+  return text.length > 0 ? text : "unknown error";
+}
+
 /**
  * Coordinates switching between the release server (`apps/server`) and the
  * isolated Uno Work 2.0 server (`apps/server2`) in the main process, enforcing
  * account-bound console eligibility (with 7-day grant expiry and generation
- * guards) and rolling back cleanly if `server2` fails to start.
+ * guards), protecting active agent chats and unsaved 2.0 documents, and rolling
+ * back cleanly if startup, settings persistence, or shutdown fails.
  */
 export function createUno2BackendSwitcher(deps: Uno2BackendSwitcherDeps): Uno2BackendSwitcher {
   let generation = 0;
-  let switchInFlight: Promise<boolean> | null = null;
+  let switchInFlight: Promise<DesktopUno2SwitchResult> | null = null;
+  let pendingSwitch: DesktopUno2PendingSwitch | null = null;
+  let pendingSwitchTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingSwitchGeneration = 0;
+  let switching = false;
+  let transientError: string | null = null;
   const nowFn = deps.now ?? (() => Date.now());
+  const pollIntervalMs = deps.activeWorkPollIntervalMs ?? UNO2_ACTIVE_WORK_POLL_INTERVAL_MS;
+
+  const buildState = (): DesktopUno2State => {
+    const base = deps.runtime.getState?.() ?? {
+      enabled: deps.runtime.isEnabled(),
+      firstEnablePending: false,
+    };
+    const lastError =
+      transientError ?? base.lastError ?? deps.runtime.getLastFailureReason?.() ?? null;
+    return {
+      enabled: base.enabled,
+      firstEnablePending: base.firstEnablePending,
+      ...(lastError ? { lastError } : {}),
+      ...(pendingSwitch ? { pendingSwitch } : {}),
+      ...(switching ? { switching: true } : {}),
+    };
+  };
+
+  const emitState = (): void => {
+    deps.notifyStateChanged?.(buildState());
+  };
+
+  const setFailureReason = (
+    reason: string | null,
+    options?: { readonly persist?: boolean },
+  ): void => {
+    transientError = reason;
+    if (options?.persist) {
+      deps.runtime.setLastFailureReason?.(reason);
+    } else if (reason === null) {
+      deps.runtime.setLastFailureReason?.(null);
+    }
+    emitState();
+  };
+
+  const clearPendingSwitchTimer = (): void => {
+    if (pendingSwitchTimer !== null) {
+      clearTimeout(pendingSwitchTimer);
+      pendingSwitchTimer = null;
+    }
+  };
+
+  const cancelPendingSwitch = (): void => {
+    pendingSwitchGeneration += 1;
+    clearPendingSwitchTimer();
+    const hadPending = pendingSwitch !== null;
+    pendingSwitch = null;
+    if (hadPending) {
+      emitState();
+    }
+  };
 
   const cancelPendingChecks = (): void => {
     generation += 1;
+    cancelPendingSwitch();
     deps.eligibility.reset();
   };
 
-  const performSwitch = async (nextEnabled: boolean): Promise<boolean> => {
+  const schedulePendingSwitchPoll = (targetEnabled: boolean, activeChats: number): void => {
+    pendingSwitchGeneration += 1;
+    const myPendingGen = pendingSwitchGeneration;
+    clearPendingSwitchTimer();
+    pendingSwitch = { targetEnabled, activeChats };
+    emitState();
+
+    const tick = async (): Promise<void> => {
+      if (myPendingGen !== pendingSwitchGeneration || pendingSwitch === null) {
+        return;
+      }
+      if (switchInFlight !== null) {
+        pendingSwitchTimer = setTimeout(() => {
+          void tick();
+        }, pollIntervalMs);
+        pendingSwitchTimer.unref?.();
+        return;
+      }
+
+      let currentActiveChats = 0;
+      try {
+        currentActiveChats = (await deps.getActiveWork?.())?.activeChats ?? 0;
+      } catch {
+        currentActiveChats = pendingSwitch.activeChats;
+      }
+
+      if (myPendingGen !== pendingSwitchGeneration || pendingSwitch === null) {
+        return;
+      }
+
+      if (currentActiveChats > 0) {
+        if (pendingSwitch.activeChats !== currentActiveChats) {
+          pendingSwitch = { targetEnabled, activeChats: currentActiveChats };
+          emitState();
+        }
+        pendingSwitchTimer = setTimeout(() => {
+          void tick();
+        }, pollIntervalMs);
+        pendingSwitchTimer.unref?.();
+        return;
+      }
+
+      // All active chats finished — clear waiting state and perform the switch.
+      // Pass when: "wait" so if a new chat starts before stop, we re-enter wait cleanly.
+      pendingSwitch = null;
+      clearPendingSwitchTimer();
+      emitState();
+      await enqueueSwitch(targetEnabled, { when: "wait" }, { force: false });
+    };
+
+    pendingSwitchTimer = setTimeout(() => {
+      void tick();
+    }, pollIntervalMs);
+    pendingSwitchTimer.unref?.();
+  };
+
+  const performSwitch = async (
+    nextEnabled: boolean,
+    options: DesktopUno2SetEnabledOptions | undefined,
+    internal: { readonly force: boolean },
+  ): Promise<DesktopUno2SwitchResult> => {
+    const startGeneration = generation;
+    const currentlyEnabled = deps.runtime.isEnabled();
+
+    if (!internal.force) {
+      setFailureReason(null);
+    }
+
     if (nextEnabled) {
-      const startGeneration = generation;
       const forceAllowed = deps.isForceAllowed();
       const startAccountId = forceAllowed ? null : deps.getAccountId();
 
       if (!deps.hasUno2Server()) {
         deps.log?.("[desktop] refusing Uno 2.0 enable: server2 bundle is missing");
-        return false;
+        return {
+          enabled: false,
+          switched: false,
+          blockedReason: "ineligible",
+          error: "Uno Work 2.0 server bundle is missing in this build.",
+        };
       }
       if (!forceAllowed && (!deps.isSignedIn() || !startAccountId)) {
         deps.log?.("[desktop] refusing Uno 2.0 enable: account is not signed in");
-        return false;
+        return {
+          enabled: false,
+          switched: false,
+          blockedReason: "ineligible",
+          error: null,
+        };
       }
 
       const result = await deps.eligibility.checkDetailed({ bypassCache: true });
@@ -916,20 +1160,86 @@ export function createUno2BackendSwitcher(deps: Uno2BackendSwitcherDeps): Uno2Ba
         (!forceAllowed && (!deps.isSignedIn() || deps.getAccountId() !== startAccountId))
       ) {
         deps.log?.("[desktop] aborting Uno 2.0 enable: account changed during eligibility check");
-        return false;
+        return {
+          enabled: false,
+          switched: false,
+          blockedReason: "ineligible",
+          error: null,
+        };
       }
       if (!result.eligible) {
         deps.log?.("[desktop] refusing Uno 2.0 enable: account is not eligible");
-        return false;
+        return {
+          enabled: false,
+          switched: false,
+          blockedReason: "ineligible",
+          error: null,
+        };
       }
       if (!forceAllowed && startAccountId) {
         deps.runtime.setEligibilityGrant(createUno2EligibilityGrant(startAccountId, nowFn()));
       }
       if (deps.runtime.isEnabled()) {
-        return true;
+        return { enabled: true, switched: false, blockedReason: null, error: null };
       }
 
-      await deps.stopBackendAndWaitForExit();
+      if (!internal.force && deps.getActiveWork) {
+        const work = await deps.getActiveWork(options?.clientBusyThreadIds);
+        if (work.activeChats > 0) {
+          if (options?.when === "wait") {
+            schedulePendingSwitchPoll(true, work.activeChats);
+            return {
+              enabled: false,
+              switched: false,
+              blockedReason: "active-chats",
+              activeChats: work.activeChats,
+              waiting: true,
+              error: null,
+            };
+          }
+          cancelPendingSwitch();
+          return {
+            enabled: false,
+            switched: false,
+            blockedReason: "active-chats",
+            activeChats: work.activeChats,
+            waiting: false,
+            error: null,
+          };
+        }
+      }
+
+      cancelPendingSwitch();
+      switching = true;
+      emitState();
+
+      deps.setBackendTrafficBlocked?.(true);
+      try {
+        await deps.prepareWindowForSwitch?.(true);
+      } catch {
+        // Best-effort window teardown; traffic blocker remains active.
+      }
+
+      try {
+        await deps.stopBackendAndWaitForExit();
+      } catch (error) {
+        const reason = `Could not stop classic Uno Work before switching: ${formatErrorDetails(error)}`;
+        deps.log?.("[desktop] aborting Uno 2.0 enable: failed to stop previous server", {
+          error: formatErrorDetails(error),
+        });
+        deps.setBackendTrafficBlocked?.(false);
+        switching = false;
+        setFailureReason(reason, { persist: false });
+        deps.notifySwitchChanged(false);
+        deps.reloadMainWindow();
+        return {
+          enabled: false,
+          switched: false,
+          blockedReason: "error",
+          error: reason,
+        };
+      }
+
       if (
         startGeneration !== generation ||
         (!forceAllowed && (!deps.isSignedIn() || deps.getAccountId() !== startAccountId))
@@ -937,25 +1247,55 @@ export function createUno2BackendSwitcher(deps: Uno2BackendSwitcherDeps): Uno2Ba
         deps.log?.("[desktop] aborting Uno 2.0 enable after backend stop: account changed");
         deps.startBackend();
         await deps.waitForBackendReady().catch(() => undefined);
+        deps.setBackendTrafficBlocked?.(false);
+        switching = false;
         deps.notifySwitchChanged(false);
-        return false;
+        emitState();
+        deps.reloadMainWindow();
+        return {
+          enabled: false,
+          switched: false,
+          blockedReason: "ineligible",
+          error: null,
+        };
       }
 
-      deps.runtime.setEnabled(true);
-      deps.startBackend();
       try {
+        deps.runtime.setEnabled(true);
+        deps.startBackend();
         await deps.waitForBackendReady();
       } catch (error) {
-        deps.log?.("[desktop] server2 failed to become ready; rolling back to classic server", {
-          error: error instanceof Error ? error.message : String(error),
+        const reason = `Uno Work 2.0 failed to start (${formatErrorDetails(error)}). Switched back to classic Uno Work.`;
+        deps.log?.("[desktop] server2 failed during switch; rolling back to classic server", {
+          error: formatErrorDetails(error),
         });
-        deps.runtime.setEnabled(false);
-        await deps.stopBackendAndWaitForExit();
+        if (deps.runtime.isEnabled()) {
+          try {
+            deps.runtime.setEnabled(false);
+          } catch (rollbackWriteError) {
+            deps.log?.("[desktop] failed to reset switch setting during rollback", {
+              error: formatErrorDetails(rollbackWriteError),
+            });
+          }
+        }
+        await deps.stopBackendAndWaitForExit().catch((stopError) => {
+          deps.log?.("[desktop] failed to stop server2 during rollback", {
+            error: formatErrorDetails(stopError),
+          });
+        });
         deps.startBackend();
         await deps.waitForBackendReady().catch(() => undefined);
+        deps.setBackendTrafficBlocked?.(false);
+        switching = false;
+        setFailureReason(reason, { persist: true });
         deps.notifySwitchChanged(false);
         deps.reloadMainWindow();
-        return false;
+        return {
+          enabled: false,
+          switched: false,
+          blockedReason: "error",
+          error: reason,
+        };
       }
 
       if (
@@ -963,43 +1303,182 @@ export function createUno2BackendSwitcher(deps: Uno2BackendSwitcherDeps): Uno2Ba
         (!forceAllowed && (!deps.isSignedIn() || deps.getAccountId() !== startAccountId))
       ) {
         deps.log?.("[desktop] rolling back Uno 2.0 after boot: account changed mid-switch");
-        deps.runtime.setEnabled(false);
-        await deps.stopBackendAndWaitForExit();
+        try {
+          deps.runtime.setEnabled(false);
+        } catch {
+          // Best-effort rollback write.
+        }
+        await deps.stopBackendAndWaitForExit().catch(() => undefined);
         deps.startBackend();
         await deps.waitForBackendReady().catch(() => undefined);
+        deps.setBackendTrafficBlocked?.(false);
+        switching = false;
         deps.notifySwitchChanged(false);
+        emitState();
         deps.reloadMainWindow();
-        return false;
+        return {
+          enabled: false,
+          switched: false,
+          blockedReason: "ineligible",
+          error: null,
+        };
       }
 
+      deps.runtime.setLastFailureReason?.(null);
+      transientError = null;
       deps.runtime.warmUpSummonIfEnabled();
+      deps.setBackendTrafficBlocked?.(false);
+      switching = false;
       deps.notifySwitchChanged(true);
+      emitState();
       deps.reloadMainWindow();
-      return true;
+      return { enabled: true, switched: true, blockedReason: null, error: null };
     }
 
-    if (!deps.runtime.isEnabled()) {
-      return false;
+    // Disabling Uno 2.0 (2.0 -> classic)
+    if (!currentlyEnabled) {
+      cancelPendingSwitch();
+      return { enabled: false, switched: false, blockedReason: null, error: null };
     }
+
+    if (!internal.force && deps.getActiveWork) {
+      const work = await deps.getActiveWork(options?.clientBusyThreadIds);
+      if (work.activeChats > 0) {
+        if (options?.when === "wait") {
+          schedulePendingSwitchPoll(false, work.activeChats);
+          return {
+            enabled: true,
+            switched: false,
+            blockedReason: "active-chats",
+            activeChats: work.activeChats,
+            waiting: true,
+            error: null,
+          };
+        }
+        cancelPendingSwitch();
+        return {
+          enabled: true,
+          switched: false,
+          blockedReason: "active-chats",
+          activeChats: work.activeChats,
+          waiting: false,
+          error: null,
+        };
+      }
+    }
+
+    if (deps.flushUnsavedDraftsBeforeSwitch) {
+      let flushResult: Uno2SwitchDraftFlushResult;
+      try {
+        flushResult = await deps.flushUnsavedDraftsBeforeSwitch();
+      } catch (error) {
+        flushResult = {
+          ok: false,
+          timedOut: false,
+          error: formatErrorDetails(error),
+        };
+      }
+      if (!flushResult.ok && !internal.force) {
+        const reason =
+          flushResult.error ??
+          (flushResult.timedOut
+            ? "Timed out waiting for open documents to save. Save your open documents and try again."
+            : "Could not save open documents. Save your changes and try again.");
+        deps.log?.(
+          "[desktop] aborting return to classic Uno Work: unsaved drafts failed to flush",
+          {
+            timedOut: flushResult.timedOut,
+            error: reason,
+          },
+        );
+        setFailureReason(reason, { persist: false });
+        return {
+          enabled: true,
+          switched: false,
+          blockedReason: "unsaved-drafts",
+          error: reason,
+        };
+      }
+    }
+
+    cancelPendingSwitch();
+    switching = true;
+    emitState();
+
     // Tear down Uno 2.0 runtime (summon, hotkeys, 2.0 IPC) before stopping server2.
-    deps.runtime.setEnabled(false);
-    await deps.stopBackendAndWaitForExit();
+    try {
+      deps.runtime.setEnabled(false);
+    } catch (error) {
+      const reason = `Could not save switch setting (${formatErrorDetails(error)}). Staying in Uno Work 2.0.`;
+      deps.log?.("[desktop] failed to persist Uno 2.0 disable setting; staying in 2.0", {
+        error: formatErrorDetails(error),
+      });
+      switching = false;
+      setFailureReason(reason, { persist: false });
+      return {
+        enabled: true,
+        switched: false,
+        blockedReason: "error",
+        error: reason,
+      };
+    }
+
+    deps.setBackendTrafficBlocked?.(true);
+    try {
+      await deps.prepareWindowForSwitch?.(false);
+    } catch {
+      // Best-effort window teardown; traffic blocker remains active.
+    }
+
+    try {
+      await deps.stopBackendAndWaitForExit();
+    } catch (error) {
+      const reason = `Could not stop Uno Work 2.0 server (${formatErrorDetails(error)}). Staying in Uno Work 2.0.`;
+      deps.log?.("[desktop] refusing to start classic server while server2 is still alive", {
+        error: formatErrorDetails(error),
+      });
+      try {
+        deps.runtime.setEnabled(true);
+        deps.runtime.warmUpSummonIfEnabled();
+      } catch {
+        // Best-effort restore.
+      }
+      deps.setBackendTrafficBlocked?.(false);
+      switching = false;
+      setFailureReason(reason, { persist: false });
+      deps.notifySwitchChanged(deps.runtime.isEnabled());
+      deps.reloadMainWindow();
+      return {
+        enabled: deps.runtime.isEnabled(),
+        switched: false,
+        blockedReason: "error",
+        error: reason,
+      };
+    }
+
     deps.startBackend();
     await deps.waitForBackendReady().catch((error) => {
       deps.log?.("[desktop] classic server readiness warning after disabling Uno 2.0", {
-        error: error instanceof Error ? error.message : String(error),
+        error: formatErrorDetails(error),
       });
     });
+    deps.setBackendTrafficBlocked?.(false);
+    switching = false;
     deps.notifySwitchChanged(false);
+    emitState();
     deps.reloadMainWindow();
-    return false;
+    return { enabled: false, switched: true, blockedReason: null, error: null };
   };
 
-  const setEnabled = (nextEnabled: boolean): Promise<boolean> => {
+  const enqueueSwitch = (
+    nextEnabled: boolean,
+    options: DesktopUno2SetEnabledOptions | undefined,
+    internal: { readonly force: boolean },
+  ): Promise<DesktopUno2SwitchResult> => {
     if (switchInFlight) {
-      return switchInFlight.then(() => setEnabled(nextEnabled));
+      return switchInFlight.then(() => enqueueSwitch(nextEnabled, options, internal));
     }
-    const job = performSwitch(nextEnabled).finally(() => {
+    const job = performSwitch(nextEnabled, options, internal).finally(() => {
       if (switchInFlight === job) {
         switchInFlight = null;
       }
@@ -1008,8 +1487,60 @@ export function createUno2BackendSwitcher(deps: Uno2BackendSwitcherDeps): Uno2Ba
     return job;
   };
 
+  const requestSwitch = (
+    nextEnabled: boolean,
+    options?: DesktopUno2SetEnabledOptions,
+  ): Promise<DesktopUno2SwitchResult> => enqueueSwitch(nextEnabled, options, { force: false });
+
+  const setEnabled = async (nextEnabled: boolean): Promise<boolean> => {
+    const result = await requestSwitch(nextEnabled);
+    return result.enabled;
+  };
+
+  const forceDisable = async (): Promise<void> => {
+    await enqueueSwitch(false, undefined, { force: true });
+  };
+
+  const handleColdStartFailure = async (reason: string): Promise<void> => {
+    cancelPendingChecks();
+    const message = reason.trim()
+      ? `Uno Work 2.0 failed to start (${reason.trim()}) and was switched back to classic Uno Work.`
+      : "Uno Work 2.0 failed to start and was switched back to classic Uno Work.";
+    deps.log?.("[desktop] Uno 2.0 cold start failed; resetting to classic server", { reason });
+    switching = true;
+    setFailureReason(message, { persist: true });
+
+    await deps.stopBackendAndWaitForExit().catch((error) => {
+      deps.log?.("[desktop] failed to stop crashed server2 during cold-start fallback", {
+        error: formatErrorDetails(error),
+      });
+    });
+    if (deps.runtime.isEnabled()) {
+      try {
+        deps.runtime.setEnabled(false);
+      } catch (error) {
+        deps.log?.("[desktop] failed to persist Uno 2.0 reset during cold-start fallback", {
+          error: formatErrorDetails(error),
+        });
+      }
+    }
+    deps.startBackend();
+    await deps.waitForBackendReady().catch((error) => {
+      deps.log?.("[desktop] classic server readiness warning during cold-start fallback", {
+        error: formatErrorDetails(error),
+      });
+    });
+    switching = false;
+    deps.notifySwitchChanged(false);
+    emitState();
+  };
+
   return {
+    getState: buildState,
     setEnabled,
+    requestSwitch,
+    cancelPendingSwitch,
+    handleColdStartFailure,
     cancelPendingChecks,
     reconcileBeforeStartup: () => {
       const forceAllowed = deps.isForceAllowed();
@@ -1057,12 +1588,12 @@ export function createUno2BackendSwitcher(deps: Uno2BackendSwitcherDeps): Uno2Ba
       const startAccountId = deps.getAccountId();
       if (!deps.isSignedIn() || !startAccountId) {
         deps.runtime.clearEligibilityGrant();
-        await setEnabled(false);
+        await forceDisable();
         return;
       }
       if (!deps.runtime.hasValidEligibilityGrant(startAccountId, nowFn())) {
         deps.runtime.clearEligibilityGrant();
-        await setEnabled(false);
+        await forceDisable();
         return;
       }
       const result = await deps.eligibility.checkDetailed({ bypassCache: true });
@@ -1076,7 +1607,7 @@ export function createUno2BackendSwitcher(deps: Uno2BackendSwitcherDeps): Uno2Ba
       if (result.explicitDenial || !result.transient) {
         deps.log?.("[desktop] resetting Uno 2.0 after startup: account is not eligible");
         deps.runtime.clearEligibilityGrant();
-        await setEnabled(false);
+        await forceDisable();
       }
     },
     handleAccountChanged: async (input) => {
@@ -1085,7 +1616,7 @@ export function createUno2BackendSwitcher(deps: Uno2BackendSwitcherDeps): Uno2Ba
         deps.runtime.clearEligibilityGrant();
         if (deps.runtime.isEnabled()) {
           deps.log?.("[desktop] resetting Uno 2.0 after account change/sign-out", input);
-          await setEnabled(false);
+          await forceDisable();
         } else {
           deps.notifySwitchChanged(false);
         }
@@ -1107,7 +1638,7 @@ export function createUno2BackendSwitcher(deps: Uno2BackendSwitcherDeps): Uno2Ba
       if (result.explicitDenial || !result.transient) {
         deps.log?.("[desktop] resetting Uno 2.0: signed-in account is not eligible");
         deps.runtime.clearEligibilityGrant();
-        await setEnabled(false);
+        await forceDisable();
       }
     },
   };

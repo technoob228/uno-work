@@ -14,6 +14,7 @@ import { FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL, FLUSH_UNSAVED_DRAFTS_CHANNEL } from "
 
 export { FLUSH_UNSAVED_DRAFTS_ACK_CHANNEL, FLUSH_UNSAVED_DRAFTS_CHANNEL };
 export const QUIT_DRAFT_FLUSH_TIMEOUT_MS = 1_500;
+export const SWITCH_DRAFT_FLUSH_TIMEOUT_MS = 5_000;
 
 export interface FlushableWebContents {
   readonly id: number;
@@ -47,11 +48,25 @@ export interface QuitDraftFlushResult {
   readonly acknowledgedWindows: number;
   readonly timedOut: boolean;
   readonly durationMs: number;
+  readonly failedWindows?: number;
+  readonly error?: string;
 }
 
-function parseAckRequestId(payload: unknown): string | null {
+export interface SwitchDraftFlushResult {
+  readonly ok: boolean;
+  readonly timedOut: boolean;
+  readonly error: string | null;
+}
+
+interface ParsedFlushAck {
+  readonly requestId: string;
+  readonly ok: boolean;
+  readonly error: string | null;
+}
+
+function parseAckPayload(payload: unknown): ParsedFlushAck | null {
   if (typeof payload === "string" && payload.length > 0) {
-    return payload;
+    return { requestId: payload, ok: true, error: null };
   }
   if (
     typeof payload === "object" &&
@@ -60,7 +75,11 @@ function parseAckRequestId(payload: unknown): string | null {
     typeof (payload as { requestId?: unknown }).requestId === "string" &&
     (payload as { requestId: string }).requestId.length > 0
   ) {
-    return (payload as { requestId: string }).requestId;
+    const rec = payload as { requestId: string; ok?: unknown; error?: unknown };
+    const ok = rec.ok !== false;
+    const error =
+      typeof rec.error === "string" && rec.error.trim().length > 0 ? rec.error.trim() : null;
+    return { requestId: rec.requestId, ok, error };
   }
   return null;
 }
@@ -93,6 +112,8 @@ export function flushWindowsBeforeQuit(input: {
   const pending = new Map<string, FlushableWebContents>();
   const destroyedCleanups: Array<() => void> = [];
   let acknowledgedWindows = 0;
+  let failedWindows = 0;
+  let firstError: string | null = null;
 
   return new Promise<QuitDraftFlushResult>((resolve) => {
     let settled = false;
@@ -114,17 +135,27 @@ export function flushWindowsBeforeQuit(input: {
         acknowledgedWindows,
         timedOut,
         durationMs: Math.max(0, now() - startedAt),
+        ...(failedWindows > 0
+          ? {
+              failedWindows,
+              ...(firstError ? { error: firstError } : {}),
+            }
+          : {}),
       });
     };
 
     const onAck = (event: FlushIpcEvent, payload: unknown) => {
       if (!input.isTrustedSender(event)) return;
-      const requestId = parseAckRequestId(payload);
-      if (!requestId) return;
-      const expectedContents = pending.get(requestId);
+      const ack = parseAckPayload(payload);
+      if (!ack) return;
+      const expectedContents = pending.get(ack.requestId);
       if (!expectedContents || expectedContents.id !== event.sender.id) return;
-      pending.delete(requestId);
+      pending.delete(ack.requestId);
       acknowledgedWindows += 1;
+      if (!ack.ok) {
+        failedWindows += 1;
+        firstError ??= ack.error ?? "Could not save open documents.";
+      }
       if (pending.size === 0) {
         finish(false);
       }
@@ -167,4 +198,38 @@ export function flushWindowsBeforeQuit(input: {
       finish(false);
     }
   });
+}
+
+/**
+ * Flushes unsaved open document buffers in live Uno Work 2.0 windows before
+ * stopping `server2` to return to classic mode. Rejecting or timing out keeps
+ * the user in 2.0 with an actionable error instead of discarding edits.
+ */
+export async function flushWindowsBeforeSwitch(input: {
+  readonly windows: ReadonlyArray<FlushableWindow>;
+  readonly ipcMain: FlushIpcMain;
+  readonly isTrustedSender: (event: FlushIpcEvent) => boolean;
+  readonly timeoutMs?: number;
+  readonly now?: () => number;
+}): Promise<SwitchDraftFlushResult> {
+  const result = await flushWindowsBeforeQuit({
+    ...input,
+    timeoutMs: input.timeoutMs ?? SWITCH_DRAFT_FLUSH_TIMEOUT_MS,
+  });
+  if (result.timedOut) {
+    return {
+      ok: false,
+      timedOut: true,
+      error:
+        "Timed out waiting for open documents to finish saving. Save your documents and try again.",
+    };
+  }
+  if ((result.failedWindows ?? 0) > 0) {
+    return {
+      ok: false,
+      timedOut: false,
+      error: result.error ?? "Could not save all open documents. Save your changes and try again.",
+    };
+  }
+  return { ok: true, timedOut: false, error: null };
 }
