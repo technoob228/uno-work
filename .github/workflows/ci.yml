@@ -238,6 +238,40 @@ jobs:
       - name: Uno Work 2.0 switch E2E (classic -> 2.0 -> classic)
         run: node scripts/uno2-switch-e2e.mjs
 
+  # Real Electron E2E for the Uno Work 2.0 desktop switch (scenarios a-g).
+  # Runs independently of `browser` and is not yet part of `Release gate`.
+  uno2_switch_electron_e2e:
+    name: Uno2 switch e2e (Electron)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+      - name: Cache Bun
+        uses: actions/cache@v5
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+      - run: bun install --frozen-lockfile
+      - name: Install Xvfb and Electron runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb
+          cd apps/web && bunx playwright install-deps chromium
+      - name: Build desktop (apps/desktop, apps/server, apps/server2)
+        run: bun run build:desktop
+      - name: Run Uno2 switch E2E on real Electron
+        timeout-minutes: 10
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" node scripts/uno2-switch-electron-e2e.mjs
+
   release_smoke:
     name: Release Smoke
     runs-on: ubuntu-24.04
