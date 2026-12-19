@@ -204,27 +204,24 @@ export function normalizeTextForSpeech(raw: string): string {
     /\(\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*\)/gi,
     "",
   );
-  text = text.replace(
-    /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
-    "",
-  );
-  text = text.replace(
-    /\(\s*(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}\s*\)/gi,
-    "",
-  );
+  text = text.replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "");
+  text = text.replace(/\(\s*(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}\s*\)/gi, "");
   text = text.replace(/\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/gi, "");
 
   // 8. ISO dates (YYYY-MM-DD) → natural spoken date in the reply language.
-  text = text.replace(/\b(20\d{2})-(\d{2})-(\d{2})\b/g, (_m, year: string, mon: string, day: string) => {
-    const mIdx = Number.parseInt(mon, 10);
-    const dNum = Number.parseInt(day, 10);
-    if (mIdx >= 1 && mIdx <= 12 && dNum >= 1 && dNum <= 31) {
-      return ru
-        ? `${dNum} ${RU_MONTHS_GENITIVE[mIdx]} ${year} года`
-        : `${EN_MONTHS[mIdx]} ${dNum}, ${year}`;
-    }
-    return `${day}.${mon}.${year}`;
-  });
+  text = text.replace(
+    /\b(20\d{2})-(\d{2})-(\d{2})\b/g,
+    (_m, year: string, mon: string, day: string) => {
+      const mIdx = Number.parseInt(mon, 10);
+      const dNum = Number.parseInt(day, 10);
+      if (mIdx >= 1 && mIdx <= 12 && dNum >= 1 && dNum <= 31) {
+        return ru
+          ? `${dNum} ${RU_MONTHS_GENITIVE[mIdx]} ${year} года`
+          : `${EN_MONTHS[mIdx]} ${dNum}, ${year}`;
+      }
+      return `${day}.${mon}.${year}`;
+    },
+  );
 
   // 9. Thousands-separated numbers (e.g. "12 450") → spoken words in RU so TTS never drops "тысяч",
   //    or comma-grouped in EN ("12,450").

@@ -197,7 +197,7 @@ try {
 
   await page.addInitScript(() => {
     window.desktopBridge = {
-      ...(window.desktopBridge ?? {}),
+      ...window.desktopBridge,
       uno2: {
         getEnabled: () => window.__e2eUno2GetEnabled(),
         getEligibility: () => window.__e2eUno2GetEligibility(),

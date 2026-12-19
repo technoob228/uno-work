@@ -164,10 +164,7 @@ import {
   isLiveFlushableWindow,
   QUIT_DRAFT_FLUSH_TIMEOUT_MS,
 } from "./quitDraftFlush.ts";
-import {
-  UNO2_RUNTIME_IPC_HANDLE_CHANNELS,
-  UNO2_RUNTIME_IPC_ON_CHANNELS,
-} from "./uno2Channels.ts";
+import { UNO2_RUNTIME_IPC_HANDLE_CHANNELS, UNO2_RUNTIME_IPC_ON_CHANNELS } from "./uno2Channels.ts";
 import {
   configureUno2Switch,
   createUno2BackendSwitcher,
@@ -2954,9 +2951,12 @@ function registerIpcHandlers(): void {
       });
     });
 
-    onTrustedIpc(SUMMON_APP_COMMAND_RESULT_CHANNEL, (event, requestId: unknown, result: unknown) => {
-      uno2Runtime.getActiveSummonController()?.resolveAppCommand(event.sender, requestId, result);
-    });
+    onTrustedIpc(
+      SUMMON_APP_COMMAND_RESULT_CHANNEL,
+      (event, requestId: unknown, result: unknown) => {
+        uno2Runtime.getActiveSummonController()?.resolveAppCommand(event.sender, requestId, result);
+      },
+    );
 
     handleTrustedIpc(SUMMON_CLEAR_ANNOTATIONS_CHANNEL, async () => {
       uno2Runtime.getActiveSummonController()?.clearAnnotations();

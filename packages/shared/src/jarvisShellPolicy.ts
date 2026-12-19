@@ -357,14 +357,12 @@ export function isSensitiveShellPath(arg: string, cwd?: string): boolean {
   if (a.includes("\0") || a.includes("$")) return true;
   if (SENSITIVE_NAME_RE.test(a)) return true;
   const slashified = a.replaceAll("\\", "/");
-  if (slashified.split("/").some((part) => part === ".." || (part.startsWith(".") && part !== "."))) {
+  if (
+    slashified.split("/").some((part) => part === ".." || (part.startsWith(".") && part !== "."))
+  ) {
     return true;
   }
-  if (
-    slashified === "~" ||
-    slashified.startsWith("~") ||
-    slashified.startsWith("/")
-  ) {
+  if (slashified === "~" || slashified.startsWith("~") || slashified.startsWith("/")) {
     if (cwd) {
       return resolveSafeProjectPath(a, cwd) === null;
     }
@@ -378,7 +376,9 @@ function isSafeGlobPattern(value: string): boolean {
   if (SENSITIVE_NAME_RE.test(value)) return false;
   const slashified = value.replaceAll("\\", "/");
   if (slashified.startsWith("/") || slashified.startsWith("~")) return false;
-  if (slashified.split("/").some((part) => part === ".." || (part.startsWith(".") && part !== "."))) {
+  if (
+    slashified.split("/").some((part) => part === ".." || (part.startsWith(".") && part !== "."))
+  ) {
     return false;
   }
   return true;
@@ -539,7 +539,12 @@ function isSingleChar(value: string): boolean {
 
 function isSafeGitRef(value: string): boolean {
   if (!value || value.length > 160 || !SAFE_GIT_REF_RE.test(value)) return false;
-  if (value.startsWith("-") || value.startsWith("/") || value.startsWith("~") || value.startsWith(".")) {
+  if (
+    value.startsWith("-") ||
+    value.startsWith("/") ||
+    value.startsWith("~") ||
+    value.startsWith(".")
+  ) {
     return false;
   }
   if (value === ".." || value.includes("../") || value.includes("/..")) return false;
@@ -1299,7 +1304,17 @@ function isReadOnlyFindSegment(args: readonly string[], cwd: string | undefined)
   if (paths.length > 5) return false;
   if (paths.length > 0 && !validateProjectPaths(paths, cwd, 1, 5)) return false;
 
-  const BOOL_PRIMARIES = new Set(["-not", "-and", "-or", "-a", "-o", "-empty", "-print", "-print0", "-depth"]);
+  const BOOL_PRIMARIES = new Set([
+    "-not",
+    "-and",
+    "-or",
+    "-a",
+    "-o",
+    "-empty",
+    "-print",
+    "-print0",
+    "-depth",
+  ]);
   while (i < args.length) {
     const token = args[i]!;
     if (token === "!" || BOOL_PRIMARIES.has(token)) {
@@ -1572,9 +1587,7 @@ function isReadOnlyShellSegment(
       );
     }
     case "ifconfig":
-      return (
-        args.length === 0 || (args.length === 1 && SAFE_IFACE_RE.test(args[0]!))
-      );
+      return args.length === 0 || (args.length === 1 && SAFE_IFACE_RE.test(args[0]!));
     case "sysctl": {
       const parsed = parseAllowedArgs(args, { boolFlags: new Set(["-n", "-a"]) }, cwd);
       if (!parsed) return false;
@@ -1589,10 +1602,7 @@ function isReadOnlyShellSegment(
       const parsed = parseAllowedArgs(args, PS_SCHEMA, cwd);
       if (!parsed) return false;
       if (parsed.positionals.length === 0) return true;
-      return (
-        parsed.positionals.length === 1 &&
-        /^[auxefw]+$/.test(parsed.positionals[0]!)
-      );
+      return parsed.positionals.length === 1 && /^[auxefw]+$/.test(parsed.positionals[0]!);
     }
     case "pgrep": {
       const parsed = parseAllowedArgs(args, PGREP_SCHEMA, cwd);
@@ -1699,11 +1709,7 @@ function isReadOnlyShellSegment(
     case "tr": {
       if (!readsStdin) return false;
       const parsed = parseAllowedArgs(args, TR_SCHEMA, cwd);
-      return (
-        parsed !== null &&
-        parsed.positionals.length >= 1 &&
-        parsed.positionals.length <= 2
-      );
+      return parsed !== null && parsed.positionals.length >= 1 && parsed.positionals.length <= 2;
     }
     case "grep":
     case "egrep":

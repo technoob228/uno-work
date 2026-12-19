@@ -15,6 +15,7 @@
     "apps/web/public/mockServiceWorker.js",
     "apps/web/public/skills",
     "apps/web/src/lib/vendor/qrcodegen.ts",
+    "apps/web2",
     "*.icon/**"
   ],
   "sortPackageJson": {},

@@ -671,7 +671,10 @@ export class UnoAccountService {
       readonly error?: string;
     }) => void,
   ): Promise<void> {
-    if (!this.uno2Enabled() || !isAllowedAccountRequest(input.method, input.path, { uno2Enabled: true })) {
+    if (
+      !this.uno2Enabled() ||
+      !isAllowedAccountRequest(input.method, input.path, { uno2Enabled: true })
+    ) {
       emit({ status: 403, error: "NOT_ALLOWED", done: true });
       return;
     }

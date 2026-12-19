@@ -240,9 +240,9 @@ describe("UnoAccountService", () => {
     expect(isAllowedAccountRequest("PATCH", "/api/v1/ai/sources/aisrc_123", uno2)).toBe(true);
     expect(isAllowedAccountRequest("DELETE", "/api/v1/ai/sources/aisrc_123", uno2)).toBe(true);
     expect(isAllowedAccountRequest("PUT", "/api/v1/ai/sources/policy", uno2)).toBe(true);
-    expect(
-      isAllowedAccountRequest("POST", "/api/v1/ai/sources/aisrc_123/report-quota", uno2),
-    ).toBe(true);
+    expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources/aisrc_123/report-quota", uno2)).toBe(
+      true,
+    );
     expect(isAllowedAccountRequest("GET", "/api/v1/ai/sources/token-vm", uno2)).toBe(true);
     expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources/token-vm", uno2)).toBe(true);
     expect(isAllowedAccountRequest("POST", "/api/v1/ai/sources/token-vm/session", uno2)).toBe(true);

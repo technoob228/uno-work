@@ -168,9 +168,7 @@ function readElevenLabsConfig(
   };
 }
 
-function createSystemVoiceSession(
-  onFinished?: () => void,
-): TtsProviderSession {
+function createSystemVoiceSession(onFinished?: () => void): TtsProviderSession {
   const queue: string[] = [];
   let child: ChildProcess.ChildProcess | null = null;
   let stopped = false;

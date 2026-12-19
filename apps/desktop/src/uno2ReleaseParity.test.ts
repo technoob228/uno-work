@@ -10,7 +10,11 @@ import {
   UNO2_RUNTIME_IPC_ON_CHANNELS,
   UNO2_SWITCH_IPC_HANDLE_CHANNELS,
 } from "./uno2Channels.ts";
-import { createUno2RuntimeGate, createUno2Switch, resolveDesktopBackendEntry } from "./uno2Switch.ts";
+import {
+  createUno2RuntimeGate,
+  createUno2Switch,
+  resolveDesktopBackendEntry,
+} from "./uno2Switch.ts";
 import {
   isAllowedAccountRequest,
   RELEASE_ALLOWED_ACCOUNT_ROUTES,
@@ -103,16 +107,21 @@ describe("Uno Work 2.0 release parity when switch is OFF", () => {
 
     // Isolate the unconditional part of registerIpcHandlers (outside syncUno2RuntimeIpcHandlers).
     const regStart = mainSrc.indexOf("function registerIpcHandlers(): void {");
-    const syncStart = mainSrc.indexOf("syncUno2RuntimeIpcHandlers = (enabled: boolean) => {", regStart);
-    const syncEnd = mainSrc.indexOf("syncUno2RuntimeIpcHandlers(uno2Runtime.isEnabled());", syncStart);
+    const syncStart = mainSrc.indexOf(
+      "syncUno2RuntimeIpcHandlers = (enabled: boolean) => {",
+      regStart,
+    );
+    const syncEnd = mainSrc.indexOf(
+      "syncUno2RuntimeIpcHandlers(uno2Runtime.isEnabled());",
+      syncStart,
+    );
     const regEnd = mainSrc.indexOf("function getIconOption()", syncEnd);
     expect(regStart).toBeGreaterThan(-1);
     expect(syncStart).toBeGreaterThan(regStart);
     expect(syncEnd).toBeGreaterThan(syncStart);
     expect(regEnd).toBeGreaterThan(syncEnd);
 
-    const unconditionalBody =
-      mainSrc.slice(regStart, syncStart) + mainSrc.slice(syncEnd, regEnd);
+    const unconditionalBody = mainSrc.slice(regStart, syncStart) + mainSrc.slice(syncEnd, regEnd);
     const gatedBody = mainSrc.slice(syncStart, syncEnd);
 
     const extractChannels = (source: string, fnName: string): string[] => {
@@ -232,7 +241,9 @@ describe("Uno Work 2.0 release parity when switch is OFF", () => {
     // The single exception: main-process eligibility probe reaches /api/v1/work/bots/health.
     const probeRes = await service.probeUno2BotsHealth();
     expect(probeRes).toEqual({ status: 200, body: { ok: true } });
-    expect(String(fetchSpy.mock.calls[1]?.[0])).toBe("https://console.test/api/v1/work/bots/health");
+    expect(String(fetchSpy.mock.calls[1]?.[0])).toBe(
+      "https://console.test/api/v1/work/bots/health",
+    );
   });
 
   it("spawns release server entry with zero Uno 2.0 child env overrides when switch is OFF", () => {
@@ -269,9 +280,15 @@ describe("Uno Work 2.0 release parity when switch is OFF", () => {
     // Static guard: both summonWindow and macosHotkeyHelper check `disposed` before handling status/events/registrations.
     expect(summonSrc).toContain("onStatus: (next) => {\n      if (disposed) return;");
     expect(summonSrc).toContain("onEvent: (ev) => {\n      if (disposed) return;");
-    expect(summonSrc).toContain("function applyRegistrations(nextConfig: DesktopSummonShortcutsConfig): void {\n    if (disposed) return;");
-    expect(helperSrc).toContain("function handleLine(line: string): void {\n    if (disposed) return;");
-    expect(helperSrc).toContain("function setStatus(next: NativeHotkeyStatus): void {\n    if (disposed) return;");
+    expect(summonSrc).toContain(
+      "function applyRegistrations(nextConfig: DesktopSummonShortcutsConfig): void {\n    if (disposed) return;",
+    );
+    expect(helperSrc).toContain(
+      "function handleLine(line: string): void {\n    if (disposed) return;",
+    );
+    expect(helperSrc).toContain(
+      "function setStatus(next: NativeHotkeyStatus): void {\n    if (disposed) return;",
+    );
 
     // Runtime guard: disposed helper ignores start/recheck/setShortcuts/requestPermission.
     const onStatus = vi.fn();
