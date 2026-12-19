@@ -45,6 +45,7 @@ import { Data, Effect, Option, Schema } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 
 import { deriveAgentThreadStatus } from "../agentThreads/logic.ts";
+import { ServerEnvironment } from "../environment/Services/ServerEnvironment.ts";
 import { authenticateOwnerSession, respondToAuthError } from "../manager/http.ts";
 import { redactOnboardingText } from "../onboarding/secretRedactor.ts";
 import { systemCommandOrigin } from "../orchestration/commandOrigin.ts";
@@ -315,17 +316,22 @@ export function buildBotThreadEvent(input: BuildBotThreadEventInput): BotThreadE
 
 /**
  * Canonical computer_id for this daemon:
- * - `computer:<boxId>` on cloud boxes
- * - `UNO_COMPUTER_ID` env var (trimmed) if set on a local Mac
- * - `"local"` otherwise (matching Handover X1/X4/X6).
+ * 1) `computer:<boxId>` on cloud boxes
+ * 2) `UNO_COMPUTER_ID` env var (trimmed) if set
+ * 3) `ServerEnvironment.getEnvironmentId` (trimmed) if available
+ * 4) `"local"` fallback (matching Handover X1/X4/X6).
  */
 export function daemonComputerId(
   boxId: number | null,
   env: Readonly<Record<string, string | undefined>> = process.env,
+  environmentId?: string | null,
 ): string {
   if (boxId !== null) return `computer:${boxId}`;
   const configured = env["UNO_COMPUTER_ID"]?.trim() ?? "";
-  return configured.length > 0 ? configured : "local";
+  if (configured.length > 0) return configured;
+  const envId = environmentId?.trim() ?? "";
+  if (envId.length > 0) return envId;
+  return "local";
 }
 
 /**
@@ -821,7 +827,12 @@ export const botHandedPullRouteLayer = HttpRouter.add(
       boxToken: currentSettings?.uno.boxToken ?? "",
     });
     const boxId = parseSettingsBoxId(currentSettings?.uno.boxId);
-    const computerId = daemonComputerId(boxId);
+    const serverEnv = Option.getOrNull(yield* Effect.serviceOption(ServerEnvironment));
+    const environmentId =
+      serverEnv === null
+        ? null
+        : yield* serverEnv.getEnvironmentId.pipe(Effect.orElseSucceed(() => null));
+    const computerId = daemonComputerId(boxId, process.env, environmentId);
     const host = yield* makeBotHandedHostLive;
     const result = yield* pullBotHandedReplies({
       host,

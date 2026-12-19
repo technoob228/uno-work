@@ -44,6 +44,7 @@ import * as nodePath from "node:path";
 import { readReports, reportOfThread } from "../../sites/reports.ts";
 
 import { ServerConfig } from "../../config.ts";
+import { ServerEnvironment } from "../../environment/Services/ServerEnvironment.ts";
 import { systemCommandOrigin } from "../../orchestration/commandOrigin.ts";
 import {
   HANDED_READY_UNCLAIMED_MS,
@@ -209,6 +210,7 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
     // Chats on other computers of the account (assistants D): polled there.
     const remoteComputers = yield* remoteComputersOption;
     const serverConfig = Option.getOrNull(yield* Effect.serviceOption(ServerConfig));
+    const serverEnvironment = Option.getOrNull(yield* Effect.serviceOption(ServerEnvironment));
     const serverSettings = Option.getOrNull(yield* Effect.serviceOption(ServerSettingsService));
     const file = serverConfig === null ? null : stateFile(serverConfig.stateDir);
     const botHandedHost = makeBotHandedHost({ engine, projections });
@@ -228,11 +230,15 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
     );
 
     const readBotConsoleIdentity = Effect.gen(function* () {
+      const environmentId =
+        serverEnvironment === null
+          ? null
+          : yield* serverEnvironment.getEnvironmentId.pipe(Effect.orElseSucceed(() => null));
       if (serverSettings === null) {
         return {
           token: "",
           boxId: null as number | null,
-          computerId: daemonComputerId(null, options?.env),
+          computerId: daemonComputerId(null, options?.env, environmentId),
         };
       }
       const current = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
@@ -241,7 +247,11 @@ export const makeAssistantPush = (options?: AssistantPushOptions) =>
         boxToken: current?.uno.boxToken ?? "",
       });
       const boxId = parseSettingsBoxId(current?.uno.boxId);
-      return { token: credential.key, boxId, computerId: daemonComputerId(boxId, options?.env) };
+      return {
+        token: credential.key,
+        boxId,
+        computerId: daemonComputerId(boxId, options?.env, environmentId),
+      };
     });
 
     const projectNameOf = (projectId: ProjectId | null | undefined) =>

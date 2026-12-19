@@ -7,6 +7,7 @@ import {
   botHandlerThreadId,
   BotThreadEventType,
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
@@ -26,6 +27,7 @@ import {
 import { Effect, Layer, Option, Queue, Schema, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 
+import { ServerEnvironment } from "../environment/Services/ServerEnvironment.ts";
 import { makeAssistantPush } from "../manager/Layers/AssistantPush.ts";
 import { ManagerSlackService } from "../manager/Layers/SlackConnector.ts";
 import { ManagerTelegramService } from "../manager/Layers/TelegramConnector.ts";
@@ -407,13 +409,62 @@ describe("X5 · Bot 2.0 handler in decider.ts & contracts", () => {
     );
     expect(okUi._tag).toBe("Success");
 
-    // Non-bot / wrong-bot handler rejected.
+    // Non-bot / wrong-bot / missing-botId origin rejected.
     const noBotRm = makeReadModel([makeReadModelThread(THREAD_ID, { handler: null })]);
     const noBotExit = await Effect.runPromiseExit(
       decideOrchestrationCommand({ command: turnCmd, readModel: noBotRm, origin: botOrigin }),
     );
     expect(noBotExit._tag).toBe("Failure");
     expect(String(noBotExit)).toContain("not_thread_handler");
+
+    const missingBotIdOrigin = systemCommandOrigin("bot-handed", "no-bot-prefix");
+    const missingBotIdExit = await Effect.runPromiseExit(
+      decideOrchestrationCommand({
+        command: turnCmd,
+        readModel: validRm,
+        origin: missingBotIdOrigin,
+      }),
+    );
+    expect(missingBotIdExit._tag).toBe("Failure");
+    expect(String(missingBotIdExit)).toContain("not_thread_handler");
+
+    // Release (`handler: null`) via bot-handed origin requires matching botId.
+    const releaseCmd: OrchestrationCommand = {
+      type: "thread.handler.set",
+      commandId: CommandId.make("cmd-bot-release-check"),
+      threadId: THREAD_ID,
+      handler: null,
+      reason: "bot-released",
+      createdAt: T2,
+    };
+    const wrongBotRelease = await Effect.runPromiseExit(
+      decideOrchestrationCommand({
+        command: releaseCmd,
+        readModel: validRm,
+        origin: systemCommandOrigin("bot-handed", `bot:${OTHER_BOT_ID}`),
+      }),
+    );
+    expect(wrongBotRelease._tag).toBe("Failure");
+    expect(String(wrongBotRelease)).toContain("not_your_handled_chat");
+
+    const missingBotRelease = await Effect.runPromiseExit(
+      decideOrchestrationCommand({
+        command: releaseCmd,
+        readModel: validRm,
+        origin: missingBotIdOrigin,
+      }),
+    );
+    expect(missingBotRelease._tag).toBe("Failure");
+    expect(String(missingBotRelease)).toContain("not_your_handled_chat");
+
+    const ownBotRelease = await Effect.runPromiseExit(
+      decideOrchestrationCommand({
+        command: releaseCmd,
+        readModel: validRm,
+        origin: botOrigin,
+      }),
+    );
+    expect(ownBotRelease._tag).toBe("Success");
 
     // pausedByHuman rejected for both turn.start and user-input.respond.
     const pausedRm = makeReadModel([
@@ -483,11 +534,18 @@ describe("X5 · Bot 2.0 handler in decider.ts & contracts", () => {
     expect(String(approvalRespondExit)).toContain("approval_human_only");
   });
 
-  it("supports human_resumed in BotThreadEventType and canonical daemonComputerId", () => {
+  it("supports human_resumed in BotThreadEventType and canonical daemonComputerId priority", () => {
     expect(Schema.decodeUnknownSync(BotThreadEventType)("human_resumed")).toBe("human_resumed");
-    expect(daemonComputerId(395, { UNO_COMPUTER_ID: "ignored" })).toBe("computer:395");
-    expect(daemonComputerId(null, { UNO_COMPUTER_ID: "  connect:42  " })).toBe("connect:42");
-    expect(daemonComputerId(null, { UNO_COMPUTER_ID: "   " })).toBe("local");
+    expect(daemonComputerId(395, { UNO_COMPUTER_ID: "ignored" }, "env_mac_1")).toBe("computer:395");
+    expect(daemonComputerId(null, { UNO_COMPUTER_ID: "  connect:42  " }, "env_mac_1")).toBe(
+      "connect:42",
+    );
+    expect(daemonComputerId(null, {}, "  env_mac_desktop_7  ")).toBe("env_mac_desktop_7");
+    expect(daemonComputerId(null, { UNO_COMPUTER_ID: "   " }, "env_mac_desktop_7")).toBe(
+      "env_mac_desktop_7",
+    );
+    expect(daemonComputerId(null, { UNO_COMPUTER_ID: "   " }, "   ")).toBe("local");
+    expect(daemonComputerId(null, {}, null)).toBe("local");
     expect(daemonComputerId(null, {})).toBe("local");
   });
 });
@@ -1331,6 +1389,9 @@ describe("X5 · AssistantPush end-to-end Bot 2.0 event loop", () => {
                 uno: { apiKey: "uno_usr_mac", boxToken: "", boxId: null },
               }),
             } as never),
+            Layer.succeed(ServerEnvironment, {
+              getEnvironmentId: Effect.succeed(EnvironmentId.make("env-mac-live-99")),
+            } as never),
           );
 
           yield* makeAssistantPush({
@@ -1366,7 +1427,7 @@ describe("X5 · AssistantPush end-to-end Bot 2.0 event loop", () => {
           });
 
           expect(polledUrls[0]).toBe(
-            "http://console.test/api/v1/work/bots/threads/pending-replies?computer_id=local",
+            "http://console.test/api/v1/work/bots/threads/pending-replies?computer_id=env-mac-live-99",
           );
           expect(dispatched).toHaveLength(1);
           expect(dispatched[0]).toMatchObject({

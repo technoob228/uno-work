@@ -25,6 +25,7 @@ import {
 } from "./commandInvariants.ts";
 import { projectEvent } from "./projector.ts";
 import {
+  canReleaseThreadHandler,
   forbidBotHandedApproval,
   handlerGoneCall,
   pausedBotHandlerPayload,
@@ -1335,12 +1336,8 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         // Idempotent: nobody handles it.
         if (current === null) return [];
         // The person takes it back; the handler may give it back; the daemon
-        // clears it when the handler is gone. No other agent.
-        if (
-          !isHumanOrigin(origin) &&
-          origin?.kind !== "system" &&
-          !(origin?.kind === "agent" && origin.threadId === current.threadId)
-        ) {
+        // clears it when the handler is gone. No other agent or foreign bot.
+        if (!canReleaseThreadHandler({ origin, isHuman: isHumanOrigin(origin), current })) {
           return yield* new OrchestrationCommandInvariantError({
             commandType: command.type,
             detail: `not_your_handled_chat: Only the person or the chat's handler can take thread '${command.threadId}' back.`,

@@ -412,10 +412,26 @@ export function isBotHandedOrigin(origin: OrchestrationCommandOrigin | undefined
   return origin?.kind === "system" && origin.component === "bot-handed";
 }
 
-function botIdFromOrigin(origin: OrchestrationCommandOrigin | undefined): string | null {
+export function botIdFromOrigin(origin: OrchestrationCommandOrigin | undefined): string | null {
   if (!isBotHandedOrigin(origin) || origin?.kind !== "system") return null;
   const match = /^bot:(\S+)/.exec(origin.reason?.trim() ?? "");
   return match?.[1] ?? null;
+}
+
+/** Whether `origin` is allowed to clear (`handler: null`) the current thread handler. */
+export function canReleaseThreadHandler(input: {
+  readonly origin: OrchestrationCommandOrigin | undefined;
+  readonly isHuman: boolean;
+  readonly current: ThreadHandler;
+}): boolean {
+  const { origin, isHuman, current } = input;
+  if (isHuman) return true;
+  if (isBotHandedOrigin(origin)) {
+    const originBotId = botIdFromOrigin(origin);
+    return current.kind === "bot" && originBotId !== null && originBotId === current.botId;
+  }
+  if (origin?.kind === "system") return true;
+  return origin?.kind === "agent" && origin.threadId === current.threadId;
 }
 
 /**
@@ -441,7 +457,8 @@ export function botHandedInvariantFailure(input: {
   if (
     handler === null ||
     handler.kind !== "bot" ||
-    (originBotId !== null && handler.botId !== originBotId)
+    originBotId === null ||
+    handler.botId !== originBotId
   ) {
     return `not_thread_handler: Thread '${thread.id}' is not actively handled by this bot.`;
   }
