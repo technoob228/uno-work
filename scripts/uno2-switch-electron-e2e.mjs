@@ -27,7 +27,7 @@
  *   node scripts/uno2-switch-electron-e2e.mjs
  */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createCipheriv, randomBytes, randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -109,7 +109,7 @@ const SWITCH_TIMEOUT_MS = 45_000;
 const activeApps = new Set();
 const tempDirsToClean = new Set();
 
-function dumpFailureDiagnostics(label, handles, workspace) {
+async function dumpFailureDiagnostics(label, handles, workspace, extra = {}) {
   for (const [index, handle] of handles.entries()) {
     if (!handle) continue;
     const proc = handle.electronApp.process();
@@ -121,8 +121,32 @@ function dumpFailureDiagnostics(label, handles, workspace) {
         return "<error>";
       }
     });
+    let mainEval = null;
+    try {
+      mainEval = await Promise.race([
+        handle.electronApp.evaluate(({ app, BrowserWindow }) => ({
+          alive: true,
+          ready: app.isReady(),
+          windowCount: BrowserWindow.getAllWindows().length,
+        })),
+        sleep(3_000).then(() => ({ alive: false, reason: "evaluate-timeout-3s" })),
+      ]);
+    } catch (evalErr) {
+      mainEval = {
+        alive: false,
+        error: evalErr instanceof Error ? evalErr.message : String(evalErr),
+      };
+    }
+    let wchan = "";
+    if (process.platform === "linux" && isPidAlive(handle.pid)) {
+      try {
+        wchan = readFileSync(`/proc/${handle.pid}/wchan`, "utf8").trim();
+      } catch {
+        // ignore
+      }
+    }
     console.error(
-      `\n[${label}] Launch #${index + 1} state: pid=${handle.pid} exitCode=${proc.exitCode} signal=${proc.signalCode} windows=${JSON.stringify(windowUrls)} releaseServers=${procs.releaseServers.length} uno2Servers=${procs.uno2Servers.length} descendants=${procs.descendants.length}`,
+      `\n[${label}] Launch #${index + 1} state: pid=${handle.pid} exitCode=${proc.exitCode} signal=${proc.signalCode} wchan=${wchan || "n/a"} mainEval=${JSON.stringify(mainEval)} windows=${JSON.stringify(windowUrls)} releaseServers=${procs.releaseServers.length} uno2Servers=${procs.uno2Servers.length} descendants=${procs.descendants.length}`,
     );
     for (const d of procs.descendants) {
       console.error(`  descendant pid=${d.pid} ppid=${d.ppid} args=${d.args.slice(0, 220)}`);
@@ -137,6 +161,47 @@ function dumpFailureDiagnostics(label, handles, workspace) {
       const tail = raw.length > 4_000 ? raw.slice(-4_000) : raw;
       console.error(`\n[${label}] Electron stdio tail (launch #${index + 1}):\n${tail}`);
     }
+  }
+  const server2MarkerPath = join(workspace.tempRoot, "server2-ran.txt");
+  if (existsSync(server2MarkerPath)) {
+    console.error(
+      `\n[${label}] server2-ran.txt: ${readFileSync(server2MarkerPath, "utf8").trim()}`,
+    );
+  }
+  if (extra.rawProbeMainEntry) {
+    const probePort = await pickFreePort();
+    const probeEnv = {
+      ...process.env,
+      T3CODE_HOME: workspace.t3Home,
+      T3CODE_PORT: String(probePort),
+      UNO_WORK_DESKTOP_FLAVOR: "stage",
+      UNO_WORK_STAGE_NO_KEYCHAIN: "1",
+      UNO_WORK_ALLOW_UNO2: "1",
+      UNO_WORK_TELEMETRY_ENABLED: "0",
+      ELECTRON_ENABLE_LOGGING: "1",
+      ...(process.platform === "linux"
+        ? { XDG_CONFIG_HOME: workspace.xdgConfigHome, XDG_CACHE_HOME: workspace.xdgCacheHome }
+        : {}),
+    };
+    delete probeEnv.VITE_DEV_SERVER_URL;
+    delete probeEnv.VITE_DEV_SERVER_URL_2;
+    const probeRes = spawnSync(
+      electronExecutablePath,
+      [
+        extra.rawProbeMainEntry,
+        ...(process.platform === "linux"
+          ? ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"]
+          : []),
+      ],
+      {
+        env: probeEnv,
+        timeout: 6_000,
+        encoding: "utf8",
+      },
+    );
+    console.error(
+      `\n[${label}] Raw Electron 6s startup probe: status=${probeRes.status} signal=${probeRes.signal}\n--- stdout ---\n${(probeRes.stdout ?? "").slice(-3_000)}\n--- stderr ---\n${(probeRes.stderr ?? "").slice(-3_000)}`,
+    );
   }
   const settingsPath = join(workspace.t3Home, "userdata", "desktop-settings.json");
   if (existsSync(settingsPath)) {
@@ -720,9 +785,10 @@ function createTempBrokenServer2AppRoot(tempRoot) {
     join(repoRoot, "apps/server2/dist/client"),
     join(appRoot, "apps/server2/dist/client"),
   );
+  const server2MarkerPath = join(tempRoot, "server2-ran.txt");
   writeFileSync(
     join(appRoot, "apps/server2/dist/bin.mjs"),
-    'console.error("E2E simulated server2 startup failure");\nprocess.exit(1);\n',
+    `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(server2MarkerPath)}, \`started pid=\${process.pid} at \${new Date().toISOString()}\\n\`);\nconsole.error("E2E simulated server2 startup failure");\nprocess.exit(1);\n`,
     "utf8",
   );
 
@@ -918,7 +984,7 @@ async function scenarioA_CleanStartOff() {
     );
     await expectSummonHandlersDisabled(page);
   } catch (error) {
-    dumpFailureDiagnostics("a-clean-off", [handle], workspace);
+    await dumpFailureDiagnostics("a-clean-off", [handle], workspace);
     throw error;
   } finally {
     await handle?.close();
@@ -958,7 +1024,7 @@ async function scenarioB_EnableViaBridge() {
       `Expected summon.getState() to succeed in Uno 2.0 mode, got: ${String(summonState)}`,
     );
   } catch (error) {
-    dumpFailureDiagnostics("b-enable", [handle], workspace);
+    await dumpFailureDiagnostics("b-enable", [handle], workspace);
     throw error;
   } finally {
     await handle?.close();
@@ -1028,7 +1094,7 @@ async function scenarioC_ReturnToClassicPreservesChat() {
       `Thread ${threadId} (${chatTitle}) was missing after returning to classic mode`,
     );
   } catch (error) {
-    dumpFailureDiagnostics("c-roundtrip", [handle], workspace);
+    await dumpFailureDiagnostics("c-roundtrip", [handle], workspace);
     throw error;
   } finally {
     await handle?.close();
@@ -1068,7 +1134,7 @@ async function scenarioD_RestartWithSwitchOn() {
     );
     await assertBackendProcesses(handle2.pid, { release: 0, uno2: 1 });
   } catch (error) {
-    dumpFailureDiagnostics("d-restart-on", [handle1, handle2], workspace);
+    await dumpFailureDiagnostics("d-restart-on", [handle1, handle2], workspace);
     throw error;
   } finally {
     await handle1?.close();
@@ -1081,6 +1147,7 @@ async function scenarioE_ColdStartFallbackOnBrokenServer2() {
   const workspace = createIsolatedWorkspace("e-cold-fallback");
   const port = await pickFreePort();
   let handle = null;
+  let brokenMainEntry = null;
   try {
     const settingsPath = join(workspace.t3Home, "userdata", "desktop-settings.json");
     writeFileSync(
@@ -1097,7 +1164,7 @@ async function scenarioE_ColdStartFallbackOnBrokenServer2() {
       "utf8",
     );
 
-    const brokenMainEntry = createTempBrokenServer2AppRoot(workspace.tempRoot);
+    brokenMainEntry = createTempBrokenServer2AppRoot(workspace.tempRoot);
     handle = await launchDesktopApp({
       workspace,
       port,
@@ -1127,7 +1194,9 @@ async function scenarioE_ColdStartFallbackOnBrokenServer2() {
       `Expected persisted uno2LastFailureReason in desktop-settings.json, got: ${JSON.stringify(persisted)}`,
     );
   } catch (error) {
-    dumpFailureDiagnostics("e-cold-fallback", [handle], workspace);
+    await dumpFailureDiagnostics("e-cold-fallback", [handle], workspace, {
+      rawProbeMainEntry: brokenMainEntry,
+    });
     throw error;
   } finally {
     await handle?.close();
@@ -1210,7 +1279,7 @@ async function scenarioF_IneligibleRejected() {
     );
     await assertBackendProcesses(handle.pid, { release: 1, uno2: 0, hotkey: 0 });
   } catch (error) {
-    dumpFailureDiagnostics("f-ineligible", [handle], workspace);
+    await dumpFailureDiagnostics("f-ineligible", [handle], workspace);
     throw error;
   } finally {
     await handle?.close();
@@ -1383,7 +1452,7 @@ async function scenarioG_ActiveWorkWaitsBeforeSwitching() {
     );
     await assertBackendProcesses(handle.pid, { release: 0, uno2: 1 });
   } catch (error) {
-    dumpFailureDiagnostics("g-active-work", [handle], workspace);
+    await dumpFailureDiagnostics("g-active-work", [handle], workspace);
     throw error;
   } finally {
     // Always release the fake agent in case the test failed before step 3.
