@@ -304,15 +304,20 @@ async function dumpFailureDiagnostics(label, handles, workspace, extraNotes = []
 
   for (const [index, handle] of handles.entries()) {
     if (!handle) continue;
-    const proc = handle.electronApp.process();
+    const proc = handle.process;
     const procs = inspectChildProcesses(handle.pid);
-    const windowUrls = handle.electronApp.windows().map((w) => {
-      try {
-        return w.isClosed() ? "<closed>" : w.url();
-      } catch {
-        return "<error>";
-      }
-    });
+    let windowUrls = [];
+    try {
+      windowUrls = handle.electronApp.windows().map((w) => {
+        try {
+          return w.isClosed() ? "<closed>" : w.url();
+        } catch {
+          return "<error>";
+        }
+      });
+    } catch {
+      windowUrls = ["<disconnected>"];
+    }
     let mainEval = null;
     if (proc.exitCode === null && proc.signalCode === null && isPidAlive(handle.pid)) {
       try {
@@ -484,6 +489,7 @@ async function launchDesktopApp({
 
   const handle = {
     electronApp,
+    process: childProcess,
     pid,
     port,
     tag,
@@ -517,7 +523,7 @@ async function launchDesktopApp({
 }
 
 async function waitForProcessExit(handle, timeoutMs = PROCESS_EXIT_TIMEOUT_MS) {
-  const proc = handle.electronApp.process();
+  const proc = handle.process;
   await waitForCondition(
     `Electron process pid=${handle.pid} exit`,
     () => proc.exitCode !== null || proc.signalCode !== null || !isPidAlive(handle.pid),
@@ -1205,7 +1211,7 @@ async function runBrokenServer2RecoveryScenario({ scenarioId, drainFd3 }) {
       true,
       "Expected recovered classic app to stay running without looping",
     );
-    assert.equal(handle2.electronApp.process().exitCode, null);
+    assert.equal(handle2.process.exitCode, null);
     await assertBackendProcesses(handle2.pid, { release: 1, uno2: 0, hotkey: 0 });
   } catch (error) {
     await dumpFailureDiagnostics(scenarioId, [handle1, handle2], workspace);
@@ -1380,7 +1386,7 @@ async function scenarioF_RevocationWhileRunning() {
     const eligible404 = await uno2Page.evaluate(() => window.desktopBridge.uno2.getEligibility());
     assert.equal(eligible404, false, "Expected getEligibility() === false on 404");
     await sleep(1_500);
-    assert.equal(handle1.electronApp.process().exitCode, null, "404 must not quit Uno 2.0");
+    assert.equal(handle1.process.exitCode, null, "404 must not quit Uno 2.0");
     const dialogsAfter404 = await handle1.electronApp.evaluate(
       () => globalThis.__e2eDialogs?.length ?? 0,
     );
@@ -1396,7 +1402,7 @@ async function scenarioF_RevocationWhileRunning() {
     const eligible502 = await uno2Page.evaluate(() => window.desktopBridge.uno2.getEligibility());
     assert.equal(eligible502, false, "Expected getEligibility() === false on 502");
     await sleep(1_500);
-    assert.equal(handle1.electronApp.process().exitCode, null, "502 must not quit Uno 2.0");
+    assert.equal(handle1.process.exitCode, null, "502 must not quit Uno 2.0");
     const dialogsAfter502 = await handle1.electronApp.evaluate(
       () => globalThis.__e2eDialogs?.length ?? 0,
     );
