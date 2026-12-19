@@ -19,9 +19,13 @@ import {
   manifestIdFromFileName,
   parsePortValue,
 } from "../machineApps/appManifest.ts";
-import { scanAntigravitySessionsLocal } from "../myComputer/import/antigravitySessions.ts";
 import { assertChatFilePath } from "../myComputer/import/chatPaths.ts";
-import { scanComputer } from "../myComputer/import/chatScan.ts";
+import { scanAllCliSessions } from "../myComputer/import/chatScan.ts";
+import {
+  detectRunningCliProcesses,
+  isCliSessionActiveInTerminal,
+  type CliProcessProvider,
+} from "../myComputer/import/cliProcessDetector.ts";
 import type { ComputerAccess, ListEntry } from "../myComputer/import/computerAccess.ts";
 import { MyComputerFailure } from "../myComputer/myComputerCore.ts";
 import { sanitizeGitRemote, type SecretRedactor } from "./secretRedactor.ts";
@@ -54,14 +58,48 @@ export interface HandoverInventoryCliSessionRecord {
   readonly active_in_terminal: boolean;
 }
 
-const DAY_MS = 86_400_000;
 const MAX_TITLE_CHARS = 200;
+const MAX_PRE_REDACT_CHARS = 128 * 1024;
 const MAX_GIT_CONFIG_BYTES = 64 * 1024;
 const MAX_GIT_HEAD_BYTES = 512;
 const MAX_CLI_SESSIONS_PER_PROVIDER = 40;
 const MAX_CLI_TEXT_BYTES = 512;
-const CLI_ACTIVE_TERMINAL_WINDOW_MS = 2 * 60_000;
 export const DEFAULT_CLI_SCAN_TIMEOUT_MS = 10_000;
+
+function safePreRedactLocal(value: string): string {
+  return value.length <= MAX_PRE_REDACT_CHARS ? value : value.slice(0, MAX_PRE_REDACT_CHARS);
+}
+
+/**
+ * Redacts secrets inside a filesystem path or normalized git remote without
+ * misclassifying normal POSIX paths (e.g. `/var/lib/uno-work/tmp/...`) as a
+ * single base64 token.
+ */
+function redactPathLikeValue(rawValue: string, redactor: SecretRedactor): string {
+  if (!rawValue) return "";
+  const bounded = safePreRedactLocal(rawValue);
+  if (bounded.includes("-----BEGIN ")) {
+    return redactor.redact(bounded);
+  }
+  const redactSegments = (segmentStr: string): string =>
+    segmentStr
+      .split(/([\\/]+)/)
+      .map((part) => (/^[\\/]+$/.test(part) || part.length === 0 ? part : redactor.redact(part)))
+      .join("");
+
+  if (bounded.includes("://")) {
+    const schemeIdx = bounded.indexOf("://");
+    const afterScheme = bounded.slice(schemeIdx + 3);
+    const pathStart = afterScheme.search(/[/?#]/);
+    if (pathStart === -1) {
+      return redactor.redact(bounded);
+    }
+    const originPart = redactor.redact(bounded.slice(0, schemeIdx + 3 + pathStart));
+    const restPart = redactSegments(bounded.slice(schemeIdx + 3 + pathStart));
+    return `${originPart}${restPart}`;
+  }
+  return redactSegments(bounded);
+}
 
 export const OPEN_READ_NOFOLLOW_FLAGS =
   fsConstants.O_RDONLY | (typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0);
@@ -326,12 +364,13 @@ function createLocalReadOnlyComputerAccess(input: {
     exec: async () => {
       checkDeadline();
       const lines = [
-        `CLAUDE_CONFIG_DIR=${input.env["CLAUDE_CONFIG_DIR"] ?? ""}`,
-        `CODEX_HOME=${input.env["CODEX_HOME"] ?? ""}`,
-        `XDG_DATA_HOME=${input.env["XDG_DATA_HOME"] ?? ""}`,
-        `LOCALAPPDATA=${input.env["LOCALAPPDATA"] ?? ""}`,
-        "HAS_SQLITE3=0",
-        "HAS_OPENCODE=0",
+        `claude=${input.env["CLAUDE_CONFIG_DIR"] ?? ""}`,
+        `codex=${input.env["CODEX_HOME"] ?? ""}`,
+        `xdg=${input.env["XDG_DATA_HOME"] ?? ""}`,
+        `antigravity=${input.env["ANTIGRAVITY_DATA_DIR"] ?? ""}`,
+        `gemini=${input.env["GEMINI_CLI_HOME"] ?? ""}`,
+        "sqlite3=",
+        "opencode=",
       ];
       return {
         exitCode: 0,
@@ -464,10 +503,11 @@ export async function readLocalCliSessionsInventory(input: {
   readonly truncateUtf8Bytes: (text: string, maxBytes: number) => string;
   readonly getGitRemote: (cwd: string) => Promise<string | null>;
   readonly skipAntigravitySqlite?: boolean;
+  readonly detectCliProcesses?: CliProcessProvider;
+  readonly scanCliSessions?: typeof scanAllCliSessions;
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
 }): Promise<ReadonlyArray<HandoverInventoryCliSessionRecord>> {
-  const cutoffMs = input.nowMs - input.idleDays * DAY_MS;
   const timeoutMs = Math.max(0, input.timeoutMs ?? DEFAULT_CLI_SCAN_TIMEOUT_MS);
   const deadlineMs = Date.now() + timeoutMs;
   const sessions: Array<HandoverInventoryCliSessionRecord> = [];
@@ -482,93 +522,85 @@ export async function readLocalCliSessionsInventory(input: {
     ...(input.signal ? { signal: input.signal } : {}),
   });
 
-  // 1. Claude + Codex via existing `chatScan.scanComputer`
-  try {
-    const scanResult = await raceWithDeadline(
-      scanComputer({
+  const detectProcesses =
+    input.detectCliProcesses ?? (() => detectRunningCliProcesses({ platform: input.platform }));
+  const runCliScan = input.scanCliSessions ?? scanAllCliSessions;
+
+  const [scanned, runningProcesses] = await Promise.all([
+    raceWithDeadline(
+      runCliScan({
         access,
-        known: () => null,
-        onProgress: () => undefined,
-      }),
+        homeDir: input.homeDir,
+        env: input.env,
+        maxDays: input.idleDays,
+        maxPerProvider: MAX_CLI_SESSIONS_PER_PROVIDER,
+        nowMs: input.nowMs,
+        redactor: input.redactor,
+        ...(input.skipAntigravitySqlite !== undefined
+          ? { skipAntigravitySqlite: input.skipAntigravitySqlite }
+          : {}),
+      }).catch(() => []),
       deadlineMs - Date.now(),
       input.signal,
-    );
-    if (scanResult) {
-      for (const toolScan of scanResult.tools) {
-        if (toolScan.tool !== "claude" && toolScan.tool !== "codex") continue;
-        let count = 0;
-        for (const chat of toolScan.chats) {
-          if (Date.now() > deadlineMs || input.signal?.aborted) break;
-          if (count >= MAX_CLI_SESSIONS_PER_PROVIDER) break;
-          const lastActiveMs = parseIsoMsLocal(chat.lastActiveAt);
-          if (lastActiveMs < cutoffMs) continue;
-          const cwd = chat.cwd ?? "";
-          const gitRemote = cwd ? await input.getGitRemote(cwd) : null;
-          const redactedTitle = input.truncateUtf8Bytes(
-            clampSingleLineLocal(input.redactor.redact(chat.title), MAX_TITLE_CHARS),
-            MAX_CLI_TEXT_BYTES,
-          );
-          sessions.push({
-            provider: toolScan.tool,
-            session_id: chat.sessionId,
-            ...(redactedTitle.length > 0 ? { title: redactedTitle } : {}),
-            cwd,
-            ...(gitRemote ? { git_remote: gitRemote } : {}),
-            started_at: chat.startedAt,
-            last_active_at: chat.lastActiveAt,
-            active_in_terminal:
-              lastActiveMs > 0 && input.nowMs - lastActiveMs < CLI_ACTIVE_TERMINAL_WINDOW_MS,
-          });
-          count += 1;
-        }
-      }
-    }
-  } catch {
-    // Non-fatal: partial CLI scan must never break inventory
-  }
+    ).then((res) => res ?? []),
+    raceWithDeadline(
+      detectProcesses().catch(() => []),
+      deadlineMs - Date.now(),
+      input.signal,
+    ).then((res) => res ?? []),
+  ]);
 
-  // 2. Antigravity via existing `scanAntigravitySessionsLocal`
-  if (Date.now() < deadlineMs && !input.signal?.aborted) {
-    try {
-      const agResult = await raceWithDeadline(
-        scanAntigravitySessionsLocal({
-          homeDir: input.homeDir,
-          env: input.env,
-          maxDays: input.idleDays,
-          nowMs: input.nowMs,
-          ...(input.skipAntigravitySqlite !== undefined
-            ? { skipSqlite: input.skipAntigravitySqlite }
-            : {}),
-        }),
-        deadlineMs - Date.now(),
-        input.signal,
-      );
-      if (agResult) {
-        for (const ag of agResult.sessions.slice(0, MAX_CLI_SESSIONS_PER_PROVIDER)) {
-          if (Date.now() > deadlineMs || input.signal?.aborted) break;
-          const lastActiveMs = parseIsoMsLocal(ag.lastActiveAt);
-          if (lastActiveMs < cutoffMs) continue;
-          const cwd = ag.cwd ?? "";
-          const gitRemote = cwd ? await input.getGitRemote(cwd) : null;
-          const redactedTitle = input.truncateUtf8Bytes(
-            clampSingleLineLocal(input.redactor.redact(ag.title), MAX_TITLE_CHARS),
+  for (const item of scanned) {
+    if (Date.now() > deadlineMs || input.signal?.aborted) break;
+    const lastActiveMs = parseIsoMsLocal(item.lastActiveAt);
+    const rawCwd = item.cwd ?? "";
+    const rawGitRemote = rawCwd ? await input.getGitRemote(rawCwd) : null;
+    const redactedCwd = rawCwd.length > 0 ? redactPathLikeValue(rawCwd, input.redactor) : "";
+    const redactedGitRemote = rawGitRemote
+      ? redactPathLikeValue(rawGitRemote, input.redactor)
+      : null;
+    const redactedTitle = input.truncateUtf8Bytes(
+      clampSingleLineLocal(input.redactor.redact(safePreRedactLocal(item.title)), MAX_TITLE_CHARS),
+      MAX_CLI_TEXT_BYTES,
+    );
+    const redactedFirstUser =
+      item.firstUserMessage && item.firstUserMessage.trim().length > 0
+        ? input.truncateUtf8Bytes(
+            input.redactor.redact(safePreRedactLocal(item.firstUserMessage)).trim(),
             MAX_CLI_TEXT_BYTES,
-          );
-          sessions.push({
-            provider: "antigravity",
-            session_id: ag.sessionId,
-            ...(redactedTitle.length > 0 ? { title: redactedTitle } : {}),
-            cwd,
-            ...(gitRemote ? { git_remote: gitRemote } : {}),
-            last_active_at: ag.lastActiveAt,
-            active_in_terminal:
-              lastActiveMs > 0 && input.nowMs - lastActiveMs < CLI_ACTIVE_TERMINAL_WINDOW_MS,
-          });
-        }
-      }
-    } catch {
-      // Non-fatal
-    }
+          )
+        : "";
+    const redactedLastAssistant =
+      item.lastAssistantMessage && item.lastAssistantMessage.trim().length > 0
+        ? input.truncateUtf8Bytes(
+            input.redactor.redact(safePreRedactLocal(item.lastAssistantMessage)).trim(),
+            MAX_CLI_TEXT_BYTES,
+          )
+        : "";
+
+    const activeInTerminal = isCliSessionActiveInTerminal({
+      provider: item.provider,
+      cwd: rawCwd,
+      fileMtimeMs: item.fileMtimeMs,
+      lastActiveAtMs: lastActiveMs,
+      nowMs: input.nowMs,
+      runningProcesses,
+    });
+
+    sessions.push({
+      provider: item.provider,
+      session_id: item.sessionId,
+      ...(redactedTitle.length > 0 ? { title: redactedTitle } : {}),
+      cwd: redactedCwd,
+      ...(redactedGitRemote ? { git_remote: redactedGitRemote } : {}),
+      ...(redactedFirstUser.length > 0 ? { first_user_message: redactedFirstUser } : {}),
+      ...(redactedLastAssistant.length > 0
+        ? { last_assistant_message: redactedLastAssistant }
+        : {}),
+      started_at: item.startedAt,
+      last_active_at: item.lastActiveAt,
+      active_in_terminal: activeInTerminal,
+    });
   }
 
   return sessions;

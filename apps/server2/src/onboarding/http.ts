@@ -28,6 +28,7 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import {
   collectHandoverInventory,
   resolveBooleanField,
+  type CollectHandoverInventoryOptions,
   type HandoverInventoryRequest,
   type HandoverInventoryResponse,
 } from "./handoverInventory.ts";
@@ -124,6 +125,20 @@ export async function handleOnboardingScanPayload(
   });
 
   return { status: 200, body: manifest };
+}
+
+export function handleOnboardingInventoryPayload(
+  body: Record<string, unknown>,
+  options: Omit<CollectHandoverInventoryOptions, "request">,
+): Effect.Effect<
+  { readonly status: number; readonly body: HandoverInventoryResponse },
+  never,
+  SqlClient.SqlClient
+> {
+  return collectHandoverInventory({
+    ...options,
+    request: body as HandoverInventoryRequest,
+  }).pipe(Effect.map((inventory) => ({ status: 200, body: inventory })));
 }
 
 class OnboardingScanError extends Data.TaggedError("OnboardingScanError")<{

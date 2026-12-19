@@ -37,6 +37,8 @@ import { deriveAgentThreadStatus, type AgentThreadStatus } from "../agentThreads
 import { resolveAssistantsDir } from "../assistants/assistantsDir.ts";
 import { readBotMemory } from "../assistants/botMemoryStore.ts";
 import { resolveManifestDir } from "../machineApps/manifestDir.ts";
+import type { scanAllCliSessions } from "../myComputer/import/chatScan.ts";
+import type { CliProcessProvider } from "../myComputer/import/cliProcessDetector.ts";
 import { parseSettingsBoxId } from "../unoBoxIdentity.ts";
 import {
   parseGitConfigRemote,
@@ -212,6 +214,8 @@ export interface CollectHandoverInventoryOptions {
   readonly nowMs?: number;
   readonly listAutomations?: () => Effect.Effect<ReadonlyArray<Automation>>;
   readonly skipAntigravitySqlite?: boolean;
+  readonly detectCliProcesses?: CliProcessProvider;
+  readonly scanCliSessions?: typeof scanAllCliSessions;
   readonly cliScanTimeoutMs?: number;
 }
 
@@ -1498,6 +1502,12 @@ export const collectHandoverInventory = (
             },
             ...(options.skipAntigravitySqlite !== undefined
               ? { skipAntigravitySqlite: options.skipAntigravitySqlite }
+              : {}),
+            ...(options.detectCliProcesses !== undefined
+              ? { detectCliProcesses: options.detectCliProcesses }
+              : {}),
+            ...(options.scanCliSessions !== undefined
+              ? { scanCliSessions: options.scanCliSessions }
               : {}),
             ...(options.cliScanTimeoutMs !== undefined
               ? { timeoutMs: options.cliScanTimeoutMs }

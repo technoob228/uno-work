@@ -11,10 +11,12 @@
  * @module myComputer/import/antigravitySessions
  */
 import { execFile } from "node:child_process";
+import { constants as fsConstants } from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import { promisify } from "node:util";
 
+import type { SecretRedactor } from "../../onboarding/secretRedactor.ts";
 import {
   asRecord,
   asString,
@@ -28,6 +30,10 @@ import {
 } from "./sessionText.ts";
 
 const execFileAsync = promisify(execFile);
+
+const OPEN_READ_NOFOLLOW_FLAGS =
+  fsConstants.O_RDONLY | (typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0);
+const MAX_PRE_REDACT_CHARS = 128 * 1024;
 
 const UUID_RE = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const ANTIGRAVITY_TRANSCRIPT_PATH = new RegExp(
@@ -53,13 +59,15 @@ const SENSITIVE_ENTRY_PATTERNS: ReadonlyArray<RegExp> = [
   /\.pb(?:txt)?$/i,
   /oauth/i,
   /credentials/i,
-  /^config$/i,
+  /^\.credentials\.json$/i,
+  /^config(?:\.toml)?$/i,
   /^\.user_uploaded$/i,
   /^auth\.json$/i,
   /^settings.*\.json$/i,
   /\.env(?:\.|$)/i,
   /\.(?:pem|key|p12|pfx)$/i,
   /^transcript_full\.jsonl$/i,
+  /^(?:google_)?accounts\.json$/i,
 ];
 
 export class AntigravityPathRefused extends Error {
@@ -210,6 +218,72 @@ function extractUserTextFromRow(row: Readonly<Record<string, unknown>>): string 
   return null;
 }
 
+function extractAssistantTextFromRow(row: Readonly<Record<string, unknown>>): string | null {
+  const type = typeof row["type"] === "string" ? row["type"].toUpperCase() : "";
+  const role = typeof row["role"] === "string" ? row["role"].toLowerCase() : "";
+  if (type === "SYSTEM_MESSAGE" || role === "system" || role === "user") return null;
+  const isAssistantRow =
+    type === "PLANNER_RESPONSE" ||
+    type === "ASSISTANT_MESSAGE" ||
+    type === "ASSISTANT" ||
+    type === "MODEL" ||
+    role === "assistant" ||
+    role === "model";
+  if (!isAssistantRow) return null;
+
+  const content =
+    row["modified_response"] ?? row["response"] ?? row["content"] ?? row["text"] ?? row["output"];
+  if (typeof content === "string") {
+    const trimmed = content.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (Array.isArray(content)) {
+    const parts: Array<string> = [];
+    for (const part of content) {
+      if (typeof part === "string" && part.trim()) {
+        parts.push(part.trim());
+        continue;
+      }
+      const rec = asRecord(part);
+      const text = asString(rec?.["text"]) ?? asString(rec?.["content"]);
+      if (text && text.trim()) parts.push(text.trim());
+    }
+    const joined = parts.join("\n").trim();
+    return joined.length > 0 ? joined : null;
+  }
+  const rec = asRecord(content);
+  const nested =
+    asString(rec?.["modified_response"]) ??
+    asString(rec?.["response"]) ??
+    asString(rec?.["text"]) ??
+    asString(rec?.["content"]);
+  return nested && nested.trim().length > 0 ? nested.trim() : null;
+}
+
+/** Extracts first user message and last assistant response from a peeked Antigravity transcript. */
+export function extractAntigravityExcerpts(peek: SessionPeek): {
+  readonly firstUserMessage: string | null;
+  readonly lastAssistantMessage: string | null;
+} {
+  const rows = [...headRows(peek), ...tailRows(peek)];
+  const rawFirst = rows.map(extractUserTextFromRow).find((t) => t !== null) ?? null;
+  const firstUserMessage = rawFirst
+    ? rawFirst
+        .replace(/<\/?USER_REQUEST>/gi, " ")
+        .replace(/\s+/g, " ")
+        .trim() || null
+    : null;
+  let lastAssistantMessage: string | null = null;
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const text = extractAssistantTextFromRow(rows[i]!);
+    if (text !== null) {
+      lastAssistantMessage = text;
+      break;
+    }
+  }
+  return { firstUserMessage, lastAssistantMessage };
+}
+
 function extractWorkspaceFromRow(row: Readonly<Record<string, unknown>>): string | null {
   const direct =
     parseWorkspaceUrisField(row["workspace_uris"]) ??
@@ -232,8 +306,24 @@ const isKnownAntigravityRow = (row: Readonly<Record<string, unknown>>): boolean 
   typeof row["step_index"] === "number" ||
   typeof row["role"] === "string";
 
+function redactOptional(text: string | null | undefined, redactor?: SecretRedactor): string | null {
+  if (!text) return null;
+  const bounded = text.length <= MAX_PRE_REDACT_CHARS ? text : text.slice(0, MAX_PRE_REDACT_CHARS);
+  return redactor ? redactor.redact(bounded) : bounded;
+}
+
+function isContainedInsideDir(parentDir: string, candidatePath: string): boolean {
+  const parent = path.resolve(parentDir);
+  const candidate = path.resolve(candidatePath);
+  const rel = path.relative(parent, candidate);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
 /** Parses bounded head + tail slices of an Antigravity `transcript.jsonl`. */
-export function peekAntigravityTranscript(peek: SessionPeek): PeekResult {
+export function peekAntigravityTranscript(
+  peek: SessionPeek,
+  options?: { readonly redactor?: SecretRedactor },
+): PeekResult {
   const head = headRows(peek);
   const tail = tailRows(peek);
   const rows = [...head, ...tail];
@@ -275,9 +365,13 @@ export function peekAntigravityTranscript(peek: SessionPeek): PeekResult {
     return { kind: "not-a-chat" };
   }
 
+  const title =
+    cleanMetadataTitle(redactOptional(explicitTitle, options?.redactor)) ??
+    cleanMetadataTitle(redactOptional(firstPrompt, options?.redactor));
+
   return {
     kind: "chat",
-    title: cleanMetadataTitle(explicitTitle) ?? cleanMetadataTitle(firstPrompt),
+    title,
     cwd,
     startedAt: timestamps[0] ?? null,
     lastActiveAt: timestamps.at(-1) ?? timestamps[0] ?? null,
@@ -288,8 +382,11 @@ export interface AntigravitySessionMeta {
   readonly sessionId: string;
   readonly title: string;
   readonly cwd: string | null;
+  readonly firstUserMessage?: string | null;
+  readonly lastAssistantMessage?: string | null;
   readonly startedAt: string;
   readonly lastActiveAt: string;
+  readonly fileMtimeMs?: number | null;
   readonly source: "transcript" | "summaries_db" | "history";
 }
 
@@ -297,6 +394,7 @@ export interface AntigravitySessionMeta {
 export function parseAntigravityHistoryTail(
   fileText: string,
   maxLines = MAX_HISTORY_LINES,
+  redactor?: SecretRedactor,
 ): ReadonlyArray<AntigravitySessionMeta> {
   const lines = fileText
     .split(/\r?\n/)
@@ -312,7 +410,7 @@ export function parseAntigravityHistoryTail(
       asString(row["prompt"]) ??
       asString(row["text"]) ??
       asString(row["title"]);
-    const title = cleanMetadataTitle(rawTitle);
+    const title = cleanMetadataTitle(redactOptional(rawTitle, redactor));
     const ts = validIsoDate(row["timestamp"] ?? row["created_at"] ?? row["updated_at"]);
     if (!title || !ts) continue;
     const cwd =
@@ -335,6 +433,7 @@ export function parseAntigravityHistoryTail(
 /** Parses metadata rows returned by read-only query on `conversation_summaries.db`. */
 export function parseAntigravitySummaryRows(
   rows: ReadonlyArray<Readonly<Record<string, unknown>>>,
+  redactor?: SecretRedactor,
 ): ReadonlyArray<AntigravitySessionMeta> {
   const results: Array<AntigravitySessionMeta> = [];
   for (const row of rows) {
@@ -356,7 +455,7 @@ export function parseAntigravitySummaryRows(
       parseWorkspaceUrisField(row["workspace_path"]) ??
       parseWorkspaceUrisField(row["workspace"]);
     const title =
-      cleanMetadataTitle(asString(row["title"])) ??
+      cleanMetadataTitle(redactOptional(asString(row["title"]), redactor)) ??
       `Antigravity chat, ${lastActiveAt.slice(0, 10)}`;
 
     results.push({
@@ -380,11 +479,13 @@ async function readHeadAndTailBounded(
   let handle: fsp.FileHandle | null = null;
   try {
     const lstat = await fsp.lstat(filePath);
-    if (lstat.isSymbolicLink() || !lstat.isFile()) return null;
-    const size = lstat.size;
-    if (size === 0) return null;
+    if (lstat.isSymbolicLink() || !lstat.isFile() || lstat.size === 0) return null;
 
-    handle = await fsp.open(filePath, "r");
+    handle = await fsp.open(filePath, OPEN_READ_NOFOLLOW_FLAGS);
+    const fstat = await handle.stat();
+    if (!fstat.isFile() || fstat.size === 0) return null;
+    const size = fstat.size;
+
     const headLen = Math.min(size, headBytes);
     const headBuf = Buffer.alloc(headLen);
     const { bytesRead } = await handle.read(headBuf, 0, headLen, 0);
@@ -393,7 +494,7 @@ async function readHeadAndTailBounded(
       return { head: headStr, tail: null, headCut: false };
     }
     const tailOffset = Math.max(headBytes, size - tailBytes);
-    const tailLen = Math.min(tailBytes, size - tailOffset);
+    const tailLen = Math.min(tailBytes, Math.max(0, size - tailOffset));
     const tailBuf = Buffer.alloc(tailLen);
     const tailRead = await handle.read(tailBuf, 0, tailLen, tailOffset);
     return {
@@ -414,9 +515,12 @@ async function readTailBounded(filePath: string, maxBytes: number): Promise<stri
   try {
     const lstat = await fsp.lstat(filePath);
     if (lstat.isSymbolicLink() || !lstat.isFile() || lstat.size === 0) return null;
-    handle = await fsp.open(filePath, "r");
-    const offset = Math.max(0, lstat.size - maxBytes);
-    const len = Math.min(maxBytes, lstat.size - offset);
+    handle = await fsp.open(filePath, OPEN_READ_NOFOLLOW_FLAGS);
+    const fstat = await handle.stat();
+    if (!fstat.isFile() || fstat.size === 0) return null;
+    const size = fstat.size;
+    const offset = Math.max(0, size - maxBytes);
+    const len = Math.min(maxBytes, Math.max(0, size - offset));
     const buf = Buffer.alloc(len);
     const { bytesRead } = await handle.read(buf, 0, len, offset);
     let text = buf.subarray(0, bytesRead).toString("utf8");
@@ -434,6 +538,7 @@ async function readTailBounded(filePath: string, maxBytes: number): Promise<stri
 
 async function querySummariesDbReadOnly(
   dbPath: string,
+  redactor?: SecretRedactor,
 ): Promise<ReadonlyArray<AntigravitySessionMeta>> {
   assertAntigravityAllowedPath(dbPath);
   try {
@@ -457,6 +562,7 @@ async function querySummariesDbReadOnly(
     if (!Array.isArray(parsed)) return [];
     return parseAntigravitySummaryRows(
       parsed.filter((row): row is Record<string, unknown> => asRecord(row) !== null),
+      redactor,
     );
   } catch {
     return [];
@@ -476,6 +582,7 @@ export interface AntigravityLocalScanOptions {
   readonly maxDays?: number;
   readonly nowMs?: number;
   readonly skipSqlite?: boolean;
+  readonly redactor?: SecretRedactor;
 }
 
 /**
@@ -494,11 +601,13 @@ export async function scanAntigravitySessionsLocal(
   let sensitiveFilesSkipped = 0;
 
   let rootEntries: ReadonlyArray<import("node:fs").Dirent>;
+  let rootReal: string;
   try {
     const lstat = await fsp.lstat(root);
     if (lstat.isSymbolicLink() || !lstat.isDirectory()) {
       return { sessions: [], filesPeeked: 0, sensitiveFilesSkipped: 0, rootsChecked: [] };
     }
+    rootReal = await fsp.realpath(root);
     rootsChecked.push(root);
     rootEntries = await fsp.readdir(root, { withFileTypes: true });
   } catch {
@@ -520,13 +629,20 @@ export async function scanAntigravitySessionsLocal(
     }
     const existingIsFallback = existing.title.startsWith("Antigravity chat, ");
     const nextIsFallback = meta.title.startsWith("Antigravity chat, ");
+    const mergedMtime =
+      existing.fileMtimeMs != null && meta.fileMtimeMs != null
+        ? Math.max(existing.fileMtimeMs, meta.fileMtimeMs)
+        : (existing.fileMtimeMs ?? meta.fileMtimeMs ?? null);
     byId.set(meta.sessionId, {
       sessionId: meta.sessionId,
       title: existingIsFallback && !nextIsFallback ? meta.title : existing.title,
       cwd: existing.cwd ?? meta.cwd,
+      firstUserMessage: existing.firstUserMessage ?? meta.firstUserMessage ?? null,
+      lastAssistantMessage: existing.lastAssistantMessage ?? meta.lastAssistantMessage ?? null,
       startedAt: existing.startedAt < meta.startedAt ? existing.startedAt : meta.startedAt,
       lastActiveAt:
         existing.lastActiveAt > meta.lastActiveAt ? existing.lastActiveAt : meta.lastActiveAt,
+      ...(mergedMtime !== null ? { fileMtimeMs: mergedMtime } : {}),
       source: existing.source,
     });
   };
@@ -534,8 +650,12 @@ export async function scanAntigravitySessionsLocal(
   // Root 2: Optional read-only fast path via conversation_summaries.db
   if (!options.skipSqlite) {
     const dbPath = path.join(root, "conversation_summaries.db");
-    if (rootEntries.some((e) => e.name === "conversation_summaries.db" && e.isFile())) {
-      const dbSessions = await querySummariesDbReadOnly(dbPath);
+    if (
+      rootEntries.some(
+        (e) => e.name === "conversation_summaries.db" && e.isFile() && !e.isSymbolicLink(),
+      )
+    ) {
+      const dbSessions = await querySummariesDbReadOnly(dbPath, options.redactor);
       if (dbSessions.length > 0) {
         filesPeeked += 1;
         for (const s of dbSessions) {
@@ -551,67 +671,83 @@ export async function scanAntigravitySessionsLocal(
   try {
     const brainStat = await fsp.lstat(brainDir);
     if (!brainStat.isSymbolicLink() && brainStat.isDirectory()) {
-      rootsChecked.push(brainDir);
-      const dirents = await fsp.readdir(brainDir, { withFileTypes: true });
-      const candidates: Array<{
-        readonly uuid: string;
-        readonly transcriptPath: string;
-        readonly mtimeMs: number;
-      }> = [];
-      for (const d of dirents) {
-        if (isSensitiveAntigravityEntry(d.name)) {
-          sensitiveFilesSkipped += 1;
-          continue;
-        }
-        if (!d.isDirectory() || d.isSymbolicLink() || !BRAIN_DIR_UUID.test(d.name)) continue;
-        const transcriptPath = path.join(
-          brainDir,
-          d.name,
-          ".system_generated",
-          "logs",
-          "transcript.jsonl",
-        );
-        try {
-          const st = await fsp.lstat(transcriptPath);
-          if (st.isSymbolicLink() || !st.isFile()) continue;
-          if (cutoffMs > 0 && st.mtimeMs < cutoffMs) continue;
-          candidates.push({ uuid: d.name, transcriptPath, mtimeMs: st.mtimeMs });
-        } catch {
-          // Directory without transcript.jsonl is ignored
-        }
-      }
-      candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
-      const selected = candidates.slice(0, MAX_BRAIN_DIRS);
+      const brainReal = await fsp.realpath(brainDir);
+      if (isContainedInsideDir(rootReal, brainReal)) {
+        rootsChecked.push(brainDir);
+        const dirents = await fsp.readdir(brainDir, { withFileTypes: true });
+        const candidates: Array<{
+          readonly uuid: string;
+          readonly transcriptPath: string;
+          readonly mtimeMs: number;
+        }> = [];
+        for (const d of dirents) {
+          if (isSensitiveAntigravityEntry(d.name)) {
+            sensitiveFilesSkipped += 1;
+            continue;
+          }
+          if (!d.isDirectory() || d.isSymbolicLink() || !BRAIN_DIR_UUID.test(d.name)) continue;
+          const uuidDir = path.join(brainDir, d.name);
+          const sysGenDir = path.join(uuidDir, ".system_generated");
+          const logsDir = path.join(sysGenDir, "logs");
+          const transcriptPath = path.join(logsDir, "transcript.jsonl");
+          try {
+            const uuidStat = await fsp.lstat(uuidDir);
+            if (uuidStat.isSymbolicLink() || !uuidStat.isDirectory()) continue;
+            const sysGenStat = await fsp.lstat(sysGenDir);
+            if (sysGenStat.isSymbolicLink() || !sysGenStat.isDirectory()) continue;
+            const logsStat = await fsp.lstat(logsDir);
+            if (logsStat.isSymbolicLink() || !logsStat.isDirectory()) continue;
+            const logsReal = await fsp.realpath(logsDir);
+            if (!isContainedInsideDir(brainReal, logsReal)) continue;
 
-      let cursor = 0;
-      const worker = async () => {
-        while (cursor < selected.length) {
-          const item = selected[cursor++]!;
-          const peek = await readHeadAndTailBounded(
-            item.transcriptPath,
-            ANTIGRAVITY_PEEK_HEAD_BYTES,
-            ANTIGRAVITY_PEEK_TAIL_BYTES,
-          );
-          if (!peek) continue;
-          filesPeeked += 1;
-          const result = peekAntigravityTranscript(peek);
-          if (result.kind !== "chat") continue;
-          const mtimeIso = new Date(item.mtimeMs).toISOString();
-          const lastActiveAt = result.lastActiveAt ?? mtimeIso;
-          const startedAt = result.startedAt ?? lastActiveAt;
-          upsert({
-            sessionId: item.uuid,
-            title: result.title ?? `Antigravity chat, ${lastActiveAt.slice(0, 10)}`,
-            cwd: result.cwd,
-            startedAt,
-            lastActiveAt,
-            source: "transcript",
-          });
+            const st = await fsp.lstat(transcriptPath);
+            if (st.isSymbolicLink() || !st.isFile()) continue;
+            if (cutoffMs > 0 && st.mtimeMs < cutoffMs) continue;
+            candidates.push({ uuid: d.name, transcriptPath, mtimeMs: st.mtimeMs });
+          } catch {
+            // Directory without valid non-symlink transcript.jsonl is ignored
+          }
         }
-      };
-      await Promise.all(
-        Array.from({ length: Math.min(READ_CONCURRENCY, selected.length) }, worker),
-      );
+        candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+        const selected = candidates.slice(0, MAX_BRAIN_DIRS);
+
+        let cursor = 0;
+        const worker = async () => {
+          while (cursor < selected.length) {
+            const item = selected[cursor++]!;
+            const peek = await readHeadAndTailBounded(
+              item.transcriptPath,
+              ANTIGRAVITY_PEEK_HEAD_BYTES,
+              ANTIGRAVITY_PEEK_TAIL_BYTES,
+            );
+            if (!peek) continue;
+            filesPeeked += 1;
+            const result = peekAntigravityTranscript(
+              peek,
+              options.redactor ? { redactor: options.redactor } : undefined,
+            );
+            if (result.kind !== "chat") continue;
+            const excerpts = extractAntigravityExcerpts(peek);
+            const mtimeIso = new Date(item.mtimeMs).toISOString();
+            const lastActiveAt = result.lastActiveAt ?? mtimeIso;
+            const startedAt = result.startedAt ?? lastActiveAt;
+            upsert({
+              sessionId: item.uuid,
+              title: result.title ?? `Antigravity chat, ${lastActiveAt.slice(0, 10)}`,
+              cwd: result.cwd,
+              firstUserMessage: redactOptional(excerpts.firstUserMessage, options.redactor),
+              lastAssistantMessage: redactOptional(excerpts.lastAssistantMessage, options.redactor),
+              startedAt,
+              lastActiveAt,
+              fileMtimeMs: item.mtimeMs,
+              source: "transcript",
+            });
+          }
+        };
+        await Promise.all(
+          Array.from({ length: Math.min(READ_CONCURRENCY, selected.length) }, worker),
+        );
+      }
     }
   } catch {
     // Missing brain directory is fine
@@ -619,11 +755,15 @@ export async function scanAntigravitySessionsLocal(
 
   // Root 3: history.jsonl (tail 50 lines)
   const historyPath = path.join(root, "history.jsonl");
-  if (rootEntries.some((e) => e.name === "history.jsonl" && e.isFile())) {
+  if (rootEntries.some((e) => e.name === "history.jsonl" && e.isFile() && !e.isSymbolicLink())) {
     const tailText = await readTailBounded(historyPath, HISTORY_TAIL_BYTES);
     if (tailText) {
       filesPeeked += 1;
-      for (const entry of parseAntigravityHistoryTail(tailText, MAX_HISTORY_LINES)) {
+      for (const entry of parseAntigravityHistoryTail(
+        tailText,
+        MAX_HISTORY_LINES,
+        options.redactor,
+      )) {
         if (cutoffMs > 0 && Date.parse(entry.lastActiveAt) < cutoffMs) continue;
         upsert(entry);
       }
