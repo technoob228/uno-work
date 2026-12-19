@@ -37,13 +37,11 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createCipheriv, randomBytes, randomUUID } from "node:crypto";
 import {
-  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
@@ -52,8 +50,24 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  createBrokenServer2PackagedCopy,
+  createTempBrokenServer2AppRoot,
+  detectPackagedFlavor,
+  parsePackagedExecutableArg,
+  resolvePackagedAppLayout,
+  runPackagedReleaseSmokeScenario,
+  verifyPackagedAppContents,
+} from "./lib/uno2-packaged-e2e.mjs";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
+const rawPackagedExecutable = parsePackagedExecutableArg(process.argv);
+const packagedLayout = rawPackagedExecutable
+  ? resolvePackagedAppLayout(rawPackagedExecutable)
+  : null;
+const isPackagedMode = packagedLayout !== null;
+const packagedFlavor = packagedLayout ? detectPackagedFlavor(packagedLayout) : null;
+
 const desktopMainEntry = join(repoRoot, "apps/desktop/dist-electron/main.cjs");
 const desktopPreloadEntry = join(repoRoot, "apps/desktop/dist-electron/preload.cjs");
 const macosHotkeyHelperBinary = join(
@@ -65,24 +79,25 @@ const releaseClientIndex = join(repoRoot, "apps/server/dist/client/index.html");
 const uno2ServerEntry = join(repoRoot, "apps/server2/dist/bin.mjs");
 const uno2ClientIndex = join(repoRoot, "apps/server2/dist/client/index.html");
 
-for (const required of [
-  desktopMainEntry,
-  desktopPreloadEntry,
-  releaseServerEntry,
-  releaseClientIndex,
-  uno2ServerEntry,
-  uno2ClientIndex,
-]) {
-  if (!existsSync(required)) {
-    throw new Error(`Missing built artifact: ${required}. Run \`bun run build:desktop\` first.`);
+if (!isPackagedMode) {
+  for (const required of [
+    desktopMainEntry,
+    desktopPreloadEntry,
+    releaseServerEntry,
+    releaseClientIndex,
+    uno2ServerEntry,
+    uno2ClientIndex,
+  ]) {
+    if (!existsSync(required)) {
+      throw new Error(`Missing built artifact: ${required}. Run \`bun run build:desktop\` first.`);
+    }
   }
-}
-
-if (process.platform === "darwin" && process.env.UNO_REQUIRE_HOTKEY_HELPER === "1") {
-  if (!existsSync(macosHotkeyHelperBinary)) {
-    throw new Error(
-      `Missing macOS hotkey helper binary: ${macosHotkeyHelperBinary}. Run \`UNO_REQUIRE_HOTKEY_HELPER=1 bun run build:desktop\` first.`,
-    );
+  if (process.platform === "darwin" && process.env.UNO_REQUIRE_HOTKEY_HELPER === "1") {
+    if (!existsSync(macosHotkeyHelperBinary)) {
+      throw new Error(
+        `Missing macOS hotkey helper binary: ${macosHotkeyHelperBinary}. Run \`UNO_REQUIRE_HOTKEY_HELPER=1 bun run build:desktop\` first.`,
+      );
+    }
   }
 }
 
@@ -118,7 +133,9 @@ function resolveElectronExecutable() {
 }
 
 const electronLauncher = loadPlaywrightElectron();
-const electronExecutablePath = resolveElectronExecutable();
+const electronExecutablePath = packagedLayout
+  ? packagedLayout.executablePath
+  : resolveElectronExecutable();
 
 const GLOBAL_TIMEOUT_MS = 10 * 60_000;
 const WINDOW_READY_TIMEOUT_MS = 60_000;
@@ -509,13 +526,17 @@ async function launchDesktopApp({
   workspace,
   port,
   mainEntry = desktopMainEntry,
-  allowUno2 = true,
+  executablePath = electronExecutablePath,
+  flavor = isPackagedMode ? packagedFlavor : "stage",
+  allowUno2 = flavor === "stage",
   extraEnv = {},
   extraArgs = [],
 }) {
   const env = { ...process.env };
   delete env.VITE_DEV_SERVER_URL;
   delete env.VITE_DEV_SERVER_URL_2;
+  delete env.UNO_WORK_DESKTOP_FLAVOR;
+  delete env.UNO_WORK_STAGE_NO_KEYCHAIN;
   delete env.UNO_WORK_ALLOW_UNO2;
   delete env.UNO_WORK_DEV_CONSOLE_URL;
   delete env.UNO_WORK_LOCAL_BOTS_URL;
@@ -524,10 +545,15 @@ async function launchDesktopApp({
   Object.assign(env, {
     T3CODE_HOME: workspace.t3Home,
     T3CODE_PORT: String(port),
-    UNO_WORK_DESKTOP_FLAVOR: "stage",
-    UNO_WORK_STAGE_NO_KEYCHAIN: "1",
     UNO_WORK_TELEMETRY_ENABLED: "0",
     ELECTRON_ENABLE_LOGGING: "1",
+    ...(flavor === "stage"
+      ? {
+          ...(!isPackagedMode ? { UNO_WORK_DESKTOP_FLAVOR: "stage" } : {}),
+          UNO_WORK_STAGE_NO_KEYCHAIN: "1",
+          ...(allowUno2 ? { UNO_WORK_ALLOW_UNO2: "1" } : {}),
+        }
+      : {}),
     ...(defaultConsoleStub ? { UNO_WORK_DEV_CONSOLE_URL: defaultConsoleStub.url } : {}),
     ...(process.platform === "linux"
       ? {
@@ -536,13 +562,12 @@ async function launchDesktopApp({
         }
       : {}),
     ...(process.platform === "darwin" ? { HOME: workspace.macHome } : {}),
-    ...(allowUno2 ? { UNO_WORK_ALLOW_UNO2: "1" } : {}),
     ...extraEnv,
   });
 
   const tag = `uno2e2e-${randomUUID().slice(0, 12)}`;
   const args = [
-    mainEntry,
+    ...(!isPackagedMode ? [mainEntry] : []),
     `--e2e-tag=${tag}`,
     ...(process.platform === "linux"
       ? ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"]
@@ -553,7 +578,7 @@ async function launchDesktopApp({
   const logs = [];
   const consoleLogs = [];
   const electronApp = await electronLauncher.launch({
-    executablePath: electronExecutablePath,
+    executablePath,
     args,
     env,
     timeout: WINDOW_READY_TIMEOUT_MS,
@@ -929,60 +954,6 @@ async function fetchOrchestrationSnapshot(page) {
   return res.json;
 }
 
-function createTempBrokenServer2AppRoot(tempRoot, { drainFd3 }) {
-  const appRoot = join(tempRoot, drainFd3 ? "broken-app-root-after-fd3" : "broken-app-root-no-fd3");
-  mkdirSync(join(appRoot, "apps", "desktop"), { recursive: true });
-  mkdirSync(join(appRoot, "apps", "server2", "dist"), { recursive: true });
-
-  symlinkSync(join(repoRoot, "package.json"), join(appRoot, "package.json"));
-  symlinkSync(join(repoRoot, "node_modules"), join(appRoot, "node_modules"));
-  symlinkSync(join(repoRoot, "apps", "server"), join(appRoot, "apps", "server"));
-  symlinkSync(join(repoRoot, "apps", "web"), join(appRoot, "apps", "web"));
-  if (existsSync(join(repoRoot, "packages"))) {
-    symlinkSync(join(repoRoot, "packages"), join(appRoot, "packages"));
-  }
-
-  // Copy dist-electron as real files so `__dirname` resolves inside `appRoot`
-  // and `resolveAppRoot()` resolves to `appRoot` instead of `repoRoot`.
-  cpSync(
-    join(repoRoot, "apps/desktop/dist-electron"),
-    join(appRoot, "apps/desktop/dist-electron"),
-    { recursive: true },
-  );
-  cpSync(join(repoRoot, "apps/desktop/package.json"), join(appRoot, "apps/desktop/package.json"));
-  if (existsSync(join(repoRoot, "apps/desktop/node_modules"))) {
-    symlinkSync(
-      join(repoRoot, "apps/desktop/node_modules"),
-      join(appRoot, "apps/desktop/node_modules"),
-    );
-  }
-  if (existsSync(join(repoRoot, "apps/desktop/resources"))) {
-    symlinkSync(join(repoRoot, "apps/desktop/resources"), join(appRoot, "apps/desktop/resources"));
-  }
-
-  symlinkSync(
-    join(repoRoot, "apps/server2/dist/client"),
-    join(appRoot, "apps/server2/dist/client"),
-  );
-
-  const stubSource = drainFd3
-    ? [
-        'import { readFileSync } from "node:fs";',
-        'try { readFileSync(3, "utf8"); } catch {}',
-        'console.error("E2E simulated server2 failure AFTER reading fd 3");',
-        "setTimeout(() => process.exit(1), 200);",
-        "",
-      ].join("\n")
-    : [
-        'console.error("E2E simulated server2 failure BEFORE reading fd 3");',
-        "process.exit(1);",
-        "",
-      ].join("\n");
-
-  writeFileSync(join(appRoot, "apps/server2/dist/bin.mjs"), stubSource, "utf8");
-  return join(appRoot, "apps/desktop/dist-electron/main.cjs");
-}
-
 async function startConsoleStubServer({
   defaultBotsStatus = 404,
   defaultBotsBody = JSON.stringify({ error: "not_found" }),
@@ -1278,7 +1249,15 @@ async function runBrokenServer2RecoveryScenario({ scenarioId, drainFd3 }) {
   const { accountId } = seedSignedInAccount(workspace, { userId: drainFd3 ? 999031 : 999032 });
   seedEnabledUno2Settings(workspace, accountId);
 
-  const brokenMainEntry = createTempBrokenServer2AppRoot(workspace.tempRoot, { drainFd3 });
+  const brokenLaunchOverride = isPackagedMode
+    ? {
+        executablePath: createBrokenServer2PackagedCopy({
+          tempRoot: workspace.tempRoot,
+          layout: packagedLayout,
+          drainFd3,
+        }),
+      }
+    : { mainEntry: createTempBrokenServer2AppRoot(repoRoot, workspace.tempRoot, { drainFd3 }) };
   const port1 = await pickFreePort();
   const port2 = await pickFreePort();
   let handle1 = null;
@@ -1287,7 +1266,7 @@ async function runBrokenServer2RecoveryScenario({ scenarioId, drainFd3 }) {
     handle1 = await launchDesktopApp({
       workspace,
       port: port1,
-      mainEntry: brokenMainEntry,
+      ...brokenLaunchOverride,
       allowUno2: true,
     });
 
@@ -1325,7 +1304,7 @@ async function runBrokenServer2RecoveryScenario({ scenarioId, drainFd3 }) {
     handle2 = await launchDesktopApp({
       workspace,
       port: port2,
-      mainEntry: brokenMainEntry,
+      ...brokenLaunchOverride,
       allowUno2: true,
     });
     const classicPage = await waitForMainWindowReady(handle2, { expectedBundle: "classic" });
@@ -1780,6 +1759,30 @@ async function scenarioH_ForceKillAfter5sFallsBackToClassic() {
 // ---------------------------------------------------------------------------
 
 const SCENARIOS = [
+  ...(isPackagedMode
+    ? [
+        [
+          "p-release",
+          "packaged release smoke (asar audit, clean start, /api/health, clean quit, repeat start)",
+          () =>
+            runPackagedReleaseSmokeScenario({
+              packagedLayout,
+              logDir,
+              createIsolatedWorkspace,
+              pickFreePort,
+              launchDesktopApp,
+              waitForMainWindowReady,
+              assertBackendProcesses,
+              expectSummonHandlersDisabled,
+              waitForProcessExit,
+              waitForCondition,
+              isPidAlive,
+              dumpFailureDiagnostics,
+              processExitTimeoutMs: PROCESS_EXIT_TIMEOUT_MS,
+            }),
+        ],
+      ]
+    : []),
   [
     "a",
     "clean start (switch OFF, release server, no server2/hotkey/summon)",
@@ -1879,7 +1882,19 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 const requestedFilter = process.env.UNO2_E2E_ONLY?.trim().toLowerCase();
 const selectedScenarios = requestedFilter
   ? SCENARIOS.filter(([id]) => requestedFilter.split(",").includes(id))
-  : SCENARIOS;
+  : SCENARIOS.filter(([id]) => id !== "p-release");
+
+if (isPackagedMode && packagedFlavor === "stage") {
+  const stageAudit = verifyPackagedAppContents(packagedLayout, { expectedFlavor: "stage" });
+  console.log("[uno2-electron-e2e] packaged stage audit PASSED:", JSON.stringify(stageAudit));
+  if (logDir) {
+    writeFileSync(
+      join(logDir, "packaged-stage-audit.json"),
+      `${JSON.stringify(stageAudit, null, 2)}\n`,
+      "utf8",
+    );
+  }
+}
 
 const results = [];
 let failed = 0;
